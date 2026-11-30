@@ -13,6 +13,8 @@
 import {beforeAll, describe, expect, test} from 'bun:test';
 
 import {generatePropertyGraph} from '../../../src/libts/semantic/bigquery';
+import {convertOwlToOsi} from '../../../src/libts/semantic/converters/owl/convert';
+import {parseOwl} from '../../../src/libts/semantic/converters/owl/parse';
 import {checkDerivedRelationships, chainPath, derivedTrailers, formatChain, parseStep, resolveChain, splitDerivedTrailers} from '../../../src/libts/semantic/derived_relationships';
 import {Relationship, SemanticModel} from '../../../src/libts/semantic/ir';
 import {fromDocument, loadModels} from '../../../src/libts/semantic/loader';
@@ -592,5 +594,96 @@ describe('OSI round-trip', () => {
     const r = rel(models[0], 'belongsTo');
     expect(r.via).toEqual(rel(model(), 'belongsTo').via);
     expect(r.filter).toBe(`Membership.status = 'active'`);
+  });
+});
+
+describe('OWL import', () => {
+  const TTL = `
+    @prefix owl:  <http://www.w3.org/2002/07/owl#> .
+    @prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+    @prefix xsd:  <http://www.w3.org/2001/XMLSchema#> .
+    @prefix ex:   <https://example.org/clubs#> .
+
+    ex:Customer a owl:Class ; owl:hasKey ( ex:customerId ) .
+    ex:customerId a owl:DatatypeProperty ; rdfs:domain ex:Customer ; rdfs:range xsd:string .
+    ex:Membership a owl:Class ; owl:hasKey ( ex:membershipId ) .
+    ex:membershipId a owl:DatatypeProperty ; rdfs:domain ex:Membership ; rdfs:range xsd:string .
+    ex:Club a owl:Class ; owl:hasKey ( ex:clubId ) .
+    ex:clubId a owl:DatatypeProperty ; rdfs:domain ex:Club ; rdfs:range xsd:string .
+
+    ex:memberOf a owl:ObjectProperty ; rdfs:domain ex:Membership ; rdfs:range ex:Customer .
+    ex:inClub a owl:ObjectProperty ; rdfs:domain ex:Membership ; rdfs:range ex:Club .
+
+    ex:belongsTo a owl:ObjectProperty ; rdfs:domain ex:Customer ; rdfs:range ex:Club ;
+        owl:propertyChainAxiom ( [ owl:inverseOf ex:memberOf ] ex:inClub ) .
+
+    ex:clubOf a owl:ObjectProperty ;
+        owl:propertyChainAxiom ( [ owl:inverseOf ex:memberOf ] ex:inClub ) .
+
+    ex:sameClub a owl:ObjectProperty ; rdfs:domain ex:Membership ; rdfs:range ex:Club ;
+        owl:propertyChainAxiom ( ex:inClub ) .
+    ex:feederClub a owl:ObjectProperty ; rdfs:domain ex:Club ; rdfs:range ex:Club ;
+        owl:propertyChainAxiom ( ex:feederClub ex:feederClub ) .
+  `;
+
+  test('the parser reads chain steps, an inverse step as a flag', () => {
+    const owl = parseOwl(TTL);
+    const p = owl.objectProperties.find(x => x.localName === 'belongsTo')!;
+    expect(p.propertyChain).toEqual([[
+      {property: 'https://example.org/clubs#memberOf', inverse: true},
+      {property: 'https://example.org/clubs#inClub'},
+    ]]);
+  });
+
+  const r = convertOwlToOsi(TTL, 'clubs');
+  const m = loadModels(r.yaml, {bindingOptional: true}).models[0];
+
+  test('owl:propertyChainAxiom maps to via', () => {
+    const b = rel(m, 'belongsTo');
+    expect([b.source.entity, b.destination.entity]).toEqual(['Customer', 'Club']);
+    expect(b.via).toEqual(
+        [{relationship: 'memberOf', inverse: true}, {relationship: 'inClub'}]);
+    expect(r.yaml).toContain('- ^memberOf');
+    expect(r.stats.derivedRelationships).toBe(2);
+  });
+
+  test('missing ends are inferred from the chain, with warnings', () => {
+    const c = rel(m, 'clubOf');
+    expect([c.source.entity, c.destination.entity]).toEqual(['Customer', 'Club']);
+    expect(r.warnings).toContain(
+        `object property 'clubOf' declares no rdfs:domain; inferred ` +
+        `'Customer', where its owl:propertyChainAxiom starts.`);
+    expect(r.warnings).toContain(
+        `object property 'clubOf' declares no rdfs:range; inferred 'Club', ` +
+        `where its owl:propertyChainAxiom ends.`);
+  });
+
+  test('a single-step or recursive chain is not imported, warned', () => {
+    expect(rel(m, 'sameClub').via).toBeUndefined();
+    expect(rel(m, 'feederClub').via).toBeUndefined();
+    expect(r.warnings).toContain(
+        `object property 'sameClub': its owl:propertyChainAxiom has a single ` +
+        `step; not imported as 'via' (a chain composes at least two).`);
+    expect(r.warnings.some(
+               w => w.startsWith(`object property 'feederClub': its ` +
+                                 `owl:propertyChainAxiom names the property itself`)))
+        .toBe(true);
+  });
+
+  test('a step naming a folded owl:inverseOf property still resolves', () => {
+    const ttl = TTL + `
+      ex:hasMembership a owl:ObjectProperty ; owl:inverseOf ex:memberOf ;
+          rdfs:domain ex:Customer ; rdfs:range ex:Membership .
+      ex:clubsViaMembership a owl:ObjectProperty ; rdfs:domain ex:Customer ;
+          rdfs:range ex:Club ;
+          owl:propertyChainAxiom ( ex:hasMembership ex:inClub ) .
+    `;
+    const out = convertOwlToOsi(ttl, 'clubs');
+    const folded = loadModels(out.yaml, {bindingOptional: true}).models[0];
+    for (const name of ['belongsTo', 'clubOf', 'clubsViaMembership']) {
+      const res = resolveChain(rel(folded, name), folded.relationships);
+      expect(chainPath(res.hops!)).toBe('Customer -> Membership -> Club');
+    }
+    expect(out.warnings.some(w => w.includes(`'clubsViaMembership'`))).toBe(false);
   });
 });

@@ -9,6 +9,7 @@
 
 import {beforeAll, describe, expect, test} from 'bun:test';
 
+import {convertOwlToOsi} from '../../../src/libts/semantic/converters/owl/convert';
 import {checkGlossary, glossaryDoc, glossaryFromDataplex, glossaryId, GlossaryRequest, LINK_TYPES, linkId, planGlossary, splitTermDescription, termDescription, termEntryName} from '../../../src/libts/semantic/glossary';
 import {SemanticModel} from '../../../src/libts/semantic/ir';
 import {fromDocument, loadModels} from '../../../src/libts/semantic/loader';
@@ -448,5 +449,68 @@ describe('glossary codec and label collision safety', () => {
     expect(labelA.length).toBeLessThanOrEqual(63);
     expect(labelB.length).toBeLessThanOrEqual(63);
     expect(labelA).not.toBe(labelB);
+  });
+});
+
+describe('OWL import (SKOS)', () => {
+  const TTL = `
+    @prefix owl:  <http://www.w3.org/2002/07/owl#> .
+    @prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+    @prefix xsd:  <http://www.w3.org/2001/XMLSchema#> .
+    @prefix skos: <http://www.w3.org/2004/02/skos/core#> .
+    @prefix dcterms: <http://purl.org/dc/terms/> .
+    @prefix ex:   <http://example.com/shop#> .
+
+    ex:Order a owl:Class ; rdfs:label "Order" .
+    ex:total a owl:DatatypeProperty ; rdfs:domain ex:Order ; rdfs:range xsd:decimal .
+
+    ex:vocab a skos:ConceptScheme ; skos:prefLabel "Shop vocabulary"@en .
+    ex:GrossSales a skos:Concept ;
+      skos:inScheme ex:vocab ;
+      skos:prefLabel "Gross Sales"@en ;
+      skos:altLabel "gross revenue"@en , "Bruttoumsatz"@de ;
+      skos:definition "Order value before returns."@en ;
+      skos:related ex:NetSales ;
+      dcterms:subject ex:total .
+    ex:NetSales a skos:Concept ;
+      skos:inScheme ex:vocab ;
+      skos:prefLabel "Net Sales" ;
+      rdfs:seeAlso ex:Order .
+  `;
+
+  test('concepts become terms with labels, synonyms, related and defines', () => {
+    const {yaml} = convertOwlToOsi(TTL, 'shop');
+    const {models, warnings} = loadModels(yaml, {bindingOptional: true});
+    const g = models[0].glossary!;
+    expect(g.displayName).toBe('Shop vocabulary');
+    expect(g.categories).toEqual([]);
+    const gross = g.terms.find(t => t.id === 'gross-sales')!;
+    expect(gross).toEqual({
+      id: 'gross-sales',
+      displayName: 'Gross Sales',
+      definition: 'Order value before returns.',
+      synonyms: ['gross revenue'],
+      related: ['net-sales'],
+      defines: [{kind: 'field', ref: 'Order.total'}],
+    });
+    const net = g.terms.find(t => t.id === 'net-sales')!;
+    expect(net.related).toEqual(['gross-sales']);
+    expect(net.defines).toEqual([{kind: 'entity', ref: 'Order'}]);
+    expect(warnings.filter(w => /glossary/.test(w))).toEqual(
+        [expect.stringContaining("'net-sales': has no definition")]);
+  });
+
+  test('several schemes become categories', () => {
+    const ttl = TTL.replace('ex:NetSales a skos:Concept ;\n      skos:inScheme ex:vocab',
+                            'ex:NetSales a skos:Concept ;\n      skos:inScheme ex:other');
+    const {yaml} = convertOwlToOsi(ttl, 'shop');
+    const g = loadModels(yaml, {bindingOptional: true}).models[0].glossary!;
+    expect(g.categories.map(c => c.id).sort()).toEqual(['other', 'vocab']);
+    expect(g.terms.find(t => t.id === 'net-sales')!.category).toBe('other');
+  });
+
+  test('an ontology without SKOS concepts gets no glossary', () => {
+    const {yaml} = convertOwlToOsi(TTL.split('ex:vocab')[0], 'shop');
+    expect(yaml).not.toContain('glossary:');
   });
 });

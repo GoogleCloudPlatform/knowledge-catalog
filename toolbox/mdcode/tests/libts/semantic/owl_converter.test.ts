@@ -171,12 +171,12 @@ describe('sales-advanced is the user-guide unified advanced example', () => {
     expect(yaml).toEqual(readFixture('sales-advanced.osi.golden.yaml'));
   });
 
-  test('warns only about the self-referential referredBy', () => {
+  test('converts with no warnings', () => {
     const {stats, warnings} = convertOwlToOsi(ttl, 'sales');
+    // 2 relationships + placedBy's inverse `places` (owl:inverseOf).
     expect(stats).toEqual(
-        {classes: 3, datatypeProperties: 9, objectProperties: 1});
-    expect(warnings).toEqual(
-        [expect.stringContaining("'referredBy' is not imported")]);
+        {classes: 3, datatypeProperties: 9, objectProperties: 3});
+    expect(warnings).toEqual([]);
   });
 
   test(
@@ -219,9 +219,8 @@ describe('org ontology exercises datatypes, keys, and binding', () => {
     expect(yaml).toEqual(readFixture('org.osi.golden.yaml'));
   });
 
-  test('warns only about the self-referential reportsTo', () => {
-    expect(convertOwlToOsi(ttl, 'org').warnings)
-        .toEqual([expect.stringContaining("'reportsTo' is not imported")]);
+  test('converts with no warnings', () => {
+    expect(convertOwlToOsi(ttl, 'org').warnings).toEqual([]);
   });
 
   test('the generated OSI loads and covers the mapping', () => {
@@ -324,23 +323,41 @@ describe('class hierarchies map rdfs:subClassOf to entity extends', () => {
   });
 
   test(
-      'property inheritance (rdfs:subPropertyOf) is dropped, not carried', () => {
-        // Only entity-level inheritance (rdfs:subClassOf -> extends) is native.
-        // A datatype property's rdfs:subPropertyOf has no native OSI home, so
-        // the importer drops it -- the field still maps, with no custom
-        // extension and no warning. Both object properties connect Employee,
-        // which has a subclass, so they are not imported.
+      'datatype subPropertyOf is dropped; object subPropertyOf maps to ' +
+          'relationship extends',
+      () => {
+        // A datatype property's rdfs:subPropertyOf has no native OSI home (a
+        // field has no `extends`), so the importer drops it -- the field still
+        // maps, with no custom extension and no warning. An object property's
+        // maps to relationship inheritance: the sub-relationship `extends` the
+        // super-relationship, which becomes abstract (the shared label).
         const {warnings} = convertOwlToOsi(ttl, 'hierarchy');
-        expect(warnings).toEqual([
-          expect.stringContaining("'managedBy' is not imported"),
-          expect.stringContaining("'worksWith' is not imported"),
-        ]);
-        const model = load(convertOwlToOsi(ttl, 'hierarchy').yaml).models[0];
+        expect(warnings).toEqual([]);
+        const loaded = load(convertOwlToOsi(ttl, 'hierarchy').yaml);
+        // managedBy (Employee -> Manager) fits worksWith (Employee ->
+        // Employee) because Manager extends Employee: no endpoint warning.
+        expect(loaded.warnings.filter(w => w.startsWith('relationship')))
+            .toEqual([]);
+        const model = loaded.models[0];
 
         // The field survives but carries no superproperty fact.
         const employee = model.entities.find(e => e.name === 'Employee')!;
         const legalName = employee.fields.find(f => f.name === 'legalName')!;
         expect(legalName.customExtensions).toBeUndefined();
+
+        // The relationship carries the superproperty natively.
+        const managedBy =
+            model.relationships.find(r => r.name === 'managedBy')!;
+        expect(managedBy.customExtensions).toBeUndefined();
+        expect(managedBy.extends).toEqual(['worksWith']);
+        // Employee is a keyless category over Manager, so it is abstract, and
+        // an edge from it is abstract by structure too: the label of the
+        // edges between the concrete subtypes (see abstract.ts).
+        expect(managedBy.abstract).toBe(true);
+        const worksWith =
+            model.relationships.find(r => r.name === 'worksWith')!;
+        expect(worksWith.abstract).toBe(true);
+        expect(worksWith.extends).toBeUndefined();
       });
 
   test('an extends parent that is not a class is dropped with a warning', () => {
@@ -402,6 +419,37 @@ describe('class hierarchies map rdfs:subClassOf to entity extends', () => {
         expect(person.extends).toBeUndefined();
       });
 
+  test('a subproperty whose endpoint does not fit its parent drops it, warned', () => {
+    // inRegion's range Region is no Unit, so its edges cannot carry the
+    // belongsTo label (the loader would flag them); the link is dropped. The
+    // fitting subproperty keeps it, and belongsTo stays the abstract umbrella.
+    const ttl = [
+      '@prefix owl:  <http://www.w3.org/2002/07/owl#> .',
+      '@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .',
+      '@prefix ex:   <http://example.com/geo#> .',
+      'ex:Thing2 a owl:Class .',
+      'ex:Unit a owl:Class ; rdfs:subClassOf ex:Thing2 .',
+      'ex:Market a owl:Class ; rdfs:subClassOf ex:Unit .',
+      'ex:Region a owl:Class .',
+      'ex:belongsTo a owl:ObjectProperty ; rdfs:domain ex:Thing2 ; rdfs:range ex:Unit .',
+      'ex:inUnit a owl:ObjectProperty ; rdfs:subPropertyOf ex:belongsTo ;',
+      '  rdfs:domain ex:Market ; rdfs:range ex:Unit .',
+      'ex:inRegion a owl:ObjectProperty ; rdfs:subPropertyOf ex:belongsTo ;',
+      '  rdfs:domain ex:Market ; rdfs:range ex:Region .',
+    ].join('\n');
+    const {yaml, warnings} = convertOwlToOsi(ttl, 'geo');
+    expect(warnings).toContain(
+        `object property 'inRegion' is rdfs:subPropertyOf 'belongsTo', but its ` +
+        `destination 'Region' is not 'Unit' or a subtype of it; 'belongsTo' is ` +
+        `dropped from its 'extends' (its edges could not carry that label).`);
+    const loaded = load(yaml);
+    const rel = (n: string) => loaded.models[0].relationships.find(r => r.name === n)!;
+    expect(rel('inRegion').extends).toBeUndefined();
+    expect(rel('inUnit').extends).toEqual(['belongsTo']);
+    expect(rel('belongsTo').abstract).toBe(true);
+    expect(loaded.warnings.filter(w => w.includes('inRegion'))).toEqual([]);
+  });
+
   // Superclasses compare by full IRI, so no input here makes Person extend
   // itself, and Person keeps its relationship.
   test.each([
@@ -423,8 +471,10 @@ describe('class hierarchies map rdfs:subClassOf to entity extends', () => {
     ]],
   ])('Person rdfs:subClassOf %s imports to a model push accepts', async (parent, expected) => {
     const {yaml, warnings} = convertOwlToOsi(`${PREFIXES}
-      ex:Person a owl:Class ; rdfs:subClassOf ${parent} .
-      ex:Org a owl:Class .
+      ex:Person a owl:Class ; owl:hasKey ( ex:pid ) ; rdfs:subClassOf ${parent} .
+      ex:pid a owl:DatatypeProperty ; rdfs:domain ex:Person ; rdfs:range xsd:string .
+      ex:Org a owl:Class ; owl:hasKey ( ex:oid ) .
+      ex:oid a owl:DatatypeProperty ; rdfs:domain ex:Org ; rdfs:range xsd:string .
       ex:worksFor a owl:ObjectProperty ; rdfs:domain ex:Person ; rdfs:range ex:Org .`, 'x');
     expect(warnings).toEqual(expected);
     expect(load(yaml).models[0].relationships.map(r => r.name)).toEqual([
@@ -435,47 +485,11 @@ describe('class hierarchies map rdfs:subClassOf to entity extends', () => {
 });
 
 
-describe('import leaves out each object property push would reject', () => {
-  test('a class with subclasses, a class to itself, the reverse of an edge', () => {
-    const ttl = `${PREFIXES}
-      ex:Person a owl:Class .
-      ex:Customer a owl:Class ; rdfs:subClassOf ex:Person .
-      ex:Vip a owl:Class ; rdfs:subClassOf ex:Customer .
-      ex:Staff a owl:Class ; rdfs:subClassOf ex:Person .
-      ex:Order a owl:Class .
-      ex:referredBy a owl:ObjectProperty ; rdfs:domain ex:Customer ; rdfs:range ex:Person .
-      ex:replaces a owl:ObjectProperty ; rdfs:domain ex:Order , ex:Staff ; rdfs:range ex:Order .
-      ex:takenBy a owl:ObjectProperty ; rdfs:domain ex:Order ; rdfs:range ex:Staff .
-      ex:takes a owl:ObjectProperty ; rdfs:domain ex:Staff ; rdfs:range ex:Order .`;
-    const {warnings, stats, yaml} = convertOwlToOsi(ttl, 'x');
-    expect(warnings).toEqual([
-      `object property 'referredBy' is not imported: it connects ` +
-          `'Customer' and 'Person', which have subclasses, and a relationship ` +
-          `may connect only classes with no subclasses. The class under ` +
-          `'Customer' with no subclasses is 'Vip'. The classes under 'Person' ` +
-          `with no subclasses are 'Vip' and 'Staff'.`,
-      `object property 'replaces' is not imported: it runs from 'Order' to ` +
-          `itself, and a relationship must join two different classes.`,
-      `object property 'takes' is not imported: it runs from 'Staff' to ` +
-          `'Order', and object property 'takenBy' runs the other way. The ` +
-          `relationships between two classes must run in one direction.`,
-    ]);
-    expect(stats.objectProperties).toBe(1);
-    expect(load(yaml).models[0].relationships.map(r => r.name)).toEqual([
-      'takenBy'
-    ]);
-  });
-
-  test('a subclass cycle has no class with no subclasses', () => {
-    const cycle = `${PREFIXES}
-      ex:A a owl:Class ; rdfs:subClassOf ex:B . ex:B a owl:Class ; rdfs:subClassOf ex:A .
-      ex:X a owl:Class . ex:r a owl:ObjectProperty ; rdfs:domain ex:A ; rdfs:range ex:X .`;
-    expect(convertOwlToOsi(cycle, 'x').warnings).toEqual([
-      expect.stringContaining("Every class under 'A' has subclasses.")
-    ]);
-  });
-
-  const files = fs.readdirSync(FIXTURES).filter(f => f.endsWith('.owl.ttl'));
+describe('well-formed OWL fixtures import to models push accepts', () => {
+  // metrics.owl.ttl intentionally demonstrates an unanchored cross-entity
+  // kcmd:Metric (`revenue_per_deal`).
+  const files = fs.readdirSync(FIXTURES)
+                    .filter(f => f.endsWith('.owl.ttl') && f !== 'metrics.owl.ttl');
   test.each(files)('%s imports to a model push accepts', async file => {
     await expectPushAccepts(convertOwlToOsi(readFixture(file), 'model').yaml);
   });
@@ -798,6 +812,43 @@ describe('converted counts and provenance', () => {
       });
 });
 
+// Protégé (and the OWL API's Turtle writer) types every anonymous class
+// expression explicitly: `owl:equivalentClass [ a owl:Class ;
+// owl:intersectionOf (...) ]`, likewise owl:unionOf / owl:complementOf /
+// owl:oneOf wrappers and `[ a rdfs:Datatype ; owl:onDatatype ... ]` ranges.
+// Such a blank node has no identity, so it must not become an entity (named
+// after its parser-generated id, e.g. `n3-12`) nor count in the stats.
+describe('typed anonymous class expressions are not imported as terms', () => {
+  const ttl = readFixture('anonymous-classes.owl.ttl');
+
+  test('produces exactly the documented OSI (golden)', () => {
+    const {yaml} = convertOwlToOsi(ttl, 'deals');
+    expect(yaml).toEqual(readFixture('anonymous-classes.osi.golden.yaml'));
+  });
+
+  test('only the named classes become entities and count in stats', () => {
+    const {yaml, stats} = convertOwlToOsi(ttl, 'deals');
+    expect(yaml).not.toMatch(/name: n3-/);
+    expect(stats.classes).toBe(4);
+    expect(load(yaml).models[0].entities.map((e) => e.name)).toEqual([
+      'Party', 'Opportunity', 'Contract', 'WonOpportunity'
+    ]);
+  });
+
+  test('a blank node typed as a property is not a property either', () => {
+    const src = `${PREFIXES}
+      ex:A a owl:Class . ex:B a owl:Class .
+      ex:p a owl:ObjectProperty ; rdfs:domain ex:A ; rdfs:range ex:B .
+      [ a owl:ObjectProperty ; owl:inverseOf ex:p ] .
+      [ a owl:DatatypeProperty ; rdfs:domain ex:A ; rdfs:range xsd:string ] .
+    `;
+    const {yaml, stats} = convertOwlToOsi(src, 'x');
+    expect(stats).toEqual(
+        {classes: 2, datatypeProperties: 0, objectProperties: 1});
+    expect(yaml).not.toMatch(/n3-/);
+  });
+});
+
 
 describe('ai_context enrichment', () => {
   // skos:example on a term -> ai_context.examples.
@@ -1035,18 +1086,40 @@ describe('mapping table rules (labels, comments, skips)', () => {
         {classes: 2, datatypeProperties: 0, objectProperties: 0});
   });
 
-  // Import writes no entity or field for a blank node, and leaves out a
-  // property whose domain or range is an anonymous class.
-  const notRead = 'which import does not read; import leaves out the property.';
+  // Import expands an owl:unionOf domain onto its member classes, writes no
+  // entity or field for a blank node itself, and skips properties whose domain
+  // or range is an unsupported anonymous class expression.
+  test('owl:unionOf domain places a datatype property on each member class', () => {
+    const {yaml, warnings, stats} = convertOwlToOsi(`${PREFIXES}
+      ex:A a owl:Class . ex:B a owl:Class .
+      ex:name a owl:DatatypeProperty ;
+          rdfs:domain [ a owl:Class ; owl:unionOf ( ex:A ex:B ) ] ;
+          rdfs:range xsd:string .`, 'x');
+    expect(warnings).toEqual([]);
+    expect(stats).toEqual({classes: 2, datatypeProperties: 1, objectProperties: 0});
+    const m = load(yaml).models[0];
+    expect(m.entities.map(e => e.fields.map(f => f.name))).toEqual([['name'], ['name']]);
+  });
+
   test.each([
-    ['ex:name a owl:DatatypeProperty ; rdfs:domain [ a owl:Class ; owl:unionOf ( ex:A ex:B ) ] ; rdfs:range xsd:string',
-     [`datatype property 'name' has a union of classes as its domain, ${notRead}`]],
+    ['ex:name a owl:DatatypeProperty ; rdfs:domain [ owl:intersectionOf ( ex:A ex:B ) ] ; rdfs:range xsd:string',
+     [
+       `datatype property 'name' has an rdfs:domain that is an owl:intersectionOf; ` +
+           `that domain is skipped (a field goes on a named class, or on each ` +
+           `member of an owl:unionOf of named classes).`,
+       `datatype property 'name' has no rdfs:domain; skipped (a field must belong to a class).`,
+     ]],
     ['ex:owns a owl:ObjectProperty ; rdfs:domain ex:A ; rdfs:range [ owl:intersectionOf ( ex:A ex:B ) ]',
-     [`object property 'owns' has an intersection of classes as its range, ${notRead}`]],
-    ['ex:owns a owl:ObjectProperty ; rdfs:domain [ a owl:Class ; owl:unionOf ( ex:A ex:B ) ] ; rdfs:range [ owl:complementOf ex:A ]',
-     [`object property 'owns' has a union of classes as its domain and an ` +
-      `anonymous class as its range, ${notRead}`]],
-    ['ex:A owl:equivalentClass [ a owl:Class ; owl:unionOf ( ex:A ex:B ) ]', []],
+     [
+       `object property 'owns' has an rdfs:range that is an owl:intersectionOf; that range is skipped.`,
+       expect.stringContaining(`object property 'owns' is missing an rdfs:domain or rdfs:range; skipped`),
+     ]],
+    ['ex:owns a owl:ObjectProperty ; rdfs:domain [ owl:complementOf ex:A ] ; rdfs:range [ owl:complementOf ex:B ]',
+     [
+       `object property 'owns' has an rdfs:domain that is an owl:complementOf; that domain is skipped.`,
+       `object property 'owns' has an rdfs:range that is an owl:complementOf; that range is skipped.`,
+       expect.stringContaining(`object property 'owns' is missing an rdfs:domain or rdfs:range; skipped`),
+     ]],
     ['[ a owl:DatatypeProperty ; rdfs:domain ex:A ]', []],
   ])('%s imports only A and B', (triples, expected) => {
     const {warnings, stats} = convertOwlToOsi(`${PREFIXES}
@@ -1095,20 +1168,113 @@ describe('mapping table rules (labels, comments, skips)', () => {
 // The carriage fixture exercises every non-native OWL construct. The importer
 // is import-only: it maps the native constructs and DROPS the rest, so the
 // fixture's golden shows only native mappings, with no custom_extensions
-// carrier anywhere.
+// carrier anywhere. owl:oneOf and owl:propertyChainAxiom now map natively
+// (vocabulary members, K3; a `via` chain, K2).
 describe('the carriage fixture imports only its native constructs', () => {
   test('produces exactly the documented OSI (golden)', () => {
     const {yaml, warnings, stats} =
         convertOwlToOsi(readFixture('carriage.owl.ttl'), 'carriage');
     expect(yaml).toEqual(readFixture('carriage.osi.golden.yaml'));
-    // Dropping a non-native construct is never a warning. Each object
-    // property runs from Person to itself, so it is not imported.
-    expect(warnings).toEqual(Array(3).fill(expect.stringContaining('itself')));
-    expect(stats).toEqual({classes: 3, datatypeProperties: 3, objectProperties: 0});
+    // Dropping a non-native construct is never a warning; the one warning is
+    // about the imported chain, whose second step is an abstract
+    // superproperty.
+    expect(warnings).toEqual([
+      `relationship 'uncleOf': via [ancestorOf, relatedTo]: step 'relatedTo' ` +
+          `names abstract relationship 'relatedTo', which has no edges`,
+    ]);
+    // ancestorOf's owl:inverseOf ex:descendantOf maps to `inverse:` (counted).
+    expect(stats).toEqual({
+      classes: 3,
+      datatypeProperties: 3,
+      objectProperties: 4,
+      vocabularies: 1,
+      derivedRelationships: 1,
+    });
     // Stays schema-valid and loadable (a logical model, under bindingOptional).
     expect(() => load(yaml)).not.toThrow();
     // No custom_extensions carrier anywhere in the output.
     expect(yaml).not.toContain('custom_extensions');
+  });
+});
+
+
+// owl:inverseOf -> the relationship `inverse` key: an inverse pair is ONE
+// edge read two ways, so it becomes one relationship naming the reverse
+// reading, never two relationships (see planInverseFolds in to_ir.ts).
+describe('owl:inverseOf folds into a relationship inverse', () => {
+  const ttl = readFixture('inverse.owl.ttl');
+
+  test('produces exactly the documented OSI (golden)', () => {
+    const {yaml} = convertOwlToOsi(ttl, 'inverse');
+    expect(yaml).toEqual(readFixture('inverse.osi.golden.yaml'));
+    expect(() => load(yaml)).not.toThrow();
+  });
+
+  test('each fold rule, and the one mismatched pair warned', () => {
+    const {warnings, stats} = convertOwlToOsi(ttl, 'inverse');
+    const rels = load(convertOwlToOsi(ttl, 'inverse').yaml).models[0]
+                     .relationships;
+    const byName = new Map(rels.map(r => [r.name, r]));
+    // An end-less inverse folds into the side with ends.
+    expect(byName.get('contractFor')!.inverse).toBe('governedBy');
+    expect(byName.has('governedBy')).toBe(false);
+    // Both declare mirrored ends: the stating side folds into its referent.
+    expect(byName.get('hasBuyer')!.inverse).toBe('hasOpportunity');
+    expect(byName.has('hasOpportunity')).toBe(false);
+    // An undeclared in-namespace referent is the inverse name as-is.
+    expect(byName.get('delivers')!.inverse).toBe('deliveredBy');
+    // Ends that do not mirror: both kept, no inverse, one warning.
+    expect(byName.get('worksFor')!.inverse).toBeUndefined();
+    expect(byName.get('employs')!.inverse).toBeUndefined();
+    expect(warnings).toHaveLength(1);
+    expect(warnings[0]).toMatch(/'employs' and 'worksFor'.*do not mirror/);
+    // 5 relationships + 3 inverses attached.
+    expect(stats.objectProperties).toBe(8);
+  });
+
+  test('an inverse whose forward edge was skipped is dropped with it', () => {
+    const {yaml, warnings} = convertOwlToOsi(
+        `${PREFIXES}
+      ex:A a owl:Class .
+      ex:fwd a owl:ObjectProperty ; rdfs:domain ex:A .
+      ex:back a owl:ObjectProperty ; owl:inverseOf ex:fwd .`,
+        'x');
+    expect(load(yaml).models[0].relationships).toEqual([]);
+    expect(warnings.join('\n')).toMatch(/'fwd' is missing an rdfs:domain/);
+    expect(warnings.join('\n')).toMatch(/'back' is owl:inverseOf 'fwd'.*dropped/);
+  });
+
+  test('an inverse name clashing with a class is dropped, warned', () => {
+    const rel = convertOwlToOsi(
+        `${PREFIXES}
+      ex:A a owl:Class . ex:B a owl:Class .
+      ex:fwd a owl:ObjectProperty ; rdfs:domain ex:A ; rdfs:range ex:B ;
+          owl:inverseOf ex:b .`,
+        'x');
+    expect(rel.warnings.join('\n')).toMatch(/'b'.*collides/);
+    expect(load(rel.yaml).models[0].relationships[0].inverse).toBeUndefined();
+  });
+
+  test('an external referent is ignored, warned', () => {
+    const {yaml, warnings} = convertOwlToOsi(
+        `${PREFIXES}
+      ex:A a owl:Class . ex:B a owl:Class .
+      ex:fwd a owl:ObjectProperty ; rdfs:domain ex:A ; rdfs:range ex:B ;
+          owl:inverseOf foaf:knows .`,
+        'x');
+    expect(warnings.join('\n')).toMatch(/outside this ontology's namespace/);
+    expect(load(yaml).models[0].relationships[0].inverse).toBeUndefined();
+  });
+
+  test('extra owl:inverseOf statements: first wins, rest warned', () => {
+    const {yaml, warnings} = convertOwlToOsi(
+        `${PREFIXES}
+      ex:A a owl:Class . ex:B a owl:Class .
+      ex:fwd a owl:ObjectProperty ; rdfs:domain ex:A ; rdfs:range ex:B ;
+          owl:inverseOf ex:back1, ex:back2 .`,
+        'x');
+    expect(warnings.join('\n')).toMatch(/more than one property/);
+    expect(load(yaml).models[0].relationships[0].inverse).toBe('back1');
   });
 });
 
@@ -1147,7 +1313,8 @@ describe('non-native OWL constructs are dropped (import-only)', () => {
   });
 
   test('relationship-level constructs are dropped from the relationship', () => {
-    // inverseOf, characteristics, subPropertyOf, propertyDisjointWith.
+    // Characteristics, subPropertyOf, propertyDisjointWith. (owl:inverseOf is
+    // NOT dropped: it maps to the native `inverse` key.)
     const ttl = `${PREFIXES}
       ex:A a owl:Class . ex:B a owl:Class .
       ex:rel a owl:ObjectProperty, owl:SymmetricProperty, owl:TransitiveProperty ;
@@ -1156,6 +1323,7 @@ describe('non-native OWL constructs are dropped (import-only)', () => {
           owl:propertyDisjointWith ex:other .`;
     const rel = loadOwl(ttl).relationships[0];
     expect(rel.customExtensions).toBeUndefined();
+    expect(rel.inverse).toBe('invRel');
   });
 
   test('set-level axioms are dropped from the model', () => {
@@ -1221,6 +1389,84 @@ describe('the owl import handler wires --compact through to the serializer', () 
   });
 });
 
+
+describe('rdfs:subPropertyOf maps to relationship inheritance', () => {
+  const ttl = readFixture('subproperty.owl.ttl');
+
+  test('produces exactly the documented OSI (golden)', () => {
+    const {yaml} = convertOwlToOsi(ttl, 'subproperty');
+    expect(yaml).toEqual(readFixture('subproperty.osi.golden.yaml'));
+  });
+
+  test('a subproperty extends its superproperty; the superproperty is abstract',
+       () => {
+         const model = load(convertOwlToOsi(ttl, 'subproperty').yaml).models[0];
+         const byName =
+             Object.fromEntries(model.relationships.map(r => [r.name, r]));
+         expect(byName['hasBuyer'].extends).toEqual(['hasCounterparty']);
+         expect(byName['hasPayer'].extends).toEqual(['hasCounterparty']);
+         expect(byName['hasCounterparty'].abstract).toBe(true);
+         // A leaf subproperty is concrete (an edge of its own).
+         expect(byName['hasBuyer'].abstract).toBeUndefined();
+       });
+
+  test(
+      'a missing superproperty end is inferred as the nearest common ' +
+          'superclass of its subproperties\' ends',
+      () => {
+        const {yaml, warnings} = convertOwlToOsi(ttl, 'subproperty');
+        const model = load(yaml).models[0];
+        const territory =
+            model.relationships.find(r => r.name === 'belongsToTerritory')!;
+        // inRegion's MarketUnit and inMarket's Opportunity meet at
+        // BusinessObject; the declared range is kept as-is.
+        expect(territory.source.entity).toBe('BusinessObject');
+        expect(territory.destination.entity).toBe('OrgUnit');
+        expect(territory.abstract).toBe(true);
+        expect(warnings).toContain(
+            `object property 'belongsToTerritory' declares no rdfs:domain; ` +
+            `inferred 'BusinessObject' (the nearest common superclass of its ` +
+            `subproperties' endpoints).`);
+      });
+
+  test(
+      'with no common superclass the superproperty is skipped and its ' +
+          'subproperties drop the dangling extends',
+      () => {
+        const {yaml, warnings} = convertOwlToOsi(ttl, 'subproperty');
+        const model = load(yaml).models[0];
+        const names = model.relationships.map(r => r.name);
+        expect(names).not.toContain('touches');
+        expect(names).toContain('partyTouches');
+        expect(names).toContain('dealTouches');
+        const party = model.relationships.find(r => r.name === 'partyTouches')!;
+        expect(party.extends).toBeUndefined();
+        expect(warnings.some(
+                   w => w.includes(`'touches' is missing`) &&
+                       w.includes('share no common superclass')))
+            .toBe(true);
+        expect(warnings.some(
+                   w => w.includes(`'partyTouches' declares rdfs:subPropertyOf`) &&
+                       w.includes('dropped')))
+            .toBe(true);
+      });
+
+  test('the imported hierarchy reloads with no relationship warnings', () => {
+    // Each sub-relationship's endpoints are its parent's or subtypes of them,
+    // so the loader's endpoint-compatibility lint stays quiet.
+    const {warnings} = load(convertOwlToOsi(ttl, 'subproperty').yaml);
+    expect(warnings.filter(w => w.startsWith('relationship'))).toEqual([]);
+  });
+
+  test('a superproperty outside the ontology is ignored', () => {
+    const model = loadOwl(`${PREFIXES}
+      ex:A a owl:Class . ex:B a owl:Class .
+      ex:knowsB a owl:ObjectProperty ; rdfs:subPropertyOf foaf:knows ;
+        rdfs:domain ex:A ; rdfs:range ex:B .`);
+    expect(model.relationships[0].extends).toBeUndefined();
+    expect(model.relationships[0].abstract).toBeUndefined();
+  });
+});
 
 describe('the owl import handler writes only a model that loads', () => {
   // The model name comes from the file name and the other names from the
@@ -1292,5 +1538,76 @@ describe('the owl import handler writes into the workspace without --out', () =>
       mock.restore();
       fs.rmSync(dir, {recursive: true, force: true});
     }
+  });
+});
+
+describe('case-insensitive collisions, identifier sanitization, and edge cases', () => {
+  test('sanitizes invalid IN_SQL local names and deduplicates case-insensitively so output loads', () => {
+    const ttl = `${PREFIXES}
+      @prefix other: <http://example.com/other#> .
+      ex:line-item a owl:Class ; owl:hasKey ( ex:item-id ) .
+      other:Line_Item a owl:Class .
+      ex:Order a owl:Class ; owl:hasKey ( ex:orderId ) .
+      ex:item-id a owl:DatatypeProperty ; rdfs:domain ex:line-item ; rdfs:range xsd:string .
+      other:ITEM_ID a owl:DatatypeProperty ; rdfs:domain ex:line-item ; rdfs:range xsd:string .
+      ex:orderId a owl:DatatypeProperty ; rdfs:domain ex:Order ; rdfs:range xsd:string .
+      ex:belongs-to a owl:ObjectProperty ; rdfs:domain ex:line-item ; rdfs:range ex:Order .
+      other:BELONGS_TO a owl:ObjectProperty ; rdfs:domain ex:line-item ; rdfs:range ex:Order .
+    `;
+    const {yaml, warnings} = convertOwlToOsi(ttl, 'shop');
+    const model = load(yaml).models[0];
+    expect(model.entities.map(e => e.name)).toEqual(['line_item', 'Order']);
+    expect(model.entities[0].fields.map(f => f.name)).toEqual(['item_id']);
+    expect(model.entities[0].keys).toEqual(['item_id']);
+    expect(model.relationships.map(r => r.name)).toEqual(['belongs_to']);
+    expect(warnings.some(w => w.includes('line-item'))).toBe(true);
+    expect(warnings.some(w => w.includes('ignoring case'))).toBe(true);
+  });
+
+  test('subclass maxCardinality 1 does not suppress superclass FunctionalProperty', () => {
+    const ttl = `${PREFIXES}
+      ex:Order a owl:Class ; owl:hasKey ( ex:orderId ) .
+      ex:BigOrder a owl:Class ; rdfs:subClassOf ex:Order ;
+          rdfs:subClassOf [ a owl:Restriction ; owl:onProperty ex:placedBy ;
+              owl:maxCardinality "1"^^xsd:nonNegativeInteger ] .
+      ex:Customer a owl:Class ; owl:hasKey ( ex:custId ) .
+      ex:orderId a owl:DatatypeProperty ; rdfs:domain ex:Order ; rdfs:range xsd:string .
+      ex:custId a owl:DatatypeProperty ; rdfs:domain ex:Customer ; rdfs:range xsd:string .
+      ex:placedBy a owl:ObjectProperty , owl:FunctionalProperty ;
+          rdfs:domain ex:Order ; rdfs:range ex:Customer .
+    `;
+    const {model} = convertOwlToOsi(ttl, 'shop');
+    const names = (model.constraints ?? []).map(c => c.name);
+    expect(names).toContain('BigOrder_placedBy_max_1');
+    expect(names).toContain('Order_placedBy_functional');
+  });
+
+  test('empty numeric cardinality literal is ignored rather than parsed as 0', () => {
+    const ttl = `${PREFIXES}
+      ex:Order a owl:Class ;
+          rdfs:subClassOf [ a owl:Restriction ; owl:onProperty ex:total ;
+              owl:maxCardinality ""^^xsd:nonNegativeInteger ] .
+      ex:total a owl:DatatypeProperty ; rdfs:domain ex:Order ; rdfs:range xsd:decimal .
+    `;
+    const {model} = convertOwlToOsi(ttl, 'shop');
+    expect(model.constraints ?? []).toEqual([]);
+  });
+
+  test('skos:related targeting a ConceptScheme never emits a category ID in term.related', () => {
+    const ttl = `${PREFIXES}
+      @prefix skos: <http://www.w3.org/2004/02/skos/core#> .
+      ex:Order a owl:Class .
+      ex:SchemeA a skos:ConceptScheme ; skos:prefLabel "Scheme A" .
+      ex:SchemeB a skos:ConceptScheme ; skos:prefLabel "Scheme B" .
+      ex:Gross a skos:Concept ; skos:inScheme ex:SchemeA ;
+          skos:prefLabel "Gross" ; skos:definition "Gross value." ;
+          skos:related ex:SchemeB , ex:Net .
+      ex:Net a skos:Concept ; skos:inScheme ex:SchemeB ;
+          skos:prefLabel "Net" ; skos:definition "Net value." .
+    `;
+    const {yaml} = convertOwlToOsi(ttl, 'shop');
+    const model = load(yaml).models[0];
+    const gross = model.glossary!.terms.find(t => t.id === 'gross')!;
+    expect(gross.related).toEqual(['net']);
   });
 });

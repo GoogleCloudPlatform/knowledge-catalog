@@ -10,6 +10,8 @@
 import {describe, expect, test} from 'bun:test';
 
 import {generatePropertyGraph} from '../../../src/libts/semantic/bigquery';
+import {convertOwlToOsi} from '../../../src/libts/semantic/converters/owl/convert';
+import {parseOwl} from '../../../src/libts/semantic/converters/owl/parse';
 import {SemanticModel} from '../../../src/libts/semantic/ir';
 import {fromDocument, loadModels} from '../../../src/libts/semantic/loader';
 import {serializeModel} from '../../../src/libts/semantic/osi_converter';
@@ -230,5 +232,62 @@ describe('OSI round-trip', () => {
     expect(e.grain).toBe('one row per opportunity version');
     expect(e.history).toEqual(model().entities[0].history);
     expect(e.fields.find(f => f.name === 'amount')).toMatchObject({unit: 'USD', scale: 1000});
+  });
+});
+
+describe('OWL import', () => {
+  const TTL = `
+    @prefix owl:  <http://www.w3.org/2002/07/owl#> .
+    @prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+    @prefix xsd:  <http://www.w3.org/2001/XMLSchema#> .
+    @prefix qudt: <http://qudt.org/schema/qudt/> .
+    @prefix unit: <http://qudt.org/vocab/unit/> .
+    @prefix ex:   <https://example.org/sales#> .
+
+    qudt:unit a owl:AnnotationProperty .
+    ex:unit a owl:AnnotationProperty .
+    ex:Opportunity a owl:Class ; owl:hasKey ( ex:id ) .
+    ex:id a owl:DatatypeProperty ; rdfs:domain ex:Opportunity ; rdfs:range xsd:string .
+    ex:amount a owl:DatatypeProperty ; rdfs:domain ex:Opportunity ;
+        rdfs:range xsd:decimal ; qudt:unit unit:USD .
+    ex:effort a owl:DatatypeProperty ; rdfs:domain ex:Opportunity ;
+        rdfs:range xsd:decimal ; qudt:hasUnit unit:HR .
+    ex:margin a owl:DatatypeProperty ; rdfs:domain ex:Opportunity ;
+        rdfs:range xsd:decimal ; ex:unit "percent" .
+    ex:unitOfMeasure a owl:AnnotationProperty .
+    ex:USD a owl:NamedIndividual .
+    ex:cost a owl:DatatypeProperty ; rdfs:domain ex:Opportunity ;
+        rdfs:range xsd:decimal ; ex:unitOfMeasure ex:USD .
+    ex:weight a owl:DatatypeProperty ; rdfs:domain ex:Opportunity ;
+        rdfs:range xsd:decimal ; <https://schema.org/unitCode> "KGM" .
+  `;
+
+  test('the parser reads qudt:unit, qudt:hasUnit and a plain unit annotation', () => {
+    const owl = parseOwl(TTL);
+    const unitOf = (n: string) =>
+        owl.datatypeProperties.find(p => p.localName === n)!.unit;
+    expect(unitOf('amount')).toBe('USD');
+    expect(unitOf('effort')).toBe('HR');
+    expect(unitOf('margin')).toBe('percent');
+    expect(unitOf('id')).toBeUndefined();
+  });
+
+  test('the parser also reads unitOfMeasure and schema:unitCode', () => {
+    const owl = parseOwl(TTL);
+    const unitOf = (n: string) =>
+        owl.datatypeProperties.find(p => p.localName === n)!.unit;
+    expect(unitOf('cost')).toBe('USD');
+    expect(unitOf('weight')).toBe('KGM');
+  });
+
+  test('the unit maps to fields[].unit and reloads', () => {
+    const r = convertOwlToOsi(TTL, 'sales');
+    expect(r.yaml).toContain('unit: USD');
+    const m = loadModels(r.yaml, {bindingOptional: true}).models[0];
+    const fields = m.entities.find(e => e.name === 'Opportunity')!.fields;
+    expect(fields.find(f => f.name === 'amount')!.unit).toBe('USD');
+    expect(fields.find(f => f.name === 'effort')!.unit).toBe('HR');
+    expect(fields.find(f => f.name === 'margin')!.unit).toBe('percent');
+    expect(fields.find(f => f.name === 'id')!.unit).toBeUndefined();
   });
 });
