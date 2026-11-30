@@ -679,7 +679,8 @@ export function inlineDialectProblems(
 export function placementProblems(
     model: SemanticModel, document: string,
     alreadyFlagged: ReadonlySet<string>,
-    hint: (metric: Metric) => string = () => ''): ExpressionProblem[] {
+    hint: (metric: Metric) => string = () => '',
+    allowMultiEntity?: ReadonlySet<string>): ExpressionProblem[] {
   const problems: ExpressionProblem[] = [];
   const entityNames = (model.entities ?? []).map(e => e.name);
   for (const metric of model.metrics ?? []) {
@@ -699,6 +700,7 @@ export function placementProblems(
     const placed =
         measureEntities(bqText ?? '', entityNames, metric.entity);
     if (placed.length > 1) {
+      if (allowMultiEntity?.has(metric.name)) continue;
       problems.push({item, problem:
           `${prefix} targets a BigQuery graph and its BigQuery SQL reads ` +
           `several entities (${placed.join(', ')}); a BigQuery measure ` +

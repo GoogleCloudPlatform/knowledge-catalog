@@ -26,6 +26,8 @@ import {GraphElement} from './graph_ddl';
 import {checkHydration, isDerivedEntity} from './hydration';
 import {Action, ActionParameter, Constraint, coversKey, DATA_TYPES, Entity, Executor, expressionForDialect, Field, FIELD_DEFINITION_KEYS, isFieldBound, matchesKey, Metric, ProfileSpec, SemanticModel, SQL_EXECUTOR_VERBS} from './ir';
 import {databaseOf, entityWord, HALF_BOUND_JOIN_PROBLEM, joinLengthProblem, listed, LoadedModel, plural, SemanticModelError, undefinedEndpointProblem} from './loader';
+import {findAggregateCalls} from './metric_composition';
+import {planMetricGraphs} from './metric_slices';
 import {MAX_BIGQUERY_DESCRIPTION, MAX_BIGQUERY_EXTENSION_VALUE, MAX_BIGQUERY_SYNONYM_COUNT, MAX_BIGQUERY_SYNONYM_LENGTH, MAX_ENTRY_DESCRIPTION, NameKind, nameProblem} from './names';
 import {bindScalar, storeCodeFor, storeMessage} from './parameters';
 import {DeclaredConcept, declaredConceptFields, InheritanceError, resolveInheritance} from './resolve_inheritance';
@@ -69,8 +71,10 @@ export function validatePushRequirements(
       warnings?: string[];
       load?: DialectLoad;
       transpileOutcomes?: TranspileOutcomes;
+      metricGraphs?: boolean;
     } = {}): string[] {
   const errors: string[] = [];
+  const metricGraphs = opts.metricGraphs !== false;
   for (const {document, model} of models) {
     errors.push(...nameAndDescriptionErrors(model, document));
     const deployInfo = googleDeploymentTargets(model);
@@ -160,7 +164,8 @@ export function validatePushRequirements(
         flaggedMetrics, opts.load));
     if (deployInfo.bigQuery.length > 0) {
       errors.push(...measurePlacementErrors(
-          model, document, flaggedMetrics, opts.transpileOutcomes));
+          model, document, flaggedMetrics, opts.transpileOutcomes,
+          metricGraphs));
     }
 
     // An action reaches Knowledge Catalog only, so its checks are
@@ -267,7 +272,9 @@ function nameAndDescriptionErrors(
 // profile it names in `model.profiles` or the model file's own bindings, and
 // returns one message per problem, naming every deployment it applies to.
 export function validateDeployments(
-    model: SemanticModel, document: string, load: DialectLoad): string[] {
+    model: SemanticModel, document: string, load: DialectLoad,
+    opts: {metricGraphs?: boolean} = {}): string[] {
+  const metricGraphs = opts.metricGraphs !== false;
   // The deployments each problem applies to, keyed by the text that follows
   // their names in the message.
   const problems = new Map<string, string[]>();
@@ -411,7 +418,7 @@ export function validateDeployments(
     }
     const key = named?.name ?? DEFAULT_PROFILE;
     const found = bigQueryProblems.get(key) ??
-        bigQueryGraphProblems(bound.model, referenced);
+        bigQueryGraphProblems(bound.model, referenced, metricGraphs);
     bigQueryProblems.set(key, found);
     for (const p of found) add(d.name, p);
   }
@@ -437,6 +444,46 @@ function profiled(
   }
 }
 
+// Rewrites single-argument non-DISTINCT `COUNTIF(cond)` calls in `sql` to
+// `COUNT(IF(cond, 1, NULL))` -- the lowering `metric_composition` performs on
+// metric slice graphs -- or returns undefined when `sql` has none.
+function countIfRewritten(sql: string): string|undefined {
+  const found = findAggregateCalls(sql);
+  if ('error' in found) return undefined;
+  const targets =
+      found.calls.filter(c => c.fn === 'COUNTIF' && !c.distinct && !!c.operand);
+  if (!targets.length) return undefined;
+  let out = '';
+  let last = 0;
+  for (const call of targets) {
+    out += sql.slice(last, call.start) +
+        `COUNT(IF(${call.operand}, 1, NULL))`;
+    last = call.end;
+  }
+  return out + sql.slice(last);
+}
+
+// Names of metrics in `model` that `planMetricGraphs` places onto a BigQuery
+// graph (either the main graph or a generated metric slice graph).
+function sliceableMetricNames(model: SemanticModel): Set<string> {
+  const defaulted = withDefaultBindings(model);
+  const normalized: SemanticModel = {
+    ...defaulted,
+    metrics: (defaulted.metrics ?? []).map(m => {
+      const bq = expressionForDialect(m, 'BIGQUERY');
+      return bq !== undefined && bq !== m.expression ? {...m, expression: bq} :
+                                                       m;
+    }),
+  };
+  const plan = planMetricGraphs(
+      normalized, {project: 'p', dataset: 'd', graphName: 'g'});
+  const out = new Set<string>();
+  for (const [name, placement] of plan.placements) {
+    if (placement.kind === 'graph') out.add(name);
+  }
+  return out;
+}
+
 // What the BigQuery graph of `model`, the model a deployment's bindings give,
 // cannot hold, each as the end of a sentence about the deployment: each metric
 // that cannot be a measure, the OPTIONS kcmd writes (see
@@ -444,13 +491,20 @@ function profiled(
 // function without its project (see bigQueryFunctionProblems). Leaves out each
 // metric in `referenced`, which the reference rules report.
 function bigQueryGraphProblems(
-    model: SemanticModel, referenced: ReadonlySet<string>): string[] {
+    model: SemanticModel, referenced: ReadonlySet<string>,
+    metricGraphs = true): string[] {
   const problems: string[] = [];
+  let sliceable: Set<string>|undefined;
+  const isSliceable = (name: string) => {
+    sliceable ??= sliceableMetricNames(model);
+    return sliceable.has(name);
+  };
   // The operands of the aggregates of each metric that becomes a measure, by
   // metric.
   const operands = new Map<string, string[]>();
   for (const m of model.metrics ?? []) {
-    const read = !referenced.has(m.name) && bigQueryMeasure(model, m);
+    const read = !referenced.has(m.name) &&
+        bigQueryMeasure(model, m, metricGraphs, isSliceable);
     if (!read) continue;
     if ('problem' in read) {
       problems.push(`targets BigQuery, where metric '${
@@ -468,15 +522,37 @@ function bigQueryGraphProblems(
 // The aggregates of the measure `metric` becomes on `model`'s BigQuery graph,
 // or why it cannot be one (see measureAggregates), or undefined when another
 // check reports it. Leaves out a metric that measurePlacementErrors or the
-// inheritance rules report: one that reads several entities or none, or one
-// on an abstract or extended entity. An entity with no primary_key is the
-// entity key check's to report, so a metric on one is read all the same.
-function bigQueryMeasure(model: SemanticModel, metric: Metric):
+// inheritance rules report: one that reads several entities (unless
+// `metricGraphs` places it on a slice graph) or none, or one on an abstract or
+// extended entity. An entity with no primary_key is the entity key check's to
+// report, so a metric on one is read all the same.
+function bigQueryMeasure(
+    model: SemanticModel, metric: Metric, metricGraphs = true,
+    isSliceable?: (name: string) => boolean):
     ReturnType<typeof measureAggregates>|undefined {
   const text = expressionForDialect(metric, 'BIGQUERY');
   if (text === undefined) return undefined;
   const placed = measureEntities(
       text, (model.entities ?? []).map(e => e.name), metric.entity);
+  if (placed.length > 1) {
+    if (!metricGraphs ||
+        !(isSliceable ? isSliceable(metric.name) :
+                        sliceableMetricNames(model).has(metric.name))) {
+      return undefined;
+    }
+    const found = findAggregateCalls(text);
+    if ('error' in found || !found.calls.length) return undefined;
+    let outer = '';
+    let last = 0;
+    for (const c of found.calls) {
+      outer += text.slice(last, c.start) + 'COUNT(*)';
+      last = c.end;
+    }
+    outer += text.slice(last);
+    const outerRead = measureAggregates(outer, 'BIGQUERY');
+    if ('problem' in outerRead) return outerRead;
+    return {aggregates: found.calls};
+  }
   if (placed.length !== 1 ||
       !graphNodeEntities(model).some(e => e.name === placed[0])) {
     return undefined;
@@ -484,21 +560,40 @@ function bigQueryMeasure(model: SemanticModel, metric: Metric):
   // Read as the generator reads it (see bigquery.ts placeMetric).
   const {text: written} = standInQualified(text, placed[0]);
   if (!columnsForSource(written, 'BIGQUERY')) return undefined;
-  return measureAggregates(written, 'BIGQUERY');
+  const read = measureAggregates(written, 'BIGQUERY');
+  if (!('problem' in read)) return read;
+  if (metricGraphs) {
+    const rewritten = countIfRewritten(written);
+    if (rewritten !== undefined) {
+      return measureAggregates(rewritten, 'BIGQUERY');
+    }
+  }
+  return read;
 }
 
 // The BigQuery graph's rules for placing each metric of `model` as a measure
 // (see placementProblems), one message per metric that breaks them, skipping
 // each one in `alreadyFlagged`, which validateExpressionReferences has
-// reported.
+// reported. When `metricGraphs` is enabled, a composite metric whose
+// single-entity aggregates span a many-to-one slice tree is placed on that
+// fact's metric graph instead (see metric_slices.ts).
 function measurePlacementErrors(
     model: SemanticModel, document: string,
     alreadyFlagged: ReadonlySet<string>,
-    outcomes?: TranspileOutcomes): string[] {
-  return placementProblems(model, document, alreadyFlagged, metric => {
-           const advice = transpileAdvice(model, document, metric, outcomes);
-           return advice ? `, or ${advice}` : '';
-         }).map(p => p.problem);
+    outcomes?: TranspileOutcomes, metricGraphs = true): string[] {
+  const allowMultiEntity = metricGraphs &&
+          (model.metrics ?? []).some(m => !alreadyFlagged.has(m.name)) ?
+      sliceableMetricNames(model) :
+      undefined;
+  return placementProblems(
+             model, document, alreadyFlagged,
+             metric => {
+               const advice =
+                   transpileAdvice(model, document, metric, outcomes);
+               return advice ? `, or ${advice}` : '';
+             },
+             allowMultiEntity)
+      .map(p => p.problem);
 }
 
 // Checks that the model file's tables are all in one database, as a profile's
@@ -2263,6 +2358,7 @@ export interface LocalCheckScope {
   profileDocs: ProfileFiles;
   declaredBy: DeclaredProfiles;
   load: DialectLoad;
+  metricGraphs?: boolean;
 }
 
 // One selected deployment, its message prefix, the model it deploys and what
@@ -2309,7 +2405,8 @@ export function withProfileFiles(base: LoadedModel, profileDocs: ProfileFiles):
 export async function localChecks(
     scope: LocalCheckScope, warn: (w: string) => void, selected?: string[]):
     Promise<{plans: DeploymentPlan[]}|{errors: LocalCheckError[]}> {
-  const {docs, loaded, models, profileDocs, declaredBy, load} = scope;
+  const {docs, loaded, models, profileDocs, declaredBy, load, metricGraphs} =
+      scope;
   const stop = (errors: LocalCheckError[]) => ({errors});
   const ofModel = (document: string, ...errors: string[]) =>
       errors.map(error => ({error, document}));
@@ -2355,7 +2452,7 @@ export async function localChecks(
               ...model,
               deployments: model.deployments!.filter(
                   d => (d.profile ?? DEFAULT_PROFILE) === profile),
-            }, document, load))));
+            }, document, load, {metricGraphs}))));
     const doc = docs.find(d => d.name === document)!;
     const declared = declaredBy(doc);
     const named = declared.some(p => p.name.toLowerCase() !== DEFAULT_PROFILE);
@@ -2385,7 +2482,7 @@ export async function localChecks(
         m.document,
         ...validatePushRequirements(
             [{...m, model: {...m.model, deployments: inlineAlloyDb}}],
-            {warnings: kcWarnings, load}));
+            {warnings: kcWarnings, load, metricGraphs}));
   });
   for (const w of [...profileWarnings, ...kcWarnings]) warn(w);
   if (profileErrors.length || kcErrors.length) {
@@ -2431,7 +2528,7 @@ export async function localChecks(
       const isChosen = chosen.includes(deployment);
       const plan = await deploymentPlan(
           base, profileDocs(base.document), deployment, load,
-          isChosen ? warn : () => {});
+          isChosen ? warn : () => {}, metricGraphs);
       if ('errors' in plan) {
         return stop(
             ofProfile(base.document, deployment.profile, ...plan.errors));
@@ -2449,7 +2546,8 @@ export async function localChecks(
 async function deploymentPlan(
     base: LoadedModel, files: ReturnType<ProfileFiles>,
     deployment: ResolvedDeployment, load: DialectLoad,
-    warn: (w: string) => void): Promise<DeploymentPlan|{errors: string[]}> {
+    warn: (w: string) => void,
+    metricGraphs?: boolean): Promise<DeploymentPlan|{errors: string[]}> {
   const {document, model} = base;
   const at = `[${document}] deployment '${deployment.name}'`;
   const fail = (...errors: string[]) => ({errors});
@@ -2505,6 +2603,7 @@ async function deploymentPlan(
       transpileOutcomes: outcome === undefined ?
           undefined :
           new Map([[narrowed.document, outcome]]),
+      metricGraphs,
     }),
   ];
   if (errors.length) return {errors};
@@ -2513,7 +2612,7 @@ async function deploymentPlan(
       undefined :
       await generateOffline(
           deployment.engine === 'bigquery' ? deployBigQuery : deploySpanner,
-          [narrowed]);
+          [narrowed], metricGraphs);
   if (typeof generated === 'string') return fail(`${at}: ${generated}`);
   for (const w of warnings) {
     warn(`profile '${deployment.profile}': [${document}] ${w}`);
@@ -2563,9 +2662,13 @@ const NO_SERVICE = new ApiContext('', '', '');
 // cannot be generated.
 async function generateOffline(
     deployLeg: typeof deployBigQuery,
-    models: LoadedModel[]): Promise<DeployResult|string> {
+    models: LoadedModel[],
+    metricGraphs?: boolean): Promise<DeployResult|string> {
   try {
-    const result = await deployLeg(models, NO_SERVICE, {validateOnly: true});
+    const result = await deployLeg(models, NO_SERVICE, {
+      validateOnly: true,
+      ...(metricGraphs === false ? {metricGraphs: false} : {}),
+    });
     if (result.success) return result;
     return result.details ?? 'the graph could not be generated';
   } catch (err: any) {

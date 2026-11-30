@@ -25,6 +25,7 @@ import {generatePropertyGraph} from './bigquery';
 import {ConstraintRates, measureConstraintRates} from './constraint_enforcement';
 import {BigQueryGraphTarget, bigQueryGraphTargets, BQ_GRAPH_FORM, googleDeploymentTargets} from './deployment_target';
 import {LoadedModel} from './loader';
+import {describeMetricGraphPlan, planMetricGraphs} from './metric_slices';
 import {lowerNodeViews, orderGeneratedViews} from './node_views';
 
 export {bigQueryGraphTargets, googleDeploymentTargets};
@@ -33,6 +34,11 @@ export type {BigQueryGraphTarget};
 
 export interface DeployOptions {
   validateOnly?: boolean;
+  // Also deploy, next to each main graph, the GRAPH_EXPAND-ready metric graphs
+  // (one per fact entity) and the SQL views that metrics no graph can hold
+  // fall back to -- see metric_slices.ts (K6, a proposed enhancement). On
+  // unless explicitly false (`kcmd push --no-metric-graphs`).
+  metricGraphs?: boolean;
   // Read each bound entity through a generated node view (hydration; see
   // node_views.ts). On unless explicitly false -- a test / escape hatch; an
   // author opts one entity out with `mode: direct`.
@@ -56,16 +62,22 @@ export interface DeployResult {
   details?: string;
   // Generated DDL, one entry per target (each prefixed with a `-- <uri>`
   // comment), in deploy order. Populated even for validateOnly, where nothing
-  // is executed, so the caller can print or inspect it.
+  // is executed, so the caller can print or inspect it. A target's metric
+  // graphs and fallback views follow its main graph.
   ddl: string[];
   // Loader and generator warnings collected across all documents.
   warnings: string[];
-  // Number of graphs actually executed against BigQuery (0 for validateOnly).
+  // Number of graphs actually executed against BigQuery (0 for validateOnly),
+  // metric graphs included.
   deployed: number;
+  // One line per metric graph / fallback view planned next to a main graph
+  // (and per main graph that serves GRAPH_EXPAND itself), for the CLI to
+  // print. Filled under validateOnly too. Absent = none.
+  metricGraphs?: string[];
   // One line per node view (and resolved-edge view) generated ahead of a
   // graph, naming the entity and its hydration. Filled under validateOnly.
   nodeViews?: string[];
-  // Number of generated views actually created (0 for validateOnly).
+  // Number of generated / fallback views actually created (0 for validateOnly).
   views?: number;
   // Per model name, the measured constraint rates of its first target's
   // enforcing node views (with measureConstraints; never under validateOnly).
@@ -201,14 +213,23 @@ export async function deployBigQuery(
   const bigQuery = new BigQueryClient(ctx);
   const ddl: string[] = [];
   const warnings: string[] = [];
+  const metricGraphs: string[] = [];
   const nodeViews: string[] = [];
   const constraintRates = new Map<string, ConstraintRates>();
   let deployed = 0;
   let views = 0;
   let modelsSeen = 0;
 
-  const fail = (details: string): DeployResult =>
-      ({success: false, details, ddl, warnings, deployed, nodeViews, views});
+  const fail = (details: string): DeployResult => ({
+    success: false,
+    details,
+    ddl,
+    warnings,
+    deployed,
+    metricGraphs,
+    nodeViews,
+    views,
+  });
 
   // These are CREATE OR REPLACE statements executed one at a time, so any
   // graphs (and views) already deployed in this run have mutated production
@@ -291,6 +312,23 @@ export async function deployBigQuery(
       ddl.push(`-- ${target.uri}\n${
           generatedViews.map(v => `${v.ddl};\n\n`).join('')}${gen.ddl}`);
 
+      // The metric graphs and fallback views that go next to this graph (see
+      // metric_slices.ts). Planned under validateOnly too, so a dry run shows
+      // exactly what a real push would create.
+      const plan = options.metricGraphs === false ?
+          undefined :
+          planMetricGraphs(graphModel, {
+            project: target.project,
+            dataset: target.dataset,
+            graphName: target.graphName,
+          });
+      for (const w of plan?.warnings ?? []) warnings.push(`${tag} ${w}`);
+      for (const line of plan ? describeMetricGraphPlan(plan) : []) {
+        metricGraphs.push(`${tag} ${line}`);
+      }
+      for (const s of plan?.slices ?? []) ddl.push(`-- ${s.uri}\n${s.ddl}`);
+      for (const v of plan?.views ?? []) ddl.push(`-- ${v.uri}\n${v.sql}`);
+
       if (options.validateOnly) {
         continue;
       }
@@ -331,6 +369,23 @@ export async function deployBigQuery(
 
       deployed++;
 
+      for (const s of plan?.slices ?? []) {
+        const done = await run(s.ddl);
+        if (!done.ok) {
+          return fail(`Failed to deploy metric graph '${s.graphName}': ${
+              done.error}${partial()}`);
+        }
+        deployed++;
+      }
+      for (const v of plan?.views ?? []) {
+        const done = await run(v.sql);
+        if (!done.ok) {
+          return fail(`Failed to create metric view '${v.viewName}': ${
+              done.error}${partial()}`);
+        }
+        views++;
+      }
+
       // How often each enforced rule breaks, for the catalog's Constraints:
       // paragraphs. Read-only, and never fatal: an unmeasured rate is left out.
       if (options.measureConstraints && lowering.enforcement.size &&
@@ -357,7 +412,15 @@ export async function deployBigQuery(
   if (!modelsSeen) {
     if (options.validateOnly) {
       warnings.push('No semantic model documents found; nothing to validate.');
-      return {success: true, ddl, warnings, deployed, nodeViews, views};
+      return {
+        success: true,
+        ddl,
+        warnings,
+        deployed,
+        metricGraphs,
+        nodeViews,
+        views,
+      };
     }
     return fail('No semantic model documents found; nothing to deploy.');
   }
@@ -367,6 +430,7 @@ export async function deployBigQuery(
     ddl,
     warnings,
     deployed,
+    metricGraphs,
     nodeViews,
     views,
     ...(constraintRates.size ? {constraintRates} : {}),

@@ -3417,9 +3417,6 @@ ${abstract ? '        abstract: true\n' : '        primary_key: [c_id]\n'}\
              ['purchase.amount - SUM(purchase.p_id)',
               "it reads field 'amount' outside an aggregate"],
              ['STDDEV(purchase.amount)', STDDEV],
-             ['COUNTIF(purchase.amount > 0)',
-              'it uses COUNTIF, which BigQuery does not allow in a measure ' +
-                  '(SUM, AVG, COUNT, MIN, MAX)'],
              ['SUM(MAX(purchase.amount))',
               'it nests an aggregate, a window or a subquery'],
              ['SUM(purchase.amount) OVER ()', 'it uses a window or a subquery'],
@@ -3465,6 +3462,15 @@ ${abstract ? '        abstract: true\n' : '        primary_key: [c_id]\n'}\
             .toEqual({e, errors: []});
       }
       expect(bigQuery(anchored('COUNT(*)'))).toEqual([]);
+      // COUNTIF is rewritten to COUNT(IF(..., 1, NULL)) when metricGraphs is
+      // enabled (the default), and rejected when metricGraphs is disabled.
+      expect(bigQuery(anchored('COUNTIF(purchase.amount > 0)'))).toEqual([]);
+      expect(validateDeployments(
+                 onBigQuery(anchored('COUNTIF(purchase.amount > 0)')),
+                 'commerce', {}, {metricGraphs: false}))
+          .toEqual([MEASURE(
+              'it uses COUNTIF, which BigQuery does not allow in a measure ' +
+              '(SUM, AVG, COUNT, MIN, MAX)')]);
       // An entity without primary_key, even one with unique_keys, gets only
       // the entity primary_key error and no second error per metric.
       const KEYLESS_PURCHASE =
@@ -3518,7 +3524,6 @@ ${abstract ? '        abstract: true\n' : '        primary_key: [c_id]\n'}\
           onBigQuery(anchored('STDDEV(purchase.amount * shop.c_id)'));
       apart.entities.push({...apart.entities[0], name: 'shop'});
       for (const [m, read] of [[two, 'purchase, customer'],
-                               [ratio, 'purchase, customer'],
                                [apart, 'purchase, shop']] as const) {
         expect(check(m)).toEqual([]);
         expect(validatePushRequirements([loaded(m, 'commerce')])
@@ -3526,6 +3531,17 @@ ${abstract ? '        abstract: true\n' : '        primary_key: [c_id]\n'}\
             .toEqual([expect.stringContaining(
                 `its BigQuery SQL reads several entities (${read})`)]);
       }
+      // A sliceable cross-entity composite metric lowers into a metric graph
+      // by default, and is rejected only when metricGraphs is disabled.
+      expect(check(ratio)).toEqual([]);
+      expect(validatePushRequirements([loaded(ratio, 'commerce')])
+                 .filter(e => e.includes("metric 'm'")))
+          .toEqual([]);
+      expect(validatePushRequirements(
+                 [loaded(ratio, 'commerce')], {metricGraphs: false})
+                 .filter(e => e.includes("metric 'm'")))
+          .toEqual([expect.stringContaining(
+              'its BigQuery SQL reads several entities (purchase, customer)')]);
       // A function namespace named like an entity reads no entity, so that
       // rule passes the metric, and this one reports it.
       const safe =
@@ -3649,10 +3665,20 @@ ${abstract ? '        abstract: true\n' : '        primary_key: [c_id]\n'}\
           MEASURE("it calls user-defined function 'ds.f' outside an " +
                   'aggregate, which BigQuery cannot read in a measure'),
         ]);
-        // A metric that reads two entities becomes no measure, and gets only
-        // the placement error, which measurePlacementErrors gives.
+        // A sliceable cross-entity metric becomes a measure on its metric
+        // graph, so a projectless UDF in its operand is caught too; an
+        // unsliceable one (or with metricGraphs disabled) becomes no measure
+        // and gets only the placement error.
         expect(bigQuery(anchored(
                    'SUM(ds.f(purchase.amount)) + SUM(customer.c_id)')))
+            .toEqual([PROJECTLESS("metric 'm'")]);
+        expect(validateDeployments(
+                   onBigQuery(anchored(
+                       'SUM(ds.f(purchase.amount)) + SUM(customer.c_id)')),
+                   'commerce', {}, {metricGraphs: false}))
+            .toEqual([]);
+        expect(bigQuery(anchored(
+                   'SUM(ds.f(purchase.amount + customer.c_id))')))
             .toEqual([]);
       });
 
