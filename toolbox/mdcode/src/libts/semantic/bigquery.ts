@@ -20,27 +20,44 @@
 // See: https://docs.cloud.google.com/bigquery/docs/graph-measures
 //
 
-import {generateGraphDdl, GenerateResult, GraphEngine, MetricPlacementInput, nodeKey, physicalColumn, PlacedMetrics} from './graph_ddl';
+import {lowerDerivedRelationships} from './derived_relationships';
+import {GeneratedView} from './generated_views';
+import {generateGraphDdl, GenerateResult as GraphDdlResult, GraphEngine, MetricPlacementInput, nodeKey, physicalColumn, PlacedMetrics} from './graph_ddl';
 import {AiContext, Entity, expressionForDialect, Field, isTimeDimension, Metric, SemanticModel,} from './ir';
 import {entitiesWord, listed} from './loader';
 import {columnReferences, measureAggregates, measureEntities, replacedAggregates, requalified, sqlWithoutComments, standInQualified, withoutQualifier} from './sql_expr_utils';
 import {isSimpleIdentifier, quoteColumnIfReserved, quoteIfReserved} from './sql_identifiers';
 import {soleColumn} from './sql_parser';
+import {HISTORY_PREFIX, historyTrailer, scaleText} from './units_history';
+import {lowerVocabularies} from './vocabulary';
 
 export interface GenerateOptions {
-  project?: string;    // fills the graph name's project
-  dataset?: string;    // fills the graph name's dataset
+  project?: string;    // fills the graph name's project (and generated views')
+  dataset?: string;    // fills the graph name's dataset (and generated views')
   graphName?: string;  // default: model.name
 }
 
-export type {GenerateResult};
+export interface GenerateResult extends GraphDdlResult {
+  // K2 / K3 (proposed): views the graph reads that this leg generates
+  // (vocabularies, edges into them, derived edges), in dependency order. They
+  // must exist before `ddl` runs (see deploy_bigquery.ts). Absent when none.
+  views?: GeneratedView[];
+  // The metrics emitted as MEASUREs, each with the node table (entity) whose
+  // label carries it and the measure's name -- what a GRAPH_EXPAND reader
+  // selects as AGG(<nodeTable>_<measure>). The measure is named like the
+  // metric unless that name is a column of the node table's backing table
+  // (see measureNameFor). A metric absent here was skipped (see warnings).
+  // Read by the metric-slice planner (metric_slices.ts).
+  measures: Array<{metric: string; nodeTable: string; measure: string}>;
+}
 
 /**
  * Generates the BigQuery property-graph DDL for a semantic model.
  *
  * The generated statement references the entities' existing base tables; it
  * does not create them. Returns the DDL plus any warnings collected while
- * mapping the IR (e.g. metrics that could not be placed on a single table).
+ * mapping the IR (e.g. metrics that could not be placed on a single table),
+ * the measures it placed, and the views it generated (when any).
  * It also warns when the graph has more than one node table and no edge
  * table. BigQuery creates such a graph, and then GRAPH_EXPAND and
  * BQ.SHOW_GRAPH_EXPAND_SCHEMA fail on it. GQL queries still read its node
@@ -54,7 +71,10 @@ export type {GenerateResult};
  */
 export function generatePropertyGraph(
     model: SemanticModel, opts: GenerateOptions = {}): GenerateResult {
-  const result = generateGraphDdl(model, bigQueryEngine(opts));
+  const measures: GenerateResult['measures'] = [];
+  const views: GeneratedView[] = [];
+  const result =
+      generateGraphDdl(model, bigQueryEngine(opts, measures, views));
   const nodes = result.elements.filter(e => e.kind === 'node');
   if (nodes.length > 1 && !result.elements.some(e => e.kind === 'edge')) {
     const unread = nodes.some(e => e.measures.length) ?
@@ -67,16 +87,20 @@ export function generatePropertyGraph(
         `BQ.SHOW_GRAPH_EXPAND_SCHEMA fail on the graph${unread}; ` +
         `declare at least one relationship`);
   }
-  return result;
+  return {...result, measures, ...(views.length ? {views} : {})};
 }
 
-// The BigQuery engine for the shared generator.
-function bigQueryEngine(opts: GenerateOptions): GraphEngine {
+// The BigQuery engine for the shared generator. `measures` and `views` collect
+// what a generation produces besides the DDL (see GenerateResult).
+function bigQueryEngine(
+    opts: GenerateOptions, measures: GenerateResult['measures'],
+    views: GeneratedView[]): GraphEngine {
   return {
     name: 'BigQuery',
     table: qualifyTable,
     graphName: model => qualifyGraph(model, opts),
-    placeMetrics,
+    placeMetrics: (metrics, input, warnings) =>
+        placeMetrics(metrics, input, warnings, measures),
     elementOptions: (description, ai) => optionsClause(
         elementDescription(description), ai?.synonyms, aiExtensions(ai)),
     fieldOptions: field => optionsClause(
@@ -84,14 +108,46 @@ function bigQueryEngine(opts: GenerateOptions): GraphEngine {
         fieldExtensions(field)),
     dialect: 'BIGQUERY',
     fieldExpression,
+    lowerModel: (model, warnings) => {
+      const lowered = lowerGeneratedViews(model, opts, warnings);
+      views.push(...lowered.views);
+      return lowered.model;
+    },
+    entityOptions: entity => optionsClause(
+        elementDescription(entity.description), entity.aiContext?.synonyms,
+        entityExtensions(entity)),
+    // A node view whose binding sets `hydration.constraints: enforce` applies
+    // the model's constraints to the rows it serves (constraint_enforcement.ts).
+    constraintWarning: count =>
+        `${count} constraint(s) have no property-graph construct: ` +
+        `Knowledge Catalog publishes them, and the BigQuery push applies them ` +
+        `only in node views whose binding sets hydration.constraints: enforce.`,
   };
 }
 
+// K3 / K2 (proposed): a vocabulary (members) and a derived relationship (via)
+// have no table in the model. Each is lowered onto a view this leg generates
+// next to the graph -- `vocab_<entity>` for a vocabulary's node table,
+// `edge_<relationship>` for an edge into a vocabulary (code matched
+// case-insensitively) or a derived edge's materialized pairs -- and the graph
+// reads the lowered model. A model with neither is returned as-is, with no
+// views, so its output is unchanged. Runs on the inheritance-resolved model
+// (the shared generator's lowerModel hook).
+function lowerGeneratedViews(
+    model: SemanticModel, opts: GenerateOptions,
+    warnings: string[]): {model: SemanticModel; views: GeneratedView[]} {
+  const location = graphLocation(model, opts);
+  const vocab = lowerVocabularies(model, location, warnings);
+  const derived = lowerDerivedRelationships(vocab.model, location, warnings);
+  return {model: derived.model, views: [...vocab.views, ...derived.views]};
+}
+
 // Places each metric on the single entity its aggregates reference, lowering
-// it to a MEASURE over exposed properties (see placeMetric).
+// it to a MEASURE over exposed properties (see placeMetric), and records each
+// placed measure in `measures`.
 function placeMetrics(
-    metrics: Metric[], input: MetricPlacementInput,
-    warnings: string[]): Map<string, PlacedMetrics> {
+    metrics: Metric[], input: MetricPlacementInput, warnings: string[],
+    measures: GenerateResult['measures']): Map<string, PlacedMetrics> {
   const loweringByEntity = new Map<string, MeasureLowering>();
   // Each metric's and field's name in the graph, and each property
   // exposeOperand adds. BigQuery gives a property name one type across the
@@ -100,7 +156,7 @@ function placeMetrics(
       [...metrics, ...[...input.entityByName.values()].flatMap(e => e.fields)]
           .map(({name}) => name));
   for (const metric of metrics) {
-    placeMetric(metric, input, graphNames, loweringByEntity, warnings);
+    placeMetric(metric, input, graphNames, loweringByEntity, warnings, measures);
   }
   const placed = new Map<string, PlacedMetrics>();
   for (const [name, lowering] of loweringByEntity) {
@@ -226,7 +282,8 @@ function loneColumn(sql: string): string|undefined {
 // a measure (see measureAggregates).
 function placeMetric(
     metric: Metric, input: MetricPlacementInput, graphNames: Names,
-    loweringByEntity: Map<string, MeasureLowering>, warnings: string[]): void {
+    loweringByEntity: Map<string, MeasureLowering>, warnings: string[],
+    measures: GenerateResult['measures']): void {
   const {entityByName, skipped, parents} = input;
   // A measure is emitted from the metric's BigQuery SQL (see
   // metricExpression). A metric with SQL only for other engines is skipped
@@ -389,6 +446,16 @@ function placeMetric(
     return;
   }
   lowering.taken.add(metric.name);
+  const measureName = measureNameFor(metric.name, lowering);
+  if (measureName !== metric.name) {
+    lowering.taken.add(measureName);
+    lowering.graphNames.add(measureName);
+    warnings.push(
+        `metric '${metric.name}' is the measure '${measureName}' on ` +
+        `'${entityName}' (a measure named like a column of its node table ` +
+        `makes BigQuery fail every query on the graph); read it as ` +
+        `AGG(${entityName}_${measureName})`);
+  }
 
   // The measure is the expression as written with each aggregate rewritten
   // over its operand's property. measureAggregates leaves no field, and so no
@@ -401,8 +468,29 @@ function placeMetric(
   const opts = optionsClause(
       elementDescription(metric.description), metric.aiContext?.synonyms,
       aiExtensions(metric.aiContext));
-  const measure = `MEASURE(${body}) AS ${quoteIfReserved(metric.name)}`;
+  const measure = `MEASURE(${body}) AS ${quoteIfReserved(measureName)}`;
   lowering.measures.push(opts ? `${measure} ${opts}` : measure);
+  measures.push(
+      {metric: metric.name, nodeTable: entityName, measure: measureName});
+}
+
+// The name a metric's MEASURE takes on its node table: the metric's own name,
+// or `<metric>__measure` when that name is a column of the node table's
+// backing table (compared case-insensitively, as BigQuery resolves names).
+// BigQuery accepts a MEASURE named like a backing column but then fails every
+// query on the graph -- GQL and GRAPH_EXPAND alike -- with an internal error
+// (verified live 2026-10-13: a node table over t(id, won_amount) exposing
+// `won_amount AS wonAmount` and `MEASURE(SUM(wonAmount)) AS won_amount`; the
+// same graph with the measure named `won_total` works). A metric named like
+// its field's column (won_amount = SUM(wonAmount), read from column
+// won_amount) is common, so it is renamed rather than dropped; the metric
+// keeps its name everywhere else.
+function measureNameFor(name: string, lowering: MeasureLowering): string {
+  if (!lowering.columns.has(name)) return name;
+  return uniqueName(
+      `${name}__measure`,
+      n => !lowering.taken.has(n) && !lowering.graphNames.has(n) &&
+          !lowering.columns.has(n));
 }
 
 // What a metric's aggregate operand reads on `entity`'s node table: `sql`,
@@ -537,6 +625,15 @@ function qualifyTable(
 // from opts and then from the first entity's qualified dataSource.
 function qualifyGraph(model: SemanticModel, opts: GenerateOptions): string {
   const name = opts.graphName ?? model.name;
+  const {project, dataset} = graphLocation(model, opts);
+  const parts = [project, dataset, name].filter((p): p is string => !!p);
+  return `\`${parts.join('.')}\``;
+}
+
+// The project and dataset the graph is created in (and, K2/K3, its generated
+// views): opts first, then the first entity's qualified dataSource.
+function graphLocation(model: SemanticModel, opts: GenerateOptions):
+    {project?: string; dataset?: string} {
   let project = opts.project;
   let dataset = opts.dataset;
 
@@ -559,8 +656,7 @@ function qualifyGraph(model: SemanticModel, opts: GenerateOptions): string {
   // reference.
   if (project && !dataset) project = undefined;
 
-  const parts = [project, dataset, name].filter((p): p is string => !!p);
-  return `\`${parts.join('.')}\``;
+  return {project, dataset};
 }
 
 
@@ -591,15 +687,32 @@ export function aiExtensions(ai?: AiContext): Array<[string, string]> {
   return out;
 }
 
+// The `(key, value)` pairs for BigQuery's `extensions` option on an entity: its
+// aiExtensions, then its K7 `grain` and `history` when declared. Keeps
+// `OPTIONS(description=...)` strictly verbatim author text (#698).
+export function entityExtensions(
+    entity: Pick<Entity, 'aiContext'|'grain'|'history'>):
+    Array<[string, string]> {
+  const out = aiExtensions(entity.aiContext);
+  const grain = entity.grain?.trim().replace(/\s*\n\s*/g, ' ');
+  if (grain) out.push(['grain', grain]);
+  const history = historyTrailer(entity);
+  if (history) out.push(['history', history.slice(HISTORY_PREFIX.length)]);
+  return out;
+}
+
 // The `(key, value)` pairs for BigQuery's `extensions` option on a field: its
 // aiExtensions, then `is_time` as `true` when the field is a time dimension
-// (see isTimeDimension), then its trimmed `label`. A whitespace-only label
-// emits nothing.
+// (see isTimeDimension), then its trimmed `label`, then its K7 `unit` and
+// `scale` when declared. Keeps `OPTIONS(description=...)` verbatim (#698).
 export function fieldExtensions(field: Field): Array<[string, string]> {
   const out = aiExtensions(field.aiContext);
   if (isTimeDimension(field)) out.push(['is_time', 'true']);
   const label = field.label?.trim();
   if (label) out.push(['label', label]);
+  const unit = field.unit?.trim().replace(/\s*\n\s*/g, ' ');
+  if (unit) out.push(['unit', unit]);
+  if (field.scale !== undefined) out.push(['scale', scaleText(field.scale)]);
   return out;
 }
 

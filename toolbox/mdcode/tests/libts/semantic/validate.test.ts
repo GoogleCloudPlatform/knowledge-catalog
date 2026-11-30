@@ -872,7 +872,7 @@ entities:
       expect(check({entities: [party, order], metrics: [metric({entity: 'party'})]})
                  .join('\n')).toContain("belongs to 'party', which is abstract");
     });
-    // It is rejected as a relationship to itself, and once as a non-leaf.
+    // A self-relationship on a non-leaf entity is reported once as a non-leaf.
     test('a relationship from an extended entity to itself is reported once as a non-leaf', () => {
       expect(check({
         entities: [person, employee],
@@ -885,8 +885,6 @@ entities:
         "relationship 'knows' in model 'm' (doc) connects 'person', which is " +
             'extended by another entity; a relationship may connect only ' +
             'concrete leaf entities.',
-        "relationship 'knows' in model 'm' (doc) runs from 'person' to " +
-            'itself; a relationship joins two different entities.',
       ]);
     });
     test('the rules also run on a pruned model, as a graph push validates', () => {
@@ -911,6 +909,31 @@ entities:
                  entity: 'employee',
                  expression: 'COUNT(employee.employee_id)',
                })],
+             }))
+          .toEqual([]);
+    });
+    // A defined subtype lowers onto its parent's node table, so it does not
+    // turn the parent into a non-leaf.
+    test('a parent extended only by a defined subtype stays a leaf', () => {
+      const vip = ent('vip', {
+        extends: ['person'], dataSource: '', keys: [], fields: [],
+        definition: {expression: 'person_id > 100'},
+      });
+      expect(check({entities: [person, vip, order], relationships: [rel('person')],
+                    metrics: [metric({authoredEntity: 'person', entity: 'person'})]}))
+          .toEqual([]);
+    });
+    // An abstract relationship forms no edge table; it labels its concrete
+    // sub-relationships' edges, so its ends may be supertypes.
+    test('an abstract relationship may connect an abstract or an extended entity', () => {
+      expect(check({
+               entities: [party, person, employee, order],
+               relationships: [
+                 {name: 'touches', abstract: true,
+                  source: {entity: 'order', columns: []}, destination: {entity: 'party', columns: []}},
+                 {name: 'meets', abstract: true,
+                  source: {entity: 'order', columns: []}, destination: {entity: 'person', columns: []}},
+               ],
              }))
           .toEqual([]);
     });

@@ -1,0 +1,234 @@
+// Behavior specification for K7: field `unit` / `scale` and entity `grain` /
+// `history` (src/libts/semantic/units_history.ts) across the toolchain: the
+// loader and push validation, the BigQuery property-graph descriptions, the
+// Knowledge Catalog push/pull trailers, OSI round-trip, and the OWL importer's
+// qudt:unit mapping.
+//
+// Running example: an opportunity table that keeps every version of each
+// opportunity, flagged `is_current`, with amounts stored in thousands of USD.
+
+import {describe, expect, test} from 'bun:test';
+
+import {generatePropertyGraph} from '../../../src/libts/semantic/bigquery';
+import {SemanticModel} from '../../../src/libts/semantic/ir';
+import {fromDocument, loadModels} from '../../../src/libts/semantic/loader';
+import {serializeModel} from '../../../src/libts/semantic/osi_converter';
+import {checkUnitsAndHistory, splitGrainHistoryTrailers, splitUnitTrailer, unitTrailer} from '../../../src/libts/semantic/units_history';
+import {validatePushRequirements} from '../../../src/libts/semantic/validate';
+
+const GEN_OPTS = {project: 'p', dataset: 'd'};
+
+function model(): SemanticModel {
+  return {
+    name: 'sales',
+    entities: [{
+      name: 'Opportunity',
+      dataSource: 'p.d.opportunity_versions',
+      keys: ['versionId'],
+      description: 'A sales opportunity.',
+      grain: 'one row per opportunity version',
+      history: {
+        versioned: true,
+        currentFlag: 'isCurrent',
+        validFrom: 'validFrom',
+        validTo: 'validTo',
+      },
+      fields: [
+        {name: 'versionId', type: 'String', expression: 'version_id'},
+        {
+          name: 'amount',
+          type: 'Decimal',
+          expression: 'amount_k',
+          description: 'Contract value.',
+          unit: 'USD',
+          scale: 1000,
+        },
+        {name: 'hours', type: 'Float', expression: 'hrs', unit: 'hours'},
+        {name: 'share', type: 'Float', expression: 'share_pm', scale: 0.001},
+        {name: 'isCurrent', type: 'Boolean', expression: 'is_current'},
+        {name: 'validFrom', type: 'Date', expression: 'valid_from'},
+        {name: 'validTo', type: 'Date', expression: 'valid_to'},
+      ],
+    }],
+    relationships: [],
+    metrics: [],
+    deployments: [{
+      name: 'bq',
+      target: 'bigquery.googleapis.com/projects/p/datasets/d/propertyGraphs/g',
+    }],
+  };
+}
+
+const errorsOf = (m: SemanticModel) =>
+    validatePushRequirements([{document: 'doc.yaml', model: m} as any]);
+
+describe('loader', () => {
+  const doc = (ds: any, fields: any[] = [], version = '0.2.0.dev0/google') => ({
+    version,
+    semantic_model: [{
+      name: 'm',
+      datasets: [{
+        name: 'Opportunity',
+        source: 'bigquery.googleapis.com/projects/p/datasets/d/tables/opp',
+        primary_key: ['id'],
+        fields: [
+          {name: 'id', expression: 'id', datatype: 'String'},
+          {name: 'is_current', expression: 'is_current', datatype: 'Boolean'},
+          ...fields,
+        ],
+        ...ds,
+      }],
+    }],
+  });
+
+  test('unit, scale, grain and history load onto the IR', () => {
+    const {models, warnings} = fromDocument(doc(
+        {
+          grain: 'one row per opportunity version',
+          history: {versioned: true, current_flag: 'is_current'},
+        },
+        [{name: 'amount', expression: 'amount_k', unit: 'USD', scale: 1000}]));
+    const e = models[0].entities[0];
+    expect(e.grain).toBe('one row per opportunity version');
+    expect(e.history).toEqual({versioned: true, currentFlag: 'is_current'});
+    const amount = e.fields.find(f => f.name === 'amount')!;
+    expect(amount.unit).toBe('USD');
+    expect(amount.scale).toBe(1000);
+    expect(warnings).toEqual([]);
+  });
+
+  test('a non-positive scale is a load error', () => {
+    expect(() => fromDocument(doc({}, [{name: 'a', expression: 'a', scale: 0}])))
+        .toThrow();
+    expect(() => fromDocument(doc({}, [{name: 'a', expression: 'a', scale: -5}])))
+        .toThrow();
+  });
+
+  test('the keys are native extensions: vanilla Ossie rejects them', () => {
+    expect(() => fromDocument(doc({grain: 'x'}, [], '0.2.0.dev0'))).toThrow();
+    expect(() => fromDocument(
+               doc({}, [{name: 'a', expression: 'a', unit: 'USD'}], '0.2.0.dev0')))
+        .toThrow();
+  });
+
+  test('a history key naming no field loads with a warning', () => {
+    const {warnings} =
+        fromDocument(doc({history: {versioned: true, current_flag: 'nope'}}));
+    expect(warnings.some(w => /history\.current_flag names 'nope'/.test(w)))
+        .toBe(true);
+  });
+
+  test('a non-Boolean current_flag is warned', () => {
+    const {warnings} = fromDocument(doc({history: {versioned: true, current_flag: 'id'}}));
+    expect(warnings.some(w => /current_flag 'id' is String, not Boolean/.test(w)))
+        .toBe(true);
+  });
+});
+
+describe('validation', () => {
+  test('the running example is valid', () => {
+    expect(errorsOf(model())).toEqual([]);
+  });
+
+  test('a history key naming no field is a push error', () => {
+    const m = model();
+    m.entities[0].history!.validTo = 'missing';
+    expect(errorsOf(m).some(e => /history\.valid_to names 'missing'/.test(e)))
+        .toBe(true);
+  });
+
+  test('a non-positive scale on a hand-built IR is a push error', () => {
+    const m = model();
+    m.entities[0].fields[1].scale = 0;
+    expect(errorsOf(m).some(e => /scale must be a number > 0/.test(e))).toBe(true);
+  });
+
+  test('an inherited field satisfies a history reference', () => {
+    const m = model();
+    m.entities.push({
+      name: 'Deal',
+      dataSource: 'p.d.deal',
+      keys: ['versionId'],
+      extends: ['Opportunity'],
+      history: {versioned: true, currentFlag: 'isCurrent'},
+      fields: [],
+    });
+    expect(checkUnitsAndHistory(m).errors).toEqual([]);
+  });
+
+  test('fieldsPruned stands the missing-field check down', () => {
+    const m = model();
+    m.entities[0].history!.currentFlag = 'pruned';
+    expect(checkUnitsAndHistory(m, {fieldsPruned: true}).errors).toEqual([]);
+  });
+});
+
+describe('trailers', () => {
+  test('unit trailer forms', () => {
+    expect(unitTrailer({unit: 'USD', scale: 1000})).toBe('Unit: USD (x1000).');
+    expect(unitTrailer({unit: 'USD'})).toBe('Unit: USD.');
+    expect(unitTrailer({scale: 0.001})).toBe('Scale: x0.001.');
+    expect(unitTrailer({})).toBeUndefined();
+  });
+
+  test('splitUnitTrailer inverts each form and leaves other text alone', () => {
+    expect(splitUnitTrailer('Value.\n\nUnit: USD (x1000).'))
+        .toEqual({rest: 'Value.', unit: 'USD', scale: 1000});
+    expect(splitUnitTrailer('Unit: U.S.D..')).toEqual({rest: undefined, unit: 'U.S.D.'});
+    expect(splitUnitTrailer('Scale: x0.001.')).toEqual({rest: undefined, scale: 0.001});
+    expect(splitUnitTrailer('Plain text.')).toEqual({rest: 'Plain text.'});
+  });
+
+  test('splitGrainHistoryTrailers leaves other descriptions alone', () => {
+    expect(splitGrainHistoryTrailers('Plain.\n\nDefined as: x = 1'))
+        .toEqual({rest: 'Plain.\n\nDefined as: x = 1'});
+  });
+});
+
+describe('BigQuery DDL extensions', () => {
+  const {ddl} = generatePropertyGraph(model(), GEN_OPTS);
+
+  test('a property carries unit and scale in extensions while keeping description verbatim', () => {
+    expect(ddl).toContain(
+        'amount_k AS amount OPTIONS(description="Contract value.", ' +
+        'extensions=[("unit", "USD"), ("scale", "x1000")])');
+    expect(ddl).toContain(
+        'hrs AS hours OPTIONS(extensions=[("unit", "hours")])');
+    expect(ddl).toContain(
+        'share_pm AS share OPTIONS(extensions=[("scale", "x0.001")])');
+  });
+
+  test('the node label carries grain and history in extensions while keeping description verbatim', () => {
+    expect(ddl).toContain(
+        'OPTIONS(description="A sales opportunity.", ' +
+        'extensions=[("grain", "one row per opportunity version"), ' +
+        '("history", "versioned; current rows where isCurrent; valid from ' +
+        'validFrom; valid to validTo.")])');
+  });
+
+  test('the node table stays the all-versions table (no view, no filter)', () => {
+    expect(ddl).toContain('`p.d.opportunity_versions` AS Opportunity');
+    expect(ddl).not.toMatch(/is_current\s*=\s*TRUE/i);
+  });
+});
+
+describe('OSI round-trip', () => {
+  test('native keys survive serialize -> load', () => {
+    const m = model();
+    for (const e of m.entities) {
+      if (e.dataSource) {
+        e.authoredSource =
+            'bigquery.googleapis.com/projects/p/datasets/d/tables/opportunity_versions';
+      }
+    }
+    const {yaml} = serializeModel(m);
+    expect(yaml).toContain('grain:');
+    expect(yaml).toContain('history:');
+    expect(yaml).toContain('unit: USD');
+    const {models} = loadModels(yaml);
+    const e = models[0].entities[0];
+    expect(e.grain).toBe('one row per opportunity version');
+    expect(e.history).toEqual(model().entities[0].history);
+    expect(e.fields.find(f => f.name === 'amount')).toMatchObject({unit: 'USD', scale: 1000});
+  });
+});

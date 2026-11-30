@@ -28,13 +28,15 @@
 //     a relationship.
 
 import {queryProblem, selfReferences} from './expression_checks';
-import {Action, coversKey, Entity, expressionForDialect, Field, FIELD_BINDING_KEYS, isFieldBound, Metric, ProfileEntityBinding, ProfileRelationshipBinding, ProfileSpec, Relationship, SemanticModel, SqlDialect} from './ir';
+import {hydrationDocErrors, hydrationFromDoc, hydrationToDoc, isDerivedEntity, modeDocError, withHydrationBindings} from './hydration';
+import {Action, coversKey, Entity, EntityBindingMode, expressionForDialect, Field, FIELD_BINDING_KEYS, isFieldBound, Metric, ProfileEntityBinding, ProfileRelationshipBinding, ProfileSpec, Relationship, SemanticModel, SqlDialect} from './ir';
 import {cloudSqlTableOf, COMMA_ADVICE, databaseOf, DEFAULT_DIALECT, DIALECT_OF_ENTRY_TYPE, DIALECT_OF_FQN_PREFIX, dialectLookupKey, entityAndMetricWarnings, expressionDocOf, GOOGLE_VERSION, googleBlockProfiles, inferMetricEntities, inheritedNoSqlProblems, joinLengthMessage, listed, LoadOptions, loadSemanticModels, ModelDocument, modelDocumentError, modelFileKeysAt, noSqlReason, OSSIE_VERSION, parseExecutor, parseFieldBinding, parseFieldExpression, parseSource, readFieldExpression, SemanticModelError, spannerDatabaseOf, thirdPartyEntryOf, writtenSource} from './loader';
 import {qualifierCaseError} from './names';
 import {declaredConceptFields, InheritanceError, resolveInheritance} from './resolve_inheritance';
 import {columnReferences, columnsForSource, columnsWithoutDialect, entitiesReached, fieldsReadOn, holdsSubquery, isColumnName, selfReferenceMessage} from './sql_expr_utils';
 import {SqlColumn} from './sql_parser';
 import {bigQueryTranslation} from './transpile';
+import {generatesVocabularyView, withVocabularyBindings} from './vocabulary';
 import {documentValue, yamlErrorMessage} from './yaml_options';
 
 // The implicit profile: the inline bindings already in the model document (the
@@ -49,7 +51,8 @@ export const PROFILE_FILE_KEYS = new Set([
   'name', 'entities', 'relationships', 'metrics_exclude', 'actions',
 ]);
 const PROFILE_ENTITY_KEYS = new Set([
-  'name', 'source', 'primary_key', 'unique_keys', 'fields', 'fields_exclude',
+  'name', 'source', 'primary_key', 'unique_keys', 'hydration', 'mode',
+  'fields', 'fields_exclude',
 ]);
 const PROFILE_RELATIONSHIP_KEYS =
     new Set(['name', 'from_columns', 'to_columns']);
@@ -72,6 +75,26 @@ function notAllowed(where: string, key: string): string {
   return `${where} sets '${key}', which a profile may not set; a profile ` +
       `carries only physical bindings, and the logical model owns everything ` +
       `else`;
+}
+
+// Entities whose fields kcmd synthesizes bindings for when no profile states
+// one: a vocabulary view's columns (`code`, `label`, `sort_order`,
+// `definition`, `iri`), and a derived entity's key column.
+export function withDefaultBindings(model: SemanticModel): SemanticModel {
+  return {
+    ...model,
+    entities: (model.entities ?? [])
+                  .map(withVocabularyBindings)
+                  .map(withHydrationBindings),
+  };
+}
+
+// Entities that deliberately have no physical source table of their own:
+// defined entities (filters over a parent), derived entities
+// (`hydration.derive_from`), and sourceless vocabularies (`members`, whose
+// view kcmd generates).
+export function tablelessByDesign(e: Entity): boolean {
+  return !!e.definition || isDerivedEntity(e) || generatesVocabularyView(e);
 }
 
 
@@ -119,7 +142,7 @@ export function pruneUnavailable(
     ...given: [dialect?: string|null|undefined]):
     {model: SemanticModel; report: AvailabilityReport} {
   const dialect = given.length ? given[0] : sourcesDialect(model);
-  const clone: SemanticModel = structuredClone(model);
+  const clone: SemanticModel = withDefaultBindings(structuredClone(model));
   const report: AvailabilityReport = {
     profile: profileName,
     unboundFields: [],
@@ -146,11 +169,11 @@ export function pruneUnavailable(
   const unbound = new Set<string>();
   const resolved = resolvedEntities(clone);
   for (const e of resolved) {
-    // An abstract entity has no table and no bindings by design: it survives
-    // only as a label on its subtypes (which bind its inherited fields on their
-    // own tables). Its fields are legitimately column-less, so they are not
-    // "unbound" in the pruning sense.
-    if (e.abstract) continue;
+    // An abstract or defined entity has no table and no bindings by design:
+    // an abstract entity survives only as a label on its subtypes, and a
+    // defined entity is a filter over its parent. Their fields are
+    // legitimately column-less, so they are not "unbound" in the pruning sense.
+    if (e.abstract || e.definition) continue;
     for (const f of e.fields ?? []) {
       if (!isFieldBound(f)) unbound.add(`${e.name}.${f.name}`);
     }
@@ -169,7 +192,7 @@ export function pruneUnavailable(
   const dependencies = new Map<string, string[]>();
   if (unbound.size) {
     for (const e of resolved) {
-      if (e.abstract) continue;
+      if (e.abstract || e.definition) continue;
       for (const f of e.fields ?? []) {
         const key = `${e.name}.${f.name}`;
         if (unbound.has(key)) continue;
@@ -212,11 +235,13 @@ export function pruneUnavailable(
   // keeps the definition and whatever binding it has, and is marked excluded on
   // the declaring entity instead, since a binding is a fact about one table.
   const extendedNames = new Set(
-      resolvedEntities(clone).flatMap(e => e.extends ?? []));
+      resolvedEntities(clone)
+          .filter(e => !e.definition)
+          .flatMap(e => e.extends ?? []));
   for (const e of clone.entities ?? []) {
-    // Keep an abstract entity's fields intact: they are column-less by design
-    // and name the shared label's property set for the emitter (see above).
-    if (e.abstract) continue;
+    // Keep an abstract or defined entity's fields intact: they are column-less
+    // by design and name the shared label's property set for the emitter.
+    if (e.abstract || e.definition) continue;
     // An inherited field that is unavailable on this entity is marked excluded
     // here, whether it is unbound, excluded, or reads such a field. Removing
     // this entity's line alone, or having none to remove, would let inheritance
@@ -718,7 +743,7 @@ export function appliedProfileWarnings(
  * complete, such as one with a half-given join, fails that load. Names
  * `profileName` when one profile is selected.
  */
-function modelFileAloneMessage(
+export function modelFileAloneMessage(
     error: string, profileName?: string): string {
   return profileName === undefined ?
       `${error} (the model file must load on its own before a profile file ` +
@@ -850,6 +875,12 @@ export function profileProblems(
           `bind it`);
       continue;
     }
+    if (e.definition) {
+      problems.push(
+          `${at}: entity '${pe.name}' is a defined entity, so a profile ` +
+          `cannot bind it`);
+      continue;
+    }
     const declared = new Set(e.fields.map(f => f.name));
     const inherited = inheritedNamesOf(model, e.name, byName);
     for (const pf of pe.fields ?? []) {
@@ -928,6 +959,28 @@ function profileStructureErrors(profile: ProfileSpec): string[] {
   if (dupEntity) errors.push(`${at} 'entities' lists '${dupEntity}' twice`);
   for (const pe of profile.entities) {
     const where = `${at}: entity '${pe.name}'`;
+    if (pe.hydration !== undefined && pe.hydration !== null) {
+      const doc = hydrationToDoc(pe.hydration);
+      for (const err of hydrationDocErrors(doc)) {
+        errors.push(`${where} ${err}`);
+      }
+      if (pe.hydration.deriveFrom !== undefined && pe.source !== undefined) {
+        errors.push(
+            `${where} declares both 'source' and 'hydration.derive_from'; ` +
+            `a derived entity has no table of its own`);
+      }
+    }
+    if (pe.mode !== undefined && pe.mode !== null) {
+      const err = modeDocError(pe.mode);
+      if (err) errors.push(`${where} ${err}`);
+    }
+    if (pe.mode === 'direct' && pe.hydration &&
+        (pe.hydration.grain || pe.hydration.normalize ||
+         pe.hydration.deriveFrom || pe.hydration.constraints)) {
+      errors.push(
+          `${where} sets 'mode: direct' alongside hydration rules that ` +
+          `require a node view`);
+    }
     const bound = (pe.fields ?? []).map(f => f.name);
     const dupField = twice(bound);
     if (dupField) errors.push(`${where} 'fields' lists '${dupField}' twice`);
@@ -1025,7 +1078,7 @@ function applyBindings(
   const extended = entitiesWithDescendants(out);
   for (const pe of profile.entities) {
     const e = byName.get(pe.name);
-    if (!e || e.abstract) continue;
+    if (!e || e.abstract || e.definition) continue;
     const parsed = pe.source === undefined ?
         undefined :
         read(() => parseSource(pe.source!, load, `entity '${e.name}'`), true);
@@ -1039,6 +1092,21 @@ function applyBindings(
       } else {
         delete e.sourceDialect;
       }
+    }
+    if (pe.hydration === null) {
+      delete e.hydration;
+    } else if (pe.hydration !== undefined) {
+      e.hydration = structuredClone(pe.hydration);
+      if (pe.hydration.deriveFrom !== undefined && pe.source === undefined) {
+        e.dataSource = '';
+        delete e.authoredSource;
+        delete e.sourceDialect;
+      }
+    }
+    if (pe.mode === null) {
+      delete e.mode;
+    } else if (pe.mode !== undefined) {
+      e.mode = pe.mode;
     }
     if (pe.primaryKey !== undefined) {
       e.keys = [...pe.primaryKey];
@@ -1155,8 +1223,9 @@ export function readerMessage(err: SemanticModelError): string {
 // The entities another entity extends, directly or through others: exactly
 // those named in some other entity's `extends`.
 function entitiesWithDescendants(model: SemanticModel): Set<string> {
-  return new Set((model.entities ?? []).flatMap(
-      e => (e.extends ?? []).filter(p => p !== e.name)));
+  return new Set((model.entities ?? [])
+                     .filter(e => !e.definition)
+                     .flatMap(e => (e.extends ?? []).filter(p => p !== e.name)));
 }
 
 // Reads a parsed profile file into a ProfileSpec, throwing on anything a
@@ -1259,6 +1328,22 @@ function profileEntity(e: any, where: string): ProfileEntityBinding {
   if (e.unique_keys !== undefined) {
     binding.uniqueKeys = listOf(e.unique_keys, `${at} 'unique_keys'`)
                              .map(k => stringList(k, `${at} 'unique_keys'`));
+  }
+  if (e.hydration === null) {
+    binding.hydration = null;
+  } else if (e.hydration !== undefined) {
+    const errs = hydrationDocErrors(e.hydration);
+    if (errs.length) {
+      throw new SemanticModelError(`${at} ${errs.join('; ')}`);
+    }
+    binding.hydration = hydrationFromDoc(e.hydration);
+  }
+  if (e.mode === null) {
+    binding.mode = null;
+  } else if (e.mode !== undefined) {
+    const err = modeDocError(e.mode);
+    if (err) throw new SemanticModelError(`${at} ${err}`);
+    binding.mode = e.mode as EntityBindingMode;
   }
   if (e.fields !== undefined) {
     binding.fields = listOf(e.fields, `${at} 'fields'`).map(f => {
@@ -1743,6 +1828,7 @@ export function validateProfileCompleteness(
     errors.push(...inherited.map(p => `${at}: ${p}`));
   }
   const seenOf = fieldsByEntity(profiled);
+  const defaultBound = fieldsByEntity(withDefaultBindings(profiled));
   const bindingOf = new Map(profile.entities.map(e => [e.name, e]));
   // Every concrete entity bound, all in one database.
   const stated = statedSources(profiled, profile);
@@ -1753,9 +1839,12 @@ export function validateProfileCompleteness(
   // reported.
   const rejected = new Set<string>();
   for (const e of entities) {
-    if (e.abstract) continue;
+    if (e.abstract || e.definition) continue;
+    const profiledEntity = profiledByName.get(e.name) ?? e;
     if (bindingOf.get(e.name)?.source === undefined) {
-      errors.push(`${at}: entity '${e.name}' has no source in this profile`);
+      if (!tablelessByDesign(profiledEntity)) {
+        errors.push(`${at}: entity '${e.name}' has no source in this profile`);
+      }
     } else if (!stated.some(s => s.entity === e.name)) {
       rejected.add(e.name);
     }
@@ -1776,7 +1865,7 @@ export function validateProfileCompleteness(
   // The expressions of each entity the profile may bind.
   for (const pe of profile.entities) {
     const e = byName.get(pe.name);
-    if (!e || e.abstract) continue;
+    if (!e || e.abstract || e.definition) continue;
     const known = fieldsOf.get(pe.name)!;
     // A profile field's expression may be anything the model file's could be:
     // its own table's columns and its own entity's fields, never another
@@ -1871,7 +1960,8 @@ export function validateProfileCompleteness(
   // columns of the model file's table.
   for (const e of entities) {
     const pe = bindingOf.get(e.name);
-    if (!pe || e.abstract) continue;
+    const profiledEntity = profiledByName.get(e.name) ?? e;
+    if (!pe || e.abstract || tablelessByDesign(profiledEntity)) continue;
     const missing: string[] = [];
     if (e.keys.length && !pe.primaryKey?.length) missing.push('primary_key');
     if (nonEmptyKeys(e.uniqueKeys).length &&
@@ -1889,7 +1979,7 @@ export function validateProfileCompleteness(
   // Every relationship bound, by the profile itself: a named profile states
   // both join column lists, and the model file's do not stand in for them.
   for (const r of baseModel.relationships ?? []) {
-    if (r.association) continue;
+    if (r.association || r.abstract || r.via?.length) continue;
     const pr = profile.relationships.find(x => x.name === r.name);
     const from = pr?.fromColumns ?? [];
     const to = pr?.toColumns ?? [];
@@ -1917,7 +2007,7 @@ export function validateProfileCompleteness(
   // A line on one that restates an inherited field is not judged unbound.
   const unknownProfiled = unresolvedEntities(profiled);
   for (const e of entities) {
-    if (e.abstract) continue;
+    if (e.abstract || e.definition) continue;
     const pe = bindingOf.get(e.name);
     for (const name of pe?.fieldsExclude ?? []) {
       excluded.add(`${e.name}.${name}`);
@@ -1925,13 +2015,15 @@ export function validateProfileCompleteness(
     // A field the profile lists in `fields`, on this entity or on a concrete
     // ancestor that has the field, is bound by it. One whose expression the
     // reader rejected is reported once, as that, where the profile lists it.
-    const listedOn = [e, ...ancestorsOf(e.name, byName).filter(
-                             a => !a.abstract)];
+    const listedOn = [
+      e,
+      ...ancestorsOf(e.name, byName).filter(a => !a.abstract && !a.definition),
+    ];
     const rebound = new Set(listedOn.flatMap(
         x => (bindingOf.get(x.name)?.fields ?? [])
                  .map(f => f.name)
                  .filter(n => x === e || fieldsOf.get(x.name)?.has(n))));
-    for (const f of seenOf.get(e.name)?.values() ?? []) {
+    for (const f of defaultBound.get(e.name)?.values() ?? []) {
       if (!isFieldBound(f) && !rebound.has(f.name) &&
           !(unknownProfiled.has(e.name) &&
             inheritedNamesOf(profiled, e.name).has(f.name))) {
@@ -1946,7 +2038,11 @@ export function validateProfileCompleteness(
   // fields.
   for (const e of entities) {
     const pe = bindingOf.get(e.name);
-    if (!pe || e.abstract || unknownProfiled.has(e.name)) continue;
+    const profiledEntity = profiledByName.get(e.name) ?? e;
+    if (!pe || e.abstract || tablelessByDesign(profiledEntity) ||
+        unknownProfiled.has(e.name)) {
+      continue;
+    }
     const restated = new Set((pe.fields ?? []).map(f => f.name));
     for (const name of seenOf.get(e.name)?.keys() ?? []) {
       const read = !restated.has(name) &&
@@ -1981,7 +2077,11 @@ export function validateProfileCompleteness(
   // profile's database can run, checked once its sources name one database.
   if (dialect) {
     for (const e of entities) {
-      if (e.abstract || rejected.has(e.name)) continue;
+      const profiledEntity = profiledByName.get(e.name) ?? e;
+      if (e.abstract || e.definition || tablelessByDesign(profiledEntity) ||
+          rejected.has(e.name)) {
+        continue;
+      }
       for (const f of seenOf.get(e.name)?.values() ?? []) {
         // validateInlineDialects reports a field inherited unchanged.
         const asInModelFile = fieldsOf.get(e.name)?.get(f.name);
@@ -2030,7 +2130,7 @@ export function validateProfileCompleteness(
   while (grew) {
     grew = false;
     for (const e of entities) {
-      if (e.abstract) continue;
+      if (e.abstract || e.definition) continue;
       for (const f of seenOf.get(e.name)?.values() ?? []) {
         const key = `${e.name}.${f.name}`;
         if (excluded.has(key) || dangling.has(key)) continue;
@@ -2135,9 +2235,10 @@ export function validateProfileConsistency(
   const entities = baseModel.entities ?? [];
   const byName = new Map(entities.map(e => [e.name, e]));
   for (const r of baseModel.relationships ?? []) {
-    if (r.association) continue;
-    const target = byName.get(r.destination.entity);
-    if (!target || target.abstract) continue;
+    if (r.association || r.abstract || r.via?.length) continue;
+    const rawTarget = byName.get(r.destination.entity);
+    if (!rawTarget || rawTarget.abstract || rawTarget.definition) continue;
+    const target = withVocabularyBindings(rawTarget);
     const appliedJoin = profiles.find(p => p.name === applied)
                             ?.relationships.find(x => x.name === r.name);
     // Push's own key check reports this binding's join, so it is left out here.

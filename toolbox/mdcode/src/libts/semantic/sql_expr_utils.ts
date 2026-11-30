@@ -16,7 +16,7 @@
 import {Field, fieldBinding, OSSIE_SQL} from './ir';
 import {OSSIE_RESERVED} from './ossie_parser';
 import {isSimpleIdentifier, quoteIfReserved} from './sql_identifiers';
-import {SqlColumn, sqlColumns, sqlExpressionTree, SqlToken, sqlTokens, withoutComments} from './sql_parser';
+import {loadedSqlEngine, SqlColumn, sqlColumns, sqlExpressionTree, SqlToken, sqlTokens, withoutComments} from './sql_parser';
 
 // The dialect a graph generator reads `dialect` in: an ANSI_SQL text, or a
 // text with no dialect, is read as BigQuery.
@@ -247,6 +247,271 @@ export function fieldBindingWithoutComments(
   return sqlWithoutComments(
       text,
       field.expression === undefined ? field.importedDialect : targetDialect);
+}
+
+// Matches a single- or double-quoted SQL string literal, honoring backslash
+// escapes. Kept exported for callers; blankStringLiterals /
+// mapOutsideStringLiterals / scanIdentifiers use scanSqlVerbatim below so they
+// also skip SQL comments (`--`, `#`, `/* ... */`) and handle raw/triple-quoted
+// literals (`r'...'`, `r"..."`, `'''...'''`, `"""..."""`).
+export const STRING_LITERAL = /'(?:\\.|[^'\\])*'|"(?:\\.|[^"\\])*"/g;
+
+// Escapes a string so it can be embedded literally in a RegExp.
+export function escapeRegExp(s: string): string {
+  return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+// If `expr` at index `i` begins a SQL comment (`--`, `#`, `/* ... */`) or a
+// string/bytes/raw literal (`'...'`, `"..."`, `'''...'''`, `"""..."""`,
+// `r'...'`, `r"..."`, `b'...'`, `rb'...'`, `br'...'`), returns the exclusive
+// end index of that span; otherwise returns -1.
+function scanSqlVerbatim(expr: string, i: number): number {
+  const c = expr[i];
+  const next = expr[i + 1];
+  // Line comment: `--` or `#` through end of line (leaving `\n` outside).
+  if ((c === '-' && next === '-') || c === '#') {
+    const nl = expr.indexOf('\n', i + 1);
+    return nl < 0 ? expr.length : nl;
+  }
+  // Block comment: `/* ... */`.
+  if (c === '/' && next === '*') {
+    const close = expr.indexOf('*/', i + 2);
+    return close < 0 ? expr.length : close + 2;
+  }
+  // Optional raw/bytes prefix (`r`, `b`, `rb`, `br`, case-insensitive) glued to
+  // a quote, when not preceded by an identifier character.
+  let qAt = i;
+  let isRaw = false;
+  if (/[rRbB]/.test(c) && (i === 0 || !/[A-Za-z0-9_]/.test(expr[i - 1]))) {
+    const m = /^(?:rb|br|r|b)(?=['"])/i.exec(expr.slice(i, i + 3));
+    if (m) {
+      qAt = i + m[0].length;
+      isRaw = /r/i.test(m[0]);
+    }
+  }
+  const q = expr[qAt];
+  if (q !== '\'' && q !== '"') return -1;
+  // Triple-quoted literal (`'''...'''` or `"""..."""`).
+  const triple = expr[qAt + 1] === q && expr[qAt + 2] === q;
+  if (triple) {
+    let j = qAt + 3;
+    while (j < expr.length) {
+      if (!isRaw && expr[j] === '\\') {
+        j += 2;
+        continue;
+      }
+      if (expr[j] === q && expr[j + 1] === q && expr[j + 2] === q) {
+        return j + 3;
+      }
+      j++;
+    }
+    return expr.length;
+  }
+  let j = qAt + 1;
+  while (j < expr.length) {
+    if (!isRaw && expr[j] === '\\') {
+      j += 2;
+      continue;
+    }
+    if (expr[j] === q) return j + 1;
+    j++;
+  }
+  return expr.length;
+}
+
+// Replaces string-literal and SQL-comment contents with blanks of equal length,
+// so scanning sees literal- and comment-free text without shifting any offsets.
+export function blankStringLiterals(expression: string): string {
+  let out = '';
+  let i = 0;
+  while (i < expression.length) {
+    const end = scanSqlVerbatim(expression, i);
+    if (end > i) {
+      out += ' '.repeat(end - i);
+      i = end;
+    } else {
+      out += expression[i++];
+    }
+  }
+  return out;
+}
+
+// Applies `fn` only to the parts of `expression` that lie outside string
+// literals (including raw/triple-quoted literals) and SQL comments (`--`, `#`,
+// `/* ... */`), leaving each literal and comment verbatim.
+export function mapOutsideStringLiterals(
+    expression: string, fn: (segment: string) => string): string {
+  let out = '';
+  let last = 0;
+  let i = 0;
+  while (i < expression.length) {
+    const end = scanSqlVerbatim(expression, i);
+    if (end > i) {
+      if (i > last) out += fn(expression.slice(last, i));
+      out += expression.slice(i, end);
+      i = end;
+      last = end;
+    } else {
+      i++;
+    }
+  }
+  if (last < expression.length) out += fn(expression.slice(last));
+  return out;
+}
+
+// Builds a regex matching an `<entity>.` qualifier, including the BigQuery
+// backtick-quoted form (`` `entity`. ``). A negative lookbehind keeps the name
+// from matching inside a larger identifier (e.g. `customer_orders.`) or after a
+// dot in a struct path (e.g. `orders.customer.id`), and the optional backticks
+// let it match whether or not the identifier is quoted.
+function entityQualifier(name: string, flags = ''): RegExp {
+  return new RegExp(`(?<![\\w\`.])\`?${escapeRegExp(name)}\`?\\.`, flags);
+}
+
+// Returns the entity names whose `<name>.` qualifier appears in an expression,
+// in the order they first appear, ignoring text inside string literals and SQL
+// comments. Delegates to the SQL parser when loaded, falling back to
+// literal/comment-aware regex scanning before loadSqlEngine() has run.
+export function referencedEntityNames(
+    expression: string, entityNames: ReadonlyArray<string>): string[] {
+  if (loadedSqlEngine()) return measureEntities(expression, entityNames);
+  const scannable = blankStringLiterals(expression);
+  const hits: Array<{name: string; at: number}> = [];
+  for (const name of entityNames) {
+    const m = entityQualifier(name).exec(scannable);
+    if (m) hits.push({name, at: m.index});
+  }
+  return hits.sort((a, b) => a.at - b.at).map(h => h.name);
+}
+
+// Removes the `<entity>.` qualifier (bare or backtick-quoted) so an expression
+// references table-local columns, without touching text inside string literals
+// or SQL comments. Delegates to withoutQualifier when the SQL parser is loaded.
+export function stripQualifier(expression: string, entity: string): string {
+  if (loadedSqlEngine()) return withoutQualifier(expression, entity);
+  const re = entityQualifier(entity, 'g');
+  return mapOutsideStringLiterals(expression, seg => seg.replace(re, ''));
+}
+
+// Rewrites every identifier in `expr` that names a bound field into that
+// field's expression (its physical column, or the SQL a profile bound it to),
+// parenthesized unless it is a bare identifier so operator precedence holds
+// (`a * b` with b bound to `x + y` becomes `a * (x + y)`). Token-aware: string
+// literals (including raw/triple-quoted) and SQL comments (`--`, `#`, `/* */`)
+// are copied verbatim; a function name (an identifier followed by `(`) and a
+// qualified member (an identifier after `.`, e.g. `t.col` or `s.field`) are
+// left alone; a backtick-quoted identifier is rewritten when its content names
+// a field. The rewrite is a single pass, so a field bound to another field's
+// name is not rewritten twice. An identifier that names no bound field (a raw
+// column, a keyword) is untouched.
+export function rewriteFieldRefs(
+    expr: string, fieldExprs: Map<string, string>): string {
+  if (!fieldExprs.size) return expr;
+  const sub = (field: string): string|undefined => {
+    const bound = fieldExprs.get(field);
+    if (bound === undefined) return undefined;
+    return isSimpleIdentifier(bound) || /^`[^`]+`$/.test(bound) ? bound :
+                                                                   `(${bound})`;
+  };
+  return scanIdentifiers(expr, tok => sub(tok));
+}
+
+// The bare identifiers in `expr` that could name a field, in first-appearance
+// order and deduplicated: the same tokens rewriteFieldRefs would consider
+// (string literals, comments, function names and `x.y` members excluded; a
+// backtick-quoted identifier contributes its content). Keywords are NOT
+// filtered here -- the caller decides what counts as a name.
+export function referencedIdentifiers(expr: string): string[] {
+  const seen = new Set<string>();
+  scanIdentifiers(expr, tok => {
+    seen.add(tok);
+    return undefined;
+  });
+  return [...seen];
+}
+
+// The shared token walk behind rewriteFieldRefs / referencedIdentifiers: calls
+// `visit` on each candidate identifier and substitutes its result when defined.
+function scanIdentifiers(
+    expr: string, visit: (tok: string) => string | undefined): string {
+  let out = '';
+  let i = 0;
+  let lastNonWs = '';
+  while (i < expr.length) {
+    // SQL comment or string/raw/triple-quoted literal: copy verbatim without
+    // updating lastNonWs on comments (so `a /* c */ . b` still sees `.`).
+    const verbatimEnd = scanSqlVerbatim(expr, i);
+    if (verbatimEnd > i) {
+      const span = expr.slice(i, verbatimEnd);
+      out += span;
+      if (!span.startsWith('--') && !span.startsWith('#') &&
+          !span.startsWith('/*')) {
+        lastNonWs = span[span.length - 1];
+      }
+      i = verbatimEnd;
+      continue;
+    }
+    const c = expr[i];
+    // Backtick-quoted identifier.
+    if (c === '`') {
+      let j = i + 1;
+      while (j < expr.length && expr[j] !== '`') {
+        j += expr[j] === '\\' ? 2 : 1;
+      }
+      const end = j >= expr.length ? expr.length : j + 1;
+      const tok = expr.slice(i, end);
+      const inner = tok.slice(1, j >= expr.length ? undefined : -1);
+      const repl = lastNonWs !== '.' && !followedByParen(expr, end) ?
+          visit(inner) :
+          undefined;
+      const emitted = repl ?? tok;
+      out += emitted;
+      lastNonWs = emitted[emitted.length - 1] ?? lastNonWs;
+      i = end;
+      continue;
+    }
+    if (/[A-Za-z_]/.test(c)) {
+      let j = i + 1;
+      while (j < expr.length && /[A-Za-z0-9_]/.test(expr[j])) j++;
+      const tok = expr.slice(i, j);
+      // A digit run before the identifier (`1e5`) is a number, not a name.
+      const inNumber = /[0-9]/.test(out.slice(-1));
+      const repl = !inNumber && lastNonWs !== '.' && !followedByParen(expr, j) ?
+          visit(tok) :
+          undefined;
+      const emitted = repl ?? tok;
+      out += emitted;
+      lastNonWs = emitted[emitted.length - 1] ?? lastNonWs;
+      i = j;
+      continue;
+    }
+    out += c;
+    if (!/\s/.test(c)) lastNonWs = c;
+    i++;
+  }
+  return out;
+}
+
+// True if the next non-space/non-comment character at or after `from` is `(` --
+// i.e. the token just read is a function name.
+function followedByParen(expr: string, from: number): boolean {
+  let k = from;
+  while (k < expr.length) {
+    if (/\s/.test(expr[k])) {
+      k++;
+      continue;
+    }
+    if ((expr[k] === '-' && expr[k + 1] === '-') || expr[k] === '#' ||
+        (expr[k] === '/' && expr[k + 1] === '*')) {
+      const end = scanSqlVerbatim(expr, k);
+      if (end > k) {
+        k = end;
+        continue;
+      }
+    }
+    break;
+  }
+  return expr[k] === '(';
 }
 
 // Results of columnReferences by dialect and text, so the checks one push

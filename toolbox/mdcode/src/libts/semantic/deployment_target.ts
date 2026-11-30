@@ -33,7 +33,7 @@
 
 import {DeploymentSpec, Entity, ProfileSpec, SemanticModel} from './ir';
 import {AROUND_WHITESPACE, asResourceName, asResourceUri, databaseOf, entitiesWord, entityWord, listed, resourceUriFix} from './loader';
-import {DEFAULT_PROFILE, profileSources} from './resolve_profiles';
+import {DEFAULT_PROFILE, profileSources, tablelessByDesign} from './resolve_profiles';
 
 
 // A BigQuery Graph deployment target.
@@ -462,6 +462,7 @@ function entitiesOutside(
     model: SemanticModel, database: string,
     sourceOf: (e: Entity) => string | undefined): Entity[] {
   return (model.entities ?? []).filter(e => {
+    if (e.abstract || tablelessByDesign(e)) return false;
     const source = sourceOf(e)?.trim();
     return source && databaseOf(source) !== database;
   });

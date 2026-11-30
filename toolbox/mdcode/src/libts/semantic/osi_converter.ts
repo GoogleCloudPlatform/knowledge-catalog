@@ -46,6 +46,9 @@
 import * as yaml from 'yaml';
 import {stringifyString} from 'yaml/util';
 
+import {formatStep} from './derived_relationships';
+import {glossaryDoc} from './glossary';
+import {hydrationToDoc, isDerivedEntity} from './hydration';
 import {Action, ActionParameter, AffectedConcept, AiContext, ALLOWED_DIALECTS, Constraint, CustomExtension, Entity, Executor, Field, Metric, ProfileSpec, Relationship, SemanticModel, SqlDialect} from './ir';
 import {FORMAT_VERSION_PLACEMENT, FormatVersion, GOOGLE_VERSION, OSSIE_VERSION, writtenSource} from './loader';
 import {nameProblem} from './names';
@@ -354,6 +357,12 @@ function profileDocument(profile: ProfileSpec, warnings: string[]): ProfileDoc {
           source: pe.source,
           primary_key: pe.primaryKey,
           unique_keys: pe.uniqueKeys,
+          hydration: pe.hydration === null ?
+              null :
+              (pe.hydration && Object.keys(hydrationToDoc(pe.hydration)).length ?
+                   hydrationToDoc(pe.hydration) :
+                   undefined),
+          mode: pe.mode,
           fields: pe.fields?.map(pf => {
             const where = `profile '${profile.name}': entity '${
                 pe.name}': field '${pf.name}'`;
@@ -460,6 +469,9 @@ function modelDoc(
     constraints: placement.model.constraints === 'native' ?
         nonEmpty((model.constraints ?? []).map(c => constraintDoc(c))) :
         undefined,
+    glossary: placement.model.glossary === 'native' && model.glossary ?
+        glossaryDoc(model.glossary) :
+        undefined,
     custom_extensions: customExtensionsDoc(
         model.customExtensions, `model '${model.name}'`, isGoogleVersion,
         warnings, /* isField= */ false, blockPayload),
@@ -481,9 +493,59 @@ function warnGoogleOnlyContent(model: SemanticModel, warnings: string[]): void {
   if (placement.model.constraints === 'none' && model.constraints?.length) {
     drop(where, `'constraints'`);
   }
+  if (placement.model.glossary === 'none' && model.glossary) {
+    drop(where, `'glossary'`);
+  }
   for (const e of model.entities ?? []) {
+    const ew = `entity '${e.name}'`;
     if (placement.dataset.abstract === 'none' && e.abstract) {
-      drop(`entity '${e.name}'`, `'abstract'`);
+      drop(ew, `'abstract'`);
+    }
+    if (placement.dataset.defined === 'none' && e.definition) {
+      drop(ew, `'defined'`);
+    }
+    if (placement.dataset.grain === 'none' && e.grain !== undefined) {
+      drop(ew, `'grain'`);
+    }
+    if (placement.dataset.history === 'none' && e.history) {
+      drop(ew, `'history'`);
+    }
+    if (placement.dataset.members === 'none' && e.members !== undefined) {
+      drop(ew, `'members'`);
+    }
+    if (placement.dataset.hydration === 'none' && e.hydration &&
+        Object.keys(hydrationToDoc(e.hydration)).length) {
+      drop(ew, `'hydration'`);
+    }
+    if (placement.dataset.mode === 'none' && e.mode !== undefined) {
+      drop(ew, `'mode'`);
+    }
+    for (const f of e.fields ?? []) {
+      const fw = `field '${e.name}.${f.name}'`;
+      if (placement.field.unit === 'none' && f.unit !== undefined) {
+        drop(fw, `'unit'`);
+      }
+      if (placement.field.scale === 'none' && f.scale !== undefined) {
+        drop(fw, `'scale'`);
+      }
+    }
+  }
+  for (const r of model.relationships ?? []) {
+    const rw = `relationship '${r.name}'`;
+    if (placement.relationship.extends === 'none' && r.extends?.length) {
+      drop(rw, `'extends'`);
+    }
+    if (placement.relationship.abstract === 'none' && r.abstract) {
+      drop(rw, `'abstract'`);
+    }
+    if (placement.relationship.inverse === 'none' && r.inverse !== undefined) {
+      drop(rw, `'inverse'`);
+    }
+    if (placement.relationship.via === 'none' && r.via?.length) {
+      drop(rw, `'via'`);
+    }
+    if (placement.relationship.filter === 'none' && r.filter !== undefined) {
+      drop(rw, `'filter'`);
     }
   }
 }
@@ -500,7 +562,10 @@ function datasetDoc(
   // cannot reload even if `entity.abstract` was set. Suppressed for a logical
   // model under GOOGLE_VERSION, where a missing source is intended.
   // OSSIE_VERSION requires a source on every dataset.
-  if ((!logical || !isGoogleVersion) && !(isGoogleVersion && entity.abstract) &&
+  if ((!logical || !isGoogleVersion) &&
+      !(isGoogleVersion &&
+        (entity.abstract || entity.definition || entity.members !== undefined ||
+         isDerivedEntity(entity))) &&
       !entity.dataSource) {
     warnings.push(
         `entity '${entity.name}' has no source${
@@ -522,13 +587,51 @@ function datasetDoc(
     // the key rather than emit `source: ""` (which the loader rejects). The
     // source as written survives serialization.
     source: writtenSource(entity) || undefined,
+    // How the binding reshapes the source (see hydration.ts), and whether the
+    // entity is bound through its node view (the default) or directly.
+    hydration: placement.dataset.hydration === 'native' && entity.hydration &&
+            Object.keys(hydrationToDoc(entity.hydration)).length ?
+        hydrationToDoc(entity.hydration) :
+        undefined,
+    mode: placement.dataset.mode === 'native' ? entity.mode : undefined,
     // Supertype entities (entity-level inheritance); native under
     // GOOGLE_VERSION, or in the dataset's GOOGLE block under OSSIE_VERSION.
     extends: nativeExtends,
     // Conceptual (table-less) marker; GOOGLE_VERSION only.
     abstract: nativeAbstract,
+    // Defined (virtual) entity: its membership predicate over the parent.
+    defined: placement.dataset.defined === 'native' && entity.definition ?
+        (entity.definition.description !== undefined ?
+             {
+               expression: entity.definition.expression,
+               description: entity.definition.description,
+             } :
+             {expression: entity.definition.expression}) :
+        undefined,
     primary_key: nonEmpty(entity.keys),
     unique_keys: nonEmpty(entity.uniqueKeys),
+    // K7 grain / history: native keys of the extended profile.
+    grain: placement.dataset.grain === 'native' ? entity.grain : undefined,
+    history: placement.dataset.history === 'native' && entity.history ?
+        compact({
+          versioned: entity.history.versioned,
+          current_flag: entity.history.currentFlag,
+          valid_from: entity.history.validFrom,
+          valid_to: entity.history.validTo,
+        }) :
+        undefined,
+    // K3 (proposed): a vocabulary's members; written even when empty (an
+    // empty list still marks the dataset a vocabulary).
+    members: placement.dataset.members === 'native' ?
+        entity.members?.map(m => compact({
+          code: m.code,
+          label: m.label,
+          synonyms: nonEmpty(m.synonyms),
+          definition: m.definition,
+          order: m.order,
+          iri: m.iri,
+        })) :
+        undefined,
     description: entity.description,
     ai_context: aiContextDoc(entity.aiContext, isGoogleVersion),
     fields:
@@ -557,6 +660,8 @@ function datatypeDoc<T extends string>(type: T|undefined): Exclude<T, 'Opaque'>|
 function fieldDoc(
     field: Field, warnings: string[], logical: boolean,
     isGoogleVersion: boolean): Record<string, any> {
+  const placement =
+      FORMAT_VERSION_PLACEMENT[isGoogleVersion ? GOOGLE_VERSION : OSSIE_VERSION];
   const expression =
       expressionDoc(field, isGoogleVersion, `field '${field.name}'`, warnings);
   // Under GOOGLE_VERSION a field with no expression reloads unbound. A logical
@@ -575,6 +680,9 @@ function fieldDoc(
     name: field.name,
     expression,
     datatype: datatypeDoc(field.type),
+    // K7 unit / scale: native keys of the extended profile.
+    unit: placement.field.unit === 'native' ? field.unit : undefined,
+    scale: placement.field.scale === 'native' ? field.scale : undefined,
     label: field.label,
     dimension: dimensionDoc(field),
     description: field.description,
@@ -815,6 +923,22 @@ function relationshipDoc(
     name: rel.name,
     from: rel.source.entity,
     to: rel.destination.entity,
+    // Super-relationships (relationship inheritance); omitted when none.
+    extends: placement.relationship.extends === 'native' ?
+        nonEmpty(rel.extends) :
+        undefined,
+    // Conceptual (edge-table-less) marker; omitted when false/absent.
+    abstract: placement.relationship.abstract === 'native' ?
+        (rel.abstract || undefined) :
+        undefined,
+    // The edge read backwards (owl:inverseOf); omitted when none.
+    inverse:
+        placement.relationship.inverse === 'native' ? rel.inverse : undefined,
+    // K2 (proposed): a derived relationship's chain and pair filter.
+    via: placement.relationship.via === 'native' && rel.via?.length ?
+        rel.via.map(formatStep) :
+        undefined,
+    filter: placement.relationship.filter === 'native' ? rel.filter : undefined,
     from_columns: nonEmpty(rel.source.columns),
     to_columns: nonEmpty(rel.destination.columns),
     description: placement.relationship.description === 'native' ? description :

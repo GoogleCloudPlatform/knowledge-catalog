@@ -260,16 +260,25 @@ function relationshipResources(
     });
     const from = rel.source.entity;
     const to = rel.destination.entity;
-    for (const [end, entity] of [['source', from], ['target', to]]) {
+    // When `from === to` (a self-referential edge), emit only one `reference`
+    // link between the relationship entry and the entity entry, and skip
+    // `semantic-link` (Dataplex rejects both duplicate-pair `reference` links
+    // and self-referencing links).
+    const ends: Array<[string, string]> = from === to ?
+        [['source', from]] :
+        [['source', from], ['target', to]];
+    for (const [end, entity] of ends) {
       references.push(directedLink(
           names, 'reference',
           semanticLinkId('relationship', model.name, rel.name, end),
           names.entry(id), entityEntryName.get(entity)!));
     }
-    const linkId = semanticLinkId('link', model.name, from, to);
-    const pair = pairs.get(linkId) ?? {from, to, relationships: []};
-    pair.relationships.push(rel.name);
-    pairs.set(linkId, pair);
+    if (from !== to) {
+      const linkId = semanticLinkId('link', model.name, from, to);
+      const pair = pairs.get(linkId) ?? {from, to, relationships: []};
+      pair.relationships.push(rel.name);
+      pairs.set(linkId, pair);
+    }
   }
   const links = [...pairs].map(([linkId, {from, to, relationships}]) => ({
     ...directedLink(

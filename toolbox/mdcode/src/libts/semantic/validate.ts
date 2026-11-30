@@ -14,24 +14,39 @@ import {BigQueryClient} from '../gcp/bigquery';
 import {ApiContext} from '../gcp/context';
 import {SpannerClient, SpannerType} from '../gcp/spanner';
 
-import {aiExtensions, elementDescription, fieldExtensions} from './bigquery';
+import {aiExtensions, elementDescription, entityExtensions, fieldExtensions} from './bigquery';
 import {boundTable} from './binding';
+import {validateDefinedEntities} from './defined_entities';
 import {deployBigQuery, DeployResult, googleDeploymentTargets} from './deploy_bigquery';
 import {deploySpanner} from './deploy_spanner';
 import {alloyDbTargets, ResolvedDeployment, resolveModelDeployments, SpannerGraphTarget, spannerGraphTargets, tablesOutsideTarget} from './deployment_target';
 import {declaredFields, expressionProblems, ifResolvable, inlineDialectProblems, placementProblems} from './expression_checks';
+import {checkGlossary} from './glossary';
 import {GraphElement} from './graph_ddl';
+import {checkHydration, isDerivedEntity} from './hydration';
 import {Action, ActionParameter, Constraint, coversKey, DATA_TYPES, Entity, Executor, expressionForDialect, Field, FIELD_DEFINITION_KEYS, isFieldBound, matchesKey, Metric, ProfileSpec, SemanticModel, SQL_EXECUTOR_VERBS} from './ir';
 import {databaseOf, entityWord, HALF_BOUND_JOIN_PROBLEM, joinLengthProblem, listed, LoadedModel, plural, SemanticModelError, undefinedEndpointProblem} from './loader';
 import {MAX_BIGQUERY_DESCRIPTION, MAX_BIGQUERY_EXTENSION_VALUE, MAX_BIGQUERY_SYNONYM_COUNT, MAX_BIGQUERY_SYNONYM_LENGTH, MAX_ENTRY_DESCRIPTION, NameKind, nameProblem} from './names';
 import {bindScalar, storeCodeFor, storeMessage} from './parameters';
 import {DeclaredConcept, declaredConceptFields, InheritanceError, resolveInheritance} from './resolve_inheritance';
-import {appliedProfileWarnings, applyProfile, AvailabilityReport, columnBinding, DeclaredProfiles, DEFAULT_PROFILE, DialectLoad, importHint, inheritanceErrorOf, inheritedNamesOf, loadProfileFile, LocalCheckError, namedProfileErrors, ProfileFiles, pruneUnavailable, reservedProfileNameError, resolvedEntities, sourcesDialect, transpileAdvice, TranspileOutcomes, undeclaredProfileError} from './resolve_profiles';
+import {appliedProfileWarnings, applyProfile, AvailabilityReport, columnBinding, DeclaredProfiles, DEFAULT_PROFILE, DialectLoad, importHint, inheritanceErrorOf, inheritedNamesOf, loadProfileFile, LocalCheckError, namedProfileErrors, ProfileFiles, pruneUnavailable, reservedProfileNameError, resolvedEntities, sourcesDialect, tablelessByDesign, transpileAdvice, TranspileOutcomes, undeclaredProfileError, withDefaultBindings} from './resolve_profiles';
 import {generateSpannerPropertyGraph} from './spanner';
 import {columnsForSource, isColumnName, measureAggregates, measureEntities, projectlessFunction, standInQualified, unusedName} from './sql_expr_utils';
 import {boundParameter, hashStartsComment, leadingDmlVerb, referencedParameters, SQL_CODE_DIALECTS} from './sql_identifiers';
+import {checkUnitsAndHistory} from './units_history';
+import {isVocabulary} from './vocabulary';
 import {YAML_OPTIONS} from './yaml_options';
 import {movedOffset} from './yaml_update';
+
+// Every entity extended by another entity other than a defined entity.
+// A defined entity is a virtual predicate lowered onto its parent's node table
+// rather than a separate subtype (see defined_entities.ts), so it does not turn
+// its parent into a non-leaf. Any other subtype -- concrete or abstract -- does
+// (see graph_ddl.ts).
+function extendedEntityNames(entities: ReadonlyArray<Entity>): Set<string> {
+  return new Set(
+      entities.filter(e => !e.definition).flatMap(e => e.extends ?? []));
+}
 
 // Checks every model against the push requirements and returns the collected
 // error messages (empty when all models pass), each tagged with the model's
@@ -59,6 +74,7 @@ export function validatePushRequirements(
   for (const {document, model} of models) {
     errors.push(...nameAndDescriptionErrors(model, document));
     const deployInfo = googleDeploymentTargets(model);
+    const word = entityWord(model.version);
 
     // A model that targets a graph (BigQuery OR Spanner) must have every
     // relationship's join columns bound. The loader accepts a column-less
@@ -74,12 +90,63 @@ export function validatePushRequirements(
         // generators render it from `rel.association`. Only a plain FK edge
         // needs direct join columns.
         if (rel.association) continue;
+        // An abstract relationship never forms an edge table -- it survives
+        // only as a LABEL on its concrete descendants' edge tables -- so it
+        // has no join to bind.
+        if (rel.abstract) continue;
+        // K2: a derived relationship (`via`) binds no join columns by design;
+        // the BigQuery leg materializes its pairs in a generated view (see
+        // derived_relationships.ts). Spanner has no such lowering yet.
+        if (rel.via?.length) {
+          if (deployInfo.spanner.length > 0) {
+            errors.push(
+                `relationship '${rel.name}' in model '${model.name}' (${
+                    document}) is derived ('via'), which only a BigQuery ` +
+                `graph push materializes today; remove it or bind it as a ` +
+                `foreign-key relationship for a Spanner Graph deploy.`);
+          }
+          continue;
+        }
         if (!rel.source.columns.length && !rel.destination.columns.length) {
           errors.push(
               `relationship '${rel.name}' in model '${model.name}' (${
                   document}) targets a graph but has no join columns; add its ` +
               `from_columns and to_columns to the relationship in the model ` +
               `before a BigQuery or Spanner Graph deploy.`);
+        }
+      }
+    }
+
+    // K3: only the BigQuery leg generates a vocabulary's table from its
+    // members (see vocabulary.ts); a Spanner graph needs a real one.
+    if (deployInfo.spanner.length > 0) {
+      for (const e of model.entities ?? []) {
+        if (!isVocabulary(e) || e.abstract || (e.dataSource ?? '').trim()) {
+          continue;
+        }
+        errors.push(
+            `${word} '${e.name}' in model '${model.name}' (${
+                document}) is a vocabulary with no source; only a BigQuery ` +
+            `graph push generates its table from 'members'. Bind it to a ` +
+            `table for a Spanner Graph deploy.`);
+      }
+    }
+
+    // A relationship `extends` naming no relationship in the model is the
+    // relationship analogue of a dangling entity `extends`, and is reported
+    // the same way: a hard error on every push, KC-only included, because the
+    // label it promises (`MATCH ()-[:Parent]->()`) would silently match
+    // nothing. The loader accepts it and only warns. Pruning never removes a
+    // relationship, so a dangling parent is always the author's.
+    const relNames = new Set((model.relationships ?? []).map(r => r.name));
+    for (const rel of model.relationships ?? []) {
+      for (const parent of rel.extends ?? []) {
+        if (!relNames.has(parent)) {
+          errors.push(
+              `relationship '${rel.name}' in model '${model.name}' (${
+                  document}) extends '${parent}', which is not a ` +
+              `relationship in the model; declare it (it may be ` +
+              `'abstract: true') or remove it from 'extends'.`);
         }
       }
     }
@@ -107,6 +174,47 @@ export function validatePushRequirements(
 
     // Constraints are logical invariants, target-independent like actions.
     errors.push(...validateConstraints(model, document, !!opts.fieldsPruned));
+
+    // Defined (virtual) entities: one parent, no table, a definition that
+    // reads only the parent lineage's fields. Target-independent -- the
+    // catalog publishes the definition and the graph legs lower it.
+    for (const msg of validateDefinedEntities(
+             model, {fieldsPruned: opts.fieldsPruned})) {
+      errors.push(`model '${model.name}' (${document}): ${msg}`);
+    }
+
+    // K7 units / history (units_history.ts): a non-positive scale, or a
+    // history key naming no field. Advisory findings stay load warnings.
+    for (const msg of checkUnitsAndHistory(
+             model, {fieldsPruned: opts.fieldsPruned}).errors) {
+      errors.push(`model '${model.name}' (${document}): ${msg}`);
+    }
+
+    // K9 business glossary (glossary.ts): duplicate ids, unknown categories /
+    // related terms, unresolved `defines` (warnings when fields are pruned).
+    for (const msg of checkGlossary(
+             model, {fieldsPruned: opts.fieldsPruned}).errors) {
+      errors.push(`model '${model.name}' (${document}): ${msg}`);
+    }
+
+    // Hydration (hydration.ts): every rule names a field / relationship the
+    // model has, in the shape the node view needs.
+    for (const msg of checkHydration(
+             model, {fieldsPruned: opts.fieldsPruned}).errors) {
+      errors.push(`model '${model.name}' (${document}): ${msg}`);
+    }
+    // Only the BigQuery leg generates node views today; a Spanner graph binds
+    // tables as-is, so a derived entity there would have no rows.
+    if (deployInfo.spanner.length > 0) {
+      for (const e of model.entities ?? []) {
+        if (!isDerivedEntity(e)) continue;
+        errors.push(
+            `${word} '${e.name}' in model '${model.name}' (${
+                document}) is derived from a relationship (hydration.` +
+            `derive_from), which only a BigQuery graph push materializes; ` +
+            `bind it to a table for a Spanner Graph deploy.`);
+      }
+    }
   }
   return errors;
 }
@@ -166,8 +274,7 @@ export function validateDeployments(
   const add = (deployment: string, problem: string) =>
       problems.set(problem, [...(problems.get(problem) ?? []), deployment]);
   const baseByName = new Map((model.entities ?? []).map(e => [e.name, e]));
-  const extended =
-      new Set((model.entities ?? []).flatMap(e => e.extends ?? []));
+  const extended = extendedEntityNames(model.entities ?? []);
   const unbound = unboundInline(model);
   const unboundFields = unboundGraphFields(model);
   // The metrics the reference rules report, which the BigQuery rule leaves to
@@ -208,7 +315,8 @@ export function validateDeployments(
         const keyless =
             (bound.model.entities ?? [])
                 .filter(
-                    e => !e.abstract && !extended.has(e.name) &&
+                    e => !e.abstract && !tablelessByDesign(e) &&
+                        !extended.has(e.name) &&
                         !e.keys.length && !baseByName.get(e.name)?.keys.length)
                 .map(e => `'${e.name}'`);
         if (keyless.length) {
@@ -255,8 +363,35 @@ export function validateDeployments(
         }
       }
     }
-    // A Spanner deployment deploys no metric.
-    if (engine === 'spanner') continue;
+    if (engine === 'spanner') {
+      for (const rel of bound.model.relationships ?? []) {
+        if (rel.via?.length) {
+          add(d.name,
+              `targets Spanner, where relationship '${
+                  rel.name}' is derived ('via'), which only a BigQuery graph ` +
+                  `deployment materializes today; remove it or bind it as a ` +
+                  `foreign-key relationship.`);
+        }
+      }
+      for (const e of bound.model.entities ?? []) {
+        if (isVocabulary(e) && !e.abstract && !(e.dataSource ?? '').trim()) {
+          add(d.name,
+              `targets Spanner, where entity '${
+                  e.name}' is a vocabulary with no source; only a BigQuery ` +
+                  `graph deployment generates its table from 'members', so ` +
+                  `bind '${e.name}' to a table.`);
+        }
+        if (isDerivedEntity(e)) {
+          add(d.name,
+              `targets Spanner, where entity '${
+                  e.name}' is derived from a relationship (hydration.` +
+                  `derive_from), which only a BigQuery graph deployment ` +
+                  `materializes; bind '${e.name}' to a table.`);
+        }
+      }
+      // A Spanner deployment deploys no metric.
+      continue;
+    }
     for (const {name, field} of named ? [] : bound.report.droppedMetrics) {
       if (field === undefined) continue;
       add(d.name,
@@ -410,7 +545,8 @@ export function validateInheritedColumns(
   const entities = model.entities ?? [];
   const dialect = sourcesDialect(model);
   const errors: string[] = [];
-  for (const e of entities.filter(e => !e.abstract && e.dataSource)) {
+  for (const e of entities.filter(
+           e => !e.abstract && !e.definition && e.dataSource)) {
     for (const f of inheritedNamesOf(model, e.name)) {
       const read = !e.fields.some(x => x.name === f) &&
           columnBinding(model, e.name, f, dialect);
@@ -449,12 +585,15 @@ export function inlineBindingWarnings(
 // without a source", or '' when nothing is.
 function unboundInline(model: SemanticModel): string {
   const sourceless = (model.entities ?? [])
-                         .filter(e => !e.abstract && !e.dataSource)
+                         .filter(
+                             e => !e.abstract && !tablelessByDesign(e) &&
+                                 !e.dataSource)
                          .map(e => e.name);
   const unjoined =
       (model.relationships ?? [])
-          .filter(r => !r.association &&
-                      !(r.source.columns.length && r.destination.columns.length))
+          .filter(
+              r => !r.association && !r.abstract && !r.via?.length &&
+                  !(r.source.columns.length && r.destination.columns.length))
           .map(r => r.name);
   const part = (names: string[], one: string, many: string, without: string) =>
       names.length ? `${names.length === 1 ? one : many} ${
@@ -474,7 +613,7 @@ function keylessGraphEntities(
     engine: 'bigquery'|'spanner'): string|undefined {
   const target = engine === 'bigquery' ? 'BigQuery' : 'Spanner';
   const entities = graphNodeEntities(model)
-                       .filter(e => !e.keys.length)
+                       .filter(e => !tablelessByDesign(e) && !e.keys.length)
                        .map(e => `'${e.name}'`);
   if (!entities.length) return undefined;
   const many = entities.length > 1;
@@ -495,15 +634,18 @@ function keylessGraphEntities(
 function bigQueryEdgeKeyProblems(
     model: SemanticModel, named?: ProfileSpec): string[] {
   const problems: string[] = [];
-  const byName = new Map((model.entities ?? []).map(e => [e.name, e]));
-  for (const rel of model.relationships ?? []) {
-    if (rel.association) continue;
+  const defaulted = withDefaultBindings(model);
+  const byName = new Map((defaulted.entities ?? []).map(e => [e.name, e]));
+  for (const rel of defaulted.relationships ?? []) {
+    if (rel.association || rel.abstract || rel.via?.length) continue;
     const join = named?.relationships.find(x => x.name === rel.name);
     if (named && !join?.toColumns?.length) continue;
     const to = rel.destination.columns;
     if (!to.length || !to.every(isColumnName)) continue;
     const target = byName.get(rel.destination.entity);
-    if (!target || target.abstract || !target.keys.length) continue;
+    if (!target || target.abstract || target.definition || !target.keys.length) {
+      continue;
+    }
     if (!target.keys.every(isColumnName) ||
         !(target.uniqueKeys ?? []).flat().every(isColumnName)) {
       continue;
@@ -538,9 +680,10 @@ function primaryKeyMismatch(target: Entity): string {
 // table once each has a primary_key, as the generator chooses them (see
 // graph_ddl.ts): each one neither abstract nor extended by another.
 function graphNodeEntities(model: SemanticModel): Entity[] {
-  const entities = resolvedEntities(model);
-  const extended = new Set(entities.flatMap(e => e.extends ?? []));
-  return entities.filter(e => !e.abstract && !extended.has(e.name));
+  const entities = resolvedEntities(withDefaultBindings(model));
+  const extended = extendedEntityNames(entities);
+  return entities.filter(
+      e => !e.abstract && !e.definition && !extended.has(e.name));
 }
 
 // The fields the model file's own bindings leave without an expression on
@@ -569,6 +712,7 @@ function graphNameProblems(
   const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
   const problems: string[] = [];
   for (const r of model.relationships ?? []) {
+    if (r.abstract) continue;
     const e = model.entities?.find(e => same(e.name, r.name));
     if (!e) continue;
     problems.push(
@@ -701,7 +845,9 @@ function bigQueryOptionProblems(model: SemanticModel): string[] {
               kind, x.name, elementDescription(x.description),
               x.aiContext?.synonyms, aiExtensions(x.aiContext));
   for (const e of graphNodeEntities(model).filter(e => e.keys.length > 0)) {
-    element('entity', e);
+    check(
+        'entity', e.name, elementDescription(e.description),
+        e.aiContext?.synonyms, entityExtensions(e));
     for (const f of e.fields) {
       if (expressionForDialect(f, 'BIGQUERY') === undefined) continue;
       check(
@@ -710,6 +856,7 @@ function bigQueryOptionProblems(model: SemanticModel): string[] {
     }
   }
   for (const r of model.relationships ?? []) {
+    if (r.abstract) continue;
     element('relationship', r);
     for (const f of r.association?.fields ?? []) {
       if (isFieldBound(f) &&
@@ -1835,7 +1982,7 @@ function inheritanceRuleErrors(
   }
 
   for (const entity of entities) {
-    if (!entity.abstract) continue;
+    if (!entity.abstract || entity.definition) continue;
     if (entity.dataSource || entity.authoredSource) {
       errors.push(
           `${where(entity.name)} is abstract, so it has no table and cannot ` +
@@ -1856,13 +2003,17 @@ function inheritanceRuleErrors(
     }
   }
 
-  const abstractNames =
-      new Set(entities.filter(e => e.abstract).map(e => e.name));
-  const extendedNames = new Set(entities.flatMap(e => e.extends ?? []));
+  const abstractNames = new Set(
+      entities.filter(e => e.abstract && !e.definition).map(e => e.name));
+  const extendedNames = extendedEntityNames(entities);
   const notLeaf = (name: string): string|undefined => abstractNames.has(name) ?
       'abstract' :
       extendedNames.has(name) ? 'extended by another entity' : undefined;
   for (const rel of model.relationships ?? []) {
+    // An abstract relationship forms no edge table: it is a label on its
+    // concrete sub-relationships' edges, so its endpoints may be supertypes
+    // (see Relationship.abstract).
+    if (rel.abstract) continue;
     // A relationship from an entity to itself is reported once.
     for (const end of new Set([rel.source.entity, rel.destination.entity])) {
       const why = notLeaf(end);
@@ -1923,22 +2074,22 @@ function invalidColumnNameError(
 // `from_columns` and `to_columns`. Also checks that every relationship's
 // endpoints name entities the model declares, and that its two join column
 // lists have equal length. The loader checks endpoints and lengths for a model
-// it reads, and this repeats them for a model built in memory. A relationship
-// from an entity to itself is rejected, and so are relationships in both
-// directions between two entities. Push runs this
-// on the model with its profile applied, so it also checks the key and join
-// columns a profile file supplies. An abstract entity's keys and an
-// association's direct join columns are not checked.
+// it reads, and this repeats them for a model built in memory. Concrete
+// relationships in both directions between two different entities are
+// rejected. Push runs this on the model with its profile applied, so it also
+// checks the key and join columns a profile file supplies. An abstract or
+// defined entity's keys and an association's, abstract relationship's or
+// derived relationship's direct join columns are not checked.
 function validateColumnsAndRelationships(
     model: SemanticModel, document: string): string[] {
   const errors: string[] = [];
   const entityNames = new Set((model.entities ?? []).map(e => e.name));
   const word = entityWord(model.version);
-  // The first relationship from each entity to each other entity.
+  // The first concrete relationship from each entity to each other entity.
   const firstFrom = new Map<string, string>();
 
   for (const entity of model.entities ?? []) {
-    if (entity.abstract) continue;
+    if (entity.abstract || entity.definition) continue;
     const owner = `entity '${entity.name}'`;
     for (const col of entity.keys) {
       if (!isColumnName(col)) {
@@ -1967,22 +2118,22 @@ function validateColumnsAndRelationships(
       errors.push(`${at}: ${
           undefinedEndpointProblem('to', rel.destination.entity, word)}.`);
     }
-    const [from, to] = [rel.source.entity, rel.destination.entity];
-    const back = firstFrom.get(`${to}\0${from}`);
-    if (from === to) {
-      errors.push(
-          `${at} runs from '${from}' to itself; a relationship joins two ` +
-          `different entities.`);
-    } else if (back !== undefined) {
-      errors.push(
-          `${at} runs from '${from}' to '${to}', and relationship '${back}' ` +
-          `runs the other way; keep the relationships between two entities ` +
-          `in one direction.`);
+    if (!rel.abstract) {
+      const [from, to] = [rel.source.entity, rel.destination.entity];
+      if (from !== to) {
+        const back = firstFrom.get(`${to}\0${from}`);
+        if (back !== undefined) {
+          errors.push(
+              `${at} runs from '${from}' to '${to}', and relationship '${
+                  back}' runs the other way; keep the relationships between ` +
+              `two entities in one direction.`);
+        }
+        if (!firstFrom.has(`${from}\0${to}`)) {
+          firstFrom.set(`${from}\0${to}`, rel.name);
+        }
+      }
     }
-    if (!firstFrom.has(`${from}\0${to}`)) {
-      firstFrom.set(`${from}\0${to}`, rel.name);
-    }
-    if (rel.association) continue;
+    if (rel.association || rel.abstract || rel.via?.length) continue;
     const fromCount = rel.source.columns.length;
     const toCount = rel.destination.columns.length;
     if (!fromCount !== !toCount) {
@@ -2015,20 +2166,27 @@ function validateColumnsAndRelationships(
 // coversKey). Keys and join columns are physical columns, so they are compared
 // as written, never read through a field of the same name. Skipped here when
 // the check's own inputs are absent or already invalid (reported by their own
-// checks): an association (junction-table) relationship, an empty `to_columns`
-// list, a non-column entry in `to_columns`, an undeclared or abstract `to`
-// entity, or a non-column entry in the `to` entity's `primary_key` or
-// `unique_keys`.
+// checks): an association, abstract or derived relationship, an empty
+// `to_columns` list, a non-column entry in `to_columns`, an undeclared,
+// abstract or defined `to` entity, or a non-column entry in the `to` entity's
+// `primary_key` or `unique_keys`.
 function relationshipKeyErrors(
     model: SemanticModel, document: string): string[] {
   const errors: string[] = [];
-  const byName = new Map((model.entities ?? []).map(e => [e.name, e]));
-  for (const rel of model.relationships ?? []) {
+  const defaulted = withDefaultBindings(model);
+  const entities = (defaulted.entities ?? []).some(e => e.extends?.length) ?
+      ifResolvable(() => resolveInheritance(defaulted).model.entities) ??
+          defaulted.entities :
+      defaulted.entities ?? [];
+  const byName = new Map(entities.map(e => [e.name, e]));
+  for (const rel of defaulted.relationships ?? []) {
     const to = rel.destination.columns;
-    if (rel.association || !to.length) continue;
+    if (rel.association || rel.abstract || rel.via?.length || !to.length) {
+      continue;
+    }
     if (!to.every(isColumnName)) continue;
     const target = byName.get(rel.destination.entity);
-    if (!target || target.abstract) continue;
+    if (!target || target.abstract || target.definition) continue;
     if (!target.keys.every(isColumnName) ||
         !(target.uniqueKeys ?? []).flat().every(isColumnName)) {
       continue;
@@ -2458,6 +2616,9 @@ export async function validateBigQueryDataSources(
   for (const {document, model} of models) {
     const project = billingProject(model, defaultProject);
     for (const entity of model.entities ?? []) {
+      // K3 / hydration: the push itself creates a generated vocabulary view or
+      // derived-entity view before the graph, so there is nothing to probe yet.
+      if (tablelessByDesign(entity)) continue;
       const ref = probeableRef(entity.dataSource);
       if (!ref) continue;
       const key = `${project}\u0000${ref}`;

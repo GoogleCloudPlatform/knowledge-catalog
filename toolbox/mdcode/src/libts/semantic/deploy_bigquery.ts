@@ -49,6 +49,8 @@ export interface DeployResult {
   warnings: string[];
   // Number of graphs actually executed against BigQuery (0 for validateOnly).
   deployed: number;
+  // Number of generated views actually created (0 for validateOnly).
+  views?: number;
 }
 
 
@@ -181,10 +183,22 @@ export async function deployBigQuery(
   const ddl: string[] = [];
   const warnings: string[] = [];
   let deployed = 0;
+  let views = 0;
   let modelsSeen = 0;
 
   const fail = (details: string): DeployResult =>
-      ({success: false, details, ddl, warnings, deployed});
+      ({success: false, details, ddl, warnings, deployed, views});
+
+  // These are CREATE OR REPLACE statements executed one at a time, so any
+  // graphs (and views) already deployed in this run have mutated production
+  // and are not rolled back. Surfaced alongside a failing statement.
+  const partial = (): string => {
+    if (!deployed && !views) return '';
+    const what = views ? `${deployed} graph(s) and ${views} view(s)` :
+                         `${deployed} graph(s)`;
+    return ` (${what} already deployed in this run; CREATE OR REPLACE ` +
+        `changes are not rolled back)`;
+  };
 
   const maxPolls = options.maxQueryPolls ?? MAX_QUERY_POLLS;
   const backoffMs = options.pollBackoffMs ?? POLL_BACKOFF_MS;
@@ -236,7 +250,9 @@ export async function deployBigQuery(
       for (const w of gen.warnings) {
         warnings.push(`[${model.name} -> ${target.graphName}] ${w}`);
       }
-      ddl.push(`-- ${target.uri}\n${gen.ddl}`);
+      const generatedViews = gen.views ?? [];
+      ddl.push(`-- ${target.uri}\n${
+          generatedViews.map(v => `${v.ddl};\n\n`).join('')}${gen.ddl}`);
 
       if (options.validateOnly) {
         continue;
@@ -249,19 +265,25 @@ export async function deployBigQuery(
         return fail(
             `Failed to deploy '${target.graphName}': ${err.message || err}`);
       }
-      const started = await bigQuery.query(target.project, gen.ddl, location);
-      const outcome = await awaitQueryDone(
-          bigQuery, target.project, started, maxPolls, backoffMs);
+      const run = async(sql: string) => awaitQueryDone(
+          bigQuery, target.project,
+          await bigQuery.query(target.project, sql, location), maxPolls,
+          backoffMs);
+
+      for (const v of generatedViews) {
+        const done = await run(v.ddl);
+        if (!done.ok) {
+          return fail(
+              `Failed to create generated view '${v.ref}': ${done.error}${
+                  partial()}`);
+        }
+        views++;
+      }
+
+      const outcome = await run(gen.ddl);
       if (!outcome.ok) {
-        // These are CREATE OR REPLACE statements executed one at a time, so
-        // any graphs already deployed in this run have mutated production and
-        // are not rolled back. Surface that alongside the failing target.
-        const partial = deployed ?
-            ` (${deployed} graph(s) already deployed in this run; ` +
-                `CREATE OR REPLACE changes are not rolled back)` :
-            '';
         return fail(`Failed to deploy '${target.graphName}': ${outcome.error}${
-            partial}`);
+            partial()}`);
       }
 
       deployed++;
@@ -276,10 +298,10 @@ export async function deployBigQuery(
   if (!modelsSeen) {
     if (options.validateOnly) {
       warnings.push('No semantic model documents found; nothing to validate.');
-      return {success: true, ddl, warnings, deployed};
+      return {success: true, ddl, warnings, deployed, views};
     }
     return fail('No semantic model documents found; nothing to deploy.');
   }
 
-  return {success: true, ddl, warnings, deployed};
+  return {success: true, ddl, warnings, deployed, views};
 }

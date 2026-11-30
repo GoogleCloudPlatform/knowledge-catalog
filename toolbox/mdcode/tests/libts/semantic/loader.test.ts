@@ -2963,16 +2963,16 @@ describe('closed objects: custom_extensions and dimension', () => {
     test(`${v}: an unknown or empty key names its object and the key`, () => {
       for (const [level, patch, message] of [
         ['relationship', { through: 'OrderItem' }, "relationship 'orders_to_customers': unknown key 'through'; " +
-          takes(['name', 'from', 'to', 'from_columns', 'to_columns', ...only('description'), 'ai_context', 'custom_extensions'])],
+          takes(['name', 'from', 'to', 'from_columns', 'to_columns', ...only('description'), 'ai_context', ...only('inverse'), 'custom_extensions', ...only('extends', 'abstract', 'via', 'filter')])],
         ['dataset', { colour: 'red' }, `${entity} 'orders': unknown key 'colour'; ` + takes(['name', 'source', 'primary_key',
-          'unique_keys', 'description', 'ai_context', 'fields', 'custom_extensions', ...only('extends', 'abstract')])],
+          'unique_keys', 'description', 'ai_context', 'fields', 'custom_extensions', ...only('extends', 'abstract', 'defined', 'grain', 'history', 'members', 'hydration', 'mode')])],
         ['metric', { colour: 'red' }, "metric 'order_count': unknown key 'colour'; " + takes(['name', 'expression',
           'datatype', 'description', 'ai_context', 'custom_extensions', ...only('entity')])],
         ['dataset', { custom_extensions: null }, `${entity} 'orders': 'custom_extensions' is empty; it takes a list`],
-        ['field', { colour: 'red', size: 3 }, "field 'orders.customer_id': unknown keys 'colour' and 'size'; it takes " +
-          "'name', 'expression', 'datatype', 'description', 'label', 'dimension', 'ai_context' and 'custom_extensions'"],
-        ['field', { '2)': null }, "field 'orders.customer_id': unknown key '2)'; it takes 'name', 'expression', " +
-          "'datatype', 'description', 'label', 'dimension', 'ai_context' and 'custom_extensions'. A comma ends an " +
+        ['field', { colour: 'red', size: 3 }, "field 'orders.customer_id': unknown keys 'colour' and 'size'; " +
+          takes(['name', 'expression', 'datatype', 'description', 'label', 'dimension', 'ai_context', 'custom_extensions', ...only('unit', 'scale')])],
+        ['field', { '2)': null }, "field 'orders.customer_id': unknown key '2)'; " +
+          takes(['name', 'expression', 'datatype', 'description', 'label', 'dimension', 'ai_context', 'custom_extensions', ...only('unit', 'scale')]) + '. A comma ends an ' +
           'entry of a flow mapping, so if the comma belongs to the text, quote the text.'],
         ['dataset', { name: undefined }, `${entity} number 1: 'name' is missing; it takes a string`],
         ['field', { name: undefined }, `field number 2 of ${entity} 'orders': 'name' is missing; it takes a string`],
@@ -2995,7 +2995,7 @@ describe('closed objects: custom_extensions and dimension', () => {
     expect(() => load(GOOGLE, { name: 'm', entites: [] })).toThrow(new Error(
       "Semantic model load error: model 'm': 'entities' is missing; it takes a list\n" +
       "model 'm': unknown key 'entites'; it takes 'name', 'description', 'ai_context', 'entities', " +
-      "'relationships', 'metrics', 'custom_extensions', 'deployments', 'actions' and 'constraints'"));
+      "'relationships', 'metrics', 'custom_extensions', 'deployments', 'actions', 'constraints' and 'glossary'"));
     expect(() => load(GOOGLE, { ...fullModel(), constraints: [{ name: 'c', severity: 'HIGH', colour: 'red' }],
       actions: [{ name: 'close', executor: { mcp: { server: 's', tool: 't', extra: 1 } },
         parameters: [{ name: 'reason', colour: 'red' }] }] })).toThrow(

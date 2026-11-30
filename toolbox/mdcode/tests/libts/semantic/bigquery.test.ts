@@ -2505,8 +2505,13 @@ describe('a metric operand that names a field', () => {
     expect(ddl).toContain(
         '      Total AS x,\n' +
         '      Total AS total_input,\n' +
-        '      MEASURE(SUM(total_input)) AS total\n');
-    expect(warnings).toEqual([]);
+        '      MEASURE(SUM(total_input)) AS total__measure\n');
+    expect(warnings).toEqual([
+      `metric 'total' is the measure 'total__measure' on 'purchase' ` +
+          `(a measure named like a column of its node table makes BigQuery ` +
+          `fail every query on the graph); read it as ` +
+          `AGG(purchase_total__measure)`,
+    ]);
   });
 
   // BigQuery gives a property name one type across the graph, so a column
@@ -2756,8 +2761,13 @@ describe('a metric operand that names a field', () => {
       const {ddl, warnings} = generatePropertyGraph(model, GEN_OPTS);
       expect(ddl).toContain('      code AS n_input,\n');
       expect(ddl).toContain('      MEASURE(COUNT(n_input)) AS n');
-      expect(ddl).toContain('      MEASURE(MAX(purchase_id)) AS code');
-      expect(warnings).toEqual([]);
+      expect(ddl).toContain('      MEASURE(MAX(purchase_id)) AS code__measure');
+      expect(warnings).toEqual([
+        `metric 'code' is the measure 'code__measure' on 'purchase' ` +
+            `(a measure named like a column of its node table makes BigQuery ` +
+            `fail every query on the graph); read it as ` +
+            `AGG(purchase_code__measure)`,
+      ]);
     }
   });
 
@@ -2805,5 +2815,137 @@ describe('a metric operand that names a field', () => {
     expect(warnings).toContain(
         `metric 'memos' aggregates field 'memo', which has no column under ` +
         `this binding; skipped (nothing to emit as a MEASURE)`);
+  });
+});
+
+describe('an empty label in a hierarchy says NO PROPERTIES', () => {
+  function chainModel(): SemanticModel {
+    return {
+      name: 'chain',
+      entities: [
+        {
+          name: 'BusinessObject',
+          dataSource: '',
+          keys: [],
+          abstract: true,
+          fields: [],
+        },
+        {
+          name: 'Party',
+          dataSource: '',
+          keys: [],
+          abstract: true,
+          extends: ['BusinessObject'],
+          fields: [{name: 'legalName'}],
+        },
+        {
+          name: 'KeyBuyer',
+          dataSource: 'proj.ds.key_buyer',
+          keys: ['id'],
+          extends: ['Party'],
+          fields: [
+            {name: 'id', expression: 'kb_id'},
+            {name: 'disposition', expression: 'disposition',
+             description: 'Buying stance'},
+          ],
+        },
+      ],
+      relationships: [],
+      metrics: [],
+    };
+  }
+
+  test('an abstract ancestor with zero fields gets NO PROPERTIES', () => {
+    const {ddl} = generatePropertyGraph(chainModel(), GEN_OPTS);
+    expect(ddl).toMatch(/LABEL BusinessObject\s*\n\s*NO PROPERTIES/);
+  });
+
+  test('an ancestor whose fields are all unbound in the subtype gets NO PROPERTIES', () => {
+    const {ddl} = generatePropertyGraph(chainModel(), GEN_OPTS);
+    expect(ddl).toMatch(/LABEL Party\s*\n\s*NO PROPERTIES/);
+  });
+
+  test('every LABEL in the hierarchy states its properties explicitly', () => {
+    const {ddl} = generatePropertyGraph(chainModel(), GEN_OPTS);
+    for (const m of ddl.matchAll(/LABEL \w+\s*\n\s*(\S+)/g)) {
+      expect(['PROPERTIES(', 'NO']).toContain(
+          m[1].startsWith('PROPERTIES(') ? 'PROPERTIES(' : m[1]);
+    }
+  });
+
+  test('a node in a hierarchy with no bound fields gets NO PROPERTIES', () => {
+    const model = chainModel();
+    model.entities![2].fields = [];
+    const {ddl} = generatePropertyGraph(model, GEN_OPTS);
+    expect(ddl).toMatch(/DEFAULT LABEL\s*\n\s*NO PROPERTIES/);
+  });
+
+  test('a KEY-only node outside any hierarchy says NO PROPERTIES (implicit label)', () => {
+    const model: SemanticModel = {
+      name: 'flat',
+      entities: [{
+        name: 'Tag',
+        dataSource: 'proj.ds.tag',
+        keys: ['id'],
+        fields: [],
+      }],
+      relationships: [],
+      metrics: [],
+    };
+    const {ddl} = generatePropertyGraph(model, GEN_OPTS);
+    expect(ddl).toMatch(/KEY\(id\)\s*\n\s*NO PROPERTIES/);
+    expect(ddl).not.toContain('DEFAULT LABEL');
+  });
+});
+
+describe('entity/field extensions, constraint warning, and placed measures', () => {
+  test('emits grain/history/unit/scale in extensions while keeping description verbatim', () => {
+    const model: SemanticModel = {
+      name: 'sales',
+      entities: [{
+        name: 'Order',
+        dataSource: 'p.d.orders',
+        keys: ['order_id'],
+        description: 'Orders fact.',
+        grain: 'one row per order',
+        history: {versioned: true, currentFlag: 'is_current'},
+        aiContext: {instructions: 'Use current rows.'},
+        fields: [
+          {name: 'orderId', expression: 'order_id'},
+          {
+            name: 'wonAmount',
+            expression: 'won_amount',
+            description: 'Won value',
+            unit: 'USD',
+            scale: 1000,
+            aiContext: {instructions: 'Before discounts.'},
+          },
+        ],
+      }],
+      relationships: [],
+      metrics: [
+        {name: 'won_amount', expression: 'SUM(Order.wonAmount)', entity: 'Order'},
+        {name: 'revenue', expression: 'SUM(Order.wonAmount)', entity: 'Order'},
+      ],
+      constraints: [{name: 'positive_won'}],
+    };
+    const res = generatePropertyGraph(model, GEN_OPTS);
+    expect(res.ddl).toContain(
+        'OPTIONS(description="Orders fact.", ' +
+        'extensions=[("instructions", "Use current rows."), ' +
+        '("grain", "one row per order"), ' +
+        '("history", "versioned; current rows where is_current.")])');
+    expect(res.ddl).toContain(
+        'won_amount AS wonAmount OPTIONS(description="Won value", ' +
+        'extensions=[("instructions", "Before discounts."), ' +
+        '("unit", "USD"), ("scale", "x1000")])');
+    expect(res.measures).toEqual([
+      {metric: 'won_amount', nodeTable: 'Order', measure: 'won_amount__measure'},
+      {metric: 'revenue', nodeTable: 'Order', measure: 'revenue'},
+    ]);
+    expect(res.warnings).toContain(
+        '1 constraint(s) have no property-graph construct: Knowledge Catalog ' +
+        'publishes them, and the BigQuery push applies them only in node views ' +
+        'whose binding sets hydration.constraints: enforce.');
   });
 });

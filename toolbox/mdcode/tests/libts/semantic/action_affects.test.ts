@@ -454,6 +454,53 @@ describe('validatePushRequirements checks every affected concept', () => {
 });
 
 
+describe('publishing says when a blast radius outruns the push', () => {
+  // Abstract entities and relationships publish as first-class V2 entries, so
+  // `affects` naming either draws no warning.
+  function published(affects: any[]) {
+    const model: SemanticModel = {
+      name: 'm',
+      entities: [
+        {
+          name: 'orders',
+          dataSource: 'p.d.o',
+          keys: ['id'],
+          fields: [{name: 'id'}],
+        },
+        {
+          name: 'Party',
+          abstract: true,
+          dataSource: '',
+          keys: [],
+          fields: [{name: 'id'}],
+        },
+      ],
+      relationships: [{
+        name: 'orders_to_customer',
+        source: {entity: 'orders', columns: ['id']},
+        destination: {entity: 'orders', columns: ['id']},
+      }],
+      metrics: [],
+      actions: [{
+        name: 'PlaceOrder',
+        executor: {kind: 'mcp', mcp: {server: 's', tool: 't'}},
+        parameters: [],
+        affects,
+      }],
+    };
+    return generateCatalogResources(model, OPTS).warnings;
+  }
+
+  test('a concept this push publishes draws no warning', () => {
+    const w = published([{concept: 'orders'}, {concept: 'orders_to_customer'}]);
+    expect(w.filter(x => x.includes('affects'))).toEqual([]);
+  });
+
+  test('an abstract concept has an entry, so it draws no warning', () => {
+    const w = published([{concept: 'Party', operation: 'modify'}]);
+    expect(w.filter(x => x.includes(`affects 'Party'`))).toEqual([]);
+  });
+});
 describe('affects survives every round trip', () => {
   const model = (() => {
     const text = fs.readFileSync(
