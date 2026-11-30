@@ -227,6 +227,7 @@ scenarios('push writes nothing when a check fails', [
       // An error at a line of the DDL quotes that line, with a caret under the
       // column. A tab moves to the next multiple of eight columns.
       {
+        deployments: ['g'],
         entities: [INITIALS],
         services: rejectedAt('9:33'),
         errors: [QUOTED],
@@ -249,6 +250,7 @@ scenarios('push writes nothing when a check fails', [
       },
       // A position past the DDL's last line quotes nothing.
       {
+        deployments: ['g'],
         entities: [INITIALS],
         services: rejectedAt('12:1'),
         errors: [err(`${at('g')}: the graph's DDL fails a BigQuery dry run: ${
@@ -257,6 +259,7 @@ scenarios('push writes nothing when a check fails', [
       // A message of several lines keeps every line. Its position on the
       // last line still quotes its line.
       {
+        deployments: ['g'],
         entities: [INITIALS],
         services: rejectedAt('9:33', NO_SIGNATURE),
         errors: [quoted(`${NO_SIGNATURE}.`)],
@@ -264,12 +267,14 @@ scenarios('push writes nothing when a check fails', [
       // A literal the message quotes can hold a position too. BigQuery's own
       // comes last.
       {
+        deployments: ['g'],
         entities: [INITIALS],
         services: rejectedAt('9:33', 'Unrecognized name: "at [1:5]" at [9:33]'),
         errors: [quoted('Unrecognized name: "at [1:5]" at [9:33].')],
       },
       // A backslash and an n in BigQuery's message stay as they are.
       {
+        deployments: ['g'],
         entities: [INITIALS],
         services: rejectedAt(
             '9:33', 'Invalid NUMERIC literal: "a\\nb" at [9:33]'),
@@ -278,11 +283,13 @@ scenarios('push writes nothing when a check fails', [
       // Line 9 is 57 columns wide. A column just past its last character
       // gets a caret. A column further right gets none.
       {
+        deployments: ['g'],
         entities: [INITIALS],
         services: rejectedAt('9:58'),
         errors: [quoted(`${syntaxError('9:58')}.`, `\n${' '.repeat(57)}^`)],
       },
       {
+        deployments: ['g'],
         entities: [INITIALS],
         services: rejectedAt('9:59'),
         errors: [quoted(`${syntaxError('9:59')}.`, '')],
