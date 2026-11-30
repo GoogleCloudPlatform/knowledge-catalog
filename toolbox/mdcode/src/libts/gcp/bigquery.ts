@@ -151,11 +151,14 @@ export class BigQueryClient extends api.ApiClient {
   // job reports `jobComplete`, since jobs.query can return before a slow DDL
   // statement has finished executing. `maxResults` defaults to 0 (status only);
   // a positive value also returns up to that many result rows.
-  async getQueryResults(project: string, jobId: string, location?: string, maxResults = 0): Promise<api.ApiResult<QueryResponse>> {
+  async getQueryResults(project: string, jobId: string, location?: string, maxResults = 0, pageToken?: string): Promise<api.ApiResult<QueryResponse>> {
     const name = `projects/${project}/queries/${jobId}`;
     const params: Record<string, any> = { maxResults, timeoutMs: 10000 };
     if (location) {
       params.location = location;
+    }
+    if (pageToken) {
+      params.pageToken = pageToken;
     }
     return await this._get<QueryResponse>(name, params);
   }

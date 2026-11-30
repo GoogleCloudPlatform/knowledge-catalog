@@ -16,6 +16,7 @@ import {beforeAll, describe, expect, spyOn, test} from 'bun:test';
 
 import * as bq from '../../../src/libts/gcp/bigquery';
 import {ApiContext} from '../../../src/libts/gcp/context';
+import {enforceableEntities} from '../../../src/libts/semantic/bind/run';
 import {constraintsTrailer, measureConstraintRates, planEnforcement, repairSql, spellingKey, splitConstraintsTrailer} from '../../../src/libts/semantic/constraint_enforcement';
 import {checkHydration, hydrationClauses, hydrationDocErrors} from '../../../src/libts/semantic/hydration';
 import {splitHydrationTrailer} from '../../../src/libts/semantic/hydration_kc';
@@ -504,5 +505,51 @@ describe('enforcement safety: repair gating, onViolation, types, defined entitie
     } finally {
       spy.mockRestore();
     }
+  });
+});
+
+describe('kcmd bind --enforce-constraints', () => {
+  test('lists the entities whose node view applies or reports a rule', () => {
+    const modelText = [
+      'version: "0.2.0.dev0/google"',
+      'semantic_model:',
+      '  - name: sales',
+      '    deployments:',
+      '      - name: bigquery',
+      '        target: bigquery.googleapis.com/projects/p/datasets/sem/propertyGraphs/g',
+      '        profile: bigquery',
+      '    entities:',
+      '      - name: DealPricing',
+      '        primary_key: [pricingId]',
+      '        fields:',
+      '          - {name: pricingId, datatype: String}',
+      '          - {name: floorPrice, datatype: Decimal}',
+      '          - {name: targetPrice, datatype: Decimal}',
+      '      - name: Region',
+      '        primary_key: [regionId]',
+      '        fields:',
+      '          - {name: regionId, datatype: String}',
+      '    constraints:',
+      '      - name: DealPricing_floorPrice_lte_targetPrice',
+      '        judgment: DealPricing.floorPrice is at most DealPricing.targetPrice.',
+      '        description: "A rule. (From SHACL: DealPricingShape, floorPrice sh:lessThanOrEquals targetPrice.)"',
+      '        on_violation: reject',
+    ].join('\n');
+    const profileText = [
+      'name: bigquery',
+      'entities:',
+      '  - name: DealPricing',
+      '    source: bigquery.googleapis.com/projects/p/datasets/crm/tables/deal_pricing',
+      '    fields:',
+      '      - {name: pricingId, expression: pricing_id}',
+      '      - {name: floorPrice, expression: floor_price}',
+      '      - {name: targetPrice, expression: target_price}',
+      '  - name: Region',
+      '    source: bigquery.googleapis.com/projects/p/datasets/crm/tables/region',
+      '    fields:',
+      '      - {name: regionId, expression: region_id}',
+    ].join('\n');
+    expect([...enforceableEntities(modelText, profileText, 'bigquery', 'sales', 'p')])
+        .toEqual(['DealPricing']);
   });
 });
