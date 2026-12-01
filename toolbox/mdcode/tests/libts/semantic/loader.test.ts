@@ -14,7 +14,7 @@ import {join} from 'path';
 
 import { googleDeploymentTargets } from '../../../src/libts/semantic/deployment_target';
 import {DATA_TYPES, isTimeDimension} from '../../../src/libts/semantic/ir';
-import {bareNameSegments, databaseOf, fromDocument, googleBlockProfiles, HALF_BOUND_JOIN_PROBLEM, loadModels, LoadOptions, loadSemanticModels, writtenSource} from '../../../src/libts/semantic/loader';
+import {bareNameSegments, databaseOf, flavorOf, fromDocument, googleBlockProfiles, HALF_BOUND_JOIN_PROBLEM, loadModels, LoadOptions, loadSemanticModels, writtenSource, writtenVersion} from '../../../src/libts/semantic/loader';
 import { resolveInheritance } from '../../../src/libts/semantic/resolve_inheritance';
 import { loadProfileFile, validateProfileCompleteness, validateProfileConsistency } from '../../../src/libts/semantic/resolve_profiles';
 
@@ -779,6 +779,16 @@ describe('metrics infer their referenced entities from the expression', () => {
 
 
 describe('document-level handling', () => {
+  // A model with no version is Google flavor, and kcmd writes it as '0.2.0.dev0/google'.
+  test.each([
+    ['0.2.0.dev0', 'ossie', '0.2.0.dev0'],
+    ['0.2.0.dev0/google', 'google', '0.2.0.dev0/google'],
+    [undefined, 'google', '0.2.0.dev0/google'],
+  ] as const)('version %s is the %s flavor, written as %s', (version, flavor, written) => {
+    expect(flavorOf(version)).toBe(flavor);
+    expect(writtenVersion(flavor)).toBe(written);
+  });
+
   test.each(['0.3.0.dev0/google', '0.4.0'])('an unknown version %s is a hard load error', version => {
     expect(() => fromDocument({
       version,

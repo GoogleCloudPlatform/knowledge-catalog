@@ -19,7 +19,7 @@ import {AlloyDbClient, Instance} from '../../gcp/alloydb';
 import {ApiResult} from '../../gcp/api';
 import {AlloyDbTarget, deploymentTargetError, googleDeploymentTargets, ParsedDeploymentTarget, resolveModelDeployments, tablesOutsideTarget} from '../deployment_target';
 import {ProfileSpec, SemanticModel} from '../ir';
-import {asResourceName, databaseOf, listed, OSSIE_VERSION, writtenSource} from '../loader';
+import {asResourceName, databaseOf, flavorOf, listed, writtenSource} from '../loader';
 import {DEFAULT_PROFILE} from '../resolve_profiles';
 
 
@@ -222,7 +222,7 @@ export function resolveStore(
 
   // The loader reads a vanilla model's `deployments` out of its GOOGLE block,
   // so a message names the block's `deployments`, as push does.
-  const vanilla = model.version === OSSIE_VERSION;
+  const vanilla = flavorOf(model.version) === 'ossie';
   const where = vanilla && model.deployments ?
       `its GOOGLE block's 'deployments'` :
       `'deployments'`;
@@ -337,7 +337,7 @@ function deploymentsFor(model: SemanticModel, profile: string):
       d => (d.profile ?? DEFAULT_PROFILE) === profile);
   if (!used.length) {
     // A vanilla model lists its deployments in its GOOGLE block.
-    const where = model.version === OSSIE_VERSION ?
+    const where = flavorOf(model.version) === 'ossie' ?
         `its GOOGLE block's 'deployments'` :
         `'deployments'`;
     let error: string;

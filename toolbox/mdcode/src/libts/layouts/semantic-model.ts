@@ -14,7 +14,7 @@ import * as path from 'node:path';
 
 import {CatalogLayout} from '../layout';
 import * as md from '../metadata';
-import {listed, ModelDocument, modelDocumentVersion} from '../semantic/loader';
+import {flavorOf, isFormatVersion, listed, ModelDocument, modelDocumentVersion} from '../semantic/loader';
 import {nameProblem} from '../semantic/names';
 import {PROFILE_FILE_KEYS} from '../semantic/resolve_profiles';
 import {documentValue, yamlErrorMessage} from '../semantic/yaml_options';
@@ -247,18 +247,14 @@ export interface OverviewSidecar {
 // The profile name reserved for the inline bindings in the model file.
 const DEFAULT_PROFILE_NAME = 'default';
 
-// The flavor that keeps its profiles inline, in a GOOGLE block, and so has no
-// sibling profile files.
-const VANILLA_VERSION = '0.2.0.dev0';
-
-
-// Push's error for the profile file `file` beside the vanilla model file
-// `modelFile`, which keeps its profiles in its GOOGLE block.
-export function vanillaSiblingError(file: string, modelFile: string): string {
+// Push's error for the profile file `file` beside `modelFile`, a vanilla model
+// file of version `version`. A vanilla model keeps its profiles in its GOOGLE
+// block.
+export function vanillaSiblingError(
+    file: string, modelFile: string, version: string): string {
   return `Profile file '${file}' sits beside '${modelFile}', which is a ` +
-      `${VANILLA_VERSION} document; sibling profile files are Google-flavor ` +
-      `only, and a ${VANILLA_VERSION} model keeps its profiles in its GOOGLE ` +
-      `block.`;
+      `${version} document; sibling profile files are Google-flavor only, ` +
+      `and a ${version} model keeps its profiles in its GOOGLE block.`;
 }
 
 // The profile files in the older `<model>.profiles/` directory in `dir`, each
@@ -460,8 +456,8 @@ export class SemanticModelLayout implements CatalogLayout {
   //   - the file's `name:` must equal its filename suffix, because `pull`
   //     writes a profile back to the file its name implies;
   //   - `default` names the model's inline bindings, so no profile may use it;
-  //   - a vanilla `0.2.0.dev0` model keeps its profiles in its GOOGLE block, so
-  //     it must have no sibling profile files;
+  //   - a vanilla model keeps its profiles in its GOOGLE block, so it must
+  //     have no sibling profile files;
   //   - the files are named after the model, so the model file must declare
   //     that name, which `pull` uses to name both.
   profileDocuments(model: string):
@@ -499,7 +495,12 @@ export class SemanticModelLayout implements CatalogLayout {
           `file is named after its model, so name the model file and its ` +
           `profile files after '${header.name}'.`);
     }
-    const version = header.version;
+    // The model file's version when it is a vanilla version the load reads.
+    const vanilla = header.version !== undefined &&
+            isFormatVersion(header.version) &&
+            flavorOf(header.version) === 'ossie' ?
+        header.version :
+        undefined;
     const docs: {name: string; text: string; path: string}[] = [];
     const seen = new Map<string, string>();
     for (const {name, path: p} of siblings) {
@@ -507,8 +508,8 @@ export class SemanticModelLayout implements CatalogLayout {
       if (!this.files.stat(p)?.isFile()) {
         throw new Error(`Profile file '${file}' is not a file.`);
       }
-      if (version === VANILLA_VERSION) {
-        throw new Error(vanillaSiblingError(file, modelFile));
+      if (vanilla !== undefined) {
+        throw new Error(vanillaSiblingError(file, modelFile, vanilla));
       }
       const text = this.files.read(p).toString('utf8');
       checkProfileFileName(modelFile, file, name, text, seen);

@@ -24,20 +24,20 @@
 // picks a target/canonical `expression` + an `importedExpression` via
 // `pickDialect`:
 //   * this serializer writes `dialects` back out when present (or short-form
-//     bare strings in GOOGLE_VERSION when `stringForm` is true), and falls back
-//     to `expression` and `importedExpression` when `dialects` is absent.
+//     bare strings in the Google flavor when `stringForm` is true), and falls
+//     back to `expression` and `importedExpression` when `dialects` is absent.
 //   * comments and key ordering are not preserved.
 // What the loader DOES keep on the IR round-trips here: names, descriptions,
 // `ai_context` (instructions / synonyms / examples / custom properties), keys
 // and unique keys, data sources, field datatypes (omitting `Opaque`) / labels /
 // dimension flags, expressions, relationship join columns, and
-// `custom_extensions`. Output format follows `model.version` via
-// `FORMAT_VERSION_PLACEMENT`: GOOGLE_VERSION ('0.2.0.dev0/google' or unset)
-// writes native extension keys and one `<model>.profile.<name>.yaml` sidecar
-// file per profile, whereas OSSIE_VERSION ('0.2.0.dev0') writes strict Ossie
-// keys, encodes `profiles`, `deployments`, `extends`, relationship
-// `description`, and metric `authoredEntity` in `GOOGLE` `custom_extensions`
-// blocks, and writes no profile files.
+// `custom_extensions`. Output follows the flavor of `model.version` through
+// `FLAVOR_PLACEMENT`. A model with no version takes the Google flavor. The
+// Google flavor writes native extension keys and one
+// `<model>.profile.<name>.yaml` sidecar file per profile. The Ossie flavor
+// writes strict Ossie keys, encodes `profiles`, `deployments`, `extends`,
+// relationship `description`, and metric `authoredEntity` in `GOOGLE`
+// `custom_extensions` blocks, and writes no profile files.
 //
 // An `association` (junction-table) relationship has no open-format syntax (the
 // loader cannot produce one), so only its direct foreign-key view (from/to +
@@ -47,7 +47,7 @@ import * as yaml from 'yaml';
 import {stringifyString} from 'yaml/util';
 
 import {Action, ActionParameter, AffectedConcept, AiContext, ALLOWED_DIALECTS, Constraint, CustomExtension, Entity, Executor, Field, Metric, ProfileSpec, Relationship, SemanticModel, SqlDialect} from './ir';
-import {FORMAT_VERSION_PLACEMENT, FormatVersion, GOOGLE_VERSION, OSSIE_VERSION, writtenSource} from './loader';
+import {FLAVOR_PLACEMENT, flavorOf, FormatVersion, GOOGLE_VERSION, OSSIE_VERSION, writtenSource, writtenVersion} from './loader';
 import {nameProblem} from './names';
 import {declaredConceptFields} from './resolve_inheritance';
 import {DEFAULT_PROFILE} from './resolve_profiles';
@@ -92,11 +92,11 @@ export interface SerializeOptions {
 
 /**
  * Serializes a semantic model and its sidecar profile files. The returned
- * `files` list always starts with `<model.name>.yaml`. Under `GOOGLE_VERSION`,
+ * `files` list always starts with `<model.name>.yaml`. In the Google flavor,
  * each entry in `model.profiles` follows as
  * `<model.name>.profile.<profile.name>.yaml`, except that a reserved
  * (`default`), invalid, or case-insensitively repeated name is skipped with a
- * warning. Under `OSSIE_VERSION`, valid profiles are written into the model's
+ * warning. In the Ossie flavor, valid profiles are written into the model's
  * `GOOGLE` `custom_extensions` block and no profile files are emitted.
  */
 export function serializeModelFiles(
@@ -108,7 +108,7 @@ export function serializeModelFiles(
     {fileName: `${model.name}.yaml`, content: render(document, opts)},
   ];
 
-  if (FORMAT_VERSION_PLACEMENT[version].model.profiles === 'file') {
+  if (FLAVOR_PLACEMENT[flavorOf(version)].model.profiles === 'file') {
     for (const {name, doc} of profileDocuments(model, warnings)) {
       files.push({
         fileName: `${model.name}.profile.${name}.yaml`,
@@ -121,11 +121,11 @@ export function serializeModelFiles(
 }
 
 /**
- * Returns the format version to serialize `model` as (`model.version`,
- * defaulting to `GOOGLE_VERSION` when unset).
+ * Returns the format version to serialize `model` as: `model.version`, or the
+ * version kcmd writes for the Google flavor when it is unset.
  */
 function formatVersionOf(model: SemanticModel): FormatVersion {
-  return model.version === OSSIE_VERSION ? OSSIE_VERSION : GOOGLE_VERSION;
+  return model.version ?? writtenVersion('google');
 }
 
 // A profile file's top-level mapping, as `profileDocument` writes it and
@@ -188,14 +188,14 @@ function profileDocuments(model: SemanticModel, warnings: string[]):
  *
  * Warnings flag IR content that has no loadable representation (an association
  * relationship's junction detail, an imported expression in an unknown dialect,
- * dropped `GOOGLE` blocks under GOOGLE_VERSION, Google-only constructs and
- * missing join columns under OSSIE_VERSION, or loader-invalid gaps), so the
+ * dropped `GOOGLE` blocks in the Google flavor, Google-only constructs and
+ * missing join columns in the Ossie flavor, or loader-invalid gaps), so the
  * caller can surface the lossy edge.
  *
  * `logical` marks the model as a purely logical one (no physical binding).
- * Under GOOGLE_VERSION it suppresses the missing-source and missing-expression
- * warnings, which a model with no physical binding would otherwise draw.
- * OSSIE_VERSION requires both, so they are still given. An OWL import sets
+ * In the Google flavor it suppresses the missing-source and missing-expression
+ * warnings, which a model with no physical binding would otherwise draw. The
+ * Ossie flavor requires both, so they are still given. An OWL import sets
  * it, and so does pull, which loses no binding.
  *
  * `compactFlow` renders leaf collections (scalar sequences, all-scalar maps) in
@@ -358,7 +358,7 @@ function profileDocument(profile: ProfileSpec, warnings: string[]): ProfileDoc {
             const where = `profile '${profile.name}': entity '${
                 pe.name}': field '${pf.name}'`;
             const expression =
-                expressionDoc(pf, /* isGoogleVersion= */ true, where, warnings);
+                expressionDoc(pf, /* isGoogleFlavor= */ true, where, warnings);
             // loadProfileFile rejects an entry with nothing to bind, and
             // (like a model load) any blank SQL text.
             const texts = typeof expression === 'string' ?
@@ -398,23 +398,23 @@ function profileDocument(profile: ProfileSpec, warnings: string[]): ProfileDoc {
 function modelDoc(
     model: SemanticModel, warnings: string[], logical: boolean,
     version: FormatVersion): Record<string, any> {
-  const isGoogleVersion = version === GOOGLE_VERSION;
-  const placement = FORMAT_VERSION_PLACEMENT[version];
+  const isGoogleFlavor = flavorOf(version) === 'google';
+  const placement = FLAVOR_PLACEMENT[flavorOf(version)];
   // `datasets` is required (min 1) by the loader. A reconstructed model with no
   // entities (e.g. every entity fetch failed during a pull) would serialize to
   // a document the loader rejects; emit the (empty) array but flag it so the
   // lossy edge is visible rather than surfacing later as an opaque load error.
   const datasets = (model.entities ??
                     []).map(e => datasetDoc(e, warnings, logical, version));
-  const tableKey = isGoogleVersion ? 'entities' : 'datasets';
+  const tableKey = isGoogleFlavor ? 'entities' : 'datasets';
   if (!datasets.length) {
     warnings.push(
         `model '${model.name}': no ${tableKey}; the document requires at ` +
         `least one and will not load until ${
-            isGoogleVersion ? 'an entity' : 'a dataset'} is present.`);
+            isGoogleFlavor ? 'an entity' : 'a dataset'} is present.`);
   }
-  // Under GOOGLE_VERSION, deployments come from `model.deployments`. Under
-  // OSSIE_VERSION, named deployments and profiles go in a GOOGLE block on the
+  // In the Google flavor, deployments come from `model.deployments`. In the
+  // Ossie flavor, named deployments and profiles go in a GOOGLE block on the
   // model.
   const namedDeployments = (model.deployments ?? []).map(d => compact({
                                                            name: d.name,
@@ -435,7 +435,7 @@ function modelDoc(
     deployments: blockDeployments,
   });
 
-  if (!isGoogleVersion) warnGoogleOnlyContent(model, warnings);
+  if (!isGoogleFlavor) warnGoogleOnlyContent(model, warnings);
   const emittedFields =
       placement.model.actions === 'native' && model.actions?.length ?
       emitted(model) :
@@ -443,7 +443,7 @@ function modelDoc(
   return compact({
     name: model.name,
     description: model.description,
-    ai_context: aiContextDoc(model.aiContext, isGoogleVersion),
+    ai_context: aiContextDoc(model.aiContext, isGoogleFlavor),
     deployments,
     [tableKey]: datasets,
     relationships:
@@ -461,16 +461,16 @@ function modelDoc(
         nonEmpty((model.constraints ?? []).map(c => constraintDoc(c))) :
         undefined,
     custom_extensions: customExtensionsDoc(
-        model.customExtensions, `model '${model.name}'`, isGoogleVersion,
+        model.customExtensions, `model '${model.name}'`, isGoogleFlavor,
         warnings, /* isField= */ false, blockPayload),
   });
 }
 
-// Warns about each IR construct OSSIE_VERSION has no representation for,
-// natively or in a GOOGLE block, so a '0.2.0.dev0' write flags dropped
-// content just as a GOOGLE_VERSION write flags a dropped GOOGLE block.
+// Warns about each IR construct the Ossie flavor has no representation for,
+// natively or in a GOOGLE block, so an Ossie-flavor write flags dropped
+// content just as a Google-flavor write flags a dropped GOOGLE block.
 function warnGoogleOnlyContent(model: SemanticModel, warnings: string[]): void {
-  const placement = FORMAT_VERSION_PLACEMENT[OSSIE_VERSION];
+  const placement = FLAVOR_PLACEMENT.ossie;
   const drop = (where: string, what: string) => warnings.push(
       `${where}: ${what} has no representation under '${OSSIE_VERSION}' and ` +
       `is not serialized`);
@@ -491,20 +491,20 @@ function warnGoogleOnlyContent(model: SemanticModel, warnings: string[]): void {
 function datasetDoc(
     entity: Entity, warnings: string[], logical: boolean,
     version: FormatVersion): Record<string, any> {
-  const isGoogleVersion = version === GOOGLE_VERSION;
-  const placement = FORMAT_VERSION_PLACEMENT[version];
+  const isGoogleFlavor = flavorOf(version) === 'google';
+  const placement = FLAVOR_PLACEMENT[flavorOf(version)];
   // A concrete (non-abstract) entity with no source cannot be reloaded -- the
   // loader requires `source` unless the dataset is abstract -- so surface the
-  // gap at write time instead of emitting a document that fails to load. Under
-  // OSSIE_VERSION `abstract` is omitted, so a dataset without `dataSource`
+  // gap at write time instead of emitting a document that fails to load. In
+  // the Ossie flavor `abstract` is omitted, so a dataset without `dataSource`
   // cannot reload even if `entity.abstract` was set. Suppressed for a logical
-  // model under GOOGLE_VERSION, where a missing source is intended.
-  // OSSIE_VERSION requires a source on every dataset.
-  if ((!logical || !isGoogleVersion) && !(isGoogleVersion && entity.abstract) &&
+  // model in the Google flavor, where a missing source is intended. The Ossie
+  // flavor requires a source on every dataset.
+  if ((!logical || !isGoogleFlavor) && !(isGoogleFlavor && entity.abstract) &&
       !entity.dataSource) {
     warnings.push(
         `entity '${entity.name}' has no source${
-            isGoogleVersion ? ' and is not abstract' : ''}; the ` +
+            isGoogleFlavor ? ' and is not abstract' : ''}; the ` +
         `serialized document will not reload until a source is set`);
   }
   const parents = nonEmpty(entity.extends);
@@ -522,24 +522,24 @@ function datasetDoc(
     // the key rather than emit `source: ""` (which the loader rejects). The
     // source as written survives serialization.
     source: writtenSource(entity) || undefined,
-    // Supertype entities (entity-level inheritance); native under
-    // GOOGLE_VERSION, or in the dataset's GOOGLE block under OSSIE_VERSION.
+    // Supertype entities (entity-level inheritance); native in the Google
+    // flavor, or in the dataset's GOOGLE block in the Ossie flavor.
     extends: nativeExtends,
-    // Conceptual (table-less) marker; GOOGLE_VERSION only.
+    // Conceptual (table-less) marker; Google flavor only.
     abstract: nativeAbstract,
     primary_key: nonEmpty(entity.keys),
     unique_keys: nonEmpty(entity.uniqueKeys),
     description: entity.description,
-    ai_context: aiContextDoc(entity.aiContext, isGoogleVersion),
+    ai_context: aiContextDoc(entity.aiContext, isGoogleFlavor),
     fields:
         nonEmpty((entity.fields ?? [])
                      .map(
                          f => fieldDoc(
                              f, warnings,
-                             logical || (isGoogleVersion && !!entity.abstract),
-                             isGoogleVersion))),
+                             logical || (isGoogleFlavor && !!entity.abstract),
+                             isGoogleFlavor))),
     custom_extensions: customExtensionsDoc(
-        entity.customExtensions, `entity '${entity.name}'`, isGoogleVersion,
+        entity.customExtensions, `entity '${entity.name}'`, isGoogleFlavor,
         warnings, /* isField= */ false, blockPayload),
   });
 }
@@ -556,15 +556,15 @@ function datatypeDoc<T extends string>(type: T|undefined): Exclude<T, 'Opaque'>|
 
 function fieldDoc(
     field: Field, warnings: string[], logical: boolean,
-    isGoogleVersion: boolean): Record<string, any> {
+    isGoogleFlavor: boolean): Record<string, any> {
   const expression =
-      expressionDoc(field, isGoogleVersion, `field '${field.name}'`, warnings);
-  // Under GOOGLE_VERSION a field with no expression reloads unbound. A logical
+      expressionDoc(field, isGoogleFlavor, `field '${field.name}'`, warnings);
+  // In the Google flavor a field with no expression reloads unbound. A logical
   // field, or one on an abstract entity, has none on purpose and is not warned.
-  // OSSIE_VERSION requires an expression on every field.
-  if ((!logical || !isGoogleVersion) && !expression) {
+  // The Ossie flavor requires an expression on every field.
+  if ((!logical || !isGoogleFlavor) && !expression) {
     warnings.push(
-        isGoogleVersion ?
+        isGoogleFlavor ?
             `field '${field.name}': no expression; it reloads as an unbound ` +
                 `field.` :
             `field '${field.name}': no expression; a '${OSSIE_VERSION}' ` +
@@ -578,22 +578,22 @@ function fieldDoc(
     label: field.label,
     dimension: dimensionDoc(field),
     description: field.description,
-    ai_context: aiContextDoc(field.aiContext, isGoogleVersion),
+    ai_context: aiContextDoc(field.aiContext, isGoogleFlavor),
     custom_extensions: customExtensionsDoc(
-        field.customExtensions, `field '${field.name}'`, isGoogleVersion,
+        field.customExtensions, `field '${field.name}'`, isGoogleFlavor,
         warnings, /* isField= */ true),
   });
 }
 
 function metricDoc(metric: Metric, warnings: string[], version: FormatVersion):
     Record<string, any> {
-  const isGoogleVersion = version === GOOGLE_VERSION;
-  const placement = FORMAT_VERSION_PLACEMENT[version];
-  // Emit `entity` only from `authoredEntity` (natively under GOOGLE_VERSION or
-  // in the metric's GOOGLE block under OSSIE_VERSION). A derived
+  const isGoogleFlavor = flavorOf(version) === 'google';
+  const placement = FLAVOR_PLACEMENT[flavorOf(version)];
+  // Emit `entity` only from `authoredEntity` (natively in the Google flavor or
+  // in the metric's GOOGLE block in the Ossie flavor). A derived
   // `metric.entity` is recomputed by the loader from SQL qualifiers.
   const expression = expressionDoc(
-      metric, isGoogleVersion, `metric '${metric.name}'`, warnings);
+      metric, isGoogleFlavor, `metric '${metric.name}'`, warnings);
   if (!expression) {
     warnings.push(
         `metric '${metric.name}': no expression; the loader requires one per ` +
@@ -609,9 +609,9 @@ function metricDoc(metric: Metric, warnings: string[], version: FormatVersion):
     expression,
     datatype: datatypeDoc(metric.type),
     description: metric.description,
-    ai_context: aiContextDoc(metric.aiContext, isGoogleVersion),
+    ai_context: aiContextDoc(metric.aiContext, isGoogleFlavor),
     custom_extensions: customExtensionsDoc(
-        metric.customExtensions, `metric '${metric.name}'`, isGoogleVersion,
+        metric.customExtensions, `metric '${metric.name}'`, isGoogleFlavor,
         warnings, /* isField= */ false, blockPayload),
   });
 }
@@ -646,7 +646,7 @@ function emitted(model: SemanticModel): Set<string>|null {
 
 // Inverts loader.convertAction. The executor collapses back to the open
 // format's single-key object; parameters emit as their authoring form. Actions
-// only exist under GOOGLE_VERSION, and loader.ts rejects custom_extensions on
+// only exist in the Google flavor, and loader.ts rejects custom_extensions on
 // them.
 function actionDoc(
     action: Action, warnings: string[],
@@ -667,7 +667,7 @@ function actionDoc(
          []).map(p => parameterDoc(p, resolvable, action.name, warnings))),
     guards: nonEmpty(action.guards),
     affects: nonEmpty((action.affects ?? []).map(affectedConceptDoc)),
-    ai_context: aiContextDoc(action.aiContext, /* isGoogleVersion= */ true),
+    ai_context: aiContextDoc(action.aiContext, /* isGoogleFlavor= */ true),
   });
 }
 
@@ -725,7 +725,7 @@ function parameterDoc(
     field: projects ? p.field : undefined,
     label: p.label,
     description: p.description,
-    ai_context: aiContextDoc(p.aiContext, /* isGoogleVersion= */ true),
+    ai_context: aiContextDoc(p.aiContext, /* isGoogleFlavor= */ true),
     required: p.required,
     default: p.default,
   });
@@ -765,7 +765,7 @@ function constraintDoc(constraint: Constraint): Record<string, any> {
     description: constraint.description,
     on_violation: constraint.onViolation,
     severity: constraint.severity,
-    ai_context: aiContextDoc(constraint.aiContext, /* isGoogleVersion= */ true),
+    ai_context: aiContextDoc(constraint.aiContext, /* isGoogleFlavor= */ true),
   });
 }
 
@@ -791,8 +791,8 @@ function executorDoc(ex: Executor): Record<string, any> {
 function relationshipDoc(
     rel: Relationship, warnings: string[],
     version: FormatVersion): Record<string, any> {
-  const isGoogleVersion = version === GOOGLE_VERSION;
-  const placement = FORMAT_VERSION_PLACEMENT[version];
+  const isGoogleFlavor = flavorOf(version) === 'google';
+  const placement = FLAVOR_PLACEMENT[flavorOf(version)];
   if (rel.association) {
     warnings.push(
         `relationship '${
@@ -800,7 +800,7 @@ function relationshipDoc(
         `open-format representation and is not serialized; only its ` +
         `foreign-key endpoints are written.`);
   }
-  if (!isGoogleVersion &&
+  if (!isGoogleFlavor &&
       (!rel.source.columns.length || !rel.destination.columns.length)) {
     warnings.push(
         `relationship '${rel.name}': no join columns; a '${
@@ -819,14 +819,14 @@ function relationshipDoc(
     to_columns: nonEmpty(rel.destination.columns),
     description: placement.relationship.description === 'native' ? description :
                                                                    undefined,
-    ai_context: aiContextDoc(rel.aiContext, isGoogleVersion),
+    ai_context: aiContextDoc(rel.aiContext, isGoogleFlavor),
     custom_extensions: customExtensionsDoc(
-        rel.customExtensions, `relationship '${rel.name}'`, isGoogleVersion,
+        rel.customExtensions, `relationship '${rel.name}'`, isGoogleFlavor,
         warnings, /* isField= */ false, blockPayload),
   });
 }
 
-// Renders a field or metric `expression` for the target version. The IR comes
+// Renders a field or metric `expression` for the target flavor. The IR comes
 // from two sources:
 //   1. YAML loaded by `loader.ts`, which populates `dialects` and `stringForm`.
 //   2. Models built by an OWL import, which leave `dialects` unset and only
@@ -839,12 +839,12 @@ function expressionDoc(
       dialects?: Array<{dialect: SqlDialect; expression: string}>;
       stringForm?: boolean;
     },
-    isGoogleVersion: boolean, where: string, warnings: string[]): string|
+    isGoogleFlavor: boolean, where: string, warnings: string[]): string|
     {dialects: Array<{dialect: string; expression: string}>}|undefined {
   // Path 1 (YAML round-trip): re-emit the original `dialects` list in authored
-  // order. Under GOOGLE_VERSION, `stringForm` means the author wrote a bare
+  // order. In the Google flavor, `stringForm` means the author wrote a bare
   // string shorthand (`expression: "SUM(amt)"`), so emit the bare string back;
-  // under OSSIE_VERSION bare strings are forbidden, so emit `{dialects:
+  // in the Ossie flavor bare strings are forbidden, so emit `{dialects:
   // [...]}`.
   if (item.dialects?.length) {
     const allowed: Array<{dialect: SqlDialect; expression: string}> = [];
@@ -858,7 +858,7 @@ function expressionDoc(
       }
     }
     if (allowed.length) {
-      if (isGoogleVersion && item.stringForm) {
+      if (isGoogleFlavor && item.stringForm) {
         return allowed[0].expression;
       }
       return {
@@ -869,7 +869,7 @@ function expressionDoc(
   }
   // Path 2 (OWL import / fallback): `dialects` is absent, so synthesize it
   // from `expression` and `importedExpression`.
-  if (isGoogleVersion && item.stringForm && item.expression !== undefined &&
+  if (isGoogleFlavor && item.stringForm && item.expression !== undefined &&
       item.importedExpression === undefined) {
     return item.expression;
   }
@@ -914,10 +914,10 @@ function dimensionDoc(field: Field): Record<string, any>|undefined {
   return compact({is_time: field.dimension.isTime});
 }
 
-// Emits the structured `ai_context` for the target version, inverting
+// Emits the structured `ai_context` for the target flavor, inverting
 // loader.normalizeAiContext. Custom properties (`additionalProperties`) sit
-// under `custom:` under GOOGLE_VERSION and as sibling keys under OSSIE_VERSION.
-function aiContextDoc(ai: AiContext|undefined, isGoogleVersion: boolean):
+// under `custom:` in the Google flavor and as sibling keys in the Ossie flavor.
+function aiContextDoc(ai: AiContext|undefined, isGoogleFlavor: boolean):
     Record<string, unknown>|undefined {
   if (!ai) return undefined;
   const custom =
@@ -931,13 +931,13 @@ function aiContextDoc(ai: AiContext|undefined, isGoogleVersion: boolean):
   if (!hasCustom) {
     return Object.keys(base).length ? base : undefined;
   }
-  return isGoogleVersion ? {...base, custom} : {...custom, ...base};
+  return isGoogleFlavor ? {...base, custom} : {...custom, ...base};
 }
 
 // The serialized payload of a synthesized `GOOGLE` `custom_extensions` block
 // (the serializer counterpart to `GoogleBlockValues` in `loader.ts`, covering
 // the `'block'`-placed constructs of
-// `FORMAT_VERSION_PLACEMENT[OSSIE_VERSION]`).
+// `FLAVOR_PLACEMENT.ossie`).
 interface GoogleBlockPayload {
   profiles?: ProfileDoc[];
   deployments?: Array<Record<string, any>>;
@@ -946,20 +946,20 @@ interface GoogleBlockPayload {
   entity?: string;
 }
 
-// Serializes `custom_extensions` for one IR element. Under OSSIE_VERSION,
+// Serializes `custom_extensions` for one IR element. In the Ossie flavor,
 // third-party extensions are emitted, followed by a synthesized GOOGLE block
 // when `blockPayload` carries any keys. Any raw GOOGLE block on the IR
 // is dropped with a warning so it cannot collide with the synthesized block or
-// write keys the loader rejects. Under GOOGLE_VERSION,
+// write keys the loader rejects. In the Google flavor,
 // third-party extensions are written out unchanged without warning, while
 // `GOOGLE` blocks are skipped with a warning.
 function customExtensionsDoc(
-    exts: CustomExtension[]|undefined, where: string, isGoogleVersion: boolean,
+    exts: CustomExtension[]|undefined, where: string, isGoogleFlavor: boolean,
     warnings: string[], isField = false, blockPayload?: GoogleBlockPayload):
     Array<{vendor_name: string; data: string}>|undefined {
   const payload: GoogleBlockPayload = blockPayload ? {...blockPayload} : {};
   if (!exts?.length && Object.keys(payload).length === 0) return undefined;
-  if (!isGoogleVersion) {
+  if (!isGoogleFlavor) {
     const kept: Array<{vendor_name: string; data: string}> = [];
     let droppedGoogle = 0;
     for (const e of exts ?? []) {
@@ -987,7 +987,7 @@ function customExtensionsDoc(
     }
     return nonEmpty(kept);
   }
-  // No GOOGLE_VERSION construct has 'block' placement, so `blockPayload` is
+  // No Google-flavor construct has 'block' placement, so `blockPayload` is
   // empty here.
   const kept: Array<{vendor_name: string; data: string}> = [];
   let droppedGoogle = 0;

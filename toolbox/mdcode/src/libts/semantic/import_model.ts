@@ -8,7 +8,7 @@ import {checkProfileFileName, ProfileFileError, profileNameError, profileParseEr
 import {checkCatalogAspects} from './deploy_knowledge_catalog';
 import {deploymentTargetError, targetProblem} from './deployment_target';
 import {ALLOWED_DIALECTS, isFieldBound, normalizeDataType, OSSIE_SQL, ProfileSpec, SemanticModel, SqlDialect} from './ir';
-import {bareNameParts, bareNameSegments, ConstructPlacement, dialectLookupKey, dottedPartProblem, entityWord, fillForm, FORMAT_VERSION_PLACEMENT, FormatVersion, fromDocument, GOOGLE_VENDOR, GOOGLE_VERSION, hasGoogleBlock, hasUnquotedWhitespace, isAcceptedSource, isFormatVersion, isGoogleCloudForm, isGoogleVendor, isRecord, loadModels, metricTableEntities, modelAiContexts, NO_SPACE, noSqlReason, oldSourceForm, OSSIE_ROOT_VERSION, OSSIE_VERSION, parseSource, rootModelVersion, SemanticModelError, TABLE_FORMS, THIRD_PARTY_SOURCE} from './loader';
+import {bareNameParts, bareNameSegments, ConstructPlacement, dialectLookupKey, dottedPartProblem, entityWord, fillForm, FLAVOR_PLACEMENT, flavorOf, FormatVersion, fromDocument, GOOGLE_VENDOR, GOOGLE_VERSION, hasGoogleBlock, hasUnquotedWhitespace, isAcceptedSource, isGoogleCloudForm, isGoogleVendor, isImportVersion, isRecord, loadModels, metricTableEntities, modelAiContexts, NO_SPACE, noSqlReason, oldSourceForm, OSSIE_ROOT_VERSION, OSSIE_VERSION, parseSource, rootModelVersion, SemanticModelError, TABLE_FORMS, THIRD_PARTY_SOURCE, writtenVersion} from './loader';
 import {MAX_ENTRY_DESCRIPTION, NameKind, nameProblem} from './names';
 import {SerializedFile} from './osi_converter';
 import {sentence} from './parameters';
@@ -1261,11 +1261,10 @@ function parseImportDocument(
     ({document, text} = parseForUpdate(text.slice(1)));
   }
   const written = isRecord(parsedDoc) ? parsedDoc.version : undefined;
-  const flavor = opts.flavor === 'google' ? GOOGLE_VERSION :
-      opts.flavor === 'ossie'             ? OSSIE_VERSION :
-                                            undefined;
+  const flavor =
+      opts.flavor === undefined ? undefined : writtenVersion(opts.flavor);
   const removesSchemaLine = rootVersion !== undefined ||
-      (written === OSSIE_VERSION || written === GOOGLE_VERSION) &&
+      typeof written === 'string' && isImportVersion(written) &&
           flavor !== undefined && written !== flavor;
   const schemaLine = removesSchemaLine ?
       SCHEMA_LINE.exec(text.slice(0, document.contents?.range?.[0] ?? 0)) :
@@ -1301,7 +1300,7 @@ function parseImportDocument(
   // version and `semantic_model[0]` is a model object). If malformed, delegate
   // to `loadModels` so the caller receives the loader's canonical schema error.
   if (!isRecord(parsedDoc) || typeof parsedDoc.version !== 'string' ||
-      !isFormatVersion(parsedDoc.version) ||
+      !isImportVersion(parsedDoc.version) ||
       !Array.isArray(parsedDoc.semantic_model) ||
       !isRecord(parsedDoc.semantic_model[0])) {
     try {
@@ -1370,7 +1369,7 @@ function parseImportDocument(
         `first-party model.`;
   }
   if (!strict && opts.flavor === 'ossie' &&
-      (parsedDoc as Record<string, any>).version === GOOGLE_VERSION) {
+      flavorOf((parsedDoc as Record<string, any>).version) === 'google') {
     return `Document is a '${GOOGLE_VERSION}' model (written for kcmd); use ` +
         `'--input first-party' to convert it to '${OSSIE_VERSION}'.`;
   }
@@ -1753,15 +1752,16 @@ function completeFromEntryGroup(
 function normalizeDatatype(
     obj: Record<string, any>, label: string, doc: ImportDocument): void {
   if (typeof obj.datatype !== 'string') return;
-  const res = normalizeDataType(obj.datatype, GOOGLE_VERSION);
+  const res = normalizeDataType(obj.datatype, 'google');
   const opaque = res.ok && res.type === undefined;
   if (!res.ok ||
-      !opaque && normalizeDataType(obj.datatype, doc.targetVersion).ok) {
+      !opaque &&
+          normalizeDataType(obj.datatype, flavorOf(doc.targetVersion)).ok) {
     return;
   }
   const removed = `${label}: removed datatype '${obj.datatype}', which kcmd ` +
       `reads as no datatype.`;
-  if (!normalizeDataType(obj.datatype, doc.inputVersion).ok) {
+  if (!normalizeDataType(obj.datatype, flavorOf(doc.inputVersion)).ok) {
     if (opaque) {
       doc.repair(removed, `${label}: remove datatype '${obj.datatype}'.`);
     } else {
@@ -1982,7 +1982,7 @@ function repairField(
   const fLabel = `field '${dsName}.${f.name}'`;
   normalizeDatatype(f, fLabel, doc);
   if (normalizeExpressionDialects(f, fLabel, doc) === 'empty') {
-    if (doc.targetVersion === OSSIE_VERSION) {
+    if (flavorOf(doc.targetVersion) === 'ossie') {
       doc.errors.push(
           `${fLabel}: 'expression' has no entry in a supported SQL dialect, ` +
           `and version '${OSSIE_VERSION}' requires an 'expression' on ` +
@@ -2019,7 +2019,8 @@ function repairDataset(ds: Record<string, any>, doc: ImportDocument): void {
   const dsLabel = `${word} '${ds.name}'`;
   // A vanilla file has no abstract entity, and requires 'source' and
   // 'expression'.
-  const abstract = doc.inputVersion === GOOGLE_VERSION && ds.abstract === true;
+  const abstract =
+      flavorOf(doc.inputVersion) === 'google' && ds.abstract === true;
   if (typeof ds.source === 'string') {
     const trimmed = ds.source.trim();
     // Push rejects whitespace around a source. A query is reported below.
@@ -2035,7 +2036,7 @@ function repairDataset(ds: Record<string, any>, doc: ImportDocument): void {
         undefined;
     const parts = doc.entryTables ? sourceParts(trimmed) : undefined;
     if (hasUnquotedWhitespace(trimmed)) {
-      if (doc.targetVersion === OSSIE_VERSION) {
+      if (flavorOf(doc.targetVersion) === 'ossie') {
         // A strict import with '--flavor google' rejects the source too.
         const google = doc.strict ? '' :
             `, or import with '--flavor google', which removes the source`;
@@ -2156,14 +2157,15 @@ function keepsMetric(
       mt, entityNames, doc.impliedDialect, translatesLater);
   if (problem) {
     // In strict mode nothing is written, so the author edits the input.
-    const flavor = doc.strict ? doc.inputVersion : doc.targetVersion;
-    const anchor = flavor === OSSIE_VERSION ?
+    const vanilla =
+        flavorOf(doc.strict ? doc.inputVersion : doc.targetVersion) === 'ossie';
+    const anchor = vanilla ?
         `'entity' in a ${GOOGLE_VENDOR} custom_extensions block on the ` +
             `metric (or use version '${GOOGLE_VERSION}' and set 'entity' on ` +
             `the metric)` :
         `'entity' on the metric`;
     const how =
-        flavor === OSSIE_VERSION ? `with ${anchor}` : `with an 'entity' anchor`;
+        vanilla ? `with ${anchor}` : `with an 'entity' anchor`;
     doc.repair(
         `${mtLabel}: removed unanchored metric whose expression ` +
             `${problem}; add the metric back ${how}.`,
@@ -2321,7 +2323,7 @@ async function repairDocument(
  * The renamed key keeps its place among the model's keys.
  */
 function setTargetVersion(doc: ImportDocument): void {
-  const [from, to] = doc.targetVersion === GOOGLE_VERSION ?
+  const [from, to] = flavorOf(doc.targetVersion) === 'google' ?
       ['datasets', 'entities'] :
       ['entities', 'datasets'];
   doc.root.version = doc.targetVersion;
@@ -2362,7 +2364,7 @@ function adaptToOssieVersion(doc: ImportDocument): void {
   // member of an `ai_context`'s `custom` mapping goes beside the standard
   // members, where `custom` was. An `ai_context` that held only an empty
   // `custom` is dropped.
-  if (doc.inputVersion === GOOGLE_VERSION) {
+  if (flavorOf(doc.inputVersion) === 'google') {
     setTargetVersion(doc);
     for (const owner of [
            doc.model, ...doc.datasets,
@@ -2389,7 +2391,7 @@ function adaptToOssieVersion(doc: ImportDocument): void {
       dialects: [{dialect: 'ANSI_SQL', expression: obj.expression}],
     };
     doc.modified = true;
-    if (doc.inputVersion === OSSIE_VERSION) {
+    if (flavorOf(doc.inputVersion) === 'ossie') {
       doc.repair(
           `${label}: wrote the string expression as an 'ANSI_SQL' ` +
               `dialects entry.`,
@@ -2408,7 +2410,7 @@ function adaptToOssieVersion(doc: ImportDocument): void {
   // `custom_extensions` block. The vanilla `0.2.0.dev0` schema does not allow
   // `description` directly on a relationship, but `kcmd` reads and preserves
   // relationship descriptions from a `{vendor_name: 'GOOGLE', data: ...}`
-  // extension entry (`FORMAT_VERSION_PLACEMENT['0.2.0.dev0'].relationship`).
+  // extension entry (`FLAVOR_PLACEMENT.ossie.relationship`).
   // A conversion from Google has moved them already (`moveConstructs`).
   for (const r of doc.relationships) {
     if (typeof r.description !== 'string') continue;
@@ -2483,7 +2485,7 @@ function putGoogleBlock(
 
 /**
  * Moves each construct that `doc`'s flavor and its target flavor place
- * differently (`FORMAT_VERSION_PLACEMENT`) between a native key, a `GOOGLE`
+ * differently (`FLAVOR_PLACEMENT`) between a native key, a `GOOGLE`
  * block and the profile files. A key the target flavor has no place for is
  * dropped, and so is an empty value bound for a `GOOGLE` block. Returns the
  * profile files the Google flavor writes.
@@ -2499,7 +2501,7 @@ function moveConstructs(
   let files: SerializedFile[] = [];
   for (const [level, objects] of Object.entries(levels)) {
     const placement = (version: FormatVersion) =>
-        FORMAT_VERSION_PLACEMENT[version][level as keyof typeof levels] as
+        FLAVOR_PLACEMENT[flavorOf(version)][level as keyof typeof levels] as
         Record<string, ConstructPlacement>;
     const was = placement(doc.inputVersion);
     for (const obj of objects) {
@@ -2707,7 +2709,8 @@ function validateDeploymentTargets(
  */
 function profileFilesRead(
     doc: ImportDocument, opts: ImportSemanticModelOptions): SerializedFile[] {
-  return FORMAT_VERSION_PLACEMENT[doc.inputVersion].model.profiles === 'file' ?
+  return FLAVOR_PLACEMENT[flavorOf(doc.inputVersion)].model.profiles ===
+          'file' ?
       opts.profileFiles ?? [] :
       [];
 }
@@ -2747,7 +2750,7 @@ function checkVanillaProfileFiles(
     modelFile: string): void {
   // Import ignores the profile files beside a file with its model at the
   // root, so it reports none of them.
-  if (doc.inputVersion !== OSSIE_VERSION || doc.rootVersion !== undefined ||
+  if (flavorOf(doc.inputVersion) !== 'ossie' || doc.rootVersion !== undefined ||
       profileFiles.length === 0) {
     return;
   }
@@ -2756,7 +2759,9 @@ function checkVanillaProfileFiles(
           .map(pf => profileNameError(pf.fileName, parseProfileName(pf.fileName)))
           .find(e => e !== undefined);
   doc.warnOrError(
-      badName ?? vanillaSiblingError(profileFiles[0].fileName, modelFile));
+      badName ??
+      vanillaSiblingError(
+          profileFiles[0].fileName, modelFile, doc.inputVersion));
 }
 
 /**
@@ -2876,7 +2881,7 @@ async function generateConvertedFiles(
   const model = loadSemanticModel(doc);
   if (!model) return [];
   const profileFiles = profileFilesRead(doc, opts);
-  if (doc.targetVersion === OSSIE_VERSION) {
+  if (flavorOf(doc.targetVersion) === 'ossie') {
     attachProfileFiles(model, profileFiles, doc);
     validateOssieConversion(model, doc);
     if (doc.errors.length > 0) return [];
@@ -2939,16 +2944,18 @@ async function generateAdaptedFiles(
   // 1. Adapt `doc` in place to the target output version (`0.2.0.dev0/google`
   // or `0.2.0.dev0`). Each of `profileFiles` goes under the model's name. A
   // nameless `<file>.profile.yaml` stays nameless, so push reports it.
-  let profiles = doc.inputVersion === doc.targetVersion ?
+  const sameFlavor =
+      flavorOf(doc.inputVersion) === flavorOf(doc.targetVersion);
+  let profiles = sameFlavor ?
       profileFiles.map(pf => ({
         fileName: writtenProfileFileName(doc, pf.fileName),
         content: pf.content,
       })) :
       moveConstructs(doc, profileFiles);
-  if (doc.inputVersion === OSSIE_VERSION &&
-      doc.targetVersion === GOOGLE_VERSION) {
+  if (flavorOf(doc.inputVersion) === 'ossie' &&
+      flavorOf(doc.targetVersion) === 'google') {
     adaptToGoogleVersion(doc);
-  } else if (doc.targetVersion === OSSIE_VERSION) {
+  } else if (flavorOf(doc.targetVersion) === 'ossie') {
     adaptToOssieVersion(doc);
   }
 
@@ -2961,8 +2968,7 @@ async function generateAdaptedFiles(
   // no entity or several.
   if (transpile && doc.errors.length === 0) {
     profiles = await transpileDocument(
-        doc, profiles,
-        doc.inputVersion === doc.targetVersion ? profileFiles : profiles);
+        doc, profiles, sameFlavor ? profileFiles : profiles);
     if (!doc.strict) filterMetrics(doc, keepsMetric);
   }
 
@@ -3246,7 +3252,8 @@ export async function importSemanticModelYaml(
   // 3. Generate the converted or adapted output file(s). A conversion to
   // `0.2.0.dev0` writes the sibling profile files inside the model file, and
   // a Google-flavor import of a Google-flavor model writes them beside it.
-  const shouldConvert = doc.inputVersion !== doc.targetVersion && doc.strict;
+  const shouldConvert =
+      flavorOf(doc.inputVersion) !== flavorOf(doc.targetVersion) && doc.strict;
   const profileFiles = profileFilesRead(doc, opts);
   const files = shouldConvert ?
       await generateConvertedFiles(doc, opts) :

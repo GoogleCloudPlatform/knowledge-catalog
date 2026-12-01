@@ -13,7 +13,7 @@ import * as yaml from 'yaml';
 import * as z from 'zod';
 
 import {deploymentTargetKey} from './deployment_target';
-import {Action, ActionParameter, AffectedConcept, AiContext, ALLOWED_DIALECTS, CONCEPT_OPERATIONS, Constraint, CONSTRAINT_SEVERITIES, CustomExtension, DATA_TYPES, DataType, DialectExpression, Entity, Executor, Field, isFieldBound, Metric, normalizeDataType, OSSIE_SQL, ProfileSpec, Relationship, SemanticModel, SqlDialect, VIOLATION_EFFECTS,} from './ir';
+import {Action, ActionParameter, AffectedConcept, AiContext, ALLOWED_DIALECTS, CONCEPT_OPERATIONS, Constraint, CONSTRAINT_SEVERITIES, CustomExtension, DATA_TYPES, DataType, DialectExpression, Entity, Executor, Field, Flavor, isFieldBound, Metric, normalizeDataType, OSSIE_SQL, ProfileSpec, Relationship, SemanticModel, SqlDialect, VIOLATION_EFFECTS,} from './ir';
 import {NameKind, nameProblem} from './names';
 import {DeclaredConcept, declaredConceptFields} from './resolve_inheritance';
 import {DEFAULT_PROFILE, fieldsOnTables, importCommand, importHint, noTextFor, profileSpecOf, sourcesDialect, TableDialects, tableDialects, TranspileOutcomes} from './resolve_profiles';
@@ -151,20 +151,44 @@ const DEPLOYMENTS_VERSION_HINT =
  * (`SemanticModel.version`).
  */
 export type FormatVersion = NonNullable<SemanticModel['version']>;
-const ACCEPTED_VERSIONS: readonly FormatVersion[] = [
-  OSSIE_VERSION,
-  GOOGLE_VERSION,
-];
+// The two versions of Apache Ossie 0.2.0.dev0 that kcmd reads.
+const OSSIE_0_2_VERSIONS: readonly string[] = [OSSIE_VERSION, GOOGLE_VERSION];
 
+// Whether the load's version check accepts version `v`.
 export function isFormatVersion(v: string): v is FormatVersion {
-  return (ACCEPTED_VERSIONS as readonly string[]).includes(v);
+  return OSSIE_0_2_VERSIONS.includes(v);
+}
+
+// Whether push and pull read a model that Knowledge Catalog stores in version
+// `v`.
+export function isStoredVersion(v: string): v is FormatVersion {
+  return OSSIE_0_2_VERSIONS.includes(v);
+}
+
+// Whether `kcmd import` reads a model file of version `v` that holds its model
+// in `semantic_model`, as kcmd writes it. rootModelVersion gives the versions
+// of a file with its model at the document root.
+export function isImportVersion(v: string): v is FormatVersion {
+  return OSSIE_0_2_VERSIONS.includes(v);
+}
+
+// The flavor of a model of `version`. A model with no version is Google flavor.
+// `version` is one the load accepts or one a model carries.
+export function flavorOf(version: FormatVersion|undefined): Flavor {
+  return version === undefined || version.endsWith('/google') ? 'google' :
+                                                                 'ossie';
+}
+
+// The version kcmd writes for a model of `flavor`.
+export function writtenVersion(flavor: Flavor): FormatVersion {
+  return flavor === 'google' ? GOOGLE_VERSION : OSSIE_VERSION;
 }
 
 // What a message calls an entry of a model's `entities` in a model of
-// `version`. A '0.2.0.dev0' model lists them under `datasets` and calls each a
+// `version`. A vanilla model lists them under `datasets` and calls each a
 // dataset.
 export function entityWord(version?: FormatVersion): 'entity'|'dataset' {
-  return version === OSSIE_VERSION ? 'dataset' : 'entity';
+  return flavorOf(version) === 'ossie' ? 'dataset' : 'entity';
 }
 
 // The plural of entityWord.
@@ -173,12 +197,12 @@ export function entitiesWord(version?: FormatVersion): 'entities'|'datasets' {
 }
 
 /**
- * The location of an IR construct in documents of a given format version:
+ * The location of an IR construct in documents of a given flavor:
  * - `'native'`: a direct key on the YAML object (`deployments:`, `extends:`)
  * - `'file'`: a `<model>.profile.<name>.yaml` sidecar file (`profiles`)
  * - `'block'`: a `GOOGLE` `custom_extensions` block on the owning YAML object
- * - `'none'`: unsupported in this format version (rejected on load, warned and
- *   omitted on write)
+ * - `'none'`: unsupported in this flavor (rejected on load, warned and omitted
+ *   on write)
  */
 export type ConstructPlacement = 'native'|'file'|'block'|'none';
 
@@ -186,8 +210,8 @@ export type ConstructPlacement = 'native'|'file'|'block'|'none';
 type Placements<K extends string> = Readonly<Record<K, ConstructPlacement>>;
 
 /**
- * The construct placements for a single format version, grouped by owning YAML
- * object level.
+ * The construct placements for a single flavor, grouped by owning YAML object
+ * level.
  */
 export interface ConstructPlacements {
   readonly model: Placements<'profiles'|'deployments'|'actions'|'constraints'>;
@@ -197,13 +221,13 @@ export interface ConstructPlacements {
 }
 
 /**
- * Where each format version places each Google extension construct. Other
- * differences between the versions, such as required bindings and datatype
- * casing, are checked where they are read.
+ * Where each flavor places each Google extension construct. Other differences
+ * between the flavors, such as required bindings and datatype casing, are
+ * checked where they are read.
  */
-export const FORMAT_VERSION_PLACEMENT:
-    Readonly<Record<FormatVersion, ConstructPlacements>> = {
-      [GOOGLE_VERSION]: {
+export const FLAVOR_PLACEMENT:
+    Readonly<Record<Flavor, ConstructPlacements>> = {
+      google: {
         model: {
           profiles: 'file',
           deployments: 'native',
@@ -221,7 +245,7 @@ export const FORMAT_VERSION_PLACEMENT:
           entity: 'native',
         },
       },
-      [OSSIE_VERSION]: {
+      ossie: {
         model: {
           profiles: 'block',
           deployments: 'block',
@@ -840,8 +864,7 @@ function unlisted<T extends z.ZodType>(schema: T): T {
 //     prunes it before generation -- so it is not a load error under either
 //     `bindingOptional`.
 function buildDocumentSchema(bindingOptional: boolean, extended: boolean) {
-  const placement =
-      FORMAT_VERSION_PLACEMENT[extended ? GOOGLE_VERSION : OSSIE_VERSION];
+  const placement = FLAVOR_PLACEMENT[extended ? 'google' : 'ossie'];
   // The five data levels take this flavor's ai_context; actions and
   // constraints are Google-only and keep the Google form.
   const aiContext = aiContextSchemaFor(extended);
@@ -1227,8 +1250,7 @@ function normalizeDocumentSugars(doc: unknown, extended: boolean): unknown {
 
 function normalizeModelSugars(m: any, extended: boolean): void {
   const label = typeof m.name === 'string' ? `model '${m.name}'` : 'model';
-  const placement =
-      FORMAT_VERSION_PLACEMENT[extended ? GOOGLE_VERSION : OSSIE_VERSION];
+  const placement = FLAVOR_PLACEMENT[extended ? 'google' : 'ossie'];
 
   // `deployment_target` has been replaced by the named `deployments:` list in
   // the extended profile (and was never in vanilla).
@@ -1327,13 +1349,14 @@ function rejectGoogleBlock(
     exts: CustomExtensionDoc[]|undefined, version: FormatVersion,
     level: ExtensionLevel, ctx: string): void {
   if (!hasGoogleBlock(exts)) return;
-  if (version === GOOGLE_VERSION && level === 'field') {
+  const google = flavorOf(version) === 'google';
+  if (google && level === 'field') {
     throw new SemanticModelError(
         `Semantic model load error: ${ctx}: a '${GOOGLE_VENDOR}' ` +
         `custom_extensions block is not accepted on a field; the format ` +
         `defines no field-level ${GOOGLE_VENDOR} extension.`);
   }
-  if (version === GOOGLE_VERSION) {
+  if (google) {
     throw new SemanticModelError(
         `Semantic model load error: ${ctx}: a '${GOOGLE_VENDOR}' ` +
         `custom_extensions block is not accepted in a '${GOOGLE_VERSION}' ` +
@@ -1389,7 +1412,7 @@ function readGoogleBlocks(
   const error = (problem: string) =>
       new SemanticModelError(`Semantic model load error: ${ctx}: ${problem}`);
   const block = `${GOOGLE_VENDOR} custom_extensions block`;
-  const levelPlacement = FORMAT_VERSION_PLACEMENT[version][level] as
+  const levelPlacement = FLAVOR_PLACEMENT[flavorOf(version)][level] as
       Record<string, ConstructPlacement>;
   const values: Record<string, unknown> = {};
   const kept: CustomExtension[] = [];
@@ -1791,7 +1814,8 @@ function holdsAlias(node: yaml.Node): boolean {
 // is still expressible there, inside a GOOGLE block; say so, with the notation.
 function rejectVanillaRelationshipDescription(
     r: RelationshipDoc, version: FormatVersion): void {
-  if (FORMAT_VERSION_PLACEMENT[version].relationship.description === 'native' ||
+  if (FLAVOR_PLACEMENT[flavorOf(version)].relationship.description ===
+          'native' ||
       r.description === undefined) {
     return;
   }
@@ -1939,7 +1963,7 @@ export function fromDocument(doc: unknown, opts: LoadOptions = {}): LoadResult {
   // says to run it.
   const advice = rootModelVersion(doc) ? IMPORT_ADVICE : undefined;
   const version = readVersion(doc, advice, opts.callVersionUnknown);
-  const extended = version === GOOGLE_VERSION;
+  const extended = flavorOf(version) === 'google';
   const proto =
       protoMemberError(doc, extended, opts.messageFlavor ?? version);
   if (proto) {
@@ -2165,7 +2189,7 @@ export function inferMetricEntities(
   }
   const referenced = entitiesReached(allCols, entityNames);
   if (metric.authoredEntity === undefined && !referenced.length) {
-    const entityHint = version === OSSIE_VERSION ?
+    const entityHint = flavorOf(version) === 'ossie' ?
         `set 'entity' in a ${GOOGLE_VENDOR} custom_extensions block on the ` +
             `metric, or use version '${GOOGLE_VERSION}' and set 'entity' on ` +
             `the metric` :
@@ -2340,7 +2364,7 @@ function convertModel(
   const datasetBlocks = m.datasets.map(
       ds => readGoogleBlocks(
           ds.custom_extensions, version, 'dataset', `${word} '${ds.name}'`));
-  if (version === OSSIE_VERSION) {
+  if (flavorOf(version) === 'ossie') {
     requireVanillaBindings(m);
   }
 
@@ -2518,9 +2542,10 @@ function convertDataset(
 function resolveDataType(
     raw: string|undefined, version: FormatVersion,
     ctx: string): Exclude<DataType, 'Opaque'>|undefined {
-  const result = normalizeDataType(raw, version);
+  const flavor = flavorOf(version);
+  const result = normalizeDataType(raw, flavor);
   if (!result.ok) {
-    const accepted = version === GOOGLE_VERSION ?
+    const accepted = flavor === 'google' ?
         'any casing of' :
         'exactly one of';
     throw new SemanticModelError(
@@ -2546,13 +2571,13 @@ function rejectVanillaShortFormExpression(
 }
 
 function convertExpression(
-    raw: z.infer<typeof expressionSchema>, version: FormatVersion,
-    dialect: string, ctx: string): {
+    raw: z.infer<typeof expressionSchema>, flavor: Flavor, dialect: string,
+    ctx: string): {
   dialects: DialectExpression[];
   stringForm: boolean;
   picked: PickedExpression;
 } {
-  if (version === OSSIE_VERSION) {
+  if (flavor === 'ossie') {
     rejectVanillaShortFormExpression(raw, ctx);
   }
   if (typeof raw === 'string') {
@@ -2577,10 +2602,10 @@ type FieldExpression = Pick<
 // The binding a field takes from its expression: every dialect text, and the
 // texts picked for `dialect`.
 function fieldExpression(
-    raw: ExpressionDoc, version: FormatVersion, dialect: string,
+    raw: ExpressionDoc, flavor: Flavor, dialect: string,
     ctx: string): FieldExpression {
   const {dialects, stringForm, picked} =
-      convertExpression(raw, version, dialect, ctx);
+      convertExpression(raw, flavor, dialect, ctx);
   const out: FieldExpression = {dialects, stringForm};
   if (picked.expression !== undefined) out.expression = picked.expression;
   if (picked.importedExpression !== undefined) {
@@ -2624,7 +2649,7 @@ export function readFieldExpression(
   if (problem) {
     throw new SemanticModelError(`${where}: ${problem}; write the field's SQL`);
   }
-  return fieldExpression(result.data, GOOGLE_VERSION, dialect, where);
+  return fieldExpression(result.data, 'google', dialect, where);
 }
 
 // A profile's binding of a field, read as parseFieldExpression reads a
@@ -2661,7 +2686,8 @@ function convertField(
 
   const field: Field = {name: f.name};
   if (f.expression !== undefined) {
-    Object.assign(field, fieldExpression(f.expression, version, dialect, ctx));
+    Object.assign(
+        field, fieldExpression(f.expression, flavorOf(version), dialect, ctx));
   }
   // else: an unbound field. It carries meaning (label, description, AI context)
   // but names no physical column. A field is unbound exactly when it has no
@@ -2747,7 +2773,7 @@ function convertMetric(
   // The anchor the author wrote, natively or in a vanilla GOOGLE block.
   const authored = mt.entity ?? block.values.entity;
   const {dialects, stringForm, picked} =
-      convertExpression(mt.expression, version, dialect, ctx);
+      convertExpression(mt.expression, flavorOf(version), dialect, ctx);
   // Infer referenced entities across all dialect entries of the metric.
   const {referenced, warning: mw} = inferMetricEntities(
       {
@@ -3210,7 +3236,9 @@ function schemaLocation(path: readonly PropertyKey[], input: SchemaInput): {
     node = node?.[seg];
     const list = rest.length === 1 ? String(rest[0]) : '';
     const noun = list === 'datasets' ?
-        entityWord(input.words ?? (input.extended ? GOOGLE_VERSION : OSSIE_VERSION)) :
+        entityWord(
+            input.words ??
+            writtenVersion(input.extended ? 'google' : 'ossie')) :
         ENTRY_NOUNS.get(list);
     if (typeof seg !== 'number' || !noun) {
       rest.push(seg);

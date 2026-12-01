@@ -1,7 +1,7 @@
 // Push's checks of the SQL of each field and metric.
 
 import {Entity, expressionForDialect, Field, Metric, SemanticModel} from './ir';
-import {inheritedNoSqlProblems, noSqlProblemOf, noSqlReason, OSSIE_VERSION, writtenSource} from './loader';
+import {flavorOf, GOOGLE_VERSION, inheritedNoSqlProblems, noSqlProblemOf, noSqlReason, writtenSource} from './loader';
 import {qualifierCaseError} from './names';
 import {declaredConceptFields, resolveInheritance} from './resolve_inheritance';
 import {boundDeclaration, DialectLoad, expressionSources, fieldsOnTables, firstEntityPerDatabase, noTextFor, possibleDialects, sourcesDialect, textsFor} from './resolve_profiles';
@@ -316,9 +316,9 @@ export function expressionProblems(
         !partial &&
         (!authored && unreadDialects.length === 0 && allColumns.length === 0 ||
          !authored && reached.length > 1)) {
-      const fixHint = model.version === '0.2.0.dev0' ?
+      const fixHint = flavorOf(model.version) === 'ossie' ?
           `set 'entity' in a GOOGLE custom_extensions block on the metric ` +
-          `(or use version '0.2.0.dev0/google' and set 'entity' on the ` +
+          `(or use version '${GOOGLE_VERSION}' and set 'entity' on the ` +
           `metric) or scope its expression to one entity.` :
           `set 'entity' on the metric or scope its expression to one entity.`;
       errors.push({item, problem:
@@ -703,7 +703,7 @@ export function placementProblems(
           `belongs to one entity's node table, so scope its expression to ` +
           `one entity.`});
     } else if (placed.length === 0) {
-      const anchor = model.version === OSSIE_VERSION ?
+      const anchor = flavorOf(model.version) === 'ossie' ?
           `'entity' in a GOOGLE custom_extensions block on the metric` :
           `top-level 'entity'`;
       problems.push({item, problem:

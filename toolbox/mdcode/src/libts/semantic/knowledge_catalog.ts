@@ -50,7 +50,7 @@ import {AiContext, CustomExtension, DataType, DeploymentSpec, Entity, Field, Met
 import {actionEntries} from './kc_actions';
 import {constraintEntries} from './kc_constraints';
 import {Namer, ownedEntryIdPrefixes, semanticLinkId} from './kc_ids';
-import {GOOGLE_VERSION} from './loader';
+import {writtenVersion} from './loader';
 import {nonEmpty} from './osi_converter';
 import {DEFAULT_PROFILE, inheritedNamesOf, statesKey} from './resolve_profiles';
 
@@ -442,7 +442,7 @@ function modelAspectData(model: SemanticModel): Record<string, any> {
     profile: d.profile === DEFAULT_PROFILE ? undefined : d.profile,
   }));
   return compact({
-    specVersion: model.version ?? GOOGLE_VERSION,
+    specVersion: model.version ?? writtenVersion('google'),
     synonyms: nonEmpty(model.aiContext?.synonyms),
     profiles: nonEmpty(namedProfiles(model).map(p => ({name: p.name}))),
     deployments: nonEmpty(deployments),

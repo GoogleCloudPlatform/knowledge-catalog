@@ -35,7 +35,7 @@ import {Action, AiContext, Constraint, DATA_TYPES, DataType, Entity, Field, FIEL
 import {isActionEntry, readAction} from './kc_actions';
 import {isConstraintEntry, readConstraint} from './kc_constraints';
 import {entryIdOf} from './kc_ids';
-import {DEFAULT_DIALECT, isFormatVersion, readFieldExpression, sourceToDataSource} from './loader';
+import {DEFAULT_DIALECT, isStoredVersion, readFieldExpression, sourceToDataSource} from './loader';
 import {compact, nonEmpty} from './osi_converter';
 
 export interface ReadResult {
@@ -182,12 +182,13 @@ function storedSpecVersion(anchor: Entry): unknown {
 }
 
 
-// The specVersion the model entry `anchor` holds when it is neither version
-// this kcmd reads. Undefined when it holds none or one of those.
+// The specVersion the model entry `anchor` holds when it is not a version
+// this kcmd reads (see isStoredVersion). Undefined when it holds none or one
+// of those.
 export function unsupportedSpecVersion(anchor: Entry): string|undefined {
   const version = storedSpecVersion(anchor);
   return version === undefined ||
-          typeof version === 'string' && isFormatVersion(version) ?
+          typeof version === 'string' && isStoredVersion(version) ?
       undefined :
       String(version);
 }
