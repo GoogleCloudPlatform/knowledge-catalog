@@ -30,7 +30,7 @@ import {SemanticModelLayout} from '../libts/layouts/semantic-model';
 import {SplitLayout} from '../libts/layouts/split';
 import {BindRunMeta, ModelBindResult, renderBindReport, renderProfileYaml} from '../libts/semantic/bind/report';
 import {bindDocument, catalogSearchHits, checkProfile, enforceableEntities, MultiRowQueryFn, QueryFn, runScan} from '../libts/semantic/bind/run';
-import {CatalogScan, filterScan, parseScanPattern, readScanFile, ScanPattern, targetDataset, validateScanLocation} from '../libts/semantic/bind/scan';
+import {CatalogScan, filterScan, parseScanPattern, readScanFile, ScanPattern, ScanTable, tableRef, targetDataset, validateScanLocation} from '../libts/semantic/bind/scan';
 import {bindSummary} from '../libts/semantic/bind/score';
 import {bigQueryGraphTargets} from '../libts/semantic/deployment_target';
 import {asResourceName, loadModels, modelDocumentVersion, OSSIE_VERSION} from '../libts/semantic/loader';
@@ -48,8 +48,8 @@ import {SemanticModelSource} from '../libts/sources/semantic-model';
 export interface BindOptions {
   /** The profile to write (default `bigquery`). */
   profile?: string|boolean;
-  /** `project.dataset_glob` to scan. */
-  scan?: string;
+  /** `project.dataset_glob` (or exact `project.dataset`) to scan; repeatable. */
+  scan?: string|string[];
   /** Read the scan from a file (bind_scan.json, or a COLUMNS CSV export). */
   scanFile?: string;
   /** A model document to bind instead of the scope's. */
@@ -350,20 +350,22 @@ export async function bind(options: BindOptions = {}): Promise<number> {
         `Error: --profile must be a named profile (not '${DEFAULT_PROFILE}'); got '${profileName}'.`);
     return 1;
   }
-  if (!options.scan && !options.scanFile) {
+  const rawScans = list(options.scan);
+  if (!rawScans.length && !options.scanFile) {
     console.error(
         'Error: pass --scan <project>.<dataset glob> (or --scan-file <file>).');
     return 1;
   }
-  let pattern: ScanPattern|undefined;
-  if (options.scan) {
-    const p = parseScanPattern(options.scan);
+  const patterns: ScanPattern[] = [];
+  for (const raw of rawScans) {
+    const p = parseScanPattern(raw);
     if ('error' in p) {
       console.error(`Error: ${p.error}.`);
       return 1;
     }
-    pattern = p;
+    patterns.push(p);
   }
+  const primaryPattern = patterns[0];
   const labels = bqProfile.parseJobLabels(options.label);
   if ('error' in labels) {
     console.error(`Error: ${labels.error}.`);
@@ -421,7 +423,7 @@ export async function bind(options: BindOptions = {}): Promise<number> {
   }
 
   const credentials = !!ctx.token;
-  const jobProject = options.project ?? pattern?.project ?? ctx.project;
+  const jobProject = options.project ?? primaryPattern?.project ?? ctx.project;
   const client = credentials ? new BigQueryClient(ctx) : undefined;
   const rawMaxBytes = options.maxBytesBilled ?? options.maximumBytesBilled;
   let maximumBytesBilled: string|undefined;
@@ -451,14 +453,23 @@ export async function bind(options: BindOptions = {}): Promise<number> {
     if (options.scanFile) {
       scan = readScanFile(
           fs.readFileSync(path.resolve(root, options.scanFile), 'utf8'),
-          pattern?.project ?? scopeProject ?? ctx.project);
+          primaryPattern?.project ?? scopeProject ?? ctx.project);
     } else {
       if (!scanQuery) {
         console.error(
             'Error: the scan needs credentials (gcloud auth application-default login).');
         return 1;
       }
-      scan = await runScan(pattern!, location, scanQuery);
+      const seen = new Map<string, ScanTable>();
+      for (const pat of patterns) {
+        const part = await runScan(pat, location, scanQuery);
+        for (const t of part.tables) seen.set(tableRef(t), t);
+      }
+      scan = {
+        tables: [...seen.values()].sort(
+            (a, b) => a.dataset.localeCompare(b.dataset) ||
+                a.table.localeCompare(b.table)),
+      };
     }
   } catch (e) {
     console.error(`Error: ${e instanceof Error ? e.message : String(e)}`);
@@ -480,7 +491,7 @@ export async function bind(options: BindOptions = {}): Promise<number> {
     const {tables, dropped} = filterScan(scan, {
       exclude: excluded,
       includeViews: options.includeViews,
-      datasetGlob: pattern?.datasetGlob,
+      datasetGlobs: patterns.length ? patterns.map(p => p.datasetGlob) : undefined,
     });
     console.log(`[${doc.name}] ${tables.length} table(s) to consider${
         dropped.length ? `, ${dropped.length} dropped` : ''}.`);
@@ -491,7 +502,7 @@ export async function bind(options: BindOptions = {}): Promise<number> {
       kcHits = new Map();
       for (const m of models) {
         for (const [k, v] of await catalogSearchHits(
-                 ctx, pattern?.project ?? ctx.project, m, tables)) {
+                 ctx, primaryPattern?.project ?? ctx.project, m, tables)) {
           kcHits.set(k, v);
         }
       }
@@ -510,7 +521,7 @@ export async function bind(options: BindOptions = {}): Promise<number> {
             tables,
             profileName,
             profileData,
-            defaultProject: pattern?.project ?? scopeProject,
+            defaultProject: primaryPattern?.project ?? scopeProject,
             kcHits,
           },
           query);
@@ -536,7 +547,7 @@ export async function bind(options: BindOptions = {}): Promise<number> {
 
     const meta: BindRunMeta = {
       profile: profileName,
-      scan: options.scan ?? options.scanFile!,
+      scan: rawScans.length ? rawScans.join(', ') : options.scanFile!,
       tablesScanned: tables.length,
       dropped,
       acceptReview: !!options.acceptReview,
@@ -546,7 +557,7 @@ export async function bind(options: BindOptions = {}): Promise<number> {
     if (options.enforceConstraints) {
       const enforce = enforceableEntities(
           effectiveModelText, profileText, profileName, doc.name,
-          pattern?.project ?? scopeProject);
+          primaryPattern?.project ?? scopeProject);
       meta.enforceConstraints = enforce;
       profileText = renderProfileYaml(bound.results, meta, bound.models);
       console.log(
@@ -558,7 +569,7 @@ export async function bind(options: BindOptions = {}): Promise<number> {
     // so a broken profile never overwrites `<model>.yaml` or the profile file.
     const errors = checkProfile(
         effectiveModelText, profileText, profileName, doc.name,
-        pattern?.project ?? scopeProject);
+        primaryPattern?.project ?? scopeProject);
     for (const r of bound.results) {
       printSummary(r);
       for (const w of r.warnings) console.warn(`Warning: [${r.model}] ${w}`);

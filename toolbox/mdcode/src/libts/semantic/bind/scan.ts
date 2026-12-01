@@ -67,6 +67,7 @@ export function globRegex(glob: string): RegExp {
 
 const LOCATION_RE = /^(?:region-)?[a-z][a-z0-9-]*$/i;
 const PROJECT_RE = /^[a-z](?:[a-z0-9.:-]*[a-z0-9])?$/i;
+const EXACT_DATASET_RE = /^[A-Za-z0-9_]+$/;
 
 /** Validates a BigQuery location flag before interpolating into INFORMATION_SCHEMA SQL. */
 export function validateScanLocation(location: string): string {
@@ -87,10 +88,37 @@ function regionQualifier(location: string): string {
  * The scan query: one row per table of the matching datasets with its columns
  * in ordinal order as JSON in column `c` (avoiding BigQuery's 10 MB single-cell
  * limit on large catalogs).
+ *
+ * When `pattern.datasetGlob` names a single concrete dataset (no `*` or `?`
+ * wildcards), queries dataset-scoped `<project>.<dataset>.INFORMATION_SCHEMA`
+ * rather than `region-<location>.INFORMATION_SCHEMA`, so callers with
+ * dataset-level permissions (without project-wide `bigquery.tables.list`) can
+ * scan directly without exporting CSVs.
  */
 export function scanSql(pattern: ScanPattern, location: string): string {
   if (!PROJECT_RE.test(pattern.project)) {
     throw new Error(`invalid BigQuery project '${pattern.project}' in --scan`);
+  }
+  validateScanLocation(location);
+  const hasWildcard = /[*?]/.test(pattern.datasetGlob);
+  if (!hasWildcard) {
+    if (!EXACT_DATASET_RE.test(pattern.datasetGlob)) {
+      throw new Error(`invalid BigQuery dataset '${pattern.datasetGlob}' in --scan`);
+    }
+    const is = `${bqIdent(pattern.project)}.${bqIdent(pattern.datasetGlob)}.INFORMATION_SCHEMA`;
+    return [
+      'WITH cols AS (',
+      '  SELECT table_schema, table_name,',
+      '    ARRAY_AGG(STRUCT(column_name AS n, data_type AS ty, ordinal_position AS o)',
+      '      ORDER BY ordinal_position) AS c',
+      `  FROM ${is}.COLUMNS`,
+      '  GROUP BY table_schema, table_name)',
+      'SELECT t.table_schema AS d, t.table_name AS t, t.table_type AS k,',
+      '  TO_JSON_STRING(cols.c) AS c',
+      `FROM ${is}.TABLES AS t`,
+      'JOIN cols USING (table_schema, table_name)',
+      'ORDER BY t.table_schema, t.table_name',
+    ].join('\n');
   }
   const is = `${bqIdent(pattern.project)}.${bqIdent(regionQualifier(location))}.INFORMATION_SCHEMA`;
   const re = globRegex(pattern.datasetGlob).source.replace(/'/g, "\\'");
@@ -247,20 +275,24 @@ export interface ScanFilter {
   exclude?: string[];
   // Keep views (dropped by default).
   includeViews?: boolean;
-  // Keep only datasets matching this glob (the --scan pattern).
+  // Keep only datasets matching this glob (or any of `datasetGlobs`).
   datasetGlob?: string;
+  datasetGlobs?: string[];
 }
 
 /** The tables bind considers, and what was dropped and why. */
 export function filterScan(scan: CatalogScan, filter: ScanFilter):
     {tables: ScanTable[]; dropped: Array<{table: string; reason: string}>} {
   const exclude = (filter.exclude ?? []).map(g => ({g, re: globRegex(g)}));
-  const keep = filter.datasetGlob ? globRegex(filter.datasetGlob) : undefined;
+  const globs = filter.datasetGlobs?.length ?
+      filter.datasetGlobs :
+      (filter.datasetGlob ? [filter.datasetGlob] : []);
+  const keeps = globs.map(g => globRegex(g));
   const tables: ScanTable[] = [];
   const dropped: Array<{table: string; reason: string}> = [];
   for (const t of scan.tables) {
     const name = `${t.dataset}.${t.table}`;
-    if (keep && !keep.test(t.dataset)) continue;
+    if (keeps.length && !keeps.some(re => re.test(t.dataset))) continue;
     const ex = exclude.find(e => e.re.test(t.dataset));
     if (ex) {
       dropped.push({table: name, reason: `dataset excluded (${ex.g})`});

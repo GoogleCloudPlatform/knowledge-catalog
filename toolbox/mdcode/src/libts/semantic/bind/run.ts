@@ -92,17 +92,28 @@ export interface BindDocumentResult {
  */
 export function draftProfileDoc(
     profileName: string, bindings: EntityBinding[],
-    model?: SemanticModel): Record<string, unknown> {
+    model?: SemanticModel,
+    tables?: ReadonlyMap<string, ScanTable>): Record<string, unknown> {
   const entities: Array<Record<string, unknown>> = [];
   const entityByName = new Map((model?.entities ?? []).map(e => [e.name, e]));
   for (const b of bindings) {
     const e = entityByName.get(b.entity);
     if (b.chosen && (b.status === 'auto' || b.status === 'needs_review')) {
       const [project, dataset, ...rest] = b.chosen.table.split('.');
-      const matched = b.chosen.matches.filter(m => m.typeOk);
+      // Always keep matched key columns (even on a type mismatch such as
+      // INT64 OpportunityId vs String opportunityId) so the draft profile
+      // never puts a primary/unique key into `fields_exclude` and breaks
+      // step-3 data profiling.
+      const keyFields = new Set([
+        ...(e?.keys ?? []),
+        ...(e?.uniqueKeys ?? []).flat(),
+      ]);
+      const matched =
+          b.chosen.matches.filter(m => m.typeOk || keyFields.has(m.field));
       const matchedNames = new Set(matched.map(m => m.field));
       const excluded = [
-        ...b.chosen.matches.filter(m => !m.typeOk).map(m => m.field),
+        ...b.chosen.matches.filter(m => !m.typeOk && !keyFields.has(m.field))
+            .map(m => m.field),
         ...b.chosen.unmatched,
       ].filter(f => !matchedNames.has(f));
       const pk = e?.keys?.length ?
@@ -146,7 +157,7 @@ export function draftProfileDoc(
       });
     }
   }
-  const relationships = buildProfileRelationships(model, bindings, true);
+  const relationships = buildProfileRelationships(model, bindings, true, tables);
   return {
     name: profileName,
     entities,
@@ -183,8 +194,9 @@ async function profileModel(
   notProfiled?: string;
 }> {
   const empty = {findings: [], proposals: new Map<string, EntityProposals>()};
-  const draft =
-      yaml.stringify(draftProfileDoc(input.profileName, bindings, model));
+  const tableMap = tablesByRef(input.tables);
+  const draft = yaml.stringify(
+      draftProfileDoc(input.profileName, bindings, model, tableMap));
   const loaded =
       loadProfiled(input.modelText, draft, input.profileName, input.docName);
   if ('error' in loaded) {
@@ -231,6 +243,7 @@ export async function bindDocument(
       findings: [],
       warnings: [...warnings],
       semanticModel: model,
+      tables: tablesByRef(input.tables),
     };
     if (!input.profileData) {
       result.notProfiled = 'run with --no-profile-data';

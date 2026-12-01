@@ -66,14 +66,16 @@ in the report.
 
 | Rule | Example |
 |---|---|
-| same name (snake_cased) | `wonAmount` → `won_amount` |
-| the field's `label`, snake_cased | `originatorId`, labelled "Lead Originator Id" → `lead_originator_id` |
+| same name (normalized `snake_case`, incl. PascalCase/camelCase and compacted) | `wonAmount` → `won_amount`, `opportunityId` → `OpportunityId` |
+| the field's `label`, normalized | `originatorId`, labelled "Lead Originator Id" → `lead_originator_id` |
 | `_code` / `_key` suffix dropped | `marketUnitCode` → `market_unit` |
+| common warehouse token abbreviations (`Dt`↔`Date`, `Nm`↔`Name`, `Nbr`↔`Number`, `Amt`↔`Amount`, `Desc`↔`Description`, `Cd`↔`Code`, `Ind`↔`Indicator`, `Pct`↔`Percent`, etc.) | `pipelineEntryDate` → `PipelineEntryDt` |
 | entity-name prefix dropped | `accountCreatedAt` on ClientAccount → `created_at` |
-| the one column ending in `_<field>` | `unitName` → `market_unit_name` |
+| boolean `is<X>` against `*_ind` / `*_flag` | `isExtension` → `OpportunityExtensionInd` |
+| the one column ending in `_<field>` (after normalization) | `unitName` → `market_unit_name`, `opportunityId` → `SalesOpportunityId` |
 | one of the field's `ai_context` synonyms | a field with synonym `bookedValue` → `booked_value` |
-| the only `*_name` / `*_email` / `*_title` column | `partyName` → `contact_name` |
-| first `_id` column (single key only, a guess) | flagged *guessed*; never auto-accepted |
+| the only `*_name` / `*_email` / `*_title` column | `partyName` → `contact_name` or `ContactName` |
+| first `*_id` / `*Id` column (single key only, a guess) | flagged *guessed*; never auto-accepted |
 
 Tables are then assigned greedily, best pair first, and each table goes to at most
 one entity.
@@ -132,10 +134,17 @@ the profile carries it as a comment until a human confirms it with
 
 ## What is scanned
 
-`--scan <project>.<dataset glob>` reads `INFORMATION_SCHEMA.COLUMNS` for every
-matching dataset in one query. Some datasets are always left out: the deployment
-target's own dataset, so the curated output never binds to itself, and every
-dataset matching `--exclude`. Views are left out unless you pass
+`--scan <project>.<dataset>` (or `<project>.<dataset glob>`) reads
+`INFORMATION_SCHEMA.COLUMNS` and `INFORMATION_SCHEMA.TABLES`. When you pass an
+**exact dataset name** (no `*` or `?` wildcard, e.g.
+`--scan my-project.gonto_conv_analytics`), `bind` queries dataset-scoped
+`` `project`.`dataset`.INFORMATION_SCHEMA ``, which works with dataset-level
+permissions alone (no project-wide `bigquery.tables.list` required). `--scan`
+is repeatable, so you can pass multiple exact datasets or globs. When a pattern
+contains a wildcard (`my-project.ps_*`), `bind` queries region-scoped
+`region-<location>.INFORMATION_SCHEMA`. Some datasets are always left out: the
+deployment target's own dataset, so the curated output never binds to itself,
+and every dataset matching `--exclude`. Views are left out unless you pass
 `--include-views`. Every dropped table is listed at the end of the report.
 
 `--from-catalog` binds the model as pulled from Knowledge Catalog, the governed
@@ -150,7 +159,7 @@ the one pushed (see [What pull recovers](fidelity.md#what-pull-recovers)).
 | Flag | Meaning |
 |---|---|
 | `--profile <name>` | the profile to write (default `bigquery`) |
-| `--scan <project>.<glob>` | the datasets to scan |
+| `--scan <project>.<dataset\|glob>` | the dataset(s) to scan; repeatable (exact dataset names avoid project-wide `region-*.INFORMATION_SCHEMA`) |
 | `--scan-file <file>` | read the scan from a `bind_scan.json` or an `INFORMATION_SCHEMA.COLUMNS` CSV instead |
 | `--model <file>` | bind this document instead of the scope's |
 | `--from-catalog` | bind the model pulled from Knowledge Catalog |

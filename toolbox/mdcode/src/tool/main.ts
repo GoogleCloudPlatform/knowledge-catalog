@@ -417,7 +417,7 @@ if (ENABLE_SEMANTIC) {
          'bind',
          '(Proposed) Propose a binding profile from the raw warehouse: score every concrete entity against every scanned table (name, key, field coverage), match fields to columns, profile the chosen tables and propose hydration (grain, resolve, normalize, derive_from; constraints with --enforce-constraints). Writes <model>.profile.<profile>.yaml and bind_report.md; exits 2 when something needs review')
       .option('--profile <name>', 'The binding profile to write (default `bigquery`)')
-      .option('--scan <pattern>', 'The datasets to scan, as <project>.<dataset glob> (e.g. my-project.ps_*)')
+      .option('--scan <pattern>', 'The dataset(s) to scan, as <project>.<dataset> or <project>.<dataset glob> (e.g. my-project.ps_*); repeatable. Exact dataset names query dataset-scoped INFORMATION_SCHEMA without requiring project-wide bigquery.tables.list')
       .option('--scan-file <file>', 'Read the scan from a file instead: a bind_scan.json, or an INFORMATION_SCHEMA.COLUMNS CSV export')
       .option('--model <file>', 'Bind this model document instead of the scope\'s; the profile is written beside it as <file stem>.profile.<profile>.yaml')
       .option('--from-catalog', 'Bind the model pulled from Knowledge Catalog (the scope\'s entry group) instead of the local documents')

@@ -11,10 +11,10 @@ import * as path from 'node:path';
 import * as yaml from 'yaml';
 
 import {bestSplit, chooseLatestBy, daysOnWrongSide, evaluateRefinements, grainSql, isPowerOfTen, normalizeSql, planRefinements, roundFactor, tablesByRef} from '../../../src/libts/semantic/bind/hydrate';
-import {renderBindReport, renderProfileYaml} from '../../../src/libts/semantic/bind/report';
-import {bindDocument, checkProfile, QueryFn} from '../../../src/libts/semantic/bind/run';
+import {buildProfileRelationships, renderBindReport, renderProfileYaml} from '../../../src/libts/semantic/bind/report';
+import {bindDocument, checkProfile, draftProfileDoc, QueryFn} from '../../../src/libts/semantic/bind/run';
 import {filterScan, globRegex, parseScanPattern, parseScanResult, parseScanRows, scanFromCsv, scanSql, ScanTable, targetDataset} from '../../../src/libts/semantic/bind/scan';
-import {bindEntities, bindSummary, deprecation, nameSimilarity, typeCompatible} from '../../../src/libts/semantic/bind/score';
+import {bindEntities, bindSummary, deprecation, isIdColumn, nameSimilarity, typeCompatible} from '../../../src/libts/semantic/bind/score';
 import {SemanticModel} from '../../../src/libts/semantic/ir';
 import {loadModels} from '../../../src/libts/semantic/loader';
 import {ProfileFinding, ProfilePlan, QueryOutcome} from '../../../src/libts/semantic/profile_bigquery';
@@ -126,6 +126,22 @@ describe('the scan', () => {
              {d: 'ps_crm', t: 'a', k: 'VIEW', c: []},
            ])).tables.map(t => t.table))
         .toEqual(['a']);
+  });
+
+  test('scanSql uses dataset-scoped INFORMATION_SCHEMA for exact dataset names without wildcards', () => {
+    const exactSql = scanSql({project: 'p', datasetGlob: 'gonto_conv_analytics'}, 'US');
+    expect(exactSql).toContain('`p`.`gonto_conv_analytics`.INFORMATION_SCHEMA.COLUMNS');
+    expect(exactSql).toContain('`p`.`gonto_conv_analytics`.INFORMATION_SCHEMA.TABLES');
+    expect(exactSql).not.toContain('region-us');
+    expect(exactSql).not.toContain('REGEXP_CONTAINS');
+    // Multiple datasetGlobs in filterScan keep tables matching any glob.
+    const scan = {tables: [
+      table('ds_one', 'a', 'id:STRING'),
+      table('ds_two', 'b', 'id:STRING'),
+      table('ds_other', 'c', 'id:STRING'),
+    ]};
+    const filtered = filterScan(scan, {datasetGlobs: ['ds_one', 'ds_two']});
+    expect(filtered.tables.map(t => `${t.dataset}.${t.table}`)).toEqual(['ds_one.a', 'ds_two.b']);
   });
 
   test('scanSql rejects SQL injection via --location or project', () => {
@@ -278,6 +294,87 @@ describe('entity -> table, field -> column', () => {
 
   test('the summary counts auto and derived as accepted', () => {
     expect(bindSummary(bindings)).toMatchObject({concrete: 4, accepted: 3, acceptedShare: 0.75});
+  });
+
+  test('PascalCase / CamelCase columns, DW abbreviations, boolean indicators and OWL FK inference work', async () => {
+    expect(isIdColumn('OpportunityId')).toBe(true);
+    expect(isIdColumn('BatchID')).toBe(true);
+    expect(isIdColumn('account_id')).toBe(true);
+    expect(isIdColumn('ID')).toBe(false);
+    expect(isIdColumn('valid')).toBe(false);
+
+    const owlModel = `
+version: 0.2.0.dev0/google
+semantic_model:
+  - name: m2s
+    entities:
+      - name: Opportunity
+        primary_key: [opportunityId]
+        fields:
+          - {name: opportunityId, datatype: String}
+          - {name: statusDesc, datatype: String}
+          - {name: totalCurrentRevenueGlobalAmt, datatype: Decimal}
+          - {name: pipelineEntryDate, datatype: Date}
+          - {name: isExtension, datatype: Boolean}
+      - name: Client
+        primary_key: [masterCustomerNbr]
+        fields:
+          - {name: masterCustomerNbr, datatype: String}
+          - {name: masterCustomerNm, datatype: String}
+    relationships:
+      - {name: opportunityForClient, from: Opportunity, to: Client}
+`;
+    const bqTables: ScanTable[] = [
+      table('gonto', 'sales_opportunity_in',
+            'DateKey:INT64, OpportunityId:INT64, MasterCustomerNbr:STRING, StatusDesc:STRING, TotalCurrentRevenueGlobalAmt:FLOAT64, PipelineEntryDt:TIMESTAMP, OpportunityExtensionInd:STRING'),
+      table('gonto', 'curated_news_themes', 'ID:INT64, ClientName:STRING, Summary:STRING'),
+      table('gonto', 'client_master_in', 'MasterCustomerNbr:STRING, MasterCustomerNm:STRING'),
+    ];
+    const {results, models} = await bindDocument({
+      modelText: owlModel,
+      docName: 'm2s',
+      tables: bqTables,
+      profileName: 'bigquery',
+      profileData: false,
+    });
+    const opp = results[0].bindings.find(b => b.entity === 'Opportunity')!;
+    expect(opp.status).toBe('auto');
+    expect(opp.chosen!.table).toBe('p.gonto.sales_opportunity_in');
+    const oppMap = new Map(opp.chosen!.matches.map(m => [m.field, m]));
+    expect(oppMap.get('opportunityId')).toMatchObject({column: 'OpportunityId', rule: 'name', typeOk: false});
+    expect(oppMap.get('statusDesc')).toMatchObject({column: 'StatusDesc', rule: 'name', typeOk: true});
+    expect(oppMap.get('totalCurrentRevenueGlobalAmt')).toMatchObject({column: 'TotalCurrentRevenueGlobalAmt', rule: 'name', typeOk: true});
+    expect(oppMap.get('pipelineEntryDate')).toMatchObject({column: 'PipelineEntryDt', rule: 'abbreviation', typeOk: true});
+    expect(oppMap.get('isExtension')).toMatchObject({column: 'OpportunityExtensionInd', rule: 'boolean indicator', typeOk: false});
+
+    const client = results[0].bindings.find(b => b.entity === 'Client')!;
+    expect(client.status).toBe('auto');
+    expect(client.chosen!.table).toBe('p.gonto.client_master_in');
+
+    // OWL relationship with no from_columns/to_columns infers MasterCustomerNbr automatically.
+    const rels = buildProfileRelationships(models[0], results[0].bindings, false, tablesByRef(bqTables));
+    expect(rels).toEqual([{
+      name: 'opportunityForClient',
+      from_columns: ['MasterCustomerNbr'],
+      to_columns: ['MasterCustomerNbr'],
+    }]);
+
+    // Type-mismatched primary key (INT64 OpportunityId vs String opportunityId)
+    // stays bound in draftProfileDoc instead of moving to fields_exclude.
+    const draft = draftProfileDoc('bigquery', results[0].bindings, models[0], tablesByRef(bqTables)) as any;
+    const draftOpp = draft.entities.find((e: any) => e.name === 'Opportunity');
+    expect(draftOpp.fields.some((f: any) => f.name === 'opportunityId')).toBe(true);
+    expect(draftOpp.fields_exclude ?? []).not.toContain('opportunityId');
+
+    // Generated profile validates cleanly against the model.
+    const meta = {profile: 'bigquery', scan: 'p.gonto', tablesScanned: 3, dropped: [], acceptReview: false};
+    const profileText = renderProfileYaml(results, meta, models);
+    expect(checkProfile(owlModel, profileText, 'bigquery', 'm2s')).toEqual([]);
+    expect(yaml.parse(profileText).relationships).toEqual([{
+      name: 'opportunityForClient',
+      from_columns: ['MasterCustomerNbr'],
+      to_columns: ['MasterCustomerNbr'],
+    }]);
   });
 });
 

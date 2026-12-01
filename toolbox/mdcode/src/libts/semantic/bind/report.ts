@@ -22,8 +22,8 @@ import {ProfileFinding, ProfilePlan} from '../profile_bigquery';
 import {inheritedNamesOf} from '../resolve_profiles';
 import {columnReferences, fieldsReadOn} from '../sql_expr_utils';
 import {EntityProposals} from './hydrate';
-import {tableUri} from './scan';
-import {bindSummary, Candidate, EntityBinding} from './score';
+import {ScanTable, tableUri} from './scan';
+import {bestFieldColumn, bindSummary, Candidate, EntityBinding} from './score';
 
 export interface ModelBindResult {
   model: string;
@@ -38,6 +38,9 @@ export interface ModelBindResult {
   // The logical model bound, used to render physical keys, relationship join
   // columns, field exclusions, and metric exclusions in the flat ProfileSpec.
   semanticModel?: SemanticModel;
+  // Scanned tables indexed by `project.dataset.table`, used to infer foreign
+  // keys for OWL relationships that declare no `from_columns`/`to_columns`.
+  tables?: ReadonlyMap<string, ScanTable>;
 }
 
 export interface BindRunMeta {
@@ -219,21 +222,56 @@ function normalizeComment(p: EntityProposals): string[] {
 
 // Physical relationship bindings (`from_columns` and `to_columns`) for every
 // plain (non-abstract, non-derived, non-junction) relationship of `model`.
+// When an OWL relationship omits `from_columns`/`to_columns` (standard
+// `owl:ObjectProperty` where the FK is not duplicated as a datatype property on
+// the source class), infers the physical join columns from the bound source
+// table's columns matching the bound destination entity's key field(s).
 export function buildProfileRelationships(
     model: SemanticModel|undefined, bindings: EntityBinding[],
-    acceptReview: boolean):
+    acceptReview: boolean,
+    tables?: ReadonlyMap<string, ScanTable>):
     Array<{name: string; from_columns: string[]; to_columns: string[]}> {
   if (!model) return [];
   const byEntity = new Map(bindings.map(b => [b.entity, b]));
+  const entityByName = new Map((model.entities ?? []).map(e => [e.name, e]));
   const isActivelyTableBound = (b: EntityBinding|undefined) => !!b?.chosen &&
       (b.status === 'auto' || (b.status === 'needs_review' && acceptReview));
   const out:
       Array<{name: string; from_columns: string[]; to_columns: string[]}> = [];
   for (const rel of model.relationships ?? []) {
     if (rel.association || rel.abstract || rel.via?.length) continue;
-    if (!rel.source.columns.length || !rel.destination.columns.length) continue;
     const srcBind = byEntity.get(rel.source.entity);
     const dstBind = byEntity.get(rel.destination.entity);
+    if (!rel.source.columns.length || !rel.destination.columns.length) {
+      if (!tables || !isActivelyTableBound(srcBind) ||
+          !isActivelyTableBound(dstBind)) {
+        continue;
+      }
+      const srcTable = tables.get(srcBind!.chosen!.table);
+      const dstEntity = entityByName.get(rel.destination.entity);
+      if (!srcTable || !dstEntity?.keys?.length) continue;
+      const inferredFrom: string[] = [];
+      const inferredTo: string[] = [];
+      let allMatched = true;
+      for (const k of dstEntity.keys) {
+        const keyField = dstEntity.fields.find(f => f.name === k) ?? {name: k};
+        const srcCol = bestFieldColumn(keyField, srcTable.columns, dstEntity);
+        if (!srcCol) {
+          allMatched = false;
+          break;
+        }
+        inferredFrom.push(srcCol.name);
+        inferredTo.push(matchedCol(dstBind!.chosen, k) ?? snakeCase(k));
+      }
+      if (allMatched && inferredFrom.length) {
+        out.push({
+          name: rel.name,
+          from_columns: inferredFrom,
+          to_columns: inferredTo,
+        });
+      }
+      continue;
+    }
     const fromCols = rel.source.columns.map(c => {
       if (isActivelyTableBound(srcBind)) {
         return matchedCol(srcBind!.chosen, c) ?? snakeCase(c);
@@ -375,7 +413,7 @@ export function renderProfileYaml(
     }
     body.push(...modelLines);
 
-    for (const rel of buildProfileRelationships(model, r.bindings, meta.acceptReview)) {
+    for (const rel of buildProfileRelationships(model, r.bindings, meta.acceptReview, r.tables)) {
       if (seenRels.has(rel.name.toLowerCase())) continue;
       seenRels.add(rel.name.toLowerCase());
       allRels.push(rel);

@@ -247,14 +247,77 @@ interface Proposal {
 
 const ROLE_WORDS = new Set(['name', 'email', 'title']);
 
+// Standard enterprise warehouse token abbreviations normalized symmetrically
+// across model fields and physical BigQuery columns (e.g. `PipelineEntryDt` <->
+// `pipelineEntryDate`, `MasterCustomerNbr` <-> `masterCustomerNumber`).
+const DW_ABBREV: Record<string, string> = {
+  amt: 'amount',
+  cd: 'code',
+  desc: 'description',
+  dt: 'date',
+  dttm: 'datetime',
+  flg: 'flag',
+  ind: 'indicator',
+  mo: 'month',
+  nbr: 'number',
+  nm: 'name',
+  num: 'number',
+  pct: 'percent',
+  qtr: 'quarter',
+  qty: 'quantity',
+  txt: 'text',
+  yr: 'year',
+};
+
+function compactName(s: string): string {
+  return String(s ?? '').toLowerCase().replace(/[^a-z0-9]/g, '');
+}
+
+function canonName(s: string): string {
+  return words(s).map(w => DW_ABBREV[w] ?? w).join('_');
+}
+
+/** True when a column ends in an `id` word (e.g. `account_id`, `OpportunityId`, `BatchID`). */
+export function isIdColumn(name: string): boolean {
+  const ws = words(name);
+  return ws.length > 1 && ws[ws.length - 1] === 'id';
+}
+
 function fieldProposals(field: Field, columns: ScanColumn[], info: EntityInfo): Proposal[] {
-  const byName = new Map(columns.map(c => [c.name.toLowerCase(), c]));
+  const byExact = new Map<string, ScanColumn>();
+  const bySnake = new Map<string, ScanColumn>();
+  const byCompact = new Map<string, ScanColumn>();
+  const byCanon = new Map<string, ScanColumn>();
+  const colMeta = columns.map(c => ({
+    col: c,
+    low: c.name.toLowerCase(),
+    snake: snakeName(c.name),
+    compact: compactName(c.name),
+    canon: canonName(c.name),
+    words: words(c.name),
+  }));
+  for (const m of colMeta) {
+    if (!byExact.has(m.low)) byExact.set(m.low, m.col);
+    if (m.snake && !bySnake.has(m.snake)) bySnake.set(m.snake, m.col);
+    if (m.compact && !byCompact.has(m.compact)) byCompact.set(m.compact, m.col);
+    if (m.canon && !byCanon.has(m.canon)) byCanon.set(m.canon, m.col);
+  }
   const best = new Map<string, Proposal>();
-  const add = (name: string, strength: number, rule: string) => {
-    const column = byName.get(name.toLowerCase());
+  const addCol = (column: ScanColumn|undefined, strength: number, rule: string) => {
     if (!column) return;
     const prev = best.get(column.name);
     if (!prev || prev.strength < strength) best.set(column.name, {column, strength, rule});
+  };
+  const add = (name: string, strength: number, rule: string) => {
+    const low = name.toLowerCase();
+    const sn = snakeName(name);
+    const exact = byExact.get(low) ?? bySnake.get(sn);
+    if (exact) {
+      addCol(exact, strength, rule);
+      return;
+    }
+    const cmp = compactName(name);
+    if (cmp) addCol(byCompact.get(cmp), Math.min(strength, 0.95), rule);
   };
   const sn = snakeName(field.name);
   add(sn, 1, 'name');
@@ -264,19 +327,51 @@ function fieldProposals(field: Field, columns: ScanColumn[], info: EntityInfo): 
       add(sn.slice(0, -suffix.length), 0.9, `${suffix.slice(1)} suffix`);
     }
   }
+  // Canonical DW abbreviation match (e.g. `pipelineEntryDate` <-> `PipelineEntryDt`).
+  const fCanon = canonName(field.name);
+  if (fCanon) addCol(byCanon.get(fCanon), 0.88, 'abbreviation');
+  if (field.label) {
+    const lCanon = canonName(field.label);
+    if (lCanon) addCol(byCanon.get(lCanon), 0.85, 'label abbreviation');
+  }
   const ws = sn.split('_');
   for (let i = 1; i < ws.length && info.nameTokens.has(stem(ws[i - 1])); i++) {
     add(ws.slice(i).join('_'), 0.85, 'entity prefix');
   }
-  const endings = columns.filter(c => c.name.toLowerCase().endsWith(`_${sn}`));
-  if (endings.length === 1) add(endings[0].name, 0.8, 'suffix');
+  // Boolean `is<Concept>` fields against `<entity>_<concept>_ind` / `_flag` columns.
+  if (field.type === 'Boolean' && sn.startsWith('is_') && sn.length > 3) {
+    const body = sn.slice(3);
+    for (const sfx of ['ind', 'flag']) {
+      add(`${body}_${sfx}`, 0.75, 'boolean indicator');
+      const suffixed = colMeta.filter(m => m.snake.endsWith(`_${body}_${sfx}`));
+      if (suffixed.length === 1) addCol(suffixed[0].col, 0.75, 'boolean indicator');
+    }
+  }
+  const endings = colMeta.filter(m => m.snake.endsWith(`_${sn}`));
+  if (endings.length === 1) addCol(endings[0].col, 0.8, 'suffix');
   for (const syn of field.aiContext?.synonyms ?? []) add(snakeName(syn), 0.8, 'synonym');
   const role = ws[ws.length - 1];
   if (ROLE_WORDS.has(role)) {
-    const same = columns.filter(c => c.name.toLowerCase().split('_').pop() === role);
-    if (same.length === 1) add(same[0].name, 0.6, `only ${role} column`);
+    const same = colMeta.filter(m => m.words[m.words.length - 1] === role);
+    if (same.length === 1) addCol(same[0].col, 0.6, `only ${role} column`);
   }
   return [...best.values()];
+}
+
+/**
+ * Best physical column in `columns` matching a single logical `field` (for
+ * foreign-key inference on OWL relationships without explicit `from_columns`).
+ */
+export function bestFieldColumn(
+    field: Field, columns: ScanColumn[],
+    entity?: Entity): ScanColumn|undefined {
+  const info: EntityInfo = entity ?
+      entityInfo(entity, entity) :
+      {entity: {name: '', dataSource: '', keys: [], fields: []}, fields: [field], keys: [], names: [], nameTokens: new Set()};
+  const props = fieldProposals(field, columns, info)
+                    .filter(p => p.strength >= 0.8)
+                    .sort((a, b) => b.strength - a.strength || a.column.ordinal - b.column.ordinal);
+  return props[0]?.column;
 }
 
 /**
@@ -314,7 +409,7 @@ export function matchFields(info: EntityInfo, columns: ScanColumn[]):
     const key = info.fields.find(f => f.name === info.keys[0]);
     const guess = [...columns]
                       .sort((a, b) => a.ordinal - b.ordinal)
-                      .find(c => !used.has(c.name) && /_id$/i.test(c.name));
+                      .find(c => !used.has(c.name) && isIdColumn(c.name));
     if (guess) {
       byField.set(info.keys[0], {
         field: info.keys[0],
