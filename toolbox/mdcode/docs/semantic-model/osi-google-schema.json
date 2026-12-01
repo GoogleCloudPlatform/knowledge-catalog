@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://cloud.google.com/dataplex/schemas/osi-google-schema-0.2.0.dev0.json",
   "title": "Google-Extended Open Semantic Interchange (OSI) Specification Schema (0.2.0.dev0/google)",
-  "description": "JSON Schema (Draft 2020-12) for Google-flavor Open Semantic Interchange (OSI) documents, version '0.2.0.dev0/google'. The root validates a model document; #/$defs/ProfileDocument validates a profile file. Google extensions are native keys (entities, deployments, extends, abstract, a metric's entity, a relationship's description, actions, constraints). Third-party custom_extensions, whose vendor_name is not 'GOOGLE', are carried verbatim. The vendor_name match ignores letter case, so 'google' and 'Google' are GOOGLE too.",
+  "description": "JSON Schema (Draft 2020-12) for Google-flavor Open Semantic Interchange (OSI) documents, version '0.2.0.dev0/google'. The root validates a model document; #/$defs/ProfileDocument validates a profile file. Google extensions are native keys (entities, deployments, extends, abstract, defined, grain, history, members, hydration, mode, field unit and scale, relationship description, extends, abstract, inverse, via and filter, a metric's entity, actions, constraints, glossary). Third-party custom_extensions, whose vendor_name is not 'GOOGLE', are carried verbatim. The vendor_name match ignores letter case, so 'google' and 'Google' are GOOGLE too.",
   "type": "object",
   "required": [
     "version",
@@ -277,6 +277,13 @@
         "dimension": {
           "$ref": "#/$defs/Dimension"
         },
+        "unit": {
+          "$ref": "#/$defs/NonEmptyText"
+        },
+        "scale": {
+          "type": "number",
+          "exclusiveMinimum": 0
+        },
         "ai_context": {
           "$ref": "#/$defs/AiContext"
         },
@@ -287,6 +294,244 @@
           }
         }
       }
+    },
+    "SimpleColumnIdentifier": {
+      "type": "string",
+      "pattern": "^[A-Za-z_][A-Za-z0-9_]*$",
+      "description": "A bare SQL identifier naming one column."
+    },
+    "IsoDateOrTimestamp": {
+      "type": "string",
+      "pattern": "^\\s*\\d{4}-\\d{2}-\\d{2}([ T]\\d{2}:\\d{2}(:\\d{2}(\\.\\d+)?)?(Z|[+-]\\d{2}(:?\\d{2})?)?)?\\s*$",
+      "description": "An ISO date (2024-03-25) or timestamp (2024-03-25T10:00:00Z)."
+    },
+    "EntityDefinition": {
+      "description": "Membership predicate of a defined (virtual) entity over its single parent.",
+      "oneOf": [
+        {
+          "$ref": "#/$defs/NonEmptyText"
+        },
+        {
+          "type": "object",
+          "required": [
+            "expression"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "expression": {
+              "$ref": "#/$defs/NonEmptyText"
+            },
+            "description": {
+              "type": "string"
+            }
+          }
+        }
+      ]
+    },
+    "EntityHistory": {
+      "type": "object",
+      "required": [
+        "versioned"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "versioned": {
+          "type": "boolean"
+        },
+        "current_flag": {
+          "$ref": "#/$defs/NonEmptyText"
+        },
+        "valid_from": {
+          "$ref": "#/$defs/NonEmptyText"
+        },
+        "valid_to": {
+          "$ref": "#/$defs/NonEmptyText"
+        }
+      }
+    },
+    "VocabularyMember": {
+      "type": "object",
+      "required": [
+        "code"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "code": {
+          "$ref": "#/$defs/NonEmptyText"
+        },
+        "label": {
+          "type": "string"
+        },
+        "synonyms": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "definition": {
+          "type": "string"
+        },
+        "order": {
+          "type": "integer"
+        },
+        "iri": {
+          "type": "string"
+        }
+      }
+    },
+    "BindingMode": {
+      "type": "string",
+      "enum": [
+        "view",
+        "direct"
+      ]
+    },
+    "Hydration": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "grain": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "latest_by": {
+              "$ref": "#/$defs/SimpleColumnIdentifier"
+            },
+            "deterministic": {
+              "const": true
+            }
+          },
+          "oneOf": [
+            {
+              "required": [
+                "latest_by"
+              ]
+            },
+            {
+              "required": [
+                "deterministic"
+              ]
+            }
+          ]
+        },
+        "normalize": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "required": [
+              "field"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "field": {
+                "$ref": "#/$defs/NonBlankText"
+              },
+              "before": {
+                "$ref": "#/$defs/IsoDateOrTimestamp"
+              },
+              "after": {
+                "$ref": "#/$defs/IsoDateOrTimestamp"
+              },
+              "divide_by": {
+                "type": "number",
+                "exclusiveMinimum": 0
+              },
+              "multiply_by": {
+                "type": "number",
+                "exclusiveMinimum": 0
+              },
+              "on": {
+                "$ref": "#/$defs/SimpleColumnIdentifier"
+              }
+            },
+            "allOf": [
+              {
+                "oneOf": [
+                  {
+                    "required": [
+                      "before"
+                    ]
+                  },
+                  {
+                    "required": [
+                      "after"
+                    ]
+                  }
+                ]
+              },
+              {
+                "oneOf": [
+                  {
+                    "required": [
+                      "divide_by"
+                    ]
+                  },
+                  {
+                    "required": [
+                      "multiply_by"
+                    ]
+                  }
+                ]
+              }
+            ]
+          }
+        },
+        "resolve": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "required": [
+              "field",
+              "match"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "field": {
+                "$ref": "#/$defs/NonBlankText"
+              },
+              "match": {
+                "type": "array",
+                "minItems": 1,
+                "items": {
+                  "$ref": "#/$defs/NonBlankText"
+                }
+              }
+            }
+          }
+        },
+        "derive_from": {
+          "type": "object",
+          "required": [
+            "relationship"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "relationship": {
+              "$ref": "#/$defs/NonBlankText"
+            }
+          }
+        },
+        "constraints": {
+          "type": "string",
+          "enum": [
+            "enforce"
+          ]
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "required": [
+              "derive_from"
+            ]
+          },
+          "then": {
+            "maxProperties": 1
+          }
+        }
+      ]
     },
     "Entity": {
       "type": "object",
@@ -312,6 +557,27 @@
           "items": {
             "$ref": "#/$defs/Identifier"
           }
+        },
+        "defined": {
+          "$ref": "#/$defs/EntityDefinition"
+        },
+        "grain": {
+          "$ref": "#/$defs/NonEmptyText"
+        },
+        "history": {
+          "$ref": "#/$defs/EntityHistory"
+        },
+        "members": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/VocabularyMember"
+          }
+        },
+        "hydration": {
+          "$ref": "#/$defs/Hydration"
+        },
+        "mode": {
+          "$ref": "#/$defs/BindingMode"
         },
         "primary_key": {
           "type": "array",
@@ -352,7 +618,7 @@
       },
       "allOf": [
         {
-          "description": "An abstract entity has no table, so it declares no source, no key and no field expression.",
+          "description": "An abstract entity has no table, so it declares no source, no key, no members and no field expression.",
           "if": {
             "properties": {
               "abstract": {
@@ -368,6 +634,7 @@
               "source": false,
               "primary_key": false,
               "unique_keys": false,
+              "members": false,
               "fields": {
                 "items": {
                   "properties": {
@@ -377,19 +644,119 @@
               }
             }
           }
+        },
+        {
+          "description": "A defined entity filters its single parent's rows, so it extends one parent and declares no source, no keys, no members and no fields of its own.",
+          "if": {
+            "required": [
+              "defined"
+            ]
+          },
+          "then": {
+            "required": [
+              "extends"
+            ],
+            "properties": {
+              "abstract": {
+                "not": {
+                  "const": true
+                }
+              },
+              "extends": {
+                "minItems": 1,
+                "maxItems": 1
+              },
+              "source": false,
+              "primary_key": false,
+              "unique_keys": false,
+              "members": false,
+              "fields": {
+                "maxItems": 0
+              }
+            }
+          }
+        },
+        {
+          "description": "A derived entity gets its rows from hydration.derive_from and cannot also declare a source.",
+          "if": {
+            "required": [
+              "hydration"
+            ],
+            "properties": {
+              "hydration": {
+                "required": [
+                  "derive_from"
+                ]
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "source": false
+            }
+          }
+        },
+        {
+          "description": "An entity bound in direct mode reads its table as-is and carries no hydration rules.",
+          "if": {
+            "required": [
+              "mode",
+              "hydration"
+            ],
+            "properties": {
+              "mode": {
+                "const": "direct"
+              },
+              "hydration": {
+                "minProperties": 1
+              }
+            }
+          },
+          "then": false
         }
       ]
     },
     "BoundEntity": {
-      "description": "An entity that names its source unless it is abstract.",
+      "description": "An entity that names its source unless it is abstract, defined, a vocabulary with members, or derived from a relationship.",
       "if": {
-        "properties": {
-          "abstract": {
-            "const": true
+        "anyOf": [
+          {
+            "properties": {
+              "abstract": {
+                "const": true
+              }
+            },
+            "required": [
+              "abstract"
+            ]
+          },
+          {
+            "required": [
+              "defined"
+            ]
+          },
+          {
+            "required": [
+              "members"
+            ],
+            "properties": {
+              "members": {
+                "minItems": 1
+              }
+            }
+          },
+          {
+            "required": [
+              "hydration"
+            ],
+            "properties": {
+              "hydration": {
+                "required": [
+                  "derive_from"
+                ]
+              }
+            }
           }
-        },
-        "required": [
-          "abstract"
         ]
       },
       "else": {
@@ -430,6 +797,31 @@
             "$ref": "#/$defs/ColumnName"
           }
         },
+        "extends": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {
+            "$ref": "#/$defs/Identifier"
+          }
+        },
+        "abstract": {
+          "type": "boolean",
+          "default": false
+        },
+        "inverse": {
+          "$ref": "#/$defs/Identifier"
+        },
+        "via": {
+          "type": "array",
+          "minItems": 2,
+          "items": {
+            "$ref": "#/$defs/NonBlankText"
+          }
+        },
+        "filter": {
+          "$ref": "#/$defs/NonBlankText"
+        },
         "description": {
           "$ref": "#/$defs/EntryDescription"
         },
@@ -449,6 +841,70 @@
         ],
         "to_columns": [
           "from_columns"
+        ]
+      },
+      "allOf": [
+        {
+          "description": "An abstract relationship has no edge table, so it binds no join columns and cannot be derived via a chain.",
+          "if": {
+            "required": [
+              "abstract"
+            ],
+            "properties": {
+              "abstract": {
+                "const": true
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "from_columns": false,
+              "to_columns": false,
+              "via": false
+            }
+          }
+        },
+        {
+          "description": "A derived relationship takes its pairs from its via chain and binds no join columns.",
+          "if": {
+            "required": [
+              "via"
+            ]
+          },
+          "then": {
+            "properties": {
+              "from_columns": false,
+              "to_columns": false
+            }
+          }
+        }
+      ]
+    },
+    "BoundRelationship": {
+      "description": "A relationship that names its join columns unless it is abstract or derived via a chain.",
+      "if": {
+        "anyOf": [
+          {
+            "required": [
+              "abstract"
+            ],
+            "properties": {
+              "abstract": {
+                "const": true
+              }
+            }
+          },
+          {
+            "required": [
+              "via"
+            ]
+          }
+        ]
+      },
+      "else": {
+        "required": [
+          "from_columns",
+          "to_columns"
         ]
       }
     },
@@ -505,8 +961,7 @@
     "ProfileEntity": {
       "type": "object",
       "required": [
-        "name",
-        "source"
+        "name"
       ],
       "additionalProperties": false,
       "properties": {
@@ -534,6 +989,26 @@
             }
           }
         },
+        "hydration": {
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/Hydration"
+            }
+          ]
+        },
+        "mode": {
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/BindingMode"
+            }
+          ]
+        },
         "fields": {
           "type": "array",
           "items": {
@@ -548,7 +1023,52 @@
           },
           "uniqueItems": true
         }
-      }
+      },
+      "allOf": [
+        {
+          "if": {
+            "required": [
+              "hydration"
+            ],
+            "properties": {
+              "hydration": {
+                "type": "object",
+                "required": [
+                  "derive_from"
+                ]
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "source": false
+            }
+          },
+          "else": {
+            "required": [
+              "source"
+            ]
+          }
+        },
+        {
+          "if": {
+            "required": [
+              "mode",
+              "hydration"
+            ],
+            "properties": {
+              "mode": {
+                "const": "direct"
+              },
+              "hydration": {
+                "type": "object",
+                "minProperties": 1
+              }
+            }
+          },
+          "then": false
+        }
+      ]
     },
     "ProfileRelationship": {
       "type": "object",
@@ -887,6 +1407,9 @@
             "$ref": "#/$defs/Constraint"
           }
         },
+        "glossary": {
+          "$ref": "#/$defs/Glossary"
+        },
         "custom_extensions": {
           "type": "array",
           "items": {
@@ -908,7 +1431,7 @@
       ],
       "allOf": [
         {
-          "description": "A deployment that names no profile, or the profile 'default', uses the model file's own bindings, so every concrete entity then names its source and every relationship its join columns.",
+          "description": "A deployment that names no profile, or the profile 'default', uses the model file's own bindings, so every concrete entity then names its source and every concrete non-derived relationship its join columns.",
           "if": {
             "required": [
               "deployments"
@@ -953,16 +1476,151 @@
               },
               "relationships": {
                 "items": {
-                  "required": [
-                    "from_columns",
-                    "to_columns"
-                  ]
+                  "$ref": "#/$defs/BoundRelationship"
                 }
               }
             }
           }
         }
       ]
+    },
+    "GlossaryId": {
+      "type": "string",
+      "pattern": "^[a-z]([a-z0-9-]{0,61}[a-z0-9])?$",
+      "description": "Dataplex resource ID for a glossary, category or term."
+    },
+    "GlossaryDefines": {
+      "oneOf": [
+        {
+          "type": "object",
+          "required": [
+            "entity"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "entity": {
+              "type": "string"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "required": [
+            "field"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "field": {
+              "type": "string"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "required": [
+            "metric"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "metric": {
+              "type": "string"
+            }
+          }
+        }
+      ]
+    },
+    "GlossaryCategory": {
+      "type": "object",
+      "required": [
+        "id"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/GlossaryId"
+        },
+        "display_name": {
+          "type": "string"
+        },
+        "description": {
+          "type": "string"
+        },
+        "parent": {
+          "type": "string"
+        }
+      }
+    },
+    "GlossaryTerm": {
+      "type": "object",
+      "required": [
+        "id"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/GlossaryId"
+        },
+        "display_name": {
+          "type": "string"
+        },
+        "definition": {
+          "type": "string"
+        },
+        "category": {
+          "type": "string"
+        },
+        "synonyms": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "related": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "formula": {
+          "type": "string"
+        },
+        "defines": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/GlossaryDefines"
+          }
+        },
+        "source": {
+          "type": "string"
+        }
+      }
+    },
+    "Glossary": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/GlossaryId"
+        },
+        "display_name": {
+          "type": "string"
+        },
+        "description": {
+          "type": "string"
+        },
+        "categories": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/GlossaryCategory"
+          }
+        },
+        "terms": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/GlossaryTerm"
+          }
+        }
+      }
     },
     "ProfileName": {
       "allOf": [

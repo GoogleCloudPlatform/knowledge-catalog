@@ -7,6 +7,7 @@
 import {beforeAll, describe, expect, spyOn, test} from 'bun:test';
 import * as yaml from 'yaml';
 
+import {generatePropertyGraph} from '../../../src/libts/semantic/bigquery';
 import {Field, isFieldBound, ProfileEntityBinding, ProfileSpec, SemanticModel} from '../../../src/libts/semantic/ir';
 import * as loader from '../../../src/libts/semantic/loader';
 import {fromDocument, loadModels, loadSemanticModels, SemanticModelError} from '../../../src/libts/semantic/loader';
@@ -794,6 +795,218 @@ describe('an action a binding cannot perform is unavailable', () => {
   });
 });
 
+function hierarchyDoc(): any {
+  return {
+    semantic_model: [{
+      name: 'docs',
+      entities: [
+        {
+          name: 'Record', abstract: true,
+          fields: [{name: 'docId', label: 'Document ID', description: 'Document identifier.'}],
+        },
+        {
+          name: 'Doc', abstract: true, extends: ['Record'],
+          fields: [{name: 'title', description: 'Human title.'}],
+        },
+        {
+          name: 'Opportunity', extends: ['Doc'], primary_key: ['docId'],
+          fields: [{name: 'amount'}],
+        },
+      ],
+    }],
+  };
+}
+
+function hierarchyProfile(fields: any[]): any {
+  return {
+    name: 'bq',
+    entities: [{
+      name: 'Opportunity', source: TBL('opportunity'),
+      primary_key: ['opp_id'], fields,
+    }],
+  };
+}
+
+function resolvedModelField(model: SemanticModel, entity: string, field: string) {
+  const {model: resolved} = resolveInheritance(model);
+  return (resolved.entities ?? [])
+      .find(e => e.name === entity)
+      ?.fields.find(f => f.name === field);
+}
+
+describe('a profile binds an inherited field on the subtype', () => {
+  test('binds a field declared on a (transitive) supertype', () => {
+    const res = applyProfileObj(
+        hierarchyDoc(),
+        hierarchyProfile([
+          {name: 'docId', expression: 'opp_id'},
+          {name: 'title', expression: 'opp_name'},
+          {name: 'amount', expression: 'amt'},
+        ]),
+        'bq');
+    if ('error' in res) throw new Error(res.error);
+    const opp = res.model.entities.find(e => e.name === 'Opportunity')!;
+    expect(opp.fields.find(f => f.name === 'docId')?.expression).toBe('opp_id');
+    expect(opp.fields.find(f => f.name === 'title')?.expression).toBe('opp_name');
+    expect(res.model.entities.find(e => e.name === 'Doc')!.fields).toEqual([
+      {name: 'title', description: 'Human title.'},
+    ]);
+    expect(res.model.entities.find(e => e.name === 'Record')!.fields[0].expression)
+        .toBeUndefined();
+    expect(resolvedModelField(res.model, 'Opportunity', 'docId'))
+        .toMatchObject({label: 'Document ID', expression: 'opp_id'});
+    expect(resolvedModelField(res.model, 'Opportunity', 'title'))
+        .toMatchObject({description: 'Human title.', expression: 'opp_name'});
+  });
+
+  test('the nearest ancestor declaration wins', () => {
+    const logical = hierarchyDoc();
+    entityOf(logical, 'Doc').fields.push({name: 'docId', label: 'Doc key'});
+    const res = applyProfileObj(
+        logical, hierarchyProfile([{name: 'docId', expression: 'opp_id'}]),
+        'bq');
+    if ('error' in res) throw new Error(res.error);
+    expect(resolvedModelField(res.model, 'Opportunity', 'docId')?.label)
+        .toBe('Doc key');
+  });
+
+  test('an inherited field left unbound is not redeclared', () => {
+    const res = applyProfileObj(
+        hierarchyDoc(), hierarchyProfile([{name: 'amount', expression: 'a'}]),
+        'bq');
+    if ('error' in res) throw new Error(res.error);
+    expect(res.model.entities.find(e => e.name === 'Opportunity')!.fields.map(f => f.name))
+        .toEqual(['amount']);
+  });
+
+  test('a field neither declared nor inherited is still rejected', () => {
+    const res = applyProfileObj(
+        hierarchyDoc(), hierarchyProfile([{name: 'ghost', expression: 'g'}]),
+        'bq');
+    expect('error' in res && res.error)
+        .toMatch(/field 'Opportunity.ghost' is not in the logical model/);
+  });
+
+  test('an inherited field binding takes any field expression', () => {
+    const res = applyProfileObj(
+        hierarchyDoc(),
+        hierarchyProfile([{name: 'docId', expression: 'CONCAT(a, b)'}]), 'bq');
+    if ('error' in res) throw new Error(res.error);
+    expect(res.model.entities.find(e => e.name === 'Opportunity')!.fields.find(
+               f => f.name === 'docId')?.expression)
+        .toBe('CONCAT(a, b)');
+  });
+
+  test('the inputs are never mutated', () => {
+    const logical = hierarchyDoc();
+    const prof = hierarchyProfile([{name: 'docId', expression: 'opp_id'}]);
+    const before = JSON.stringify(logical);
+    applyProfileObj(logical, prof, 'bq');
+    expect(JSON.stringify(logical)).toBe(before);
+  });
+
+  test('the graph reads the subtype column for the node and supertype labels',
+       () => {
+         const res = applyProfileObj(
+             hierarchyDoc(),
+             hierarchyProfile([
+               {name: 'docId', expression: 'opp_id'},
+               {name: 'title', expression: 'opp_name'},
+               {name: 'amount', expression: 'amt'},
+             ]),
+             'bq');
+         if ('error' in res) throw new Error(res.error);
+         const {ddl, warnings} = generatePropertyGraph(res.model);
+         expect(warnings.join('\n')).not.toMatch(/has no column/);
+         expect(ddl).toMatch(/KEY\(opp_id\)/);
+         const flat = ddl.replace(/\s+/g, ' ');
+         expect(flat).toMatch(
+             /LABEL Record PROPERTIES\( opp_id AS docId OPTIONS\(description="Document identifier\.", extensions=\[\("label", "Document ID"\)\]\) \)/);
+         expect(flat).toMatch(/LABEL Doc PROPERTIES\( opp_name AS title .*opp_id AS docId .*\) LABEL Record/);
+       });
+});
+
+describe('a profile file carries hydration and mode', () => {
+  function partnersDoc(): any {
+    return {
+      semantic_model: [{
+        name: 'partners',
+        entities: [
+          {
+            name: 'Alliance', primary_key: ['allianceId'],
+            fields: [{name: 'allianceId'}, {name: 'partnerName'}],
+          },
+          {
+            name: 'Partner', primary_key: ['partnerName'],
+            source: TBL('partner'),
+            fields: [{name: 'partnerName', expression: 'partner_name'}],
+          },
+        ],
+        relationships: [{
+          name: 'allianceWith', from: 'Alliance', to: 'Partner',
+          from_columns: ['partnerName'], to_columns: ['partnerName'],
+        }],
+      }],
+    };
+  }
+
+  test('applies hydration and mode, and a derived entity drops its source', () => {
+    const res = applyProfileObj(
+        partnersDoc(), {
+          name: 'bq',
+          entities: [
+            {
+              name: 'Alliance', source: TBL('alliance'),
+              primary_key: ['alliance_id'],
+              fields: [
+                {name: 'allianceId', expression: 'alliance_id'},
+                {name: 'partnerName', expression: 'partner_name'},
+              ],
+            },
+            {
+              name: 'Partner',
+              hydration: {derive_from: {relationship: 'allianceWith'}},
+              mode: 'view',
+            },
+          ],
+          relationships: [{
+            name: 'allianceWith',
+            from_columns: ['partner_name'],
+            to_columns: ['partner_name'],
+          }],
+        },
+        'bq');
+    if ('error' in res) throw new Error(res.error);
+    const partner = res.model.entities.find(e => e.name === 'Partner')!;
+    expect(partner.hydration).toEqual({deriveFrom: {relationship: 'allianceWith'}});
+    expect(partner.mode).toBe('view');
+    expect(partner.dataSource).toBe('');
+    expect(partner.authoredSource).toBeUndefined();
+  });
+
+  test('null withdraws the model file\'s hydration', () => {
+    const logical = partnersDoc();
+    entityOf(logical, 'Partner').hydration =
+        {derive_from: {relationship: 'allianceWith'}};
+    delete entityOf(logical, 'Partner').source;
+    const res = applyProfileObj(
+        logical, {
+          name: 'bq',
+          entities: [{
+            name: 'Partner',
+            source: TBL('partner'),
+            primary_key: ['partner_name'],
+            hydration: null,
+          }],
+        },
+        'bq');
+    if ('error' in res) throw new Error(res.error);
+    const partner = res.model.entities.find(e => e.name === 'Partner')!;
+    expect(partner.hydration).toBeUndefined();
+    expect(partner.authoredSource).toBe(TBL('partner'));
+  });
+});
+
 
 describe('applyProfileFile reads a profile file', () => {
   // A profile file in the sibling-file form: a top-level profile object.
@@ -1031,7 +1244,7 @@ actions:
      "'relationships', 'metrics_exclude' and 'actions'"],
     ['an entity', 'name: prod\nentities:\n  - {name: orders, sourc: x}\n', 'sourc', 'source',
      "profile 'prod': entity 'orders': unknown key 'sourc'; it takes 'name', 'source', " +
-     "'primary_key', 'unique_keys', 'fields' and 'fields_exclude'"],
+     "'primary_key', 'unique_keys', 'hydration', 'mode', 'fields' and 'fields_exclude'"],
     ['a field', 'name: prod\nentities:\n  - {name: orders, fields: [{name: a, expresion: x}]}\n',
      'expresion', 'expression',
      "profile 'prod': entity 'orders': field 'a': unknown key 'expresion'; it takes 'name' " +

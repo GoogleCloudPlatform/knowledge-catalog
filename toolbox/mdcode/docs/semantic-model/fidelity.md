@@ -14,6 +14,11 @@ Which backend a push deploys to — BigQuery or Spanner — is set by each entry
 `--no-deployment`). Each destination has its own section below, starting with
 [To Knowledge Catalog](#to-knowledge-catalog).
 
+A model imported from an OWL ontology or SHACL shapes has already lost
+something before any push. [What an import keeps](#what-an-import-keeps-proposed)
+follows each imported construct through the import's coverage report and on to
+what it becomes in a BigQuery graph.
+
 ## The round-trip matrix
 
 Rows are what you authored; columns are its fate in each direction. `✓` = comes
@@ -27,7 +32,7 @@ agree on every structural row and differ only where a Spanner target has no
 
 | Authored element                                               | → Knowledge Catalog             | Recovered by `pull`                            | → BigQuery                                                           | → Spanner                                                            |
 |----------------------------------------------------------------|---------------------------------|------------------------------------------------|----------------------------------------------------------------------|----------------------------------------------------------------------|
-| Entity (name, `source`)                                        | `semantic-entity` entry¹⁰       | ✓                                              | `NODE TABLE`                                                         | `NODE TABLE`                                                         |
+| Entity (name, `source`)                                        | `semantic-entity` entry¹⁰       | ✓                                              | generated node view + `NODE TABLE` over it¹⁹                         | `NODE TABLE`                                                         |
 | Field                                                          | `schema` aspect field           | ✓ (type²)                                      | column on the node table¹                                            | column on the node table¹                                            |
 | Field `label`                                                  | `schema` per-field annotation   | ✓                                              | `OPTIONS(extensions=[("label", ...)])`                               | — dropped                                                            |
 | Field expression (canonical SQL)                               | `sql-expressions` aspect³       | ✓³                                             | builds the DDL                                                       | builds the DDL                                                       |
@@ -37,8 +42,15 @@ agree on every structural row and differ only where a Spanner target has no
 | Metric                                                         | `semantic-metric` entry         | ✓ (type⁵)                                      | `MEASURE`⁴                                                           | — dropped (no `MEASURE`)                                             |
 | Relationship                                                   | `semantic-relationship` entry¹⁵ | ✓⁶                                             | `EDGE TABLE`                                                         | `EDGE TABLE`                                                         |
 | Entity `extends`                                               | `semantic-entity.extends`       | ✓                                              | `LABEL` clauses + flattened fields                                   | `LABEL` clauses + flattened fields                                   |
+| Entity `abstract`                                              | table-less `semantic-entity` entry + `Abstract:` paragraph | ✓                      | — no node table (a label on its subtypes)                            | — no node table (a label on its subtypes)                            |
+| Field `unit` / `scale`                                         | `Unit: USD (x1000).` trailer on the `schema` field description | ✓ (trailer peeled off) | into column `OPTIONS(description)`                              | — dropped                                                            |
+| Entity `grain` / `history`                                     | `Grain:` / `History:` paragraphs on the entry description | ✓ (paragraphs peeled off) | into node label `OPTIONS(description)`; the node table stays the all-versions table | — dropped                                    |
+| Entity `members` (vocabulary, proposed)                        | `Members:` paragraph on the entry description¹⁷ | ✓ (codes and labels¹⁷)         | generated `vocab_<entity>` view + `NODE TABLE` over it; edges into it via generated views¹⁷ | — push error without a `source`¹⁷ |
+| Relationship `via` / `filter` (derived, proposed)              | `semantic-relationship` entry + `Derived via:` / `Derived filter:` paragraphs¹⁸ | ✓¹⁸ | generated `edge_<relationship>` view + `EDGE TABLE` over it¹⁸ | — push error¹⁸ |
+| Entity `hydration` / `mode` (binding)                          | `Hydration:` paragraph¹⁹; grounding links to `@bigquery` node view / table entries¹⁹ | ✓¹⁹ | the generated node view's rows (`mode: direct`: the source table as-is)¹⁹ | — tables bound as-is; `derive_from` is a push error¹⁹ |
 | Action                                                         | `semantic-action` entry¹²       | ✓¹²                                            | — not deployed¹²                                                     | — not deployed¹²                                                     |
-| Constraint                                                     | `semantic-constraint` entry¹³   | ✓¹³                                            | — not deployed¹³                                                     | — not deployed¹³                                                     |
+| Constraint                                                     | `semantic-constraint` entry¹³; `Constraints:` paragraph on an enforcing entity¹³ | ✓¹³ (paragraph peeled off) | applied by the node view under `hydration.constraints: enforce`¹³ | — not deployed¹³                                                     |
+| Glossary (`glossary:`)                                         | Business Glossary, categories, terms and `related` / `definition` entry links, via `kcmd glossary push`¹⁶ | — not yet¹⁶ | — not deployed¹⁶ | — not deployed¹⁶ |
 | `description` (entity / metric / field / relationship)         | entry description / `schema`    | ✓                                              | `OPTIONS(description)`                                               | — dropped                                                            |
 | `ai_context.synonyms`                                          | `semantic-*` aspect / `schema`  | ✓                                              | `OPTIONS(synonyms=[...])`                                            | — dropped                                                            |
 | `ai_context.instructions`                                      | `guidelines` aspect⁷            | ✓⁷                                             | `OPTIONS(extensions=[("instructions", ...)])`                        | — dropped                                                            |
@@ -62,7 +74,9 @@ agree on every structural row and differ only where a Spanner target has no
    is rejected. It must also read every field inside `SUM`, `AVG`, `COUNT`,
    `MIN` or `MAX`, each over one operand, and scalar SQL may combine them, as
    in `SUM(orders.amount) / COUNT(orders.order_id)`. Otherwise the push is
-   rejected.
+   rejected. The metric graphs deployed next to the main graph (proposed) also
+   serve multi-entity metrics across many-to-one trees — see
+   [Metric graphs for `GRAPH_EXPAND`](#metric-graphs-for-graph_expand-proposed).
 5. **Metric type.** A metric's data type round-trips as a field's does (see
    footnote 2): an untyped or `Opaque` metric comes back untyped.
 6. **Relationship name.** A relationship's name is the last segment of its
@@ -141,12 +155,18 @@ agree on every structural row and differ only where a Spanner target has no
     to stay loadable. Its `affects` round-trips the same way, with the same
     exception for a repeated concept-and-operation pair. See
     [Modeling write operations](actions.md).
-13. **Constraints.** A constraint reaches Knowledge Catalog only, as one
+13. **Constraints.** A constraint is published to Knowledge Catalog as one
     `semantic-constraint` entry under the model entry, and `pull` reads it back.
-    Every other push target deploys nothing for it and warns once. Publishing is
-    all that push does with a constraint; what settles one is a run, and the
-    runtime an application embeds is what puts each guard to a judge before the
-    write.
+    No graph has a construct for one. On BigQuery, an entity whose binding sets
+    `hydration.constraints: enforce` has its node view apply every rule `kcmd
+    validate` can check (a `reject` rule's failing value withheld, or the row
+    left out for a required field or the key; every broken rule named in
+    `_warnings`), and its entry carries a derived `Constraints:` paragraph with
+    how often each rule breaks, which `pull` drops (see
+    [Enforcing constraints at consumption time](validation.md#enforcing-constraints-at-consumption-time)).
+    Spanner deploys nothing for a constraint and warns once. What settles a
+    judged rule is a run: the runtime an application embeds puts each guard to a
+    judge before the write.
 14. **Binding profiles and deployments.** A model may define several physical
     realizations in sibling `<model>.profile.<name>.yaml` files and reference
     them from `deployments` (see [Binding profiles](profiles.md) and
@@ -161,6 +181,169 @@ agree on every structural row and differ only where a Spanner target has no
     the same two entities share one. A `reference` link runs from each
     relationship's entry to each of its two entities. Pull reads each
     relationship from its entry and reads no link.
+16. **Business glossary.** `kcmd push` does not publish the `glossary:` block;
+    `kcmd glossary push` does, as a Dataplex Business Glossary with categories
+    and terms. A term's synonyms, formula, related terms, defined elements and
+    source go into trailers on its description, so catalog search finds them.
+    `related` becomes `related` entry links and `defines` becomes `definition`
+    entry links to the BigQuery table (with a `Schema.<column>` path for a
+    field) and to the semantic entry. When the API refuses a `definition`
+    link on the `semantic-entity` / `semantic-metric` entry, `kcmd glossary
+    push` links the bound node view instead (its column for a field, the
+    whole view for a metric) and reports the substitution; a `mode: direct`
+    entity has no node view, so its refusal is reported. A reader
+    (`glossaryFromDataplex`) peels
+    the trailers off again, but `kcmd pull` does not call it yet. The OSI
+    export carries the block as is. See [Business glossary](glossary.md).
+17. **Vocabulary members (proposed).** Neither entity template has a
+    slot for a member list, so a vocabulary's entry description ends with a
+    `Members: "OPEN" — "Open"; "VOID" — "Cancelled".` paragraph (codes and
+    labels as JSON strings, `Members: none.` for an empty list). Pull peels it
+    off and restores `members` with codes and labels in paragraph order.
+    Publishing members as Business Glossary terms is a follow-up. On
+    BigQuery, kcmd generates the view `vocab_<snake_case(entity)>` (`code`,
+    `label`, `sort_order`, `definition`, `iri`). It does so when the
+    vocabulary has no `source`, or when the source's table name is that view
+    name. The view is created before the graph, and the node table reads it.
+    A vocabulary bound to any other table keeps that table, and its members
+    only document it. A foreign-key edge into a vocabulary is backed by a
+    generated `edge_<relationship>` view that matches the code
+    case-insensitively. Spanner has no generated views: a vocabulary there
+    needs a `source`. See [Extensions](model_spec.md#5-extensions).
+18. **Derived relationships (proposed).** A derived relationship publishes
+    its `semantic-relationship` entry with `Derived via: ^memberOf, inClub.` at
+    the end of its description, plus `Derived filter: <expression>` when it has
+    a filter. Pull peels both off, restoring `via` and `filter`. On BigQuery,
+    kcmd generates the view `edge_<snake_case(relationship)>`. It holds the
+    distinct (`source_<key>`, `target_<key>`) pairs the chain reaches, and the
+    edge table reads it. Some chains cannot be materialized, and the edge is
+    then omitted with a warning:
+    - a step through a junction or column-less edge;
+    - an endpoint with no table;
+    - a step that is itself derived with its own `filter`.
+
+    Spanner rejects a derived relationship at push time. See
+    [Extensions](model_spec.md#5-extensions).
+19. **Hydration and binding mode.** An entity with `hydration` rules or
+    `mode: direct` ends its entry description with one
+    `Hydration: latest version per opportunity_id by created_at; wonAmount
+    ÷100 before 2024-03-25; homeMarketUnit resolved to MarketUnit by
+    marketUnitCode or unitName.` paragraph (`derived from <relationship>`,
+    `bound directly (no node view)` for the other forms). It is the last
+    paragraph, after `Members:`. Pull peels it off and restores `hydration`
+    and `mode`, and writes them back into the pulled document; a paragraph
+    that does not parse in full is left in the description. An entity bound
+    through a pass-through node view (the default) carries none. On BigQuery
+    each bound entity's node table reads a generated node view whose
+    description carries the same summary (see
+    [Node views](reference.md#node-views-hydration)), and push adds grounding
+    links to the `@bigquery` entries of the generated node views and tables in
+    the same region; a `derive_from` entity publishes a table-less entry.
+    Spanner binds tables as-is and rejects `derive_from` at push time.
+
+## What an import keeps (proposed)
+
+The matrix starts from what you authored. An imported model loses something
+earlier: an ontology or a shapes graph says more than a model can hold. Every
+`kcmd owl import` and `kcmd shacl import` reports what became of each construct
+occurrence it read, as `compiled`, `hinted` or `dropped` (see the coverage
+reports of the [OWL import](owl-import.md#6-coverage-report-proposed) and the
+[SHACL import](shacl-import.md#3-coverage-report-proposed)). The table follows
+each construct through the import and on into a BigQuery graph. Its **Graph
+lowering** column is the matrix's → BigQuery column applied to imported
+content.
+
+| Imported construct | Coverage outcome | Model element | Graph lowering (BigQuery) |
+|---|---|---|---|
+| `owl:Class` | compiled | entity | `NODE TABLE` once a profile binds it; an unbound entity has no table |
+| `owl:Class` with no key (own or inherited) and subclasses (`owl:hasKey (absent)`), or `kcmd:abstract true` | compiled | entity `abstract: true`, with no keys of its own: its unique keys, and the primary key of a class `kcmd:abstract` makes abstract, move to its concrete subclasses | no node table; a `LABEL` on its subtypes' node tables |
+| keyless leaf `owl:Class` (`owl:hasKey (absent)`) | dropped (reported) | entity with no `primary_key` | no node table until the model gives it a key |
+| `owl:equivalentClass` from an unkeyed class to a keyed one (`owl:equivalentClass (folded)`) | compiled | the keyed entity: relationships, fields and `extends` re-pointed, names as `ai_context.synonyms` | the keyed entity's node table and `OPTIONS(synonyms=[...])` |
+| `rdfs:subClassOf` (named class) | compiled | entity `extends` | `LABEL` clauses on the subtype's node table, inherited fields flattened down |
+| `rdfs:subClassOf` from a vocabulary to a class with fields | dropped | — (the vocabulary has no `extends` to it) | — |
+| `owl:hasKey` | compiled | `primary_key`; on a class `kcmd:abstract true` makes abstract, the primary key or a unique key of its concrete subclasses | `KEY(...)` on the node table |
+| `owl:InverseFunctionalProperty` | compiled | `unique_keys` (inherited by concrete subclasses, and kept only there when its class is abstract), or `primary_key` on a keyless class with no keyed subclass | — dropped (only the primary key is emitted), unless it became the primary key |
+| `owl:DatatypeProperty` and its `rdfs:range` | compiled | field and its `datatype` | a property of the node table, typed by the bound column¹ |
+| `owl:unionOf` as an `rdfs:domain` | compiled | the field on every member class | a property of each member's node table |
+| `owl:FunctionalProperty` on a datatype property | compiled (by construction) | a field, which holds one value | a property, which holds one value |
+| `qudt:unit` and the other unit annotations | compiled | field `unit` | a `Unit:` trailer in the property's `OPTIONS(description)` |
+| `owl:ObjectProperty` | compiled | relationship | `EDGE TABLE` once the model gives it join columns and both ends are node tables |
+| `owl:ObjectProperty` whose `rdfs:domain` or `rdfs:range` is an abstract class | compiled | relationship `abstract: true`, with no join columns; a derived one keeps its chain as text in `ai_context.instructions` | no edge table; a label on the edge tables of the relationships that extend it |
+| `encodedBy` on an object property | compiled | relationship `from_columns` / `to_columns` (the destination's single-column key, own or inherited); dropped, with a warning, when the relationship is abstract | the `EDGE TABLE`'s `SOURCE KEY` / `DESTINATION KEY` |
+| `kcmd:Metric` individual | compiled | metric (`expression`, `description` with `Unit:`, `ai_context`); a glossary term when the model has a glossary | `MEASURE`⁴ |
+| `owl:inverseOf` | compiled | relationship `inverse` | a second `EDGE TABLE` over the same backing table, `SOURCE` and `DESTINATION` swapped, no `OPTIONS` |
+| `rdfs:subPropertyOf` between object properties | compiled | relationship `extends`; the parent is `abstract` | `LABEL <parent> NO PROPERTIES` on each sub-relationship's edge table; no edge table for the parent |
+| `owl:equivalentClass` definition (defined class), with its restrictions | compiled | defined entity (`definition`) | the boolean property `is<Class>` on the base's node table, computed from the definition; `kcmd test` checks it (`defined-membership`) |
+| `owl:NamedIndividual` whose code a definition uses | compiled | the code inside the definition | inside the `is<Class>` expression |
+| `owl:propertyChainAxiom` | compiled | derived relationship (`via`) | generated `edge_<relationship>` view + `EDGE TABLE` over it¹⁸ |
+| `owl:oneOf` (non-empty) | compiled | vocabulary entity (`members`) | generated `vocab_<entity>` view + `NODE TABLE` over it¹⁷ |
+| `owl:Restriction`, `owl:FunctionalProperty` on an object property, `owl:disjointWith`, `owl:AllDisjointClasses` | compiled | constraint, or the model structure | not in the graph¹³; `kcmd validate` counts the violations in the bound tables; an enforcing node view applies a restriction on a field and reports the rest |
+| SHACL node and property shapes and their constraint components | compiled | constraint, or the model structure | not in the graph¹³; `kcmd validate` counts the violations; an enforcing node view applies the field rules (withhold / exclude / flag in `_warnings`) and reports the relationship rules |
+| `sh:message` or `sh:description`, `sh:severity` | compiled with their constraint | constraint `description`, `severity`, `on_violation` | `on_violation` decides what an enforcing node view does¹³ |
+| `owl:TransitiveProperty` | hinted | relationship `ai_context.instructions` | into the edge's `OPTIONS(description)`; a query follows the edge with a quantified path `-[:p]->{1,k}`, which `kcmd test` checks (`transitive-closure`) |
+| `owl:SymmetricProperty` | hinted | relationship `ai_context.instructions` | into the edge's `OPTIONS(description)`; a query matches the edge undirected |
+| `owl:equivalentClass` or `owl:equivalentProperty` to a named term | hinted | `ai_context.synonyms` | `OPTIONS(synonyms=[...])` |
+| `owl:deprecated`, with an `rdfs:seeAlso` replacement | hinted | `DEPRECATED:` description prefix and `ai_context.instructions` | into `OPTIONS(description)` |
+| `rdfs:label`, `skos:altLabel`, `rdfs:comment`, `skos:example` | compiled | `description`, field `label`, `ai_context.synonyms`, `instructions` or `examples` | `OPTIONS(description)` and `OPTIONS(synonyms=[...])` (see [To BigQuery](#to-bigquery)) |
+| `owl:Ontology` header and its `owl:versionInfo` | compiled | model `description` and `ai_context` | — dropped⁸ |
+| `skos:Concept` | compiled | glossary term | — not deployed¹⁶ |
+| other named individuals, `owl:AllDifferent`, `owl:propertyDisjointWith`, `owl:AllDisjointProperties`, reflexive, irreflexive and asymmetric properties, `rdfs:subPropertyOf` between datatype properties, `rdfs:isDefinedBy`, a term's `owl:versionInfo`, other `rdfs:seeAlso` | dropped | — | — |
+| SHACL `sh:name`, targets other than `sh:targetClass`, nested and logical shapes, deactivated shapes | dropped | — | — |
+
+The outcome and the lowering answer different questions. A construct is
+compiled when the model holds it natively, even where the graph then leaves it
+out: a constraint is compiled, `kcmd validate` measures it, and an enforcing
+node view applies it, but no graph construct carries it. A hinted construct reaches the graph only as text an agent reads.
+A Spanner target keeps the structural lowerings and drops every `OPTIONS` (see
+[To Spanner](#to-spanner)).
+
+### The coverage file
+
+An import writes its report into `coverage.json` beside the model document it
+wrote, or to the file `--coverage <path>` names. The file holds the reports of
+every model imported there, keyed by model and then by importer. Trimmed to one
+construct:
+
+```json
+{
+  "coverage_version": 1,
+  "models": {
+    "shop": {
+      "owl": {
+        "importer": "owl",
+        "model": "shop",
+        "sources": ["shop.ttl"],
+        "summary": [
+          {"construct": "rdfs:subClassOf", "compiled": 1, "hinted": 0, "dropped": 0}
+        ],
+        "totals": {"compiled": 1, "hinted": 0, "dropped": 0},
+        "entries": [
+          {"construct": "rdfs:subClassOf", "subject": "Customer SubClassOf Party",
+           "outcome": "compiled", "target": "entity Customer extends"}
+        ]
+      }
+    }
+  }
+}
+```
+
+A SHACL import of the same model adds a `shacl` report, of the same shape,
+beside `owl`.
+
+| Key | Holds |
+|---|---|
+| `importer` | `owl` or `shacl`. |
+| `model` | The model the import wrote. |
+| `sources` | The files read, as given on the command line. |
+| `summary[]` | One row per construct, in the order the importer reports them: `construct`, `compiled`, `hinted`, `dropped`. It is the table the import prints. |
+| `totals` | `compiled`, `hinted` and `dropped` over all rows. |
+| `entries[]` | One per occurrence: `construct` (its vocabulary term, such as `rdfs:subClassOf` or `sh:minCount`); `subject` (the occurrence, readable on its own, such as `Order SubClassOf Document` or `OrderShape / total on Order`); `outcome`; `target` (where a compiled or hinted occurrence landed, such as `entity Order extends` or `constraint Order_total_required`); and `reason` (why it was hinted or dropped, or how it compiled when the target does not say). |
+| `pruned` | OWL only, after `--prune-unbound`: the removed `entities`, `relationships`, `metrics`, and `constraints`. |
+
+Writing a report replaces only the report of the same importer for the same
+model, so an OWL import followed by a SHACL import leaves both side by side. A
+file that is not a coverage file, or that cannot be read, is replaced. Model
+documents are `*.yaml`, so no push or pull reads the file.
 
 ## To Knowledge Catalog
 
@@ -638,6 +821,79 @@ and `DATE_PART('dayofweek')`, and `MEDIAN`, `PERCENTILE_CONT` and
   `DATEADD` and `DATEDIFF`, `%` and `MOD()` of a `FLOAT64`, and `PARTITION BY`
   a `FLOAT64`.
 
+**Generated views (proposed).** A model with vocabularies or derived
+relationships deploys more than the graph. Before `CREATE OR REPLACE PROPERTY
+GRAPH`, the push runs one `CREATE OR REPLACE VIEW` for each of these, in this
+order:
+- each vocabulary view, `vocab_<entity>`;
+- each view behind an edge into a vocabulary, `edge_<relationship>`;
+- each derived-relationship view, `edge_<relationship>`.
+
+A view is always created in the graph's dataset (kcmd never overwrites views in
+another dataset or project). The views only read the model's tables. A failing
+view stops the push before the graph. `--print` lists them with the graph DDL.
+Each view's own `OPTIONS(description)` says what it holds and that kcmd
+generated it. See footnotes ¹⁷ and ¹⁸.
+
+### Metric graphs for `GRAPH_EXPAND` (proposed)
+
+> [!NOTE]
+> A proposed kcmd enhancement. It changes what a push deploys, not the model
+> spec; `kcmd push --no-metric-graphs` turns it off.
+
+`GRAPH_EXPAND` is how a graph `MEASURE` is read without an Enterprise
+reservation (GQL needs one). It accepts only a tree: at most 10 node tables, one
+root, every other node reached by exactly one path, and measures on labels no
+other table shares. A main graph rarely qualifies — it holds every entity,
+several facts, inverse edges and diamonds — so next to each main graph a
+BigQuery push also deploys one **metric graph per fact entity** (the entity a
+metric aggregates), named `<graph>__<fact_in_snake_case>_metrics`:
+
+- **The tree.** The fact is the root. The entities the fact's metrics read are
+  reached first, along many-to-one relationships (a foreign key onto the
+  destination's primary or a unique key): shortest path, relationships taken in
+  name order. The tree then grows breadth-first with further many-to-one
+  dimensions of the fact, each reached once, until it has 10 node tables.
+  Inverse edges, many-to-many and self relationships, and a second path to a
+  node already reached are left out; `--dry-run` lists what each graph leaves
+  out.
+- **Labels.** The ancestors of the kept entities become labels only (a concrete
+  ancestor outside the tree is made table-less), so label reads keep working.
+  The super-relationships of kept edges stay edge labels.
+- **Measures.** Only the fact's metrics are carried. A single-aggregate metric
+  is one `MEASURE`. A composite metric — a formula over several aggregates, such
+  as `100 * SUM(a) / (SUM(a) + SUM(b))` — becomes one single-aggregate measure
+  per component (named after a simple metric with the same aggregate, else
+  `<metric>__agg<N>`) plus a composition over `AGG()` of each:
+  `100 * SAFE_DIVIDE(AGG(T_a), AGG(T_a) + AGG(T_<metric>__agg2))`. Each `/`
+  becomes `SAFE_DIVIDE`, and a multiplier stays outside it. `COUNTIF(cond)` is
+  rewritten as `SUM(CAST(is<Defined> AS INT64))` when `cond` is the membership
+  predicate of a defined entity of that table (its membership property), and
+  otherwise as `SUM(CASE WHEN cond THEN 1 ELSE 0 END)`. `COUNT(*)` counts the
+  rows of the entity the other aggregates read (else the metric's entity). A
+  component that reads another entity is declared on that entity's node table
+  and aggregates the rows the root reaches.
+- **Already served.** A fact whose tree would be the whole main graph, with
+  every metric already a `MEASURE` there, gets no metric graph: the main graph
+  serves `GRAPH_EXPAND` itself.
+- **Fallback view.** Some metrics fit no tree: the entities their aggregates
+  read are not reachable from one of them through many-to-one relationships, a
+  path converges, they need more than 10 node tables, or they use an aggregate
+  that cannot be a `MEASURE` (such as `STDDEV`). Such a metric falls back to a
+  generated SQL view, `<graph>__<fact>_metrics_view`: one row per fact record,
+  with the dimensions LEFT JOINed along the same tree and columns named
+  `<Entity>_<field>` as in `GRAPH_EXPAND` output. Each fallback is a push
+  warning. Two kinds of metric get neither a graph nor a view, and are read with
+  plain SQL over the bound tables:
+  - a metric a flat view would compute wrong (a duplicate-sensitive aggregate
+    over a dimension's rows);
+  - a metric that reads a defined entity, which has no table (a `MEASURE`
+    cannot filter rows).
+
+The main graph is unchanged. Metric graphs and views are derived, not authored:
+Knowledge Catalog does not record them, `pull` does not read them, and every
+push regenerates them.
+
 ## To Spanner
 
 A Spanner target keeps the queryable **structure** and drops the descriptive
@@ -669,7 +925,9 @@ Everything else — keys, relationships, the label hierarchy — matches the
 **Actions and constraints** reach neither graph. They are published to
 Knowledge Catalog as one `semantic-action` or `semantic-constraint` entry each
 and round-trip losslessly through `pull` — see
-[To Knowledge Catalog](#to-knowledge-catalog).
+[To Knowledge Catalog](#to-knowledge-catalog). On BigQuery, a node view under
+`hydration.constraints: enforce` applies the constraints to the rows it serves;
+a Spanner graph binds tables directly and applies none.
 
 ## What pull recovers
 

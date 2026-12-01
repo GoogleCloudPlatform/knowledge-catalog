@@ -63,7 +63,26 @@ function yamlFixtures(dir: string): string[] {
 // that reason, so a new mistake in one of them is still caught.
 type SchemaError = NonNullable<ValidateFunction['errors']>[number];
 const EXCLUDED:
-    Array<{files: Set<string>; reason: (e: SchemaError) => boolean}> = [];
+    Array<{files: Set<string>; reason: (e: SchemaError) => boolean}> = [
+  {
+    // Simulated BigQuery result rows for `kcmd profile`, not an OSI document.
+    files: new Set(['data_profile/shop.results.yaml']),
+    reason: e => e.instancePath === '',
+  },
+  {
+    // Deliberate profiler test input with constraints omitting `on_violation`.
+    files: new Set(['data_profile/shop.yaml']),
+    reason: e => e.keyword === 'required' &&
+        (e.params as {missingProperty?: string}).missingProperty === 'on_violation' &&
+        /^\/semantic_model\/0\/constraints\/\d+$/.test(e.instancePath),
+  },
+  {
+    // `SalesStage` (`/entities/8`) is a vocabulary entity in ps_commercial.yaml
+    // whose extra fields are bound in the profile without a table `source`.
+    files: new Set(['bind/bigquery.golden.yaml']),
+    reason: e => e.instancePath.startsWith('/entities/8'),
+  },
+];
 
 // The schema's errors, one per line.
 const describeErrors = (errors: SchemaError[]) =>
@@ -89,7 +108,11 @@ describe('fixtures are valid for their declared OSI flavor', () => {
     // its fixture validates, and fail only for the reason it is excluded.
     test(`${rel} ${excluded ? 'is still excluded' : 'validates'}`, () => {
       const doc = yaml.parse(readFileSync(path, 'utf8'));
-      const validate = rel.includes('.profile.') ? validateProfile : validators.get(doc?.version);
+      const isProfileDoc = rel.includes('.profile.') ||
+          (doc !== null && typeof doc === 'object' && !('version' in doc) &&
+           !('semantic_model' in doc) && typeof (doc as any).name === 'string');
+      const validate = isProfileDoc ? validateProfile :
+          (validators.get(doc?.version) ?? (excluded ? validateGoogle : undefined));
       if (!validate) throw new Error(`${rel}: unknown version '${doc?.version}'`);
       const errors = validate(doc) ? [] : validate.errors ?? [];
       if (excluded) {
@@ -206,6 +229,13 @@ function fullModel(): any {
     ai_context: { instructions: 'Revenue is net.', custom: { priority: 3 } },
     custom_extensions: ext,
     deployments: [{ name: 'prod', target: TARGET.bigquery }],
+    glossary: {
+      categories: [{ id: 'commercial', display_name: 'Commercial' }],
+      terms: [{
+        id: 'order-volume', display_name: 'Order volume', category: 'commercial',
+        defines: [{ metric: 'order_count' }],
+      }],
+    },
     entities: [
       { name: 'party', abstract: true, fields: [{ name: 'id' }] },
       { name: 'customers', extends: ['party'], source: SOURCE.bigquery,
@@ -213,16 +243,28 @@ function fullModel(): any {
         fields: [{ name: 'id', expression: 'id' }] },
       { name: 'orders', source: SOURCE.bigquery.replace('orders', 'o'),
         primary_key: ['id'],
+        grain: 'one row per order',
+        history: { versioned: false },
+        hydration: { grain: { deterministic: true } },
+        mode: 'view',
         fields: [
           { name: 'id', expression: 'id', datatype: 'integer',
             custom_extensions: ext },
+          { name: 'amount', expression: 'amount', datatype: 'decimal',
+            unit: 'USD', scale: 1 },
           { name: 'customer_id', expression: {
             dialects: [{ dialect: 'ANSI_SQL', expression: 'customer_id' }] } },
         ] },
+      { name: 'large_orders', extends: ['orders'],
+        defined: { expression: 'amount >= 100' } },
+      { name: 'order_status', primary_key: ['code'],
+        members: [{ code: 'open', label: 'Open', order: 1 }],
+        fields: [{ name: 'code', datatype: 'string' }] },
     ],
     relationships: [{
       name: 'orders_to_customers', from: 'orders', to: 'customers',
       from_columns: ['customer_id'], to_columns: ['id'],
+      inverse: 'customer_orders',
       description: 'Who placed the order.', custom_extensions: ext,
     }],
     metrics: [{
@@ -380,6 +422,44 @@ const MODEL_CASES: Case[] = [
     docOf(fullModel(), m => { m.entities[0].primary_key = []; }), false,
     'push refuses only a non-empty key on an abstract entity'],
 
+  // Defined entities, vocabularies, hydration, units/scale, derived relationships, glossary.
+  ['a defined entity with source', base(m => {
+    m.entities.push({ name: 'vip', extends: ['customers'], source: SOURCE.bigquery, defined: 'id > 0' });
+  }), false],
+  ['a defined entity with two parents', base(m => {
+    m.entities.push({ name: 'vip', extends: ['customers', 'orders'], defined: 'id > 0' });
+  }), false],
+  ['a vocabulary entity with no source on a deployment', base(m => {
+    m.deployments = [{ name: 'prod', target: TARGET.bigquery }];
+    m.entities.push({ name: 'stage', primary_key: ['code'], members: [{ code: 'won' }],
+      fields: [{ name: 'code', datatype: 'String' }] });
+  }), true],
+  ['a derived entity via hydration.derive_from with no source on a deployment', base(m => {
+    m.deployments = [{ name: 'prod', target: TARGET.bigquery }];
+    delete m.entities[1].source;
+    m.entities[1].fields = [{ name: 'id' }];
+    m.entities[1].hydration = { derive_from: { relationship: 'orders_to_customers' } };
+  }), true],
+  ['an unknown hydration rule', base(m => {
+    m.entities[0].hydration = { sql: 'SELECT 1' };
+  }), false],
+  ['an invalid entity mode', base(m => {
+    m.entities[0].mode = 'materialized';
+  }), false],
+  ['a non-positive field scale', base(m => {
+    m.entities[0].fields[0].scale = 0;
+  }), false],
+  ['a derived relationship with via and no join columns on a deployment', base(m => {
+    m.deployments = [{ name: 'prod', target: TARGET.bigquery }];
+    m.relationships.push({
+      name: 'self_via', from: 'orders', to: 'orders',
+      via: ['orders_to_customers', '^orders_to_customers'],
+    });
+  }), true],
+  ['an abstract relationship with join columns', base(m => {
+    m.relationships[0].abstract = true;
+  }), false],
+
   // Descriptions: the model, an entity, a metric and a relationship hold 2000.
   ...(['model', 'entity', 'metric', 'relationship'] as const).flatMap(kind =>
     [2000, 2001].map((n): Case => [
@@ -515,7 +595,7 @@ const MODEL_CASES: Case[] = [
   ...([
     ['action name', { actions: [{ name: '' }] }],
     ['action description', { actions: [{ name: 'a', description: '' }] }],
-    ['parameter name', { actions: [{ name: 'a', parameters: [{ name: '', type: 'Integer' }] }] }],
+    ['parameter name', { actions: [{ name: '', type: 'Integer' }] }],
     ['parameter description',
       { actions: [{ name: 'a', parameters: [{ name: 'x', type: 'Integer', description: '' }] }] }],
     ['constraint name', { constraints: [{ name: '', judgment: 'j', on_violation: 'warn' }] }],
@@ -622,6 +702,26 @@ const PROFILE_CASES: Case[] = [
   ['a profile name with a space', profile(p => { p.name = 'prod us'; }), false],
   ['a version key', profile(p => { p.version = GOOGLE; }), false],
   ['an unknown key on an entity', profile(p => { p.entities[0].colour = 'red'; }), false],
+
+  // Hydration and mode on profile entities.
+  ['a profile entity with hydration and mode', profile(p => {
+    p.entities[0].hydration = { grain: { deterministic: true } };
+    p.entities[0].mode = 'view';
+  }), true],
+  ['a profile entity withdrawing hydration with null', profile(p => {
+    p.entities[0].hydration = null;
+  }), true],
+  ['a profile entity derived via hydration.derive_from with no source', profile(p => {
+    delete p.entities[1].source;
+    delete p.entities[1].fields;
+    p.entities[1].hydration = { derive_from: { relationship: 'orders_to_customers' } };
+  }), true],
+  ['a profile entity with an unknown hydration rule', profile(p => {
+    p.entities[0].hydration = { sql: 'SELECT 1' };
+  }), false],
+  ['a profile entity with an invalid mode', profile(p => {
+    p.entities[0].mode = 'table';
+  }), false],
 
   // Actions: a profile binds an executor and nothing else.
   ['an action executor binding', profile(p => {

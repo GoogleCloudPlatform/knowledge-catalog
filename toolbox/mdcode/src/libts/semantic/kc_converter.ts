@@ -25,18 +25,33 @@
 // project/location the emitter used.
 //
 // Every value push stores comes back (see readModelV2), each relationship is
-// read from its own entry, and no entry link is read. A model an older kcmd
-// pushed with the first-generation types is not rebuilt.
+// read from its own entry, and no entry link is read. Extended Google-profile
+// IR constructs stored in the built-in `semantic-extensions` aspect (`GOOGLE`
+// vendor block) are restored alongside cleanly stripping all semantic and
+// derived grounding description trailers (`Contents:`, `Read through:`,
+// `Relationships:`, `Constraints:`, `Query:`, `Hydration:`, `Members:`,
+// `Grain:`, `History:`, `Defined as:`, `Specializes:`, `Abstract:`, `Inverse:`,
+// `Derived via:`, `Derived filter:`, `Unit:`, `Scale:`) so `kcmd pull`
+// produces zero spurious diffs. A model an older kcmd pushed with the
+// first-generation types is not rebuilt.
 
-import type {Aspect, Entry} from '../gcp/dataplex';
+import type {Aspect, Entry, EntryLink} from '../gcp/dataplex';
 import type {OverviewSidecar} from '../layouts/semantic-model';
 
-import {Action, AiContext, Constraint, DATA_TYPES, DataType, Entity, Field, FIELD_BINDING_KEYS, Metric, ProfileSpec, Relationship, SemanticModel} from './ir';
+import {splitConstraintsTrailer} from './constraint_enforcement';
+import {splitDerivedTrailers} from './derived_relationships';
+import {splitHydrationTrailer} from './hydration_kc';
+import {Action, AiContext, Constraint, DATA_TYPES, DataType, Entity, Field, FIELD_BINDING_KEYS, Metric, ProfileEntityBinding, ProfileSpec, Relationship, SemanticModel} from './ir';
 import {isActionEntry, readAction} from './kc_actions';
+import {EntityGoogleExtension, GOOGLE_EXTENSION_VENDOR, MetricGoogleExtension, ModelGoogleExtension, readGoogleExt, RelationshipGoogleExtension} from './kc_annotations';
 import {isConstraintEntry, readConstraint} from './kc_constraints';
 import {entryIdOf} from './kc_ids';
+import {ABSTRACT_MARKER, DEFINED_AS_PREFIX, DEFINITION_NOTE_PREFIX, INVERSE_PREFIX, RELATIONSHIP_ABSTRACT_MARKER, SPECIALIZES_PREFIX} from './knowledge_catalog';
 import {DEFAULT_DIALECT, isFormatVersion, readFieldExpression, sourceToDataSource} from './loader';
 import {compact, nonEmpty} from './osi_converter';
+import {splitContentsTrailer, splitQueryTrailer, splitReadThroughTrailer, splitRelationshipsTrailer} from './read_trailers';
+import {splitGrainHistoryTrailers, splitUnitTrailer} from './units_history';
+import {splitMembersTrailer} from './vocabulary';
 
 export interface ReadResult {
   models: SemanticModel[];
@@ -88,8 +103,12 @@ function warnDanglingGuards(
  * the first-generation types; it is returned in `firstGeneration` instead of
  * being rebuilt. Entries must already be hydrated with their aspect data; a
  * BASIC list omits aspect data, so the puller re-fetches each entry first.
+ * `_entryLinks` is accepted and ignored for call-site compatibility with
+ * 2-argument callers; V2 relationships are reconstructed solely from their own
+ * `semantic-relationship` entries.
  */
-export function modelsFromCatalogResources(entries: Entry[]): ReadResult {
+export function modelsFromCatalogResources(
+    entries: Entry[], _entryLinks?: EntryLink[]): ReadResult {
   const warnings: string[] = [];
 
   const anchors = entries.filter(e => semanticType(e) === 'semantic-model');
@@ -139,7 +158,7 @@ export function modelsFromCatalogResources(entries: Entry[]): ReadResult {
     overviewSidecars([anchor, ...entities, ...metrics, ...relationships])
         .forEach((sidecar, id) => overviews.set(id, sidecar));
     const model = readModelV2(
-        anchor, modelNameOf(anchor), entities, metrics, relationships);
+        anchor, modelNameOf(anchor), entities, metrics, relationships, warnings);
     readActionsAndConstraints(
         model, sortedByName(children(actionEntries)),
         sortedByName(children(constraintEntries)), warnings);
@@ -149,8 +168,10 @@ export function modelsFromCatalogResources(entries: Entry[]): ReadResult {
   // Flag children that resolved to no anchor at all (only possible with
   // multiple anchors, where the sole-anchor fallback does not apply).
   if (!soleAnchor) {
-    for (const child of [...entityEntries, ...metricEntries, ...actionEntries,
-                         ...constraintEntries]) {
+    for (const child of [
+             ...entityEntries, ...metricEntries, ...relationshipEntries,
+             ...actionEntries, ...constraintEntries,
+           ]) {
       if (!child.parentEntry || !anchorNames.has(child.parentEntry)) {
         warnings.push(`entry '${
             child.name}' has no resolvable parent semantic-model; omitted`);
@@ -237,8 +258,9 @@ function readActionsAndConstraints(
 // entity, metric and relationship entries under it, each kind sorted by name.
 function readModelV2(
     anchor: Entry, name: string, entityEntries: Entry[], metricEntries: Entry[],
-    relationshipEntries: Entry[]): SemanticModel {
+    relationshipEntries: Entry[], warnings: string[]): SemanticModel {
   const data = aspectData(anchor, 'semantic-model');
+  const mExt = readGoogleExt<ModelGoogleExtension>(anchor.aspects);
   // The named profiles in stored order, which the readers below fill in.
   const profiles = new Map<string, ProfileSpec>(
       stringList(asArray(data.profiles).map(p => p?.name))
@@ -249,6 +271,52 @@ function readModelV2(
                             .map(e => readRelationshipV2(e, profiles));
   const sortedMetrics = sortedByName(metricEntries);
   const metrics = sortedMetrics.map(readMetricV2);
+
+  // Prune any `extends` parent that this pull did not recover, with a warning,
+  // so a partial catalog never produces a broken hierarchy on reload.
+  const entityNames = new Set(entities.map(e => e.name));
+  for (const entity of entities) {
+    if (!entity.extends?.length) continue;
+    const kept: string[] = [];
+    const dropped: string[] = [];
+    for (const parent of entity.extends) {
+      if (entityNames.has(parent)) {
+        kept.push(parent);
+      } else {
+        dropped.push(parent);
+      }
+    }
+    if (dropped.length) {
+      warnings.push(
+          `entity '${entity.name}' specializes ${
+              dropped.map(p => `'${p}'`).join(', ')}, which this pull did ` +
+          `not recover; 'extends: [${dropped.join(', ')}]' is dropped`);
+      entity.extends = nonEmpty(kept);
+      if (!entity.extends) delete entity.extends;
+    }
+  }
+
+  const relNames = new Set(relationships.map(r => r.name));
+  for (const rel of relationships) {
+    if (!rel.extends?.length) continue;
+    const kept: string[] = [];
+    const dropped: string[] = [];
+    for (const parent of rel.extends) {
+      if (relNames.has(parent)) {
+        kept.push(parent);
+      } else {
+        dropped.push(parent);
+      }
+    }
+    if (dropped.length) {
+      warnings.push(
+          `relationship '${rel.name}' specializes ${
+              dropped.map(p => `'${p}'`).join(', ')}, which this pull did ` +
+          `not recover; 'extends: [${dropped.join(', ')}]' is dropped`);
+      rel.extends = nonEmpty(kept);
+      if (!rel.extends) delete rel.extends;
+    }
+  }
 
   // Each profile excludes '*' when it excludes every metric, and otherwise the
   // metrics it excludes, in name order.
@@ -264,14 +332,15 @@ function readModelV2(
     }
   }
 
+  const cleanDesc = splitContentsTrailer(anchor.entrySource?.description).rest;
   return compact({
     name,
     version: storedSpecVersion(anchor) as SemanticModel['version'],
     entities,
     relationships,
     metrics,
-    ...objectPropertiesV2(
-        anchor, '', data.synonyms, anchor.entrySource?.description),
+    glossary: mExt?.glossary,
+    ...objectPropertiesV2(anchor, '', data.synonyms, cleanDesc),
     profiles: nonEmpty([...profiles.values()]),
     deployments: nonEmpty(asArray(data.deployments).map(
         d => compact({name: d?.name, target: d?.target, profile: d?.profile}))),
@@ -285,11 +354,21 @@ function readEntityV2(
     entry: Entry, profiles: Map<string, ProfileSpec>): Entity {
   const name = idOf(entry.name);
   const data = aspectData(entry, 'semantic-entity');
+  const eExt = readGoogleExt<EntityGoogleExtension>(entry.aspects);
+  const extProfiles = new Map(
+      (eExt?.profiles ?? []).map(p => [p.name, p] as const));
+  const opaqueFields = new Set(eExt?.opaqueFields ?? []);
   const records =
       asArray(aspectData(entry, 'sql-expressions').fieldExpressions);
+  const seenProfiles = new Set<string>();
+
   for (const p of asArray(data.profiles)) {
-    const bound = records.filter(r => r?.qualifier === p?.name);
-    profiles.get(p?.name)?.entities.push(compact({
+    const profileName = p?.name;
+    if (typeof profileName !== 'string') continue;
+    seenProfiles.add(profileName);
+    const bound = records.filter(r => r?.qualifier === profileName);
+    const extra = extProfiles.get(profileName);
+    const pe: ProfileEntityBinding = compact({
       name,
       source: p.source?.resource,
       primaryKey: nonEmpty(stringList(p.primaryKey?.fields)),
@@ -299,28 +378,63 @@ function readEntityV2(
             name: f,
             ...expressionOf(
                 bound.filter(r => r.name === f),
-                `profile '${p.name}': entity '${name}': field '${f}'`),
+                `profile '${profileName}': entity '${name}': field '${f}'`),
           }))),
       fieldsExclude: nonEmpty(stringList(p.excludedFields)),
-    }));
+    });
+    if (extra?.hydration !== undefined) pe.hydration = extra.hydration;
+    if (extra?.mode !== undefined) pe.mode = extra.mode;
+    profiles.get(profileName)?.entities.push(pe);
   }
+  // Handle any profile entry present only in `eExt.profiles` (e.g. a profile
+  // entity binding that sets only `hydration` or `mode`).
+  for (const [profileName, extra] of extProfiles) {
+    if (seenProfiles.has(profileName)) continue;
+    const pe: ProfileEntityBinding = {name};
+    if (extra.hydration !== undefined) pe.hydration = extra.hydration;
+    if (extra.mode !== undefined) pe.mode = extra.mode;
+    profiles.get(profileName)?.entities.push(pe);
+  }
+
+  // Peel trailers in exact reverse publish order (see
+  // knowledge_catalog.entityDescription) so derived paragraphs never pollute
+  // the pulled description.
+  const hyd = splitHydrationTrailer(entry.entrySource?.description);
+  const afterConstraints = splitConstraintsTrailer(hyd.rest).rest;
+  const afterRels = splitRelationshipsTrailer(afterConstraints).rest;
+  const afterRead = splitReadThroughTrailer(afterRels).rest;
+  const k3 = splitMembersTrailer(afterRead);
+  const k7 = splitGrainHistoryTrailers(k3.rest);
+  const defined = splitDefinitionTrailer(k7.rest);
+  const trailers = splitEntityTrailers(defined.rest);
+
   const inline = records.filter(r => !r?.qualifier);
   const source = data.source?.resource;
+  const extendsList =
+      nonEmpty(stringList(data.extends)) ?? nonEmpty(trailers.parents);
+  const isAbstract = (data.abstract === true || trailers.abstract) || undefined;
   return compact({
     name,
     dataSource: typeof source === 'string' ? sourceToDataSource(source) : '',
     authoredSource: source,
     keys: stringList(data.primaryKey?.fields),
     uniqueKeys: nonEmpty(uniqueKeysOf(data)),
-    extends: nonEmpty(stringList(data.extends)),
-    abstract: data.abstract === true || undefined,
+    extends: extendsList,
+    abstract: isAbstract,
+    definition: eExt?.definition ?? defined.definition,
+    grain: k7.grain,
+    history: k7.history,
+    members: eExt?.members ?? k3.members,
+    hydration: eExt?.hydration ?? hyd.hydration,
+    mode: eExt?.mode ?? hyd.mode,
     fields: withRebindings(
         asArray(aspectData(entry, 'schema').fields)
             .filter(fd => typeof fd?.name === 'string')
-            .map(fd => readFieldV2(entry, name, fd, inline)),
+            .map(
+                fd => readFieldV2(
+                    entry, name, fd, inline, opaqueFields.has(fd.name))),
         inline, name),
-    ...objectPropertiesV2(
-        entry, '', data.synonyms, entry.entrySource?.description),
+    ...objectPropertiesV2(entry, '', data.synonyms, trailers.description),
   });
 }
 
@@ -348,21 +462,25 @@ function withRebindings(
 // Rebuilds a field from its schema record `fd`, the entity's sql-expressions
 // `records` that name no profile, and its aspects at its path.
 function readFieldV2(
-    entry: Entry, entity: string, fd: any, records: any[]): Field {
+    entry: Entry, entity: string, fd: any, records: any[],
+    explicitOpaque = false): Field {
   const isTime = fd.annotations?.is_time;
+  const unit = splitUnitTrailer(fd.description);
   return compact({
     name: fd.name,
     ...expressionOf(
         records.filter(r => r?.name === fd.name),
         `field '${entity}.${fd.name}'`),
-    type: dataTypeOf(fd.dataType),
+    type: dataTypeOf(fd.dataType, explicitOpaque),
+    unit: unit.unit,
+    scale: unit.scale,
     dimension: fd.semantic === 'DIMENSION' || isTime !== undefined ?
         compact(
             {isTime: isTime === undefined ? undefined : isTime === 'true'}) :
         undefined,
     label: fd.annotations?.label || undefined,
     ...objectPropertiesV2(
-        entry, `Schema.${fd.name}`, fd.synonyms, fd.description),
+        entry, `Schema.${fd.name}`, fd.synonyms, unit.rest),
   });
 }
 
@@ -372,17 +490,18 @@ function readFieldV2(
 function readMetricV2(entry: Entry): Metric {
   const name = idOf(entry.name);
   const data = aspectData(entry, 'semantic-metric');
+  const mExt = readGoogleExt<MetricGoogleExtension>(entry.aspects);
   const entity = typeof data.entity === 'string' ? data.entity : undefined;
+  const cleanDesc = splitQueryTrailer(entry.entrySource?.description).rest;
   return compact({
     name,
     ...expressionOf(
         asArray(aspectData(entry, 'sql-expressions').expressions),
         `metric '${name}'`),
-    type: dataTypeOf(data.dataType),
+    type: dataTypeOf(data.dataType, mExt?.explicitOpaque),
     entity,
     authoredEntity: entity,
-    ...objectPropertiesV2(
-        entry, '', data.synonyms, entry.entrySource?.description),
+    ...objectPropertiesV2(entry, '', data.synonyms, cleanDesc),
   });
 }
 
@@ -394,6 +513,7 @@ function readRelationshipV2(
     entry: Entry, profiles: Map<string, ProfileSpec>): Relationship {
   const name = idOf(entry.name);
   const data = aspectData(entry, 'semantic-relationship');
+  const rExt = readGoogleExt<RelationshipGoogleExtension>(entry.aspects);
   for (const p of asArray(data.profiles)) {
     profiles.get(p?.name)?.relationships.push({
       name,
@@ -401,22 +521,74 @@ function readRelationshipV2(
       toColumns: stringList(p.targetFields),
     });
   }
+
+  // Peel relationship trailers in reverse publish order: Derived -> Inverse ->
+  // Abstract -> Specializes.
+  const peeled = peelRelationshipDescription(entry.entrySource?.description);
+  const via = rExt?.via ?? peeled.via;
+  const filter = rExt?.filter ?? peeled.filter;
+  const inverse = rExt?.inverse ?? peeled.inverse;
+  const isAbstract = (rExt?.abstract || peeled.abstract) || undefined;
+  const extendsList = nonEmpty(rExt?.extends) ?? nonEmpty(peeled.parents);
+
   return compact({
     name,
     source:
         {entity: data.source?.name, columns: stringList(data.source?.fields)},
     destination:
         {entity: data.target?.name, columns: stringList(data.target?.fields)},
-    ...objectPropertiesV2(
-        entry, '', data.synonyms, entry.entrySource?.description),
+    extends: extendsList,
+    abstract: isAbstract,
+    inverse,
+    via: nonEmpty(via),
+    filter,
+    association: rExt?.association,
+    ...objectPropertiesV2(entry, '', data.synonyms, peeled.description),
   });
+}
+
+
+function peelRelationshipDescription(text: string|undefined): {
+  description: string|undefined;
+  parents: string[];
+  abstract: boolean;
+  inverse?: string;
+  via?: Relationship['via'];
+  filter?: string;
+} {
+  if (text === undefined) {
+    return {description: undefined, parents: [], abstract: false};
+  }
+  const k2 = splitDerivedTrailers(text);
+  const inv = k2.rest !== undefined ? splitInverse(k2.rest) : {};
+  let rest = inv.description;
+  let abstract = false;
+  if (rest !== undefined) {
+    const paragraphs = rest.split('\n\n');
+    if (paragraphs[paragraphs.length - 1] === RELATIONSHIP_ABSTRACT_MARKER) {
+      abstract = true;
+      const head = paragraphs.slice(0, -1).join('\n\n');
+      rest = head === '' ? undefined : head;
+    }
+  }
+  const spec =
+      rest !== undefined ? splitSpecializes(rest) :
+                           {description: undefined, parents: [] as string[]};
+  return {
+    description: spec.description,
+    parents: spec.parents,
+    abstract,
+    inverse: inv.inverse,
+    via: k2.via,
+    filter: k2.filter,
+  };
 }
 
 
 // An object's `description`, ai_context and extension blocks, read from its
 // aspects on `entry` at `path`, which is `Schema.<field>` for a field and
-// empty otherwise. `synonyms` come from the object's own aspect. A part with
-// nothing in it is undefined, and custom members are sorted by name.
+// empty otherwise. `synonyms` come from the object's own aspect. Synthesized
+// `GOOGLE` extension blocks are excluded from `customExtensions`.
 function objectPropertiesV2(
     entry: Entry, path: string, synonyms: unknown,
     description: string|
@@ -441,6 +613,7 @@ function objectPropertiesV2(
     customExtensions: nonEmpty(
         asArray(aspectDataOf(entry.aspects, 'semantic-extensions', path)
                     .customExtensions)
+            .filter(x => x?.vendorName !== GOOGLE_EXTENSION_VENDOR)
             .map(x => ({vendorName: x?.vendorName, data: x?.data}))),
   };
 }
@@ -487,10 +660,12 @@ function uniqueKeysOf(data: any): string[][] {
 
 
 // The IR datatype a second-generation `dataType` names. Opaque, stored for an
-// object with no datatype, reads as none.
-function dataTypeOf(dataType: unknown): DataType|undefined {
-  return dataType !== 'Opaque' &&
-          (DATA_TYPES as readonly unknown[]).includes(dataType) ?
+// object with no datatype, reads as none unless explicitly recorded in
+// `semantic-extensions`.
+function dataTypeOf(
+    dataType: unknown, explicitOpaque = false): DataType|undefined {
+  if (dataType === 'Opaque') return explicitOpaque ? 'Opaque' : undefined;
+  return (DATA_TYPES as readonly unknown[]).includes(dataType) ?
       dataType as DataType :
       undefined;
 }
@@ -549,8 +724,104 @@ function aspectDataOf(
 }
 
 
+// ---------------------------------------------------------------------------
+// Exported description trailer splitters (shared with unit tests).
+// ---------------------------------------------------------------------------
+
+/**
+ * Peels a defined entity's trailers -- an optional `Definition note: …`
+ * paragraph followed by the final `Defined as: <expression>` paragraph -- off
+ * a pulled entity description.
+ */
+export function splitDefinitionTrailer(text: string|undefined): {
+  rest: string|undefined;
+  definition?: {expression: string; description?: string};
+} {
+  if (text === undefined) return {rest: undefined};
+  let paragraphs = text.split('\n\n');
+  const last = paragraphs[paragraphs.length - 1];
+  if (!last.startsWith(DEFINED_AS_PREFIX)) return {rest: text};
+  const expression = last.slice(DEFINED_AS_PREFIX.length).trim();
+  if (!expression) return {rest: text};
+  paragraphs = paragraphs.slice(0, -1);
+  const definition: {expression: string; description?: string} = {expression};
+  const note = paragraphs[paragraphs.length - 1];
+  if (note !== undefined && note.startsWith(DEFINITION_NOTE_PREFIX)) {
+    definition.description = note.slice(DEFINITION_NOTE_PREFIX.length).trim();
+    paragraphs = paragraphs.slice(0, -1);
+  }
+  const rest = paragraphs.join('\n\n');
+  return {rest: rest === '' ? undefined : rest, definition};
+}
+
+/**
+ * Splits a pulled entity description into the authored description, the
+ * supertypes publish appended as a `Specializes: a, b.` paragraph, and the
+ * trailing `Abstract: no table of its own.` marker.
+ */
+export function splitEntityTrailers(text: string|undefined):
+    {description: string|undefined; parents: string[]; abstract: boolean} {
+  if (text === undefined) {
+    return {description: undefined, parents: [], abstract: false};
+  }
+  let paragraphs = text.split('\n\n');
+  let abstract = false;
+  if (paragraphs[paragraphs.length - 1] === ABSTRACT_MARKER) {
+    abstract = true;
+    paragraphs = paragraphs.slice(0, -1);
+  }
+  let parents: string[] = [];
+  const last = paragraphs[paragraphs.length - 1];
+  if (last !== undefined && last.startsWith(SPECIALIZES_PREFIX) &&
+      last.endsWith('.')) {
+    parents = last.slice(SPECIALIZES_PREFIX.length, -1)
+                  .split(',')
+                  .map(s => s.trim())
+                  .filter(s => s.length > 0);
+    paragraphs = paragraphs.slice(0, -1);
+  }
+  const rest = paragraphs.join('\n\n');
+  if (!abstract && !parents.length) {
+    return {description: text, parents, abstract};
+  }
+  return {description: rest === '' ? undefined : rest, parents, abstract};
+}
+
+/**
+ * Splits a pulled relationship description into the authored description and
+ * the super-relationship names publish appended as `Specializes: a, b.`.
+ */
+export function splitSpecializes(text: string):
+    {description: string|undefined; parents: string[]} {
+  const paragraphs = text.split('\n\n');
+  const last = paragraphs[paragraphs.length - 1];
+  if (!last.startsWith(SPECIALIZES_PREFIX) || !last.endsWith('.')) {
+    return {description: text, parents: []};
+  }
+  const parents = last.slice(SPECIALIZES_PREFIX.length, -1)
+                      .split(',')
+                      .map(s => s.trim())
+                      .filter(s => s.length > 0);
+  const rest = paragraphs.slice(0, -1).join('\n\n');
+  return {description: rest.length ? rest : undefined, parents};
+}
+
+/**
+ * Splits the `Inverse: <name>.` trailer off the end of a relationship
+ * description.
+ */
+export function splitInverse(text: string):
+    {description?: string; inverse?: string} {
+  const m = text.match(
+      new RegExp(`(?:^|\\n\\n)${INVERSE_PREFIX}([A-Za-z_][A-Za-z0-9_-]*)\\.$`));
+  if (!m) return {description: text};
+  const rest = text.slice(0, m.index).trimEnd();
+  return {description: rest || undefined, inverse: m[1]};
+}
+
+
 // The id segment of a full entry resource name (after the last '/').
-function idOf(name: string): string {
+export function idOf(name: string): string {
   return name.split('/').pop() ?? name;
 }
 

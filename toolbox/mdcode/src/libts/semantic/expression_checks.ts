@@ -4,7 +4,7 @@ import {Entity, expressionForDialect, Field, Metric, SemanticModel} from './ir';
 import {inheritedNoSqlProblems, noSqlProblemOf, noSqlReason, OSSIE_VERSION, writtenSource} from './loader';
 import {qualifierCaseError} from './names';
 import {declaredConceptFields, resolveInheritance} from './resolve_inheritance';
-import {boundDeclaration, DialectLoad, expressionSources, fieldsOnTables, firstEntityPerDatabase, noTextFor, possibleDialects, sourcesDialect, textsFor} from './resolve_profiles';
+import {boundDeclaration, DialectLoad, expressionSources, fieldsOnTables, firstEntityPerDatabase, noTextFor, possibleDialects, sourcesDialect, tablelessByDesign, textsFor} from './resolve_profiles';
 import {columnsForSource, columnsWithoutDialect, entitiesReached, fieldsReadOn, holdsSubquery, measureEntities, qualifiedColumns, selfReferenceMessage} from './sql_expr_utils';
 import {hashStartsComment} from './sql_identifiers';
 import {SqlColumn} from './sql_parser';
@@ -481,7 +481,7 @@ export function selfReferences(
   // The dialects each cycle's texts are written in, by its entity and fields.
   const written = new Map<string, Set<string>>();
   for (const e of model.entities ?? []) {
-    if (e.abstract) continue;
+    if (e.abstract || e.definition) continue;
     const resolved = resolvedByName.get(e.name) ?? e;
     for (const {cycle, dialect} of selfReferenceCycles(
              resolved, impliedDialect)) {
@@ -634,7 +634,9 @@ export function inlineDialectProblems(
     hint: (entity: Entity, field: Field, dialect: string) => string = () => ''):
     ExpressionProblem[] {
   const databases = firstEntityPerDatabase(
-      (model.entities ?? []).filter(e => !e.abstract).map(e => ({
+      (model.entities ?? [])
+          .filter(e => !e.abstract && !tablelessByDesign(e))
+          .map(e => ({
         entity: e.name,
         source: writtenSource(e),
         lookedUp: e.sourceDialect,
@@ -677,7 +679,8 @@ export function inlineDialectProblems(
 export function placementProblems(
     model: SemanticModel, document: string,
     alreadyFlagged: ReadonlySet<string>,
-    hint: (metric: Metric) => string = () => ''): ExpressionProblem[] {
+    hint: (metric: Metric) => string = () => '',
+    allowMultiEntity?: ReadonlySet<string>): ExpressionProblem[] {
   const problems: ExpressionProblem[] = [];
   const entityNames = (model.entities ?? []).map(e => e.name);
   for (const metric of model.metrics ?? []) {
@@ -697,6 +700,7 @@ export function placementProblems(
     const placed =
         measureEntities(bqText ?? '', entityNames, metric.entity);
     if (placed.length > 1) {
+      if (allowMultiEntity?.has(metric.name)) continue;
       problems.push({item, problem:
           `${prefix} targets a BigQuery graph and its BigQuery SQL reads ` +
           `several entities (${placed.join(', ')}); a BigQuery measure ` +

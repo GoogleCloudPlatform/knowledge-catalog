@@ -454,7 +454,7 @@ relationships:
   // The load error of a written file whose dataset orders keeps its `metrics`.
   const KEPT_METRICS = "Semantic model load error: entity 'orders': unknown key 'metrics'; it takes 'name', " +
       "'source', 'primary_key', 'unique_keys', 'description', 'ai_context', 'fields', 'custom_extensions', " +
-      "'extends' and 'abstract'";
+      "'extends', 'abstract', 'defined', 'grain', 'history', 'members', 'hydration' and 'mode'";
   // [what the input holds, the input, the line that reports it, and the load
   // error of the written file]
   test.each([

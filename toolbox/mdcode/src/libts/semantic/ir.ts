@@ -93,6 +93,63 @@ export interface SemanticModel {
   // naming an import command names one that reads that file. Absent
   // otherwise.
   thirdPartyImport?: boolean;
+  // The model's business glossary: business terms (with definitions,
+  // synonyms and links to the model elements they name) organized in
+  // categories. Published as a Knowledge Catalog (Dataplex) Business Glossary
+  // by `kcmd glossary push`. A `/google` extension; absent on most models. See
+  // glossary.ts.
+  glossary?: Glossary;
+}
+
+/**
+ * A business glossary (spec `glossary`). Ids follow the Dataplex resource-id
+ * rules (lowercase letters, digits and hyphens) so they map 1:1 onto the
+ * published glossary, category and term ids.
+ */
+export interface Glossary {
+  // Defaults to `<model>-glossary` (see glossary.ts glossaryId).
+  id?: string;
+  displayName?: string;
+  description?: string;
+  categories: GlossaryCategory[];
+  terms: GlossaryTerm[];
+}
+
+/** A glossary category: groups terms; may nest under another category. */
+export interface GlossaryCategory {
+  id: string;
+  displayName?: string;
+  description?: string;
+  // The id of the parent category; absent = directly under the glossary.
+  parent?: string;
+}
+
+/** What a business term names in the model (spec `defines` item). */
+export interface GlossaryDefines {
+  kind: 'entity'|'field'|'metric';
+  // An entity name, `Entity.field` (inherited fields count), or a metric name.
+  ref: string;
+}
+
+/** A business term. */
+export interface GlossaryTerm {
+  id: string;
+  displayName?: string;
+  // The business definition, free text.
+  definition?: string;
+  // The id of the category the term sits in; absent = under the glossary.
+  category?: string;
+  // Free-text alternative labels (folded into the published description so
+  // catalog search finds them).
+  synonyms?: string[];
+  // Ids of related terms in the same glossary.
+  related?: string[];
+  // How the term is computed, as a model-name expression. Informational.
+  formula?: string;
+  // The model elements the term is the business name of.
+  defines?: GlossaryDefines[];
+  // Provenance, free text (e.g. the file the term was imported from).
+  source?: string;
 }
 
 /**
@@ -121,9 +178,8 @@ export interface Entity {
   uniqueKeys?: string[][];
   // Names of supertype entities this entity inherits from -- Apache Ossie's
   // `extends` (see ontology/ontology.md), the target of OWL `rdfs:subClassOf`.
-  // Inheritance is ENTITY-LEVEL ONLY: only entities carry `extends`;
-  // relationships never do (there is no relationship-inheritance field), so OWL
-  // `rdfs:subPropertyOf` has no representation here by design.
+  // Relationships have their own, separate `extends` (Relationship.extends,
+  // the target of OWL `rdfs:subPropertyOf`); the two hierarchies never mix.
   //
   // This is the hierarchy AS DECLARED: it records the fact, it does not itself
   // flatten anything. Resolving `extends` into inherited fields (so an emitter
@@ -144,6 +200,45 @@ export interface Entity {
   // asserts "intentionally has no table". Overloading one for the other would
   // silently drop an entity someone merely forgot to bind.
   abstract?: boolean;
+  // Marks a DEFINED (virtual) entity: a subset of exactly one parent entity
+  // (its sole `extends` entry) characterized by a membership predicate rather
+  // than a table of its own -- the OWL defined class
+  // `WonOpportunity ≡ Opportunity ⊓ (salesStage = '5_won')`. Like an abstract
+  // entity it has no `dataSource`, no `keys` and no fields of its own; unlike
+  // one it is never a supertype, it is a filter over its parent. Emitters lower
+  // it onto the nearest non-defined ancestor (the "base") as a boolean
+  // membership property `is<Name>` (see defined_entities.ts).
+  //
+  // `expression` is a boolean SQL expression (BigQuery dialect, like metric
+  // expressions) over the parent lineage's field NAMES; a defined parent's own
+  // definition is implied (membership is the conjunction up the chain).
+  definition?: EntityDefinition;
+  // What one row / instance represents, free text (e.g. "one row per
+  // opportunity version"). Informational: no emitter changes the table for it;
+  // it rides element descriptions (see units_history.ts).
+  grain?: string;
+  // How the backing table keeps history (see EntityHistory). Informational
+  // like `grain`: the node table stays the all-versions table, and readers are
+  // told how to pick current rows (see units_history.ts).
+  history?: EntityHistory;
+  // K3 (proposed): the closed set of values a VOCABULARY entity stands for --
+  // a status or stage list, the OWL named individuals of an enumerated class.
+  // The members ARE the entity's rows: the BigQuery leg generates a view over
+  // them and backs the node table with it, edges into the entity match the
+  // code case-insensitively, and Knowledge Catalog lists them (see
+  // vocabulary.ts). Absent on every other entity.
+  members?: VocabularyMember[];
+  // How the bound source is reshaped into the entity the model declares (a
+  // binding concern, set by a profile): which version of a key to keep,
+  // declared value corrections, codes resolved against a related entity, or
+  // the entity's rows derived from a relationship. A closed vocabulary; the
+  // BigQuery leg compiles it into the entity's node view (see hydration.ts,
+  // node_views.ts).
+  hydration?: EntityHydration;
+  // How the BigQuery leg binds the entity: `view` (the default) reads it
+  // through a generated node view named after the entity whose columns are
+  // the modeled fields; `direct` binds the source table as-is.
+  mode?: EntityBindingMode;
   description?: string;
   aiContext?: AiContext;
   fields: Field[];       // dimensions / attributes
@@ -155,6 +250,92 @@ export interface Entity {
   // descendants still inherit the declarations, because a binding is a fact
   // about one table. Set when a profile is applied; absent otherwise.
   excludedFields?: string[];
+}
+
+/** See Entity.mode. */
+export type EntityBindingMode = 'view'|'direct';
+
+/**
+ * An entity's hydration rules (see Entity.hydration and hydration.ts). Field
+ * references are field NAMES on the entity (inherited fields count), except
+ * `grain.latestBy` and `normalize.on`, which name a physical column of the
+ * entity's source (or a field, whose column is then used).
+ */
+export interface EntityHydration {
+  // Realizes the key over a source that repeats it: keep the row with the
+  // greatest `latestBy` per key, or (`deterministic`) one row per key picked
+  // by a hash of the row, so reruns pick the same one.
+  grain?: {latestBy?: string; deterministic?: boolean};
+  normalize?: NormalizeRule[];
+  resolve?: ResolveRule[];
+  // The entity has no table: its rows are the distinct foreign-key values of
+  // this relationship, whose destination is the entity's key.
+  deriveFrom?: {relationship: string};
+  // `enforce`: the node view applies the model's constraints to the rows it
+  // serves, after the rules above (see constraint_enforcement.ts). A `reject`
+  // rule withholds the failing value, or excludes the row when the rule is
+  // about the record itself (a required field, or the key); every other rule
+  // is named in the view's `_warnings` column. Relationship rules are
+  // reported, never applied. Absent: the view serves the rows as hydrated.
+  constraints?: ConstraintsMode;
+}
+
+/** See EntityHydration.constraints. */
+export type ConstraintsMode = 'enforce';
+
+/** A declared value correction applied before or after a date. */
+export interface NormalizeRule {
+  field: string;
+  before?: string;     // ISO date or timestamp; exactly one of before / after
+  after?: string;
+  divideBy?: number;   // exactly one of divideBy / multiplyBy, > 0
+  multiplyBy?: number;
+  on?: string;         // the date column compared (default: grain.latestBy)
+}
+
+/**
+ * A foreign key recorded as either the destination's key or one of its unique
+ * keys (a code or a name), resolved to the key.
+ */
+export interface ResolveRule {
+  field: string;    // the relationship's source (foreign-key) field
+  match: string[];  // destination fields: its key and/or single-field unique keys
+}
+
+/** One member of a vocabulary entity (see Entity.members). */
+export interface VocabularyMember {
+  // The value the data stores for this member, which edges into the
+  // vocabulary join on (e.g. 'SHIPPED').
+  code: string;
+  label?: string;
+  synonyms?: string[];
+  definition?: string;
+  // Display / lifecycle position within the vocabulary (1 = first).
+  order?: number;
+  // The member's identifier in its source ontology (an OWL individual IRI).
+  iri?: string;
+}
+
+/** The membership predicate of a defined entity (see Entity.definition). */
+export interface EntityDefinition {
+  expression: string;
+  // Optional prose about the definition itself (as opposed to the entity's
+  // description), e.g. "Stage 5 (won) per the CRM's stage vocabulary".
+  description?: string;
+}
+
+/**
+ * How an entity's table keeps history (spec `history`). Each field reference
+ * is a field NAME on the entity (inherited fields count).
+ */
+export interface EntityHistory {
+  // True when the table holds several versions per business key.
+  versioned: boolean;
+  // A Boolean field that is TRUE on the current version of each record.
+  currentFlag?: string;
+  // The fields bounding each version's validity interval.
+  validFrom?: string;
+  validTo?: string;
 }
 
 /**
@@ -221,6 +402,12 @@ export interface Field {
   label?: string;                  // human display label (distinct from name/description)
   description?: string;
   type?: DataType;                 // logical datatype (the open format's `datatype`)
+  // The unit a value is measured in (e.g. 'USD', 'hours', 'percent', or a
+  // QUDT-style code) and the multiplier the stored value carries (`scale:
+  // 1000` means a stored 5 is 5000 of `unit`). Informational: nothing rescales
+  // values; they ride element descriptions / extensions (see units_history.ts).
+  unit?: string;
+  scale?: number;
   aiContext?: AiContext;
   customExtensions?: CustomExtension[];
 }
@@ -325,6 +512,7 @@ export const FIELD_BINDING_KEYS = [
 ] as const satisfies ReadonlyArray<keyof Field>;
 export const FIELD_DEFINITION_KEYS = [
   'type', 'label', 'dimension', 'description', 'aiContext', 'customExtensions',
+  'unit', 'scale',
 ] as const satisfies ReadonlyArray<keyof Field>;
 type UnlistedFieldKey = Exclude<
     keyof Field,
@@ -431,9 +619,103 @@ export interface Relationship {
   // When present, this edge is a many-to-many backed by a junction table rather
   // than a direct foreign key on the source entity. See Association.
   association?: Association;
+  // Names of super-relationships this relationship specializes -- the
+  // relationship analogue of Entity.extends, and the target of OWL
+  // `rdfs:subPropertyOf` (extended profile only). A `hasBuyer` that extends
+  // `hasCounterparty` IS a `hasCounterparty` edge: in the BigQuery / Spanner
+  // property graph its edge table carries the ancestor's name as an extra
+  // LABEL, so `MATCH ()-[e:hasCounterparty]->()` returns every descendant's
+  // edges. Like Entity.extends this records the hierarchy as declared; the
+  // transitive closure is computed where needed (see relationshipAncestors).
+  extends?: string[];
+  // Marks a conceptual relationship with NO edge table of its own: it exists
+  // only to group its sub-relationships under a shared label (e.g. an abstract
+  // `hasCounterparty` over `hasBuyer` and `hasPayer`). It keeps `source` /
+  // `destination` (the label's endpoint types) but binds no join columns, and
+  // never forms an EDGE TABLE -- it survives only as a LABEL on its concrete
+  // descendants. The relationship counterpart of Entity.abstract.
+  abstract?: boolean;
   description?: string;
   aiContext?: AiContext;
   customExtensions?: CustomExtension[];
+  // The name of the SAME edge read backwards, from `destination` to `source`
+  // (OWL `owl:inverseOf`): `hasBuyer` (Opportunity -> Client) with inverse
+  // `hasOpportunity` (Client -> Opportunity). It is not a second relationship
+  // -- there is one set of edges and one join -- only a second NAME for
+  // traversing it. A graph push emits it as a second edge table over the same
+  // backing table with SOURCE and DESTINATION swapped (see renderEdgeTable), so
+  // `MATCH (c)-[:hasOpportunity]->(o)` works. The name shares the element
+  // namespace: it must differ from every entity, relationship, and other
+  // inverse name. A `/google` extension.
+  inverse?: string;
+  // K2 (proposed): a DERIVED relationship -- the composition of other
+  // relationships, OWL's owl:propertyChainAxiom (`belongsTo` = `memberOf`
+  // read backwards, then `inClub`). It binds no join columns of its own:
+  // a graph leg materializes its (source key, destination key) pairs over the
+  // chain and backs the edge with that (see derived_relationships.ts).
+  via?: RelationshipStep[];
+  // K2 (proposed): an optional boolean SQL condition a derived pair must
+  // satisfy, over the chain's entities (`Entity.field`, as in metric
+  // expressions). Only meaningful with `via`.
+  filter?: string;
+}
+
+/** One hop of a derived relationship's chain (see Relationship.via). */
+export interface RelationshipStep {
+  relationship: string;  // a relationship name in the model
+  inverse?: boolean;     // traversed backwards (destination -> source)
+}
+
+// The relationships (by name) whose declared `inverse` can be emitted as a
+// second edge table. An inverse name becomes an element alias, and every
+// element table in a graph needs a distinct alias (compared case-
+// insensitively, as graph element names are), so an inverse that repeats an
+// entity, a relationship, or another inverse is omitted with a warning. The
+// loader rejects these for an authored model; this guards IR from elsewhere
+// (e.g. a Knowledge Catalog pull). Shared by the BigQuery and Spanner legs.
+export function inverseEdgeNames(
+    renderable: Relationship[], entities: Entity[],
+    allRelationships: Relationship[], warnings: string[]): Set<string> {
+  const taken = new Set<string>([
+    ...entities.map(e => e.name.toLowerCase()),
+    ...allRelationships.map(r => r.name.toLowerCase()),
+  ]);
+  const usable = new Set<string>();
+  for (const rel of renderable) {
+    if (!rel.inverse) continue;
+    const key = rel.inverse.toLowerCase();
+    if (taken.has(key)) {
+      warnings.push(
+          `relationship '${rel.name}': inverse '${rel.inverse}' repeats the ` +
+          `name of another graph element; the inverse edge is omitted (every ` +
+          `element table needs a distinct name)`);
+      continue;
+    }
+    taken.add(key);
+    usable.add(rel.name);
+  }
+  return usable;
+}
+
+/**
+ * The transitive `extends` ancestors of relationship `name`, nearest first,
+ * de-duplicated, excluding `name` itself. Unknown names and cycles are skipped
+ * silently (the loader already reports them), so this is total on any model.
+ */
+export function relationshipAncestors(
+    relationships: readonly Relationship[], name: string): string[] {
+  const byName = new Map(relationships.map((r) => [r.name, r]));
+  const out: string[] = [];
+  const seen = new Set<string>([name]);
+  const queue = [...(byName.get(name)?.extends ?? [])];
+  while (queue.length > 0) {
+    const next = queue.shift()!;
+    if (seen.has(next) || !byName.has(next)) continue;
+    seen.add(next);
+    out.push(next);
+    queue.push(...(byName.get(next)!.extends ?? []));
+  }
+  return out;
 }
 
 /**
@@ -895,6 +1177,12 @@ export interface ProfileEntityBinding {
       'name'|'expression'|'dialects'|'stringForm'|'importedExpression'|
       'importedDialect'>>;
   fieldsExclude?: string[]; // fields this profile deliberately leaves unbound
+  // Hydration rules for this profile's source (see Entity.hydration). `null`
+  // explicitly clears an inline hydration block.
+  hydration?: EntityHydration|null;
+  // How this profile binds the entity (`view` or `direct`). `null` clears an
+  // inline mode back to the default (`view`).
+  mode?: EntityBindingMode|null;
 }
 
 export interface ProfileRelationshipBinding {

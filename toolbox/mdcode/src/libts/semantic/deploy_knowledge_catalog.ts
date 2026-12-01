@@ -69,6 +69,11 @@ import * as crm from '../gcp/crm';
 import {_typeRefToName, Aspect, CatalogClient, Entry, EntryLink} from '../gcp/dataplex';
 import type {OverviewSidecar} from '../layouts/semantic-model';
 
+import {ConstraintRates, constraintsTrailer, PlannedEnforcement, splitConstraintsTrailer} from './constraint_enforcement';
+import {splitHydrationTrailer} from './hydration_kc';
+import {SemanticModel} from './ir';
+import {BigQueryEntryLocator, firstBigQueryTarget} from './kc_annotations';
+import {resolveBigQueryEntries} from './kc_closure_env';
 import {modelNameOf, unsupportedSpecVersion, unsupportedVersionMessage} from './kc_converter';
 import {collectCustomTypes, customTypeHome, PUSH_FINISHED, PUSH_STATE_LABEL, PUSH_WRITING} from './kc_custom_types';
 import {anchorId, collectEntityNames, collectOwnedEntries, entryAspectKeys, entryId, entryTypeId, isAnchorEntry, isDependentEntry, isEntryOwner, isLinkOwner, isModelLink, KcAnchor, linkId, linkTypeId, sameLinkReferences,} from './kc_entries';
@@ -76,6 +81,7 @@ import {entryIdOf} from './kc_ids';
 import {mapConcurrent, READ_CONCURRENCY, readEveryAspect, semanticAspectTypes} from './kc_read';
 import * as kcEmit from './knowledge_catalog';
 import {LoadedModel, plural} from './loader';
+import {DESCRIPTION_MAX} from './read_trailers';
 
 export interface KcDeployOptions {
   // Project that owns the destination entry group. Flag overrides are applied
@@ -95,6 +101,14 @@ export interface KcDeployOptions {
   // The overview sidecar of each entry, by entry id, which the emitter writes
   // into the entry's overview.
   overviews?: ReadonlyMap<string, OverviewSidecar>;
+  // Resolved `@bigquery` dataset locations and project numbers for entity
+  // binding links (K3).
+  bigQueryEntries?: BigQueryEntryLocator;
+  // Measured constraint violation rates per model -> entity -> constraint.
+  constraintRates?: ReadonlyMap<string, ConstraintRates>;
+  // Append derived runtime grounding trailers (`Contents:`, `Read through:`,
+  // `Relationships:`, `Query:`) on entry descriptions.
+  groundingTrailers?: boolean;
   // Called with the warnings once the preflight passes, before the first
   // catalog write, so a caller can show them before anything is written. The
   // result carries them too. Not called for validateOnly or when the preflight
@@ -114,6 +128,9 @@ export interface KcDeployOptions {
   propagationTries?: number;
   // Delay between those retries, in ms. Default PROPAGATION_RETRY_MS.
   propagationRetryMs?: number;
+  // Optional overrides for entry-link HTTP 429 quota retries.
+  linkWriteTries?: number;
+  linkRetryMs?: number;
 }
 
 export interface KcDeployResult {
@@ -148,6 +165,9 @@ export interface KcDeployResult {
   // renamed on a still-present model, and from force-removed models (0 for
   // validateOnly).
   unlinked: number;
+  // K3: `@bigquery` binding links written. Set only when `bigQueryEntries` was
+  // supplied; a binding link that fails is a warning, not a failed push.
+  bound?: number;
   // A human-readable plan of the model's entries and links and of what push
   // removes: the sole output of a validateOnly run, and also returned (for
   // --print) on a real push. A result that stops before push reads what the
@@ -171,6 +191,7 @@ interface Counts {
   linked: number;
   unchangedLinks: number;
   unlinked: number;
+  bound?: number;
 }
 
 // Counts of a run that has written nothing.
@@ -213,8 +234,28 @@ type ResultBuilder = (success: boolean, details?: string) => KcDeployResult;
 const PROPAGATION_TRIES = 3;
 const PROPAGATION_RETRY_MS = 3000;
 
+// Entry-link writes share a per-minute, per-region quota (300 by default). A
+// push that writes more links than that in a minute gets HTTP 429 on the rest;
+// waiting 20 s, 40 s, then 60 s spans a full quota window.
+const LINK_WRITE_TRIES = 4;
+const LINK_RETRY_MS = 20000;
+
 function sleep(ms: number): Promise<void> {
   return new Promise(r => setTimeout(r, ms));
+}
+
+// Runs one entry-link write, retrying while the entry-link quota refuses it.
+async function withLinkQuotaRetry<T>(
+    opts: KcDeployOptions,
+    call: () => Promise<ApiResult<T>>): Promise<ApiResult<T>> {
+  const tries = opts.linkWriteTries ?? LINK_WRITE_TRIES;
+  const retryMs = opts.linkRetryMs ?? LINK_RETRY_MS;
+  let res = await call();
+  for (let attempt = 1; attempt < tries && res.status === 429; attempt++) {
+    await sleep(retryMs * attempt);
+    res = await call();
+  }
+  return res;
 }
 
 // The message of an error a request threw, such as on a network failure. An
@@ -357,12 +398,213 @@ export async function applyKnowledgeCatalog(
   // leave out what the step that threw had already written.
   const written =
       await writeEmittedModels(
-          cat, opts, emitted, writePlans, counts)
+          cat, opts, emitted, writePlans, counts, warnings)
           .catch((err: any): WriteModelsOutcome =>
                      ({error: thrownMessage(err)}));
   if (written.error) return result(false, written.error);
 
   return result(true);
+}
+
+const SYNC_CONSTRAINTS_MAX = 800;
+
+/**
+ * Splices a refreshed `Constraints:` trailer (with measured violation rates)
+ * onto an unpruned logical entity entry's description without touching any
+ * other trailer (`Specializes:`, `Defined as:`, `Members:`, `Read through:`,
+ * `Relationships:`, `Hydration:`) or any aspect.
+ */
+function withMeasuredConstraintsDescription(
+    logicalDescription: string|undefined,
+    enforcement: PlannedEnforcement|undefined,
+    rates: ReadonlyMap<string, {violations: number; total: number}>|
+    undefined): string|undefined {
+  if (!enforcement || !rates?.size) return logicalDescription;
+  const raw = logicalDescription ?? '';
+  const hyd = splitHydrationTrailer(raw);
+  const hydParagraph =
+      hyd.rest !== raw ? raw.slice(hyd.rest ? hyd.rest.length + 2 : 0) : undefined;
+  const beforeConstraints = splitConstraintsTrailer(hyd.rest).rest;
+  const fixedLen =
+      [beforeConstraints, hydParagraph].filter(Boolean).join('\n\n').length;
+  const refreshed = constraintsTrailer(
+      enforcement.plan, new Map(rates),
+      Math.min(SYNC_CONSTRAINTS_MAX, DESCRIPTION_MAX - fixedLen - 2));
+  const parts = [beforeConstraints, refreshed, hydParagraph].filter(
+      (p): p is string => !!p);
+  return parts.length ? parts.join('\n\n') : undefined;
+}
+
+/**
+ * Patches ONLY `entry_source` (preserving stored `KEPT_SOURCE_FIELDS` and
+ * `labels`, never touching `aspects` or deleting missing aspects) on an
+ * existing entry when its description changed.
+ */
+async function patchEntityDescription(
+    cat: CatalogClient, opts: KcDeployOptions, entry: Entry,
+    newDescription: string|undefined): Promise<{error?: string}> {
+  const id = entryId(entry);
+  const read = await cat.getEntry(
+      opts.project, opts.location, opts.entryGroup, id, undefined,
+      {keepSourceResource: true});
+  if (!isOkStatus(read) || !read.result) {
+    return {
+      error: `entry '${id}': reading it before description patch: ${
+          errText(read)}`,
+    };
+  }
+  const storedSource = read.result.entrySource;
+  if ((storedSource?.description ?? '') === (newDescription ?? '')) return {};
+  const nextEntrySource: Entry['entrySource'] = {
+    ...entry.entrySource,
+    ...(newDescription !== undefined ? {description: newDescription} : {}),
+  };
+  if (newDescription === undefined) delete nextEntrySource.description;
+  const patched = updateBody(
+      {name: entry.name, entryType: entry.entryType, entrySource: nextEntrySource},
+      storedSource);
+  const upd = await cat.updateEntry(patched, ['entry_source']);
+  if (!isOkStatus(upd)) {
+    return {error: `entry '${id}': ${errText(upd)}`};
+  }
+  return {};
+}
+
+/**
+ * Post-BigQuery grounding pass for two-phase `kcmd push`: once BigQuery node
+ * views and property graphs have been deployed (and optional `constraintRates`
+ * measured), resolves `@bigquery` entry locations/project numbers, aggregates
+ * `@bigquery` `bindingLinks` per model across ALL BigQuery deployments before
+ * reconciling stale links, and patches ONLY `entry_source.description` on the
+ * unpruned logical `semantic-entity` entries in `prepared.emitted` when
+ * `constraintRates` are present (leaving all aspects untouched).
+ */
+export async function syncBigQueryCatalogGrounding(
+    prepared: KcPreparedDeploy, models: LoadedModel[],
+    constraintRates: ReadonlyMap<string, ConstraintRates>|undefined,
+    ctx: context.ApiContext,
+    opts: KcDeployOptions): Promise<{
+  bound: number; warnings: string[]; errors: string[];
+}> {
+  if (!prepared.emitted.length) return {bound: 0, warnings: [], errors: []};
+  const warnings: string[] = [];
+  const errors: string[] = [];
+  const bigQueryEntries =
+      await resolveBigQueryEntries(models.map(m => m.model), ctx);
+  const cat = new CatalogClient(ctx);
+  const isScopeProject = scopeProjectMatcher(ctx, opts.project);
+  let bound = 0;
+
+  // Group deployed per-profile models by logical model name so multi-deployment
+  // models aggregate ALL their `@bigquery` binding links before computing stale
+  // links (avoiding deployment N deleting deployment 1..N-1's links).
+  const deploymentsByModel = new Map<string, SemanticModel[]>();
+  for (const {model} of models) {
+    deploymentsByModel.set(
+        model.name, [...(deploymentsByModel.get(model.name) ?? []), model]);
+  }
+
+  for (const [modelName, deployedModels] of deploymentsByModel) {
+    const logical =
+        prepared.emitted.find(e => e.model === modelName)?.resources;
+    const multiDeployment = deployedModels.length > 1;
+    const aggregatedLinks: EntryLink[] = [];
+    const seenLinkIds = new Set<string>();
+    const enforcementByEntity = new Map<string, PlannedEnforcement>();
+    const entityNamesSet = new Set<string>(
+        logical ? collectEntityNames(logical.entries) : []);
+
+    deployedModels.forEach((deployed, idx) => {
+      const target = firstBigQueryTarget(deployed);
+      const deploymentKey = multiDeployment ?
+          (target ? `${target.dataset}-${target.graphName}` : `d${idx + 1}`) :
+          undefined;
+      const resources = kcEmit.generateCatalogResources(deployed, {
+        project: opts.project,
+        location: opts.location,
+        entryGroup: opts.entryGroup,
+        systemTypeProject: opts.systemTypeProject,
+        systemTypeLocation: opts.systemTypeLocation,
+        overviews: opts.overviews,
+        bigQueryEntries,
+        bindingDeploymentKey: deploymentKey,
+        groundingTrailers: true,
+      });
+      for (const w of resources.warnings) warnings.push(`[${modelName}] ${w}`);
+      for (const name of collectEntityNames(resources.entries)) {
+        entityNamesSet.add(name);
+      }
+      for (const link of resources.bindingLinks ?? []) {
+        const id = linkId(link);
+        if (seenLinkIds.has(id)) continue;
+        seenLinkIds.add(id);
+        aggregatedLinks.push(link);
+      }
+      for (const [entityName, plan] of kcEmit.nodeViewEnforcement(deployed)) {
+        if (!enforcementByEntity.has(entityName)) {
+          enforcementByEntity.set(entityName, plan);
+        }
+      }
+    });
+
+    // Refresh ONLY `entry_source.description` on the unpruned logical entries
+    // from Phase 1 (`prepared.emitted`), leaving all aspects untouched.
+    const modelRates = constraintRates?.get(modelName);
+    if (modelRates?.size && logical) {
+      for (const entry of logical.entries) {
+        if (!entry.entryType?.endsWith('/entryTypes/semantic-entity')) continue;
+        const entityName = entry.entrySource?.displayName ??
+            entryId(entry).split('/').pop() ?? '';
+        const rates = modelRates.get(entityName);
+        if (!rates?.size) continue;
+        const nextDesc = withMeasuredConstraintsDescription(
+            entry.entrySource?.description,
+            enforcementByEntity.get(entityName), rates);
+        const patched = await patchEntityDescription(cat, opts, entry, nextDesc)
+                            .catch((err: any) => ({
+                                     error: `entry '${entryId(entry)}': ${
+                                         thrownMessage(err)}`,
+                                   }));
+        if (patched.error) {
+          errors.push(`Model '${modelName}': ${patched.error}`);
+        }
+      }
+    }
+
+    // Reconcile stale binding links ONCE against the union of all deployments'
+    // binding links, then write each link non-fatally.
+    const entityNames = [...entityNamesSet];
+    const lookedUp = entityNames.length ?
+        await lookupEntryLinks(cat, opts, entityNames, isScopeProject) :
+        {links: new Map<string, EntryLink>()};
+    if (lookedUp.error) {
+      errors.push(
+          `Looking up entry links for '${lookedUp.error.entryId}' from ` +
+          `model '${modelName}' failed: ${lookedUp.error.message}`);
+    } else {
+      const stale =
+          findStaleBindingLinks(modelName, aggregatedLinks, lookedUp.links);
+      const unbound = await deleteEntryLinks(cat, opts, stale);
+      if (unbound.error) {
+        errors.push(
+            `Deleting stale binding link '${unbound.error.linkId}' from ` +
+            `model '${modelName}' failed: ${unbound.error.message}`);
+      }
+    }
+    for (const link of aggregatedLinks) {
+      const res = await writeBindingLink(cat, opts, link)
+                      .catch((err: any) => ({
+                               error: `entry link '${linkId(link)}': ${
+                                   thrownMessage(err)}`,
+                             }));
+      if (res.error) {
+        warnings.push(`[${modelName}] binding link skipped: ${res.error}`);
+      } else {
+        bound++;
+      }
+    }
+  }
+  return {bound, warnings: [...new Set(warnings)], errors};
 }
 
 /**
@@ -606,8 +848,17 @@ async function validateEntryGroup(
 
 // The largest aspect data Dataplex accepts: 120 KiB of its JSON form, in UTF-8
 // bytes, with escaping counted. The schema aspect may hold 2 MiB.
+// Synthesized GOOGLE `semantic-extensions` aspects double-JSON-encode glossary
+// and vocabulary metadata inside a string field, so reserve 4 KiB of protobuf
+// wire-overhead headroom below 120 KiB.
 export const MAX_ASPECT_DATA_BYTES = 120 * 1024;
+export const MAX_GOOGLE_EXTENSIONS_BYTES = MAX_ASPECT_DATA_BYTES - 4096;
 const MAX_SCHEMA_ASPECT_DATA_BYTES = 2 * 1024 * 1024;
+
+function hasSynthesizedGoogleExtension(data: unknown): boolean {
+  const list = (data as any)?.customExtensions;
+  return Array.isArray(list) && list.some((x: any) => x?.vendorName === 'GOOGLE');
+}
 
 /**
  * The emitter's warnings for `models`, and the first aspect too large to
@@ -642,8 +893,12 @@ function aspectDataError(
   for (const [key, aspect] of Object.entries(aspects ?? {})) {
     const type = aspectTypeIdOfKey(key);
     const bytes = storedJsonBytes(aspect.data ?? {});
-    const limit = type === 'schema' ? MAX_SCHEMA_ASPECT_DATA_BYTES :
-                                      MAX_ASPECT_DATA_BYTES;
+    const limit = type === 'schema' ?
+        MAX_SCHEMA_ASPECT_DATA_BYTES :
+        type === 'semantic-extensions' &&
+            hasSynthesizedGoogleExtension(aspect.data) ?
+        MAX_GOOGLE_EXTENSIONS_BYTES :
+        MAX_ASPECT_DATA_BYTES;
     if (bytes > limit) {
       return `aspect '${key}' of ${owner} is too large to store in ` +
           `Knowledge Catalog: its data takes ${bytes} bytes, and one ` +
@@ -741,6 +996,9 @@ function emitModels(models: LoadedModel[], opts: KcDeployOptions):
       systemTypeProject: opts.systemTypeProject,
       systemTypeLocation: opts.systemTypeLocation,
       overviews: opts.overviews,
+      bigQueryEntries: opts.bigQueryEntries,
+      constraintRates: opts.constraintRates,
+      groundingTrailers: opts.groundingTrailers,
     });
     for (const w of resources.warnings) warnings.push(`[${model.name}] ${w}`);
     emitted.push({model: model.name, resources});
@@ -784,6 +1042,14 @@ function planSummary(
         `  ${ids.length} ${type} link${ids.length === 1 ? '' : 's'}:`,
         ...ids.map(id => `    - ${id}`));
   }
+  if (resources.bindingLinks?.length) {
+    lines.push(
+        `  ${resources.bindingLinks.length} binding link${
+            resources.bindingLinks.length === 1 ? '' : 's'} (to @bigquery):`,
+        ...resources.bindingLinks.map(
+            l => `    - ${linkId(l)} -> ${
+                entryIdOf(l.entryReferences[1]?.name ?? '')}`));
+  }
   return lines;
 }
 
@@ -820,6 +1086,9 @@ interface WritePlan {
   // The emitted links the lookup missed that a read found with the same
   // endpoints.
   foundUnchanged: Set<string>;
+  // Existing links looked up from the server (shared with binding-link
+  // reconciliation when `resources.bindingLinks` is present).
+  existingLinks: Map<string, EntryLink>;
   // The entries the model owns but no longer emits.
   orphanedEntries: Entry[];
 }
@@ -1059,6 +1328,7 @@ async function planModelWrites(
     orphanedLinks,
     staleLinks,
     foundUnchanged,
+    existingLinks,
     orphanedEntries: findOrphanedEntries(resources, existing),
   };
 }
@@ -1069,15 +1339,19 @@ async function planModelWrites(
  * sends no write for the model.
  */
 function isNothingToWrite(
-    resources: kcEmit.KcResources, plan: WritePlan): boolean {
+    model: string, resources: kcEmit.KcResources, plan: WritePlan): boolean {
   // An emitted link that shares its ID with a stale link fails this check,
   // since `staleLinks.current` leaves out that ID.
   const linksUnchanged = resources.entryLinks.every(link => {
     const found = plan.staleLinks.current.get(linkId(link));
     return found !== undefined && holdsAspects(found.aspects, link.aspects);
   });
+  const hasBindingWork = resources.bindingLinks !== undefined &&
+      (resources.bindingLinks.length > 0 ||
+       findStaleBindingLinks(model, resources.bindingLinks, plan.existingLinks)
+               .length > 0);
   return !plan.writes.length && linksUnchanged && !plan.orphanedLinks.length &&
-      !plan.orphanedEntries.length &&
+      !plan.orphanedEntries.length && !hasBindingWork &&
       plan.storedAnchor?.entrySource?.labels?.[PUSH_STATE_LABEL] ===
       PUSH_FINISHED;
 }
@@ -1162,11 +1436,12 @@ async function storedVersionError(
  */
 async function writeEmittedModels(
     cat: CatalogClient, opts: KcDeployOptions, emitted: EmittedModel[],
-    writePlans: WritePlan[], counts: Counts): Promise<WriteModelsOutcome> {
+    writePlans: WritePlan[], counts: Counts,
+    warnings: string[]): Promise<WriteModelsOutcome> {
   for (const [i, {model, resources}] of emitted.entries()) {
     const plan = writePlans[i];
     counts.unchangedEntries += plan.unchanged;
-    if (isNothingToWrite(resources, plan)) {
+    if (isNothingToWrite(model, resources, plan)) {
       counts.unchangedLinks += resources.entryLinks.length;
       continue;
     }
@@ -1223,6 +1498,37 @@ async function writeEmittedModels(
         error: `Model '${model}': ${links.error}${
             hint(links.written, links.blocked)}`,
       };
+    }
+
+    // K3: binding links point into `@bigquery`, whose entries exist only once
+    // BigQuery has created the view / graph and Dataplex has indexed it. A
+    // refusal there says nothing about the model, so each is written on its
+    // own and a failure is a warning.
+    if (resources.bindingLinks) {
+      const staleBindings = findStaleBindingLinks(
+          model, resources.bindingLinks, plan.existingLinks);
+      const unbound = await deleteEntryLinks(cat, opts, staleBindings);
+      counts.unlinked += unbound.deleted.length;
+      if (unbound.error) {
+        const {linkId, message} = unbound.error;
+        return {
+          error: `Deleting stale binding link '${linkId}' from model '${
+              model}' failed: ${message}`,
+        };
+      }
+      counts.bound ??= 0;
+      for (const link of resources.bindingLinks) {
+        const res = await writeBindingLink(cat, opts, link)
+                        .catch((err: any) => ({
+                                 error: `entry link '${linkId(link)}': ${
+                                     thrownMessage(err)}`,
+                               }));
+        if (res.error) {
+          warnings.push(`[${model}] binding link skipped: ${res.error}`);
+        } else {
+          counts.bound = (counts.bound ?? 0) + 1;
+        }
+      }
     }
 
     // Finally, delete any entry this model owns but no longer emits.
@@ -1521,8 +1827,10 @@ async function deleteEntryLinks(
     const id = linkId(link);
     let del: ApiResult<EntryLink>;
     try {
-      del = await cat.deleteEntryLink(
-          opts.project, opts.location, opts.entryGroup, id);
+      del = await withLinkQuotaRetry(
+          opts,
+          () => cat.deleteEntryLink(
+              opts.project, opts.location, opts.entryGroup, id));
     } catch (err: any) {
       return {deleted, error: {linkId: id, message: thrownMessage(err)}};
     }
@@ -1861,10 +2169,12 @@ async function writeEntryLink(
   const found = current.get(id);
   if (found) {
     if (holdsAspects(found.aspects, link.aspects)) return {unchanged: true};
-    return linkOutcome(link, await updateEntryLink(cat, link));
+    return linkOutcome(link, await updateEntryLink(cat, opts, link));
   }
-  const res = await cat.createEntryLink(
-      opts.project, opts.location, opts.entryGroup, id, link);
+  const res = await withLinkQuotaRetry(
+      opts,
+      () => cat.createEntryLink(
+          opts.project, opts.location, opts.entryGroup, id, link));
   if (!isExistsStatus(res)) return linkOutcome(link, res);
 
   // The lookup did not return a link under this ID, so read it.
@@ -1880,7 +2190,7 @@ async function writeEntryLink(
   if (isStaleLink(read.existing, link)) {
     return replaceEntryLink(cat, opts, read.existing, link);
   }
-  return linkOutcome(link, await updateEntryLink(cat, link));
+  return linkOutcome(link, await updateEntryLink(cat, opts, link));
 }
 
 interface ReadLinkOutcome {
@@ -1925,14 +2235,18 @@ async function replaceEntryLink(
     cat: CatalogClient, opts: KcDeployOptions, existingLink: EntryLink,
     link: EntryLink): Promise<LinkWriteOutcome> {
   const id = linkId(link);
-  const del = await cat.deleteEntryLink(
-      opts.project, opts.location, opts.entryGroup, id);
+  const del = await withLinkQuotaRetry(
+      opts,
+      () => cat.deleteEntryLink(
+          opts.project, opts.location, opts.entryGroup, id));
   if (!isOkStatus(del) && !isNotFoundStatus(del)) {
     return {error: `entry link '${id}': ${errText(del)}`};
   }
   try {
-    const recreated = await cat.createEntryLink(
-        opts.project, opts.location, opts.entryGroup, id, link);
+    const recreated = await withLinkQuotaRetry(
+        opts,
+        () => cat.createEntryLink(
+            opts.project, opts.location, opts.entryGroup, id, link));
     return {...linkOutcome(link, recreated), deleted: existingLink};
   } catch (err: any) {
     return {
@@ -1975,11 +2289,51 @@ function keyWithoutProject(key: string): string {
  * such as a reference link, has nothing to update.
  */
 async function updateEntryLink(
-    cat: CatalogClient, link: EntryLink): Promise<ApiResult<EntryLink>> {
+    cat: CatalogClient, opts: KcDeployOptions,
+    link: EntryLink): Promise<ApiResult<EntryLink>> {
   if (!link.aspects) return {status: 200};
-  return cat.updateEntryLink(
-      {name: link.name, aspects: link.aspects} as EntryLink,
-      Object.keys(link.aspects));
+  return withLinkQuotaRetry(
+      opts,
+      () => cat.updateEntryLink(
+          {name: link.name, aspects: link.aspects} as EntryLink,
+          Object.keys(link.aspects!)));
+}
+
+/**
+ * Writes one `@bigquery` binding link (K3): creates it, and when it already
+ * exists (HTTP 409) refreshes its aspects in place. Treats 404/403 on update
+ * as success for catalog surfaces that expose only create and lookup.
+ */
+async function writeBindingLink(
+    cat: CatalogClient, opts: KcDeployOptions,
+    link: EntryLink): Promise<{error?: string}> {
+  const id = linkId(link);
+  const res = await withLinkQuotaRetry(
+      opts,
+      () => cat.createEntryLink(
+          opts.project, opts.location, opts.entryGroup, id, link));
+  if (!isExistsStatus(res)) return linkOutcome(link, res);
+  const upd = await updateEntryLink(cat, opts, link);
+  if (upd.status === 404 || upd.status === 403) return {};
+  return linkOutcome(link, upd);
+}
+
+/**
+ * Returns the model's existing `@bigquery` binding links (K3) that
+ * `bindingLinks` no longer emits, or whose type or endpoints changed.
+ */
+function findStaleBindingLinks(
+    model: string, bindingLinks: readonly EntryLink[],
+    existingLinks: ReadonlyMap<string, EntryLink>): EntryLink[] {
+  const prefix = `${kcEmit.bindingLinkPrefix(model)}-`;
+  const emitted = new Map(bindingLinks.map(l => [linkId(l), l] as const));
+  return [...existingLinks.values()].filter(link => {
+    const id = linkId(link);
+    if (!id.startsWith(prefix)) return false;
+    const current = emitted.get(id);
+    return !current || linkTypeId(link) !== linkTypeId(current) ||
+        isStaleLink(link, current);
+  });
 }
 
 /**

@@ -7,6 +7,7 @@ import * as cac from 'cac';
 import * as yaml from 'yaml';
 
 import pkg from '../../package.json';
+import {bind} from './bind';
 import * as commands from './commands';
 import * as mcp from './mcp';
 
@@ -146,6 +147,9 @@ if (ENABLE_SEMANTIC) {
           '--skip-source-check',
           'Skip the checks that every source names a table Knowledge Catalog knows about and that the BigQuery and BigLake tables of each profile share a location; a Cloud SQL, Spanner or third-party source is still looked up for its dialect; semantic-model push only')
       .option(
+          '--no-metric-graphs',
+          'Do not deploy the GRAPH_EXPAND metric graphs (one per fact entity, `<graph>__<fact>_metrics`) and fallback metric views next to each BigQuery graph; they are deployed by default (proposed); semantic-model push only')
+      .option(
           '--no-profile',
           'No longer supported on push; use --no-deployment to skip database deployments, or --deployment <name> to select one')
       .option(
@@ -162,7 +166,13 @@ if (ENABLE_SEMANTIC) {
           'No longer supported on push; declare a deployment with profile: prod under deployments: and run kcmd push --deployment <name>')
       .option(
           '--all-profiles',
-          'No longer supported on push; kcmd push deploys every entry under deployments: by default');
+          'No longer supported on push; kcmd push deploys every entry under deployments: by default')
+      .option(
+          '--strict-profile',
+          'Before each BigQuery graph deploy, profile the bound data as `kcmd profile` does and stop if the data contradicts any statement (proposed); read-only, so it also runs under --validate-only; semantic-model push only')
+      .option(
+          '--max-bytes-billed <bytes>',
+          'Cap bytes billed per BigQuery query job run by --strict-profile or constraint rate measurement; semantic-model push only');
   // --emit-expressions, --no-profile, --no-kc, --profile and --all-profiles
   // stay registered only so push can say what replaces each: cac refuses an
   // unregistered option before push runs.
@@ -203,18 +213,67 @@ if (ENABLE_SEMANTIC) {
       .action((options) => run(() => commands.profiles(options)));
 
 
+  // cac defaults `--no-coverage` options to `coverage: true` even when neither
+  // `--coverage` nor `--no-coverage` was typed. Resolve explicitly from argv
+  // so omitting both flags preserves the default `Boolean(options.out)` guard.
+  const typedCoverageOption = (raw: unknown): boolean|string|undefined => {
+    const args = process.argv.slice(2);
+    const end = args.indexOf('--');
+    const typed = end < 0 ? args : args.slice(0, end);
+    if (typed.some(a => /^-+no-coverage$/.test(a))) return false;
+    if (typed.some(a => a === '--coverage' || a.startsWith('--coverage='))) {
+      return raw as boolean|string;
+    }
+    return undefined;
+  };
+
   cli.command(
-         'owl <action> <file>',
-         'OWL ontology tools (action: import a .ttl ontology into an OSI model)')
+         'owl <action> [...files]',
+         'OWL ontology tools (action: import one or more .ttl files of one ontology into an OSI model; local owl:imports are followed)')
       .option(
           '--out <path>',
           'Write the generated OSI document to this path instead of the semantic-model layout dir')
       .option(
+          '--name <model>',
+          'Name the generated model; defaults to the first file\'s stem (sales.owl.ttl -> sales)')
+      .option(
           '--compact',
           'Emit compact flow YAML (primary_key: [id], inline field/relationship maps) instead of the default block layout')
+      .option(
+          '--prune-unbound [binding]',
+          'Proposed: keep only the entities the binding gives a source, their ancestors and the defined entities over them, and print what was removed. The value is a binding profile (or a model document with inline bindings); the bare flag reads the model\'s profiles in this scope, else the <model>.profile.<name>.yaml files beside --out')
+      .option(
+          '--coverage [path]',
+          'Proposed: write the coverage report (each construct read: compiled, hinted or dropped, with the reason) here instead of coverage.json beside the written model')
+      .option('--no-coverage', 'Print no coverage summary and write no coverage report')
       .action(
-          (action, file, options) =>
-              run(() => commands.owl(action, file, options)));
+          (action, files, options) => run(() => commands.owl(action, files, {
+            ...options,
+            coverage: typedCoverageOption(options.coverage),
+          })));
+
+
+  cli.command(
+         'shacl <action> [...files]',
+         'SHACL shape tools (action: import .ttl shapes into an existing model as constraints)')
+      .option(
+          '--into <path>',
+          'The model document to add the constraints to (default: the --model model in the semantic-model layout)')
+      .option(
+          '--model <name>',
+          'The model receiving the constraints (required without --into; with --into it confirms the document\'s one model)')
+      .option(
+          '--out <path>',
+          'Write the updated document to this path instead of back to its source')
+      .option(
+          '--coverage [path]',
+          'Proposed: write the coverage report (each shape and constraint component: compiled, hinted or dropped, with the reason) here instead of coverage.json beside the written model')
+      .option('--no-coverage', 'Print no coverage summary and write no coverage report')
+      .action(
+          (action, files, options) => run(() => commands.shacl(action, files, {
+            ...options,
+            coverage: typedCoverageOption(options.coverage),
+          })));
 
 
   cli.command(
@@ -252,6 +311,151 @@ if (ENABLE_SEMANTIC) {
           '--force',
           'Replace a skill that is already there, including deleting a reference file for an action the model no longer declares')
       .action((options) => run(() => commands.skillsGenerate(options)));
+
+
+  cli.command(
+         'validate',
+         'Check the data the binding profile binds against the model\'s constraints (imported SHACL / OWL rules, keys, foreign keys): one violation-count query per rule. Writes the queries, runs them, and optionally publishes the results to Knowledge Catalog')
+      .option('--target <target>', 'The engine to check on. Only `bigquery`')
+      .option(
+          '--profile [name]',
+          'Check the tables this binding profile binds; defaults to the inline bindings')
+      .option(
+          '--out <dir>',
+          'Directory for <model>.validation.sql, <model>.validation.json (the manifest) and <model>.results.json. Defaults to `validation`')
+      .option(
+          '--sql-only',
+          'Write the queries and the manifest, and run nothing (also the behaviour when there are no credentials)')
+      .option(
+          '--examples <n>',
+          'Violating keys to sample for each failing check (default 5; 0 skips the examples queries)')
+      .option(
+          '--location <location>',
+          'BigQuery processing location for the query jobs (e.g. US); inferred from the tables when unset')
+      .option(
+          '--max-bytes-billed <bytes>',
+          'Cap bytes billed per BigQuery query job')
+      .option(
+          '--publish',
+          'Write the results to Knowledge Catalog: a semantic-constraint-results aspect on each checked entity\'s entry (run `kcmd push` first)')
+      .option(
+          '--no-structural',
+          'Check only the model\'s constraints, not its primary keys, unique keys and foreign keys')
+      .action((options) => run(() => commands.validate(options)));
+
+
+  cli.command(
+         'test',
+         '(Proposed) Contract tests generated from the model: the graph\'s is<Class> properties match the defined classes\' expressions, quantified paths over transitive relationships match a recursive SQL closure, and every validation query executes. Writes the tests, runs them read-only, and reports pass / fail')
+      .option('--target <target>', 'The engine to test on. Only `bigquery`')
+      .option(
+          '--profile [name]',
+          'Test the graph and tables this binding profile binds; defaults to the inline bindings')
+      .option(
+          '--out <dir>',
+          'Directory for <model>.contract.sql, <model>.contract.json (the manifest) and <model>.contract-results.json. Defaults to `contract-tests`')
+      .option(
+          '--sql-only',
+          'Write the tests and the manifest, and run nothing (also the behaviour when there are no credentials)')
+      .option(
+          '--location <location>',
+          'BigQuery processing location for the query jobs (e.g. US); inferred from the tables when unset')
+      .option(
+          '--max-bytes-billed <bytes>',
+          'Cap bytes billed per BigQuery query job')
+      .option(
+          '--path-bound <k>',
+          'The k of the quantified paths -[:p]->{1,k} the transitive-closure tests compare (default 10)')
+      .action((options) => run(() => commands.contractTest(options)));
+
+
+  cli.command(
+         'profile',
+         'Check the model\'s claims against the data the binding profile binds (proposed): keys identify rows, relationships keep their cardinality and reach a row, fields take their declared values, a unit\'s magnitudes agree across fields, a series keeps one scale over time, required fields are set. Each claim becomes a statement -- verified, unverified or contradicted -- with its evidence. Writes the queries, runs them (read-only), and optionally publishes the statements to Knowledge Catalog')
+      .option('--target <target>', 'The engine to profile on. Only `bigquery`, the default')
+      .option(
+          '--profile [name]',
+          'Profile the tables this binding profile binds; defaults to the inline bindings')
+      .option(
+          '--out <dir>',
+          'Directory for profile.sql (the queries), profile.json (each statement\'s status and evidence) and profile.md (a summary table). Defaults to `profiling`')
+      .option(
+          '--sql-only',
+          'Write profile.sql and run nothing (also the behaviour when there are no credentials)')
+      .option(
+          '--location <location>',
+          'BigQuery processing location for the query jobs (e.g. US); inferred from the tables when unset')
+      .option(
+          '--project <project>',
+          'Project the query jobs run and bill in; defaults to the gcloud project')
+      .option('--label <key:value>', 'Label every query job; repeatable')
+      .option(
+          '--max-bytes-billed <bytes>',
+          'Cap bytes billed per BigQuery query job')
+      .option('--strict', 'Exit 1 when the data contradicts any statement')
+      .option(
+          '--publish',
+          'Write the statements to Knowledge Catalog: a semantic-profile-results aspect on each profiled entity\'s entry (run `kcmd push` first)')
+      .option('--dry-run', 'With --publish: print the Knowledge Catalog requests; send nothing')
+      .option(
+          '--examples <n>',
+          'Offending values to list per statement: repeated keys, orphaned foreign keys, values outside a declared set (default 5; 0 lists none)')
+      .option(
+          '--magnitude-orders <x>',
+          'Units: how many orders of magnitude a field\'s median may sit from the median of the other fields with its unit and scale before it is flagged (default 2)')
+      .option('--window-months <n>', 'Scale over time: the window length in months (default 3)')
+      .option(
+          '--shift-factor <x>',
+          'Scale over time: the ratio between neighbouring windows\' medians that counts as a break (default 50)')
+      .option(
+          '--min-window-rows <n>',
+          'Scale over time: the non-zero values a window needs to be compared at all (default 30)')
+      .action((options) => run(() => commands.profile(options)));
+
+
+  cli.command(
+         'bind',
+         '(Proposed) Propose a binding profile from the raw warehouse: score every concrete entity against every scanned table (name, key, field coverage), match fields to columns, profile the chosen tables and propose hydration (grain, resolve, normalize, derive_from; constraints with --enforce-constraints). Writes <model>.profile.<profile>.yaml and bind_report.md; exits 2 when something needs review')
+      .option('--profile <name>', 'The binding profile to write (default `bigquery`)')
+      .option('--scan <pattern>', 'The dataset(s) to scan, as <project>.<dataset> or <project>.<dataset glob> (e.g. my-project.ps_*); repeatable. Exact dataset names query dataset-scoped INFORMATION_SCHEMA without requiring project-wide bigquery.tables.list')
+      .option('--scan-file <file>', 'Read the scan from a file instead: a bind_scan.json, or an INFORMATION_SCHEMA.COLUMNS CSV export')
+      .option('--model <file>', 'Bind this model document instead of the scope\'s; the profile is written beside it as <file stem>.profile.<profile>.yaml')
+      .option('--from-catalog', 'Bind the model pulled from Knowledge Catalog (the scope\'s entry group) instead of the local documents')
+      .option('--accept-review', 'Accept every review item: bind each needs-review entity to its best candidate and switch on the proposed normalize rules')
+      .option('--enforce-constraints', 'Write `hydration.constraints: enforce` on every entity whose node view applies or reports one of the model\'s constraints: reads then see reject rules\' failing values withheld (or the row excluded, for a required field or the key) and every broken rule named in `_warnings`')
+      .option('--no-profile-data', 'Do not profile the chosen tables (no hydration proposals)')
+      .option('--exclude <glob>', 'Leave datasets matching this glob out of the scan; repeatable. The deployment target\'s dataset is always left out')
+      .option('--include-views', 'Consider views as well as base tables')
+      .option('--kc-search', 'Also search Knowledge Catalog for each entity\'s names (a 0.10 score signal)')
+      .option('--deployment-target <uri>', 'The BigQuery graph target (bigquery.googleapis.com/projects/<p>/datasets/<d>/propertyGraphs/<g>) recorded under deployments: in <model>.yaml and excluded from the scan')
+      .option('--location <location>', 'BigQuery location of the scanned datasets (default US)')
+      .option('--project <project>', 'Project the query jobs run and bill in; defaults to the scanned project')
+      .option('--label <key:value>', 'Label every query job; repeatable')
+      .option(
+          '--max-bytes-billed <bytes>',
+          'Cap bytes billed per BigQuery query job')
+      .option('--out <dir>', 'Directory for bind_report.md and bind_scan.json (default: beside the model document)')
+      .action((options) => run(() => bind(options)));
+
+
+  cli.command(
+         'glossary <action>',
+         'Publish each model\'s `glossary` block as a Knowledge Catalog Business Glossary (action: push): the glossary, its categories and terms, `related` links between terms, and `definition` links from the BigQuery tables / columns and semantic entries the terms define. Idempotent; run after `kcmd push`')
+      .option(
+          '--profile [name]',
+          'Resolve table bindings through this binding profile; defaults to the inline bindings')
+      .option('--dry-run', 'Print the REST requests; send nothing')
+      .option(
+          '--prune-glossary',
+          'Delete the terms and categories kcmd published for the model that the spec no longer declares')
+      .option(
+          '--project <project>',
+          'Project that owns the glossary (default: the catalog.yaml source project)')
+      .option('--location <location>', 'Glossary location (default: global)')
+      .option(
+          '--no-semantic-links',
+          'Do not link terms to the semantic entity / metric entries kcmd publishes (BigQuery table links only)')
+      .action((action, options) => run(() => commands.glossary(action, options)));
 }
 
 

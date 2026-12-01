@@ -1345,11 +1345,6 @@ describe('profile checks', () => {
          "    metrics:\n      - {name: m, entity: orders, expression: 'COUNT(orders.order_id)'}\n"}),
      doc => `metric 'm' in model 'retail' (${doc}) belongs to 'orders', which is extended by ` +
          'another entity; a metric may belong only to a concrete leaf entity.'],
-    ['a relationship from an entity to itself', googleDoc({extra:
-         '          - {name: manager_id, expression: manager_id}\n    relationships:\n      - {name: ' +
-         'manager, from: orders, to: orders, from_columns: [manager_id], to_columns: [order_id]}\n'}),
-     doc => `relationship 'manager' in model 'retail' (${doc}) runs from 'orders' to itself; a ` +
-         'relationship joins two different entities.'],
     ['a graph whose entities have no primary key',
      googleDoc({extra: `    deployments: [{name: g, target: ${BQ_GRAPH}}]\n`})
          .replace('        primary_key: [order_id]\n', ''),

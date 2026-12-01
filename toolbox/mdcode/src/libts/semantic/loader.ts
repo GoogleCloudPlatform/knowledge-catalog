@@ -13,13 +13,17 @@ import * as yaml from 'yaml';
 import * as z from 'zod';
 
 import {deploymentTargetKey} from './deployment_target';
-import {Action, ActionParameter, AffectedConcept, AiContext, ALLOWED_DIALECTS, CONCEPT_OPERATIONS, Constraint, CONSTRAINT_SEVERITIES, CustomExtension, DATA_TYPES, DataType, DialectExpression, Entity, Executor, Field, isFieldBound, Metric, normalizeDataType, OSSIE_SQL, ProfileSpec, Relationship, SemanticModel, SqlDialect, VIOLATION_EFFECTS,} from './ir';
+import {checkDerivedRelationships, parseStep} from './derived_relationships';
+import {checkGlossary} from './glossary';
+import {BINDING_MODES, checkHydration, hydrationDocErrors, hydrationFromDoc, modeDocError} from './hydration';
+import {Action, ActionParameter, AffectedConcept, AiContext, ALLOWED_DIALECTS, CONCEPT_OPERATIONS, Constraint, CONSTRAINT_SEVERITIES, CustomExtension, DATA_TYPES, DataType, DialectExpression, Entity, Executor, Field, Glossary, GlossaryCategory, GlossaryDefines, GlossaryTerm, isFieldBound, Metric, normalizeDataType, OSSIE_SQL, ProfileSpec, Relationship, relationshipAncestors, SemanticModel, SqlDialect, VIOLATION_EFFECTS, VocabularyMember} from './ir';
 import {NameKind, nameProblem} from './names';
 import {DeclaredConcept, declaredConceptFields} from './resolve_inheritance';
 import {DEFAULT_PROFILE, fieldsOnTables, importCommand, importHint, noTextFor, profileSpecOf, sourcesDialect, TableDialects, tableDialects, TranspileOutcomes} from './resolve_profiles';
 import {columnsForSource, entitiesReached, withoutQualifier} from './sql_expr_utils';
 import {holdsNoSql, SqlColumn, withoutComments} from './sql_parser';
 import {doubleQuotedNames, hasDoubleQuotedColumn} from './transpile';
+import {checkUnitsAndHistory} from './units_history';
 import {documentValue, parseLeniently, YAML_OPTIONS, yamlErrorMessage} from './yaml_options';
 
 export interface LoadOptions {
@@ -103,7 +107,7 @@ export function joinLengthMessage(
 
 // `word` is what the message calls an entity, as entityWord gives it.
 export function undefinedEndpointProblem(
-    side: 'from'|'to', entity: string, word: string): string {
+    side: 'from'|'to', entity: string, word: string = 'entity'): string {
   return `'${side}' ${word} '${entity}' is not defined in the model`;
 }
 
@@ -143,7 +147,7 @@ export function withoutImportAdvice(error: string): string {
 }
 // How a vanilla author declares deployments: in a GOOGLE block on the model,
 // or under `deployments:` after a switch to the Google flavor.
-const DEPLOYMENTS_VERSION_HINT =
+export const DEPLOYMENTS_VERSION_HINT =
     `list 'deployments' in a GOOGLE custom_extensions block on the model, or ` +
     `set version: '${GOOGLE_VERSION}' and use 'deployments:'`;
 /**
@@ -190,9 +194,14 @@ type Placements<K extends string> = Readonly<Record<K, ConstructPlacement>>;
  * object level.
  */
 export interface ConstructPlacements {
-  readonly model: Placements<'profiles'|'deployments'|'actions'|'constraints'>;
-  readonly dataset: Placements<'extends'|'abstract'>;
-  readonly relationship: Placements<'description'>;
+  readonly model:
+      Placements<'profiles'|'deployments'|'actions'|'constraints'|'glossary'>;
+  readonly dataset: Placements<
+      'extends'|'abstract'|'defined'|'grain'|'history'|'members'|'hydration'|
+      'mode'>;
+  readonly field: Placements<'unit'|'scale'>;
+  readonly relationship:
+      Placements<'description'|'extends'|'abstract'|'inverse'|'via'|'filter'>;
   readonly metric: Placements<'entity'>;
 }
 
@@ -209,13 +218,29 @@ export const FORMAT_VERSION_PLACEMENT:
           deployments: 'native',
           actions: 'native',
           constraints: 'native',
+          glossary: 'native',
         },
         dataset: {
           extends: 'native',
           abstract: 'native',
+          defined: 'native',
+          grain: 'native',
+          history: 'native',
+          members: 'native',
+          hydration: 'native',
+          mode: 'native',
+        },
+        field: {
+          unit: 'native',
+          scale: 'native',
         },
         relationship: {
           description: 'native',
+          extends: 'native',
+          abstract: 'native',
+          inverse: 'native',
+          via: 'native',
+          filter: 'native',
         },
         metric: {
           entity: 'native',
@@ -227,13 +252,29 @@ export const FORMAT_VERSION_PLACEMENT:
           deployments: 'block',
           actions: 'none',
           constraints: 'none',
+          glossary: 'none',
         },
         dataset: {
           extends: 'block',
           abstract: 'none',
+          defined: 'none',
+          grain: 'none',
+          history: 'none',
+          members: 'none',
+          hydration: 'none',
+          mode: 'none',
+        },
+        field: {
+          unit: 'none',
+          scale: 'none',
         },
         relationship: {
           description: 'block',
+          extends: 'none',
+          abstract: 'none',
+          inverse: 'none',
+          via: 'none',
+          filter: 'none',
         },
         metric: {
           entity: 'block',
@@ -544,6 +585,26 @@ const dimensionSchema = z.object({
   is_time: z.boolean().optional(),
 }).strict();
 
+// K7 (see units_history.ts): a dataset's history keeping. Field references are
+// field names; checkUnitsAndHistory verifies they exist.
+const historySchema = z.object({
+                         versioned: z.boolean(),
+                         current_flag: z.string().min(1).optional(),
+                         valid_from: z.string().min(1).optional(),
+                         valid_to: z.string().min(1).optional(),
+                       }).strict();
+
+// K3 (proposed, see vocabulary.ts): one member of a vocabulary dataset. Only
+// `code` is required; it is the value the data stores and edges join on.
+const memberSchema = z.object({
+                        code: z.string().min(1),
+                        label: z.string().optional(),
+                        synonyms: z.array(z.string()).optional(),
+                        definition: z.string().optional(),
+                        order: z.number().int().optional(),
+                        iri: z.string().optional(),
+                      }).strict();
+
 // The canonical (superset) field shape, for TYPE inference only. The actual
 // validation schemas are rebuilt per-load by buildDocumentSchema, which is
 // strict, gates the native extension keys on the version, and applies the
@@ -560,6 +621,9 @@ const fieldBase = z.object({
   description: z.string().optional(),
   label: z.string().optional(),
   dimension: dimensionSchema.optional(),
+  // K7 unit / scale (see Field.unit / Field.scale).
+  unit: z.string().optional(),
+  scale: z.number().optional(),
   ai_context: aiContextSchema.optional(),
   custom_extensions: z.array(customExtensionSchema).optional(),
 });
@@ -576,14 +640,33 @@ const datasetBase = z.object({
   source: z.string().optional(),
   primary_key: z.array(z.string()).optional(),
   unique_keys: z.array(z.array(z.string())).optional(),
-  // Supertype entity names (Ossie `extends`) -- entity-level inheritance. Only
-  // datasets carry it; relationships have no `extends`.
+  // Supertype entity names (Ossie `extends`) -- entity-level inheritance.
+  // Relationships carry their own, separate `extends` (see below).
   extends: z.array(z.string()).optional(),
   // Marks a conceptual entity with no physical table (see Entity.abstract): it
   // forms no node table and survives only as a label on its concrete
   // descendants. Distinct from an unbound `source` placeholder, which must fail
   // loudly rather than be silently treated as table-less.
   abstract: z.boolean().optional(),
+  // Marks a defined (virtual) entity (see Entity.definition): a membership
+  // predicate over its single parent, as a bare expression string or
+  // `{expression, description?}`.
+  defined: z.union([
+              z.string(),
+              z.object({
+                 expression: z.string(),
+                 description: z.string().optional(),
+               }),
+            ]).optional(),
+  // K7 grain / history (see Entity.grain / Entity.history).
+  grain: z.string().optional(),
+  history: historySchema.optional(),
+  // K3 (proposed): the members of a vocabulary dataset (see Entity.members).
+  members: z.array(memberSchema).optional(),
+  // How the binding reshapes its source (see hydration.ts): a closed block
+  // of rules, validated by hydrationDocErrors.
+  hydration: z.any().optional(),
+  mode: z.enum(BINDING_MODES).optional(),
   description: z.string().optional(),
   ai_context: aiContextSchema.optional(),
   fields: z.array(fieldBase).optional(),
@@ -607,6 +690,11 @@ const relationshipSchema = z.object({
                               to_columns: z.array(z.string()).min(1).optional(),
                               description: z.string().optional(),
                               ai_context: aiContextSchema.optional(),
+                              extends: z.array(z.string()).optional(),
+                              abstract: z.boolean().optional(),
+                              inverse: z.string().min(1).optional(),
+                              via: z.array(z.string().min(1)).min(2).optional(),
+                              filter: z.string().min(1).optional(),
                               custom_extensions:
                                   z.array(customExtensionSchema).optional(),
                             }).superRefine((r, ctx) => {
@@ -784,6 +872,51 @@ function rejectExpressionBody(
   });
 }
 
+// The business glossary (`glossary`, GOOGLE_VERSION only; see glossary.ts).
+// Ids follow the Dataplex resource-id rules so they publish unchanged. Every
+// object is strict: a mistyped key is an error, not a silently dropped term.
+const GLOSSARY_ID = /^[a-z]([a-z0-9-]{0,61}[a-z0-9])?$/;
+const glossaryIdSchema = z.string().regex(
+    GLOSSARY_ID,
+    'glossary ids use lowercase letters, digits and hyphens, start with a ' +
+        'letter, end with a letter or digit, and are at most 63 characters');
+// One `defines` item names exactly one model element.
+const glossaryDefinesSchema = z.union([
+  z.object({entity: z.string()}).strict(),
+  z.object({field: z.string()}).strict(),
+  z.object({metric: z.string()}).strict(),
+]);
+const glossarySchema = z.object({
+                          id: glossaryIdSchema.optional(),
+                          display_name: z.string().optional(),
+                          description: z.string().optional(),
+                          categories:
+                              z.array(
+                                   z.object({
+                                      id: glossaryIdSchema,
+                                      display_name: z.string().optional(),
+                                      description: z.string().optional(),
+                                      parent: z.string().optional(),
+                                    }).strict())
+                                  .optional(),
+                          terms:
+                              z.array(
+                                   z.object({
+                                      id: glossaryIdSchema,
+                                      display_name: z.string().optional(),
+                                      definition: z.string().optional(),
+                                      category: z.string().optional(),
+                                      synonyms: z.array(z.string()).optional(),
+                                      related: z.array(z.string()).optional(),
+                                      formula: z.string().optional(),
+                                      defines:
+                                          z.array(glossaryDefinesSchema).optional(),
+                                      source: z.string().optional(),
+                                    }).strict())
+                                  .optional(),
+                        }).strict();
+type GlossaryDoc = z.infer<typeof glossarySchema>;
+
 const deploymentSchema =
     z.object({
        name: z.string(),
@@ -804,6 +937,7 @@ const modelBase = z.object({
   // Model-level write operations, also GOOGLE_VERSION only (see actionSchema).
   actions: z.array(actionSchema).optional(),
   constraints: z.array(constraintSchema).optional(),
+  glossary: glossarySchema.optional(),
 });
 
 
@@ -857,6 +991,12 @@ function buildDocumentSchema(bindingOptional: boolean, extended: boolean) {
          dimension: dimensionSchema.optional(),
          ai_context: aiContext.optional(),
          ...customExtensionsKey,
+         ...(placement.field.unit === 'native' ?
+                 {unit: z.string().min(1).optional()} :
+                 {}),
+         ...(placement.field.scale === 'native' ?
+                 {scale: z.number().positive().optional()} :
+                 {}),
        }).strict();
 
   const dataset =
@@ -879,6 +1019,31 @@ function buildDocumentSchema(bindingOptional: boolean, extended: boolean) {
          abstract: placement.dataset.abstract === 'native' ?
              z.boolean().optional() :
              unlisted(z.unknown().optional()),
+         ...(placement.dataset.defined === 'native' ? {
+           defined: z.union([
+                       z.string().min(1),
+                       z.object({
+                          expression: z.string().min(1),
+                          description: z.string().optional(),
+                        }).strict(),
+                     ]).optional(),
+         } :
+                                                      {}),
+         ...(placement.dataset.grain === 'native' ?
+                 {grain: z.string().min(1).optional()} :
+                 {}),
+         ...(placement.dataset.history === 'native' ?
+                 {history: historySchema.optional()} :
+                 {}),
+         ...(placement.dataset.members === 'native' ?
+                 {members: z.array(memberSchema).optional()} :
+                 {}),
+         ...(placement.dataset.hydration === 'native' ?
+                 {hydration: z.unknown().optional()} :
+                 {}),
+         ...(placement.dataset.mode === 'native' ?
+                 {mode: z.unknown().optional()} :
+                 {}),
        })
           .strict()
           .superRefine((ds: any, ctx) => {
@@ -908,12 +1073,42 @@ function buildDocumentSchema(bindingOptional: boolean, extended: boolean) {
             }
             const abstract =
                 placement.dataset.abstract === 'native' && ds.abstract === true;
+            const defined =
+                placement.dataset.defined === 'native' &&
+                ds.defined !== undefined;
+            const vocabulary =
+                placement.dataset.members === 'native' &&
+                ds.members !== undefined;
+            const derived =
+                placement.dataset.hydration === 'native' &&
+                isRecord(ds.hydration) &&
+                ds.hydration.derive_from !== undefined;
+            if (extended && ds.hydration !== undefined) {
+              for (const message of hydrationDocErrors(ds.hydration)) {
+                ctx.addIssue({
+                  code: z.ZodIssueCode.custom,
+                  path: ['hydration'],
+                  message: `entity '${ds.name}': ${message}`,
+                });
+              }
+            }
+            if (extended && ds.mode !== undefined) {
+              const message = modeDocError(ds.mode);
+              if (message) {
+                ctx.addIssue({
+                  code: z.ZodIssueCode.custom,
+                  path: ['mode'],
+                  message: `entity '${ds.name}': ${message}`,
+                });
+              }
+            }
             // In the Google flavor, a concrete (non-abstract) dataset must name
-            // its backing table; only an abstract one may omit `source`. Relaxed
-            // under bindingOptional. Vanilla has no `abstract` and requires
-            // `source` unconditionally (see requireVanillaBindings).
-            if (extended && !bindingOptional && !abstract &&
-                ds.source === undefined) {
+            // its backing table; only an abstract, defined, derived or
+            // vocabulary one may omit `source`. Relaxed under bindingOptional.
+            // Vanilla has no `abstract` and requires `source` unconditionally
+            // (see requireVanillaBindings).
+            if (extended && !bindingOptional && !abstract && !defined &&
+                !vocabulary && !derived && ds.source === undefined) {
               ctx.addIssue({
                 code: z.ZodIssueCode.custom,
                 path: ['source'],
@@ -922,8 +1117,8 @@ function buildDocumentSchema(bindingOptional: boolean, extended: boolean) {
             }
             // The converse is always contradictory: an abstract dataset has no
             // physical table, so a `source` on it would be silently ignored.
-            // Reject it always.
-            if (abstract && ds.source !== undefined) {
+            // Reject it always. (A defined one gets its own message below.)
+            if (abstract && !defined && ds.source !== undefined) {
               ctx.addIssue({
                 code: z.ZodIssueCode.custom,
                 path: ['source'],
@@ -931,6 +1126,49 @@ function buildDocumentSchema(bindingOptional: boolean, extended: boolean) {
                     `entity '${ds.name}': an abstract entity has no table; ` +
                     `remove 'source', or drop 'abstract: true' to bind it to that table`,
               });
+            }
+            // A defined entity is a filter over its parent's rows: it has no
+            // table and no identity of its own (it shares the parent's).
+            if (defined) {
+              for (const key of ['source', 'primary_key', 'unique_keys']) {
+                if (ds[key] === undefined) continue;
+                ctx.addIssue({
+                  code: z.ZodIssueCode.custom,
+                  path: [key],
+                  message: `entity '${ds.name}': a defined dataset is a ` +
+                      `subset of its parent and has no ${key} of its own; ` +
+                      `remove '${key}', or drop 'defined' to bind it to a table`,
+                });
+              }
+            }
+            // K3: a vocabulary's members are its rows, which an abstract or
+            // defined dataset does not have of its own.
+            if (vocabulary && (abstract || defined)) {
+              ctx.addIssue({
+                code: z.ZodIssueCode.custom,
+                path: ['members'],
+                message: `entity '${ds.name}': 'members' lists a ` +
+                    `vocabulary's rows, which ${
+                        abstract ? 'an abstract' : 'a defined'} entity does ` +
+                    `not have; remove 'members' or '${
+                        abstract ? 'abstract' : 'defined'}'`,
+              });
+            }
+            // Edges match a code case-insensitively, so two codes differing
+            // only in case would be one member.
+            const seen = new Map<string, string>();
+            for (const m of (ds.members ?? []) as Array<{code: string}>) {
+              const k = m.code.toLowerCase();
+              if (seen.has(k)) {
+                ctx.addIssue({
+                  code: z.ZodIssueCode.custom,
+                  path: ['members'],
+                  message: `entity '${ds.name}': member code '${
+                      m.code}' repeats '${seen.get(k)}' (codes are matched ` +
+                      `case-insensitively and must be unique)`,
+                });
+              }
+              seen.set(k, m.code);
             }
             // A field with no `expression` is unbound -- there is no separate
             // flag. One logical model serves several stores from different
@@ -968,16 +1206,78 @@ function buildDocumentSchema(bindingOptional: boolean, extended: boolean) {
              z.string().optional() :
              unlisted(z.unknown().optional()),
          ai_context: aiContext.optional(),
+         ...(placement.relationship.inverse === 'native' ?
+                 {inverse: z.string().min(1).optional()} :
+                 {}),
          ...customExtensionsKey,
+         ...(placement.relationship.extends === 'native' ?
+                 {extends: z.array(z.string()).optional()} :
+                 {}),
+         ...(placement.relationship.abstract === 'native' ?
+                 {abstract: z.boolean().optional()} :
+                 {}),
+         ...(placement.relationship.via === 'native' ?
+                 {via: z.array(z.string().min(1)).min(2).optional()} :
+                 {}),
+         ...(placement.relationship.filter === 'native' ?
+                 {filter: z.string().min(1).optional()} :
+                 {}),
        })
           .strict()
-          .superRefine((r, ctx) => {
+          .superRefine((r: any, ctx) => {
             if ((r.from_columns === undefined) !==
                 (r.to_columns === undefined)) {
               ctx.addIssue({
                 code: z.ZodIssueCode.custom,
                 message: halfBoundJoinMessage(r.name),
               });
+            }
+            if (r.abstract === true && r.from_columns !== undefined) {
+              ctx.addIssue({
+                code: z.ZodIssueCode.custom,
+                message: `relationship '${
+                             r.name}': an abstract relationship has no edge ` +
+                    `table, so it binds no join columns; remove ` +
+                    `from_columns/to_columns, or drop 'abstract: true'.`,
+              });
+            }
+            const inverse = (r as {inverse?: string}).inverse;
+            if (inverse !== undefined && inverse === r.name) {
+              ctx.addIssue({
+                code: z.ZodIssueCode.custom,
+                path: ['inverse'],
+                message: `relationship '${r.name}': 'inverse' names the ` +
+                    `relationship itself; an inverse is the edge read the ` +
+                    `other way and needs its own name`,
+              });
+            }
+            if (r.via !== undefined && r.from_columns !== undefined) {
+              ctx.addIssue({
+                code: z.ZodIssueCode.custom,
+                path: ['via'],
+                message: `relationship '${r.name}': a derived relationship ` +
+                    `('via') takes its pairs from the chain and binds no ` +
+                    `join columns; remove from_columns/to_columns or 'via'`,
+              });
+            }
+            if (r.via !== undefined && r.abstract === true) {
+              ctx.addIssue({
+                code: z.ZodIssueCode.custom,
+                path: ['via'],
+                message: `relationship '${r.name}': a derived relationship ` +
+                    `('via') has edges and cannot be abstract; remove ` +
+                    `'abstract' or 'via'`,
+              });
+            }
+            for (const step of (r.via ?? []) as string[]) {
+              if (step.replace(/^\s*\^/, '').trim() === r.name) {
+                ctx.addIssue({
+                  code: z.ZodIssueCode.custom,
+                  path: ['via'],
+                  message: `relationship '${r.name}': 'via' step '${
+                      step}' names the relationship itself`,
+                });
+              }
             }
           });
 
@@ -1076,6 +1376,9 @@ function buildDocumentSchema(bindingOptional: boolean, extended: boolean) {
             {}),
     ...(placement.model.constraints === 'native' ?
             {constraints: z.array(constraint).optional()} :
+            {}),
+    ...(placement.model.glossary === 'native' ?
+            {glossary: glossarySchema.optional()} :
             {}),
   };
   const model = z.object({
@@ -2358,6 +2661,31 @@ function convertModel(
   rejectDuplicateNames(
       relationships.map(r => r.name), 'relationship name', `model '${m.name}'`,
       true);
+  warnRelationshipInheritance(entities, relationships, warnings);
+  // K2: a derived relationship's chain that does not resolve or connect loads
+  // with a warning; a graph leg omits the edge (see derived_relationships.ts).
+  const k2: string[] = [];
+  checkDerivedRelationships(entities, relationships, k2);
+  for (const msg of k2) warnings.push(`model '${m.name}': ${msg}`);
+  // An inverse name is a second graph element name for the same edge (its
+  // own edge table and label on a push), so it shares the element namespace:
+  // it must differ from every dataset, relationship, and other inverse.
+  const elementNames =
+      new Set([...entityNames, ...relationships.map(r => r.name)].map(
+          n => n.toLowerCase()));
+  for (const r of relationships) {
+    if (!r.inverse) continue;
+    rejectInvalidName('relationship', r.inverse, `model '${m.name}'`);
+    const key = r.inverse.toLowerCase();
+    if (elementNames.has(key)) {
+      throw new SemanticModelError(
+          `model '${m.name}': relationship '${r.name}' has inverse '${
+              r.inverse}', which repeats the name of ${
+              word === 'entity' ? 'an entity' : 'a dataset'}, relationship, ` +
+          `or another inverse; graph element names must be unique.`);
+    }
+    elementNames.add(key);
+  }
 
   // A field is judged on each entity that inherits it too, so its warning
   // waits until every entity is read.
@@ -2469,7 +2797,63 @@ function convertModel(
   if (ai) model.aiContext = ai;
   // The blocks the model keeps are carried verbatim.
   if (block.kept) model.customExtensions = block.kept;
+  // K7: a history key naming no field (or a non-Boolean current_flag) loads
+  // with a warning; validatePushRequirements rejects the missing field.
+  const k7 = checkUnitsAndHistory(model);
+  for (const msg of [...k7.errors, ...k7.warnings]) {
+    warnings.push(`model '${m.name}': ${msg}`);
+  }
+  // Hydration: a rule naming no field / relationship loads with a warning;
+  // validatePushRequirements rejects it (see hydration.ts checkHydration).
+  const hyd = checkHydration(model);
+  for (const msg of [...hyd.errors, ...hyd.warnings]) {
+    warnings.push(`model '${m.name}': ${msg}`);
+  }
+  // K9: the business glossary. Unresolved references load with a warning;
+  // validatePushRequirements rejects them (see glossary.ts checkGlossary).
+  if (m.glossary !== undefined) {
+    model.glossary = convertGlossary(m.glossary);
+    const k9 = checkGlossary(model);
+    for (const msg of [...k9.errors, ...k9.warnings]) {
+      warnings.push(`model '${m.name}': ${msg}`);
+    }
+  }
   return model;
+}
+
+// The snake_case `glossary` block -> the camelCase IR (see ir.ts Glossary).
+// Absent optional keys stay absent so a serializer round-trips the block.
+function convertGlossary(g: GlossaryDoc): Glossary {
+  const out: Glossary = {categories: [], terms: []};
+  if (g.id !== undefined) out.id = g.id;
+  if (g.display_name !== undefined) out.displayName = g.display_name;
+  if (g.description !== undefined) out.description = g.description;
+  for (const c of g.categories ?? []) {
+    const cat: GlossaryCategory = {id: c.id};
+    if (c.display_name !== undefined) cat.displayName = c.display_name;
+    if (c.description !== undefined) cat.description = c.description;
+    if (c.parent !== undefined) cat.parent = c.parent;
+    out.categories.push(cat);
+  }
+  for (const t of g.terms ?? []) {
+    const term: GlossaryTerm = {id: t.id};
+    if (t.display_name !== undefined) term.displayName = t.display_name;
+    if (t.definition !== undefined) term.definition = t.definition;
+    if (t.category !== undefined) term.category = t.category;
+    if (t.synonyms?.length) term.synonyms = [...t.synonyms];
+    if (t.related?.length) term.related = [...t.related];
+    if (t.formula !== undefined) term.formula = t.formula;
+    if (t.defines?.length) {
+      term.defines = t.defines.map((d): GlossaryDefines => {
+        if ('entity' in d) return {kind: 'entity', ref: d.entity};
+        if ('field' in d) return {kind: 'field', ref: d.field};
+        return {kind: 'metric', ref: d.metric};
+      });
+    }
+    if (t.source !== undefined) term.source = t.source;
+    out.terms.push(term);
+  }
+  return out;
 }
 
 // Converts the dataset `ds`, whose GOOGLE blocks convertModel has read into
@@ -2488,6 +2872,15 @@ function convertDataset(
       undefined;
   const dataSource = parsedSource ? parsedSource.dataSource : '';
   const keys = ds.primary_key ?? [];
+  let definition: Entity['definition'];
+  if (typeof ds.defined === 'string') {
+    definition = {expression: ds.defined};
+  } else if (ds.defined !== undefined) {
+    definition = {expression: ds.defined.expression};
+    if (ds.defined.description !== undefined) {
+      definition.description = ds.defined.description;
+    }
+  }
   const fields = (ds.fields ?? []).map(
       f => convertField(f, ds.name, version, dialect, ctxLabel));
   rejectDuplicateNames(fields.map(f => f.name), 'field name', ctxLabel, true);
@@ -2501,7 +2894,46 @@ function convertDataset(
     entity.uniqueKeys = ds.unique_keys;
   const parents = ds.extends ?? block.values.extends;
   if (parents && parents.length) entity.extends = parents;
-  if (ds.abstract) entity.abstract = true;
+  if (definition) {
+    entity.definition = definition;
+    if (ds.abstract) {
+      warnings.push(`${
+          ctxLabel}: 'abstract: true' is ignored on a defined ${
+          word} (it is a subset of its parent, not a supertype)`);
+    }
+  } else if (ds.abstract) {
+    entity.abstract = true;
+  }
+  if (ds.grain !== undefined) entity.grain = ds.grain;
+  if (ds.history !== undefined) {
+    const history: Entity['history'] = {versioned: ds.history.versioned};
+    if (ds.history.current_flag !== undefined) {
+      history.currentFlag = ds.history.current_flag;
+    }
+    if (ds.history.valid_from !== undefined) {
+      history.validFrom = ds.history.valid_from;
+    }
+    if (ds.history.valid_to !== undefined) {
+      history.validTo = ds.history.valid_to;
+    }
+    entity.history = history;
+  }
+  if (ds.members !== undefined) {
+    entity.members = ds.members.map(m => {
+      const member: VocabularyMember = {code: m.code};
+      if (m.label !== undefined) member.label = m.label;
+      if (m.synonyms?.length) member.synonyms = m.synonyms;
+      if (m.definition !== undefined) member.definition = m.definition;
+      if (m.order !== undefined) member.order = m.order;
+      if (m.iri !== undefined) member.iri = m.iri;
+      return member;
+    });
+  }
+  if (ds.hydration !== undefined && ds.hydration !== null) {
+    const hydration = hydrationFromDoc(ds.hydration);
+    if (Object.keys(hydration).length) entity.hydration = hydration;
+  }
+  if (ds.mode !== undefined) entity.mode = ds.mode;
   const description = composeDescription(ds.description);
   if (description) entity.description = description;
   const ai = aiContextOrUndefined(ds.ai_context);
@@ -2673,6 +3105,8 @@ function convertField(
   // bindings.
   const type = resolveDataType(f.datatype, version, ctx);
   if (type) field.type = type;
+  if (f.unit !== undefined) field.unit = f.unit;
+  if (f.scale !== undefined) field.scale = f.scale;
   if (f.label) field.label = f.label;
   if (f.dimension) {
     field.dimension = {};
@@ -2724,6 +3158,8 @@ function convertRelationship(
     source: {entity: r.from, columns: fromColumns},
     destination: {entity: r.to, columns: toColumns},
   };
+  if (r.extends && r.extends.length) relationship.extends = r.extends;
+  if (r.abstract) relationship.abstract = true;
   const block =
       readGoogleBlocks(r.custom_extensions, version, 'relationship', ctx);
   const description =
@@ -2731,8 +3167,58 @@ function convertRelationship(
   if (description) relationship.description = description;
   const ai = aiContextOrUndefined(r.ai_context);
   if (ai) relationship.aiContext = ai;
+  if (r.inverse !== undefined) relationship.inverse = r.inverse;
+  if (r.via !== undefined) relationship.via = r.via.map(parseStep);
+  if (r.filter !== undefined) relationship.filter = r.filter;
   if (block.kept) relationship.customExtensions = block.kept;
   return relationship;
+}
+
+// Lint pass over relationship inheritance, run once the model's relationships
+// are known. Everything here is a WARNING, never a throw.
+function warnRelationshipInheritance(
+    entities: Entity[], relationships: Relationship[],
+    warnings: string[]): void {
+  const byName = new Map(relationships.map(r => [r.name, r]));
+  const entityByName = new Map(entities.map(e => [e.name, e]));
+  const lineage = (name: string): Set<string> => {
+    const out = new Set<string>();
+    const queue = [name];
+    while (queue.length) {
+      const n = queue.shift()!;
+      if (out.has(n)) continue;
+      out.add(n);
+      queue.push(...(entityByName.get(n)?.extends ?? []));
+    }
+    return out;
+  };
+  for (const r of relationships) {
+    const ctx = `relationship '${r.name}'`;
+    for (const p of r.extends ?? []) {
+      const parent = byName.get(p);
+      if (!parent) {
+        warnings.push(`${ctx}: extends '${
+            p}', which is not a relationship in the model`);
+        continue;
+      }
+      if (!lineage(r.source.entity).has(parent.source.entity)) {
+        warnings.push(`${ctx}: source '${r.source.entity}' is not '${
+            parent.source.entity}' or a subtype of it, so its edges do not ` +
+                      `fit the '${p}' label it extends`);
+      }
+      if (!lineage(r.destination.entity).has(parent.destination.entity)) {
+        warnings.push(`${ctx}: destination '${
+            r.destination.entity}' is not '${
+            parent.destination.entity}' or a subtype of it, so its edges do ` +
+                      `not fit the '${p}' label it extends`);
+      }
+    }
+    if (relationshipAncestors(relationships, r.name).some(
+            a => (byName.get(a)?.extends ?? []).includes(r.name))) {
+      warnings.push(`${ctx}: its 'extends' chain is cyclic (it is its own ` +
+                    `ancestor); break the cycle`);
+    }
+  }
 }
 
 function convertMetric(
@@ -3127,6 +3613,12 @@ interface SchemaInput {
   words?: FormatVersion;
 }
 
+export function formatIssues(issues: readonly z.ZodIssue[]): string {
+  return issues
+      .map(i => (i.path.length ? `${i.path.join('.')}: ` : '') + i.message)
+      .join('; ');
+}
+
 // The noun a message gives an entry of each list of named objects in a model
 // document. An entry of `datasets` takes its noun from entityWord instead,
 // since the word depends on the flavor.
@@ -3135,6 +3627,7 @@ const ENTRY_NOUNS = new Map([
   ['relationships', 'relationship'], ['metrics', 'metric'],
   ['actions', 'action'], ['parameters', 'parameter'],
   ['constraints', 'constraint'], ['deployments', 'deployment'],
+  ['categories', 'category'], ['terms', 'term'],
 ]);
 
 // What a message says a schema expects.
@@ -3217,7 +3710,9 @@ function schemaLocation(path: readonly PropertyKey[], input: SchemaInput): {
       continue;
     }
     rest = [];
-    name = typeof node?.name === 'string' ? node.name : undefined;
+    name = typeof node?.name === 'string' ? node.name :
+        typeof node?.id === 'string'      ? node.id :
+                                            undefined;
     const named =
         name === undefined ? `${noun} number ${seg + 1}` : `${noun} '${name}'`;
     if (list === 'semantic_model') {

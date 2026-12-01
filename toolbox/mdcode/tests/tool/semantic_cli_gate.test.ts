@@ -93,7 +93,7 @@ describe('gated kcmd CLI (--define __KCMD_ENABLE_SEMANTIC__=false)', () => {
     expect(res.code).toBe(0);
     expect(parseHelpCommands(res.stdout)).toEqual(['init', 'pull', 'push', 'mcp']);
     expect(res.stdout + res.stderr).not.toMatch(
-        /semantic|profiles|\bowl\b|skills-generate|--deployment/i);
+        /semantic|profiles|\bowl\b|\bshacl\b|\bbind\b|\bglossary\b|skills-generate|--deployment|--no-metric-graphs|--strict-profile|--max-bytes-billed/i);
     expect(res.stdout + res.stderr).not.toMatch(/private/i);
   });
 
@@ -102,7 +102,7 @@ describe('gated kcmd CLI (--define __KCMD_ENABLE_SEMANTIC__=false)', () => {
       const res = runGated([sub, '--help']);
       expect(res.code).toBe(0);
       expect(res.stdout + res.stderr).not.toMatch(
-          /semantic|profiles|\bowl\b|skills-generate|--deployment/i);
+          /semantic|profiles|\bowl\b|\bshacl\b|\bbind\b|\bglossary\b|skills-generate|--deployment|--no-metric-graphs|--strict-profile|--max-bytes-billed/i);
       expect(res.stdout + res.stderr).not.toMatch(/private/i);
       if (sub === 'pull') {
         expect(res.stdout).toContain(
@@ -115,13 +115,25 @@ describe('gated kcmd CLI (--define __KCMD_ENABLE_SEMANTIC__=false)', () => {
     ['profiles'],
     ['owl'],
     ['owl', 'import', 'ontology.ttl'],
+    ['shacl', 'import', 'shapes.ttl'],
     ['import', 'model.yaml'],
     ['skills-generate'],
+    ['validate'],
+    ['test'],
+    ['profile'],
+    ['bind'],
+    ['glossary', 'push'],
     ['profiles', '--help'],
     ['--help', 'profiles'],
     ['owl', '--help'],
+    ['shacl', '--help'],
     ['import', '--help'],
     ['skills-generate', '--help'],
+    ['validate', '--help'],
+    ['test', '--help'],
+    ['profile', '--help'],
+    ['bind', '--help'],
+    ['glossary', '--help'],
   ]) {
     test(`rejects unknown gated command: kcmd ${args.join(' ')}`, () => {
       const res = runGated(args);
@@ -140,6 +152,9 @@ describe('gated kcmd CLI (--define __KCMD_ENABLE_SEMANTIC__=false)', () => {
     ['push', '--no-deployment'],
     ['push', '--print'],
     ['push', '--skip-source-check'],
+    ['push', '--no-metric-graphs'],
+    ['push', '--strict-profile'],
+    ['push', '--max-bytes-billed', '1000000'],
     ['push', '--profile', 'prod'],
     ['push', '--no-profile'],
     ['push', '--force-remove'],

@@ -46,9 +46,12 @@ Knowledge Catalog.
 | `--deployment <names>` | Deploy only these entries of the model's `deployments:` list, comma-separated or repeated, in the order given. Push still runs the local checks of every deployment. The checks that read a deployment's store run only for these. Push still publishes the model to Knowledge Catalog first. |
 | `--no-deployment` | Publish the model to Knowledge Catalog and deploy no graph, after the validation phase below. That phase still runs the local checks of every deployment, and none of the checks that read a deployment's store. Push refuses it with `--deployment`, in either order. |
 | `--skip-source-check` | Skip the source check, which looks up the Knowledge Catalog entry of each BigQuery, BigLake, Spanner and AlloyDB table a source names and checks that each profile's BigQuery and BigLake tables share a location. See [Validation](#validation). Push prints a line saying it skips the check. It still reads the dialect of each Cloud SQL, Spanner and third-party table. |
+| `--no-metric-graphs` | Deploy each BigQuery graph alone, without the `GRAPH_EXPAND` metric graphs and fallback metric views deployed next to it by default (proposed; see [Metric graphs for `GRAPH_EXPAND`](#metric-graphs-for-graph_expand-proposed)). The main graph is the same either way. |
 | `--validate-only` | Run every check push runs and report pass/fail, but write nothing. It reads the destination entry group as push does before its first write. With `--print`, its plan lists the model's entries and links, the entries and links push would remove, and the links push would delete and create again. Under `--force-remove`, the plan also lists each other model's entries and links, which push would delete. Without `--print`, it prints one line with how many entries and links push would remove, when there are any. `--dry-run` is the same. |
 | `--print` | Print each destination's generated artifact (BigQuery or Spanner Graph SQL DDL, Knowledge Catalog entry plan). Combine with `--validate-only` to preview without deploying. |
 | `--force-remove` | Delete models in the entry group that this push no longer includes (see [Updating and removing models](README.md#updating-and-removing-models)). |
+| `--strict-profile` | Proposed. Before each BigQuery graph deploy (and under `--validate-only`), profile the bound data as [`kcmd profile`](#profile) does using the deployment's project and dataset location, and stop when any profile query errors or the data contradicts any statement. Unverified statements without query errors never block. A Spanner graph is not profiled. See [Gating a push](profiling.md#gating-a-push-proposed). |
+| `--max-bytes-billed <bytes>` | Cap BigQuery `maximumBytesBilled` for profile-gate queries and post-deploy constraint-rate measurement queries (positive integer in bytes). |
 
 Push runs in two phases:
 1. **Validation phase:** Writes nothing. It checks every source of every
@@ -462,6 +465,214 @@ rarely what was meant. Two models in one scope whose names normalize to one
 skill name are refused rather than one overwriting the other. See
 [Generating an Agent Skill](skills.md).
 
+### validate
+
+```bash
+kcmd validate --target bigquery [--profile bigquery] [--location US] [--max-bytes-billed <bytes>]
+```
+
+Checks the data the selected binding profile binds against the model's
+constraints. Every constraint imported from SHACL or OWL (recognized by its
+`(From SHACL: …)` / `(From OWL: …)` provenance note) becomes one
+violation-count query (`violations`, `total`) and one examples query over the
+bound BigQuery tables; the model's primary keys, unique keys and foreign keys add
+structural checks. A constraint with no deterministic form — a hand-written
+judgment, a rule on an unbound field — is listed in one warning with the
+reason, never guessed at.
+
+The queries are always written to `--out` as `<model>.validation.sql` and a
+JSON manifest `<model>.validation.json`. Unless `--sql-only` is given (or there
+are no credentials), each query is then dry-run, run, and a table of
+constraint / violations / total / status (`pass`, `fail`, `error`) is printed
+and saved as `<model>.results.json`. The exit code is 1 only when a check could
+not run; violations are a report about the data, not a command failure.
+
+| Flag | Effect |
+|------|--------|
+| `--target <target>` | Required. Only `bigquery`. |
+| `--profile [name]` | Check the tables this binding profile binds. Defaults to the model's inline `default` bindings. Refused when the profile runs against a Spanner or AlloyDB store; a profile file's store comes from the deployments that name it (see [Binding profiles](profiles.md)). |
+| `--out <dir>` | Where the `.sql`, manifest and results are written. Defaults to `validation`. |
+| `--sql-only` | Write the queries and manifest; run nothing. |
+| `--examples <n>` | Violating keys sampled per failing check. Default 5; `0` skips the examples queries. |
+| `--location <location>` | BigQuery processing location for the query jobs. |
+| `--max-bytes-billed <bytes>` | Cap BigQuery `maximumBytesBilled` for each validation query job (positive integer in bytes). |
+| `--publish` | Write the results to Knowledge Catalog as a `semantic-constraint-results` aspect on each checked entity's entry (the entries `kcmd push` publishes). Not combinable with `--sql-only`. |
+| `--no-structural` | Check only the constraints, not keys and foreign keys. |
+
+The results are never used as filters: no graph, query, skill or action guard
+reads them. See [Validating constraints against BigQuery](validation.md).
+
+### test (proposed)
+
+```bash
+kcmd test --target bigquery [--profile bigquery] [--location US] [--out contract-tests] [--max-bytes-billed <bytes>]
+```
+
+Runs contract tests generated from the model against the deployed BigQuery
+graph, read-only, and reports pass / fail. `validate` measures the data; `test`
+checks that the graph does what the model says:
+
+- **`defined-membership`**: for each defined entity, the base rows where the
+  graph property `is<Class>` holds are exactly the rows its definition selects.
+- **`transitive-closure`**: for each relationship the model marks transitive, a
+  quantified path `-[:p]->{1,k}` returns exactly the pairs a recursive SQL
+  closure (with cycle-prevention visited tracking) returns. The closure runs
+  over the join columns of every edge labelled `p`: the relationship's own edges
+  and those of each sub-relationship. An abstract relationship is therefore
+  tested too.
+- **`validation-query`**: every query `validate` plans for the model executes.
+
+The tests are written to `--out` as `<model>.contract.sql` and the manifest
+`<model>.contract.json`; a run adds `<model>.contract-results.json`. Every
+statement is a query, so a run creates and modifies nothing. An element a
+generator cannot test is listed with the reason. A graph test that BigQuery
+refuses for lack of an Enterprise reservation is reported `skipped` (`needs
+Enterprise reservation`), not failed. The exit code is 1 when a test fails or
+errors.
+
+| Flag | Effect |
+|------|--------|
+| `--target <target>` | Required. Only `bigquery`. |
+| `--profile [name]` | Test the graph and tables this binding profile binds. Defaults to the model's inline `default` bindings. Refused when the profile runs against a Spanner or AlloyDB store, as for `validate`. |
+| `--out <dir>` | Where the `.sql`, manifest and results are written. Defaults to `contract-tests`. |
+| `--sql-only` | Write the tests and the manifest; run nothing (also the behaviour without credentials). |
+| `--location <location>` | BigQuery processing location for the query jobs. |
+| `--max-bytes-billed <bytes>` | Cap BigQuery `maximumBytesBilled` for each contract test query job (positive integer in bytes). |
+| `--path-bound <k>` | The `k` of the quantified paths the `transitive-closure` tests compare. Default 10. |
+
+See [Contract tests](validation.md#contract-tests-kcmd-test-proposed).
+
+### profile
+
+```bash
+kcmd profile [--profile bigquery] [--location US] [--max-bytes-billed <bytes>] [--strict] [--publish [--dry-run]]
+```
+
+Proposed. Checks the model's claims against the data the selected binding
+profile binds, and reports each claim as a statement that is `verified`,
+`unverified` or `contradicted`, with its evidence. The claims are:
+- keys identify rows;
+- direct foreign-key relationships are many-to-one (or one-to-one) and reach a
+  row;
+- `sh:in` fields take only the declared values;
+- a `unit`'s magnitudes agree across the model's fields;
+- numeric series keep one scale over time, unless a `Regime:` note declares
+  the change;
+- required fields are set.
+
+Each statement comes from one read-only query over the bound BigQuery tables.
+A claim that cannot be queried, such as one on an unbound field, is listed
+with the reason.
+
+The queries are always written to `--out` as `profile.sql`. Unless
+`--sql-only` is given, or there are no credentials, they are then run. A table
+is printed for each model, and `profile.json` and `profile.md` are written.
+
+The exit code is 1 when a query could not run or publishing failed, and also,
+with `--strict`, when any statement is contradicted. Otherwise it is 0: the
+statuses are a report about the data.
+
+| Flag | Effect |
+|------|--------|
+| `--target <target>` | Only `bigquery`, the default. |
+| `--profile [name]` | Profile the tables this binding profile binds. Defaults to the model's inline `default` bindings. Refused when the profile runs against a Spanner or AlloyDB store, as for `validate`. |
+| `--out <dir>` | Where `profile.sql`, `profile.json` and `profile.md` are written. Defaults to `profiling`. |
+| `--sql-only` | Write `profile.sql`; run nothing. This is also what happens without credentials. |
+| `--location <location>` | BigQuery processing location for the query jobs. |
+| `--project <project>` | Project the query jobs run and bill in. Defaults to the gcloud project. |
+| `--max-bytes-billed <bytes>` | Cap BigQuery `maximumBytesBilled` for each profile query job (positive integer in bytes). |
+| `--label <key:value>` | Label every query job. Repeatable. Keys and values use lowercase letters, digits, `_` and `-`. |
+| `--strict` | Exit 1 when the data contradicts any statement. |
+| `--publish` | Write the statements to Knowledge Catalog as a `semantic-profile-results` aspect on each profiled entity's entry (the entries `kcmd push` publishes). Not combinable with `--sql-only`. |
+| `--dry-run` | With `--publish`: print the Knowledge Catalog requests; send nothing. |
+| `--examples <n>` | Offending values to list for each statement: repeated keys, orphaned foreign keys, values outside a declared set. Default 5; `0` lists none. |
+| `--magnitude-orders <x>` | Units: how many orders of magnitude a field's median may sit from the median of the other fields with its unit and scale before it is flagged. Default 2. |
+| `--window-months <n>` | Scale over time: the window length in months. Default 3. |
+| `--shift-factor <x>` | Scale over time: the ratio between neighbouring windows' medians that counts as a break. Must be greater than 1. Default 50. |
+| `--min-window-rows <n>` | Scale over time: the non-zero values a window needs before it is compared. Default 30. |
+
+Like `validate`'s results, the statuses are never used as filters. See
+[Profiling the data against BigQuery](profiling.md).
+
+### glossary push
+
+```bash
+kcmd glossary push [--dry-run] [--prune-glossary] [--profile <name>]
+```
+
+Publishes each model's `glossary:` block as a Knowledge Catalog Business
+Glossary: the glossary, its categories and terms, `related` entry links between
+terms, and `definition` entry links from the BigQuery tables / columns (and the
+semantic entity / metric entries) the terms define. Idempotent (409 → PATCH);
+run it after `kcmd push`. `kcmd push` does not publish the glossary. See
+[Business glossary](glossary.md).
+
+| Flag | Effect |
+|------|--------|
+| `--dry-run` | Print every REST request (path, query, body) and the skipped links; send nothing. |
+| `--prune-glossary` | Delete the terms and categories labelled `kcmd-model: <model>` that the spec does not declare. |
+| `--profile [name]` | Resolve table / column bindings through this binding profile. |
+| `--project <project>` | Project that owns the glossary. Defaults to the `catalog.yaml` source project. |
+| `--location <location>` | Glossary location. Defaults to `global`. |
+| `--no-semantic-links` | Link only the BigQuery tables, not the semantic entries. |
+
+### owl import
+
+```bash
+kcmd owl import <file.ttl> [<file.ttl> ...]
+```
+
+Converts a Turtle OWL ontology into one semantic-model document (see
+[Importing an OWL ontology](owl-import.md)). Several files are the modules of
+**one** ontology: they are merged (an RDF merge — cross-file `rdfs:subClassOf`,
+`rdfs:domain` and `rdfs:range` references resolve) into a single model. An
+`owl:imports` in any of them is followed to a **local** file only: one already
+given on the command line, or a `.ttl` file inside the importing file's own
+directory named after the imported IRI's last segment (`…/ontology/core` →
+`core.ttl`, with path traversal, symlinks outside the directory, and `file:`
+URIs rejected) whose own `owl:Ontology` IRI matches. An import that resolves to
+no such file is warned and skipped — nothing is fetched over the network. The
+first file's ontology header describes the model.
+
+| Flag | Effect |
+|------|--------|
+| `--name <model>` | Name the model. Defaults to the first file's stem (`sales.owl.ttl` → `sales`). |
+| `--out <path>` | Write the document to this path instead of the semantic-model layout dir. |
+| `--compact` | Emit the compact flow YAML layout instead of the default block layout. |
+| `--prune-unbound [binding]` | Proposed. Keep only the entities the binding gives a `source`, their ancestors, the tableless vocabularies they reference, and the defined entities over them; remove the rest with the relationships, metrics, constraints and glossary links that refer to them, and print what was removed. The value is a binding profile (`<model>.profile.<name>.yaml`) or a model document with inline bindings; the bare flag reads the model's `<model>.profile.<name>.yaml` files in the scope's layout, else the ones beside `--out`. Fails, writing nothing, when the binding binds no entity. See [Pruning to what is bound](owl-import.md#5-pruning-to-what-is-bound-proposed). |
+| `--coverage <path>` | Proposed. Write the coverage report here instead of to `coverage.json` beside the written model. |
+| `--no-coverage` | Proposed. Print no coverage summary and write no coverage report. |
+
+Every import prints a coverage summary: each construct it read, counted as
+`compiled`, `hinted` or `dropped`. It writes the full report, with the reason
+for each hint and drop, to `coverage.json` (see [Coverage
+report](owl-import.md#6-coverage-report-proposed)).
+
+### shacl import
+
+```bash
+kcmd shacl import <shapes.ttl> [<shapes.ttl> ...] (--into <model.yaml> | --model <name>)
+```
+
+Adds the rules a SHACL shapes graph states to an existing model as native
+constraints, editing the document in place; re-importing replaces the
+constraints generated earlier from the same shapes (see [Importing SHACL shapes
+as constraints](shacl-import.md)).
+
+| Flag | Effect |
+|------|--------|
+| `--into <model.yaml>` | The model document to add the constraints to. Defaults to the `--model` model in the semantic-model layout. |
+| `--model <name>` | The model receiving the constraints. Required without `--into`; with `--into` it confirms the document's model (a document declares one model, and the load refuses a document that declares two). |
+| `--out <path>` | Write the updated document here instead of back to its source. |
+| `--coverage <path>` | Proposed. Write the coverage report here instead of to `coverage.json` beside the written document. |
+| `--no-coverage` | Proposed. Print no coverage summary and write no coverage report. |
+
+Like `owl import`, every import prints a coverage summary and writes
+`coverage.json`, listing each shape and constraint component with its outcome
+(see [Coverage report](shacl-import.md#3-coverage-report-proposed)). When the
+SHACL import writes the model the OWL import wrote, both reports of that model
+sit side by side in one file.
+
 ## What gets created in BigQuery
 
 `push` executes a single `CREATE OR REPLACE PROPERTY GRAPH` per deployment
@@ -471,12 +682,18 @@ becomes one part of that graph:
 | Model element | BigQuery construct | Notes |
 |---|---|---|
 | Model | `PROPERTY GRAPH` | named by the deployment-target URI |
-| Entity | `NODE TABLE` | backed by the entity's `source` table, keyed by its primary key. The node table lists the entity's bound fields and its measures, and one with neither is written with `NO PROPERTIES`. A measure over a field that reads another column also adds that column as a property, and a measure over other SQL adds a property named `<metric>_input`. A column whose name another property in the graph already has goes through a `<metric>_input` property too. |
+| Entity | a node view + `NODE TABLE` | the node table reads the concrete leaf entity's generated node view (see [Node views](#node-views-hydration)), keyed by its primary key; with `mode: direct` it reads the `source` table itself. The node table lists the entity's bound fields and its measures, and one with neither is written with `NO PROPERTIES`. A measure over a field that reads another column also adds that column as a property, and a measure over other SQL adds a property named `<metric>_input`. A column whose name another property in the graph already has goes through a `<metric>_input` property too. |
 | Relationship | `EDGE TABLE` | connects the two entities' node tables; a relationship declares no fields of its own, so it is written with `NO PROPERTIES` and exposes none of its table's columns |
+| Relationship `inverse` | a second `EDGE TABLE` over the same backing table | `SOURCE`/`DESTINATION` swapped, labeled with the inverse name (see [Relationship inverses](#relationship-inverses-inverse)) |
 | Metric | `MEASURE` on a node table | must resolve to a single entity and read every field inside `SUM`, `AVG`, `COUNT`, `MIN` or `MAX`, each over one operand; BigQuery's built-in scalar SQL may combine them, as in `SUM(orders.amount) / COUNT(orders.order_id)`, but a user-defined function may not, and one inside an aggregate must be written with its project (otherwise the push is rejected; see [Validation](#validation)) |
 | Entity `extends` | extra `LABEL` clauses on the subclass node table | the subclass also matches its supertypes; the supertypes' fields flatten down; a supertype forms no node table of its own (see [Class hierarchies](#class-hierarchies-extends--labels)) |
+| Relationship `extends` / `abstract` | extra `LABEL … NO PROPERTIES` clauses on the sub-relationship's edge table; no edge table for an abstract relationship | a match on the parent label spans every descendant edge table (see [Relationship hierarchies](#relationship-hierarchies)) |
 | Action | *nothing* | an action reaches Knowledge Catalog only (see below); the BigQuery push deploys none and warns once |
-| Constraint | *nothing* | a constraint reaches Knowledge Catalog only (see below); the BigQuery push deploys none and warns once |
+| Constraint | *no graph construct* | a constraint is published to Knowledge Catalog (see below); a node view under `hydration.constraints: enforce` applies it to the rows it serves (see [Node views](#node-views-hydration)) |
+
+Next to that graph, a push also deploys the model's metrics as small
+`GRAPH_EXPAND`-ready metric graphs, plus a view for any metric none can hold
+(proposed; see [Metric graphs for `GRAPH_EXPAND`](#metric-graphs-for-graph_expand-proposed)).
 
 A graph with more than one node table needs an edge table. BigQuery creates
 the graph without one, and then `GRAPH_EXPAND` and
@@ -487,13 +704,168 @@ table, and still deploys it.
 
 `push` reads the target dataset's location (`bigquery.datasets.get`) so the
 statement runs in the right region; without that permission it falls back to
-BigQuery's own location inference and warns. Under `--validate-only` no graph
-DDL is executed and nothing is written (the live source-table checks still run —
-see [Validation](#validation)); add `--print` to see the generated DDL.
+BigQuery's own location inference and warns. Under `--validate-only` (or
+`--dry-run`) no graph DDL is executed and nothing is written (the live
+source-table checks still run — see [Validation](#validation)); the node views
+a push would create are listed under `Node views (dry run; nothing created):`,
+and `--print` shows every statement's DDL in deploy order.
+
+Statements run one at a time, in this order, each `CREATE OR REPLACE`: node
+views; vocabulary views; edge views (resolved foreign keys, vocabulary edges,
+derived relationships); the graph; the metric graphs; the metric views. A
+failing statement stops the push and names what it was creating — for a node
+view, the view and its entity — and what earlier statements already deployed
+(nothing is rolled back). Knowledge Catalog is written first; after the graph
+deploys, push reconciles `@bigquery` binding links and measured constraint-rate
+descriptions.
+
+**How a metric becomes a `MEASURE`.** A graph measure aggregates a node
+property, so the aggregate's operand is exposed as one first. An operand that
+is a single field aggregates that field's property directly
+(`MEASURE(SUM(amount))`), even when a profile bound the field to a differently
+named column. Any other operand is added as a derived property,
+`<expr> AS <metric>_input`, and the measure aggregates that. A property
+expression is evaluated against the table's physical columns, not the other
+properties, so each field named in a compound operand is first replaced by the
+column (or SQL) it is bound to, parenthesized when it is not a bare column:
+`SUM(Opportunity.totalContractValue * Opportunity.probabilityOfWin)` under a
+profile that binds `total_contract_value` and `probability_of_win` becomes
+`total_contract_value * probability_of_win AS weighted_pipeline_input`. String
+literals, function names, and qualified names are left untouched. Two metrics
+whose operands resolve to the same SQL share one derived property. (Through a
+node view, the column a field is bound to is its view column,
+`snake_case(<field>)`.)
+
+**Measure names.** A measure is named like its metric, so a reader selects
+`AGG(<NodeTable>_<metric>)`, with one exception. When the metric's name is also
+a column of the node table's backing table, the measure is named
+`<metric>__measure`. That happens, for example, with a metric `won_amount =
+SUM(Opportunity.wonAmount)` read through a node view whose column is
+`won_amount`. BigQuery accepts a measure named like a backing column, but then
+fails every query on the graph, GQL and `GRAPH_EXPAND` alike, with an internal
+error. Push warns once per renamed metric, and the metric's `Query:` paragraph
+in Knowledge Catalog always names the measure as deployed.
 
 For which of your descriptive metadata (`description`, `ai_context`, field
 labels, …) lands in the graph and which is dropped, see
 [What push and pull preserve](fidelity.md#to-bigquery).
+
+### Node views (hydration)
+
+A property graph is a schema over tables, and BigQuery does not enforce a node
+table's `KEY`: a key the source repeats silently doubles every match and
+measure through it. So by default a push reads each bound concrete leaf entity
+through a view it generates in the graph's dataset, named
+`snake_case(<entity>)`, with:
+
+- **columns** — the entity's modeled fields only, each named
+  `snake_case(<field>)` and computed from the field's binding (a column the
+  model does not declare is not exposed);
+- **rows** — what the entity's binding `hydration` rules make of the source:
+  one row per key (`grain`), rescaled values (`normalize`), foreign keys
+  rewritten to the destination's key (`resolve`), or, for an entity with no
+  table, the distinct foreign keys of a relationship (`derive_from`). See
+  [Hydration](profiles.md#hydration--reshaping-a-table-into-the-entity) for the
+  rules and the SQL each compiles to;
+- **constraints** — under `constraints: enforce`, the model's constraints
+  applied to those rows: a `reject` rule's failing value withheld (NULL) or,
+  for a required field or the key, the row left out; `reject` allowed-set values
+  on `String` fields served in the member's spelling; and a `_warnings` column
+  (`ARRAY<STRING>`) naming every rule the row breaks. See
+  [Enforcing constraints at consumption time](validation.md#enforcing-constraints-at-consumption-time);
+- **description** — the entity's description, its key, a one-line summary of
+  the rules applied (and of the constraints it enforces), and its source.
+
+The graph, its edges (a foreign key is read from its entity's view), vocabulary
+and derived edges, measures, and metric graphs all read the views, so every
+governed read inherits the hydration and the enforced constraints; the
+`_warnings` column is read through the view itself (it is not a node
+property). An abstract, non-leaf supertype, defined, or vocabulary entity gets
+none (a vocabulary keeps its `vocab_*` view), nor does one with `mode: direct`,
+or one whose view would replace a table the model binds (warned). The views need
+`bigquery.tables.create` / `bigquery.tables.update` on the graph's dataset, as
+the graph does.
+
+### Metric graphs for `GRAPH_EXPAND` (proposed)
+
+> [!NOTE]
+> A proposed kcmd enhancement. It changes what a push deploys, not the model
+> spec; `--no-metric-graphs` turns it off.
+
+`GRAPH_EXPAND` reads a graph's measures without an Enterprise reservation, but
+only from a tree: at most 10 node tables, one root, every other node reached by
+exactly one path. A main graph rarely is one. So after each BigQuery graph, in
+the same project, dataset and location, `push` creates:
+
+| Statement | Name | One per |
+|---|---|---|
+| `CREATE OR REPLACE PROPERTY GRAPH` | `<graph>__<fact_in_snake_case>_metrics` | fact entity (the entity a metric aggregates), unless the main graph already serves `GRAPH_EXPAND` for every metric of that fact |
+| `CREATE OR REPLACE VIEW` | `<graph>__<fact_in_snake_case>_metrics_view` | fact entity with a metric no metric graph can hold |
+
+The statements run in that order: the main graph, its metric graphs, then its
+views. A metric graph is a tree rooted at the fact. It reaches the entities the
+fact's metrics read, then further many-to-one dimensions breadth-first, up to
+10 node tables. It carries only that fact's metrics, a composite metric as one
+`MEASURE` per aggregate. A view has one row per fact record, with columns named
+`<Entity>_<field>`. The main graph is the same with or without them. The rules
+are in
+[What push and pull preserve](fidelity.md#metric-graphs-for-graph_expand-proposed).
+
+The push prints the plan, one line per metric graph and view. A dry run prints
+it too, headed `Metric graphs (dry run; nothing created):`, and `--print` adds
+each statement's DDL after the main graph's:
+
+```text
+Metric graphs:
+  [retail -> g] metric graph p.d.g__customer_metrics: root Customer, 2 node table(s) (Region via inRegion), labels Party; metrics customer_count
+  [retail -> g] metric graph p.d.g__sale_metrics: root Sale, 5 node table(s) (Product via ofProduct, Customer via soldTo, Category via inCategory, Region via inRegion), labels Party; metrics avg_price, revenue, units, win_rate; left out: purchases (inverse of soldTo)
+  [retail -> g] metric graph p.d.g__sale_return_metrics: root SaleReturn, 6 node table(s) (Sale via returnOf, Product via ofProduct, Customer via soldTo, Category via inCategory, Region via inRegion), labels Party; metrics refund_total; left out: purchases (inverse of soldTo), returns (inverse of returnOf)
+  [retail -> g] metric view p.d.g__sale_metrics_view: one row per Sale, 18 column(s); metrics amount_stddev
+Deployed 4 BigQuery Graph(s) and 1 metric view(s).
+```
+
+Each metric that falls back to a view, or gets neither a graph nor a view, is
+also a warning:
+
+```text
+Warning: [retail -> g] metric 'amount_stddev' cannot be a graph MEASURE (STDDEV cannot be a MEASURE (a measure is one of SUM, AVG, COUNT, MIN, MAX)); it falls back to the SQL view p.d.g__sale_metrics_view
+```
+
+A failing statement stops the push with
+`Failed to deploy metric graph '<name>': <error>` or
+`Failed to create metric view '<name>': <error>`, followed by how many graphs
+and views this run had already replaced: `CREATE OR REPLACE` is not rolled
+back.
+
+Metric graphs and views are derived, not authored: Knowledge Catalog does not
+record them and `pull` does not read them. A push replaces them but never drops
+one, so a metric graph or view whose fact has no metrics left stays until you
+drop it.
+
+### Only modeled properties are exposed
+
+Every node and edge table lists exactly the properties the model declares, and
+one with nothing to list says `NO PROPERTIES`. The push never leaves the
+properties clause out: a label without one defaults to `PROPERTIES ARE ALL
+COLUMNS`, which would expose every column of the backing table — modeled or
+not — on the element. That matters most for a relationship. A foreign-key edge
+is backed by its source entity's table, whose columns are that node's
+properties, not the edge's, so the edge is emitted as:
+
+```sql
+`proj.ds.opportunity` AS hasBuyer
+  KEY(opportunity_id)
+  SOURCE KEY(opportunity_id) REFERENCES Opportunity(opportunity_id)
+  DESTINATION KEY(client_id) REFERENCES Client(client_id)
+  OPTIONS(description="…")
+  NO PROPERTIES
+```
+
+Left to ALL COLUMNS, a physical column such as `won_amount` would appear on the
+edge and collide with a metric of the same name on a node (BigQuery rejects it:
+"Property 'won_amount' is defined as MEASURE, but there are other declarations
+with the same name"). The same rule covers a node that declares only its key
+and an M:N junction edge with no fields of its own. (Verified live.)
 
 ### Reading metrics with `GRAPH_EXPAND`
 
@@ -616,9 +988,12 @@ The boundaries:
   exact node table it was declared on, and each subclass keeps its own `KEY` (a
   node table is identified by its own grain, never its supertype's). A
   supertype has no node table, so an edge declared on one has no node to attach
-  to, and push rejects a relationship that connects an abstract entity or one
-  that another entity extends. Declare such an edge on each concrete leaf, for
-  example `Customer —livesIn→ City`.
+  to, and push rejects a concrete relationship that connects an abstract entity
+  or one that another non-defined entity extends (a defined entity compiles to a
+  boolean property on its base and does not count). Declare such an edge on each
+  concrete leaf, for example `Customer —livesIn→ City`. An abstract relationship
+  deploys no edge table, so its ends may be supertypes (see [Relationship
+  hierarchies](#relationship-hierarchies)).
 - **The subclass's `source` must physically expose every inherited column.** The
   flattened `name` above is read from `proj.ds.customer`, so that table (or a view
   over it) must include the column that `Customer`'s `name` field binds. A
@@ -631,8 +1006,8 @@ The boundaries:
   secondary `LABEL` a supertype produces). So a supertype's own `description`
   and `ai_context` are dropped from its label (with a warning). For the same
   reason push rejects a metric that belongs to an abstract entity or to one that
-  another entity extends. Attach metrics to a leaf class instead. Subclass and
-  leaf labels are unaffected.
+  another non-defined entity extends. Attach metrics to a leaf class instead.
+  Subclass and leaf labels are unaffected.
 - **Each leaf renders every property from its own binding.** A supertype has
   no node table, so there is no supertype definition to agree with. A subtype
   that binds an inherited field to its own column, as `name` is bound above, has
@@ -677,6 +1052,97 @@ column, and these shapes deploy on both BigQuery Graph and Spanner Graph
 (verified live for a diamond and for a three-level hierarchy with several
 concrete leaves).
 
+### Relationship hierarchies
+
+A relationship may `extends: [Rel, …]` other relationships, and a relationship
+may be `abstract: true` (both `/google` extensions; see [Relationship
+inheritance](inheritance.md#relationship-inheritance)). Edge labels are resolved
+like node labels:
+
+- **An abstract relationship emits no `EDGE TABLE`.** It keeps `from`/`to` but
+  must not declare `from_columns`/`to_columns` (the loader rejects it), and push
+  does not require join columns of it. One that nothing extends is warned.
+- **Ends.** An abstract relationship's `from` and `to` may be abstract entities
+  or supertypes: it binds no join, and the leaf rule exempts it. A concrete
+  relationship, a sub-relationship included, connects concrete leaves only (see
+  [Class hierarchies](#class-hierarchies-extends--labels)).
+- **A concrete edge in a hierarchy** is emitted as `DEFAULT LABEL`, then its
+  `OPTIONS` (BigQuery), then its properties clause (`NO PROPERTIES` for a
+  foreign-key edge), then `LABEL <ancestor> NO
+  PROPERTIES` for every transitive ancestor, nearest first, de-duplicated.
+  Ancestor labels carry no properties, so edge tables over different source
+  tables share the label without agreeing on columns — `MATCH
+  ()-[:Ancestor]->()` spans all of them.
+- **A concrete relationship that others extend** is emitted with `DEFAULT
+  LABEL` and `NO PROPERTIES`, the only property signature compatible with its
+  children's; its `OPTIONS` are dropped with a warning (BigQuery rejects
+  `OPTIONS` on a label that other tables also define). An edge present in its
+  table and a child's table is matched twice under its label.
+- **Edges outside any hierarchy are unchanged** — no `LABEL` clause.
+- **The loader warns** on a dangling parent, a cyclic `extends` chain, and a
+  child whose `from`/`to` is neither the parent's end nor a subtype of it (per
+  entity `extends`). Push rejects a dangling parent.
+- **Knowledge Catalog.** Every relationship (other than a many-to-many
+  association) has its own `semantic-relationship` entry, abstract parents
+  included. A child relationship appends `Specializes: <parent>, ….` to its
+  entry description, and `pull` strips that line back into `extends`.
+
+### Relationship inverses (`inverse`)
+
+A relationship is directed, but a question often reads it the other way — "the
+opportunities of this client" over `hasBuyer` (Opportunity → Client). Name that
+reading with `inverse:` (`/google` profile) rather than declaring a second
+relationship; it is the native home of OWL `owl:inverseOf` (see [Inverse
+properties](owl-import.md#inverse-properties-owlinverseof)):
+
+```yaml
+relationships:
+  - name: hasBuyer
+    from: Opportunity
+    to: Client
+    from_columns: [client_id]
+    to_columns: [client_id]
+    inverse: hasOpportunity      # Client -[hasOpportunity]-> Opportunity
+```
+
+The push emits the inverse as a **second edge table over the same backing
+table**, with `SOURCE` and `DESTINATION` swapped and the inverse name as its
+label. There is one set of rows and one join; only the direction label differs:
+
+```sql
+`proj.ds.opportunity` AS hasBuyer
+  KEY(opportunity_id)
+  SOURCE KEY(opportunity_id) REFERENCES Opportunity(opportunity_id)
+  DESTINATION KEY(client_id) REFERENCES Client(client_id)
+  NO PROPERTIES,
+`proj.ds.opportunity` AS hasOpportunity
+  KEY(opportunity_id)
+  SOURCE KEY(client_id) REFERENCES Client(client_id)
+  DESTINATION KEY(opportunity_id) REFERENCES Opportunity(opportunity_id)
+  NO PROPERTIES
+```
+
+so both `MATCH (o)-[:hasBuyer]->(c)` and `MATCH (c)-[:hasOpportunity]->(o)`
+resolve. (BigQuery accepts two edge tables over one backing table — the DDL
+above deploys, verified live.) The rules:
+
+- **One name, no second definition.** The inverse carries no columns,
+  description, or synonyms of its own; the relationship's `OPTIONS` stay on the
+  forward label only, and an M:N inverse shares the junction's properties.
+- **Unique across the graph.** The inverse becomes an element alias, so it must
+  differ (case-insensitively) from every entity, relationship, and other
+  inverse name, and from its own relationship's name; the loader rejects a
+  clash. An IR that reaches the push some other way (a Knowledge Catalog pull)
+  has the clashing inverse omitted with a warning instead.
+- **Spanner Graph** emits the same pair of edge tables.
+- **Hierarchies.** The reversed edge carries only its own label: the
+  relationship's ancestor labels name the forward direction, so they are not
+  repeated on it. An abstract relationship emits no edge table, so its
+  `inverse` is not emitted either (warned).
+- **Knowledge Catalog** appends an `Inverse: <name>.` trailer to the
+  `semantic-relationship` entry's description, and `pull` strips it back into
+  `inverse:` (a description that ends that way is read as an inverse).
+
 ## What gets created in Spanner
 
 When the deployment target is a Spanner graph, `push` executes the same
@@ -688,6 +1154,7 @@ differs from BigQuery Graph in five ways:
 | Model | `PROPERTY GRAPH` | named by the target's `graphs/<g>` segment, **bare** (no backticked `project.dataset.` prefix) |
 | Entity | `NODE TABLE` | backed by the table the entity's `source` names after `tables/`, in the target database. `…/tables/Orders` gives `Orders`, and `…/tables/ops.stations` gives `ops.stations`, a table in schema `ops`. Keyed by the entity's primary key; Spanner rejects the graph unless the table's primary key or a unique index covers that key. Before anything is written, push refuses a key whose columns hold neither the table's primary key nor the columns of a unique index. The node table lists the entity's bound fields, and one with none is written with `NO PROPERTIES`. |
 | Relationship | `EDGE TABLE` | connects the two entities' node tables; a relationship declares no fields of its own, so it is written with `NO PROPERTIES` and exposes none of its table's columns |
+| Relationship `inverse` | a second `EDGE TABLE` over the same table | `SOURCE`/`DESTINATION` swapped, as on BigQuery (see [Relationship inverses](#relationship-inverses-inverse)) |
 | Metric | — dropped | Spanner has no `MEASURE`, so a Spanner deployment uses a profile that excludes every metric, and push rejects one that leaves a metric available |
 | Entity `extends` | extra `LABEL` clauses on the subclass node table | same label-and-flatten handling as BigQuery (see [Class hierarchies](#class-hierarchies-extends--labels)) |
 
@@ -736,7 +1203,8 @@ Each element of your model maps to one catalog resource. Every resource type
 below except `semantic-action` and `semantic-constraint`
 is a built-in system type under `dataplex-types/global` — push references them,
 it never creates them. Those two are custom, and `kcmd init --semantic-model`
-creates them in your own project at `global`; push still writes only entries.
+creates them in your own project at `global`; push still writes only entries
+and links.
 
 > Set `KC_TYPE_PROJECT` to read these system types from another project, and
 > `DATAPLEX_ENDPOINT` to target a non-prod Dataplex host; both default to
@@ -750,6 +1218,7 @@ creates them in your own project at `global`; push still writes only entries.
 | Relationship | `semantic-relationship` | entry | `<model>/relationships/<relationship>` |
 | Each ordered pair of related entities | `semantic-link` | entry link between the two entity entries | `semantic-link-` and a hash |
 | Each relationship's two entities, and each parent in `extends` | built-in `reference` | entry link | `semantic-relationship-` or `semantic-extends-` and a hash |
+| Grounding (bound entity → physical) | `schema-join` (type `JOIN`) to the `@bigquery` node view / table entry and graph node entry | entry links | `<model>-bind-view-<entity>`, `<model>-bind-node-<entity>` (with deployment suffix when multiple BigQuery deployments target one model) |
 | Action | `semantic-action` (custom type) | entry | `<model>.actions.<action>` |
 | Constraint | `semantic-constraint` (custom type) | entry | `<model>.constraints.<constraint>` |
 
@@ -769,6 +1238,58 @@ aspect. A relationship entry carries its endpoints and join columns in its
 model, an entity, a field, a metric or a relationship) also gets a built-in
 `guidelines` aspect holding that text. An element with `ai_context.examples`
 also gets an `overview` aspect holding them.
+
+### What an agent reads through `lookup_context`
+
+`lookup_context`, the call an agent grounds on, returns each entry's
+description and its schema. It does not return aspects or entry links. So when
+push deploys a BigQuery graph, it ends each description with how to read
+the entry:
+
+| Entry | Paragraph | Example |
+|---|---|---|
+| Model anchor | `Contents:` every metric, then every entity, by name, so an agent whose search matched nothing can pick the entries to look up. Sized to keep the description within Dataplex's 2,000 characters (`… N more`) | `Contents: metrics revenue, aov; entities Customer, Order, Product.` |
+| Bound entity | `Read through:` its node view (its table under `mode: direct`), its graph and node label | ``Read through: node view `p.d.order`; graph `p.d.shop_graph`, node Order.`` |
+| Bound entity | `Relationships:` every edge from it (`→`) and to it (`←`) with the join columns of the views both ends are read through, this entity's column first; a many-to-many edge names its junction table. Sized to keep the description within Dataplex's 2,000 characters (`… N more`), just before `Constraints:` / `Hydration:` | `Relationships: placedBy → Customer (customer_id = customer_id).` |
+| Bound entity under `hydration.constraints: enforce` | `Constraints:` the rules its node view applies (rows excluded, values withheld, flagged only), the spelling it normalizes, and the relationship rules it reports, each with how often it breaks over the hydrated rows (push measures it after the deploy and patches only `entry_source.description`, leaving all aspects untouched); every broken rule is named in the view's `_warnings` column. At most 800 characters: the rules no row breaks fold into a count first. Just before `Hydration:` | `Constraints: enforced in the node view after hydration; … Values withheld (served as NULL): floorPrice by DealPricing_floorPrice_lte_targetPrice (50.1%). …` |
+| Metric | `Query:` its measures composed as its expression over `GRAPH_EXPAND` of the graph that holds them (or its expression over its fallback view), last | `Query: SELECT AGG(Order_revenue) FROM GRAPH_EXPAND("p.d.shop_graph__order_metrics")` |
+
+The query runs as written; to slice it, add `WHERE` and `GROUP BY` over the
+same `GRAPH_EXPAND`'s `<NodeTable>_<field>` columns. The paragraphs are
+derived from the model and its deployment target, so `pull` drops them and the
+next push writes them again.
+
+### Binding links
+
+When the graph and the source datasets are visible, push links each bound
+entity entry to the `@bigquery` entry it is read through — its generated node
+view, or its table under `mode: direct` — and to its node in the property graph
+(`…/propertyGraphs/<graph>/nodes/<Label>`). Each is a `schema-join` of type
+`JOIN` on the entity key, described `Binding: <entity> is read through …`, so
+a reader can walk from an entity, or from a glossary term, to the physical
+asset inside the catalog. The `@bigquery` entries exist
+only once BigQuery has created the view or graph and Dataplex has indexed it,
+so a refused binding link is a warning, not a failed push; the next push writes
+it. When a model has multiple BigQuery deployments, push aggregates binding
+links across all of them before pruning stale links so sibling deployments do
+not delete each other's links.
+
+An entry link can reference only entries of its own region, and a `@bigquery`
+entry lives in its dataset's location. Binding links therefore need the model's
+entry group in the same location as the data — `scope:
+semantic-model.<project>.us.<entry_group>` for datasets in `US`. With the entry
+group anywhere else (`global` included), push writes none and says so in one
+warning.
+
+### Glossary definition links
+
+`kcmd glossary push` links each term to the BigQuery table column it names and
+to the kcmd `semantic-entity` / `semantic-metric` entry. If Dataplex refuses
+the link on the kcmd entry with HTTP 400/404, the publisher links the term to
+the matching column of the entity's node view (`Schema.<snake_case field>`; the
+whole view for an entity or a metric) instead, and reports `… linked … (node
+view fallback) instead`. An entity with no node view (`mode: direct`) keeps
+only the table link.
 
 An **action** entry carries its executor, its typed parameters, the names of the
 constraints that gate it (`guards`), and the concepts it changes (`affects`) in
@@ -1033,7 +1554,8 @@ opens. A `[` or `{` closed by the wrong kind of bracket keeps YAML's position.
   with a source restates each inherited field whose ancestor's expression reads
   a column. An
   abstract entity declares no source, key or field expression. Relationships
-  and metrics attach only to concrete leaf entities. The rules and their
+  and metrics attach only to concrete leaf entities (an abstract relationship,
+  which deploys no edge table, is exempt). The rules and their
   reasons are in [Class hierarchies](#class-hierarchies-extends--labels).
   These checks run on every push, including a `--no-deployment` push to
   Knowledge Catalog alone. *(static)*
@@ -1129,7 +1651,8 @@ opens. A `[` or `{` closed by the wrong kind of bracket keeps YAML's position.
   next to an entity it does declare. *(static)*
 * Like an action, a constraint reaches Knowledge Catalog only (BigQuery and
   Spanner graph deployments warn that constraints are not deployed to the
-  graph). Two rules are enforced at parse time:
+  graph, though a BigQuery node view still applies the constraints its binding
+  enforces). Two rules are enforced at parse time:
   `on_violation` and `severity` are each a closed vocabulary — `reject` /
   `escalate` / `warn` and `critical` / `high` / `medium` / `low` — so an
   unrecognized word is a hard load error rather than a value that publishes and
@@ -1247,6 +1770,9 @@ such a model is present), and for the validation pre-flight:
   it writes nothing
 * `bigquery.datasets.get` on the target dataset (region detection; optional —
   push degrades gracefully without it)
+* `bigquery.tables.create` and `bigquery.tables.update` on the target dataset —
+  to create or replace generated node views, vocabulary/edge views, and
+  fallback metric views (`CREATE OR REPLACE VIEW`)
 
 **Spanner** — for a Spanner-targeting model (the Spanner leg runs whenever such a
 model is present), on the database the target names:

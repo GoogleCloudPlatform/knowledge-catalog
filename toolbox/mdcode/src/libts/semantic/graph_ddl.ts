@@ -23,7 +23,8 @@
 // ./bigquery supplies the BigQuery engine, and ./spanner the Spanner engine.
 //
 
-import {AiContext, Association, Entity, Field, isFieldBound, Metric, Relationship, SemanticModel, SqlDialect,} from './ir';
+import {lowerDefinedEntities} from './defined_entities';
+import {AiContext, Association, Entity, Field, inverseEdgeNames, isFieldBound, Metric, Relationship, relationshipAncestors, SemanticModel, SqlDialect,} from './ir';
 import {resolveInheritance} from './resolve_inheritance';
 import {isColumnName, qualifiedColumns, selfReferenceMessage, withSiblingsSpliced} from './sql_expr_utils';
 import {quoteColumnIfReserved, quoteIdentifier, quoteIfReserved} from './sql_identifiers';
@@ -123,6 +124,24 @@ export interface GraphEngine {
   // binds to on this engine, or undefined when the engine has none for it.
   dialect: SqlDialect;
   fieldExpression(field: Field): string|undefined;
+
+  // Optional hooks. An engine without one gets the default each names.
+
+  // Generated views. Lowers the inheritance-resolved model onto views the
+  // engine generates next to the graph, and returns the model the graph reads
+  // (BigQuery: vocabularies and derived relationships, see bigquery.ts).
+  // Default: the graph reads the resolved model as is.
+  lowerModel?(model: SemanticModel, warnings: string[]): SemanticModel;
+
+  // The metadata clause for a node's DEFAULT LABEL (BigQuery adds the entity's
+  // grain and history extensions). Default: elementOptions(entity.description,
+  // entity.aiContext).
+  entityOptions?(entity: Entity): string|undefined;
+
+  // The warning for a model's constraints, which no graph element carries
+  // (BigQuery's names the node views that apply them). Default: they reach
+  // Knowledge Catalog only, and the engine's push deploys none of them.
+  constraintWarning?(count: number): string;
 }
 
 /**
@@ -142,6 +161,11 @@ export function generateGraphDdl(
     model: SemanticModel, engine: GraphEngine): GenerateResult {
   const warnings: string[] = [];
 
+  // A defined (virtual) entity forms no node table: it becomes the boolean
+  // membership property `is<Name>` on its base (see defined_entities.ts). A
+  // model without one is returned as-is, so its output is unchanged.
+  model = lowerDefinedEntities(model, warnings, engine.dialect);
+
   // Resolve entity-level inheritance (`extends`) before generating: this
   // flattens each subclass's inherited fields down and expands `extends` to the
   // full transitive ancestor set, so labels and property signatures can be read
@@ -152,28 +176,38 @@ export function generateGraphDdl(
   const resolved = resolveInheritance(model, undefined, {requalify: true});
   warnings.push(...resolved.warnings);
 
+  // The engine may lower the resolved model onto views it generates next to
+  // the graph (see GraphEngine.lowerModel); the graph reads the lowered model.
+  const lowered = engine.lowerModel ?
+      engine.lowerModel(resolved.model, warnings) :
+      resolved.model;
+
   // The IR requires entities/relationships/metrics, but be defensive against a
   // hand-built or partially-deserialized model rather than throwing on `.map`.
-  const entities = resolved.model.entities ?? [];
-  const relationships = resolved.model.relationships ?? [];
-  const metrics = resolved.model.metrics ?? [];
+  const entities = lowered.entities ?? [];
+  const relationships = lowered.relationships ?? [];
+  const metrics = lowered.metrics ?? [];
 
   // Knowledge Catalog is the only system an action or a constraint reaches
   // (kc_actions.ts, kc_constraints.ts), so this leg emits nothing for either.
-  // Warn once each, so an author who declared them learns where they go. A push
-  // that leaves Knowledge Catalog out warns separately that they reach nothing
-  // at all (see commands.ts).
-  const actions = resolved.model.actions ?? [];
+  // Warn once each, so an author who declared them learns where they go. On
+  // BigQuery, a node view whose binding sets `hydration.constraints: enforce`
+  // applies constraints on read, so an engine may word their warning itself
+  // (GraphEngine.constraintWarning). A push that leaves Knowledge Catalog out
+  // warns separately that they reach nothing at all (see commands.ts).
+  const actions = lowered.actions ?? [];
   if (actions.length) {
     warnings.push(
         `${actions.length} action(s) reach Knowledge Catalog only; the ` +
         `${engine.name} push deploys none of them.`);
   }
-  const constraints = resolved.model.constraints ?? [];
+  const constraints = lowered.constraints ?? [];
   if (constraints.length) {
     warnings.push(
-        `${constraints.length} constraint(s) reach Knowledge Catalog only; ` +
-        `the ${engine.name} push deploys none of them.`);
+        engine.constraintWarning ?
+            engine.constraintWarning(constraints.length) :
+            `${constraints.length} constraint(s) reach Knowledge Catalog ` +
+                `only; the ${engine.name} push deploys none of them.`);
   }
 
   // Only a concrete leaf forms a node table: an entity that is not abstract
@@ -222,7 +256,10 @@ export function generateGraphDdl(
   for (const entity of entities) {
     const {name} = entity;
     if (labelled.has(name)) {
-      if (engine.elementOptions(entity.description, entity.aiContext)) {
+      const opts = engine.entityOptions ?
+          engine.entityOptions(entity) :
+          engine.elementOptions(entity.description, entity.aiContext);
+      if (opts) {
         warnings.push(
             `entity '${name}' is a supertype in a class hierarchy; its ` +
             `metadata is dropped (a supertype is only a LABEL on its ` +
@@ -332,23 +369,72 @@ export function generateGraphDdl(
           ancestorProperties, engine, warnings, elements));
 
   const entitiesByName = new Map(validEntities.map(e => [e.name, e]));
-  const edgeTables =
-      relationships
-          .filter(rel => {
-            // An edge REFERENCES both endpoint nodes; if either was skipped the
-            // edge cannot resolve, so drop it too.
-            const dangling = [rel.source.entity, rel.destination.entity].filter(
-                n => skipped.has(n));
-            if (!dangling.length) return true;
-            warnings.push(
-                `relationship '${rel.name}': references skipped entity ` +
-                `${dangling.map(n => `'${n}'`).join(', ')}; edge omitted`);
-            return false;
-          })
-          .map(rel => renderEdgeTable(
-                   rel, entitiesByName, engine, warnings, elements));
+  // Relationship inheritance: an ABSTRACT relationship forms no edge table (it
+  // binds no join) -- it survives only as a LABEL on its concrete descendants'
+  // edge tables, exactly as an abstract entity survives as a node label. It is
+  // dropped silently here, before the dangling-endpoint check, because its
+  // endpoints are often abstract entities (which are also node-less by design).
+  const concreteRels = relationships.filter(rel => !rel.abstract);
+  const renderedRels = concreteRels.filter(rel => {
+    // An edge REFERENCES both endpoint nodes; if either was skipped the
+    // edge cannot resolve, so drop it too.
+    const dangling = [rel.source.entity, rel.destination.entity].filter(
+        n => skipped.has(n));
+    if (!dangling.length) return true;
+    warnings.push(
+        `relationship '${rel.name}': references skipped entity ` +
+        `${dangling.map(n => `'${n}'`).join(', ')}; edge omitted`);
+    return false;
+  });
+  // Each rendered edge's transitive super-relationships, and the set of names
+  // that some rendered edge carries as an ancestor LABEL (a concrete
+  // relationship in that set is a "shared" label, see edgeLabelLines).
+  const relAncestors = new Map(renderedRels.map(
+      rel => [rel.name, relationshipAncestors(relationships, rel.name)]));
+  const sharedRelLabels = new Set([...relAncestors.values()].flat());
+  // Mirror of the abstract-entity orphan check: an abstract relationship no
+  // rendered edge descends from produces no graph element at all.
+  for (const rel of relationships) {
+    if (rel.abstract && !sharedRelLabels.has(rel.name)) {
+      warnings.push(
+          `abstract relationship '${rel.name}' is not extended by any ` +
+          `concrete relationship; it has no edge table and no descendant to ` +
+          `label, so it produces no graph element`);
+    }
+    // An abstract relationship has no edge table to read backwards, so its
+    // inverse has nothing to reverse.
+    if (rel.abstract && rel.inverse) {
+      warnings.push(
+          `abstract relationship '${rel.name}': inverse '${rel.inverse}' is ` +
+          `not emitted (an abstract relationship has no edge table to ` +
+          `reverse)`);
+    }
+  }
+  // A relationship's declared inverse is a second edge table over the same
+  // backing table, SOURCE/DESTINATION swapped (see renderEdgeTable). The
+  // reversed edge carries NO ancestor labels: a super-relationship names the
+  // forward direction (hasCounterparty: document -> party), and the reversed
+  // edge points the other way, so labeling it hasCounterparty would be wrong.
+  const usableInverses =
+      inverseEdgeNames(renderedRels, entities, relationships, warnings);
+  const edgeTables = renderedRels.flatMap(rel => {
+    const forward = renderEdgeTable(
+        rel, entitiesByName,
+        {
+          ancestors: relAncestors.get(rel.name) ?? [],
+          isSupertype: sharedRelLabels.has(rel.name),
+        },
+        engine, warnings, elements);
+    if (!usableInverses.has(rel.name)) return [forward];
+    return [
+      forward,
+      renderEdgeTable(
+          rel, entitiesByName, {ancestors: [], isSupertype: false}, engine,
+          warnings, elements, true),
+    ];
+  });
 
-  const graphName = engine.graphName(resolved.model);
+  const graphName = engine.graphName(lowered);
 
   const blocks: string[] = [
     `CREATE OR REPLACE PROPERTY GRAPH ${graphName}`,
@@ -449,7 +535,9 @@ function renderNodeTable(
   // form. Only a leaf has a node table, so no other table shares this node's
   // own label, and its description and synonyms stay on it.
   if (entity.extends?.length) lines.push(line(2, 'DEFAULT LABEL'));
-  const labelOpts = engine.elementOptions(entity.description, entity.aiContext);
+  const labelOpts = engine.entityOptions ?
+      engine.entityOptions(entity) :
+      engine.elementOptions(entity.description, entity.aiContext);
   if (labelOpts) lines.push(line(2, labelOpts));
   lines.push(propertiesClause(properties));
 
@@ -489,13 +577,13 @@ function propertiesClause(properties: string[]): string {
 
 // The fields a field expression may name as `<name>.<field>`: an entity's,
 // or a relationship's association table's under the relationship's name.
-type FieldOwner = Pick<Entity, 'name'|'fields'>;
+export type FieldOwner = Pick<Entity, 'name'|'fields'>;
 
 // What a field renders from on one engine: its SQL, local to its table; or
 // `noSql` when the engine has no SQL for it; or, when it names a sibling the
 // engine has no SQL for, the chain of siblings it reads through, from the one
 // it names to the one with no SQL.
-type FieldSql = {sql: string}|{noSql: true}|{through: string[]};
+export type FieldSql = {sql: string}|{noSql: true}|{through: string[]};
 
 // The SQL `field` of `owner` renders from on `engine`. The text is the
 // engine's (fieldExpression), and a field may name a sibling field in it as
@@ -506,8 +594,8 @@ type FieldSql = {sql: string}|{noSql: true}|{through: string[]};
 // Throws when the field names itself, directly or through its siblings, since
 // no SQL can render it; push validation rejects such a model first
 // (validateExpressionReferences).
-function fieldSql(
-    field: Field, owner: FieldOwner, engine: GraphEngine,
+export function fieldSql(
+    field: Field, owner: FieldOwner, engine: Pick<GraphEngine, 'fieldExpression'>,
     path: readonly string[] = []): FieldSql {
   const expr = engine.fieldExpression(field);
   if (expr === undefined) return {noSql: true};
@@ -647,15 +735,23 @@ function physicalColumns(
 
 
 // Renders a relationship's edge table, and adds its record to `elements`.
+// With `reversed`, renders its declared INVERSE instead: the same backing
+// table and KEY -- one edge row per forward edge row, so the two can never
+// disagree -- with SOURCE and DESTINATION swapped and the inverse name as the
+// alias (and so the label). `MATCH (c)-[:hasOpportunity]->(o)` then reads the
+// hasBuyer foreign key backwards without a second physical edge. The forward
+// edge's metadata describes the forward reading, so the inverse carries no
+// OPTIONS.
 function renderEdgeTable(
     rel: Relationship, entitiesByName: Map<string, Entity>,
-    engine: GraphEngine, warnings: string[],
-    elements: GraphElement[]): string {
+    hierarchy: EdgeHierarchy, engine: GraphEngine, warnings: string[],
+    elements: GraphElement[], reversed = false): string {
   // A many-to-many relationship is backed by its own association table rather
   // than a source entity's foreign key; render it from that block.
   if (rel.association) {
     return renderAssociationEdge(
-        rel, rel.association, entitiesByName, engine, warnings, elements);
+        rel, rel.association, entitiesByName, hierarchy, engine, warnings,
+        elements, reversed);
   }
   // A relationship is a direct foreign key: the SOURCE entity's own base table
   // backs the edge (one edge row per source row). Its FK columns
@@ -692,41 +788,38 @@ function renderEdgeTable(
   const key = keyColumns.join(', ');
   const destFk = fkColumns.join(', ');
   const destRef = refColumns.join(', ');
+  const alias = reversed ? rel.inverse! : rel.name;
+  const fromRef =
+      {entity: rel.source.entity, from: keyColumns, columns: keyColumns};
+  const toRef =
+      {entity: rel.destination.entity, from: fkColumns, columns: refColumns};
   elements.push({
     kind: 'edge',
-    name: rel.name,
+    name: alias,
     dataSource: sourceEntity?.dataSource ?? rel.source.entity,
     table: backing,
     key: keyColumns,
-    references: [
-      {entity: rel.source.entity, from: keyColumns, columns: keyColumns},
-      {entity: rel.destination.entity, from: fkColumns, columns: refColumns},
-    ],
+    references: reversed ? [toRef, fromRef] : [fromRef, toRef],
     properties: [],
     measures: [],
   });
+  const fromEnd = `KEY(${key}) REFERENCES ${
+      quoteIfReserved(rel.source.entity)}(${key})`;
+  const toEnd = `KEY(${destFk}) REFERENCES ${
+      quoteIfReserved(rel.destination.entity)}(${destRef})`;
   const lines = [
-    line(1, `${backing} AS ${quoteIfReserved(rel.name)}`),
+    line(1, `${backing} AS ${quoteIfReserved(alias)}`),
     line(2, `KEY(${key})`),
-    line(
-        2,
-        `SOURCE KEY(${key}) REFERENCES ${quoteIfReserved(rel.source.entity)}(${
-            key})`),
-    line(
-        2,
-        `DESTINATION KEY(${destFk}) REFERENCES ${
-            quoteIfReserved(rel.destination.entity)}(${destRef})`),
+    line(2, `SOURCE ${reversed ? toEnd : fromEnd}`),
+    line(2, `DESTINATION ${reversed ? fromEnd : toEnd}`),
   ];
 
   // Edge metadata attaches to the DEFAULT LABEL: after the
-  // SOURCE/DESTINATION clauses, before the properties clause (grammar:
-  // element_table_definition).
-  const labelOpts = engine.elementOptions(rel.description, rel.aiContext);
-  if (labelOpts) lines.push(line(2, labelOpts));
-
-  // A foreign-key relationship declares no fields of its own, so its edge
-  // lists none.
-  lines.push(propertiesClause([]));
+  // SOURCE/DESTINATION clauses (grammar: element_table_definition); ancestor
+  // LABELs follow it (see edgeLabelLines). A foreign-key relationship declares
+  // no fields of its own, so its edge lists none (`NO PROPERTIES`).
+  lines.push(
+      ...edgeLabelLines(rel, [], hierarchy, engine, warnings, reversed));
 
   return lines.join('\n');
 }
@@ -736,10 +829,11 @@ function renderEdgeTable(
 // a direct FK, the edge has its OWN backing table and KEY, each endpoint's
 // SOURCE/DESTINATION KEY names the junction columns referencing the key of
 // that entity's node, and the junction's own `fields` become edge PROPERTIES.
+// With `reversed`, the inverse edge over the same junction (see renderEdgeTable).
 function renderAssociationEdge(
     rel: Relationship, assoc: Association, entitiesByName: Map<string, Entity>,
-    engine: GraphEngine, warnings: string[],
-    elements: GraphElement[]): string {
+    hierarchy: EdgeHierarchy, engine: GraphEngine, warnings: string[],
+    elements: GraphElement[], reversed = false): string {
   const relCtx = `relationship '${rel.name}'`;
   const backing = engine.table(assoc.dataSource, warnings, relCtx);
   if (!assoc.keys?.length) {
@@ -768,29 +862,21 @@ function renderAssociationEdge(
   const sourceRef = refColumns(rel.source);
   const destinationColumns = columns(assoc.destinationColumns);
   const destinationRef = refColumns(rel.destination);
+  const alias = reversed ? rel.inverse! : rel.name;
 
+  const fromEnd = `KEY(${sourceColumns.join(', ')}) REFERENCES ${
+      quoteIfReserved(rel.source.entity)}(${sourceRef.join(', ')})`;
+  const toEnd = `KEY(${destinationColumns.join(', ')}) REFERENCES ${
+      quoteIfReserved(rel.destination.entity)}(${destinationRef.join(', ')})`;
   const lines = [
-    line(1, `${backing} AS ${quoteIfReserved(rel.name)}`),
+    line(1, `${backing} AS ${quoteIfReserved(alias)}`),
     line(2, `KEY(${key.join(', ')})`),
-    line(
-        2,
-        `SOURCE KEY(${sourceColumns.join(', ')}) ` +
-            `REFERENCES ${quoteIfReserved(rel.source.entity)}(${
-                sourceRef.join(', ')})`),
-    line(
-        2,
-        `DESTINATION KEY(${destinationColumns.join(', ')}) ` +
-            `REFERENCES ${quoteIfReserved(rel.destination.entity)}(${
-                destinationRef.join(', ')})`),
+    line(2, `SOURCE ${reversed ? toEnd : fromEnd}`),
+    line(2, `DESTINATION ${reversed ? fromEnd : toEnd}`),
   ];
 
-  // Edge metadata attaches to the DEFAULT LABEL: after the
-  // SOURCE/DESTINATION clauses, before PROPERTIES (grammar:
-  // element_table_definition).
-  const labelOpts = engine.elementOptions(rel.description, rel.aiContext);
-  if (labelOpts) lines.push(line(2, labelOpts));
-
-  // The junction's own non-key fields are the edge's properties. They name
+  // The junction's own non-key fields are the edge's properties (the same on
+  // both readings: they describe the pairing, not a direction). They name
   // each other under the relationship's name.
   const owner: FieldOwner = {name: rel.name, fields: assoc.fields ?? []};
   const listed =
@@ -806,27 +892,97 @@ function renderAssociationEdge(
                 `; omitted from the edge table`);
             return false;
           });
-  lines.push(propertiesClause(
-      listed.map(f => renderFieldProperty(f, owner, engine))));
+  lines.push(...edgeLabelLines(
+      rel, listed.map(f => renderFieldProperty(f, owner, engine)), hierarchy,
+      engine, warnings, reversed));
+  const fromRef =
+      {entity: rel.source.entity, from: sourceColumns, columns: sourceRef};
+  const toRef = {
+    entity: rel.destination.entity,
+    from: destinationColumns,
+    columns: destinationRef,
+  };
   elements.push({
     kind: 'edge',
-    name: rel.name,
+    name: alias,
     dataSource: assoc.dataSource,
     table: backing,
     key,
-    references: [
-      {entity: rel.source.entity, from: sourceColumns, columns: sourceRef},
-      {
-        entity: rel.destination.entity,
-        from: destinationColumns,
-        columns: destinationRef,
-      },
-    ],
+    references: reversed ? [toRef, fromRef] : [fromRef, toRef],
     properties: listed.map(f => propertyOf(f, owner, engine)),
     measures: [],
   });
 
   return lines.join('\n');
+}
+
+// Where a rendered edge sits in the relationship hierarchy (see
+// Relationship.extends): its transitive super-relationships, and whether some
+// OTHER rendered edge carries this edge's own name as an ancestor LABEL.
+interface EdgeHierarchy {
+  ancestors: string[];
+  isSupertype: boolean;
+}
+
+// Renders an edge table's label clauses -- everything after SOURCE/DESTINATION.
+//
+// Outside any relationship hierarchy this is an implicit default label with
+// the engine's metadata clause and the edge's properties clause -- its
+// PROPERTIES, or `NO PROPERTIES` when there are none (a direct FK edge), never
+// an omitted clause that would default to all columns (see propertiesClause).
+//
+// Inside one, the edge is labelled once per transitive ancestor, so a query on
+// the super-relationship (`MATCH ()-[e:hasCounterparty]->()`) matches the
+// edges of every descendant table. Three rules shape it, mirroring the
+// node-label rules in renderNodeTable:
+//   - an explicit `DEFAULT LABEL` is required once LABEL clauses follow (a
+//     bare implicit default followed by LABEL does not parse);
+//   - a label bound by more than one element table must carry no OPTIONS, so
+//     an ancestor LABEL never has any, and a concrete super-relationship whose
+//     own name is shared drops its metadata (with a warning);
+//   - every element table binding a shared label must declare the same
+//     property set. Descendant edge tables have unrelated backing columns, so
+//     the only set they can all agree on is the empty one: an ancestor LABEL
+//     is `NO PROPERTIES`, and a shared concrete super-relationship's own
+//     default label is too. The super-relationship label is therefore a pure
+//     traversal type; its edges' properties stay on their own DEFAULT LABELs.
+//
+// A `reversed` edge (a relationship's inverse, see renderEdgeTable) is always
+// rendered outside the hierarchy and carries no OPTIONS: the metadata
+// describes the forward reading.
+function edgeLabelLines(
+    rel: Relationship, properties: string[], hierarchy: EdgeHierarchy,
+    engine: GraphEngine, warnings: string[], reversed = false): string[] {
+  let labelOpts = reversed ?
+      undefined :
+      engine.elementOptions(rel.description, rel.aiContext);
+  const inHierarchy = hierarchy.ancestors.length > 0 || hierarchy.isSupertype;
+  if (!inHierarchy) {
+    const out: string[] = [];
+    if (labelOpts) out.push(line(2, labelOpts));
+    out.push(propertiesClause(properties));
+    return out;
+  }
+  const out = [line(2, 'DEFAULT LABEL')];
+  if (hierarchy.isSupertype) {
+    if (labelOpts) {
+      warnings.push(
+          `relationship '${rel.name}' is a super-relationship in a ` +
+          `relationship hierarchy; its metadata is dropped from ` +
+          `the shared '${rel.name}' label (${engine.name} forbids OPTIONS on ` +
+          `a label bound by multiple tables)`);
+      labelOpts = undefined;
+    }
+    // Shared with descendants, whose property sets differ: agree on none.
+    out.push(line(2, 'NO PROPERTIES'));
+  } else {
+    if (labelOpts) out.push(line(2, labelOpts));
+    out.push(propertiesClause(properties));
+  }
+  for (const ancestor of hierarchy.ancestors) {
+    out.push(line(2, `LABEL ${quoteIfReserved(ancestor)} NO PROPERTIES`));
+  }
+  return out;
 }
 
 

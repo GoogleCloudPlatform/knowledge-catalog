@@ -4,7 +4,7 @@
 
 import {beforeAll, describe, expect, spyOn, test} from 'bun:test';
 
-import {columnReferences, columnsForSource, columnsWithoutDialect, entitiesReached, fieldsReadOn, isColumnName, measureAggregates, measureEntities, projectlessFunction, qualifiedColumns, requalified, selfReferenceMessage, singleAggregate, unusedName, withoutQualifier, withSiblingsSpliced} from '../../../src/libts/semantic/sql_expr_utils';
+import {blankStringLiterals, columnReferences, columnsForSource, columnsWithoutDialect, entitiesReached, escapeRegExp, fieldsReadOn, isColumnName, mapOutsideStringLiterals, measureAggregates, measureEntities, projectlessFunction, qualifiedColumns, referencedEntityNames, referencedIdentifiers, requalified, rewriteFieldRefs, selfReferenceMessage, singleAggregate, STRING_LITERAL, stripQualifier, unusedName, withoutQualifier, withSiblingsSpliced} from '../../../src/libts/semantic/sql_expr_utils';
 import {loadSqlEngine} from '../../../src/libts/semantic/sql_parser';
 
 beforeAll(async () => {
@@ -736,5 +736,47 @@ describe('projectlessFunction', () => {
       expect({text, udf: projectlessFunction(text, 'BIGQUERY')})
           .toEqual({text, udf: undefined});
     }
+  });
+});
+
+describe('string literal, comment, and token-rewriting utilities', () => {
+  test('blankStringLiterals and mapOutsideStringLiterals preserve literals and comments', () => {
+    expect(STRING_LITERAL.test("'orders.x'")).toBe(true);
+    expect(escapeRegExp('a.b+c')).toBe('a\\.b\\+c');
+    expect(blankStringLiterals("a = 'xy' AND b = r'z'"))
+        .toBe('a =      AND b =     ');
+    expect(blankStringLiterals("a -- Order.b\n+ /* Order.c */ d # Order.e"))
+        .toBe('a           \n+               d          ');
+    expect(mapOutsideStringLiterals(
+               "Order.a = 'Order.b' -- Order.c\nAND Order.d = r'''Order.e'''",
+               s => s.replace(/Order\./g, '')))
+        .toBe("a = 'Order.b' -- Order.c\nAND d = r'''Order.e'''");
+  });
+
+  test('referencedEntityNames and stripQualifier delegate to the SQL parser', () => {
+    expect(referencedEntityNames(
+               "SUM(orders.amount) -- customer.id + 'orders.x'",
+               ['orders', 'customer']))
+        .toEqual(['orders']);
+    expect(stripQualifier("CONCAT(orders.a, 'orders.b')", 'orders'))
+        .toBe("CONCAT(a, 'orders.b')");
+  });
+
+  test('rewriteFieldRefs and referencedIdentifiers handle SQL expressions and comments', () => {
+    expect(rewriteFieldRefs(
+               "tcv * (gross - 1) + IF(stage = 'tcv', COALESCE(tcv, 0), raw) -- tcv",
+               new Map([
+                 ['tcv', 'total_contract_value'],
+                 ['gross', 'gross_amt - disc'],
+                 ['stage', 'stage_cd'],
+                 ['coalesce', 'coalesce_col'],
+               ])))
+        .toBe(
+            'total_contract_value * ((gross_amt - disc) - 1) + ' +
+            "IF(stage_cd = 'tcv', COALESCE(total_contract_value, 0), raw) -- tcv");
+    expect(referencedIdentifiers("LOWER(a) = 'b c' AND t.d > 1 AND `f g` IS NULL /* ignored */"))
+        .toEqual(['a', 'AND', 't', 'IS', 'NULL', 'f g'].sort((x, y) =>
+            ['a', 'AND', 't', 'f g', 'IS', 'NULL'].indexOf(x) -
+            ['a', 'AND', 't', 'f g', 'IS', 'NULL'].indexOf(y)));
   });
 });

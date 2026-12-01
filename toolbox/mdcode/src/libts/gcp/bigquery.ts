@@ -111,7 +111,16 @@ export class BigQueryClient extends api.ApiClient {
   // once one is declared, every `@name` the statement reads must be declared.
   // The values sent are empty (`parameterValue: {}`, an unset value), because
   // a dry run never evaluates them.
-  async query(project: string, sql: string, location?: string, dryRun?: boolean, namedParameterTypes?: Record<string, string>): Promise<api.ApiResult<QueryResponse>> {
+  //
+  // `labels` (optional) are attached to the query job (QueryRequest.labels),
+  // so a caller can attribute its jobs; keys and values follow BigQuery's
+  // label rules (lowercase letters, digits, `_` and `-`).
+  //
+  // `maximumBytesBilled` (optional) caps bytes billed for the query job
+  // (QueryRequest.maximumBytesBilled, sent as a decimal string per BigQuery v2
+  // REST JSON encoding of int64); BigQuery fails the job without billing when
+  // the estimate exceeds the cap.
+  async query(project: string, sql: string, location?: string, dryRun?: boolean, namedParameterTypes?: Record<string, string>, labels?: Record<string, string>, maximumBytesBilled?: string|number): Promise<api.ApiResult<QueryResponse>> {
     const name = `projects/${project}/queries`;
     const body: Record<string, any> = { query: sql, useLegacySql: false };
     if (location) {
@@ -129,17 +138,27 @@ export class BigQueryClient extends api.ApiClient {
         parameterValue: {},
       }));
     }
+    if (labels && Object.keys(labels).length) {
+      body.labels = { ...labels };
+    }
+    if (maximumBytesBilled !== undefined) {
+      body.maximumBytesBilled = String(maximumBytesBilled);
+    }
     return await this._post<QueryResponse>(name, body);
   }
 
   // Fetches the status/results of a running query job. Used to poll until the
   // job reports `jobComplete`, since jobs.query can return before a slow DDL
-  // statement has finished executing.
-  async getQueryResults(project: string, jobId: string, location?: string): Promise<api.ApiResult<QueryResponse>> {
+  // statement has finished executing. `maxResults` defaults to 0 (status only);
+  // a positive value also returns up to that many result rows.
+  async getQueryResults(project: string, jobId: string, location?: string, maxResults = 0, pageToken?: string): Promise<api.ApiResult<QueryResponse>> {
     const name = `projects/${project}/queries/${jobId}`;
-    const params: Record<string, any> = { maxResults: 0, timeoutMs: 10000 };
+    const params: Record<string, any> = { maxResults, timeoutMs: 10000 };
     if (location) {
       params.location = location;
+    }
+    if (pageToken) {
+      params.pageToken = pageToken;
     }
     return await this._get<QueryResponse>(name, params);
   }

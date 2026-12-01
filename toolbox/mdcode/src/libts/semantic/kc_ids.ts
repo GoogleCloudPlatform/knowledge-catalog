@@ -175,3 +175,48 @@ export function entryIdOf(resourceName: string): string {
 export function slug(s: string): string {
   return s.replace(/[^A-Za-z0-9_.-]/g, '_');
 }
+
+// Entry-link IDs follow a stricter grammar than entry IDs:
+// `[a-z]([a-z0-9-]{0,61}[a-z0-9])?` (lowercase letters, digits, hyphens,
+// starting with a letter, ending with a letter or digit, at most 63 chars).
+function linkSlug(s: string): string {
+  const cleaned = s.toLowerCase()
+                      .replace(/[^a-z0-9-]+/g, '-')
+                      .replace(/-+/g, '-')
+                      .replace(/^[^a-z]+/, '')
+                      .slice(0, 63)
+                      .replace(/-+$/, '');
+  return cleaned || 'link';
+}
+
+function fnv(s: string): string {
+  let h = 0x811c9dc5;
+  for (let i = 0; i < s.length; i++) {
+    h ^= s.charCodeAt(i);
+    h = Math.imul(h, 0x01000193) >>> 0;
+  }
+  return h.toString(36).padStart(7, '0').slice(0, 7);
+}
+
+/** Entry-link ID prefix of a model's `@bigquery` binding links. */
+export function bindingLinkPrefix(modelName: string): string {
+  return linkSlug(`${modelName}-bind`);
+}
+
+/**
+ * Deterministic entry-link ID for an entity's `@bigquery` binding link
+ * (`<model>-bind-<kind>-<entity>`, or `<model>-bind-<deployment>-<kind>-<entity>`
+ * when disambiguating multiple BigQuery deployments of the same model;
+ * normalized to Dataplex's 63-char link-ID grammar with a stable hash suffix
+ * when truncated).
+ */
+export function bindingLinkId(
+    modelName: string, kind: 'view'|'node', entity: string,
+    deployment?: string): string {
+  const full = deployment ?
+      `${bindingLinkPrefix(modelName)}-${deployment}-${kind}-${entity}` :
+      `${bindingLinkPrefix(modelName)}-${kind}-${entity}`;
+  const id = linkSlug(full);
+  if (id.length < 63) return id;
+  return `${id.slice(0, 54).replace(/-+$/, '')}-${fnv(full)}`;
+}

@@ -22,8 +22,11 @@ import {generatePropertyGraph} from './bigquery';
 // BigQuery-facing views are re-exported here so existing importers
 // (validate.ts, knowledge_catalog.ts, and the deploy tests) keep their
 // historical import path.
+import {ConstraintRates, measureConstraintRates} from './constraint_enforcement';
 import {BigQueryGraphTarget, bigQueryGraphTargets, BQ_GRAPH_FORM, googleDeploymentTargets} from './deployment_target';
 import {LoadedModel} from './loader';
+import {describeMetricGraphPlan, planMetricGraphs} from './metric_slices';
+import {lowerNodeViews, orderGeneratedViews} from './node_views';
 
 export {bigQueryGraphTargets, googleDeploymentTargets};
 export type {BigQueryGraphTarget};
@@ -31,11 +34,27 @@ export type {BigQueryGraphTarget};
 
 export interface DeployOptions {
   validateOnly?: boolean;
+  // Also deploy, next to each main graph, the GRAPH_EXPAND-ready metric graphs
+  // (one per fact entity) and the SQL views that metrics no graph can hold
+  // fall back to -- see metric_slices.ts (K6, a proposed enhancement). On
+  // unless explicitly false (`kcmd push --no-metric-graphs`).
+  metricGraphs?: boolean;
+  // Read each bound entity through a generated node view (hydration; see
+  // node_views.ts). On unless explicitly false -- a test / escape hatch; an
+  // author opts one entity out with `mode: direct`.
+  nodeViews?: boolean;
   // Poll bounds for a slow query job, overridable so tests can exercise the
   // exhaustion path without burning wall-clock. Default to the module
   // constants.
   maxQueryPolls?: number;
   pollBackoffMs?: number;
+  // After deploying, measure how often each constraint breaks in the node
+  // views that enforce constraints (`hydration.constraints: enforce`), for the
+  // Knowledge Catalog leg's `Constraints:` paragraphs. Off unless true (the
+  // CLI turns it on when the push also publishes to Knowledge Catalog).
+  measureConstraints?: boolean;
+  // Cap bytes billed per constraint-rate query job.
+  maximumBytesBilled?: string|number;
 }
 
 export interface DeployResult {
@@ -43,12 +62,26 @@ export interface DeployResult {
   details?: string;
   // Generated DDL, one entry per target (each prefixed with a `-- <uri>`
   // comment), in deploy order. Populated even for validateOnly, where nothing
-  // is executed, so the caller can print or inspect it.
+  // is executed, so the caller can print or inspect it. A target's metric
+  // graphs and fallback views follow its main graph.
   ddl: string[];
   // Loader and generator warnings collected across all documents.
   warnings: string[];
-  // Number of graphs actually executed against BigQuery (0 for validateOnly).
+  // Number of graphs actually executed against BigQuery (0 for validateOnly),
+  // metric graphs included.
   deployed: number;
+  // One line per metric graph / fallback view planned next to a main graph
+  // (and per main graph that serves GRAPH_EXPAND itself), for the CLI to
+  // print. Filled under validateOnly too. Absent = none.
+  metricGraphs?: string[];
+  // One line per node view (and resolved-edge view) generated ahead of a
+  // graph, naming the entity and its hydration. Filled under validateOnly.
+  nodeViews?: string[];
+  // Number of generated / fallback views actually created (0 for validateOnly).
+  views?: number;
+  // Per model name, the measured constraint rates of its first target's
+  // enforcing node views (with measureConstraints; never under validateOnly).
+  constraintRates?: Map<string, ConstraintRates>;
 }
 
 
@@ -180,11 +213,34 @@ export async function deployBigQuery(
   const bigQuery = new BigQueryClient(ctx);
   const ddl: string[] = [];
   const warnings: string[] = [];
+  const metricGraphs: string[] = [];
+  const nodeViews: string[] = [];
+  const constraintRates = new Map<string, ConstraintRates>();
   let deployed = 0;
+  let views = 0;
   let modelsSeen = 0;
 
-  const fail = (details: string): DeployResult =>
-      ({success: false, details, ddl, warnings, deployed});
+  const fail = (details: string): DeployResult => ({
+    success: false,
+    details,
+    ddl,
+    warnings,
+    deployed,
+    metricGraphs,
+    nodeViews,
+    views,
+  });
+
+  // These are CREATE OR REPLACE statements executed one at a time, so any
+  // graphs (and views) already deployed in this run have mutated production
+  // and are not rolled back. Surfaced alongside a failing statement.
+  const partial = (): string => {
+    if (!deployed && !views) return '';
+    const what = views ? `${deployed} graph(s) and ${views} view(s)` :
+                         `${deployed} graph(s)`;
+    return ` (${what} already deployed in this run; CREATE OR REPLACE ` +
+        `changes are not rolled back)`;
+  };
 
   const maxPolls = options.maxQueryPolls ?? MAX_QUERY_POLLS;
   const backoffMs = options.pollBackoffMs ?? POLL_BACKOFF_MS;
@@ -228,15 +284,50 @@ export async function deployBigQuery(
     }
 
     for (const target of targets) {
-      const gen = generatePropertyGraph(model, {
+      const tag = `[${model.name} -> ${target.graphName}]`;
+      // Hydration: each bound concrete leaf entity is read through a node view
+      // generated next to the graph (see node_views.ts). The lowering rewrites
+      // the model so the graph and its edges read those views.
+      const nodeWarnings: string[] = [];
+      const lowering = options.nodeViews === false ?
+          {model, views: [], plan: [], enforcement: new Map()} :
+          lowerNodeViews(
+              model, {project: target.project, dataset: target.dataset},
+              nodeWarnings);
+      for (const w of nodeWarnings) warnings.push(`${tag} ${w}`);
+      for (const line of lowering.plan) nodeViews.push(`${tag} ${line}`);
+      const graphModel = lowering.model;
+      const gen = generatePropertyGraph(graphModel, {
         project: target.project,
         dataset: target.dataset,
         graphName: target.graphName,
       });
       for (const w of gen.warnings) {
-        warnings.push(`[${model.name} -> ${target.graphName}] ${w}`);
+        warnings.push(`${tag} ${w}`);
       }
-      ddl.push(`-- ${target.uri}\n${gen.ddl}`);
+      // The views the graph reads are created first, in order, and listed
+      // ahead of the graph: node views, then vocabularies (K3), then the
+      // edge views over them (resolved, vocabulary and derived edges, K2).
+      const generatedViews = orderGeneratedViews(lowering.views, gen.views ?? []);
+      ddl.push(`-- ${target.uri}\n${
+          generatedViews.map(v => `${v.ddl};\n\n`).join('')}${gen.ddl}`);
+
+      // The metric graphs and fallback views that go next to this graph (see
+      // metric_slices.ts). Planned under validateOnly too, so a dry run shows
+      // exactly what a real push would create.
+      const plan = options.metricGraphs === false ?
+          undefined :
+          planMetricGraphs(graphModel, {
+            project: target.project,
+            dataset: target.dataset,
+            graphName: target.graphName,
+          });
+      for (const w of plan?.warnings ?? []) warnings.push(`${tag} ${w}`);
+      for (const line of plan ? describeMetricGraphPlan(plan) : []) {
+        metricGraphs.push(`${tag} ${line}`);
+      }
+      for (const s of plan?.slices ?? []) ddl.push(`-- ${s.uri}\n${s.ddl}`);
+      for (const v of plan?.views ?? []) ddl.push(`-- ${v.uri}\n${v.sql}`);
 
       if (options.validateOnly) {
         continue;
@@ -249,22 +340,67 @@ export async function deployBigQuery(
         return fail(
             `Failed to deploy '${target.graphName}': ${err.message || err}`);
       }
-      const started = await bigQuery.query(target.project, gen.ddl, location);
-      const outcome = await awaitQueryDone(
-          bigQuery, target.project, started, maxPolls, backoffMs);
+      const run = async(sql: string) => awaitQueryDone(
+          bigQuery, target.project,
+          await bigQuery.query(target.project, sql, location), maxPolls,
+          backoffMs);
+
+      for (const v of generatedViews) {
+        const done = await run(v.ddl);
+        if (!done.ok) {
+          if (v.kind === 'node') {
+            return fail(`Failed to create node view '${v.ref}' for entity '${
+                v.element}': ${done.error}; check the entity's source, its ` +
+                `field columns and its hydration columns (grain.latest_by, ` +
+                `normalize.on)${partial()}`);
+          }
+          return fail(
+              `Failed to create generated view '${v.ref}': ${done.error}${
+                  partial()}`);
+        }
+        views++;
+      }
+
+      const outcome = await run(gen.ddl);
       if (!outcome.ok) {
-        // These are CREATE OR REPLACE statements executed one at a time, so
-        // any graphs already deployed in this run have mutated production and
-        // are not rolled back. Surface that alongside the failing target.
-        const partial = deployed ?
-            ` (${deployed} graph(s) already deployed in this run; ` +
-                `CREATE OR REPLACE changes are not rolled back)` :
-            '';
         return fail(`Failed to deploy '${target.graphName}': ${outcome.error}${
-            partial}`);
+            partial()}`);
       }
 
       deployed++;
+
+      for (const s of plan?.slices ?? []) {
+        const done = await run(s.ddl);
+        if (!done.ok) {
+          return fail(`Failed to deploy metric graph '${s.graphName}': ${
+              done.error}${partial()}`);
+        }
+        deployed++;
+      }
+      for (const v of plan?.views ?? []) {
+        const done = await run(v.sql);
+        if (!done.ok) {
+          return fail(`Failed to create metric view '${v.viewName}': ${
+              done.error}${partial()}`);
+        }
+        views++;
+      }
+
+      // How often each enforced rule breaks, for the catalog's Constraints:
+      // paragraphs. Read-only, and never fatal: an unmeasured rate is left out.
+      if (options.measureConstraints && lowering.enforcement.size &&
+          !constraintRates.has(model.name)) {
+        const measured = await measureConstraintRates(
+            lowering.enforcement, lowering.model, ctx, {
+              project: target.project,
+              location,
+              maximumBytesBilled: options.maximumBytesBilled,
+            });
+        for (const e of measured.errors) {
+          warnings.push(`${tag} constraint rates not measured for ${e}`);
+        }
+        constraintRates.set(model.name, measured.rates);
+      }
     }
   }
 
@@ -276,10 +412,27 @@ export async function deployBigQuery(
   if (!modelsSeen) {
     if (options.validateOnly) {
       warnings.push('No semantic model documents found; nothing to validate.');
-      return {success: true, ddl, warnings, deployed};
+      return {
+        success: true,
+        ddl,
+        warnings,
+        deployed,
+        metricGraphs,
+        nodeViews,
+        views,
+      };
     }
     return fail('No semantic model documents found; nothing to deploy.');
   }
 
-  return {success: true, ddl, warnings, deployed};
+  return {
+    success: true,
+    ddl,
+    warnings,
+    deployed,
+    metricGraphs,
+    nodeViews,
+    views,
+    ...(constraintRates.size ? {constraintRates} : {}),
+  };
 }

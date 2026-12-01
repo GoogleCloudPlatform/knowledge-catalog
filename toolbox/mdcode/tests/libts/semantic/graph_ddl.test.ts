@@ -303,4 +303,159 @@ NODE TABLES (
       entities: ['customers', 'keyless', 'member', 'orders', 'party', 'vip'],
     });
   });
+
+  // A super-relationship's label is shared by its descendants' edge tables, so
+  // it loses its OPTIONS (the warning names the engine) and lists no
+  // properties; an inverse reads the forward edge backwards and carries no
+  // OPTIONS, since the metadata describes the forward reading.
+  test('an edge hierarchy and an inverse take their metadata from the engine',
+       () => {
+         const model: SemanticModel = {
+           name: 'shop',
+           entities: [
+             {
+               name: 'orders',
+               dataSource: 'p.d.orders',
+               keys: ['order_id'],
+               fields: [
+                 {name: 'order_id', expression: 'order_id'},
+                 {name: 'customer_id', expression: 'customer_id'},
+               ],
+             },
+             {
+               name: 'customers',
+               dataSource: 'p.d.customers',
+               keys: ['customer_id'],
+               fields: [
+                 {name: 'customer_id', expression: 'customer_id'},
+               ],
+             },
+           ],
+           relationships: [
+             {
+               name: 'involves',
+               description: 'Any party',
+               source: {entity: 'orders', columns: ['customer_id']},
+               destination: {entity: 'customers', columns: ['customer_id']},
+             },
+             {
+               name: 'placed_by',
+               extends: ['involves'],
+               inverse: 'placed',
+               description: 'Who placed it',
+               source: {entity: 'orders', columns: ['customer_id']},
+               destination: {entity: 'customers', columns: ['customer_id']},
+             },
+           ],
+           metrics: [],
+         };
+         const {ddl, warnings} =
+             generateGraphDdl(model, {...MARKED, placeMetrics: () => new Map()});
+         expect(ddl).toBe(`\
+CREATE OR REPLACE PROPERTY GRAPH <graph shop>
+NODE TABLES (
+  <table p.d.orders> AS orders
+    KEY(order_id)
+    PROPERTIES(
+      id AS order_id,
+      customer_id
+    ),
+  <table p.d.customers> AS customers
+    KEY(customer_id)
+    PROPERTIES(
+      customer_id
+    )
+)
+EDGE TABLES (
+  <table p.d.orders> AS involves
+    KEY(order_id)
+    SOURCE KEY(order_id) REFERENCES orders(order_id)
+    DESTINATION KEY(customer_id) REFERENCES customers(customer_id)
+    DEFAULT LABEL
+    NO PROPERTIES,
+  <table p.d.orders> AS placed_by
+    KEY(order_id)
+    SOURCE KEY(order_id) REFERENCES orders(order_id)
+    DESTINATION KEY(customer_id) REFERENCES customers(customer_id)
+    DEFAULT LABEL
+    <options Who placed it>
+    NO PROPERTIES
+    LABEL involves NO PROPERTIES,
+  <table p.d.orders> AS placed
+    KEY(order_id)
+    SOURCE KEY(customer_id) REFERENCES customers(customer_id)
+    DESTINATION KEY(order_id) REFERENCES orders(order_id)
+    NO PROPERTIES
+);
+`);
+         expect(warnings).toContain(
+             `relationship 'involves' is a super-relationship in a ` +
+             `relationship hierarchy; its metadata is dropped ` +
+             `from the shared 'involves' label (Marked forbids OPTIONS on a ` +
+             `label bound by multiple tables)`);
+       });
+
+  test('the optional hooks lower the model, label nodes and word constraints',
+       () => {
+         const model: SemanticModel = {
+           name: 'shop',
+           entities: [
+             {
+               name: 'orders',
+               dataSource: 'p.d.orders',
+               keys: ['order_id'],
+               description: 'One row per order',
+               fields: [
+                 {name: 'order_id', expression: 'order_id'},
+                 {name: 'customer_id', expression: 'customer_id'},
+               ],
+             },
+             {
+               name: 'gift_orders',
+               dataSource: 'p.d.gift_orders',
+               keys: ['order_id'],
+               extends: ['orders'],
+               fields: [],
+             },
+           ],
+           relationships: [],
+           metrics: [],
+           constraints: [{name: 'a'}, {name: 'b'}],
+         };
+         let seen: SemanticModel|undefined;
+         const {ddl, warnings} = generateGraphDdl(model, {
+           ...MARKED,
+           placeMetrics: () => new Map(),
+           lowerModel: (resolved, warnings) => {
+             seen = resolved;
+             warnings.push('<lowered>');
+             return {
+               ...resolved,
+               entities: resolved.entities.map(
+                   e => e.name === 'gift_orders' ?
+                       {...e, dataSource: 'p.d.gift_view'} :
+                       e),
+             };
+           },
+           entityOptions: entity => `<entity options ${entity.name}>`,
+           constraintWarning: count => `<${count} constraint(s)>`,
+         });
+         expect(seen?.entities.find(e => e.name === 'gift_orders')
+                    ?.fields.map(f => f.name)
+                    .sort())
+             .toEqual(['customer_id', 'order_id']);
+         expect(ddl).toContain('<table p.d.gift_view> AS gift_orders');
+         expect(ddl).toContain('    <entity options gift_orders>\n');
+         expect(ddl).not.toContain('<entity options orders>');
+         expect(ddl).not.toContain('One row per order');
+         expect(warnings).toContain(
+             `entity 'orders' is a supertype in a class hierarchy; its ` +
+             `metadata is dropped (a supertype is only a LABEL on its ` +
+             `subtypes, and Marked accepts OPTIONS only on a table's ` +
+             `DEFAULT LABEL)`);
+         expect(warnings).toContain('<lowered>');
+         expect(warnings).toContain('<2 constraint(s)>');
+         expect(warnings.some(w => w.includes('reach Knowledge Catalog only')))
+             .toBe(false);
+       });
 });

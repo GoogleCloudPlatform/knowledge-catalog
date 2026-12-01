@@ -4800,15 +4800,15 @@ describe('what a push says about relationships', () => {
          "runs from 'Customer' to 'Order', and relationship 'bought_by' runs " +
          'the other way; keep the relationships between two entities in one ' +
          'direction.'],
-    ['a relationship from an entity to itself stops the push',
+    ['a relationship from an entity to itself publishes its entry and one ' +
+         'reference link, with no semantic-link',
      TWO_ON_ONE_PAIR.replace(
          PAID_BY,
          '\n      - { name: referred_by, from: Customer, to: Customer, ' +
              'from_columns: [key], to_columns: [key] }\n'),
-     1,
-     "Error: relationship 'referred_by' in model 'commerce' (commerce) " +
-         "runs from 'Customer' to itself; a relationship joins two " +
-         'different entities.'],
+     0,
+     'Wrote 5 new and 0 updated Knowledge Catalog entries; wrote 4 entry ' +
+         'links.'],
     ['an unchanged re-push counts its entries and entry links as unchanged',
      TWO_ON_ONE_PAIR, 0,
      'Wrote 0 new and 0 updated Knowledge Catalog entries (5 unchanged); ' +

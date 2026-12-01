@@ -190,6 +190,8 @@ leaves declaration alone.
 | a field's column or computation (its `expression`), for a field the entity declares or inherits | a field's `label`, `description`, `dimension`, `datatype` |
 | whether a field is bound at all under this profile (`fields_exclude`) | the graph shape (`from`/`to`) and the cardinality a relationship's join columns imply |
 | an entity's key columns (`primary_key`, `unique_keys`), which a named profile must state itself where the model file states them, and a profile a BigQuery or Spanner deployment uses must give every concrete leaf entity a `primary_key` | |
+| an entity's `hydration` — how its table is reshaped into the entity, from a closed set of rules (see [Hydration](#hydration--reshaping-a-table-into-the-entity)) | SQL of any kind in `hydration` (there is no SQL rule) |
+| an entity's `mode` — `view` (the default: read through a generated node view) or `direct` | |
 | a relationship's join columns (`from_columns`, `to_columns`), which every named profile must state itself, and which on a BigQuery deployment must join on exactly the target's `primary_key` columns | |
 | an action's `executor` (how the write is performed) | an action's `parameters`, `guards`, and `affects` — what it takes, what gates it, what it changes |
 | whether metrics are excluded (`metrics_exclude`) | any `metric` definition; any `ai_context` / synonyms; `deployments` and deployment targets |
@@ -198,6 +200,16 @@ An element's `name` is not overridden — it is the key that pairs a profile
 element with the model element it binds. Key and join columns name physical
 columns, not fields, so whether a field is bound says nothing about them; each
 field's column is resolved per profile from its `expression`.
+
+**Why hydration is a binding.** A table rarely matches the entity exactly: it
+keeps every version of a row, a money column changed units on a known date, a
+foreign key is recorded sometimes as a code and sometimes as a name, or an
+entity the model declares has no table at all. None of that is what the entity
+*means* — it is how one store happens to hold it, and another store may hold it
+cleanly. So the profile states each deviation, and it states it with one rule
+from a closed vocabulary rather than with SQL: the model's meaning stays in the
+model, and every reshaping a push applies is reviewable and recorded in the
+catalog.
 
 **Why an action's executor is a binding.** An action declares what a call does:
 its parameters, the constraints that gate it, and the concepts it changes. None
@@ -568,15 +580,37 @@ and profile. The two bindings answer different parts of the same model:
 - A profile entity's `fields` may name a field the entity inherits as well as
   one it declares, and so may its `fields_exclude`. Each applies to this
   entity's table only, so an entity that extends it still has an excluded
-  field. Where a profile binds a field on a concrete ancestor to a column, each
-  concrete descendant restates or excludes that field too.
+  field. The supertype declares the field once; the column is per subtype (an
+  `abstract` supertype has no table at all), so the binding goes on each
+  concrete subtype's entry:
+
+  ```yaml
+  # model: Doc is abstract and declares docId; Opportunity extends [Doc]
+  entities:
+    - name: Opportunity
+      source: bigquery.googleapis.com/projects/p/datasets/d/tables/opportunity
+      primary_key: [opp_id]
+      fields:
+        - {name: docId, expression: opp_id}   # inherited from Doc
+        - {name: amount, expression: amt}     # Opportunity's own
+  ```
+
+  The merged model carries the bound field on the subtype, declared exactly as
+  the nearest supertype that declares it does (same type, dimension,
+  description), plus the profile's column. It is the same logical field, so
+  nothing the model means changes; because a subtype's own field wins over an
+  inherited one, the subtype's node table and every supertype `LABEL` on it
+  read that column. Where a profile binds a field on a concrete ancestor to a
+  column, each concrete descendant restates or excludes that field too.
 - Every named profile must state each relationship's join columns itself. The
   model file's join columns are the inline binding's, and do not stand in for a
-  named profile's. In every binding, `to_columns` must contain every column of
-  a primary or unique key of the target, a superset counting. On a BigQuery or
-  Spanner graph deployment, every concrete leaf entity needs a `primary_key`,
-  and on BigQuery `to_columns` must name exactly its columns, in any order: a
-  unique key or a superset of the primary key is rejected there.
+  named profile's. An abstract or a derived (`via`) relationship takes no join
+  columns anywhere, so a profile states none for it. In every binding,
+  `to_columns` must contain every column of a primary or unique key of the
+  target, a superset counting. On a BigQuery or Spanner graph deployment, every
+  concrete leaf entity needs a `primary_key`, and on BigQuery `to_columns` must
+  name exactly its columns, in any order: a unique key or a superset of the
+  primary key is rejected there.
 - A named profile states its own `primary_key` for an entity whose primary key
   the model file states, and its own `unique_keys` for one whose unique keys it
   states. Key shapes may differ between profiles.
@@ -604,14 +638,88 @@ and profile. The two bindings answer different parts of the same model:
   field unbound with `fields_exclude`, and may leave metrics out with
   `metrics_exclude`. It cannot add entities, fields or metrics, change the
   graph shape, or change what anything means.
+- A profile entity may also set `hydration` and `mode`. They **replace** the
+  model's whole: the profile's block is the entity's block, rules are not merged
+  one by one, and a profile that omits them keeps whatever the model declared.
+  `hydration: null` (or `mode: null`) withdraws the model's. A profile
+  `hydration` with `derive_from` also drops the model's `source` for that
+  entity, unless the profile sets one (which push then rejects).
+
+## Hydration — reshaping a table into the entity
+
+Hydration shapes the rows a deployed graph reads, so it takes effect where a
+BigQuery graph deploys: in the model file's inline binding (the `default`
+profile) and in a sibling profile file (`<model>.profile.<name>.yaml`, which
+[`kcmd bind`](bind.md) drafts).
+
+By default a BigQuery push reads every bound concrete leaf entity through a
+**node view** it generates next to the graph, named after the entity
+(`Opportunity` → `<graph dataset>.opportunity`), whose columns are the entity's
+modeled fields (`snake_case(field)`) and whose rows realize the model's key.
+With no rules the view is a pass-through: it still names the columns after the
+model and drops the columns the model does not declare. An entity's `hydration`
+adds rules from a closed set — anything else, and SQL in particular, is
+rejected:
+
+```yaml
+# crm.profile.analytical.yaml — BigQuery bindings (excerpt)
+name: analytical
+entities:
+  - name: Opportunity
+    source: bigquery.googleapis.com/projects/p/datasets/ps_crm/tables/opportunity
+    primary_key: [opportunity_id]
+    hydration:
+      grain: {latest_by: created_at}            # or {deterministic: true}
+      normalize:
+        - {field: wonAmount, before: "2024-03-25", divide_by: 100}
+      resolve:
+        - {field: homeMarketUnit, match: [marketUnitCode, unitName]}
+      constraints: enforce                      # apply the model's constraints
+    fields: [...]
+  - name: AlliancePartner                       # model key: partnerName
+    hydration:
+      derive_from: {relationship: allianceWith} # no table: rows come from the edge
+  - name: Calendar
+    source: bigquery.googleapis.com/projects/p/datasets/ref/tables/calendar
+    primary_key: [cal_date]
+    mode: direct                                # bind the table as-is, no view
+relationships: [...]                            # join columns, as in every named profile
+```
+
+| Rule | Shape | What the node view does |
+|---|---|---|
+| `grain` | `{latest_by: <column>}` or `{deterministic: true}` | keeps one row per key: the greatest `latest_by` (ties broken by a hash of the row), or a stable arbitrary pick — `QUALIFY ROW_NUMBER() OVER (PARTITION BY <key> ORDER BY …) = 1` |
+| `normalize` | list of `{field, before\|after: <ISO date or timestamp>, divide_by\|multiply_by: <n > 0>, on?: <date column>}` | rescales the field on rows dated before (or from) the bound: `IF(<on> < DATE '<d>', <col> / n, <col>)`; `on` defaults to `grain.latest_by` |
+| `resolve` | list of `{field, match: [<destination field>, …]}` | rewrites a foreign key to the destination's key when the recorded value matches — trimmed, case-insensitively — the destination's key or a listed single-field unique key; the key match wins, a value matching several destinations or none stays as recorded (so a relationship check still reports it): `COALESCE(<resolved key>, <as recorded>)` |
+| `derive_from` | `{relationship: <name>}` | the entity has no table: its rows are the distinct non-null foreign keys of the named relationship (whose destination must be this entity's single-field key), read from the source entity's node view. Stands alone, and the entity has no `source` |
+| `constraints` | `enforce` | after the rules above, applies the model's constraints to the rows the view serves: a `reject` rule's failing value is served as NULL, or the row is left out when the rule is about the record (a required field, or the key); every rule a served row breaks is named in a `_warnings` column; a `reject` allowed-set (`sh:in`) rule on a `String` field serves a value in its member's spelling when only case or spaces differ. Relationship rules are reported, never applied. See [Enforcing constraints at consumption time](validation.md#enforcing-constraints-at-consumption-time) |
+
+Every rule is opt-in, `constraints` included: publishing a constraint changes
+what a read sees only where the binding says `constraints: enforce`, and
+`kcmd bind --enforce-constraints` writes it on every entity whose view would
+apply or report one.
+
+`mode: direct` opts an entity out of its node view; only `resolve` may go with
+it, and is applied in a generated `edge_<relationship>` view instead. A node view
+that would replace a table the model binds (its own source, or another entity's)
+falls back to direct with a warning. `kcmd push --dry-run` lists every node view
+under `Node views (dry run; nothing created):` with the rules it applies, and
+`--print` shows its DDL ahead of the graph. The view's description, and the
+entity's Knowledge Catalog entry (a trailing `Hydration: …` paragraph), record
+the rules a push applied; under `constraints: enforce` the entry also carries a
+`Constraints: …` paragraph naming each rule, what the view does with it, and
+how often it breaks. Only the BigQuery leg generates node views; a
+Spanner Graph push binds tables directly and rejects `derive_from`.
 
 ## Command line
 
 ```bash
-kcmd push                                 # publish to Knowledge Catalog + deploy every deployment in deployments
-kcmd push --deployment analytical         # publish to Knowledge Catalog + deploy only the analytical deployment
-kcmd push --deployment operational        # publish to Knowledge Catalog + deploy only the operational deployment
-kcmd push --no-deployment                 # publish to Knowledge Catalog only, deploy no graph
+kcmd push                                   # publish to Knowledge Catalog + deploy every deployment in deployments
+kcmd push --deployment analytical           # publish to Knowledge Catalog + deploy only the analytical deployment
+kcmd push --deployment operational          # publish to Knowledge Catalog + deploy only the operational deployment
+kcmd push --deployment analytical --dry-run # run every check and print the plan, metric graphs included; apply nothing
+kcmd push --no-metric-graphs                # deploy each BigQuery graph without its metric graphs (proposed)
+kcmd push --no-deployment                   # publish to Knowledge Catalog only, deploy no graph
 kcmd profiles                             # list profiles, their resolved sources, what each cannot answer, and what push would reject
 kcmd profiles --profile analytical        # inspect a single profile
 kcmd skills-generate --profile analytical # generate the agent skill under the analytical profile
@@ -626,10 +734,23 @@ line — picking the deployment picks both the target and its binding profile
 the model file's inline bindings, it is reserved: a `<model>.profile.default.yaml`
 file is rejected rather than silently ignored.
 
+**Metric graphs follow the deployment (proposed).** A push to a BigQuery target
+also deploys, next to the graph, one `GRAPH_EXPAND`-ready metric graph per fact
+entity, `<graph>__<fact_in_snake_case>_metrics`, and a view for any metric no
+such graph can hold (see
+[Metric graphs for `GRAPH_EXPAND`](reference.md#metric-graphs-for-graph_expand-proposed)).
+They are cut from the model the deployment's profile leaves after availability,
+so they hold only what the binding can answer: an unavailable metric gets no
+metric graph. Their project, dataset and names come from the deployment's
+`target`, so each BigQuery deployment gets its own set. A Spanner target gets
+none, since Spanner Graph has no `MEASURE`. They are a deployment behaviour, not
+a binding: a profile cannot change them, and `--no-metric-graphs` turns them
+off.
+
 ## Validation
 
-Profiles are checked as part of push; `--validate-only` runs the checks and
-writes nothing.
+Profiles are checked as part of push; `--validate-only` (or `--dry-run`) runs
+the checks and writes nothing.
 
 - **Unknown deployment or profile** — `--deployment stg` when `stg` is not in
   `deployments`, or a deployment whose `profile` is not declared, fails and
@@ -638,9 +759,11 @@ writes nothing.
   distinct, valid deployment target resource name.
 - **Declaration override** — a profile that sets a `label`, `dimension`,
   `ai_context`, a `metric`, or a relationship's `from`/`to` is rejected, naming
-  the offending path.
+  the offending profile.
 - **Unknown name** — a profile element whose `name` is not in the logical model
-  is rejected. Profiles bind declarations; they do not add them.
+  is rejected. Profiles bind declarations; they do not add them. A field counts
+  as in the model on an entity that declares it or inherits it through
+  `extends` (transitively).
 - **Unknown key** — a key that neither a profile nor the model file takes at
   that level is rejected, and the error lists the keys the profile takes there.
 - **Incomplete profile** — a push checks every named profile of each model it
@@ -648,6 +771,16 @@ writes nothing.
   each profile a vanilla model carries in its `GOOGLE` block. A profile that
   leaves an entity without a source or a relationship without join columns
   fails the push.
+- **Hydration** — an unknown rule or key, a malformed date or factor, a
+  `constraints` value other than `enforce`, or a `mode` other than `view` /
+  `direct` is rejected when the profile merges, naming the profile and entity.
+  At push, every rule must name what the model has: `normalize` a non-key field
+  (and a date to compare), `resolve` the single `from_columns` field of a
+  relationship into the destination's key, matched against that key or a
+  declared single-field `unique_keys`; `derive_from` a plain foreign key into
+  this entity's key. Columns a rule names (`latest_by`, `on`) are checked by
+  BigQuery when the node view is created; a failure names the view and the
+  entity.
 - **Keys and join columns** — every push checks the keys and join columns of
   the model file, each profile file and each `GOOGLE` block profile. The push
   fails when any binding of a relationship has `to_columns` that cover no key of

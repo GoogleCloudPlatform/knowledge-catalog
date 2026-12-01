@@ -144,6 +144,10 @@ A dataset is one concept in the business.
 | `unique_keys` | list of lists of strings | additional unique column-sets |
 | `extends` | list of strings | supertype dataset names — extension ([§2.1.2](#212-inheritance-extends), [§5](#5-extensions)) |
 | `abstract` | boolean | a concept with no table — extension ([§5](#5-extensions)) |
+| `defined` | string or `{expression, description?}` | a subset of its single parent picked out by a condition — extension ([§5](#5-extensions)) |
+| `grain` | string | free text: what one row stands for — extension ([§5](#5-extensions)) |
+| `history` | `{versioned, current_flag?, valid_from?, valid_to?}` | row versioning (SCD-2 style); the three optional keys name fields — extension ([§5](#5-extensions)) |
+| `members` | list of `{code, label?, synonyms?, definition?, order?, iri?}` | **proposed**: a vocabulary — the concept's rows are these members — extension ([§5](#5-extensions)) |
 | `source` | string | physical table URI; Ossie-native, relaxed to optional ([§7.1](#71-table-sources), [§4](#4-narrowings-and-relaxations)) |
 | `description` | string | |
 | `ai_context` | [ai_context](#24-ai_context) | |
@@ -151,7 +155,10 @@ A dataset is one concept in the business.
 
 An abstract dataset MUST NOT declare a `source`; a non-abstract dataset in a model
 bound for a graph MUST declare one (see [§4](#4-narrowings-and-relaxations) and
-[§7](#7-the-binding-layer)).
+[§7](#7-the-binding-layer)). A defined dataset MUST NOT declare a `source`,
+`primary_key` or `unique_keys`. A vocabulary (a dataset with `members`,
+proposed) MAY omit `source` and `primary_key`: a BigQuery push generates its
+table from the members and keys it by the code ([§5](#5-extensions)).
 
 #### 2.1.1. Field
 
@@ -162,6 +169,8 @@ bound for a graph MUST declare one (see [§4](#4-narrowings-and-relaxations) and
 | `expression` | [expression](#25-expressions) | physical-column binding; a field with none is *unbound* (binding — [§7](#7-the-binding-layer)) |
 | `label` | string | human display label |
 | `dimension` | object | `{ is_time: boolean }` |
+| `unit` | string | unit of measure (`USD`, `hours`, `percent`) — extension ([§5](#5-extensions)) |
+| `scale` | number | multiplier from stored to real value, `> 0` (`1000` = stored in thousands) — extension ([§5](#5-extensions)) |
 | `description` | string | |
 | `ai_context` | [ai_context](#24-ai_context) | |
 | `custom_extensions` | list | [§6](#6-the-extension-mechanism) |
@@ -189,8 +198,9 @@ the signal. See [§7](#7-the-binding-layer).
 
 `extends` is a `kcmd` **extension** — Ossie `0.2.0.dev0` has no inheritance
 construct ([§5](#5-extensions)). A dataset MAY declare `extends: [Parent, …]`,
-naming one or more supertype datasets by name. Inheritance is **entity-level
-only** — relationships do not `extends`. A supertype that has no table of its own
+naming one or more supertype datasets by name. This section covers **entity**
+inheritance; a relationship's own `extends` is a separate extension
+([§5](#5-extensions)). A supertype that has no table of its own
 MUST be marked `abstract: true` (also an extension).
 
 The format rule is only that supertypes are named datasets in the same model. An
@@ -205,7 +215,9 @@ inherited field whose ancestor's expression reads a column, because that column
 belongs to the ancestor's table. This holds in each named profile, and in the
 model file when it gives the subtype a source.
 A relationship endpoint and a metric's entity MUST be a concrete
-leaf: not abstract, and not extended by another dataset.
+leaf: not abstract, and not extended by another dataset (a defined entity,
+which lowers to a boolean property on its base, does not count). An abstract
+relationship is exempt: it produces no edge table ([§5](#5-extensions)).
 How the hierarchy is *lowered* into each store (labels, field flattening) and the
 downstream limits (e.g. a supertype whose label is shared across subtype tables
 cannot carry a measure) are operational — see
@@ -223,6 +235,11 @@ A relationship is a directed edge between two datasets.
 | `to` | string | required; a declared dataset name |
 | `from_columns` | list of strings | join key on `from` |
 | `to_columns` | list of strings | join key on `to` |
+| `extends` | list of strings | parent relationship names — extension ([§5](#5-extensions)) |
+| `abstract` | boolean | a label with no edge table — extension ([§5](#5-extensions)) |
+| `inverse` | string | `/google` only ([§5](#5-extensions)); the name of this edge read backwards |
+| `via` | list of strings | **proposed**: a derived relationship — the chain of relationships it composes, `^name` walked backwards — extension ([§5](#5-extensions)) |
+| `filter` | string | **proposed**: a boolean SQL condition over the chain's `Entity.field`s, read only with `via` — extension ([§5](#5-extensions)) |
 | `description` | string | |
 | `ai_context` | [ai_context](#24-ai_context) | |
 | `custom_extensions` | list | [§6](#6-the-extension-mechanism) |
@@ -238,9 +255,19 @@ Each binding of the relationship may cover a different key. A binding that a
 BigQuery graph deploys is narrower: its `to_columns` MUST name exactly the
 `primary_key` columns of the `to` dataset, in any order, and not a unique key
 or a superset of the primary key
-([§4.1](#41-narrowings-stricter-than-ossie)). A relationship MUST
-join two different datasets, and two datasets MUST NOT have relationships in
-both directions.
+([§4.1](#41-narrowings-stricter-than-ossie)). An abstract relationship MUST
+NOT declare join columns. Nor may a derived relationship (one with `via`,
+proposed), which MUST NOT be `abstract` either: its pairs are whatever its
+chain reaches ([§5](#5-extensions)). A relationship MUST join two different
+datasets (except a self-referential hierarchy such as `reportsTo`), and two
+datasets MUST NOT have relationships in both directions unless represented via
+`inverse`.
+
+`inverse` names the same edge traversed `to` → `from` (OWL `owl:inverseOf`). It is
+not a second relationship: it has no columns, description, or `ai_context` of its
+own. It MUST differ from the relationship's own `name`, and — because a graph
+deploy emits it as an edge label — MUST NOT equal (case-insensitively) any
+dataset name, relationship name, or other inverse in the model.
 
 Ossie **requires** both join-column lists; allowing both to be omitted — a
 logical edge with no join keys — is a `kcmd` **relaxation** ([§4](#4-narrowings-and-relaxations))
@@ -346,13 +373,20 @@ extension, [§5](#5-extensions)), or *rejected* / *not authorable* (excluded).
 | `primary_key`, `unique_keys` | defined | same; graph-bound stricter | a graph node is keyed by `primary_key`, and a BigQuery edge joins on it · [§2.1](#21-dataset-entity), [§4.1](#41-narrowings-stricter-than-ossie) |
 | `extends` | — | added | class inheritance; `/google` only · [§2.1.2](#212-inheritance-extends), [§5](#5-extensions) |
 | `abstract` | — | added | supertype with no table; `/google` only · [§5](#5-extensions) |
+| `defined` | — | added | defined (virtual) entity: a parent's rows picked out by a condition (OWL defined class); `/google` only · [§5](#5-extensions) |
+| field `unit`, `scale`; dataset `grain`, `history` | — | added | units of measure, row grain, row versioning; `/google` only · [§5](#5-extensions) |
+| dataset `members` (proposed) | — | added | a vocabulary: a closed list of coded members (OWL enumeration / named individuals); `/google` only · [§5](#5-extensions) |
 | relationship `name`, `from`, `to` | defined | same | [§2.2](#22-relationship) |
 | relationship `from_columns` / `to_columns` | required | optional | model before binding; none = logical edge · [§4.2](#42-relaxations-looser-than-ossie) |
+| relationship `extends`, `abstract` | — | added | relationship inheritance (shared edge labels); `/google` only · [§5](#5-extensions) |
+| relationship `inverse` | — | added | the edge read backwards (`owl:inverseOf`); `/google` only · [§2.2](#22-relationship), [§5](#5-extensions) |
+| relationship `via`, `filter` (proposed) | — | added | a derived relationship: the composition of a chain of relationships (`owl:propertyChainAxiom`); `/google` only · [§2.2](#22-relationship), [§5](#5-extensions) |
 | relationship M:N | — | not authorable (reserved) | no M:N syntax yet · [§2.2](#22-relationship) |
 | `metrics`, metric `expression` | required | same; graph-bound stricter | a graph measure binds one node and reads fields only inside aggregates · [§4.1](#41-narrowings-stricter-than-ossie) |
 | `expression.dialects` | closed enum | stricter; adds names | accepts 10 SQL dialects and rejects non-SQL dialects · [§2.5](#25-expressions), [§4.1](#41-narrowings-stricter-than-ossie), [§4.2](#42-relaxations-looser-than-ossie) |
 | `actions` | — | added | write operations declared over the ontology; `/google` only · [§5](#5-extensions) |
 | `constraints` | — | added | named invariants over the ontology; `/google` only · [§5](#5-extensions) |
+| `glossary` | — | added | business terms (definitions, synonyms, links to model elements), published as a Knowledge Catalog Business Glossary; `/google` only · [§5](#5-extensions), [glossary.md](glossary.md) |
 | field `expression` (column binding) | required (`dialects` object) | optional; bare-string sugar in `/google` and profiles | model before binding; each named profile binds or excludes it · [§2.5](#25-expressions), [§4.2](#42-relaxations-looser-than-ossie), [§7](#7-the-binding-layer) |
 | `source` (table binding) | required | optional | logical-only models; graph deploy still needs it · [§4.2](#42-relaxations-looser-than-ossie), [§7.1](#71-table-sources) |
 | `ai_context` (`instructions`, `synonyms`, `examples`) | `examples` are strings | same | [§2.4](#24-ai_context) |
@@ -419,8 +453,8 @@ Each rule and its reason:
   then fails with "Function not found: ds.f".
 
 - **A graph-bound relationship MUST have its join columns bound.** For any graph
-  target, every relationship MUST supply both `from_columns` and `to_columns`
-  before deploy. *Why:* the edge table needs both keys.
+  target, every non-abstract, non-derived relationship MUST supply both
+  `from_columns` and `to_columns` before deploy. *Why:* the edge table needs both keys.
 
 - **A graph-bound concrete leaf dataset MUST declare a `primary_key`.** For a
   BigQuery or Spanner target, every concrete leaf dataset (non-abstract, and
@@ -454,7 +488,7 @@ Each rule and its reason:
   model is a hard load error (see [§2.1.2](#212-inheritance-extends)).
 
 - **A metric belongs to a concrete leaf.** A metric whose entity is abstract, or
-  extended by another entity, is rejected on every push.
+  extended by another non-defined entity, is rejected on every push.
 
 - **A relationship joins two different datasets in one direction.** A
   relationship from a dataset to itself is rejected, and so are relationships
@@ -538,6 +572,182 @@ reads the document ([§6](#6-the-extension-mechanism)).
   no node table and MUST NOT declare a `source`, keys or field expressions.
   Accepted only under
   `0.2.0.dev0/google`.
+
+- **`defined` on a dataset (extended profile only).** A defined (virtual) entity:
+  a subset of its single `extends` parent picked out by a boolean SQL condition
+  over field names (`defined: "salesStage = '5_won'"`, or `{expression,
+  description?}`). It has no `source`, keys or fields of its own; a graph push
+  lowers it to a boolean property `is<Name>` on its base. See [Defined
+  entities](inheritance.md#defined-entities-a-subtype-picked-out-by-a-condition).
+
+- **Units, grain and history (extended profile only).** A field MAY declare
+  `unit` (free text: `USD`, `hours`, a QUDT unit name) and `scale` (a positive
+  multiplier from the stored value to the real one: `scale: 1000` means a
+  stored `1` is `1000` units). A dataset MAY declare `grain` (free text: what one
+  row stands for) and `history: {versioned, current_flag?, valid_from?,
+  valid_to?}`, whose optional keys name fields of the dataset (own or
+  inherited). `scale <= 0` is a load error; a history key naming no field is a
+  load warning and a push error; a `current_flag` whose known type is not
+  `Boolean`, or a `valid_from`/`valid_to` that is not temporal, is a warning.
+  These keys change no generated SQL: the node table stays the all-versions
+  table. They travel as description trailers (`Unit: USD (x1000).`,
+  `Grain: …`, `History: versioned; current rows where isCurrent.`) on BigQuery
+  graph elements and Knowledge Catalog entries — a pull reads the trailers back
+  — and as native keys in OSI output.
+
+- **Vocabularies: `members` on a dataset (extended profile only; proposed).**
+  A dataset MAY list its rows as `members`, which makes it a *vocabulary*: a
+  closed list of coded values (an order-status list, a lifecycle-stage list,
+  the named individuals of an OWL enumeration). A member is `{code, label?,
+  synonyms?, definition?, order?, iri?}`: `code` is required and unique within
+  the dataset compared case-insensitively, and `order` is an integer sort
+  position. `members: []` declares an empty vocabulary. `members` on an
+  abstract or defined dataset, or a repeated code, is a load error. A
+  vocabulary MAY omit `source` and `primary_key`.
+
+  ```yaml
+  entities:
+    - name: OrderStatus
+      primary_key: [statusCode]
+      fields:
+        - {name: statusCode, datatype: String}
+        - {name: label, datatype: String}
+        - {name: sortOrder, datatype: Integer}
+      members:
+        - {code: OPEN, label: Open, order: 1}
+        - {code: SHIPPED, label: Shipped, order: 2, definition: Left the warehouse.}
+        - {code: VOID, label: Cancelled, order: 3, synonyms: [voided]}
+  ```
+
+  *BigQuery.* A push generates the vocabulary's table when the dataset has no
+  `source`, or when its source points to `vocab_<snake_case(name)>` in the
+  graph's own project and dataset; kcmd then owns that view and re-creates it
+  on every push. It is one `CREATE OR REPLACE VIEW` per vocabulary, run before
+  the graph DDL, created in the graph's dataset, with the fixed columns
+  `code STRING`, `label STRING` (the code when a member has no label),
+  `sort_order INT64`, `definition STRING` and `iri STRING`:
+
+  ```sql
+  SELECT * FROM UNNEST([
+    STRUCT('OPEN' AS code, 'Open' AS label, 1 AS sort_order, CAST(NULL AS STRING) AS definition, CAST(NULL AS STRING) AS iri),
+    ...])
+  ```
+
+  The node table reads the view. A field left unbound binds by name: a single
+  key field reads `code`, and a field whose snake-case name is a view column
+  reads it (`sortOrder` reads `sort_order`, and so does `order`). A vocabulary
+  with no key is keyed by a `code` field, added when no field reads `code`; one
+  with no fields exposes all five columns. A vocabulary whose source names any
+  other table keeps that table, and its members are then documentation only:
+  kcmd never replaces a table or view outside the target graph dataset. A
+  foreign-key relationship into a vocabulary matches the code
+  **case-insensitively**, the lowering choice a defined entity already makes
+  for code comparisons. A graph edge joins on column equality, so the edge is
+  backed by a generated view `edge_<snake_case(relationship)>` pairing each
+  source row with the member whose code matches (`LOWER(fk) = LOWER(code)`; a
+  non-text foreign key is cast to `STRING` first). *Spanner Graph* has no
+  generated views, so a vocabulary with no source is a push error there.
+  *Knowledge Catalog:* the members ride the entity description as its last
+  paragraph (`Members: "OPEN" — "Open"; "SHIPPED" — "Shipped"; "VOID" —
+  "Cancelled".`), and a pull reads them back (codes and labels only). OSI output
+  carries `members` natively. Publishing members as Business Glossary terms is
+  a follow-up.
+
+- **Derived relationships: `via` and `filter` on a relationship (extended
+  profile only; proposed).** A relationship MAY declare `via: [step, step, …]`
+  with at least two steps. It is then the composition of those relationships
+  walked in order, which is OWL's `owl:propertyChainAxiom`. A step names a
+  relationship, or `^name` to walk one backwards (SPARQL's inverse path). A
+  relationship's declared `inverse` name also works as a backwards step. A
+  step that is itself derived is expanded in place. The optional `filter` is a
+  boolean SQL condition over `Entity.field` references to entities on the
+  chain, and it keeps only the pairs whose path satisfies it.
+
+  ```yaml
+  relationships:
+    - {name: memberOf, from: Membership, to: Customer, from_columns: [customerId], to_columns: [customerId]}
+    - {name: inClub, from: Membership, to: Club, from_columns: [clubId], to_columns: [clubId]}
+    - name: belongsTo              # Customer -> Membership -> Club
+      from: Customer
+      to: Club
+      via: [^memberOf, inClub]
+      filter: Membership.status = 'active'
+  ```
+
+  These are load errors:
+  - a derived relationship that declares join columns or is `abstract`;
+  - a step that names the relationship itself.
+
+  These are load warnings:
+  - an unknown, abstract or cyclic step;
+  - consecutive steps that do not meet at the same entity (or a subtype or
+    supertype of it);
+  - a `from` or `to` that does not match the chain's ends;
+  - a `filter` without `via`, which is ignored.
+
+  *BigQuery.* A push generates a view `edge_<snake_case(name)>` that follows
+  the chain and selects the distinct pairs of source key and destination key
+  (`source_<column>`, `target_<column>`); the edge table reads that view. It
+  is created before the graph, after the vocabulary views. A hop into a
+  vocabulary matches codes case-insensitively. Some chains cannot be
+  materialized, and the edge is then omitted with a warning:
+  - a step through a junction (M:N) or a logical, column-less edge;
+  - an endpoint with no table;
+  - a step that is itself derived with a `filter` of its own.
+
+  *Spanner Graph:* a push error. *Knowledge Catalog:* a schema join pairing the
+  two endpoints' keys, whose description ends with `Derived via: ^memberOf,
+  inClub.` (and `Derived filter: …`), read back on pull. OSI output carries
+  `via` and `filter` natively.
+
+- **The `Regime:` note (proposed; read only by `kcmd profile`).** A line
+  starting `Regime:` in a field's `description` or `ai_context.instructions`
+  declares a known change of scale or meaning over time (`Regime: recorded in
+  cents until 2020-12, in dollars since 2021-01.`). On a dataset, the line
+  covers the fields it names, or every field when it names none. It is a
+  text convention, not a key, so it is valid under vanilla Ossie and
+  `0.2.0.dev0/google` alike, and it changes no generated SQL and no entry.
+  `kcmd profile` reports a scale break that a regime explains as verified
+  rather than contradicted. See [Declaring a
+  regime](profiling.md#declaring-a-regime-the-regime-note-proposed).
+
+- **`glossary` on a model (extended profile only).** The model's business
+  glossary: `{id?, display_name?, description?, categories?, terms?}`. A
+  category is `{id, display_name?, description?, parent?}` (nesting up to 3
+  levels); a term is `{id, display_name?, definition?, category?, synonyms?,
+  related?, formula?, defines?, source?}`, where each `defines` item is exactly
+  one of `{entity: Name}`, `{field: Entity.field}` (inherited fields count) or
+  `{metric: name}`. Ids use lowercase letters, digits and hyphens (the
+  Dataplex resource-id rule); the glossary id defaults to `<model>-glossary`.
+  Duplicate ids and unresolved `category` / `parent` / `related` / `defines`
+  are load warnings and push errors (an unresolved `defines` is only a warning
+  when a binding profile pruned fields). The glossary changes no generated
+  SQL and no semantic entry: `kcmd glossary push` publishes it as a Knowledge
+  Catalog Business Glossary with `related` and `definition` entry links, and
+  OSI output carries it as a native key. See [Business glossary](glossary.md).
+
+- **`extends` and `abstract` on a relationship (extended profile only).**
+  Relationship inheritance: a relationship MAY name parent relationships in
+  `extends` (a list; transitive; a dangling parent or a cycle is warned on load,
+  and a dangling parent is rejected at graph push). A sub-relationship's `from`
+  and `to` SHOULD be its parent's or subtypes of them (warned otherwise). An
+  `abstract: true` relationship keeps `from`/`to`, MUST NOT declare join
+  columns, and produces no edge table; each concrete descendant's edge table
+  carries the ancestor as an extra, property-less label. Its `from` and `to` MAY
+  be abstract datasets or supertypes: the concrete-leaf rule
+  ([§2.1.2](#212-inheritance-extends)) exempts it. Accepted only under
+  `0.2.0.dev0/google`. See [Reference → Relationship
+  hierarchies](reference.md#relationship-hierarchies).
+
+- **`inverse` on a relationship (extended profile only).** Names the edge read
+  backwards (`to` → `from`), the native home of OWL `owl:inverseOf`. A BigQuery
+  or Spanner Graph deploy emits it as a second edge table over the same backing
+  table with `SOURCE` / `DESTINATION` swapped (the reversed edge carries no
+  super-relationship labels: those name the forward direction), so a query can
+  traverse either way by name; a Knowledge Catalog push records it as an
+  `Inverse: <name>.` trailer on the `semantic-relationship` entry's description.
+  Ossie has no such key; accepted only under `0.2.0.dev0/google`. See
+  [§2.2](#22-relationship).
 
 - **`deployments` (extended profile only).** Named deployments — each pairing a
   physical `target` resource name with an optional `profile` name — as a
@@ -625,9 +835,15 @@ reads the document ([§6](#6-the-extension-mechanism)).
 
   A constraint takes effect only where something references it. Declaring one
   adds a rule to the catalog and refuses nothing, so publishing a rule cannot
-  change what an already-working call does. `guards` on an action is the only
-  reference the model defines, and it is where a rule over an action's
-  parameters belongs, having no other moment to run. A rule that turns on a
+  change what an already-working call does. The model defines one reference,
+  `guards` on an action, and the binding layer one more: a binding profile
+  whose entity sets `hydration.constraints: enforce` has that entity's node
+  view apply every rule it can check deterministically (the rules an importer
+  generates from SHACL or OWL) to the rows a read sees
+  ([Validation → Enforcing constraints at consumption
+  time](validation.md#enforcing-constraints-at-consumption-time)). `guards` is
+  where a rule over an action's parameters belongs, having no other moment to
+  run. A rule that turns on a
   stored value can be declared there too, but nothing fetches that value: a
   judge is given the rule, the action and the arguments, so such a rule is
   recorded rather than enforced, and its enforcement belongs in your schema.
@@ -643,6 +859,10 @@ reads the document ([§6](#6-the-extension-mechanism)).
   **`on_violation`** is what a violation does to the write that tripped it:
   `reject` refuses it outright and nobody may approve it, `escalate` holds it
   for a human decision, `warn` lets it proceed and reports it. It is required.
+  On the read side, an enforcing node view routes on the same word: `reject`
+  withholds the failing value (or leaves the row out, when the rule is about the
+  record: a required field, or the key), and `warn` and `escalate` serve the row
+  as stored; every broken rule is named in the row's `_warnings`.
   **`severity`** is how grave a violation is — `critical`, `high`, `medium` or
   `low` — for ranking and reporting. It is optional, carries no default, and
   nothing ranks or routes on it yet.
@@ -768,7 +988,8 @@ columns, a field's `expression`, a relationship's join columns, and an action's
 profile](#73-binding-profiles), so one logical model deploys to several stores,
 in each store's own table and column names, and performs its writes by whatever
 mechanism each store has. A named profile states every relationship's join
-columns itself, and its own keys for each entity whose keys the model file
+columns itself (apart from an abstract or derived relationship, which has none),
+and its own keys for each entity whose keys the model file
 states ([§7.3](#73-binding-profiles)). Key shapes may differ between profiles.
 In every binding, a relationship's join columns cover a key of its target.
 
@@ -839,11 +1060,14 @@ bindings for a model, so one logical model can deploy to several stores from one
 definition. A profile:
 
 - MUST set only physical-binding keys: `source`, `primary_key`, `unique_keys`,
-  `fields` and `fields_exclude` on an entity; `from_columns` and `to_columns` on
-  a relationship; `expression` on a field; `executor` on an action; and
-  `metrics_exclude`. Setting any logical key (a new field, a datatype, a
-  relationship's endpoints, an action's `guards`, …) in a profile is an error —
-  the logical model owns those.
+  `hydration`, `mode`, `fields` and `fields_exclude` on an entity; `from_columns`
+  and `to_columns` on a relationship; `expression` on a field; `executor` on an
+  action; and `metrics_exclude`. Setting any logical key (a new field, a
+  datatype, a relationship's endpoints, an action's `guards`, …) in a profile is
+  an error — the logical model owns those. `hydration` is a closed set of rules
+  for reshaping the entity's table into the entity, never SQL, and `mode` says
+  whether the entity is read through a generated node view
+  ([Binding profiles → Hydration](profiles.md#hydration--reshaping-a-table-into-the-entity)).
 - binds by `name` at each level, including a field the entity inherits. It is an
   overlay: a field the profile does not name keeps the model file's binding, and a
   field in `fields_exclude` is left **unbound** for that profile; there is no
