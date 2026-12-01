@@ -17,6 +17,8 @@ import {beforeAll, describe, expect, test} from 'bun:test';
 import {generatePropertyGraph} from '../../../src/libts/semantic/bigquery';
 import {lowerDefinedEntities, membershipPropertyName, resolveDefinedEntities, validateDefinedEntities} from '../../../src/libts/semantic/defined_entities';
 import {Entity, SemanticModel} from '../../../src/libts/semantic/ir';
+import {modelsFromCatalogResources, splitDefinitionTrailer} from '../../../src/libts/semantic/kc_converter';
+import {DEFINED_AS_PREFIX, generateCatalogResources} from '../../../src/libts/semantic/knowledge_catalog';
 import {fromDocument, loadModels} from '../../../src/libts/semantic/loader';
 import {serializeModel} from '../../../src/libts/semantic/osi_converter';
 import {pruneUnavailable} from '../../../src/libts/semantic/resolve_profiles';
@@ -28,6 +30,7 @@ import {validatePushRequirements} from '../../../src/libts/semantic/validate';
 beforeAll(() => loadSqlEngine());
 
 const GEN_OPTS = {project: 'sqlgen-testing', dataset: 'demo'};
+const KC_OPTS = {project: 'dest-proj', location: 'us', entryGroup: 'eg'};
 
 function defined(
     name: string, parent: string|string[], expression: string,
@@ -471,6 +474,52 @@ describe('dialect and leaf-only inheritance safety', () => {
         .toBeUndefined();
     expect(leaf.fields.find(f => f.name === 'isWonOpp')?.expression)
         .toBe("COALESCE(ent_stage = 'won', FALSE)");
+  });
+});
+
+describe('Knowledge Catalog push / pull', () => {
+  const entryOf = (entries: any[], name: string) =>
+      entries.find(e => e.entrySource?.displayName === name);
+
+  function pushed() {
+    const m = model();
+    m.entities.find(e => e.name === 'WonOpportunity')!.definition!.description =
+        'Stage 5\nof the funnel.';
+    return {m, ...generateCatalogResources(m, KC_OPTS)};
+  }
+
+  test('push records the definition as a description trailer', () => {
+    const {entries, warnings} = pushed();
+    const won = entryOf(entries, 'WonOpportunity');
+    const desc: string = won.entrySource.description;
+    expect(desc).toContain(`${DEFINED_AS_PREFIX}salesStage = '5_won'`);
+    expect(desc).toContain('Definition note: Stage 5 of the funnel.');
+    expect(desc.startsWith('A deal we won.')).toBe(true);
+    expect(warnings.filter(w => w.includes('WonOpportunity'))).toEqual([]);
+  });
+
+  test('pull restores definition and extends, and push is a fixed point', () => {
+    const {entries, entryLinks} = pushed();
+    const {models} = modelsFromCatalogResources(entries, entryLinks);
+    const byName = new Map(models[0].entities.map(e => [e.name, e]));
+    const won = byName.get('WonOpportunity')!;
+    expect(won.definition).toEqual({
+      expression: `salesStage = '5_won'`,
+      description: 'Stage 5\nof the funnel.',
+    });
+    expect(won.extends).toEqual(['Opportunity']);
+    expect(won.description).toBe('A deal we won.');
+    expect(byName.get('MegaDeal')!.definition)
+        .toEqual({expression: 'MegaDeal.totalContractValue >= 20000'});
+    expect(byName.get('Opportunity')!.definition).toBeUndefined();
+
+    const again = generateCatalogResources(models[0], KC_OPTS);
+    expect(entryOf(again.entries, 'WonOpportunity').entrySource.description)
+        .toBe(entryOf(entries, 'WonOpportunity').entrySource.description);
+  });
+
+  test('splitDefinitionTrailer leaves other descriptions alone', () => {
+    expect(splitDefinitionTrailer('Plain text.')).toEqual({rest: 'Plain text.'});
   });
 });
 

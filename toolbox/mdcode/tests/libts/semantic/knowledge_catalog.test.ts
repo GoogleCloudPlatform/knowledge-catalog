@@ -571,15 +571,21 @@ ${ENTITY_YAML('addresses')}
   test('relationship entries keep their names and follow the entities in ' +
            'declaration order, each ordered pair of entities gets one ' +
            'semantic-link listing its relationships, each relationship a ' +
-           'reference link to each entity, bound or not, and an association ' +
-           'gets a warning and no entry or link',
+           'reference link to each entity, bound or not, including an ' +
+           'association relationship',
        () => {
          const model = loaded();
+         const association = {
+           dataSource: 'p.d.order_customer',
+           keys: ['id'],
+           sourceColumns: ['o_key'],
+           destinationColumns: ['c_key'],
+         };
          model.relationships.unshift({
            ...model.relationships[0],
            name: 'm2m',
-           association: {dataSource: 'p.d.order_customer', keys: ['id'],
-                         sourceColumns: ['o_key'], destinationColumns: ['c_key']},
+           customExtensions: undefined,
+           association,
          });
          const {entries, entryLinks, warnings} =
              generateCatalogResources(model, OPTS);
@@ -588,13 +594,19 @@ ${ENTITY_YAML('addresses')}
            'sales/entities/orders',
            'sales/entities/customers',
            'sales/entities/addresses',
+           'sales/relationships/m2m',
            'sales/relationships/orders_to_customers',
            'sales/relationships/Order_Billing',
            'sales/relationships/customer_address',
            'sales/relationships/orders_to_ship_address',
          ].map(ENTRY));
-         expect(warnings).toEqual([expect.stringMatching(
-             /^relationship 'm2m': many-to-many \(association\) edges/)]);
+         expect(warnings).toEqual([]);
+         expect(data(model, 'sales/relationships/m2m', 'semantic-extensions'))
+             .toEqual({
+               customExtensions: [
+                 {vendorName: 'GOOGLE', data: JSON.stringify({association})},
+               ],
+             });
          const link = (from: string, to: string, relationships: string[]) => ({
            ...DIRECTED(
                'semantic-link', semanticLinkId('link', 'sales', from, to),
@@ -612,10 +624,11 @@ ${ENTITY_YAML('addresses')}
                  `sales/relationships/${rel}`, `sales/entities/${entity}`);
          expect(entryLinks).toEqual([
            link('orders', 'customers',
-                ['orders_to_customers', 'Order_Billing']),
+                ['m2m', 'orders_to_customers', 'Order_Billing']),
            link('customers', 'addresses', ['customer_address']),
            link('orders', 'addresses', ['orders_to_ship_address']),
            ...[
+             ['m2m', 'orders', 'customers'],
              ['orders_to_customers', 'orders', 'customers'],
              ['Order_Billing', 'orders', 'customers'],
              ['customer_address', 'customers', 'addresses'],
@@ -625,6 +638,78 @@ ${ENTITY_YAML('addresses')}
              reference(rel, 'target', to),
            ]),
          ]);
+       });
+
+  test('a self-referential relationship (from === to) emits one reference ' +
+           'link, skips semantic-link, and produces zero warnings',
+       () => {
+         const model: SemanticModel = {
+           name: 'sales',
+           entities: [
+             {name: 'customers', dataSource: 'p.d.customers', keys: ['id'], fields: []},
+           ],
+           relationships: [{
+             name: 'parent_customer',
+             source: {entity: 'customers', columns: ['parent_id']},
+             destination: {entity: 'customers', columns: ['id']},
+           }],
+           metrics: [],
+         };
+         const {entries, entryLinks, warnings} =
+             generateCatalogResources(model, OPTS);
+         expect(entries.map(e => e.name)).toEqual([
+           ENTRY('sales'),
+           ENTRY('sales/entities/customers'),
+           ENTRY('sales/relationships/parent_customer'),
+         ]);
+         expect(warnings).toEqual([]);
+         expect(entryLinks).toEqual([
+           DIRECTED(
+               'reference',
+               semanticLinkId('relationship', 'sales', 'parent_customer', 'source'),
+               'sales/relationships/parent_customer',
+               'sales/entities/customers'),
+         ]);
+       });
+
+  test('reverse-direction relationships between the same pair publish both ' +
+           'relationship entries and guard duplicate semantic-link collision',
+       () => {
+         const model: SemanticModel = {
+           name: 'sales',
+           entities: [
+             {name: 'orders', dataSource: 'p.d.orders', keys: ['id'], fields: []},
+             {name: 'customers', dataSource: 'p.d.customers', keys: ['id'], fields: []},
+           ],
+           relationships: [
+             {
+               name: 'placed_by',
+               source: {entity: 'orders', columns: ['cust_id']},
+               destination: {entity: 'customers', columns: ['id']},
+             },
+             {
+               name: 'primary_order',
+               source: {entity: 'customers', columns: ['primary_order_id']},
+               destination: {entity: 'orders', columns: ['id']},
+             },
+           ],
+           metrics: [],
+         };
+         const {entries, entryLinks, warnings} =
+             generateCatalogResources(model, OPTS);
+         expect(entries.filter(e => e.entryType.endsWith('/semantic-relationship'))
+                    .map(e => e.name))
+             .toEqual([
+               ENTRY('sales/relationships/placed_by'),
+               ENTRY('sales/relationships/primary_order'),
+             ]);
+         const semLinks =
+             entryLinks.filter(l => l.entryLinkType.endsWith('/semantic-link'));
+         expect(semLinks).toHaveLength(1);
+         expect(semLinks[0].name).toBe(
+             `${EG}/entryLinks/${semanticLinkId('link', 'sales', 'orders', 'customers')}`);
+         expect(warnings).toHaveLength(1);
+         expect(warnings[0]).toContain("relationship 'primary_order'");
        });
 });
 

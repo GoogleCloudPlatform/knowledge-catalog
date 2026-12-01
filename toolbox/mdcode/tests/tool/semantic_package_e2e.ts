@@ -236,7 +236,10 @@ describe('semantic tarball build (npm run pack:semantic)', () => {
 
     const help = runInstalled('--help');
     expect(help.code).toBe(0);
-    for (const cmd of ['init', 'pull', 'push', 'profiles', 'owl', 'import', 'skills-generate', 'mcp']) {
+    for (const cmd of [
+      'init', 'pull', 'push', 'profiles', 'owl', 'shacl', 'validate', 'test',
+      'profile', 'bind', 'glossary', 'import', 'skills-generate', 'mcp',
+    ]) {
       expect(help.stdout).toContain(cmd);
     }
 

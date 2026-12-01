@@ -20,6 +20,8 @@ import {parseOwl} from '../../../src/libts/semantic/converters/owl/parse';
 import {deployBigQuery} from '../../../src/libts/semantic/deploy_bigquery';
 import {bqIdent, bqTableRef, sqlString} from '../../../src/libts/semantic/generated_views';
 import {Entity, SemanticModel} from '../../../src/libts/semantic/ir';
+import {modelsFromCatalogResources} from '../../../src/libts/semantic/kc_converter';
+import {generateCatalogResources} from '../../../src/libts/semantic/knowledge_catalog';
 import {fromDocument, loadModels, loadSemanticModels} from '../../../src/libts/semantic/loader';
 import {serializeModel} from '../../../src/libts/semantic/osi_converter';
 import {loadSqlEngine} from '../../../src/libts/semantic/sql_parser';
@@ -29,6 +31,7 @@ import {generatesVocabularyView, lowerVocabularies, membersTrailer, splitMembers
 beforeAll(() => loadSqlEngine());
 
 const GEN_OPTS = {project: 'p', dataset: 'd'};
+const KC_OPTS = {project: 'dest-proj', location: 'us', entryGroup: 'eg'};
 const TARGET = 'bigquery.googleapis.com/projects/p/datasets/d/propertyGraphs/g';
 
 function orderStatus(): Entity {
@@ -477,6 +480,35 @@ describe('vocabulary target confinement and SQL escaping safety', () => {
     expect(() => bqTableRef('SELECT * FROM p.d.t')).toThrow(/Invalid BigQuery table reference/);
     expect(() => bqTableRef('p.d.t; DROP TABLE x')).toThrow(/Invalid BigQuery table reference/);
     expect(bqTableRef('p.d.t')).toBe('`p.d.t`');
+  });
+});
+
+describe('Knowledge Catalog push / pull', () => {
+  const entryOf = (entries: any[], name: string) =>
+      entries.find(e => e.entrySource?.displayName === name);
+
+  test('push lists the members on the entity description', () => {
+    const {entries} = generateCatalogResources(model(), KC_OPTS);
+    expect(entryOf(entries, 'OrderStatus').entrySource.description)
+        .toBe(
+            'Where an order is in its lifecycle.\n\n' +
+            'Members: "OPEN" — "Open"; "SHIPPED" — "Shipped"; ' +
+            `"ON_HOLD" — "Customer's hold"; "VOID".`);
+    expect(entryOf(entries, 'Order').entrySource.description ?? '')
+        .not.toContain('Members:');
+  });
+
+  test('pull restores members; push is a fixed point', () => {
+    const pushed = generateCatalogResources(model(), KC_OPTS);
+    const {models, warnings} =
+        modelsFromCatalogResources(pushed.entries, pushed.entryLinks);
+    const status = models[0].entities.find(e => e.name === 'OrderStatus')!;
+    expect(status.description).toBe('Where an order is in its lifecycle.');
+    expect(status.members).toEqual(orderStatus().members);
+    expect(warnings.filter(w => w.includes('OrderStatus'))).toEqual([]);
+    const again = generateCatalogResources(models[0], KC_OPTS);
+    expect(entryOf(again.entries, 'OrderStatus').entrySource.description)
+        .toBe(entryOf(pushed.entries, 'OrderStatus').entrySource.description);
   });
 });
 

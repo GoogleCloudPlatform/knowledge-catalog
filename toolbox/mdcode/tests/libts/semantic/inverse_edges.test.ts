@@ -15,6 +15,8 @@ import {beforeAll, describe, expect, test} from 'bun:test';
 
 import {generatePropertyGraph} from '../../../src/libts/semantic/bigquery';
 import {SemanticModel} from '../../../src/libts/semantic/ir';
+import {modelsFromCatalogResources, splitInverse} from '../../../src/libts/semantic/kc_converter';
+import {generateCatalogResources} from '../../../src/libts/semantic/knowledge_catalog';
 import {loadModels} from '../../../src/libts/semantic/loader';
 import {serializeModel} from '../../../src/libts/semantic/osi_converter';
 import {generateSpannerPropertyGraph} from '../../../src/libts/semantic/spanner';
@@ -175,5 +177,44 @@ describe('OSI serializer: inverse round-trips', () => {
     const text = serializeModel(model).yaml;
     expect(text).toContain('inverse: hasOpportunity');
     expect(load(text).relationships[0].inverse).toBe('hasOpportunity');
+  });
+});
+
+describe('Knowledge Catalog: the Inverse trailer', () => {
+  const OPTS = {project: 'dest', location: 'us', entryGroup: 'eg'};
+
+  function joinDescription(model: SemanticModel): string|undefined {
+    const {entries} = generateCatalogResources(model, OPTS);
+    const relEntry = entries.find(
+        e => e.entryType?.endsWith('/semantic-relationship'))!;
+    return relEntry.entrySource?.description;
+  }
+
+  test('push appends the inverse to the join description', () => {
+    expect(joinDescription(load(doc())))
+        .toBe('The client buying the opportunity.\n\nInverse: hasOpportunity.');
+  });
+
+  test('push without an inverse leaves the description untouched', () => {
+    expect(joinDescription(load(doc('')))).toBe(
+        'The client buying the opportunity.');
+  });
+
+  test('pull restores inverse and the original description', () => {
+    const {entries, entryLinks} = generateCatalogResources(load(doc()), OPTS);
+    const {models} = modelsFromCatalogResources(entries, entryLinks);
+    const rel = models[0].relationships[0];
+    expect(rel.inverse).toBe('hasOpportunity');
+    expect(rel.description).toBe('The client buying the opportunity.');
+  });
+
+  test('splitInverse reads only a final trailer paragraph', () => {
+    expect(splitInverse('Inverse: x.')).toEqual({inverse: 'x'});
+    expect(splitInverse('A.\n\nInverse: x.'))
+        .toEqual({description: 'A.', inverse: 'x'});
+    expect(splitInverse('Inverse: x. More.'))
+        .toEqual({description: 'Inverse: x. More.'});
+    expect(splitInverse('See the Inverse: x.'))
+        .toEqual({description: 'See the Inverse: x.'});
   });
 });

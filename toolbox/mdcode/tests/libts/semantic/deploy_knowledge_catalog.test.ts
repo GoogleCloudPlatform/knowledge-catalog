@@ -13,11 +13,12 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 
 import {ApiResult} from '../../../src/libts/gcp/api';
+import {BigQueryClient} from '../../../src/libts/gcp/bigquery';
 import {ApiContext} from '../../../src/libts/gcp/context';
 import {fixProject, ResourceManagerClient} from '../../../src/libts/gcp/crm';
 import {CatalogClient} from '../../../src/libts/gcp/dataplex';
-import {applyKnowledgeCatalog, deployEmittedModels, deployKnowledgeCatalog, EmittedModel, preflightKnowledgeCatalog,} from '../../../src/libts/semantic/deploy_knowledge_catalog';
-import {entryIdOf, semanticLinkId} from '../../../src/libts/semantic/kc_ids';
+import {applyKnowledgeCatalog, deployEmittedModels, deployKnowledgeCatalog, EmittedModel, MAX_GOOGLE_EXTENSIONS_BYTES, preflightKnowledgeCatalog, syncBigQueryCatalogGrounding,} from '../../../src/libts/semantic/deploy_knowledge_catalog';
+import {bindingLinkId, entryIdOf, semanticLinkId} from '../../../src/libts/semantic/kc_ids';
 import {generateCatalogResources} from '../../../src/libts/semantic/knowledge_catalog';
 import {loadSemanticModels} from '../../../src/libts/semantic/loader';
 
@@ -4349,4 +4350,240 @@ describe('deployKnowledgeCatalog: the size of an aspect', () => {
                                      {...OPTS, validateOnly: true}))
         .toMatchObject({success: false, details});
   });
+
+  test('synthesized GOOGLE semantic-extensions enforces 4 KiB protobuf headroom below 120 KiB',
+       async () => {
+         stubClient();
+         const payload = JSON.stringify({
+           glossary: {description: 'g'.repeat(MAX_GOOGLE_EXTENSIONS_BYTES - 20)},
+         });
+         const entries = [{
+           name: entryName('sales'),
+           entryType: MODEL_TYPE,
+           aspects: {
+             'dataplex-types.global.semantic-extensions': {
+               data: {customExtensions: [{vendorName: 'GOOGLE', data: payload}]},
+             },
+           },
+         }];
+         const resources = {
+           entries,
+           entryLinks: [],
+           ownedPrefixes: ['sales/'],
+           warnings: [],
+         };
+         const res = await deployEmittedModels(
+             [{model: 'sales', resources}], [], CTX,
+             {...OPTS, validateOnly: true});
+         expect(res.success).toBe(false);
+         expect(res.details).toContain(`at most ${MAX_GOOGLE_EXTENSIONS_BYTES}`);
+       });
+});
+
+
+describe('deployKnowledgeCatalog: link quota retry and @bigquery grounding', () => {
+  test('a link write refused by HTTP 429 quota is retried until it lands',
+       async () => {
+         let calls = 0;
+         const {createLink} = stubClient({
+           createLink: () => (++calls === 1 ?
+                                  err(429, 'Quota exceeded for quota metric ' +
+                                               '\'Write requests for Entry Links\'') :
+                                  ok({})),
+         });
+
+         const result = await deployKnowledgeCatalog(
+             models(STAR_DOCS), CTX, {...OPTS, linkRetryMs: 0});
+
+         expect(result.success).toBe(true);
+         expect(result.linked).toBe(3);
+         expect(createLink).toHaveBeenCalledTimes(4);
+       });
+
+  test('a link still rate-limited after every try fails the push with the 429',
+       async () => {
+         const {createLink} = stubClient({
+           createLink: () => err(429, 'Quota exceeded for entry links'),
+         });
+
+         const result = await deployKnowledgeCatalog(
+             models(STAR_DOCS), CTX, {...OPTS, linkRetryMs: 0, linkWriteTries: 3});
+
+         expect(result.success).toBe(false);
+         expect(result.details).toContain('Quota exceeded for entry links');
+         expect(createLink).toHaveBeenCalledTimes(9);
+       });
+
+  test('writes binding links, counts bound, and deletes stale binding links',
+       async () => {
+         const staleId = bindingLinkId('sales', 'view', 'retired_entity');
+         const staleLink = linkEntry(staleId, ['sales/entities/orders']);
+         const {createLink, delLink} = stubClient({
+           existing: [{
+             id: 'sales/entities/orders',
+             type: 'projects/dataplex-types/locations/global/entryTypes/semantic-entity',
+           }],
+           links: () => ok([staleLink]),
+         });
+         const locator = {
+           datasetLocations: new Map([
+             ['demo.sales', 'us'],
+             ['graph-proj.sales_semantic', 'us'],
+           ]),
+         };
+         const result = await deployKnowledgeCatalog(
+             models(DOCS), CTX, {...OPTS, bigQueryEntries: locator});
+         expect(result.success).toBe(true);
+         expect(result.bound).toBe(2);
+         expect(createLink.mock.calls.map((c: any[]) => c[3])).toEqual([
+           bindingLinkId('sales', 'view', 'orders'),
+           bindingLinkId('sales', 'node', 'orders'),
+         ]);
+         expect(delLink.mock.calls.map((c: any[]) => c[3])).toEqual([staleId]);
+       });
+
+  test('syncBigQueryCatalogGrounding preserves logical entry aspects when patching constraintRates and preserves sibling deployments binding links (Blocking #1)',
+       async () => {
+         const logicalModel = models(DOCS)[0];
+
+         // Two BigQuery deployments of the SAME logical model (`sales`)
+         // targeting two different datasets/graphs.
+         const depA = structuredClone(logicalModel);
+         depA.model.deployments = [{
+           name: 'dep_a',
+           target: 'bigquery.googleapis.com/projects/graph-proj/datasets/ds_a/propertyGraphs/g_a',
+         }];
+         depA.model.entities[0].hydration = {constraints: 'enforce'};
+         depA.model.constraints = [{
+           name: 'orders_o_orderkey_required',
+           judgment: 'Every orders has a value for orders.o_orderkey.',
+           description: 'Key required. (From SHACL: OrdersShape, o_orderkey sh:minCount 1.)',
+           onViolation: 'reject',
+         }];
+         const depB = structuredClone(logicalModel);
+         depB.model.deployments = [{
+           name: 'dep_b',
+           target: 'bigquery.googleapis.com/projects/graph-proj/datasets/ds_b/propertyGraphs/g_b',
+         }];
+
+         // Pre-existing binding link from depA already in catalog.
+         const linkAView = bindingLinkId('sales', 'view', 'orders', 'ds_a-g_a');
+         const existingA = {
+           name: `projects/dest/locations/us/entryGroups/eg/entryLinks/${linkAView}`,
+           entryLinkType:
+               'projects/dataplex-types/locations/global/entryLinkTypes/schema-join',
+           entryReferences: [
+             {name: entryName('sales/entities/orders'), type: 'UNSPECIFIED'},
+             {
+               name: 'projects/12345/locations/us/entryGroups/@bigquery/entries/' +
+                   'bigquery.googleapis.com/projects/graph-proj/datasets/ds_a/tables/orders',
+               type: 'UNSPECIFIED',
+             },
+           ],
+         };
+
+         const bqDs = spyOn(BigQueryClient.prototype, 'getDataset')
+                          .mockResolvedValue(ok({location: 'US'}) as any);
+         const crmProj = spyOn(ResourceManagerClient.prototype, 'getProject')
+                             .mockResolvedValue(ok({name: 'projects/12345'}) as any);
+         const {update, createLink, delLink} = stubClient({
+           getEntry: () => ok({
+             name: entryName('sales/entities/orders'),
+             entryType: ENTITY_TYPE,
+             entrySource: {
+               displayName: 'orders',
+               description: 'Orders table.',
+               labels: {'keep-me': 'yes'},
+             },
+           }),
+           links: () => ok([existingA]),
+         });
+
+         try {
+           // Phase 1 emitted logical model has extra unbound field + sibling profile
+           // that pruned deployment models drop.
+           const pre = await preflightKnowledgeCatalog(
+               [logicalModel], CTX, {...OPTS, groundingTrailers: true});
+           expect(pre.prepared).toBeDefined();
+           const rates = new Map([[
+             'sales',
+             new Map([['orders', new Map([['orders_o_orderkey_required', {violations: 2, total: 100}]])]]),
+           ]]);
+           const res = await syncBigQueryCatalogGrounding(
+               pre.prepared!, [depA, depB], rates, CTX, OPTS);
+
+           expect(res.errors).toEqual([]);
+           // 2 deployments * 2 links (view + node) = 4 distinct binding links.
+           expect(res.bound).toBe(4);
+           const writtenIds = createLink.mock.calls.map((c: any[]) => c[3]);
+           expect(writtenIds).toEqual([
+             bindingLinkId('sales', 'view', 'orders', 'ds_a-g_a'),
+             bindingLinkId('sales', 'node', 'orders', 'ds_a-g_a'),
+             bindingLinkId('sales', 'view', 'orders', 'ds_b-g_b'),
+             bindingLinkId('sales', 'node', 'orders', 'ds_b-g_b'),
+           ]);
+           // Existing link from depA MUST NOT be deleted as stale when depB runs.
+           expect(delLink).not.toHaveBeenCalled();
+
+           // Constraint-rate refresh patches ONLY `entry_source` (NEVER aspects,
+           // NEVER deleteMissingAspects=true), preserving stored labels!
+           expect(update).toHaveBeenCalledTimes(1);
+           const [patchedEntry, updateMask, aspectKeys, deleteMissing] =
+               update.mock.calls[0];
+           expect(updateMask).toEqual(['entry_source']);
+           expect(aspectKeys).toBeUndefined();
+           expect(deleteMissing).toBeUndefined();
+           expect(patchedEntry.aspects).toBeUndefined();
+           expect(patchedEntry.entrySource!.labels).toEqual({'keep-me': 'yes'});
+           expect(patchedEntry.entrySource!.description).toContain('Constraints:');
+           expect(patchedEntry.entrySource!.description).toContain('orders_o_orderkey_required (2.0%)');
+         } finally {
+           bqDs.mockRestore();
+           crmProj.mockRestore();
+         }
+       });
+
+  test('syncBigQueryCatalogGrounding surfaces errors from description patches and stale link deletion',
+       async () => {
+         const logicalModel = models(DOCS)[0];
+         const depA = structuredClone(logicalModel);
+         depA.model.entities[0].hydration = {constraints: 'enforce'};
+         depA.model.constraints = [{
+           name: 'orders_o_orderkey_required',
+           judgment: 'Every orders has a value for orders.o_orderkey.',
+           description: 'Key required. (From SHACL: OrdersShape, o_orderkey sh:minCount 1.)',
+           onViolation: 'reject',
+         }];
+         const staleId = bindingLinkId('sales', 'view', 'retired');
+         const bqDs = spyOn(BigQueryClient.prototype, 'getDataset')
+                          .mockResolvedValue(ok({location: 'US'}) as any);
+         const crmProj = spyOn(ResourceManagerClient.prototype, 'getProject')
+                             .mockResolvedValue(ok({name: 'projects/12345'}) as any);
+         stubClient({
+           getEntry: () => ok({
+             name: entryName('sales/entities/orders'),
+             entryType: ENTITY_TYPE,
+             entrySource: {displayName: 'orders', description: 'old'},
+           }),
+           update: err(500, 'patch boom'),
+           links: () => ok([linkEntry(staleId, ['sales/entities/orders'])]),
+           delLink: () => err(500, 'delete boom'),
+         });
+         try {
+           const pre = await preflightKnowledgeCatalog(
+               [logicalModel], CTX, {...OPTS, groundingTrailers: true});
+           expect(pre.prepared).toBeDefined();
+           const rates = new Map([[
+             'sales',
+             new Map([['orders', new Map([['orders_o_orderkey_required', {violations: 1, total: 10}]])]]),
+           ]]);
+           const res = await syncBigQueryCatalogGrounding(
+               pre.prepared!, [depA], rates, CTX, OPTS);
+           expect(res.errors.some(e => e.includes('patch boom'))).toBe(true);
+           expect(res.errors.some(e => e.includes('delete boom'))).toBe(true);
+         } finally {
+           bqDs.mockRestore();
+           crmProj.mockRestore();
+         }
+       });
 });

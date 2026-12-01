@@ -3,7 +3,7 @@
 import {describe, expect, test} from 'bun:test';
 
 import {Entity, Metric, Relationship, SemanticModel} from '../../../src/libts/semantic/ir';
-import {entryIdOf, Namer, NamerOptions, ownedEntryIdPrefixes, semanticLinkId, slug} from '../../../src/libts/semantic/kc_ids';
+import {bindingLinkId, bindingLinkPrefix, entryIdOf, Namer, NamerOptions, ownedEntryIdPrefixes, semanticLinkId, slug} from '../../../src/libts/semantic/kc_ids';
 
 const BASE_OPTS: NamerOptions = {
   project: 'p',
@@ -71,6 +71,23 @@ describe('semanticLinkId', () => {
            'semantic-extends-22fb71a480680b1a4d779ce39187b845',
          ]);
        });
+});
+
+describe('bindingLinkPrefix and bindingLinkId', () => {
+  test('formats @bigquery view and node binding link IDs within 63 chars', () => {
+    expect(bindingLinkPrefix('retail_sales')).toBe('retail-sales-bind');
+    expect(bindingLinkId('retail_sales', 'view', 'store_orders'))
+        .toBe('retail-sales-bind-view-store-orders');
+    expect(bindingLinkId('retail_sales', 'node', 'store_orders'))
+        .toBe('retail-sales-bind-node-store-orders');
+    expect(bindingLinkId('retail_sales', 'view', 'store_orders', 'eu'))
+        .toBe('retail-sales-bind-eu-view-store-orders');
+
+    const longId = bindingLinkId('retail_sales', 'node', 'a'.repeat(70));
+    expect(longId.length).toBeLessThanOrEqual(63);
+    expect(longId.startsWith('retail-sales-bind-node-')).toBe(true);
+    expect(longId.endsWith('-')).toBe(false);
+  });
 });
 
 describe('Namer.typeName and Namer.aspectRef', () => {

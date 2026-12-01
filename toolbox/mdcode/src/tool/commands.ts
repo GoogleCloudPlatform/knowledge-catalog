@@ -1,6 +1,7 @@
 // CLI command handlers
 //
 
+import * as cp from 'node:child_process';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import * as yaml from 'yaml';
@@ -18,27 +19,37 @@ import {SplitLayout} from '../libts/layouts/split';
 import {readWorkspaceLayout} from '../libts/manifest';
 import {fileContentToConcept} from '../libts/okf/concept';
 import {initOkfWorkspace} from '../libts/okf/init_okf_workspace';
+import {ConstraintRates} from '../libts/semantic/constraint_enforcement';
+import * as contracts from '../libts/semantic/contract_tests';
+import {buildCoverageReport, CoverageReport, formatCoverageSummary, writeCoverageFile} from '../libts/semantic/converters/coverage';
 import {convertOwlToOsi} from '../libts/semantic/converters/owl/convert';
+import {collectOwlSources} from '../libts/semantic/converters/owl/imports';
+import {importShacl} from '../libts/semantic/converters/shacl/import';
 import * as deploy from '../libts/semantic/deploy_bigquery';
 import * as kc from '../libts/semantic/deploy_knowledge_catalog';
 import * as deploySpannerLeg from '../libts/semantic/deploy_spanner';
 import {googleDeploymentTargets, parseDeploymentSelection, ResolvedDeployment, resolveModelDeployments, unnamedDeployments} from '../libts/semantic/deployment_target';
+import {checkGlossary} from '../libts/semantic/glossary';
+import {publishGlossary} from '../libts/semantic/glossary_publish';
 import {importSemanticModelYaml} from '../libts/semantic/import_model';
 import {ProfileSpec, SemanticModel} from '../libts/semantic/ir';
 import {provisionCustomTypes} from '../libts/semantic/kc_custom_types';
 import {listed, LoadedModel, loadModels, loadSemanticModels, OSSIE_VERSION, plural, SemanticModelError, withoutImportAdvice, writtenSource} from '../libts/semantic/loader';
 import {SerializedFile, serializeModelFiles} from '../libts/semantic/osi_converter';
-import {catalogForm, updatedText} from '../libts/semantic/pull_update';
 import {storeMessage} from '../libts/semantic/parameters';
+import * as bqProfile from '../libts/semantic/profile_bigquery';
+import {boundEntityNames, formatPruneSummary} from '../libts/semantic/prune';
 import * as pullKc from '../libts/semantic/pull_kc';
-import {DeclaredProfile, DeclaredProfiles, declaredProfiles, DEFAULT_PROFILE, DialectLoad, importCommand, loadProfileFile, LocalCheckError, namedProfileErrors, profileDialect, profileErrorMessage, profileForDocument, profileSources, pruneUnavailable, sourcesDialect, transpilesSomething,} from '../libts/semantic/resolve_profiles';
+import {catalogForm, updatedText} from '../libts/semantic/pull_update';
+import {DeclaredProfile, DeclaredProfiles, declaredProfiles, DEFAULT_PROFILE, DialectLoad, importCommand, loadProfileFile, LocalCheckError, namedProfileErrors, profileDialect, profileErrorMessage, profileForDocument, profileSources, pruneUnavailable, sourcesDialect, tablelessByDesign, transpilesSomething, unknownProfileMessage,} from '../libts/semantic/resolve_profiles';
 import {createSemanticRuntimes} from '../libts/semantic/runtime/runtime';
-import {profileTargets, storeLine} from '../libts/semantic/runtime/store';
+import {profileTargets, resolveStore, storeLine} from '../libts/semantic/runtime/store';
 import {generateSkill, SkillPackage} from '../libts/semantic/skills';
 import {dialectErrors, labeledFiles, SourceDialects, sourceDialects} from '../libts/semantic/source_dialect';
 import {sourceEntryErrors} from '../libts/semantic/source_entries';
 import {loadSqlEngine} from '../libts/semantic/sql_parser';
 import {DeploymentPlan, inlineBindingWarnings, localChecks, pruningLines, validateBigQueryActionStatements, validateBigQueryDataSources, validateSpannerActionStatements, validateSpannerGraph, withProfileFiles, yamlChangedStatementErrors} from '../libts/semantic/validate';
+import * as bqValidation from '../libts/semantic/validate_bigquery';
 import {entryGroupCoordinates, Sources} from '../libts/source';
 import {SemanticModelSource} from '../libts/sources/semantic-model';
 
@@ -125,6 +136,17 @@ export interface PushOptions {
   // Seconds to wait for Dataplex link IAM permissions on a newly created OKF
   // context set (`--propagation-timeout <seconds>`).
   propagationTimeout?: number|string;
+  // `--no-metric-graphs`: cac yields `false`. Skip deploying metric graphs and
+  // fallback views alongside each BigQuery property graph. Semantic-model push
+  // only.
+  metricGraphs?: boolean;
+  // `--strict-profile`: before deploying a BigQuery graph, run `kcmd profile`
+  // and stop if the bound data contradicts any model claim (read-only, so it
+  // also runs under `--validate-only`). Semantic-model push only.
+  strictProfile?: boolean;
+  // `--max-bytes-billed <bytes>`: cap bytes billed per BigQuery query job run
+  // by `--strict-profile` or push-time constraint rate measurement.
+  maxBytesBilled?: string|number;
 }
 
 
@@ -1075,6 +1097,9 @@ export async function push(options: PushOptions): Promise<number> {
     [!!options.skipSourceCheck, '--skip-source-check'],
     [named, '--deployment'],
     [negated, '--no-deployment'],
+    [options.metricGraphs === false, '--no-metric-graphs'],
+    [!!options.strictProfile, '--strict-profile'],
+    [options.maxBytesBilled !== undefined, '--max-bytes-billed'],
   ];
   for (const [set, flag] of semanticOnlyFlags) {
     if (set) {
@@ -1153,12 +1178,27 @@ async function pushInTwoPhases(
   if (named && negated) {
     return fail('Cannot combine --no-deployment with --deployment.');
   }
+  const maxBytesParsed = parseMaxBytesBilled(options.maxBytesBilled);
+  if ('error' in maxBytesParsed) return fail(maxBytesParsed.error);
+  const maxBytesBilled = maxBytesParsed.value;
   const load =
       await dialectLoad(ctx, scope.docs, scope.profileDocs, scope.layout);
   if (!load) return 1;
   const checked = await checkBeforeWrites(options, {...scope, load});
   if ('errors' in checked) return fail(...checked.errors.map(e => e.error));
   const {plans, kcModels, leftOut, overviews} = checked;
+
+  if (options.metricGraphs === false) {
+    const offline = new context.ApiContext('', '', '');
+    for (const plan of plans) {
+      if (plan.deployment.engine === 'bigquery' && plan.generated) {
+        const regen = await deploy.deployBigQuery(
+            [plan.model], offline, {validateOnly: true, metricGraphs: false});
+        if (regen.success) plan.generated = regen;
+      }
+    }
+  }
+
   const sourceErrors = await sourceCheckErrors(kcModels, ctx, options);
   if (sourceErrors.length) return fail(...sourceErrors);
   const kcOptions = catalogDeployOptions(options, source, overviews);
@@ -1178,10 +1218,12 @@ async function pushInTwoPhases(
   // leaves out is worth reading now.
   for (const line of leftOut) console.warn(line);
   const locationWarnings: string[] = [];
+  const bqLocations = new Map<DeploymentPlan, string|undefined>();
   let errors: string[] = [];
   for (const plan of plans) {
     errors = await liveErrors(
-        plan, ctx, source.project ?? ctx.project, locationWarnings);
+        plan, ctx, source.project ?? ctx.project, locationWarnings,
+        loc => bqLocations.set(plan, loc));
     if (errors.length) break;
   }
   // Every warning about a graph prints before the first write, and phase 2
@@ -1225,6 +1267,29 @@ async function pushInTwoPhases(
     }
     return fail(...errors);
   }
+  // `--strict-profile` is read-only and therefore runs under both live push
+  // and `--validate-only`, using each BigQuery deployment's project, dataset
+  // location, and optional `--max-bytes-billed` cap.
+  if (options.strictProfile) {
+    const bqPlans = plans.filter(p => p.deployment.engine === 'bigquery');
+    if (!bqPlans.length) {
+      console.warn(
+          'Warning: --strict-profile only runs on a BigQuery deployment; ignoring it.');
+    } else {
+      for (const plan of bqPlans) {
+        const coords = plan.deployment.engine === 'bigquery' ?
+            plan.deployment.coordinates :
+            undefined;
+        if (!await profileGate([plan.model], ctx, plan.deployment.profile, {
+              project: coords?.project,
+              location: bqLocations.get(plan),
+              maximumBytesBilled: maxBytesBilled,
+            })) {
+          return 1;
+        }
+      }
+    }
+  }
   if (options.validateOnly) {
     printGraphs();
     // A dry run looks up what the entry group holds, as push does before its
@@ -1242,6 +1307,11 @@ async function pushInTwoPhases(
       await kc.applyKnowledgeCatalog(preflight.prepared!, ctx, kcOptions);
   const publishedCode = reportCatalogResult(published, options);
   if (publishedCode !== 0) return publishedCode;
+
+  const hasLiveCatalogWrites = preflight.prepared!.emitted.length > 0;
+  const bqDeployedModels: LoadedModel[] = [];
+  const constraintRates = new Map<string, ConstraintRates>();
+
   for (const {deployment, model} of plans) {
     header(deployment);
     if (deployment.engine === 'alloydb') {
@@ -1252,15 +1322,51 @@ async function pushInTwoPhases(
           `Knowledge Catalog.`);
       continue;
     }
-    const code = deployment.engine === 'bigquery' ?
-        await pushBigQuery([model], ctx, options, printed) :
-        await pushSpanner([model], ctx, options, printed);
-    if (code !== 0) {
-      console.error(
-          `Knowledge Catalog already holds the new model, but deployment '${
-              deployment.name}' did not deploy its graph. Fix the cause and ` +
-          `push again to finish the deploy.`);
-      return code;
+    if (deployment.engine === 'bigquery') {
+      const bqOut = await pushBigQuery(
+          [model], ctx, options, printed, hasLiveCatalogWrites, maxBytesBilled);
+      if (bqOut.code !== 0) {
+        console.error(
+            `Knowledge Catalog already holds the new model, but deployment '${
+                deployment.name}' did not deploy its graph. Fix the cause and ` +
+            `push again to finish the deploy.`);
+        return bqOut.code;
+      }
+      bqDeployedModels.push(model);
+      for (const [m, rates] of bqOut.constraintRates ?? []) {
+        const merged = constraintRates.get(m) ?? new Map();
+        for (const [entityName, entityRates] of rates) {
+          merged.set(entityName, entityRates);
+        }
+        constraintRates.set(m, merged);
+      }
+    } else {
+      const code = await pushSpanner([model], ctx, options, printed);
+      if (code !== 0) {
+        console.error(
+            `Knowledge Catalog already holds the new model, but deployment '${
+                deployment.name}' did not deploy its graph. Fix the cause and ` +
+            `push again to finish the deploy.`);
+        return code;
+      }
+    }
+  }
+
+  if (hasLiveCatalogWrites && bqDeployedModels.length > 0) {
+    const grounded = await kc.syncBigQueryCatalogGrounding(
+        preflight.prepared!, bqDeployedModels,
+        constraintRates.size ? constraintRates : undefined, ctx, kcOptions);
+    for (const w of grounded.warnings) {
+      if (!printed.has(w)) {
+        console.warn(`Warning: ${w}`);
+        printed.add(w);
+      }
+    }
+    if (grounded.errors.length) {
+      return fail(...grounded.errors);
+    }
+    if (grounded.bound > 0) {
+      console.log(`Bound ${grounded.bound} BigQuery catalog entry link(s).`);
     }
   }
   return 0;
@@ -1355,12 +1461,71 @@ async function checkBeforeWrites(
 
   const declaredBy = declaredProfilesReader(profileDocs);
   const checked = await localChecks(
-      {docs, loaded, models, profileDocs, declaredBy, load}, warn,
-      noDeployment ? [] : selected);
+      {
+        docs,
+        loaded,
+        models,
+        profileDocs,
+        declaredBy,
+        load,
+        metricGraphs: options.metricGraphs,
+      },
+      warn, noDeployment ? [] : selected);
   if ('errors' in checked) return checked;
   // What pruning leaves out of each deployment's model.
   const leftOut = checked.plans.flatMap(pruningLines);
   return {plans: checked.plans, kcModels: models, leftOut, overviews};
+}
+
+// Extracts generated view names and standalone view SELECT queries from a
+// BigQuery main-graph DDL block (`CREATE OR REPLACE VIEW ...;\n\nCREATE OR
+// REPLACE PROPERTY GRAPH ...`). Used when a pre-deploy dry run fails solely
+// because generated views do not exist in BigQuery yet before Phase 2 creates
+// them.
+function generatedViewDryRunInfo(mainDdl: string): {
+  createdViews: string[];
+  standaloneViewSelects: string[];
+} {
+  const createdViews =
+      [...mainDdl.matchAll(/CREATE\s+OR\s+REPLACE\s+VIEW\s+`([^`]+)`/gi)]
+          .map(m => m[1]);
+  if (!createdViews.length) {
+    return {createdViews: [], standaloneViewSelects: []};
+  }
+  const statements = mainDdl.split(/;\s*\n\n+/);
+  const standaloneViewSelects: string[] = [];
+  const priorViews: string[] = [];
+  for (const stmt of statements) {
+    const m = /CREATE\s+OR\s+REPLACE\s+VIEW\s+`([^`]+)`[\s\S]*?\bAS\s*\n([\s\S]+)$/i
+                  .exec(stmt.trim());
+    if (!m) continue;
+    const [, viewRef, selectBody] = m;
+    const dependsOnPrior = priorViews.some(v => selectBody.includes(`\`${v}\``));
+    if (!dependsOnPrior) standaloneViewSelects.push(selectBody);
+    priorViews.push(viewRef);
+  }
+  return {createdViews, standaloneViewSelects};
+}
+
+// True when BigQuery rejected a multi-statement `CREATE VIEW ...; CREATE
+// PROPERTY GRAPH ...` dry run only because one of the views in `createdViews`
+// does not exist yet (or multi-statement `CREATE PROPERTY GRAPH` dry run is
+// unsupported), rather than a column/type error in the query itself.
+function isMissingGeneratedViewDryRunError(
+    createdViews: readonly string[], detail: string): boolean {
+  if (!createdViews.length) return false;
+  if (/CREATE\s+(?:OR\s+REPLACE\s+)?PROPERTY\s+GRAPH[\s\S]*multi-statement/i
+          .test(detail)) {
+    return true;
+  }
+  if (!/not found/i.test(detail)) return false;
+  return createdViews.some(ref => {
+    const parts = ref.split('.');
+    if (parts.length !== 3) return detail.includes(ref);
+    const [p, d, t] = parts;
+    return detail.includes(`${p}.${d}.${t}`) ||
+        detail.includes(`${p}:${d}.${t}`) || detail.includes(`${d}.${t}`);
+  });
 }
 
 // The errors of one deployment's live checks, which change nothing. They read
@@ -1371,7 +1536,9 @@ async function checkBeforeWrites(
 // edition cannot be read, adds a warning to `warnings`.
 async function liveErrors(
     plan: DeploymentPlan, ctx: context.ApiContext, defaultProject: string,
-    warnings: string[]): Promise<string[]> {
+    warnings: string[],
+    onBigQueryLocation?: (location: string|undefined) => void):
+    Promise<string[]> {
   const {deployment, at, model} = plan;
   if (deployment.engine === 'spanner') {
     const spanner = new SpannerClient(ctx);
@@ -1420,17 +1587,35 @@ async function liveErrors(
   } catch (err: any) {
     return [`${at}: ${err.message}`];
   }
+  onBigQueryLocation?.(location);
   const graph =
       location ? {at, dataset: `${project}.${dataset}`, location} : undefined;
   const accessErrors =
       await validateBigQueryDataSources([model], bq, defaultProject, graph);
   if (accessErrors.length) return accessErrors;
-  for (const ddl of plan.generated?.ddl ?? []) {
-    const res = await bq.query(project, ddl, location, true);
+  // Dry-run only the main graph DDL block (`ddl[0]`); `ddl[1..]` are metric
+  // slice graphs / fallback views derived from the same validated model and
+  // referencing node views created during Phase 2.
+  const mainDdl = plan.generated?.ddl[0];
+  if (mainDdl !== undefined) {
+    const res = await bq.query(project, mainDdl, location, true);
     if (res.status !== 200) {
-      return [`${at}: the graph's DDL fails a BigQuery dry run: ${
-          storeMessage(res.message, res.status, {allLines: true})}${
-          ddlLineAt(res.message ?? '', ddl)}`];
+      const detail = storeMessage(res.message, res.status, {allLines: true});
+      const {createdViews, standaloneViewSelects} =
+          generatedViewDryRunInfo(mainDdl);
+      if (isMissingGeneratedViewDryRunError(createdViews, detail)) {
+        for (const selectSql of standaloneViewSelects) {
+          const vRes = await bq.query(project, selectSql, location, true);
+          if (vRes.status !== 200) {
+            return [`${at}: the graph's DDL fails a BigQuery dry run: ${
+                storeMessage(vRes.message, vRes.status, {allLines: true})}${
+                ddlLineAt(vRes.message ?? '', selectSql)}`];
+          }
+        }
+      } else {
+        return [`${at}: the graph's DDL fails a BigQuery dry run: ${detail}${
+            ddlLineAt(res.message ?? '', mainDdl)}`];
+      }
     }
   }
   return validateBigQueryActionStatements([model], bq, defaultProject);
@@ -1573,11 +1758,13 @@ function printProfileReport(
       targets.length ? targets.join(', ') :
                        '(none; no deployment names this profile)'}`);
   console.log('    sources:');
-  // No profile binds an abstract entity, since it has no table. As push reads
+  // No profile binds an abstract, defined, or tableless-by-design entity
+  // (vocabulary or derive_from), since it has no table. As push reads
   // a named profile, an entity it gives no source is unbound, though the model
   // file names a table for it. Without `profile`, an entity's source is the
   // one the model file names.
-  const concrete = (model.entities ?? []).filter(e => !e.abstract);
+  const concrete = (model.entities ?? [])
+                       .filter(e => !e.abstract && !e.definition && !tablelessByDesign(e));
   const sourceIn = profile ? profileSources(profile) : writtenSource;
   const unbound = concrete.filter(
       e => sourceIn(e) === undefined || !writtenSource(e));
@@ -1867,7 +2054,13 @@ async function sqlParserError(): Promise<string|undefined> {
 // Prints a graph leg's warnings, less those in `printed`, and under --print
 // its DDL.
 function printGraph(
-    engine: 'BigQuery'|'Spanner', result: {warnings: string[]; ddl: string[]},
+    engine: 'BigQuery'|'Spanner',
+    result: {
+      warnings: string[];
+      ddl: string[];
+      nodeViews?: string[];
+      metricGraphs?: string[];
+    },
     options: PushOptions, printed?: ReadonlySet<string>): void {
   for (const w of result.warnings) {
     if (!printed?.has(w)) console.warn(`Warning: ${w}`);
@@ -1883,24 +2076,34 @@ function printDdl(engine: 'BigQuery'|'Spanner', ddl: string[]): void {
 
 
 // Deploys the semantic model's BigQuery Graph leg (over the pre-loaded models)
-// and prints the result. Returns a process exit code (0 on success).
+// and prints the result. Returns the exit code and any measured constraint
+// rates.
 async function pushBigQuery(
     models: LoadedModel[], ctx: context.ApiContext, options: PushOptions,
-    printed?: ReadonlySet<string>): Promise<number> {
+    printed?: ReadonlySet<string>, measureConstraints = false,
+    maximumBytesBilled?: string):
+    Promise<{code: number; constraintRates?: Map<string, ConstraintRates>}> {
   console.log(
       options.validateOnly ? 'Validating semantic model for BigQuery Graph...' :
                              'Pushing semantic model (BigQuery Graph)...');
-  const result = await deploy.deployBigQuery(models, ctx, options);
+  const deployOptions = {
+    ...options,
+    ...(measureConstraints ? {measureConstraints: true} : {}),
+    ...(maximumBytesBilled !== undefined ? {maximumBytesBilled} : {}),
+  };
+  const result = await deploy.deployBigQuery(models, ctx, deployOptions);
   printGraph('BigQuery', result, options, printed);
 
   if (!result.success) {
     console.error('Error pushing semantic model to BigQuery:', result.details);
-    return 1;
+    return {code: 1};
   }
+  const viewsSuffix = result.views ? ` and ${result.views} view(s)` : '';
   console.log(
-      options.validateOnly ? 'Validation complete; no changes applied.' :
-                             `Deployed ${result.deployed} BigQuery Graph(s).`);
-  return 0;
+      options.validateOnly ?
+          'Validation complete; no changes applied.' :
+          `Deployed ${result.deployed} BigQuery Graph(s)${viewsSuffix}.`);
+  return {code: 0, constraintRates: result.constraintRates};
 }
 
 
@@ -1943,6 +2146,7 @@ function catalogDeployOptions(
     // (e.g. `dataplex-autopush-types` on the autopush/sandbox EAP).
     systemTypeProject: process.env.KC_TYPE_PROJECT,
     overviews,
+    ...(options.validateOnly ? {} : {groundingTrailers: true}),
   };
 }
 
@@ -1984,6 +2188,9 @@ function reportCatalogResult(
       `; unlinked ${result.unlinked} orphaned link${
           result.unlinked === 1 ? '' : 's'}` :
       '';
+  const bound = result.bound ?
+      `; bound ${result.bound} BigQuery link${result.bound === 1 ? '' : 's'}` :
+      '';
   // Without --print, a dry run still says when push would remove something.
   if (options.validateOnly && !options.print && result.toRemove) {
     console.log(removalLine(result.toRemove));
@@ -1993,7 +2200,7 @@ function reportCatalogResult(
           'Validation complete; no changes applied.' :
           `Wrote ${result.created} new and ${result.updated} updated ` +
               `Knowledge Catalog entr${n === 1 ? 'y' : 'ies'}${
-                  unchangedEntries}${removed}${linked}${unlinked}.`);
+                  unchangedEntries}${removed}${linked}${unlinked}${bound}.`);
   return 0;
 }
 
@@ -2796,44 +3003,115 @@ export interface OwlImportOptions {
   // layout dir. When omitted, the model lands in the scope's model layout so
   // the next `kcmd push` picks it up.
   out?: string;
+  // Explicit model name; required when importing more than one file.
+  name?: string;
+  // Prune to entities bound in the named profile or sibling profiles.
+  pruneUnbound?: boolean|string;
+  // Where to write the coverage report (`coverage.json` beside `--out`, or a
+  // custom path). `--no-coverage` (`false`) writes none.
+  coverage?: boolean|string;
 }
 
 // Recognized OWL source extensions, stripped to derive the model name from the
 // filename: `sales.owl.ttl` -> `sales`.
 const OWL_EXTENSIONS = /\.owl\.ttl$|\.ttl$|\.owl$/i;
 
-// Handles `kcmd owl <action> <file>`. The only action is `import`: convert a
-// Turtle OWL ontology into an OSI model document that then rides the normal
-// `kcmd push` / `kcmd pull`. The converted model is purely LOGICAL (see the OWL
-// converter): `kcmd push` publishes it as-is; a BigQuery or Spanner
-// Graph deploy needs each relationship's join columns added to the model (a
-// logical fact the model owns) plus a binding profile (sources, field columns)
-// and a deployment target. Returns a process exit code.
+// Handles `kcmd owl <action> <file...>`. The only action is `import`: convert
+// one or more Turtle OWL ontologies into an OSI model document that then rides
+// the normal `kcmd push` / `kcmd pull`. The converted model is purely LOGICAL
+// (see the OWL converter): `kcmd push` publishes it as-is; a BigQuery or
+// Spanner Graph deploy needs each relationship's join columns added to the
+// model (a logical fact the model owns) plus a binding profile (sources, field
+// columns) and a deployment target. Returns a process exit code.
 export async function owl(
-    action: string, file: string, options: OwlImportOptions): Promise<number> {
+    action: string, fileOrFiles: string|string[],
+    options: OwlImportOptions = {}): Promise<number> {
+  const usage =
+      'usage: kcmd owl import <file.ttl...> [--name <model>] [--out <path>]';
   if (action !== 'import') {
     console.error(
         `Error: unknown owl action '${action}'; the only action is 'import' ` +
-        `(usage: kcmd owl import <file.ttl>).`);
+        `(${usage}).`);
     return 1;
   }
 
-  if (!fs.existsSync(file)) {
-    console.error(`Error: file not found: ${file}`);
+  const files = (Array.isArray(fileOrFiles) ? fileOrFiles : [fileOrFiles])
+                    .filter(f => f !== undefined && f !== '');
+  if (!files.length) {
+    console.error(`Error: no ontology file given (${usage}).`);
+    return 1;
+  }
+  for (const f of files) {
+    if (!fs.existsSync(f)) {
+      console.error(`Error: file not found: ${f}`);
+      return 1;
+    }
+  }
+
+  let modelName: string;
+  if (options.name !== undefined) {
+    modelName = String(options.name).trim();
+    if (!modelName) {
+      console.error('Error: --name must not be empty.');
+      return 1;
+    }
+  } else if (files.length === 1) {
+    modelName = path.basename(files[0]).replace(OWL_EXTENSIONS, '');
+    if (!modelName) {
+      console.error(`Error: could not derive a model name from '${files[0]}'.`);
+      return 1;
+    }
+  } else {
+    console.error(
+        `Error: --name <model> is required when importing more than one file ` +
+        `(got ${files.length}: ${files.join(', ')}).`);
     return 1;
   }
 
-  const turtle = fs.readFileSync(file, 'utf8');
-  const modelName = path.basename(file).replace(OWL_EXTENSIONS, '');
-  if (!modelName) {
-    console.error(`Error: could not derive a model name from '${file}'.`);
-    return 1;
+  // Proposed --prune-unbound: the entity names the binding binds.
+  let bound: string[]|undefined;
+  if (options.pruneUnbound !== undefined && options.pruneUnbound !== false) {
+    const docs =
+        await bindingDocuments(options.pruneUnbound, modelName, options.out);
+    if (typeof docs === 'string') {
+      console.error(`Error: ${docs}`);
+      return 1;
+    }
+    bound = [];
+    for (const doc of docs) {
+      for (const name of boundEntityNames(
+               fs.readFileSync(doc, 'utf8'), modelName)) {
+        if (!bound.includes(name)) bound.push(name);
+      }
+    }
+    if (!bound.length) {
+      console.error(
+          `Error: --prune-unbound: ${docs.join(', ')} binds no entity (no ` +
+          `entity with a source), so pruning would remove everything.`);
+      return 1;
+    }
+    console.log(`--prune-unbound: ${bound.length} bound ${
+        plural(bound.length, 'entity', 'entities')} in ${docs.join(', ')}`);
   }
 
-  // convertOwlToOsi throws only on malformed Turtle; main.ts's try/catch
-  // reports it.
-  const result =
-      convertOwlToOsi(turtle, modelName, {compactFlow: options.compact});
+  // The named files plus every local owl:imports they reach, merged in that
+  // order. collectOwlSources and convertOwlToOsi throw only on malformed
+  // Turtle; main.ts's try/catch reports it.
+  const collected = collectOwlSources(files);
+  for (const w of collected.warnings) {
+    console.warn(`Warning: ${w}`);
+  }
+  const named = new Set(files.map(f => path.resolve(f)));
+  for (const s of collected.sources) {
+    if (!named.has(path.resolve(s.path))) {
+      console.log(`following owl:imports: ${s.path}`);
+    }
+  }
+  const turtle = collected.sources.map(s => s.text);
+  const file = files.join(', ');
+  const result = convertOwlToOsi(
+      turtle.length === 1 ? turtle[0] : turtle, modelName,
+      {compactFlow: options.compact, bound});
   for (const w of result.warnings) {
     console.warn(`Warning: ${w}`);
   }
@@ -2853,6 +3131,7 @@ export async function owl(
 
   // Every name the import derives, from the file name and from the ontology,
   // must be one the loader accepts.
+  await loadSqlEngine();
   const loaded = loadSemanticModels(
       [{name: modelName, text: result.yaml}], {bindingOptional: true});
   if (loaded.error) {
@@ -2866,10 +3145,27 @@ export async function owl(
   // one model. A second model is refused before the summary, as above.
   const layout = options.out ? undefined : await workspaceLayout();
   if (layout && typeof layout !== 'string') {
-    const {error} = otherModelFiles(layout, modelName, file);
+    const {error} = otherModelFiles(layout, modelName, files[0]);
     if (error) return printErrors(error);
   }
+  if (typeof layout === 'string') {
+    return printErrors(layout);
+  }
 
+  const {vocabularies = 0, derivedRelationships = 0, metrics = 0} =
+      result.stats;
+  const refined = [
+    ...(vocabularies ?
+            [`${vocabularies} ${
+                plural(vocabularies, 'vocabulary', 'vocabularies')}`] :
+            []),
+    ...(derivedRelationships ?
+            [`${derivedRelationships} derived ${
+                plural(
+                    derivedRelationships, 'relationship', 'relationships')}`] :
+            []),
+    ...(metrics ? [`${metrics} ${plural(metrics, 'metric', 'metrics')}`] : []),
+  ];
   console.log(
       `converted ${classes} ${plural(classes, 'class', 'classes')}, ` +
       `${objectProperties} ` +
@@ -2878,7 +3174,11 @@ export async function owl(
       `${
           plural(
               datatypeProperties, 'datatype property',
-              'datatype properties')}`);
+              'datatype properties')}` +
+      (refined.length ? ` (${refined.join(', ')})` : ''));
+  if (result.prune) {
+    console.log(formatPruneSummary(result.prune));
+  }
 
   // Sink: an explicit --out path writes directly; otherwise the semantic-model
   // layout places the document under the scope's entry group so `kcmd push`
@@ -2887,14 +3187,192 @@ export async function owl(
   if (!layout) {
     writeFileAt(options.out!, result.yaml);
     writtenPath = options.out!;
-  } else if (typeof layout === 'string') {
-    return printErrors(layout);
   } else {
     layout.writeModelDocument(modelName, result.yaml);
     writtenPath = layout.modelPath(modelName);
   }
 
   console.log(`wrote ${writtenPath}`);
+  if (options.coverage !== false &&
+      (Boolean(options.out) || options.coverage !== undefined)) {
+    const pruned = result.prune?.pruned;
+    writeCoverage(
+        buildCoverageReport(
+            'owl', modelName, files, result.coverage,
+            pruned && {
+              entities: pruned.entities,
+              relationships: pruned.relationships,
+              constraints: pruned.constraints,
+            }),
+        options.coverage, writtenPath);
+  }
+  return 0;
+}
+
+// The binding documents `owl import --prune-unbound` reads: the named file,
+// or (bare flag) the model's binding profiles in this scope's layout, else the
+// profile files beside --out. Returns an error message when there is none.
+async function bindingDocuments(
+    flag: boolean|string, modelName: string,
+    out: string|undefined): Promise<string[]|string> {
+  if (flag !== true) {
+    const doc = String(flag);
+    return fs.existsSync(doc) ? [doc] :
+                                `--prune-unbound: file not found: ${doc}`;
+  }
+  if (fs.existsSync('catalog.yaml')) {
+    const snapshot =
+        await kcmd.CatalogSnapshot.fromPath('.', context.ApiContext.default());
+    const layout = semanticLayoutOf(snapshot);
+    if (layout) {
+      const docs = layout.localProfileFiles(modelName).map(p => p.path);
+      if (docs.length) return docs;
+      const groupDir = path.dirname(layout.profilePath(modelName, 'x'));
+      const legacy = legacyProfileFiles(groupDir, modelName).map(p => p.path);
+      if (legacy.length) return legacy;
+    }
+  }
+  if (out) {
+    const outDir = path.dirname(out);
+    const siblings = profileFileNamesBeside(outDir, modelName)
+                         .map(f => path.join(outDir, f));
+    if (siblings.length) return siblings;
+    const legacy = legacyProfileFiles(outDir, modelName).map(f => f.path);
+    if (legacy.length) return legacy;
+  }
+  return `--prune-unbound found no binding profile for model '${
+             modelName}' in this scope's layout${
+             out ? ' or beside --out' : ''}; name the binding document: ` +
+      `--prune-unbound <profile.yaml>.`;
+}
+
+// Prints an import's coverage summary and writes the report: to the
+// `--coverage <path>` file, else to `coverage.json` beside the model document
+// the import wrote.
+function writeCoverage(
+    report: CoverageReport, flag: boolean|string|undefined,
+    writtenPath: string): void {
+  console.log(formatCoverageSummary(report));
+  const file = flag !== undefined && typeof flag !== 'boolean' ?
+      String(flag) :
+      path.join(path.dirname(writtenPath), 'coverage.json');
+  writeCoverageFile(file, report);
+  console.log(`wrote ${file}`);
+}
+
+
+export interface ShaclImportCommandOptions {
+  // The model document to add the constraints to. When omitted, the model
+  // named by --model is read from (and written back to) the scope's
+  // semantic-model layout, where `kcmd owl import` puts it.
+  into?: string;
+  // Which model receives the constraints: required without --into; with
+  // --into it only confirms the document's model (a document declares one).
+  model?: string;
+  // Write the updated document here instead of back to its source.
+  out?: string;
+  // Where to write the coverage report (default: `coverage.json` beside
+  // `--into` / `--out`). `--no-coverage` (`false`) writes none.
+  coverage?: boolean|string;
+}
+
+// Handles `kcmd shacl <action> <shapes.ttl...>`. The only action is `import`:
+// read a SHACL shapes graph (one or more Turtle files) and merge the rules it
+// states into an EXISTING model as native `constraints`.
+export async function shacl(
+    action: string, fileOrFiles: string|string[],
+    options: ShaclImportCommandOptions = {}): Promise<number> {
+  const usage =
+      'usage: kcmd shacl import <shapes.ttl...> [--into <model.yaml>] ' +
+      '[--model <name>] [--out <path>]';
+  if (action !== 'import') {
+    console.error(`Error: unknown shacl action '${
+        action}'; the only action is 'import' (${usage}).`);
+    return 1;
+  }
+  const files = (Array.isArray(fileOrFiles) ? fileOrFiles : [fileOrFiles])
+                    .filter(f => f !== undefined && f !== '');
+  if (!files.length) {
+    console.error(`Error: no shapes file given (${usage}).`);
+    return 1;
+  }
+  for (const file of files) {
+    if (!fs.existsSync(file)) {
+      console.error(`Error: file not found: ${file}`);
+      return 1;
+    }
+  }
+  const modelName =
+      options.model !== undefined ? String(options.model) : undefined;
+
+  let sourcePath: string;
+  let writeBack: (yaml: string) => void;
+  if (options.into) {
+    if (!fs.existsSync(options.into)) {
+      console.error(`Error: file not found: ${options.into}`);
+      return 1;
+    }
+    sourcePath = options.into;
+    writeBack = yamlText => fs.writeFileSync(sourcePath, yamlText);
+  } else {
+    if (modelName === undefined) {
+      console.error(
+          `Error: say which model receives the constraints: --into ` +
+          `<model.yaml>, or --model <name> for a model in this scope's ` +
+          `semantic-model layout.`);
+      return 1;
+    }
+    const ctx = context.ApiContext.default();
+    const snapshot = await kcmd.CatalogSnapshot.fromPath('.', ctx);
+    const layout = semanticLayoutOf(snapshot);
+    if (!layout) {
+      console.error(
+          `Error: this catalog is not a semantic-model scope, so there is no ` +
+          `model layout to read from. Pass --into <model.yaml>.`);
+      return 1;
+    }
+    sourcePath = layout.modelPath(modelName);
+    if (!fs.existsSync(sourcePath)) {
+      console.error(`Error: no model '${modelName}' in this scope (${
+          sourcePath} does not exist).`);
+      return 1;
+    }
+    writeBack = yamlText => layout.writeModelDocument(modelName, yamlText);
+  }
+
+  if (!await sqlParserReady()) return 1;
+  const shapes = files.map(f => fs.readFileSync(f, 'utf8'));
+  const result = importShacl(
+      shapes.length === 1 ? shapes[0] : shapes,
+      fs.readFileSync(sourcePath, 'utf8'), {model: modelName});
+  for (const w of result.warnings) {
+    console.warn(`Warning: ${w}`);
+  }
+  const n = result.added.length;
+  console.log(
+      `read ${result.shapes} ${plural(result.shapes, 'shape', 'shapes')}; ` +
+      `${n} ${plural(n, 'constraint', 'constraints')} for model '${
+          result.model}'` +
+      (result.replaced ? ` (replacing ${result.replaced} from an earlier ` +
+                             `import)` :
+                         ''));
+
+  let writtenPath: string;
+  if (options.out) {
+    writeFileAt(options.out, result.yaml);
+    writtenPath = options.out;
+  } else {
+    writeBack(result.yaml);
+    writtenPath = sourcePath;
+  }
+  console.log(`wrote ${writtenPath}`);
+  if (options.coverage !== false &&
+      (Boolean(options.out || options.into) ||
+       options.coverage !== undefined)) {
+    writeCoverage(
+        buildCoverageReport('shacl', result.model, files, result.coverage),
+        options.coverage, writtenPath);
+  }
   return 0;
 }
 
@@ -3420,5 +3898,710 @@ function stalePages(dir: string, keep: Set<string>): string[] {
       .filter(f => f.endsWith('.md'))
       .map(f => `references/${f}`)
       .filter(f => !keep.has(f));
+}
+
+
+// Validates an optional `--max-bytes-billed <bytes>` flag as a positive integer
+// string before forwarding it to BigQuery query jobs.
+function parseMaxBytesBilled(
+    raw: string|number|undefined): {value?: string}|{error: string} {
+  if (raw === undefined) return {};
+  const s = String(raw).trim();
+  if (!/^[1-9]\d*$/.test(s)) {
+    return {
+      error: `--max-bytes-billed must be a positive integer byte count; got '${
+          raw}'.`,
+    };
+  }
+  return {value: s};
+}
+
+// The GCP context for `validate`, `test`, `profile` and `glossary`: falls back
+// to partial gcloud values so offline (`--sql-only`, `--dry-run`) runs succeed
+// even when credentials or a project are absent.
+function generatorContext(): context.ApiContext {
+  try {
+    return context.ApiContext.default();
+  } catch {
+    const read = (cmd: string) => {
+      try {
+        return cp.execSync(cmd, {stdio: ['ignore', 'pipe', 'ignore']})
+            .toString()
+            .trim();
+      } catch {
+        return '';
+      }
+    };
+    const project = process.env.CLOUDSDK_CORE_PROJECT ||
+        read('gcloud -q config get-value project');
+    const token =
+        read('gcloud -q auth application-default print-access-token');
+    return new context.ApiContext(project, 'global', token);
+  }
+}
+
+// Narrows a model's `deployments:` list to those that use `profile`, so
+// downstream planners (`planContractTests`, `publishGlossary`) resolve the
+// target graph for the selected profile.
+function scopedToProfile(model: SemanticModel, profile: string): SemanticModel {
+  if (!model.deployments) return model;
+  return {
+    ...model,
+    deployments:
+        model.deployments.filter(d => (d.profile ?? DEFAULT_PROFILE) === profile),
+  };
+}
+
+// Loads the models of the semantic-model (or context-set) scope at `root` AS
+// AUTHORED (selected binding profile applied, inheritance unresolved) for
+// `validate`, `test`, `profile`, and `glossary`.
+async function loadAuthoredModels(
+    command: string, root: string, profileOption: string|boolean|undefined,
+    ctx: context.ApiContext): Promise<{
+  models: LoadedModel[]; profile: string; layout: SemanticModelLayout;
+  source: SemanticModelSource;
+}|{error: string}> {
+  let snapshot: kcmd.CatalogSnapshot;
+  try {
+    snapshot = await kcmd.CatalogSnapshot.fromPath(root, ctx);
+  } catch (err: any) {
+    return {error: String(err?.message ?? err)};
+  }
+  const layout = semanticLayoutOf(snapshot);
+  if (!layout) {
+    return {error: `${command} runs in a semantic-model scope.`};
+  }
+  const legacy = legacyProfileFormErrors(snapshot);
+  if (legacy.length) return {error: legacy[0]};
+
+  const profileDocs = profileDocsReader(layout);
+  const source = snapshot.manifest.source as SemanticModelSource;
+  const named = typeof profileOption === 'string' && profileOption !== '' ?
+      profileOption :
+      undefined;
+  const profile = named ?? DEFAULT_PROFILE;
+  const docs = layout.modelDocuments();
+  if (!docs.length) return {error: 'no semantic model documents found.'};
+  const parserError = await sqlParserError();
+  if (parserError) return {error: parserError};
+
+  let load: DialectLoad = {};
+  if (ctx.token) {
+    const lookedUp = await dialectLoad(ctx, docs, profileDocs, layout);
+    if (!lookedUp) return {error: 'could not resolve source dialects.'};
+    load = lookedUp;
+  }
+
+  if (profile === DEFAULT_PROFILE) {
+    const loaded = loadSemanticModels(docs, {
+      bindingOptional: true,
+      ...load,
+    });
+    if (loaded.error) return {error: loaded.error};
+    for (const w of loaded.warnings) console.warn(`Warning: ${w}`);
+    return {models: loaded.models, profile, layout, source};
+  }
+
+  const models: LoadedModel[] = [];
+  for (const doc of docs) {
+    let files: ReturnType<ProfileDocs>;
+    let declared: DeclaredProfile[];
+    try {
+      files = profileDocs(doc.name);
+      declared = declaredProfiles(doc, files);
+    } catch (err: any) {
+      return {error: String(err?.message ?? err)};
+    }
+    const res = profileForDocument(doc, declared, profile, load);
+    if (res.kind === 'missing') {
+      return {error: unknownProfileMessage(profile, doc.name, res.declared)};
+    }
+    if (res.kind === 'error') {
+      return {error: profileErrorMessage(doc.name, res, profile, files)};
+    }
+    for (const w of res.warnings) console.warn(`Warning: ${w}`);
+    models.push({document: doc.name, model: res.model});
+  }
+  return {models, profile, layout, source};
+}
+
+function authoredStore(authored: LoadedModel, profile: string) {
+  return resolveStore(
+      authored.model, authored.model.profiles ?? [], profile, authored.document);
+}
+
+
+export interface ValidateOptions {
+  /** The engine to validate against. Only `bigquery` today. */
+  target?: string;
+  profile?: string|boolean;
+  /** Write the results to Knowledge Catalog as an aspect on entity entries. */
+  publish?: boolean;
+  /** Write the .sql file and manifest and stop; run nothing. */
+  sqlOnly?: boolean;
+  /** Directory the .sql / .json files are written to. Defaults to `validation`. */
+  out?: string;
+  /** Violating keys to sample per failing check. Defaults to 5. */
+  examples?: string|number;
+  /** BigQuery processing location (e.g. US). */
+  location?: string;
+  /** Cap bytes billed per BigQuery query job. */
+  maxBytesBilled?: string|number;
+  /** Also check primary keys, unique keys and foreign keys (default true). */
+  structural?: boolean;
+}
+
+// Checking the model's constraints against the data its binding profile binds.
+export async function validate(options: ValidateOptions = {}): Promise<number> {
+  if (options.target !== 'bigquery') {
+    console.error(`Error: --target must be 'bigquery'${
+        options.target ? `; got '${options.target}'` : ''}.`);
+    return 1;
+  }
+  if (options.publish && options.sqlOnly) {
+    console.error('Error: --publish and --sql-only cannot be combined.');
+    return 1;
+  }
+  const examples = options.examples === undefined ? 5 : Number(options.examples);
+  if (!Number.isInteger(examples) || examples < 0) {
+    console.error(`Error: --examples must be a whole number >= 0; got '${
+        options.examples}'.`);
+    return 1;
+  }
+  const maxBytesParsed = parseMaxBytesBilled(options.maxBytesBilled);
+  if ('error' in maxBytesParsed) {
+    console.error(`Error: ${maxBytesParsed.error}`);
+    return 1;
+  }
+  const outDir = options.out ?? 'validation';
+  const ctx = generatorContext();
+
+  const loaded = await loadAuthoredModels('validate', '.', options.profile, ctx);
+  if ('error' in loaded) {
+    console.error(`Error: ${loaded.error}`);
+    return 1;
+  }
+  const {models, profile, source} = loaded;
+
+  const credentials = !!ctx.token;
+  const run = !options.sqlOnly && credentials;
+  if (options.publish && !credentials) {
+    console.error(
+        'Error: --publish needs credentials ' +
+        '(gcloud auth application-default login).');
+    return 1;
+  }
+  if (!options.sqlOnly && !credentials) {
+    console.warn(
+        'Warning: no credentials; writing the queries only (as --sql-only).');
+  }
+
+  let failed = false;
+  for (const authored of models) {
+    const {model} = authored;
+    const store = authoredStore(authored, profile);
+    if (!('error' in store) && store.kind !== 'bigquery') {
+      console.error(`Error: [${model.name}] profile '${profile}' targets ${
+          store.kind}, not BigQuery.`);
+      failed = true;
+      continue;
+    }
+    const plan = bqValidation.planBigQueryValidation(
+        scopedToProfile(model, profile),
+        {examples, structural: options.structural !== false});
+    for (const w of plan.warnings) console.warn(`Warning: [${model.name}] ${w}`);
+    const skipped = bqValidation.unsupportedWarning(plan);
+    if (skipped) console.warn(`Warning: ${skipped}`);
+
+    const meta = {profile, generatedAt: new Date().toISOString()};
+    const base = path.join(outDir, model.name.replace(/[^A-Za-z0-9_.-]/g, '_'));
+    try {
+      fs.mkdirSync(outDir, {recursive: true});
+      fs.writeFileSync(
+          `${base}.validation.sql`,
+          bqValidation.renderValidationSql(plan, meta));
+      fs.writeFileSync(
+          `${base}.validation.json`,
+          JSON.stringify(bqValidation.validationManifest(plan, meta), null, 2) +
+              '\n');
+    } catch (e) {
+      console.error(`Error: [${model.name}] could not write under ${outDir}: ${
+          e instanceof Error ? e.message : String(e)}`);
+      failed = true;
+      continue;
+    }
+    console.log(`Wrote ${base}.validation.sql and ${base}.validation.json (${
+        plan.checks.length} checks, ${plan.unsupported.length} skipped).`);
+    if (!run || !plan.checks.length) continue;
+
+    const results = await bqValidation.runBigQueryValidation(plan, ctx, {
+      location: options.location,
+      examples,
+      maximumBytesBilled: maxBytesParsed.value,
+    });
+    console.log(`\n[${model.name}] profile '${profile}'`);
+    console.log(bqValidation.formatResultsTable(results));
+    const checkedAt = new Date().toISOString();
+    fs.writeFileSync(
+        `${base}.results.json`,
+        JSON.stringify({model: model.name, profile, checkedAt, results}, null, 2) +
+            '\n');
+    console.log(`Wrote ${base}.results.json`);
+    if (results.some(r => r.status === 'error')) failed = true;
+
+    if (options.publish) {
+      const dest = {
+        project: source.project,
+        location: source.location,
+        entryGroup: source.entryGroup,
+      };
+      const published = await bqValidation.publishConstraintResults(
+          results, ctx, dest, {model: model.name, profile, checkedAt});
+      for (const name of published.published) console.log(`Published ${name}`);
+      for (const e of published.errors) {
+        console.error(`Error: [${model.name}] ${e}`);
+      }
+      if (published.errors.length) failed = true;
+    }
+  }
+  return failed ? 1 : 0;
+}
+
+
+export interface ContractTestOptions {
+  /** The engine to test on. Only `bigquery` today. */
+  target?: string;
+  profile?: string|boolean;
+  /** Directory the .sql / .json files are written to. Defaults to `contract-tests`. */
+  out?: string;
+  /** Write the .sql file and the manifest and stop; run nothing. */
+  sqlOnly?: boolean;
+  /** BigQuery processing location (e.g. US). */
+  location?: string;
+  /** Cap bytes billed per BigQuery query job. */
+  maxBytesBilled?: string|number;
+  /** The k of quantified paths `{1,k}` (default 10). */
+  pathBound?: string|number;
+  /** The scope directory (default: the working directory). */
+  cwd?: string;
+}
+
+// Model-derived contract tests: `kcmd test --target bigquery`.
+export async function contractTest(options: ContractTestOptions = {}):
+    Promise<number> {
+  if (options.target !== 'bigquery') {
+    console.error(`Error: --target must be 'bigquery'${
+        options.target ? `; got '${options.target}'` : ''}.`);
+    return 1;
+  }
+  const pathBound = options.pathBound === undefined ?
+      contracts.DEFAULT_PATH_BOUND :
+      Number(options.pathBound);
+  if (!Number.isInteger(pathBound) || pathBound < 1) {
+    console.error(`Error: --path-bound must be a whole number >= 1; got '${
+        options.pathBound}'.`);
+    return 1;
+  }
+  const maxBytesParsed = parseMaxBytesBilled(options.maxBytesBilled);
+  if ('error' in maxBytesParsed) {
+    console.error(`Error: ${maxBytesParsed.error}`);
+    return 1;
+  }
+  const root = options.cwd ?? '.';
+  const outDir = path.resolve(root, options.out ?? 'contract-tests');
+  const ctx = generatorContext();
+  const loaded = await loadAuthoredModels('test', root, options.profile, ctx);
+  if ('error' in loaded) {
+    console.error(`Error: ${loaded.error}`);
+    return 1;
+  }
+  const {models, profile} = loaded;
+  const credentials = !!ctx.token;
+  const run = !options.sqlOnly && credentials;
+  if (!options.sqlOnly && !credentials) {
+    console.warn(
+        'Warning: no credentials; writing the tests only (as --sql-only).');
+  }
+
+  let failed = false;
+  for (const authored of models) {
+    const {model} = authored;
+    const store = authoredStore(authored, profile);
+    if (!('error' in store) && store.kind !== 'bigquery') {
+      console.error(`Error: [${model.name}] profile '${profile}' targets ${
+          store.kind}, not BigQuery.`);
+      failed = true;
+      continue;
+    }
+    const plan =
+        contracts.planContractTests(scopedToProfile(model, profile), {pathBound});
+    for (const w of plan.warnings) console.warn(`Warning: [${model.name}] ${w}`);
+    const meta = {profile, generatedAt: new Date().toISOString()};
+    const base = path.join(outDir, model.name.replace(/[^A-Za-z0-9_.-]/g, '_'));
+    try {
+      fs.mkdirSync(outDir, {recursive: true});
+      fs.writeFileSync(
+          `${base}.contract.sql`, contracts.renderContractSql(plan, meta));
+      fs.writeFileSync(
+          `${base}.contract.json`,
+          JSON.stringify(contracts.contractManifest(plan, meta), null, 2) +
+              '\n');
+    } catch (e) {
+      console.error(`Error: [${model.name}] could not write under ${outDir}: ${
+          e instanceof Error ? e.message : String(e)}`);
+      failed = true;
+      continue;
+    }
+    console.log(`Wrote ${base}.contract.sql and ${base}.contract.json (${
+        plan.tests.length} tests, ${
+        plan.skipped.length} element(s) not tested).`);
+    if (!run) {
+      for (const s of plan.skipped) {
+        console.log(`  not tested: ${s.kind}:${s.subject}: ${s.reason}`);
+      }
+      continue;
+    }
+    if (!plan.tests.length) continue;
+
+    const results = await contracts.runContractTests(plan, ctx, {
+      location: options.location,
+      maximumBytesBilled: maxBytesParsed.value,
+    });
+    console.log(`\n[${model.name}] profile '${profile}'${
+        plan.graph ? `, graph ${plan.graph}` : ''}`);
+    console.log(contracts.formatContractResults(results, plan.skipped));
+    fs.writeFileSync(
+        `${base}.contract-results.json`,
+        JSON.stringify(
+            {
+              model: model.name,
+              profile,
+              checkedAt: new Date().toISOString(),
+              results,
+              skipped: plan.skipped,
+            },
+            null, 2) +
+            '\n');
+    console.log(`Wrote ${base}.contract-results.json`);
+    if (results.some(r => r.status === 'fail' || r.status === 'error')) {
+      failed = true;
+    }
+  }
+  return failed ? 1 : 0;
+}
+
+
+export interface ProfileOptions {
+  /** The engine to profile on. Only `bigquery`, the default. */
+  target?: string;
+  profile?: string|boolean;
+  /** Directory for profile.sql, profile.json and profile.md. Defaults to `profiling`. */
+  out?: string;
+  /** Write profile.sql and stop; run nothing. */
+  sqlOnly?: boolean;
+  /** BigQuery processing location (e.g. US). */
+  location?: string;
+  /** Project the query jobs run (and bill) in. Defaults to the gcloud project. */
+  project?: string;
+  /** BigQuery job labels as `key:value`; repeatable. */
+  label?: string|string[];
+  /** Cap bytes billed per BigQuery query job. */
+  maxBytesBilled?: string|number;
+  /** Exit 1 when the data contradicts any statement. */
+  strict?: boolean;
+  /** Write the statements to Knowledge Catalog as an aspect on entity entries. */
+  publish?: boolean;
+  /** With --publish: print the Knowledge Catalog requests; send nothing. */
+  dryRun?: boolean;
+  examples?: string|number;
+  windowMonths?: string|number;
+  shiftFactor?: string|number;
+  magnitudeOrders?: string|number;
+  minWindowRows?: string|number;
+  cwd?: string;
+}
+
+// Checking the model's CLAIMS against the data its binding profile binds.
+export async function profile(options: ProfileOptions = {}): Promise<number> {
+  const target = options.target ?? 'bigquery';
+  if (target !== 'bigquery') {
+    console.error(`Error: --target must be 'bigquery'; got '${target}'.`);
+    return 1;
+  }
+  if (options.publish && options.sqlOnly) {
+    console.error('Error: --publish and --sql-only cannot be combined.');
+    return 1;
+  }
+  if (options.dryRun && !options.publish) {
+    console.warn('Warning: --dry-run only applies to --publish; ignoring it.');
+  }
+  const planOptions = bqProfile.parseProfileOptions({
+    examples: options.examples,
+    windowMonths: options.windowMonths,
+    shiftFactor: options.shiftFactor,
+    magnitudeOrders: options.magnitudeOrders,
+    minWindowRows: options.minWindowRows,
+  });
+  if ('error' in planOptions) {
+    console.error(`Error: ${planOptions.error}.`);
+    return 1;
+  }
+  const labels = bqProfile.parseJobLabels(options.label);
+  if ('error' in labels) {
+    console.error(`Error: ${labels.error}.`);
+    return 1;
+  }
+  const maxBytesParsed = parseMaxBytesBilled(options.maxBytesBilled);
+  if ('error' in maxBytesParsed) {
+    console.error(`Error: ${maxBytesParsed.error}`);
+    return 1;
+  }
+  const root = options.cwd ?? '.';
+  const outDir = path.resolve(root, options.out ?? 'profiling');
+  const ctx = generatorContext();
+
+  const loaded =
+      await loadAuthoredModels('profile', root, options.profile, ctx);
+  if ('error' in loaded) {
+    console.error(`Error: ${loaded.error}`);
+    return 1;
+  }
+  const {models, profile: profileName, source} = loaded;
+
+  const credentials = !!ctx.token;
+  const run = !options.sqlOnly && credentials;
+  if (options.publish && !credentials) {
+    console.error(
+        'Error: --publish needs credentials ' +
+        '(gcloud auth application-default login).');
+    return 1;
+  }
+  if (!options.sqlOnly && !credentials) {
+    console.warn(
+        'Warning: no credentials; writing the queries only (as --sql-only).');
+  }
+  const jobProject = options.project ?? ctx.project;
+  if (run && !jobProject) {
+    console.error(
+        'Error: no project to run the query jobs in; pass --project.');
+    return 1;
+  }
+
+  let failed = false;
+  const plans: bqProfile.ProfilePlan[] = [];
+  for (const authored of models) {
+    const {model} = authored;
+    const store = authoredStore(authored, profileName);
+    if (!('error' in store) && store.kind !== 'bigquery') {
+      console.error(`Error: [${model.name}] profile '${profileName}' targets ${
+          store.kind}, not BigQuery.`);
+      failed = true;
+      continue;
+    }
+    const plan = bqProfile.planBigQueryProfile(
+        scopedToProfile(model, profileName), planOptions);
+    for (const w of plan.warnings) console.warn(`Warning: [${model.name}] ${w}`);
+    console.log(`[${model.name}] ${plan.checks.length} statement(s) in ${
+        bqProfile.distinctQueries(plan).length} query(ies)${
+        plan.skipped.length ?
+            `; ${plan.skipped.length} claim(s) not profiled (listed in profile.sql)` :
+            ''}.`);
+    plans.push(plan);
+  }
+  const sqlFile = path.join(outDir, 'profile.sql');
+  try {
+    fs.mkdirSync(outDir, {recursive: true});
+    fs.writeFileSync(
+        sqlFile,
+        plans.map(p => bqProfile.renderProfileSql(p, {profile: profileName}))
+            .join('\n'));
+  } catch (e) {
+    console.error(`Error: could not write under ${outDir}: ${
+        e instanceof Error ? e.message : String(e)}`);
+    return 1;
+  }
+  console.log(`Wrote ${sqlFile}.`);
+  if (!run || !plans.length) return failed ? 1 : 0;
+
+  const checkedAt = new Date().toISOString();
+  const reports: bqProfile.ProfileReport[] = [];
+  let contradicted = 0;
+  for (const plan of plans) {
+    const outcomes = await bqProfile.runBigQueryProfile(plan, ctx, {
+      project: jobProject,
+      location: options.location,
+      labels: labels.labels,
+      maximumBytesBilled: maxBytesParsed.value,
+    });
+    const findings = bqProfile.evaluateProfile(plan, outcomes);
+    console.log(`\n[${plan.model}] profile '${profileName}'`);
+    console.log(bqProfile.formatProfileTable(findings));
+    if (findings.some(f => f.error)) failed = true;
+    contradicted += findings.filter(f => f.status === 'contradicted').length;
+    reports.push(bqProfile.profileReport(
+        plan, findings, {profile: profileName, checkedAt}));
+  }
+  const jsonFile = path.join(outDir, 'profile.json');
+  const mdFile = path.join(outDir, 'profile.md');
+  try {
+    fs.writeFileSync(
+        jsonFile,
+        JSON.stringify(
+            {profile: profileName, checkedAt, models: reports}, null, 2) +
+            '\n');
+    fs.writeFileSync(mdFile, bqProfile.renderProfileMarkdown(reports));
+  } catch (e) {
+    console.error(`Error: could not write under ${outDir}: ${
+        e instanceof Error ? e.message : String(e)}`);
+    return 1;
+  }
+  console.log(`\nWrote ${jsonFile} and ${mdFile}.`);
+
+  if (options.publish) {
+    const dest = {
+      project: source.project,
+      location: source.location,
+      entryGroup: source.entryGroup,
+    };
+    for (const r of reports) {
+      const published = await bqProfile.publishProfileResults(
+          r.statements, ctx, dest,
+          {model: r.model, profile: profileName, checkedAt},
+          {dryRun: !!options.dryRun});
+      for (const name of published.published) console.log(`Published ${name}`);
+      if (options.dryRun) {
+        console.log(`Dry run: ${published.planned.length} entry update(s) for '${
+            r.model}' printed, none sent.`);
+      }
+      for (const e of published.errors) {
+        console.error(`Error: [${r.model}] ${e}`);
+      }
+      if (published.errors.length) failed = true;
+    }
+  }
+  if (options.strict && contradicted) {
+    console.error(
+        `Error: --strict: the data contradicts ${contradicted} statement(s).`);
+    return 1;
+  }
+  return failed ? 1 : 0;
+}
+
+// `kcmd push --strict-profile`: profiles each model a BigQuery graph is about
+// to be deployed for and returns false when any profile query errors or the
+// data contradicts any claim (fails closed on errors).
+export async function profileGate(
+    models: LoadedModel[], ctx: context.ApiContext, profileName: string,
+    runOptions: bqProfile.ProfileRunOptions = {}): Promise<boolean> {
+  let ok = true;
+  for (const {model} of models) {
+    const plan = bqProfile.planBigQueryProfile(model);
+    const findings = bqProfile.evaluateProfile(
+        plan, await bqProfile.runBigQueryProfile(plan, ctx, runOptions));
+    const counts = bqProfile.countStatuses(findings);
+    const errored = findings.filter(f => f.error);
+    const contradicted = findings.filter(f => f.status === 'contradicted');
+    if (errored.length) {
+      ok = false;
+      console.error(
+          `Error: [${model.name}] profile gate failed: ${
+              errored.length} statement(s) errored under profile '${
+              profileName}'; not deploying:`);
+      console.error(bqProfile.formatProfileTable(errored));
+    }
+    if (contradicted.length) {
+      ok = false;
+      console.error(
+          `Error: [${model.name}] the data bound by profile '${
+              profileName}' contradicts ${contradicted.length} statement(s); ` +
+          `not deploying (details: kcmd profile --profile ${profileName}):`);
+      console.error(bqProfile.formatProfileTable(contradicted));
+    }
+    if (!errored.length && !contradicted.length) {
+      console.log(`Profile gate: [${model.name}] ${counts.verified} verified, ${
+          counts.unverified} unverified, none contradicted.`);
+    }
+  }
+  return ok;
+}
+
+
+export interface GlossaryOptions {
+  profile?: string|boolean;
+  /** Print the requests; send nothing. */
+  dryRun?: boolean;
+  /** Delete kcmd-managed terms / categories the spec no longer declares. */
+  pruneGlossary?: boolean;
+  /** Glossary project (default: catalog.yaml source project). */
+  project?: string;
+  /** Glossary location (default: global). */
+  location?: string;
+  /** Skip the definition links to the semantic entries kcmd publishes. */
+  semanticLinks?: boolean;
+}
+
+// Publishing each model's `glossary` block as a Knowledge Catalog Business
+// Glossary (K9; see semantic/glossary.ts).
+export async function glossary(
+    action: string, options: GlossaryOptions = {}): Promise<number> {
+  if (action !== 'push') {
+    console.error(
+        `Error: unknown glossary action '${action}'; expected 'push'.`);
+    return 1;
+  }
+  const ctx = generatorContext();
+  const loaded = await loadAuthoredModels('glossary', '.', options.profile, ctx);
+  if ('error' in loaded) {
+    console.error(`Error: ${loaded.error}`);
+    return 1;
+  }
+  const {source, profile: profileName} = loaded;
+  if (!options.dryRun && !ctx.token) {
+    console.error(
+        'Error: glossary push needs credentials ' +
+        '(gcloud auth application-default login); try --dry-run.');
+    return 1;
+  }
+
+  let failed = false;
+  let any = false;
+  for (const {model, document} of loaded.models) {
+    if (!model.glossary) continue;
+    any = true;
+    const check = checkGlossary(model);
+    if (check.errors.length) {
+      for (const e of check.errors) {
+        console.error(`Error: model '${model.name}' (${document}): ${e}`);
+      }
+      failed = true;
+      continue;
+    }
+    const scoped = scopedToProfile(model, profileName);
+    const res = await publishGlossary(scoped, ctx, {
+      project: options.project ?? source.project ?? ctx.project,
+      location: options.location ?? 'global',
+      semantic: options.semanticLinks === false ? undefined : {
+        project: source.project ?? ctx.project,
+        location: source.location,
+        entryGroup: source.entryGroup,
+      },
+      dryRun: options.dryRun,
+      prune: options.pruneGlossary,
+    });
+    const tag = `[${model.name}]`;
+    for (const n of res.created) console.log(`${tag} Created ${n}`);
+    for (const n of res.updated) console.log(`${tag} Updated ${n}`);
+    for (const n of res.existing) console.log(`${tag} Exists ${n}`);
+    for (const n of res.deleted) console.log(`${tag} Deleted ${n}`);
+    if (!options.dryRun) {
+      for (const s of res.skipped) console.warn(`Warning: ${tag} skipped: ${s}`);
+    }
+    for (const e of res.errors) console.error(`Error: ${tag} ${e}`);
+    if (res.errors.length) failed = true;
+    console.log(`${tag} glossary ${res.plan.glossaryName}: ${
+        res.plan.requests.length} requests${options.dryRun ? ' (dry run)' : ''}`);
+  }
+  if (!any) console.log('No model declares a glossary; nothing to publish.');
+  return failed ? 1 : 0;
 }
 

@@ -15,12 +15,14 @@
 
 import {describe, expect, test} from 'bun:test';
 import * as fs from 'node:fs';
+import * as os from 'node:os';
 import * as path from 'node:path';
 import * as YAML from 'yaml';
 
 import {importShacl} from '../../../src/libts/semantic/converters/shacl/import';
 import {loadModels} from '../../../src/libts/semantic/loader';
 import {validatePushRequirements} from '../../../src/libts/semantic/validate';
+import {shacl} from '../../../src/tool/commands';
 
 const FIXTURES = path.join(__dirname, 'fixtures', 'shacl');
 const read = (name: string) =>
@@ -495,5 +497,30 @@ describe('model selection', () => {
   test('an unknown model is an error', () => {
     expect(() => importShacl(SHAPES, MODEL, {model: 'nope'}))
         .toThrow(/model 'nope' is not in the document/);
+  });
+});
+
+describe('the shacl import command', () => {
+  test('--into edits the document in place; --out writes elsewhere', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'kcmd-shacl-'));
+    const shapes = path.join(dir, 'shapes.ttl');
+    const model = path.join(dir, 'deals.yaml');
+    fs.writeFileSync(shapes, SHAPES);
+    fs.writeFileSync(model, MODEL);
+
+    const out = path.join(dir, 'out', 'deals.yaml');
+    expect(await shacl('import', [shapes], {into: model, out})).toBe(0);
+    expect(fs.readFileSync(model, 'utf8')).toEqual(MODEL);  // untouched
+    expect(fs.readFileSync(out, 'utf8')).toEqual(read('deals.osi.golden.yaml'));
+
+    expect(await shacl('import', [shapes], {into: model})).toBe(0);
+    expect(fs.readFileSync(model, 'utf8'))
+        .toEqual(read('deals.osi.golden.yaml'));
+  });
+
+  test('usage errors exit non-zero', async () => {
+    expect(await shacl('export', ['x.ttl'], {})).toBe(1);
+    expect(await shacl('import', [], {into: 'm.yaml'})).toBe(1);
+    expect(await shacl('import', ['/no/such.ttl'], {into: 'm.yaml'})).toBe(1);
   });
 });

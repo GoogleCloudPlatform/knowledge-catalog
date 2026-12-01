@@ -21,6 +21,8 @@ import {constraintsTrailer, measureConstraintRates, planEnforcement, repairSql, 
 import {checkHydration, hydrationClauses, hydrationDocErrors} from '../../../src/libts/semantic/hydration';
 import {splitHydrationTrailer} from '../../../src/libts/semantic/hydration_kc';
 import {Constraint, Entity, SemanticModel} from '../../../src/libts/semantic/ir';
+import {modelsFromCatalogResources} from '../../../src/libts/semantic/kc_converter';
+import {generateCatalogResources} from '../../../src/libts/semantic/knowledge_catalog';
 import {lowerNodeViews} from '../../../src/libts/semantic/node_views';
 import {resolveInheritance} from '../../../src/libts/semantic/resolve_inheritance';
 import {loadSqlEngine} from '../../../src/libts/semantic/sql_parser';
@@ -28,6 +30,7 @@ import {loadSqlEngine} from '../../../src/libts/semantic/sql_parser';
 beforeAll(() => loadSqlEngine());
 
 const TARGET = {project: 'p', dataset: 'sem'};
+const KC_OPTS = {project: 'dest-proj', location: 'us', entryGroup: 'eg'};
 
 function shacl(
     name: string, shape: string, terms: string, onViolation: Constraint['onViolation'],
@@ -379,6 +382,35 @@ describe('the catalog paragraph', () => {
       ['DealPricing_prices_functional', {violations: 0, total: 64300}],
     ])],
   ]);
+  const entryOf = (rates?: typeof RATES) => generateCatalogResources(model(), {
+    ...KC_OPTS,
+    bigQueryEntries: {datasetLocations: new Map([['p.sem', 'us']])},
+    ...(rates ? {constraintRates: new Map([['sales', rates]])} : {}),
+  }).entries.find(e => e.name.endsWith('/entities/DealPricing'))!;
+
+  test('the rules and their rates, between Relationships and Hydration', () => {
+    const text = entryOf(RATES).entrySource!.description!;
+    const paragraphs = text.split('\n\n');
+    expect(paragraphs.map(p => p.split(':')[0])).toEqual(
+        ['A priced proposal.', 'Read through', 'Relationships', 'Constraints', 'Hydration']);
+    expect(paragraphs[3]).toBe(
+        'Constraints: enforced in the node view after hydration; each rule a ' +
+        'served row breaks is named in its _warnings column. Rows excluded: ' +
+        'DealPricing_pricingId_required (none), DealPricing_pricingId_pattern ' +
+        '(none). Values withheld (served as NULL): floorPrice by ' +
+        'DealPricing_floorPrice_lte_targetPrice (50.1%), discountPct by ' +
+        'DealPricing_discountPct_range (none). Flagged only: ' +
+        'DealPricing_pricingConstruct_in (<0.1%). Reported, not applied: ' +
+        'DealPricing_prices_functional (none). Rates are over the 60,700 ' +
+        'hydrated rows.');
+  });
+
+  test('without rates the rules are named alone', () => {
+    const text = entryOf().entrySource!.description!;
+    expect(text).toContain('Values withheld (served as NULL): floorPrice by ' +
+                           'DealPricing_floorPrice_lte_targetPrice, discountPct');
+    expect(text).not.toContain('Rates are over');
+  });
 
   test('a tight budget folds the rules no row breaks into a count', () => {
     const m = model();
@@ -393,7 +425,16 @@ describe('the catalog paragraph', () => {
         '4 more rules hold on every row. Rates are over the 60,700 hydrated rows.');
   });
 
-  test('splitConstraintsTrailer peels the paragraph cleanly', () => {
+  test('pull drops the paragraph and restores the switch', () => {
+    const resources = generateCatalogResources(model(), {
+      ...KC_OPTS,
+      bigQueryEntries: {datasetLocations: new Map([['p.sem', 'us']])},
+      constraintRates: new Map([['sales', RATES]]),
+    });
+    const pulled = modelsFromCatalogResources(resources.entries, resources.entryLinks);
+    const e = pulled.models[0].entities.find(x => x.name === 'DealPricing')!;
+    expect(e.description).toBe('A priced proposal.');
+    expect(e.hydration).toEqual({constraints: 'enforce'});
     expect(splitConstraintsTrailer('A.\n\nConstraints: Reported, not applied: X (none).'))
         .toEqual({rest: 'A.'});
   });

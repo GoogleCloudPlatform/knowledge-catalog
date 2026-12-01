@@ -22,6 +22,8 @@ import {beforeAll, describe, expect, test} from 'bun:test';
 
 import {generatePropertyGraph} from '../../../src/libts/semantic/bigquery';
 import {relationshipAncestors, SemanticModel} from '../../../src/libts/semantic/ir';
+import {modelsFromCatalogResources, splitSpecializes} from '../../../src/libts/semantic/kc_converter';
+import {generateCatalogResources} from '../../../src/libts/semantic/knowledge_catalog';
 import {loadModels} from '../../../src/libts/semantic/loader';
 import {serializeModel} from '../../../src/libts/semantic/osi_converter';
 import {generateSpannerPropertyGraph} from '../../../src/libts/semantic/spanner';
@@ -306,5 +308,91 @@ describe('OSI serialization', () => {
     expect(yaml).toContain('abstract: true');
     const again = loadModels(yaml).models[0];
     expect(again.relationships).toEqual(dealsModel().relationships);
+  });
+});
+
+describe('Knowledge Catalog', () => {
+  const OPTS = {project: 'dest', location: 'us', entryGroup: 'eg'};
+  const relEntry = (entries: any[], name: string) =>
+      entries.find(e => e.name.endsWith(`/relationships/${name}`))!;
+
+  test('an abstract relationship publishes as a semantic-relationship entry with its Abstract marker and no warning', () => {
+    const {entries, warnings} =
+        generateCatalogResources(dealsModel(), OPTS);
+    const entry = relEntry(entries, 'hasCounterparty');
+    expect(entry).toBeDefined();
+    expect(entry.entrySource.description).toBe(
+        'The organization on the other side of a document.\n\n' +
+        'Abstract: no edge table of its own.');
+    expect(warnings).toEqual([]);
+  });
+
+  test('a sub-relationship names its parents on its entry description', () => {
+    const {entries} = generateCatalogResources(dealsModel(), OPTS);
+    expect(relEntry(entries, 'hasBuyer').entrySource.description)
+        .toBe('Who is buying.\n\nSpecializes: hasCounterparty.');
+    expect(relEntry(entries, 'hasPayer').entrySource.description)
+        .toBe('Specializes: hasCounterparty.');
+  });
+
+  test(
+      'pull restores both abstract super-relationships and extends verbatim, ' +
+          'and drops a missing parent with a warning',
+      () => {
+        const {entries, entryLinks} =
+            generateCatalogResources(dealsModel(), OPTS);
+        const full = modelsFromCatalogResources(entries, entryLinks);
+        const counterparty = full.models[0].relationships.find(
+            r => r.name === 'hasCounterparty')!;
+        expect(counterparty.abstract).toBe(true);
+        expect(counterparty.description)
+            .toBe('The organization on the other side of a document.');
+        const buyer = full.models[0].relationships.find(
+            r => r.name === 'hasBuyer')!;
+        expect(buyer.description).toBe('Who is buying.');
+        expect(buyer.extends).toEqual(['hasCounterparty']);
+        expect(full.warnings).toEqual([]);
+
+        const withoutParent = entries.filter(
+            e => !e.name.endsWith('/relationships/hasCounterparty'));
+        const {models, warnings} =
+            modelsFromCatalogResources(withoutParent, entryLinks);
+        const prunedBuyer =
+            models[0].relationships.find(r => r.name === 'hasBuyer')!;
+        expect(prunedBuyer.description).toBe('Who is buying.');
+        expect(prunedBuyer.extends).toBeUndefined();
+        expect(warnings.some(
+                   w => w.includes(`specializes 'hasCounterparty'`) &&
+                       w.includes('dropped')))
+            .toBe(true);
+      });
+
+  test('pull restores extends across multi-level sub-relationships', () => {
+    const model = dealsModel();
+    model.entities.push({
+      name: 'KeyAccount',
+      dataSource: 'p.d.key_account',
+      extends: ['Organization'],
+      keys: ['org_id'],
+      fields: [],
+    });
+    model.relationships.push({
+      name: 'hasKeyBuyer',
+      source: {entity: 'Opportunity', columns: ['buyer_id']},
+      destination: {entity: 'KeyAccount', columns: ['org_id']},
+      extends: ['hasBuyer'],
+    });
+    const {entries, entryLinks} = generateCatalogResources(model, OPTS);
+    const {models} = modelsFromCatalogResources(entries, entryLinks);
+    const keyBuyer =
+        models[0].relationships.find(r => r.name === 'hasKeyBuyer')!;
+    expect(keyBuyer.extends).toEqual(['hasBuyer']);
+  });
+
+  test('splitSpecializes leaves an ordinary description alone', () => {
+    expect(splitSpecializes('Plain text.'))
+        .toEqual({description: 'Plain text.', parents: []});
+    expect(splitSpecializes('Specializes: a, b.'))
+        .toEqual({description: undefined, parents: ['a', 'b']});
   });
 });

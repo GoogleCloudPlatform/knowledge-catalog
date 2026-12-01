@@ -77,6 +77,8 @@ export interface BindOptions {
   project?: string;
   label?: string|string[];
   /** Cap bytes billed per BigQuery query job (`--max-bytes-billed`). */
+  maxBytesBilled?: string|number;
+  /** Alias for `maxBytesBilled` for direct programmatic callers. */
   maximumBytesBilled?: string|number;
   /** The deployment target for this profile (its dataset is excluded). */
   deploymentTarget?: string;
@@ -421,10 +423,22 @@ export async function bind(options: BindOptions = {}): Promise<number> {
   const credentials = !!ctx.token;
   const jobProject = options.project ?? pattern?.project ?? ctx.project;
   const client = credentials ? new BigQueryClient(ctx) : undefined;
+  const rawMaxBytes = options.maxBytesBilled ?? options.maximumBytesBilled;
+  let maximumBytesBilled: string|undefined;
+  if (rawMaxBytes !== undefined) {
+    const s = String(rawMaxBytes).trim();
+    if (!/^[1-9]\d*$/.test(s)) {
+      console.error(
+          `Error: --max-bytes-billed must be a positive integer byte count; got '${
+              rawMaxBytes}'.`);
+      return 1;
+    }
+    maximumBytesBilled = s;
+  }
   const bqOpts: bqProfile.ProfileRunOptions = {
     location,
     labels: labels.labels,
-    maximumBytesBilled: options.maximumBytesBilled,
+    ...(maximumBytesBilled !== undefined ? {maximumBytesBilled} : {}),
   };
   const query: QueryFn|undefined = client && jobProject ?
       sql => bqProfile.runProfileQuery(client, jobProject, sql, bqOpts) :

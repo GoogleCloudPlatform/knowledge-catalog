@@ -18,11 +18,15 @@
 //      `<model>.profiles/` there), and the failure modes.
 
 import {describe, expect, test} from 'bun:test';
+import * as fs from 'node:fs';
+import * as os from 'node:os';
+import * as path from 'node:path';
 
 import {convertOwlToOsi} from '../../../src/libts/semantic/converters/owl/convert';
 import {loadModels} from '../../../src/libts/semantic/loader';
 import {boundEntityNames, formatPruneSummary, pruneUnbound} from '../../../src/libts/semantic/prune';
 import {validatePushRequirements} from '../../../src/libts/semantic/validate';
+import {owl} from '../../../src/tool/commands';
 
 const SHOP = `
   @prefix owl:  <http://www.w3.org/2002/07/owl#> .
@@ -310,4 +314,107 @@ describe('pruning safety: vocabularies, metrics, derived chains, and prose colli
     expect((r.model.constraints ?? []).map(c => c.name)).toEqual(['Order_total_positive']);
     expect(r.pruned.constraints).toEqual(['Warehouse_id_required']);
   });
+});
+
+describe('owl import --prune-unbound', () => {
+  const PROFILE = `semantic_model:
+  - name: shop
+    entities:
+      - name: Customer
+        source: proj.ds.customer
+      - name: Order
+        source: proj.ds.orders
+`;
+
+  function workdir(): string {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'kcmd-prune-'));
+    fs.writeFileSync(path.join(dir, 'shop.ttl'), SHOP);
+    return dir;
+  }
+  const entitiesOf = (file: string) =>
+      names(loadModels(fs.readFileSync(file, 'utf8'), {bindingOptional: true})
+                .models[0]
+                .entities);
+
+  test('a named binding document prunes the written model and the coverage ' +
+           'report records what was removed',
+       async () => {
+         const dir = workdir();
+         const profile = path.join(dir, 'bigquery.yaml');
+         fs.writeFileSync(profile, PROFILE);
+         const out = path.join(dir, 'model', 'shop.yaml');
+         expect(await owl('import', path.join(dir, 'shop.ttl'), {
+           out,
+           pruneUnbound: profile,
+         })).toBe(0);
+         expect(entitiesOf(out))
+             .toEqual(['Party', 'Customer', 'Order', 'LargeOrder']);
+         const coverage = JSON.parse(fs.readFileSync(
+             path.join(dir, 'model', 'coverage.json'), 'utf8'));
+         expect(coverage.models.shop.owl.pruned.entities)
+             .toEqual(['Supplier', 'Shipment', 'Department']);
+       });
+
+  test('the bare flag reads <model>.profile.<name>.yaml beside --out', async () => {
+    const dir = workdir();
+    fs.mkdirSync(path.join(dir, 'model'), {recursive: true});
+    fs.writeFileSync(
+        path.join(dir, 'model', 'shop.profile.bigquery.yaml'),
+        'name: bigquery\nentities:\n' +
+            '  - name: Customer\n    source: bigquery.googleapis.com/projects/proj/datasets/ds/tables/customer\n' +
+            '  - name: Order\n    source: bigquery.googleapis.com/projects/proj/datasets/ds/tables/orders\n');
+    const out = path.join(dir, 'model', 'shop.yaml');
+    expect(await owl('import', path.join(dir, 'shop.ttl'), {
+      out,
+      name: 'shop',
+      pruneUnbound: true,
+    })).toBe(0);
+    expect(entitiesOf(out))
+        .toEqual(['Party', 'Customer', 'Order', 'LargeOrder']);
+  });
+
+  test('the bare flag unions bound entities across multiple <model>.profile.<name>.yaml files beside --out',
+       async () => {
+         const dir = workdir();
+         fs.mkdirSync(path.join(dir, 'model'), {recursive: true});
+         fs.writeFileSync(
+             path.join(dir, 'model', 'shop.profile.crm.yaml'),
+             'name: crm\nentities:\n' +
+                 '  - name: Customer\n    source: bigquery.googleapis.com/projects/proj/datasets/ds/tables/customer\n');
+         fs.writeFileSync(
+             path.join(dir, 'model', 'shop.profile.oms.yaml'),
+             'name: oms\nentities:\n' +
+                 '  - name: Order\n    source: bigquery.googleapis.com/projects/proj/datasets/ds/tables/orders\n');
+         const out = path.join(dir, 'model', 'shop.yaml');
+         expect(await owl('import', path.join(dir, 'shop.ttl'), {
+           out,
+           name: 'shop',
+           pruneUnbound: true,
+         })).toBe(0);
+         expect(entitiesOf(out))
+             .toEqual(['Party', 'Customer', 'Order', 'LargeOrder']);
+       });
+
+  test('no binding found, or a binding that binds nothing, fails and writes ' +
+           'nothing',
+       async () => {
+         const dir = workdir();
+         const out = path.join(dir, 'model', 'shop.yaml');
+         expect(await owl('import', path.join(dir, 'shop.ttl'), {
+           out,
+           pruneUnbound: true,
+         })).toBe(1);
+         const empty = path.join(dir, 'empty.yaml');
+         fs.writeFileSync(
+             empty, 'semantic_model:\n  - name: shop\n    entities: []\n');
+         expect(await owl('import', path.join(dir, 'shop.ttl'), {
+           out,
+           pruneUnbound: empty,
+         })).toBe(1);
+         expect(await owl('import', path.join(dir, 'shop.ttl'), {
+           out,
+           pruneUnbound: path.join(dir, 'missing.yaml'),
+         })).toBe(1);
+         expect(fs.existsSync(out)).toBe(false);
+       });
 });

@@ -7,10 +7,15 @@
 // Running example (neutral): an order table and a customer table, with a
 // small revenue vocabulary.
 
-import {beforeAll, describe, expect, test} from 'bun:test';
+import {beforeAll, describe, expect, spyOn, test} from 'bun:test';
 
+import {BigQueryClient} from '../../../src/libts/gcp/bigquery';
+import {ApiContext} from '../../../src/libts/gcp/context';
+import {ResourceManagerClient} from '../../../src/libts/gcp/crm';
+import {CatalogClient} from '../../../src/libts/gcp/dataplex';
 import {convertOwlToOsi} from '../../../src/libts/semantic/converters/owl/convert';
 import {checkGlossary, glossaryDoc, glossaryFromDataplex, glossaryId, GlossaryRequest, LINK_TYPES, linkId, planGlossary, splitTermDescription, termDescription, termEntryName} from '../../../src/libts/semantic/glossary';
+import {publishGlossary, resolveGlossaryTarget} from '../../../src/libts/semantic/glossary_publish';
 import {SemanticModel} from '../../../src/libts/semantic/ir';
 import {fromDocument, loadModels} from '../../../src/libts/semantic/loader';
 import {serializeModel} from '../../../src/libts/semantic/osi_converter';
@@ -512,5 +517,133 @@ describe('OWL import (SKOS)', () => {
   test('an ontology without SKOS concepts gets no glossary', () => {
     const {yaml} = convertOwlToOsi(TTL.split('ex:vocab')[0], 'shop');
     expect(yaml).not.toContain('glossary:');
+  });
+});
+
+describe('publishGlossary reliability and --prune-glossary safety (Blocking #2)', () => {
+  const CTX = new ApiContext('my-proj-id', 'global', 'tok');
+
+  test('--prune-glossary matches canonical project-number responses against project-ID plans', async () => {
+    const m = loaded();
+    const crm = spyOn(ResourceManagerClient.prototype, 'getProject')
+                    .mockResolvedValue({status: 200, result: {name: 'projects/999888777'}} as any);
+    const bq = spyOn(BigQueryClient.prototype, 'getDataset')
+                   .mockResolvedValue({status: 200, result: {location: 'US'}} as any);
+    const post = spyOn(CatalogClient.prototype, '_post')
+                     .mockResolvedValue({status: 200, result: {done: true}} as any);
+    const awaitOp = spyOn(CatalogClient.prototype, 'awaitOperation')
+                        .mockResolvedValue(undefined as any);
+    const del = spyOn(CatalogClient.prototype, '_delete')
+                    .mockResolvedValue({status: 200, result: {}} as any);
+    const labels = {'managed-by': 'kcmd', 'kcmd-model': 'shop'};
+    const get = spyOn(CatalogClient.prototype, '_get')
+                    .mockImplementation(async (p: string) => {
+                      if (p.endsWith('/terms')) {
+                        return {
+                          status: 200,
+                          result: {
+                            terms: [
+                              {name: 'projects/999888777/locations/global/glossaries/shop-glossary/terms/revenue', labels},
+                              {name: 'projects/999888777/locations/global/glossaries/shop-glossary/terms/order-total', labels},
+                              {name: 'projects/999888777/locations/global/glossaries/shop-glossary/terms/customer-name', labels},
+                              {name: 'projects/999888777/locations/global/glossaries/shop-glossary/terms/removed-term', labels},
+                              {name: 'projects/999888777/locations/global/glossaries/shop-glossary/terms/ui-term', labels: {}},
+                            ],
+                          },
+                        } as any;
+                      }
+                      return {
+                        status: 200,
+                        result: {
+                          categories: [
+                            {name: 'projects/999888777/locations/global/glossaries/shop-glossary/categories/finance', labels},
+                            {name: 'projects/999888777/locations/global/glossaries/shop-glossary/categories/sales-finance', parent: 'projects/999888777/locations/global/glossaries/shop-glossary/categories/finance', labels},
+                            {name: 'projects/999888777/locations/global/glossaries/shop-glossary/categories/retired-cat', labels},
+                          ],
+                        },
+                      } as any;
+                    });
+    try {
+      const res = await publishGlossary(m, CTX, {
+        project: 'my-proj-id',
+        location: 'global',
+        prune: true,
+        retryDelayMs: 0,
+      });
+      expect(res.errors).toEqual([]);
+      expect(res.deleted).toEqual([
+        'projects/999888777/locations/global/glossaries/shop-glossary/terms/removed-term',
+        'projects/999888777/locations/global/glossaries/shop-glossary/categories/retired-cat',
+      ]);
+    } finally {
+      crm.mockRestore();
+      bq.mockRestore();
+      post.mockRestore();
+      awaitOp.mockRestore();
+      del.mockRestore();
+      get.mockRestore();
+    }
+  });
+
+  test('prune aborts if a prior write failed or listAll returns non-200, and retries HTTP 429', async () => {
+    const m = loaded();
+    const crm = spyOn(ResourceManagerClient.prototype, 'getProject')
+                    .mockResolvedValue({status: 200, result: {name: 'projects/999888777'}} as any);
+    const bq = spyOn(BigQueryClient.prototype, 'getDataset')
+                   .mockResolvedValue({status: 200, result: {location: 'US'}} as any);
+    const awaitOp = spyOn(CatalogClient.prototype, 'awaitOperation')
+                        .mockResolvedValue(undefined as any);
+    let postCount = 0;
+    const post = spyOn(CatalogClient.prototype, '_post')
+                     .mockImplementation(async (p: string) => {
+                       postCount++;
+                       // First entry-link write hits 429 once then succeeds.
+                       if (p.includes('/entryLinks') && postCount === 7) {
+                         return {status: 429, message: 'quota'} as any;
+                       }
+                       return {status: 200, result: {done: true}} as any;
+                     });
+    const get = spyOn(CatalogClient.prototype, '_get')
+                    .mockResolvedValue({status: 500, message: 'backend error'} as any);
+    const del = spyOn(CatalogClient.prototype, '_delete')
+                    .mockResolvedValue({status: 200, result: {}} as any);
+    try {
+      const res = await publishGlossary(m, CTX, {
+        project: 'my-proj-id',
+        location: 'global',
+        prune: true,
+        retryDelayMs: 0,
+      });
+      expect(res.errors.some(e => e.includes('prune list terms'))).toBe(true);
+      expect(del).not.toHaveBeenCalled();
+
+      // Numeric project IDs are cached in projectNumbers.
+      const numericTarget = await resolveGlossaryTarget(m, CTX, {project: '12345'});
+      expect(numericTarget.projectNumbers?.get('12345')).toBe('12345');
+
+      // Auth/server errors (403) on semantic links are NOT swallowed into skipped.
+      post.mockImplementation(async (p: string) => {
+        if (p.includes('/entryGroups/eg/entryLinks')) {
+          return {status: 403, message: 'permission denied'} as any;
+        }
+        return {status: 200, result: {done: true}} as any;
+      });
+      const authFail = await publishGlossary(m, CTX, {
+        project: 'my-proj-id',
+        location: 'global',
+        semantic: {project: 'my-proj-id', location: 'us', entryGroup: 'eg'},
+        prune: true,
+        retryDelayMs: 0,
+      });
+      expect(authFail.errors.some(e => e.includes('403'))).toBe(true);
+      expect(del).not.toHaveBeenCalled();
+    } finally {
+      crm.mockRestore();
+      bq.mockRestore();
+      post.mockRestore();
+      awaitOp.mockRestore();
+      get.mockRestore();
+      del.mockRestore();
+    }
   });
 });

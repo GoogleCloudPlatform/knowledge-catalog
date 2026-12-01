@@ -25,6 +25,7 @@ import {checkGlossary} from './glossary';
 import {GraphElement} from './graph_ddl';
 import {checkHydration, isDerivedEntity} from './hydration';
 import {Action, ActionParameter, Constraint, coversKey, DATA_TYPES, Entity, Executor, expressionForDialect, Field, FIELD_DEFINITION_KEYS, isFieldBound, matchesKey, Metric, ProfileSpec, SemanticModel, SQL_EXECUTOR_VERBS} from './ir';
+import {entityDescription, joinDescription} from './knowledge_catalog';
 import {databaseOf, entityWord, HALF_BOUND_JOIN_PROBLEM, joinLengthProblem, listed, LoadedModel, plural, SemanticModelError, undefinedEndpointProblem} from './loader';
 import {findAggregateCalls} from './metric_composition';
 import {planMetricGraphs} from './metric_slices';
@@ -237,12 +238,21 @@ function nameAndDescriptionErrors(
     const problem = nameProblem(kind, name);
     if (problem) errors.push(`${at}: ${problem}`);
   };
-  const tooLong = (what: string, description: string|undefined) => {
+  const tooLong = (
+      what: string, description: string|undefined,
+      withTrailers?: string|undefined) => {
     if (description !== undefined &&
         description.length > MAX_ENTRY_DESCRIPTION) {
       errors.push(
           `${at}: the description of ${what} is ${
               description.length} characters long; a Knowledge Catalog ` +
+          `entry's description holds at most ${MAX_ENTRY_DESCRIPTION}.`);
+    } else if (
+        withTrailers !== undefined &&
+        withTrailers.length > MAX_ENTRY_DESCRIPTION) {
+      errors.push(
+          `${at}: the description of ${what} (including semantic trailers) ` +
+          `is ${withTrailers.length} characters long; a Knowledge Catalog ` +
           `entry's description holds at most ${MAX_ENTRY_DESCRIPTION}.`);
     }
   };
@@ -250,7 +260,7 @@ function nameAndDescriptionErrors(
   tooLong(`model '${model.name}'`, model.description);
   for (const e of model.entities ?? []) {
     check('entity', e.name);
-    tooLong(`entity '${e.name}'`, e.description);
+    tooLong(`entity '${e.name}'`, e.description, entityDescription(e, model));
     for (const f of e.fields ?? []) check('field', f.name);
   }
   for (const m of model.metrics ?? []) {
@@ -259,7 +269,7 @@ function nameAndDescriptionErrors(
   }
   for (const r of model.relationships ?? []) {
     check('relationship', r.name);
-    tooLong(`relationship '${r.name}'`, r.description);
+    tooLong(`relationship '${r.name}'`, r.description, joinDescription(r));
   }
   for (const d of model.deployments ?? []) check('deployment', d.name);
   for (const p of model.profiles ?? []) check('profile', p.name);

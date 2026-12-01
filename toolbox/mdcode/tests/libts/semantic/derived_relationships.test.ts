@@ -17,6 +17,8 @@ import {convertOwlToOsi} from '../../../src/libts/semantic/converters/owl/conver
 import {parseOwl} from '../../../src/libts/semantic/converters/owl/parse';
 import {checkDerivedRelationships, chainPath, derivedTrailers, formatChain, parseStep, resolveChain, splitDerivedTrailers} from '../../../src/libts/semantic/derived_relationships';
 import {Relationship, SemanticModel} from '../../../src/libts/semantic/ir';
+import {modelsFromCatalogResources} from '../../../src/libts/semantic/kc_converter';
+import {generateCatalogResources} from '../../../src/libts/semantic/knowledge_catalog';
 import {fromDocument, loadModels} from '../../../src/libts/semantic/loader';
 import {serializeModel} from '../../../src/libts/semantic/osi_converter';
 import {pruneUnavailable} from '../../../src/libts/semantic/resolve_profiles';
@@ -26,6 +28,7 @@ import {validatePushRequirements} from '../../../src/libts/semantic/validate';
 beforeAll(() => loadSqlEngine());
 
 const GEN_OPTS = {project: 'p', dataset: 'd'};
+const KC_OPTS = {project: 'dest-proj', location: 'us', entryGroup: 'eg'};
 const TARGET = 'bigquery.googleapis.com/projects/p/datasets/d/propertyGraphs/g';
 
 function model(): SemanticModel {
@@ -548,6 +551,58 @@ describe('derived view safety and junction hops', () => {
     const res = generatePropertyGraph(m, GEN_OPTS);
     const view = res.views?.find(v => v.name === 'edge_r12');
     expect(view!.ddl).toContain('WHERE n0.f1 = TRUE AND n1.f0 = FALSE');
+  });
+});
+
+describe('Knowledge Catalog push / pull', () => {
+  const derivedEntry = (res: any) =>
+      (res.entries ?? []).find(
+          (e: any) => e.name?.endsWith('/relationships/belongsTo'));
+
+  test('push publishes a semantic-relationship entry with the derivation', () => {
+    const entry = derivedEntry(generateCatalogResources(model(), KC_OPTS));
+    expect(entry).toBeDefined();
+    expect(entry.aspects['dataplex-types.global.semantic-relationship'].data)
+        .toEqual({
+          source: {name: 'Customer'},
+          target: {name: 'Club'},
+        });
+    expect(entry.entrySource.description)
+        .toBe(
+            'The clubs a customer is an active member of.\n\n' +
+            'Derived via: ^memberOf, inClub.\n\n' +
+            `Derived filter: Membership.status = 'active'`);
+  });
+
+  test('pull restores via and filter verbatim; push is a fixed point', () => {
+    const pushed = generateCatalogResources(model(), KC_OPTS);
+    const {models} = modelsFromCatalogResources(pushed.entries, pushed.entryLinks);
+    const pulled = models[0];
+    const r = pulled.relationships.find(x => x.name === 'belongsTo')!;
+    expect(r.source.entity).toBe('Customer');
+    expect(r.destination.entity).toBe('Club');
+    expect(r.filter).toBe(`Membership.status = 'active'`);
+    expect(r.description).toBe('The clubs a customer is an active member of.');
+    expect(r.source.columns).toEqual([]);
+    expect(resolveChain(r, pulled.relationships).error).toBeUndefined();
+    expect(r.via!.map(s => !!s.inverse)).toEqual([true, false]);
+    const again = generateCatalogResources(pulled, KC_OPTS);
+    expect(derivedEntry(again).entrySource.description)
+        .toBe(derivedEntry(pushed).entrySource.description);
+    const twice = generateCatalogResources(
+        modelsFromCatalogResources(again.entries, again.entryLinks).models[0],
+        KC_OPTS);
+    expect(derivedEntry(twice).entrySource.description)
+        .toBe(derivedEntry(again).entrySource.description);
+  });
+
+  test('a derived edge with an unkeyed endpoint still publishes in V2 while the entity warns', () => {
+    const m = model();
+    m.entities[2].keys = [];
+    const out = generateCatalogResources(m, KC_OPTS);
+    expect(derivedEntry(out)).toBeDefined();
+    expect(out.warnings.some((w: string) => w.includes(`entity 'Club': no keys`)))
+        .toBe(true);
   });
 });
 

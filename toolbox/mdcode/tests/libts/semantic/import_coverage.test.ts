@@ -25,6 +25,7 @@ import * as path from 'node:path';
 import {buildCoverageReport, CoverageEntry, CoverageFile, formatCoverageSummary, summarizeCoverage, writeCoverageFile} from '../../../src/libts/semantic/converters/coverage';
 import {convertOwlToOsi} from '../../../src/libts/semantic/converters/owl/convert';
 import {importShacl} from '../../../src/libts/semantic/converters/shacl/import';
+import {owl, shacl} from '../../../src/tool/commands';
 
 const PREFIXES = `
   @prefix owl:  <http://www.w3.org/2002/07/owl#> .
@@ -490,5 +491,49 @@ describe('SHACL dropped constructs never falsely report compiled', () => {
         .toBe('dropped');
     expect(find(coverage, 'sh:qualifiedValueShape', 'EdgeCases / placedBy on Order')?.outcome)
         .toBe('dropped');
+  });
+});
+
+describe('the import commands print the summary and write coverage.json', () => {
+  function workdir(): string {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'kcmd-coverage-cli-'));
+    fs.writeFileSync(path.join(dir, 'shop.ttl'), SHOP);
+    fs.writeFileSync(path.join(dir, 'shapes.ttl'), SHACL_SHAPES);
+    return dir;
+  }
+
+  test('owl then shacl import: one coverage.json beside the model, both reports',
+       async () => {
+         const dir = workdir();
+         const model = path.join(dir, 'out', 'shop.yaml');
+         expect(await owl('import', path.join(dir, 'shop.ttl'), {out: model}))
+             .toBe(0);
+         expect(await shacl('import', path.join(dir, 'shapes.ttl'), {
+           into: model,
+         })).toBe(0);
+         const data = JSON.parse(fs.readFileSync(
+                          path.join(dir, 'out', 'coverage.json'), 'utf8')) as
+             CoverageFile;
+         expect(data.models.shop.owl?.importer).toBe('owl');
+         expect(data.models.shop.owl?.sources).toEqual([path.join(dir, 'shop.ttl')]);
+         expect(data.models.shop.shacl?.importer).toBe('shacl');
+         expect(data.models.shop.shacl?.entries.length).toBeGreaterThan(0);
+       });
+
+  test('--coverage <path> writes there; --no-coverage writes nothing', async () => {
+    const dir = workdir();
+    const custom = path.join(dir, 'reports', 'shop.coverage.json');
+    expect(await owl('import', path.join(dir, 'shop.ttl'), {
+      out: path.join(dir, 'a', 'shop.yaml'),
+      coverage: custom,
+    })).toBe(0);
+    expect(fs.existsSync(custom)).toBe(true);
+    expect(fs.existsSync(path.join(dir, 'a', 'coverage.json'))).toBe(false);
+
+    expect(await owl('import', path.join(dir, 'shop.ttl'), {
+      out: path.join(dir, 'b', 'shop.yaml'),
+      coverage: false,
+    })).toBe(0);
+    expect(fs.existsSync(path.join(dir, 'b', 'coverage.json'))).toBe(false);
   });
 });

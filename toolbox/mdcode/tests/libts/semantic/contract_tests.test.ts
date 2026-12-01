@@ -17,7 +17,10 @@
 //
 // Nothing here opens a network connection.
 
-import {describe, expect, spyOn, test} from 'bun:test';
+import {afterEach, beforeEach, describe, expect, mock, spyOn, test} from 'bun:test';
+import * as fs from 'node:fs';
+import * as os from 'node:os';
+import * as path from 'node:path';
 
 import * as bq from '../../../src/libts/gcp/bigquery';
 import {ApiContext} from '../../../src/libts/gcp/context';
@@ -25,6 +28,7 @@ import {CONTRACT_TEST_GENERATORS, ContractPlan, contractResult, ContractResult, 
 import {Constraint, Field, SemanticModel} from '../../../src/libts/semantic/ir';
 import {loadSemanticModels} from '../../../src/libts/semantic/loader';
 import {applyProfileFile} from '../../../src/libts/semantic/resolve_profiles';
+import {contractTest} from '../../../src/tool/commands';
 
 function target(graph: string) {
   return {
@@ -951,5 +955,112 @@ describe('contract_tests: cycle guard, hydrated node views, cost cap & #584', ()
   test('q escapes trailing backslashes and backticks', () => {
     expect(q('a\\')).toBe('`a\\\\`');
     expect(q('a`b')).toBe('`a\\`b`');
+  });
+});
+
+describe('kcmd test (CLI seam)', () => {
+  const CTX = new ApiContext('test-project', 'us', 'test-token');
+  let dir = '';
+  let logs: string[] = [];
+
+  const MODEL = `version: "0.2.0.dev0/google"
+semantic_model:
+  - name: shop
+    deployments:
+      - name: bigquery
+        profile: bigquery
+        target: bigquery.googleapis.com/projects/test-project/datasets/shop/propertyGraphs/shop_graph
+    entities:
+      - name: Order
+        fields:
+          - { name: orderId, datatype: String }
+          - { name: amount,  datatype: Decimal }
+      - name: LargeOrder
+        extends: [Order]
+        defined: "amount >= 1000"
+      - name: Department
+        fields:
+          - { name: departmentId, datatype: String }
+          - { name: parentId,     datatype: String }
+    relationships:
+      - name: partOf
+        from: Department
+        to: Department
+        ai_context:
+          instructions: partOf is transitive; only direct edges are stored.
+`;
+  const PROFILE = `name: bigquery
+entities:
+  - name: Order
+    source: bigquery.googleapis.com/projects/test-project/datasets/shop/tables/orders
+    primary_key: [order_id]
+    fields:
+      - { name: orderId, expression: order_id }
+      - { name: amount,  expression: amount_usd }
+  - name: Department
+    source: bigquery.googleapis.com/projects/test-project/datasets/shop/tables/departments
+    primary_key: [dept_id]
+    fields:
+      - { name: departmentId, expression: dept_id }
+      - { name: parentId,     expression: parent_dept_id }
+relationships:
+  - name: partOf
+    from_columns: [parent_dept_id]
+    to_columns: [dept_id]
+`;
+
+  beforeEach(() => {
+    dir = fs.mkdtempSync(path.join(os.tmpdir(), 'kcmd-contract-'));
+    fs.writeFileSync(path.join(dir, 'catalog.yaml'),
+                     'scope: semantic-model.test-project.us.shop_eg\n');
+    const eg = path.join(dir, 'catalog', 'EntryGroups', 'shop_eg');
+    fs.mkdirSync(eg, {recursive: true});
+    fs.writeFileSync(path.join(eg, 'shop.yaml'), MODEL);
+    fs.writeFileSync(path.join(eg, 'shop.profile.bigquery.yaml'), PROFILE);
+    logs = [];
+    spyOn(ApiContext, 'default').mockReturnValue(CTX);
+    for (const channel of ['log', 'warn', 'error'] as const) {
+      spyOn(console, channel).mockImplementation((...a: unknown[]) => {
+        logs.push(a.join(' '));
+      });
+    }
+  });
+
+  afterEach(() => {
+    if (dir) fs.rmSync(dir, {recursive: true, force: true});
+    dir = '';
+    mock.restore();
+  });
+
+  test('--sql-only writes the tests and the manifest, and runs nothing', async () => {
+    expect(await contractTest({target: 'bigquery', profile: 'bigquery', sqlOnly: true, cwd: dir, out: 'ct'}))
+        .toBe(0);
+    const sql = fs.readFileSync(path.join(dir, 'ct', 'shop.contract.sql'), 'utf8');
+    const manifest = JSON.parse(
+        fs.readFileSync(path.join(dir, 'ct', 'shop.contract.json'), 'utf8'));
+    expect(manifest.graph).toBe('test-project.shop.shop_graph');
+    expect(manifest.profile).toBe('bigquery');
+    expect(manifest.tests.map((t: ContractTest) => t.id)).toEqual([
+      'defined-membership:LargeOrder',
+      'transitive-closure:partOf',
+      'validation-query:Order_primary_key',
+      'validation-query:Department_primary_key',
+      'validation-query:partOf_references',
+    ]);
+    expect(sql).toContain('FROM `test-project.shop.orders`');
+    expect(sql).toContain('MATCH (a:`Department`)-[:`partOf`]->{1,10}(b:`Department`)');
+    expect(fs.existsSync(path.join(dir, 'ct', 'shop.contract-results.json'))).toBe(false);
+  });
+
+  test('usage errors exit 1 and write nothing', async () => {
+    expect(await contractTest({sqlOnly: true, cwd: dir})).toBe(1);
+    expect(await contractTest({target: 'bigquery', sqlOnly: true, cwd: dir, pathBound: '0'}))
+        .toBe(1);
+    expect(await contractTest({target: 'bigquery', sqlOnly: true, cwd: dir, profile: 'nope'}))
+        .toBe(1);
+    expect(logs.join('\n')).toContain('--target must be \'bigquery\'');
+    expect(logs.join('\n')).toContain('--path-bound must be a whole number >= 1');
+    expect(logs.join('\n')).toContain('unknown binding profile \'nope\'');
+    expect(fs.existsSync(path.join(dir, 'contract-tests'))).toBe(false);
   });
 });

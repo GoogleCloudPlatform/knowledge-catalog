@@ -35,6 +35,7 @@ import {createHash} from 'node:crypto';
 
 import {snakeCase} from './generated_views';
 import {expressionForDialect, Glossary, GlossaryCategory, GlossaryDefines, GlossaryTerm, SemanticModel} from './ir';
+import {physicalBindings} from './knowledge_catalog';
 import {declaredConceptFields} from './resolve_inheritance';
 import {stripQualifier} from './sql_expr_utils';
 import {isSimpleIdentifier} from './sql_identifiers';
@@ -639,7 +640,7 @@ export function planGlossary(
   // its attach entity) links the view itself. No node view (mode: direct,
   // abstract, unbound) or an unknown dataset location: no fallback -- the raw
   // table leg above already covers a directly bound entity.
-  const physical = new Map<string, {nodeView?: string}>();
+  const physical = physicalBindings(model);
   const nodeViewFallback =
       (entity: string, field: string|undefined,
        termRef: {name: string; type: string},

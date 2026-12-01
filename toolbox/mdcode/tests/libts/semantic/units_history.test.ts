@@ -13,12 +13,15 @@ import {generatePropertyGraph} from '../../../src/libts/semantic/bigquery';
 import {convertOwlToOsi} from '../../../src/libts/semantic/converters/owl/convert';
 import {parseOwl} from '../../../src/libts/semantic/converters/owl/parse';
 import {SemanticModel} from '../../../src/libts/semantic/ir';
+import {modelsFromCatalogResources} from '../../../src/libts/semantic/kc_converter';
+import {generateCatalogResources} from '../../../src/libts/semantic/knowledge_catalog';
 import {fromDocument, loadModels} from '../../../src/libts/semantic/loader';
 import {serializeModel} from '../../../src/libts/semantic/osi_converter';
 import {checkUnitsAndHistory, splitGrainHistoryTrailers, splitUnitTrailer, unitTrailer} from '../../../src/libts/semantic/units_history';
 import {validatePushRequirements} from '../../../src/libts/semantic/validate';
 
 const GEN_OPTS = {project: 'p', dataset: 'd'};
+const KC_OPTS = {project: 'dest-proj', location: 'us', entryGroup: 'eg'};
 
 function model(): SemanticModel {
   return {
@@ -211,6 +214,64 @@ describe('BigQuery DDL extensions', () => {
   test('the node table stays the all-versions table (no view, no filter)', () => {
     expect(ddl).toContain('`p.d.opportunity_versions` AS Opportunity');
     expect(ddl).not.toMatch(/is_current\s*=\s*TRUE/i);
+  });
+});
+
+describe('Knowledge Catalog push / pull', () => {
+  const entryOf = (entries: any[], name: string) =>
+      entries.find(e => e.entrySource?.displayName === name);
+
+  test('push writes the trailers on the entity and the schema fields', () => {
+    const {entries} = generateCatalogResources(model(), KC_OPTS);
+    const opp = entryOf(entries, 'Opportunity');
+    expect(opp.entrySource.description).toBe(
+        'A sales opportunity.\n\nGrain: one row per opportunity version\n\n' +
+        'History: versioned; current rows where isCurrent; valid from ' +
+        'validFrom; valid to validTo.');
+    const schema = Object.entries(opp.aspects as Record<string, any>)
+                       .find(([k]) => k.endsWith('.schema'))![1].data;
+    const amount = schema.fields.find((f: any) => f.name === 'amount');
+    expect(amount.description).toBe('Contract value.\n\nUnit: USD (x1000).');
+  });
+
+  test('pull restores unit, scale, grain and history; push is a fixed point', () => {
+    const m = model();
+    const pushed = generateCatalogResources(m, KC_OPTS);
+    const {models} = modelsFromCatalogResources(pushed.entries, pushed.entryLinks);
+    const opp = models[0].entities[0];
+    expect(opp.description).toBe('A sales opportunity.');
+    expect(opp.grain).toBe(m.entities[0].grain);
+    expect(opp.history).toEqual(m.entities[0].history);
+    const field = (n: string) => opp.fields.find(f => f.name === n)!;
+    expect(field('amount')).toMatchObject(
+        {description: 'Contract value.', unit: 'USD', scale: 1000});
+    expect(field('hours').unit).toBe('hours');
+    expect(field('hours').description).toBeUndefined();
+    expect(field('share').scale).toBe(0.001);
+    expect(field('versionId').unit).toBeUndefined();
+
+    const again = generateCatalogResources(models[0], KC_OPTS);
+    expect(entryOf(again.entries, 'Opportunity').entrySource.description)
+        .toBe(entryOf(pushed.entries, 'Opportunity').entrySource.description);
+  });
+
+  test('a defined entity keeps its K1 trailers alongside K7 ones', () => {
+    const m = model();
+    m.entities.push({
+      name: 'BigDeal',
+      dataSource: '',
+      keys: [],
+      extends: ['Opportunity'],
+      fields: [],
+      definition: {expression: 'amount >= 1000'},
+      grain: 'one row per big opportunity version',
+    });
+    const pushed = generateCatalogResources(m, KC_OPTS);
+    const {models} = modelsFromCatalogResources(pushed.entries, pushed.entryLinks);
+    const big = models[0].entities.find(e => e.name === 'BigDeal')!;
+    expect(big.definition).toEqual({expression: 'amount >= 1000'});
+    expect(big.grain).toBe('one row per big opportunity version');
+    expect(big.extends).toEqual(['Opportunity']);
   });
 });
 

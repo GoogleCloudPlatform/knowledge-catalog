@@ -8,10 +8,12 @@ import {describe, expect, test} from 'bun:test';
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
+import * as yaml from 'yaml';
 
 import {convertOwlToOsi} from '../../../src/libts/semantic/converters/owl/convert';
 import {collectOwlSources} from '../../../src/libts/semantic/converters/owl/imports';
 import {loadModels} from '../../../src/libts/semantic/loader';
+import {owl} from '../../../src/tool/commands';
 
 const MODULAR = path.join(__dirname, 'fixtures', 'owl', 'modular');
 
@@ -204,5 +206,47 @@ describe('owl:imports is followed to local files only', () => {
     expect(sources).toHaveLength(1);
     expect(warnings.join('\n')).not.toContain('TOP_SECRET_LINE');
     expect(warnings.length).toBeGreaterThanOrEqual(3);
+  });
+});
+
+describe('the owl import handler takes several files and --name', () => {
+  test('follows the import and names the model after the first file', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'owl-multi-'));
+    fs.writeFileSync(
+        path.join(dir, 'commercial.ttl'), readModule('commercial.ttl'));
+    fs.writeFileSync(path.join(dir, 'core.ttl'), readModule('core.ttl'));
+    const out = path.join(dir, 'out.yaml');
+    expect(await owl('import', [path.join(dir, 'commercial.ttl')], {out}))
+        .toBe(0);
+    const doc = yaml.parse(fs.readFileSync(out, 'utf8'));
+    expect(doc.semantic_model[0].name).toBe('commercial');
+    // core.ttl's Party arrived through owl:imports.
+    expect(doc.semantic_model[0].entities.map((e: any) => e.name))
+        .toContain('Party');
+  });
+
+  test('--name overrides the file-derived model name', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'owl-multi-'));
+    const commercial = path.join(dir, 'commercial.ttl');
+    const core = path.join(dir, 'core.ttl');
+    fs.writeFileSync(commercial, readModule('commercial.ttl'));
+    fs.writeFileSync(core, readModule('core.ttl'));
+    const out = path.join(dir, 'out.yaml');
+    expect(await owl('import', [core, commercial], {out, name: 'ps_commercial'}))
+        .toBe(0);
+    const doc = yaml.parse(fs.readFileSync(out, 'utf8'));
+    expect(doc.semantic_model[0].name).toBe('ps_commercial');
+    // core came first, so its header describes the model.
+    expect(doc.semantic_model[0].description).toBe('Shared upper classes.');
+  });
+
+  test('a missing file fails before anything is written', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'owl-multi-'));
+    const core = path.join(dir, 'core.ttl');
+    fs.writeFileSync(core, readModule('core.ttl'));
+    const out = path.join(dir, 'out.yaml');
+    expect(await owl('import', [core, path.join(dir, 'nope.ttl')], {out}))
+        .toBe(1);
+    expect(fs.existsSync(out)).toBe(false);
   });
 });

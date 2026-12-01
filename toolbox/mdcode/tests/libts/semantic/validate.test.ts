@@ -4563,3 +4563,17 @@ test.each([
 `, {sourceDialects: new Map([[spanner, 'SPANNER']])});
   expect(validateInheritedColumns(m, 'shop')).toEqual(errors);
 });
+
+test('validatePushRequirements rejects entity description that exceeds 2,000 chars once semantic trailers are appended', () => {
+  const longDesc = 'a'.repeat(1985);
+  const m = loadOne('shop', `    entities:
+      - name: Status
+        description: "${longDesc}"
+        members:
+          - {code: OPEN, label: Open}
+          - {code: CLOSED, label: Closed}
+`);
+  const errs = validatePushRequirements([{document: 'shop.yaml', model: m}]);
+  expect(errs.some(e => e.includes('including semantic trailers') && e.includes('at most 2000')))
+      .toBe(true);
+});

@@ -328,14 +328,24 @@ one thing, model them as one entity whose binding joins them by key.
 ## Relationships and metrics belong on the leaves
 
 A relationship may connect only concrete leaf entities. A leaf is an entity
-that is not abstract and that no other entity extends. An edge stays on the node
-table it is declared on. An abstract `Party` has no table, and a concrete
-supertype forms no node table, so an edge declared on a supertype has no node
-to attach to. Declare the edge from each leaf that has it instead,
-for example from `Customer`. A metric may belong only to a leaf as well, because
-a measure cannot sit on a label that several tables share. Push rejects a
-relationship or metric on any other entity, including a push to Knowledge
-Catalog alone.
+that is not abstract and that no other entity extends (a [defined
+entity](#defined-entities-a-subtype-picked-out-by-a-condition), which compiles
+to a boolean property on its base rather than a separate subtype, does not
+count). An edge stays on the node table it is declared on. An abstract `Party`
+has no table, and a concrete supertype forms no node table, so an edge declared
+on a supertype has no node to attach to. Declare the edge from each leaf that
+has it instead, for example from `Customer`. A metric may belong only to a leaf
+as well, because a measure cannot sit on a label that several tables share. Push
+rejects a relationship or metric on any other entity, including a push to
+Knowledge Catalog alone.
+
+Two exemptions follow from the reason for the rule. A [defined
+entity](#defined-entities-a-subtype-picked-out-by-a-condition) has no node table
+or label of its own (it compiles to a boolean property `is<Name>` on its base),
+so its base is still a concrete leaf. An [abstract
+relationship](#relationship-inheritance) deploys no edge table, only a label
+its sub-relationships carry, so its ends may be abstract entities or
+supertypes.
 
 ## The rules push enforces
 
@@ -354,7 +364,8 @@ have a column for every inherited field it binds, or the deploy fails. Push also
 - When a BigQuery or Spanner deployment uses the model file's own bindings, a
   concrete leaf entity restates each field it inherits with no expression,
   such as each field of an abstract supertype.
-- Relationships and metrics attach only to concrete leaf entities.
+- Relationships and metrics attach only to concrete leaf entities (an abstract
+  relationship, which deploys no edge table, is exempt).
 - No field is declared or rebound by two supertypes that do not extend each
   other.
 - `extends` forms no cycle.
@@ -365,3 +376,161 @@ Each rule and its reason is in
 Inheritance deploys the same way to BigQuery Graph and Spanner Graph — the extra
 labels and the flattened fields are identical on both backends. On Spanner the
 model carries no measures, as it does for any model.
+
+## Defined entities: a subtype picked out by a condition
+
+Some subtypes are not stored anywhere on their own. A won opportunity is a row of
+the opportunity table whose stage is `5_won`; in OWL it is a *defined class*,
+`WonOpportunity ≡ Opportunity ⊓ (salesStage = '5_won')`. Declare it as a
+**defined entity**: one parent, a membership condition, and nothing else.
+
+```yaml
+version: "0.2.0.dev0/google"
+semantic_model:
+  - name: sales
+    entities:
+      - name: Opportunity
+        source: bigquery.googleapis.com/projects/proj/datasets/sales/tables/opportunity
+        primary_key: [id]
+        fields:
+          - name: id
+            expression: {dialects: [{dialect: ANSI_SQL, expression: id}]}
+          - name: salesStage
+            expression: {dialects: [{dialect: ANSI_SQL, expression: sales_stage}]}
+          - name: totalContractValue
+            expression: {dialects: [{dialect: ANSI_SQL, expression: tcv}]}
+      - name: WonOpportunity
+        description: An opportunity in the Won stage.
+        extends: [Opportunity]
+        defined: "salesStage = '5_won'"
+      - name: HighValueOpportunity
+        extends: [Opportunity]
+        defined:
+          expression: totalContractValue >= 1000
+          description: USD thousands, so at least USD 1M.   # optional note
+      - name: MegaDeal
+        extends: [HighValueOpportunity]   # a defined entity may refine another
+        defined: totalContractValue >= 20000
+```
+
+`defined` is a `/google` extension. It takes a bare string or `{expression,
+description?}`. The expression is a boolean SQL expression (BigQuery dialect)
+over the **field names** of the entity's lineage, not over columns. It may
+qualify a name with the entity itself or an ancestor (`MegaDeal.totalContractValue`).
+It reads one row, so it cannot reach another entity. A defined entity:
+
+- **extends exactly one parent.** The parent may itself be defined. The nearest
+  non-defined ancestor is its **base**, the entity whose rows it selects.
+  Membership is the conjunction of every definition up to the base: MegaDeal is
+  `(totalContractValue >= 1000) AND (totalContractValue >= 20000)` over
+  Opportunity.
+- **has no `source`, `primary_key`, `unique_keys` or fields of its own.** It
+  shares its base's rows, identity and fields. The loader rejects a source or
+  key. `abstract: true` is redundant and is ignored with a warning.
+- **cannot be a supertype.** A table-backed entity may not extend a defined one.
+  Extend its base instead.
+- **leaves its base a leaf.** It forms no node table of its own, so its base is
+  still a concrete leaf for the rule that relationships and metrics attach only
+  to leaves (see [Relationships and metrics belong on the
+  leaves](#relationships-and-metrics-belong-on-the-leaves)).
+
+**On a graph push** (BigQuery and Spanner) a defined entity forms no node table
+and no label. It becomes a boolean property `is<Name>` on its base, computed
+from the base's own bindings and made two-valued:
+
+```sql
+COALESCE(sales_stage = '5_won', FALSE) AS isWonOpportunity
+```
+
+So `MATCH (o:Opportunity) WHERE o.isWonOpportunity` answers "won
+opportunities". The property's description states the condition. On an
+abstract base each concrete descendant binds the property from its own columns.
+A descendant that does not bind a referenced field gets `CAST(NULL AS BOOL)`,
+with a warning. A relationship endpoint on a defined entity is re-pointed at its
+base, and a metric attached to one is dropped (a MEASURE cannot filter rows),
+both with a warning.
+
+**Push validation** rejects:
+
+- a missing, multiple or unknown parent, or a parent cycle;
+- a source, keys or fields on a defined entity;
+- a reference to a field the base does not have (with a hint for a case
+  mismatch), or to another entity;
+- a table-backed entity that extends a defined one;
+- an `is<Name>` that collides with a field of the base or its descendants, or
+  with another defined entity's property.
+
+**Knowledge Catalog** publishes a defined entity as a semantic-entity entry like
+an abstract one: no source resources and no key. Its definition rides the entry
+description as fixed trailing paragraphs (`Definition note: …` when there is a
+note, then `Defined as: <expression>`), after `Specializes: <parent>.`. Pull
+peels them back off, so push → pull → push is a fixed point.
+
+OWL import compiles `owl:equivalentClass` definitions into defined entities; see
+[OWL import → Defined classes](owl-import.md#defined-classes-owlequivalentclass).
+
+## Relationship inheritance
+
+Relationships have a hierarchy of their own, separate from the entity one. A
+general relationship names what several specific edges have in common, so one
+query reaches all of them. `hasCounterparty` links a commercial document to the
+organization on its other side. Both of its ends are abstract categories:
+`Opportunity` and `Invoice` extend `CommercialDocument`, and `Client` extends
+`Organization`. On an opportunity the counterparty is the client buying, and on
+an invoice it is the client paying:
+
+```yaml
+relationships:
+  - name: hasCounterparty
+    from: CommercialDocument    # an abstract entity
+    to: Organization            # an abstract entity
+    abstract: true              # a label over its sub-relationships, not an edge
+  - name: hasBuyer
+    from: Opportunity
+    to: Client
+    extends: [hasCounterparty]
+    from_columns: [buyer_id]
+    to_columns: [client_id]
+  - name: hasPayer
+    from: Invoice
+    to: Client
+    extends: [hasCounterparty]
+    from_columns: [payer_id]
+    to_columns: [client_id]
+```
+
+Both keys are `/google` extensions (`version: …/google`):
+
+- **`extends: [RelName, …]`** — the parents this relationship specializes. On a
+  graph push each concrete edge table keeps its own `DEFAULT LABEL` (and
+  description) and also carries `LABEL <parent> NO PROPERTIES` for every
+  ancestor, nearest first. `MATCH (d)-[:hasCounterparty]->(o)` then spans the
+  `hasBuyer` and `hasPayer` edge tables. The labels carry no properties, so
+  edge tables over different sources never have to agree on columns.
+- **`abstract: true`** — the relationship is only a label. It keeps `from`/`to`,
+  which document what it connects, but takes no `from_columns`/`to_columns` and
+  deploys no edge table. Because it binds no join, its ends may be abstract
+  entities: a relationship between categories, like `hasCounterparty`, is
+  written this way. An abstract relationship nothing extends is warned (it
+  would reach no edges).
+
+The same one rule applies as for entities. A sub-relationship's `from` and `to`
+should be its parent's ends or subtypes of them; the loader warns otherwise. A
+concrete relationship connects only concrete leaf entities (see [Relationships
+and metrics belong on the leaves](#relationships-and-metrics-belong-on-the-leaves)),
+so push rejects one with an abstract end: make it abstract, or declare it
+between the leaves, as `hasBuyer` and `hasPayer` are. OWL import makes an object
+property with an abstract class at either end an abstract relationship for this
+reason (see [OWL import → Abstract
+classes](owl-import.md#abstract-classes-by-structure-kcmdabstract)). Keep the
+parent abstract. A *concrete* parent between leaves works too — it deploys as an
+edge table whose `DEFAULT LABEL` carries `NO PROPERTIES`, with its description
+dropped with a warning — but an edge present both in its table and in a child's
+table then counts twice under the parent label.
+
+Knowledge Catalog publishes each concrete relationship as usual and appends a
+`Specializes: hasCounterparty.` line to its join description; an abstract
+relationship publishes no link. See [Reference → Relationship
+hierarchies](reference.md#relationship-hierarchies) for every rule, and [OWL
+import](owl-import.md#property-hierarchies-rdfssubpropertyof) for how
+`rdfs:subPropertyOf` maps onto it.
