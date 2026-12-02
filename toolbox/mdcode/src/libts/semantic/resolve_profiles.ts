@@ -600,6 +600,12 @@ function applyProfileFileToDocument(
       load, skipActions);
 }
 
+// The model document `doc` loaded on its own, as a load without a profile
+// loads it. Every answer profileForDocument gives starts with this load.
+function loadAlone(doc: ModelDocument, load: DialectLoad) {
+  return loadSemanticModels([doc], {bindingOptional: true, ...load});
+}
+
 // Loads `doc` on its own and calls `apply` on its model, without the model's
 // actions when `skipActions` is set.
 function applyToDocument(
@@ -609,7 +615,7 @@ function applyToDocument(
         {model: SemanticModel; warnings: string[]}|{error: string},
     load: DialectLoad, skipActions: boolean):
     AppliedProfile|{error: string; stage: 'load'|'apply'} {
-  const loaded = loadSemanticModels([doc], {bindingOptional: true, ...load});
+  const loaded = loadAlone(doc, load);
   if (loaded.error) return {error: loaded.error, stage: 'load'};
   const {model} = loaded.models[0];
   const res = apply(
@@ -662,10 +668,14 @@ export function declaredProfiles(
   ];
 }
 
-/** A profile applied to one model document. */
+/**
+ * A profile applied to one model document. Every answer starts with the
+ * document loaded on its own. An error at stage 'find' is that load's error,
+ * given when the document declares no profile by the name and does not load.
+ */
 export type DocumentProfile = ({kind: 'file'}&AppliedProfile)|
-    {kind: 'error'; error: string; stage: 'load'|'apply'}|{
-  // The document declares no profile by that name.
+    {kind: 'error'; error: string; stage: 'find'|'load'|'apply'}|{
+  // The document declares no profile by that name and loads on its own.
   kind: 'missing';
   declared: string[];
 };
@@ -676,13 +686,23 @@ export type DocumentProfile = ({kind: 'file'}&AppliedProfile)|
  * runtime do. It applies to the document loaded on its own. With
  * `skipActions`, neither the profile's actions nor the model's take part, as
  * in the profile push publishes to Knowledge Catalog.
+ *
+ * A document that does not load may declare profiles kcmd cannot read, such
+ * as those in the GOOGLE blocks of a version this kcmd does not read. So when
+ * `profiles` holds no profile by that name, the document is loaded on its own.
+ * When that load fails, the answer is its error, as a load without a profile
+ * gives it.
  */
 export function profileForDocument(
     doc: {name: string; text: string}, profiles: DeclaredProfile[],
     profileName: string, load: DialectLoad = {},
     opts: {skipActions?: boolean} = {}): DocumentProfile {
   const chosen = profiles.find(p => p.name === profileName);
-  if (!chosen) return {kind: 'missing', declared: profiles.map(p => p.name)};
+  if (!chosen) {
+    const {error} = loadAlone(doc, load);
+    return error ? {kind: 'error', error, stage: 'find'} :
+                   {kind: 'missing', declared: profiles.map(p => p.name)};
+  }
   const skipActions = !!opts.skipActions;
   const res = 'spec' in chosen ?
       applyProfileToDocument(doc, chosen.spec, load, skipActions) :
@@ -731,13 +751,15 @@ function modelFileAloneMessage(
  * The error a command gives when a profile cannot be applied to the model
  * document `docName`, whose profile files are `profileFiles`. An error applying
  * a profile file names that file, as the profile checks do. An error applying
- * a profile from a GOOGLE block names the model document.
+ * a profile from a GOOGLE block names the model document. An error finding the
+ * profile is the load error as it stands.
  */
 export function profileErrorMessage(
     docName: string, res: Extract<DocumentProfile, {kind: 'error'}>,
     profileName: string,
     profileFiles: Array<{name: string; text: string; fileName: string}>):
     string {
+  if (res.stage === 'find') return res.error;
   if (res.stage === 'load') {
     return modelFileAloneMessage(res.error, profileName);
   }

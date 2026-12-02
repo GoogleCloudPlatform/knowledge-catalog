@@ -293,3 +293,39 @@ describe('a third-party source', () => {
     expect('error' in await createSemanticRuntimes({ctx: CTX})).toBe(false);
   });
 });
+
+
+// A model file that does not load may declare profiles kcmd cannot read. So
+// under a profile kcmd did not find, such a file gives the load error that a
+// run with no profile gives. The runtime, skills-generate and --print-store
+// all give it.
+describe('a model file that does not load', () => {
+  const GOOGLE = model(
+      `      - {name: prod, target: ${SPANNER_DB}/graphs/g}\n`,
+      `${SPANNER_DB}/tables/Orders`, false);
+  test.each([
+    ['in version 0.4.0', GOOGLE.replace('0.2.0.dev0/google', '0.4.0'),
+     "Model document 'catalog/EntryGroups/commerce_eg/commerce.yaml': " +
+         "Semantic model load error: version '0.4.0' is not supported by " +
+         "this kcmd; expected '0.2.0.dev0' or '0.2.0.dev0/google'."],
+    ['with its model at the document root',
+     'version: "0.2.0.dev0"\nname: commerce\ndatasets:\n  - name: Order\n' +
+         `    source: ${SPANNER_DB}/tables/Orders\n`,
+     undefined],
+    ['in a version kcmd reads, with a key the model does not take',
+     GOOGLE.replace(
+         '    deployments:\n', '    colour: red\n    deployments:\n'),
+     undefined],
+  ])('%s gives the load error under a profile it does not declare',
+     async (_, text, full) => {
+       writeModel('commerce.yaml', text);
+       const loaded = await createSemanticRuntimes({ctx: CTX});
+       const error = 'error' in loaded ? loaded.error : '';
+       if (full) expect(error).toBe(full);
+       expect(await createSemanticRuntimes({ctx: CTX, profile: 'prod'}))
+           .toEqual({error});
+       expect(await skillsGenerate({out: 'skills', profile: 'prod'})).toBe(1);
+       expect(await profiles({printStore: true, profile: 'prod'})).toBe(1);
+       expect(logs).toEqual([`Error: ${error}`, `Error: ${error}`]);
+     });
+});
