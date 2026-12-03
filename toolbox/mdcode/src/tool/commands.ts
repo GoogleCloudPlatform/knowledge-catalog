@@ -946,6 +946,16 @@ export async function push(options: PushOptions): Promise<number> {
       groupId,
     );
     const catalog = new dataplex.CatalogClient(ctx);
+    const sync = new kcmd.CatalogSync(catalog, snapshot);
+    const result = await sync.push({
+      force: options.force,
+      validateOnly: options.validateOnly,
+      ...(propagationTimeoutMs !== undefined ? {propagationTimeoutMs} : {}),
+    });
+    if (!result.success) {
+      if (result.details) console.error(`Error: ${result.details}`);
+      return 1;
+    }
 
     if (
       !options.validateOnly &&
@@ -986,17 +996,6 @@ export async function push(options: PushOptions): Promise<number> {
           }
         }
       }
-    }
-
-    const sync = new kcmd.CatalogSync(catalog, snapshot);
-    const result = await sync.push({
-      force: options.force,
-      validateOnly: options.validateOnly,
-      ...(propagationTimeoutMs !== undefined ? {propagationTimeoutMs} : {}),
-    });
-    if (!result.success) {
-      if (result.details) console.error(`Error: ${result.details}`);
-      return 1;
     }
 
     if (!options.validateOnly && rootMeta.overviewContent) {

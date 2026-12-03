@@ -628,6 +628,9 @@ describe('CatalogSync OKF push change detection and link preflight', () => {
     );
     spyOn(console, 'log').mockImplementation(() => {});
     expect((await runPush(base)).success).toBe(true);
+    // Clear synthetic helper sync state so the caller controls the workspace's
+    // starting sync state.
+    fs.rmSync(path.join(base, '.kcmd'), {recursive: true, force: true});
     mock.restore();
     spyOn(globalThis, 'fetch').mockImplementation((async () => {
       throw new Error('a test made a network call');
@@ -970,18 +973,21 @@ describe('CatalogSync OKF new-EntryGroup link propagation and manifest defaults'
   });
 
   test('does not retry 403 naming an external group, a prefix-matching sibling group (<group>_archive), or an old EntryGroup', async () => {
-    const base = bundle();
-    fs.writeFileSync(
-      path.join(base, 'bundle', '_links.yaml'),
-      [
-        'links:',
-        '  - type: reference',
-        '    source: assets/t',
-        '    target: projects/ext/locations/us/entryGroups/@bigquery/entries/bq.p.d.secret',
-        '',
-      ].join('\n'),
-      'utf8',
-    );
+    const linkedBundle = () => {
+      const dir = bundle();
+      fs.writeFileSync(
+        path.join(dir, 'bundle', '_links.yaml'),
+        [
+          'links:',
+          '  - type: reference',
+          '    source: assets/t',
+          '    target: projects/ext/locations/us/entryGroups/@bigquery/entries/bq.p.d.secret',
+          '',
+        ].join('\n'),
+        'utf8',
+      );
+      return dir;
+    };
     spyOn(CatalogClient.prototype, 'batchChangeMetadata').mockImplementation(
       async () => okOperation() as any,
     );
@@ -999,7 +1005,7 @@ describe('CatalogSync OKF new-EntryGroup link propagation and manifest defaults'
     spyOn(console, 'log').mockImplementation(() => {});
     spyOn(console, 'error').mockImplementation(() => {});
 
-    const extRes = await runPushWithGroup(base, [], {
+    const extRes = await runPushWithGroup(linkedBundle(), [], {
       createTime: new Date().toISOString(),
     });
     expect(extRes.success).toBe(false);
@@ -1017,7 +1023,7 @@ describe('CatalogSync OKF new-EntryGroup link propagation and manifest defaults'
         } as any;
       },
     );
-    const prefixRes = await runPushWithGroup(base, [], {
+    const prefixRes = await runPushWithGroup(linkedBundle(), [], {
       createTime: new Date().toISOString(),
     });
     expect(prefixRes.success).toBe(false);
@@ -1030,7 +1036,7 @@ describe('CatalogSync OKF new-EntryGroup link propagation and manifest defaults'
         return {status: 403, message: 'Permission denied'} as any;
       },
     );
-    const oldRes = await runPushWithGroup(base, ['assets', 'assets/t'], {
+    const oldRes = await runPushWithGroup(linkedBundle(), ['assets', 'assets/t'], {
       createTime: '2025-01-01T00:00:00Z',
     });
     expect(oldRes.success).toBe(false);
