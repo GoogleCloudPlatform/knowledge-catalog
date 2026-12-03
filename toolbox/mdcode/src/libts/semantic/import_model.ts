@@ -8,7 +8,7 @@ import {checkProfileFileName, ProfileFileError, profileNameError, profileParseEr
 import {checkCatalogAspects} from './deploy_knowledge_catalog';
 import {deploymentTargetError, targetProblem} from './deployment_target';
 import {ALLOWED_DIALECTS, isFieldBound, normalizeDataType, OSSIE_SQL, ProfileSpec, SemanticModel, SqlDialect} from './ir';
-import {bareNameParts, bareNameSegments, ConstructPlacement, dialectLookupKey, dottedPartProblem, entityWord, fillForm, FLAVOR_PLACEMENT, flavorOf, FormatVersion, fromDocument, GOOGLE_VENDOR, GOOGLE_VERSION, hasGoogleBlock, hasUnquotedWhitespace, isAcceptedSource, isGoogleCloudForm, isGoogleVendor, isImportVersion, isRecord, loadModels, metricTableEntities, modelAiContexts, NO_SPACE, noSqlReason, oldSourceForm, OSSIE_ROOT_VERSION, OSSIE_VERSION, parseSource, rootModelVersion, SemanticModelError, TABLE_FORMS, THIRD_PARTY_SOURCE, writtenVersion} from './loader';
+import {bareNameParts, bareNameSegments, ConstructPlacement, dialectLookupKey, dottedPartProblem, entityWord, fillForm, FLAVOR_PLACEMENT, flavorOf, FormatVersion, fromDocument, GOOGLE_VENDOR, googleVersionOf, hasGoogleBlock, hasUnquotedWhitespace, isAcceptedSource, isGoogleCloudForm, isGoogleVendor, isImportVersion, isRecord, loadModels, metricTableEntities, modelAiContexts, NO_SPACE, noSqlReason, oldSourceForm, OSSIE_ROOT_VERSION, OSSIE_VERSION, parseSource, rootModelVersion, SemanticModelError, TABLE_FORMS, THIRD_PARTY_SOURCE, writtenVersion} from './loader';
 import {MAX_ENTRY_DESCRIPTION, NameKind, nameProblem} from './names';
 import {SerializedFile} from './osi_converter';
 import {sentence} from './parameters';
@@ -1261,11 +1261,12 @@ function parseImportDocument(
     ({document, text} = parseForUpdate(text.slice(1)));
   }
   const written = isRecord(parsedDoc) ? parsedDoc.version : undefined;
-  const flavor =
+  // The version import writes, when --flavor names it.
+  const outputVersion =
       opts.flavor === undefined ? undefined : writtenVersion(opts.flavor);
   const removesSchemaLine = rootVersion !== undefined ||
       typeof written === 'string' && isImportVersion(written) &&
-          flavor !== undefined && written !== flavor;
+          outputVersion !== undefined && written !== outputVersion;
   const schemaLine = removesSchemaLine ?
       SCHEMA_LINE.exec(text.slice(0, document.contents?.range?.[0] ?? 0)) :
       null;
@@ -1370,8 +1371,8 @@ function parseImportDocument(
   }
   if (!strict && opts.flavor === 'ossie' &&
       flavorOf((parsedDoc as Record<string, any>).version) === 'google') {
-    return `Document is a '${GOOGLE_VERSION}' model (written for kcmd); use ` +
-        `'--input first-party' to convert it to '${OSSIE_VERSION}'.`;
+    return `Document is a '${parsedDoc.version}' model (written for kcmd); ` +
+        `use '--input first-party' to convert it to '${outputVersion}'.`;
   }
 
   // 5. Deep-copy `parsedDoc` via `plainCopy` to decouple shared YAML anchor /
@@ -1393,7 +1394,7 @@ function parseImportDocument(
     metric: model.metrics[model.metrics.length - planned.length + i],
   }));
   const inputVersion = root.version as FormatVersion;
-  const targetVersion: FormatVersion = flavor ?? inputVersion;
+  const targetVersion: FormatVersion = outputVersion ?? inputVersion;
   const fileName = opts.fileName ?? `${model.name}.yaml`;
   const warnings = fromJson ? [`Converted '${fileName}' to YAML.`] : [];
   const errors: string[] = [];
@@ -1985,7 +1986,7 @@ function repairField(
     if (flavorOf(doc.targetVersion) === 'ossie') {
       doc.errors.push(
           `${fLabel}: 'expression' has no entry in a supported SQL dialect, ` +
-          `and version '${OSSIE_VERSION}' requires an 'expression' on ` +
+          `and version '${doc.targetVersion}' requires an 'expression' on ` +
           `every field; add one.`);
     } else {
       delete f.expression;
@@ -2042,7 +2043,7 @@ function repairDataset(ds: Record<string, any>, doc: ImportDocument): void {
             `, or import with '--flavor google', which removes the source`;
         doc.errors.push(
             `${dsLabel}: query-valued source '${trimmed}' is not supported, ` +
-            `and version '${OSSIE_VERSION}' requires a table 'source' on ` +
+            `and version '${doc.targetVersion}' requires a table 'source' on ` +
             `every ${word}. Bind the ${word} to a table and import ` +
             `again${google}.`);
       } else {
@@ -2157,12 +2158,12 @@ function keepsMetric(
       mt, entityNames, doc.impliedDialect, translatesLater);
   if (problem) {
     // In strict mode nothing is written, so the author edits the input.
-    const vanilla =
-        flavorOf(doc.strict ? doc.inputVersion : doc.targetVersion) === 'ossie';
+    const version = doc.strict ? doc.inputVersion : doc.targetVersion;
+    const vanilla = flavorOf(version) === 'ossie';
     const anchor = vanilla ?
         `'entity' in a ${GOOGLE_VENDOR} custom_extensions block on the ` +
-            `metric (or use version '${GOOGLE_VERSION}' and set 'entity' on ` +
-            `the metric)` :
+            `metric (or use version '${googleVersionOf(version)}' and set ` +
+            `'entity' on the metric)` :
         `'entity' on the metric`;
     const how =
         vanilla ? `with ${anchor}` : `with an 'entity' anchor`;
@@ -2417,11 +2418,14 @@ function adaptToOssieVersion(doc: ImportDocument): void {
     putGoogleBlock(r, {description: r.description});
     delete r.description;
     doc.modified = true;
+    // In strict mode nothing is written, so the author edits the input.
     doc.repair(
         `relationship '${r.name}': moved 'description' into a ` +
-            `${GOOGLE_VENDOR} custom_extensions block for '${OSSIE_VERSION}'.`,
+            `${GOOGLE_VENDOR} custom_extensions block for ` +
+            `'${doc.targetVersion}'.`,
         `relationship '${r.name}': move 'description' into a ` +
-            `${GOOGLE_VENDOR} custom_extensions block for '${OSSIE_VERSION}'.`);
+            `${GOOGLE_VENDOR} custom_extensions block for ` +
+            `'${doc.inputVersion}'.`);
   }
 }
 
@@ -2803,19 +2807,20 @@ function attachProfileFiles(
  */
 function validateOssieConversion(
     model: SemanticModel, doc: ImportDocument): void {
-  const prefix = `Cannot convert '${model.name}' to version '${OSSIE_VERSION}'`;
+  const prefix =
+      `Cannot convert '${model.name}' to version '${doc.targetVersion}'`;
 
   // 1. Reject actions and constraints, which have no representation in
   // `0.2.0.dev0`.
   for (const a of model.actions ?? []) {
     doc.errors.push(
         `${prefix}: action '${a.name}' is not supported in version ` +
-        `'${OSSIE_VERSION}'.`);
+        `'${doc.targetVersion}'.`);
   }
   for (const c of model.constraints ?? []) {
     doc.errors.push(
         `${prefix}: constraint '${c.name}' is not supported in version ` +
-        `'${OSSIE_VERSION}'.`);
+        `'${doc.targetVersion}'.`);
   }
 
   // 2. Reject abstract entities and require every concrete entity and field to
@@ -2824,7 +2829,7 @@ function validateOssieConversion(
     if (e.abstract) {
       doc.errors.push(
           `${prefix}: dataset '${e.name}' is 'abstract', which version ` +
-          `'${OSSIE_VERSION}' does not support.`);
+          `'${doc.targetVersion}' does not support.`);
       continue;
     }
     if (!e.authoredSource && !e.dataSource) {

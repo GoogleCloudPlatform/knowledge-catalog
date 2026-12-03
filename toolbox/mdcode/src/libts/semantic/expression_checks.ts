@@ -1,7 +1,7 @@
 // Push's checks of the SQL of each field and metric.
 
 import {Entity, expressionForDialect, Field, Metric, SemanticModel} from './ir';
-import {flavorOf, GOOGLE_VERSION, inheritedNoSqlProblems, noSqlProblemOf, noSqlReason, writtenSource} from './loader';
+import {flavorOf, googleVersionOf, inheritedNoSqlProblems, noSqlProblemOf, noSqlReason, writtenSource} from './loader';
 import {qualifierCaseError} from './names';
 import {declaredConceptFields, resolveInheritance} from './resolve_inheritance';
 import {boundDeclaration, DialectLoad, expressionSources, fieldsOnTables, firstEntityPerDatabase, noTextFor, possibleDialects, sourcesDialect, textsFor} from './resolve_profiles';
@@ -316,10 +316,11 @@ export function expressionProblems(
         !partial &&
         (!authored && unreadDialects.length === 0 && allColumns.length === 0 ||
          !authored && reached.length > 1)) {
-      const fixHint = flavorOf(model.version) === 'ossie' ?
+      const fixHint =
+          model.version !== undefined && flavorOf(model.version) === 'ossie' ?
           `set 'entity' in a GOOGLE custom_extensions block on the metric ` +
-          `(or use version '${GOOGLE_VERSION}' and set 'entity' on the ` +
-          `metric) or scope its expression to one entity.` :
+          `(or use version '${googleVersionOf(model.version)}' and set ` +
+          `'entity' on the metric) or scope its expression to one entity.` :
           `set 'entity' on the metric or scope its expression to one entity.`;
       errors.push({item, problem:
           `metric '${metric.name}' in model '${model.name}' (${
