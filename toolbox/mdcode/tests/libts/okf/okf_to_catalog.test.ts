@@ -126,7 +126,7 @@ describe('CatalogSync OKF push --validate-only', () => {
     fs.mkdirSync(root, {recursive: true});
     fs.writeFileSync(
       path.join(root, 'broken.md'),
-      '---\ntitle: missing type\n---\nbody\n',
+      '---\ntype: [unterminated\n---\nbody\n',
       'utf8',
     );
 
@@ -134,6 +134,28 @@ describe('CatalogSync OKF push --validate-only', () => {
 
     expect(res.success).toBe(false);
     expect(res.details).toContain('broken');
+  });
+
+  test('skips untyped non-index .md companions (CHANGELOG.md, LICENSE.md) per OKF v0.3 §3.2(2)', async () => {
+    const base = makeTempDir('okfpush-v03-untyped-');
+    fs.writeFileSync(
+      path.join(base, 'catalog.yaml'),
+      'scope: entryGroup.dst-project.us.dst\nlayout: okf\n',
+      'utf8',
+    );
+    const root = path.join(base, 'bundle');
+    fs.mkdirSync(root, {recursive: true});
+    fs.writeFileSync(path.join(root, 'CHANGELOG.md'), '# Changelog\n', 'utf8');
+    fs.writeFileSync(path.join(root, 'LICENSE.md'), 'Apache-2.0\n', 'utf8');
+    fs.writeFileSync(
+      path.join(root, 'agents.md'),
+      '---\ntype: Context Set\ntitle: Root\n---\n# Root\n',
+      'utf8',
+    );
+
+    const res = await runPush(base, [], {validateOnly: true});
+
+    expect(res.success).toBe(true);
   });
 
   test('skips reserved log.md at any level while pushing typed agents.md and Attested Computation concepts', async () => {

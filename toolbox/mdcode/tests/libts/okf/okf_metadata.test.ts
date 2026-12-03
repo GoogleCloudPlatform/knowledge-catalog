@@ -9,6 +9,7 @@ import {
 const FULL = {
   tags: ['bikeshare'],
   status: 'deprecated',
+  superseded_by: '/documents/bikeshare-v2.md',
   stale_after: '2027-01-01',
   runtime: 'bigquery',
   parameters: [{name: 'year', type: 'integer', required: true}],
@@ -118,5 +119,24 @@ describe('splitOkfMetadata', () => {
     const {body, metadata} = splitOkfMetadata(content);
     expect(metadata).toEqual({status: 'current'});
     expect(body).toContain('stale');
+  });
+
+  test('guards a body ending with its own OKF Metadata YAML block when no keys are carried', () => {
+    const authorBody =
+      '# Example\n\n## OKF Metadata\n\n```yaml\ntags:\n  - example\n```\n';
+    const content = appendOkfMetadata(authorBody, {type: 'knowledge-base'});
+    const {body, metadata} = splitOkfMetadata(content);
+    expect(metadata).toEqual({});
+    expect(body).toBe(authorBody.replace(/\n*$/, ''));
+  });
+
+  test('preserves original type label when preserveType option is set', () => {
+    const out = appendOkfMetadata(
+      '# Page\n',
+      {type: 'BigQuery Table'},
+      {preserveType: 'BigQuery Table'},
+    );
+    expect(out).toContain('type: BigQuery Table');
+    expect(splitOkfMetadata(out).metadata).toEqual({type: 'BigQuery Table'});
   });
 });

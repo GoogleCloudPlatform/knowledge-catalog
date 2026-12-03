@@ -71,19 +71,19 @@ function toPosixId(root: string, file: string): string {
 
 /**
  * Resolves the catalog entry ID a concept file maps to, or `undefined` when the
- * file should be skipped (`<group>_entry`, reserved `log.md` at any level per
- * OKF v0.2 §§3.1, 9, or a generated `index.md` shadowed by an explicit
- * `agents.md` / `<dir>.md`).
+ * file should be skipped (`<group>_entry`, reserved `log.md` at any level,
+ * untyped non-index `.md` files per OKF v0.3 §3.2(2), or a generated `index.md`
+ * shadowed by an explicit `agents.md` / `<dir>.md`).
  *
- * Documented `kcmd` OKF workspace extensions beyond OKF v0.2:
+ * Documented `kcmd` OKF workspace conventions:
  * - Root `bundle/index.md` maps to the `agents` catalog entry and
  *   `bundle/<dir>/index.md` maps to `<dir>` (unless shadowed by an explicit
  *   `bundle/agents.md` or `bundle/<dir>.md` when `index.md` carries no explicit
  *   concept metadata).
  * - A `log.md` carrying `x-kcmd` / `extra` metadata from a pulled remote entry
  *   is preserved as an entry rather than skipped.
- * - `conceptFiles()` skips hidden dot-paths (e.g. `.git`, `.staging`) and
- *   symlinks resolving outside `bundle/`.
+ * - `conceptFiles()` skips hidden dot-paths (OKF v0.3 §3.2(4)) and symlinks
+ *   resolving outside `bundle/` (OKF v0.3 §3.2(5)).
  */
 function resolvedEntryName(
   id: string,
@@ -108,7 +108,7 @@ function resolvedEntryName(
     frontmatter[EXTRA_KEY] !== undefined ||
     hasConceptType;
 
-  // OKF v0.2 §§3.1, 9: `log.md` at any level is a reserved history file, never
+  // OKF v0.3 §§3.1, 9: `log.md` at any level is a reserved history file, never
   // a concept, unless it is a pulled remote entry carrying `x-kcmd` / `extra`.
   if (
     (id === 'log' || id.endsWith('/log')) &&
@@ -132,6 +132,14 @@ function resolvedEntryName(
     !hasExplicitMeta &&
     fs.existsSync(path.join(bundlePath, `${id.slice(0, -'/index'.length)}.md`))
   ) {
+    return undefined;
+  }
+
+  // OKF v0.3 §3.2(2): a non-index `.md` file with no `type` in frontmatter
+  // (e.g. `README.md`, `CHANGELOG.md`, `LICENSE.md`, `SKILL.md`) is not a
+  // concept; consumers skip it rather than rejecting the bundle.
+  const isIndex = id === 'index' || id.endsWith('/index');
+  if (!isIndex && !hasConceptType) {
     return undefined;
   }
 
@@ -328,7 +336,11 @@ export class OkfLayout implements CatalogLayout {
 
   async saveEntry(name: string, entry: md.Entry): Promise<void> {
     const prevFile = this._index.get(name);
-    const file = this.resolveConceptPath(name);
+    const root = path.resolve(this._bundlePath);
+    const keepPrev =
+      prevFile !== undefined &&
+      path.resolve(prevFile).startsWith(root + path.sep);
+    const file = keepPrev ? path.resolve(prevFile) : this.resolveConceptPath(name);
     const concept = this.previewConcept(name, entry);
     await fs.promises.mkdir(path.dirname(file), {recursive: true});
     await fs.promises.writeFile(file, conceptToFileContent(concept), 'utf8');

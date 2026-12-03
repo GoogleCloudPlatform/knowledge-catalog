@@ -303,7 +303,7 @@ describe('conceptToEntry', () => {
     expect(() => conceptToEntry(concept({}, 'body', 'README'), GROUP)).toThrow(
       new ConceptError(
         'README.md: an OKF concept needs a non-empty `type` in its frontmatter ' +
-          '(OKF v0.2 §11); add one, or move the file out of bundle/.',
+          '(OKF v0.3 §3.2); add one, or move the file out of bundle/.',
       ),
     );
   });
@@ -412,7 +412,32 @@ describe('conceptToEntry', () => {
         type: expectedSlug,
         job: {name: 'enrich-1'},
       });
+      // Original label round-trips value-losslessly on pull while catalog stores slug.
+      const roundTripped = entryToConcept(pure, 'docs/t');
+      expect(roundTripped.frontmatter['type']).toBe(label);
     }
+  });
+
+  test('round-trips OKF v0.3 superseded_by right after status', () => {
+    const pushed = conceptToEntry(
+      concept(
+        {
+          type: 'Knowledge Base',
+          title: 'Net Bookings (Legacy v1)',
+          status: 'deprecated',
+          superseded_by: '/documents/net-bookings-v2.md',
+        },
+        '# Legacy\n',
+        'documents/net-bookings-v1',
+      ),
+      GROUP,
+    );
+    const pulled = entryToConcept(pushed, 'documents/net-bookings-v1');
+    expect(pulled.frontmatter['type']).toBe('Knowledge Base');
+    expect(pulled.frontmatter['status']).toBe('deprecated');
+    expect(pulled.frontmatter['superseded_by']).toBe('/documents/net-bookings-v2.md');
+    const keys = Object.keys(pulled.frontmatter);
+    expect(keys.indexOf('superseded_by')).toBe(keys.indexOf('status') + 1);
   });
 
   test('rejects invalid query-template parameter type enums with ConceptError', () => {
