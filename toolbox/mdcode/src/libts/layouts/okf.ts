@@ -300,6 +300,12 @@ export class OkfLayout implements CatalogLayout {
     return !!p && fs.existsSync(p);
   }
 
+  /** Absolute file path for an indexed concept on disk, if present. */
+  entryFilePath(name: string): string | undefined {
+    const p = this._index.get(name);
+    return p && fs.existsSync(p) ? p : undefined;
+  }
+
   listEntries(): string[] {
     return [...this._index.keys()].sort((a, b) => {
       const depthDiff = a.split('/').length - b.split('/').length;
