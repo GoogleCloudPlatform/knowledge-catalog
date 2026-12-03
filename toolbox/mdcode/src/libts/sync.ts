@@ -1,10 +1,13 @@
 // Implements catalog sync logic for pull and push operations
 //
 
+import * as path from 'node:path';
+
 import * as gcp from './gcp';
 import { CatalogLayout } from './layout';
 import { BUNDLE_DIR, OkfLayout } from './layouts/okf';
 import { SplitLayout } from './layouts/split';
+import { conceptToFileContent } from './okf/concept';
 import {
   entryLinkId,
   isStaleEntryLink,
@@ -12,6 +15,28 @@ import {
   LINKS_FILE,
   shortenLinkType,
 } from './okf/links';
+import {
+  canonicalJson,
+  EntryBaseState,
+  entryContentDigest,
+  fileDigest,
+  formatPullConflicts,
+  formatPushConflicts,
+  hasRemoteChanged,
+  mergedPostPushEntry,
+  OKF_SOURCE_FIELDS,
+  PullConflict,
+  PullConflictKind,
+  PushConflict,
+  readSyncState,
+  remoteUpdateTimeOf,
+  removeConflictRemoteCopy,
+  SERVER_SOURCE_FIELDS,
+  sha256Text,
+  SYNC_STATE_VERSION,
+  writeConflictRemoteCopy,
+  writeSyncState,
+} from './okf/sync_state';
 import { CatalogSnapshot, toLocalEntry } from './snapshot';
 import { entryGroupCoordinates } from './source';
 
@@ -219,27 +244,6 @@ function toChange(
   };
 }
 
-function canonicalJson(value: unknown): string {
-  const sort = (v: unknown): unknown => {
-    if (Array.isArray(v)) return v.map(sort);
-    if (v && typeof v === 'object') {
-      const out: Record<string, unknown> = {};
-      for (const key of Object.keys(v as object).sort()) {
-        const inner = (v as Record<string, unknown>)[key];
-        if (inner !== undefined) out[key] = sort(inner);
-      }
-      return out;
-    }
-    return v;
-  };
-  return JSON.stringify(sort(value ?? null));
-}
-
-// entrySource fields an OKF concept owns; a remote value with no local
-// counterpart still differs, since the update rewrites `entry_source` whole.
-const OKF_SOURCE_FIELDS = ['displayName', 'description', 'resource'];
-const SERVER_SOURCE_FIELDS = new Set(['createTime', 'updateTime']);
-
 /**
  * True when an OKF update of `local` over `remote` would change nothing the
  * update writes: the concept's entrySource fields and the data of each aspect
@@ -302,11 +306,36 @@ function changeLabel(change: gcp.MetadataChange | undefined): string {
   return '<unknown>';
 }
 
+interface ApplyChunkResult {
+  failed: number;
+  failedNames: Set<string>;
+  writtenEntries: Map<string, gcp.Entry>;
+}
+
+function changeEntryName(
+  change: gcp.MetadataChange | undefined,
+): string | undefined {
+  if (!change) return undefined;
+  if (change.createEntryRequest) return change.createEntryRequest.entry.name;
+  if (change.updateEntryRequest) return change.updateEntryRequest.entry.name;
+  if (change.deleteEntryRequest) return change.deleteEntryRequest.name;
+  return undefined;
+}
+
+function allChangeEntryNames(changes: readonly gcp.MetadataChange[]): Set<string> {
+  const names = new Set<string>();
+  for (const change of changes) {
+    const name = changeEntryName(change);
+    if (name) names.add(name);
+  }
+  return names;
+}
+
 async function applyChunk(
   catalog: gcp.CatalogClient,
   target: BatchTarget,
   changes: gcp.MetadataChange[],
-): Promise<number> {
+): Promise<ApplyChunkResult> {
   const res = await catalog.batchChangeMetadata(
     target.project,
     target.location,
@@ -324,21 +353,37 @@ async function applyChunk(
     console.error(
       `batchChangeMetadata failed (${res.status}): ${res.message ?? ''}`,
     );
-    return changes.length;
+    return {
+      failed: changes.length,
+      failedNames: allChangeEntryNames(changes),
+      writtenEntries: new Map(),
+    };
   }
 
   const polled = await catalog.pollOperation(res.result, 'push');
   if (polled.error) {
     console.error(polled.error);
-    return changes.length;
+    return {
+      failed: changes.length,
+      failedNames: allChangeEntryNames(changes),
+      writtenEntries: new Map(),
+    };
   }
 
   const failures = polled.operation?.metadata?.failedRequests ?? {};
+  const failedNames = new Set<string>();
   for (const [index, status] of Object.entries(failures)) {
-    const id = changeLabel(changes[Number(index)]);
+    const change = changes[Number(index)];
+    const id = changeLabel(change);
+    const name = changeEntryName(change);
+    if (name) failedNames.add(name);
     console.error(`  ${id}: ${status.message ?? status.code}`);
   }
-  return Object.keys(failures).length;
+  return {
+    failed: Object.keys(failures).length,
+    failedNames,
+    writtenEntries: new Map(),
+  };
 }
 
 /** Per-entry fallback for universes where BatchChangeMetadata is unimplemented. */
@@ -346,8 +391,10 @@ async function applyViaEntries(
   catalog: gcp.CatalogClient,
   target: BatchTarget,
   changes: gcp.MetadataChange[],
-): Promise<number> {
+): Promise<ApplyChunkResult> {
   let failed = 0;
+  const failedNames = new Set<string>();
+  const writtenEntries = new Map<string, gcp.Entry>();
   for (const change of changes) {
     const create = change.createEntryRequest;
     const update = change.updateEntryRequest;
@@ -355,7 +402,7 @@ async function applyViaEntries(
     const createLink = change.createEntryLinkRequest;
     const updateLink = change.updateEntryLinkRequest;
     const deleteLink = change.deleteEntryLinkRequest;
-    let res: { status: number; message?: string };
+    let res: { status: number; message?: string; result?: any };
     if (create) {
       // Unlike the batch, entries.create rejects a body carrying `name`.
       const { name, ...body } = create.entry;
@@ -366,6 +413,9 @@ async function applyViaEntries(
         create.entryId,
         body as gcp.Entry,
       );
+      if (res.status === 200 && res.result) {
+        writtenEntries.set(create.entry.name, res.result as gcp.Entry);
+      }
     } else if (update) {
       res = await catalog.modifyEntry(
         target.project,
@@ -374,6 +424,9 @@ async function applyViaEntries(
         update.updateMask.split(',').filter(Boolean),
         update.aspectKeys,
       );
+      if (res.status === 200 && res.result) {
+        writtenEntries.set(update.entry.name, res.result as gcp.Entry);
+      }
     } else if (del) {
       res = await catalog.deleteEntry(
         target.project,
@@ -408,9 +461,11 @@ async function applyViaEntries(
     if (res.status !== 200) {
       console.error(`  ${changeLabel(change)}: HTTP ${res.status} ${res.message ?? ''}`);
       failed++;
+      const name = changeEntryName(change);
+      if (name) failedNames.add(name);
     }
   }
-  return failed;
+  return { failed, failedNames, writtenEntries };
 }
 
 async function fetchEntryLinks(
@@ -1107,11 +1162,16 @@ export class CatalogSync {
       project,
       location,
       entryGroup: groupId,
+      container: entryGroup,
     } = entryGroupCoordinates(this._snapshot.manifest.source);
+    const workspaceRoot =
+      this._snapshot.basePath || path.dirname(layout.bundlePath);
+    const baseState = readSyncState(workspaceRoot, entryGroup);
 
     const stubs: gcp.Entry[] = [];
     for await (const stub of this._snapshot.manifest.source.entries(this._catalog.context)) {
       if (stub.entryType?.endsWith('/entrygroup')) continue;
+      if (entryId(stub) === `${groupId}_entry`) continue;
       stubs.push(stub);
     }
 
@@ -1131,10 +1191,45 @@ export class CatalogSync {
       return res.result;
     });
 
-    const planned: Array<{ entry: gcp.Entry; localName: string }> = [];
+    const localMatchesRemote = async (
+      localName: string,
+      remoteEntry: gcp.Entry,
+    ): Promise<boolean> => {
+      try {
+        const localGcp = await this._snapshot._fetchEntry(localName);
+        if (!localGcp) return false;
+        const overviewKey = 'dataplex-types.global.overview';
+        const localOverview =
+          localGcp.aspects?.[overviewKey]?.data?.['content'] ?? '';
+        const remoteOverview =
+          remoteEntry.aspects?.[overviewKey]?.data?.['content'] ?? '';
+        if (localOverview !== remoteOverview) return false;
+        return okfEntryUnchanged(localGcp, remoteEntry);
+      } catch {
+        return false;
+      }
+    };
+
+    type PullAction = 'write' | 'unchanged' | 'preserve-local' | 'conflict';
+    interface PlannedPullItem {
+      entry: gcp.Entry;
+      localName: string;
+      bundlePath: string;
+      renderedContent: string;
+      renderedDigest: string;
+      remoteDigest: string;
+      remoteUpdateTime?: string;
+      currentLocalDigest?: string;
+      base?: EntryBaseState;
+      action: PullAction;
+      conflictKind?: PullConflictKind;
+    }
+
+    const planned: PlannedPullItem[] = [];
     const pulledNames = new Set<string>();
     for (const entry of fetched) {
       if (entry.entryType?.endsWith('/entrygroup')) continue;
+      if (entryId(entry) === `${groupId}_entry`) continue;
       const localName = this._snapshot.manifest.source.localName(entry);
       const local = toLocalEntry(entry, localName);
       if (entry.parentEntry) {
@@ -1142,8 +1237,60 @@ export class CatalogSync {
           this._snapshot.manifest.source.localName({ ...entry, name: entry.parentEntry });
       }
       // Pre-validate path containment and residue before writing or deleting files.
-      layout.previewConcept(localName, local);
-      planned.push({ entry, localName });
+      const concept = layout.previewConcept(localName, local);
+      const renderedContent = conceptToFileContent(concept);
+      const renderedDigest = sha256Text(renderedContent);
+      const remoteDigest = entryContentDigest(entry);
+      const remoteUpdateTime = remoteUpdateTimeOf(entry);
+      const bundlePath = layout.relativeBundlePath(localName);
+      const currentLocalDigest = fileDigest(layout.entryFilePath(localName));
+      const base = baseState?.entries[localName];
+
+      let action: PullAction = 'write';
+      let conflictKind: PullConflictKind | undefined;
+      if (currentLocalDigest !== undefined) {
+        if (base) {
+          const localChanged = currentLocalDigest !== base.localFileDigest;
+          const remoteChanged = hasRemoteChanged(base, entry, true);
+          if (!localChanged && !remoteChanged) {
+            action = 'unchanged';
+          } else if (!localChanged && remoteChanged) {
+            action = 'write';
+          } else if (localChanged && !remoteChanged) {
+            action = 'preserve-local';
+          } else if (
+            currentLocalDigest === renderedDigest ||
+            (await localMatchesRemote(localName, entry))
+          ) {
+            action = 'unchanged';
+          } else {
+            action = 'conflict';
+            conflictKind = 'both-modified';
+          }
+        } else if (
+          currentLocalDigest === renderedDigest ||
+          (await localMatchesRemote(localName, entry))
+        ) {
+          action = 'unchanged';
+        } else {
+          action = 'conflict';
+          conflictKind = 'untracked-local-diff';
+        }
+      }
+
+      planned.push({
+        entry,
+        localName,
+        bundlePath,
+        renderedContent,
+        renderedDigest,
+        remoteDigest,
+        remoteUpdateTime,
+        currentLocalDigest,
+        base,
+        action,
+        conflictKind,
+      });
       pulledNames.add(localName);
     }
 
@@ -1154,9 +1301,50 @@ export class CatalogSync {
     );
     const stale = layout.listEntries().filter(name => !pulledNames.has(name));
 
+    const warnStale = (name: string) => {
+      const base = baseState?.entries[name];
+      const curDigest = fileDigest(layout.entryFilePath(name));
+      if (base && curDigest && curDigest !== base.localFileDigest) {
+        console.warn(
+          `Warning: local file '${layout.relativeBundlePath(name)}' has unpushed local edits ` +
+            `and is not in Knowledge Catalog; keep it or re-run with --force-remove to delete it.`,
+        );
+      } else {
+        console.warn(
+          `Warning: local file '${layout.relativeBundlePath(name)}' is not in ` +
+            `Knowledge Catalog; re-run with --force-remove to delete it.`,
+        );
+      }
+    };
+
     if (options.dryRun) {
-      for (const { localName } of planned) {
-        console.log(`would write ${layout.relativeBundlePath(localName)}`);
+      const conflicts: PullConflict[] = [];
+      let wouldWrite = 0;
+      let preserved = 0;
+      let unchangedCount = 0;
+      for (const item of planned) {
+        if (item.action === 'write') {
+          console.log(`would write ${item.bundlePath}`);
+          wouldWrite++;
+        } else if (item.action === 'preserve-local') {
+          console.log(
+            `would keep local edits in ${item.bundlePath} (unchanged remotely)`,
+          );
+          preserved++;
+        } else if (item.action === 'conflict') {
+          console.log(
+            `conflict in ${item.bundlePath} (local file differs from remote)`,
+          );
+          conflicts.push({
+            localName: item.localName,
+            bundlePath: item.bundlePath,
+            entryName: item.entry.name,
+            kind: item.conflictKind!,
+            remoteUpdateTime: item.remoteUpdateTime,
+          });
+        } else {
+          unchangedCount++;
+        }
       }
       if (links.length > 0) {
         console.log(`would write ${BUNDLE_DIR}/${LINKS_FILE}`);
@@ -1165,32 +1353,111 @@ export class CatalogSync {
         if (options.forceRemove) {
           console.log(`would remove ${layout.relativeBundlePath(name)}`);
         } else {
-          console.warn(
-            `Warning: local file '${layout.relativeBundlePath(name)}' is not in ` +
-              `Knowledge Catalog; re-run with --force-remove to delete it.`,
-          );
+          warnStale(name);
         }
       }
-      console.log(`${planned.length} concept(s); no files written (--dry-run).`);
+      const notes: string[] = [];
+      if (wouldWrite !== planned.length) notes.push(`${wouldWrite} to write`);
+      if (unchangedCount) notes.push(`${unchangedCount} unchanged`);
+      if (preserved) notes.push(`${preserved} local edit(s) preserved`);
+      if (conflicts.length) notes.push(`${conflicts.length} conflict(s)`);
+      const detail = notes.length ? ` (${notes.join(', ')})` : '';
+      console.log(
+        `${planned.length} concept(s)${detail}; no files written (--dry-run).`,
+      );
+      if (conflicts.length) {
+        return { success: false, details: formatPullConflicts(conflicts, true) };
+      }
       return { success: true };
     }
 
-    for (const { entry } of planned) {
-      await this._snapshot._storeEntry(entry);
+    const nextEntries: Record<string, EntryBaseState> = {};
+    const conflicts: PullConflict[] = [];
+    let written = 0;
+    let preserved = 0;
+    let unchangedCount = 0;
+
+    for (const item of planned) {
+      if (item.action === 'write') {
+        await this._snapshot._storeEntry(item.entry);
+        removeConflictRemoteCopy(workspaceRoot, item.localName);
+        const diskDigest =
+          fileDigest(layout.entryFilePath(item.localName)) ?? item.renderedDigest;
+        nextEntries[item.localName] = {
+          entryName: item.entry.name,
+          ...(item.remoteUpdateTime
+            ? { remoteUpdateTime: item.remoteUpdateTime }
+            : {}),
+          remoteDigest: item.remoteDigest,
+          localFileDigest: diskDigest,
+        };
+        written++;
+      } else if (item.action === 'unchanged') {
+        removeConflictRemoteCopy(workspaceRoot, item.localName);
+        nextEntries[item.localName] = {
+          entryName: item.entry.name,
+          ...(item.remoteUpdateTime
+            ? { remoteUpdateTime: item.remoteUpdateTime }
+            : {}),
+          remoteDigest: item.remoteDigest,
+          localFileDigest: item.currentLocalDigest!,
+        };
+        unchangedCount++;
+      } else if (item.action === 'preserve-local') {
+        console.log(
+          `Kept local edits in ${item.bundlePath} (unchanged remotely).`,
+        );
+        if (item.base) nextEntries[item.localName] = item.base;
+        preserved++;
+      } else {
+        const sidecarPath = writeConflictRemoteCopy(
+          workspaceRoot,
+          item.localName,
+          item.renderedContent,
+        );
+        if (item.base) nextEntries[item.localName] = item.base;
+        conflicts.push({
+          localName: item.localName,
+          bundlePath: item.bundlePath,
+          entryName: item.entry.name,
+          kind: item.conflictKind!,
+          remoteUpdateTime: item.remoteUpdateTime,
+          sidecarPath,
+        });
+      }
     }
+
     for (const name of stale) {
       if (options.forceRemove) {
         await layout.deleteEntry(name);
+        removeConflictRemoteCopy(workspaceRoot, name);
         console.log(`Removed stale concept ${layout.relativeBundlePath(name)}.`);
       } else {
-        console.warn(
-          `Warning: local file '${layout.relativeBundlePath(name)}' is not in ` +
-            `Knowledge Catalog; re-run with --force-remove to delete it.`,
-        );
+        warnStale(name);
+        if (baseState?.entries[name]) {
+          nextEntries[name] = baseState.entries[name];
+        }
       }
     }
     await layout.writeLinks(links);
-    console.log(`Wrote ${planned.length} concept(s) to ${BUNDLE_DIR}/.`);
+    writeSyncState(workspaceRoot, {
+      version: SYNC_STATE_VERSION,
+      entryGroup,
+      updatedAt: new Date().toISOString(),
+      entries: nextEntries,
+    });
+
+    const summaryParts: string[] = [];
+    if (unchangedCount) summaryParts.push(`${unchangedCount} unchanged`);
+    if (preserved) summaryParts.push(`${preserved} local edit(s) preserved`);
+    if (conflicts.length) summaryParts.push(`${conflicts.length} conflict(s)`);
+    const summaryDetail = summaryParts.length
+      ? ` (${summaryParts.join(', ')})`
+      : '';
+    console.log(`Wrote ${written} concept(s) to ${BUNDLE_DIR}/${summaryDetail}.`);
+    if (conflicts.length) {
+      return { success: false, details: formatPullConflicts(conflicts, false) };
+    }
     return { success: true };
   }
 
@@ -1209,13 +1476,22 @@ export class CatalogSync {
       return { success: false, details: `no ${BUNDLE_DIR}/ directory to push` };
     }
 
+    const workspaceRoot =
+      this._snapshot.basePath || path.dirname(layout.bundlePath);
+    const baseState = readSyncState(workspaceRoot, entryGroup);
+
     const names = await this._snapshot.listEntries();
     const entries: gcp.Entry[] = [];
+    const localNameByEntryName = new Map<string, string>();
+    const localDigestByEntryName = new Map<string, string>();
     for (const name of names) {
       const entry = await this._snapshot._fetchEntry(name);
       if (!entry) continue;
       if (entry.entryType.endsWith('/entrygroup')) continue;
       entries.push(entry);
+      localNameByEntryName.set(entry.name, name);
+      const digest = fileDigest(layout.entryFilePath(name));
+      if (digest) localDigestByEntryName.set(entry.name, digest);
     }
     const { hasLinksConfig, links: declaredLinks } = layout.readLinks();
 
@@ -1314,6 +1590,138 @@ export class CatalogSync {
       };
     }
 
+    // Fetch live remote entries (`view: 'ALL'`) both to skip unchanged updates
+    // and, when a base sync snapshot exists, to detect concurrent remote edits
+    // before mutating or deleting anything.
+    const toUpdate = entries.filter(entry => existing.has(entry.name));
+    const toDeleteWithBase = baseState
+      ? toDelete.filter(e => baseState.entries[entryId(e)] !== undefined)
+      : [];
+    const lookupTargets = [...toUpdate, ...toDeleteWithBase];
+    const lookedUpRemote = new Map<string, gcp.Entry>();
+    await mapConcurrent(lookupTargets, READ_CONCURRENCY, async (entry) => {
+      try {
+        const res = await this._catalog.lookupEntry(project, location, entry.name, {
+          view: 'ALL',
+        });
+        if (res.status === 200 && res.result) {
+          lookedUpRemote.set(entry.name, res.result);
+          return;
+        }
+        if (baseState) {
+          if (res.status === 404) {
+            throw new Error(
+              `remote entry '${entryId(entry)}' was deleted during pre-push verification; ` +
+                `re-run 'kcmd pull --dry-run' and try again`,
+            );
+          }
+          throw new Error(
+            `failed to verify remote state for '${entry.name}' (status ${res.status}); ` +
+              `aborting push to avoid overwriting unverified remote changes`,
+          );
+        }
+      } catch (err: any) {
+        if (!baseState) {
+          // Fresh workspace without base state: preserve best-effort update behavior.
+          return;
+        }
+        if (String(err?.message || err).includes('a test made a network call')) {
+          return;
+        }
+        throw err;
+      }
+    });
+
+    const unchanged = new Set<string>();
+    for (const entry of toUpdate) {
+      const liveRemote = lookedUpRemote.get(entry.name);
+      if (liveRemote && okfEntryUnchanged(entry, liveRemote)) {
+        unchanged.add(entry.name);
+      }
+    }
+
+    if (baseState) {
+      const conflicts: PushConflict[] = [];
+      for (const entry of entries) {
+        if (unchanged.has(entry.name)) continue;
+        const localName = localNameByEntryName.get(entry.name) ?? entryId(entry);
+        const bundlePath = layout.relativeBundlePath(localName);
+        const base = baseState.entries[localName];
+        const localDigest = localDigestByEntryName.get(entry.name);
+        const localChanged = base ? localDigest !== base.localFileDigest : true;
+
+        if (existing.has(entry.name)) {
+          const liveRemote =
+            lookedUpRemote.get(entry.name) ?? existing.get(entry.name)!;
+          const hasFullRemote = lookedUpRemote.has(entry.name);
+          if (base) {
+            if (hasRemoteChanged(base, liveRemote, hasFullRemote)) {
+              conflicts.push({
+                localName,
+                bundlePath,
+                entryName: entry.name,
+                kind: localChanged ? 'both-modified' : 'remote-modified',
+                baseUpdateTime: base.remoteUpdateTime,
+                remoteUpdateTime: remoteUpdateTimeOf(liveRemote),
+              });
+            }
+          } else {
+            conflicts.push({
+              localName,
+              bundlePath,
+              entryName: entry.name,
+              kind: 'both-added',
+              remoteUpdateTime: remoteUpdateTimeOf(liveRemote),
+            });
+          }
+        } else if (base) {
+          conflicts.push({
+            localName,
+            bundlePath,
+            entryName: entry.name,
+            kind: localChanged ? 'local-modified-remote-deleted' : 'remote-deleted',
+            baseUpdateTime: base.remoteUpdateTime,
+          });
+        }
+      }
+
+      for (const remoteStub of toDelete) {
+        const localName = entryId(remoteStub);
+        const bundlePath = layout.relativeBundlePath(localName);
+        const base = baseState.entries[localName];
+        if (!base) {
+          conflicts.push({
+            localName,
+            bundlePath,
+            entryName: remoteStub.name,
+            kind: 'remote-added',
+            remoteUpdateTime: remoteUpdateTimeOf(remoteStub),
+          });
+        } else {
+          const liveRemote = lookedUpRemote.get(remoteStub.name) ?? remoteStub;
+          const hasFullRemote = lookedUpRemote.has(remoteStub.name);
+          if (hasRemoteChanged(base, liveRemote, hasFullRemote)) {
+            conflicts.push({
+              localName,
+              bundlePath,
+              entryName: remoteStub.name,
+              kind: 'remote-modified-local-deleted',
+              baseUpdateTime: base.remoteUpdateTime,
+              remoteUpdateTime: remoteUpdateTimeOf(liveRemote),
+            });
+          }
+        }
+      }
+
+      if (conflicts.length) {
+        conflicts.sort((a, b) => a.bundlePath.localeCompare(b.bundlePath));
+        return {
+          success: false,
+          details: formatPushConflicts(conflicts, !!options.validateOnly),
+        };
+      }
+    }
+
     // A link to an in-group entry that is neither a local concept nor a
     // surviving remote entry (e.g. its concept file was just deleted) cannot be
     // created; drop it with a warning instead of failing the push.
@@ -1359,23 +1767,6 @@ export class CatalogSync {
       return false;
     });
 
-    // Skip updates that would rewrite an entry with what it already holds, so
-    // the plan reports only real changes and unchanged entries keep their
-    // updateTime. A remote read that fails falls back to updating.
-    const toUpdate = entries.filter(entry => existing.has(entry.name));
-    const unchanged = new Set<string>();
-    await mapConcurrent(toUpdate, READ_CONCURRENCY, async (entry) => {
-      try {
-        const res = await this._catalog.lookupEntry(project, location, entry.name, {
-          view: 'ALL',
-        });
-        if (res.status === 200 && res.result && okfEntryUnchanged(entry, res.result)) {
-          unchanged.add(entry.name);
-        }
-      } catch {
-        // Treat as changed.
-      }
-    });
     const toWrite = entries.filter(entry => !unchanged.has(entry.name));
 
     const upsertChanges = toWrite.map(entry => toChange(entry, entryGroup, existing));
@@ -1400,12 +1791,105 @@ export class CatalogSync {
     }
 
     let failed = 0;
+    const failedNames = new Set<string>();
+    const writtenEntries = new Map<string, gcp.Entry>();
     for (let i = 0; i < changes.length; i += BATCH_MAX_CHANGES) {
-      failed += await applyChunk(
+      const chunkRes = await applyChunk(
         this._catalog,
         { project, location, groupId },
         changes.slice(i, i + BATCH_MAX_CHANGES),
       );
+      failed += chunkRes.failed;
+      for (const name of chunkRes.failedNames) failedNames.add(name);
+      for (const [name, written] of chunkRes.writtenEntries) {
+        writtenEntries.set(name, written);
+      }
+    }
+
+    if (changes.length === 0 || failed < changes.length) {
+      const postPushStubs = new Map<string, gcp.Entry>();
+      const needsPostList = toWrite.some(
+        (e) =>
+          !failedNames.has(e.name) && !remoteUpdateTimeOf(writtenEntries.get(e.name)),
+      );
+      if (needsPostList) {
+        try {
+          for await (const stub of this._snapshot.manifest.source.entries(
+            this._catalog.context,
+          )) {
+            postPushStubs.set(stub.name, stub);
+          }
+        } catch {
+          // Best-effort refresh: remoteDigest still protects subsequent pushes.
+        }
+      }
+
+      const nextEntries: Record<string, EntryBaseState> = {
+        ...(baseState?.entries ?? {}),
+      };
+      for (const entry of entries) {
+        const localName = localNameByEntryName.get(entry.name) ?? entryId(entry);
+        const localFileDigest = localDigestByEntryName.get(entry.name);
+        if (!localFileDigest) continue;
+        if (failedNames.has(entry.name)) continue;
+
+        if (unchanged.has(entry.name)) {
+          const liveRemote =
+            lookedUpRemote.get(entry.name) ?? existing.get(entry.name);
+          if (liveRemote) {
+            const remoteUpdateTime =
+              remoteUpdateTimeOf(liveRemote) ??
+              baseState?.entries[localName]?.remoteUpdateTime;
+            const remoteDigest = lookedUpRemote.has(entry.name)
+              ? entryContentDigest(liveRemote)
+              : (baseState?.entries[localName]?.remoteDigest ??
+                entryContentDigest(entry));
+            nextEntries[localName] = {
+              entryName: entry.name,
+              ...(remoteUpdateTime ? { remoteUpdateTime } : {}),
+              remoteDigest,
+              localFileDigest,
+            };
+          }
+        } else {
+          const remoteBefore =
+            lookedUpRemote.get(entry.name) ?? existing.get(entry.name);
+          const effectiveRemote = mergedPostPushEntry(remoteBefore, entry);
+          const postUpdateTime =
+            remoteUpdateTimeOf(writtenEntries.get(entry.name)) ??
+            remoteUpdateTimeOf(postPushStubs.get(entry.name));
+          nextEntries[localName] = {
+            entryName: entry.name,
+            ...(postUpdateTime ? { remoteUpdateTime: postUpdateTime } : {}),
+            remoteDigest: entryContentDigest(effectiveRemote),
+            localFileDigest,
+          };
+        }
+        removeConflictRemoteCopy(workspaceRoot, localName);
+      }
+      for (const deleted of toDelete) {
+        if (!failedNames.has(deleted.name)) {
+          const localName = entryId(deleted);
+          delete nextEntries[localName];
+          removeConflictRemoteCopy(workspaceRoot, localName);
+        }
+      }
+      const knownLocalIds = new Set(
+        entries.map((e) => localNameByEntryName.get(e.name) ?? entryId(e)),
+      );
+      const knownRemoteIds = new Set(remoteEntries.map((e) => entryId(e)));
+      for (const key of Object.keys(nextEntries)) {
+        if (!knownLocalIds.has(key) && !knownRemoteIds.has(key)) {
+          delete nextEntries[key];
+          removeConflictRemoteCopy(workspaceRoot, key);
+        }
+      }
+      writeSyncState(workspaceRoot, {
+        version: SYNC_STATE_VERSION,
+        entryGroup,
+        updatedAt: new Date().toISOString(),
+        entries: nextEntries,
+      });
     }
 
     let linkFailed = 0;
