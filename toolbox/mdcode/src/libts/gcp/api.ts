@@ -198,6 +198,7 @@ export class ApiClient {
 
   private async _requestCore(url: string, options: any): Promise<Response> {
     const headers = {
+      'User-Agent': this._context.userAgent,
       ...options.headers,
       'Authorization': `Bearer ${this._context.token}`,
       'Content-Type': 'application/json'

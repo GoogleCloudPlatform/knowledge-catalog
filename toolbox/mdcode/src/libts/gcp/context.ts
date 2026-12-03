@@ -7,15 +7,30 @@ const GCLOUD_PROJECT_CMD = 'gcloud -q config get-value project';
 const GCLOUD_LOCATION_CMD = 'gcloud -q config get-value compute/region';
 const GCLOUD_TOKEN_CMD = 'gcloud -q auth application-default print-access-token';
 
+export const DEFAULT_USER_AGENT = 'google-cloud-kcmd';
+
 export class ApiContext {
+  private static _defaultUserAgent = DEFAULT_USER_AGENT;
+
   readonly project: string;
   readonly location: string;
+  readonly userAgent: string;
   private _token: string;
 
-  constructor(project: string, location: string, token: string) {
+  constructor(
+    project: string,
+    location: string,
+    token: string,
+    userAgent: string = ApiContext._defaultUserAgent,
+  ) {
     this.project = project;
     this.location = location;
     this._token = token;
+    this.userAgent = userAgent;
+  }
+
+  static setDefaultUserAgent(userAgent: string) {
+    ApiContext._defaultUserAgent = userAgent || DEFAULT_USER_AGENT;
   }
 
   get token(): string {
