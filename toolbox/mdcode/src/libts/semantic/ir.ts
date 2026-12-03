@@ -6,6 +6,12 @@
 //
 
 /**
+ * The flavor of a model document: `'ossie'` for vanilla Apache Ossie and
+ * `'google'` for the Google flavor. A document's `version` declares it.
+ */
+export type Flavor = 'ossie'|'google';
+
+/**
  * AI-first annotations, from the open format's `ai_context`.
  *
  * The format allows either a bare instructions string (shorthand) or a
@@ -255,18 +261,17 @@ const CANONICAL_DATA_TYPES = DATA_TYPES.filter(
 /**
  * Normalizes a raw `datatype` string according to the document's flavor.
  *
- * In `0.2.0.dev0`, matching is strictly case-sensitive. In `0.2.0.dev0/google`,
+ * In vanilla Ossie, matching is strictly case-sensitive. In the Google flavor,
  * matching is case-insensitive and returns the canonical spelling. In both
  * flavors, an omitted `datatype` and `Opaque` normalize to `type: undefined`.
  */
 export function normalizeDataType(
-    raw: string|undefined,
-    version: '0.2.0.dev0'|'0.2.0.dev0/google',
+    raw: string|undefined, flavor: Flavor,
     ): {ok: true; type: Exclude<DataType, 'Opaque'>|undefined}|{ok: false} {
   if (raw === undefined) {
     return {ok: true, type: undefined};
   }
-  const caseInsensitive = version === '0.2.0.dev0/google';
+  const caseInsensitive = flavor === 'google';
   const matches = (a: string, b: string) =>
       caseInsensitive ? a.toLowerCase() === b.toLowerCase() : a === b;
 

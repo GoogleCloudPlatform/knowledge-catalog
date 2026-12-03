@@ -243,6 +243,14 @@ describe('SemanticModelLayout sibling profile files', () => {
     expect(() => l.profileDocuments('retail')).toThrow(/Google-flavor only/);
   });
 
+  // The load reports a version it refuses, so the layout reads the file.
+  test('a sibling profile beside a model of version 0.4.0 is read', async () => {
+    write('retail.yaml', 'version: 0.4.0\n');
+    write('retail.profile.prod.yaml', 'name: prod\n');
+    const l = await layout('eg');
+    expect(l.profileDocuments('retail').map(d => d.name)).toEqual(['prod']);
+  });
+
   test('profileDocuments gives each file\'s path', async () => {
     write('retail.yaml', GOOGLE);
     write('retail.profile.prod.yaml', 'name: prod\n');

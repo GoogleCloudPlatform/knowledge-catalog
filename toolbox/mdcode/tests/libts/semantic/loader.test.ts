@@ -14,7 +14,7 @@ import {join} from 'path';
 
 import { googleDeploymentTargets } from '../../../src/libts/semantic/deployment_target';
 import {DATA_TYPES, isTimeDimension} from '../../../src/libts/semantic/ir';
-import {bareNameSegments, databaseOf, fromDocument, googleBlockProfiles, HALF_BOUND_JOIN_PROBLEM, loadModels, LoadOptions, loadSemanticModels, writtenSource} from '../../../src/libts/semantic/loader';
+import {bareNameSegments, databaseOf, flavorOf, fromDocument, googleBlockProfiles, googleVersionOf, HALF_BOUND_JOIN_PROBLEM, loadModels, LoadOptions, loadSemanticModels, writtenSource, writtenVersion} from '../../../src/libts/semantic/loader';
 import { resolveInheritance } from '../../../src/libts/semantic/resolve_inheritance';
 import { loadProfileFile, validateProfileCompleteness, validateProfileConsistency } from '../../../src/libts/semantic/resolve_profiles';
 
@@ -779,6 +779,17 @@ describe('metrics infer their referenced entities from the expression', () => {
 
 
 describe('document-level handling', () => {
+  // A model with no version is Google flavor, and kcmd writes it as '0.2.0.dev0/google'.
+  test.each([
+    {shown: '0.2.0.dev0', version: '0.2.0.dev0', flavor: 'ossie', written: '0.2.0.dev0'},
+    {shown: '0.2.0.dev0/google', version: '0.2.0.dev0/google', flavor: 'google', written: '0.2.0.dev0/google'},
+    {shown: '(none)', version: undefined, flavor: 'google', written: '0.2.0.dev0/google'},
+  ] as const)('version $shown is the $flavor flavor, written as $written', ({version, flavor, written}) => {
+    expect(flavorOf(version)).toBe(flavor);
+    expect(writtenVersion(flavor)).toBe(written);
+    expect(googleVersionOf(written)).toBe('0.2.0.dev0/google');
+  });
+
   test.each(['0.3.0.dev0/google', '0.4.0'])('an unknown version %s is a hard load error', version => {
     expect(() => fromDocument({
       version,
@@ -1417,6 +1428,17 @@ describe('authoring sugars: entities alias, bare-string expression, deployment_t
         datasets: [{ name: 'b', source: 'bigquery.googleapis.com/projects/p/datasets/d/tables/s', fields: [] }],
       }],
     })).toThrow(/set either 'entities' or 'datasets', not both/);
+  });
+
+  test("'entities:' is refused in 0.2.0.dev0", () => {
+    expect(() => fromDocument({ version: '0.2.0.dev0',
+      semantic_model: [{
+        name: 'm',
+        entities: [{ name: 'a', source: 'bigquery.googleapis.com/projects/p/datasets/d/tables/s', fields: [] }],
+      }],
+    })).toThrow(new Error(
+        "Semantic model load error: model 'm': 'entities' is a '0.2.0.dev0/google' extension; use " +
+        "'datasets', or set the document version to '0.2.0.dev0/google'."));
   });
 
   test('a bare-string expression expands to a one-entry ANSI_SQL list in 0.2.0.dev0/google and is rejected in 0.2.0.dev0', () => {

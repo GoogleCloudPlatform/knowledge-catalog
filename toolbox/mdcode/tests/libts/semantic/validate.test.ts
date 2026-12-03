@@ -1576,7 +1576,10 @@ describe('field and metric expression references', () => {
       expect(validatePushRequirements(
                  [loaded(vanillaNoEntity)])
                  .join('\n'))
-          .toContain("set 'entity' in a GOOGLE custom_extensions block on the metric");
+          .toContain(
+              "set 'entity' in a GOOGLE custom_extensions block on the metric (or use " +
+              "version '0.2.0.dev0/google' and set 'entity' on the metric) or scope its " +
+              'expression to one entity.');
     });
 
     // An anchor does not make up for missing SQL: the graph would drop the

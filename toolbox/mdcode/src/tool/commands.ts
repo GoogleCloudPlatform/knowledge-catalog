@@ -26,7 +26,7 @@ import {googleDeploymentTargets, parseDeploymentSelection, ResolvedDeployment, r
 import {importSemanticModelYaml} from '../libts/semantic/import_model';
 import {ProfileSpec, SemanticModel} from '../libts/semantic/ir';
 import {provisionCustomTypes} from '../libts/semantic/kc_custom_types';
-import {listed, LoadedModel, loadModels, loadSemanticModels, OSSIE_VERSION, plural, SemanticModelError, withoutImportAdvice, writtenSource} from '../libts/semantic/loader';
+import {flavorOf, listed, LoadedModel, loadModels, loadSemanticModels, plural, SemanticModelError, withoutImportAdvice, writtenSource} from '../libts/semantic/loader';
 import {SerializedFile, serializeModelFiles} from '../libts/semantic/osi_converter';
 import {catalogForm, updatedText} from '../libts/semantic/pull_update';
 import {storeMessage} from '../libts/semantic/parameters';
@@ -581,7 +581,7 @@ async function transpileOutcomes(
     if (!model) continue;
     const plan = await planImport(
         layout.modelPath(doc.name), {
-          flavor: model.version === OSSIE_VERSION ? 'ossie' : 'google',
+          flavor: flavorOf(model.version),
           input: 'first-party',
           transpile: true,
           ...pull ? {out: path.dirname(layout.modelPath(doc.name))} : {},
@@ -2422,7 +2422,7 @@ function keptSidecar(
 // names them all, in name order, when its local `metrics_exclude` is a list,
 // and is "*" otherwise.
 function pulledModelFiles(layout: SemanticModelLayout, pulled: SemanticModel) {
-  const vanilla = pulled.version === OSSIE_VERSION;
+  const vanilla = flavorOf(pulled.version) === 'ossie';
   const locals = localProfiles(layout, pulled.name, vanilla);
   const model = {
     ...pulled,
