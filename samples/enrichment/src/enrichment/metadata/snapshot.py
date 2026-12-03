@@ -101,9 +101,11 @@ def download_entries(dir: pathlib.Path, dataset: str):
       )
     )
 
-    table_name, markdown = _entry_to_md(jsonpb.MessageToDict(entry._pb))
-    table_path = dir / f'{table_name}.md'
-    table_path.write_text(markdown)
+    table_name, entry_markdown = _entry_to_md(
+      jsonpb.MessageToDict(dataplex.Entry.pb(entry))
+    )
+    table_path = _safe_table_path(dir, table_name)
+    table_path.write_text(entry_markdown)
     print(f'Downloaded {table_name}')
 
 
@@ -111,10 +113,15 @@ def publish_entries(dir: pathlib.Path):
   catalog = dataplex.CatalogServiceClient()
 
   for table_path in dir.glob('*.md'):
-    entry_data = _md_to_entry(table_path.read_text())
+    safe_path = _safe_table_path(dir, table_path.stem)
+    entry_data = _md_to_entry(safe_path.read_text())
 
     updated_entry = dataplex.Entry()
-    jsonpb.ParseDict(entry_data, updated_entry._pb, ignore_unknown_fields=True)
+    jsonpb.ParseDict(
+      entry_data,
+      dataplex.Entry.pb(updated_entry),
+      ignore_unknown_fields=True,
+    )
 
     catalog.update_entry(
       request=dataplex.UpdateEntryRequest(
@@ -124,23 +131,60 @@ def publish_entries(dir: pathlib.Path):
       )
     )
 
-    print(f'Published {table_path.stem}')
+    print(f'Published {safe_path.stem}')
 
 
 def list_entries(dir: pathlib.Path):
-  return [table_path.stem for table_path in dir.glob('*.md')]
+  return [
+    _safe_table_path(dir, table_path.stem).stem
+    for table_path in dir.glob('*.md')
+  ]
+
+
+def _safe_table_path(base: pathlib.Path, table_name: str) -> pathlib.Path:
+  """Resolves `<base>/<table_name>.md` and verifies directory containment.
+
+  Args:
+    base: Snapshot directory expected to contain the entry Markdown file.
+    table_name: Flat table identifier stem (`<project>.<dataset>.<table>`).
+
+  Returns:
+    The resolved path to `<table_name>.md` directly inside `base`.
+
+  Raises:
+    ValueError: If `table_name` contains path separators, traversal segments,
+      or resolves via a symlink or outside `base`.
+  """
+  if (
+    not table_name
+    or table_name in {'.', '..'}
+    or '/' in table_name
+    or '\\' in table_name
+    or '\x00' in table_name
+  ):
+    raise ValueError(
+      f'table_name resolves outside snapshot directory: {table_name!r}'
+    )
+  resolved_base = base.resolve()
+  candidate = resolved_base / f'{table_name}.md'
+  if candidate.is_symlink() or candidate.resolve() != candidate:
+    raise ValueError(
+      f'table_name resolves outside snapshot directory: {table_name!r}'
+    )
+  return candidate
+
 
 def update_entry(dir: pathlib.Path, out_dir: pathlib.Path, table_name: str, content: str):
-  table_path = dir / f'{table_name}.md'
-  out_table_path = out_dir / f'{table_name}.md'
+  table_path = _safe_table_path(dir, table_name)
+  out_table_path = _safe_table_path(out_dir, table_name)
 
   entry_data = _md_to_entry(table_path.read_text())
   entry_data['aspects'][OVERVIEW_ASPECT_KEY]['data']['content'] = content
 
-  _, markdown = _entry_to_md(entry_data)
-  out_table_path.write_text(markdown)
+  _, entry_markdown = _entry_to_md(entry_data)
+  out_table_path.write_text(entry_markdown)
 
 
 def show_entry(dir: pathlib.Path, table_name: str):
-  table_path = dir / f'{table_name}.md'
+  table_path = _safe_table_path(dir, table_name)
   print(table_path.read_text())
