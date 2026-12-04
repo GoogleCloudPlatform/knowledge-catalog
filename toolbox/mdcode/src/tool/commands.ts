@@ -31,7 +31,7 @@ import {SerializedFile, serializeModelFiles} from '../libts/semantic/osi_convert
 import {catalogForm, updatedText} from '../libts/semantic/pull_update';
 import {storeMessage} from '../libts/semantic/parameters';
 import * as pullKc from '../libts/semantic/pull_kc';
-import {DeclaredProfile, DeclaredProfiles, declaredProfiles, DEFAULT_PROFILE, DialectLoad, importCommand, loadProfileFile, LocalCheckError, namedProfileErrors, profileDialect, profileErrorMessage, profileForDocument, profileSources, pruneUnavailable, sourcesDialect, transpilesSomething,} from '../libts/semantic/resolve_profiles';
+import {DeclaredProfile, DeclaredProfiles, declaredProfiles, DEFAULT_PROFILE, DialectLoad, importCommand, loadAlone, loadProfileFile, LocalCheckError, namedProfileErrors, profileDialect, profileErrorMessage, profileForDocument, profileSources, pruneUnavailable, sourcesDialect, transpilesSomething,} from '../libts/semantic/resolve_profiles';
 import {createSemanticRuntimes} from '../libts/semantic/runtime/runtime';
 import {profileTargets, storeLine} from '../libts/semantic/runtime/store';
 import {generateSkill, SkillPackage} from '../libts/semantic/skills';
@@ -1683,18 +1683,14 @@ export async function profiles(options: ProfilesOptions = {}): Promise<number> {
   const inlineHeader =
       `  profile '${DEFAULT_PROFILE}': the model document's own inline ` +
       `bindings, as authored -- nothing merged.`;
-  // Prints the report of the model file's own bindings in `doc` when `report`
-  // is set, pruned as push prunes a deployment that uses them, then the
-  // warnings push gives about them. Prints nothing when the model file does
-  // not load on its own.
+  // `model` is the model document `document` loaded on its own. Prints the
+  // report of its own bindings when `report` is set, pruned as push prunes a
+  // deployment that uses them, then the warnings push gives about them.
   const printInline =
-      (doc: {name: string; text: string}, named: boolean, report = true) => {
-        const loaded =
-            loadSemanticModels([doc], {bindingOptional: true, ...load});
-        if (loaded.error) return;
-        const {model} = loaded.models[0];
+      (model: SemanticModel, document: string, named: boolean,
+       report = true) => {
         if (report) printProfileReport(model, DEFAULT_PROFILE);
-        for (const w of inlineBindingWarnings(model, doc.name, named)) {
+        for (const w of inlineBindingWarnings(model, document, named)) {
           console.warn(`  profile '${DEFAULT_PROFILE}': warning: ${w}`);
         }
       };
@@ -1746,6 +1742,17 @@ export async function profiles(options: ProfilesOptions = {}): Promise<number> {
         e => e.document === doc.name &&
             (e.profile === undefined ||
              (only !== undefined && e.profile !== only))));
+    // The model file loaded on its own. A model file that does not load may
+    // declare profiles kcmd cannot read. So for such a file the report prints
+    // no line that describes its own bindings or says it lacks a profile. It
+    // prints the load error here instead, unless push's errors above give it.
+    const alone = loadAlone(doc, load);
+    if (alone.error !== undefined &&
+        !pushErrors.some(e => e.error === alone.error)) {
+      printRejects('  ', [alone.error]);
+    }
+    const ownModel =
+        alone.error === undefined ? alone.models[0].model : undefined;
     // Push deploys no profile under that name, so it is neither merged nor
     // listed.
     const declared =
@@ -1754,8 +1761,9 @@ export async function profiles(options: ProfilesOptions = {}): Promise<number> {
     // rather than falling into the typo check below, which would call a
     // universally valid name undeclared.
     if (only === DEFAULT_PROFILE) {
+      if (!ownModel) continue;
       console.log(inlineHeader);
-      printInline(doc, declared.length > 0);
+      printInline(ownModel, doc.name, declared.length > 0);
       printRejects('    ', pushErrorsOf(doc.name, DEFAULT_PROFILE));
       continue;
     }
@@ -1767,8 +1775,8 @@ export async function profiles(options: ProfilesOptions = {}): Promise<number> {
     // "no binding profiles" and exiting 0 answers a question nobody asked.
     if (only && !available.length) {
       // A profile file under the reserved name is reported above, as push
-      // reports it.
-      if (modelProfiles.some(p => p.name === only)) continue;
+      // reports it. So is a model file that does not load.
+      if (modelProfiles.some(p => p.name === only) || !ownModel) continue;
       console.error(
           `  no profile '${only}'; this model declares ` +
           (declared.length ?
@@ -1778,10 +1786,11 @@ export async function profiles(options: ProfilesOptions = {}): Promise<number> {
       continue;
     }
     if (!modelProfiles.length) {
+      if (!ownModel) continue;
       console.log(
           `  no binding profiles; the model document is its own inline ` +
           `'default' binding.`);
-      printInline(doc, declared.length > 0);
+      printInline(ownModel, doc.name, declared.length > 0);
       printRejects('    ', pushErrorsOf(doc.name, DEFAULT_PROFILE));
       continue;
     }
@@ -1833,10 +1842,10 @@ export async function profiles(options: ProfilesOptions = {}): Promise<number> {
     }
     // A deployment that names no profile deploys the inline bindings. They
     // are reported when push rejects them.
-    if (!only) {
+    if (!only && ownModel) {
       const errors = pushErrorsOf(doc.name, DEFAULT_PROFILE);
       if (errors.length) console.log(inlineHeader);
-      printInline(doc, declared.length > 0, errors.length > 0);
+      printInline(ownModel, doc.name, declared.length > 0, errors.length > 0);
       printRejects('    ', errors);
     }
   }

@@ -298,16 +298,20 @@ describe('a third-party source', () => {
 // A model file that does not load may declare profiles kcmd cannot read. So
 // under a profile kcmd did not find, such a file gives the load error that a
 // run with no profile gives. The runtime, skills-generate and --print-store
-// all give it.
+// all give it. The kcmd profiles report gives it once, in place of any line
+// that describes the model file's own bindings or says it lacks a profile.
 describe('a model file that does not load', () => {
   const GOOGLE = model(
       `      - {name: prod, target: ${SPANNER_DB}/graphs/g}\n`,
       `${SPANNER_DB}/tables/Orders`, false);
+  const V040 = GOOGLE.replace('0.2.0.dev0/google', '0.4.0');
+  // The load error of V040 in the model file `doc`.
+  const v040Error = (doc: string) =>
+      `Model document 'catalog/EntryGroups/commerce_eg/${doc}.yaml': ` +
+      "Semantic model load error: version '0.4.0' is not supported by this " +
+      "kcmd; expected '0.2.0.dev0' or '0.2.0.dev0/google'.";
   test.each([
-    ['in version 0.4.0', GOOGLE.replace('0.2.0.dev0/google', '0.4.0'),
-     "Model document 'catalog/EntryGroups/commerce_eg/commerce.yaml': " +
-         "Semantic model load error: version '0.4.0' is not supported by " +
-         "this kcmd; expected '0.2.0.dev0' or '0.2.0.dev0/google'."],
+    ['in version 0.4.0', V040, v040Error('commerce')],
     ['with its model at the document root',
      'version: "0.2.0.dev0"\nname: commerce\ndatasets:\n  - name: Order\n' +
          `    source: ${SPANNER_DB}/tables/Orders\n`,
@@ -327,5 +331,61 @@ describe('a model file that does not load', () => {
        expect(await skillsGenerate({out: 'skills', profile: 'prod'})).toBe(1);
        expect(await profiles({printStore: true, profile: 'prod'})).toBe(1);
        expect(logs).toEqual([`Error: ${error}`, `Error: ${error}`]);
+       const [first, ...rest] = error.split('\n');
+       for (const profile of ['prod', 'default', undefined]) {
+         logs = [];
+         expect(await profiles({profile})).toBe(1);
+         expect(logs).toEqual([
+           'push rejects:', `  ${first}`, ...rest.map(l => `    ${l}`),
+           "Model 'commerce' (commerce_eg):",
+         ]);
+       }
+     });
+
+  // Push stops at the first model file that does not load, so the report
+  // gives the load error of a later one under its model, above its profiles.
+  const SALES = V040.replace('name: commerce', 'name: sales');
+  const PROD = {
+    'sales.profile.prod.yaml':
+        profileFile('prod', `${SPANNER_DB}/tables/Orders`),
+  };
+  // A vanilla model file with a GOOGLE block profile and a key the model does
+  // not take.
+  const VANILLA = `version: "0.2.0.dev0"
+semantic_model:
+  - name: sales
+    colour: red
+    custom_extensions:
+      - {vendor_name: GOOGLE, data: '{"profiles": [{"name": "prod"}]}'}
+    datasets:
+      - {name: Order, source: ${BQ}/datasets/sales/tables/orders}
+`;
+  test.each<[string, string, Record<string, string>, string|undefined,
+             string, string[]]>([
+    ['without profile files under --profile prod', SALES, {}, 'prod',
+     v040Error('sales'), []],
+    ['with a profile file under --profile prod', SALES, PROD, 'prod',
+     v040Error('sales'), ["  profile 'prod'"]],
+    ['with a profile file under --profile default', SALES, PROD, 'default',
+     v040Error('sales'), []],
+    ['with a profile file without --profile', SALES, PROD, undefined,
+     v040Error('sales'), ["  profile 'prod'"]],
+    ['with a GOOGLE block profile without --profile', VANILLA, {}, undefined,
+     "Model document 'catalog/EntryGroups/commerce_eg/sales.yaml': Semantic " +
+         "model load error: model 'sales': unknown key 'colour'; it takes " +
+         "'name', 'description', 'ai_context', 'datasets', 'relationships', " +
+         "'metrics' and 'custom_extensions'",
+     ["  profile 'prod'"]],
+  ])('a later model file that does not load %s gets its load error',
+     async (_, text, files, profile, error, profileLines) => {
+       writeModel('commerce.yaml', V040);
+       writeModel('sales.yaml', text);
+       for (const [file, body] of Object.entries(files)) writeModel(file, body);
+       expect(await profiles({profile})).toBe(1);
+       expect(logs).toEqual([
+         'push rejects:', `  ${v040Error('commerce')}`,
+         "Model 'commerce' (commerce_eg):", "Model 'sales' (commerce_eg):",
+         '  push rejects:', `    ${error}`, ...profileLines,
+       ]);
      });
 });

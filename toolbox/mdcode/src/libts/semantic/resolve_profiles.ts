@@ -600,9 +600,14 @@ function applyProfileFileToDocument(
       load, skipActions);
 }
 
-// The model document `doc` loaded on its own, as a load without a profile
-// loads it. Every answer profileForDocument gives starts with this load.
-function loadAlone(doc: ModelDocument, load: DialectLoad) {
+/**
+ * The model document `doc` loaded on its own, as a load without a profile
+ * loads it. Every answer profileForDocument gives starts with this load. When
+ * this load rejects the document, no command reports a profile as missing
+ * from it or describes its own bindings. Each command gives the load error
+ * instead.
+ */
+export function loadAlone(doc: ModelDocument, load: DialectLoad) {
   return loadSemanticModels([doc], {bindingOptional: true, ...load});
 }
 
