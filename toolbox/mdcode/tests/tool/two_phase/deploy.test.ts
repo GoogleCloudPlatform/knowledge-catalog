@@ -423,6 +423,14 @@ const LINK_DENIED = "Permission 'dataplex.entryLinks.get' denied on " +
 const ALLOYDB_NOTE = "Note: deployment 'ad' targets an AlloyDB database, " +
     'which has no property graph, so push deploys no graph there. The model ' +
     'runs against that database as published to Knowledge Catalog.';
+// The warnings about metric broken, whose SQL kcmd cannot read: the load's,
+// then graph g's.
+const BROKEN = [
+  "Warning: metric 'broken' in model 'commerce' (commerce): kcmd could not " +
+      'read its SQL, so the fields it reads were not checked.',
+  "Warning: [commerce -> g] metric 'broken' expression 'SUM((x' cannot be a " +
+      'measure: the SQL parser cannot read it as one expression; skipped',
+];
 
 scenarios('how push deploys each deployment in order, and what it prints', [
   {
@@ -606,7 +614,8 @@ scenarios('how push deploys each deployment in order, and what it prints', [
     flags: {validateOnly: true},
     services: ddlWarnings(),
     warnings: ['Warning: ddl warning g1', 'Warning: ddl warning g2'],
-    log: [header('g1'), header('g2'), msg.VALIDATED],
+    // No header prints, since nothing prints under it.
+    log: [msg.VALIDATED],
     events: ['preflight'],
     nothingWritten: true,
     then: [
@@ -739,18 +748,24 @@ scenarios('how push deploys each deployment in order, and what it prints', [
   },
   {
     // Both deployments deploy a graph named g, in datasets d and s.
-    name: 'prints once a warning the catalog\'s model gave and one both graphs give',
+    name: 'prints once a warning the catalog\'s model gave and one both graphs give, also in a dry run, where under --print they print above each header and DDL',
     deployments: [
       {name: 'g1', target: bqGraph('g')},
       {name: 'g2', target: bqGraph('g', 's')},
     ],
     metrics: [{name: 'broken', entity: 'Customer', expression: 'SUM((x'}],
-    warnings: [
-      "Warning: metric 'broken' in model 'commerce' (commerce): kcmd could " +
-          'not read its SQL, so the fields it reads were not checked.',
-      "Warning: [commerce -> g] metric 'broken' expression 'SUM((x' cannot " +
-          'be a measure: the SQL parser cannot read it as one expression; ' +
-          'skipped',
+    warnings: BROKEN,
+    then: [
+      {flags: {dryRun: true}, warnings: BROKEN},
+      {
+        flags: {validateOnly: true, print: true},
+        warnings: BROKEN,
+        check: r => expect(r.printed.slice(0, 8)).toEqual([
+          ...BROKEN, header('g1'), '-- BigQuery Graph --',
+          has('PROPERTY GRAPH `test-project.d.g`'), header('g2'),
+          '-- BigQuery Graph --', has('PROPERTY GRAPH `test-project.s.g`'),
+        ]),
+      },
     ],
   },
   {
