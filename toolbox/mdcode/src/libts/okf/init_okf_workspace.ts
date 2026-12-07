@@ -12,6 +12,7 @@ import * as path from 'node:path';
 import * as yaml from 'yaml';
 
 import * as gcp from '../gcp';
+import {pullWorkspaceMetadata} from '../context_set';
 import * as dataplex from '../gcp/dataplex';
 import {BUNDLE_DIR} from '../layouts/okf';
 import {CatalogManifest, writeWorkspaceLayout} from '../manifest';
@@ -83,6 +84,18 @@ export async function initOkfWorkspace(
       if (result.details) console.error(`Error: ${result.details}`);
       return 1;
     }
+    // The context set's display name and description, as `kcmd pull` sets
+    // them.
+    const pulled = await pullWorkspaceMetadata(
+      new dataplex.CatalogClient(ctx),
+      '.',
+      manifest.source,
+    );
+    if (pulled.error) {
+      console.error(`Error: ${pulled.error}`);
+      return 1;
+    }
+    if (pulled.report) console.log(pulled.report);
   } else {
     console.log(
       `Initialized OKF workspace for ${scopeName} in ${BUNDLE_DIR}/ (entry group does not exist yet; \`kcmd push\` creates it).`,

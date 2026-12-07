@@ -79,6 +79,10 @@ beforeEach(() => {
     throw new Error('a test made a network call');
   }) as any);
   passCatalogPreflight();
+  // Pull reads the entry group for the context set's display name and
+  // description; this one sets neither, so pull writes no metadata file.
+  spyOn(CatalogClient.prototype, 'getEntryGroup')
+      .mockResolvedValue({status: 200, result: {name: 'commerce_eg'}} as any);
   passGraphChecks();
   passSourceCheck();
 });
@@ -3411,7 +3415,7 @@ describe('a pull', () => {
              `by an older kcmd (first-generation aspects: semantic-model, ` +
              `semantic-entity, semantic-metric). Pull wrote nothing for it; ` +
              `push it again with the current kcmd`);
-         expect(messages(logSpy)).toContain('Wrote nothing.');
+         expect(messages(logSpy)).toContain('Wrote no model files.');
          expect(links).not.toHaveBeenCalled();
          expect(fs.existsSync(path.join('catalog', 'EntryGroups', entryGroup)))
              .toBe(false);
