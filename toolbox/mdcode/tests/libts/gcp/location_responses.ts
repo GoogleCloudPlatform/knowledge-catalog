@@ -169,6 +169,15 @@ export function entryDenied(name: string) {
   };
 }
 
+// The text Dataplex sends when its API is off in the project a call is
+// billed to. The project number 123 is made up.
+export const DATAPLEX_OFF = {
+  status: 403,
+  message: 'Cloud Dataplex API has not been used in project 123 before or it ' +
+      'is disabled. Enable it by visiting https://console.developers.google.com' +
+      '/apis/api/dataplex.googleapis.com/overview?project=123 then retry.',
+};
+
 // Knowledge Catalog's lookupEntry answer for the malformed entry `name`
 // (live in kc-looker-external, us-east4, 2026-11-04: for entry `` and `  `
 // it answered 400 INVALID_ARGUMENT; the message is the body's

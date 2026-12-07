@@ -11,7 +11,7 @@ import {CatalogClient} from '../../../src/libts/gcp/dataplex';
 import {SpannerClient} from '../../../src/libts/gcp/spanner';
 import {Entity, ProfileSpec} from '../../../src/libts/semantic/ir';
 import {sourceEntryErrors, SourceReaders} from '../../../src/libts/semantic/source_entries';
-import {entryDenied, entryInvalid, FEDERATED_CATALOG, HIVE_CATALOG, INVALID_TABLE_ID, invalidHiveId, MULTI_REGION_GCS_CATALOG, NAM22_CONFIG, NAM3_CONFIG, NAM3_INSTANCE, NOT_FOUND, NOT_ICEBERG, P, REGIONAL_CATALOG, REGIONAL_CONFIG, REGIONAL_INSTANCE, spannerDenied, US_TABLE} from '../gcp/location_responses';
+import {DATAPLEX_OFF, entryDenied, entryInvalid, FEDERATED_CATALOG, HIVE_CATALOG, INVALID_TABLE_ID, invalidHiveId, MULTI_REGION_GCS_CATALOG, NAM22_CONFIG, NAM3_CONFIG, NAM3_INSTANCE, NOT_FOUND, NOT_ICEBERG, P, REGIONAL_CATALOG, REGIONAL_CONFIG, REGIONAL_INSTANCE, spannerDenied, US_TABLE} from '../gcp/location_responses';
 
 const BIGQUERY = `bigquery.googleapis.com/projects/${P}/datasets/kcmd_demo/tables/orders`;
 const BIGLAKE = `biglake.googleapis.com/projects/${P}/catalogs/kcmd-src-biglake-57138/namespaces/sales/tables/orders`;
@@ -71,9 +71,11 @@ const ok = (result: object) => ({status: 200, result});
 
 // Readers that answer from the live responses, keyed by what each call
 // names, and record each call. A table, instance, config or catalog they do
-// not know answers 404; an entry not in `entries` answers 403, as a missing
-// entry or one in another location does. `override` replaces one answer.
-function fakeReaders(entries: string[], override: Record<string, ApiResult<any>|Error> = {}) {
+// not know answers 404; an entry not in `entries` answers `refusal`, or the
+// 403 a missing entry or one in another location gives. `override` replaces
+// one answer.
+function fakeReaders(entries: string[], override: Record<string, ApiResult<any>|Error> = {},
+                     refusal?: ApiResult<any>) {
   const calls: string[] = [];
   const answers: Record<string, ApiResult<any>> = {
     [`getTable ${P} kcmd_demo orders`]: ok(US_TABLE),
@@ -105,7 +107,7 @@ function fakeReaders(entries: string[], override: Record<string, ApiResult<any>|
   const readers: SourceReaders = {
     catalog: {
       lookupEntry: (project, location, name) =>
-          answer(`lookupEntry ${project} ${location} ${name}`, entryDenied(name)),
+          answer(`lookupEntry ${project} ${location} ${name}`, refusal ?? entryDenied(name)),
     },
     bigquery: {getTable: (p, d, t) => answer(`getTable ${p} ${d} ${t}`, NOT_FOUND)},
     biglake: {
@@ -134,16 +136,17 @@ const inline = (source: string) => model([entity('orders', source)]);
 const skips = (source: string) => ' --skip-source-check skips this lookup' +
     (source.startsWith('alloydb.') ? '.' :
          ', but a deployment that reads the table still checks the table itself.');
-// The message for a source with no entry the check could read. getTable has
+// The message for a source with no entry the check could read. `said` is
+// what Dataplex said, which comes before the flag's sentence. getTable has
 // found a BigQuery table.
-const notFound = (entity: string, profile: string, source: string, hint = '') =>
+const notFound = (entity: string, profile: string, source: string, hint = '', said = '') =>
     `entity '${entity}' in profile '${profile}': source '${source}' names no ` +
     `table Knowledge Catalog knows about. ${
         source.startsWith('bigquery.') ?
             'BigQuery has the table, but Knowledge Catalog has no entry for it ' +
                 `that you may read.${hint} Fix the access or the source.` :
             'The table may not exist, or you may not be allowed to read its ' +
-                `catalog entry.${hint} Create the table or fix the source.`}${skips(source)}`;
+                `catalog entry.${hint} Create the table or fix the source.`}${said}${skips(source)}`;
 // The start of the messages for an inline source of `entity`.
 const at = (source: string, entity = 'orders') =>
     `entity '${entity}' in profile 'default': source '${source}'`;
@@ -180,6 +183,9 @@ const INSTANCE_HINT = ' The Spanner database roles include ' +
 
 describe('sourceEntryErrors', () => {
   const CONFIG_DENIED = spannerDenied('spanner.instanceConfigs.get', NAM3_INSTANCE.config);
+  const NAM3_REPLICAS = ` Instance config '${NAM3_INSTANCE.config}' could not be read (HTTP 403), ` +
+      `so the entry was looked up in each of the instance's replica regions: ` +
+      `us-east1, us-east4, us-central1.`;
   // [label, source, the lookup that finds its entry, the reads and lookups
   // before it, hint, answers that replace the live ones, the lookups after it
   // when no location has the entry]
@@ -228,10 +234,7 @@ describe('sourceEntryErrors', () => {
      lookup('spanner', 'us-east4', SPANNER_NAM3),
      [`getInstance ${P} kcmd-src-multi`, `getInstanceConfig ${NAM3_INSTANCE.config}`,
       lookup('spanner', 'us-east1', SPANNER_NAM3)],
-     ` Instance config '${NAM3_INSTANCE.config}' could not be read (HTTP 403), ` +
-         `so the entry was looked up in each of the instance's replica regions: ` +
-         `us-east1, us-east4, us-central1.`,
-     {[`getInstanceConfig ${NAM3_INSTANCE.config}`]: CONFIG_DENIED},
+     NAM3_REPLICAS, {[`getInstanceConfig ${NAM3_INSTANCE.config}`]: CONFIG_DENIED},
      [lookup('spanner', 'us-central1', SPANNER_NAM3)]],
     // An AlloyDB entry sits in the location its source names.
     ['AlloyDB', ALLOYDB, lookup('alloydb', 'us-east4', ALLOYDB), [], ALLOYDB_HINT],
@@ -242,11 +245,15 @@ describe('sourceEntryErrors', () => {
       expect(await sourceEntryErrors(inline(source), readers)).toEqual([]);
       expect(calls).toEqual([...reads, entry]);
       // Without the entry, in any location, the source fails, once every
-      // location has been looked in.
+      // location has been looked in. Dataplex's generic denial, which each
+      // lookup gives, is left out of the message. Any other text is quoted.
       const without = fakeReaders([], override);
       expect(await sourceEntryErrors(inline(source), without.readers))
           .toEqual([notFound('orders', 'default', source, hint)]);
       expect(without.calls).toEqual([...reads, entry, ...after]);
+      const off = fakeReaders([], override, DATAPLEX_OFF);
+      expect(await sourceEntryErrors(inline(source), off.readers)).toEqual(
+          [notFound('orders', 'default', source, hint, ` Dataplex said: ${DATAPLEX_OFF.message}`)]);
     });
   }
 
@@ -262,6 +269,11 @@ describe('sourceEntryErrors', () => {
   const HIVE_MISSING = BIGLAKE_HIVE.replace(HIVE_ID, 'no_such_catalog');
   const UNAVAILABLE = {status: 503, message: 'unavailable'};
   const INVALID_HYPHEN_ID = invalidHiveId('kcmd-src-biglake-57138');
+  // A VPC Service Controls denial, whose identifier changes with each call.
+  // These identifiers are made up.
+  const vpcDenied = (id: string) => ({status: 403, message:
+      `Request is prohibited by organization's policy. vpcServiceControlsUniqueIdentifier: ${id}`});
+  const nam3Lookup = (region: string) => lookup('spanner', region, SPANNER_NAM3);
   const notIceberg = (hint?: string) =>
       failed(HIVE_AS_ICEBERG, `reading the region of catalog '${HIVE_ID}'`, NOT_ICEBERG.message, hint);
   // [label, source, the read that fails, its answer, the message, the reads
@@ -321,6 +333,14 @@ describe('sourceEntryErrors', () => {
      failed(BIGQUERY_INVALID, `reading table '${P}.kcmd_demo.orders!x'`, INVALID_TABLE_ID.message)],
     ['a lookup that answers 400', ALLOYDB, ALLOYDB_LOOKUP, ENTRY_INVALID,
      failed(ALLOYDB, 'looking up its Knowledge Catalog entry', ENTRY_INVALID.message)],
+    // Of the refusals in each location, the first that says more than
+    // Dataplex's generic denial is quoted.
+    ['lookups refused in each replica region, with the generic denial first', SPANNER_NAM3,
+     `getInstanceConfig ${NAM3_INSTANCE.config}`, CONFIG_DENIED,
+     notFound('orders', 'default', SPANNER_NAM3, NAM3_REPLICAS,
+              ` Dataplex said: ${vpcDenied('a1').message}.`),
+     {[nam3Lookup('us-east1')]: entryDenied(nam3Lookup('us-east1').split(' ')[3]),
+      [nam3Lookup('us-east4')]: vpcDenied('a1'), [nam3Lookup('us-central1')]: vpcDenied('b2')}],
     // A catalog read that a retry cannot pass is followed by a read through the
     // other kind of catalog's API. The message says how a table in that kind of
     // catalog is written only when that read finds the catalog. The Hive API

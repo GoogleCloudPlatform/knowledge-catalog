@@ -1157,18 +1157,20 @@ opens. A `[` or `{` closed by the wrong kind of bracket keeps YAML's position.
   model file's own bindings and every profile, whether or not a deployment
   uses them. A table with no entry stops the push. So does a table you can
   query but whose entry you may not read, and a table whose location push
-  cannot read. The check also refuses a profile whose BigQuery and BigLake
-  tables share no location, since BigQuery runs each query in one location
-  ([Sources](profiles.md#sources)). The model file's own bindings count as a
-  profile here. Push reads the entry of a Cloud SQL or third-party table for
-  its dialect instead, and a missing entry stops the push even with
-  `--skip-source-check`. That flag skips the source check and its location
-  rule. Each error from the check offers the flag and says what it skips. The
-  flag gets no BigQuery or Spanner deployment past a missing table. A BigQuery
-  deployment still probes each table it reads before anything is written, as
-  the next check says. A Spanner deployment still plans a query of each table
-  it reads before anything is written, in the Spanner graph check below.
-  `kcmd profiles` does not run the source check.
+  cannot read. When Dataplex refuses the entry's lookup, the error quotes
+  Dataplex's text if that text says more than its generic denial, "Permission
+  denied on resource … (or it may not exist)". The check also refuses a
+  profile whose BigQuery and BigLake tables share no location, since BigQuery
+  runs each query in one location ([Sources](profiles.md#sources)). The model
+  file's own bindings count as a profile here. Push reads the entry of a Cloud
+  SQL or third-party table for its dialect instead, and a missing entry stops
+  the push even with `--skip-source-check`. That flag skips the source check
+  and its location rule. Each error from the check offers the flag and says
+  what it skips. The flag gets no BigQuery or Spanner deployment past a
+  missing table. A BigQuery deployment still probes each table it reads before
+  anything is written, as the next check says. A Spanner deployment still
+  plans a query of each table it reads before anything is written, in the
+  Spanner graph check below. `kcmd profiles` does not run the source check.
   *(live — needs the reads listed under [Permissions](#permissions))*
 * **Every entity's source table is reachable.** For a **BigQuery-targeting**
   model, each `source` is probed with a dry-run query, so BigQuery resolves it
