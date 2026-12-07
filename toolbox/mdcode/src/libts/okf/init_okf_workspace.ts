@@ -12,7 +12,7 @@ import * as path from 'node:path';
 import * as yaml from 'yaml';
 
 import * as gcp from '../gcp';
-import {pullWorkspaceMetadata} from '../context_set';
+import {contextSetOf, loadMetadataFile, pullWorkspaceMetadata} from '../context_set';
 import * as dataplex from '../gcp/dataplex';
 import {BUNDLE_DIR} from '../layouts/okf';
 import {CatalogManifest, writeWorkspaceLayout} from '../manifest';
@@ -77,25 +77,31 @@ export async function initOkfWorkspace(
     (remoteExists && options.pull === undefined);
 
   if (shouldPull) {
+    // The metadata file is read before the bundle is pulled, so a file pull
+    // cannot update stops init before it writes anything more.
+    const metadata = loadMetadataFile('.', scopeType);
+    if (metadata.error) {
+      console.error(`Error: ${metadata.error}`);
+      return 1;
+    }
+    const catalog = new dataplex.CatalogClient(ctx);
     const snapshot = await CatalogSnapshot.fromPath('.', ctx);
-    const sync = new CatalogSync(new dataplex.CatalogClient(ctx), snapshot);
+    const sync = new CatalogSync(catalog, snapshot);
     const result = await sync.pull({dryRun: false});
     if (!result.success) {
       if (result.details) console.error(`Error: ${result.details}`);
       return 1;
     }
-    // The context set's display name and description, as `kcmd pull` sets
-    // them.
-    const pulled = await pullWorkspaceMetadata(
-      new dataplex.CatalogClient(ctx),
-      '.',
-      manifest.source,
-    );
-    if (pulled.error) {
-      console.error(`Error: ${pulled.error}`);
-      return 1;
+    // The display name and description, as `kcmd pull` sets them.
+    const ref = contextSetOf(manifest.source);
+    if (metadata.file && ref) {
+      const pulled = await pullWorkspaceMetadata(catalog, ref, metadata.file);
+      if (pulled.error) {
+        console.error(`Error: ${pulled.error}`);
+        return 1;
+      }
+      if (pulled.report) console.log(pulled.report);
     }
-    if (pulled.report) console.log(pulled.report);
   } else {
     console.log(
       `Initialized OKF workspace for ${scopeName} in ${BUNDLE_DIR}/ (entry group does not exist yet; \`kcmd push\` creates it).`,

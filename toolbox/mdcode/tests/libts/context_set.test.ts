@@ -8,7 +8,7 @@ import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
 
-import {CONTEXT_SET_FILE, contextSetOf, ENTRY_GROUP_FILE, loadMetadataFile, MAX_DESCRIPTION_LENGTH, MAX_DISPLAY_NAME_LENGTH, MetadataFile, metadataErrors, metadataFileName, metadataOfEntryGroup, metadataUpdate, pullContextSetMetadata, pullWorkspaceMetadata, pushContextSetMetadata, writeMetadataFile} from '../../src/libts/context_set';
+import {CONTEXT_SET_FILE, ContextSetMetadata, contextSetOf, describeChanged, ENTRY_GROUP_FILE, loadMetadataFile, MAX_DESCRIPTION_LENGTH, MAX_DISPLAY_NAME_LENGTH, MetadataFile, metadataErrors, metadataFileName, metadataOfEntryGroup, metadataUpdate, pullContextSetMetadata, pullWorkspaceMetadata, pushContextSetMetadata, pushWorkspaceMetadata, writeMetadataFile} from '../../src/libts/context_set';
 import {CatalogClient} from '../../src/libts/gcp/dataplex';
 
 const REF = {project: 'p', location: 'us', entryGroup: 'sales'};
@@ -53,6 +53,11 @@ function fakeCatalog(
   return {catalog: catalog as unknown as CatalogClient, updates};
 }
 
+
+// An entry-group scope's metadata file that holds `metadata`, as read.
+function fileWith(metadata: ContextSetMetadata): MetadataFile {
+  return {name: ENTRY_GROUP_FILE, path: filePath, subject: 'entry group', metadata};
+}
 
 // The entry-group scope's metadata file in the test directory, as read.
 function load(scopeType = 'entryGroup'): MetadataFile {
@@ -105,7 +110,7 @@ describe('which scopes take a metadata file, and its name', () => {
 
 describe('loading the metadata file', () => {
   test('a missing file holds no keys', () => {
-    expect(load()).toEqual({name: ENTRY_GROUP_FILE, path: filePath, metadata: {}});
+    expect(load()).toEqual(fileWith({}));
   });
 
   test('an empty file, or one with only comments, holds no keys', () => {
@@ -132,6 +137,7 @@ describe('loading the metadata file', () => {
     expect(load('context-set')).toEqual({
       name: CONTEXT_SET_FILE,
       path: path.join(dir, CONTEXT_SET_FILE),
+      subject: 'context set',
       metadata: {description: 'The combined set.'},
     });
   });
@@ -145,7 +151,7 @@ describe('loading the metadata file', () => {
   });
 
   test('a value that is not text is an error', () => {
-    fs.writeFileSync(filePath, 'displayName: 42\n');
+    fs.writeFileSync(filePath, 'displayName: [Sales]\n');
     expect(loadMetadataFile(dir, 'entryGroup'))
         .toEqual({error: 'entrygroup.yaml: \'displayName\' must be text.'});
   });
@@ -184,6 +190,41 @@ describe('loading the metadata file', () => {
   test('a BigQuery dataset scope without one has no file', () => {
     expect(loadMetadataFile(dir, 'bq-dataset')).toEqual({});
   });
+
+  test('both files present says to merge, not rename', () => {
+    fs.writeFileSync(path.join(dir, ENTRY_GROUP_FILE), 'description: d\n');
+    fs.writeFileSync(path.join(dir, CONTEXT_SET_FILE), 'displayName: S\n');
+    expect(loadMetadataFile(dir, 'context-set').error)
+        .toBe(
+            'entrygroup.yaml: a \'context-set\' scope keeps its display name ' +
+            'and description in context-set.yaml; move its values into ' +
+            'context-set.yaml and remove entrygroup.yaml.');
+  });
+
+  test('several keys the file does not take are named together', () => {
+    fs.writeFileSync(filePath, 'labels: {}\nowner: me\n');
+    expect(loadMetadataFile(dir, 'entryGroup').error)
+        .toBe(
+            'entrygroup.yaml: keys \'labels\', \'owner\' are not supported; ' +
+            'it takes only \'displayName\' and \'description\'.');
+  });
+
+  test('a number or boolean says to quote it', () => {
+    fs.writeFileSync(filePath, 'displayName: 2024\n');
+    expect(loadMetadataFile(dir, 'entryGroup').error)
+        .toBe(
+            'entrygroup.yaml: \'displayName\' must be text; write it in ' +
+            'quotes, as in displayName: "2024".');
+  });
+
+  test('YAML errors name the file and give the line', () => {
+    fs.writeFileSync(filePath, 'description: *x\n');
+    expect(loadMetadataFile(dir, 'entryGroup').error)
+        .toStartWith('entrygroup.yaml: ');
+    fs.writeFileSync(filePath, 'displayName: S\ndescription: "unclosed\n');
+    expect(loadMetadataFile(dir, 'entryGroup').error)
+        .toContain('line 2');
+  });
 });
 
 
@@ -212,8 +253,7 @@ describe('comparing with the entry group', () => {
   });
 
   test('values longer than Knowledge Catalog allows are errors', () => {
-    const file = (metadata: object) =>
-        ({name: ENTRY_GROUP_FILE, path: filePath, metadata});
+    const file = fileWith;
     expect(metadataErrors(file({
       displayName: 'n'.repeat(MAX_DISPLAY_NAME_LENGTH),
       description: 'd'.repeat(MAX_DESCRIPTION_LENGTH),
@@ -222,9 +262,9 @@ describe('comparing with the entry group', () => {
       displayName: 'n'.repeat(MAX_DISPLAY_NAME_LENGTH + 1),
       description: 'd'.repeat(MAX_DESCRIPTION_LENGTH + 1),
     }))).toEqual([
-      'entrygroup.yaml: the context set\'s display name is 257 characters ' +
+      'entrygroup.yaml: the entry group\'s display name is 257 characters ' +
           'long; Knowledge Catalog allows at most 256.',
-      'entrygroup.yaml: the context set\'s description is 1025 characters ' +
+      'entrygroup.yaml: the entry group\'s description is 1025 characters ' +
           'long; Knowledge Catalog allows at most 1024.',
     ]);
   });
@@ -235,13 +275,13 @@ describe('writing the metadata file', () => {
   test('creates a missing file with the keys in block style', () => {
     expect(writeMetadataFile(
                load(), {displayName: 'Sales', description: 'Line one\nline two'}))
-        .toEqual(['displayName', 'description']);
+        .toEqual({changed: ['displayName', 'description']});
     expect(fs.readFileSync(filePath, 'utf8'))
         .toBe('displayName: Sales\ndescription: |-\n  Line one\n  line two\n');
   });
 
   test('creates no file when there is nothing to put in it', () => {
-    expect(writeMetadataFile(load(), {})).toEqual([]);
+    expect(writeMetadataFile(load(), {})).toEqual({changed: []});
     expect(fs.existsSync(filePath)).toBe(false);
   });
 
@@ -258,7 +298,7 @@ describe('writing the metadata file', () => {
         '# The sales context set.\ndisplayName: Old   # shown in Studio\n');
     expect(writeMetadataFile(
                load(), {displayName: 'Sales', description: 'Orders.'}))
-        .toEqual(['displayName', 'description']);
+        .toEqual({changed: ['displayName', 'description']});
     const text = fs.readFileSync(filePath, 'utf8');
     expect(text).toStartWith('# The sales context set.\n');
     expect(text).toContain('# shown in Studio');
@@ -269,13 +309,13 @@ describe('writing the metadata file', () => {
   test('removes a key the entry group does not set', () => {
     fs.writeFileSync(filePath, 'displayName: Sales\ndescription: old\n');
     expect(writeMetadataFile(load(), {displayName: 'Sales'}))
-        .toEqual(['description']);
+        .toEqual({changed: ['description']});
     expect(fs.readFileSync(filePath, 'utf8')).toBe('displayName: Sales\n');
   });
 
   test('removing the last key leaves only the file\'s comments', () => {
     fs.writeFileSync(filePath, '# Owned by sales.\r\ndescription: old\r\n');
-    expect(writeMetadataFile(load(), {})).toEqual(['description']);
+    expect(writeMetadataFile(load(), {})).toEqual({changed: ['description']});
     expect(fs.readFileSync(filePath, 'utf8')).toBe('# Owned by sales.\r\n');
     expect(load().metadata).toEqual({});
   });
@@ -283,7 +323,7 @@ describe('writing the metadata file', () => {
   test('leaves the file untouched when nothing changes', () => {
     const text = 'description:   "same"   # quoted\n';
     fs.writeFileSync(filePath, text);
-    expect(writeMetadataFile(load(), {description: 'same'})).toEqual([]);
+    expect(writeMetadataFile(load(), {description: 'same'})).toEqual({changed: []});
     expect(fs.readFileSync(filePath, 'utf8')).toBe(text);
   });
 
@@ -307,8 +347,15 @@ describe('writing the metadata file', () => {
   test('an empty value is kept while the entry group sets none', () => {
     const text = 'description: ""\n';
     fs.writeFileSync(filePath, text);
-    expect(writeMetadataFile(load(), {})).toEqual([]);
+    expect(writeMetadataFile(load(), {})).toEqual({changed: []});
     expect(fs.readFileSync(filePath, 'utf8')).toBe(text);
+  });
+
+  test('an empty value is kept when the other key changes', () => {
+    fs.writeFileSync(filePath, 'displayName: Old\ndescription: ""\n');
+    expect(writeMetadataFile(load(), {displayName: 'New'}))
+        .toEqual({changed: ['displayName']});
+    expect(load().metadata).toEqual({displayName: 'New', description: ''});
   });
 
   test('keeps a multi-line description', () => {
@@ -316,6 +363,34 @@ describe('writing the metadata file', () => {
     const description = 'Semantic model `sales`:\norders and refunds.';
     writeMetadataFile(load(), {displayName: 'Sales', description});
     expect(load().metadata).toEqual({displayName: 'Sales', description});
+  });
+
+  test('a file holding an empty document keeps its comments, not the document',
+       () => {
+         fs.writeFileSync(filePath, '# Sales.\n~\n');
+         writeMetadataFile(load(), {description: 'Orders.'});
+         expect(fs.readFileSync(filePath, 'utf8'))
+             .toBe('# Sales.\ndescription: Orders.\n');
+         fs.writeFileSync(filePath, '# Sales.\n...\n');
+         writeMetadataFile(load(), {description: 'Orders.'});
+         expect(fs.readFileSync(filePath, 'utf8'))
+             .toBe('# Sales.\ndescription: Orders.\n');
+       });
+
+  test('a new file reads back every value as written', () => {
+    const values = {displayName: 'Sales', description: ' \n'};
+    expect(writeMetadataFile(load(), values))
+        .toEqual({changed: ['displayName', 'description']});
+    expect(load().metadata).toEqual(values);
+  });
+
+  test('a comment-only CRLF file keeps CRLF for the keys it adds', () => {
+    fs.writeFileSync(filePath, '# Sales.\r\n');
+    writeMetadataFile(load(), {displayName: 'Sales', description: 'a\nb'});
+    const text = fs.readFileSync(filePath, 'utf8');
+    expect(text).toStartWith('# Sales.\r\n');
+    expect(text.replace(/\r\n/g, '')).not.toContain('\n');
+    expect(load().metadata).toEqual({displayName: 'Sales', description: 'a\nb'});
   });
 });
 
@@ -343,7 +418,7 @@ describe('pullContextSetMetadata', () => {
     const {catalog} = fakeCatalog(undefined, {getStatus: 403});
     expect(await pullContextSetMetadata(catalog, REF, load())).toEqual({
       changed: [],
-      error: 'reading context set \'p.us.sales\': denied',
+      error: 'reading entry group \'p.us.sales\': denied',
     });
     expect(fs.existsSync(filePath)).toBe(false);
   });
@@ -351,11 +426,9 @@ describe('pullContextSetMetadata', () => {
 
 
 describe('pullWorkspaceMetadata', () => {
-  const source = (type: string) => ({type, name: 'p.us.sales'}) as any;
-
   test('reports what it wrote, naming the file', async () => {
     const {catalog} = fakeCatalog({name: 'n', description: 'Orders.'});
-    expect(await pullWorkspaceMetadata(catalog, dir, source('context-set')))
+    expect(await pullWorkspaceMetadata(catalog, REF, load('context-set')))
         .toEqual({
           report: 'Updated the context set\'s description in context-set.yaml.',
         });
@@ -365,28 +438,23 @@ describe('pullWorkspaceMetadata', () => {
 
   test('a dry run says what it would write', async () => {
     const {catalog} = fakeCatalog({name: 'n', displayName: 'Sales'});
-    expect(await pullWorkspaceMetadata(
-               catalog, dir, source('entryGroup'), {dryRun: true}))
+    expect(await pullWorkspaceMetadata(catalog, REF, load(), {dryRun: true}))
         .toEqual({
-          report: 'Would update the context set\'s display name in ' +
+          report: 'Would update the entry group\'s display name in ' +
               'entrygroup.yaml.',
         });
     expect(fs.existsSync(filePath)).toBe(false);
   });
 
-  test('a file it cannot read stops it before any call', async () => {
-    fs.writeFileSync(filePath, 'labels: {}\n');
-    const {catalog} = fakeCatalog(undefined, {getStatus: 500});
-    expect((await pullWorkspaceMetadata(catalog, dir, source('entryGroup')))
-               .error)
-        .toStartWith('entrygroup.yaml: key \'labels\' is not supported');
+  test('nothing to change reports nothing', async () => {
+    const {catalog} = fakeCatalog({name: 'n'});
+    expect(await pullWorkspaceMetadata(catalog, REF, load())).toEqual({});
   });
 
-  test('a BigQuery dataset scope has nothing to pull', async () => {
-    const {catalog} = fakeCatalog(undefined, {getStatus: 500});
-    expect(await pullWorkspaceMetadata(
-               catalog, dir, {type: 'bq-dataset', name: 'p.d'} as any))
-        .toEqual({});
+  test('a failed read is its error', async () => {
+    const {catalog} = fakeCatalog(undefined, {getStatus: 403});
+    expect(await pullWorkspaceMetadata(catalog, REF, load()))
+        .toEqual({error: 'reading entry group \'p.us.sales\': denied'});
   });
 });
 
@@ -396,7 +464,7 @@ describe('pushContextSetMetadata', () => {
     const {catalog, updates} =
         fakeCatalog({name: 'n', displayName: 'Sales', description: 'old'});
     expect(await pushContextSetMetadata(
-               catalog, REF, {displayName: 'Sales', description: 'new'}))
+               catalog, REF, fileWith({displayName: 'Sales', description: 'new'})))
         .toEqual({changed: ['description']});
     expect(updates).toEqual(
         [{patch: {description: 'new'}, mask: ['description']}]);
@@ -404,9 +472,10 @@ describe('pushContextSetMetadata', () => {
 
   test('no keys, or no difference, calls nothing to update', async () => {
     const {catalog, updates} = fakeCatalog({name: 'n', description: 'same'});
-    expect(await pushContextSetMetadata(catalog, REF, {}))
+    expect(await pushContextSetMetadata(catalog, REF, fileWith({})))
         .toEqual({changed: []});
-    expect(await pushContextSetMetadata(catalog, REF, {description: 'same'}))
+    expect(await pushContextSetMetadata(
+               catalog, REF, fileWith({description: 'same'})))
         .toEqual({changed: []});
     expect(updates).toEqual([]);
   });
@@ -414,24 +483,67 @@ describe('pushContextSetMetadata', () => {
   test('validate-only reports the change and writes nothing', async () => {
     const {catalog, updates} = fakeCatalog({name: 'n'});
     expect(await pushContextSetMetadata(
-               catalog, REF, {displayName: 'Sales'}, {validateOnly: true}))
+               catalog, REF, fileWith({displayName: 'Sales'}),
+               {validateOnly: true}))
         .toEqual({changed: ['displayName']});
     expect(updates).toEqual([]);
   });
 
-  test('a refused update and a failed operation are errors', async () => {
-    const refused =
-        fakeCatalog({name: 'n'}, {updateStatus: 403}).catalog;
-    expect(await pushContextSetMetadata(refused, REF, {description: 'd'}))
-        .toEqual({
-          changed: [],
-          error: 'updating context set \'p.us.sales\': permission denied',
-        });
-    const failed = fakeCatalog({name: 'n'}, {opError: 'boom'}).catalog;
-    expect(await pushContextSetMetadata(failed, REF, {description: 'd'}))
-        .toEqual({
-          changed: [],
-          error: 'updating context set \'p.us.sales\': boom',
-        });
+  test('a failed read, a refused update and a failed operation are errors',
+       async () => {
+         const unread = fakeCatalog(undefined, {getStatus: 404}).catalog;
+         expect(await pushContextSetMetadata(
+                    unread, REF, fileWith({description: 'd'})))
+             .toEqual({
+               changed: [],
+               error: 'reading entry group \'p.us.sales\': denied',
+             });
+         const refused = fakeCatalog({name: 'n'}, {updateStatus: 403}).catalog;
+         expect(await pushContextSetMetadata(
+                    refused, REF, fileWith({description: 'd'})))
+             .toEqual({
+               changed: [],
+               error: 'updating entry group \'p.us.sales\': permission denied',
+             });
+         const failed = fakeCatalog({name: 'n'}, {opError: 'boom'}).catalog;
+         expect(await pushContextSetMetadata(
+                    failed, REF, fileWith({description: 'd'})))
+             .toEqual({
+               changed: [],
+               error: 'updating entry group \'p.us.sales\': boom',
+             });
+       });
+
+  test('a status with no message gives the HTTP status', async () => {
+    const catalog = {
+      async getEntryGroup() {
+        return {status: 502};
+      },
+    } as unknown as CatalogClient;
+    expect((await pushContextSetMetadata(
+                catalog, REF, fileWith({description: 'd'})))
+               .error)
+        .toBe('reading entry group \'p.us.sales\': HTTP 502');
   });
+});
+
+
+describe('pushWorkspaceMetadata', () => {
+  test('says what it updated, or would update', async () => {
+    const {catalog} = fakeCatalog({name: 'n'});
+    expect(await pushWorkspaceMetadata(
+               catalog, REF, fileWith({displayName: 'S', description: 'd'})))
+        .toEqual({
+          report: 'Updated the entry group\'s display name and description.',
+        });
+    expect(await pushWorkspaceMetadata(
+               catalog, REF, fileWith({displayName: 'S'}), {validateOnly: true}))
+        .toEqual({report: 'Would update the entry group\'s display name.'});
+  });
+
+  test('describeChanged names the context set in a context-set workspace',
+       () => {
+         expect(describeChanged(load('context-set'), ['description']))
+             .toBe('the context set\'s description');
+       });
 });

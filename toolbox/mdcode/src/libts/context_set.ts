@@ -30,6 +30,7 @@ import * as z from 'zod';
 
 import * as api from './gcp/api';
 import * as dataplex from './gcp/dataplex';
+import {documentValue, yamlErrorMessage} from './semantic/yaml_options';
 import {linkNodes, parseForUpdate, updateText} from './semantic/yaml_update';
 import {CatalogSource, ENTRY_GROUP_SCOPES, entryGroupCoordinates, EntryGroupCoordinates, Sources} from './source';
 
@@ -72,6 +73,9 @@ export interface MetadataFile {
   // The file's name, which messages give.
   name: string;
   path: string;
+  // What messages call the entry group: 'context set' in a context-set
+  // workspace, 'entry group' in the others, whose group may be either.
+  subject: string;
   // The keys it holds; none when the file does not exist.
   metadata: ContextSetMetadata;
 }
@@ -111,25 +115,36 @@ export function metadataFileName(scopeType: string): string|undefined {
 export function loadMetadataFile(basePath: string, scopeType: string):
     {file?: MetadataFile; error?: string} {
   const name = metadataFileName(scopeType);
-  const stray = METADATA_FILES.find(
-      other => other !== name && fs.existsSync(path.join(basePath, other)));
-  if (stray) {
-    return {
-      error: name ?
-          `${stray}: a '${scopeType}' scope keeps its display name and ` +
-              `description in ${name}; rename ${stray} to ${name}.` :
-          `${stray}: a '${scopeType}' scope has no entry group, so it takes ` +
-              `no display name or description; remove ${stray}.`,
-    };
-  }
+  const exists = (file: string) => fs.existsSync(path.join(basePath, file));
+  const stray = METADATA_FILES.find(other => other !== name && exists(other));
+  if (stray) return {error: strayFileError(stray, scopeType, name, exists)};
   if (!name) return {};
   const filePath = path.join(basePath, name);
-  if (!fs.existsSync(filePath)) {
-    return {file: {name, path: filePath, metadata: {}}};
+  const subject = name === CONTEXT_SET_FILE ? 'context set' : 'entry group';
+  if (!exists(name)) {
+    return {file: {name, path: filePath, subject, metadata: {}}};
   }
   const parsed = parseMetadata(name, fs.readFileSync(filePath, 'utf8'));
   if ('error' in parsed) return {error: parsed.error};
-  return {file: {name, path: filePath, metadata: parsed.metadata}};
+  return {file: {name, path: filePath, subject, metadata: parsed.metadata}};
+}
+
+
+// The error for the metadata file `stray`, which a scope of type `scopeType`
+// would ignore: it takes `name`, or none. Renaming `stray` would overwrite a
+// `name` that `exists`, so the message then says to merge the two.
+function strayFileError(
+    stray: string, scopeType: string, name: string|undefined,
+    exists: (file: string) => boolean): string {
+  if (!name) {
+    return `${stray}: a '${scopeType}' scope has no entry group, so it takes ` +
+        `no display name or description; remove ${stray}.`;
+  }
+  const fix = exists(name) ?
+      `move its values into ${name} and remove ${stray}` :
+      `rename ${stray} to ${name}`;
+  return `${stray}: a '${scopeType}' scope keeps its display name and ` +
+      `description in ${name}; ${fix}.`;
 }
 
 
@@ -137,12 +152,14 @@ export function loadMetadataFile(basePath: string, scopeType: string):
 // metadata file.
 function parseMetadata(name: string, text: string):
     {metadata: ContextSetMetadata}|{error: string} {
-  const document = yaml.parseDocument(text);
-  if (document.errors.length) {
-    return {error: `${name}: ${document.errors[0].message}`};
+  let value: unknown;
+  try {
+    value = documentValue(text);
+  } catch (err: any) {
+    return {error: `${name}: ${yamlErrorMessage(err, text)}`};
   }
   // An empty file, or one with only comments, holds no keys.
-  const value = document.toJS() ?? {};
+  value ??= {};
   const result = metadataSchema.safeParse(value);
   if (!result.success) {
     return {error: `${name}: ${describeIssue(result.error.issues[0], value)}`};
@@ -168,7 +185,13 @@ function describeIssue(issue: z.core.$ZodIssue, value: unknown): string {
     return `${issue.keys.length > 1 ? 'keys' : 'key'} ${keys} ${
         issue.keys.length > 1 ? 'are' : 'is'} not supported; ${takes}.`;
   }
-  return `'${issue.path.join('.')}' must be text.`;
+  const key = String(issue.path[0]);
+  const given = (value as Record<string, unknown>)[key];
+  // YAML reads an unquoted 2024 or true as a number or a boolean.
+  const quote = typeof given === 'number' || typeof given === 'boolean' ?
+      `; write it in quotes, as in ${key}: "${String(given)}"` :
+      '';
+  return `'${key}' must be text${quote}.`;
 }
 
 
@@ -193,7 +216,7 @@ export function metadataErrors(file: MetadataFile): string[] {
     const value = file.metadata[key];
     if (value !== undefined && value.length > LIMITS[key]) {
       errors.push(
-          `${file.name}: the context set's ${LABELS[key]} is ${
+          `${file.name}: the ${file.subject}'s ${LABELS[key]} is ${
               value.length} characters long; Knowledge Catalog allows at ` +
           `most ${LIMITS[key]}.`);
     }
@@ -227,15 +250,23 @@ function changedKeys(file: MetadataFile, metadata: ContextSetMetadata):
 }
 
 
-// Sets the keys of the metadata file `file` to `metadata`, keeping every
-// comment and the rest of the text as written. A key `metadata` does not hold
-// is removed. A file that does not exist is created when `metadata` holds a
-// value. Returns the keys that changed; the file is left untouched when none
-// did.
+// Sets the keys of the metadata file `file` to the entry group's values
+// `remote`, keeping every comment and the rest of the text as written. A key
+// `remote` does not hold is removed, unless the file holds it empty. A file
+// that does not exist is created when there is a value to put in it. Returns
+// the keys that changed; the file is left untouched when none did.
 export function writeMetadataFile(
-    file: MetadataFile, metadata: ContextSetMetadata): MetadataKey[] {
+    file: MetadataFile, remote: ContextSetMetadata): MetadataSyncResult {
+  // An empty value the file holds stays while the entry group sets none, so
+  // the next push still clears a value set elsewhere in the meantime.
+  const metadata: ContextSetMetadata = {...remote};
+  for (const key of METADATA_KEYS) {
+    if (file.metadata[key] === '' && remote[key] === undefined) {
+      metadata[key] = '';
+    }
+  }
   const changed = changedKeys(file, metadata);
-  if (!changed.length) return [];
+  if (!changed.length) return {changed};
   const original =
       fs.existsSync(file.path) ? fs.readFileSync(file.path, 'utf8') : '';
   // A byte order mark stays outside the text yaml_update edits, which would
@@ -247,15 +278,29 @@ export function writeMetadataFile(
     const value = metadata[key];
     if (value !== undefined) values[key] = value;
   }
-  fs.writeFileSync(file.path, bom + updatedText(body, values), 'utf8');
-  return changed;
+  const text = updatedText(body, values);
+  // The text must read back as the values it was written for; a file that
+  // would not is left as it is.
+  const reread = parseMetadata(file.name, text);
+  if ('error' in reread ||
+      METADATA_KEYS.some(k => reread.metadata[k] !== values[k])) {
+    return {
+      changed: [],
+      error: `${file.name}: could not write the ${file.subject}'s ${
+          changed.map(k => LABELS[k]).join(' and ')} so that the file reads ` +
+          `back the same; set ${changed.length > 1 ? 'them' : 'it'} by hand.`,
+    };
+  }
+  fs.writeFileSync(file.path, bom + text, 'utf8');
+  return {changed};
 }
 
 
-// `text` with its keys set to `values`. A file that holds no mapping yet
-// (none, or only comments) keeps its comments and gets the keys in block
-// style below them; yaml_update would write an empty document's keys in flow
-// style.
+// `text` with its keys set to `values`, in the file's line endings. A file
+// that holds no mapping yet (none, only comments, or an empty document such
+// as `~`) keeps its comment lines, and gets the keys as yaml_update writes
+// them into a mapping: it is seeded with the first key, empty, since
+// yaml_update would write an empty document's keys in flow style.
 function updatedText(text: string, values: Record<string, string>): string {
   const {document, text: normalized} = parseForUpdate(text);
   if (yaml.isMap(document.contents)) {
@@ -269,15 +314,27 @@ function updatedText(text: string, values: Record<string, string>): string {
         root[key] = values[key];
       }
     }
-    // With no key left, the file keeps only its own comment lines, rather
-    // than an empty `{}` mapping.
-    if (!Object.keys(root).length) {
-      return text.split(/(?<=\n)/).filter(l => /^\s*(#|$)/.test(l)).join('');
-    }
+    // With no key left, the file keeps only its comment lines, rather than
+    // an empty `{}` mapping.
+    if (!Object.keys(root).length) return commentLines(text);
     return updateText(normalized, document, root, links);
   }
-  const head = text && !text.endsWith('\n') ? `${text}\n` : text;
-  return Object.keys(values).length ? head + yaml.stringify(values) : head;
+  // A file with no mapping holds no keys, so `values` holds the ones that
+  // changed: at least one.
+  const first = Object.keys(values)[0];
+  const eol = text.includes('\r\n') ? '\r\n' : '\n';
+  return updatedText(`${commentLines(text)}${first}:${eol}`, values);
+}
+
+
+// The comment and blank lines of `text`, each ending in a line break.
+function commentLines(text: string): string {
+  const eol = text.includes('\r\n') ? '\r\n' : '\n';
+  return text.split(/\r?\n/)
+      .filter((line, i, all) => /^\s*(#|$)/.test(line) &&
+                  !(i === all.length - 1 && line === ''))
+      .map(line => line + eol)
+      .join('');
 }
 
 
@@ -307,50 +364,30 @@ export async function pullContextSetMetadata(
   if (res.status !== 200) {
     return {
       changed: [],
-      error: `reading context set '${nameOf(ref)}': ${failure(res)}`,
+      error: `reading ${file.subject} '${nameOf(ref)}': ${failure(res)}`,
     };
   }
   const remote = metadataOfEntryGroup(res.result);
   if (options.dryRun) return {changed: changedKeys(file, remote)};
-  return {changed: writeMetadataFile(file, remote)};
+  return writeMetadataFile(file, remote);
 }
 
 
-// Sets the metadata file of the workspace at `basePath`, whose scope is
-// `source`, from the entry group `source` is backed by, as `kcmd pull` does.
-// Returns the line to print, if any: what changed (or, on a dry run, would
-// change). A scope with no entry group has nothing to pull.
-export async function pullWorkspaceMetadata(
-    catalog: dataplex.CatalogClient, basePath: string, source: CatalogSource,
-    options: {dryRun?: boolean} = {}): Promise<{report?: string; error?: string}> {
-  const {file, error} = loadMetadataFile(basePath, source.type);
-  if (error) return {error};
-  const ref = contextSetOf(source);
-  if (!file || !ref) return {};
-  const pulled = await pullContextSetMetadata(catalog, ref, file, options);
-  if (pulled.error) return {error: pulled.error};
-  if (!pulled.changed.length) return {};
-  return {
-    report: `${options.dryRun ? 'Would update' : 'Updated'} ${
-        describeChanged(pulled.changed)} in ${file.name}.`,
-  };
-}
-
-
-// Writes the keys `local` holds to the entry group `ref` names, when they
-// differ from it, and waits for the update to finish. Under `validateOnly`
-// nothing is written, and `changed` lists the keys a push would change.
+// Writes the keys the metadata file `file` holds to the entry group `ref`
+// names, when they differ from it, and waits for the update to finish. Under
+// `validateOnly` nothing is written, and `changed` lists the keys a push
+// would change.
 export async function pushContextSetMetadata(
-    catalog: dataplex.CatalogClient, ref: EntryGroupRef,
-    local: ContextSetMetadata,
+    catalog: dataplex.CatalogClient, ref: EntryGroupRef, file: MetadataFile,
     options: {validateOnly?: boolean} = {}): Promise<MetadataSyncResult> {
+  const local = file.metadata;
   if (!METADATA_KEYS.some(k => local[k] !== undefined)) return {changed: []};
   const res =
       await catalog.getEntryGroup(ref.project, ref.location, ref.entryGroup);
   if (res.status !== 200) {
     return {
       changed: [],
-      error: `reading context set '${nameOf(ref)}': ${failure(res)}`,
+      error: `reading ${file.subject} '${nameOf(ref)}': ${failure(res)}`,
     };
   }
   const update = metadataUpdate(local, metadataOfEntryGroup(res.result));
@@ -359,23 +396,60 @@ export async function pushContextSetMetadata(
   const patched = await catalog.updateEntryGroup(
       ref.project, ref.location, ref.entryGroup, update.patch,
       update.updateMask);
+  const updating = `updating ${file.subject} '${nameOf(ref)}'`;
   if (patched.status !== 200) {
-    return {
-      changed: [],
-      error: `updating context set '${nameOf(ref)}': ${failure(patched)}`,
-    };
+    return {changed: [], error: `${updating}: ${failure(patched)}`};
   }
-  const opError = await catalog.awaitOperation(
-      patched.result, `updating context set '${nameOf(ref)}'`);
+  const opError = await catalog.awaitOperation(patched.result, updating);
   if (opError) return {changed: [], error: opError};
   return {changed: update.updateMask};
 }
 
 
-// A one-line report of `changed`, such as "the context set's display name and
-// description", for the commands to print.
-export function describeChanged(changed: MetadataKey[]): string {
-  return `the context set's ${changed.map(k => LABELS[k]).join(' and ')}`;
+// A sync's line to print, if any, or its error.
+export interface MetadataReport {
+  report?: string;
+  error?: string;
+}
+
+
+// Sets the metadata file `file` from the entry group `ref` names, as `kcmd
+// pull` does, and says what changed (or, on a dry run, would change).
+export async function pullWorkspaceMetadata(
+    catalog: dataplex.CatalogClient, ref: EntryGroupRef, file: MetadataFile,
+    options: {dryRun?: boolean} = {}): Promise<MetadataReport> {
+  const {changed, error} =
+      await pullContextSetMetadata(catalog, ref, file, options);
+  if (error) return {error};
+  if (!changed.length) return {};
+  return {
+    report: `${options.dryRun ? 'Would update' : 'Updated'} ${
+        describeChanged(file, changed)} in ${file.name}.`,
+  };
+}
+
+
+// Writes the metadata file `file` to the entry group `ref` names, as `kcmd
+// push` does, and says what changed (or, under `validateOnly`, would change).
+export async function pushWorkspaceMetadata(
+    catalog: dataplex.CatalogClient, ref: EntryGroupRef, file: MetadataFile,
+    options: {validateOnly?: boolean} = {}): Promise<MetadataReport> {
+  const {changed, error} =
+      await pushContextSetMetadata(catalog, ref, file, options);
+  if (error) return {error};
+  if (!changed.length) return {};
+  return {
+    report: `${options.validateOnly ? 'Would update' : 'Updated'} ${
+        describeChanged(file, changed)}.`,
+  };
+}
+
+
+// A one-line report of `changed`, such as "the entry group's display name and
+// description".
+export function describeChanged(
+    file: MetadataFile, changed: MetadataKey[]): string {
+  return `the ${file.subject}'s ${changed.map(k => LABELS[k]).join(' and ')}`;
 }
 
 

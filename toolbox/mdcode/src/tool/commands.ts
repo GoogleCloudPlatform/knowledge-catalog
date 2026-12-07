@@ -6,7 +6,7 @@ import * as path from 'node:path';
 import * as yaml from 'yaml';
 
 import * as kcmd from '../libts';
-import {ContextSetMetadata, contextSetOf, describeChanged, EntryGroupRef, loadMetadataFile, MetadataFile, metadataErrors, pullWorkspaceMetadata, pushContextSetMetadata} from '../libts/context_set';
+import {contextSetOf, EntryGroupRef, loadMetadataFile, MetadataFile, MetadataReport, metadataErrors, pullWorkspaceMetadata, pushWorkspaceMetadata} from '../libts/context_set';
 import {BigLakeClient} from '../libts/gcp/biglake';
 import {BigQueryClient} from '../libts/gcp/bigquery';
 import * as context from '../libts/gcp/context';
@@ -65,15 +65,6 @@ function okfSelected(options: {format?: string}): boolean {
 // push may create the entry group.
 function okfWorkspace(): boolean {
   return readWorkspaceLayout('catalog.yaml') === OKF_FORMAT;
-}
-
-// The type of the scope the catalog.yaml at `file` names, such as
-// `entryGroup`, read before anything resolves the scope. Empty when it names
-// no single scope.
-function manifestScopeType(file: string): string {
-  const scope = yaml.parse(fs.readFileSync(file, 'utf8'))?.scope;
-  if (typeof scope !== 'string' || !scope.includes('.')) return '';
-  return scope.slice(0, scope.indexOf('.'));
 }
 
 export interface InitOptions {
@@ -352,6 +343,13 @@ export async function pull(options: PullOptions = {}): Promise<number> {
 
   const ctx = context.ApiContext.default();
   const snapshot = await kcmd.CatalogSnapshot.fromPath('.', ctx);
+  // The metadata file is read before anything is written, so a file pull
+  // cannot update stops it before the entries are pulled, as it stops push.
+  const metadata =
+      loadMetadataFile(snapshot.basePath || '.', snapshot.manifest.source.type);
+  if (metadata.error) return printErrors(metadata.error);
+  const pullMetadata = () =>
+      pullContextSet(ctx, snapshot, metadata.file, options);
 
   if (snapshot.layout instanceof OkfLayout) {
     const catalog = new dataplex.CatalogClient(ctx);
@@ -363,13 +361,13 @@ export async function pull(options: PullOptions = {}): Promise<number> {
     if (!result.success) {
       throw new Error(result.details || 'Error pulling OKF bundle');
     }
-    return await pullContextSet(ctx, snapshot, options);
+    return await pullMetadata();
   }
 
   if (snapshot.manifest.source.type === Sources.SEMANTIC_MODEL) {
     const code = await pullSemanticModel(ctx, snapshot, options);
     if (code !== 0) return code;
-    return await pullContextSet(ctx, snapshot, options);
+    return await pullMetadata();
   }
 
   if (snapshot.manifest.source.type === Sources.CONTEXT_SET) {
@@ -386,7 +384,7 @@ export async function pull(options: PullOptions = {}): Promise<number> {
     if (!result.success) {
       throw new Error(result.details || 'Error pulling OKF bundle');
     }
-    return await pullContextSet(ctx, snapshot, options);
+    return await pullMetadata();
   }
 
   const catalog = new dataplex.CatalogClient(ctx);
@@ -402,7 +400,7 @@ export async function pull(options: PullOptions = {}): Promise<number> {
 
   if (result.success) {
     if (!options.dryRun) console.log('Successfully updated local snapshot.');
-    return await pullContextSet(ctx, snapshot, options);
+    return await pullMetadata();
   } else {
     console.error('Error pulling catalog entries:', result.details);
     return 1;
@@ -734,22 +732,32 @@ function okfRoot(
   return {overview, untypedIndex: untyped ? frontmatter : undefined};
 }
 
-// A warning for each display name or description an untyped `bundle/index.md`
-// gives that the metadata file `file` does not: before that file held them,
-// OKF push took them from there.
-function okfRootMetadataWarnings(
+// A warning for each display name or description that OKF push took from
+// elsewhere before the metadata file `file` held them, and that `file` does
+// not hold: `displayName` and `description` in catalog.yaml (`manifest`, as
+// parsed), and an untyped `bundle/index.md`'s `title` and `description`
+// (`frontmatter`).
+function okfMetadataWarnings(
+  manifest: Record<string, unknown>,
   frontmatter: Record<string, unknown>,
   file: MetadataFile,
 ): string[] {
+  const labels = {displayName: 'display name', description: 'description'};
+  const sources = [
+    {where: 'catalog.yaml', fields: manifest, title: 'displayName'},
+    {where: 'bundle/index.md', fields: frontmatter, title: 'title'},
+  ];
   const warnings: string[] = [];
-  const keys = [['title', 'displayName', 'display name'],
-                ['description', 'description', 'description']] as const;
-  for (const [field, key, label] of keys) {
-    if (file.metadata[key] === undefined &&
-        typeof frontmatter[field] === 'string') {
+  for (const {where, fields, title} of sources) {
+    for (const key of ['displayName', 'description'] as const) {
+      const field = key === 'displayName' ? title : key;
+      if (file.metadata[key] !== undefined ||
+          typeof fields[field] !== 'string') {
+        continue;
+      }
       warnings.push(
-          `bundle/index.md's '${field}' no longer sets the context set's ` +
-          `${label}; add '${key}:' to ${file.name}, or run kcmd pull.`);
+          `${where}'s '${field}' no longer sets the ${file.subject}'s ${
+              labels[key]}; add '${key}:' to ${file.name}, or run kcmd pull.`);
     }
   }
   return warnings;
@@ -893,16 +901,13 @@ export async function push(options: PushOptions): Promise<number> {
   const ctx = context.ApiContext.default();
 
   if (okf) {
-    // An OKF workspace's scope (entryGroup or kb) is backed by an entry group,
-    // so it has a metadata file, whether or not the group exists yet.
-    const loaded = loadMetadataFile('.', manifestScopeType('catalog.yaml'));
-    if (loaded.error || !loaded.file) {
-      return printErrors(
-          loaded.error ??
-          `catalog.yaml: an OKF workspace's scope must be an '${
-              Sources.ENTRYGROUP}' or '${Sources.KB}' scope.`);
-    }
-    const metadataFile = loaded.file;
+    // The OKF layout applies only to entryGroup and kb scopes, which both
+    // take entrygroup.yaml, whether or not the group exists yet. A
+    // catalog.yaml that does not load is reported by the snapshot load below.
+    const loaded = loadMetadataFile(
+        '.', kcmd.serviceScopeType('catalog.yaml') ?? Sources.ENTRYGROUP);
+    if (loaded.error) return printErrors(loaded.error);
+    const metadataFile = loaded.file!;
     const contextSetErrors = metadataErrors(metadataFile);
     if (contextSetErrors.length) return printErrors(...contextSetErrors);
     const contextSet = metadataFile.metadata;
@@ -960,7 +965,9 @@ export async function push(options: PushOptions): Promise<number> {
     );
     const root = okfRoot(snapshot.basePath || '.', project, location, groupId);
     const overviewContent = root.overview;
-    for (const w of okfRootMetadataWarnings(root.untypedIndex ?? {}, metadataFile)) {
+    const manifest = yaml.parse(fs.readFileSync('catalog.yaml', 'utf8'));
+    for (const w of okfMetadataWarnings(
+             manifest ?? {}, root.untypedIndex ?? {}, metadataFile)) {
       console.warn(`Warning: ${w}`);
     }
     const catalog = new dataplex.CatalogClient(ctx);
@@ -976,15 +983,6 @@ export async function push(options: PushOptions): Promise<number> {
       return 1;
     }
 
-    // A context set this push created took the metadata file's display name
-    // and description in the create; one --validate-only leaves uncreated has
-    // none to compare with.
-    if (!createdEg && !pendingEg) {
-      const code = await pushContextSet(
-        ctx, {project, location, entryGroup: groupId}, contextSet, options);
-      if (code !== 0) return code;
-    }
-
     if (!options.validateOnly && overviewContent) {
       const ov = await publishContextSetOverview(
           catalog, ctx, project, location, groupId, overviewContent,
@@ -996,7 +994,14 @@ export async function push(options: PushOptions): Promise<number> {
             `(last status: ${ov.lastStatus ?? 'unknown'}).`);
       }
     }
-    return 0;
+
+    // Last, as in the other layouts, so a refused update leaves the bundle and
+    // its overview written. A context set this push created took the
+    // metadata file's display name and description in the create; one
+    // --validate-only leaves uncreated has none to compare with.
+    if (createdEg || pendingEg) return 0;
+    return await pushContextSet(
+        ctx, {project, location, entryGroup: groupId}, metadataFile, options);
   }
 
   const snapshot = await kcmd.CatalogSnapshot.fromPath('.', ctx);
@@ -1051,7 +1056,7 @@ export async function push(options: PushOptions): Promise<number> {
         }
       }
       return await pushContextSet(
-          ctx, contextSetOf(source)!, contextSet.metadata, options);
+          ctx, contextSetOf(source)!, contextSet, options);
     };
     // In a context-set workspace that has no model YAML (unless --deployment
     // was explicitly requested), skip the semantic-model push leg and proceed
@@ -1106,8 +1111,7 @@ export async function push(options: PushOptions): Promise<number> {
   if (result.success) {
     const ref = contextSetOf(snapshot.manifest.source);
     if (ref && loaded.file) {
-      const code =
-          await pushContextSet(ctx, ref, loaded.file.metadata, options);
+      const code = await pushContextSet(ctx, ref, loaded.file, options);
       if (code !== 0) return code;
     }
     console.log(
@@ -1253,9 +1257,14 @@ async function pushInTwoPhases(
     const planned = preflight.prepared ?
         await kc.planKnowledgeCatalog(preflight.prepared, ctx, kcOptions) :
         preflight.result!;
+    // A failed plan stops here, and the plan's lines print before anything
+    // the final steps report; the summary line is last.
+    const plannedCode = reportCatalogDetails(planned, options);
+    if (plannedCode !== 0) return plannedCode;
     const finished = await finish();
     if (finished !== 0) return finished;
-    return reportCatalogResult(planned, options);
+    console.log(catalogSummary(planned, options));
+    return 0;
   }
   printWarnings();
   console.log('Pushing semantic model (Knowledge Catalog)...');
@@ -1997,6 +2006,19 @@ function catalogDeployOptions(
 // why it failed or what it wrote. Returns a process exit code (0 on success).
 function reportCatalogResult(
     result: kc.KcDeployResult, options: PushOptions): number {
+  const code = reportCatalogDetails(result, options);
+  if (code !== 0) return code;
+  console.log(catalogSummary(result, options));
+  return 0;
+}
+
+
+// Prints what a catalog write planned or did, under --print, and its error,
+// or, for a dry run without --print, what it would remove: everything
+// reportCatalogResult prints before its summary line. Returns a process exit
+// code.
+function reportCatalogDetails(
+    result: kc.KcDeployResult, options: PushOptions): number {
   if (options.print) {
     console.log('-- Knowledge Catalog --');
     for (const line of result.plan) {
@@ -2009,6 +2031,18 @@ function reportCatalogResult(
         'Error pushing semantic model to Knowledge Catalog:', result.details);
     return 1;
   }
+  // Without --print, a dry run still says when push would remove something.
+  if (options.validateOnly && !options.print && result.toRemove) {
+    console.log(removalLine(result.toRemove));
+  }
+  return 0;
+}
+
+
+// The line that sums up a successful catalog write, or a dry run of one.
+function catalogSummary(
+    result: kc.KcDeployResult, options: PushOptions): string {
+  if (options.validateOnly) return 'Validation complete; no changes applied.';
   const n = result.created + result.updated;
   // Push sends no write to an entry it finds unchanged, apart from the
   // push-state label on the model entry. Those entries are counted separately.
@@ -2031,17 +2065,9 @@ function reportCatalogResult(
       `; unlinked ${result.unlinked} orphaned link${
           result.unlinked === 1 ? '' : 's'}` :
       '';
-  // Without --print, a dry run still says when push would remove something.
-  if (options.validateOnly && !options.print && result.toRemove) {
-    console.log(removalLine(result.toRemove));
-  }
-  console.log(
-      options.validateOnly ?
-          'Validation complete; no changes applied.' :
-          `Wrote ${result.created} new and ${result.updated} updated ` +
-              `Knowledge Catalog entr${n === 1 ? 'y' : 'ies'}${
-                  unchangedEntries}${removed}${linked}${unlinked}.`);
-  return 0;
+  return `Wrote ${result.created} new and ${result.updated} updated ` +
+      `Knowledge Catalog entr${n === 1 ? 'y' : 'ies'}${unchangedEntries}${
+             removed}${linked}${unlinked}.`;
 }
 
 // The line a dry run without --print prints when push would remove `entries`
@@ -2059,36 +2085,36 @@ function removalLine({entries, links}: {entries: number; links: number}):
 }
 
 
-// Writes the metadata file's display name and description to the context set
-// `ref` names when they differ from it, and prints what changed. Under
-// --validate-only it changes nothing and prints what a push would change.
-// Returns a process exit code (0 on success).
+// Writes the metadata file `file`'s display name and description to the
+// entry group `ref` names when they differ from it, and prints what changed.
+// Under --validate-only it changes nothing and prints what a push would
+// change. Returns a process exit code (0 on success).
 async function pushContextSet(
-    ctx: context.ApiContext, ref: EntryGroupRef, local: ContextSetMetadata,
+    ctx: context.ApiContext, ref: EntryGroupRef, file: MetadataFile,
     options: {validateOnly?: boolean}): Promise<number> {
-  const {changed, error} = await pushContextSetMetadata(
-      new dataplex.CatalogClient(ctx), ref, local,
-      {validateOnly: options.validateOnly});
-  if (error) return printErrors(error);
-  if (changed.length) {
-    console.log(
-        options.validateOnly ? `Would update ${describeChanged(changed)}.` :
-                               `Updated ${describeChanged(changed)}.`);
-  }
-  return 0;
+  return printReport(await pushWorkspaceMetadata(
+      new dataplex.CatalogClient(ctx), ref, file,
+      {validateOnly: options.validateOnly}));
 }
 
 
-// Sets the metadata file's display name and description from the context set
-// the workspace's scope names, and prints what changed. A scope with no entry
-// group has nothing to pull. Under --dry-run it writes nothing and prints what
-// a pull would change. Returns a process exit code (0 on success).
+// Sets the metadata file `file` from the entry group the workspace's scope
+// names, and prints what changed. A scope with no entry group (no `file`) has
+// nothing to pull. Under --dry-run it writes nothing and prints what a pull
+// would change. Returns a process exit code (0 on success).
 async function pullContextSet(
     ctx: context.ApiContext, snapshot: kcmd.CatalogSnapshot,
-    options: {dryRun?: boolean}): Promise<number> {
-  const {report, error} = await pullWorkspaceMetadata(
-      new dataplex.CatalogClient(ctx), snapshot.basePath || '.',
-      snapshot.manifest.source, {dryRun: options.dryRun});
+    file: MetadataFile|undefined, options: {dryRun?: boolean}):
+    Promise<number> {
+  const ref = contextSetOf(snapshot.manifest.source);
+  if (!file || !ref) return 0;
+  return printReport(await pullWorkspaceMetadata(
+      new dataplex.CatalogClient(ctx), ref, file, {dryRun: options.dryRun}));
+}
+
+
+// Prints a metadata sync's line or its error. Returns a process exit code.
+function printReport({report, error}: MetadataReport): number {
   if (error) return printErrors(error);
   if (report) console.log(report);
   return 0;

@@ -128,7 +128,7 @@ describe('semantic-model push', () => {
         ['preflight', 'apply', 'getEntryGroup', 'updateEntryGroup']);
     expect(updateGroup.mock.calls[0].slice(3)).toEqual(
         [{description: 'Edited locally.'}, ['description']]);
-    expect(printed).toContain('Updated the context set\'s description.');
+    expect(printed).toContain('Updated the entry group\'s description.');
   });
 
   test('validate-only reports the change and writes nothing', async () => {
@@ -137,7 +137,7 @@ describe('semantic-model push', () => {
         .toBe(0);
     expect(updateGroup).not.toHaveBeenCalled();
     expect(events).not.toContain('apply');
-    expect(printed).toContain('Would update the context set\'s display name.');
+    expect(printed).toContain('Would update the entry group\'s display name.');
   });
 
   test('validate-only reports the context set before the summary line',
@@ -146,7 +146,7 @@ describe('semantic-model push', () => {
          expect(await commands.push({skipSourceCheck: true, validateOnly: true}))
              .toBe(0);
          const pending =
-             printed.indexOf('Would update the context set\'s display name.');
+             printed.indexOf('Would update the entry group\'s display name.');
          const summary =
              printed.indexOf('Validation complete; no changes applied.');
          expect(pending).toBeGreaterThanOrEqual(0);
@@ -161,10 +161,25 @@ describe('semantic-model push', () => {
          expect(await commands.push({skipSourceCheck: true, validateOnly: true}))
              .toBe(1);
          expect(errors).toEqual([
-           'Error: reading context set \'test-project.us.commerce_eg\': ' +
+           'Error: reading entry group \'test-project.us.commerce_eg\': ' +
                'Not found',
          ]);
          expect(printed).not.toContain('Validation complete; no changes applied.');
+       });
+
+  test('validate-only reports a failed plan and runs no final step',
+       async () => {
+         semanticWorkspace('displayName: Shop\n');
+         spyOn(kc, 'planKnowledgeCatalog').mockImplementation(async () => ({
+           ...(kcResult() as kc.KcDeployResult),
+           success: false,
+           details: 'the plan failed',
+         }));
+         expect(await commands.push({skipSourceCheck: true, validateOnly: true}))
+             .toBe(1);
+         expect(errors.join('\n')).toContain('the plan failed');
+         expect(events).not.toContain('getEntryGroup');
+         expect(printed.join('\n')).not.toContain('Would update');
        });
 
   test('a model or flag error comes before an over-long value', async () => {
@@ -225,7 +240,7 @@ describe('semantic-model push', () => {
         async () => ({status: 403, message: 'permission denied'}));
     expect(await commands.push({skipSourceCheck: true})).toBe(1);
     expect(errors).toEqual([
-      'Error: updating context set \'test-project.us.commerce_eg\': ' +
+      'Error: updating entry group \'test-project.us.commerce_eg\': ' +
           'permission denied',
     ]);
   });
@@ -245,7 +260,7 @@ describe('semantic-model pull', () => {
     // catalog.yaml is the workspace's configuration, which pull leaves alone.
     expect(fs.readFileSync('catalog.yaml', 'utf8')).toBe(SEMANTIC_SCOPE);
     expect(printed).toContain(
-        'Updated the context set\'s display name and description in ' +
+        'Updated the entry group\'s display name and description in ' +
         'entrygroup.yaml.');
   });
 
@@ -256,7 +271,7 @@ describe('semantic-model pull', () => {
     expect(await commands.pull({dryRun: true})).toBe(0);
     expect(fs.existsSync(ENTRY_GROUP_FILE)).toBe(false);
     expect(printed).toContain(
-        'Would update the context set\'s display name and description in ' +
+        'Would update the entry group\'s display name and description in ' +
         'entrygroup.yaml.');
   });
 });
@@ -280,6 +295,18 @@ describe('entry-group workspace', () => {
     expect(updateGroup.mock.calls[0].slice(3))
         .toEqual([{displayName: 'Shop'}, ['displayName']]);
   });
+
+  test('pull stops on a metadata file it cannot update, before the entries',
+       async () => {
+         writeWorkspace(ENTRY_GROUP_SCOPE, 'description: d\nowner: me\n');
+         const pull = spyOn(kcmd.CatalogSync.prototype, 'pull');
+         expect(await commands.pull()).toBe(1);
+         expect(pull).not.toHaveBeenCalled();
+         expect(errors).toEqual([
+           'Error: entrygroup.yaml: key \'owner\' is not supported; it takes ' +
+               'only \'displayName\' and \'description\'.',
+         ]);
+       });
 
   test('pull sets the keys after the entries', async () => {
     writeWorkspace(ENTRY_GROUP_SCOPE);
@@ -333,7 +360,7 @@ describe('OKF workspace', () => {
              .toContain('The bundle overview.');
        });
 
-  test('without the keys, push leaves the context set\'s name and description alone',
+  test('without the keys, push leaves the entry group\'s name and description alone',
        async () => {
          writeWorkspace(OKF_SCOPE);
          expect(await commands.push({})).toBe(0);
@@ -391,11 +418,11 @@ describe('OKF workspace', () => {
     writeWorkspace(OKF_SCOPE);
     expect(await commands.push({})).toBe(0);
     expect(warn.mock.calls.map(c => String(c[0]))).toEqual([
-      'Warning: bundle/index.md\'s \'title\' no longer sets the context ' +
-          'set\'s display name; add \'displayName:\' to entrygroup.yaml, or run ' +
+      'Warning: bundle/index.md\'s \'title\' no longer sets the entry ' +
+          'group\'s display name; add \'displayName:\' to entrygroup.yaml, or run ' +
           'kcmd pull.',
       'Warning: bundle/index.md\'s \'description\' no longer sets the ' +
-          'context set\'s description; add \'description:\' to entrygroup.yaml, ' +
+          'entry group\'s description; add \'description:\' to entrygroup.yaml, ' +
           'or run kcmd pull.',
     ]);
 
@@ -441,6 +468,97 @@ describe('OKF workspace', () => {
     expect(metadataIn())
         .toEqual({displayName: 'Commerce', description: 'In KC.'});
   });
+
+  test('push updates the entry group after the overview', async () => {
+    writeWorkspace(OKF_SCOPE, 'description: Edited.\n');
+    expect(await commands.push({})).toBe(0);
+    expect(events.indexOf('updateEntry'))
+        .toBeLessThan(events.indexOf('updateEntryGroup'));
+  });
+
+  test('a refused update still leaves the overview written', async () => {
+    writeWorkspace(OKF_SCOPE, 'description: Edited.\n');
+    updateGroup.mockImplementation(
+        async () => ({status: 403, message: 'permission denied'}));
+    expect(await commands.push({})).toBe(1);
+    expect(updateEntry).toHaveBeenCalled();
+    expect(errors).toEqual([
+      'Error: updating entry group \'test-project.us.commerce_eg\': ' +
+          'permission denied',
+    ]);
+  });
+
+  test('warns when catalog.yaml still holds the keys push read before',
+       async () => {
+         const warn = spyOn(console, 'warn').mockImplementation(() => {});
+         fs.writeFileSync(
+             'catalog.yaml',
+             OKF_SCOPE + 'displayName: Shop\ndescription: Old home.\n');
+         // A bundle root that names neither, so only catalog.yaml warns.
+         fs.writeFileSync(
+             path.join('bundle', 'index.md'),
+             '---\nokf_version: "0.2"\n---\n# Root\n\nThe overview.\n');
+         expect(await commands.push({})).toBe(0);
+         expect(warn.mock.calls.map(c => String(c[0]))).toEqual([
+           'Warning: catalog.yaml\'s \'displayName\' no longer sets the entry ' +
+               'group\'s display name; add \'displayName:\' to ' +
+               'entrygroup.yaml, or run kcmd pull.',
+           'Warning: catalog.yaml\'s \'description\' no longer sets the entry ' +
+               'group\'s description; add \'description:\' to ' +
+               'entrygroup.yaml, or run kcmd pull.',
+         ]);
+         expect(updateGroup).not.toHaveBeenCalled();
+       });
+
+  test('a metadata file push cannot load stops it before any call',
+       async () => {
+         writeWorkspace(OKF_SCOPE, 'displayName: [Shop]\n');
+         expect(await commands.push({})).toBe(1);
+         expect(events).toEqual([]);
+         expect(errors).toEqual(
+             ['Error: entrygroup.yaml: \'displayName\' must be text.']);
+       });
+
+  test('pull stops on a metadata file it cannot update, before the bundle',
+       async () => {
+         writeWorkspace(OKF_SCOPE, 'labels: {}\n');
+         const pull = spyOn(kcmd.CatalogSync.prototype, 'pull');
+         expect(await commands.pull()).toBe(1);
+         expect(pull).not.toHaveBeenCalled();
+       });
+
+  test('init stops on a metadata file it cannot update, before the bundle',
+       async () => {
+         fs.rmSync('bundle', {recursive: true, force: true});
+         fs.writeFileSync(ENTRY_GROUP_FILE, 'labels: {}\n');
+         const pull = spyOn(kcmd.CatalogSync.prototype, 'pull');
+         expect(await commands.init(
+                    {format: 'okf', entryGroup: 'test-project.us.commerce_eg'}))
+             .toBe(1);
+         expect(pull).not.toHaveBeenCalled();
+       });
+
+  test('init fails when it cannot read the display name and description',
+       async () => {
+         fs.rmSync('bundle', {recursive: true, force: true});
+         let pulled = false;
+         spyOn(kcmd.CatalogSync.prototype, 'pull').mockImplementation(async () => {
+           pulled = true;
+           return {success: true} as any;
+         });
+         // init's own reads of the group pass; the metadata read after the
+         // bundle is refused.
+         spyOn(CatalogClient.prototype, 'getEntryGroup')
+             .mockImplementation(async () => !pulled ?
+                                     {status: 200, result: group as any} :
+                                     {status: 403, message: 'denied'});
+         expect(await commands.init(
+                    {format: 'okf', entryGroup: 'test-project.us.commerce_eg'}))
+             .toBe(1);
+         expect(errors).toEqual([
+           'Error: reading entry group \'test-project.us.commerce_eg\': denied',
+         ]);
+       });
 
   test('pull sets the keys after the bundle', async () => {
     writeWorkspace(OKF_SCOPE);

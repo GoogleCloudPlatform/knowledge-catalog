@@ -161,7 +161,8 @@ kcmd init --entry-group <projectId>.<locationId>.<entryGroupId> --format okf
 # For a scope backed by an entry group (entryGroup or kb), in any layout, the
 # context set's display name and description live in `entrygroup.yaml`, beside
 # catalog.yaml, as `displayName:` and `description:` (the file takes no other
-# keys):
+# keys). A workspace made with `kcmd init --context-set` keeps them in
+# `context-set.yaml` instead:
 # - Pull sets both from the entry group, keeping the file's comments, and
 #   creates the file when the entry group has a value; a value the entry group
 #   does not set removes its key.
