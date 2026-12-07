@@ -76,7 +76,10 @@ Push runs in two phases:
    deploys each selected deployment in order with the profile it names. An
    AlloyDB deployment deploys no graph. When a graph fails to deploy, push
    stops, and its error says that Knowledge Catalog already holds the new
-   model. Fixing the cause and pushing again finishes the deploy.
+   model. Fixing the cause and pushing again finishes the deploy. Last, when
+   `entrygroup.yaml`'s `displayName` or `description` differs from the entry
+   group's, it updates the entry group (under `--validate-only` it reports the
+   change instead).
 
 When the catalog holds the model with a version this kcmd does not support,
 push stops and writes nothing for the model, and a dry run stops the same way.
@@ -118,7 +121,8 @@ dialect. Pull leaves out push's checks that call a service,
 such as those that need a table's SQL dialect, the source check and the Spanner
 graph check, so only push reports those. It also leaves out push's checks of
 the older `<model>.profiles/` directory and of a profile file with no model file
-beside it. When
+beside it. Pull also sets `displayName` and `description` in `entrygroup.yaml`
+from the entry group, leaving the rest of that file as written. When
 the model entry's `kcmd-push-state` label says the last push stopped partway,
 it writes nothing.
 When the model entry holds a version this kcmd does not support, pull stops and
@@ -1310,6 +1314,10 @@ and each aspect type attached, so a push needs, on the destination entry group:
   looks up the links of each entity entry the group already holds, including
   another model's under `--force-remove`. Each lookup needs
   `dataplex.entries.get` on that entry.
+* `dataplex.entryGroups.get` — when `entrygroup.yaml` holds `displayName` or
+  `description`, to compare them with the entry group's; and
+  `dataplex.entryGroups.update` with `dataplex.operations.get` when a value
+  differs, to update the entry group
 * `dataplex.entryLinks.create`, `dataplex.entryLinks.get`,
   `dataplex.entryLinks.update`, `dataplex.entryLinks.delete` and
   `dataplex.entries.link` — push creates and reads the `semantic-link` and
@@ -1381,4 +1389,6 @@ opaque parsing error. When the write quota refuses the create of a type, init
 says to run it again in a minute.
 
 `kcmd pull` needs read access to the same entry group instead — to list its
-entries and fetch each `semantic-*` entry with its aspects.
+entries and fetch each `semantic-*` entry with its aspects — and
+`dataplex.entryGroups.get`, to read the context set's display name and
+description.
