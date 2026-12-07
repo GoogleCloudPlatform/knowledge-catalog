@@ -9,7 +9,7 @@ import {ApiResult} from '../../../src/libts/gcp/api';
 import {CatalogClient} from '../../../src/libts/gcp/dataplex';
 import {EntryLookup} from '../../../src/libts/semantic/catalog_entry';
 import {dialectErrors, sourceDialects, sourcesToLookUp} from '../../../src/libts/semantic/source_dialect';
-import {entryDenied} from '../gcp/location_responses';
+import {DATAPLEX_OFF, entryDenied} from '../gcp/location_responses';
 
 const INSTANCE = 'cloudsql.googleapis.com/projects/acme/locations/us-central1/instances';
 const MYSQL = `${INSTANCE}/shop/databases/sales/tables/orders`;
@@ -23,9 +23,7 @@ const THIRD_PARTY_FILE = `source: ${THIRD_PARTY}`;
 // What Dataplex says when its API is off in the project the call is billed
 // to. disabled() gives a 403 with that message, or with `message`. Dataplex's
 // generic denial, which every other entry gives, is not quoted.
-const DISABLED = 'Cloud Dataplex API has not been used in project 123 before or it is ' +
-    'disabled. Enable it by visiting https://console.developers.google.com/apis/api/' +
-    'dataplex.googleapis.com/overview?project=123 then retry.';
+const DISABLED = DATAPLEX_OFF.message;
 const disabled = (message = DISABLED) => ({status: 403, message});
 
 // A catalog that answers from `answers`, keyed by entry name, and records each
