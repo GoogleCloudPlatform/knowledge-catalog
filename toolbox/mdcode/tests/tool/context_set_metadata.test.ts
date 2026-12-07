@@ -308,6 +308,31 @@ describe('entry-group workspace', () => {
          ]);
        });
 
+  test('init for another scope removes the old scope\'s metadata file',
+       async () => {
+         writeWorkspace(
+             'scope: entryGroup.test-project.us.old_eg\n', 'description: Old.\n');
+         expect(await commands.init({entryGroup: 'test-project.us.commerce_eg'}))
+             .toBe(0);
+         expect(fs.existsSync(ENTRY_GROUP_FILE)).toBe(false);
+         expect(printed).toContain(
+             'Removed entrygroup.yaml, which held the display name and ' +
+             'description of \'entryGroup.test-project.us.old_eg\'; kcmd pull ' +
+             'sets them for the new scope.');
+         // So a push no longer writes the old group's values to this one.
+         spyOn(kcmd.CatalogSync.prototype, 'push')
+             .mockImplementation(async () => ({success: true} as any));
+         expect(await commands.push({})).toBe(0);
+         expect(updateGroup).not.toHaveBeenCalled();
+       });
+
+  test('init for the same scope keeps the metadata file', async () => {
+    writeWorkspace(ENTRY_GROUP_SCOPE, 'description: Edited.\n');
+    expect(await commands.init({entryGroup: 'test-project.us.commerce_eg'}))
+        .toBe(0);
+    expect(fs.readFileSync(ENTRY_GROUP_FILE, 'utf8')).toBe('description: Edited.\n');
+  });
+
   test('pull sets the keys after the entries', async () => {
     writeWorkspace(ENTRY_GROUP_SCOPE);
     spyOn(kcmd.CatalogSync.prototype, 'pull').mockImplementation(async () => {
@@ -456,6 +481,21 @@ describe('OKF workspace', () => {
          expect(metadataIn()).toEqual({});
          // The one read is init's own check that the entry group exists.
          expect(events.filter(e => e === 'getEntryGroup')).toHaveLength(1);
+       });
+
+  test('init for another scope sets the metadata file for the new group',
+       async () => {
+         fs.rmSync('bundle', {recursive: true, force: true});
+         writeWorkspace(
+             'scope: entryGroup.test-project.us.old_eg\nlayout: okf\n',
+             'displayName: Old\ndescription: Old.\n');
+         spyOn(kcmd.CatalogSync.prototype, 'pull')
+             .mockImplementation(async () => ({success: true} as any));
+         expect(await commands.init(
+                    {format: 'okf', entryGroup: 'test-project.us.commerce_eg'}))
+             .toBe(0);
+         expect(metadataIn())
+             .toEqual({displayName: 'Commerce', description: 'In KC.'});
        });
 
   test('init of an existing context set sets the keys', async () => {

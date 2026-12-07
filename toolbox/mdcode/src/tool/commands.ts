@@ -6,7 +6,7 @@ import * as path from 'node:path';
 import * as yaml from 'yaml';
 
 import * as kcmd from '../libts';
-import {contextSetOf, EntryGroupRef, loadMetadataFile, MetadataFile, MetadataReport, metadataErrors, pullWorkspaceMetadata, pushWorkspaceMetadata} from '../libts/context_set';
+import {contextSetOf, EntryGroupRef, loadMetadataFile, MetadataFile, MetadataReport, metadataErrors, pullWorkspaceMetadata, pushWorkspaceMetadata, removeReplacedMetadataFiles} from '../libts/context_set';
 import {BigLakeClient} from '../libts/gcp/biglake';
 import {BigQueryClient} from '../libts/gcp/bigquery';
 import * as context from '../libts/gcp/context';
@@ -297,6 +297,10 @@ export async function init(options: InitOptions): Promise<number> {
     fs.writeFileSync('catalog.yaml', prior);
   }
   console.log(fs.readFileSync('catalog.yaml', 'utf8'));
+  const replaced = removeReplacedMetadataFiles(
+      '.', kcmd.scopeInManifest(prior),
+      kcmd.scopeInManifest(fs.readFileSync('catalog.yaml', 'utf8')));
+  for (const note of replaced) console.log(note);
 
   if (options.pull) {
     return await pull();
@@ -309,11 +313,8 @@ export async function init(options: InitOptions): Promise<number> {
 // The scope a catalog.yaml text names, as JSON so that a list of scopes
 // compares by value. Undefined when the text does not parse or names none.
 function scopeOf(text: string): string|undefined {
-  try {
-    return JSON.stringify(yaml.parse(text)?.scope);
-  } catch {
-    return undefined;
-  }
+  const scope = kcmd.scopeInManifest(text);
+  return scope === undefined ? undefined : JSON.stringify(scope);
 }
 
 

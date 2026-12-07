@@ -130,6 +130,33 @@ export function loadMetadataFile(basePath: string, scopeType: string):
 }
 
 
+// Removes the metadata files of the workspace at `basePath` when `kcmd init`
+// has replaced its scope `priorScope` with another, `scope` (each as
+// catalog.yaml holds it): they hold the old entry group's values, which a push
+// would otherwise write to the new one. init replaces catalog.yaml the same
+// way; a pull sets the file for the new scope. Nothing is removed when there
+// was no prior scope, or it is the same. Returns a note for each file removed.
+export function removeReplacedMetadataFiles(
+    basePath: string, priorScope: unknown, scope: unknown): string[] {
+  if (priorScope === undefined || priorScope === null ||
+      JSON.stringify(priorScope) === JSON.stringify(scope)) {
+    return [];
+  }
+  const named =
+      typeof priorScope === 'string' ? priorScope : JSON.stringify(priorScope);
+  const notes: string[] = [];
+  for (const name of METADATA_FILES) {
+    const file = path.join(basePath, name);
+    if (!fs.existsSync(file)) continue;
+    fs.rmSync(file);
+    notes.push(
+        `Removed ${name}, which held the display name and description of ` +
+        `'${named}'; kcmd pull sets them for the new scope.`);
+  }
+  return notes;
+}
+
+
 // The error for the metadata file `stray`, which a scope of type `scopeType`
 // would ignore: it takes `name`, or none. Renaming `stray` would overwrite a
 // `name` that `exists`, so the message then says to merge the two.

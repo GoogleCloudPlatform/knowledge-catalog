@@ -12,10 +12,10 @@ import * as path from 'node:path';
 import * as yaml from 'yaml';
 
 import * as gcp from '../gcp';
-import {contextSetOf, loadMetadataFile, pullWorkspaceMetadata} from '../context_set';
+import {contextSetOf, loadMetadataFile, pullWorkspaceMetadata, removeReplacedMetadataFiles} from '../context_set';
 import * as dataplex from '../gcp/dataplex';
 import {BUNDLE_DIR} from '../layouts/okf';
-import {CatalogManifest, writeWorkspaceLayout} from '../manifest';
+import {CatalogManifest, scopeInManifest, writeWorkspaceLayout} from '../manifest';
 import {CatalogSnapshot} from '../snapshot';
 import {CatalogSync} from '../sync';
 
@@ -70,6 +70,12 @@ export async function initOkfWorkspace(
     writeWorkspaceLayout('catalog.yaml', 'okf');
   }
   console.log(fs.readFileSync('catalog.yaml', 'utf8').trimEnd());
+  const replaced = removeReplacedMetadataFiles(
+    '.',
+    scopeInManifest(prior),
+    scopeInManifest(fs.readFileSync('catalog.yaml', 'utf8')),
+  );
+  for (const note of replaced) console.log(note);
 
   const remoteExists = (manifest as any).okfRemoteExists === true;
   const shouldPull =

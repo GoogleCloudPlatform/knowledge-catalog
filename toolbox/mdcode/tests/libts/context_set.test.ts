@@ -8,7 +8,7 @@ import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
 
-import {CONTEXT_SET_FILE, ContextSetMetadata, contextSetOf, describeChanged, ENTRY_GROUP_FILE, loadMetadataFile, MAX_DESCRIPTION_LENGTH, MAX_DISPLAY_NAME_LENGTH, MetadataFile, metadataErrors, metadataFileName, metadataOfEntryGroup, metadataUpdate, pullContextSetMetadata, pullWorkspaceMetadata, pushContextSetMetadata, pushWorkspaceMetadata, writeMetadataFile} from '../../src/libts/context_set';
+import {CONTEXT_SET_FILE, ContextSetMetadata, contextSetOf, describeChanged, ENTRY_GROUP_FILE, loadMetadataFile, MAX_DESCRIPTION_LENGTH, MAX_DISPLAY_NAME_LENGTH, MetadataFile, metadataErrors, metadataFileName, metadataOfEntryGroup, metadataUpdate, pullContextSetMetadata, pullWorkspaceMetadata, pushContextSetMetadata, pushWorkspaceMetadata, removeReplacedMetadataFiles, writeMetadataFile} from '../../src/libts/context_set';
 import {CatalogClient} from '../../src/libts/gcp/dataplex';
 
 const REF = {project: 'p', location: 'us', entryGroup: 'sales'};
@@ -546,4 +546,35 @@ describe('pushWorkspaceMetadata', () => {
          expect(describeChanged(load('context-set'), ['description']))
              .toBe('the context set\'s description');
        });
+});
+
+
+describe('removeReplacedMetadataFiles', () => {
+  const OLD = 'entryGroup.p.us.a';
+
+  test('removes the files when init replaced the scope, and says so', () => {
+    fs.writeFileSync(path.join(dir, ENTRY_GROUP_FILE), 'description: A.\n');
+    expect(removeReplacedMetadataFiles(dir, OLD, 'semantic-model.p.us.b'))
+        .toEqual([
+          'Removed entrygroup.yaml, which held the display name and ' +
+              'description of \'entryGroup.p.us.a\'; kcmd pull sets them for ' +
+              'the new scope.',
+        ]);
+    expect(fs.existsSync(path.join(dir, ENTRY_GROUP_FILE))).toBe(false);
+  });
+
+  test('keeps them for the same scope, or when there was no scope', () => {
+    fs.writeFileSync(path.join(dir, ENTRY_GROUP_FILE), 'description: A.\n');
+    expect(removeReplacedMetadataFiles(dir, OLD, OLD)).toEqual([]);
+    expect(removeReplacedMetadataFiles(dir, undefined, OLD)).toEqual([]);
+    expect(removeReplacedMetadataFiles(
+               dir, ['bq-dataset.p.d1'], ['bq-dataset.p.d1']))
+        .toEqual([]);
+    expect(fs.existsSync(path.join(dir, ENTRY_GROUP_FILE))).toBe(true);
+  });
+
+  test('removes nothing when there is no metadata file', () => {
+    expect(removeReplacedMetadataFiles(dir, OLD, 'entryGroup.p.us.b'))
+        .toEqual([]);
+  });
 });

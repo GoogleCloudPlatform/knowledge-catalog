@@ -351,6 +351,9 @@ description: >-
   fails before any write when a value is longer.
 * A key the file does not take, or a metadata file under the other scope's
   name, stops pull and push with an error, rather than being ignored.
+* Re-running `kcmd init` for another scope removes the metadata file, which
+  held the old entry group's values, and says so; a pull sets it for the new
+  scope. Re-running it for the same scope keeps the file.
 
 ### Entry File Names
 

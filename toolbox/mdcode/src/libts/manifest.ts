@@ -186,6 +186,18 @@ export function serviceScopeType(path: string): string | undefined {
 }
 
 
+// The scope a catalog.yaml text names, as parsed. Undefined when there is no
+// text, or it does not parse or names none.
+export function scopeInManifest(text: string|undefined): unknown {
+  if (text === undefined) return undefined;
+  try {
+    return yaml.parse(text)?.scope ?? undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+
 // Records `layout` in the catalog.yaml at `path`, keeping every other key and
 // comment as written.
 export function writeWorkspaceLayout(path: string, layout: WorkspaceLayout): void {
