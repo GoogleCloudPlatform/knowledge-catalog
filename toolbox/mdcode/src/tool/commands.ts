@@ -1429,7 +1429,7 @@ async function liveErrors(
     const res = await bq.query(project, ddl, location, true);
     if (res.status !== 200) {
       return [`${at}: the graph's DDL fails a BigQuery dry run: ${
-          storeMessage(res.message, res.status, {allLines: true})}${
+          storeMessage(res.message, res.status)}${
           ddlLineAt(res.message ?? '', ddl)}`];
     }
   }

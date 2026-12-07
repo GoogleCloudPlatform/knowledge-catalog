@@ -35,30 +35,44 @@ export function sentence(text: string): string {
   return /[.!?]$/.test(trimmed) ? trimmed : `${trimmed}.`;
 }
 
-// The first line of a multi-line diagnosis. The lines after it echo the
-// statement and point a caret at the offending token, which is worth nothing
-// here: the author has the statement open in the profile, the position in
-// `[at 1:54]` survives, and a caret counted from column 1 lands in the wrong
-// place once the message is embedded in a longer sentence.
-//
-// `\n` is matched in both its forms because Spanner's top-level `error.message`
-// arrives with its newlines ESCAPED -- a literal backslash and an n survive
-// JSON.parse -- while every other message uses real ones.
-function firstLine(message: string): string {
-  return message.replace(/\\n/g, '\n').split('\n')[0].trim();
+// `text` and then `next`, on the same line, or after a blank line when `text`
+// has several lines.
+export function followedBy(text: string, next: string): string {
+  return `${text}${text.includes('\n') ? '\n\n' : ' '}${next}`;
 }
 
-// An API error's message reduced to its first line as a sentence, such as
-// "Unrecognized name: accountId; Did you mean account_id? [at 1:54]." With
-// `allLines`, it keeps every line, as the store sent it. Push sets it only for
-// BigQuery's answer to the dry run of a graph's DDL, whose later lines can say
-// which argument failed.
+// `message` without the two lines a store ends it with when it repeats the
+// statement: the line of the statement that holds the error, and a line of
+// spaces with a caret under the bad token. The line before them ends with the
+// position, written as `[at line:column]`. The lines kept are joined with real
+// line breaks. A message that does not end this way comes back as the store
+// sent it.
+//
+// In a message with no real line break, a backslash and an n count as a line
+// break only to find the repeated statement, because Spanner's top-level
+// `error.message` writes its line breaks that way. A message that does not end
+// with the repeated statement keeps each backslash and n as written, because a
+// store can quote SQL text that holds them, as BigQuery does in
+// `Invalid NUMERIC literal: "a\nb"`.
+function withoutRepeatedStatement(message: string): string {
+  const lines = message.split(message.includes('\n') ? '\n' : '\\n');
+  if (!/^\s*\^\s*$/.test(lines[lines.length - 1])) return message;
+  const kept = lines.slice(0, -2).join('\n').trimEnd();
+  return /\[at \d+:\d+\]$/.test(kept) ? kept : message;
+}
+
+// An API error's message as a sentence, or the HTTP status when the message is
+// empty. The message keeps every line except the statement line and caret line
+// that a store can add at its end. Those two lines are left out because the
+// position already says where the error is. For an action's statement, the
+// author also has the statement open in their file. The lines kept can list the
+// argument types and each signature that did not match, as they do after "No
+// matching signature for function SUBSTR".
 export function storeMessage(
-    message: string|undefined, status: number,
-    {allLines = false} = {}): string {
+    message: string|undefined, status: number): string {
   const text = (message ?? '').trim();
   if (!text) return `HTTP ${status}.`;
-  return sentence(allLines ? text : firstLine(text));
+  return sentence(withoutRepeatedStatement(text));
 }
 
 // What Spanner accepts for a DATE and a TIMESTAMP parameter. The zone is

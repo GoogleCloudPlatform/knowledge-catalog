@@ -383,6 +383,14 @@ resolves every name correctly and fails on the type.
 On BigQuery, a statement that also reads an `Opaque` parameter is dry-run with
 no declared types, so the types its other parameters declare are not checked.
 
+When Spanner's answer gives a position, such as `[at 1:54]`, Spanner follows it
+with the line of the statement that holds the error and a line with a caret
+under the bad token. Push prints every line of the store's answer except those
+two, because the position already says where the error is. An answer can span
+several lines. For a call that matches no signature, both stores list the
+argument types and each signature they tried, one to a line. When the answer
+has several lines, the closing sentence follows it after a blank line.
+
 An entity named `Order` bound to a table named `Orders` is the case worth
 recognizing, because the answer doesn't mention a table at all:
 

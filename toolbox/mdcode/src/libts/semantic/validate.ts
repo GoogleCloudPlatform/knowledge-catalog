@@ -24,7 +24,7 @@ import {GraphElement} from './graph_ddl';
 import {Action, ActionParameter, Constraint, coversKey, DATA_TYPES, Entity, Executor, expressionForDialect, Field, FIELD_DEFINITION_KEYS, isFieldBound, matchesKey, Metric, ProfileSpec, SemanticModel, SQL_EXECUTOR_VERBS} from './ir';
 import {databaseOf, entityWord, HALF_BOUND_JOIN_PROBLEM, joinLengthProblem, listed, LoadedModel, plural, SemanticModelError, undefinedEndpointProblem} from './loader';
 import {MAX_BIGQUERY_DESCRIPTION, MAX_BIGQUERY_EXTENSION_VALUE, MAX_BIGQUERY_SYNONYM_COUNT, MAX_BIGQUERY_SYNONYM_LENGTH, MAX_ENTRY_DESCRIPTION, NameKind, nameProblem} from './names';
-import {bindScalar, storeCodeFor, storeMessage} from './parameters';
+import {bindScalar, followedBy, storeCodeFor, storeMessage} from './parameters';
 import {DeclaredConcept, declaredConceptFields, InheritanceError, resolveInheritance} from './resolve_inheritance';
 import {appliedProfileWarnings, applyProfile, AvailabilityReport, columnBinding, DeclaredProfiles, DEFAULT_PROFILE, DialectLoad, importHint, inheritanceErrorOf, inheritedNamesOf, loadProfileFile, LocalCheckError, namedProfileErrors, ProfileFiles, pruneUnavailable, reservedProfileNameError, resolvedEntities, sourcesDialect, transpileAdvice, TranspileOutcomes, undeclaredProfileError} from './resolve_profiles';
 import {generateSpannerPropertyGraph} from './spanner';
@@ -2697,8 +2697,9 @@ export async function validateSpannerGraph(
       if (res.status !== 200) {
         errors.push(
             `${at}: Spanner cannot read ${what} from table ${table}: ${
-                storeMessage(res.message, res.status)} kcmd asked Spanner ` +
-            `to plan: ${sql}`);
+                followedBy(
+                    storeMessage(res.message, res.status),
+                    `kcmd asked Spanner to plan: ${sql}`)}`);
         return undefined;
       }
       const fields = res.result?.metadata?.rowType?.fields ?? [];
@@ -2870,8 +2871,10 @@ function rejectedStatement(
   return `action '${pending.action.name}' in model '${pending.model}' (${
              pending.document}): statement ${
              pending.index + 1} of its sql executor was rejected by ${store}: ${
-             detail} Statements reach the store exactly as written, so every ` +
-      `table and column has to be the name the database uses.`;
+             followedBy(
+                 detail,
+                 'Statements reach the store exactly as written, so every ' +
+                     'table and column has to be the name the database uses.')}`;
 }
 
 
