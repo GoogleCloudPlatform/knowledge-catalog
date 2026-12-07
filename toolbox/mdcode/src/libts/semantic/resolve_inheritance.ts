@@ -37,6 +37,7 @@
 // resolve to it, and an exact redeclaration of an inherited field rebinds it.
 
 import {Entity, Field, FIELD_BINDING_KEYS, FIELD_DEFINITION_KEYS, isFieldBound, SemanticModel} from './ir';
+import {article, entityWord} from './loader';
 import {requalified, sqlWithoutComments, withoutQualifier} from './sql_expr_utils';
 
 /**
@@ -139,6 +140,8 @@ export function resolveInheritance(
   const warnings: string[] = [];
   const entities = clone.entities ?? [];
   const byName = new Map(entities.map(e => [e.name, e]));
+  // What the errors call an entity.
+  const word = entityWord(model);
 
   // Snapshot the AS-DECLARED direct parents and own fields BEFORE mutating any
   // entity, so resolution reads a stable view regardless of iteration order
@@ -155,7 +158,8 @@ export function resolveInheritance(
   // needs to know whether one declaring ancestor descends from another.
   const ancestorsOf = new Map<string, string[]>();
   for (const e of entities) {
-    ancestorsOf.set(e.name, transitiveAncestors(e.name, byName, directParents));
+    ancestorsOf.set(
+        e.name, transitiveAncestors(e.name, byName, directParents, word));
   }
 
   for (const entity of entities) {
@@ -174,10 +178,11 @@ export function resolveInheritance(
         if (prior && prior.name !== f.name) {
           throw new InheritanceError(
               'ambiguous-field',
-              `entity '${entity.name}' inherits field '${prior.name}' from '${
-                  prior.from}' and field '${f.name}' from '${
-                  anc}' (case-insensitive collision); field names on an ` +
-                  `entity must be unique ignoring case`);
+              `${word} '${entity.name}' inherits field '${
+                  prior.name}' from '${prior.from}' and field '${
+                  f.name}' from '${anc}' (case-insensitive collision); ` +
+                  `field names on ${article(word)} ${
+                      word} must be unique ignoring case`);
         }
         if (setsNothing(f) &&
             (ancestorsOf.get(anc) ?? [])
@@ -191,7 +196,7 @@ export function resolveInheritance(
       }
     }
     for (const [name, list] of declarers) {
-      requireOneChain(entity.name, name, list, ancestorsOf);
+      requireOneChain(entity.name, name, list, ancestorsOf, word);
     }
 
     // Own fields first, then every inherited field, each merged down its
@@ -206,11 +211,11 @@ export function resolveInheritance(
       if (inherited && inherited.name !== f.name) {
         throw new InheritanceError(
             'ambiguous-field',
-            `entity '${entity.name}' declares field '${
+            `${word} '${entity.name}' declares field '${
                 f.name}', which collides ignoring case with field '${
                 inherited.name}' inherited from '${
-                inherited.from}'; field names on an entity must be unique ` +
-                `ignoring case`);
+                inherited.from}'; field names on ${article(word)} ${
+                word} must be unique ignoring case`);
       }
       if (seenField.has(f.name)) continue;  // a self-duplicate; keep the first
       seenField.add(f.name);
@@ -360,10 +365,11 @@ function setsNothing(field: Field): boolean {
 // Throws unless every ancestor in `declaring` lies on one line of descent, so
 // that one declaration plainly overrides another. Two ancestors that each
 // declare the field, with neither extending the other, leave its definition
-// ambiguous.
+// ambiguous. `word` is what the error calls an entity.
 function requireOneChain(
     entity: string, field: string, declaring: string[],
-    ancestorsOf: Map<string, string[]>): void {
+    ancestorsOf: Map<string, string[]>,
+    word: ReturnType<typeof entityWord>): void {
   for (let i = 0; i < declaring.length; i++) {
     for (let j = i + 1; j < declaring.length; j++) {
       const a = declaring[i], b = declaring[j];
@@ -372,7 +378,7 @@ function requireOneChain(
       if (!related) {
         throw new InheritanceError(
             'ambiguous-field',
-            `entity '${entity}' inherits field '${field}' from '${a}' and ` +
+            `${word} '${entity}' inherits field '${field}' from '${a}' and ` +
                 `from '${b}', and neither extends the other, so nothing says ` +
                 `which wins; declare or rebind '${field}' on only one of them`);
       }
@@ -391,10 +397,12 @@ function requireOneChain(
 // not an entity in the model is a typo; both are hard errors. A cycle that does
 // not pass through `start` is caught when an entity on it is resolved, and
 // every entity is. A node re-reached through a second path (a diamond) is
-// simply skipped -- it is already included at its nearest distance.
+// simply skipped -- it is already included at its nearest distance. `word` is
+// what the errors call an entity.
 function transitiveAncestors(
     start: string, byName: Map<string, Entity>,
-    directParents: Map<string, string[]>): string[] {
+    directParents: Map<string, string[]>,
+    word: ReturnType<typeof entityWord>): string[] {
   const result: string[] = [];
   const seen = new Set<string>([start]);
 
@@ -409,13 +417,13 @@ function transitiveAncestors(
     if (name === start) {
       throw new InheritanceError(
           'cycle',
-          `entity '${from}' extends '${name}', which is already a supertype ` +
+          `${word} '${from}' extends '${name}', which is already a supertype ` +
               `on this chain; 'extends' must not form a cycle`);
     }
     if (!byName.has(name)) {
       throw new InheritanceError(
           'unknown-parent',
-          `entity '${from}' extends unknown entity '${name}'; it is not ` +
+          `${word} '${from}' extends unknown ${word} '${name}'; it is not ` +
               `defined in the model`);
     }
     if (seen.has(name)) continue;  // diamond: already included at its nearest

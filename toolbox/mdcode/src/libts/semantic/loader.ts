@@ -46,9 +46,12 @@ export interface LoadOptions {
   // dialect, and on a Cloud SQL, Spanner or third-party table no lookup has
   // read, since the caller does not check that one.
   fieldTextChecked?: boolean;
-  // The flavor whose word for an entry of `entities` the load's messages use,
-  // when it is not the document's own. kcmd import uses the word of the
-  // flavor it writes.
+  // The flavor whose words the load's messages use, when it is not the
+  // document's own. A message uses the words of the file it points at. kcmd
+  // import's messages point at the input file in strict mode, which writes
+  // nothing on an error, and at the file it writes otherwise. The load sets
+  // SemanticModel.messageFlavor on each model when this differs from the
+  // document's version.
   messageFlavor?: FormatVersion;
   // Set when kcmd import checks what it writes for a file another product
   // wrote, unless it writes a GOOGLE block over that file. The load sets
@@ -195,16 +198,34 @@ export function googleVersionOf(version: FormatVersion): FormatVersion {
                                           `${version}/google` as FormatVersion;
 }
 
-// What a message calls an entry of a model's `entities` in a model of
-// `version`. A vanilla model lists them under `datasets` and calls each a
-// dataset.
-export function entityWord(version?: FormatVersion): 'entity'|'dataset' {
-  return flavorOf(version) === 'ossie' ? 'dataset' : 'entity';
+// The flavor whose words a message about `of` uses. For a model, that is its
+// messageFlavor when set and its version otherwise. A version stands for
+// itself.
+export function messageVersion(
+    of?: FormatVersion|Pick<SemanticModel, 'version'|'messageFlavor'>):
+    FormatVersion|undefined {
+  return typeof of === 'object' ? of.messageFlavor ?? of.version : of;
+}
+
+// What a message calls an entry of a model's `entities`, for a model or a
+// version as messageVersion reads it. A vanilla model lists them under
+// `datasets` and calls each a dataset.
+export function entityWord(
+    of?: FormatVersion|Pick<SemanticModel, 'version'|'messageFlavor'>):
+    'entity'|'dataset' {
+  return flavorOf(messageVersion(of)) === 'ossie' ? 'dataset' : 'entity';
 }
 
 // The plural of entityWord.
-export function entitiesWord(version?: FormatVersion): 'entities'|'datasets' {
-  return entityWord(version) === 'entity' ? 'entities' : 'datasets';
+export function entitiesWord(
+    of?: FormatVersion|Pick<SemanticModel, 'version'|'messageFlavor'>):
+    'entities'|'datasets' {
+  return entityWord(of) === 'entity' ? 'entities' : 'datasets';
+}
+
+// The indefinite article for `noun`: "an" before a vowel, "a" otherwise.
+export function article(noun: string): 'a'|'an' {
+  return /^[aeiou]/i.test(noun) ? 'an' : 'a';
 }
 
 /**
@@ -454,10 +475,12 @@ export function noSqlProblemOf(
 // `problemOf` says why one field holds no SQL, on one entity when one is
 // named. Unless given, it reads the field as a document writes it, each
 // dialect entry in its own dialect, whatever dialect picked the target text.
+// `word` is what the message calls an entity, as entityWord gives it.
 export function inheritedNoSqlProblems(
     entities: Entity[], concepts: Map<string, DeclaredConcept>,
     problemOf: (f: Field, entity?: string) => string | undefined =
-        (f, entity) => noSqlProblem(expressionDocOf(f), entity)): string[] {
+        (f, entity) => noSqlProblem(expressionDocOf(f), entity),
+    word: 'entity'|'dataset' = 'entity'): string[] {
   const problems: string[] = [];
   for (const e of entities) {
     if (!e.extends?.length) continue;
@@ -466,7 +489,7 @@ export function inheritedNoSqlProblems(
       if (own.has(f.name)) continue;
       const problem = problemOf(f, e.name);
       if (problem && problem !== problemOf(f)) {
-        problems.push(`entity '${e.name}' inherits field '${
+        problems.push(`${word} '${e.name}' inherits field '${
             f.name}': read on '${e.name}', ${problem}; write the field's SQL`);
       }
     }
@@ -1058,7 +1081,7 @@ function buildDocumentSchema(bindingOptional: boolean, version: FormatVersion) {
               path: ['entity'],
               message: `metric '${mt.name}': 'entity' is a ` +
                   `'${googleVersionOf(version)}' extension. A '${version}' ` +
-                  `metric takes its entity from the fields it reads, as in ` +
+                  `metric takes its dataset from the fields it reads, as in ` +
                   `'COUNT(orders.id)'. To anchor it explicitly, set 'entity' ` +
                   `in a ${GOOGLE_VENDOR} custom_extensions block on the ` +
                   `metric, or set the document version to ` +
@@ -2034,7 +2057,8 @@ const DOUBLE_QUOTES_AS_TEXT: Record<string, string> = {
 interface Subject {
   ctx: string;
   metric: boolean;
-  model: Pick<SemanticModel, 'entities'|'version'|'thirdPartyImport'>;
+  model: Pick<
+      SemanticModel, 'entities'|'version'|'messageFlavor'|'thirdPartyImport'>;
   document: string;
   outcomes?: TranspileOutcomes;
 }
@@ -2059,6 +2083,7 @@ function expressionWarning(
   const database = DOUBLE_QUOTES_AS_TEXT[dialect];
   if (ansi && database && hasDoubleQuotedColumn(ansi.expression)) {
     const names = doubleQuotedNames(ansi.expression);
+    const word = entityWord(subject.model);
     const reads = `${ctx}: ${database} reads ${
         listed(names.map(n => `"${n}"`))} in its '${
         FALLBACK_DIALECT}' expression as text; `;
@@ -2066,12 +2091,12 @@ function expressionWarning(
       const several = names.length > 1;
       return reads + `if you meant ${several ? 'fields' : 'a field'}, give ` +
           `it a '${dialect}' expression that names ${
-                 several ? 'each' : 'it'} as '<entity>.<field>'`;
+                 several ? 'each' : 'it'} as '<${word}>.<field>'`;
     }
     return reads + `if you meant a column or a field, give it a '${
                dialect}' expression that names a column alone, in backticks ` +
-        `if it needs quoting, and a field of the entity whose fields list ` +
-        `holds this expression as '<entity>.<field>'`;
+        `if it needs quoting, and a field of the ${word} whose fields list ` +
+        `holds this expression as '<${word}>.<field>'`;
   }
   if (item.stringForm || dialect !== preferred.toUpperCase()) return undefined;
   if (fallsBackToAnsi(dialects, preferred)) return undefined;
@@ -2112,7 +2137,8 @@ function tableWarning(
   }
   const own = table.dialects.map(d => `'${d}'`).join(', ');
   return `${subject.ctx}: no ${own} or '${FALLBACK_DIALECT}' dialect, so the ${
-             table.name} table of entity '${entity}' cannot run it`;
+             table.name} table of ${
+             entityWord(subject.model)} '${entity}' cannot run it`;
 }
 
 // The warning each field's expression gives on each entity whose table
@@ -2143,7 +2169,7 @@ function metricWarning(
         Metric,
         'name'|'authoredEntity'|'expression'|'dialects'|'stringForm'|
         'importedExpression'|'importedDialect'>,
-    model: Pick<SemanticModel, 'version'|'thirdPartyImport'>&
+    model: Pick<SemanticModel, 'version'|'messageFlavor'|'thirdPartyImport'>&
     {entities: Entity[]},
     preferred: string, impliedDialect: string|null|undefined, document: string,
     outcomes?: TranspileOutcomes): string|undefined {
@@ -2174,7 +2200,8 @@ function metricWarning(
 // authored anchor, which vanilla writes in a GOOGLE block, settles which entity
 // the metric belongs to, so a `COUNT(*)` with one is not warned about. An
 // ANSI_SQL text whose `impliedDialect` no lookup read (null) is read as
-// generic SQL, the closest reading there is.
+// generic SQL, the closest reading there is. The warning uses the words and
+// advice of a model of `version`, as messageVersion gives it.
 export function inferMetricEntities(
     metric: Pick<
         Metric,
@@ -2220,9 +2247,10 @@ export function inferMetricEntities(
     return {
       referenced,
       warning: unparsed ?
-          `${ctx}: expression could not be parsed; entity inference was ` +
-              `skipped (${entityHint}, or ${quoting})` :
-          `${ctx}: expression references no known entity; ` +
+          `${ctx}: expression could not be parsed; ${
+              entityWord(version)} inference was skipped (${entityHint}, or ${
+              quoting})` :
+          `${ctx}: expression references no known ${entityWord(version)}; ` +
               `it may not be placeable downstream`,
     };
   }
@@ -2262,7 +2290,7 @@ export function entityAndMetricWarnings(
   for (const m of model.metrics ?? []) {
     if (excluded.has(m.name)) continue;
     const {warning: mw} = inferMetricEntities(
-        m, entityNames, preferred, impliedDialect, model.version);
+        m, entityNames, preferred, impliedDialect, messageVersion(model));
     const w = metricWarning(
         m, {...model, entities}, preferred, impliedDialect, document, outcomes);
     if (w) out.push(w);
@@ -2372,7 +2400,9 @@ function convertModel(
     m: ModelDoc, version: FormatVersion, opts: LoadOptions,
     warnings: string[]): SemanticModel {
   const dialect = opts.dialect ?? DEFAULT_DIALECT;
-  const word = entityWord(opts.messageFlavor ?? version);
+  const messageFlavor =
+      opts.messageFlavor !== version ? opts.messageFlavor : undefined;
+  const word = entityWord({version, messageFlavor});
   rejectInvalidName('model', m.name);
 
   const block = readGoogleBlocks(
@@ -2406,14 +2436,15 @@ function convertModel(
   // waits until every entity is read.
   const document = opts.document ?? m.name;
   warnings.push(...fieldWarnings(
-      {name: m.name, version, entities, relationships, metrics: [],
-       thirdPartyImport: opts.thirdPartyImport},
+      {name: m.name, version, messageFlavor, entities, relationships,
+       metrics: [], thirdPartyImport: opts.thirdPartyImport},
       dialect, !!opts.fieldTextChecked, document, opts.transpileOutcomes));
   const impliedDialect = sourcesDialect({entities});
   const metrics = (m.metrics ?? []).map(
       mt => convertMetric(
-          mt, version, entities, warnings, dialect, word, impliedDialect,
-          opts.thirdPartyImport, document, opts.transpileOutcomes));
+          mt, version, messageFlavor, entities, warnings, dialect,
+          impliedDialect, opts.thirdPartyImport, document,
+          opts.transpileOutcomes));
   rejectDuplicateNames(
       metrics.map(mt => mt.name), 'metric name', `model '${m.name}'`, true);
 
@@ -2448,7 +2479,7 @@ function convertModel(
     });
   }
   const inheritedProblem = inheritanceResolved ?
-      inheritedNoSqlProblems(entities, concepts)[0] :
+      inheritedNoSqlProblems(entities, concepts, undefined, word)[0] :
       undefined;
   if (inheritedProblem) {
     throw new SemanticModelError(`Semantic model load error: model '${
@@ -2502,6 +2533,7 @@ function convertModel(
   // (e.g. a pull) can return the model in that same flavor.
   const model: SemanticModel =
       {name: m.name, version, entities, relationships, metrics};
+  if (messageFlavor) model.messageFlavor = messageFlavor;
   if (opts.thirdPartyImport) model.thirdPartyImport = true;
   if (actions.length) model.actions = actions;
   if (constraints.length) model.constraints = constraints;
@@ -2520,8 +2552,8 @@ function convertModel(
 function convertDataset(
     ds: DatasetDoc, block: ReturnType<typeof readGoogleBlocks>,
     version: FormatVersion, opts: LoadOptions, warnings: string[],
-    dialect: string, word: string): Entity {
-  rejectInvalidName('entity', ds.name);
+    dialect: string, word: ReturnType<typeof entityWord>): Entity {
+  rejectInvalidName(word, ds.name);
   const ctxLabel = `${word} '${ds.name}'`;
   // An abstract entity has no physical table, so it carries no source (empty
   // dataSource) and no key -- both are meaningless for a class never
@@ -2776,8 +2808,9 @@ function convertRelationship(
 }
 
 function convertMetric(
-    mt: MetricDoc, version: FormatVersion, entities: Entity[],
-    warnings: string[], dialect: string, word: string,
+    mt: MetricDoc, version: FormatVersion,
+    messageFlavor: FormatVersion|undefined, entities: Entity[],
+    warnings: string[], dialect: string,
     impliedDialect: string|null|undefined, thirdPartyImport: boolean|undefined,
     document: string, outcomes?: TranspileOutcomes): Metric {
   rejectInvalidName('metric', mt.name);
@@ -2799,7 +2832,7 @@ function convertMetric(
         importedDialect: picked.importedDialect,
         dialects,
       },
-      entityNames, dialect, impliedDialect, version);
+      entityNames, dialect, impliedDialect, messageFlavor ?? version);
   const ew = metricWarning(
       {
         name: mt.name,
@@ -2808,8 +2841,8 @@ function convertMetric(
         stringForm,
         ...picked
       },
-      {entities, version, thirdPartyImport}, dialect, impliedDialect, document,
-      outcomes);
+      {entities, version, messageFlavor, thirdPartyImport}, dialect,
+      impliedDialect, document, outcomes);
   if (ew) warnings.push(ew);
   if (mw) warnings.push(mw);
   const metric: Metric = {name: mt.name, dialects, stringForm};
@@ -2817,10 +2850,10 @@ function convertMetric(
     // Like a relationship endpoint, an anchor must name a dataset the model
     // declares; a dangling one would attach the metric to nothing downstream.
     if (!entityNames.includes(authored)) {
+      const word = entityWord({version, messageFlavor});
       throw new SemanticModelError(
           `Semantic model load error: ${ctx}: 'entity' names '${authored}', ` +
-          `which is not ${word === 'entity' ? 'an' : 'a'} ${word} in this ` +
-          `model.`);
+          `which is not ${article(word)} ${word} in this model.`);
     }
     // What the author wrote wins over inference. `authoredEntity` records that
     // it was written, so a pull can write it back rather than re-infer it.

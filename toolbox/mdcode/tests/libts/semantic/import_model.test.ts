@@ -254,7 +254,7 @@ describe('conversion, strict mode, and translation', () => {
     [
       'an unknown key on a vanilla dataset converted to Google in strict mode',
       ossieDoc({extra: '        colour: red\n'}), {flavor: 'google' as const, strict: true},
-      `entity 'orders': unknown key 'colour'`
+      `dataset 'orders': unknown key 'colour'`
     ],
     [
       'an empty metrics entry in a vanilla model converted to Google in strict mode',
@@ -265,7 +265,7 @@ describe('conversion, strict mode, and translation', () => {
       'two vanilla dataset names converted to Google in strict mode',
       ossieDoc({extra: `      - name: Orders\n        source: ${BQ_TABLE}\n`}),
       {flavor: 'google' as const, strict: true},
-      `model 'retail': duplicate entity name 'Orders'`
+      `model 'retail': duplicate dataset name 'Orders'`
     ],
     [
       'one-part name against an AlloyDB database prefix in strict mode',
@@ -398,10 +398,10 @@ describe('conversion, strict mode, and translation', () => {
      ossieDoc({fieldExpr: MDX_ONLY}), 'google',
      "field 'orders.order_id': 'expression' has no entry in a supported SQL dialect; add one."],
     ['a vanilla query-valued source', ossieDoc({source: '"SELECT * FROM sales.orders"'}), 'google',
-     "entity 'orders': source 'SELECT * FROM sales.orders' is a query; name a table."],
+     "dataset 'orders': source 'SELECT * FROM sales.orders' is a query; name a table."],
     ['a vanilla query-valued source on a dataset marked abstract',
      ossieDoc({source: '"SELECT * FROM sales.orders"'}).replace('primary_key: [order_id]', 'abstract: true'),
-     'google', "entity 'orders': source 'SELECT * FROM sales.orders' is a query; name a table."],
+     'google', "dataset 'orders': source 'SELECT * FROM sales.orders' is a query; name a table."],
     ['an unanchored metric',
      googleDoc({extra: joined('oc', "    metrics:\n      - {name: m, expression: 'COUNT(orders.order_id) + COUNT(customers.order_id)'}\n")}),
      'google',
@@ -760,8 +760,8 @@ describe('profile checks', () => {
   const google = googleDoc({extra: '      - name: party\n        abstract: true\n'});
   const strict = {strict: true, fileName: 'sales.yaml'};
   // Where a message says profile pg is: the document that holds the model and
-  // the label of pg's errors.
-  type At = {doc: string; label: string};
+  // the label of pg's errors. `word` is what that document calls an entity.
+  type At = {doc: string; label: string; word: string};
   // [path, its input and options for profiles ps, the document and label a
   // message names, whether the path keeps a Google model's profile files]. In
   // strict mode a message names the input; otherwise it names what is written.
@@ -772,8 +772,9 @@ describe('profile checks', () => {
     ['a profile file, to google', ps => [google, {...strict, flavor: 'google', profileFiles: files(ps)}], 'sales', 'sales.profile.pg.yaml', true],
     ['a third-party profile file, to google', ps => [google, {flavor: 'google', fileName: 'sales.yaml', profileFiles: files(ps)}], 'retail', 'retail.profile.pg.yaml', true],
   ];
-  // Push's error about pg, labeled `label`, binding orders to 'orders'.
-  const badSource = (label: string) => `[${label}] profile 'pg': entity 'orders': bare table name 'orders' is not a valid source. Write the table's GCP resource name instead, for example:\n  source: bigquery.googleapis.com/projects/<project>/datasets/<dataset>/tables/orders`;
+  // Push's error about pg, labeled `label`, binding orders to 'orders', in a
+  // model that calls an entity a `word`.
+  const badSource = (label: string, word = 'entity') => `[${label}] profile 'pg': ${word} 'orders': bare table name 'orders' is not a valid source. Write the table's GCP resource name instead, for example:\n  source: bigquery.googleapis.com/projects/<project>/datasets/<dataset>/tables/orders`;
   // [problem, profiles, push's message, whether only a kept profile file
   // reaches it]. A double-quoted name gets push's warning on every path.
   const PROBLEMS: Array<[string, Profile[], ((at: At) => string)|undefined, boolean]> = [
@@ -785,10 +786,10 @@ describe('profile checks', () => {
      at => `Profile files '${at.doc}.profile.pg.yaml' and '${at.doc}.profile.PG.yaml' name the ` +
          'same profile; profile names are unique ignoring case.', true],
     ['an unknown entity', also('ghost'),
-     at => `[${at.label}] profile 'pg': entity 'ghost' is not in the logical model`, false],
+     at => `[${at.label}] profile 'pg': ${at.word} 'ghost' is not in the logical model`, false],
     ['an abstract entity', also('party'),
      at => `[${at.label}] profile 'pg': entity 'party' is abstract, so a profile cannot bind it`, true],
-    ['a bad source', orders({source: 'orders'}), at => badSource(at.label), false],
+    ['a bad source', orders({source: 'orders'}), at => badSource(at.label, at.word), false],
     ['a field reference', orders({fields: [{name: 'order_id', expression: 'orders.nope'}]}),
      at => `[${at.label}] profile 'pg': field 'orders.order_id' reads 'orders.nope', which is not a field of 'orders'`, false],
     ['the reserved name', [{...PG, name: 'default'}],
@@ -801,14 +802,16 @@ describe('profile checks', () => {
      at => `profile 'pg': [${at.doc}] field 'orders.order_id': BigQuery reads "Order ID" in its ` +
          `'ANSI_SQL' expression as text; if you meant a column or a field, give it a 'BIGQUERY' ` +
          'expression that names a column alone, in backticks if it needs quoting, and a field ' +
-         "of the entity whose fields list holds this expression as '<entity>.<field>'", false],
+         `of the ${at.word} whose fields list holds this expression as '<${at.word}>.<field>'`, false],
   ];
 
   test.each(PROBLEMS.flatMap(([problem, profiles, message, keptOnly]) => PATHS.flatMap(
       ([path, build, doc, label, kept]) => {
         const [input, opts] = build(profiles);
+        const google = opts.strict ? input.includes('/google') : opts.flavor === 'google';
+        const word = google ? 'entity' : 'dataset';
         return !keptOnly || kept ?
-            [[problem, path, input, opts, message?.({doc, label})]] : [];
+            [[problem, path, input, opts, message?.({doc, label, word})]] : [];
       })))(
       'reports %s in %s', async (problem, __, input, opts, message) => {
         const res = await importSemanticModelYaml(input, opts);
@@ -985,7 +988,7 @@ describe('profile checks', () => {
     });
     expect((await importSemanticModelYaml(input, {flavor: 'ossie'})).warnings).toContain(
         "field 'orders.order_id' in model 'retail' (retail) has no expression for BIGQUERY or " +
-        "ANSI_SQL, and the model file binds entity 'orders' to a BIGQUERY source; give it one, " +
+        "ANSI_SQL, and the model file binds dataset 'orders' to a BIGQUERY source; give it one, " +
         "or add one with 'kcmd import <file> --flavor ossie --transpile'.");
     const followed = await importSemanticModelYaml(input, {flavor: 'ossie', transpile: true});
     expect(followed.ok).toBe(true);
@@ -1274,7 +1277,8 @@ describe('profile checks', () => {
      }],
     ["a profile with a bad source alone, before a Spanner graph on the model file's own bindings",
      [{name: 'g', target: BQ_GRAPH, profile: 'pg'}, {name: 's', target: SPANNER_GRAPH}],
-     orders({source: 'orders'})[0], label => [badSource(label)]],
+     orders({source: 'orders'})[0],
+     label => [badSource(label, label === 'sales.yaml' ? 'dataset' : 'entity')]],
   ];
   test.each(DEPLOYMENT_PROBLEMS.flatMap(([problem, d, p, error]) => DEPLOYED.map(
       ([path, label, build]) => [problem, path, ...build(d, p),
@@ -2468,8 +2472,8 @@ semantic_model:
           `Cannot convert 'retail' to version '0.2.0.dev0': action 'act1' is not supported in version '0.2.0.dev0'.`,
           `Cannot convert 'retail' to version '0.2.0.dev0': constraint 'con1' is not supported in version '0.2.0.dev0'.`,
           `Cannot convert 'retail' to version '0.2.0.dev0': field 'orders.amount' has no 'expression'.`,
-          `Cannot convert 'retail' to version '0.2.0.dev0': dataset 'base_entity' is 'abstract', which version '0.2.0.dev0' does not support.`,
-          `Cannot convert 'retail' to version '0.2.0.dev0': dataset 'unbound_entity' has no 'source'.`,
+          `Cannot convert 'retail' to version '0.2.0.dev0': entity 'base_entity' is 'abstract', which version '0.2.0.dev0' does not support.`,
+          `Cannot convert 'retail' to version '0.2.0.dev0': entity 'unbound_entity' has no 'source'.`,
           `Cannot convert 'retail' to version '0.2.0.dev0': relationship 'rel_no_cols' has no join columns ('from_columns' and 'to_columns').`,
         ]);
       });

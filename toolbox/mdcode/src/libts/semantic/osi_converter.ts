@@ -47,7 +47,7 @@ import * as yaml from 'yaml';
 import {stringifyString} from 'yaml/util';
 
 import {Action, ActionParameter, AffectedConcept, AiContext, ALLOWED_DIALECTS, Constraint, CustomExtension, Entity, Executor, Field, Metric, ProfileSpec, Relationship, SemanticModel, SqlDialect} from './ir';
-import {FLAVOR_PLACEMENT, flavorOf, FormatVersion, writtenSource, writtenVersion} from './loader';
+import {entityWord, FLAVOR_PLACEMENT, flavorOf, FormatVersion, writtenSource, writtenVersion} from './loader';
 import {nameProblem} from './names';
 import {declaredConceptFields} from './resolve_inheritance';
 import {DEFAULT_PROFILE} from './resolve_profiles';
@@ -485,7 +485,7 @@ function warnGoogleOnlyContent(
   }
   for (const e of model.entities ?? []) {
     if (placement.dataset.abstract === 'none' && e.abstract) {
-      drop(`entity '${e.name}'`, `'abstract'`);
+      drop(`${entityWord(version)} '${e.name}'`, `'abstract'`);
     }
   }
 }
@@ -495,6 +495,7 @@ function datasetDoc(
     version: FormatVersion): Record<string, any> {
   const isGoogleFlavor = flavorOf(version) === 'google';
   const placement = FLAVOR_PLACEMENT[flavorOf(version)];
+  const label = `${entityWord(version)} '${entity.name}'`;
   // A concrete (non-abstract) entity with no source cannot be reloaded -- the
   // loader requires `source` unless the dataset is abstract -- so surface the
   // gap at write time instead of emitting a document that fails to load. In
@@ -505,7 +506,7 @@ function datasetDoc(
   if ((!logical || !isGoogleFlavor) && !(isGoogleFlavor && entity.abstract) &&
       !entity.dataSource) {
     warnings.push(
-        `entity '${entity.name}' has no source${
+        `${label} has no source${
             isGoogleFlavor ? ' and is not abstract' : ''}; the ` +
         `serialized document will not reload until a source is set`);
   }
@@ -541,7 +542,7 @@ function datasetDoc(
                              logical || (isGoogleFlavor && !!entity.abstract),
                              version))),
     custom_extensions: customExtensionsDoc(
-        entity.customExtensions, `entity '${entity.name}'`, version, warnings,
+        entity.customExtensions, label, version, warnings,
         /* isField= */ false, blockPayload),
   });
 }

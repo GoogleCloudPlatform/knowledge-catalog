@@ -491,9 +491,9 @@ export function tablesOutsideTarget(
       model, database, profile ? profileSources(profile) : modelSource);
   if (!entities.length) return [];
   // A vanilla model calls an entity a dataset.
-  const one = entityWord(model.version);
+  const one = entityWord(model);
   const many = entities.length > 1;
-  const kind = many ? entitiesWord(model.version) : one;
+  const kind = many ? entitiesWord(model) : one;
   const each = `${many ? 'each' : 'the'} ${one}`;
   const these = `${many ? 'these' : 'this'} ${kind} to ${inside[many ? 1 : 0]}`;
   const fits = named ? [] : profiles.filter(p => {

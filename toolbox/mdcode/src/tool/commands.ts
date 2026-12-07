@@ -26,7 +26,7 @@ import {googleDeploymentTargets, parseDeploymentSelection, ResolvedDeployment, r
 import {importSemanticModelYaml} from '../libts/semantic/import_model';
 import {ProfileSpec, SemanticModel} from '../libts/semantic/ir';
 import {provisionCustomTypes} from '../libts/semantic/kc_custom_types';
-import {flavorOf, listed, LoadedModel, loadModels, loadSemanticModels, plural, SemanticModelError, withoutImportAdvice, writtenSource} from '../libts/semantic/loader';
+import {entityWord, flavorOf, listed, LoadedModel, loadModels, loadSemanticModels, plural, SemanticModelError, withoutImportAdvice, writtenSource} from '../libts/semantic/loader';
 import {SerializedFile, serializeModelFiles} from '../libts/semantic/osi_converter';
 import {catalogForm, updatedText} from '../libts/semantic/pull_update';
 import {storeMessage} from '../libts/semantic/parameters';
@@ -1581,7 +1581,8 @@ function printProfileReport(
         unbound.includes(e) ? '(unbound)' : writtenSource(e)}`);
   }
 
-  const withheld = unbound.map(e => `entity ${e.name} (unbound)`);
+  const word = entityWord(model);
+  const withheld = unbound.map(e => `${word} ${e.name} (unbound)`);
   const excluded = new Set(report.excludedFields);
   for (const f of report.unboundFields) {
     withheld.push(`field ${f} (${excluded.has(f) ? 'excluded' : 'unbound'})`);

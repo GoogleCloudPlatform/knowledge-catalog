@@ -50,7 +50,7 @@ import {AiContext, CustomExtension, DataType, DeploymentSpec, Entity, Field, Met
 import {actionEntries} from './kc_actions';
 import {constraintEntries} from './kc_constraints';
 import {Namer, ownedEntryIdPrefixes, semanticLinkId} from './kc_ids';
-import {writtenVersion} from './loader';
+import {entityWord, writtenVersion} from './loader';
 import {nonEmpty} from './osi_converter';
 import {DEFAULT_PROFILE, inheritedNamesOf, statesKey} from './resolve_profiles';
 
@@ -130,18 +130,19 @@ export function generateCatalogResources(
     }),
   }];
 
+  const word = entityWord(model);
   // Maps an entity's model name to its published entry name, so a relationship
   // can resolve its endpoints to the entries the link references. Only entities
   // actually emitted (not skipped for a duplicate id) are recorded.
   const entityEntryName = new Map<string, string>();
   for (const entity of entities) {
     const entityId = names.entityId(model, entity);
-    if (!claim(seen, entityId, `entity '${entity.name}'`, warnings))
+    if (!claim(seen, entityId, `${word} '${entity.name}'`, warnings))
       continue;
     entityEntryName.set(entity.name, names.entry(entityId));
     if (lacksKeys(model, entity)) {
       warnings.push(
-          `entity '${entity.name}': no keys declared in the source model; ` +
+          `${word} '${entity.name}': no keys declared in the source model; ` +
           `declare primary_key or unique_keys in the model file or in a ` +
           `profile to record a key in Knowledge Catalog`);
     }
@@ -343,8 +344,9 @@ function unstorableMemberWarnings(model: SemanticModel): string[] {
     }
   };
   check(`model '${model.name}'`, model.aiContext);
+  const word = entityWord(model);
   for (const entity of model.entities ?? []) {
-    check(`entity '${entity.name}'`, entity.aiContext);
+    check(`${word} '${entity.name}'`, entity.aiContext);
     for (const field of entity.fields ?? []) {
       check(`field '${entity.name}.${field.name}'`, field.aiContext);
     }

@@ -1275,8 +1275,10 @@ semantic_model:
     const STAGING = `name: staging\nentities:\n  - name: customer\n    source: ${
         BQ('staging', 'customer')}\n    primary_key: [c_id]\n` +
         '    fields: [{ name: c_id, expression: c_id }]\n';
-    const incomplete = (file: string) => [
-      `[${file}] profile 'staging': entity 'purchase' has no source in this ` +
+    // Profile staging's errors in `file`, in a model that calls an entity a
+    // `word`.
+    const incomplete = (file: string, word = 'entity') => [
+      `[${file}] profile 'staging': ${word} 'purchase' has no source in this ` +
           'profile',
       `[${file}] profile 'staging': relationship 'placed_by' has no join ` +
           "columns in this profile; a named profile states both " +
@@ -2132,7 +2134,7 @@ semantic_model:
 
       test('fails a push when one leaves an entity without a source', async () => {
         writeScope({'commerce.yaml': vanilla([staging])});
-        const errors = incomplete('commerce');
+        const errors = incomplete('commerce', 'dataset');
         expect(await pushResult()).toEqual({code: 1, errors});
         expect(await profiles()).toBe(1);
         expect(rejects(profileSection('staging'))).toEqual(errors);
@@ -2159,7 +2161,8 @@ semantic_model:
             vanilla([profile], {deploy})
                 .replace('expression: p_id}]}\n',
                          p => `${p}          - ${amount('SNOWFLAKE', '"NVL(NULL, 0)"')}\n`);
-        const error = modelNoText('purchase.amount') + hint('ossie');
+        const error =
+            modelNoText('purchase.amount').replace('entity', 'dataset') + hint('ossie');
         writeScope({'commerce.yaml': withAmount(complete('prod'), 'prod')});
         expect(await pushResult()).toEqual({code: 1, errors: [error]});
         // Profile prod's error for amount on `dialect`, ending in `hint`.
@@ -2196,10 +2199,10 @@ semantic_model:
       test('reports each problem of the selected one once', async () => {
         writeScope({'commerce.yaml': vanilla([staging], {deploy: 'staging'})});
         expect(await pushResult())
-            .toEqual({code: 1, errors: incomplete('commerce')});
+            .toEqual({code: 1, errors: incomplete('commerce', 'dataset')});
         expect(await profiles({profile: 'staging'})).toBe(1);
         expect(rejects(profileSection('staging')))
-            .toEqual(incomplete('commerce'));
+            .toEqual(incomplete('commerce', 'dataset'));
 
         // A source the reader rejects stops a push that applies the profile
         // before its checks run. A push of another binding gives the same
@@ -2216,7 +2219,7 @@ semantic_model:
         expect(selected).toEqual({
           code: 1,
           errors: [expect.stringContaining(
-              "[commerce] profile 'prod': entity 'customer': source " +
+              "[commerce] profile 'prod': dataset 'customer': source " +
               "'not a source'")],
         });
         writeScope({'commerce.yaml': unreadable()});
@@ -2271,7 +2274,7 @@ semantic_model:
           'commerce.yaml': vanilla([complete('prod'), staging], {deploy: 'prod'}),
         });
         expect(await pushResult())
-            .toEqual({code: 1, errors: incomplete('commerce')});
+            .toEqual({code: 1, errors: incomplete('commerce', 'dataset')});
       });
     });
   });
@@ -2457,10 +2460,10 @@ semantic_model:
       });
       const keylessPurchase =
           "model 'commerce' (commerce) deployment 'prod' uses the model " +
-          "file's own bindings, which leave entity 'purchase' without a " +
+          "file's own bindings, which leave dataset 'purchase' without a " +
           'primary_key; a BigQuery graph deployment needs a primary_key on ' +
-          'every concrete leaf entity. Declare primary_key on the entity, or ' +
-          'use a named profile that states one.';
+          'every concrete leaf dataset. Declare primary_key on the dataset, ' +
+          'or use a named profile that states one.';
       expect(await pushResult()).toEqual({
         code: 1,
         errors: [keylessPurchase],

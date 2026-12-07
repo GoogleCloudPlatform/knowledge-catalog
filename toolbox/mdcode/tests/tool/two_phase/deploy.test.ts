@@ -54,7 +54,7 @@ const DISABLED = 'Cloud Spanner API is disabled.';
 // datasets, so it still passes.
 const DENIED = {getDataset: {status: 403, message: 'Access Denied'}};
 const NO_LOCATION = (project: string) =>
-    `Warning: could not read location of dataset ${project}.d (Access ` +
+    `Warning: could not read location of BigQuery dataset ${project}.d (Access ` +
     'Denied); letting BigQuery infer the query location';
 // The instance read answers REGIONAL_INSTANCE with `fields` changed.
 const instanceIs = (fields: object) =>
@@ -151,7 +151,7 @@ scenarios('push writes nothing when a check fails', [
           (_project, dataset) => dataset === 'missing',
           {status: 404, message: 'Not found'}),
     },
-    errors: [err(`${at('g2')}: dataset test-project.missing not found`)],
+    errors: [err(`${at('g2')}: BigQuery dataset test-project.missing not found`)],
   },
   {
     name: 'a deployment whose profile does not apply with its actions writes nothing',

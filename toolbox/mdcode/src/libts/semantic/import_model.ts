@@ -8,7 +8,7 @@ import {checkProfileFileName, ProfileFileError, profileNameError, profileParseEr
 import {checkCatalogAspects} from './deploy_knowledge_catalog';
 import {deploymentTargetError, targetProblem} from './deployment_target';
 import {ALLOWED_DIALECTS, isFieldBound, normalizeDataType, OSSIE_SQL, ProfileSpec, SemanticModel, SqlDialect} from './ir';
-import {bareNameParts, bareNameSegments, ConstructPlacement, dialectLookupKey, dottedPartProblem, entityWord, fillForm, FLAVOR_PLACEMENT, flavorOf, FormatVersion, fromDocument, GOOGLE_VENDOR, googleVersionOf, hasGoogleBlock, hasUnquotedWhitespace, isAcceptedSource, isGoogleCloudForm, isGoogleVendor, isImportVersion, isRecord, loadModels, metricTableEntities, modelAiContexts, NO_SPACE, noSqlReason, oldSourceForm, OSSIE_ROOT_VERSION, OSSIE_VERSION, parseSource, rootModelVersion, SemanticModelError, TABLE_FORMS, THIRD_PARTY_SOURCE, writtenVersion} from './loader';
+import {article, bareNameParts, bareNameSegments, ConstructPlacement, dialectLookupKey, dottedPartProblem, entitiesWord, entityWord, fillForm, FLAVOR_PLACEMENT, flavorOf, FormatVersion, fromDocument, GOOGLE_VENDOR, googleVersionOf, hasGoogleBlock, hasUnquotedWhitespace, isAcceptedSource, isGoogleCloudForm, isGoogleVendor, isImportVersion, isRecord, loadModels, metricTableEntities, modelAiContexts, NO_SPACE, noSqlReason, oldSourceForm, OSSIE_ROOT_VERSION, OSSIE_VERSION, parseSource, rootModelVersion, SemanticModelError, TABLE_FORMS, THIRD_PARTY_SOURCE, writtenVersion} from './loader';
 import {MAX_ENTRY_DESCRIPTION, NameKind, nameProblem} from './names';
 import {SerializedFile} from './osi_converter';
 import {sentence} from './parameters';
@@ -216,6 +216,18 @@ interface ImportDocument {
    * mode, which writes nothing, `needed`, what the input needs, as an error.
    */
   repair: (done: string, needed: string) => void;
+}
+
+/**
+ * The flavor whose words and advice import's messages use. Strict mode writes
+ * nothing on an error, so its messages point at the input file and use the
+ * input's flavor. Otherwise they point at the file import writes and use the
+ * flavor it writes. See LoadOptions.messageFlavor.
+ */
+function messageFlavor(
+    doc: Pick<ImportDocument, 'strict'|'inputVersion'|'targetVersion'>):
+    FormatVersion {
+  return doc.strict ? doc.inputVersion : doc.targetVersion;
 }
 
 const STANDARD_AI_CONTEXT_KEYS =
@@ -802,7 +814,7 @@ function namesConverted(
  * qualifier or reads `source.<column>` stays so, with a warning.
  */
 function convertTextNames(doc: ImportDocument, moved: MovedMetric[]): void {
-  const word = entityWord(doc.targetVersion);
+  const word = entityWord(messageFlavor(doc));
   const named = doc.datasets.filter(ds => typeof ds.name === 'string');
   const fieldsOf = (ds: Record<string, any>|undefined) =>
       asRecords(ds?.fields).filter(f => typeof f.name === 'string');
@@ -949,7 +961,7 @@ function convertTextNames(doc: ImportDocument, moved: MovedMetric[]): void {
  * written, with a warning.
  */
 function inlineAggCalls(doc: ImportDocument, moved: MovedMetric[]): void {
-  const word = entityWord(doc.targetVersion);
+  const word = entityWord(messageFlavor(doc));
   for (const mt of doc.metrics) {
     if (moved.some(m => m.metric === mt)) continue;
     const label = `metric '${mt.name}'`;
@@ -982,8 +994,8 @@ function inlineAggCalls(doc: ImportDocument, moved: MovedMetric[]): void {
               `${label}: left '${written}' as written, since ` +
               (call.filter ? 'AGG takes no FILTER clause.' :
                    call.over ? 'kcmd cannot write a metric before OVER.' :
-                   !inner    ? `it does not name a dataset's metric with an ` +
-                           `'${OSSIE_SQL}' text.` :
+                   !inner    ? `it does not name ${article(word)} ${
+                           word}'s metric with an '${OSSIE_SQL}' text.` :
                                `the '${OSSIE_SQL}' text of that metric names ` +
                            `no field of ${word} '${named!.dataset}'.`));
           continue;
@@ -1028,7 +1040,7 @@ function hyphenateModelName(doc: ImportDocument): void {
 function convertRootModel(
     doc: ImportDocument, version: string, moved: MovedMetric[],
     emptied: string[]): void {
-  const word = entityWord(doc.targetVersion);
+  const word = entityWord(messageFlavor(doc));
   const report = (line: string) => void doc.warnings.push(line);
   report(
       `Moved the model from the document root into 'semantic_model'` +
@@ -1494,9 +1506,9 @@ function validateObjectNames(
   }
 
   // 2. Validate dataset/entity, field, relationship, and metric names.
-  const word = entityWord(doc.targetVersion);
+  const word = entityWord(messageFlavor(doc));
   for (const ds of doc.datasets) {
-    validateName('entity', ds.name);
+    validateName(word, ds.name);
     const dsScope = typeof ds.name === 'string' ? `${word} '${ds.name}'` : word;
     validateRecords('field', asRecords(ds.fields), dsScope);
   }
@@ -1707,7 +1719,7 @@ async function listEntryTables(doc: ImportDocument): Promise<string|undefined> {
 function completeFromEntryGroup(
     ds: Record<string, any>, source: string,
     parts: Array<{text: string; quoted: boolean}>, doc: ImportDocument): void {
-  const dsLabel = `${entityWord(doc.targetVersion)} '${ds.name}'`;
+  const dsLabel = `${entityWord(messageFlavor(doc))} '${ds.name}'`;
   const group = doc.entryGroup!.base;
   // Compared from the end, so a name with more parts than an entry's matches
   // none.
@@ -1899,11 +1911,13 @@ function metricEntities(
  * `'reaches multiple entities (...)'`), or `undefined` when anchored or valid.
  * When `translatesLater` is true, `--transpile` translates the model after
  * this check, and a metric whose `ANSI_SQL` text double-quotes a name is left
- * for the checks after translation.
+ * for the checks after translation. The reason calls an entity what a model of
+ * `version` calls it.
  */
 function unanchoredMetricProblem(
     mt: Record<string, any>, entityNames: string[],
-    impliedDialect?: string|null, translatesLater = false): string|undefined {
+    impliedDialect?: string|null, translatesLater = false,
+    version?: FormatVersion): string|undefined {
   // 1. Skip metrics that already declare an `entity` anchor natively or inside
   // a `GOOGLE` `custom_extensions` block.
   if (mt.entity !== undefined ||
@@ -1939,10 +1953,10 @@ function unanchoredMetricProblem(
   // columns (e.g. `COUNT(*)`) or span multiple declared entities.
   const reached = entitiesReached(allColumns, entityNames);
   if (parsed.every(c => c !== undefined) && allColumns.length === 0) {
-    return 'reaches no declared entity';
+    return `reaches no declared ${entityWord(version)}`;
   }
   if (reached.length > 1) {
-    return `reaches multiple entities (${reached.join(', ')})`;
+    return `reaches multiple ${entitiesWord(version)} (${reached.join(', ')})`;
   }
   return undefined;
 }
@@ -2016,7 +2030,7 @@ function repairDataset(ds: Record<string, any>, doc: ImportDocument): void {
   // Google version), qualify bare table names against `doc.sourcePrefix` or
   // complete them from `doc.entryTables`, or warn on unaccepted source
   // formats.
-  const word = entityWord(doc.targetVersion);
+  const word = entityWord(messageFlavor(doc));
   const dsLabel = `${word} '${ds.name}'`;
   // A vanilla file has no abstract entity, and requires 'source' and
   // 'expression'.
@@ -2154,11 +2168,10 @@ function keepsMetric(
   const mtLabel = `metric '${mt.name}'`;
   const entityNames = doc.datasets.map(ds => ds.name)
                           .filter((n): n is string => typeof n === 'string');
+  const version = messageFlavor(doc);
   const problem = unanchoredMetricProblem(
-      mt, entityNames, doc.impliedDialect, translatesLater);
+      mt, entityNames, doc.impliedDialect, translatesLater, version);
   if (problem) {
-    // In strict mode nothing is written, so the author edits the input.
-    const version = doc.strict ? doc.inputVersion : doc.targetVersion;
     const vanilla = flavorOf(version) === 'ossie';
     const anchor = vanilla ?
         `'entity' in a ${GOOGLE_VENDOR} custom_extensions block on the ` +
@@ -2171,7 +2184,7 @@ function keepsMetric(
         `${mtLabel}: removed unanchored metric whose expression ` +
             `${problem}; add the metric back ${how}.`,
         `${mtLabel}: its expression ${problem}; set ${anchor}, or scope ` +
-            `its expression to one entity.`);
+            `its expression to one ${entityWord(version)}.`);
     doc.modified = true;
     return false;
   }
@@ -2550,15 +2563,19 @@ function moveConstructs(
  * the field bindings of each BigQuery profile (`isBigQueryProfile`) in the
  * model's `GOOGLE` blocks. Translates the BigQuery profiles among
  * `profileFiles` the same way and returns every file. A warning about a JSON
- * profile file names the matching file of `inputFiles`.
+ * profile file names the matching file of `inputFiles`. The warnings use
+ * import's words (see messageFlavor).
  */
 async function transpileDocument(
     doc: ImportDocument, profileFiles: SerializedFile[],
     inputFiles = profileFiles): Promise<SerializedFile[]> {
   let preLoaded: ReturnType<typeof fromDocument>;
   try {
-    preLoaded = fromDocument(
-        doc.root, {bindingOptional: true, warnUnacceptedSource: true});
+    preLoaded = fromDocument(doc.root, {
+      bindingOptional: true,
+      warnUnacceptedSource: true,
+      messageFlavor: messageFlavor(doc),
+    });
   } catch (err) {
     if (!(err instanceof SemanticModelError)) throw err;
     return profileFiles;
@@ -2809,6 +2826,7 @@ function validateOssieConversion(
     model: SemanticModel, doc: ImportDocument): void {
   const prefix =
       `Cannot convert '${model.name}' to version '${doc.targetVersion}'`;
+  const word = entityWord(messageFlavor(doc));
 
   // 1. Reject actions and constraints, which have no representation in
   // `0.2.0.dev0`.
@@ -2828,12 +2846,12 @@ function validateOssieConversion(
   for (const e of model.entities) {
     if (e.abstract) {
       doc.errors.push(
-          `${prefix}: dataset '${e.name}' is 'abstract', which version ` +
+          `${prefix}: ${word} '${e.name}' is 'abstract', which version ` +
           `'${doc.targetVersion}' does not support.`);
       continue;
     }
     if (!e.authoredSource && !e.dataSource) {
-      doc.errors.push(`${prefix}: dataset '${e.name}' has no 'source'.`);
+      doc.errors.push(`${prefix}: ${word} '${e.name}' has no 'source'.`);
     }
     for (const f of e.fields) {
       if (!isFieldBound(f)) {
@@ -2855,15 +2873,15 @@ function validateOssieConversion(
 
 /**
  * Loads `doc.root` into the `SemanticModel` IR for cross-version conversion,
- * recording any `SemanticModelError` on `doc.errors` in the words of the
- * flavor import writes.
+ * recording any `SemanticModelError` on `doc.errors` in import's words (see
+ * messageFlavor).
  */
 function loadSemanticModel(doc: ImportDocument): SemanticModel|undefined {
   try {
     const loaded = fromDocument(doc.root, {
       bindingOptional: true,
       warnUnacceptedSource: true,
-      messageFlavor: doc.targetVersion,
+      messageFlavor: messageFlavor(doc),
     });
     return loaded.models[0];
   } catch (err) {
@@ -3065,6 +3083,7 @@ async function validateOutputDocument(
     fieldTextChecked: true,
     sourceDialects: load.sourceDialects,
     document,
+    messageFlavor: messageFlavor(doc),
   };
   // Whether the model file loads and names only deployment targets in an
   // accepted form. The import stops below on either, and writes nothing.
@@ -3153,7 +3172,8 @@ async function validateOutputDocument(
       for (const {error} of namedProfileErrors(
                [model], new Map([[model.name, loaded.models[0]]]),
                () => profiles, declaredBy, doc.warnings,
-               {...load, transpileOutcomes})) {
+               {...load, transpileOutcomes,
+                messageFlavor: baseLoad.messageFlavor})) {
         doc.warnOrError(error);
       }
       return;
@@ -3174,7 +3194,12 @@ async function validateOutputDocument(
           declaredBy,
           // A profile's warnings come from a second load of the model file,
           // which names the same import command as the first.
-          load: {...load, thirdPartyImport, transpileOutcomes},
+          load: {
+            ...load,
+            thirdPartyImport,
+            transpileOutcomes,
+            messageFlavor: baseLoad.messageFlavor,
+          },
         },
         warn);
     // Push prints each error once.

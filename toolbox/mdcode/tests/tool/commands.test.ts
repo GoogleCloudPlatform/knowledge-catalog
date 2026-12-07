@@ -4178,7 +4178,7 @@ semantic_model:
 
     expect(await push({})).toBe(1);
     expect(messages(errorSpy)).toBe(
-        `Error: entity 'Customer' in profile 'dev': source '${DEV}' names no ` +
+        `Error: dataset 'Customer' in profile 'dev': source '${DEV}' names no ` +
         `table Knowledge Catalog knows about. BigQuery has the table, but ` +
         `Knowledge Catalog has no entry for it that you may read. Fix the ` +
         `access or the source. --skip-source-check skips this lookup, but a ` +
@@ -4247,7 +4247,7 @@ semantic_model:
     expect(await profiles()).toBe(1);
     expect(messages(errorSpy)).toContain(
         "    push rejects:\n" +
-        "      [commerce] profile 'prod': entity 'Customer': source 'not a source'");
+        "      [commerce] profile 'prod': dataset 'Customer': source 'not a source'");
   });
 
   // Push and kcmd profiles print the same error the runtime returns, and exit

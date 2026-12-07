@@ -24,6 +24,7 @@
 //
 
 import {AiContext, Association, Entity, Field, isFieldBound, Metric, Relationship, SemanticModel, SqlDialect,} from './ir';
+import {entityWord} from './loader';
 import {resolveInheritance} from './resolve_inheritance';
 import {isColumnName, qualifiedColumns, selfReferenceMessage, withSiblingsSpliced} from './sql_expr_utils';
 import {quoteColumnIfReserved, quoteIdentifier, quoteIfReserved} from './sql_identifiers';
@@ -71,6 +72,8 @@ export interface MetricPlacementInput {
   skipped: ReadonlySet<string>;
   // Entities another entity extends. None of them forms a node table.
   parents: ReadonlySet<string>;
+  // What a warning calls an entity, as entityWord gives it for the model.
+  word: ReturnType<typeof entityWord>;
   // The SQL `field` of `entity` renders from on the node table (see fieldSql).
   // When it has none there, `reads` is what a warning says it reads, as in
   // "field 'net', which reads field 'gross', which has no 'BIGQUERY' or
@@ -219,12 +222,13 @@ export function generateGraphDdl(
   // OPTIONS, so its own description and AI context reach no element. Warn
   // whenever the engine would have written a clause for it.
   const labelled = new Set(validEntities.flatMap(e => e.extends ?? []));
+  const word = entityWord(model);
   for (const entity of entities) {
     const {name} = entity;
     if (labelled.has(name)) {
       if (engine.elementOptions(entity.description, entity.aiContext)) {
         warnings.push(
-            `entity '${name}' is a supertype in a class hierarchy; its ` +
+            `${word} '${name}' is a supertype in a class hierarchy; its ` +
             `metadata is dropped (a supertype is only a LABEL on its ` +
             `subtypes, and ${engine.name} accepts OPTIONS only on a table's ` +
             `DEFAULT LABEL)`);
@@ -287,6 +291,7 @@ export function generateGraphDdl(
         entityByName,
         skipped,
         parents: parentNames,
+        word,
         renderedFieldSql: (entity, field) =>
             readOf(entity, fieldSql(field, entity, engine), [field.name]),
         localSql: (entity, sql) => readOf(

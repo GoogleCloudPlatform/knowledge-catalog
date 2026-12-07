@@ -29,7 +29,7 @@
 
 import {queryProblem, selfReferences} from './expression_checks';
 import {Action, coversKey, Entity, expressionForDialect, Field, FIELD_BINDING_KEYS, isFieldBound, Metric, ProfileEntityBinding, ProfileRelationshipBinding, ProfileSpec, Relationship, SemanticModel, SqlDialect} from './ir';
-import {cloudSqlTableOf, COMMA_ADVICE, databaseOf, DEFAULT_DIALECT, DIALECT_OF_ENTRY_TYPE, DIALECT_OF_FQN_PREFIX, dialectLookupKey, entityAndMetricWarnings, expressionDocOf, flavorOf, googleBlockProfiles, inferMetricEntities, inheritedNoSqlProblems, joinLengthMessage, listed, LoadOptions, loadSemanticModels, ModelDocument, modelDocumentError, modelFileKeysAt, noSqlReason, parseExecutor, parseFieldBinding, parseFieldExpression, parseSource, readFieldExpression, SemanticModelError, spannerDatabaseOf, thirdPartyEntryOf, writtenSource} from './loader';
+import {cloudSqlTableOf, COMMA_ADVICE, databaseOf, DEFAULT_DIALECT, DIALECT_OF_ENTRY_TYPE, DIALECT_OF_FQN_PREFIX, dialectLookupKey, entitiesWord, entityAndMetricWarnings, entityWord, expressionDocOf, flavorOf, googleBlockProfiles, inferMetricEntities, inheritedNoSqlProblems, joinLengthMessage, listed, LoadOptions, loadSemanticModels, ModelDocument, modelDocumentError, modelFileKeysAt, noSqlReason, parseExecutor, parseFieldBinding, parseFieldExpression, parseSource, readFieldExpression, SemanticModelError, spannerDatabaseOf, thirdPartyEntryOf, writtenSource} from './loader';
 import {qualifierCaseError} from './names';
 import {declaredConceptFields, InheritanceError, resolveInheritance} from './resolve_inheritance';
 import {columnReferences, columnsForSource, columnsWithoutDialect, entitiesReached, fieldsReadOn, holdsSubquery, isColumnName, selfReferenceMessage} from './sql_expr_utils';
@@ -435,8 +435,8 @@ export function loadProfileFile(
 // The source dialects a command looked up before it loads
 // (LoadOptions.sourceDialects), LoadOptions.thirdPartyImport, which kcmd
 // import sets for a file another product wrote unless it writes a GOOGLE block
-// over that file, LoadOptions.fieldTextChecked and
-// LoadOptions.transpileOutcomes. `sourceDatabases` holds the database each
+// over that file, LoadOptions.fieldTextChecked, LoadOptions.transpileOutcomes
+// and LoadOptions.messageFlavor. `sourceDatabases` holds the database each
 // third-party table's entry names, by entry name, for the one-database rule.
 // With `readWithoutDialect`, push's checks of which fields and entities the
 // expressions of a model file or a profile read parse an ANSI_SQL text as
@@ -447,7 +447,7 @@ export type DialectLoad =
     Pick<
         LoadOptions,
         'sourceDialects'|'thirdPartyImport'|'fieldTextChecked'|
-        'transpileOutcomes'>&{
+        'transpileOutcomes'|'messageFlavor'>&{
       sourceDatabases?: ReadonlyMap<string, string>;
       readWithoutDialect?: boolean;
     };
@@ -553,7 +553,10 @@ function applyProfileSpec(
     if (!(err instanceof InheritanceError)) throw err;
   }
   const inherited =
-      concepts && inheritedNoSqlProblems(applied.model.entities, concepts)[0];
+      concepts &&
+      inheritedNoSqlProblems(
+          applied.model.entities, concepts, undefined,
+          entityWord(applied.model))[0];
   if (inherited) return {error: `profile '${profile.name}': ${inherited}`};
   return {
     model: applied.model,
@@ -854,6 +857,7 @@ function warningsAfterProfile(
 export function profileProblems(
     model: SemanticModel, profile: ProfileSpec): string[] {
   const at = `profile '${profile.name}'`;
+  const word = entityWord(model);
   const problems: string[] = [];
   const sql = logicalSqlExecutorError(model, profile.name);
   if (sql) problems.push(sql);
@@ -868,12 +872,12 @@ export function profileProblems(
   for (const pe of profile.entities) {
     const e = byName.get(pe.name);
     if (!e) {
-      problems.push(`${at}: entity '${pe.name}' is not in the logical model`);
+      problems.push(`${at}: ${word} '${pe.name}' is not in the logical model`);
       continue;
     }
     if (e.abstract) {
       problems.push(
-          `${at}: entity '${pe.name}' is abstract, so a profile cannot ` +
+          `${at}: ${word} '${pe.name}' is abstract, so a profile cannot ` +
           `bind it`);
       continue;
     }
@@ -1022,6 +1026,7 @@ function applyBindings(
     {model: SemanticModel; errors: string[]} {
   const errors: string[] = [];
   const out: SemanticModel = structuredClone(model);
+  const word = entityWord(model);
   const load = opts.load ?? {};
   const preferred = load.dialect ?? DEFAULT_DIALECT;
   // A source or expression the loader's readers reject is left unapplied. A
@@ -1055,7 +1060,7 @@ function applyBindings(
     if (!e || e.abstract) continue;
     const parsed = pe.source === undefined ?
         undefined :
-        read(() => parseSource(pe.source!, load, `entity '${e.name}'`), true);
+        read(() => parseSource(pe.source!, load, `${word} '${e.name}'`), true);
     if (parsed) {
       e.dataSource = parsed.dataSource;
       e.authoredSource = parsed.authoredSource;
@@ -1724,6 +1729,7 @@ export function validateProfileCompleteness(
     baseModel: SemanticModel, profile: ProfileSpec, warnings: string[] = [],
     opts: CompletenessOptions = {}): string[] {
   const document = opts.document ?? baseModel.name;
+  const word = entityWord(baseModel);
   const errors: string[] = [];
   // Each field or metric whose SQL the parser cannot read, reported once, by
   // the label fieldLabel or metricLabel gives it.
@@ -1765,7 +1771,8 @@ export function validateProfileCompleteness(
         applyBindings(baseModel, profile, {noSqlAsWritten: true}).model;
     const checked = inheritanceErrorOf(asWritten) ? profiled : asWritten;
     const inherited =
-        inheritedNoSqlProblems(checked.entities, declaredConceptFields(checked));
+        inheritedNoSqlProblems(
+            checked.entities, declaredConceptFields(checked), undefined, word);
     errors.push(...inherited.map(p => `${at}: ${p}`));
   }
   const seenOf = fieldsByEntity(profiled);
@@ -1781,7 +1788,7 @@ export function validateProfileCompleteness(
   for (const e of entities) {
     if (e.abstract) continue;
     if (bindingOf.get(e.name)?.source === undefined) {
-      errors.push(`${at}: entity '${e.name}' has no source in this profile`);
+      errors.push(`${at}: ${word} '${e.name}' has no source in this profile`);
     } else if (!stated.some(s => s.entity === e.name)) {
       rejected.add(e.name);
     }
@@ -1790,8 +1797,9 @@ export function validateProfileCompleteness(
   if (databases.length > 1) {
     const named = databases.map(n => `'${n}'`).join(', ');
     errors.push(
-        `${at} binds entities in more than one database (${named}); a ` +
-        `profile reads from one system a single query can reach`);
+        `${at} binds ${entitiesWord(baseModel)} in more than one ` +
+        `database (${named}); a profile reads from one system a single ` +
+        `query can reach`);
   }
   const dialect = profileDialect(profiled, profile);
   const candidates = dialect === null ?
@@ -1827,7 +1835,8 @@ export function validateProfileCompleteness(
           s => holdsSubquery(s.text, s.dialect, dialect, candidates));
       if (queried.length) {
         errors.push(`${at}: ${queryProblem(
-            `field '${pe.name}.${pf.name}'`, queried.map(s => s.dialect))}`);
+            `field '${pe.name}.${pf.name}'`, queried.map(s => s.dialect),
+            word)}`);
       }
       const readable = texts.filter(
           s => !queried.includes(s) &&
@@ -1845,13 +1854,13 @@ export function validateProfileCompleteness(
         for (const other of others) {
           if (fieldsReadOn(columns, other).length) {
             errors.push(
-                `${at}: field '${pe.name}.${pf.name}' reads entity '${
-                    other}'; a field expression reads only its own entity`);
+                `${at}: field '${pe.name}.${pf.name}' reads ${word} '${
+                    other}'; a field expression reads only its own ${word}`);
           }
         }
         errors.push(...new Set(columns.flatMap(
             c => qualifierCaseError(`${at}: field '${pe.name}.${pf.name}'`, c,
-                                    entities.map(x => x.name)) ?? [])));
+                                    entities.map(x => x.name), word) ?? [])));
         for (const ref of fieldsReadOn(columns, pe.name)) {
           if (!known.has(ref) && !unknownAncestry.has(pe.name)) {
             errors.push(
@@ -1878,7 +1887,8 @@ export function validateProfileCompleteness(
       selfReferences(profiled, dialect)
           .filter(c => !callerReports.has(cycleKey(c)))
           .map(c => `${at}: ${
-                   selfReferenceMessage(c.entity, c.cycle, '', c.dialect)}`));
+                   selfReferenceMessage(
+                       c.entity, c.cycle, '', c.dialect, word)}`));
   errors.push(...cycles);
 
   // A profile's key columns are physical column names.
@@ -1886,10 +1896,13 @@ export function validateProfileCompleteness(
     const keyColumns = [...(pe.primaryKey ?? []), ...(pe.uniqueKeys ?? []).flat()];
     const bad = keyColumns.filter(c => !isColumnName(c));
     if (bad.length) {
+      const named = bad.map(c => `'${c}'`).join(', ');
       errors.push(
-          `${at}: entity '${pe.name}' key column ${
-              bad.map(c => `'${c}'`).join(', ')} is not a physical column ` +
-          `name`);
+          bad.length === 1 ?
+              `${at}: ${word} '${pe.name}' key column ${named} is not a ` +
+                  `physical column name` :
+              `${at}: ${word} '${pe.name}' key columns ${named} are not ` +
+                  `physical column names`);
     }
   }
 
@@ -1906,7 +1919,7 @@ export function validateProfileCompleteness(
     }
     if (missing.length) {
       errors.push(
-          `${at}: entity '${e.name}' has no ${missing.join(' or ')} in this ` +
+          `${at}: ${word} '${e.name}' has no ${missing.join(' or ')} in this ` +
           `profile; the model file's keys are columns of its own table, so ` +
           `state this profile's keys`);
     }
@@ -2084,7 +2097,7 @@ export function validateProfileCompleteness(
     errors.push(
         `${at}: field '${field}' depends on '${reached}', which this ` +
         `profile excludes; ${bound ? 'move' : 'add'} '${name}' ${
-            bound ? "from 'fields' " : ''}to the 'fields_exclude' of entity ` +
+            bound ? "from 'fields' " : ''}to the 'fields_exclude' of ${word} ` +
         `'${entity}', or rebind it`);
   }
   const why = (target: string) => excluded.has(target) ?

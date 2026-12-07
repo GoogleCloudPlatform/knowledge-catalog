@@ -232,7 +232,7 @@ describe('kcmd import', () => {
         '          - name: custom_val\n            expression: {dialects: [{dialect: SNOWFLAKE, ' +
         "expression: 'MY_CUSTOM_SNOWFLAKE_UDF(order_id)'}]}\n" + DESCRIBED);
     const error = "field 'orders.custom_val' in model 'retail' (retail) has no expression for " +
-        "BIGQUERY or ANSI_SQL, and the model file binds entity 'orders' to a BIGQUERY source; " +
+        "BIGQUERY or ANSI_SQL, and the model file binds dataset 'orders' to a BIGQUERY source; " +
         'give it one';
     expect(await importModel(input, {flavor: 'ossie'})).toBe(0);
     expect(warnings).toContain("Warning: field 'orders.order_id': no 'BIGQUERY' or 'ANSI_SQL' " +

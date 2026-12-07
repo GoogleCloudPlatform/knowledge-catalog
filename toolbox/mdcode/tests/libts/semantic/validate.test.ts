@@ -1560,7 +1560,7 @@ describe('field and metric expression references', () => {
                metrics: [{name: 'paid_total', entity: 'orders', authoredEntity: 'orders', dialects}]});
     const expected = !holds ? [] : [kind === 'field' ?
         `field 'orders.code' in model 'm' (doc): its '${dialect}' SQL holds a query; a field ` +
-            'expression is a scalar expression over its own dataset, so it may not hold a ' +
+            'expression is a scalar expression over its own entity, so it may not hold a ' +
             'subquery or a CTE.' :
         `metric 'paid_total' in model 'm' (doc): its '${dialect}' SQL holds a query; a metric ` +
             'reads fields, so its expression may not hold a subquery or a CTE.'];
@@ -1611,7 +1611,7 @@ describe('field and metric expression references', () => {
           .toContain(
               "set 'entity' in a GOOGLE custom_extensions block on the metric (or use " +
               "version '0.2.0.dev0/google' and set 'entity' on the metric) or scope its " +
-              'expression to one entity.');
+              'expression to one dataset.');
     });
 
     // An anchor does not make up for missing SQL: the graph would drop the
@@ -1910,8 +1910,8 @@ semantic_model:
 ${metricBlock}`).models[0];
       expect(validatePushRequirements([loaded(vanilla(''))])).toContain(
           "metric 'n' in model 'sales' (doc) targets a BigQuery graph but does not resolve to a " +
-          'single entity; the BigQuery generator places a measure on the entity its BigQuery SQL ' +
-          "reads, or on 'entity' in a GOOGLE custom_extensions block on the metric.");
+          'single dataset; the BigQuery generator places a measure on the dataset its BigQuery ' +
+          "SQL reads, or on 'entity' in a GOOGLE custom_extensions block on the metric.");
       // The block anchor the error offers places the metric.
       expect(validatePushRequirements([loaded(vanilla(`        custom_extensions:
           - vendor_name: GOOGLE

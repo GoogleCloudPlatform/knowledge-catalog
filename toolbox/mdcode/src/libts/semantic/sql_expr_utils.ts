@@ -154,15 +154,17 @@ function nameOf(t: SqlToken, chars: string[]): string {
 // the field's name, as ` in model 'm' (doc)` does. The graph renders a field
 // that names a sibling field from that sibling's own SQL (see
 // graph_ddl.fieldSql), so a field that reaches itself has none. The advice
-// writes the column as a text in `dialect` writes it.
+// writes the column as a text in `dialect` writes it. `word` is what the
+// message calls an entity, as entityWord gives it.
 export function selfReferenceMessage(
-    owner: string, cycle: string[], where = '', dialect?: string): string {
+    owner: string, cycle: string[], where = '', dialect?: string,
+    word: 'entity'|'dataset' = 'entity'): string {
   const [field, ...through] = cycle;
   return `field '${owner}.${field}'${where} names itself` +
       (through.length ?
            ` through ${through.map(n => `'${owner}.${n}'`).join(', ')}` :
            '') +
-      `; a field expression may name other fields of its entity, but not ` +
+      `; a field expression may name other fields of its ${word}, but not ` +
       `itself, directly or through other fields` +
       (through.length ? '' :
                         `; to read the column of that name, write it ` +
