@@ -1203,26 +1203,21 @@ async function pushInTwoPhases(
   };
   const engine = (d: ResolvedDeployment): 'BigQuery'|'Spanner' =>
       d.engine === 'bigquery' ? 'BigQuery' : 'Spanner';
-  // Prints each graph's warnings and, under --print, its DDL. A header prints
-  // only above what prints under it.
+  // Prints each graph's warnings once, as push does before its first write.
+  // Under --print, it then prints each graph's DDL, under its deployment's
+  // header when push selects more than one deployment.
   const printGraphs = () => {
+    printWarnings();
+    if (!options.print) return;
     for (const {deployment, generated} of graphs) {
-      if (!options.print && !generated.warnings.length) continue;
       header(deployment);
-      printGraph(engine(deployment), generated, options);
+      printDdl(engine(deployment), generated.ddl);
     }
   };
   if (errors.length) {
     // A warning about a generated graph can explain why a check fails, and
-    // so can the DDL a check rejects. Each warning prints once, above the
-    // DDL. The error prints last.
-    printWarnings();
-    if (options.print) {
-      for (const {deployment, generated} of graphs) {
-        header(deployment);
-        printDdl(engine(deployment), generated.ddl);
-      }
-    }
+    // so can the DDL a check rejects. The error prints last.
+    printGraphs();
     return fail(...errors);
   }
   if (options.validateOnly) {
