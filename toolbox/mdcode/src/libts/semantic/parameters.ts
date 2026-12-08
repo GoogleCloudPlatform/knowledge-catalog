@@ -35,30 +35,60 @@ export function sentence(text: string): string {
   return /[.!?]$/.test(trimmed) ? trimmed : `${trimmed}.`;
 }
 
-// The first line of a multi-line diagnosis. The lines after it echo the
-// statement and point a caret at the offending token, which is worth nothing
-// here: the author has the statement open in the profile, the position in
-// `[at 1:54]` survives, and a caret counted from column 1 lands in the wrong
-// place once the message is embedded in a longer sentence.
-//
-// `\n` is matched in both its forms because Spanner's top-level `error.message`
-// arrives with its newlines ESCAPED -- a literal backslash and an n survive
-// JSON.parse -- while every other message uses real ones.
-function firstLine(message: string): string {
-  return message.replace(/\\n/g, '\n').split('\n')[0].trim();
+// `text` and then `next`, on the same line, or after a blank line when `text`
+// has several lines.
+export function followedBy(text: string, next: string): string {
+  return `${text}${text.includes('\n') ? '\n\n' : ' '}${next}`;
 }
 
-// An API error's message reduced to its first line as a sentence, such as
-// "Unrecognized name: accountId; Did you mean account_id? [at 1:54]." With
-// `allLines`, it keeps every line, as the store sent it. Push sets it only for
-// BigQuery's answer to the dry run of a graph's DDL, whose later lines can say
-// which argument failed.
+// `text` with Spanner's escapes read in one pass from left to right.
+function spannerUnescaped(text: string): string {
+  const escapes: Record<string, string> = {n: '\n', r: '\r', t: '\t'};
+  return text.replace(/\\([\\nrt"'])/g, (_, c: string) => escapes[c] ?? c);
+}
+
+// `message` without the two lines a store ends it with when it repeats the
+// statement: the line of the statement that holds the error, and a line of
+// spaces with a caret under the bad token. The line before them ends with the
+// position, written as `[at line:column]`. The lines kept are joined with real
+// line breaks. A message that does not end this way comes back as the store
+// sent it. Spanner repeats the statement only after the position. A message
+// that ends with a caret line but gives no position keeps every line, because
+// the caret is then the only pointer to the error.
+//
+// A message with no real line break has Spanner's escapes read first, because
+// Spanner's top-level `error.message` escapes its text once more. That form
+// writes a line break, a carriage return and a tab as a backslash followed by
+// n, r and t. It puts a backslash before each backslash and quote in the text.
+// Any other backslash stays as written. The text read is trimmed at its end,
+// as the message already is. Only the lines kept come back with their escapes
+// read. A message that does not end with the repeated statement keeps its
+// escapes, so BigQuery's `Invalid NUMERIC literal: "a\nb"` keeps its backslash
+// and n.
+function withoutRepeatedStatement(message: string): string {
+  const text =
+      message.includes('\n') ? message : spannerUnescaped(message).trimEnd();
+  const lines = text.split('\n');
+  const n = lines.length;
+  if (n < 3 || !/\[at \d+:\d+\]\s*$/.test(lines[n - 3]) ||
+      !/^\s*\^\s*$/.test(lines[n - 1])) {
+    return message;
+  }
+  return lines.slice(0, -2).join('\n').trimEnd();
+}
+
+// An API error's message as a sentence, or the HTTP status when the message is
+// empty. The message keeps every line except the statement line and caret line
+// that a store can add at its end. Those two lines are left out because the
+// position already says where the error is. For an action's statement, the
+// author also has the statement open in their file. The lines kept can list the
+// argument types and each signature that did not match, as they do after "No
+// matching signature for function SUBSTR".
 export function storeMessage(
-    message: string|undefined, status: number,
-    {allLines = false} = {}): string {
+    message: string|undefined, status: number): string {
   const text = (message ?? '').trim();
   if (!text) return `HTTP ${status}.`;
-  return sentence(allLines ? text : firstLine(text));
+  return sentence(withoutRepeatedStatement(text));
 }
 
 // What Spanner accepts for a DATE and a TIMESTAMP parameter. The zone is

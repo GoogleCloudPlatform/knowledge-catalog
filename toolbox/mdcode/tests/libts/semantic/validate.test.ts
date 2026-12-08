@@ -322,6 +322,23 @@ describe('action statement pre-flight', () => {
   }
 
   const GOOD = 'UPDATE account SET balance = @amount WHERE account_id = @id';
+  // The message BigQuery and Spanner give for a call that matches no
+  // signature, as a live check gave it, ending with the position.
+  const noSignature = (position: string) =>
+      'No matching signature for function SUBSTR\n' +
+      '  Argument types: INT64, INT64, INT64\n' +
+      '  Signature: SUBSTR(STRING, INT64, [INT64])\n' +
+      '    Argument 1: Unable to coerce type INT64 to expected type STRING\n' +
+      '  Signature: SUBSTR(BYTES, INT64, [INT64])\n' +
+      `    Argument 1: Unable to coerce type INT64 to expected type BYTES ${
+          position}`;
+  // The error for statement 1 of action Transfer, which `store` rejected with
+  // `detail`, followed by the advice after `gap`.
+  const rejected = (store: string, detail: string, gap = ' ') =>
+      "action 'Transfer' in model 'm' (doc): statement 1 of its sql executor " +
+      `was rejected by ${store}: ${detail}.${gap}Statements reach the store ` +
+      'exactly as written, so every table and column has to be the name the ' +
+      'database uses.';
 
   describe('validateSpannerActionStatements', () => {
     test('a statement the database accepts passes', async () => {
@@ -472,44 +489,46 @@ describe('action statement pre-flight', () => {
       expect(errs[0]).toContain('statement 1');
     });
 
-    test('reports the diagnosis without the statement echo', async () => {
+    // The message the client gives for a live PLAN of a bad statement: the
+    // diagnosis, which ends with the position, the line of the statement that
+    // holds the error, and a caret under the token. The advice follows a
+    // message of several lines after a blank line.
+    const unknownName =
+        'Unrecognized name: accountId; Did you mean account_id? [at 1:54]';
+    const substr = noSignature('[at 1:33]');
+    const substrPlanned = `${substr}\nUPDATE Customers SET FullName = ` +
+        `SUBSTR(CustomerId, 1, 3) WHERE CustomerId = @id\n${' '.repeat(32)}^`;
+    const noPosition = 'Unexpected token\nUPDATE account SET\n   ^';
+    test.each([
+      ['a diagnosis of one line without the statement and caret',
+       `${unknownName}\nUPDATE account SET balance = @amount\n     ^`,
+       unknownName, ' '],
+      ['a diagnosis of several lines without the statement and caret',
+       substrPlanned, substr, '\n\n'],
+      // Spanner's top-level `error.message` escapes its text once more, so the
+      // client gives this form when the body has no LocalizedMessage detail.
+      ['a message whose line breaks are escaped with real line breaks',
+       substrPlanned.replaceAll('\n', '\\n'), substr, '\n\n'],
+      ['a diagnosis without an escaped statement that quotes a backslash and n',
+       String.raw`Unrecognized name: bad [at 1:35]\nUPDATE t SET s = ` +
+           String.raw`\"a\\nb\" WHERE bad = 1\n${' '.repeat(34)}^`,
+       'Unrecognized name: bad [at 1:35]', ' '],
+      ['a diagnosis that quotes a backslash and n with its escapes read',
+       String.raw`Invalid NUMERIC literal: \"a\\nb\" [at 1:26]\n` +
+           String.raw`UPDATE t SET n = NUMERIC \"a\\nb\"\n${' '.repeat(25)}^`,
+       String.raw`Invalid NUMERIC literal: "a\nb" [at 1:26]`, ' '],
+      ['a diagnosis without an escaped statement that ends with a line break',
+       String.raw`Unrecognized name: bad [at 1:20]\nUPDATE t SET bad = 1\n` +
+           String.raw`${' '.repeat(19)}^\n`,
+       'Unrecognized name: bad [at 1:20]', ' '],
+      ['a message with no position whole', noPosition, noPosition, '\n\n'],
+    ])('reports %s', async (_, message, detail, gap) => {
       const spanner = new SpannerClientMock();
-      // The message the client gives for a live PLAN of a bad statement: the
-      // diagnosis, the statement echoed back, and a caret under the token.
-      spanner.planDml = (async () => ({
-                           status: 400,
-                           message: 'Unrecognized name: accountId; Did you ' +
-                               'mean account_id? [at 1:54]\n' +
-                               'UPDATE account SET balance = @amount\n     ^',
-                         })) as any;
-      const errs = await validateSpannerActionStatements(
-          [spannerModel([sqlAction([GOOD])])], spanner);
-      expect(errs.length).toBe(1);
-      expect(errs[0]).toContain('Did you mean account_id? [at 1:54].');
-      // The echoed statement and its caret say nothing the author cannot see in
-      // their own profile, and the caret misaligns once the message sits inside
-      // a longer sentence.
-      expect(errs[0]).not.toContain('UPDATE account SET balance');
-      expect(errs[0]).not.toContain('^');
+      spanner.planDml = (async () => ({status: 400, message})) as any;
+      expect(await validateSpannerActionStatements(
+                 [spannerModel([sqlAction([GOOD])])], spanner))
+          .toEqual([rejected("Spanner database 'p/i/db'", detail, gap)]);
     });
-
-    // Spanner's top-level `error.message` escapes its newlines, so the client
-    // gives this form when the body has no LocalizedMessage detail.
-    test(
-        'reports the first line of a message whose newlines are escaped',
-        async () => {
-          const spanner = new SpannerClientMock();
-          spanner.planDml =
-              (async () => ({
-                 status: 404,
-                 message: 'Not found: Table orders was not found\\n' +
-                     'UPDATE orders SET x = 1',
-               })) as any;
-          const errs = await validateSpannerActionStatements(
-              [spannerModel([sqlAction([GOOD])])], spanner);
-          expect(errs[0]).toContain('Not found: Table orders was not found.');
-          expect(errs[0]).not.toContain('UPDATE orders');
-        });
 
     test('shows a long message whole', async () => {
       const spanner = new SpannerClientMock();
@@ -611,6 +630,19 @@ describe('action statement pre-flight', () => {
       expect(errs[0]).toContain('action \'Transfer\'');
       expect(errs[0]).toContain('Did you mean account_id?');
       expect(errs[0]).toContain('BigQuery');
+    });
+
+    // BigQuery repeats no statement, so its message stays whole.
+    test.each([
+      ['every line of BigQuery\'s message', noSignature('at [1:44]'), '\n\n'],
+      ['a quoted backslash and n in BigQuery\'s message as written',
+       'Invalid NUMERIC literal: "a\\nb"', ' '],
+    ])('reports %s', async (_, said, gap) => {
+      const bq = new BigQueryClientMock();
+      bq.query = (async () => ({status: 400, message: said})) as any;
+      expect(await validateBigQueryActionStatements(
+                 [bqModel([sqlAction([GOOD])])], bq, 'p'))
+          .toEqual([rejected("BigQuery (project 'p')", said, gap)]);
     });
 
     // BigQuery infers parameter types only when a request declares none.
