@@ -177,11 +177,12 @@ kcmd init --entry-group <projectId>.<locationId>.<entryGroupId> --format okf
 #   push fails before any write when a value is longer.
 
 # Pull the latest catalog snapshot from the Knowledge Catalog service.
-# In OKF workspaces, `pull` preserves unpushed local edits on entries that did
-# not change remotely, saves incoming remote copies for two-sided conflicts
-# under `.kcmd/conflicts/` (instead of overwriting local files), and records
-# per-entry base state in `.kcmd/sync-state.json`. Add `.kcmd/` to `.gitignore`
-# so each workspace keeps its own local sync state.
+# In OKF and semantic-model workspaces (and both halves of a context set),
+# `pull` preserves unpushed local edits on entries or model files that did not
+# change remotely, saves incoming remote copies for two-sided conflicts under
+# `.kcmd/conflicts/` (instead of overwriting local files), and records base
+# state in `.kcmd/sync-state.json`. Add `.kcmd/` to `.gitignore` so each
+# workspace keeps its own local sync state.
 # Supports dry run with the --dry-run flag.
 # Pull fetches the aspects each entry's type requires. To pull only some entry
 # types, or other aspects, list them as project.location.type under
@@ -193,10 +194,11 @@ kcmd pull
 # Check for local modifications
 kcmd status
 
-# Push local changes to the Knowledge Catalog service. In OKF workspaces, both
-# `push` and `push --dry-run` compare against `.kcmd/sync-state.json` and refuse
-# to overwrite or delete entries changed remotely since the last sync, printing
-# non-destructive pull/merge recovery steps.
+# Push local changes to the Knowledge Catalog service. In OKF and
+# semantic-model workspaces, both `push` and `push --dry-run` compare against
+# `.kcmd/sync-state.json` and refuse to overwrite or delete what changed
+# remotely since the last sync, printing non-destructive pull/merge recovery
+# steps. A context-set push checks both halves before either one writes.
 # Supports dry run with the --dry-run flag.
 kcmd push
 ```

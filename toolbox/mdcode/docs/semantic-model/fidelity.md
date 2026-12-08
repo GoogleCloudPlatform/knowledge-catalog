@@ -703,6 +703,10 @@ with none of its comments, key order or formatting, when there is no local
 file, when the local file does not load or is not valid UTF-8, and when
 changing only those values would not give what the catalog holds.
 [Pull](README.md#pull) says when `pull` refuses the catalog instead.
+A file changed locally since the last sync is kept as it is when the catalog's
+model did not change, and kept with the catalog's copy saved beside it when both
+changed (see [Local edits, catalog changes and
+conflicts](README.md#local-edits-catalog-changes-and-conflicts)).
 
 Pull reads the second-generation types. It rebuilds the model file, profile
 files and overview sidecars from the metadata. A model file it writes whole

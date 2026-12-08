@@ -289,7 +289,10 @@ survives the trip (and what doesn't) is in
 Your model document is the source of truth. To change what is deployed, edit
 the document and run `kcmd push` again — you never edit the catalog or the
 deployed store by hand. Re-running is safe: each push makes the destinations
-match the document as it stands now.
+match the document as it stands now. When the catalog's model changed since
+this workspace last pulled or pushed, push refuses rather than overwrite that
+change; pull first (see [Local edits, catalog changes and
+conflicts](#local-edits-catalog-changes-and-conflicts)).
 
 **When you edit an entity, metric, or relationship** — push overwrites the
 existing one in place; you don't get duplicates.
@@ -419,6 +422,38 @@ catalog then still holds what the previous push left, and pull returns that.
 With `--force-remove`, a push that stopped while it removed the old model can
 leave no model, and pull then finds nothing to pull. After a failed push, push
 again before you pull.
+
+### Local edits, catalog changes and conflicts
+
+Each pull and push records, in `.kcmd/sync-state.json` at the workspace root,
+what the catalog held and what each model, profile and overview sidecar file
+held at that sync. The next pull and push compare all three, per file:
+
+| You changed the file | The catalog changed | `kcmd pull` | `kcmd push` |
+|---|---|---|---|
+| no | no | nothing to do | nothing new to send |
+| no | yes | updates the file, as above | refuses: pull first |
+| yes | no | keeps your file | publishes it |
+| yes | yes | keeps your file, saves the catalog's copy, and fails | refuses |
+
+The catalog changed when one of the model's entries was added, removed or
+updated and the model reads differently, so a label or a system aspect that
+changes on its own is not a change. When both sides changed a file, pull keeps
+your file unless it already holds what the catalog holds, saves the catalog's
+version to `.kcmd/conflicts/semantic-model/<path>.remote.yaml` (an overview
+sidecar to `<path>.overview.remote.md`), writes the other files, and exits
+non-zero with steps to merge. Until the file is resolved, push refuses and pull
+reports the conflict again. To resolve it, merge your changes into a copy,
+delete the file and pull again to take the catalog's version, then put your
+merged copy back and push. `--dry-run` reports the same decisions and writes
+nothing.
+
+Push makes its check before the first catalog write and before any graph DDL,
+under `--validate-only` too. It reads none of the model's entries when none
+moved since the last sync. A workspace with no record, such as a fresh clone,
+pulls and pushes as before; its first sync starts the record. A push that stops
+partway clears the record, so the next push is not refused on a stale one. Add
+`.kcmd/` to `.gitignore`: the record describes one workspace.
 
 The rebuild is **not** an identity
 — see [What push and pull preserve](fidelity.md) for exactly what comes back,
