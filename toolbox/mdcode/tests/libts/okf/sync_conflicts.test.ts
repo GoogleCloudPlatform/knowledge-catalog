@@ -16,10 +16,13 @@ import {
 } from '../../../src/libts/gcp/dataplex';
 import {CatalogManifest} from '../../../src/libts/manifest';
 import {
+  classifyPullEntry,
+  classifyPushConflicts,
   entryContentDigest,
   formatPullConflicts,
   formatPushConflicts,
   hasRemoteChanged,
+  okfManagedAspectKeys,
   readSyncState,
   relativeConflictPath,
   resolveConflictPath,
@@ -350,6 +353,8 @@ describe('sync_state storage and conflict helpers', () => {
 
     fs.writeFileSync(stateFile, '{not valid json', 'utf8');
     expect(() => readSyncState(dir, GROUP)).toThrow(/Invalid sync state/);
+    expect(() => readSyncState(dir, GROUP)).toThrow(/run 'kcmd pull' to rebuild/);
+    expect(() => readSyncState(dir, GROUP)).not.toThrow(/kcmd pull --dry-run/);
 
     fs.writeFileSync(
       stateFile,
@@ -371,6 +376,26 @@ describe('sync_state storage and conflict helpers', () => {
     expect(() => readSyncState(dir, GROUP)).toThrow(/Malformed entry record/);
   });
 
+  test('writeSyncState cleans up its temporary file when rename fails', () => {
+    const dir = makeTempDir();
+    // Place a directory at the target file path so fs.renameSync throws.
+    fs.mkdirSync(syncStatePath(dir), {recursive: true});
+
+    expect(() =>
+      writeSyncState(dir, {
+        version: SYNC_STATE_VERSION,
+        entryGroup: GROUP,
+        updatedAt: '2026-12-01T00:00:00Z',
+        entries: {},
+      }),
+    ).toThrow();
+
+    const leftover = fs
+      .readdirSync(path.join(dir, SYNC_STATE_DIR))
+      .filter((name) => name.endsWith('.tmp'));
+    expect(leftover).toEqual([]);
+  });
+
   test('resolveConflictPath rejects traversal and absolute paths', () => {
     const dir = makeTempDir();
     expect(resolveConflictPath(dir, 'terms/revenue')).toBe(
@@ -382,7 +407,7 @@ describe('sync_state storage and conflict helpers', () => {
     expect(() => resolveConflictPath(dir, 'bad\0id')).toThrow(/escapes/);
   });
 
-  test('hasRemoteChanged detects updateTime changes and canonical digest changes', () => {
+  test('hasRemoteChanged trusts managed content digest when fullRemote is true and falls back to updateTime on stubs', () => {
     const remote: Entry = {
       name: `${GROUP}/entries/a`,
       entryType: GENERIC_TYPE,
@@ -390,18 +415,37 @@ describe('sync_state storage and conflict helpers', () => {
       entrySource: {displayName: 'Alpha'},
       aspects: {[OVERVIEW]: {data: {content: 'v1'}}},
     };
+    const aspectKeys = okfManagedAspectKeys(remote);
     const base = {
       entryName: remote.name,
       remoteUpdateTime: remote.updateTime,
-      remoteDigest: entryContentDigest(remote),
+      aspectKeys,
+      remoteDigest: entryContentDigest(remote, aspectKeys),
       localFileDigest: 'local-1',
     };
 
     expect(hasRemoteChanged(base, remote, true)).toBe(false);
+    // On a stub (`fullRemote=false`), an updateTime bump signals change.
     expect(
       hasRemoteChanged(base, {...remote, updateTime: '2026-12-01T00:00:02Z'}, false),
     ).toBe(true);
-    // Same updateTime (or omitted), different content digest -> detected on fullRemote.
+    // On a full read (`fullRemote=true`), an updateTime bump + unmanaged system
+    // aspect does NOT trigger a false conflict when managed content is unchanged.
+    expect(
+      hasRemoteChanged(
+        base,
+        {
+          ...remote,
+          updateTime: '2026-12-01T00:00:02Z',
+          aspects: {
+            ...remote.aspects,
+            'dataplex-types.global.data-profile': {data: {rowCount: 42}},
+          },
+        },
+        true,
+      ),
+    ).toBe(false);
+    // Same updateTime (or omitted), different managed content -> detected on fullRemote.
     expect(
       hasRemoteChanged(
         base,
@@ -409,6 +453,77 @@ describe('sync_state storage and conflict helpers', () => {
         true,
       ),
     ).toBe(true);
+  });
+
+  test('pure classifyPullEntry and classifyPushConflicts decide 3-way actions without I/O', () => {
+    const remote: Entry = {
+      name: `${GROUP}/entries/terms/a`,
+      entryType: DOCUMENT_TYPE,
+      updateTime: '2026-12-01T00:00:01Z',
+      entrySource: {displayName: 'A'},
+      aspects: {[OVERVIEW]: {data: {content: 'v1'}}},
+    };
+    const aspectKeys = okfManagedAspectKeys(remote);
+    const base = {
+      entryName: remote.name,
+      remoteUpdateTime: remote.updateTime,
+      aspectKeys,
+      remoteDigest: entryContentDigest(remote, aspectKeys),
+      localFileDigest: 'local-v1',
+    };
+    const remoteEdited: Entry = {
+      ...remote,
+      updateTime: '2026-12-01T00:00:02Z',
+      aspects: {[OVERVIEW]: {data: {content: 'v2'}}},
+    };
+
+    expect(
+      classifyPullEntry({
+        currentLocalDigest: undefined,
+        renderedDigest: 'r1',
+        base,
+        remoteEntry: remote,
+        localMatchesRemote: false,
+      }),
+    ).toEqual({action: 'write'});
+    expect(
+      classifyPullEntry({
+        currentLocalDigest: 'local-v2',
+        renderedDigest: 'r1',
+        base,
+        remoteEntry: remote,
+        localMatchesRemote: false,
+      }),
+    ).toEqual({action: 'preserve-local'});
+    expect(
+      classifyPullEntry({
+        currentLocalDigest: 'local-v2',
+        renderedDigest: 'r2',
+        base,
+        remoteEntry: remoteEdited,
+        localMatchesRemote: false,
+      }),
+    ).toEqual({action: 'conflict', conflictKind: 'both-modified'});
+
+    const conflicts = classifyPushConflicts({
+      baseState: {
+        version: SYNC_STATE_VERSION,
+        entryGroup: GROUP,
+        updatedAt: '2026-12-01T00:00:01Z',
+        entries: {'terms/a': base},
+      },
+      localEntries: [remote],
+      existing: new Map([[remote.name, remoteEdited]]),
+      lookedUpRemote: new Map([[remote.name, remoteEdited]]),
+      unchanged: new Set(),
+      toDelete: [],
+      localKeyOf: (e) => e.name.split('/entries/')[1],
+      bundlePathOf: (n) => `bundle/${n}.md`,
+      localDigestOf: () => 'local-v2',
+    });
+    expect(conflicts.map((c) => [c.localName, c.kind])).toEqual([
+      ['terms/a', 'both-modified'],
+    ]);
   });
 
   test('conflict formatters print non-destructive recovery steps and never recommend push --force', () => {
@@ -737,6 +852,33 @@ describe('OKF push and push --dry-run conflict detection', () => {
     expect(after.entries['terms/ok'].remoteUpdateTime).toBe(
       catalog.entries.get(`${GROUP}/entries/terms/ok`)?.updateTime,
     );
+  });
+
+  test('ignores remote updateTime bumps from unmanaged system/tool aspects during push', async () => {
+    const catalog = new InMemoryCatalog();
+    catalog.seed('terms/rev', 'Revenue', 'v1\n');
+    catalog.installSpies();
+
+    const ws = makeOkfWorkspace();
+    expect((await runSyncPull(ws)).success).toBe(true);
+
+    // Knowledge Catalog attaches a background profiling aspect and bumps updateTime,
+    // without touching any OKF-managed entrySource or aspect fields.
+    catalog.mutateRemote(
+      'terms/rev',
+      (e) => {
+        e.aspects!['dataplex-types.global.data-profile'] = {
+          data: {rowCount: 1000},
+        };
+      },
+      true,
+    );
+    writeConcept(ws, 'terms/rev', 'Revenue', 'v2 local edit');
+    catalog.mutations.length = 0;
+
+    expect((await runSyncPush(ws, {validateOnly: true})).success).toBe(true);
+    expect((await runSyncPush(ws)).success).toBe(true);
+    expect(catalog.mutations).toEqual(['update:terms/rev']);
   });
 
   test('fails closed on real lookupEntry error when base sync state exists', async () => {

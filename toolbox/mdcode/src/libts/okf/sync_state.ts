@@ -1,8 +1,9 @@
-// Local base sync state and conflict-sidecar storage for OKF workspaces.
+// Local base sync state, pure 3-way conflict planning, and conflict-sidecar
+// storage for OKF workspaces.
 //
 // Stored outside `bundle/` at `<workspace>/.kcmd/sync-state.json` so `bundle/`
-// stays pure OKF v0.2, frontmatter round-trips stay untouched, and fresh git
-// clones (which have no `.kcmd/sync-state.json`) are cleanly distinguished from
+// stays pure OKF, frontmatter round-trips stay untouched, and fresh git clones
+// (which have no `.kcmd/sync-state.json`) are cleanly distinguished from
 // workspaces that have previously pulled or pushed.
 
 import * as crypto from 'node:crypto';
@@ -10,6 +11,7 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 
 import * as gcp from '../gcp';
+import {OVERVIEW_ASPECT_KEY, typeFacetKey} from './catalog_residue';
 
 export const SYNC_STATE_DIR = '.kcmd';
 export const SYNC_STATE_FILE = 'sync-state.json';
@@ -27,8 +29,15 @@ export interface EntryBaseState {
   /** Remote `entry.updateTime ?? entry.entrySource?.updateTime` observed at last sync. */
   remoteUpdateTime?: string;
   /**
+   * Sorted aspect keys owned by the OKF concept at last sync. When present,
+   * remote digests hash only these aspect keys so system or tool-attached
+   * aspects (e.g. profiling, governance) do not cause false conflicts.
+   */
+  aspectKeys?: string[];
+  /**
    * SHA-256 hex digest of the canonical OKF-managed remote entry payload
-   * (`entryType`, non-server `entrySource` fields, and `aspects` data) at last sync.
+   * (`entryType`, non-server `entrySource` fields, and managed `aspects` data)
+   * at last sync.
    */
   remoteDigest: string;
   /** SHA-256 hex digest of the local `.md` concept file UTF-8 bytes at last sync. */
@@ -71,6 +80,8 @@ export interface PullConflict {
   sidecarPath?: string;
 }
 
+export type PullAction = 'write' | 'unchanged' | 'preserve-local' | 'conflict';
+
 export function sha256Text(text: string): string {
   return crypto.createHash('sha256').update(text, 'utf8').digest('hex');
 }
@@ -101,10 +112,29 @@ export function remoteUpdateTimeOf(entry: gcp.Entry | undefined): string | undef
 }
 
 /**
- * Canonical SHA-256 digest of a Dataplex entry's OKF-managed content:
- * `entryType`, non-server `entrySource` fields, and each aspect's `data`.
+ * Aspect keys managed by an OKF concept entry: every aspect key the concept
+ * carries, plus `overview` and the entry type's facet aspect so remote edits
+ * adding an overview or facet to a previously empty entry are still detected.
  */
-export function entryContentDigest(entry: gcp.Entry): string {
+export function okfManagedAspectKeys(entry: gcp.Entry): string[] {
+  const keys = new Set<string>(Object.keys(entry.aspects ?? {}));
+  keys.add(OVERVIEW_ASPECT_KEY);
+  const facet = typeFacetKey(entry.entryType);
+  if (facet) keys.add(facet);
+  return [...keys].sort();
+}
+
+/**
+ * Canonical SHA-256 digest of a Dataplex entry's managed content: `entryType`,
+ * non-server `entrySource` fields, and `aspects` data.
+ *
+ * When `aspectKeys` is provided, only those aspect keys are hashed so unrelated
+ * system or tool-attached aspects (profiling, governance, etc.) are ignored.
+ */
+export function entryContentDigest(
+  entry: gcp.Entry,
+  aspectKeys?: readonly string[],
+): string {
   const source = (entry.entrySource ?? {}) as Record<string, unknown>;
   const normSource: Record<string, unknown> = {};
   for (const key of new Set([...Object.keys(source), ...OKF_SOURCE_FIELDS])) {
@@ -115,8 +145,16 @@ export function entryContentDigest(entry: gcp.Entry): string {
     }
   }
   const normAspects: Record<string, unknown> = {};
-  for (const [key, aspect] of Object.entries(entry.aspects ?? {})) {
-    normAspects[key] = aspect?.data ?? {};
+  if (aspectKeys !== undefined) {
+    for (const key of aspectKeys) {
+      if (entry.aspects && key in entry.aspects) {
+        normAspects[key] = entry.aspects[key]?.data ?? {};
+      }
+    }
+  } else {
+    for (const [key, aspect] of Object.entries(entry.aspects ?? {})) {
+      normAspects[key] = aspect?.data ?? {};
+    }
   }
   return sha256Text(
     canonicalJson({
@@ -151,14 +189,24 @@ export function mergedPostPushEntry(
 
 /**
  * True when the live remote entry diverged from `base`.
- * Checks both remote `updateTime` (when both sides have one) and canonical
- * content digest (when `fullRemote` was fetched with `view: 'ALL'`).
+ *
+ * When `fullRemote` is true (fetched with `view: 'ALL'`), the canonical content
+ * digest over the managed aspect keys decides, so server-side `updateTime`
+ * bumps from unrelated system aspects do not trigger false conflicts. When only
+ * a list stub is available (`fullRemote === false`), `remoteUpdateTime` is used.
  */
 export function hasRemoteChanged(
   base: EntryBaseState,
   remote: gcp.Entry,
   fullRemote: boolean,
+  aspectKeys?: readonly string[],
 ): boolean {
+  if (fullRemote) {
+    return (
+      entryContentDigest(remote, aspectKeys ?? base.aspectKeys) !==
+      base.remoteDigest
+    );
+  }
   const liveUpdateTime = remoteUpdateTimeOf(remote);
   if (
     base.remoteUpdateTime &&
@@ -167,10 +215,169 @@ export function hasRemoteChanged(
   ) {
     return true;
   }
-  if (fullRemote && entryContentDigest(remote) !== base.remoteDigest) {
-    return true;
-  }
   return false;
+}
+
+/**
+ * True when pull planning needs a semantic comparison between the local file
+ * and the remote entry (exact bytes differ, and either there is no base state
+ * or both sides changed since base).
+ */
+export function needsPullSemanticMatch(input: {
+  currentLocalDigest?: string;
+  renderedDigest: string;
+  base?: EntryBaseState;
+  remoteEntry: gcp.Entry;
+}): boolean {
+  const {currentLocalDigest, renderedDigest, base, remoteEntry} = input;
+  if (currentLocalDigest === undefined || currentLocalDigest === renderedDigest) {
+    return false;
+  }
+  if (!base) return true;
+  const localChanged = currentLocalDigest !== base.localFileDigest;
+  const remoteChanged = hasRemoteChanged(base, remoteEntry, true);
+  return localChanged && remoteChanged;
+}
+
+/** Pure 3-way decision for one pulled entry. */
+export function classifyPullEntry(input: {
+  currentLocalDigest?: string;
+  renderedDigest: string;
+  base?: EntryBaseState;
+  remoteEntry: gcp.Entry;
+  localMatchesRemote: boolean;
+}): {action: PullAction; conflictKind?: PullConflictKind} {
+  const {
+    currentLocalDigest,
+    renderedDigest,
+    base,
+    remoteEntry,
+    localMatchesRemote,
+  } = input;
+  if (currentLocalDigest === undefined) {
+    return {action: 'write'};
+  }
+  if (base) {
+    const localChanged = currentLocalDigest !== base.localFileDigest;
+    const remoteChanged = hasRemoteChanged(base, remoteEntry, true);
+    if (!localChanged && !remoteChanged) {
+      return {action: 'unchanged'};
+    }
+    if (!localChanged && remoteChanged) {
+      return {action: 'write'};
+    }
+    if (localChanged && !remoteChanged) {
+      return {action: 'preserve-local'};
+    }
+    if (currentLocalDigest === renderedDigest || localMatchesRemote) {
+      return {action: 'unchanged'};
+    }
+    return {action: 'conflict', conflictKind: 'both-modified'};
+  }
+  if (currentLocalDigest === renderedDigest || localMatchesRemote) {
+    return {action: 'unchanged'};
+  }
+  return {action: 'conflict', conflictKind: 'untracked-local-diff'};
+}
+
+/** Pure 3-way conflict classifier for an OKF push against `baseState`. */
+export function classifyPushConflicts(input: {
+  baseState: OkfSyncState;
+  localEntries: readonly gcp.Entry[];
+  existing: ReadonlyMap<string, gcp.Entry>;
+  lookedUpRemote: ReadonlyMap<string, gcp.Entry>;
+  unchanged: ReadonlySet<string>;
+  toDelete: readonly gcp.Entry[];
+  localKeyOf: (entry: gcp.Entry) => string;
+  bundlePathOf: (localName: string) => string;
+  localDigestOf: (entryName: string) => string | undefined;
+}): PushConflict[] {
+  const {
+    baseState,
+    localEntries,
+    existing,
+    lookedUpRemote,
+    unchanged,
+    toDelete,
+    localKeyOf,
+    bundlePathOf,
+    localDigestOf,
+  } = input;
+
+  const conflicts: PushConflict[] = [];
+  for (const entry of localEntries) {
+    if (unchanged.has(entry.name)) continue;
+    const localName = localKeyOf(entry);
+    const bundlePath = bundlePathOf(localName);
+    const base = baseState.entries[localName];
+    const localDigest = localDigestOf(entry.name);
+    const localChanged = base ? localDigest !== base.localFileDigest : true;
+
+    if (existing.has(entry.name)) {
+      const liveRemote =
+        lookedUpRemote.get(entry.name) ?? existing.get(entry.name)!;
+      const hasFullRemote = lookedUpRemote.has(entry.name);
+      if (base) {
+        if (hasRemoteChanged(base, liveRemote, hasFullRemote)) {
+          conflicts.push({
+            localName,
+            bundlePath,
+            entryName: entry.name,
+            kind: localChanged ? 'both-modified' : 'remote-modified',
+            baseUpdateTime: base.remoteUpdateTime,
+            remoteUpdateTime: remoteUpdateTimeOf(liveRemote),
+          });
+        }
+      } else {
+        conflicts.push({
+          localName,
+          bundlePath,
+          entryName: entry.name,
+          kind: 'both-added',
+          remoteUpdateTime: remoteUpdateTimeOf(liveRemote),
+        });
+      }
+    } else if (base) {
+      conflicts.push({
+        localName,
+        bundlePath,
+        entryName: entry.name,
+        kind: localChanged ? 'local-modified-remote-deleted' : 'remote-deleted',
+        baseUpdateTime: base.remoteUpdateTime,
+      });
+    }
+  }
+
+  for (const remoteStub of toDelete) {
+    const localName = localKeyOf(remoteStub);
+    const bundlePath = bundlePathOf(localName);
+    const base = baseState.entries[localName];
+    if (!base) {
+      conflicts.push({
+        localName,
+        bundlePath,
+        entryName: remoteStub.name,
+        kind: 'remote-added',
+        remoteUpdateTime: remoteUpdateTimeOf(remoteStub),
+      });
+    } else {
+      const liveRemote = lookedUpRemote.get(remoteStub.name) ?? remoteStub;
+      const hasFullRemote = lookedUpRemote.has(remoteStub.name);
+      if (hasRemoteChanged(base, liveRemote, hasFullRemote)) {
+        conflicts.push({
+          localName,
+          bundlePath,
+          entryName: remoteStub.name,
+          kind: 'remote-modified-local-deleted',
+          baseUpdateTime: base.remoteUpdateTime,
+          remoteUpdateTime: remoteUpdateTimeOf(liveRemote),
+        });
+      }
+    }
+  }
+
+  conflicts.sort((a, b) => a.bundlePath.localeCompare(b.bundlePath));
+  return conflicts;
 }
 
 export function syncStatePath(basePath: string): string {
@@ -179,6 +386,14 @@ export function syncStatePath(basePath: string): string {
 
 export function relativeSyncStatePath(): string {
   return `${SYNC_STATE_DIR}/${SYNC_STATE_FILE}`;
+}
+
+function invalidSyncStateError(reason: string): Error {
+  return new Error(
+    `${reason} in '${relativeSyncStatePath()}'. ` +
+      `Remove '${relativeSyncStatePath()}' and run 'kcmd pull' to rebuild base sync state ` +
+      `(locally edited files that differ from Knowledge Catalog will be preserved and reported as conflicts).`,
+  );
 }
 
 function isValidRecord(value: unknown): value is EntryBaseState {
@@ -190,7 +405,10 @@ function isValidRecord(value: unknown): value is EntryBaseState {
     typeof r['remoteDigest'] === 'string' &&
     typeof r['localFileDigest'] === 'string' &&
     (r['remoteUpdateTime'] === undefined ||
-      typeof r['remoteUpdateTime'] === 'string')
+      typeof r['remoteUpdateTime'] === 'string') &&
+    (r['aspectKeys'] === undefined ||
+      (Array.isArray(r['aspectKeys']) &&
+        r['aspectKeys'].every((k) => typeof k === 'string')))
   );
 }
 
@@ -212,23 +430,16 @@ export function readSyncState(
   try {
     parsed = JSON.parse(fs.readFileSync(file, 'utf8'));
   } catch (err: any) {
-    throw new Error(
-      `Invalid sync state at '${relativeSyncStatePath()}': ${err?.message || err}. ` +
-        `Remove '${relativeSyncStatePath()}' and run 'kcmd pull --dry-run' to rebuild base sync state.`,
-    );
+    throw invalidSyncStateError(`Invalid sync state: ${err?.message || err}`);
   }
 
   if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
-    throw new Error(
-      `Invalid sync state at '${relativeSyncStatePath()}': expected a JSON object. ` +
-        `Remove '${relativeSyncStatePath()}' and run 'kcmd pull --dry-run' to rebuild base sync state.`,
-    );
+    throw invalidSyncStateError('Invalid sync state: expected a JSON object');
   }
   const obj = parsed as Record<string, unknown>;
   if (obj['version'] !== SYNC_STATE_VERSION) {
-    throw new Error(
-      `Unsupported sync state version '${String(obj['version'])}' in '${relativeSyncStatePath()}'. ` +
-        `Remove '${relativeSyncStatePath()}' and run 'kcmd pull --dry-run' to rebuild base sync state.`,
+    throw invalidSyncStateError(
+      `Unsupported sync state version '${String(obj['version'])}'`,
     );
   }
   if (
@@ -237,10 +448,7 @@ export function readSyncState(
     typeof obj['entries'] !== 'object' ||
     Array.isArray(obj['entries'])
   ) {
-    throw new Error(
-      `Malformed sync state in '${relativeSyncStatePath()}'. ` +
-        `Remove '${relativeSyncStatePath()}' and run 'kcmd pull --dry-run' to rebuild base sync state.`,
-    );
+    throw invalidSyncStateError('Malformed sync state');
   }
   if (obj['entryGroup'] !== entryGroup) {
     return undefined;
@@ -249,14 +457,12 @@ export function readSyncState(
   const entries: Record<string, EntryBaseState> = {};
   for (const [k, v] of Object.entries(obj['entries'] as Record<string, unknown>)) {
     if (!isValidRecord(v)) {
-      throw new Error(
-        `Malformed entry record '${k}' in '${relativeSyncStatePath()}'. ` +
-          `Remove '${relativeSyncStatePath()}' and run 'kcmd pull --dry-run' to rebuild base sync state.`,
-      );
+      throw invalidSyncStateError(`Malformed entry record '${k}'`);
     }
     entries[k] = {
       entryName: v.entryName,
       ...(v.remoteUpdateTime ? {remoteUpdateTime: v.remoteUpdateTime} : {}),
+      ...(v.aspectKeys ? {aspectKeys: [...v.aspectKeys]} : {}),
       remoteDigest: v.remoteDigest,
       localFileDigest: v.localFileDigest,
     };
@@ -294,8 +500,20 @@ export function writeSyncState(basePath: string, state: OkfSyncState): void {
     dir,
     `.${SYNC_STATE_FILE}.${process.pid}.${crypto.randomBytes(6).toString('hex')}.tmp`,
   );
-  fs.writeFileSync(tmp, payload, 'utf8');
-  fs.renameSync(tmp, target);
+  let renamed = false;
+  try {
+    fs.writeFileSync(tmp, payload, 'utf8');
+    fs.renameSync(tmp, target);
+    renamed = true;
+  } finally {
+    if (!renamed) {
+      try {
+        fs.rmSync(tmp, {force: true});
+      } catch {
+        // Best-effort cleanup of temp file.
+      }
+    }
+  }
 }
 
 /**

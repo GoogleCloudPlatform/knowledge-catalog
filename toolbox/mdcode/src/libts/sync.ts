@@ -17,17 +17,20 @@ import {
 } from './okf/links';
 import {
   canonicalJson,
+  classifyPullEntry,
+  classifyPushConflicts,
   EntryBaseState,
   entryContentDigest,
   fileDigest,
   formatPullConflicts,
   formatPushConflicts,
-  hasRemoteChanged,
   mergedPostPushEntry,
+  needsPullSemanticMatch,
   OKF_SOURCE_FIELDS,
+  okfManagedAspectKeys,
+  PullAction,
   PullConflict,
   PullConflictKind,
-  PushConflict,
   readSyncState,
   remoteUpdateTimeOf,
   removeConflictRemoteCopy,
@@ -1210,22 +1213,20 @@ export class CatalogSync {
       }
     };
 
-    type PullAction = 'write' | 'unchanged' | 'preserve-local' | 'conflict';
-    interface PlannedPullItem {
+    interface PullCandidate {
       entry: gcp.Entry;
       localName: string;
       bundlePath: string;
       renderedContent: string;
       renderedDigest: string;
+      aspectKeys: string[];
       remoteDigest: string;
       remoteUpdateTime?: string;
       currentLocalDigest?: string;
       base?: EntryBaseState;
-      action: PullAction;
-      conflictKind?: PullConflictKind;
     }
 
-    const planned: PlannedPullItem[] = [];
+    const candidates: PullCandidate[] = [];
     const pulledNames = new Set<string>();
     for (const entry of fetched) {
       if (entry.entryType?.endsWith('/entrygroup')) continue;
@@ -1240,59 +1241,60 @@ export class CatalogSync {
       const concept = layout.previewConcept(localName, local);
       const renderedContent = conceptToFileContent(concept);
       const renderedDigest = sha256Text(renderedContent);
-      const remoteDigest = entryContentDigest(entry);
+      const aspectKeys = okfManagedAspectKeys(entry);
+      const remoteDigest = entryContentDigest(entry, aspectKeys);
       const remoteUpdateTime = remoteUpdateTimeOf(entry);
       const bundlePath = layout.relativeBundlePath(localName);
       const currentLocalDigest = fileDigest(layout.entryFilePath(localName));
       const base = baseState?.entries[localName];
 
-      let action: PullAction = 'write';
-      let conflictKind: PullConflictKind | undefined;
-      if (currentLocalDigest !== undefined) {
-        if (base) {
-          const localChanged = currentLocalDigest !== base.localFileDigest;
-          const remoteChanged = hasRemoteChanged(base, entry, true);
-          if (!localChanged && !remoteChanged) {
-            action = 'unchanged';
-          } else if (!localChanged && remoteChanged) {
-            action = 'write';
-          } else if (localChanged && !remoteChanged) {
-            action = 'preserve-local';
-          } else if (
-            currentLocalDigest === renderedDigest ||
-            (await localMatchesRemote(localName, entry))
-          ) {
-            action = 'unchanged';
-          } else {
-            action = 'conflict';
-            conflictKind = 'both-modified';
-          }
-        } else if (
-          currentLocalDigest === renderedDigest ||
-          (await localMatchesRemote(localName, entry))
-        ) {
-          action = 'unchanged';
-        } else {
-          action = 'conflict';
-          conflictKind = 'untracked-local-diff';
-        }
-      }
-
-      planned.push({
+      candidates.push({
         entry,
         localName,
         bundlePath,
         renderedContent,
         renderedDigest,
+        aspectKeys,
         remoteDigest,
         remoteUpdateTime,
         currentLocalDigest,
         base,
-        action,
-        conflictKind,
       });
       pulledNames.add(localName);
     }
+
+    // Check semantic equivalence concurrently for any locally present files
+    // whose bytes differ from the rendered remote output and need 3-way check.
+    const semanticChecks = candidates.filter((c) =>
+      needsPullSemanticMatch({
+        currentLocalDigest: c.currentLocalDigest,
+        renderedDigest: c.renderedDigest,
+        base: c.base,
+        remoteEntry: c.entry,
+      }),
+    );
+    const matchedLocally = new Set<string>();
+    await mapConcurrent(semanticChecks, READ_CONCURRENCY, async (c) => {
+      if (await localMatchesRemote(c.localName, c.entry)) {
+        matchedLocally.add(c.localName);
+      }
+    });
+
+    interface PlannedPullItem extends PullCandidate {
+      action: PullAction;
+      conflictKind?: PullConflictKind;
+    }
+
+    const planned: PlannedPullItem[] = candidates.map((c) => {
+      const { action, conflictKind } = classifyPullEntry({
+        currentLocalDigest: c.currentLocalDigest,
+        renderedDigest: c.renderedDigest,
+        base: c.base,
+        remoteEntry: c.entry,
+        localMatchesRemote: matchedLocally.has(c.localName),
+      });
+      return { ...c, action, conflictKind };
+    });
 
     const links = await fetchEntryLinks(
       this._catalog,
@@ -1388,6 +1390,7 @@ export class CatalogSync {
           ...(item.remoteUpdateTime
             ? { remoteUpdateTime: item.remoteUpdateTime }
             : {}),
+          aspectKeys: item.aspectKeys,
           remoteDigest: item.remoteDigest,
           localFileDigest: diskDigest,
         };
@@ -1399,6 +1402,7 @@ export class CatalogSync {
           ...(item.remoteUpdateTime
             ? { remoteUpdateTime: item.remoteUpdateTime }
             : {}),
+          aspectKeys: item.aspectKeys,
           remoteDigest: item.remoteDigest,
           localFileDigest: item.currentLocalDigest!,
         };
@@ -1590,12 +1594,16 @@ export class CatalogSync {
       };
     }
 
+    const localKey = (entry: gcp.Entry): string =>
+      localNameByEntryName.get(entry.name) ??
+      this._snapshot.manifest.source.localName(entry);
+
     // Fetch live remote entries (`view: 'ALL'`) both to skip unchanged updates
     // and, when a base sync snapshot exists, to detect concurrent remote edits
     // before mutating or deleting anything.
     const toUpdate = entries.filter(entry => existing.has(entry.name));
     const toDeleteWithBase = baseState
-      ? toDelete.filter(e => baseState.entries[entryId(e)] !== undefined)
+      ? toDelete.filter(e => baseState.entries[localKey(e)] !== undefined)
       : [];
     const lookupTargets = [...toUpdate, ...toDeleteWithBase];
     const lookedUpRemote = new Map<string, gcp.Entry>();
@@ -1611,7 +1619,7 @@ export class CatalogSync {
         if (baseState) {
           if (res.status === 404) {
             throw new Error(
-              `remote entry '${entryId(entry)}' was deleted during pre-push verification; ` +
+              `remote entry '${localKey(entry)}' was deleted during pre-push verification; ` +
                 `re-run 'kcmd pull --dry-run' and try again`,
             );
           }
@@ -1623,9 +1631,6 @@ export class CatalogSync {
       } catch (err: any) {
         if (!baseState) {
           // Fresh workspace without base state: preserve best-effort update behavior.
-          return;
-        }
-        if (String(err?.message || err).includes('a test made a network call')) {
           return;
         }
         throw err;
@@ -1641,80 +1646,18 @@ export class CatalogSync {
     }
 
     if (baseState) {
-      const conflicts: PushConflict[] = [];
-      for (const entry of entries) {
-        if (unchanged.has(entry.name)) continue;
-        const localName = localNameByEntryName.get(entry.name) ?? entryId(entry);
-        const bundlePath = layout.relativeBundlePath(localName);
-        const base = baseState.entries[localName];
-        const localDigest = localDigestByEntryName.get(entry.name);
-        const localChanged = base ? localDigest !== base.localFileDigest : true;
-
-        if (existing.has(entry.name)) {
-          const liveRemote =
-            lookedUpRemote.get(entry.name) ?? existing.get(entry.name)!;
-          const hasFullRemote = lookedUpRemote.has(entry.name);
-          if (base) {
-            if (hasRemoteChanged(base, liveRemote, hasFullRemote)) {
-              conflicts.push({
-                localName,
-                bundlePath,
-                entryName: entry.name,
-                kind: localChanged ? 'both-modified' : 'remote-modified',
-                baseUpdateTime: base.remoteUpdateTime,
-                remoteUpdateTime: remoteUpdateTimeOf(liveRemote),
-              });
-            }
-          } else {
-            conflicts.push({
-              localName,
-              bundlePath,
-              entryName: entry.name,
-              kind: 'both-added',
-              remoteUpdateTime: remoteUpdateTimeOf(liveRemote),
-            });
-          }
-        } else if (base) {
-          conflicts.push({
-            localName,
-            bundlePath,
-            entryName: entry.name,
-            kind: localChanged ? 'local-modified-remote-deleted' : 'remote-deleted',
-            baseUpdateTime: base.remoteUpdateTime,
-          });
-        }
-      }
-
-      for (const remoteStub of toDelete) {
-        const localName = entryId(remoteStub);
-        const bundlePath = layout.relativeBundlePath(localName);
-        const base = baseState.entries[localName];
-        if (!base) {
-          conflicts.push({
-            localName,
-            bundlePath,
-            entryName: remoteStub.name,
-            kind: 'remote-added',
-            remoteUpdateTime: remoteUpdateTimeOf(remoteStub),
-          });
-        } else {
-          const liveRemote = lookedUpRemote.get(remoteStub.name) ?? remoteStub;
-          const hasFullRemote = lookedUpRemote.has(remoteStub.name);
-          if (hasRemoteChanged(base, liveRemote, hasFullRemote)) {
-            conflicts.push({
-              localName,
-              bundlePath,
-              entryName: remoteStub.name,
-              kind: 'remote-modified-local-deleted',
-              baseUpdateTime: base.remoteUpdateTime,
-              remoteUpdateTime: remoteUpdateTimeOf(liveRemote),
-            });
-          }
-        }
-      }
-
+      const conflicts = classifyPushConflicts({
+        baseState,
+        localEntries: entries,
+        existing,
+        lookedUpRemote,
+        unchanged,
+        toDelete,
+        localKeyOf: localKey,
+        bundlePathOf: (name) => layout.relativeBundlePath(name),
+        localDigestOf: (name) => localDigestByEntryName.get(name),
+      });
       if (conflicts.length) {
-        conflicts.sort((a, b) => a.bundlePath.localeCompare(b.bundlePath));
         return {
           success: false,
           details: formatPushConflicts(conflicts, !!options.validateOnly),
@@ -1828,11 +1771,12 @@ export class CatalogSync {
         ...(baseState?.entries ?? {}),
       };
       for (const entry of entries) {
-        const localName = localNameByEntryName.get(entry.name) ?? entryId(entry);
+        const localName = localKey(entry);
         const localFileDigest = localDigestByEntryName.get(entry.name);
         if (!localFileDigest) continue;
         if (failedNames.has(entry.name)) continue;
 
+        const aspectKeys = okfManagedAspectKeys(entry);
         if (unchanged.has(entry.name)) {
           const liveRemote =
             lookedUpRemote.get(entry.name) ?? existing.get(entry.name);
@@ -1841,12 +1785,13 @@ export class CatalogSync {
               remoteUpdateTimeOf(liveRemote) ??
               baseState?.entries[localName]?.remoteUpdateTime;
             const remoteDigest = lookedUpRemote.has(entry.name)
-              ? entryContentDigest(liveRemote)
+              ? entryContentDigest(liveRemote, aspectKeys)
               : (baseState?.entries[localName]?.remoteDigest ??
-                entryContentDigest(entry));
+                entryContentDigest(entry, aspectKeys));
             nextEntries[localName] = {
               entryName: entry.name,
               ...(remoteUpdateTime ? { remoteUpdateTime } : {}),
+              aspectKeys,
               remoteDigest,
               localFileDigest,
             };
@@ -1861,7 +1806,8 @@ export class CatalogSync {
           nextEntries[localName] = {
             entryName: entry.name,
             ...(postUpdateTime ? { remoteUpdateTime: postUpdateTime } : {}),
-            remoteDigest: entryContentDigest(effectiveRemote),
+            aspectKeys,
+            remoteDigest: entryContentDigest(effectiveRemote, aspectKeys),
             localFileDigest,
           };
         }
@@ -1869,15 +1815,13 @@ export class CatalogSync {
       }
       for (const deleted of toDelete) {
         if (!failedNames.has(deleted.name)) {
-          const localName = entryId(deleted);
+          const localName = localKey(deleted);
           delete nextEntries[localName];
           removeConflictRemoteCopy(workspaceRoot, localName);
         }
       }
-      const knownLocalIds = new Set(
-        entries.map((e) => localNameByEntryName.get(e.name) ?? entryId(e)),
-      );
-      const knownRemoteIds = new Set(remoteEntries.map((e) => entryId(e)));
+      const knownLocalIds = new Set(entries.map((e) => localKey(e)));
+      const knownRemoteIds = new Set(remoteEntries.map((e) => localKey(e)));
       for (const key of Object.keys(nextEntries)) {
         if (!knownLocalIds.has(key) && !knownRemoteIds.has(key)) {
           delete nextEntries[key];
