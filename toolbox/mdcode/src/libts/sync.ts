@@ -40,6 +40,7 @@ import {
   writeConflictRemoteCopy,
   writeSyncState,
 } from './okf/sync_state';
+import { isSemanticEntryType } from './semantic/entry_types';
 import { CatalogSnapshot, toLocalEntry } from './snapshot';
 import { entryGroupCoordinates } from './source';
 
@@ -58,6 +59,9 @@ export interface PullSyncOptions {
   dryRun?: boolean;
   forceRemove?: boolean;
 }
+
+// How far an OKF push goes (see `CatalogSync._pushOkf`).
+type OkfPushMode = 'check' | 'dry-run' | 'apply';
 
 export interface PushSyncOptions {
   force?: boolean;
@@ -1077,6 +1081,25 @@ export class CatalogSync {
     }
   }
 
+  // Runs every check an OKF push runs before its first write -- the local
+  // refusals and, when the workspace has synced before, the conflict check
+  // against the base sync state -- and writes and prints nothing. A
+  // context-set push runs it before the semantic-model half writes, so a
+  // bundle conflict stops the push before either half changes the catalog.
+  // Layouts other than OKF have no such checks and pass. `validateOnly` words
+  // a refusal as a dry run's.
+  async checkPush(
+    options: Pick<PushSyncOptions, 'validateOnly'> = {},
+  ): Promise<SyncResult> {
+    const okfLayout = okfLayoutOf(this._snapshot.layout);
+    if (!okfLayout) return { success: true };
+    try {
+      return await this._pushOkf(okfLayout, options, 'check');
+    } catch (e: any) {
+      return { success: false, details: e.message };
+    }
+  }
+
   // Pushes local metadata to the Catalog service to publish/deploy it. Under
   // `validateOnly` the entries are still walked and the pre-flight lookups run,
   // but no create or update is issued -- mirroring the dry-run contract the
@@ -1085,7 +1108,11 @@ export class CatalogSync {
     const okfLayout = okfLayoutOf(this._snapshot.layout);
     if (okfLayout) {
       try {
-        return await this._pushOkf(okfLayout, options ?? {});
+        return await this._pushOkf(
+          okfLayout,
+          options ?? {},
+          options?.validateOnly ? 'dry-run' : 'apply',
+        );
       } catch (e: any) {
         return { success: false, details: e.message };
       }
@@ -1465,9 +1492,13 @@ export class CatalogSync {
     return { success: true };
   }
 
+  // `mode` says how far the push goes: 'check' stops after the checks that
+  // precede the first write, 'dry-run' also prints what it would send, and
+  // 'apply' sends it.
   private async _pushOkf(
     layout: OkfLayout,
     options: PushSyncOptions,
+    mode: OkfPushMode,
   ): Promise<SyncResult> {
     const {
       project,
@@ -1526,6 +1557,26 @@ export class CatalogSync {
         return slashDiff !== 0 ? slashDiff : entryId(a).localeCompare(entryId(b));
       });
 
+    // Only a context-set workspace authors a semantic model beside a bundle
+    // (its source leaves the model's entries out). An OKF workspace on an
+    // entry group that also holds a model would delete the model's entries as
+    // concepts missing locally, so it refuses instead.
+    const semanticToDelete = this._snapshot.layout instanceof SplitLayout
+      ? []
+      : toDelete.filter(e => e.entryType && isSemanticEntryType(e.entryType));
+    if (semanticToDelete.length) {
+      const ids = semanticToDelete.map(e => `  - ${entryId(e)}`).sort();
+      return {
+        success: false,
+        details:
+          `Refusing to push: entry group '${groupId}' holds a semantic model, whose ` +
+          `${semanticToDelete.length} entr${semanticToDelete.length === 1 ? 'y' : 'ies'} ` +
+          `this OKF workspace does not manage and would delete:\n${ids.join('\n')}\n` +
+          `Use a context-set workspace (\`kcmd init --context-set <project>.<location>.<group>\`) ` +
+          `to author the model and the bundle together.`,
+      };
+    }
+
     // Guard against accidentally deleting a remote entry when an author drops
     // or misspells `type:` on an already-pushed concept file.
     const skippedUntyped = layout.skippedUntypedFiles();
@@ -1551,7 +1602,7 @@ export class CatalogSync {
           `Restore a non-empty \`type\` in frontmatter to keep the entry, or delete the file to remove it from Knowledge Catalog.`,
       };
     }
-    if (skippedUntyped.size > 0) {
+    if (skippedUntyped.size > 0 && mode !== 'check') {
       const paths = [...skippedUntyped.values()].sort();
       console.log(
         `Skipped ${paths.length} untyped file${paths.length === 1 ? '' : 's'}: ${paths.join(', ')}`,
@@ -1605,7 +1656,10 @@ export class CatalogSync {
     const toDeleteWithBase = baseState
       ? toDelete.filter(e => baseState.entries[localKey(e)] !== undefined)
       : [];
-    const lookupTargets = [...toUpdate, ...toDeleteWithBase];
+    // A check with no base state only needs the local refusals above, so it
+    // reads no entry.
+    const lookupTargets =
+      mode === 'check' && !baseState ? [] : [...toUpdate, ...toDeleteWithBase];
     const lookedUpRemote = new Map<string, gcp.Entry>();
     await mapConcurrent(lookupTargets, READ_CONCURRENCY, async (entry) => {
       try {
@@ -1664,6 +1718,7 @@ export class CatalogSync {
         };
       }
     }
+    if (mode === 'check') return { success: true };
 
     // A link to an in-group entry that is neither a local concept nor a
     // surviving remote entry (e.g. its concept file was just deleted) cannot be
@@ -1722,7 +1777,7 @@ export class CatalogSync {
     const deletes = deleteChanges.length;
     const unchangedNote = unchanged.size ? `, ${unchanged.size} unchanged` : '';
 
-    if (options.validateOnly) {
+    if (mode === 'dry-run') {
       for (const entry of toWrite) console.log(`would write ${entry.name}`);
       for (const entry of toDelete) console.log(`would delete ${entry.name}`);
       for (const link of links) console.log(`would link ${link.name}`);

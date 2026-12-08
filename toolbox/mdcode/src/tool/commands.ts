@@ -1063,6 +1063,18 @@ export async function push(options: PushOptions): Promise<number> {
     // directly to the OKF bundle leg.
     if (!splitWorkspace || layoutDocs.length > 0 ||
         deploymentFlags(options.deployment).named) {
+      // The bundle half's checks run before the model half writes, so a
+      // bundle conflict stops the push before either half changes the
+      // catalog.
+      if (splitWorkspace) {
+        const checked =
+            await new kcmd.CatalogSync(new dataplex.CatalogClient(ctx), snapshot)
+                .checkPush({validateOnly: options.validateOnly});
+        if (!checked.success) {
+          if (checked.details) console.error(`Error: ${checked.details}`);
+          return 1;
+        }
+      }
       return await pushInTwoPhases(
           options,
           {ctx, layout, source, docs: layoutDocs, profileDocs, contextSet},
