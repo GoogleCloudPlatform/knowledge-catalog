@@ -517,6 +517,10 @@ describe('action statement pre-flight', () => {
        String.raw`Invalid NUMERIC literal: \"a\\nb\" [at 1:26]\n` +
            String.raw`UPDATE t SET n = NUMERIC \"a\\nb\"\n${' '.repeat(25)}^`,
        String.raw`Invalid NUMERIC literal: "a\nb" [at 1:26]`, ' '],
+      ['a diagnosis without an escaped statement that ends with a line break',
+       String.raw`Unrecognized name: bad [at 1:20]\nUPDATE t SET bad = 1\n` +
+           String.raw`${' '.repeat(19)}^\n`,
+       'Unrecognized name: bad [at 1:20]', ' '],
       ['a message with no position whole', noPosition, noPosition, '\n\n'],
     ])('reports %s', async (_, message, detail, gap) => {
       const spanner = new SpannerClientMock();

@@ -60,12 +60,14 @@ function spannerUnescaped(text: string): string {
 // Spanner's top-level `error.message` escapes its text once more. That form
 // writes a line break, a carriage return and a tab as a backslash followed by
 // n, r and t. It puts a backslash before each backslash and quote in the text.
-// Any other backslash stays as written. Only the lines kept come back with
-// their escapes read. A message that does not end with the repeated statement
-// keeps its escapes, so BigQuery's `Invalid NUMERIC literal: "a\nb"` keeps its
-// backslash and n.
+// Any other backslash stays as written. The text read is trimmed at its end,
+// as the message already is. Only the lines kept come back with their escapes
+// read. A message that does not end with the repeated statement keeps its
+// escapes, so BigQuery's `Invalid NUMERIC literal: "a\nb"` keeps its backslash
+// and n.
 function withoutRepeatedStatement(message: string): string {
-  const text = message.includes('\n') ? message : spannerUnescaped(message);
+  const text =
+      message.includes('\n') ? message : spannerUnescaped(message).trimEnd();
   const lines = text.split('\n');
   const n = lines.length;
   if (n < 3 || !/\[at \d+:\d+\]\s*$/.test(lines[n - 3]) ||
