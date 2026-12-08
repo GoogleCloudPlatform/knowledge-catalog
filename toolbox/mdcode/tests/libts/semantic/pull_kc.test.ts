@@ -570,6 +570,8 @@ semantic_model:
           models: [expected],
           warnings: [],
           overviews,
+          // The listing of the model's entries, which the sync state records.
+          listed: [...entries].reverse(),
         });
         expect(Object.keys(
                    pulled.models[0].entities[0].aiContext!.additionalProperties!))
