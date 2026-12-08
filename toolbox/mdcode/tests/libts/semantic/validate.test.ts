@@ -505,14 +505,18 @@ describe('action statement pre-flight', () => {
        unknownName, ' '],
       ['a diagnosis of several lines without the statement and caret',
        substrPlanned, substr, '\n\n'],
-      // Spanner's top-level `error.message` escapes its line breaks, so the
+      // Spanner's top-level `error.message` escapes its text once more, so the
       // client gives this form when the body has no LocalizedMessage detail.
       ['a message whose line breaks are escaped with real line breaks',
        substrPlanned.replaceAll('\n', '\\n'), substr, '\n\n'],
       ['a diagnosis without an escaped statement that quotes a backslash and n',
-       'Unrecognized name: bad [at 1:35]\\nUPDATE t SET s = "a\\nb" WHERE ' +
-           `bad = 1\\n${' '.repeat(34)}^`,
+       String.raw`Unrecognized name: bad [at 1:35]\nUPDATE t SET s = ` +
+           String.raw`\"a\\nb\" WHERE bad = 1\n${' '.repeat(34)}^`,
        'Unrecognized name: bad [at 1:35]', ' '],
+      ['a diagnosis that quotes a backslash and n with its escapes read',
+       String.raw`Invalid NUMERIC literal: \"a\\nb\" [at 1:26]\n` +
+           String.raw`UPDATE t SET n = NUMERIC \"a\\nb\"\n${' '.repeat(25)}^`,
+       String.raw`Invalid NUMERIC literal: "a\nb" [at 1:26]`, ' '],
       ['a message with no position whole', noPosition, noPosition, '\n\n'],
     ])('reports %s', async (_, message, detail, gap) => {
       const spanner = new SpannerClientMock();

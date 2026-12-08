@@ -41,6 +41,12 @@ export function followedBy(text: string, next: string): string {
   return `${text}${text.includes('\n') ? '\n\n' : ' '}${next}`;
 }
 
+// `text` with Spanner's escapes read in one pass from left to right.
+function spannerUnescaped(text: string): string {
+  const escapes: Record<string, string> = {n: '\n', r: '\r', t: '\t'};
+  return text.replace(/\\([\\nrt"'])/g, (_, c: string) => escapes[c] ?? c);
+}
+
 // `message` without the two lines a store ends it with when it repeats the
 // statement: the line of the statement that holds the error, and a line of
 // spaces with a caret under the bad token. The line before them ends with the
@@ -50,20 +56,23 @@ export function followedBy(text: string, next: string): string {
 // that ends with a caret line but gives no position keeps every line, because
 // the caret is then the only pointer to the error.
 //
-// In a message with no real line break, a backslash and an n count as a line
-// break only to find the repeated statement, because Spanner's top-level
-// `error.message` writes its line breaks that way. The statement starts after
-// the last position that such a break follows, so it can quote a backslash and
-// n of its own. A message that does not end with the repeated statement keeps
-// each backslash and n as written, because a store can quote SQL text that
-// holds them, as BigQuery does in `Invalid NUMERIC literal: "a\nb"`.
+// A message with no real line break has Spanner's escapes read first, because
+// Spanner's top-level `error.message` escapes its text once more. That form
+// writes a line break, a carriage return and a tab as a backslash followed by
+// n, r and t. It puts a backslash before each backslash and quote in the text.
+// Any other backslash stays as written. Only the lines kept come back with
+// their escapes read. A message that does not end with the repeated statement
+// keeps its escapes, so BigQuery's `Invalid NUMERIC literal: "a\nb"` keeps its
+// backslash and n.
 function withoutRepeatedStatement(message: string): string {
-  const lines = message.split(message.includes('\n') ? '\n' : '\\n');
-  if (!/^\s*\^\s*$/.test(lines[lines.length - 1])) return message;
-  const end = lines.slice(0, -2)
-                  .map(line => /\[at \d+:\d+\]\s*$/.test(line))
-                  .lastIndexOf(true);
-  return end < 0 ? message : lines.slice(0, end + 1).join('\n').trimEnd();
+  const text = message.includes('\n') ? message : spannerUnescaped(message);
+  const lines = text.split('\n');
+  const n = lines.length;
+  if (n < 3 || !/\[at \d+:\d+\]\s*$/.test(lines[n - 3]) ||
+      !/^\s*\^\s*$/.test(lines[n - 1])) {
+    return message;
+  }
+  return lines.slice(0, -2).join('\n').trimEnd();
 }
 
 // An API error's message as a sentence, or the HTTP status when the message is
