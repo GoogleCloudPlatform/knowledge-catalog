@@ -136,7 +136,7 @@ describe('CatalogSync OKF push --validate-only', () => {
     expect(res.details).toContain('broken');
   });
 
-  test('skips untyped non-index .md companions (CHANGELOG.md, LICENSE.md) per OKF v0.3 §3.2(2)', async () => {
+  test('skips untyped non-index .md companions (CHANGELOG.md, LICENSE.md) and reports them', async () => {
     const base = makeTempDir('okfpush-v03-untyped-');
     fs.writeFileSync(
       path.join(base, 'catalog.yaml'),
@@ -153,9 +153,48 @@ describe('CatalogSync OKF push --validate-only', () => {
       'utf8',
     );
 
+    const logs: string[] = [];
+    spyOn(console, 'log').mockImplementation((m: any) => void logs.push(String(m)));
     const res = await runPush(base, [], {validateOnly: true});
 
     expect(res.success).toBe(true);
+    expect(logs.join('\n')).toContain(
+      'Skipped 2 untyped files: bundle/CHANGELOG.md, bundle/LICENSE.md',
+    );
+  });
+
+  test('refuses to delete a remote entry when its local file is missing frontmatter type', async () => {
+    const base = makeTempDir('okfpush-v03-untyped-remote-');
+    fs.writeFileSync(
+      path.join(base, 'catalog.yaml'),
+      'scope: entryGroup.dst-project.us.dst\nlayout: okf\n',
+      'utf8',
+    );
+    const root = path.join(base, 'bundle');
+    fs.mkdirSync(path.join(root, 'tables'), {recursive: true});
+    fs.writeFileSync(
+      path.join(root, 'agents.md'),
+      '---\ntype: Context Set\ntitle: Root\n---\n# Root\n',
+      'utf8',
+    );
+    // Author accidentally misspelled `type:` as `tpye:` on an already-pushed concept.
+    fs.writeFileSync(
+      path.join(root, 'tables/trips.md'),
+      '---\ntpye: BigQuery Table\ntitle: Trips\n---\n# Trips\n',
+      'utf8',
+    );
+
+    const batch = spyOn(CatalogClient.prototype, 'batchChangeMetadata');
+    const dry = await runPush(base, ['agents', 'tables/trips'], {validateOnly: true});
+    expect(dry.success).toBe(false);
+    expect(dry.details).toContain('bundle/tables/trips.md');
+    expect(dry.details).toContain("matches remote entry 'tables/trips'");
+    expect(batch).not.toHaveBeenCalled();
+
+    const live = await runPush(base, ['agents', 'tables/trips']);
+    expect(live.success).toBe(false);
+    expect(live.details).toContain('bundle/tables/trips.md');
+    expect(batch).not.toHaveBeenCalled();
   });
 
   test('skips reserved log.md at any level while pushing typed agents.md and Attested Computation concepts', async () => {

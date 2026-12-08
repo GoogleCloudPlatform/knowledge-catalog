@@ -207,5 +207,11 @@ describe('OkfLayout (CatalogLayout)', () => {
     await layout.init();
 
     expect(layout.listEntries()).toEqual(['agents', 'tables/orders']);
+    expect([...layout.skippedUntypedFiles().entries()].sort()).toEqual([
+      ['CHANGELOG', 'bundle/CHANGELOG.md'],
+      ['LICENSE', 'bundle/LICENSE.md'],
+      ['README', 'bundle/README.md'],
+      ['SKILL', 'bundle/SKILL.md'],
+    ]);
   });
 });

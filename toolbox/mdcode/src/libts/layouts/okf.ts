@@ -69,8 +69,13 @@ function toPosixId(root: string, file: string): string {
   return path.relative(root, file).split(path.sep).join('/').replace(/\.md$/, '');
 }
 
+type EntryResolution =
+  | {kind: 'entry'; name: string}
+  | {kind: 'skipped-untyped'; candidateId: string}
+  | {kind: 'skip'};
+
 /**
- * Resolves the catalog entry ID a concept file maps to, or `undefined` when the
+ * Resolves the catalog entry ID a concept file maps to, or reports why the
  * file should be skipped (`<group>_entry`, reserved `log.md` at any level,
  * untyped non-index `.md` files per OKF v0.3 §3.2(2), or a generated `index.md`
  * shadowed by an explicit `agents.md` / `<dir>.md`).
@@ -85,18 +90,18 @@ function toPosixId(root: string, file: string): string {
  * - `conceptFiles()` skips hidden dot-paths (OKF v0.3 §3.2(4)) and symlinks
  *   resolving outside `bundle/` (OKF v0.3 §3.2(5)).
  */
-function resolvedEntryName(
+function resolveEntryName(
   id: string,
   frontmatter: Record<string, unknown>,
   bundlePath: string,
-): string | undefined {
+): EntryResolution {
   const residue = mapping(frontmatter[RESIDUE_KEY]);
   const extra = mapping(frontmatter[EXTRA_KEY]);
   if (
     text(residue['entryType'])?.endsWith('/entrygroup') ||
     text(extra['type'])?.endsWith('/entrygroup')
   ) {
-    return undefined;
+    return {kind: 'skip'};
   }
 
   const hasConceptType =
@@ -115,7 +120,7 @@ function resolvedEntryName(
     frontmatter[RESIDUE_KEY] === undefined &&
     frontmatter[EXTRA_KEY] === undefined
   ) {
-    return undefined;
+    return {kind: 'skip'};
   }
 
   // When `agents.md` or `<dir>.md` already exists alongside a directory-listing
@@ -125,35 +130,39 @@ function resolvedEntryName(
     !hasExplicitMeta &&
     fs.existsSync(path.join(bundlePath, 'agents.md'))
   ) {
-    return undefined;
+    return {kind: 'skip'};
   }
   if (
     id.endsWith('/index') &&
     !hasExplicitMeta &&
     fs.existsSync(path.join(bundlePath, `${id.slice(0, -'/index'.length)}.md`))
   ) {
-    return undefined;
-  }
-
-  // OKF v0.3 §3.2(2): a non-index `.md` file with no `type` in frontmatter
-  // (e.g. `README.md`, `CHANGELOG.md`, `LICENSE.md`, `SKILL.md`) is not a
-  // concept; consumers skip it rather than rejecting the bundle.
-  const isIndex = id === 'index' || id.endsWith('/index');
-  if (!isIndex && !hasConceptType) {
-    return undefined;
+    return {kind: 'skip'};
   }
 
   const explicitId = text(residue['entryId']) ?? text(extra['entry_id']);
-  if (explicitId) return explicitId;
+
+  // OKF v0.3 §3.2(2): a non-index `.md` file with no `type` in frontmatter
+  // (e.g. `README.md`, `CHANGELOG.md`, `LICENSE.md`, `SKILL.md`) is not a
+  // concept; consumers skip it rather than rejecting the bundle. Record it so
+  // `push` can report skipped files and refuse deleting a matching remote entry.
+  const isIndex = id === 'index' || id.endsWith('/index');
+  if (!isIndex && !hasConceptType) {
+    return {kind: 'skipped-untyped', candidateId: explicitId ?? id};
+  }
+
+  if (explicitId) return {kind: 'entry', name: explicitId};
 
   const hasExplicitType =
     text(residue['entryType']) !== undefined ||
     text(extra['type']) !== undefined;
   if (!hasExplicitType) {
-    if (id === 'index') return 'agents';
-    if (id.endsWith('/index')) return id.slice(0, -'/index'.length);
+    if (id === 'index') return {kind: 'entry', name: 'agents'};
+    if (id.endsWith('/index')) {
+      return {kind: 'entry', name: id.slice(0, -'/index'.length)};
+    }
   }
-  return id;
+  return {kind: 'entry', name: id};
 }
 
 function toLocalFromService(entry: dataplex.Entry, localName: string): md.Entry {
@@ -236,6 +245,7 @@ export class OkfLayout implements CatalogLayout {
   private readonly _bundlePath: string;
   private readonly _container: string;
   private readonly _index = new Map<string, string>();
+  private readonly _skippedUntyped = new Map<string, string>();
 
   constructor(bundlePath: string, entryGroupContainer?: string) {
     this._bundlePath = bundlePath;
@@ -286,21 +296,31 @@ export class OkfLayout implements CatalogLayout {
 
   async init(): Promise<void> {
     this._index.clear();
+    this._skippedUntyped.clear();
     if (!fs.existsSync(this._bundlePath)) return;
 
     for (const file of conceptFiles(this._bundlePath)) {
       const id = toPosixId(this._bundlePath, file);
-      let entryName: string | undefined = id;
+      let resolution: EntryResolution = {kind: 'entry', name: id};
       try {
         const concept = fileContentToConcept(fs.readFileSync(file, 'utf8'), id);
-        entryName = resolvedEntryName(id, concept.frontmatter, this._bundlePath);
+        resolution = resolveEntryName(id, concept.frontmatter, this._bundlePath);
       } catch {
         // Defer frontmatter parse errors to loadEntry so pull --force-remove
         // can still overwrite or prune a corrupted local concept file.
       }
-      if (!entryName) continue;
-      this._index.set(entryName, file);
+      if (resolution.kind === 'skipped-untyped') {
+        this._skippedUntyped.set(resolution.candidateId, `${BUNDLE_DIR}/${id}.md`);
+        continue;
+      }
+      if (resolution.kind === 'skip') continue;
+      this._index.set(resolution.name, file);
     }
+  }
+
+  /** Non-index `.md` files skipped due to missing frontmatter `type`, keyed by candidate entry ID. */
+  skippedUntypedFiles(): ReadonlyMap<string, string> {
+    return this._skippedUntyped;
   }
 
   entryExists(name: string): boolean {
@@ -335,6 +355,9 @@ export class OkfLayout implements CatalogLayout {
   }
 
   async saveEntry(name: string, entry: md.Entry): Promise<void> {
+    // Keep an already-indexed concept at the author's path inside `bundle/`
+    // (for example `index.md`, `<dir>/index.md`, or a file with an explicit
+    // `entryId`) instead of moving it to `<name>.md`.
     const prevFile = this._index.get(name);
     const root = path.resolve(this._bundlePath);
     const keepPrev =
@@ -344,13 +367,6 @@ export class OkfLayout implements CatalogLayout {
     const concept = this.previewConcept(name, entry);
     await fs.promises.mkdir(path.dirname(file), {recursive: true});
     await fs.promises.writeFile(file, conceptToFileContent(concept), 'utf8');
-    if (
-      prevFile &&
-      path.resolve(prevFile) !== path.resolve(file) &&
-      fs.existsSync(prevFile)
-    ) {
-      await fs.promises.unlink(prevFile);
-    }
     this._index.set(name, file);
   }
 

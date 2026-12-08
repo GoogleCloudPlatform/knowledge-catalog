@@ -147,8 +147,7 @@ export function conceptToEntry(
       conceptType = 'knowledge-base-index';
     } else {
       throw new ConceptError(
-        `${concept.id}.md: an OKF concept needs a non-empty \`type\` in its frontmatter ` +
-          `(OKF v0.3 §3.2); add one, or move the file out of bundle/.`,
+        `${concept.id}.md: a concept passed to conceptToEntry needs a non-empty \`type\` in its frontmatter.`,
       );
     }
   }

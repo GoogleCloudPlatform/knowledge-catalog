@@ -302,8 +302,7 @@ describe('conceptToEntry', () => {
   test('a non-index concept with no entryType and no frontmatter type is refused with an actionable message', () => {
     expect(() => conceptToEntry(concept({}, 'body', 'README'), GROUP)).toThrow(
       new ConceptError(
-        'README.md: an OKF concept needs a non-empty `type` in its frontmatter ' +
-          '(OKF v0.3 §3.2); add one, or move the file out of bundle/.',
+        'README.md: a concept passed to conceptToEntry needs a non-empty `type` in its frontmatter.',
       ),
     );
   });

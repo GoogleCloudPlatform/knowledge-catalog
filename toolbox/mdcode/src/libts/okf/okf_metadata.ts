@@ -51,9 +51,14 @@ export function appendOkfMetadata(
   if (!Object.keys(carried).length) {
     // Guard against a body that itself ends with a valid `## OKF Metadata`
     // fenced YAML block, which `splitOkfMetadata` would otherwise mistake for
-    // a kcmd trailer and truncate on pull.
-    if (splitOkfMetadata(body).body !== body) {
-      return `${body.replace(/\n*$/, '')}${MARKER}{}\n${CLOSE}\n`;
+    // a kcmd trailer and truncate on pull. Appending `{}` is a deliberate
+    // empty-mapping sentinel: `splitOkfMetadata` strips only this trailing
+    // sentinel on pull and leaves the author's own block untouched.
+    // Check with a normalized trailing newline so push -> pull -> push stays
+    // idempotent regardless of whether the body ends with `\n`.
+    const normalized = body.replace(/\n*$/, '');
+    if (splitOkfMetadata(`${normalized}\n`).body !== `${normalized}\n`) {
+      return `${normalized}${MARKER}{}\n${CLOSE}\n`;
     }
     return body;
   }

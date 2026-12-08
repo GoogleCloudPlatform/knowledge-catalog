@@ -121,13 +121,26 @@ describe('splitOkfMetadata', () => {
     expect(body).toContain('stale');
   });
 
-  test('guards a body ending with its own OKF Metadata YAML block when no keys are carried', () => {
+  test('guards a body ending with its own OKF Metadata YAML block and stays idempotent across push -> pull -> push', () => {
     const authorBody =
       '# Example\n\n## OKF Metadata\n\n```yaml\ntags:\n  - example\n```\n';
-    const content = appendOkfMetadata(authorBody, {type: 'knowledge-base'});
-    const {body, metadata} = splitOkfMetadata(content);
-    expect(metadata).toEqual({});
-    expect(body).toBe(authorBody.replace(/\n*$/, ''));
+    const pushed1 = appendOkfMetadata(authorBody, {type: 'knowledge-base'});
+    const pulled1 = splitOkfMetadata(pushed1);
+    expect(pulled1.metadata).toEqual({});
+    expect(pulled1.body).toBe(authorBody.replace(/\n*$/, ''));
+
+    // Re-pushing the pulled body produces the exact same overview (sentinel does not accumulate),
+    // whether or not a trailing newline is present.
+    const pushed2 = appendOkfMetadata(pulled1.body, {type: 'knowledge-base'});
+    expect(pushed2).toBe(pushed1);
+    expect(appendOkfMetadata(`${pulled1.body}\n`, {type: 'knowledge-base'})).toBe(
+      pushed1,
+    );
+    expect(pushed2.match(/## OKF Metadata/g)?.length).toBe(2);
+
+    const pulled2 = splitOkfMetadata(pushed2);
+    expect(pulled2.metadata).toEqual({});
+    expect(pulled2.body).toBe(pulled1.body);
   });
 
   test('preserves original type label when preserveType option is set', () => {
