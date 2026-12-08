@@ -46,7 +46,9 @@ export function followedBy(text: string, next: string): string {
 // spaces with a caret under the bad token. The line before them ends with the
 // position, written as `[at line:column]`. The lines kept are joined with real
 // line breaks. A message that does not end this way comes back as the store
-// sent it.
+// sent it. Spanner repeats the statement only after the position. A message
+// that ends with a caret line but gives no position keeps every line, because
+// the caret is then the only pointer to the error.
 //
 // In a message with no real line break, a backslash and an n count as a line
 // break only to find the repeated statement, because Spanner's top-level

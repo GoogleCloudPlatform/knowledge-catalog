@@ -621,13 +621,16 @@ describe('action statement pre-flight', () => {
     });
 
     // BigQuery repeats no statement, so its message stays whole.
-    test('reports every line of BigQuery\'s message', async () => {
+    test.each([
+      ['every line of BigQuery\'s message', noSignature('at [1:44]'), '\n\n'],
+      ['a quoted backslash and n in BigQuery\'s message as written',
+       'Invalid NUMERIC literal: "a\\nb"', ' '],
+    ])('reports %s', async (_, said, gap) => {
       const bq = new BigQueryClientMock();
-      const said = noSignature('at [1:44]');
       bq.query = (async () => ({status: 400, message: said})) as any;
       expect(await validateBigQueryActionStatements(
                  [bqModel([sqlAction([GOOD])])], bq, 'p'))
-          .toEqual([rejected("BigQuery (project 'p')", said, '\n\n')]);
+          .toEqual([rejected("BigQuery (project 'p')", said, gap)]);
     });
 
     // BigQuery infers parameter types only when a request declares none.
