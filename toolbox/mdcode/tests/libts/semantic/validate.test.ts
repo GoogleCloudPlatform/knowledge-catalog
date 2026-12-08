@@ -509,6 +509,10 @@ describe('action statement pre-flight', () => {
       // client gives this form when the body has no LocalizedMessage detail.
       ['a message whose line breaks are escaped with real line breaks',
        substrPlanned.replaceAll('\n', '\\n'), substr, '\n\n'],
+      ['a diagnosis without an escaped statement that quotes a backslash and n',
+       'Unrecognized name: bad [at 1:35]\\nUPDATE t SET s = "a\\nb" WHERE ' +
+           `bad = 1\\n${' '.repeat(34)}^`,
+       'Unrecognized name: bad [at 1:35]', ' '],
       ['a message with no position whole', noPosition, noPosition, '\n\n'],
     ])('reports %s', async (_, message, detail, gap) => {
       const spanner = new SpannerClientMock();

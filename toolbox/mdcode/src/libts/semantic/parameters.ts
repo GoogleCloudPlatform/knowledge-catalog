@@ -52,15 +52,18 @@ export function followedBy(text: string, next: string): string {
 //
 // In a message with no real line break, a backslash and an n count as a line
 // break only to find the repeated statement, because Spanner's top-level
-// `error.message` writes its line breaks that way. A message that does not end
-// with the repeated statement keeps each backslash and n as written, because a
-// store can quote SQL text that holds them, as BigQuery does in
-// `Invalid NUMERIC literal: "a\nb"`.
+// `error.message` writes its line breaks that way. The statement starts after
+// the last position that such a break follows, so it can quote a backslash and
+// n of its own. A message that does not end with the repeated statement keeps
+// each backslash and n as written, because a store can quote SQL text that
+// holds them, as BigQuery does in `Invalid NUMERIC literal: "a\nb"`.
 function withoutRepeatedStatement(message: string): string {
   const lines = message.split(message.includes('\n') ? '\n' : '\\n');
   if (!/^\s*\^\s*$/.test(lines[lines.length - 1])) return message;
-  const kept = lines.slice(0, -2).join('\n').trimEnd();
-  return /\[at \d+:\d+\]$/.test(kept) ? kept : message;
+  const end = lines.slice(0, -2)
+                  .map(line => /\[at \d+:\d+\]\s*$/.test(line))
+                  .lastIndexOf(true);
+  return end < 0 ? message : lines.slice(0, end + 1).join('\n').trimEnd();
 }
 
 // An API error's message as a sentence, or the HTTP status when the message is
