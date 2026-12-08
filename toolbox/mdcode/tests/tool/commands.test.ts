@@ -3780,6 +3780,11 @@ semantic_model:
          };
 
          fs.writeFileSync(modelPath, WITHOUT_INSTRUCTIONS);
+         // This workspace has not pulled the other writer's change, so with
+         // its sync record push would refuse to overwrite it (see
+         // semantic_sync_state.test.ts). The case is what push writes over
+         // it, as from a workspace with no record.
+         fs.rmSync(path.join(dir, '.kcmd'), {recursive: true, force: true});
          const errorSpy = spyOn(console, 'error').mockImplementation(() => {});
          const code = await push({});
 

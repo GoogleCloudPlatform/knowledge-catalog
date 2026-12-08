@@ -17,7 +17,7 @@ import * as osi from '../../src/libts/semantic/osi_converter';
 import * as pullKc from '../../src/libts/semantic/pull_kc';
 import {catalogForm} from '../../src/libts/semantic/pull_update';
 import {loadSqlEngine} from '../../src/libts/semantic/sql_parser';
-import {remoteModelDigest} from '../../src/libts/semantic/sync_state';
+import {catalogFileDigests} from '../../src/libts/semantic/sync_state';
 import {readSyncStateDocument} from '../../src/libts/sync_state';
 import {pull, push} from '../../src/tool/commands';
 import {passCatalogPreflight, passGraphChecks, passSourceCheck} from '../libts/mocks';
@@ -50,23 +50,29 @@ entities:
 
 // The model as pull reads it back after a push of `modelYaml` and profile
 // prod: what the catalog gives.
-function pulledForm(modelYaml: string): SemanticModel {
+function pulledForm(modelYaml: string, profile = PROD_PROFILE): SemanticModel {
   const form = catalogForm(
       {name: 'commerce', text: modelYaml, path: 'commerce.yaml'} as any,
-      () => [{name: 'prod', text: PROD_PROFILE, fileName: 'commerce.profile.prod.yaml'}],
+      () => profile ?
+          [{name: 'prod', text: profile, fileName: 'commerce.profile.prod.yaml'}] :
+          [],
       SCOPE);
   if ('error' in form) throw new Error(form.error);
   return form.model;
 }
 
-// The catalog's model, and the model after another author described Customer.
+// The catalog's model; the model after another author described Customer
+// (only the model file changes); and after another author rebound Customer's
+// key in profile prod (only the profile file changes).
 let MODEL: SemanticModel;
 let CHANGED: SemanticModel;
+let REBOUND: SemanticModel;
 beforeAll(async () => {
   await loadSqlEngine();
   MODEL = pulledForm(MODEL_YAML);
   CHANGED = pulledForm(MODEL_YAML.replace(
       '      - name: Customer\n', '      - name: Customer\n        description: A buyer.\n'));
+  REBOUND = pulledForm(MODEL_YAML, PROD_PROFILE.replaceAll('cust_key', 'cust_id'));
 });
 
 let dir = '';
@@ -74,10 +80,18 @@ let cwd = '';
 
 const groupDir = () => path.join(dir, 'catalog', 'EntryGroups', 'commerce_eg');
 const modelFile = () => path.join(groupDir(), 'commerce.yaml');
-const conflictCopy = () => path.join(
+const profileFile = () => path.join(groupDir(), 'commerce.profile.prod.yaml');
+const conflictCopy = (name = 'commerce') => path.join(
     dir, '.kcmd', 'conflicts', 'semantic-model', 'catalog', 'EntryGroups',
-    'commerce_eg', 'commerce.remote.yaml');
-const digestOf = (model: SemanticModel) => remoteModelDigest({model}, SCOPE);
+    'commerce_eg', `${name}.remote.yaml`);
+const MODEL_PATH = 'catalog/EntryGroups/commerce_eg/commerce.yaml';
+const PROFILE_PATH = 'catalog/EntryGroups/commerce_eg/commerce.profile.prod.yaml';
+// The digest the record keeps for the catalog's model file of `model`.
+const digestOf = (model: SemanticModel, name = 'commerce.yaml') =>
+    catalogFileDigests({model}, SCOPE).get(name);
+// Adds a description to Customer in a model file's text.
+const describedLocally = (text: string) =>
+    text.replace('- name: Customer\n', '- name: Customer\n        description: Mine.\n');
 const record = () =>
     readSyncStateDocument(dir, GROUP)?.['semanticModel'] as any;
 
@@ -177,12 +191,11 @@ describe('semantic pull with a sync record', () => {
     expect(await pull()).toBe(0);
     const r = record();
     expect(r.model).toBe('commerce');
-    expect(r.remoteDigest).toBe(digestOf(MODEL));
+    expect(r.files[MODEL_PATH].remoteDigest).toBe(digestOf(MODEL));
+    expect(r.files[PROFILE_PATH].remoteDigest)
+        .toBe(digestOf(MODEL, 'commerce.profile.prod.yaml'));
     expect(Object.keys(r.entries)).toHaveLength(2);
-    expect(Object.keys(r.files).sort()).toEqual([
-      'catalog/EntryGroups/commerce_eg/commerce.profile.prod.yaml',
-      'catalog/EntryGroups/commerce_eg/commerce.yaml',
-    ]);
+    expect(Object.keys(r.files).sort()).toEqual([PROFILE_PATH, MODEL_PATH]);
     // The OKF half's section is not created by the semantic half.
     expect('entries' in readSyncStateDocument(dir, GROUP)!).toBe(false);
   });
@@ -208,16 +221,30 @@ describe('semantic pull with a sync record', () => {
     catalogHolds(CHANGED, listing('t2'));
     expect(await pull()).toBe(0);
     expect(fs.readFileSync(modelFile(), 'utf8')).toBe(filesOf(CHANGED)['commerce.yaml']);
-    expect(record().remoteDigest).toBe(digestOf(CHANGED));
+    expect(record().files[MODEL_PATH].remoteDigest).toBe(digestOf(CHANGED));
   });
 
-  test('keeps a file both sides changed, saves the catalog copy, and recovers', async () => {
+  test('a local edit to one file and a catalog change to another is not a conflict', async () => {
+    writeWorkspace();
+    catalogHolds(MODEL, listing('t1'));
+    expect(await pull()).toBe(0);
+    const profile = `${fs.readFileSync(profileFile(), 'utf8')}# local note\n`;
+    fs.writeFileSync(profileFile(), profile);
+
+    baseMocks();
+    catalogHolds(CHANGED, listing('t2'));
+    expect(await pull()).toBe(0);
+    expect(fs.readFileSync(profileFile(), 'utf8')).toBe(profile);
+    expect(fs.readFileSync(modelFile(), 'utf8')).toBe(filesOf(CHANGED)['commerce.yaml']);
+    expect(fs.existsSync(conflictCopy('commerce.profile.prod'))).toBe(false);
+  });
+
+  test('keeps a file both sides changed and saves the catalog copy until it is resolved', async () => {
     writeWorkspace();
     catalogHolds(MODEL, listing('t1'));
     expect(await pull()).toBe(0);
     const before = record();
-    const edited = fs.readFileSync(modelFile(), 'utf8')
-                       .replace('- name: Customer\n', '- name: Customer\n        description: Mine.\n');
+    const edited = describedLocally(fs.readFileSync(modelFile(), 'utf8'));
     fs.writeFileSync(modelFile(), edited);
 
     baseMocks();
@@ -228,17 +255,85 @@ describe('semantic pull with a sync record', () => {
     expect(fs.readFileSync(conflictCopy(), 'utf8')).toContain('A buyer.');
     expect(errors(error)).toContain('changed both locally and in Knowledge Catalog');
     expect(errors(error)).toContain('.kcmd/conflicts/semantic-model/');
-    // The record still describes the catalog before the pull, so the conflict
-    // is reported again until it is resolved.
-    expect(record().remoteDigest).toBe(before.remoteDigest);
+    // The file's catalog side still describes the catalog before the pull,
+    // so the conflict is reported again until it is resolved.
+    expect(record().files[MODEL_PATH].remoteDigest)
+        .toBe(before.files[MODEL_PATH].remoteDigest);
+    expect(record().files[MODEL_PATH].conflict).toBe(true);
+    expect(await pull()).toBe(1);
+    // Deleting only the local file is not a resolution: the catalog changed it.
+    fs.rmSync(modelFile());
+    expect(await pull()).toBe(1);
+    expect(fs.existsSync(modelFile())).toBe(false);
+  });
+
+  test('deleting the catalog copy after merging resolves the conflict, and push publishes', async () => {
+    writeWorkspace();
+    catalogHolds(MODEL, listing('t1'));
+    expect(await pull()).toBe(0);
+    fs.writeFileSync(modelFile(), describedLocally(fs.readFileSync(modelFile(), 'utf8')));
+    baseMocks();
+    catalogHolds(CHANGED, listing('t2'));
     expect(await pull()).toBe(1);
 
-    // Removing the conflicted file takes the catalog's version.
+    const merged = `${fs.readFileSync(modelFile(), 'utf8')}# merged\n`;
+    fs.writeFileSync(modelFile(), merged);
+    fs.rmSync(conflictCopy());
+    expect(await pull()).toBe(0);
+    expect(fs.readFileSync(modelFile(), 'utf8')).toBe(merged);
+    expect(record().files[MODEL_PATH].conflict).toBeUndefined();
+    expect(record().files[MODEL_PATH].remoteDigest).toBe(digestOf(CHANGED));
+
+    baseMocks();
+    const apply = preflightLists(listing('t2'));
+    listsAfterPush(listing('t3'));
+    expect(await push({})).toBe(0);
+    expect(apply).toHaveBeenCalledTimes(1);
+  });
+
+  test('deleting the file and its catalog copy takes the catalog version', async () => {
+    writeWorkspace();
+    catalogHolds(MODEL, listing('t1'));
+    expect(await pull()).toBe(0);
+    fs.writeFileSync(modelFile(), describedLocally(fs.readFileSync(modelFile(), 'utf8')));
+    baseMocks();
+    catalogHolds(CHANGED, listing('t2'));
+    expect(await pull()).toBe(1);
+
     fs.rmSync(modelFile());
+    fs.rmSync(conflictCopy());
     expect(await pull()).toBe(0);
     expect(fs.readFileSync(modelFile(), 'utf8')).toBe(filesOf(CHANGED)['commerce.yaml']);
-    expect(fs.existsSync(conflictCopy())).toBe(false);
-    expect(record().remoteDigest).toBe(digestOf(CHANGED));
+    expect(record().files[MODEL_PATH].remoteDigest).toBe(digestOf(CHANGED));
+  });
+
+  test('a file deleted locally stays deleted while the catalog did not change it', async () => {
+    writeWorkspace();
+    catalogHolds(MODEL, listing('t1'));
+    expect(await pull()).toBe(0);
+    fs.rmSync(profileFile());
+
+    expect(await pull()).toBe(0);
+    expect(fs.existsSync(profileFile())).toBe(false);
+    baseMocks();
+    catalogHolds(CHANGED, listing('t2'));
+    expect(await pull()).toBe(0);
+    expect(fs.existsSync(profileFile())).toBe(false);
+  });
+
+  test('a file deleted locally that the catalog changed is a conflict', async () => {
+    writeWorkspace();
+    catalogHolds(MODEL, listing('t1'));
+    expect(await pull()).toBe(0);
+    fs.rmSync(profileFile());
+
+    baseMocks();
+    catalogHolds(REBOUND, listing('t2'));
+    const error = spyOn(console, 'error').mockImplementation(() => {});
+    expect(await pull()).toBe(1);
+    expect(fs.existsSync(profileFile())).toBe(false);
+    expect(errors(error)).toContain('(deleted locally)');
+    expect(fs.readFileSync(conflictCopy('commerce.profile.prod'), 'utf8')).toContain('cust_id');
   });
 
   test('a file both sides changed the same way is not a conflict', async () => {
@@ -258,8 +353,7 @@ describe('semantic pull with a sync record', () => {
     catalogHolds(MODEL, listing('t1'));
     expect(await pull()).toBe(0);
     const before = fs.readFileSync(path.join(dir, '.kcmd', 'sync-state.json'), 'utf8');
-    const edited = fs.readFileSync(modelFile(), 'utf8')
-                       .replace('- name: Customer\n', '- name: Customer\n        description: Mine.\n');
+    const edited = describedLocally(fs.readFileSync(modelFile(), 'utf8'));
     fs.writeFileSync(modelFile(), edited);
 
     baseMocks();
@@ -284,19 +378,48 @@ describe('semantic pull with a sync record', () => {
     expect(await pull()).toBe(0);
     expect(fs.readFileSync(modelFile(), 'utf8')).toBe(edited);
   });
+
+  test('a file pull could not write keeps its record, so push still refuses', async () => {
+    writeWorkspace();
+    catalogHolds(MODEL, listing('t1'));
+    expect(await pull()).toBe(0);
+    // A link puts the profile file outside the entry group directory, where
+    // pull writes nothing.
+    const outside = fs.mkdtempSync(path.join(os.tmpdir(), 'kcmd-outside-'));
+    try {
+      const target = path.join(outside, 'prod.yaml');
+      fs.copyFileSync(profileFile(), target);
+      fs.rmSync(profileFile());
+      fs.symlinkSync(target, profileFile());
+      const before = record().files[PROFILE_PATH];
+
+      baseMocks();
+      catalogHolds(REBOUND, listing('t2'));
+      await pull();
+      expect(fs.readFileSync(target, 'utf8')).not.toContain('cust_id');
+      expect(record().files[PROFILE_PATH]).toEqual(before);
+
+      baseMocks();
+      const apply = preflightLists(listing('t2'));
+      catalogHolds(REBOUND);
+      spyOn(console, 'error').mockImplementation(() => {});
+      expect(await push({})).toBe(1);
+      expect(apply).not.toHaveBeenCalled();
+    } finally {
+      fs.rmSync(outside, {recursive: true, force: true});
+    }
+  });
 });
 
 describe('semantic pull without a sync record', () => {
   test('updates a differing local file as before, and starts the record', async () => {
     writeWorkspace();
-    const edited = fs.readFileSync(modelFile(), 'utf8')
-                       .replace('- name: Customer\n', '- name: Customer\n        description: Mine.\n');
-    fs.writeFileSync(modelFile(), edited);
+    fs.writeFileSync(modelFile(), describedLocally(fs.readFileSync(modelFile(), 'utf8')));
     catalogHolds(CHANGED, listing('t1'));
     expect(await pull()).toBe(0);
     expect(fs.readFileSync(modelFile(), 'utf8')).toContain('A buyer.');
     expect(fs.existsSync(conflictCopy())).toBe(false);
-    expect(record().remoteDigest).toBe(digestOf(CHANGED));
+    expect(record().files[MODEL_PATH].remoteDigest).toBe(digestOf(CHANGED));
   });
 });
 
@@ -321,13 +444,13 @@ describe('semantic push with a sync record', () => {
     expect(Object.values(record().entries)).toEqual(['t3', 't3']);
   });
 
-  test('a model that pull read records the digest push records for it', async () => {
+  test('a model that pull read records the digests push records for it', async () => {
     await pulledAtT1();
-    const pulledDigest = record().remoteDigest;
+    const pulled = record().files;
     preflightLists(listing('t1'));
     listsAfterPush(listing('t3'));
     expect(await push({})).toBe(0);
-    expect(record().remoteDigest).toBe(pulledDigest);
+    expect(record().files).toEqual(pulled);
   });
 
   test('refuses when the catalog changed since the last sync, and writes nothing', async () => {
@@ -338,7 +461,8 @@ describe('semantic push with a sync record', () => {
     expect(await push({})).toBe(1);
     expect(apply).not.toHaveBeenCalled();
     expect(errors(error)).toContain('Refusing to push');
-    expect(errors(error)).toContain('commerce/entities/Customer: changed in Knowledge Catalog');
+    expect(errors(error)).toContain(`${MODEL_PATH}: changed in Knowledge Catalog`);
+    expect(errors(error)).not.toContain(PROFILE_PATH);
     expect(errors(error)).toContain('kcmd pull');
   });
 
@@ -362,17 +486,40 @@ describe('semantic push with a sync record', () => {
     expect(apply).toHaveBeenCalledTimes(1);
   });
 
-  test('refuses when the model was removed from the catalog', async () => {
+  test('an entry with no update time is checked by content', async () => {
+    writeWorkspace();
+    catalogHolds(MODEL, listing(''));
+    expect(await pull()).toBe(0);
+    baseMocks();
+    const apply = preflightLists(listing(''));
+    catalogHolds(CHANGED);
+    spyOn(console, 'error').mockImplementation(() => {});
+    expect(await push({})).toBe(1);
+    expect(apply).not.toHaveBeenCalled();
+  });
+
+  test('a model removed from the catalog: push refuses, pull records it, push re-creates it', async () => {
     await pulledAtT1();
-    const apply = preflightLists([]);
+    let apply = preflightLists([]);
     spyOn(pullKc, 'pullKnowledgeCatalog').mockResolvedValue({models: [], warnings: []});
     const error = spyOn(console, 'error').mockImplementation(() => {});
     expect(await push({})).toBe(1);
     expect(apply).not.toHaveBeenCalled();
     expect(errors(error)).toContain('removed from Knowledge Catalog');
+
+    const log = spyOn(console, 'log').mockClear();
+    expect(await pull()).toBe(0);
+    expect(errors(log)).toContain('your local files are kept');
+    expect(fs.existsSync(modelFile())).toBe(true);
+
+    baseMocks();
+    apply = preflightLists([]);
+    listsAfterPush(listing('t3'));
+    expect(await push({})).toBe(0);
+    expect(apply).toHaveBeenCalledTimes(1);
   });
 
-  test('a catalog read that fails stops the push with a way out', async () => {
+  test('a catalog read that fails stops the push', async () => {
     await pulledAtT1();
     const apply = preflightLists(listing('t1', 't2'));
     spyOn(pullKc, 'pullKnowledgeCatalog').mockRejectedValue(new Error('boom'));
@@ -380,21 +527,24 @@ describe('semantic push with a sync record', () => {
     expect(await push({})).toBe(1);
     expect(apply).not.toHaveBeenCalled();
     expect(errors(error)).toContain('boom');
-    expect(errors(error)).toContain("remove the 'semanticModel' section");
+    expect(errors(error)).toContain('Push again once the catalog can be read');
   });
 
-  test('a push whose listing fails afterwards clears the record', async () => {
+  test('a push whose listing fails afterwards keeps the record and checks by content next time', async () => {
     await pulledAtT1();
     preflightLists(listing('t1'));
     spyOn(CatalogClient.prototype, 'listEntries').mockImplementation(async function*() {
       throw new Error('listing failed');
     } as any);
     expect(await push({})).toBe(0);
-    expect(record()).toBeUndefined();
+    expect(record().entries).toBeUndefined();
+    expect(record().files[MODEL_PATH].remoteDigest).toBe(digestOf(MODEL));
   });
 
-  test('a push that fails to write clears the record', async () => {
+  test('a push that fails to write keeps local edits on the next pull, and may be retried', async () => {
     await pulledAtT1();
+    const edited = describedLocally(fs.readFileSync(modelFile(), 'utf8'));
+    fs.writeFileSync(modelFile(), edited);
     preflightLists(listing('t1'));
     spyOn(kc, 'applyKnowledgeCatalog').mockResolvedValue({
       success: false, details: 'write failed', created: 0, updated: 0,
@@ -402,7 +552,40 @@ describe('semantic push with a sync record', () => {
       unlinked: 0, warnings: [], plan: [],
     });
     expect(await push({})).toBe(1);
-    expect(record()).toBeUndefined();
+    expect(record().pendingPush).toBe(true);
+
+    // The catalog holds part of the push; the edit survives the pull.
+    baseMocks();
+    catalogHolds(CHANGED, listing('t2'));
+    expect(await pull()).toBe(0);
+    expect(fs.readFileSync(modelFile(), 'utf8')).toBe(edited);
+
+    // Pushing again finishes the push, without refusing on its own writes.
+    baseMocks();
+    const apply = preflightLists(listing('t2'));
+    catalogHolds(CHANGED);
+    listsAfterPush(listing('t3'));
+    expect(await push({})).toBe(0);
+    expect(apply).toHaveBeenCalledTimes(1);
+    expect(record().pendingPush).toBeUndefined();
+  });
+
+  test('a failed first push starts a record, so the next pull keeps local edits', async () => {
+    writeWorkspace();
+    const edited = describedLocally(fs.readFileSync(modelFile(), 'utf8'));
+    fs.writeFileSync(modelFile(), edited);
+    preflightLists([]);
+    spyOn(kc, 'applyKnowledgeCatalog').mockResolvedValue({
+      success: false, details: 'write failed', created: 0, updated: 0,
+      unchangedEntries: 0, deleted: 0, linked: 0, unchangedLinks: 0,
+      unlinked: 0, warnings: [], plan: [],
+    });
+    expect(await push({})).toBe(1);
+
+    baseMocks();
+    catalogHolds(MODEL, listing('t2'));
+    expect(await pull()).toBe(0);
+    expect(fs.readFileSync(modelFile(), 'utf8')).toBe(edited);
   });
 });
 
@@ -416,5 +599,33 @@ describe('semantic push without a sync record', () => {
     expect(apply).toHaveBeenCalledTimes(1);
     expect(read).not.toHaveBeenCalled();
     expect(record().model).toBe('commerce');
+  });
+});
+
+describe('a vanilla model', () => {
+  const VANILLA = `version: "0.2.0.dev0"
+semantic_model:
+  - name: commerce
+    datasets:
+      - name: Customer
+        source: ${CUSTOMER_TABLE}
+        primary_key: [key]
+        fields:
+          - { name: key, expression: { dialects: [{ dialect: ANSI_SQL, expression: c_key }] } }
+`;
+
+  test('records the same digests on pull and on the push of what it pulled', async () => {
+    const model = pulledForm(VANILLA, '');
+    writeWorkspace(model);
+    catalogHolds(model, listing('t1'));
+    expect(await pull()).toBe(0);
+    const pulled = record().files;
+    expect(pulled[MODEL_PATH].remoteDigest).toBe(digestOf(model));
+
+    baseMocks();
+    preflightLists(listing('t1'));
+    listsAfterPush(listing('t3'));
+    expect(await push({})).toBe(0);
+    expect(record().files).toEqual(pulled);
   });
 });

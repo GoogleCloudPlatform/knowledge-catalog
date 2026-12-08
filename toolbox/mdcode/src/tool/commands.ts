@@ -39,7 +39,7 @@ import {generateSkill, SkillPackage} from '../libts/semantic/skills';
 import {dialectErrors, labeledFiles, SourceDialects, sourceDialects} from '../libts/semantic/source_dialect';
 import {sourceEntryErrors} from '../libts/semantic/source_entries';
 import {loadSqlEngine} from '../libts/semantic/sql_parser';
-import {CatalogModel, formatSemanticPullConflicts, SemanticSyncState} from '../libts/semantic/sync_state';
+import {CatalogModel, FileTarget, formatSemanticPullConflicts, SemanticSyncState} from '../libts/semantic/sync_state';
 import {DeploymentPlan, inlineBindingWarnings, localChecks, pruningLines, validateBigQueryActionStatements, validateBigQueryDataSources, validateSpannerActionStatements, validateSpannerGraph, withProfileFiles, yamlChangedStatementErrors} from '../libts/semantic/validate';
 import {entryGroupCoordinates, Sources} from '../libts/source';
 import {SemanticModelSource} from '../libts/sources/semantic-model';
@@ -1222,6 +1222,7 @@ async function pushInTwoPhases(
                         .pushRefusal(
                             preflight.prepared.existing,
                             () => readCatalogModel(ctx, source),
+                            fileTarget(scope.layout),
                             !!options.validateOnly)
                         .catch((err: any) => String(err?.message || err));
     if (refusal) return fail(refusal);
@@ -1296,22 +1297,24 @@ async function pushInTwoPhases(
       await kc.applyKnowledgeCatalog(preflight.prepared!, ctx, kcOptions);
   const publishedCode = reportCatalogResult(published, options);
   if (publishedCode !== 0) {
-    // A push that stopped partway leaves the catalog between two models, so
-    // the record of the last sync no longer describes it.
-    syncState.clear();
+    // A push that stopped partway leaves the catalog between two models. The
+    // record keeps the local side, so the next pull keeps the edits this push
+    // did not finish publishing, and the next push may finish it.
+    try {
+      syncState.recordFailedPush(semanticFiles(scope));
+    } catch (err: any) {
+      console.warn(
+          `Warning: could not record the semantic model's sync state: ${
+              err?.message || err}`);
+    }
     return publishedCode;
   }
   // The catalog already holds the model, so a record that cannot be written
-  // is dropped rather than failing the push.
+  // warns rather than failing the push.
   await recordSemanticPush(syncState, scope, overviews).catch((err: any) => {
     console.warn(
         `Warning: could not record the semantic model's sync state: ${
             err?.message || err}`);
-    try {
-      syncState.clear();
-    } catch {
-      // The next push then checks against the record it finds, as before.
-    }
   });
   for (const {deployment, model} of plans) {
     header(deployment);
@@ -1462,10 +1465,27 @@ async function readCatalogModel(
   return model && {model, overviews: read.overviews};
 }
 
+// Where pull writes each catalog file of a model in `layout`.
+function fileTarget(layout: SemanticModelLayout): FileTarget {
+  return (model, fileName) =>
+             pulledFileTarget(layout, model, fileName, true)?.path;
+}
+
+// The local model, profile and overview sidecar files a push reads.
+function semanticFiles(scope: Omit<TwoPhaseScope, 'load'>): string[] {
+  const {layout, docs} = scope;
+  return [
+    ...docs.flatMap(
+        d => [layout.modelPath(d.name), ...layout.profileFilePaths(d.name)]),
+    ...layout.overviewSidecarPaths().map(s => s.path),
+  ];
+}
+
 // Records what a push that wrote the catalog leaves: the model as pull would
 // read it back, the entry group's listing after the writes, and the local
-// files push read. A listing that fails, or a model pull would not read back,
-// clears the record instead, so the next push is not refused on a stale one.
+// files push read. Without a listing the next push reads the model to check
+// it; without a model pull would read back, the record is marked as a push to
+// finish (see SemanticSyncState.recordFailedPush).
 async function recordSemanticPush(
     syncState: SemanticSyncState, scope: Omit<TwoPhaseScope, 'load'>,
     overviews: ReadonlyMap<string, OverviewSidecar>|undefined): Promise<void> {
@@ -1474,7 +1494,7 @@ async function recordSemanticPush(
       catalogForm(docs[0], profileDocs, source) :
       {error: 'more than one model file'};
   if ('error' in form) {
-    syncState.clear();
+    syncState.recordFailedPush(semanticFiles(scope));
     return;
   }
   let listed: dataplex.Entry[]|undefined = [];
@@ -1486,12 +1506,9 @@ async function recordSemanticPush(
   } catch {
     listed = undefined;
   }
-  const files = [
-    ...docs.flatMap(
-        d => [layout.modelPath(d.name), ...layout.profileFilePaths(d.name)]),
-    ...layout.overviewSidecarPaths().map(s => s.path),
-  ];
-  syncState.recordPush({model: form.model, overviews}, listed, files);
+  syncState.recordPush(
+      {model: form.model, overviews}, listed, semanticFiles(scope),
+      fileTarget(layout));
 }
 
 
@@ -2258,6 +2275,16 @@ async function pullSemanticModel(
     console.log(
         result.firstGeneration ? 'Wrote no model files.' :
                                  'No semantic models found.');
+    // A model this workspace synced before was removed from the catalog. The
+    // record now says so, so push re-creates the model from the local files
+    // instead of refusing, and deleting them accepts the removal.
+    if (!result.firstGeneration?.length && !options.dryRun &&
+        semanticSyncState(snapshot).recordNoModel()) {
+      console.log(
+          'The semantic model was removed from Knowledge Catalog since the ' +
+          'last sync; your local files are kept. Push re-creates the model, ' +
+          'or delete the files to accept the removal.');
+    }
     return {code: 0, keptConflicts: false};
   }
 
@@ -2485,33 +2512,40 @@ async function pullSemanticModel(
   // the rest.
   const syncState = semanticSyncState(snapshot);
   const catalogModel = {model: pulled, overviews: result.overviews};
-  const plan = syncState.planPull(
-      catalogModel, result.listed, updated.flatMap(({fileName, content}) => {
-        const target = pulledFileTarget(layout, pulled.name, fileName, true);
-        return target ? [{path: target.path, content}] : [];
-      }));
-  const conflicts: Array<{file: string; copy?: string}> = [];
+  const planned = updated.flatMap(({fileName, content}) => {
+    const target = pulledFileTarget(layout, pulled.name, fileName, true);
+    return target ? [{fileName, path: target.path, content}] : [];
+  });
+  const plan = syncState.planPull(catalogModel, result.listed, planned);
+  const conflicts: Array<{file: string; copy?: string; deleted?: boolean}> =
+      [];
   const toWrite = updated.filter(({fileName, content}) => {
     const target = pulledFileTarget(layout, pulled.name, fileName, true);
     const action = target && plan.actions.get(target.path);
     if (!target || !action || action === 'write') return true;
-    if (action === 'keep-local') {
-      console.log(`  kept ${target.path} (local changes not pushed yet)`);
-    } else {
+    const kept = {
+      'keep-local': 'local changes not pushed yet',
+      'keep-deleted': 'deleted locally, not pushed yet',
+      'resolved': 'conflict resolved; push publishes it',
+      'conflict': 'changed locally and in the catalog',
+    }[action];
+    console.log(`  kept ${target.path} (${kept})`);
+    if (action === 'conflict') {
       conflicts.push({
         file: target.path,
+        ...(fs.existsSync(target.path) ? {} : {deleted: true}),
         ...(options.dryRun ?
                 {} :
                 {copy: syncState.saveConflictCopy(target.path, content)}),
       });
-      console.log(
-          `  kept ${target.path} (changed locally and in the catalog)`);
     }
     return false;
   });
   const code = writePulledFiles(
       layout, pulled.name, toWrite, options, unwritten, removed.length);
-  if (!options.dryRun) syncState.recordPull(catalogModel, result.listed, plan);
+  if (!options.dryRun) {
+    syncState.recordPull(catalogModel, result.listed, planned, plan);
+  }
   // Push's checks read the files the entry group holds after the pull. Under
   // --dry-run those on disk are not the ones pull leaves, so the checks read
   // the text pull writes for each file it writes, find no file it deletes,

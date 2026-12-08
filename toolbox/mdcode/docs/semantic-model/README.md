@@ -426,34 +426,44 @@ again before you pull.
 ### Local edits, catalog changes and conflicts
 
 Each pull and push records, in `.kcmd/sync-state.json` at the workspace root,
-what the catalog held and what each model, profile and overview sidecar file
-held at that sync. The next pull and push compare all three, per file:
+what each model, profile and overview sidecar file held at that sync, both
+locally and in the catalog. The next pull and push compare all three, per file:
 
-| You changed the file | The catalog changed | `kcmd pull` | `kcmd push` |
+| Your file | The catalog changed this file | `kcmd pull` | `kcmd push` |
 |---|---|---|---|
-| no | no | nothing to do | nothing new to send |
-| no | yes | updates the file, as above | refuses: pull first |
-| yes | no | keeps your file | publishes it |
-| yes | yes | keeps your file, saves the catalog's copy, and fails | refuses |
+| unchanged | no | nothing to do | nothing new to send |
+| unchanged | yes | updates the file, as above | refuses: pull first |
+| changed | no | keeps your file | publishes it |
+| changed | yes | keeps your file, saves the catalog's copy, and fails | refuses |
+| deleted | no | keeps it deleted | publishes the removal |
+| deleted | yes | saves the catalog's copy, and fails | refuses |
 
-The catalog changed when one of the model's entries was added, removed or
-updated and the model reads differently, so a label or a system aspect that
-changes on its own is not a change. When both sides changed a file, pull keeps
-your file unless it already holds what the catalog holds, saves the catalog's
-version to `.kcmd/conflicts/semantic-model/<path>.remote.yaml` (an overview
-sidecar to `<path>.overview.remote.md`), writes the other files, and exits
-non-zero with steps to merge. Until the file is resolved, push refuses and pull
-reports the conflict again. To resolve it, merge your changes into a copy,
-delete the file and pull again to take the catalog's version, then put your
-merged copy back and push. `--dry-run` reports the same decisions and writes
-nothing.
+The catalog changed a file when one of the model's entries was added, removed
+or updated and the text pull builds for that file differs, so a label or a
+system aspect that changes on its own is not a change, and a change to the
+model file is not a change to a profile file. When both sides changed a file,
+pull keeps yours unless it already holds what the catalog holds, saves the
+catalog's version to `.kcmd/conflicts/semantic-model/<path>.remote.yaml` (an
+overview sidecar to `<path>.overview.remote.md`), writes the other files, and
+exits non-zero. Until the file is resolved, push refuses and pull reports the
+conflict again. To resolve it, merge the catalog copy into your file (or delete
+your file to take the catalog's version), delete the catalog copy, and run
+`kcmd pull` to record the resolution; then push. `--dry-run` reports the same
+decisions and writes nothing.
+
+When the model is removed from the catalog, push refuses, and pull keeps your
+files and records the removal; push then re-creates the model, or delete the
+files to accept the removal. A push that stops partway keeps your side of the
+record: the next pull keeps every file you changed, and pushing again finishes
+the push.
 
 Push makes its check before the first catalog write and before any graph DDL,
 under `--validate-only` too. It reads none of the model's entries when none
-moved since the last sync. A workspace with no record, such as a fresh clone,
-pulls and pushes as before; its first sync starts the record. A push that stops
-partway clears the record, so the next push is not refused on a stale one. Add
-`.kcmd/` to `.gitignore`: the record describes one workspace.
+moved since the last sync. The check is best effort: a change made in the
+catalog between the check and the write is overwritten. A workspace with no
+record, such as a fresh clone, pulls and pushes as before; its first sync
+starts the record. Run one `kcmd` at a time per workspace, and add `.kcmd/` to
+`.gitignore`: the record describes one workspace.
 
 The rebuild is **not** an identity
 — see [What push and pull preserve](fidelity.md) for exactly what comes back,
