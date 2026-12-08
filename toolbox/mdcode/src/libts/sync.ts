@@ -1620,7 +1620,7 @@ export class CatalogSync {
           if (res.status === 404) {
             throw new Error(
               `remote entry '${localKey(entry)}' was deleted during pre-push verification; ` +
-                `re-run 'kcmd pull --dry-run' and try again`,
+                `run 'kcmd pull' and try again`,
             );
           }
           throw new Error(
