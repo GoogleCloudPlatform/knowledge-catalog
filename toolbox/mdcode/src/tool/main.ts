@@ -8,7 +8,6 @@ import * as yaml from 'yaml';
 
 import pkg from '../../package.json';
 import * as commands from './commands';
-import {ApiContext} from '../libts/gcp/context';
 import * as mcp from './mcp';
 
 declare const __KCMD_COMMIT__: string|undefined;
@@ -19,7 +18,6 @@ const CLI_VERSION =
     typeof __KCMD_VERSION__ === 'string' && __KCMD_VERSION__ ?
     __KCMD_VERSION__ :
     pkg.version;
-ApiContext.setDefaultUserAgent(`google-cloud-kcmd/${CLI_VERSION}`);
 
 declare const __KCMD_ENABLE_SEMANTIC__: boolean|undefined;
 const ENABLE_SEMANTIC =

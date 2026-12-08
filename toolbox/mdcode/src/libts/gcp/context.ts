@@ -2,16 +2,47 @@
 //
 
 import * as cp from 'child_process';
+import * as fs from 'node:fs';
+import * as path from 'node:path';
 
 const GCLOUD_PROJECT_CMD = 'gcloud -q config get-value project';
 const GCLOUD_LOCATION_CMD = 'gcloud -q config get-value compute/region';
 const GCLOUD_TOKEN_CMD = 'gcloud -q auth application-default print-access-token';
 
-export const DEFAULT_USER_AGENT = 'google-cloud-kcmd';
+declare const __KCMD_VERSION__: string | undefined;
+
+function resolveDefaultUserAgent(): string {
+  if (typeof __KCMD_VERSION__ === 'string' && __KCMD_VERSION__) {
+    return `google-cloud-kcmd/${__KCMD_VERSION__}`;
+  }
+  try {
+    let dir = __dirname;
+    for (let i = 0; i < 6; i++) {
+      const candidate = path.join(dir, 'package.json');
+      if (fs.existsSync(candidate)) {
+        const parsed = JSON.parse(fs.readFileSync(candidate, 'utf8'));
+        if (
+          typeof parsed?.version === 'string' &&
+          parsed.version &&
+          (parsed.name === '@google-cloud/kcmd' ||
+            parsed.name === '@google-cloud/kcmd-semantic')
+        ) {
+          return `google-cloud-kcmd/${parsed.version}`;
+        }
+      }
+      const parent = path.dirname(dir);
+      if (parent === dir) break;
+      dir = parent;
+    }
+  } catch {
+    // Fall back to unversioned product token if package metadata is unavailable.
+  }
+  return 'google-cloud-kcmd';
+}
+
+export const DEFAULT_USER_AGENT = resolveDefaultUserAgent();
 
 export class ApiContext {
-  private static _defaultUserAgent = DEFAULT_USER_AGENT;
-
   readonly project: string;
   readonly location: string;
   readonly userAgent: string;
@@ -21,16 +52,12 @@ export class ApiContext {
     project: string,
     location: string,
     token: string,
-    userAgent: string = ApiContext._defaultUserAgent,
+    userAgent: string = DEFAULT_USER_AGENT,
   ) {
     this.project = project;
     this.location = location;
     this._token = token;
-    this.userAgent = userAgent;
-  }
-
-  static setDefaultUserAgent(userAgent: string) {
-    ApiContext._defaultUserAgent = userAgent || DEFAULT_USER_AGENT;
+    this.userAgent = userAgent || DEFAULT_USER_AGENT;
   }
 
   get token(): string {

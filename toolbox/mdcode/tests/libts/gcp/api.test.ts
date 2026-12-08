@@ -220,7 +220,9 @@ describe('a failed response', () => {
 });
 
 describe('User-Agent header', () => {
-  test('sends context User-Agent header on outgoing requests', async () => {
+  async function captureHeaders(
+    run: () => Promise<unknown>,
+  ): Promise<Record<string, string> | undefined> {
     const originalFetch = globalThis.fetch;
     let capturedHeaders: Record<string, string> | undefined;
     globalThis.fetch = (async (_url: unknown, init?: RequestInit) => {
@@ -228,30 +230,62 @@ describe('User-Agent header', () => {
       return new Response('{}', {status: 200});
     }) as typeof fetch;
     try {
-      const ctx = new ApiContext('p', 'us', 'tok', 'google-cloud-kcmd/0.2.5');
-      const client = new ApiClient('https://host', 'v1', ctx);
-      await (client as any)._get('entries/a');
-      expect(capturedHeaders?.['User-Agent']).toBe('google-cloud-kcmd/0.2.5');
-      expect(capturedHeaders?.['Authorization']).toBe('Bearer tok');
+      await run();
+      return capturedHeaders;
     } finally {
       globalThis.fetch = originalFetch;
     }
+  }
+
+  test('sends custom context User-Agent header on outgoing requests', async () => {
+    const ctx = new ApiContext('p', 'us', 'tok', 'custom-agent/1.0');
+    const client = new ApiClient('https://host', 'v1', ctx);
+    const headers = await captureHeaders(() => (client as any)._get('entries/a'));
+    expect(headers?.['User-Agent']).toBe('custom-agent/1.0');
+    expect(headers?.['Authorization']).toBe('Bearer tok');
   });
 
-  test('defaults to google-cloud-kcmd when no custom User-Agent is provided', async () => {
-    const originalFetch = globalThis.fetch;
-    let capturedHeaders: Record<string, string> | undefined;
-    globalThis.fetch = (async (_url: unknown, init?: RequestInit) => {
-      capturedHeaders = init?.headers as Record<string, string>;
-      return new Response('{}', {status: 200});
-    }) as typeof fetch;
-    try {
-      const ctx = new ApiContext('p', 'us', 'tok');
-      const client = new ApiClient('https://host', 'v1', ctx);
-      await (client as any)._get('entries/a');
-      expect(capturedHeaders?.['User-Agent']).toBe('google-cloud-kcmd');
-    } finally {
-      globalThis.fetch = originalFetch;
-    }
+  test('defaults to versioned google-cloud-kcmd/<version> from package.json and falls back on empty string', async () => {
+    const pkg = require('../../../package.json');
+    const expected = `google-cloud-kcmd/${pkg.version}`;
+
+    const defaultClient = new ApiClient(
+      'https://host',
+      'v1',
+      new ApiContext('p', 'us', 'tok'),
+    );
+    expect(
+      (await captureHeaders(() => (defaultClient as any)._get('entries/a')))?.[
+        'User-Agent'
+      ],
+    ).toBe(expected);
+
+    const emptyClient = new ApiClient(
+      'https://host',
+      'v1',
+      new ApiContext('p', 'us', 'tok', ''),
+    );
+    expect(
+      (await captureHeaders(() => (emptyClient as any)._get('entries/a')))?.[
+        'User-Agent'
+      ],
+    ).toBe(expected);
+  });
+
+  test('respects caller user-agent header override regardless of case without duplicating keys', async () => {
+    const ctx = new ApiContext('p', 'us', 'tok', 'google-cloud-kcmd/0.2.5');
+    const client = new ApiClient('https://host', 'v1', ctx);
+    const headers = await captureHeaders(() =>
+      (client as any)._requestCore('https://host/v1/entries/a', {
+        method: 'GET',
+        headers: {'user-agent': 'override/2.0'},
+      }),
+    );
+    expect(headers?.['user-agent']).toBe('override/2.0');
+    expect(headers?.['User-Agent']).toBeUndefined();
+    const uaKeys = Object.keys(headers ?? {}).filter(
+      (k) => k.toLowerCase() === 'user-agent',
+    );
+    expect(uaKeys).toEqual(['user-agent']);
   });
 });

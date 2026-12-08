@@ -197,11 +197,15 @@ export class ApiClient {
   }
 
   private async _requestCore(url: string, options: any): Promise<Response> {
-    const headers = {
-      'User-Agent': this._context.userAgent,
-      ...options.headers,
+    const callerHeaders: Record<string, string> = options.headers ?? {};
+    const hasUserAgent = Object.keys(callerHeaders).some(
+      (k) => k.toLowerCase() === 'user-agent',
+    );
+    const headers: Record<string, string> = {
+      ...(hasUserAgent ? {} : { 'User-Agent': this._context.userAgent }),
+      ...callerHeaders,
       'Authorization': `Bearer ${this._context.token}`,
-      'Content-Type': 'application/json'
+      'Content-Type': 'application/json',
     };
 
     return fetch(url, {
