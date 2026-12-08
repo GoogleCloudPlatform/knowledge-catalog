@@ -208,6 +208,25 @@ residue in `x-kcmd` frontmatter. `kcmd` follows OKF v0.3 discovery and mapping r
 * Hidden dot-files and dot-directories (OKF v0.3 §3.2(4)) and symbolic links
   that resolve outside `bundle/` (OKF v0.3 §3.2(5)) are skipped.
 
+**Local Sync State & Conflict Protection (`.kcmd/`):**
+In OKF workspaces (`layout: okf` and the OKF bundle half of `--context-set`),
+`kcmd pull` and `kcmd push` record per-entry base sync state outside `bundle/`
+at `<workspace>/.kcmd/sync-state.json` (keeping `bundle/` pure OKF):
+
+* `kcmd push` and `kcmd push --dry-run` compare local concepts, the base
+  snapshot in `.kcmd/sync-state.json`, and live Knowledge Catalog entries
+  before mutating anything. If remote entries changed, were added, or were
+  deleted since the last sync, push stops without writing and prints
+  non-destructive `kcmd pull` / merge recovery steps.
+* `kcmd pull` preserves unpushed local edits on entries that did not change
+  remotely. When an entry changed on both sides (or an untracked local file
+  differs from Knowledge Catalog), `pull` keeps the local file untouched,
+  writes the incoming remote copy to `.kcmd/conflicts/<entry-id>.remote.md`
+  (skipped on `--dry-run`), and exits non-zero with merge steps.
+* Fresh checkouts without `.kcmd/sync-state.json` are allowed to push without
+  false conflicts. Add `.kcmd/` to `.gitignore` so teammates do not share one
+  workspace's local base snapshot.
+
 **NOTE: IDE Workspace**
 An IDE workspace, like the one in Antigravity, can include one or more such
 directories, organized according to the user's preferences.
