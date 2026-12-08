@@ -9,6 +9,7 @@ import {
 const FULL = {
   tags: ['bikeshare'],
   status: 'deprecated',
+  superseded_by: '/documents/bikeshare-v2.md',
   stale_after: '2027-01-01',
   runtime: 'bigquery',
   parameters: [{name: 'year', type: 'integer', required: true}],
@@ -118,5 +119,37 @@ describe('splitOkfMetadata', () => {
     const {body, metadata} = splitOkfMetadata(content);
     expect(metadata).toEqual({status: 'current'});
     expect(body).toContain('stale');
+  });
+
+  test('guards a body ending with its own OKF Metadata YAML block and stays idempotent across push -> pull -> push', () => {
+    const authorBody =
+      '# Example\n\n## OKF Metadata\n\n```yaml\ntags:\n  - example\n```\n';
+    const pushed1 = appendOkfMetadata(authorBody, {type: 'knowledge-base'});
+    const pulled1 = splitOkfMetadata(pushed1);
+    expect(pulled1.metadata).toEqual({});
+    expect(pulled1.body).toBe(authorBody.replace(/\n*$/, ''));
+
+    // Re-pushing the pulled body produces the exact same overview (sentinel does not accumulate),
+    // whether or not a trailing newline is present.
+    const pushed2 = appendOkfMetadata(pulled1.body, {type: 'knowledge-base'});
+    expect(pushed2).toBe(pushed1);
+    expect(appendOkfMetadata(`${pulled1.body}\n`, {type: 'knowledge-base'})).toBe(
+      pushed1,
+    );
+    expect(pushed2.match(/## OKF Metadata/g)?.length).toBe(2);
+
+    const pulled2 = splitOkfMetadata(pushed2);
+    expect(pulled2.metadata).toEqual({});
+    expect(pulled2.body).toBe(pulled1.body);
+  });
+
+  test('preserves original type label when preserveType option is set', () => {
+    const out = appendOkfMetadata(
+      '# Page\n',
+      {type: 'BigQuery Table'},
+      {preserveType: 'BigQuery Table'},
+    );
+    expect(out).toContain('type: BigQuery Table');
+    expect(splitOkfMetadata(out).metadata).toEqual({type: 'BigQuery Table'});
   });
 });

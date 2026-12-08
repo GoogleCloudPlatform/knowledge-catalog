@@ -138,7 +138,8 @@ export function conceptToEntry(
   const isRootIndex = concept.id === 'index';
   const isDirIndex = concept.id.endsWith('/index');
 
-  let conceptType = text(frontmatter['type']);
+  const rawConceptType = text(frontmatter['type']);
+  let conceptType = rawConceptType;
   if (!conceptType && defaultedEntryType) {
     if (isRootIndex) {
       conceptType = 'knowledge-base';
@@ -146,8 +147,7 @@ export function conceptToEntry(
       conceptType = 'knowledge-base-index';
     } else {
       throw new ConceptError(
-        `${concept.id}.md: an OKF concept needs a non-empty \`type\` in its frontmatter ` +
-          `(OKF v0.2 §11); add one, or move the file out of bundle/.`,
+        `${concept.id}.md: a concept passed to conceptToEntry needs a non-empty \`type\` in its frontmatter.`,
       );
     }
   }
@@ -309,9 +309,16 @@ export function conceptToEntry(
     aspects[facetKey] = {data: {type: normalizeOkfDocType(conceptType)}};
   }
 
+  const storedType = conceptTypeOf({...entry, aspects});
+  const preserveType =
+    rawConceptType && rawConceptType !== storedType
+      ? rawConceptType
+      : undefined;
+
   const content = appendOkfMetadata(
     bodyContent(concept.body, residue['trailingNewline'] !== false),
     frontmatter,
+    preserveType ? {preserveType} : undefined,
   );
   if (content) {
     aspects[OVERVIEW_ASPECT_KEY] = {data: {content, contentType: 'MARKDOWN'}};

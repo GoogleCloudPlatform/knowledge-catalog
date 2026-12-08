@@ -31,20 +31,37 @@ const NON_CARRIED_KEYS = new Set<string>([
 export function appendOkfMetadata(
   body: string,
   frontmatter: Record<string, unknown>,
+  options?: {preserveType?: string},
 ): string {
   const carried: Record<string, unknown> = {};
+  if (options?.preserveType !== undefined) {
+    carried['type'] = options.preserveType;
+  }
   for (const key of OKF_METADATA_KEYS) {
     if (frontmatter[key] !== undefined) carried[key] = frontmatter[key];
   }
-  // Preserve producer-defined additional frontmatter keys (OKF v0.2 §4.1) across
-  // push -> pull.
+  // Preserve `x-*` producer extensions (OKF v0.3 §4.1) and any other unknown
+  // frontmatter keys across push -> pull.
   for (const [key, value] of Object.entries(frontmatter)) {
     if (value === undefined || key in carried || NON_CARRIED_KEYS.has(key)) {
       continue;
     }
     carried[key] = value;
   }
-  if (!Object.keys(carried).length) return body;
+  if (!Object.keys(carried).length) {
+    // Guard against a body that itself ends with a valid `## OKF Metadata`
+    // fenced YAML block, which `splitOkfMetadata` would otherwise mistake for
+    // a kcmd trailer and truncate on pull. Appending `{}` is a deliberate
+    // empty-mapping sentinel: `splitOkfMetadata` strips only this trailing
+    // sentinel on pull and leaves the author's own block untouched.
+    // Check with a normalized trailing newline so push -> pull -> push stays
+    // idempotent regardless of whether the body ends with `\n`.
+    const normalized = body.replace(/\n*$/, '');
+    if (splitOkfMetadata(`${normalized}\n`).body !== `${normalized}\n`) {
+      return `${normalized}${MARKER}{}\n${CLOSE}\n`;
+    }
+    return body;
+  }
 
   const block = yaml.stringify(carried);
   return `${body.replace(/\n*$/, '')}${MARKER}${block}${CLOSE}\n`;

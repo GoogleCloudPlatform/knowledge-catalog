@@ -1246,6 +1246,38 @@ export class CatalogSync {
         return slashDiff !== 0 ? slashDiff : entryId(a).localeCompare(entryId(b));
       });
 
+    // Guard against accidentally deleting a remote entry when an author drops
+    // or misspells `type:` on an already-pushed concept file.
+    const skippedUntyped = layout.skippedUntypedFiles();
+    const untypedMatchingRemote = toDelete
+      .map((e) => {
+        const id = entryId(e);
+        const bundlePath = skippedUntyped.get(id);
+        return bundlePath ? { id, bundlePath } : undefined;
+      })
+      .filter((x): x is { id: string; bundlePath: string } => x !== undefined);
+    if (untypedMatchingRemote.length) {
+      const list = untypedMatchingRemote
+        .map(
+          (u) =>
+            `  - ${u.bundlePath} (matches remote entry '${u.id}')`,
+        )
+        .join('\n');
+      return {
+        success: false,
+        details:
+          `Refusing to push: ${untypedMatchingRemote.length} local file(s) missing a frontmatter \`type\` ` +
+          `match existing Knowledge Catalog entries that would be deleted:\n${list}\n` +
+          `Restore a non-empty \`type\` in frontmatter to keep the entry, or delete the file to remove it from Knowledge Catalog.`,
+      };
+    }
+    if (skippedUntyped.size > 0) {
+      const paths = [...skippedUntyped.values()].sort();
+      console.log(
+        `Skipped ${paths.length} untyped file${paths.length === 1 ? '' : 's'}: ${paths.join(', ')}`,
+      );
+    }
+
     if (
       !(this._snapshot.layout instanceof SplitLayout) &&
       !entries.length &&
