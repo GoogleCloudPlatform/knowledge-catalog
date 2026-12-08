@@ -3,13 +3,14 @@
 // the file may hold, how its keys are compared with the entry group, and how
 // pull and push move them.
 
-import {afterEach, beforeEach, describe, expect, test} from 'bun:test';
+import {afterEach, beforeEach, describe, expect, mock, spyOn, test} from 'bun:test';
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
 
 import {CONTEXT_SET_FILE, ContextSetMetadata, contextSetOf, describeChanged, ENTRY_GROUP_FILE, loadMetadataFile, MAX_DESCRIPTION_LENGTH, MAX_DISPLAY_NAME_LENGTH, MetadataFile, metadataErrors, metadataFileName, metadataOfEntryGroup, metadataUpdate, pullContextSetMetadata, pullWorkspaceMetadata, pushContextSetMetadata, pushWorkspaceMetadata, removeReplacedMetadataFiles, writeMetadataFile} from '../../src/libts/context_set';
 import {CatalogClient} from '../../src/libts/gcp/dataplex';
+import * as yamlUpdate from '../../src/libts/semantic/yaml_update';
 
 const REF = {project: 'p', location: 'us', entryGroup: 'sales'};
 
@@ -23,6 +24,7 @@ beforeEach(() => {
 
 afterEach(() => {
   fs.rmSync(dir, {recursive: true, force: true});
+  mock.restore();
 });
 
 
@@ -217,6 +219,23 @@ describe('loading the metadata file', () => {
             'quotes, as in displayName: "2024".');
   });
 
+  test('the quote hint gives the value as written, not as YAML read it', () => {
+    for (const written of ['2.10', '1.0', '007', 'true']) {
+      fs.writeFileSync(filePath, `displayName: ${written}   # a version\n`);
+      expect(loadMetadataFile(dir, 'entryGroup').error)
+          .toEndWith(`as in displayName: "${written}".`);
+    }
+  });
+
+  test('a scope type that starts with a vowel takes "an"', () => {
+    fs.writeFileSync(path.join(dir, CONTEXT_SET_FILE), 'description: d\n');
+    expect(loadMetadataFile(dir, 'entryGroup').error)
+        .toBe(
+            'context-set.yaml: an \'entryGroup\' scope keeps its display ' +
+            'name and description in entrygroup.yaml; rename context-set.yaml ' +
+            'to entrygroup.yaml.');
+  });
+
   test('YAML errors name the file and give the line', () => {
     fs.writeFileSync(filePath, 'description: *x\n');
     expect(loadMetadataFile(dir, 'entryGroup').error)
@@ -382,6 +401,18 @@ describe('writing the metadata file', () => {
     expect(writeMetadataFile(load(), values))
         .toEqual({changed: ['displayName', 'description']});
     expect(load().metadata).toEqual(values);
+  });
+
+  test('a write that would not read back leaves the file and says so', () => {
+    const text = 'displayName: Sales\n';
+    fs.writeFileSync(filePath, text);
+    spyOn(yamlUpdate, 'updateText').mockReturnValue('displayName: Other\n');
+    expect(writeMetadataFile(load(), {displayName: 'Shop'})).toEqual({
+      changed: [],
+      error: 'entrygroup.yaml: could not write the entry group\'s display ' +
+          'name so that the file reads back the same; set it by hand.',
+    });
+    expect(fs.readFileSync(filePath, 'utf8')).toBe(text);
   });
 
   test('a comment-only CRLF file keeps CRLF for the keys it adds', () => {
@@ -571,6 +602,14 @@ describe('removeReplacedMetadataFiles', () => {
                dir, ['bq-dataset.p.d1'], ['bq-dataset.p.d1']))
         .toEqual([]);
     expect(fs.existsSync(path.join(dir, ENTRY_GROUP_FILE))).toBe(true);
+  });
+
+  test('a new scope with no entry group gets no pull clause', () => {
+    fs.writeFileSync(path.join(dir, ENTRY_GROUP_FILE), 'description: A.\n');
+    expect(removeReplacedMetadataFiles(dir, OLD, 'bq-dataset.p.d')).toEqual([
+      'Removed entrygroup.yaml, which held the display name and description ' +
+          'of \'entryGroup.p.us.a\'.',
+    ]);
   });
 
   test('removes nothing when there is no metadata file', () => {

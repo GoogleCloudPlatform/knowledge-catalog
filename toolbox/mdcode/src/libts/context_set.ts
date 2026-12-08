@@ -30,8 +30,9 @@ import * as z from 'zod';
 
 import * as api from './gcp/api';
 import * as dataplex from './gcp/dataplex';
-import {documentValue, yamlErrorMessage} from './semantic/yaml_options';
+import {documentValue, YAML_OPTIONS, yamlErrorMessage} from './semantic/yaml_options';
 import {linkNodes, parseForUpdate, updateText} from './semantic/yaml_update';
+import {sameScope} from './manifest';
 import {CatalogSource, ENTRY_GROUP_SCOPES, entryGroupCoordinates, EntryGroupCoordinates, Sources} from './source';
 
 // The limits Knowledge Catalog puts on an entry group's description and
@@ -134,16 +135,19 @@ export function loadMetadataFile(basePath: string, scopeType: string):
 // has replaced its scope `priorScope` with another, `scope` (each as
 // catalog.yaml holds it): they hold the old entry group's values, which a push
 // would otherwise write to the new one. init replaces catalog.yaml the same
-// way; a pull sets the file for the new scope. Nothing is removed when there
-// was no prior scope, or it is the same. Returns a note for each file removed.
+// way; a pull sets the file for a new scope backed by an entry group. Nothing
+// is removed when there was no prior scope, or it is the same. Returns a note
+// for each file removed.
 export function removeReplacedMetadataFiles(
     basePath: string, priorScope: unknown, scope: unknown): string[] {
-  if (priorScope === undefined || priorScope === null ||
-      JSON.stringify(priorScope) === JSON.stringify(scope)) {
-    return [];
-  }
+  if (priorScope === undefined || sameScope(priorScope, scope)) return [];
   const named =
       typeof priorScope === 'string' ? priorScope : JSON.stringify(priorScope);
+  // A list of scopes is of BigQuery datasets, which have no entry group.
+  const type = typeof scope === 'string' ? scope.split('.')[0] : '';
+  const refill = metadataFileName(type) ?
+      '; kcmd pull sets them for the new scope' :
+      '';
   const notes: string[] = [];
   for (const name of METADATA_FILES) {
     const file = path.join(basePath, name);
@@ -151,7 +155,7 @@ export function removeReplacedMetadataFiles(
     fs.rmSync(file);
     notes.push(
         `Removed ${name}, which held the display name and description of ` +
-        `'${named}'; kcmd pull sets them for the new scope.`);
+        `'${named}'${refill}.`);
   }
   return notes;
 }
@@ -163,15 +167,16 @@ export function removeReplacedMetadataFiles(
 function strayFileError(
     stray: string, scopeType: string, name: string|undefined,
     exists: (file: string) => boolean): string {
+  const scope = `${/^[aeiou]/i.test(scopeType) ? 'an' : 'a'} '${scopeType}' scope`;
   if (!name) {
-    return `${stray}: a '${scopeType}' scope has no entry group, so it takes ` +
-        `no display name or description; remove ${stray}.`;
+    return `${stray}: ${scope} has no entry group, so it takes no display ` +
+        `name or description; remove ${stray}.`;
   }
   const fix = exists(name) ?
       `move its values into ${name} and remove ${stray}` :
       `rename ${stray} to ${name}`;
-  return `${stray}: a '${scopeType}' scope keeps its display name and ` +
-      `description in ${name}; ${fix}.`;
+  return `${stray}: ${scope} keeps its display name and description in ${
+      name}; ${fix}.`;
 }
 
 
@@ -179,9 +184,10 @@ function strayFileError(
 // metadata file.
 function parseMetadata(name: string, text: string):
     {metadata: ContextSetMetadata}|{error: string} {
+  const document = yaml.parseDocument(text, YAML_OPTIONS);
   let value: unknown;
   try {
-    value = documentValue(text);
+    value = documentValue(text, document);
   } catch (err: any) {
     return {error: `${name}: ${yamlErrorMessage(err, text)}`};
   }
@@ -189,7 +195,10 @@ function parseMetadata(name: string, text: string):
   value ??= {};
   const result = metadataSchema.safeParse(value);
   if (!result.success) {
-    return {error: `${name}: ${describeIssue(result.error.issues[0], value)}`};
+    return {
+      error: `${name}: ${
+          describeIssue(result.error.issues[0], value, document, text)}`,
+    };
   }
   const metadata: ContextSetMetadata = {};
   for (const key of METADATA_KEYS) {
@@ -200,8 +209,11 @@ function parseMetadata(name: string, text: string):
 }
 
 
-// A message for the first problem the schema found in `value`.
-function describeIssue(issue: z.core.$ZodIssue, value: unknown): string {
+// A message for the first problem the schema found in `value`, which the
+// YAML `document` of `text` holds.
+function describeIssue(
+    issue: z.core.$ZodIssue, value: unknown, document: yaml.Document,
+    text: string): string {
   const takes = `it takes only ${
       METADATA_KEYS.map(k => `'${k}'`).join(' and ')}`;
   if (typeof value !== 'object' || value === null || Array.isArray(value)) {
@@ -214,9 +226,14 @@ function describeIssue(issue: z.core.$ZodIssue, value: unknown): string {
   }
   const key = String(issue.path[0]);
   const given = (value as Record<string, unknown>)[key];
-  // YAML reads an unquoted 2024 or true as a number or a boolean.
+  // YAML reads an unquoted 2024 or true as a number or a boolean. The hint
+  // quotes what the author wrote, since 2.10 reads as the number 2.1.
+  const node = document.get(key, true);
+  const written = yaml.isScalar(node) && node.range ?
+      text.slice(node.range[0], node.range[1]) :
+      String(given);
   const quote = typeof given === 'number' || typeof given === 'boolean' ?
-      `; write it in quotes, as in ${key}: "${String(given)}"` :
+      `; write it in quotes, as in ${key}: "${written}"` :
       '';
   return `'${key}' must be text${quote}.`;
 }

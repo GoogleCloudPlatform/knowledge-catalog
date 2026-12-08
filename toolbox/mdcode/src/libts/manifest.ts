@@ -198,6 +198,14 @@ export function scopeInManifest(text: string|undefined): unknown {
 }
 
 
+// Whether two scopes, as scopeInManifest gives them, are the same, comparing
+// a list of scopes by value. A missing scope is the same as none.
+export function sameScope(a: unknown, b: unknown): boolean {
+  return a !== undefined && b !== undefined &&
+      JSON.stringify(a) === JSON.stringify(b);
+}
+
+
 // Records `layout` in the catalog.yaml at `path`, keeping every other key and
 // comment as written.
 export function writeWorkspaceLayout(path: string, layout: WorkspaceLayout): void {

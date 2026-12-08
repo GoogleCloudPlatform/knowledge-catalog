@@ -159,7 +159,7 @@ kcmd init --context-set <projectId>.<locationId>.<entryGroupId>
 kcmd init --entry-group <projectId>.<locationId>.<entryGroupId> --format okf
 
 # For a scope backed by an entry group (entryGroup or kb), in any layout, the
-# context set's display name and description live in `entrygroup.yaml`, beside
+# entry group's display name and description live in `entrygroup.yaml`, beside
 # catalog.yaml, as `displayName:` and `description:` (the file takes no other
 # keys). A workspace made with `kcmd init --context-set` keeps them in
 # `context-set.yaml` instead:
@@ -168,8 +168,8 @@ kcmd init --entry-group <projectId>.<locationId>.<entryGroupId> --format okf
 #   does not set removes its key.
 # - Push writes only the keys whose values differ from the entry group, after
 #   the entries, so the last write wins. An absent key or file, or a key with no
-#   value, is not managed; `description: ""` clears the description, and an
-#   empty value stays in the file after a pull.
+#   value, is not managed; `description: ""` clears the description, and a
+#   pull keeps an empty value while the entry group sets none.
 # - Write a long description over several lines with `>-`, which joins them
 #   with spaces, or with `|-`, which keeps the line breaks; `|` adds a trailing
 #   newline, which push would send to Knowledge Catalog.

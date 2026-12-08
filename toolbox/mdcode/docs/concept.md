@@ -345,15 +345,16 @@ description: >-
   step, so the last write wins. Under `--validate-only` it reports the change
   instead.
 * An absent key, a key with no value, or an absent file is not managed.
-  `description: ""` clears the description, and an empty value stays in the file
-  after a pull.
+  `description: ""` clears the description, and a pull keeps an empty value
+  while the entry group sets none.
 * The description holds at most 1,024 characters and the display name 256; push
   fails before any write when a value is longer.
 * A key the file does not take, or a metadata file under the other scope's
   name, stops pull and push with an error, rather than being ignored.
 * Re-running `kcmd init` for another scope removes the metadata file, which
-  held the old entry group's values, and says so; a pull sets it for the new
-  scope. Re-running it for the same scope keeps the file.
+  held the old entry group's values, and says so; a pull sets it for a new
+  scope backed by an entry group. Re-running it for the same scope keeps the
+  file.
 
 ### Entry File Names
 

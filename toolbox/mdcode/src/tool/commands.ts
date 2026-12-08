@@ -292,29 +292,21 @@ export async function init(options: InitOptions): Promise<number> {
       fs.readFileSync('catalog.yaml', 'utf8') :
       undefined;
   manifest.save('catalog.yaml');
-  const scope = scopeOf(fs.readFileSync('catalog.yaml', 'utf8'));
-  if (prior !== undefined && scope !== undefined && scopeOf(prior) === scope) {
+  const priorScope = kcmd.scopeInManifest(prior);
+  const scope = kcmd.scopeInManifest(fs.readFileSync('catalog.yaml', 'utf8'));
+  if (prior !== undefined && kcmd.sameScope(priorScope, scope)) {
     fs.writeFileSync('catalog.yaml', prior);
   }
   console.log(fs.readFileSync('catalog.yaml', 'utf8'));
-  const replaced = removeReplacedMetadataFiles(
-      '.', kcmd.scopeInManifest(prior),
-      kcmd.scopeInManifest(fs.readFileSync('catalog.yaml', 'utf8')));
-  for (const note of replaced) console.log(note);
+  for (const note of removeReplacedMetadataFiles('.', priorScope, scope)) {
+    console.log(note);
+  }
 
   if (options.pull) {
     return await pull();
   }
 
   return 0;
-}
-
-
-// The scope a catalog.yaml text names, as JSON so that a list of scopes
-// compares by value. Undefined when the text does not parse or names none.
-function scopeOf(text: string): string|undefined {
-  const scope = kcmd.scopeInManifest(text);
-  return scope === undefined ? undefined : JSON.stringify(scope);
 }
 
 

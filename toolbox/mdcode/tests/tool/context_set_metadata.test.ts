@@ -669,6 +669,26 @@ describe('context-set workspace', () => {
          ]);
        });
 
+  test('validate-only stops on a failed bundle check, with no summary',
+       async () => {
+         writeScope(dir, {});
+         fs.renameSync(
+             path.join('catalog', 'EntryGroups', 'commerce_eg', 'commerce.yaml'),
+             path.join('catalog', 'EntryGroups', 'commerce_eg', 'model.yaml'));
+         writeWorkspace(SPLIT_SCOPE, 'description: Edited locally.\n');
+         spyOn(kcmd.CatalogSync.prototype, 'push')
+             .mockImplementation(async () => ({
+                                   success: false,
+                                   details: 'the bundle check failed',
+                                 } as any));
+         expect(await commands.push({skipSourceCheck: true, validateOnly: true}))
+             .toBe(1);
+         expect(errors).toEqual(['Error: the bundle check failed']);
+         expect(printed).not.toContain(
+             'Validation complete; no changes applied.');
+         expect(events).not.toContain('getEntryGroup');
+       });
+
   test('an over-long display name fails before any write, with no model',
        async () => {
          writeWorkspace(SPLIT_SCOPE, `displayName: ${'n'.repeat(257)}\n`);

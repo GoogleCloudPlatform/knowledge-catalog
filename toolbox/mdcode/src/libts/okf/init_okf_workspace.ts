@@ -15,7 +15,7 @@ import * as gcp from '../gcp';
 import {contextSetOf, loadMetadataFile, pullWorkspaceMetadata, removeReplacedMetadataFiles} from '../context_set';
 import * as dataplex from '../gcp/dataplex';
 import {BUNDLE_DIR} from '../layouts/okf';
-import {CatalogManifest, scopeInManifest, writeWorkspaceLayout} from '../manifest';
+import {CatalogManifest, sameScope, scopeInManifest, writeWorkspaceLayout} from '../manifest';
 import {CatalogSnapshot} from '../snapshot';
 import {CatalogSync} from '../sync';
 
@@ -23,14 +23,6 @@ import {CatalogSync} from '../sync';
 export interface InitOkfWorkspaceOptions {
   /** Pull the context set straight after scaffolding. */
   pull?: boolean;
-}
-
-function scopeOf(text: string): string | undefined {
-  try {
-    return JSON.stringify(yaml.parse(text)?.scope);
-  } catch {
-    return undefined;
-  }
 }
 
 /**
@@ -64,17 +56,14 @@ export async function initOkfWorkspace(
     yaml.stringify({scope: `${scopeType}.${scopeName}`, layout: 'okf'}),
     'utf8',
   );
-  const scope = scopeOf(fs.readFileSync('catalog.yaml', 'utf8'));
-  if (prior !== undefined && scope !== undefined && scopeOf(prior) === scope) {
+  const priorScope = scopeInManifest(prior);
+  const scope = scopeInManifest(fs.readFileSync('catalog.yaml', 'utf8'));
+  if (prior !== undefined && sameScope(priorScope, scope)) {
     fs.writeFileSync('catalog.yaml', prior);
     writeWorkspaceLayout('catalog.yaml', 'okf');
   }
   console.log(fs.readFileSync('catalog.yaml', 'utf8').trimEnd());
-  const replaced = removeReplacedMetadataFiles(
-    '.',
-    scopeInManifest(prior),
-    scopeInManifest(fs.readFileSync('catalog.yaml', 'utf8')),
-  );
+  const replaced = removeReplacedMetadataFiles('.', priorScope, scope);
   for (const note of replaced) console.log(note);
 
   const remoteExists = (manifest as any).okfRemoteExists === true;
