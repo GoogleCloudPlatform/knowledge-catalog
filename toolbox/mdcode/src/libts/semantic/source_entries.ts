@@ -59,7 +59,7 @@ import type {SpannerClient} from '../gcp/spanner';
 
 import {dataplexSaid, EntryLookup, lookupSystemEntry, Read, read} from './catalog_entry';
 import type {SemanticModel} from './ir';
-import {SourceTable, sourceTableOf, writtenSource} from './loader';
+import {entityWord, SourceTable, sourceTableOf, writtenSource} from './loader';
 import {sentence} from './parameters';
 import {DEFAULT_PROFILE} from './resolve_profiles';
 
@@ -107,7 +107,9 @@ type Checked<T> = {result: T; unfound?: string}|{problem: string};
 // names no table this module knows (a Cloud SQL or third-party table). Never
 // throws.
 export async function sourceEntryErrors(
-    model: Pick<SemanticModel, 'name'|'entities'|'profiles'>,
+    model: Pick<
+        SemanticModel,
+        'name'|'version'|'messageFlavor'|'entities'|'profiles'>,
     readers: SourceReaders): Promise<string[]> {
   const uses: Array<{entity: string; profile: string; table: SourceTable}> = [];
   const use = (entity: string, profile: string, source: string|undefined) => {
@@ -133,6 +135,7 @@ export async function sourceEntryErrors(
   }
 
   const errors: string[] = [];
+  const word = entityWord(model);
   // By profile, each list of regions BigQuery can query one of its tables in,
   // keyed by the list, with the entities bound to such tables, in the order
   // bound.
@@ -140,7 +143,7 @@ export async function sourceEntryErrors(
   for (const {entity, profile, table} of uses) {
     const problem = await problems.get(table.resourceName)!;
     if (problem) {
-      errors.push(`entity '${entity}' in profile '${profile}': source '${
+      errors.push(`${word} '${entity}' in profile '${profile}': source '${
           table.resourceName}' ${problem}${skipsLookup(table)}`);
     }
     if (table.system !== 'bigquery' && table.system !== 'biglake') continue;

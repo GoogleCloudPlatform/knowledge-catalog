@@ -400,7 +400,7 @@ describe('deployBigQuery', () => {
           expect(res.success).toBe(true);
           expect(querySpy.mock.calls[0][2]).toBeUndefined();
           expect(res.warnings.some(
-                     w => w.includes('could not read location of dataset')))
+                     w => w.includes('could not read location of BigQuery dataset')))
               .toBe(true);
         } finally {
           dsSpy.mockRestore();

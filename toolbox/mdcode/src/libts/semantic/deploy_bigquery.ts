@@ -159,10 +159,11 @@ export async function datasetLocation(
     return res.result?.location;
   }
   if (res.status === 404) {
-    throw new Error(`dataset ${target.project}.${target.dataset} not found`);
+    throw new Error(
+        `BigQuery dataset ${target.project}.${target.dataset} not found`);
   }
   warnings.push(
-      `could not read location of dataset ${target.project}.${
+      `could not read location of BigQuery dataset ${target.project}.${
           target.dataset} (${res.message || res.status}); ` +
       `letting BigQuery infer the query location`);
   return undefined;

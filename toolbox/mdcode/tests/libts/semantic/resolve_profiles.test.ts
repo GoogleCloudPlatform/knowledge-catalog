@@ -1082,7 +1082,7 @@ describe('validateProfileCompleteness', () => {
       entities: [{...profile().entities[0], fields: [...CUSTOMER_COLUMNS, ltv]}, profile().entities[1]],
     }))).toEqual([
       "profile 'prod': field 'Customer.lifetimeValue': its 'ANSI_SQL' SQL holds a query; a field " +
-          'expression is a scalar expression over its own dataset, so it may not hold a subquery ' +
+          'expression is a scalar expression over its own entity, so it may not hold a subquery ' +
           'or a CTE',
     ]);
   });
@@ -1852,7 +1852,7 @@ describe('completeness sees the model as the profile does', () => {
       {name: 'vip', source: BQ('v')},
     ]));
     expect(errors.join('\n')).toContain(
-        "entity 'customer' key column 'LOWER(id)', 'a.b' is not a physical column name");
+        "entity 'customer' key columns 'LOWER(id)', 'a.b' are not physical column names");
   });
 
   test('only the accepted source forms are accepted', () => {
@@ -3100,7 +3100,7 @@ describe('profile completeness: dialects and struct paths', () => {
                      [], opts))
               .toEqual(!holds ? [] : [
                 "profile 'p': field 'orders.amount': its 'ANSI_SQL' SQL holds a query; a field " +
-                    'expression is a scalar expression over its own dataset, so it may not hold a ' +
+                    'expression is a scalar expression over its own entity, so it may not hold a ' +
                     'subquery or a CTE']);
         }
       });

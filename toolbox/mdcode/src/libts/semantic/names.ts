@@ -6,14 +6,15 @@
 //
 // - A model, profile or deployment name may contain a hyphen, as in
 //   `sales-analytics`: none of them appears in SQL or a graph query.
-// - An entity, metric or relationship name appears in expressions, the graph
-//   DDL and graph queries, so it may not.
+// - An entity, dataset, metric or relationship name appears in expressions,
+//   the graph DDL and graph queries, so it may not. A 0.2.0.dev0 model calls an
+//   entity a dataset.
 // - A field name is a BigQuery column name, so it may begin with an underscore
 //   and is capped shorter.
 // The 500-character cap is a Knowledge Catalog limit.
 
-export type NameKind =
-    'model'|'profile'|'deployment'|'entity'|'metric'|'relationship'|'field';
+export type NameKind = 'model'|'profile'|'deployment'|'entity'|'dataset'|
+    'metric'|'relationship'|'field';
 
 interface NameRule {
   pattern: RegExp;
@@ -48,6 +49,7 @@ const RULES: Record<NameKind, NameRule> = {
   profile: WITH_HYPHEN,
   deployment: WITH_HYPHEN,
   entity: IN_SQL,
+  dataset: IN_SQL,
   metric: IN_SQL,
   relationship: IN_SQL,
   field: FIELD,
@@ -58,6 +60,7 @@ const LABEL: Record<NameKind, string> = {
   profile: 'Profile',
   deployment: 'Deployment',
   entity: 'Entity',
+  dataset: 'Dataset',
   metric: 'Metric',
   relationship: 'Relationship',
   field: 'Field',
@@ -92,14 +95,16 @@ export const MAX_BIGQUERY_SYNONYM_COUNT = 8;
 export const MAX_BIGQUERY_SYNONYM_LENGTH = 300;
 
 // The error for a reference whose qualifier matches one of `entityNames` only
-// when case is ignored, or undefined. `where` names the field or metric.
+// when case is ignored, or undefined. `where` names the field or metric, and
+// `word` is what the message calls an entity, as entityWord gives it.
 export function qualifierCaseError(
     where: string, col: {qualifier?: string; name: string},
-    entityNames: string[]): string|undefined {
+    entityNames: string[],
+    word: 'entity'|'dataset' = 'entity'): string|undefined {
   const q = col.qualifier;
   if (q === undefined || entityNames.includes(q)) return undefined;
   const entity = entityNames.find(n => n.toLowerCase() === q.toLowerCase());
   return entity &&
       `${where}: '${q}.${col.name}' uses qualifier '${q}', which differs in ` +
-      `case from entity '${entity}'; entity names are case-sensitive.`;
+      `case from ${word} '${entity}'; ${word} names are case-sensitive.`;
 }

@@ -30,6 +30,7 @@
 //
 
 import {Field, OSSIE_SQL, ProfileSpec, SemanticModel, SqlDialect} from './ir';
+import {article, entityWord} from './loader';
 import {ossieToBigQuery} from './ossie_translate';
 import {columnReferences, entitiesReached} from './sql_expr_utils';
 import {isReservedKeyword, isSimpleIdentifier} from './sql_identifiers';
@@ -236,6 +237,7 @@ export async function transpileModel(
   const transpiler = opts.transpiler ?? polyglotTranspiler;
   const clone: SemanticModel = structuredClone(model);
   const entityNames = clone.entities.map(e => e.name);
+  const word = entityWord(model);
   const warnings: string[] = [];
 
   await loadSqlEngine();
@@ -319,9 +321,9 @@ export async function transpileModel(
     } else if (!sameSet(reached.exact, reached.anyCase)) {
       warnings.push(
           `${ctx}: transpiled '${request.dialect}' -> '${target}' but it ` +
-          `re-cased an entity qualifier the emitter matches case-sensitively ` +
-          `(${fmtSet(reached.exact)} vs ${fmtSet(reached.anyCase)}); left ` +
-          `untranslated`);
+          `re-cased ${article(word)} ${word} qualifier the ` +
+          `emitter matches case-sensitively (${fmtSet(reached.exact)} vs ${
+              fmtSet(reached.anyCase)}); left untranslated`);
       continue;
     }
     p.accept(res.sql);
@@ -2479,11 +2481,6 @@ function numberFits(text: string): boolean {
   if (!/^\d*\.?\d*$/.test(text)) return false;
   if (fraction === undefined) return BigInt(whole || '0') <= 9223372036854775807n;
   return whole.replace(/^0+/, '').length <= 38 && fraction.length <= 38;
-}
-
-// The article for `noun`.
-function article(noun: string): string {
-  return /^[aeiou]/i.test(noun) ? 'an' : 'a';
 }
 
 // The operands of `+`, `-` or `*`, a node of `kind` in the engine's dialect

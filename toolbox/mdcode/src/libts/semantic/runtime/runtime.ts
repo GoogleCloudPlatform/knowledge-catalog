@@ -23,7 +23,7 @@ import {CatalogSnapshot} from '../../snapshot';
 import {Sources} from '../../source';
 import {SemanticModelSource} from '../../sources/semantic-model';
 import {ProfileSpec, SemanticModel} from '../ir';
-import {bindsThirdPartyTable, loadSemanticModels, ModelDocument, SemanticModelError} from '../loader';
+import {bindsThirdPartyTable, entityWord, loadSemanticModels, ModelDocument, SemanticModelError} from '../loader';
 import {resolveInheritance, ResolveResult} from '../resolve_inheritance';
 import {DeclaredProfile, declaredProfiles, DEFAULT_PROFILE, loadProfileFile, profileErrorMessage, profileForDocument, reservedProfileNameError, TranspileOutcomes, undeclaredProfileError, unknownProfileMessage} from '../resolve_profiles';
 import {dialectErrors, labeledFiles, sourceDialects} from '../source_dialect';
@@ -285,8 +285,8 @@ export async function createSemanticRuntimes(options: CreateRuntimeOptions = {})
     const bound = (model.entities ?? []).find(bindsThirdPartyTable);
     if (bound) {
       return {
-        error: `[${document}] model '${model.name}' binds entity '${
-            bound.name}' to third-party table '${
+        error: `[${document}] model '${model.name}' binds ${
+            entityWord(model)} '${bound.name}' to third-party table '${
             bound.authoredSource}', and kcmd has no engine for a ` +
             `third-party table.`,
       };

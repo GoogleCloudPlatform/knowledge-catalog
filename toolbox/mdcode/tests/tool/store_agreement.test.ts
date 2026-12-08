@@ -1110,7 +1110,7 @@ ${dataset}        fields:
          expect(codes(vanilla)).toEqual(codes(google));
          for (const name of ['printStore', 'skills']) {
            expect(vanilla[name].out)
-               .toContain("entity 'Order' extends unknown entity 'Missing'");
+               .toContain("dataset 'Order' extends unknown dataset 'Missing'");
          }
        });
 });

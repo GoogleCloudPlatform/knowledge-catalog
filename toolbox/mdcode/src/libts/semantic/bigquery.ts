@@ -62,7 +62,7 @@ export function generatePropertyGraph(
             'them' :
         '';
     result.warnings.push(
-        `no relationship joins ${entitiesWord(model.version)} ${
+        `no relationship joins ${entitiesWord(model)} ${
             listed(nodes.map(e => `'${e.name}'`))}, so GRAPH_EXPAND and ` +
         `BQ.SHOW_GRAPH_EXPAND_SCHEMA fail on the graph${unread}; ` +
         `declare at least one relationship`);
@@ -227,7 +227,7 @@ function loneColumn(sql: string): string|undefined {
 function placeMetric(
     metric: Metric, input: MetricPlacementInput, graphNames: Names,
     loweringByEntity: Map<string, MeasureLowering>, warnings: string[]): void {
-  const {entityByName, skipped, parents} = input;
+  const {entityByName, skipped, parents, word} = input;
   // A measure is emitted from the metric's BigQuery SQL (see
   // metricExpression). A metric with SQL only for other engines is skipped
   // with a warning naming the dialects it lacks, rather than emitting that
@@ -256,7 +256,7 @@ function placeMetric(
 
   if (referenced.length !== 1) {
     const detail = referenced.length === 0 ?
-        'references no known entity' :
+        `references no known ${word}` :
         `spans multiple tables (${referenced.join(', ')})`;
     warnings.push(`metric '${metric.name}' ${
         detail}; skipped (cannot be a single MEASURE)`);
@@ -273,13 +273,13 @@ function placeMetric(
   // does not carry a contradictory "placing per the expression" note.
   if (metric.entity && entityName !== metric.entity) {
     warnings.push(
-        `metric '${metric.name}' declares entity '${metric.entity}' but its ` +
+        `metric '${metric.name}' declares ${word} '${metric.entity}' but its ` +
         `expression references '${entityName}'; placing per the expression`);
   }
 
   const entity = entityByName.get(entityName);
   if (!entity) {
-    warnings.push(`metric '${metric.name}' references unknown entity '${
+    warnings.push(`metric '${metric.name}' references unknown ${word} '${
         entityName}'; skipped (cannot be a single MEASURE)`);
     return;
   }
@@ -288,7 +288,7 @@ function placeMetric(
   // this must precede the generic no-KEY message below to stay accurate.
   if (entity.abstract) {
     warnings.push(
-        `metric '${metric.name}' targets entity '${entityName}', which is ` +
+        `metric '${metric.name}' targets ${word} '${entityName}', which is ` +
         `abstract (a table-less supertype with no node table to carry a ` +
         `MEASURE); metric dropped`);
     return;
@@ -305,10 +305,10 @@ function placeMetric(
   // the no-KEY message below to stay accurate.
   if (parents.has(entityName)) {
     warnings.push(
-        `metric '${metric.name}' targets entity '${entityName}', which is not ` +
-        `a leaf type (another entity extends it); a measure is allowed only on ` +
-        `a leaf type, because a supertype's label is shared across its ` +
-        `subtype tables; skipped`);
+        `metric '${metric.name}' targets ${word} '${entityName}', which is ` +
+        `not a leaf type (another ${word} extends it); a measure is allowed ` +
+        `only on a leaf type, because a supertype's label is shared across ` +
+        `its subtype tables; skipped`);
     return;
   }
   // A metric can only become a MEASURE on a node table, but an entity that was
@@ -316,7 +316,7 @@ function placeMetric(
   // set already computed, and report the drop directly, instead of letting it
   // fail later with a misleading "aggregate not supported" message.
   if (skipped.has(entityName)) {
-    warnings.push(`metric '${metric.name}' targets entity '${
+    warnings.push(`metric '${metric.name}' targets ${word} '${
         entityName}', which has no KEY and was skipped; metric dropped`);
     return;
   }
@@ -384,7 +384,7 @@ function placeMetric(
   if (lowering.taken.has(metric.name)) {
     warnings.push(
         `metric '${
-            metric.name}' collides with an existing property of entity ` +
+            metric.name}' collides with an existing property of ${word} ` +
         `'${entityName}'; skipped (rename the metric to avoid a duplicate graph property)`);
     return;
   }

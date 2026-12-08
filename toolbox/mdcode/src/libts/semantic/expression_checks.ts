@@ -1,7 +1,7 @@
 // Push's checks of the SQL of each field and metric.
 
 import {Entity, expressionForDialect, Field, Metric, SemanticModel} from './ir';
-import {flavorOf, googleVersionOf, inheritedNoSqlProblems, noSqlProblemOf, noSqlReason, writtenSource} from './loader';
+import {entitiesWord, entityWord, flavorOf, googleVersionOf, inheritedNoSqlProblems, messageVersion, noSqlProblemOf, noSqlReason, writtenSource} from './loader';
 import {qualifierCaseError} from './names';
 import {declaredConceptFields, resolveInheritance} from './resolve_inheritance';
 import {boundDeclaration, DialectLoad, expressionSources, fieldsOnTables, firstEntityPerDatabase, noTextFor, possibleDialects, sourcesDialect, textsFor} from './resolve_profiles';
@@ -110,6 +110,7 @@ export function expressionProblems(
     model: SemanticModel, document: string, fieldsPruned = false,
     warnings: string[] = [], load: DialectLoad = {}): ExpressionProblem[] {
   const errors: ExpressionProblem[] = [];
+  const word = entityWord(model);
   errors.push(...fieldNoSqlProblems(model, document));
   const fieldsByEntity = ifResolvable(() => declaredFields(model));
   if (!fieldsByEntity) {
@@ -193,17 +194,17 @@ export function expressionProblems(
       if (queried.length) {
         errors.push({item, problem: queryProblem(
             `field '${entity.name}.${field.name}' in model '${model.name}' (${
-                document})`, queried) + '.'});
+                document})`, queried, word) + '.'});
       }
       for (const other of others) {
         const refs = fieldsReadOn(allColumns, other);
         if (refs.length) {
           errors.push({item, problem:
               `field '${entity.name}.${field.name}' in model '${
-                  model.name}' (${document}) references entity '${
+                  model.name}' (${document}) references ${word} '${
                   other}' ('${other}.${
                   refs[0]}'); a field expression may only reference its ` +
-              `own entity '${
+              `own ${word} '${
                   entity.name}' or unqualified columns of its backing ` +
               `table.`});
         }
@@ -211,7 +212,7 @@ export function expressionProblems(
       const where = `field '${entity.name}.${field.name}' in model '${
           model.name}' (${document})`;
       errors.push(...[...new Set(allColumns.flatMap(
-          c => qualifierCaseError(where, c, entityNames) ?? []))]
+          c => qualifierCaseError(where, c, entityNames, word) ?? []))]
           .map(problem => ({item, problem})));
       if (!fieldsPruned) {
         for (const ref of fieldsReadOn(allColumns, entity.name)) {
@@ -235,7 +236,8 @@ export function expressionProblems(
         item: {entity: entity.name, field: cycle[0]},
         problem: selfReferenceMessage(
                      entity.name, cycle,
-                     ` in model '${model.name}' (${document})`, dialect) +
+                     ` in model '${model.name}' (${document})`, dialect,
+                     word) +
             '.',
       });
     }
@@ -298,7 +300,7 @@ export function expressionProblems(
     if (queried.length) {
       errors.push({item, problem: queryProblem(
           `metric '${metric.name}' in model '${model.name}' (${document})`,
-          queried, true) + '.'});
+          queried, word, true) + '.'});
     }
 
     const reached = entitiesReached(allColumns, entityNames);
@@ -316,25 +318,26 @@ export function expressionProblems(
         !partial &&
         (!authored && unreadDialects.length === 0 && allColumns.length === 0 ||
          !authored && reached.length > 1)) {
-      const fixHint =
-          model.version !== undefined && flavorOf(model.version) === 'ossie' ?
+      const version = messageVersion(model);
+      const fixHint = version !== undefined && flavorOf(version) === 'ossie' ?
           `set 'entity' in a GOOGLE custom_extensions block on the metric ` +
-          `(or use version '${googleVersionOf(model.version)}' and set ` +
-          `'entity' on the metric) or scope its expression to one entity.` :
-          `set 'entity' on the metric or scope its expression to one entity.`;
+          `(or use version '${googleVersionOf(version)}' and set ` +
+          `'entity' on the metric) or scope its expression to one ${word}.` :
+          `set 'entity' on the metric or scope its expression to one ${word}.`;
       errors.push({item, problem:
           `metric '${metric.name}' in model '${model.name}' (${
               document}) has no 'entity' anchor and its expression${
               reached.length === 0 ?
-                  ' reaches no declared entity' :
-                  ` reaches multiple entities (${reached.join(', ')})`}, ` +
-          `so it does not resolve to a single entity; ${fixHint}`});
+                  ` reaches no declared ${word}` :
+                  ` reaches multiple ${entitiesWord(model)} (${
+                      reached.join(', ')})`}, ` +
+          `so it does not resolve to a single ${word}; ${fixHint}`});
     }
 
     if (anchor !== undefined && !fieldsByEntity.has(anchor)) {
       errors.push({item, problem:
           `metric '${metric.name}' in model '${model.name}' (${
-              document}): entity '${
+              document}): ${word} '${
               anchor}' is not declared in the model.`});
     }
 
@@ -342,7 +345,7 @@ export function expressionProblems(
         reached.length > 0 && !reached.includes(authored)) {
       errors.push({item, problem:
           `metric '${metric.name}' in model '${model.name}' (${
-              document}) is anchored to entity '${
+              document}) is anchored to ${word} '${
               authored}', but its expression only references ${
               reached.map(e => `'${e}'`).join(', ')}; the anchor ` +
           `contradicts the SQL.`});
@@ -356,7 +359,7 @@ export function expressionProblems(
             errors.push({item, problem:
                 `metric '${metric.name}' in model '${model.name}' (${
                     document}): expression references '${entityName}.${
-                    ref}', but entity '${entityName}' has no field '${
+                    ref}', but ${word} '${entityName}' has no field '${
                     ref}'; metric expressions must reference declared ` +
                 `fields, not physical columns.`});
           }
@@ -380,15 +383,15 @@ export function expressionProblems(
         errors.push({item, problem:
             `metric '${metric.name}' in model '${model.name}' (${
                 document}): '${token}' must be written as ` +
-            `'entity.field'; a metric reads fields, never columns.`});
+            `'${word}.field'; a metric reads fields, never columns.`});
       } else {
         const where =
             `metric '${metric.name}' in model '${model.name}' (${document})`;
         errors.push({item, problem:
-            qualifierCaseError(where, col, entityNames) ??
+            qualifierCaseError(where, col, entityNames, word) ??
             `${where}: '${token}' has qualifier '${col.qualifier}', which ` +
-                `is not a declared entity in model '${model.name}'; write ` +
-                `'entity.field' starting with a declared entity.`});
+                `is not a declared ${word} in model '${model.name}'; write ` +
+                `'${word}.field' starting with a declared ${word}.`});
       }
     }
   }
@@ -396,13 +399,15 @@ export function expressionProblems(
 }
 
 // The problem of `what`, a field, or a metric when `metric` is set, whose
-// texts in `dialects` hold a query.
+// texts in `dialects` hold a query. `word` is what the message calls an
+// entity, as entityWord gives it.
 export function queryProblem(
-    what: string, dialects: string[], metric = false): string {
+    what: string, dialects: string[], word: 'entity'|'dataset',
+    metric = false): string {
   const rule = metric ?
       'a metric reads fields, so its expression may not hold a subquery or ' +
           'a CTE' :
-      'a field expression is a scalar expression over its own dataset, so ' +
+      `a field expression is a scalar expression over its own ${word}, so ` +
           'it may not hold a subquery or a CTE';
   return `${what}: its ${dialects.map(d => `'${d}'`).join(', ')} SQL holds ` +
       `a query; ${rule}`;
@@ -429,7 +434,9 @@ function fieldNoSqlProblems(
   if ((model.entities ?? []).some(e => e.extends?.length)) {
     const concepts = ifResolvable(() => declaredConceptFields(model));
     const inherited = concepts ?
-        inheritedNoSqlProblems(model.entities ?? [], concepts, noSqlProblemOf) :
+        inheritedNoSqlProblems(
+            model.entities ?? [], concepts, noSqlProblemOf,
+            entityWord(model)) :
         [];
     for (const problem of inherited) {
       errors.push(
@@ -619,9 +626,10 @@ function metricFieldCollisionError(
   const lower = metric.name.toLowerCase();
   const match = [...fields].find(f => f.toLowerCase() === lower);
   if (match === undefined) return undefined;
+  const word = entityWord(model);
   return `Metric '${metric.name}' in model '${model.name}' (${
-             document}) collides with field '${match}' on entity '${
-             owner}'; metrics and fields on the same entity share a ` +
+             document}) collides with field '${match}' on ${word} '${
+             owner}'; metrics and fields on the same ${word} share a ` +
       `namespace.`;
 }
 
@@ -641,11 +649,13 @@ export function inlineDialectProblems(
         lookedUp: e.sourceDialect,
       })),
       sourceDatabases);
+  const word = entityWord(model);
   if (databases.length > 1) {
     const named = databases.map(n => `'${n}'`).join(', ');
+    const words = entitiesWord(model);
     return [{
-      problem: `model '${model.name}' (${document}) binds entities in more ` +
-          `than one database (${named}); bind the model file's entities to ` +
+      problem: `model '${model.name}' (${document}) binds ${words} in more ` +
+          `than one database (${named}); bind the model file's ${words} to ` +
           `tables in one database.`,
     }];
   }
@@ -657,7 +667,7 @@ export function inlineDialectProblems(
       item: {entity: e.name, field: f.name},
       problem: `field '${e.name}.${f.name}' in model '${model.name}' (${
                    document}) has no expression for ${dialect} or ANSI_SQL, ` +
-          `and the model file binds entity '${e.name}' to ${
+          `and the model file binds ${word} '${e.name}' to ${
                    /^[AEIOU]/.test(dialect) ? 'an' : 'a'} ${dialect} source${
                    hint(e, f, dialect)}.`,
     });
@@ -681,6 +691,7 @@ export function placementProblems(
     hint: (metric: Metric) => string = () => ''): ExpressionProblem[] {
   const problems: ExpressionProblem[] = [];
   const entityNames = (model.entities ?? []).map(e => e.name);
+  const word = entityWord(model);
   for (const metric of model.metrics ?? []) {
     if (alreadyFlagged.has(metric.name)) continue;
     const item = {metric: metric.name};
@@ -700,17 +711,17 @@ export function placementProblems(
     if (placed.length > 1) {
       problems.push({item, problem:
           `${prefix} targets a BigQuery graph and its BigQuery SQL reads ` +
-          `several entities (${placed.join(', ')}); a BigQuery measure ` +
-          `belongs to one entity's node table, so scope its expression to ` +
-          `one entity.`});
+          `several ${entitiesWord(model)} (${
+              placed.join(', ')}); a BigQuery measure belongs to one ${
+              word}'s node table, so scope its expression to one ${word}.`});
     } else if (placed.length === 0) {
-      const anchor = flavorOf(model.version) === 'ossie' ?
+      const anchor = flavorOf(messageVersion(model)) === 'ossie' ?
           `'entity' in a GOOGLE custom_extensions block on the metric` :
           `top-level 'entity'`;
       problems.push({item, problem:
           `${prefix} targets a BigQuery graph but does not resolve to a ` +
-          `single entity; the BigQuery generator places a measure on the ` +
-          `entity its BigQuery SQL reads, or on ${anchor}.`});
+          `single ${word}; the BigQuery generator places a measure on the ` +
+          `${word} its BigQuery SQL reads, or on ${anchor}.`});
     }
   }
   return problems;

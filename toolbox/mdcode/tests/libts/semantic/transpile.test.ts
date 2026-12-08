@@ -173,6 +173,13 @@ describe('transpileModel', () => {
                    w => w.includes(`metric 'rev'`) &&
                        w.includes('re-cased an entity qualifier')))
             .toBe(true);
+        // A 0.2.0.dev0 model calls an entity a dataset.
+        const vanilla = await transpileModel(
+            {...baseModel(), version: '0.2.0.dev0'}, {transpiler});
+        expect(vanilla.warnings).toContain(
+            "metric 'rev': transpiled 'SNOWFLAKE' -> 'BIGQUERY' but it " +
+            're-cased a dataset qualifier the emitter matches ' +
+            'case-sensitively ({} vs {orders}); left untranslated');
       });
 
   test(

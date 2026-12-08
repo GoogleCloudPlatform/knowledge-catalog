@@ -84,6 +84,9 @@ export interface SemanticModel {
   // Vendor extension blocks carried verbatim (round-trip fidelity).
   customExtensions?: CustomExtension[];
   version?: '0.2.0.dev0'|'0.2.0.dev0/google';  // the flavor the document declared
+  // The flavor whose words messages about the model use, when it is not
+  // `version`. The load sets it from LoadOptions.messageFlavor.
+  messageFlavor?: SemanticModel['version'];
   // Named profiles. A Google-flavor model's come from its
   // <model>.profile.<name>.yaml files, which the loader does not attach yet,
   // and a vanilla model's from its GOOGLE block, which the loader reads.

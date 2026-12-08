@@ -168,10 +168,11 @@ scenarios('push --no-deployment', [
             warnings: [quotedKey("profile 'prod': ")]},
            {flags: {deployment: 'g', validateOnly: true}, code: 0,
             warnings: [quotedKey("profile 'prod': ")]},
-           // A GOOGLE block profile's field gets the same warning.
+           // A GOOGLE block profile's field gets the same warning, in a
+           // vanilla model's words.
            {google: {profiles: [{name: 'prod', entities: [keyIn('prod', '"c_key"').entities.Customer]}]},
             profiles: {}, flags: {validateOnly: true}, code: 0,
-            warnings: [quotedKey("profile 'prod': ")]},
+            warnings: [quotedKey("profile 'prod': ").replaceAll('entity', 'dataset')]},
            // Push's error for the Snowflake-only key is prod's only message.
            {profiles: {dev: keyIn('dev', 'c_key'), prod: keyIn('prod', 'c_key', 'SNOWFLAKE')},
             flags: {validateOnly: true}, code: 1, warnings: [],

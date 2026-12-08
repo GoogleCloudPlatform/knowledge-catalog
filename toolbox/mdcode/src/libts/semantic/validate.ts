@@ -22,7 +22,7 @@ import {alloyDbTargets, ResolvedDeployment, resolveModelDeployments, SpannerGrap
 import {declaredFields, expressionProblems, ifResolvable, inlineDialectProblems, placementProblems} from './expression_checks';
 import {GraphElement} from './graph_ddl';
 import {Action, ActionParameter, Constraint, coversKey, DATA_TYPES, Entity, Executor, expressionForDialect, Field, FIELD_DEFINITION_KEYS, isFieldBound, matchesKey, Metric, ProfileSpec, SemanticModel, SQL_EXECUTOR_VERBS} from './ir';
-import {databaseOf, entityWord, HALF_BOUND_JOIN_PROBLEM, joinLengthProblem, listed, LoadedModel, plural, SemanticModelError, undefinedEndpointProblem} from './loader';
+import {databaseOf, entitiesWord, entityWord, HALF_BOUND_JOIN_PROBLEM, joinLengthProblem, listed, LoadedModel, plural, SemanticModelError, undefinedEndpointProblem} from './loader';
 import {MAX_BIGQUERY_DESCRIPTION, MAX_BIGQUERY_EXTENSION_VALUE, MAX_BIGQUERY_SYNONYM_COUNT, MAX_BIGQUERY_SYNONYM_LENGTH, MAX_ENTRY_DESCRIPTION, NameKind, nameProblem} from './names';
 import {bindScalar, followedBy, storeCodeFor, storeMessage} from './parameters';
 import {DeclaredConcept, declaredConceptFields, InheritanceError, resolveInheritance} from './resolve_inheritance';
@@ -135,9 +135,10 @@ function nameAndDescriptionErrors(
   };
   check('model', model.name);
   tooLong(`model '${model.name}'`, model.description);
+  const word = entityWord(model);
   for (const e of model.entities ?? []) {
     check('entity', e.name);
-    tooLong(`entity '${e.name}'`, e.description);
+    tooLong(`${word} '${e.name}'`, e.description);
     for (const f of e.fields ?? []) check('field', f.name);
   }
   for (const m of model.metrics ?? []) {
@@ -213,13 +214,15 @@ export function validateDeployments(
                 .map(e => `'${e.name}'`);
         if (keyless.length) {
           const many = keyless.length > 1;
+          // A vanilla model calls an entity a dataset.
+          const one = entityWord(model);
           add(d.name,
               `targets ${target}, and profile '${named.name}' leaves ${
-                  many ? 'entities' : 'entity'} ${
+                  many ? entitiesWord(model) : one} ${
                   listed(keyless)} without a primary_key; a ${
                   target} graph deployment needs a primary_key on every ` +
-                  `concrete leaf entity, so state primary_key for ${
-                      many ? 'each entity' : 'the entity'} in profile '${
+                  `concrete leaf ${one}, so state primary_key for ${
+                      many ? 'each' : 'the'} ${one} in profile '${
                       named.name}'.`);
         }
         if (engine === 'bigquery') {
@@ -409,6 +412,7 @@ export function validateInheritedColumns(
   if (inheritanceErrorOf(model)) return [];
   const entities = model.entities ?? [];
   const dialect = sourcesDialect(model);
+  const word = entityWord(model);
   const errors: string[] = [];
   for (const e of entities.filter(e => !e.abstract && e.dataSource)) {
     for (const f of inheritedNamesOf(model, e.name)) {
@@ -416,10 +420,10 @@ export function validateInheritedColumns(
           columnBinding(model, e.name, f, dialect);
       if (!read) continue;
       errors.push(
-          `entity '${e.name}' in model '${model.name}' (${document}): field '${
+          `${word} '${e.name}' in model '${model.name}' (${document}): field '${
               f}' is inherited from '${read.owner}', whose expression reads ` +
-          `column '${read.column}' of that entity's table; restate it with ` +
-          `an expression for this entity's table.`);
+          `column '${read.column}' of that ${word}'s table; restate it with ` +
+          `an expression for this ${word}'s table.`);
     }
   }
   return errors;
@@ -478,11 +482,13 @@ function keylessGraphEntities(
                        .map(e => `'${e.name}'`);
   if (!entities.length) return undefined;
   const many = entities.length > 1;
-  return `which leave ${many ? 'entities' : 'entity'} ${
+  // A vanilla model calls an entity a dataset.
+  const one = entityWord(model);
+  return `which leave ${many ? entitiesWord(model) : one} ${
              listed(entities)} without a primary_key; a ${
              target} graph deployment needs a primary_key on every concrete ` +
-      `leaf entity. Declare primary_key on ${
-             many ? 'each entity' : 'the entity'}, or use a named profile ` +
+      `leaf ${one}. Declare primary_key on ${
+             many ? 'each' : 'the'} ${one}, or use a named profile ` +
       `that states one.`;
 }
 
@@ -572,9 +578,9 @@ function graphNameProblems(
     const e = model.entities?.find(e => same(e.name, r.name));
     if (!e) continue;
     problems.push(
-        `${at} entity '${e.name}' and relationship '${r.name}' cannot both ` +
-        `name a table: node and edge tables share one set of names, ` +
-        `compared ignoring case; rename one.`);
+        `${at} ${entityWord(model)} '${e.name}' and relationship '${
+            r.name}' cannot both name a table: node and edge tables share ` +
+        `one set of names, compared ignoring case; rename one.`);
   }
   if (engine === 'spanner') return problems;
   const tables = graphNodeEntities(model).filter(e => e.keys.length > 0);
@@ -620,7 +626,8 @@ function spannerGraphProblems(
     return problems;
   }
   const owner = (e: GraphElement) =>
-      `${e.kind === 'node' ? 'entity' : 'relationship'} '${e.name}'`;
+      `${e.kind === 'node' ? entityWord(model) : 'relationship'} '${
+          e.name}'`;
   const lower = graph.toLowerCase();
   const named = elements.find(
       e => databaseOf(e.dataSource) === database &&
@@ -645,7 +652,9 @@ function bigQueryOptionProblems(model: SemanticModel): string[] {
       (kind: 'entity'|'relationship'|'field'|'metric', name: string,
        description: string|undefined, synonyms: string[] = [],
        extensions: Array<[string, string]> = [], owner?: string) => {
-        const what = `${kind} '${owner ? `${owner}.` : ''}${name}'`;
+        // A vanilla model calls an entity a dataset.
+        const noun = kind === 'entity' ? entityWord(model) : kind;
+        const what = `${noun} '${owner ? `${owner}.` : ''}${name}'`;
         // A field or metric is a property of the graph, and an entity or
         // relationship is a label. Each limit message names that construct.
         const construct =
@@ -673,7 +682,7 @@ function bigQueryOptionProblems(model: SemanticModel): string[] {
           if (lower === name.toLowerCase()) {
             problems.push(
                 `${what} has the synonym '${s}', which BigQuery treats as ` +
-                `the ${kind}'s own name; remove it.`);
+                `the ${noun}'s own name; remove it.`);
           }
           const first = firstByLower.get(lower);
           if (first === undefined) {
@@ -1794,8 +1803,9 @@ function inheritanceRuleErrors(
     model: SemanticModel, document: string): string[] {
   const errors: string[] = [];
   const entities = model.entities ?? [];
+  const word = entityWord(model);
   const where = (name: string) =>
-      `entity '${name}' in model '${model.name}' (${document})`;
+      `${word} '${name}' in model '${model.name}' (${document})`;
 
   const resolved = entities.some(e => e.extends?.length) ?
       ifResolvable(() => resolveInheritance(model).model.entities ?? []) :
@@ -1861,7 +1871,7 @@ function inheritanceRuleErrors(
   const extendedNames = new Set(entities.flatMap(e => e.extends ?? []));
   const notLeaf = (name: string): string|undefined => abstractNames.has(name) ?
       'abstract' :
-      extendedNames.has(name) ? 'extended by another entity' : undefined;
+      extendedNames.has(name) ? `extended by another ${word}` : undefined;
   for (const rel of model.relationships ?? []) {
     // A relationship from an entity to itself is reported once.
     for (const end of new Set([rel.source.entity, rel.destination.entity])) {
@@ -1870,7 +1880,8 @@ function inheritanceRuleErrors(
         errors.push(
             `relationship '${rel.name}' in model '${model.name}' (${
                 document}) connects '${end}', which is ${why}; a ` +
-            `relationship may connect only concrete leaf entities.`);
+            `relationship may connect only concrete leaf ${
+                entitiesWord(model)}.`);
       }
     }
   }
@@ -1881,7 +1892,7 @@ function inheritanceRuleErrors(
       errors.push(
           `metric '${metric.name}' in model '${model.name}' (${
               document}) belongs to '${owner}', which is ${why}; a metric ` +
-          `may belong only to a concrete leaf entity.`);
+          `may belong only to a concrete leaf ${word}.`);
     }
   }
   return errors;
@@ -1933,13 +1944,13 @@ function validateColumnsAndRelationships(
     model: SemanticModel, document: string): string[] {
   const errors: string[] = [];
   const entityNames = new Set((model.entities ?? []).map(e => e.name));
-  const word = entityWord(model.version);
+  const word = entityWord(model);
   // The first relationship from each entity to each other entity.
   const firstFrom = new Map<string, string>();
 
   for (const entity of model.entities ?? []) {
     if (entity.abstract) continue;
-    const owner = `entity '${entity.name}'`;
+    const owner = `${word} '${entity.name}'`;
     for (const col of entity.keys) {
       if (!isColumnName(col)) {
         errors.push(invalidColumnNameError(
@@ -1972,12 +1983,12 @@ function validateColumnsAndRelationships(
     if (from === to) {
       errors.push(
           `${at} runs from '${from}' to itself; a relationship joins two ` +
-          `different entities.`);
+          `different ${entitiesWord(model)}.`);
     } else if (back !== undefined) {
       errors.push(
           `${at} runs from '${from}' to '${to}', and relationship '${back}' ` +
-          `runs the other way; keep the relationships between two entities ` +
-          `in one direction.`);
+          `runs the other way; keep the relationships between two ${
+              entitiesWord(model)} in one direction.`);
     }
     if (!firstFrom.has(`${from}\0${to}`)) {
       firstFrom.set(`${from}\0${to}`, rel.name);
@@ -2453,6 +2464,8 @@ export async function validateBigQueryDataSources(
     document: string;
     model: string;
     entity: string;
+    // What the model calls an entity, as entityWord gives it.
+    word: ReturnType<typeof entityWord>;
   }
   >();
   for (const {document, model} of models) {
@@ -2468,13 +2481,14 @@ export async function validateBigQueryDataSources(
           document,
           model: model.name,
           entity: entity.name,
+          word: entityWord(model),
         });
       }
     }
   }
 
   const errors: string[] = [];
-  for (const {project, ref, document, model, entity} of refs.values()) {
+  for (const {project, ref, document, model, entity, word} of refs.values()) {
     const sql = `SELECT 1 FROM \`${ref}\` WHERE FALSE`;
     const res = await bq.query(project, sql, graph?.location, true);
     if (res.status === 200) continue;
@@ -2483,11 +2497,11 @@ export async function validateBigQueryDataSources(
       const found = anywhere.result?.jobReference?.location;
       if (found && found !== graph.location) {
         errors.push(
-            `${graph.at} targets a BigQuery graph in dataset ` +
+            `${graph.at} targets a BigQuery graph in BigQuery dataset ` +
             `'${graph.dataset}', which is in location '${graph.location}', ` +
-            `but entity '${entity}' reads table '${ref}', which is in ` +
+            `but ${word} '${entity}' reads table '${ref}', which is in ` +
             `location '${found}'. A property graph can use only tables in ` +
-            `its dataset's location.`);
+            `its BigQuery dataset's location.`);
         continue;
       }
     }
@@ -2499,10 +2513,10 @@ export async function validateBigQueryDataSources(
         'is not accessible (permission denied)' :
         `could not be verified (${msg})`;
     errors.push(
-        `entity '${entity}' in model '${model}' (${document}) references ` +
+        `${word} '${entity}' in model '${model}' (${document}) references ` +
         `BigQuery table '${ref}', which ${
             why}; the model cannot be deployed. ` +
-        `Create the table or grant access to it, or fix the entity's source.`);
+        `Create the table or grant access to it, or fix the ${word}'s source.`);
   }
   return errors;
 }
@@ -2618,8 +2632,9 @@ export async function validateSpannerGraph(
       target.project, target.instance, target.database);
   const session = opened.result?.name;
   if (!session) return [failed('open a session on', opened)];
+  const word = entityWord(model);
   const label = (e: GraphElement) => e.kind === 'node' ?
-      `the node table of entity '${e.name}'` :
+      `the node table of ${word} '${e.name}'` :
       `the edge table of relationship '${e.name}'`;
   const errors: string[] = [];
   try {
@@ -2727,8 +2742,8 @@ export async function validateSpannerGraph(
         const own = planned.get(node);
         const refTypes = own && columns.every(c => own.has(c)) ? own :
             await plan(
-                `the columns relationship '${e.name}' references in entity '${
-                    entity}'`,
+                `the columns relationship '${e.name}' references in ${
+                    word} '${entity}'`,
                 node.table, columns);
         columns.forEach((ref, i) => {
           const from = types.get(joined[i]);
@@ -2739,7 +2754,7 @@ export async function validateSpannerGraph(
           errors.push(
               `${at}: relationship '${e.name}' joins column ${joined[i]} of ` +
               `table ${e.table}, of type ${spannerTypeName(from)}, to column ${
-                  ref} of entity '${entity}', of type ${
+                  ref} of ${word} '${entity}', of type ${
                   spannerTypeName(to)}; Spanner needs each join column to ` +
               `have the type of the column it references. Join on columns ` +
               `of one type.`);

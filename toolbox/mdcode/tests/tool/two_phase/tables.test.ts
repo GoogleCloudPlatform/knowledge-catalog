@@ -164,11 +164,11 @@ scenarios('each deployment\'s tables are in the database it deploys to', [
     services: TWO_LOCATIONS,
     code: 1,
     errors: [err(
-        "[commerce] deployment 'g' targets a BigQuery graph in dataset " +
-        "'test-project.d', which is in location 'us-central1', but entity " +
-        "'Customer' reads table 'test-project.eu.customer', which is in " +
-        "location 'europe-west1'. A property graph can use only tables in " +
-        "its dataset's location.")],
+        "[commerce] deployment 'g' targets a BigQuery graph in BigQuery " +
+        "dataset 'test-project.d', which is in location 'us-central1', but " +
+        "entity 'Customer' reads table 'test-project.eu.customer', which is " +
+        "in location 'europe-west1'. A property graph can use only tables " +
+        "in its BigQuery dataset's location.")],
     nothingWritten: true,
     check: r => expect(r.fake.query.mock.calls.map(c => c[2] ?? null))
                     .toEqual(['us-central1', null]),

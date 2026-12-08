@@ -729,7 +729,7 @@ describe('metrics infer their referenced entities from the expression', () => {
       }],
     });
     expect(models[0].metrics[0].entity).toBeUndefined();
-    expect(warnings.some(w => w.includes('references no known entity'))).toBe(false);
+    expect(warnings.some(w => w.includes('references no known dataset'))).toBe(false);
   });
 
   test('a metric referencing no known entity warns', () => {
@@ -740,7 +740,7 @@ describe('metrics infer their referenced entities from the expression', () => {
         metrics: [{ name: 'weird', expression: expr('SUM(unknown.x)') }],
       }],
     });
-    expect(warnings.some(w => w.includes('references no known entity'))).toBe(true);
+    expect(warnings.some(w => w.includes('references no known dataset'))).toBe(true);
   });
 
   test('a qualifier inside a string literal is not counted as a reference', () => {
@@ -773,7 +773,7 @@ describe('metrics infer their referenced entities from the expression', () => {
       }],
     });
     expect(models[0].metrics[0].entity).toBe('orders');
-    expect(warnings.some(w => w.includes('references no known entity'))).toBe(false);
+    expect(warnings.some(w => w.includes('references no known dataset'))).toBe(false);
   });
 });
 
@@ -1898,7 +1898,7 @@ describe('metric entity anchor', () => {
       .toThrow(/'entity' is a '0.2.0.dev0\/google' extension/);
     // A metric reads fields, never columns.
     expect(() => load(VANILLA, countStar({ entity: 'orders' })))
-      .toThrow(/takes its entity from the fields it reads/);
+      .toThrow(/takes its dataset from the fields it reads/);
   });
   test('without an anchor the entity is inferred, and authoredEntity is unset', () => {
     for (const v of FLAVORS) {
@@ -1997,7 +1997,7 @@ semantic_model:
 
     const vanillaUnparseable = load(VANILLA, fullModel('metric', { expression: expr('SUM(orders.id') }));
     expect(vanillaUnparseable.warnings).toContain(
-        "metric 'order_count': expression could not be parsed; entity inference was " +
+        "metric 'order_count': expression could not be parsed; dataset inference was " +
         "skipped (set 'entity' in a GOOGLE custom_extensions block on the metric, " +
         "or use version '0.2.0.dev0/google' and set 'entity' on the metric, or " +
         "backtick-quote a reserved qualifier, such as `Date`.amount)");
@@ -2223,7 +2223,7 @@ describe('vanilla: GOOGLE blocks are read into the model', () => {
     }));
     expect(models[0].metrics[0].authoredEntity).toBe('orders');
     expect(models[0].metrics[0].entity).toBe('orders');
-    expect(warnings.some(w => w.includes('references no known entity'))).toBe(false);
+    expect(warnings.some(w => w.includes('references no known dataset'))).toBe(false);
   });
 
   test("the native anchor error offers the GOOGLE block", () => {
@@ -2295,11 +2295,11 @@ describe('vanilla: GOOGLE blocks are read into the model', () => {
     }
     // An inherited field is checked on the entity that extends its parent in a
     // block, as it is with a native extends.
-    for (const version of [VANILLA, GOOGLE]) {
+    for (const [version, word] of [[VANILLA, 'dataset'], [GOOGLE, 'entity']] as const) {
       const m = retail(version);
       m.datasets[2].fields[0].expression = expr('base_order.orders.');
       expect(() => load(version, m)).toThrow(
-        "model 'm': entity 'orders' inherits field 'placed_at': read on 'orders', the BIGQUERY entry of " +
+        `model 'm': ${word} 'orders' inherits field 'placed_at': read on 'orders', the BIGQUERY entry of ` +
         "'expression' is only the qualifier 'orders.'; write the field's SQL");
     }
     // A metric anchored in its block still needs SQL.
@@ -2321,7 +2321,11 @@ describe('vanilla: GOOGLE blocks are read into the model', () => {
     expect(vanilla.profiles).toEqual(files);
     const checks = (m: any, specs: any[]) =>
       [...specs.map(p => validateProfileCompleteness(m, p)), validateProfileConsistency(m, specs)];
-    expect(checks(vanilla, vanilla.profiles!)).toEqual(checks(google_, files));
+    // The two flavors give the same messages, each in its own word for an
+    // entity.
+    const inVanillaWords = (checked: unknown) =>
+      JSON.parse(JSON.stringify(checked).replaceAll("entity '", "dataset '"));
+    expect(checks(vanilla, vanilla.profiles!)).toEqual(inVanillaWords(checks(google_, files)));
     expect(validateProfileCompleteness(vanilla, vanilla.profiles![0])).toEqual([]);
     expect(validateProfileCompleteness(vanilla, vanilla.profiles![1])).not.toEqual([]);
   });
@@ -4082,7 +4086,7 @@ describe('names are checked on load', () => {
   test('a vanilla document is held to the same patterns', () => {
     const vanilla = doc({ entity: 'my-entity' }) as any;
     delete vanilla.deployments;
-    expect(() => load(VANILLA, vanilla)).toThrow("Entity name 'my-entity' is not valid");
+    expect(() => load(VANILLA, vanilla)).toThrow("Dataset name 'my-entity' is not valid");
   });
 
   test('exact and case-only duplicates give their own messages across datasets, fields, metrics, relationships and deployments', () => {

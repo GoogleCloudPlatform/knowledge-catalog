@@ -882,7 +882,7 @@ describe('dual-version model serialization', () => {
         expect(doc.datasets[0].source).toBeUndefined();
         expect(doc.datasets[1].extends).toBeUndefined();
         expect(doc.relationships[0].description).toBeUndefined();
-        expect(warnings.some(w => w.includes('entity \'base\' has no source')))
+        expect(warnings.some(w => w.includes('dataset \'base\' has no source')))
             .toBe(true);
       });
 
@@ -1023,8 +1023,8 @@ describe('dual-version model serialization', () => {
     const {warnings} = serializeModel(model);
 
     expect(warnings).toEqual([
-      `entity 'base' has no source; the serialized document will not reload until a source is set`,
-      `entity 'base': 'abstract' has no representation under '0.2.0.dev0' and is not serialized`,
+      `dataset 'base' has no source; the serialized document will not reload until a source is set`,
+      `dataset 'base': 'abstract' has no representation under '0.2.0.dev0' and is not serialized`,
     ]);
   });
 
@@ -1042,7 +1042,7 @@ describe('dual-version model serialization', () => {
         const {warnings} = serializeModel(model, {logical: true});
 
         expect(warnings).toEqual([
-          `entity 'orders' has no source; the serialized document will not reload until a source is set`,
+          `dataset 'orders' has no source; the serialized document will not reload until a source is set`,
           `field 'id': no expression; a '0.2.0.dev0' document requires one per field and will not load until it is set.`,
         ]);
       });
@@ -1690,7 +1690,7 @@ describe('serializeModelFiles and profile sidecar files', () => {
         const {yaml: out, warnings} = serializeModel(model);
 
         expect(warnings).toEqual([
-          `entity 'vip_orders': 1 GOOGLE custom_extension(s) are not serialized under '0.2.0.dev0'; its GOOGLE block is written from its own fields`,
+          `dataset 'vip_orders': 1 GOOGLE custom_extension(s) are not serialized under '0.2.0.dev0'; its GOOGLE block is written from its own fields`,
           `model 'retail': 2 GOOGLE custom_extension(s) are not serialized under '0.2.0.dev0'; its GOOGLE block is written from its own fields`,
         ]);
         const [reloaded] = loadModels(out).models;
