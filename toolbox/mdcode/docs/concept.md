@@ -314,6 +314,48 @@ glossaries). Syntax is provided to streamline these references.
     dataplex-types.global.bigquery-table.
 * Use project IDs, not project numbers when generating metadata.
 
+### Entry Group Metadata - context-set.yaml / entrygroup.yaml
+
+A scope backed by an entry group (`entryGroup`, `kb`, `semantic-model` or
+`context-set`) keeps the entry group's own properties, its display name and
+description, in a metadata file beside catalog.yaml, in every layout. The file
+is named after the scope: `context-set.yaml` for a `context-set` scope, and
+`entrygroup.yaml` for the others. A `bq-dataset` scope has no entry group and
+takes no metadata file.
+
+catalog.yaml holds the workspace's configuration; the metadata file holds what
+is published about the entry group. In a context-set workspace, which holds a
+semantic model and an OKF bundle, both share the one file.
+
+**entrygroup.yaml** (or **context-set.yaml**)
+```
+# Optional keys; the file takes no others.
+displayName: Sales
+# Write several lines with `>-`, which joins them with spaces, or `|-`, which
+# keeps the line breaks; `|` adds a trailing newline that push sends.
+description: >-
+  Orders, customers and revenue
+  for the sales team.
+```
+
+* `kcmd pull` sets both keys from the entry group, keeping the file's comments,
+  and removes a key the entry group leaves unset. It creates the file when the
+  entry group has a value to put in it.
+* `kcmd push` writes only the keys that differ from the entry group, as its last
+  step, so the last write wins. Under `--validate-only` it reports the change
+  instead.
+* An absent key, a key with no value, or an absent file is not managed.
+  `description: ""` clears the description, and a pull keeps an empty value
+  while the entry group sets none.
+* The description holds at most 1,024 characters and the display name 256; push
+  fails before any write when a value is longer.
+* A key the file does not take, or a metadata file under the other scope's
+  name, stops pull and push with an error, rather than being ignored.
+* Re-running `kcmd init` for another scope removes the metadata file, which
+  held the old entry group's values, and says so; a pull sets it for a new
+  scope backed by an entry group. Re-running it for the same scope keeps the
+  file.
+
 ### Entry File Names
 
 The name of the file is used to identify the Entry uniquely. The following rules

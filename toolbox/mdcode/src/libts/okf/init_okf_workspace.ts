@@ -12,9 +12,10 @@ import * as path from 'node:path';
 import * as yaml from 'yaml';
 
 import * as gcp from '../gcp';
+import {contextSetOf, loadMetadataFile, pullWorkspaceMetadata, removeReplacedMetadataFiles} from '../context_set';
 import * as dataplex from '../gcp/dataplex';
 import {BUNDLE_DIR} from '../layouts/okf';
-import {CatalogManifest, writeWorkspaceLayout} from '../manifest';
+import {CatalogManifest, sameScope, scopeInManifest, writeWorkspaceLayout} from '../manifest';
 import {CatalogSnapshot} from '../snapshot';
 import {CatalogSync} from '../sync';
 
@@ -22,14 +23,6 @@ import {CatalogSync} from '../sync';
 export interface InitOkfWorkspaceOptions {
   /** Pull the context set straight after scaffolding. */
   pull?: boolean;
-}
-
-function scopeOf(text: string): string | undefined {
-  try {
-    return JSON.stringify(yaml.parse(text)?.scope);
-  } catch {
-    return undefined;
-  }
 }
 
 /**
@@ -63,12 +56,15 @@ export async function initOkfWorkspace(
     yaml.stringify({scope: `${scopeType}.${scopeName}`, layout: 'okf'}),
     'utf8',
   );
-  const scope = scopeOf(fs.readFileSync('catalog.yaml', 'utf8'));
-  if (prior !== undefined && scope !== undefined && scopeOf(prior) === scope) {
+  const priorScope = scopeInManifest(prior);
+  const scope = scopeInManifest(fs.readFileSync('catalog.yaml', 'utf8'));
+  if (prior !== undefined && sameScope(priorScope, scope)) {
     fs.writeFileSync('catalog.yaml', prior);
     writeWorkspaceLayout('catalog.yaml', 'okf');
   }
   console.log(fs.readFileSync('catalog.yaml', 'utf8').trimEnd());
+  const replaced = removeReplacedMetadataFiles('.', priorScope, scope);
+  for (const note of replaced) console.log(note);
 
   const remoteExists = (manifest as any).okfRemoteExists === true;
   const shouldPull =
@@ -76,12 +72,30 @@ export async function initOkfWorkspace(
     (remoteExists && options.pull === undefined);
 
   if (shouldPull) {
+    // The metadata file is read before the bundle is pulled, so a file pull
+    // cannot update stops init before it writes anything more.
+    const metadata = loadMetadataFile('.', scopeType);
+    if (metadata.error) {
+      console.error(`Error: ${metadata.error}`);
+      return 1;
+    }
+    const catalog = new dataplex.CatalogClient(ctx);
     const snapshot = await CatalogSnapshot.fromPath('.', ctx);
-    const sync = new CatalogSync(new dataplex.CatalogClient(ctx), snapshot);
+    const sync = new CatalogSync(catalog, snapshot);
     const result = await sync.pull({dryRun: false});
     if (!result.success) {
       if (result.details) console.error(`Error: ${result.details}`);
       return 1;
+    }
+    // The display name and description, as `kcmd pull` sets them.
+    const ref = contextSetOf(manifest.source);
+    if (metadata.file && ref) {
+      const pulled = await pullWorkspaceMetadata(catalog, ref, metadata.file);
+      if (pulled.error) {
+        console.error(`Error: ${pulled.error}`);
+        return 1;
+      }
+      if (pulled.report) console.log(pulled.report);
     }
   } else {
     console.log(
