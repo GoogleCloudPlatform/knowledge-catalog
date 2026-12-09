@@ -58,6 +58,13 @@ class RegionConfig:
 
 
 _MODELS: dict[str, ModelSpec] = {
+    "MiniMax-M4": ModelSpec(
+        model_id="MiniMax-M4",
+        context_window=1_000_000,
+        pricing=Pricing(input=0.8, output=3.1, cache_read=0.05),
+        input_modalities=("text", "image", "video"),
+        thinking=("adaptive",),
+    ),
     "MiniMax-M3": ModelSpec(
         model_id="MiniMax-M3",
         context_window=1_000_000,

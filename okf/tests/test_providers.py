@@ -5,13 +5,13 @@ import pytest
 from reference_agent import providers
 
 
-def test_known_models_are_the_two_current_ids():
-    assert providers.known_models() == ("MiniMax-M3", "MiniMax-M2.7")
+def test_known_models_include_current_and_existing_ids():
+    assert providers.known_models() == ("MiniMax-M4", "MiniMax-M3", "MiniMax-M2.7")
 
 
 @pytest.mark.parametrize(
     "name",
-    ["MiniMax-M3", "minimax-m3", "  MiniMax-M2.7  ", "MINIMAX-M2.7"],
+    ["MiniMax-M4", "minimax-m4", "MiniMax-M3", "minimax-m3", "  MiniMax-M2.7  ", "MINIMAX-M2.7"],
 )
 def test_is_minimax_model_matches_case_insensitively(name):
     assert providers.is_minimax_model(name)
@@ -26,6 +26,14 @@ def test_canonical_id_normalizes_case_and_whitespace():
     assert providers.canonical_model_id(" minimax-m3 ") == "MiniMax-M3"
     with pytest.raises(ValueError):
         providers.canonical_model_id("gemini-flash-latest")
+
+
+def test_m4_uses_the_minimax_chat_route():
+    spec = providers.get_model_spec("minimax-m4")
+    assert providers.litellm_model_name("minimax-m4") == "openai/MiniMax-M4"
+    assert spec.context_window == 1_000_000
+    assert spec.thinking == ("adaptive",)
+    assert spec.pricing == providers.Pricing(input=0.80, output=3.10, cache_read=0.05)
 
 
 def test_m3_spec_matches_registry():
