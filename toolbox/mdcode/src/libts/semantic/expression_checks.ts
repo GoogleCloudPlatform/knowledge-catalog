@@ -3,7 +3,7 @@
 import {Entity, expressionForDialect, Field, Metric, SemanticModel} from './ir';
 import {entitiesWord, entityWord, flavorOf, googleVersionOf, inheritedNoSqlProblems, messageVersion, noSqlProblemOf, noSqlReason, writtenSource} from './loader';
 import {declaredName, fieldCaseErrors, NameLookup, qualifierCaseError} from './names';
-import {declaredConceptFields, resolveInheritance} from './resolve_inheritance';
+import {declaredConceptFields, declaredFieldNames, EntityFieldNames, resolveInheritance} from './resolve_inheritance';
 import {boundDeclaration, DialectLoad, expressionSources, fieldsOnTables, firstEntityPerDatabase, noTextFor, possibleDialects, sourcesDialect, textsFor} from './resolve_profiles';
 import {columnsForSource, columnsWithoutDialect, entitiesReached, fieldsNamed, fieldsReadOn, holdsSubquery, measureEntities, selfReferenceMessage} from './sql_expr_utils';
 import {hashStartsComment} from './sql_identifiers';
@@ -22,7 +22,7 @@ export interface ExpressionProblem {
 // What `build` returns, or nothing when the model's inheritance does not
 // resolve.
 //
-// `declaredFields` and `declaredConcepts` both resolve inheritance, and
+// `resolvableFieldNames` and `declaredConcepts` both resolve inheritance, and
 // resolving THROWS on an `extends` naming an entity the model does not declare,
 // on a cycle, and on an ambiguously inherited field, rather than reporting it.
 // The loader accepts such a model, a
@@ -42,24 +42,29 @@ export function ifResolvable<T>(build: () => T): T|undefined {
   }
 }
 
-// Every field each entity has, inherited and profile-excluded ones included so
-// an unpruned check before `pruneUnavailable` does not report a profile-excluded
-// inherited field as undeclared. Inheritance is resolved through the same pass
-// the graph legs use rather than by walking `extends` here, so the two can
-// never disagree about what a subtype has. The pass clones, so it is skipped
-// for a model that declares no inheritance.
-export function declaredFields(model: SemanticModel): Map<string, Set<string>> {
-  const inherits = (model.entities ?? []).some(e => e.extends?.length);
-  const entities =
-      (inherits ? resolveInheritance(model).model : model).entities ?? [];
-  return new Map(entities.map(
-      e => [
-        e.name,
-        new Set([
-          ...(e.fields ?? []).map(f => f.name),
-          ...(e.excludedFields ?? []),
-        ]),
-      ]));
+// Each entity's field names (see declaredFieldNames), then each name in its
+// `excludedFields` not listed yet, or nothing when the model's inheritance
+// does not resolve. The added names list a leaf's own field that
+// pruneUnavailable took off, so the expression checks do not report it as
+// undeclared. Resolving clones, so a model that declares no inheritance is not
+// resolved.
+export function resolvableFieldNames(model: SemanticModel):
+    ReadonlyMap<string, EntityFieldNames>|undefined {
+  return ifResolvable(() => {
+    const entities = model.entities ?? [];
+    if (entities.some(e => e.extends?.length)) resolveInheritance(model);
+    const excluded =
+        new Map(entities.map(e => [e.name, e.excludedFields ?? []]));
+    return new Map([...declaredFieldNames(model)].map(([name, fields]) => {
+      const added = excluded.get(name)!;
+      return [
+        name,
+        added.length ?
+            {...fields, names: new NameLookup([...fields.names, ...added])} :
+            fields,
+      ];
+    }));
+  });
 }
 
 // Push's checks of the SQL of each field and metric of `model`, written in
@@ -118,7 +123,7 @@ export function expressionProblems(
   const errors: ExpressionProblem[] = [];
   const word = entityWord(model);
   errors.push(...fieldNoSqlProblems(model, document));
-  const fieldsByEntity = ifResolvable(() => declaredFields(model));
+  const fieldsByEntity = resolvableFieldNames(model);
   if (!fieldsByEntity) {
     for (const metric of model.metrics ?? []) {
       const noSql = metricNoSqlError(metric, model, document);
@@ -127,11 +132,11 @@ export function expressionProblems(
     return errors;
   }
   const entityNames = [...fieldsByEntity.keys()];
-  // The names each reference is matched against (see declaredName), read once
-  // for the run: the entity names, and the field names of each entity.
+  // The entity names each reference is matched against (see declaredName),
+  // read once for the run. resolvableFieldNames gives each entity's field
+  // names and the names a profile excludes on it, already read into a
+  // NameLookup. It gives nothing when the hierarchy does not resolve.
   const entityLookup = new NameLookup(entityNames);
-  const fieldLookups = new Map(
-      [...fieldsByEntity].map(([e, names]) => [e, new NameLookup(names)]));
   const sourcesRead = sourcesDialect(model);
   const dialectless = sourcesRead === null && !!load.readWithoutDialect;
   const impliedDialect = dialectless ? undefined : sourcesRead;
@@ -178,7 +183,7 @@ export function expressionProblems(
 
   for (const entity of model.entities ?? []) {
     const others = entityNames.filter(n => n !== entity.name);
-    const knownFields = fieldLookups.get(entity.name)!;
+    const knownFields = fieldsByEntity.get(entity.name)!.names;
     for (const field of entity.fields ?? []) {
       const item = {entity: entity.name, field: field.name};
       // A text with no SQL has nothing to read, so it gets no warning.
@@ -208,7 +213,8 @@ export function expressionProblems(
                 document})`, queried, word) + '.'});
       }
       for (const other of others) {
-        const refs = fieldsReadOn(allColumns, other, fieldLookups.get(other));
+        const refs =
+            fieldsReadOn(allColumns, other, fieldsByEntity.get(other)?.names);
         if (refs.length) {
           errors.push({item, problem:
               `field '${entity.name}.${field.name}' in model '${
@@ -277,7 +283,8 @@ export function expressionProblems(
       if (on === undefined ?
               anchor !== undefined &&
                   declaredName(
-                      written, quoted, fieldLookups.get(anchor) ?? []) !==
+                      written, quoted,
+                      fieldsByEntity.get(anchor)?.names ?? []) !==
                       undefined :
               entityOfMetric.get(name) !== on) {
         return false;
@@ -373,7 +380,7 @@ export function expressionProblems(
 
     if (!fieldsPruned) {
       for (const entityName of reached) {
-        const knownFields = fieldLookups.get(entityName)!;
+        const knownFields = fieldsByEntity.get(entityName)!.names;
         for (const ref of fieldsReadOn(allColumns, entityName, knownFields)) {
           if (knownFields.has(ref)) continue;
           // Each way the text quotes the name where it names no field. A
@@ -661,9 +668,10 @@ function metricNoSqlError(
 // inherited field of `owner`, or undefined.
 function metricFieldCollisionError(
     metric: Metric, owner: string|undefined,
-    fieldsByEntity: Map<string, Set<string>>, model: SemanticModel,
-    document: string): string|undefined {
-  const fields = owner === undefined ? undefined : fieldsByEntity.get(owner);
+    fieldsByEntity: ReadonlyMap<string, EntityFieldNames>,
+    model: SemanticModel, document: string): string|undefined {
+  const fields =
+      owner === undefined ? undefined : fieldsByEntity.get(owner)?.names;
   if (!fields) return undefined;
   const lower = metric.name.toLowerCase();
   const match = [...fields].find(f => f.toLowerCase() === lower);

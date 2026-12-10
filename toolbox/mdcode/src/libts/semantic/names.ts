@@ -104,8 +104,8 @@ export function lowerAscii(text: string): string {
 // the field names of one entity, read once so that declaredName finds a name
 // in constant time. It holds its own copy, so a later change to the names it
 // was built from does not reach it: build it where the names are read, and
-// again after they change.
-export class NameLookup {
+// again after they change. It lists its names in the order given, each once.
+export class NameLookup implements Iterable<string> {
   private readonly exact: ReadonlySet<string>;
   // Each name by its spelling in ASCII lower case. Of two names equal ignoring
   // case, the first is kept.
@@ -126,6 +126,16 @@ export class NameLookup {
   // Whether `name` is one of the names, in its own case.
   has(name: string): boolean {
     return this.exact.has(name);
+  }
+
+  // How many names it holds.
+  get size(): number {
+    return this.exact.size;
+  }
+
+  // Each name, in the order given.
+  [Symbol.iterator](): Iterator<string> {
+    return this.exact[Symbol.iterator]();
   }
 }
 

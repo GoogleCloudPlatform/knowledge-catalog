@@ -19,14 +19,14 @@ import {boundTable} from './binding';
 import {deployBigQuery, DeployResult, googleDeploymentTargets} from './deploy_bigquery';
 import {deploySpanner} from './deploy_spanner';
 import {alloyDbTargets, ResolvedDeployment, resolveModelDeployments, SpannerGraphTarget, spannerGraphTargets, tablesOutsideTarget} from './deployment_target';
-import {declaredFields, expressionProblems, ifResolvable, inlineDialectProblems, placementProblems} from './expression_checks';
+import {expressionProblems, ifResolvable, inlineDialectProblems, placementProblems, resolvableFieldNames} from './expression_checks';
 import {GraphElement} from './graph_ddl';
 import {Action, ActionParameter, Constraint, coversKey, DATA_TYPES, Entity, Executor, expressionForDialect, Field, FIELD_DEFINITION_KEYS, isFieldBound, matchesKey, Metric, ProfileSpec, SemanticModel, SQL_EXECUTOR_VERBS} from './ir';
 import {databaseOf, entitiesWord, entityWord, HALF_BOUND_JOIN_PROBLEM, joinLengthProblem, listed, LoadedModel, plural, SemanticModelError, undefinedEndpointProblem} from './loader';
 import {MAX_BIGQUERY_DESCRIPTION, MAX_BIGQUERY_EXTENSION_VALUE, MAX_BIGQUERY_SYNONYM_COUNT, MAX_BIGQUERY_SYNONYM_LENGTH, MAX_ENTRY_DESCRIPTION, NameKind, nameProblem} from './names';
 import {bindScalar, followedBy, storeCodeFor, storeMessage} from './parameters';
-import {DeclaredConcept, declaredConceptFields, InheritanceError, resolveInheritance} from './resolve_inheritance';
-import {appliedProfileWarnings, applyProfile, AvailabilityReport, columnBinding, DeclaredProfiles, DEFAULT_PROFILE, DialectLoad, importHint, inheritanceErrorOf, inheritedNamesOf, loadProfileFile, LocalCheckError, namedProfileErrors, ProfileFiles, pruneUnavailable, reservedProfileNameError, resolvedEntities, sourcesDialect, transpileAdvice, TranspileOutcomes, undeclaredProfileError} from './resolve_profiles';
+import {DeclaredConcept, declaredConceptFields, declaredFieldNames, EntityFieldNames, InheritanceError, resolveInheritance} from './resolve_inheritance';
+import {appliedProfileWarnings, applyProfile, AvailabilityReport, columnBinding, DeclaredProfiles, DEFAULT_PROFILE, DialectLoad, importHint, inheritanceErrorOf, loadProfileFile, LocalCheckError, namedProfileErrors, ProfileFiles, pruneUnavailable, reservedProfileNameError, resolvedEntities, sourcesDialect, transpileAdvice, TranspileOutcomes, undeclaredProfileError} from './resolve_profiles';
 import {generateSpannerPropertyGraph} from './spanner';
 import {columnsForSource, isColumnName, measureAggregates, measureEntities, projectlessFunction, standInQualified, unusedName} from './sql_expr_utils';
 import {boundParameter, hashStartsComment, leadingDmlVerb, referencedParameters, SQL_CODE_DIALECTS} from './sql_identifiers';
@@ -414,8 +414,9 @@ export function validateInheritedColumns(
   const dialect = sourcesDialect(model);
   const word = entityWord(model);
   const errors: string[] = [];
+  const fieldNames = declaredFieldNames(model);
   for (const e of entities.filter(e => !e.abstract && e.dataSource)) {
-    for (const f of inheritedNamesOf(model, e.name)) {
+    for (const f of fieldNames.get(e.name)!.inherited) {
       const read = !e.fields.some(x => x.name === f) &&
           columnBinding(model, e.name, f, dialect);
       if (!read) continue;
@@ -1585,9 +1586,10 @@ function parameterTypeErrors(
 // not the document the author wrote. Its field lists have moved twice:
 //   - Inheritance is still AS DECLARED. `extends` is flattened by the graph
 //     legs, which run after this gate, so a subtype's `fields` here omit every
-//     field it inherits. Looking the field up on the resolved model fixes that.
+//     field it inherits. Looking the field up among the names it declares or
+//     inherits (see resolvableFieldNames) fixes that.
 //   - A profile push has already pruned unbound fields (`fieldsPruned`). The
-//     author's field is gone from the model, and resolving does not bring it
+//     author's field is gone from the model, and the names do not bring it
 //     back, so the field check stands down. A constraint reaches no graph in
 //     any case, and failing a push over a field this profile does not bind
 //     would refuse a deploy for no reason.
@@ -1596,8 +1598,7 @@ function validateConstraints(
   const errors: string[] = [];
   const constraints = model.constraints ?? [];
   if (!constraints.length) return errors;
-  const fieldsByEntity =
-      fieldsPruned ? undefined : ifResolvable(() => declaredFields(model));
+  const fieldsByEntity = fieldsPruned ? undefined : resolvableFieldNames(model);
   // Names the model declares that are not fields of any one entity, which a
   // token's tail may legitimately carry. See unknownFieldRefs.
   const nonFieldNames = new Set([
@@ -1634,7 +1635,7 @@ function validateConstraints(
 // is the whole of the static checking a rule settled by reading can get.
 function judgedConstraintErrors(
     c: Constraint, where: string,
-    fieldsByEntity: Map<string, Set<string>>|undefined,
+    fieldsByEntity: ReadonlyMap<string, EntityFieldNames>|undefined,
     nonFieldNames: Set<string>): string[] {
   const errors: string[] = [];
   // The two checks are independent, so an empty judgment does not skip the
@@ -1690,7 +1691,7 @@ function judgedConstraintErrors(
 // number cannot survive either, since no entity is named `30`.
 function unknownFieldRefs(
     judgment: string, where: string,
-    fieldsByEntity: Map<string, Set<string>>|undefined,
+    fieldsByEntity: ReadonlyMap<string, EntityFieldNames>|undefined,
     nonFieldNames: Set<string>): string[] {
   if (!fieldsByEntity) return [];
   const errors: string[] = [];
@@ -1708,7 +1709,7 @@ function unknownFieldRefs(
     if (/^\.\w/.test(after) || (m.index > 0 && judgment[m.index - 1] === '.')) {
       continue;
     }
-    const fields = fieldsByEntity.get(entity);
+    const fields = fieldsByEntity.get(entity)?.names;
     if (!fields || !fields.size || fields.has(field)) continue;
     // The tail names something the model declares that is not a field of the
     // head: another entity, a relationship, or a metric. `Customer.Order` and
@@ -1815,10 +1816,9 @@ function inheritanceRuleErrors(
         new Map(resolved.map(e => [e.name, e.extends ?? []]));
     const ownNames = new Map(
         entities.map(e => [e.name, new Set(e.fields.map(f => f.name))]));
+    const fieldNames = declaredFieldNames(model);
     for (const entity of entities) {
-      const inherited = new Set(
-          (ancestorsOf.get(entity.name) ?? [])
-              .flatMap(a => [...(ownNames.get(a) ?? [])]));
+      const inherited = fieldNames.get(entity.name)!.inherited;
       for (const field of entity.fields) {
         if (!inherited.has(field.name)) continue;
         const defined =

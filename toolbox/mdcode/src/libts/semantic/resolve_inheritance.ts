@@ -38,6 +38,7 @@
 
 import {Entity, Field, FIELD_BINDING_KEYS, FIELD_DEFINITION_KEYS, isFieldBound, SemanticModel} from './ir';
 import {article, entityWord} from './loader';
+import {NameLookup} from './names';
 import {requalified, sqlWithoutComments, withoutQualifier} from './sql_expr_utils';
 
 /**
@@ -118,6 +119,65 @@ export function declaredConceptFields(model: SemanticModel):
   return concepts;
 }
 
+// The field names of one entity, as declaredFieldNames gives them.
+export interface EntityFieldNames {
+  // Every field name the entity declares or inherits, read for declaredName:
+  // its own in declared order, then each ancestor's, nearest ancestor first.
+  names: NameLookup;
+  // The names it inherits, a name it redeclares included.
+  inherited: ReadonlySet<string>;
+}
+
+/**
+ * The field names of each entity of `model`, by entity name, in model order.
+ * They come from the `fields` lines of the entity and of each ancestor its
+ * `extends` reaches (see ancestorsOf). `excludedFields` adds nothing. A field
+ * a profile excludes keeps its line, so it is still listed. pruneUnavailable
+ * takes the line of a leaf's own excluded field off, so the pruned model does
+ * not list that name. Each name keeps its declared spelling, and declaredName
+ * matches a reference to it.
+ *
+ * Every entity has an entry, also when the hierarchy does not resolve. An
+ * `extends` entry that names no entity adds nothing. A cycle stops at the
+ * first entity it reaches again. A name that two ancestors declare is listed
+ * once. A check that needs the hierarchy to resolve tests that itself. This
+ * reads no SQL, so it needs no SQL parser.
+ */
+export function declaredFieldNames(model: SemanticModel):
+    Map<string, EntityFieldNames> {
+  const byName = new Map((model.entities ?? []).map(e => [e.name, e]));
+  return new Map([...byName.values()].map(e => {
+    const inherited = new Set(ancestorsOf(e.name, byName).flatMap(
+        a => (a.fields ?? []).map(f => f.name)));
+    const names =
+        new NameLookup([...(e.fields ?? []).map(f => f.name), ...inherited]);
+    return [e.name, {names, inherited}];
+  }));
+}
+
+/**
+ * Every ancestor that `entityName`'s `extends` reaches, each once, nearest
+ * first. An `extends` entry that names no entity is skipped. The walk does not
+ * return to an entity it has reached, so it ends on a cycle too. `byName` is
+ * the model's entities by name.
+ */
+export function ancestorsOf(
+    entityName: string, byName: ReadonlyMap<string, Entity>): Entity[] {
+  const ancestors: Entity[] = [];
+  const seen = new Set<string>([entityName]);
+  const queue = [...(byName.get(entityName)?.extends ?? [])];
+  while (queue.length) {
+    const name = queue.shift()!;
+    if (seen.has(name)) continue;
+    seen.add(name);
+    const ancestor = byName.get(name);
+    if (!ancestor) continue;
+    ancestors.push(ancestor);
+    queue.push(...(ancestor.extends ?? []));
+  }
+  return ancestors;
+}
+
 /**
  * Returns a clone of `model` with every entity's `extends` expanded to its full
  * transitive ancestor set and its `fields` flattened to include inherited
@@ -156,14 +216,14 @@ export function resolveInheritance(
 
   // Every entity's ancestors, nearest-first, computed once: the merge below
   // needs to know whether one declaring ancestor descends from another.
-  const ancestorsOf = new Map<string, string[]>();
+  const ancestorNames = new Map<string, string[]>();
   for (const e of entities) {
-    ancestorsOf.set(
+    ancestorNames.set(
         e.name, transitiveAncestors(e.name, byName, directParents, word));
   }
 
   for (const entity of entities) {
-    const ancestors = ancestorsOf.get(entity.name) ?? [];
+    const ancestors = ancestorNames.get(entity.name) ?? [];
 
     // Which ancestors declare each inherited field name, nearest-first. An
     // ancestor that redeclares a field it inherits and sets nothing on it
@@ -185,7 +245,7 @@ export function resolveInheritance(
                       word} must be unique ignoring case`);
         }
         if (setsNothing(f) &&
-            (ancestorsOf.get(anc) ?? [])
+            (ancestorNames.get(anc) ?? [])
                 .some(a => ownFields.get(a)?.some(g => g.name === f.name))) {
           continue;
         }
@@ -196,7 +256,7 @@ export function resolveInheritance(
       }
     }
     for (const [name, list] of declarers) {
-      requireOneChain(entity.name, name, list, ancestorsOf, word);
+      requireOneChain(entity.name, name, list, ancestorNames, word);
     }
 
     // Own fields first, then every inherited field, each merged down its
@@ -223,8 +283,8 @@ export function resolveInheritance(
       flattened.push(
           chain ? mergeBinding(
                       mergeChain(
-                          f.name, chain, ownFields, ancestorsOf, targetDialect,
-                          into),
+                          f.name, chain, ownFields, ancestorNames,
+                          targetDialect, into),
                       f) :
                   f);
     }
@@ -232,7 +292,7 @@ export function resolveInheritance(
       if (seenField.has(name)) continue;
       seenField.add(name);
       flattened.push(mergeChain(
-          name, chain, ownFields, ancestorsOf, targetDialect, into));
+          name, chain, ownFields, ancestorNames, targetDialect, into));
     }
     // A field the binding profile excludes on this entity is left off it.
     // Descendants read the snapshot of declared fields, so they still inherit
@@ -343,9 +403,9 @@ function mergeBinding(base: Field, over: Field): Field {
 // text read in `targetDialect`, and moved onto `into` when given.
 function mergeChain(
     name: string, chain: string[], ownFields: Map<string, Field[]>,
-    ancestorsOf: Map<string, string[]>, targetDialect?: string,
+    ancestorNames: Map<string, string[]>, targetDialect?: string,
     into?: string): Field {
-  const depth = (n: string) => (ancestorsOf.get(n) ?? []).length;
+  const depth = (n: string) => (ancestorNames.get(n) ?? []).length;
   let merged: Field|undefined;
   for (const anc of [...chain].sort((a, b) => depth(a) - depth(b))) {
     const own = (ownFields.get(anc) ?? []).find(f => f.name === name)!;
@@ -368,13 +428,13 @@ function setsNothing(field: Field): boolean {
 // ambiguous. `word` is what the error calls an entity.
 function requireOneChain(
     entity: string, field: string, declaring: string[],
-    ancestorsOf: Map<string, string[]>,
+    ancestorNames: Map<string, string[]>,
     word: ReturnType<typeof entityWord>): void {
   for (let i = 0; i < declaring.length; i++) {
     for (let j = i + 1; j < declaring.length; j++) {
       const a = declaring[i], b = declaring[j];
-      const related = (ancestorsOf.get(a) ?? []).includes(b) ||
-          (ancestorsOf.get(b) ?? []).includes(a);
+      const related = (ancestorNames.get(a) ?? []).includes(b) ||
+          (ancestorNames.get(b) ?? []).includes(a);
       if (!related) {
         throw new InheritanceError(
             'ambiguous-field',

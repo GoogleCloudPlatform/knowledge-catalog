@@ -26,7 +26,7 @@
 import {AiContext, Association, Entity, Field, isFieldBound, Metric, Relationship, SemanticModel, SqlDialect,} from './ir';
 import {entityWord} from './loader';
 import {NameLookup} from './names';
-import {resolveInheritance} from './resolve_inheritance';
+import {declaredFieldNames, resolveInheritance} from './resolve_inheritance';
 import {fieldsNamed, isColumnName, selfReferenceMessage, withSiblingsSpliced} from './sql_expr_utils';
 import {quoteColumnIfReserved, quoteIdentifier, quoteIfReserved} from './sql_identifiers';
 import {sqlExpressionTree} from './sql_parser';
@@ -324,13 +324,17 @@ export function generateGraphDdl(
   // binds. Each leaf reads the properties from its own binding: the engines
   // match a shared label by property name and type, not by column. The type is
   // that of each leaf's column, so the engine rejects a graph whose leaves bind
-  // one property to columns of different types.
+  // one property to columns of different types. The names are read from the
+  // model as given, before resolution, because resolution leaves off the
+  // fields a profile excludes on the entity itself, and an exclusion on an
+  // entity with no node table excludes nothing from the graph.
+  const fieldNames = declaredFieldNames(model);
   const ancestorProperties = new Map<string, string[]>();
   for (const name of labelled) {
     const leaves = validEntities.filter(e => e.extends?.includes(name));
     ancestorProperties.set(
         name,
-        declaredOrInherited(name, model, entityByName)
+        [...fieldNames.get(name)!.names]
             .filter(
                 field => leaves.every(
                     leaf => leaf.fields.some(
@@ -383,22 +387,6 @@ export function generateGraphDdl(
     warnings: dedupe(warnings),
     elements,
   };
-}
-
-// The names of the fields entity `name` declares or inherits: its own, then
-// each ancestor's, nearest first, as resolveInheritance orders them. They are
-// read from the model as declared, before resolution, because resolution
-// leaves off the fields a profile excludes on the entity itself, and an
-// exclusion on an entity with no node table excludes nothing from the graph.
-function declaredOrInherited(
-    name: string, declared: SemanticModel,
-    resolvedByName: ReadonlyMap<string, Entity>): string[] {
-  const own = new Map((declared.entities ?? []).map(e => [e.name, e.fields]));
-  const names = new Set<string>();
-  for (const e of [name, ...(resolvedByName.get(name)?.extends ?? [])]) {
-    for (const f of own.get(e) ?? []) names.add(f.name);
-  }
-  return [...names];
 }
 
 

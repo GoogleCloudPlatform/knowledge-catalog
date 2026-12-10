@@ -250,8 +250,8 @@ describe('validatePushRequirements gates constraints', () => {
   });
 
   test('an extends naming an undeclared entity does not throw', () => {
-    // declaredFields resolves inheritance, and that throws on an unknown
-    // parent. A validation gate reports; it does not stack-trace.
+    // resolvableFieldNames resolves inheritance, and that throws on an
+    // unknown parent. A validation gate reports; it does not stack-trace.
     const m = loaded([{
       name: 'C',
       judgment: 'The customer.balance must not go below zero.',

@@ -187,6 +187,38 @@ scenarios('push writes nothing when a check fails', [
           "an mcp executor whose 'tool' is missing or blank.")],
     }],
   },
+  {
+    name: 'a field that reads another entity\'s field a profile excludes gets one error, as the model file spells the field',
+    deployments: [{name: 'al', target: ALLOYDB, profile: 'prod'}],
+    entities: [{
+      name: 'orders', source: bqTable('orders'), primary_key: ['id'],
+      fields: ['id', 'discount', 'total'].map(name => ({name, expression: name})),
+    }, {
+      name: 'customers', source: bqTable('customers'), primary_key: ['cid'],
+      fields: [{name: 'cid', expression: 'cid'}, {name: 'label', expression: {
+        dialects: [{dialect: 'ANSI_SQL', expression: 'UPPER("orders".DISCOUNT)'}],
+      }}],
+    }],
+    profiles: {prod: {entities: {
+      orders: {
+        source: `${ALLOYDB}/schemas/public/tables/orders`, primary_key: ['id'],
+        fields: [{name: 'id', expression: 'id'}, {name: 'total', expression: 'total'}],
+        fields_exclude: ['discount'],
+      },
+      customers: {
+        source: `${ALLOYDB}/schemas/public/tables/customers`, primary_key: ['cid'],
+        fields: [{name: 'cid', expression: 'cid'}],
+      },
+    }}},
+    code: 1,
+    rejects: [
+      "field 'customers.label' in model 'commerce' (commerce, deployment 'al') " +
+      "references entity 'orders' ('orders.discount'); a field expression may " +
+      "only reference its own entity 'customers' or unqualified columns of its " +
+      'backing table.',
+    ],
+    nothingWritten: true,
+  },
   spannerAnswers('does not exist', 404, 'Database not found.'),
   spannerAnswers('answers 403', 403, DISABLED),
   spannerAnswers('is gone at the second read', 404, 'Not found', 'not found'),
