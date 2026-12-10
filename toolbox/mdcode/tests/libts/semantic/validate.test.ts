@@ -1952,6 +1952,13 @@ ${metricBlock}`).models[0];
       ['avg_order', 'orders.revenue / COUNT(*)', `${at('avg_order')}: 'revenue' is a metric, ` +
        'and a metric over other metrics is not supported in this version; write the ' +
        "expression of 'revenue' in its place."],
+      // A metric's name matches in any case, unless quoted.
+      ...['2 * ORDERS.REVENUE', '2 * REVENUE'].map(e => ['avg_order', e, `${at('avg_order')}: ` +
+       "'revenue' is a metric, and a metric over other metrics is not supported in this " +
+       "version; write the expression of 'revenue' in its place."] as [string, string, string]),
+      ['avg_order', '2 * orders.`REVENUE`', `${at('avg_order')}: expression references ` +
+       "'orders.REVENUE', but entity 'orders' has no field 'REVENUE'; metric expressions " +
+       'must reference declared fields, not physical columns.'],
       // A bare metric name reads that metric, even when another entity has a
       // field of that name, and reads a field of the metric's own entity.
       ['avg_order', 'SUM(amount) / COUNT(*)', `${at('avg_order')}: 'amount' is a metric, and a ` +
@@ -1986,7 +1993,69 @@ ${metricBlock}`).models[0];
       expect(validatePushRequirements([loaded(m)])).toEqual(message ? [message] : []);
     });
 
-    test('rejects a dotted reference whose qualifier is not a declared entity or differs in case without emitting Rule 1', () => {
+    // A metric whose text holds two references gets every distinct message
+    // they give, once each, in either order. [the two references, written in
+    // both orders, and the messages]
+    const isMetric = `${at('avg_order')}: 'revenue' is a metric, and a metric over ` +
+        'other metrics is not supported in this version; write the expression of ' +
+        "'revenue' in its place.";
+    const bare = (name: string) => `${at('avg_order')}: '${name}' must be written as ` +
+        "'entity.field'; a metric reads fields, never columns.";
+    const quotedOrders = (what: string, reference: string) => `${what}: '${reference}' ` +
+        "uses qualifier 'Orders', which differs in case from entity 'orders'.";
+    const noField = (what: string, name: string) => `${what}: expression references ` +
+        `'orders.${name}', but entity 'orders' has no field '${name}'; metric expressions ` +
+        'must reference declared fields, not physical columns.';
+    test.each<[string, string, string[]]>([
+      ['ORDERS.REVENUE', 'orders.`REVENUE`', [isMetric, noField(at('avg_order'), 'REVENUE')]],
+      ['orders.revenue', 'orders.`revenue`', [isMetric]],
+      ['REVENUE', '`REVENUE`', [isMetric, bare('REVENUE')]],
+      ['x', '`x`', [bare('x')]],
+      ['`Orders`.`b`', '`Orders.b`',
+       [quotedOrders(at('avg_order'), '`Orders`.`b`'), bare('Orders.b')]],
+      // Each quoted name is read against its own entity's fields: customer
+      // declares amount, and orders does not.
+      ['SUM(customer.`AMOUNT`)', 'SUM(orders.`AMOUNT`)', [
+        `${at('avg_order')}: 'customer.\`AMOUNT\`' uses field name 'AMOUNT', which ` +
+            "differs in case from field 'amount'.",
+        noField(at('avg_order'), 'AMOUNT'),
+      ]],
+    ])('a metric over %s and %s gives each distinct message once', (a, b, messages) => {
+      for (const expression of [`${a} + ${b}`, `${b} + ${a}`]) {
+        const m = model({
+          entities: [orders(), customer()],
+          metrics: [
+            {name: 'revenue', expression: 'SUM(orders.net_amount)', entity: 'orders'},
+            {name: 'avg_order', expression, entity: 'orders', authoredEntity: 'orders'},
+          ],
+        });
+        expect(validatePushRequirements([loaded(m)]).sort()).toEqual([...messages].sort());
+      }
+    });
+
+    // A metric gets a message for each way its texts write a reference, as a
+    // field does, and a name that names a field reads no metric of that name.
+    test('a metric names each written form of a reference, and a field before a metric', () => {
+      const problems = (metrics: SemanticModel['metrics']) =>
+          validatePushRequirements([loaded(model({entities: [orders()], metrics}))])
+              .filter(p => p.startsWith("metric 'avg_order'"));
+      expect(problems([{
+        name: 'avg_order', entity: 'orders', authoredEntity: 'orders',
+        dialects: [
+          {dialect: 'BIGQUERY', expression: 'SUM(`Orders`.net_amount)'},
+          {dialect: 'SNOWFLAKE', expression: 'SUM("Orders".net_amount)'},
+        ],
+      }])).toEqual(['`Orders`.net_amount', '"Orders".net_amount'].map(
+          r => quotedOrders(at('avg_order'), r)));
+      expect(problems([
+        {name: 'net_amount', expression: 'SUM(orders.net_amount)', entity: 'orders'},
+        {name: 'avg_order', expression: 'orders.NET_AMOUNT + orders.`NET_AMOUNT`',
+         entity: 'orders', authoredEntity: 'orders'},
+      ])).toEqual([`${at('avg_order')}: 'orders.\`NET_AMOUNT\`' uses field name ` +
+                   "'NET_AMOUNT', which differs in case from field 'net_amount'."]);
+    });
+
+    test('rejects a dotted reference whose qualifier is not a declared entity without emitting Rule 1', () => {
       for (const [expr, qual] of [
              ['shipping_address.city', 'shipping_address'],
              ['ordres.net_amount', 'ordres'],
@@ -2005,23 +2074,63 @@ ${metricBlock}`).models[0];
               `'entity.field' starting with a declared entity.`,
             ]);
       }
+    });
 
-      // A field gets the same message.
-      const caseMismatch = model({
+    // A reference's unquoted entity and field names match in any letter case,
+    // and quoted ones only in their own. [the reference, written in field
+    // `net` and in metric `net_revenue`; what push says, in that order]
+    test.each<[string, string[]]>([
+      ['orders.NET_AMOUNT', []],
+      ['Orders.net_amount', []],
+      ['ORDERS.Net_Amount', []],
+      ['`Orders`.net_amount', ["field 'orders.net'", "metric 'net_revenue'"].map(
+        what => `${what} in model 'm' (doc): '\`Orders\`.net_amount' uses ` +
+            "qualifier 'Orders', which differs in case from entity 'orders'.")],
+      // A reference shows only the quotes it writes, even where the text
+      // quotes its qualifier elsewhere.
+      ...['orders.`NET_AMOUNT`', '`orders`.net_amount + orders.`NET_AMOUNT`'].map(
+        reference => [reference, ["field 'orders.net'", "metric 'net_revenue'"].map(
+          what => `${what} in model 'm' (doc): 'orders.\`NET_AMOUNT\`' uses field ` +
+              "name 'NET_AMOUNT', which differs in case from field 'net_amount'.")] as
+            [string, string[]]),
+      ['ORDERS.net_amont', [
+        "field 'orders.net' in model 'm' (doc) references " +
+            "'orders.net_amont', which is not a declared or inherited " +
+            "field of 'orders'.",
+        "metric 'net_revenue' in model 'm' (doc): expression references " +
+            "'orders.net_amont', but entity 'orders' has no field " +
+            "'net_amont'; metric expressions must reference declared " +
+            "fields, not physical columns.",
+      ]],
+    ])('reads %s by its declared names', (reference, problems) => {
+      const m = model({
         entities: [{
           ...orders(),
-          fields: [...orders().fields, {name: 'net', expression: 'Orders.net_amount'}],
+          fields: [...orders().fields, {name: 'net', expression: reference}],
         }],
-        metrics: [{
-          name: 'net_revenue',
-          expression: 'SUM(Orders.net_amount)',
-        }],
+        metrics: [{name: 'net_revenue', expression: `SUM(${reference})`}],
       });
-      expect(validatePushRequirements([loaded(caseMismatch)]))
-          .toEqual(["field 'orders.net'", "metric 'net_revenue'"].map(
-              what => `${what} in model 'm' (doc): 'Orders.net_amount' ` +
-                  "uses qualifier 'Orders', which differs in case from " +
-                  "entity 'orders'; entity names are case-sensitive."));
+      expect(validatePushRequirements([loaded(m)])).toEqual(problems);
+    });
+
+    test('shows a quoted qualifier in another case in the quotes of an OSSIE_SQL_2026 text', () => {
+      const ossie = (expression: string) =>
+          ({dialects: [{dialect: 'OSSIE_SQL_2026' as const, expression}]});
+      const m = model({
+        entities: [{
+          ...orders(),
+          fields: [...orders().fields, {name: 'dbl', ...ossie('"Orders" . amount * 2')}],
+        }],
+        metrics: [{name: 'm1', entity: 'orders', authoredEntity: 'orders',
+                   ...ossie('SUM("Orders"."amount")')}],
+      });
+      const quoted = (what: string, reference: string) =>
+          `${what} in model 'm' (doc): '${reference}' uses qualifier 'Orders', which ` +
+          "differs in case from entity 'orders'.";
+      expect(validatePushRequirements([loaded(m)])).toEqual(expect.arrayContaining([
+        quoted("field 'orders.dbl'", '"Orders".amount'),
+        quoted("metric 'm1'", '"Orders"."amount"'),
+      ]));
     });
 
     test('accepts function names, date parts, leading date units, NET.HOST namespaces, lambda bindings, and COUNT(*)', () => {
@@ -4532,9 +4641,11 @@ ${order}`, {sourceDialects: new Map(looked)});
 
 // The tables' database runs the inherited field's entry for its dialect, so
 // only that text's column counts: here Spanner's, beside a BIGQUERY text that
-// reads p_name.
+// reads p_name. A qualifier that names an entity in any letter case reads a
+// field, not a column.
 test.each([
   ["'x'", []],
+  ['PARTY.id', []],
   ['p_sp', ["entity 'Customer' in model 'shop' (shop): field 'label' is inherited from " +
             "'Party', whose expression reads column 'p_sp' of that entity's table; " +
             "restate it with an expression for this entity's table."]],

@@ -404,7 +404,7 @@ describe("sql_parser's readers of an OSSIE_SQL_2026 text", () => {
           {name: 'select'}, {name: 'if'}, {name: 'd'}, {name: 'c'}, {name: 'e'}, {name: 'day'}, {name: 'a'},
           {name: 'b'}, {qualifier: 't', name: 'x'},
         ],
-        sole: {qualifier: 'orders', name: 'Amount'},
+        sole: {qualifier: 'orders', name: 'Amount', quotedName: true, written: 'orders."Amount"'},
         tokens: [['VAR', 'a', 0, []], ['NEQ', '<>', 10, ['/* c */']], ['QUOTED_IDENTIFIER', 'b', 13, []]],
         attached: [[[], []], [['/* c */', '-- d'], []], [[], ['/* e */']]],
         engineTree: undefined,

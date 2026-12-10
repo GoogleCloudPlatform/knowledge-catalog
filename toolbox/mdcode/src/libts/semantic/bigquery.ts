@@ -23,6 +23,7 @@
 import {generateGraphDdl, GenerateResult, GraphEngine, MetricPlacementInput, nodeKey, physicalColumn, PlacedMetrics} from './graph_ddl';
 import {AiContext, Entity, expressionForDialect, Field, isTimeDimension, Metric, SemanticModel,} from './ir';
 import {entitiesWord, listed} from './loader';
+import {declaredName} from './names';
 import {columnReferences, measureAggregates, measureEntities, replacedAggregates, requalified, sqlWithoutComments, standInQualified, withoutQualifier} from './sql_expr_utils';
 import {isSimpleIdentifier, quoteColumnIfReserved, quoteIfReserved} from './sql_identifiers';
 import {soleColumn} from './sql_parser';
@@ -409,9 +410,10 @@ function placeMetric(
 // local to the table, with each field it names as `<entity>.<field>` read
 // through that field's own SQL (see MetricPlacementInput.localSql). When the
 // operand is a field of `entity`, written as `<entity>.<field>` or bare, `sql`
-// is that field's SQL. `column` is the column's name without quotes when the
-// SQL is one column of the table: a column no field names, written as
-// `<entity>.<column>` or bare, or the column a field reads whole.
+// is that field's SQL. The operand names a field in any letter case unless it
+// quotes the name (see declaredName). `column` is the column's name without
+// quotes when the SQL is one column of the table: a column no field names,
+// written as `<entity>.<column>` or bare, or the column a field reads whole.
 //
 // `skip` is set instead when the operand reads a field the node table leaves
 // out, and says which.
@@ -428,8 +430,11 @@ function readOperand(
   const own = column !== undefined &&
       (column.qualifier === undefined ||
        column.qualifier.toLowerCase() === stand);
+  const name = own ?
+      declaredName(column.name, column.quotedName, input.fieldNames(entity)) :
+      undefined;
   const field =
-      own ? entity.fields.find(f => f.name === column.name) : undefined;
+      name === undefined ? undefined : entity.fields.find(f => f.name === name);
   if (field) {
     const read = input.renderedFieldSql(entity, field);
     return 'sql' in read ? {sql: read.sql, column: loneColumn(read.sql)} :

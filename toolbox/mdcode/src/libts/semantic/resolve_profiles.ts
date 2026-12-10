@@ -30,7 +30,7 @@
 import {queryProblem, selfReferences} from './expression_checks';
 import {Action, coversKey, Entity, expressionForDialect, Field, FIELD_BINDING_KEYS, isFieldBound, Metric, ProfileEntityBinding, ProfileRelationshipBinding, ProfileSpec, Relationship, SemanticModel, SqlDialect} from './ir';
 import {cloudSqlTableOf, COMMA_ADVICE, databaseOf, DEFAULT_DIALECT, DIALECT_OF_ENTRY_TYPE, DIALECT_OF_FQN_PREFIX, dialectLookupKey, entitiesWord, entityAndMetricWarnings, entityWord, expressionDocOf, flavorOf, googleBlockProfiles, inferMetricEntities, inheritedNoSqlProblems, joinLengthMessage, listed, LoadOptions, loadSemanticModels, ModelDocument, modelDocumentError, modelFileKeysAt, noSqlReason, parseExecutor, parseFieldBinding, parseFieldExpression, parseSource, readFieldExpression, SemanticModelError, spannerDatabaseOf, thirdPartyEntryOf, writtenSource} from './loader';
-import {qualifierCaseError} from './names';
+import {DeclaredNames, declaredName, fieldCaseErrors, NameLookup, qualifierCaseError} from './names';
 import {declaredConceptFields, InheritanceError, resolveInheritance} from './resolve_inheritance';
 import {columnReferences, columnsForSource, columnsWithoutDialect, entitiesReached, fieldsReadOn, holdsSubquery, isColumnName, selfReferenceMessage} from './sql_expr_utils';
 import {SqlColumn} from './sql_parser';
@@ -145,6 +145,11 @@ export function pruneUnavailable(
   // that entity.
   const unbound = new Set<string>();
   const resolved = resolvedEntities(clone);
+  // A reference resolves to a declared field when one matches, and is kept as
+  // written otherwise. An entry of `fields_exclude` makes a field unavailable
+  // only when it names a declared field exactly, so a reference that names no
+  // declared field reaches no entry.
+  const declared = declaredFieldNames(clone);
   for (const e of resolved) {
     // An abstract entity has no table and no bindings by design: it survives
     // only as a label on its subtypes (which bind its inherited fields on their
@@ -155,6 +160,7 @@ export function pruneUnavailable(
       if (!isFieldBound(f)) unbound.add(`${e.name}.${f.name}`);
     }
     for (const name of e.excludedFields ?? []) {
+      if (!declared.get(e.name)?.has(name)) continue;
       unbound.add(`${e.name}.${name}`);
       report.excludedFields.push(`${e.name}.${name}`);
     }
@@ -176,7 +182,8 @@ export function pruneUnavailable(
         dependencies.set(
             key,
             fieldDependencies(
-                clone, e.name, f.name, unreadable, dialect)
+                clone, e.name, f.name, declared.get(e.name) ?? [],
+                unreadable, dialect)
                 .map(dep => `${e.name}.${dep}`));
       }
     }
@@ -272,7 +279,7 @@ export function pruneUnavailable(
     const hit = firstUnboundReferenced(
         columns.map(c => c.qualifier === undefined && mt.entity ?
                         {...c, qualifier: mt.entity} : c),
-        unavailable);
+        unavailable, declared);
     if (hit) {
       report.droppedMetrics.push({
         name: mt.name,
@@ -365,16 +372,36 @@ function ancestorsOf(
 }
 
 // The first unbound "Entity.field" among the columns a metric expression
-// reads, or null.
-function firstUnboundReferenced(columns: SqlColumn[], unbound: Set<string>):
-    string|null {
+// reads, or null. `declared` holds each entity's declared field names. A
+// column names one of those fields as fieldsReadOn reads it.
+function firstUnboundReferenced(
+    columns: SqlColumn[], unbound: Set<string>,
+    declared: ReadonlyMap<string, NameLookup>): string|null {
   for (const key of unbound) {
     const dot = key.indexOf('.');
-    if (fieldsReadOn(columns, key.slice(0, dot)).includes(key.slice(dot + 1))) {
+    const entity = key.slice(0, dot);
+    if (fieldsReadOn(columns, entity, declared.get(entity) ?? [])
+            .includes(key.slice(dot + 1))) {
       return key;
     }
   }
   return null;
+}
+
+// The names of the fields each entity of `model` declares or inherits, by
+// entity, each read into a lookup. A field a profile excludes is still
+// declared. A `fields_exclude` entry that names no field is not. This decides
+// whether a name a profile writes in `fields` or `fields_exclude` is a field
+// of its entity, even for an entity whose own hierarchy does not resolve.
+function declaredFieldNames(model: SemanticModel): Map<string, NameLookup> {
+  const byName = new Map((model.entities ?? []).map(e => [e.name, e]));
+  return new Map([...byName.values()].map(e => [
+    e.name,
+    new NameLookup([
+      ...(e.fields ?? []).map(f => f.name),
+      ...inheritedNamesOf(model, e.name, byName),
+    ]),
+  ]));
 }
 
 // The dialect `text` is written in on `f`: the dialect of the list entry that
@@ -869,6 +896,7 @@ export function profileProblems(
     }
   }
   const byName = new Map((model.entities ?? []).map(e => [e.name, e]));
+  const fieldNames = declaredFieldNames(model);
   for (const pe of profile.entities) {
     const e = byName.get(pe.name);
     if (!e) {
@@ -881,16 +909,15 @@ export function profileProblems(
           `bind it`);
       continue;
     }
-    const declared = new Set(e.fields.map(f => f.name));
-    const inherited = inheritedNamesOf(model, e.name, byName);
+    const declared = fieldNames.get(e.name)!;
     for (const pf of pe.fields ?? []) {
-      if (!declared.has(pf.name) && !inherited.has(pf.name)) {
+      if (!declared.has(pf.name)) {
         problems.push(`${at}: field '${pe.name}.${
             pf.name}' is not in the logical model`);
       }
     }
     for (const name of pe.fieldsExclude ?? []) {
-      if (!declared.has(name) && !inherited.has(name)) {
+      if (!declared.has(name)) {
         problems.push(`${at}: field '${pe.name}.${
             name}' in 'fields_exclude' is not in the logical model`);
       }
@@ -1750,6 +1777,12 @@ export function validateProfileCompleteness(
   // then. An entity whose own ancestors do not resolve shows only its declared
   // fields, so the rules that need what it inherits leave it out.
   const fieldsOf = fieldsByEntity(baseModel);
+  // The names of the fields each entity declares or inherits, as
+  // profileProblems reads them (see declaredFieldNames). A reference resolves
+  // to one of them when one matches, and is kept as written otherwise. An
+  // entry of `fields_exclude` excludes a field only when it names one of them
+  // exactly.
+  const fieldNamesOf = declaredFieldNames(baseModel);
   // The entities whose own ancestors do not resolve in the model file, so
   // what they inherit is not known.
   const unknownAncestry = unresolvedEntities(baseModel);
@@ -1811,10 +1844,11 @@ export function validateProfileCompleteness(
   for (const pe of profile.entities) {
     const e = byName.get(pe.name);
     if (!e || e.abstract) continue;
-    const known = fieldsOf.get(pe.name)!;
+    const known = fieldNamesOf.get(pe.name)!;
     // A profile field's expression may be anything the model file's could be:
     // its own table's columns and its own entity's fields, never another
-    // entity's fields, with each qualifier in its entity's case.
+    // entity's fields, with each quoted qualifier and field name in its
+    // declared case.
     // A name after a dot is a struct path segment, such as `customer` in
     // `details.customer.id`, and reads no entity.
     // These rules check every text the profile wrote, since each must be a
@@ -1861,12 +1895,15 @@ export function validateProfileCompleteness(
         errors.push(...new Set(columns.flatMap(
             c => qualifierCaseError(`${at}: field '${pe.name}.${pf.name}'`, c,
                                     entities.map(x => x.name), word) ?? [])));
-        for (const ref of fieldsReadOn(columns, pe.name)) {
-          if (!known.has(ref) && !unknownAncestry.has(pe.name)) {
-            errors.push(
-                `${at}: field '${pe.name}.${pf.name}' reads '${pe.name}.${
-                    ref}', which is not a field of '${pe.name}'`);
-          }
+        for (const ref of fieldsReadOn(columns, pe.name, known)) {
+          if (known.has(ref) || unknownAncestry.has(pe.name)) continue;
+          const where = `${at}: field '${pe.name}.${pf.name}'`;
+          const cased = fieldCaseErrors(where, columns, pe.name, ref, known);
+          errors.push(
+              ...(cased.length ? cased : [
+                   `${where} reads '${pe.name}.${ref}', which is not a ` +
+                   `field of '${pe.name}'`
+                 ]));
         }
       }
     }
@@ -1958,8 +1995,12 @@ export function validateProfileCompleteness(
   for (const e of entities) {
     if (e.abstract) continue;
     const pe = bindingOf.get(e.name);
+    // An entry that names no declared field excludes nothing. profileProblems
+    // reports it, as called above.
     for (const name of pe?.fieldsExclude ?? []) {
-      excluded.add(`${e.name}.${name}`);
+      if (fieldNamesOf.get(e.name)?.has(name)) {
+        excluded.add(`${e.name}.${name}`);
+      }
     }
     // A field the profile lists in `fields`, on this entity or on a concrete
     // ancestor that has the field, is bound by it. One whose expression the
@@ -2077,7 +2118,8 @@ export function validateProfileCompleteness(
         // inherited field is read in the form its declaring ancestor wrote it,
         // because inheritance strips the qualifier when it copies one down.
         for (const dep of fieldDependencies(
-                 profiled, e.name, f.name, unreadable, dialect, noteUnread)) {
+                 profiled, e.name, f.name, fieldNamesOf.get(e.name) ?? [],
+                 unreadable, dialect, noteUnread)) {
           const target = `${e.name}.${dep}`;
           if (excluded.has(target) || dangling.has(target)) {
             dangling.set(key, dangling.get(target) ?? target);
@@ -2111,7 +2153,7 @@ export function validateProfileCompleteness(
       if (metricExcluded.has(m.name)) continue;
       // An unqualified name that is a field of the metric's entity reads
       // that field.
-      const ownFields = m.entity ? fieldsOf.get(m.entity) : undefined;
+      const ownFields = m.entity ? fieldNamesOf.get(m.entity) : undefined;
       const read: Array<ReadonlyArray<SqlColumn>> = [];
       for (const text of textsFor(m as Field, dialect)) {
         // A text with no SQL has nothing to read.
@@ -2119,7 +2161,9 @@ export function validateProfileCompleteness(
         const columns = columnReferences(text.text, text.dialect);
         if (columns) {
           read.push(columns.map(
-              c => c.qualifier === undefined && ownFields?.has(c.name) ?
+              c => c.qualifier === undefined && ownFields &&
+                      declaredName(c.name, c.quotedName, ownFields) !==
+                          undefined ?
                   {...c, qualifier: m.entity} :
                   c));
         } else {
@@ -2129,7 +2173,9 @@ export function validateProfileCompleteness(
       }
       const reached = [...excluded, ...dangling.keys()].filter(target => {
         const [te, tf] = target.split('.');
-        return read.some(columns => fieldsReadOn(columns, te).includes(tf));
+        return read.some(
+            columns => fieldsReadOn(columns, te, fieldNamesOf.get(te) ?? [])
+                           .includes(tf));
       });
       if (reached.length) {
         errors.push(
@@ -2444,7 +2490,10 @@ export function columnBinding(
   if (!bound || byName.get(bound.owner)?.abstract) return undefined;
   for (const {text, dialect: read} of textsFor(bound.field, dialect)) {
     const c = columnsForSource(text, read, dialect)
-                  ?.find(c => !byName.has(c.qualifier ?? ''));
+                  ?.find(c => c.qualifier === undefined ||
+                             declaredName(
+                                 c.qualifier, c.quotedQualifier,
+                                 [...byName.keys()]) === undefined);
     if (c) {
       return {
         owner: bound.owner,
@@ -2456,12 +2505,13 @@ export function columnBinding(
 }
 
 // The fields of its own entity that `field` reads on `entityName`, from the
-// texts a profile of `dialect` evaluates (see textsFor) as written. The
-// declaration read is the one boundDeclaration gives, read with its entity's
-// qualifier.
+// texts a profile of `dialect` evaluates (see textsFor), each as `fields`
+// declares it when it names one of them (see fieldsReadOn), and as written
+// otherwise. The declaration read is the one boundDeclaration gives, read
+// with its entity's qualifier.
 function fieldDependencies(
     model: SemanticModel, entityName: string, field: string,
-    unreadable: Set<string>, dialect?: string|null,
+    fields: DeclaredNames, unreadable: Set<string>, dialect?: string|null,
     onUnread?: (what: string, owner: Field,
                 text: {text: string; dialect: string}) => void): string[] {
   const bound = boundDeclaration(model, entityName, field);
@@ -2477,7 +2527,7 @@ function fieldDependencies(
       onUnread?.(fieldLabel(name, field), bound.field, text);
       continue;
     }
-    for (const dep of fieldsReadOn(columns, name)) deps.add(dep);
+    for (const dep of fieldsReadOn(columns, name, fields)) deps.add(dep);
   }
   return [...deps];
 }

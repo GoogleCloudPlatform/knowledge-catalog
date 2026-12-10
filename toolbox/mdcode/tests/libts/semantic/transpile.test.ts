@@ -156,12 +156,12 @@ describe('transpileModel', () => {
       });
 
   test(
-      'rejects a rewrite that re-cases an entity qualifier (guard)',
+      'rejects a rewrite that quotes an entity qualifier in another case (guard)',
       async () => {
-        // Re-casing the qualifier (`orders.` -> `Orders.`) would make the
-        // case-sensitive emitter miss the reference; the guard must keep it
+        // A quoted qualifier names an entity only in its own case, so the
+        // emitter would miss `` `Orders`. ``; the guard must keep the text
         // verbatim.
-        const {transpiler} = fakeTranspiler(() => 'SUM(Orders.amt)');
+        const {transpiler} = fakeTranspiler(() => 'SUM(`Orders`.amt)');
         const {model, warnings} =
             await transpileModel(baseModel(), {transpiler});
 
@@ -171,15 +171,15 @@ describe('transpileModel', () => {
         expect(rev.importedExpression).toBe('SUM(orders.amt)');
         expect(warnings.some(
                    w => w.includes(`metric 'rev'`) &&
-                       w.includes('re-cased an entity qualifier')))
+                       w.includes("which differs in case from entity 'orders'")))
             .toBe(true);
         // A 0.2.0.dev0 model calls an entity a dataset.
         const vanilla = await transpileModel(
             {...baseModel(), version: '0.2.0.dev0'}, {transpiler});
         expect(vanilla.warnings).toContain(
-            "metric 'rev': transpiled 'SNOWFLAKE' -> 'BIGQUERY' but it " +
-            're-cased a dataset qualifier the emitter matches ' +
-            'case-sensitively ({} vs {orders}); left untranslated');
+            "metric 'rev': transpiled 'SNOWFLAKE' -> 'BIGQUERY' but " +
+            "'`Orders`.amt' uses qualifier 'Orders', which differs in case " +
+            "from dataset 'orders'; left untranslated");
       });
 
   test(
@@ -191,10 +191,12 @@ describe('transpileModel', () => {
           importedExpression: expression,
           importedDialect: 'SNOWFLAKE' as const,
         });
-        const texts =
-            ['SUM(orders.amt)', 'SUM(Orders.amt)', "TO_CHAR(orders.d, 'YYYY')"];
+        const texts = [
+          'SUM(orders.amt)', 'SUM(Orders.amt)', 'SUM("Orders".amt)',
+          'SUM(orders.amt) + SUM("Orders".tax)', "TO_CHAR(orders.d, 'YYYY')",
+        ];
         expect(texts.map(e => translatesToBigQuery(node(e), ['orders'])))
-            .toEqual([true, false, false]);
+            .toEqual([true, true, false, false, false]);
       });
 
   test(

@@ -2,7 +2,7 @@
 
 import {describe, expect, test} from 'bun:test';
 
-import {MAX_ENTRY_DESCRIPTION, NameKind, nameProblem} from '../../../src/libts/semantic/names';
+import {declaredName, MAX_ENTRY_DESCRIPTION, NameKind, NameLookup, nameProblem, qualifierCaseError} from '../../../src/libts/semantic/names';
 
 const KINDS: NameKind[] =
     ['model', 'profile', 'deployment', 'entity', 'metric', 'relationship', 'field'];
@@ -68,5 +68,36 @@ describe('nameProblem', () => {
 
   test('a catalog entry description holds 2,000 characters', () => {
     expect(MAX_ENTRY_DESCRIPTION).toBe(2000);
+  });
+});
+
+describe('declaredName', () => {
+  // A list is searched name by name, and a lookup holds a copy of its names.
+  test.each([['a list', ['key']], ['a lookup', new NameLookup(['a', 'key'])]])(
+      'in %s, a bare name matches in any ASCII case and a quoted one exactly', (_, names) => {
+        expect(['key', 'KEY', '\u212Aey'].map(w => declaredName(w, false, names)))
+            .toEqual(['key', 'key', undefined]);
+        expect(['key', 'KEY'].map(w => declaredName(w, true, names)))
+            .toEqual(['key', undefined]);
+      });
+
+  test('a list renamed in place is read as it is now, and of two names equal ignoring case the first matches', () => {
+    const names = ['a', 'b', 'c', 'd', 'e'];
+    expect(declaredName('E', false, names)).toBe('e');
+    names[4] = 'f';
+    expect(declaredName('E', false, names)).toBeUndefined();
+    expect(declaredName('F', false, names)).toBe('f');
+    for (const declared of [['Key', 'key'], new NameLookup(['Key', 'key'])]) {
+      expect(declaredName('KEY', false, declared)).toBe('Key');
+    }
+  });
+});
+
+describe('qualifierCaseError', () => {
+  test('shows the reference without quotes when its column has no written form', () => {
+    expect(qualifierCaseError(
+               'w', {qualifier: 'Orders', name: 'a', quotedQualifier: true}, ['orders']))
+        .toBe("w: 'Orders.a' uses qualifier 'Orders', which differs in case from " +
+              "entity 'orders'.");
   });
 });

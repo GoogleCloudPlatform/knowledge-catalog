@@ -2059,13 +2059,17 @@ describe('profile rules', () => {
       name: 'prod',
       entities: [
         {name: 'Customer', source: BQ('customer'),
-         fields: [{name: 'lifetimeValue', expression: 'Customer.lifetimeValu + Order.key'}]},
+         fields: [{name: 'lifetimeValue',
+                   expression: 'Customer.lifetimeValu + Order.key + Customer.`NAME`'}]},
         {name: 'Order', source: BQ('orders')},
       ],
       relationships: [{name: 'PlacedBy', fromColumns: ['o_custkey'], toColumns: ['c_custkey']}],
     }).join('\n');
     expect(errors).toContain("field 'Customer.lifetimeValue' reads entity 'Order'");
     expect(errors).toContain("reads 'Customer.lifetimeValu', which is not a field of 'Customer'");
+    expect(errors).toContain(
+        "profile 'prod': field 'Customer.lifetimeValue': 'Customer.`NAME`' uses field name " +
+        "'NAME', which differs in case from field 'name'.");
   });
 
   // Every profile file is checked, whether or not a deployment applies it.
@@ -3228,6 +3232,126 @@ semantic_model:
     }).join('\n');
     expect(errors).toContain("field 'orders.net' depends on 'orders.tax'");
     expect(errors).toContain("metric 'total_tax' reaches 'orders.tax'");
+  });
+
+  // A reference names an entity and its field in any letter case, so an
+  // excluded or unbound field named so is found.
+  test('the completeness check and pruning read a reference in any letter case', () => {
+    const model = loadModels(`version: "0.2.0.dev0/google"
+semantic_model:
+  - name: shop
+    entities:
+      - name: orders
+        source: "${BQ('orders')}"
+        primary_key: [id]
+        fields:
+          - {name: id, expression: id}
+          - {name: gross, expression: g}
+          - {name: tax, expression: t}
+          - {name: net, expression: "ORDERS.gross - Orders.TAX"}
+    metrics:
+      - {name: total_tax, expression: SUM(Orders.TAX)}
+`).models[0];
+    const errors = validateProfileCompleteness(model, {
+      name: 'p',
+      entities: [{name: 'orders', source: BQ('orders_p'), fieldsExclude: ['tax']}],
+      relationships: [],
+    }).join('\n');
+    expect(errors).toContain("field 'orders.net' depends on 'orders.tax'");
+    expect(errors).toContain("metric 'total_tax' reaches 'orders.tax'");
+    model.entities[0].fields[2] = {name: 'tax'};
+    const {report} = pruneUnavailable(model, 'default');
+    expect(report.droppedFields).toEqual(
+        [{name: 'orders.net', reason: 'reads orders.tax, which is unavailable'}]);
+    expect(report.droppedMetrics).toEqual([
+      {name: 'total_tax', reason: 'field orders.tax is unbound', field: 'orders.tax'},
+    ]);
+  });
+
+  // An entry of fields_exclude that names no declared field excludes nothing,
+  // so a reference that names no declared field reaches no entry.
+  test('an entry that names no declared field excludes nothing', () => {
+    const model = loadModels(`version: "0.2.0.dev0/google"
+semantic_model:
+  - name: shop
+    entities:
+      - name: orders
+        source: "${BQ('orders')}"
+        primary_key: [id]
+        fields:
+          - {name: id, expression: id}
+          - {name: tax, expression: t}
+          - {name: net, expression: "orders.bogus + 1"}
+    metrics: [{name: total_tax, entity: orders, expression: "SUM(orders.\`TAX\`)"}]
+`).models[0];
+    const errors = validateProfileCompleteness(model, {
+      name: 'p',
+      entities: [{name: 'orders', source: BQ('orders_p'), fieldsExclude: ['bogus', 'TAX']}],
+      relationships: [],
+    }).join('\n');
+    expect(errors).toContain("field 'orders.bogus' in 'fields_exclude' is not in the logical model");
+    expect(errors).not.toMatch(/depends on|reaches/);
+    model.entities[0].excludedFields = ['bogus', 'TAX'];
+    const {report} = pruneUnavailable(model, 'default');
+    expect([...report.droppedFields, ...report.droppedMetrics, ...report.excludedFields])
+        .toEqual([]);
+  });
+
+  // Whether an entry names a field is decided the same way for an entity whose
+  // own hierarchy does not resolve: d inherits z from both b and c.
+  test('an entry that names an inherited field of an unresolved entity excludes it', () => {
+    const model = loadModels(`version: "0.2.0.dev0/google"
+semantic_model:
+  - name: shop
+    entities:
+      - {name: b, abstract: true, fields: [{name: x}, {name: z}]}
+      - {name: c, abstract: true, fields: [{name: z}]}
+      - name: d
+        extends: [b, c]
+        source: "${BQ('d')}"
+        primary_key: [id]
+        fields: [{name: id, expression: id}, {name: y, expression: "d.x + 1"}]
+    metrics: [{name: m_x, entity: d, expression: "SUM(d.x)"}]
+`).models[0];
+    const errors = validateProfileCompleteness(model, {
+      name: 'p', entities: [{name: 'd', source: BQ('d_p'), fieldsExclude: ['x']}],
+      relationships: [],
+    });
+    expect(errors).toContain(
+        "profile 'p': field 'd.y' depends on 'd.x', which this profile excludes; add 'y' " +
+        "to the 'fields_exclude' of entity 'd', or rebind it");
+    expect(errors).toContain(
+        "profile 'p': metric 'm_x' reaches 'd.x', which this profile excludes; add 'm_x' " +
+        "to 'metrics_exclude'");
+  });
+
+  // A reference names a declared field only, and an entry of fields_exclude
+  // is compared with that field's name exactly. A bare name reads a field of
+  // the metric's entity in any case. [the metric, the entry, whether the
+  // completeness check and pruning find the metric reaching the field]
+  test.each([
+    ['{name: total_tax, expression: SUM(orders.tax)}', 'TAX', false],
+    ['{name: total_tax, entity: orders, expression: SUM(TAX)}', 'tax', true],
+  ])('metric %s with %s excluded', (metric, entry, reaches) => {
+    const model = loadModels(`version: "0.2.0.dev0/google"
+semantic_model:
+  - name: shop
+    entities:
+      - name: orders
+        source: "${BQ('orders')}"
+        primary_key: [id]
+        fields: [{name: id, expression: id}, {name: tax, expression: t}]
+    metrics: [${metric}]
+`).models[0];
+    const errors = validateProfileCompleteness(model, {
+      name: 'p',
+      entities: [{name: 'orders', source: BQ('orders_p'), fieldsExclude: [entry]}],
+      relationships: [],
+    }).join('\n');
+    expect(errors.includes("metric 'total_tax' reaches")).toBe(reaches);
+    model.entities[0].excludedFields = [entry];
+    expect(pruneUnavailable(model, 'default').report.droppedMetrics.length)
+        .toBe(reaches ? 1 : 0);
   });
 
   // For a binding with no dialect list, the text is the imported one when its

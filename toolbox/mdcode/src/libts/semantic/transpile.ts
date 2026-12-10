@@ -31,8 +31,9 @@
 
 import {Field, OSSIE_SQL, ProfileSpec, SemanticModel, SqlDialect} from './ir';
 import {article, entityWord} from './loader';
+import {qualifierCaseMiss} from './names';
 import {ossieToBigQuery} from './ossie_translate';
-import {columnReferences, entitiesReached} from './sql_expr_utils';
+import {columnReferences} from './sql_expr_utils';
 import {isReservedKeyword, isSimpleIdentifier} from './sql_identifiers';
 import {loadedSqlEngine, loadSqlEngine, mysqlForEngine, PolyglotEngine, SqlToken, sqlExpressionTree} from './sql_parser';
 
@@ -303,27 +304,25 @@ export async function transpileModel(
               reason}); left untranslated`);
       continue;
     }
-    // Qualifier-preservation guard: the BigQuery emitter locates measures and
-    // strips qualifiers by matching `<Entity>.` case-sensitively (see
-    // ./sql_expr_utils). A transpiler that re-cases a qualifier (`orders.` ->
-    // `Orders.`) leaves SQL the emitter can no longer match, so the measure
-    // would silently drop or misplace. Detect that on the OUTPUT with
-    // `columnReferences`: every entity the transpiled SQL references
-    // case-insensitively must also be matched case-sensitively -- i.e. kept in
-    // the exact case the emitter needs. Comparing the output against itself
-    // (rather than the vendor input) avoids false positives from dialect-
-    // specific identifier quoting.
-    const reached = qualifiersReached(res.sql, target, entityNames);
-    if (!reached) {
+    // Qualifier-preservation guard. The BigQuery emitter locates measures
+    // and strips qualifiers by matching `<Entity>.` as declaredName does, so
+    // a quoted qualifier matches only in its entity's own case (see
+    // ./sql_expr_utils). A transpiler that writes `orders.` as `` `Orders`. ``
+    // leaves SQL the emitter can no longer match, so the measure would
+    // silently drop or misplace. The guard reads the OUTPUT with
+    // `columnReferences`, and refuses it when a column's qualifier spells an
+    // entity in another case without naming it. Reading the output, rather
+    // than the vendor input, avoids false positives from dialect-specific
+    // identifier quoting.
+    const miss = miscasedQualifier(res.sql, target, entityNames, word);
+    if (miss === undefined) {
       warnings.push(
           `${ctx}: transpiled '${request.dialect}' -> '${target}' could not ` +
           `be parsed; qualifier check was skipped`);
-    } else if (!sameSet(reached.exact, reached.anyCase)) {
+    } else if (miss) {
       warnings.push(
-          `${ctx}: transpiled '${request.dialect}' -> '${target}' but it ` +
-          `re-cased ${article(word)} ${word} qualifier the ` +
-          `emitter matches case-sensitively (${fmtSet(reached.exact)} vs ${
-              fmtSet(reached.anyCase)}); left untranslated`);
+          `${ctx}: transpiled '${request.dialect}' -> '${target}' but ${
+              miss}; left untranslated`);
       continue;
     }
     p.accept(res.sql);
@@ -340,18 +339,20 @@ export async function transpileModel(
   return {model: clone, warnings};
 }
 
-// The entities among `entityNames` that `sql`, in `target`, qualifies a
-// column with in their exact case and in any case, or undefined when the
-// parser cannot read `sql`.
-function qualifiersReached(sql: string, target: string, entityNames: string[]):
-    {exact: string[]; anyCase: string[]}|undefined {
-  const cols = columnReferences(sql, target);
-  if (cols === undefined) return undefined;
-  const anyCase = new Set(cols.flatMap(c => {
-    const lower = c.qualifier?.toLowerCase();
-    return entityNames.filter(n => n.toLowerCase() === lower);
-  }));
-  return {exact: entitiesReached(cols, entityNames), anyCase: [...anyCase]};
+// What qualifierCaseMiss says of the first column of `sql`, read in
+// `target`, whose qualifier misses an entity of `entityNames` only by letter
+// case. `word` is what it calls an entity. Null when no column has such a
+// qualifier. Undefined when the parser cannot read `sql`.
+function miscasedQualifier(
+    sql: string, target: string, entityNames: string[],
+    word: 'entity'|'dataset' = 'entity'): string|null|undefined {
+  const columns = columnReferences(sql, target);
+  if (columns === undefined) return undefined;
+  for (const column of columns) {
+    const miss = qualifierCaseMiss(column, entityNames, word);
+    if (miss !== undefined) return miss;
+  }
+  return null;
 }
 
 /**
@@ -369,8 +370,7 @@ export function bigQueryTranslation(
       ossieResponse(request) :
       transpileWith(engine, request, polyglotDialect(DEFAULT_TARGET)!);
   if (sql === undefined) return undefined;
-  const reached = qualifiersReached(sql, DEFAULT_TARGET, entityNames);
-  return !reached || sameSet(reached.exact, reached.anyCase) ? sql : undefined;
+  return miscasedQualifier(sql, DEFAULT_TARGET, entityNames) ? undefined : sql;
 }
 
 /**
@@ -386,16 +386,6 @@ export function translatesToBigQuery(
 // The answer of kcmd's Ossie translator to `r`, an OSSIE_SQL_2026 text.
 function ossieResponse(r: TranspileRequest): TranspileResponse {
   return {id: r.id, ...ossieToBigQuery(r.expression)};
-}
-
-function sameSet(a: string[], b: string[]): boolean {
-  if (a.length !== b.length) return false;
-  const s = new Set(a);
-  return b.every(x => s.has(x));
-}
-
-function fmtSet(names: string[]): string {
-  return names.length ? `{${names.join(', ')}}` : '{}';
 }
 
 

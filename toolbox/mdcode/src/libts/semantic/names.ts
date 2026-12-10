@@ -94,17 +94,144 @@ export const MAX_BIGQUERY_EXTENSION_VALUE = 1024;
 export const MAX_BIGQUERY_SYNONYM_COUNT = 8;
 export const MAX_BIGQUERY_SYNONYM_LENGTH = 300;
 
-// The error for a reference whose qualifier matches one of `entityNames` only
-// when case is ignored, or undefined. `where` names the field or metric, and
-// `word` is what the message calls an entity, as entityWord gives it.
-export function qualifierCaseError(
-    where: string, col: {qualifier?: string; name: string},
-    entityNames: string[],
-    word: 'entity'|'dataset' = 'entity'): string|undefined {
+// `text` with its ASCII letters in lower case. PostgreSQL folds only these in
+// a UTF-8 database. A name kcmd declares holds no other letters.
+export function lowerAscii(text: string): string {
+  return text.replace(/[A-Z]/g, c => c.toLowerCase());
+}
+
+// The names a model declares in one namespace, such as its entity names or
+// the field names of one entity, read once so that declaredName finds a name
+// in constant time. It holds its own copy, so a later change to the names it
+// was built from does not reach it: build it where the names are read, and
+// again after they change.
+export class NameLookup {
+  private readonly exact: ReadonlySet<string>;
+  // Each name by its spelling in ASCII lower case. Of two names equal ignoring
+  // case, the first is kept.
+  readonly byLower: ReadonlyMap<string, string>;
+
+  constructor(names: Iterable<string>) {
+    const exact = new Set<string>();
+    const byLower = new Map<string, string>();
+    for (const name of names) {
+      exact.add(name);
+      const lower = lowerAscii(name);
+      if (!byLower.has(lower)) byLower.set(lower, name);
+    }
+    this.exact = exact;
+    this.byLower = byLower;
+  }
+
+  // Whether `name` is one of the names, in its own case.
+  has(name: string): boolean {
+    return this.exact.has(name);
+  }
+}
+
+// Names a model declares, for declaredName: a lookup, or a list searched name
+// by name, which suits a short list such as one entity's name.
+export type DeclaredNames = NameLookup|ReadonlyArray<string>;
+
+// The name in `declared` that `written` names, or undefined when it names
+// none. `written` is a name as an expression writes it, such as `ORDERS` in
+// `ORDERS.amount`. A name without quotes names a declared name in any ASCII
+// letter case, as Apache Ossie 0.3.0.dev0 reads it. A quoted name names only
+// the declared name it spells. A model's entity names are unique ignoring
+// case, and so are the field names of one entity, so at most one name matches.
+export function declaredName(
+    written: string, quoted: boolean|undefined,
+    declared: DeclaredNames): string|undefined {
+  if (declared instanceof NameLookup) {
+    if (declared.has(written)) return written;
+    return quoted ? undefined : declared.byLower.get(lowerAscii(written));
+  }
+  if (declared.includes(written)) return written;
+  if (quoted) return undefined;
+  const lower = lowerAscii(written);
+  return declared.find(name => lowerAscii(name) === lower);
+}
+
+// A column a message names: its qualifier, if any, its name, whether quotes
+// wrap each, and its reference as written (see SqlColumn).
+interface NamedColumn {
+  qualifier?: string;
+  name: string;
+  quotedQualifier?: true;
+  quotedName?: true;
+  written?: string;
+}
+
+// The sentence saying that `part` misses a name of `declared` only by letter
+// case, or undefined when it does not. `part` is the qualifier or the name of
+// `col`, and whether the text quotes it. Only a quoted part can miss so, since
+// a quoted name names only the declared name it spells (see declaredName).
+// `role` is what the sentence calls the part, and `kind` what it calls a
+// declared name. The sentence shows the reference as referenceAsWritten gives
+// it.
+function caseMiss(
+    col: NamedColumn, part: {name?: string; quoted?: true},
+    declared: DeclaredNames, role: string, kind: string): string|undefined {
   const q = col.qualifier;
-  if (q === undefined || entityNames.includes(q)) return undefined;
-  const entity = entityNames.find(n => n.toLowerCase() === q.toLowerCase());
-  return entity &&
-      `${where}: '${q}.${col.name}' uses qualifier '${q}', which differs in ` +
-      `case from ${word} '${entity}'; ${word} names are case-sensitive.`;
+  const written = part.name;
+  if (q === undefined || written === undefined || !part.quoted ||
+      declaredName(written, true, declared) !== undefined) {
+    return undefined;
+  }
+  const name = declaredName(written, false, declared);
+  return name &&
+      `'${referenceAsWritten({...col, qualifier: q})}' uses ${role} '${
+          written}', which differs in case from ${kind} '${name}'`;
+}
+
+// The sentence saying that `col`'s qualifier misses an entity of
+// `entityNames` only by letter case, or undefined when it does not (see
+// caseMiss). `word` is what the sentence calls an entity, as entityWord gives
+// it.
+export function qualifierCaseMiss(
+    col: NamedColumn, entityNames: DeclaredNames,
+    word: 'entity'|'dataset'): string|undefined {
+  return caseMiss(
+      col, {name: col.qualifier, quoted: col.quotedQualifier}, entityNames,
+      'qualifier', word);
+}
+
+// The error for a reference whose qualifier misses one of `entityNames` only
+// by letter case (see qualifierCaseMiss), or undefined. `where` names the
+// field or metric, and `word` is what the message calls an entity, as
+// entityWord gives it.
+export function qualifierCaseError(
+    where: string, col: NamedColumn, entityNames: DeclaredNames,
+    word: 'entity'|'dataset' = 'entity'): string|undefined {
+  const miss = qualifierCaseMiss(col, entityNames, word);
+  return miss && `${where}: ${miss}.`;
+}
+
+// The errors for each reference among `columns` that reads `name` on entity
+// `entity` in quotes, when the quoted name misses one of `fieldNames` only by
+// letter case (see caseMiss). `fieldNames` are the entity's fields, and
+// `where` names the field or metric. Each error is given once.
+export function fieldCaseErrors(
+    where: string, columns: ReadonlyArray<NamedColumn>, entity: string,
+    name: string, fieldNames: DeclaredNames): string[] {
+  const errors = new Set<string>();
+  for (const c of columns) {
+    if (c.name !== name || c.qualifier === undefined ||
+        declaredName(c.qualifier, c.quotedQualifier, [entity]) === undefined) {
+      continue;
+    }
+    const miss = caseMiss(
+        c, {name: c.name, quoted: c.quotedName}, fieldNames, 'field name',
+        'field');
+    if (miss) errors.add(`${where}: ${miss}.`);
+  }
+  return [...errors];
+}
+
+// How a message shows a column's reference. It is the column's `written`
+// form, in the text's own quotes, when the column has one. Otherwise it is
+// the qualifier and the name without quotes.
+export function referenceAsWritten(
+    col: {qualifier: string; name: string; written?: string}): string {
+  return col.written ?? `${col.qualifier}.${col.name}`;
 }
