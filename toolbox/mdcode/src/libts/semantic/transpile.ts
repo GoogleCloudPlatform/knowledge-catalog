@@ -31,7 +31,7 @@
 
 import {Field, OSSIE_SQL, ProfileSpec, SemanticModel, SqlDialect} from './ir';
 import {article, entityWord} from './loader';
-import {declaredName, referenceAsWritten} from './names';
+import {entityMissedByCase, referenceAsWritten} from './names';
 import {ossieToBigQuery} from './ossie_translate';
 import {columnReferences} from './sql_expr_utils';
 import {isReservedKeyword, isSimpleIdentifier} from './sql_identifiers';
@@ -320,11 +320,11 @@ export async function transpileModel(
           `${ctx}: transpiled '${request.dialect}' -> '${target}' could not ` +
           `be parsed; qualifier check was skipped`);
     } else if (miscased) {
-      const {column, qualifier, entity} = miscased;
+      const {column, entity} = miscased;
       warnings.push(
           `${ctx}: transpiled '${request.dialect}' -> '${target}' but '${
-              referenceAsWritten(qualifier, column)}' quotes qualifier '${
-              qualifier}', which differs in case from ${word} '${
+              referenceAsWritten(column)}' quotes qualifier '${
+              column.qualifier}', which differs in case from ${word} '${
               entity}'; left untranslated`);
       continue;
     }
@@ -342,24 +342,18 @@ export async function transpileModel(
   return {model: clone, warnings};
 }
 
-// The first column of `sql`, read in `target`, whose qualifier spells an
-// entity of `entityNames` in another letter case but does not name it. The
-// result also gives the qualifier and that entity. Such a qualifier is quoted (see
-// declaredName). Null when no column has one. Undefined when the parser
-// cannot read `sql`.
+// The first column of `sql`, read in `target`, whose qualifier misses an
+// entity of `entityNames` only by letter case (see entityMissedByCase). The
+// result also gives that entity. Null when no column has such a qualifier.
+// Undefined when the parser cannot read `sql`.
 function miscasedQualifier(
     sql: string, target: string, entityNames: string[]):
-    {column: SqlColumn; qualifier: string; entity: string}|null|undefined {
+    {column: SqlColumn; entity: string}|null|undefined {
   const columns = columnReferences(sql, target);
   if (columns === undefined) return undefined;
   for (const column of columns) {
-    const q = column.qualifier;
-    if (q === undefined ||
-        declaredName(q, column.quotedQualifier, entityNames) !== undefined) {
-      continue;
-    }
-    const entity = declaredName(q, false, entityNames);
-    if (entity !== undefined) return {column, qualifier: q, entity};
+    const entity = entityMissedByCase(column, entityNames);
+    if (entity !== undefined) return {column, entity};
   }
   return null;
 }

@@ -368,14 +368,17 @@ export function expressionProblems(
         const knownFields = fieldsByEntity.get(entityName)!;
         for (const ref of fieldsReadOn(allColumns, entityName, knownFields)) {
           if (knownFields.has(ref)) continue;
-          // Each way the text quotes the name. A metric's name quoted in
-          // another case reads no metric, so each way is read on its own.
+          // Each way the text quotes the name where it names no field. A
+          // metric's name quoted in another case reads no metric, so each way
+          // is read on its own.
           const quotings = new Set(
               allColumns
                   .filter(
                       c => c.name === ref && c.qualifier !== undefined &&
                           declaredName(
                               c.qualifier, c.quotedQualifier, [entityName]) !==
+                              undefined &&
+                          declaredName(c.name, c.quotedName, knownFields) ===
                               undefined)
                   .map(c => c.quotedName));
           const readsNoMetric =
@@ -392,8 +395,8 @@ export function expressionProblems(
       }
     }
 
-    // Each name, by how the text quotes it, and each message given.
-    const seenUnqualified = new Set<string>();
+    // Each message given. A column gets a message unless one with the same
+    // text is given, as a field's columns do.
     const said = new Set<string>();
     for (const col of allColumns) {
       if (col.qualifier !== undefined &&
@@ -405,9 +408,6 @@ export function expressionProblems(
       const token = col.qualifier !== undefined ?
           `${col.qualifier}.${col.name}` :
           col.name;
-      const seen = `${token}\0${col.quotedName ? 'quoted' : ''}`;
-      if (seenUnqualified.has(seen)) continue;
-      seenUnqualified.add(seen);
       const where =
           `metric '${metric.name}' in model '${model.name}' (${document})`;
       const problem = col.qualifier === undefined ?
