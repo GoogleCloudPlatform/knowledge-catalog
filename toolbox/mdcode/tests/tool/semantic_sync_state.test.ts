@@ -663,6 +663,21 @@ describe('semantic push with a sync record', () => {
     expect(apply).toHaveBeenCalledTimes(1);
   });
 
+  test('a model removed while a file is in conflict drops the saved catalog copy', async () => {
+    await pulledAtT1();
+    fs.writeFileSync(modelFile(), describedLocally(fs.readFileSync(modelFile(), 'utf8')));
+    catalogHolds(CHANGED, listing('t2'));
+    spyOn(console, 'error').mockImplementation(() => {});
+    expect(await pull()).toBe(1);
+    expect(fs.existsSync(conflictCopy())).toBe(true);
+
+    baseMocks();
+    spyOn(pullKc, 'pullKnowledgeCatalog').mockResolvedValue({models: [], warnings: []});
+    expect(await pull()).toBe(0);
+    expect(fs.existsSync(conflictCopy())).toBe(false);
+    expect(record().files[MODEL_PATH].conflict).toBeUndefined();
+  });
+
   test('a catalog read that fails stops the push', async () => {
     await pulledAtT1();
     const apply = preflightLists(listing('t1', 't2'));
@@ -712,6 +727,35 @@ describe('semantic push with a sync record', () => {
     expect(await push({})).toBe(0);
     expect(apply).toHaveBeenCalledTimes(1);
     expect(record().pendingPush).toBeUndefined();
+  });
+
+  test('a pull that keeps no local change ends a push to finish, so push checks again', async () => {
+    await pulledAtT1();
+    const original = fs.readFileSync(modelFile(), 'utf8');
+    fs.writeFileSync(modelFile(), describedLocally(original));
+    preflightLists(listing('t1'));
+    spyOn(kc, 'applyKnowledgeCatalog').mockResolvedValue({
+      success: false, details: 'write failed', created: 0, updated: 0,
+      unchangedEntries: 0, deleted: 0, linked: 0, unchangedLinks: 0,
+      unlinked: 0, warnings: [], plan: [],
+    });
+    expect(await push({})).toBe(1);
+    expect(record().pendingPush).toBe(true);
+
+    // The author discards the edit; every file takes the catalog's version.
+    fs.writeFileSync(modelFile(), original);
+    baseMocks();
+    catalogHolds(MODEL, listing('t2'));
+    expect(await pull()).toBe(0);
+    expect(record().pendingPush).toBeUndefined();
+
+    // A later catalog change is caught again.
+    baseMocks();
+    const apply = preflightLists(listing('t2', 't3'));
+    catalogHolds(CHANGED);
+    spyOn(console, 'error').mockImplementation(() => {});
+    expect(await push({})).toBe(1);
+    expect(apply).not.toHaveBeenCalled();
   });
 
   test('a failed first push starts a record, so the next pull keeps local edits', async () => {

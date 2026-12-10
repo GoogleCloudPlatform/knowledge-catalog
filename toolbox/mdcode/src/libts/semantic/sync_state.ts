@@ -487,11 +487,17 @@ export class SemanticSyncState {
       }
     }
     const entries = unresolved ? base?.entries : listed ? entryTimes(listed) : undefined;
+    // A push to finish is still pending only while pull kept a local change
+    // or deletion that push has to publish. Once every file took the
+    // catalog's version, the record describes the catalog again, and push
+    // checks it as usual.
+    const keptLocal = [...plan.actions.values()].some(
+        a => a === 'keep-local' || a === 'keep-deleted');
     this._write({
       model: catalog.model.name,
       ...(entries ? {entries} : {}),
       files: out,
-      ...(base?.pendingPush ? {pendingPush: true} : {}),
+      ...(base?.pendingPush && keptLocal ? {pendingPush: true} : {}),
     });
   }
 
@@ -507,6 +513,9 @@ export class SemanticSyncState {
     const files: SemanticSyncRecord['files'] = {};
     for (const [rel, rec] of Object.entries(base.files)) {
       files[rel] = rec.localDigest ? {localDigest: rec.localDigest} : {};
+      // With no model in the catalog there is no conflict left, nor a
+      // catalog copy to merge.
+      if (rec.conflict) this.removeConflictCopy(path.join(this._workspaceRoot, rel));
     }
     this._write({model: base.model, entries: {}, files});
     return true;
