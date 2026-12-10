@@ -1661,8 +1661,10 @@ function listedProfiles(e: Record<string, unknown>): {json: string}|'none'|
  * read as a load reads them, without loading the rest of the model. So a
  * caller finds a profile even in a model that does not load, as it finds a
  * profile file. Only the profiles in the model's GOOGLE blocks are read, and
- * the load reports a problem with any other key. Empty for a document that is
- * not a vanilla model in a version the load accepts (see readsBlockProfiles).
+ * the load reports a problem with any other key. Empty for a document whose
+ * version does not keep a model's profiles in its GOOGLE blocks (see
+ * keepsBlockProfiles), such as a Google-flavor document or one in a version
+ * the load refuses.
  *
  * A profile's field binding that is not blank needs the SQL parser, so call
  * `loadSqlEngine()` first. Without it, this throws the parser's plain Error.
@@ -1675,24 +1677,24 @@ function listedProfiles(e: Record<string, unknown>): {json: string}|'none'|
  * a block whose shape the load accepts.
  *
  * Text that is not valid YAML is read as far as it parses. A document whose
- * root keys are all strings, and that sets `version` once, to a string other
- * than the vanilla one, gives none when each YAML error is a key set twice, an
- * alias whose anchor is not set, an alias inside the value its anchor names,
- * or more aliases than a load expands. Otherwise its profiles are read as in
- * text that parses, and only when that reading is unambiguous. Each YAML error
- * is a key set twice, an alias whose anchor is not set, or an alias inside the
- * value its anchor names, since any other error, such as a bad indent, can
- * move the blocks, cut them short or change the version. The document sets
- * `version` once, to the vanilla one, and `semantic_model` at most once. Its
- * model sets `custom_extensions` at most once, and each block that is a
- * mapping sets `vendor_name` once, to a string. A GOOGLE block sets `data` and
- * `profiles` at most once each, and holds no alias. Every key of a mapping on
- * that path is a string, so not an alias or a merge key, and no value on it is
- * an alias. No key is set twice inside `custom_extensions`. When any of these
- * fails, when a GOOGLE block cannot be read, or when a load rejects its
- * profiles, it throws the error a load reports for the text. So does a vanilla
- * model whose text has more aliases than a load expands, or a merge key whose
- * value is not a mapping.
+ * root keys are all strings, and that sets `version` once, to a string that
+ * keepsBlockProfiles refuses, gives none when each YAML error is a key set
+ * twice, an alias whose anchor is not set, an alias inside the value its anchor
+ * names, or more aliases than a load expands. Otherwise its profiles are read
+ * as in text that parses, and only when that reading is unambiguous. Each YAML
+ * error is a key set twice, an alias whose anchor is not set, or an alias
+ * inside the value its anchor names, since any other error, such as a bad
+ * indent, can move the blocks, cut them short or change the version. The
+ * document sets `version` once, to one keepsBlockProfiles accepts, and
+ * `semantic_model` at most once. Its model sets `custom_extensions` at most
+ * once, and each block that is a mapping sets `vendor_name` once, to a string.
+ * A GOOGLE block sets `data` and `profiles` at most once each, and holds no
+ * alias. Every key of a mapping on that path is a string, so not an alias or a
+ * merge key, and no value on it is an alias. No key is set twice inside
+ * `custom_extensions`. When any of these fails, when a GOOGLE block cannot be
+ * read, or when a load rejects its profiles, it throws the error a load reports
+ * for the text. So does a vanilla model whose text has more aliases than a load
+ * expands, or a merge key whose value is not a mapping.
  */
 export function googleBlockProfiles(text: string): ProfileSpec[] {
   let doc: unknown;
@@ -1704,11 +1706,12 @@ export function googleBlockProfiles(text: string): ProfileSpec[] {
   return blockProfilesOf(doc);
 }
 
-// Whether googleBlockProfiles reads the GOOGLE blocks of a model document of
-// version `version`: a vanilla 0.2.0.dev0 document, when the load accepts that
-// version. With the 0.3 flag on, it reads none.
-function readsBlockProfiles(version: unknown): boolean {
-  return version === OSSIE_VERSION && isFormatVersion(version);
+// Whether the model in a document of version `version` keeps its profiles in
+// its GOOGLE blocks: the load accepts the version, and the version's flavor
+// places profiles in a GOOGLE block (see FLAVOR_PLACEMENT).
+export function keepsBlockProfiles(version: unknown): version is FormatVersion {
+  return typeof version === 'string' && isFormatVersion(version) &&
+      FLAVOR_PLACEMENT[flavorOf(version)].model.profiles === 'block';
 }
 
 // The profiles in the GOOGLE blocks of the model in the parsed document `doc`,
@@ -1716,7 +1719,9 @@ function readsBlockProfiles(version: unknown): boolean {
 // set, a GOOGLE block whose profiles cannot be read throws it.
 function blockProfilesOf(
     doc: unknown, unreadable?: SemanticModelError): ProfileSpec[] {
-  if (!isRecord(doc) || !readsBlockProfiles(doc.version)) return [];
+  if (!isRecord(doc)) return [];
+  const {version} = doc;
+  if (!keepsBlockProfiles(version)) return [];
   // The load rejects a `semantic_model` written as one mapping, and reports it.
   const m = asList(doc.semantic_model)[0];
   if (!isRecord(m)) return [];
@@ -1742,7 +1747,7 @@ function blockProfilesOf(
     }
   }
   const label = typeof m.name === 'string' ? `model '${m.name}'` : 'model';
-  return readGoogleBlocks(blocks, OSSIE_VERSION, 'model', label)
+  return readGoogleBlocks(blocks, version, 'model', label)
              .values.profiles ??
       [];
 }
@@ -1763,7 +1768,7 @@ function googleBlockProfilesPastYamlError(
   const parsed = yaml.parseDocument(text, {...YAML_OPTIONS, uniqueKeys: false});
   const errors = yaml.parseDocument(text, YAML_OPTIONS).errors;
   const version = versionPastYamlError(parsed, errors);
-  if (version !== undefined && !readsBlockProfiles(version)) return [];
+  if (version !== undefined && !keepsBlockProfiles(version)) return [];
   if (version === undefined || !blocksReadOneWay(parsed, errors)) {
     throw yamlError;
   }

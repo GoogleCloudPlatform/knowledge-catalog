@@ -8,7 +8,7 @@ import {checkProfileFileName, ProfileFileError, profileNameError, profileParseEr
 import {checkCatalogAspects} from './deploy_knowledge_catalog';
 import {deploymentTargetError, targetProblem} from './deployment_target';
 import {ALLOWED_DIALECTS, isFieldBound, normalizeDataType, OSSIE_0_3_VERSION, OSSIE_SQL, ProfileSpec, SemanticModel, SqlDialect} from './ir';
-import {article, bareNameParts, bareNameSegments, ConstructPlacement, dialectLookupKey, dottedPartProblem, entitiesWord, entityWord, fillForm, FLAVOR_PLACEMENT, flavorOf, FormatVersion, fromDocument, GOOGLE_VENDOR, googleVersionOf, hasGoogleBlock, hasUnquotedWhitespace, isAcceptedSource, isGoogleCloudForm, isGoogleVendor, isImportVersion, isRecord, loadModels, metricTableEntities, modelAiContexts, NO_SPACE, noSqlReason, oldSourceForm, OSSIE_VERSION, parseSource, rootModelVersion, SemanticModelError, TABLE_FORMS, THIRD_PARTY_SOURCE, writtenVersion} from './loader';
+import {article, bareNameParts, bareNameSegments, ConstructPlacement, dialectLookupKey, dottedPartProblem, entitiesWord, entityWord, fillForm, FLAVOR_PLACEMENT, flavorOf, FormatVersion, fromDocument, GOOGLE_VENDOR, googleVersionOf, hasGoogleBlock, hasUnquotedWhitespace, isAcceptedSource, isGoogleCloudForm, isGoogleVendor, isImportVersion, isRecord, keepsBlockProfiles, loadModels, metricTableEntities, modelAiContexts, NO_SPACE, noSqlReason, oldSourceForm, OSSIE_VERSION, parseSource, rootModelVersion, SemanticModelError, TABLE_FORMS, THIRD_PARTY_SOURCE, writtenVersion} from './loader';
 import {lowerAscii, MAX_ENTRY_DESCRIPTION, NameKind, nameProblem} from './names';
 import {SerializedFile} from './osi_converter';
 import {sentence} from './parameters';
@@ -440,10 +440,11 @@ function documentHasGoogleBlock(doc: Record<string, any>): boolean {
   return false;
 }
 
-// An Apache Ossie file with its model at the document root: a '0.3.0.dev0'
-// file, or a '0.2.0.dev0' file as the Ossie converters write it. Import wraps
-// the model in `semantic_model`, moves each dataset's metrics to the model,
-// and converts what kcmd writes another way, reporting each edit.
+// An Apache Ossie file with its model at the document root, as
+// rootModelVersion finds it: a '0.3.0.dev0' file, or, with the 0.3 flag off, a
+// '0.2.0.dev0' file as the Ossie converters write it. Import wraps the model
+// in `semantic_model`, moves each dataset's metrics to the model, and converts
+// what kcmd writes another way, reporting each edit.
 
 /** A metric a dataset listed, which import moves to the model's metrics. */
 interface MovedMetric {
@@ -1260,11 +1261,12 @@ function parseImportDocument(
         yamlErrorMessage(err, text)}`;
   }
 
-  // 1b. Import reads an Ossie file with its model at the document root in
-  // third-party mode only, as a '0.2.0.dev0' model wrapped in
-  // `semantic_model`. The editor schema line names the schema of the input
-  // file, so it goes when the import writes another version or moves the
-  // model.
+  // 1b. In third-party mode only, import converts an Ossie file with its model
+  // at the document root, as rootModelVersion finds it, to a '0.2.0.dev0'
+  // model wrapped in `semantic_model`. With the 0.3 flag on, import reads no
+  // '0.2.0.dev0' model, so step 2 gives the load's error for the input. The
+  // editor schema line names the schema of the input file, so it goes when
+  // the import writes another version or moves the model.
   const ossieError = ossieFileError(parsedDoc, !!opts.strict);
   if (ossieError) return ossieError;
   const rootVersion = rootModelVersion(parsedDoc);
@@ -2763,7 +2765,7 @@ function checkVanillaProfileFiles(
     modelFile: string): void {
   // Import ignores the profile files beside a file with its model at the
   // root, so it reports none of them.
-  if (flavorOf(doc.inputVersion) !== 'ossie' || doc.rootVersion !== undefined ||
+  if (!keepsBlockProfiles(doc.inputVersion) || doc.rootVersion !== undefined ||
       profileFiles.length === 0) {
     return;
   }

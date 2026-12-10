@@ -2476,6 +2476,15 @@ ${extra}    custom_extensions:
     }
   });
 
+  // With the 0.3 flag on, the load reads the GOOGLE blocks of a 0.3.0.dev0
+  // model, so push and kcmd profiles check the profiles in them.
+  test('googleBlockProfiles reads the profiles the load reads with the 0.3 flag on', () => withOssie03('1', () => {
+    const text = JSON.stringify({ version: '0.3.0.dev0', semantic_model: [atLevel('model', google({ profiles: [PROD] }))] });
+    const { profiles } = loadModels(text).models[0];
+    expect(profiles).toHaveLength(1);
+    expect(googleBlockProfiles(text)).toEqual(profiles!);
+  }));
+
   // With the 0.3 flag on, the load refuses a 0.2.0.dev0 document, so its
   // blocks are not read, and text whose reading past a YAML error would be
   // ambiguous does not throw.

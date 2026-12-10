@@ -12,8 +12,8 @@
 export type Flavor = 'ossie'|'google';
 
 /**
- * The Apache Ossie 0.3.0 version that kcmd reads and writes. The Google
- * flavor's version is this one followed by `/google`.
+ * The Apache Ossie 0.3.0 version that kcmd reads and writes with the 0.3 flag
+ * on. The Google flavor's version is this one followed by `/google`.
  */
 export const OSSIE_0_3_VERSION = '0.3.0.dev0';
 
