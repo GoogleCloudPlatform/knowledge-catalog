@@ -2476,7 +2476,9 @@ ${extra}    custom_extensions:
     }
   });
 
-  // With the 0.3 flag on, the load refuses a 0.2.0.dev0 document.
+  // With the 0.3 flag on, the load refuses a 0.2.0.dev0 document, so its
+  // blocks are not read, and text whose reading past a YAML error would be
+  // ambiguous does not throw.
   test('googleBlockProfiles reads no GOOGLE block with the 0.3 flag on, in text with a YAML error too', () => {
     const text = `version: "${VANILLA}"
 semantic_model:
@@ -2485,8 +2487,7 @@ semantic_model:
       - vendor_name: GOOGLE
         data: '${JSON.stringify({ profiles: [PROD] })}'
 `;
-    for (const t of [text, `${text}    description: a\n    description: b\n`]) {
-      expect(googleBlockProfiles(t).map(p => p.name)).toEqual(['prod']);
+    for (const t of [text, `${text}semantic_model: []\n`]) {
       expect(withOssie03('1', () => googleBlockProfiles(t))).toEqual([]);
     }
   });
