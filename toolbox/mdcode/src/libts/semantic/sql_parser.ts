@@ -152,8 +152,10 @@ const PARSER_DIALECTS: Record<string, string> = {
 // A column an expression reads: its name, and the qualifier written before it,
 // if any, each without its quotes. `quotedQualifier` and `quotedName` are set
 // when the text writes that part in quotes, as `` `orders`.amount `` writes
-// the qualifier. `written` is the reference as the text writes it, quotes
-// included. It is set when the qualifier is quoted.
+// the qualifier. `written` is the reference rebuilt from its two parts, each
+// in the quotes the text gives it. It keeps no comment between the parts and
+// no struct path beyond the column. A name the text quotes in two ways takes
+// its first spelling. `written` is set when the qualifier is quoted.
 export interface SqlColumn {
   qualifier?: string;
   name: string;
@@ -188,8 +190,9 @@ function columnOf(
 
 // `columns`, read from `expression` in `dialect`, with `written` set on each
 // one whose qualifier is quoted. Each quoted part is written as the text first
-// writes that name in quotes.
-function withWritten(
+// writes that name in quotes. A quoted part whose spelling the tokens do not
+// give is written without quotes.
+export function withWritten(
     columns: SqlColumn[], expression: string, dialect: string): SqlColumn[] {
   if (!columns.some(c => c.quotedQualifier)) return columns;
   const chars = Array.from(expression);

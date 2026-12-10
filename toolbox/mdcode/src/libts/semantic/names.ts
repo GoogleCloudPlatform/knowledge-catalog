@@ -101,7 +101,8 @@ export function lowerAscii(text: string): string {
 }
 
 // Names a model declares, such as its entity names or the field names of one
-// entity. A collection is read once and must not change after that.
+// entity. A collection is read once. A collection whose size changes is read
+// again. A change in place that keeps its size is not supported.
 export type DeclaredNames = ReadonlySet<string>|ReadonlyArray<string>;
 
 // A collection of declared names, read for lookup.
@@ -162,8 +163,8 @@ const NAMES =
     new WeakMap<ReadonlyArray<{name: string}>, ReadonlyArray<string>>();
 
 // The names of `items`, such as an entity's fields, listed once for each list.
-// A list must not change after it is first read. A list whose length has
-// changed is listed again.
+// A list whose length changes is listed again, as when a field is appended. A
+// change in place that keeps its length is not supported.
 export function namesOf(items: ReadonlyArray<{name: string}>):
     ReadonlyArray<string> {
   const known = NAMES.get(items);
@@ -177,7 +178,7 @@ export function namesOf(items: ReadonlyArray<{name: string}>):
 // `entityNames` in another letter case, or undefined. A quoted name names only
 // the declared name it spells (see declaredName). `where` names the field or
 // metric, and `word` is what the message calls an entity, as entityWord gives
-// it. The message quotes the reference as the text writes it.
+// it. The message shows the reference as referenceAsWritten gives it.
 export function qualifierCaseError(
     where: string,
     col: {qualifier?: string; name: string; quotedQualifier?: true;
@@ -191,7 +192,15 @@ export function qualifierCaseError(
   }
   const entity = declaredName(q, false, entityNames);
   return entity &&
-      `${where}: '${col.written ?? `${q}.${col.name}`}' quotes qualifier '${
-          q}', which differs in case from ${word} '${entity}'; a quoted name ` +
-      `matches only in its own letter case.`;
+      `${where}: '${referenceAsWritten(q, col)}' quotes qualifier '${q}', ` +
+      `which differs in case from ${word} '${entity}'; a quoted name matches ` +
+      `only in its own letter case.`;
+}
+
+// The reference that a column with qualifier `qualifier` reads, for a
+// message: its `written` form, with the text's own quotes, or else the
+// qualifier and the name without quotes.
+export function referenceAsWritten(
+    qualifier: string, col: {name: string; written?: string}): string {
+  return col.written ?? `${qualifier}.${col.name}`;
 }

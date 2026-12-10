@@ -5,7 +5,7 @@
 import {beforeAll, describe, expect, spyOn, test} from 'bun:test';
 
 import {columnReferences, columnsForSource, columnsWithoutDialect, entitiesReached, fieldsNamed, fieldsReadOn, isColumnName, measureAggregates, measureEntities, projectlessFunction, requalified, selfReferenceMessage, singleAggregate, unusedName, withoutQualifier, withSiblingsSpliced} from '../../../src/libts/semantic/sql_expr_utils';
-import {loadSqlEngine} from '../../../src/libts/semantic/sql_parser';
+import {loadSqlEngine, withWritten} from '../../../src/libts/semantic/sql_parser';
 
 beforeAll(async () => {
   await loadSqlEngine();
@@ -272,6 +272,12 @@ describe('columnReferences', () => {
          ]) {
       expect(columnReferences(bad, 'BIGQUERY')).toBeUndefined();
     }
+  });
+
+  test('writes a quoted part without quotes when the tokens give no spelling for it', () => {
+    expect(withWritten(
+               [{qualifier: 'x', name: 'a', quotedQualifier: true}], 'y.a', 'BIGQUERY'))
+        .toEqual([{qualifier: 'x', name: 'a', quotedQualifier: true, written: 'x.a'}]);
   });
 
   test('reads a dialect name in any case', () => {

@@ -31,7 +31,7 @@
 
 import {Field, OSSIE_SQL, ProfileSpec, SemanticModel, SqlDialect} from './ir';
 import {article, entityWord} from './loader';
-import {declaredName} from './names';
+import {declaredName, referenceAsWritten} from './names';
 import {ossieToBigQuery} from './ossie_translate';
 import {columnReferences} from './sql_expr_utils';
 import {isReservedKeyword, isSimpleIdentifier} from './sql_identifiers';
@@ -320,12 +320,12 @@ export async function transpileModel(
           `${ctx}: transpiled '${request.dialect}' -> '${target}' could not ` +
           `be parsed; qualifier check was skipped`);
     } else if (miscased) {
-      const {column, entity} = miscased;
+      const {column, qualifier, entity} = miscased;
       warnings.push(
           `${ctx}: transpiled '${request.dialect}' -> '${target}' but '${
-              column.written ?? `${column.qualifier}.${column.name}`}' ` +
-          `quotes qualifier '${column.qualifier}', which differs in case ` +
-          `from ${word} '${entity}'; left untranslated`);
+              referenceAsWritten(qualifier, column)}' quotes qualifier '${
+              qualifier}', which differs in case from ${word} '${
+              entity}'; left untranslated`);
       continue;
     }
     p.accept(res.sql);
@@ -342,13 +342,14 @@ export async function transpileModel(
   return {model: clone, warnings};
 }
 
-// The first column `sql`, read in `target`, writes with a qualifier that
-// spells an entity of `entityNames` in another letter case without naming it,
-// with that entity. Such a qualifier is quoted (see declaredName). Null when
-// no column does, and undefined when the parser cannot read `sql`.
+// The first column of `sql`, read in `target`, whose qualifier spells an
+// entity of `entityNames` in another letter case but does not name it. The
+// result also gives the qualifier and that entity. Such a qualifier is quoted (see
+// declaredName). Null when no column has one. Undefined when the parser
+// cannot read `sql`.
 function miscasedQualifier(
     sql: string, target: string, entityNames: string[]):
-    {column: SqlColumn; entity: string}|null|undefined {
+    {column: SqlColumn; qualifier: string; entity: string}|null|undefined {
   const columns = columnReferences(sql, target);
   if (columns === undefined) return undefined;
   for (const column of columns) {
@@ -358,7 +359,7 @@ function miscasedQualifier(
       continue;
     }
     const entity = declaredName(q, false, entityNames);
-    if (entity !== undefined) return {column, entity};
+    if (entity !== undefined) return {column, qualifier: q, entity};
   }
   return null;
 }

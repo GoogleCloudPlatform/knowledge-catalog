@@ -2,7 +2,7 @@
 
 import {describe, expect, test} from 'bun:test';
 
-import {declaredName, MAX_ENTRY_DESCRIPTION, NameKind, nameProblem} from '../../../src/libts/semantic/names';
+import {declaredName, MAX_ENTRY_DESCRIPTION, NameKind, nameProblem, namesOf, qualifierCaseError} from '../../../src/libts/semantic/names';
 
 const KINDS: NameKind[] =
     ['model', 'profile', 'deployment', 'entity', 'metric', 'relationship', 'field'];
@@ -80,4 +80,25 @@ describe('declaredName', () => {
         expect(['key', 'KEY'].map(w => declaredName(w, true, names)))
             .toEqual(['key', undefined]);
       });
+
+  test('a list that grows is read again, and of two names equal ignoring case the first matches', () => {
+    const names = ['a', 'b', 'c', 'd', 'e'];
+    expect(declaredName('F', false, names)).toBeUndefined();
+    names.push('f');
+    expect(declaredName('F', false, names)).toBe('f');
+    const fields = [{name: 'a'}];
+    expect(namesOf(fields)).toEqual(['a']);
+    fields.push({name: 'b'});
+    expect(namesOf(fields)).toEqual(['a', 'b']);
+    expect(declaredName('KEY', false, ['a', 'b', 'c', 'Key', 'key'])).toBe('Key');
+  });
+});
+
+describe('qualifierCaseError', () => {
+  test('shows the reference without quotes when its column has no written form', () => {
+    expect(qualifierCaseError(
+               'w', {qualifier: 'Orders', name: 'a', quotedQualifier: true}, ['orders']))
+        .toBe("w: 'Orders.a' quotes qualifier 'Orders', which differs in case from " +
+              "entity 'orders'; a quoted name matches only in its own letter case.");
+  });
 });

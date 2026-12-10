@@ -368,12 +368,19 @@ export function expressionProblems(
         const knownFields = fieldsByEntity.get(entityName)!;
         for (const ref of fieldsReadOn(allColumns, entityName, knownFields)) {
           if (knownFields.has(ref)) continue;
-          // Whether the text quotes the name, where it first writes it.
-          const quoted = allColumns.find(
-              c => c.name === ref && c.qualifier !== undefined &&
-                  declaredName(c.qualifier, c.quotedQualifier, [entityName]) !==
-                      undefined)?.quotedName;
-          if (!readsMetric(ref, quoted, entityName)) {
+          // Each way the text quotes the name. A metric's name quoted in
+          // another case reads no metric, so each way is read on its own.
+          const quotings = new Set(
+              allColumns
+                  .filter(
+                      c => c.name === ref && c.qualifier !== undefined &&
+                          declaredName(
+                              c.qualifier, c.quotedQualifier, [entityName]) !==
+                              undefined)
+                  .map(c => c.quotedName));
+          const readsNoMetric =
+              [...quotings].filter(q => !readsMetric(ref, q, entityName));
+          if (readsNoMetric.length) {
             errors.push({item, problem:
                 `metric '${metric.name}' in model '${model.name}' (${
                     document}): expression references '${entityName}.${
@@ -385,7 +392,9 @@ export function expressionProblems(
       }
     }
 
+    // Each name, by how the text quotes it, and each message given.
     const seenUnqualified = new Set<string>();
+    const said = new Set<string>();
     for (const col of allColumns) {
       if (col.qualifier !== undefined &&
           (declaredName(col.qualifier, col.quotedQualifier, entityNames) !==
@@ -396,22 +405,23 @@ export function expressionProblems(
       const token = col.qualifier !== undefined ?
           `${col.qualifier}.${col.name}` :
           col.name;
-      if (seenUnqualified.has(token)) continue;
-      seenUnqualified.add(token);
-      if (col.qualifier === undefined) {
-        if (readsMetric(col.name, col.quotedName)) continue;
-        errors.push({item, problem:
-            `metric '${metric.name}' in model '${model.name}' (${
-                document}): '${token}' must be written as ` +
-            `'${word}.field'; a metric reads fields, never columns.`});
-      } else {
-        const where =
-            `metric '${metric.name}' in model '${model.name}' (${document})`;
-        errors.push({item, problem:
-            qualifierCaseError(where, col, entityNames, word) ??
-            `${where}: '${token}' has qualifier '${col.qualifier}', which ` +
-                `is not a declared ${word} in model '${model.name}'; write ` +
-                `'${word}.field' starting with a declared ${word}.`});
+      const seen = `${token}\0${col.quotedName ? 'quoted' : ''}`;
+      if (seenUnqualified.has(seen)) continue;
+      seenUnqualified.add(seen);
+      const where =
+          `metric '${metric.name}' in model '${model.name}' (${document})`;
+      const problem = col.qualifier === undefined ?
+          (readsMetric(col.name, col.quotedName) ?
+               undefined :
+               `${where}: '${token}' must be written as '${word}.field'; ` +
+                   `a metric reads fields, never columns.`) :
+          qualifierCaseError(where, col, entityNames, word) ??
+              `${where}: '${token}' has qualifier '${col.qualifier}', which ` +
+                  `is not a declared ${word} in model '${model.name}'; ` +
+                  `write '${word}.field' starting with a declared ${word}.`;
+      if (problem !== undefined && !said.has(problem)) {
+        said.add(problem);
+        errors.push({item, problem});
       }
     }
   }

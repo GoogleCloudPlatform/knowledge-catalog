@@ -1993,6 +1993,33 @@ ${metricBlock}`).models[0];
       expect(validatePushRequirements([loaded(m)])).toEqual(message ? [message] : []);
     });
 
+    // Each way a metric quotes a name gets its own message, in either order,
+    // and a message is given once. [the expression, written in both orders,
+    // and the messages]
+    const isMetric = `${at('avg_order')}: 'revenue' is a metric, and a metric over ` +
+        'other metrics is not supported in this version; write the expression of ' +
+        "'revenue' in its place.";
+    const bare = (name: string) => `${at('avg_order')}: '${name}' must be written as ` +
+        "'entity.field'; a metric reads fields, never columns.";
+    test.each<[string, string, string[]]>([
+      ['ORDERS.REVENUE', 'orders.`REVENUE`', [isMetric, `${at('avg_order')}: expression ` +
+       "references 'orders.REVENUE', but entity 'orders' has no field 'REVENUE'; metric " +
+       'expressions must reference declared fields, not physical columns.']],
+      ['REVENUE', '`REVENUE`', [isMetric, bare('REVENUE')]],
+      ['x', '`x`', [bare('x')]],
+    ])('a metric over %s and %s gets a message for each', (a, b, messages) => {
+      for (const expression of [`${a} + ${b}`, `${b} + ${a}`]) {
+        const m = model({
+          entities: [orders(), customer()],
+          metrics: [
+            {name: 'revenue', expression: 'SUM(orders.net_amount)', entity: 'orders'},
+            {name: 'avg_order', expression, entity: 'orders', authoredEntity: 'orders'},
+          ],
+        });
+        expect(validatePushRequirements([loaded(m)]).sort()).toEqual([...messages].sort());
+      }
+    });
+
     test('rejects a dotted reference whose qualifier is not a declared entity without emitting Rule 1', () => {
       for (const [expr, qual] of [
              ['shipping_address.city', 'shipping_address'],
@@ -2052,6 +2079,27 @@ ${metricBlock}`).models[0];
         metrics: [{name: 'net_revenue', expression: `SUM(${reference})`}],
       });
       expect(validatePushRequirements([loaded(m)])).toEqual(problems);
+    });
+
+    test('shows a quoted qualifier in another case in the quotes of an OSSIE_SQL_2026 text', () => {
+      const ossie = (expression: string) =>
+          ({dialects: [{dialect: 'OSSIE_SQL_2026' as const, expression}]});
+      const m = model({
+        entities: [{
+          ...orders(),
+          fields: [...orders().fields, {name: 'dbl', ...ossie('"Orders" . amount * 2')}],
+        }],
+        metrics: [{name: 'm1', entity: 'orders', authoredEntity: 'orders',
+                   ...ossie('SUM("Orders"."amount")')}],
+      });
+      const quoted = (what: string, reference: string) =>
+          `${what} in model 'm' (doc): '${reference}' quotes qualifier 'Orders', which ` +
+          "differs in case from entity 'orders'; a quoted name matches only in its own " +
+          'letter case.';
+      expect(validatePushRequirements([loaded(m)])).toEqual(expect.arrayContaining([
+        quoted("field 'orders.dbl'", '"Orders".amount'),
+        quoted("metric 'm1'", '"Orders"."amount"'),
+      ]));
     });
 
     test('accepts function names, date parts, leading date units, NET.HOST namespaces, lambda bindings, and COUNT(*)', () => {

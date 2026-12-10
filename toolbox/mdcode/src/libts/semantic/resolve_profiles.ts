@@ -167,8 +167,9 @@ export function pruneUnavailable(
   const unavailable = new Set(unbound);
   const unreadable = new Set<string>();
   const dependencies = new Map<string, string[]>();
-  // A reference names a declared field. An entry of `fields_exclude` is
-  // compared with that name exactly.
+  // A reference resolves to a declared field when one matches, and is kept as
+  // written otherwise. An entry of `fields_exclude` is compared exactly with
+  // the name a reference gives.
   const declared = declaredFieldNames(clone);
   if (unbound.size) {
     for (const e of resolved) {
@@ -369,8 +370,8 @@ function ancestorsOf(
 }
 
 // The first unbound "Entity.field" among the columns a metric expression
-// reads, or null. Each column names a field of `declared`, the declared field
-// names by entity, as fieldsReadOn reads it.
+// reads, or null. `declared` holds each entity's declared field names. A
+// column names one of those fields as fieldsReadOn reads it.
 function firstUnboundReferenced(
     columns: SqlColumn[], unbound: Set<string>,
     declared: ReadonlyMap<string, ReadonlySet<string>>): string|null {
@@ -1773,8 +1774,9 @@ export function validateProfileCompleteness(
   // then. An entity whose own ancestors do not resolve shows only its declared
   // fields, so the rules that need what it inherits leave it out.
   const fieldsOf = fieldsByEntity(baseModel);
-  // The names of those fields, by entity. A reference names one of them, and
-  // an entry of `fields_exclude` is compared with that name exactly.
+  // The names of those fields, by entity. A reference resolves to one of them
+  // when one matches, and is kept as written otherwise. An entry of
+  // `fields_exclude` is compared exactly with the name a reference gives.
   const fieldNamesOf = new Map(
       [...fieldsOf].map(([e, fields]) => [e, new Set(fields.keys())]));
   // The entities whose own ancestors do not resolve in the model file, so
