@@ -2460,7 +2460,7 @@ describe('vanilla: GOOGLE blocks are read into the model', () => {
   });
 
   test('googleBlockProfiles reads past a YAML error elsewhere in the text', () => {
-    const text = (extra: string) => `version: "${VANILLA}"
+    const text = (extra: string, version = VANILLA) => `version: "${version}"
 semantic_model:
   - name: m
 ${extra}    custom_extensions:
@@ -2473,6 +2473,9 @@ ${extra}    custom_extensions:
     ]) {
       expect(() => loadModels(text(extra))).toThrow(problem);
       expect(googleBlockProfiles(text(extra)).map(p => p.name)).toEqual(['prod']);
+      // With the 0.3 flag on, a 0.3.0.dev0 model keeps its profiles there.
+      expect(withOssie03('1', () => googleBlockProfiles(text(extra, '0.3.0.dev0')).map(p => p.name)))
+        .toEqual(['prod']);
     }
   });
 
@@ -2488,7 +2491,7 @@ ${extra}    custom_extensions:
   // With the 0.3 flag on, the load refuses a 0.2.0.dev0 document, so its
   // blocks are not read, and text whose reading past a YAML error would be
   // ambiguous does not throw.
-  test('googleBlockProfiles reads no GOOGLE block with the 0.3 flag on, in text with a YAML error too', () => {
+  test('googleBlockProfiles reads no GOOGLE block of a 0.2.0.dev0 file with the 0.3 flag on, also in text with a YAML error', () => {
     const text = `version: "${VANILLA}"
 semantic_model:
   - name: m

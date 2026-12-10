@@ -9,7 +9,7 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 
 import {filesAfter, formatOverviewSidecar, parseOverviewSidecar, SemanticModelLayout} from '../../../src/libts/layouts/semantic-model';
-import {pinOssie03} from '../ossie03';
+import {pinOssie03, withOssie03} from '../ossie03';
 
 pinOssie03('0');
 
@@ -239,11 +239,17 @@ describe('SemanticModelLayout sibling profile files', () => {
     expect(() => l.profileDocuments('retail')).toThrow(/reserved/);
   });
 
+  // With the 0.3 flag on, a 0.3.0.dev0 vanilla model keeps its profiles in its
+  // GOOGLE blocks.
   test('a sibling profile beside a vanilla model is an error', async () => {
     write('retail.yaml', 'version: 0.2.0.dev0\n');
     write('retail.profile.prod.yaml', 'name: prod\n');
     const l = await layout('eg');
     expect(() => l.profileDocuments('retail')).toThrow(/Google-flavor only/);
+    write('retail.yaml', 'version: 0.3.0.dev0\n');
+    const flagged = await layout('eg');
+    expect(() => withOssie03('1', () => flagged.profileDocuments('retail')))
+        .toThrow(/which is a 0.3.0.dev0 document; sibling profile files are Google-flavor only/);
   });
 
   // The load reports a version it refuses, so the layout reads the file.
