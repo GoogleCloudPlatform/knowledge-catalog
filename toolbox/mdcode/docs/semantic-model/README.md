@@ -438,6 +438,13 @@ locally and in the catalog. The next pull and push compare all three, per file:
 | deleted | no | keeps it deleted | publishes the removal |
 | deleted | yes | saves the catalog's copy, and fails | refuses |
 
+A profile file or overview sidecar the catalog deleted since the last sync is
+deleted by pull when you did not change it. When you changed it, pull keeps it,
+saves a note in place of the catalog's copy, and fails; push refuses until you
+delete the file (accepting the deletion) or delete the note (keeping the file,
+which push then publishes again) and pull. `--force-remove` deletes every local
+file the catalog lacks, as before.
+
 The catalog changed a file when one of the model's entries was added, removed
 or updated and the text pull builds for that file differs, so a label or a
 system aspect that changes on its own is not a change, and a change to the

@@ -12,6 +12,7 @@ import * as path from 'node:path';
 import {ApiContext} from '../../src/libts/gcp/context';
 import {CatalogClient, Entry} from '../../src/libts/gcp/dataplex';
 import * as kc from '../../src/libts/semantic/deploy_knowledge_catalog';
+import {OverviewSidecar} from '../../src/libts/layouts/semantic-model';
 import {SemanticModel} from '../../src/libts/semantic/ir';
 import * as osi from '../../src/libts/semantic/osi_converter';
 import * as pullKc from '../../src/libts/semantic/pull_kc';
@@ -67,12 +68,15 @@ function pulledForm(modelYaml: string, profile = PROD_PROFILE): SemanticModel {
 let MODEL: SemanticModel;
 let CHANGED: SemanticModel;
 let REBOUND: SemanticModel;
+// MODEL after another author removed profile prod.
+let UNPROFILED: SemanticModel;
 beforeAll(async () => {
   await loadSqlEngine();
   MODEL = pulledForm(MODEL_YAML);
   CHANGED = pulledForm(MODEL_YAML.replace(
       '      - name: Customer\n', '      - name: Customer\n        description: A buyer.\n'));
   REBOUND = pulledForm(MODEL_YAML, PROD_PROFILE.replaceAll('cust_key', 'cust_id'));
+  UNPROFILED = pulledForm(MODEL_YAML, '');
 });
 
 let dir = '';
@@ -122,9 +126,12 @@ function listing(time: string, entityTime = time): Entry[] {
 }
 
 // Pull reads `model`, listed with `listed`.
-function catalogHolds(model: SemanticModel, listed?: Entry[]): Mock<any> {
+function catalogHolds(
+    model: SemanticModel, listed?: Entry[],
+    overviews?: Map<string, OverviewSidecar>): Mock<any> {
   return spyOn(pullKc, 'pullKnowledgeCatalog').mockResolvedValue({
     models: [model], warnings: [], ...(listed ? {listed} : {}),
+    ...(overviews ? {overviews} : {}),
   });
 }
 
@@ -408,6 +415,143 @@ describe('semantic pull with a sync record', () => {
     } finally {
       fs.rmSync(outside, {recursive: true, force: true});
     }
+  });
+});
+
+describe('semantic pull of a file the catalog deleted', () => {
+  const OVERVIEW = new Map([['commerce', {content: '# Commerce'}]]);
+  const sidecarFile = () => path.join(groupDir(), 'commerce.overview.md');
+  const noteFile = () => conflictCopy('commerce.profile.prod');
+
+  test('an unchanged profile file is deleted, and push does not re-create it', async () => {
+    writeWorkspace();
+    catalogHolds(MODEL, listing('t1'));
+    expect(await pull()).toBe(0);
+
+    baseMocks();
+    catalogHolds(UNPROFILED, listing('t2'));
+    expect(await pull()).toBe(0);
+    expect(fs.existsSync(profileFile())).toBe(false);
+    expect(record().files[PROFILE_PATH]).toBeUndefined();
+
+    baseMocks();
+    const apply = preflightLists(listing('t2'));
+    listsAfterPush(listing('t3'));
+    expect(await push({})).toBe(0);
+    expect(apply).toHaveBeenCalledTimes(1);
+    expect(fs.existsSync(profileFile())).toBe(false);
+  });
+
+  test('a changed profile file is a conflict, push refuses, and keeping it resolves', async () => {
+    writeWorkspace();
+    catalogHolds(MODEL, listing('t1'));
+    expect(await pull()).toBe(0);
+    const edited = `${fs.readFileSync(profileFile(), 'utf8')}# local note\n`;
+    fs.writeFileSync(profileFile(), edited);
+
+    baseMocks();
+    catalogHolds(UNPROFILED, listing('t2'));
+    const error = spyOn(console, 'error').mockImplementation(() => {});
+    expect(await pull()).toBe(1);
+    expect(fs.readFileSync(profileFile(), 'utf8')).toBe(edited);
+    expect(errors(error)).toContain('(deleted in Knowledge Catalog)');
+    expect(fs.readFileSync(noteFile(), 'utf8')).toContain('was deleted in Knowledge Catalog');
+    expect(record().files[PROFILE_PATH].remoteDeleted).toBe(true);
+
+    baseMocks();
+    let apply = preflightLists(listing('t2'));
+    catalogHolds(UNPROFILED);
+    spyOn(console, 'error').mockImplementation(() => {});
+    expect(await push({})).toBe(1);
+    expect(apply).not.toHaveBeenCalled();
+
+    // Keeping the file on purpose: delete the note and pull.
+    fs.rmSync(noteFile());
+    baseMocks();
+    catalogHolds(UNPROFILED, listing('t2'));
+    expect(await pull()).toBe(0);
+    expect(fs.readFileSync(profileFile(), 'utf8')).toBe(edited);
+    expect(record().files[PROFILE_PATH].remoteDigest).toBeUndefined();
+
+    baseMocks();
+    apply = preflightLists(listing('t2'));
+    listsAfterPush(listing('t3'));
+    expect(await push({})).toBe(0);
+    expect(apply).toHaveBeenCalledTimes(1);
+  });
+
+  test('deleting the changed file accepts the deletion and drops its note', async () => {
+    writeWorkspace();
+    catalogHolds(MODEL, listing('t1'));
+    expect(await pull()).toBe(0);
+    fs.appendFileSync(profileFile(), '# local note\n');
+    baseMocks();
+    catalogHolds(UNPROFILED, listing('t2'));
+    expect(await pull()).toBe(1);
+
+    fs.rmSync(profileFile());
+    expect(await pull()).toBe(0);
+    expect(record().files[PROFILE_PATH]).toBeUndefined();
+    expect(fs.existsSync(noteFile())).toBe(false);
+  });
+
+  test('an unchanged overview sidecar is deleted', async () => {
+    writeWorkspace();
+    fs.writeFileSync(sidecarFile(), '# Commerce\n');
+    catalogHolds(MODEL, listing('t1'), OVERVIEW);
+    expect(await pull()).toBe(0);
+    expect(record().files['catalog/EntryGroups/commerce_eg/commerce.overview.md'].remoteDigest)
+        .toBeDefined();
+
+    baseMocks();
+    catalogHolds(MODEL, listing('t2'));
+    expect(await pull()).toBe(0);
+    expect(fs.existsSync(sidecarFile())).toBe(false);
+  });
+
+  test('a push to finish keeps a changed file the catalog deleted', async () => {
+    writeWorkspace();
+    catalogHolds(MODEL, listing('t1'));
+    expect(await pull()).toBe(0);
+    const edited = `${fs.readFileSync(profileFile(), 'utf8')}# local note\n`;
+    fs.writeFileSync(profileFile(), edited);
+    baseMocks();
+    preflightLists(listing('t1'));
+    spyOn(kc, 'applyKnowledgeCatalog').mockResolvedValue({
+      success: false, details: 'write failed', created: 0, updated: 0,
+      unchangedEntries: 0, deleted: 0, linked: 0, unchangedLinks: 0,
+      unlinked: 0, warnings: [], plan: [],
+    });
+    expect(await push({})).toBe(1);
+
+    baseMocks();
+    catalogHolds(UNPROFILED, listing('t2'));
+    expect(await pull()).toBe(0);
+    expect(fs.readFileSync(profileFile(), 'utf8')).toBe(edited);
+  });
+
+  test('a file the catalog never held is left to pull as before', async () => {
+    writeWorkspace(UNPROFILED);
+    catalogHolds(UNPROFILED, listing('t1'));
+    expect(await pull()).toBe(0);
+    fs.writeFileSync(profileFile(), PROD_PROFILE);
+
+    const warn = spyOn(console, 'warn').mockClear();
+    expect(await pull()).toBe(0);
+    expect(fs.existsSync(profileFile())).toBe(true);
+    expect(errors(warn)).toContain('is not in the catalog');
+  });
+
+  test('--force-remove still deletes every local file the catalog lacks', async () => {
+    writeWorkspace();
+    catalogHolds(MODEL, listing('t1'));
+    expect(await pull()).toBe(0);
+    fs.appendFileSync(profileFile(), '# local note\n');
+
+    baseMocks();
+    catalogHolds(UNPROFILED, listing('t2'));
+    expect(await pull({forceRemove: true})).toBe(0);
+    expect(fs.existsSync(profileFile())).toBe(false);
   });
 });
 

@@ -2516,8 +2516,17 @@ async function pullSemanticModel(
     const target = pulledFileTarget(layout, pulled.name, fileName, true);
     return target ? [{fileName, path: target.path, content}] : [];
   });
-  const plan = syncState.planPull(catalogModel, result.listed, planned);
-  const conflicts: Array<{file: string; copy?: string; deleted?: boolean}> =
+  // The local profile files and sidecars the catalog lacks. One the catalog
+  // held at the last sync was deleted there since. --force-remove deletes them
+  // all, as it always has.
+  const orphans = options.forceRemove ?
+      [] :
+      unwritten.flatMap(
+          f => f.outside || f.kind === 'profile directory' ? [] : [f.path]);
+  const plan =
+      syncState.planPull(catalogModel, result.listed, planned, orphans);
+  const conflicts: Array<
+      {file: string; copy?: string; deleted?: boolean; remoteDeleted?: boolean}> =
       [];
   const toWrite = updated.filter(({fileName, content}) => {
     const target = pulledFileTarget(layout, pulled.name, fileName, true);
@@ -2526,6 +2535,7 @@ async function pullSemanticModel(
     const kept = {
       'keep-local': 'local changes not pushed yet',
       'keep-deleted': 'deleted locally, not pushed yet',
+      'delete-local': 'deleted in the catalog',
       'resolved': 'conflict resolved; push publishes it',
       'conflict': 'changed locally and in the catalog',
     }[action];
@@ -2541,10 +2551,36 @@ async function pullSemanticModel(
     }
     return false;
   });
+  // What the plan decides for a file the catalog deleted replaces pull's
+  // warning that the file is not in the catalog.
+  const removedInCatalog: string[] = [];
+  const stillUnwritten = unwritten.filter(f => {
+    const action = plan.actions.get(f.path);
+    if (!action) return true;
+    if (action === 'delete-local') {
+      if (!options.dryRun) layout.removeFile(f.path);
+      console.log(`  ${options.dryRun ? 'would remove' : 'removed'} ${
+          f.path} (deleted in the catalog)`);
+      removedInCatalog.push(f.path);
+    } else if (action === 'conflict') {
+      console.log(`  kept ${f.path} (changed locally, deleted in the catalog)`);
+      conflicts.push({
+        file: f.path,
+        remoteDeleted: true,
+        ...(options.dryRun ? {} : {copy: syncState.saveDeletedNote(f.path)}),
+      });
+    } else {
+      console.log(`  kept ${f.path} (${
+          action === 'resolved' ? 'conflict resolved; push publishes it' :
+                                  'local changes not pushed yet'})`);
+    }
+    return false;
+  });
   const code = writePulledFiles(
-      layout, pulled.name, toWrite, options, unwritten, removed.length);
+      layout, pulled.name, toWrite, options, stillUnwritten,
+      removed.length + removedInCatalog.length);
   if (!options.dryRun) {
-    syncState.recordPull(catalogModel, result.listed, planned, plan);
+    syncState.recordPull(catalogModel, result.listed, planned, plan, orphans);
   }
   // Push's checks read the files the entry group holds after the pull. Under
   // --dry-run those on disk are not the ones pull leaves, so the checks read
@@ -2560,6 +2596,7 @@ async function pullSemanticModel(
   }));
   const deleted = [
     ...removed,
+    ...removedInCatalog,
     ...options.forceRemove ?
         unwritten.flatMap(f => f.outside ? [] : [f.path]) :
         [],

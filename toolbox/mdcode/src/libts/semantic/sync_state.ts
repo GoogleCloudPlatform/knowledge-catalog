@@ -37,6 +37,10 @@
 //   deleted       | no              | keep it deleted           | publish
 //   deleted       | yes             | conflict                  | refuse
 //
+// A profile file or overview sidecar the catalog deleted since the last sync
+// is deleted locally when it is unchanged, kept as a conflict when it changed,
+// and forgotten when it is gone locally too.
+//
 // A workspace with no record (a fresh clone, or one that last synced with an
 // older kcmd) keeps the behavior from before the record existed.
 
@@ -79,6 +83,8 @@ export interface SemanticFileRecord {
   remoteDigest?: string;
   /** Pull kept the file as a conflict and saved the catalog's copy. */
   conflict?: boolean;
+  /** The conflict is a local change to a file the catalog deleted. */
+  remoteDeleted?: boolean;
 }
 
 /** What the semantic-model half recorded at its last sync. */
@@ -119,6 +125,7 @@ export type SemanticPullAction =
   | 'write'
   | 'keep-local'
   | 'keep-deleted'
+  | 'delete-local'
   | 'conflict'
   | 'resolved';
 
@@ -339,6 +346,7 @@ export class SemanticSyncState {
     catalog: CatalogModel,
     listed: readonly Entry[] | undefined,
     files: readonly PulledFile[],
+    orphans: readonly string[] = [],
   ): SemanticPullPlan {
     const base = this.record;
     const actions = new Map<string, SemanticPullAction>();
@@ -354,7 +362,29 @@ export class SemanticSyncState {
       const remoteChanged = live !== undefined && live.get(f.fileName) !== rec?.remoteDigest;
       actions.set(f.path, this._pullAction(f, rec, remoteChanged, !!base.pendingPush));
     }
+    for (const file of orphans) {
+      const action = this._orphanAction(file, base.files[this.relative(file)], !!base.pendingPush);
+      if (action) actions.set(file, action);
+    }
     return {actions};
+  }
+
+  // What pull does with `file`, a local profile file or overview sidecar the
+  // catalog does not hold, or undefined to leave it to pull's own handling of
+  // files the catalog lacks. Only a file the catalog held at the last sync
+  // was deleted there.
+  private _orphanAction(
+    file: string,
+    rec: SemanticFileRecord | undefined,
+    pendingPush: boolean,
+  ): SemanticPullAction | undefined {
+    if (!rec?.remoteDigest) return undefined;
+    const local = fileDigest(file);
+    if (local === undefined) return undefined;
+    if (rec.conflict && !this.hasConflictCopy(file)) return 'resolved';
+    if (local === rec.localDigest) return 'delete-local';
+    if (pendingPush) return 'keep-local';
+    return 'conflict';
   }
 
   private _pullAction(
@@ -390,6 +420,7 @@ export class SemanticSyncState {
     listed: readonly Entry[] | undefined,
     files: readonly PulledFile[],
     plan: SemanticPullPlan,
+    orphans: readonly string[] = [],
   ): void {
     const base = this.record;
     const live = catalogFileDigests(catalog, this._scope);
@@ -425,6 +456,34 @@ export class SemanticSyncState {
           if (rec) out[rel] = rec;
           // A kept file whose catalog side moved is still behind.
           if (rec?.remoteDigest !== remoteDigest) unresolved = true;
+      }
+    }
+    for (const file of orphans) {
+      const rel = this.relative(file);
+      const rec = base?.files[rel];
+      switch (plan.actions.get(file)) {
+        case 'delete-local':
+          this.removeConflictCopy(file);
+          break;
+        case 'resolved':
+          // Kept on purpose: a new local file, which push publishes.
+          out[rel] = rec?.localDigest ? {localDigest: rec.localDigest} : {};
+          break;
+        case 'conflict':
+          out[rel] = {...(rec ?? {}), conflict: true, remoteDeleted: true};
+          unresolved = true;
+          break;
+        default:
+          // A local file the catalog never held keeps its record; a kept
+          // file the catalog deleted is still behind.
+          if (rec) out[rel] = rec;
+          if (rec?.remoteDigest) unresolved = true;
+      }
+    }
+    // A conflict whose file is gone from both sides needs no saved copy.
+    for (const [rel, rec] of Object.entries(base?.files ?? {})) {
+      if (rec.conflict && !(rel in out)) {
+        this.removeConflictCopy(path.join(this._workspaceRoot, rel));
       }
     }
     const entries = unresolved ? base?.entries : listed ? entryTimes(listed) : undefined;
@@ -470,6 +529,21 @@ export class SemanticSyncState {
     fs.mkdirSync(path.dirname(target), {recursive: true});
     fs.writeFileSync(target, content, 'utf8');
     return `${SYNC_STATE_DIR}/${CONFLICTS_DIR}/${rel}`;
+  }
+
+  /**
+   * Saves a note in place of the catalog's copy of `file`, which the catalog
+   * deleted while it changed locally, and returns where, relative to the
+   * workspace. Deleting the note marks the conflict resolved, as for a copy.
+   */
+  saveDeletedNote(file: string): string {
+    const name = path.basename(file);
+    return this.saveConflictCopy(
+        file,
+        `# ${name} was deleted in Knowledge Catalog since the last sync, and ` +
+            'changed locally.\n' +
+            `# Delete ${name} to accept the deletion, or keep it to publish it ` +
+            'again; then delete this note and run `kcmd pull`.\n');
   }
 
   /** Whether the catalog's copy of `file` is saved under `.kcmd/conflicts/`. */
@@ -565,7 +639,8 @@ function isRecord(value: unknown): value is SemanticSyncRecord {
       f => !!f && typeof f === 'object' &&
         optionalString((f as any).localDigest) &&
         optionalString((f as any).remoteDigest) &&
-        ((f as any).conflict === undefined || typeof (f as any).conflict === 'boolean'),
+        ((f as any).conflict === undefined || typeof (f as any).conflict === 'boolean') &&
+        ((f as any).remoteDeleted === undefined || typeof (f as any).remoteDeleted === 'boolean'),
     )
   );
 }
@@ -597,7 +672,12 @@ export function formatSemanticPushRefusal(
 
 /** Pull's report of the files it kept because both sides changed them. */
 export function formatSemanticPullConflicts(
-  conflicts: ReadonlyArray<{file: string; copy?: string; deleted?: boolean}>,
+  conflicts: ReadonlyArray<{
+    file: string;
+    copy?: string;
+    deleted?: boolean;
+    remoteDeleted?: boolean;
+  }>,
   dryRun: boolean,
 ): string {
   const header = dryRun ?
@@ -606,12 +686,12 @@ export function formatSemanticPullConflicts(
   return [
     header,
     ...conflicts.map(c =>
-      `  - ${c.file}${c.deleted ? ' (deleted locally)' : ''}${c.copy ? ` — catalog copy saved to ${c.copy}` : ''}`),
+      `  - ${c.file}${c.deleted ? ' (deleted locally)' : ''}${c.remoteDeleted ? ' (deleted in Knowledge Catalog)' : ''}${c.copy ? ` — ${c.remoteDeleted ? 'note' : 'catalog copy'} saved to ${c.copy}` : ''}`),
     '',
     'To resolve without losing work:',
     dryRun ?
         '  1. Run `kcmd pull` to take the other changes and save the catalog\'s copy of each file under `.kcmd/conflicts/semantic-model/`.' :
-        '  1. Merge the catalog copy into your file (e.g. `diff -u <file> <catalog copy>`), or delete your file to take the catalog\'s version.',
+        '  1. Merge the catalog copy into your file (e.g. `diff -u <file> <catalog copy>`), or delete your file to take the catalog\'s version (for a file deleted in Knowledge Catalog, delete it to accept the deletion, or keep it to publish it again).',
     '  2. Delete the catalog copy to mark the file resolved, and run `kcmd pull` to record it.',
     '  3. Run `kcmd push --dry-run` and `kcmd push`.',
   ].join('\n');
