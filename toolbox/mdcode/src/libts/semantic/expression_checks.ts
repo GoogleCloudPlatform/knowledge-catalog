@@ -2,7 +2,7 @@
 
 import {Entity, expressionForDialect, Field, Metric, SemanticModel} from './ir';
 import {entitiesWord, entityWord, flavorOf, googleVersionOf, inheritedNoSqlProblems, messageVersion, noSqlProblemOf, noSqlReason, writtenSource} from './loader';
-import {declaredName, NameLookup, qualifierCaseError} from './names';
+import {declaredName, fieldCaseErrors, NameLookup, qualifierCaseError} from './names';
 import {declaredConceptFields, resolveInheritance} from './resolve_inheritance';
 import {boundDeclaration, DialectLoad, expressionSources, fieldsOnTables, firstEntityPerDatabase, noTextFor, possibleDialects, sourcesDialect, textsFor} from './resolve_profiles';
 import {columnsForSource, columnsWithoutDialect, entitiesReached, fieldsNamed, fieldsReadOn, holdsSubquery, measureEntities, selfReferenceMessage} from './sql_expr_utils';
@@ -101,7 +101,9 @@ export function declaredFields(model: SemanticModel): Map<string, Set<string>> {
 //        text out.
 //
 // Each name in a reference is matched with declaredName. For example,
-// `Orders.AMOUNT` names field `amount` of entity `orders`.
+// `Orders.AMOUNT` names field `amount` of entity `orders`. A quoted name that
+// spells a declared entity or field in another letter case gets a message
+// that says so (see qualifierCaseError and fieldCaseErrors).
 //
 // With `load.readWithoutDialect`, an ANSI_SQL text of tables whose dialect no
 // lookup read is read as columnsWithoutDialect reads it in the dialects those
@@ -225,13 +227,14 @@ export function expressionProblems(
           .map(problem => ({item, problem})));
       if (!fieldsPruned) {
         for (const ref of fieldsReadOn(allColumns, entity.name, knownFields)) {
-          if (!knownFields.has(ref)) {
-            errors.push({item, problem:
-                `field '${entity.name}.${field.name}' in model '${
-                    model.name}' (${document}) references '${
-                    entity.name}.${ref}', which is not a declared or ` +
-                `inherited field of '${entity.name}'.`});
-          }
+          if (knownFields.has(ref)) continue;
+          const cased = fieldCaseErrors(
+              where, allColumns, entity.name, ref, knownFields);
+          errors.push(
+              ...(cased.length ? cased : [
+                   `${where} references '${entity.name}.${ref}', which is ` +
+                   `not a declared or inherited field of '${entity.name}'.`
+                 ]).map(problem => ({item, problem})));
         }
       }
     }
@@ -389,12 +392,17 @@ export function expressionProblems(
           const readsNoMetric =
               [...quotings].filter(q => !readsMetric(ref, q, entityName));
           if (readsNoMetric.length) {
-            errors.push({item, problem:
-                `metric '${metric.name}' in model '${model.name}' (${
-                    document}): expression references '${entityName}.${
-                    ref}', but ${word} '${entityName}' has no field '${
-                    ref}'; metric expressions must reference declared ` +
-                `fields, not physical columns.`});
+            const where = `metric '${metric.name}' in model '${
+                model.name}' (${document})`;
+            const cased = fieldCaseErrors(
+                where, allColumns, entityName, ref, knownFields);
+            errors.push(
+                ...(cased.length ? cased : [
+                     `${where}: expression references '${entityName}.${
+                         ref}', but ${word} '${entityName}' has no field '${
+                         ref}'; metric expressions must reference declared ` +
+                     `fields, not physical columns.`
+                   ]).map(problem => ({item, problem})));
           }
         }
       }

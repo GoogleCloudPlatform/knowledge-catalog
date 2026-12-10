@@ -2044,7 +2044,8 @@ ${metricBlock}`).models[0];
         {name: 'net_amount', expression: 'SUM(orders.net_amount)', entity: 'orders'},
         {name: 'avg_order', expression: 'orders.NET_AMOUNT + orders.`NET_AMOUNT`',
          entity: 'orders', authoredEntity: 'orders'},
-      ])).toEqual([noField(at('avg_order'), 'NET_AMOUNT')]);
+      ])).toEqual([`${at('avg_order')}: 'orders.\`NET_AMOUNT\`' uses field name ` +
+                   "'NET_AMOUNT', which differs in case from field 'net_amount'."]);
     });
 
     test('rejects a dotted reference whose qualifier is not a declared entity without emitting Rule 1', () => {
@@ -2078,15 +2079,9 @@ ${metricBlock}`).models[0];
       ['`Orders`.net_amount', ["field 'orders.net'", "metric 'net_revenue'"].map(
         what => `${what} in model 'm' (doc): '\`Orders\`.net_amount' uses ` +
             "qualifier 'Orders', which differs in case from entity 'orders'.")],
-      ['orders.`NET_AMOUNT`', [
-        "field 'orders.net' in model 'm' (doc) references " +
-            "'orders.NET_AMOUNT', which is not a declared or inherited " +
-            "field of 'orders'.",
-        "metric 'net_revenue' in model 'm' (doc): expression references " +
-            "'orders.NET_AMOUNT', but entity 'orders' has no field " +
-            "'NET_AMOUNT'; metric expressions must reference declared " +
-            "fields, not physical columns.",
-      ]],
+      ['orders.`NET_AMOUNT`', ["field 'orders.net'", "metric 'net_revenue'"].map(
+        what => `${what} in model 'm' (doc): 'orders.\`NET_AMOUNT\`' uses field ` +
+            "name 'NET_AMOUNT', which differs in case from field 'net_amount'.")],
       ['ORDERS.net_amont', [
         "field 'orders.net' in model 'm' (doc) references " +
             "'orders.net_amont', which is not a declared or inherited " +

@@ -2059,13 +2059,17 @@ describe('profile rules', () => {
       name: 'prod',
       entities: [
         {name: 'Customer', source: BQ('customer'),
-         fields: [{name: 'lifetimeValue', expression: 'Customer.lifetimeValu + Order.key'}]},
+         fields: [{name: 'lifetimeValue',
+                   expression: 'Customer.lifetimeValu + Order.key + Customer.`NAME`'}]},
         {name: 'Order', source: BQ('orders')},
       ],
       relationships: [{name: 'PlacedBy', fromColumns: ['o_custkey'], toColumns: ['c_custkey']}],
     }).join('\n');
     expect(errors).toContain("field 'Customer.lifetimeValue' reads entity 'Order'");
     expect(errors).toContain("reads 'Customer.lifetimeValu', which is not a field of 'Customer'");
+    expect(errors).toContain(
+        "profile 'prod': field 'Customer.lifetimeValue': 'Customer.`NAME`' uses field name " +
+        "'NAME', which differs in case from field 'name'.");
   });
 
   // Every profile file is checked, whether or not a deployment applies it.

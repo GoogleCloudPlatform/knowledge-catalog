@@ -155,7 +155,8 @@ const PARSER_DIALECTS: Record<string, string> = {
 // the qualifier. `written` is the reference rebuilt from its two parts, each
 // in the quotes the text gives it. It keeps no comment between the parts and
 // no struct path beyond the column. A name the text quotes in two ways takes
-// its first spelling. `written` is set when the qualifier is quoted.
+// its first spelling. `written` is set when the column has a qualifier and
+// the text quotes either part.
 export interface SqlColumn {
   qualifier?: string;
   name: string;
@@ -176,7 +177,8 @@ interface ReferencePart {
 // reads.
 function columnOf(
     qualifier: ReferencePart|undefined, name: ReferencePart): SqlColumn {
-  const written = qualifier?.quoted && qualifier.written !== undefined ?
+  const written = qualifier && (qualifier.quoted || name.quoted) &&
+          qualifier.written !== undefined ?
       `${qualifier.written}.${name.written ?? name.name}` :
       undefined;
   return {
@@ -189,12 +191,14 @@ function columnOf(
 }
 
 // `columns`, read from `expression` in `dialect`, with `written` set on each
-// one whose qualifier is quoted. Each quoted part is written as the text first
-// writes that name in quotes. A quoted part whose spelling the tokens do not
-// give is written without quotes.
+// one that has a qualifier and a quoted part. Each quoted part is written as
+// the text first writes that name in quotes. A quoted part whose spelling the
+// tokens do not give is written without quotes.
 export function withWritten(
     columns: SqlColumn[], expression: string, dialect: string): SqlColumn[] {
-  if (!columns.some(c => c.quotedQualifier)) return columns;
+  const rebuilt = (c: SqlColumn) =>
+      c.qualifier !== undefined && (c.quotedQualifier || c.quotedName);
+  if (!columns.some(rebuilt)) return columns;
   const chars = Array.from(expression);
   const spelled = new Map<string, string>();
   for (const t of sqlTokens(expression, dialect) ?? []) {
@@ -204,9 +208,10 @@ export function withWritten(
   }
   const part = (name: string, quoted?: true) =>
       quoted ? spelled.get(name) ?? name : name;
-  return columns.map(c => c.quotedQualifier ? {
+  return columns.map(c => rebuilt(c) ? {
     ...c,
-    written: `${part(c.qualifier!, true)}.${part(c.name, c.quotedName)}`,
+    written: `${part(c.qualifier!, c.quotedQualifier)}.${
+        part(c.name, c.quotedName)}`,
   } : c);
 }
 

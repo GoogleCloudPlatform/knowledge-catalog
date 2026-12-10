@@ -30,7 +30,7 @@
 import {queryProblem, selfReferences} from './expression_checks';
 import {Action, coversKey, Entity, expressionForDialect, Field, FIELD_BINDING_KEYS, isFieldBound, Metric, ProfileEntityBinding, ProfileRelationshipBinding, ProfileSpec, Relationship, SemanticModel, SqlDialect} from './ir';
 import {cloudSqlTableOf, COMMA_ADVICE, databaseOf, DEFAULT_DIALECT, DIALECT_OF_ENTRY_TYPE, DIALECT_OF_FQN_PREFIX, dialectLookupKey, entitiesWord, entityAndMetricWarnings, entityWord, expressionDocOf, flavorOf, googleBlockProfiles, inferMetricEntities, inheritedNoSqlProblems, joinLengthMessage, listed, LoadOptions, loadSemanticModels, ModelDocument, modelDocumentError, modelFileKeysAt, noSqlReason, parseExecutor, parseFieldBinding, parseFieldExpression, parseSource, readFieldExpression, SemanticModelError, spannerDatabaseOf, thirdPartyEntryOf, writtenSource} from './loader';
-import {DeclaredNames, declaredName, NameLookup, qualifierCaseError} from './names';
+import {DeclaredNames, declaredName, fieldCaseErrors, NameLookup, qualifierCaseError} from './names';
 import {declaredConceptFields, InheritanceError, resolveInheritance} from './resolve_inheritance';
 import {columnReferences, columnsForSource, columnsWithoutDialect, entitiesReached, fieldsReadOn, holdsSubquery, isColumnName, selfReferenceMessage} from './sql_expr_utils';
 import {SqlColumn} from './sql_parser';
@@ -1847,7 +1847,8 @@ export function validateProfileCompleteness(
     const known = fieldNamesOf.get(pe.name)!;
     // A profile field's expression may be anything the model file's could be:
     // its own table's columns and its own entity's fields, never another
-    // entity's fields, with each quoted qualifier in its entity's case.
+    // entity's fields, with each quoted qualifier and field name in its
+    // declared case.
     // A name after a dot is a struct path segment, such as `customer` in
     // `details.customer.id`, and reads no entity.
     // These rules check every text the profile wrote, since each must be a
@@ -1895,11 +1896,14 @@ export function validateProfileCompleteness(
             c => qualifierCaseError(`${at}: field '${pe.name}.${pf.name}'`, c,
                                     entities.map(x => x.name), word) ?? [])));
         for (const ref of fieldsReadOn(columns, pe.name, known)) {
-          if (!known.has(ref) && !unknownAncestry.has(pe.name)) {
-            errors.push(
-                `${at}: field '${pe.name}.${pf.name}' reads '${pe.name}.${
-                    ref}', which is not a field of '${pe.name}'`);
-          }
+          if (known.has(ref) || unknownAncestry.has(pe.name)) continue;
+          const where = `${at}: field '${pe.name}.${pf.name}'`;
+          const cased = fieldCaseErrors(where, columns, pe.name, ref, known);
+          errors.push(
+              ...(cased.length ? cased : [
+                   `${where} reads '${pe.name}.${ref}', which is not a ` +
+                   `field of '${pe.name}'`
+                 ]));
         }
       }
     }

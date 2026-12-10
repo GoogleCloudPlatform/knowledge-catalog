@@ -311,7 +311,8 @@ describe('columnReferences', () => {
         .toEqual([{qualifier: 'orders', name: 'amount', quotedQualifier: true,
                    quotedName: true, written: '[orders].[amount]'}]);
     expect(columnReferences('COUNT(DISTINCT orders.[customer id])', 'SQLSERVER'))
-        .toEqual([{qualifier: 'orders', name: 'customer id', quotedName: true}]);
+        .toEqual([{qualifier: 'orders', name: 'customer id', quotedName: true,
+                   written: 'orders.[customer id]'}]);
     expect(columnReferences('SUM([orders].[amount])', 'ANSI_SQL'))
         .toBeUndefined();
     expect(columnReferences('SUM(ISNULL(orders.discount, 0))', 'SQLSERVER'))
