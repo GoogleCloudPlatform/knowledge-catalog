@@ -98,7 +98,7 @@ describe('qualifierCaseError', () => {
   test('shows the reference without quotes when its column has no written form', () => {
     expect(qualifierCaseError(
                'w', {qualifier: 'Orders', name: 'a', quotedQualifier: true}, ['orders']))
-        .toBe("w: 'Orders.a' quotes qualifier 'Orders', which differs in case from " +
-              "entity 'orders'; a quoted name matches only in its own letter case.");
+        .toBe("w: 'Orders.a' uses qualifier 'Orders', which differs in case from " +
+              "entity 'orders'.");
   });
 });

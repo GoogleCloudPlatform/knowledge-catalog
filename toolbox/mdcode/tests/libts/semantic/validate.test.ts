@@ -2002,8 +2002,7 @@ ${metricBlock}`).models[0];
     const bare = (name: string) => `${at('avg_order')}: '${name}' must be written as ` +
         "'entity.field'; a metric reads fields, never columns.";
     const quotedOrders = (what: string, reference: string) => `${what}: '${reference}' ` +
-        "quotes qualifier 'Orders', which differs in case from entity 'orders'; a quoted " +
-        'name matches only in its own letter case.';
+        "uses qualifier 'Orders', which differs in case from entity 'orders'.";
     const noField = (what: string, name: string) => `${what}: expression references ` +
         `'orders.${name}', but entity 'orders' has no field '${name}'; metric expressions ` +
         'must reference declared fields, not physical columns.';
@@ -2077,9 +2076,8 @@ ${metricBlock}`).models[0];
       ['Orders.net_amount', []],
       ['ORDERS.Net_Amount', []],
       ['`Orders`.net_amount', ["field 'orders.net'", "metric 'net_revenue'"].map(
-        what => `${what} in model 'm' (doc): '\`Orders\`.net_amount' quotes ` +
-            "qualifier 'Orders', which differs in case from entity 'orders'; " +
-            'a quoted name matches only in its own letter case.')],
+        what => `${what} in model 'm' (doc): '\`Orders\`.net_amount' uses ` +
+            "qualifier 'Orders', which differs in case from entity 'orders'.")],
       ['orders.`NET_AMOUNT`', [
         "field 'orders.net' in model 'm' (doc) references " +
             "'orders.NET_AMOUNT', which is not a declared or inherited " +
@@ -2121,9 +2119,8 @@ ${metricBlock}`).models[0];
                    ...ossie('SUM("Orders"."amount")')}],
       });
       const quoted = (what: string, reference: string) =>
-          `${what} in model 'm' (doc): '${reference}' quotes qualifier 'Orders', which ` +
-          "differs in case from entity 'orders'; a quoted name matches only in its own " +
-          'letter case.';
+          `${what} in model 'm' (doc): '${reference}' uses qualifier 'Orders', which ` +
+          "differs in case from entity 'orders'.";
       expect(validatePushRequirements([loaded(m)])).toEqual(expect.arrayContaining([
         quoted("field 'orders.dbl'", '"Orders".amount'),
         quoted("metric 'm1'", '"Orders"."amount"'),

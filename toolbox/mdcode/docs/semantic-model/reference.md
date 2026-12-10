@@ -898,10 +898,9 @@ only under `0.2.0.dev0/google` (while a profile binding accepts a plain-string
 `expression`, a column name, or a `dialects` list in either flavor); a field's
 or metric's `expression`, in the string form and in each dialect entry, may not
 be empty, only whitespace or only a comment; and a field's `expression` may not
-be only its entity's qualifier, such as `orders.`. In an expression, the entity
-and field names of a reference such as `Orders.AMOUNT` match the declared names
-in any letter case, while a quoted name such as `` `Orders` `` matches only in
-its own case. A load failure is reported the
+be only its entity's qualifier, such as `orders.`. In an expression, the
+unquoted entity and field names of a reference such as `Orders.AMOUNT` match
+the declared names in any letter case. A load failure is reported the
 same way as a validation failure — nothing is touched, non-zero exit — and is
 defined in [model spec §1](model_spec.md#1-status-and-baseline),
 [§2](model_spec.md#2-document-shape), [§6](model_spec.md#6-the-extension-mechanism),

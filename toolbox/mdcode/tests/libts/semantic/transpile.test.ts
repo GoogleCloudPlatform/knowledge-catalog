@@ -178,7 +178,7 @@ describe('transpileModel', () => {
             {...baseModel(), version: '0.2.0.dev0'}, {transpiler});
         expect(vanilla.warnings).toContain(
             "metric 'rev': transpiled 'SNOWFLAKE' -> 'BIGQUERY' but " +
-            "'`Orders`.amt' quotes qualifier 'Orders', which differs in case " +
+            "'`Orders`.amt' uses qualifier 'Orders', which differs in case " +
             "from dataset 'orders'; left untranslated");
       });
 

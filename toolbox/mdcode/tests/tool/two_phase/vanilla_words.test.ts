@@ -205,7 +205,7 @@ const CASES: Case[] = [
     // case from dataset purchase.
     name: 'a strict import to the other flavor with --transpile',
     model: {metrics: [{name: 'cased', expression: sql('SUM("Purchase".amount)', 'SNOWFLAKE')}]},
-    fired: ["'`Purchase`.amount' quotes qualifier", "differs in case from entity 'purchase'"],
+    fired: ["'`Purchase`.amount' uses qualifier", "differs in case from entity 'purchase'"],
     commands: ['transpile'],
   },
   {

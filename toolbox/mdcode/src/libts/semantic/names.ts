@@ -201,7 +201,7 @@ export function qualifierCaseMiss(
   }
   const entity = declaredName(q, false, entityNames);
   return entity &&
-      `'${referenceAsWritten({...col, qualifier: q})}' quotes qualifier '${
+      `'${referenceAsWritten({...col, qualifier: q})}' uses qualifier '${
           q}', which differs in case from ${word} '${entity}'`;
 }
 
@@ -213,8 +213,7 @@ export function qualifierCaseError(
     where: string, col: NamedColumn, entityNames: DeclaredNames,
     word: 'entity'|'dataset' = 'entity'): string|undefined {
   const miss = qualifierCaseMiss(col, entityNames, word);
-  return miss &&
-      `${where}: ${miss}; a quoted name matches only in its own letter case.`;
+  return miss && `${where}: ${miss}.`;
 }
 
 // How a message shows a column's reference. It is the column's `written`
