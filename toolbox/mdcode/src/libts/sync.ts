@@ -60,6 +60,15 @@ export interface PullSyncOptions {
   forceRemove?: boolean;
 }
 
+// Whether `err` says the entry group does not exist: the source's lookup
+// ("Failed to locate EntryGroup") or Dataplex's listing error ("Entry Group
+// ... does not exist").
+function isMissingEntryGroupError(err: unknown): boolean {
+  const msg = String((err as any)?.message ?? err);
+  return msg.includes('Failed to locate EntryGroup') ||
+    /Entry ?Group\b.*\b(does not exist|not found)/i.test(msg);
+}
+
 // How far an OKF push goes (see `CatalogSync._pushOkf`).
 type OkfPushMode = 'check' | 'dry-run' | 'apply';
 
@@ -1096,6 +1105,10 @@ export class CatalogSync {
     try {
       return await this._pushOkf(okfLayout, options, 'check');
     } catch (e: any) {
+      // An entry group that does not exist yet holds nothing to conflict
+      // with. The push goes on, and the step that needs the group reports it
+      // with its own advice (b/588413634).
+      if (isMissingEntryGroupError(e)) return { success: true };
       return { success: false, details: e.message };
     }
   }

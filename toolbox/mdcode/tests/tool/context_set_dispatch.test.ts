@@ -398,6 +398,37 @@ describe('context-set pull and push dispatch', () => {
          expect(errors.join('\n')).toContain('Refusing to push: 1 remote conflict(s)');
        });
 
+  test('a dry run on an entry group that does not exist names kcmd init, not the listing error (b/588413634)',
+       async () => {
+         writeContextSetManifest();
+         const egDir = path.join(dir, 'catalog', 'EntryGroups', 'cs');
+         fs.mkdirSync(egDir, {recursive: true});
+         fs.writeFileSync(path.join(egDir, 'commerce.yaml'), MODEL_YAML);
+         fs.mkdirSync(path.join(dir, 'bundle', 'terms'), {recursive: true});
+         fs.writeFileSync(
+             path.join(dir, 'bundle', 'terms', 'kpi.md'),
+             '---\ntype: generic\ntitle: KPI\n---\n# KPI\n');
+         spyOn(CatalogClient.prototype, 'listEntries')
+             .mockImplementation(async function*() {
+               throw new Error(
+                   `Failed to list entries: Entry Group \`${GROUP}\` does not exist.`);
+             } as any);
+         spyOn(CatalogClient.prototype, 'getEntryGroup')
+             .mockImplementation(async () => err(404, 'Not found'));
+         const apply = spyOn(kc, 'applyKnowledgeCatalog');
+         const createEntry = spyOn(CatalogClient.prototype, 'createEntry');
+         const errors: string[] = [];
+         spyOn(console, 'error').mockImplementation((...args: any[]) => {
+           errors.push(args.join(' '));
+         });
+
+         expect(await push({validateOnly: true})).toBe(1);
+         expect(errors.join('\n')).toContain('kcmd init');
+         expect(errors.join('\n')).not.toContain('Failed to list entries');
+         expect(apply).not.toHaveBeenCalled();
+         expect(createEntry).not.toHaveBeenCalled();
+       });
+
   test('pull goes on to the OKF bundle leg when the semantic model leg only kept conflicts',
        async () => {
          writeContextSetManifest();
