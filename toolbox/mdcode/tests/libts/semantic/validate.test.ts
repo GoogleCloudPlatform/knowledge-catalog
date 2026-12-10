@@ -1986,7 +1986,7 @@ ${metricBlock}`).models[0];
       expect(validatePushRequirements([loaded(m)])).toEqual(message ? [message] : []);
     });
 
-    test('rejects a dotted reference whose qualifier is not a declared entity or differs in case without emitting Rule 1', () => {
+    test('rejects a dotted reference whose qualifier is not a declared entity without emitting Rule 1', () => {
       for (const [expr, qual] of [
              ['shipping_address.city', 'shipping_address'],
              ['ordres.net_amount', 'ordres'],
@@ -2005,23 +2005,46 @@ ${metricBlock}`).models[0];
               `'entity.field' starting with a declared entity.`,
             ]);
       }
+    });
 
-      // A field gets the same message.
-      const caseMismatch = model({
+    // A reference's unquoted entity and field names match in any letter case,
+    // and quoted ones only in their own. [the reference, written in field
+    // `net` and in metric `net_revenue`; what push says, in that order]
+    test.each<[string, string[]]>([
+      ['orders.NET_AMOUNT', []],
+      ['Orders.net_amount', []],
+      ['ORDERS.Net_Amount', []],
+      ['`Orders`.net_amount', ["field 'orders.net'", "metric 'net_revenue'"].map(
+        what => `${what} in model 'm' (doc): 'Orders.net_amount' quotes ` +
+            "qualifier 'Orders', which differs in case from entity 'orders'; " +
+            'a quoted name matches only in its own letter case.')],
+      ['orders.`NET_AMOUNT`', [
+        "field 'orders.net' in model 'm' (doc) references " +
+            "'orders.NET_AMOUNT', which is not a declared or inherited " +
+            "field of 'orders'.",
+        "metric 'net_revenue' in model 'm' (doc): expression references " +
+            "'orders.NET_AMOUNT', but entity 'orders' has no field " +
+            "'NET_AMOUNT'; metric expressions must reference declared " +
+            "fields, not physical columns.",
+      ]],
+      ['ORDERS.net_amont', [
+        "field 'orders.net' in model 'm' (doc) references " +
+            "'orders.net_amont', which is not a declared or inherited " +
+            "field of 'orders'.",
+        "metric 'net_revenue' in model 'm' (doc): expression references " +
+            "'orders.net_amont', but entity 'orders' has no field " +
+            "'net_amont'; metric expressions must reference declared " +
+            "fields, not physical columns.",
+      ]],
+    ])('reads %s by its declared names', (reference, problems) => {
+      const m = model({
         entities: [{
           ...orders(),
-          fields: [...orders().fields, {name: 'net', expression: 'Orders.net_amount'}],
+          fields: [...orders().fields, {name: 'net', expression: reference}],
         }],
-        metrics: [{
-          name: 'net_revenue',
-          expression: 'SUM(Orders.net_amount)',
-        }],
+        metrics: [{name: 'net_revenue', expression: `SUM(${reference})`}],
       });
-      expect(validatePushRequirements([loaded(caseMismatch)]))
-          .toEqual(["field 'orders.net'", "metric 'net_revenue'"].map(
-              what => `${what} in model 'm' (doc): 'Orders.net_amount' ` +
-                  "uses qualifier 'Orders', which differs in case from " +
-                  "entity 'orders'; entity names are case-sensitive."));
+      expect(validatePushRequirements([loaded(m)])).toEqual(problems);
     });
 
     test('accepts function names, date parts, leading date units, NET.HOST namespaces, lambda bindings, and COUNT(*)', () => {
@@ -4532,9 +4555,11 @@ ${order}`, {sourceDialects: new Map(looked)});
 
 // The tables' database runs the inherited field's entry for its dialect, so
 // only that text's column counts: here Spanner's, beside a BIGQUERY text that
-// reads p_name.
+// reads p_name. A qualifier that names an entity in any letter case reads a
+// field, not a column.
 test.each([
   ["'x'", []],
+  ['PARTY.id', []],
   ['p_sp', ["entity 'Customer' in model 'shop' (shop): field 'label' is inherited from " +
             "'Party', whose expression reads column 'p_sp' of that entity's table; " +
             "restate it with an expression for this entity's table."]],

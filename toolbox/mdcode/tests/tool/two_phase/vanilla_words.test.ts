@@ -201,11 +201,11 @@ const CASES: Case[] = [
     differs: ANCHOR,
   },
   {
-    // The translator keeps Purchase, a qualifier that differs in case from
-    // dataset purchase.
+    // The translator keeps Purchase in quotes, a qualifier that differs in
+    // case from dataset purchase.
     name: 'a strict import to the other flavor with --transpile',
-    model: {metrics: [{name: 'cased', expression: sql('SUM(Purchase.amount)', 'SNOWFLAKE')}]},
-    fired: ['re-cased an entity qualifier', "differs in case from entity 'purchase'"],
+    model: {metrics: [{name: 'cased', expression: sql('SUM("Purchase".amount)', 'SNOWFLAKE')}]},
+    fired: ['quotes an entity qualifier', "differs in case from entity 'purchase'"],
     commands: ['transpile'],
   },
   {
@@ -213,7 +213,7 @@ const CASES: Case[] = [
     model: {
       datasets: [
         dataset('customer', [
-          'c_id', field('c_self', 'customer.c_self'), field('c_case', 'Customer.c_id'),
+          'c_id', field('c_self', 'customer.c_self'), field('c_case', '`Customer`.c_id'),
           field('c_other', 'UPPER(purchase.p_id)'), field('c_text', '"c_text"'),
           field('c_snow', 'IFF(TRUE, c_snow, NULL)', 'SNOWFLAKE'), field('c_sub', '(SELECT 1)'),
         ], {description: 'x'.repeat(2001)}),
@@ -226,7 +226,7 @@ const CASES: Case[] = [
         metric('both', 'COUNT(customer.c_id) + COUNT(purchase.p_id)'),
         metric('wrong_anchor', 'SUM(purchase.amount)', 'customer'),
         metric('no_field', 'SUM(purchase.nope)'), metric('no_qualifier', 'SUM(x.amount)'),
-        metric('wrong_case', 'SUM(Purchase.amount)'), metric('quoted', 'COUNT("c_id")', 'customer'),
+        metric('wrong_case', 'SUM(`Purchase`.amount)'), metric('quoted', 'COUNT("c_id")', 'customer'),
         metric('p_customer', 'COUNT(purchase.p_id)', 'purchase'),
         metric('quoted_two', 'COUNT("c_id") + COUNT("c_name")', 'customer'),
       ],
@@ -389,7 +389,7 @@ const CASES: Case[] = [
                 onSpanner(PURCHASE), {...PROD('vip'), primary_key: ['c_id']}),
         profile('prod', {...PROD('customer'), primary_key: ['UPPER(c_id)'],
                          fields: [{name: 'c_name', expression: 'purchase.p_id'},
-                                  {name: 'c_tier', expression: 'Customer.c_id'}]},
+                                  {name: 'c_tier', expression: '`Customer`.c_id'}]},
                 PROD('ghost')),
         profile('dev',
                 {...PROD('customer'), source: 'not a source', primary_key: ['LOWER(c_id)', 'a.b']},

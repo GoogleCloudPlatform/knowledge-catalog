@@ -30,7 +30,7 @@
 import {queryProblem, selfReferences} from './expression_checks';
 import {Action, coversKey, Entity, expressionForDialect, Field, FIELD_BINDING_KEYS, isFieldBound, Metric, ProfileEntityBinding, ProfileRelationshipBinding, ProfileSpec, Relationship, SemanticModel, SqlDialect} from './ir';
 import {cloudSqlTableOf, COMMA_ADVICE, databaseOf, DEFAULT_DIALECT, DIALECT_OF_ENTRY_TYPE, DIALECT_OF_FQN_PREFIX, dialectLookupKey, entitiesWord, entityAndMetricWarnings, entityWord, expressionDocOf, flavorOf, googleBlockProfiles, inferMetricEntities, inheritedNoSqlProblems, joinLengthMessage, listed, LoadOptions, loadSemanticModels, ModelDocument, modelDocumentError, modelFileKeysAt, noSqlReason, parseExecutor, parseFieldBinding, parseFieldExpression, parseSource, readFieldExpression, SemanticModelError, spannerDatabaseOf, thirdPartyEntryOf, writtenSource} from './loader';
-import {qualifierCaseError} from './names';
+import {declaredName, qualifierCaseError} from './names';
 import {declaredConceptFields, InheritanceError, resolveInheritance} from './resolve_inheritance';
 import {columnReferences, columnsForSource, columnsWithoutDialect, entitiesReached, fieldsReadOn, holdsSubquery, isColumnName, selfReferenceMessage} from './sql_expr_utils';
 import {SqlColumn} from './sql_parser';
@@ -170,13 +170,15 @@ export function pruneUnavailable(
   if (unbound.size) {
     for (const e of resolved) {
       if (e.abstract) continue;
+      const names = new Set(
+          [...(e.fields ?? []).map(f => f.name), ...e.excludedFields ?? []]);
       for (const f of e.fields ?? []) {
         const key = `${e.name}.${f.name}`;
         if (unbound.has(key)) continue;
         dependencies.set(
             key,
             fieldDependencies(
-                clone, e.name, f.name, unreadable, dialect)
+                clone, e.name, f.name, names, unreadable, dialect)
                 .map(dep => `${e.name}.${dep}`));
       }
     }
@@ -370,7 +372,8 @@ function firstUnboundReferenced(columns: SqlColumn[], unbound: Set<string>):
     string|null {
   for (const key of unbound) {
     const dot = key.indexOf('.');
-    if (fieldsReadOn(columns, key.slice(0, dot)).includes(key.slice(dot + 1))) {
+    const field = key.slice(dot + 1);
+    if (fieldsReadOn(columns, key.slice(0, dot), [field]).includes(field)) {
       return key;
     }
   }
@@ -1811,10 +1814,10 @@ export function validateProfileCompleteness(
   for (const pe of profile.entities) {
     const e = byName.get(pe.name);
     if (!e || e.abstract) continue;
-    const known = fieldsOf.get(pe.name)!;
+    const known = new Set(fieldsOf.get(pe.name)!.keys());
     // A profile field's expression may be anything the model file's could be:
     // its own table's columns and its own entity's fields, never another
-    // entity's fields, with each qualifier in its entity's case.
+    // entity's fields, with each quoted qualifier in its entity's case.
     // A name after a dot is a struct path segment, such as `customer` in
     // `details.customer.id`, and reads no entity.
     // These rules check every text the profile wrote, since each must be a
@@ -1861,7 +1864,7 @@ export function validateProfileCompleteness(
         errors.push(...new Set(columns.flatMap(
             c => qualifierCaseError(`${at}: field '${pe.name}.${pf.name}'`, c,
                                     entities.map(x => x.name), word) ?? [])));
-        for (const ref of fieldsReadOn(columns, pe.name)) {
+        for (const ref of fieldsReadOn(columns, pe.name, known)) {
           if (!known.has(ref) && !unknownAncestry.has(pe.name)) {
             errors.push(
                 `${at}: field '${pe.name}.${pf.name}' reads '${pe.name}.${
@@ -2070,6 +2073,9 @@ export function validateProfileCompleteness(
     grew = false;
     for (const e of entities) {
       if (e.abstract) continue;
+      // The fields of `e` a dependency may name, profile-excluded ones
+      // included.
+      const names = new Set(fieldsOf.get(e.name)?.keys());
       for (const f of seenOf.get(e.name)?.values() ?? []) {
         const key = `${e.name}.${f.name}`;
         if (excluded.has(key) || dangling.has(key)) continue;
@@ -2077,7 +2083,8 @@ export function validateProfileCompleteness(
         // inherited field is read in the form its declaring ancestor wrote it,
         // because inheritance strips the qualifier when it copies one down.
         for (const dep of fieldDependencies(
-                 profiled, e.name, f.name, unreadable, dialect, noteUnread)) {
+                 profiled, e.name, f.name, names, unreadable, dialect,
+                 noteUnread)) {
           const target = `${e.name}.${dep}`;
           if (excluded.has(target) || dangling.has(target)) {
             dangling.set(key, dangling.get(target) ?? target);
@@ -2129,7 +2136,8 @@ export function validateProfileCompleteness(
       }
       const reached = [...excluded, ...dangling.keys()].filter(target => {
         const [te, tf] = target.split('.');
-        return read.some(columns => fieldsReadOn(columns, te).includes(tf));
+        return read.some(
+            columns => fieldsReadOn(columns, te, [tf]).includes(tf));
       });
       if (reached.length) {
         errors.push(
@@ -2444,7 +2452,10 @@ export function columnBinding(
   if (!bound || byName.get(bound.owner)?.abstract) return undefined;
   for (const {text, dialect: read} of textsFor(bound.field, dialect)) {
     const c = columnsForSource(text, read, dialect)
-                  ?.find(c => !byName.has(c.qualifier ?? ''));
+                  ?.find(c => c.qualifier === undefined ||
+                             declaredName(
+                                 c.qualifier, c.quotedQualifier,
+                                 [...byName.keys()]) === undefined);
     if (c) {
       return {
         owner: bound.owner,
@@ -2456,12 +2467,14 @@ export function columnBinding(
 }
 
 // The fields of its own entity that `field` reads on `entityName`, from the
-// texts a profile of `dialect` evaluates (see textsFor) as written. The
-// declaration read is the one boundDeclaration gives, read with its entity's
-// qualifier.
+// texts a profile of `dialect` evaluates (see textsFor), each as `fields`
+// declares it when it names one of them (see fieldsReadOn), and as written
+// otherwise. The declaration read is the one boundDeclaration gives, read
+// with its entity's qualifier.
 function fieldDependencies(
     model: SemanticModel, entityName: string, field: string,
-    unreadable: Set<string>, dialect?: string|null,
+    fields: ReadonlySet<string>, unreadable: Set<string>,
+    dialect?: string|null,
     onUnread?: (what: string, owner: Field,
                 text: {text: string; dialect: string}) => void): string[] {
   const bound = boundDeclaration(model, entityName, field);
@@ -2477,7 +2490,7 @@ function fieldDependencies(
       onUnread?.(fieldLabel(name, field), bound.field, text);
       continue;
     }
-    for (const dep of fieldsReadOn(columns, name)) deps.add(dep);
+    for (const dep of fieldsReadOn(columns, name, fields)) deps.add(dep);
   }
   return [...deps];
 }

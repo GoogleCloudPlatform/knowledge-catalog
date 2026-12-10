@@ -3230,6 +3230,40 @@ semantic_model:
     expect(errors).toContain("metric 'total_tax' reaches 'orders.tax'");
   });
 
+  // A reference names an entity and its field in any letter case, so an
+  // excluded or unbound field named so is found.
+  test('the completeness check and pruning read a reference in any letter case', () => {
+    const model = loadModels(`version: "0.2.0.dev0/google"
+semantic_model:
+  - name: shop
+    entities:
+      - name: orders
+        source: "${BQ('orders')}"
+        primary_key: [id]
+        fields:
+          - {name: id, expression: id}
+          - {name: gross, expression: g}
+          - {name: tax, expression: t}
+          - {name: net, expression: "ORDERS.gross - Orders.TAX"}
+    metrics:
+      - {name: total_tax, expression: SUM(Orders.TAX)}
+`).models[0];
+    const errors = validateProfileCompleteness(model, {
+      name: 'p',
+      entities: [{name: 'orders', source: BQ('orders_p'), fieldsExclude: ['tax']}],
+      relationships: [],
+    }).join('\n');
+    expect(errors).toContain("field 'orders.net' depends on 'orders.tax'");
+    expect(errors).toContain("metric 'total_tax' reaches 'orders.tax'");
+    model.entities[0].fields[2] = {name: 'tax'};
+    const {report} = pruneUnavailable(model, 'default');
+    expect(report.droppedFields).toEqual(
+        [{name: 'orders.net', reason: 'reads orders.tax, which is unavailable'}]);
+    expect(report.droppedMetrics).toEqual([
+      {name: 'total_tax', reason: 'field orders.tax is unbound', field: 'orders.tax'},
+    ]);
+  });
+
   // For a binding with no dialect list, the text is the imported one when its
   // dialect is the profile's, as expressionForDialect selects it for the
   // generators.

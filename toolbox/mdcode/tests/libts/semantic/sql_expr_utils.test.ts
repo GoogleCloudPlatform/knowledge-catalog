@@ -4,7 +4,7 @@
 
 import {beforeAll, describe, expect, spyOn, test} from 'bun:test';
 
-import {columnReferences, columnsForSource, columnsWithoutDialect, entitiesReached, fieldsReadOn, isColumnName, measureAggregates, measureEntities, projectlessFunction, qualifiedColumns, requalified, selfReferenceMessage, singleAggregate, unusedName, withoutQualifier, withSiblingsSpliced} from '../../../src/libts/semantic/sql_expr_utils';
+import {columnReferences, columnsForSource, columnsWithoutDialect, entitiesReached, fieldsNamed, fieldsReadOn, isColumnName, measureAggregates, measureEntities, projectlessFunction, requalified, selfReferenceMessage, singleAggregate, unusedName, withoutQualifier, withSiblingsSpliced} from '../../../src/libts/semantic/sql_expr_utils';
 import {loadSqlEngine} from '../../../src/libts/semantic/sql_parser';
 
 beforeAll(async () => {
@@ -276,11 +276,16 @@ describe('columnReferences', () => {
 
   test('reads a dialect name in any case', () => {
     expect(columnReferences('SUM("orders"."amount")', 'snowflake'))
-        .toEqual([{qualifier: 'orders', name: 'amount'}]);
+        .toEqual([{qualifier: 'orders', name: 'amount', quotedQualifier: true,
+                   quotedName: true}]);
   });
 
-  test('matches case-sensitively', () => {
-    expect(read('Orders.amount', 'BIGQUERY', 'orders')).toEqual([]);
+  test('matches a bare name in any case and a quoted one in its own case', () => {
+    expect(read('Orders.amount + `Orders`.tax', 'BIGQUERY', 'orders'))
+        .toEqual(['amount']);
+    const columns = columnReferences('orders.AMOUNT + orders.`TAX`', 'BIGQUERY')!;
+    expect(fieldsReadOn(columns, 'orders', ['amount', 'tax']))
+        .toEqual(['amount', 'TAX']);
   });
 
   test('an empty expression reads nothing', () => {
@@ -297,9 +302,10 @@ describe('columnReferences', () => {
     // Bracketed names are T-SQL only: the dialect-neutral parser cannot read
     // them.
     expect(columnReferences('SUM([orders].[amount])', 'SQLSERVER'))
-        .toEqual([{qualifier: 'orders', name: 'amount'}]);
+        .toEqual([{qualifier: 'orders', name: 'amount', quotedQualifier: true,
+                   quotedName: true}]);
     expect(columnReferences('COUNT(DISTINCT orders.[customer id])', 'SQLSERVER'))
-        .toEqual([{qualifier: 'orders', name: 'customer id'}]);
+        .toEqual([{qualifier: 'orders', name: 'customer id', quotedName: true}]);
     expect(columnReferences('SUM([orders].[amount])', 'ANSI_SQL'))
         .toBeUndefined();
     expect(columnReferences('SUM(ISNULL(orders.discount, 0))', 'SQLSERVER'))
@@ -340,7 +346,8 @@ describe('columnReferences', () => {
 
 describe('columnsForSource', () => {
   test('reads an ANSI_SQL text in its tables\' dialect, and not at all when no lookup gave it', () => {
-    expect(columnsForSource('UPPER("c")', 'ANSI_SQL', 'POSTGRES')).toEqual([{name: 'c'}]);
+    expect(columnsForSource('UPPER("c")', 'ANSI_SQL', 'POSTGRES'))
+        .toEqual([{name: 'c', quotedName: true}]);
     expect(columnsForSource('UPPER("c")', 'ANSI_SQL', null)).toBeUndefined();
     expect(columnsForSource('UPPER(c)', 'MYSQL', null)).toEqual([{name: 'c'}]);
   });
@@ -472,18 +479,21 @@ describe('withSiblingsSpliced', () => {
   });
 });
 
-describe('qualifiedColumns', () => {
-  test('gives the column after each qualifier, unquoted, in the order written', () => {
-    expect(qualifiedColumns(
+describe('fieldsNamed', () => {
+  test('gives each field named after a qualifier, as declared, in the order written', () => {
+    expect(fieldsNamed(
                "orders.a + `orders`.`b`.c + other.d + 'orders.e' + orders.a",
-               'orders'))
+               'orders', ['a', 'b', 'd', 'e']))
         .toEqual(['a', 'b', 'a']);
-    expect(qualifiedColumns('amount', 'orders')).toEqual([]);
+    expect(fieldsNamed('amount', 'orders', ['amount'])).toEqual([]);
+    // A bare name matches in any case, a quoted one only in its own.
+    expect(fieldsNamed('ORDERS.A + orders.`B` + orders.c', 'orders', ['a', 'b']))
+        .toEqual(['a']);
   });
 
   test('reads a qualifier the parser reserves, and the dialect\'s quoting', () => {
-    expect(qualifiedColumns('Date.days / 7', 'Date')).toEqual(['days']);
-    expect(qualifiedColumns('"orders"."a" + 1', 'orders', 'POSTGRES'))
+    expect(fieldsNamed('Date.days / 7', 'Date', ['days'])).toEqual(['days']);
+    expect(fieldsNamed('"orders"."a" + 1', 'orders', ['a'], 'POSTGRES'))
         .toEqual(['a']);
   });
 });

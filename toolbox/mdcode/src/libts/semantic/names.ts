@@ -94,17 +94,46 @@ export const MAX_BIGQUERY_EXTENSION_VALUE = 1024;
 export const MAX_BIGQUERY_SYNONYM_COUNT = 8;
 export const MAX_BIGQUERY_SYNONYM_LENGTH = 300;
 
-// The error for a reference whose qualifier matches one of `entityNames` only
-// when case is ignored, or undefined. `where` names the field or metric, and
-// `word` is what the message calls an entity, as entityWord gives it.
+// The name in `declared` that `written` names, or undefined when it names
+// none. `written` is a name as a text writes it in a reference such as
+// `orders.amount`. A name written without quotes names a declared name in any
+// letter case, as Apache Ossie 0.3.0.dev0 reads it. A quoted name names only
+// the declared name it spells. A model's entity names, and the field names of
+// one entity, are unique ignoring case, so at most one declared name matches.
+export function declaredName(
+    written: string, quoted: boolean|undefined,
+    declared: Iterable<string>): string|undefined {
+  if (declared instanceof Set) {
+    if (declared.has(written)) return written;
+    if (quoted) return undefined;
+  }
+  const lower = written.toLowerCase();
+  let match: string|undefined;
+  for (const name of declared) {
+    if (name === written) return name;
+    if (!quoted && name.toLowerCase() === lower) match ??= name;
+  }
+  return match;
+}
+
+// The error for a reference whose qualifier is quoted and spells one of
+// `entityNames` in another letter case, or undefined. A quoted name names only
+// the declared name it spells (see declaredName). `where` names the field or
+// metric, and `word` is what the message calls an entity, as entityWord gives
+// it.
 export function qualifierCaseError(
-    where: string, col: {qualifier?: string; name: string},
-    entityNames: string[],
+    where: string,
+    col: {qualifier?: string; name: string; quotedQualifier?: true},
+    entityNames: ReadonlyArray<string>,
     word: 'entity'|'dataset' = 'entity'): string|undefined {
   const q = col.qualifier;
-  if (q === undefined || entityNames.includes(q)) return undefined;
-  const entity = entityNames.find(n => n.toLowerCase() === q.toLowerCase());
+  if (q === undefined || !col.quotedQualifier ||
+      declaredName(q, true, entityNames) !== undefined) {
+    return undefined;
+  }
+  const entity = declaredName(q, false, entityNames);
   return entity &&
-      `${where}: '${q}.${col.name}' uses qualifier '${q}', which differs in ` +
-      `case from ${word} '${entity}'; ${word} names are case-sensitive.`;
+      `${where}: '${q}.${col.name}' quotes qualifier '${q}', which differs ` +
+      `in case from ${word} '${entity}'; a quoted name matches only in its ` +
+      `own letter case.`;
 }

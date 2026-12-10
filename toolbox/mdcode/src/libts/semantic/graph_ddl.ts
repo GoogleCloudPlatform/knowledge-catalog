@@ -26,7 +26,7 @@
 import {AiContext, Association, Entity, Field, isFieldBound, Metric, Relationship, SemanticModel, SqlDialect,} from './ir';
 import {entityWord} from './loader';
 import {resolveInheritance} from './resolve_inheritance';
-import {isColumnName, qualifiedColumns, selfReferenceMessage, withSiblingsSpliced} from './sql_expr_utils';
+import {fieldsNamed, isColumnName, selfReferenceMessage, withSiblingsSpliced} from './sql_expr_utils';
 import {quoteColumnIfReserved, quoteIdentifier, quoteIfReserved} from './sql_identifiers';
 import {sqlExpressionTree} from './sql_parser';
 
@@ -529,25 +529,38 @@ function fieldSql(
 
 // `expr`, SQL on `owner`'s table, local to that table, with each sibling it
 // names as `<owner>.<field>` replaced with what `read` gives for that sibling
-// (see fieldSql). When a sibling has no SQL, `through` runs from it to the
-// sibling with none.
+// (see fieldSql). A sibling named in another letter case, as in
+// `orders.AMOUNT`, is replaced too (see fieldsNamed). When a sibling has no
+// SQL, `through` runs from it to the sibling with none.
 function siblingsRead(
     expr: string, owner: FieldOwner,
     read: (name: string) => FieldSql): {sql: string}|{through: string[]} {
-  const named = new Set((qualifiedColumns(expr, owner.name) ?? [])
-                            .filter(c => owner.fields.some(f => f.name === c)));
+  const named = new Set(fieldsNamed(expr, owner.name, namesOf(owner)) ?? []);
   const replacements = new Map<string, string>();
   for (const name of named) {
     const sibling = read(name);
     if ('noSql' in sibling) return {through: [name]};
     if ('through' in sibling) return {through: [name, ...sibling.through]};
     // A sibling bound to a reserved column, such as `order`, reads it quoted,
-    // and one bound to TRUE, FALSE or NULL reads that value. One bound to the
-    // column of its own name reads the same either way.
-    const sql = quoteColumnIfReserved(sibling.sql);
-    if (sql !== name) replacements.set(name, parenthesized(sql));
+    // and one bound to TRUE, FALSE or NULL reads that value.
+    replacements.set(name, parenthesized(quoteColumnIfReserved(sibling.sql)));
   }
   return {sql: withSiblingsSpliced(expr, owner.name, replacements)};
+}
+
+// The names in each field list the graph generators render, by the list. Each
+// generation renders its own copy of the model (see resolveInheritance) and
+// changes none of its field lists, so each list's names are listed once.
+const FIELD_NAMES = new WeakMap<readonly Field[], ReadonlySet<string>>();
+
+// The names of `owner`'s fields.
+function namesOf(owner: FieldOwner): ReadonlySet<string> {
+  let names = FIELD_NAMES.get(owner.fields);
+  if (!names) {
+    names = new Set(owner.fields.map(f => f.name));
+    FIELD_NAMES.set(owner.fields, names);
+  }
+  return names;
 }
 
 // `sql` in parentheses, unless it is a lone column, TRUE, FALSE or NULL, or

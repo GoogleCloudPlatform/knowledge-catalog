@@ -8,12 +8,14 @@
 // pull reader, and transpiler. The graph generators read them with the parser
 // too: `measureEntities` places a measure, `measureAggregates` finds its
 // aggregates, `withoutQualifier` makes an expression table-local,
-// `qualifiedColumns` finds the sibling fields it names and
-// `withSiblingsSpliced` puts their SQL in their place, and `requalified` moves
-// an inherited expression onto the entity inheriting it.
+// `fieldsNamed` finds the sibling fields it names and `withSiblingsSpliced`
+// puts their SQL in their place, and `requalified` moves an inherited
+// expression onto the entity inheriting it. Each matches an entity or field
+// name as declaredName does.
 //
 
 import {Field, fieldBinding, OSSIE_SQL} from './ir';
+import {declaredName} from './names';
 import {OSSIE_RESERVED} from './ossie_parser';
 import {isSimpleIdentifier, quoteIfReserved} from './sql_identifiers';
 import {SqlColumn, sqlColumns, sqlExpressionTree, SqlToken, sqlTokens, withoutComments} from './sql_parser';
@@ -25,38 +27,45 @@ function graphReading(dialect?: string): string {
 }
 
 // Each `<name>.` qualifier that `expression`, read in `dialect`, writes before
-// a column, for a name in `names`, as indexes into the text's tokens, in the
-// order written. A name matches case-sensitively, bare or quoted as the
-// dialect quotes an identifier, and not after a dot, so the second `orders` in
-// the struct path `orders.orders.id` is not one. The SQL parser decides which
-// candidates are qualifiers, so a string literal, a comment or a function
-// namespace such as `NET.` in `NET.HOST(orders.url)` holds none. The parser
-// reads each candidate as a placeholder name, so one it reserves as a keyword,
-// such as `Date` in `Date.days`, still reads as a qualifier. When the parser
-// cannot read the text even so, every candidate is taken as a qualifier.
-// Undefined when the engine cannot tokenize the text.
+// a column, for a name in `names`, as the index of its token in the text's
+// tokens and the name of `names` it names, in the order written. A qualifier
+// names a name bare in any letter case, or quoted as the dialect quotes an
+// identifier in the name's own case (see declaredName). One after a dot is not
+// a qualifier, so the second `orders` in the struct path
+// `orders.orders.id` is not one. The SQL parser decides which candidates are
+// qualifiers, so a string literal, a comment or a function namespace such as
+// `NET.` in `NET.HOST(orders.url)` holds none. The parser reads each
+// candidate as a placeholder name, so one it reserves as a keyword, such as
+// `Date` in `Date.days`, still reads as a qualifier. When the parser cannot
+// read the text even so, every candidate is taken as a qualifier. Undefined
+// when the engine cannot tokenize the text.
 function qualifiersIn(
-    expression: string, names: ReadonlySet<string>,
-    dialect: string): {tokens: SqlToken[]; at: number[]}|undefined {
+    expression: string, names: ReadonlySet<string>|ReadonlyArray<string>,
+    dialect: string):
+    {tokens: SqlToken[]; at: Array<{i: number; name: string}>}|undefined {
   const tokens = sqlTokens(expression, dialect);
   if (!tokens) return undefined;
   const chars = Array.from(expression);
   const asWritten = (t: SqlToken) =>
       chars.slice(t.span.start, t.span.end).join('');
-  const candidates: number[] = [];
+  const candidates: Array<{i: number; name: string}> = [];
   tokens.forEach((t, i) => {
-    if (names.has(t.text) && tokens[i + 1]?.token_type === 'DOT' &&
-        tokens[i - 1]?.token_type !== 'DOT' &&
-        (t.token_type === 'QUOTED_IDENTIFIER' || asWritten(t) === t.text)) {
-      candidates.push(i);
+    if (tokens[i + 1]?.token_type !== 'DOT' ||
+        tokens[i - 1]?.token_type === 'DOT') {
+      return;
     }
+    const quoted = t.token_type === 'QUOTED_IDENTIFIER';
+    const name = (quoted || asWritten(t) === t.text) ?
+        declaredName(t.text, quoted, names) :
+        undefined;
+    if (name !== undefined) candidates.push({i, name});
   });
   if (!candidates.length) return {tokens, at: []};
   // A placeholder stem the text does not hold.
   const stem = unusedName(expression, 'kcmd_qualifier_');
   let text = '';
   let end = 0;
-  candidates.forEach((i, k) => {
+  candidates.forEach(({i}, k) => {
     text += chars.slice(end, tokens[i].span.start).join('') + stem + k;
     end = tokens[i].span.end;
   });
@@ -99,20 +108,26 @@ export function withSiblingsSpliced(
 
 // `expression`, read in `dialect`, without each `<qualifier>.` it writes
 // before a column (see qualifiersIn), and with each `<qualifier>.<column>`
-// whose column `replacements` holds replaced, whole, by the SQL it maps to.
+// whose column names a key of `replacements` replaced, whole, by the SQL that
+// key maps to. A column names a key bare in any letter case, or quoted in the
+// key's own case (see declaredName).
 function spliced(
     expression: string, qualifier: string, dialect: string,
     replacements: ReadonlyMap<string, string>): string {
-  const read = qualifiersIn(expression, new Set([qualifier]), dialect);
+  const read = qualifiersIn(expression, [qualifier], dialect);
   if (!read?.at.length) return expression;
   const {tokens, at} = read;
   const chars = Array.from(expression);
   let out = '';
   let end = 0;
-  for (const i of at) {
+  for (const {i} of at) {
     out += chars.slice(end, tokens[i].span.start).join('');
     const column = tokens[i + 2];
-    const replacement = column && replacements.get(nameOf(column, chars));
+    const field = column && declaredName(
+        nameOf(column, chars), column.token_type === 'QUOTED_IDENTIFIER',
+        replacements.keys());
+    const replacement =
+        field === undefined ? undefined : replacements.get(field);
     if (replacement !== undefined) {
       out += replacement;
       end = column.span.end;
@@ -124,21 +139,27 @@ function spliced(
   return out + chars.slice(end).join('');
 }
 
-// The column written after each `<qualifier>.` that `expression` writes before
-// a column (see qualifiersIn), without its quotes, in the order written, so
-// ``orders.a + `orders`.`b`.c`` gives `a` and `b`. The text is read in
-// `dialect`, as withoutQualifier reads it, so a qualifier the parser reserves,
-// such as `Date` in `Date.days`, gives its column too. Undefined when the
-// engine cannot tokenize the text.
-export function qualifiedColumns(
-    expression: string, qualifier: string, dialect?: string): string[]|
-    undefined {
-  const read =
-      qualifiersIn(expression, new Set([qualifier]), graphReading(dialect));
+// The fields of `fields` that `expression` names after each `<owner>.` it
+// writes before a column (see qualifiersIn), as declared, in the order
+// written. A column names a field bare in any letter case, or quoted in the
+// field's own case (see declaredName), so with fields `a` and `b`,
+// ``orders.A + `orders`.`b`.c + orders.d`` gives `a` and `b`. The text is read in `dialect`, as withoutQualifier reads it, so a
+// qualifier the parser reserves, such as `Date` in `Date.days`, gives its
+// field too. `fields` is read once for each such column, and not at all for
+// a text that names none. Undefined when the engine cannot tokenize the text.
+export function fieldsNamed(
+    expression: string, owner: string, fields: Iterable<string>,
+    dialect?: string): string[]|undefined {
+  const read = qualifiersIn(expression, [owner], graphReading(dialect));
   if (!read) return undefined;
   const chars = Array.from(expression);
-  return read.at.filter(i => read.tokens[i + 2])
-      .map(i => nameOf(read.tokens[i + 2], chars));
+  return read.at.flatMap(({i}) => {
+    const column = read.tokens[i + 2];
+    const field = column && declaredName(
+        nameOf(column, chars), column.token_type === 'QUOTED_IDENTIFIER',
+        fields);
+    return field === undefined ? [] : [field];
+  });
 }
 
 // The name token `t` of the text whose characters are `chars` gives, as
@@ -188,16 +209,20 @@ function columnIn(name: string, dialect?: string): string {
 // the engine cannot tokenize it.
 export function requalified(
     expression: string, from: string, to: string, dialect?: string): string {
-  const read = qualifiersIn(expression, new Set([from]), graphReading(dialect));
+  const read = qualifiersIn(expression, [from], graphReading(dialect));
   if (!read?.at.length) return expression;
   const {tokens, at} = read;
   const chars = Array.from(expression);
   let out = '';
   let end = 0;
-  for (const i of at) {
+  for (const {i} of at) {
     const {start, end: after} = tokens[i].span;
+    // A quoted qualifier spells `from` exactly, inside its quotes. A bare one
+    // may spell it in another letter case.
     out += chars.slice(end, start).join('') +
-        chars.slice(start, after).join('').replace(from, () => to);
+        (tokens[i].token_type === 'QUOTED_IDENTIFIER' ?
+             chars.slice(start, after).join('').replace(from, () => to) :
+             to);
     end = after;
   }
   return out + chars.slice(end).join('');
@@ -215,16 +240,16 @@ export function standInQualified(
 }
 
 // The entities from `entityNames` whose qualifier a metric's BigQuery SQL
-// `expression` writes before a column (see qualifiersIn), deduplicated in the
-// order written, or else `entity`, the metric's anchor, when given. The
-// BigQuery generator places the metric's measure on the entity this gives
-// when it gives one, and a BigQuery push rejects a metric it gives several or
-// none for (see validate.ts).
+// `expression` writes before a column (see qualifiersIn), as declared,
+// deduplicated in the order written, or else `entity`, the metric's anchor,
+// when given. The BigQuery generator places the metric's measure on the entity
+// this gives when it gives one, and a BigQuery push rejects a metric it gives
+// several or none for (see validate.ts).
 export function measureEntities(
     expression: string, entityNames: ReadonlyArray<string>,
     entity?: string): string[] {
-  const read = qualifiersIn(expression, new Set(entityNames), 'BIGQUERY');
-  const reached = [...new Set(read?.at.map(i => read.tokens[i].text) ?? [])];
+  const read = qualifiersIn(expression, entityNames, 'BIGQUERY');
+  const reached = [...new Set(read?.at.map(a => a.name) ?? [])];
   return reached.length || !entity ? reached : [entity];
 }
 
@@ -333,35 +358,42 @@ export function columnsWithoutDialect(
   return {columns, skipped: columns.length < all.length};
 }
 
-// The entities from `entityNames` that `columns` read, deduplicated in
-// first-seen order. Matching is case-sensitive.
+// The entities from `entityNames` whose names `columns` write as a
+// qualifier, as declared, deduplicated in first-seen order. A qualifier names
+// an entity bare in any letter case, or quoted in the entity's own case (see
+// declaredName).
 export function entitiesReached(
     columns: ReadonlyArray<SqlColumn>,
-    entityNames: ReadonlyArray<string>|ReadonlySet<string>): string[] {
-  const known =
-      entityNames instanceof Set ? entityNames : new Set(entityNames);
+    entityNames: ReadonlySet<string>|ReadonlyArray<string>): string[] {
   const reached: string[] = [];
   for (const c of columns) {
-    if (c.qualifier && known.has(c.qualifier) &&
-        !reached.includes(c.qualifier)) {
-      reached.push(c.qualifier);
-    }
+    const entity = c.qualifier === undefined ?
+        undefined :
+        declaredName(c.qualifier, c.quotedQualifier, entityNames);
+    if (entity !== undefined && !reached.includes(entity)) reached.push(entity);
   }
   return reached;
 }
 
 // The fields `columns` read on `entityName`, written `entityName.field`,
-// deduplicated in first-seen order. Matching is case-sensitive.
+// deduplicated in first-seen order. A qualifier names the entity, and a
+// column names a field, bare in any letter case or quoted in its own case (see
+// declaredName). Each field is given as `fields` declares it when it names one
+// of them, and as written otherwise.
 export function fieldsReadOn(
-    columns: ReadonlyArray<SqlColumn>, entityName: string):
-    string[] {
-  const fields: string[] = [];
+    columns: ReadonlyArray<SqlColumn>, entityName: string,
+    fields: ReadonlySet<string>|ReadonlyArray<string> = []): string[] {
+  const read: string[] = [];
   for (const c of columns) {
-    if (c.qualifier === entityName && !fields.includes(c.name)) {
-      fields.push(c.name);
+    if (c.qualifier === undefined ||
+        declaredName(c.qualifier, c.quotedQualifier, [entityName]) ===
+            undefined) {
+      continue;
     }
+    const field = declaredName(c.name, c.quotedName, fields) ?? c.name;
+    if (!read.includes(field)) read.push(field);
   }
-  return fields;
+  return read;
 }
 
 // The aggregates BigQuery accepts in a MEASURE, its complete list. BigQuery

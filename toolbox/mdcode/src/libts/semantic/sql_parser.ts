@@ -150,10 +150,27 @@ const PARSER_DIALECTS: Record<string, string> = {
 };
 
 // A column an expression reads: its name, and the qualifier written before it,
-// if any.
+// if any, each without its quotes. `quotedQualifier` and `quotedName` are set
+// when the text writes that part in quotes, as `` `orders`.amount `` writes
+// the qualifier.
 export interface SqlColumn {
   qualifier?: string;
   name: string;
+  quotedQualifier?: true;
+  quotedName?: true;
+}
+
+// The column a reference whose parts are `qualifier`, if any, and `name`
+// reads, each part with its name and whether quotes wrap it.
+function columnOf(
+    qualifier: {name: string; quoted?: boolean}|undefined,
+    name: {name: string; quoted?: boolean}): SqlColumn {
+  return {
+    ...(qualifier ? {qualifier: qualifier.name} : {}),
+    name: name.name,
+    ...(qualifier?.quoted ? {quotedQualifier: true} : {}),
+    ...(name.quoted ? {quotedName: true} : {}),
+  };
 }
 
 // Every column `expression` reads, in the order written, or undefined when the
@@ -170,8 +187,9 @@ export function sqlColumns(expression: string, dialect: string): SqlColumn[]|
   if (isOssie(dialect)) {
     if (!expression.trim()) return [];
     const tree = ossieTree(expression);
-    return tree ? ossieReferences(tree).map(([first, second]) => second ?
-        {qualifier: first.name, name: second.name} : {name: first.name}) :
+    return tree ? ossieReferences(tree).map(
+                      ([first, second]) => second ? columnOf(first, second) :
+                                                    columnOf(undefined, first)) :
                   undefined;
   }
   const tree = sqlExpressionTree(expression, dialect);
@@ -195,7 +213,7 @@ export function soleColumn(expression: string, dialect: string): SqlColumn|
     const parts = ossieSoleReference(ossieTree(expression));
     if (!parts) return undefined;
     const [first, second] = parts;
-    return second ? {qualifier: first.name, name: second.name} : {name: first.name};
+    return second ? columnOf(first, second) : columnOf(undefined, first);
   }
   let tree = sqlExpressionTree(expression, dialect);
   const kind = (node: any) =>
@@ -437,16 +455,14 @@ function collectColumns(
   if (keys.length === 1 && keys[0] === 'column' &&
       typeof obj.column?.name?.name === 'string') {
     const qualifier = obj.column.table?.name;
-    const name = obj.column.name.name;
     if (bound.has(typeof qualifier === 'string' ?
                       boundKey(obj.column.table, dialect, true) :
                       boundKey(obj.column.name, dialect))) {
       return;
     }
-    out.push({
-      ...(typeof qualifier === 'string' ? {qualifier} : {}),
-      name,
-    });
+    out.push(columnOf(
+        typeof qualifier === 'string' ? obj.column.table : undefined,
+        obj.column.name));
     return;
   }
   if (keys.length === 1 && keys[0] === 'dot') {
@@ -463,11 +479,11 @@ function collectColumns(
       const qualifier = column.table?.name;
       if (typeof qualifier === 'string') {
         if (!bound.has(boundKey(column.table, dialect, true))) {
-          out.push({qualifier, name: column.name.name});
+          out.push(columnOf(column.table, column.name));
         }
       } else if (typeof inner.field?.name === 'string') {
         if (!bound.has(boundKey(column.name, dialect, true))) {
-          out.push({qualifier: column.name.name, name: inner.field.name});
+          out.push(columnOf(column.name, inner.field));
         }
       }
       return;

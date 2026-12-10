@@ -2,10 +2,10 @@
 
 import {Entity, expressionForDialect, Field, Metric, SemanticModel} from './ir';
 import {entitiesWord, entityWord, flavorOf, googleVersionOf, inheritedNoSqlProblems, messageVersion, noSqlProblemOf, noSqlReason, writtenSource} from './loader';
-import {qualifierCaseError} from './names';
+import {declaredName, qualifierCaseError} from './names';
 import {declaredConceptFields, resolveInheritance} from './resolve_inheritance';
 import {boundDeclaration, DialectLoad, expressionSources, fieldsOnTables, firstEntityPerDatabase, noTextFor, possibleDialects, sourcesDialect, textsFor} from './resolve_profiles';
-import {columnsForSource, columnsWithoutDialect, entitiesReached, fieldsReadOn, holdsSubquery, measureEntities, qualifiedColumns, selfReferenceMessage} from './sql_expr_utils';
+import {columnsForSource, columnsWithoutDialect, entitiesReached, fieldsNamed, fieldsReadOn, holdsSubquery, measureEntities, selfReferenceMessage} from './sql_expr_utils';
 import {hashStartsComment} from './sql_identifiers';
 import {SqlColumn} from './sql_parser';
 
@@ -79,8 +79,9 @@ export function declaredFields(model: SemanticModel): Map<string, Set<string>> {
 //        be declared or inherited on that entity (gated on `!fieldsPruned`,
 //        and run before pruning).
 //     5. Reject a column reference with no entity qualifier, or a qualified
-//        reference whose qualifier is not a declared entity (including when it
-//        differs in case from a declared entity), in a metric expression.
+//        reference whose qualifier is not a declared entity (including a
+//        quoted one that spells a declared entity in another letter case), in
+//        a metric expression.
 //     6. Reject a metric whose name matches, ignoring case, a declared or
 //        inherited field of `authoredEntity ?? entity`, since metrics and
 //        fields on one entity share a namespace. This runs before pruning, so
@@ -88,8 +89,8 @@ export function declaredFields(model: SemanticModel): Map<string, Set<string>> {
 //     7. Reject a text that holds a query, such as a subquery or a CTE, since
 //        a metric reads fields. The rules above leave such a text out.
 //   - For each field on each entity E:
-//     1. Reject any reference to an entity other than E, and a qualifier that
-//        differs only in case from a declared entity.
+//     1. Reject any reference to an entity other than E, and a quoted
+//        qualifier that spells a declared entity in another letter case.
 //     2. For references to E itself, every field named must be declared or
 //        inherited on E (gated on `!fieldsPruned`, and run before pruning).
 //     3. Reject a field that names itself, directly or through other fields of
@@ -98,6 +99,9 @@ export function declaredFields(model: SemanticModel): Map<string, Set<string>> {
 //     4. Reject a text that holds a query, since a field expression is a
 //        scalar expression over its own dataset. Rules 1 and 2 leave such a
 //        text out.
+//
+// A reference names an entity, and a field of it, as declaredName matches
+// them, so `Orders.AMOUNT` names field `amount` of entity `orders`.
 //
 // With `load.readWithoutDialect`, an ANSI_SQL text of tables whose dialect no
 // lookup read is read as columnsWithoutDialect reads it in the dialects those
@@ -197,7 +201,7 @@ export function expressionProblems(
                 document})`, queried, word) + '.'});
       }
       for (const other of others) {
-        const refs = fieldsReadOn(allColumns, other);
+        const refs = fieldsReadOn(allColumns, other, fieldsByEntity.get(other));
         if (refs.length) {
           errors.push({item, problem:
               `field '${entity.name}.${field.name}' in model '${
@@ -215,7 +219,7 @@ export function expressionProblems(
           c => qualifierCaseError(where, c, entityNames, word) ?? []))]
           .map(problem => ({item, problem})));
       if (!fieldsPruned) {
-        for (const ref of fieldsReadOn(allColumns, entity.name)) {
+        for (const ref of fieldsReadOn(allColumns, entity.name, knownFields)) {
           if (!knownFields.has(ref)) {
             errors.push({item, problem:
                 `field '${entity.name}.${field.name}' in model '${
@@ -354,7 +358,7 @@ export function expressionProblems(
     if (!fieldsPruned) {
       for (const entityName of reached) {
         const knownFields = fieldsByEntity.get(entityName)!;
-        for (const ref of fieldsReadOn(allColumns, entityName)) {
+        for (const ref of fieldsReadOn(allColumns, entityName, knownFields)) {
           if (!knownFields.has(ref) && !readsMetric(ref, entityName)) {
             errors.push({item, problem:
                 `metric '${metric.name}' in model '${model.name}' (${
@@ -370,7 +374,9 @@ export function expressionProblems(
     const seenUnqualified = new Set<string>();
     for (const col of allColumns) {
       if (col.qualifier !== undefined &&
-          (fieldsByEntity.has(col.qualifier) || col.qualifier === anchor)) {
+          (declaredName(col.qualifier, col.quotedQualifier, entityNames) !==
+               undefined ||
+           col.qualifier === anchor)) {
         continue;
       }
       const token = col.qualifier !== undefined ?
@@ -561,8 +567,7 @@ function selfReferenceCycles(
       }
       reads.set(
           f.name,
-          [...new Set(qualifiedColumns(text, entity.name, dialect) ?? [])]
-              .filter(n => names.has(n)));
+          [...new Set(fieldsNamed(text, entity.name, names, dialect) ?? [])]);
     }
     for (const f of fields) {
       const through = pathBack(f.name, reads);

@@ -460,6 +460,18 @@ describe('the SQL parser reads a metric\'s entity and aggregate', () => {
     expect(warnings).toEqual([]);
     expect(ddl).toContain('MEASURE(SUM(days)) AS total_days');
   });
+
+  test('an entity and a field named in another letter case read as declared', () => {
+    const m = model({name: 'buyers', expression: 'COUNT(DISTINCT Orders.BUYER)'});
+    m.entities[0].fields.push(
+        {name: 'shouted', expression: 'UPPER(ORDERS.Buyer)'});
+    const {ddl, warnings} = generatePropertyGraph(m, GEN_OPTS);
+    expect(warnings).toEqual([]);
+    expect(ddl).toContain('MEASURE(COUNT(DISTINCT customer_id)) AS buyers');
+    expect(ddl).toContain('UPPER(customer_id) AS shouted');
+    expect(generateSpannerPropertyGraph(m).ddl)
+        .toContain('UPPER(customer_id) AS shouted');
+  });
 });
 
 

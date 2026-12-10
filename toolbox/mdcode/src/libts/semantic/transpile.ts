@@ -31,6 +31,7 @@
 
 import {Field, OSSIE_SQL, ProfileSpec, SemanticModel, SqlDialect} from './ir';
 import {article, entityWord} from './loader';
+import {declaredName} from './names';
 import {ossieToBigQuery} from './ossie_translate';
 import {columnReferences, entitiesReached} from './sql_expr_utils';
 import {isReservedKeyword, isSimpleIdentifier} from './sql_identifiers';
@@ -304,25 +305,25 @@ export async function transpileModel(
       continue;
     }
     // Qualifier-preservation guard: the BigQuery emitter locates measures and
-    // strips qualifiers by matching `<Entity>.` case-sensitively (see
-    // ./sql_expr_utils). A transpiler that re-cases a qualifier (`orders.` ->
-    // `Orders.`) leaves SQL the emitter can no longer match, so the measure
-    // would silently drop or misplace. Detect that on the OUTPUT with
-    // `columnReferences`: every entity the transpiled SQL references
-    // case-insensitively must also be matched case-sensitively -- i.e. kept in
-    // the exact case the emitter needs. Comparing the output against itself
-    // (rather than the vendor input) avoids false positives from dialect-
-    // specific identifier quoting.
+    // strips qualifiers by matching `<Entity>.` as declaredName does, so a
+    // quoted qualifier matches only in its entity's own case (see
+    // ./sql_expr_utils). A transpiler that writes `orders.` as `` `Orders`. ``
+    // leaves SQL the emitter can no longer match, so the measure would
+    // silently drop or misplace. Detect that on
+    // the OUTPUT with `columnReferences`: every entity the transpiled SQL
+    // writes as a qualifier in any case must also be one its qualifiers name.
+    // Comparing the output against itself (rather than the vendor input)
+    // avoids false positives from dialect-specific identifier quoting.
     const reached = qualifiersReached(res.sql, target, entityNames);
     if (!reached) {
       warnings.push(
           `${ctx}: transpiled '${request.dialect}' -> '${target}' could not ` +
           `be parsed; qualifier check was skipped`);
-    } else if (!sameSet(reached.exact, reached.anyCase)) {
+    } else if (!sameSet(reached.named, reached.anyCase)) {
       warnings.push(
           `${ctx}: transpiled '${request.dialect}' -> '${target}' but it ` +
-          `re-cased ${article(word)} ${word} qualifier the ` +
-          `emitter matches case-sensitively (${fmtSet(reached.exact)} vs ${
+          `quotes ${article(word)} ${word} qualifier in another letter ` +
+          `case, which names no ${word} (${fmtSet(reached.named)} vs ${
               fmtSet(reached.anyCase)}); left untranslated`);
       continue;
     }
@@ -341,17 +342,20 @@ export async function transpileModel(
 }
 
 // The entities among `entityNames` that `sql`, in `target`, qualifies a
-// column with in their exact case and in any case, or undefined when the
-// parser cannot read `sql`.
+// column with: `named`, those its qualifiers name (see entitiesReached), and
+// `anyCase`, those its qualifiers spell in any letter case, quoted or not.
+// Undefined when the parser cannot read `sql`.
 function qualifiersReached(sql: string, target: string, entityNames: string[]):
-    {exact: string[]; anyCase: string[]}|undefined {
+    {named: string[]; anyCase: string[]}|undefined {
   const cols = columnReferences(sql, target);
   if (cols === undefined) return undefined;
   const anyCase = new Set(cols.flatMap(c => {
-    const lower = c.qualifier?.toLowerCase();
-    return entityNames.filter(n => n.toLowerCase() === lower);
+    const entity = c.qualifier === undefined ?
+        undefined :
+        declaredName(c.qualifier, false, entityNames);
+    return entity === undefined ? [] : [entity];
   }));
-  return {exact: entitiesReached(cols, entityNames), anyCase: [...anyCase]};
+  return {named: entitiesReached(cols, entityNames), anyCase: [...anyCase]};
 }
 
 /**
@@ -370,7 +374,7 @@ export function bigQueryTranslation(
       transpileWith(engine, request, polyglotDialect(DEFAULT_TARGET)!);
   if (sql === undefined) return undefined;
   const reached = qualifiersReached(sql, DEFAULT_TARGET, entityNames);
-  return !reached || sameSet(reached.exact, reached.anyCase) ? sql : undefined;
+  return !reached || sameSet(reached.named, reached.anyCase) ? sql : undefined;
 }
 
 /**

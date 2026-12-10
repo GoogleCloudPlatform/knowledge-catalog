@@ -898,7 +898,10 @@ only under `0.2.0.dev0/google` (while a profile binding accepts a plain-string
 `expression`, a column name, or a `dialects` list in either flavor); a field's
 or metric's `expression`, in the string form and in each dialect entry, may not
 be empty, only whitespace or only a comment; and a field's `expression` may not
-be only its entity's qualifier, such as `orders.`. A load failure is reported the
+be only its entity's qualifier, such as `orders.`. In an expression, the entity
+and field names of a reference such as `Orders.AMOUNT` match the declared names
+in any letter case, while a quoted name such as `` `Orders` `` matches only in
+its own case. A load failure is reported the
 same way as a validation failure — nothing is touched, non-zero exit — and is
 defined in [model spec §1](model_spec.md#1-status-and-baseline),
 [§2](model_spec.md#2-document-shape), [§6](model_spec.md#6-the-extension-mechanism),
@@ -1117,10 +1120,11 @@ opens. A `[` or `{` closed by the wrong kind of bracket keeps YAML's position.
   rather than defaulting. Any of the three words is allowed, `reject` included;
   leaving the key out is the error, because an unmarked constraint rejects and
   that is too strong a consequence to inherit by silence. Every `Entity.field`
-  token in the judgment is resolved against the model, so a field name that has
-  been renamed out from under the sentence is caught. Quoted text is scanned
-  too: in prose, quotes usually set off a field name for emphasis, and skipping
-  those would hide the renames this check exists to catch. A qualifier that is
+  token in the judgment is resolved against the model, in any letter case, so a
+  field name that has been renamed out from under the sentence is caught.
+  Quoted text is scanned too: in prose, quotes usually set off a field name for
+  emphasis, and skipping those would hide the renames this check exists to
+  catch. A qualifier that is
   not a known entity — a relationship-qualified name like `OrderedAs.quantity`,
   or a metric reference — is left alone rather than guessed at, so a valid
   sentence is never falsely rejected. So is a token whose **tail** names

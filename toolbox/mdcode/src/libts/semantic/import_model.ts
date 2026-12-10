@@ -822,7 +822,7 @@ function convertTextNames(doc: ImportDocument, moved: MovedMetric[]): void {
   const fieldOf = (ds: Record<string, any>|undefined, n: WrittenName) =>
       fieldsOf(ds).find(f => ossieMatches(n, f.name));
   // Each way `text` writes `name` in any letter case. Push's qualifier
-  // functions match a name as written.
+  // functions match a quoted name only as written.
   const spellings = (text: string, name: string) => new Set(text.match(
       new RegExp(name.replace(/[\\^$.*+?()[\]{}|]/g, '\\$&'), 'gi')));
   // Push's qualifier functions read an ANSI_SQL text as BigQuery, as its graph
