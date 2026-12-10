@@ -289,7 +289,10 @@ survives the trip (and what doesn't) is in
 Your model document is the source of truth. To change what is deployed, edit
 the document and run `kcmd push` again — you never edit the catalog or the
 deployed store by hand. Re-running is safe: each push makes the destinations
-match the document as it stands now.
+match the document as it stands now. When the catalog's model changed since
+this workspace last pulled or pushed, push refuses rather than overwrite that
+change; pull first (see [Local edits, catalog changes and
+conflicts](#local-edits-catalog-changes-and-conflicts)).
 
 **When you edit an entity, metric, or relationship** — push overwrites the
 existing one in place; you don't get duplicates.
@@ -419,6 +422,55 @@ catalog then still holds what the previous push left, and pull returns that.
 With `--force-remove`, a push that stopped while it removed the old model can
 leave no model, and pull then finds nothing to pull. After a failed push, push
 again before you pull.
+
+### Local edits, catalog changes and conflicts
+
+Each pull and push records, in `.kcmd/sync-state.json` at the workspace root,
+what each model, profile and overview sidecar file held at that sync, both
+locally and in the catalog. The next pull and push compare all three, per file:
+
+| Your file | The catalog changed this file | `kcmd pull` | `kcmd push` |
+|---|---|---|---|
+| unchanged | no | nothing to do | nothing new to send |
+| unchanged | yes | updates the file, as above | refuses: pull first |
+| changed | no | keeps your file | publishes it |
+| changed | yes | keeps your file, saves the catalog's copy, and fails | refuses |
+| deleted | no | keeps it deleted | publishes the removal |
+| deleted | yes | saves the catalog's copy, and fails | refuses |
+
+A profile file or overview sidecar the catalog deleted since the last sync is
+deleted by pull when you did not change it. When you changed it, pull keeps it,
+saves a note in place of the catalog's copy, and fails; push refuses until you
+delete the file (accepting the deletion) or delete the note (keeping the file,
+which push then publishes again) and pull. `--force-remove` deletes every local
+file the catalog lacks, as before.
+
+The catalog changed a file when one of the model's entries was added, removed
+or updated and the text pull builds for that file differs, so a label or a
+system aspect that changes on its own is not a change, and a change to the
+model file is not a change to a profile file. When both sides changed a file,
+pull keeps yours unless it already holds what the catalog holds, saves the
+catalog's version to `.kcmd/conflicts/semantic-model/<path>.remote.yaml` (an
+overview sidecar to `<path>.overview.remote.md`), writes the other files, and
+exits non-zero. Until the file is resolved, push refuses and pull reports the
+conflict again. To resolve it, merge the catalog copy into your file (or delete
+your file to take the catalog's version), delete the catalog copy, and run
+`kcmd pull` to record the resolution; then push. `--dry-run` reports the same
+decisions and writes nothing.
+
+When the model is removed from the catalog, push refuses, and pull keeps your
+files and records the removal; push then re-creates the model, or delete the
+files to accept the removal. A push that stops partway keeps your side of the
+record: the next pull keeps every file you changed, and pushing again finishes
+the push.
+
+Push makes its check before the first catalog write and before any graph DDL,
+under `--validate-only` too. It reads none of the model's entries when none
+moved since the last sync. The check is best effort: a change made in the
+catalog between the check and the write is overwritten. A workspace with no
+record, such as a fresh clone, pulls and pushes as before; its first sync
+starts the record. Run one `kcmd` at a time per workspace, and add `.kcmd/` to
+`.gitignore`: the record describes one workspace.
 
 The rebuild is **not** an identity
 — see [What push and pull preserve](fidelity.md) for exactly what comes back,

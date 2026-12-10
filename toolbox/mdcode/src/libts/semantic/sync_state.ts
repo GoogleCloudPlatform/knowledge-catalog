@@ -1,0 +1,707 @@
+// The semantic-model half's record in the workspace sync-state file, and the
+// three-way decisions pull and push make with it.
+//
+// The record lives in the `semanticModel` section of
+// `<workspace>/.kcmd/sync-state.json` (see ../sync_state.ts). It holds, for the
+// one model of the entry group, what each of the model's files held at the
+// last sync, on both sides:
+//
+//   - `files[<path>].localDigest`: the digest of the local model, profile or
+//     overview sidecar file at `<path>` (relative to the workspace).
+//   - `files[<path>].remoteDigest`: the digest of the text pull builds for that
+//     file from the catalog's model in its catalog normal form (written as push
+//     writes it and read back as pull reads it). It changes only when the
+//     catalog's content for that file changes, so system aspects, labels and
+//     timestamps never cause a false conflict, and a change to one file is not
+//     a change to another.
+//   - `files[<path>].conflict`: pull kept the file as a conflict and saved the
+//     catalog's copy under `.kcmd/conflicts/semantic-model/`. Deleting that
+//     copy marks the conflict resolved.
+//   - `entries`: the update time of each of the model's entries, a cheap first
+//     check: when no entry was added, removed or updated, the catalog holds
+//     what it held, and push reads no entry to find out.
+//   - `pendingPush`: the last push stopped partway (or could not record what
+//     it wrote). The catalog may differ from the record because of that push,
+//     so push does not refuse on it, and pull keeps every locally changed file.
+//
+// Pull and push compare both sides, per file, the way the OKF bundle half
+// compares each entry:
+//
+//   local         | catalog changed | pull                      | push
+//   --------------+-----------------+---------------------------+--------
+//   unchanged     | no              | nothing to do             | -
+//   unchanged     | yes             | update the file           | refuse
+//   changed       | no              | keep the local file       | publish
+//   changed       | yes             | conflict, unless the file | refuse
+//                 |                 | holds the catalog's text  |
+//   deleted       | no              | keep it deleted           | publish
+//   deleted       | yes             | conflict                  | refuse
+//
+// A profile file or overview sidecar the catalog deleted since the last sync
+// is deleted locally when it is unchanged, kept as a conflict when it changed,
+// and forgotten when it is gone locally too.
+//
+// A workspace with no record (a fresh clone, or one that last synced with an
+// older kcmd) keeps the behavior from before the record existed.
+
+import * as fs from 'node:fs';
+import * as path from 'node:path';
+
+import type {Entry} from '../gcp/dataplex';
+import {catalogContainer} from '../gcp/dataplex';
+import type {OverviewSidecar} from '../layouts/semantic-model';
+import {formatOverviewSidecar} from '../layouts/semantic-model';
+import {
+  CONFLICTS_DIR,
+  fileDigest,
+  invalidSyncStateError,
+  readSyncStateDocument,
+  removeUnderSyncStateDir,
+  resolveUnderConflicts,
+  sha256Text,
+  SYNC_STATE_DIR,
+  writeSyncStateSection,
+} from '../sync_state';
+import {SemanticModel} from './ir';
+import {modelsFromCatalogResources} from './kc_converter';
+import {semanticAspectTypes} from './kc_read';
+import {generateCatalogResources} from './knowledge_catalog';
+import {serializeModelFiles} from './osi_converter';
+import type {CatalogScope} from './pull_update';
+
+/** The section of the sync-state file the semantic-model half owns. */
+const SEMANTIC_SECTION = 'semanticModel';
+
+/** Where pull saves the catalog's copy of a conflicted file, under `.kcmd/conflicts/`. */
+const SEMANTIC_CONFLICTS = 'semantic-model';
+
+/** What the record holds for one file of the model. */
+export interface SemanticFileRecord {
+  /** The local file's digest at the last sync; absent when it was not synced. */
+  localDigest?: string;
+  /** The digest of the catalog's text for the file; absent when the catalog had none. */
+  remoteDigest?: string;
+  /** Pull kept the file as a conflict and saved the catalog's copy. */
+  conflict?: boolean;
+  /** The conflict is a local change to a file the catalog deleted. */
+  remoteDeleted?: boolean;
+}
+
+/** What the semantic-model half recorded at its last sync. */
+export interface SemanticSyncRecord {
+  /** The model's name. */
+  model: string;
+  /** Each model entry's update time, by entry name, when the sync listed them. */
+  entries?: Record<string, string>;
+  /** Each model file, by its POSIX path relative to the workspace. */
+  files: Record<string, SemanticFileRecord>;
+  /** The last push stopped partway, or could not record what it wrote. */
+  pendingPush?: boolean;
+}
+
+/** The model as the catalog holds it, as pull reads it. */
+export interface CatalogModel {
+  model: SemanticModel;
+  overviews?: ReadonlyMap<string, OverviewSidecar>;
+}
+
+/**
+ * Where pull writes the file `fileName` (e.g. `<model>.profile.<p>.yaml`) of
+ * `model`, or undefined when it writes no such file.
+ */
+export type FileTarget = (model: string, fileName: string) => string | undefined;
+
+/** One file pull would write. */
+export interface PulledFile {
+  /** The name pull gives the file (`<model>.yaml`, a profile file or a sidecar). */
+  fileName: string;
+  /** The file's path on disk. */
+  path: string;
+  /** The text pull would write. */
+  content: string;
+}
+
+export type SemanticPullAction =
+  | 'write'
+  | 'keep-local'
+  | 'keep-deleted'
+  | 'delete-local'
+  | 'conflict'
+  | 'resolved';
+
+/** What pull does with each file, by path. */
+export interface SemanticPullPlan {
+  actions: Map<string, SemanticPullAction>;
+}
+
+/** Whether `entry` is one of the semantic model's entries, as pull reads them. */
+export function isModelEntry(entry: Pick<Entry, 'entryType'>): boolean {
+  return !!entry.entryType && semanticAspectTypes(entry.entryType) !== undefined;
+}
+
+/**
+ * The digest of each file pull builds from `catalog`, by file name: the model
+ * and profile files of its catalog normal form, and each overview sidecar that
+ * holds something. The normal form is the model written as push writes it to
+ * the entry group of `scope` and read back as pull reads it, so a model pull
+ * read and the model push wrote give the same digests whenever the catalog
+ * holds the same content.
+ */
+export function catalogFileDigests(
+  catalog: CatalogModel | undefined,
+  scope: CatalogScope,
+): Map<string, string> {
+  const out = new Map<string, string>();
+  if (!catalog) return out;
+  const {model, overviews} = catalogNormalForm(catalog, scope);
+  for (const f of serializeModelFiles(model, {logical: true}).files) {
+    out.set(f.fileName, sha256Text(f.content));
+  }
+  for (const [id, overview] of overviews ?? []) {
+    const stored = storedOverview(overview);
+    if (stored) out.set(`${id}.overview.md`, sha256Text(formatOverviewSidecar(stored)));
+  }
+  return out;
+}
+
+// `catalog` written as push writes it and read back as pull reads it. A model
+// the emitter cannot write (which no pull or push produces) is taken as it is,
+// so recording the sync state never stops a pull or a push.
+function catalogNormalForm(catalog: CatalogModel, scope: CatalogScope): CatalogModel {
+  try {
+    const {entries} = generateCatalogResources(catalog.model, {
+      ...scope,
+      ...(catalog.overviews ? {overviews: catalog.overviews} : {}),
+    });
+    const read = modelsFromCatalogResources(entries);
+    const [model] = read.models;
+    return model ? {model, overviews: read.overviews} : catalog;
+  } catch {
+    return catalog;
+  }
+}
+
+// An overview as the catalog stores it (see `sameOverview`), or undefined
+// when it holds nothing.
+function storedOverview({content, contentType, links}: OverviewSidecar): OverviewSidecar | undefined {
+  const stored: OverviewSidecar = {
+    ...(content ? {content} : {}),
+    ...(contentType ? {contentType} : {}),
+    ...(links?.length ? {links: links.map(({url, title}) => ({url, ...(title ? {title} : {})}))} : {}),
+  };
+  return Object.keys(stored).length ? stored : undefined;
+}
+
+/**
+ * The Dataplex update time of each of `listed` that is a model entry, by entry
+ * name. An entry's source `updateTime` is the source system's, not Dataplex's,
+ * so it is not used; an entry with no update time records none.
+ */
+export function entryTimes(listed: readonly Entry[]): Record<string, string> {
+  const times: Record<string, string> = {};
+  for (const entry of listed) {
+    if (isModelEntry(entry)) times[entry.name] = entry.updateTime || '';
+  }
+  return times;
+}
+
+/**
+ * The model entries added, removed or updated between `before` and `after`.
+ * An entry with no update time on either side counts as updated, since
+ * nothing shows that it did not change.
+ */
+export function movedEntries(
+  before: Readonly<Record<string, string>>,
+  after: Readonly<Record<string, string>>,
+): {added: string[]; removed: string[]; updated: string[]} {
+  const added = Object.keys(after).filter(n => !(n in before));
+  const removed = Object.keys(before).filter(n => !(n in after));
+  const updated = Object.keys(after).filter(
+    n => n in before && (!before[n] || !after[n] || before[n] !== after[n]),
+  );
+  return {added: added.sort(), removed: removed.sort(), updated: updated.sort()};
+}
+
+function nothingMoved(m: ReturnType<typeof movedEntries>): boolean {
+  return !m.added.length && !m.removed.length && !m.updated.length;
+}
+
+/**
+ * The semantic-model half of one workspace's sync state: reads the record,
+ * decides what pull and push do with it, and writes it back.
+ */
+export class SemanticSyncState {
+  private _record: SemanticSyncRecord | undefined | null = null;
+  private readonly _entryGroup: string;
+
+  /** `workspaceRoot` holds `.kcmd/`; `scope` is the model's entry group. */
+  constructor(
+    private readonly _workspaceRoot: string,
+    private readonly _scope: CatalogScope,
+  ) {
+    this._entryGroup = catalogContainer(_scope.project, _scope.location, _scope.entryGroup);
+  }
+
+  /** The record of the last sync, or undefined when there is none. */
+  get record(): SemanticSyncRecord | undefined {
+    if (this._record === null) this._record = this._read();
+    return this._record;
+  }
+
+  /**
+   * Why push must not write, or undefined when the catalog holds, for every
+   * file, what it held at the last sync. `listed` is the entry group's
+   * listing; `readCatalog` reads the model as pull reads it, and runs only
+   * when an entry moved; `targetOf` maps a file name to its local path.
+   */
+  async pushRefusal(
+    listed: readonly Entry[],
+    readCatalog: () => Promise<CatalogModel | undefined>,
+    targetOf: FileTarget,
+    dryRun: boolean,
+  ): Promise<string | undefined> {
+    const base = this.record;
+    // A push that stopped partway changed the catalog itself; pushing again
+    // finishes it.
+    if (!base || base.pendingPush) return undefined;
+    const moved = base.entries ? movedEntries(base.entries, entryTimes(listed)) : undefined;
+    if (moved && nothingMoved(moved)) return undefined;
+    let catalog: CatalogModel | undefined;
+    try {
+      catalog = await readCatalog();
+    } catch (err: any) {
+      throw new Error(
+        `could not read semantic model '${base.model}' to check it for changes ` +
+          `since the last sync: ${err?.message || err}. Nothing was pushed. ` +
+          `Push again once the catalog can be read; if another push of the model ` +
+          `did not finish, that push must finish first.`,
+      );
+    }
+    const changed = this._remoteChanges(catalog, targetOf);
+    if (!changed.length) return undefined;
+    return formatSemanticPushRefusal(base.model, changed, !catalog, dryRun);
+  }
+
+  /**
+   * Records what a push that wrote the catalog leaves. `pushed` is the model
+   * as pull would read it after the push, or undefined when it could not be
+   * built; `listed` is the listing after the push, or undefined when it could
+   * not be read (the next push then reads the model to check it). `files` are
+   * the local files push read.
+   */
+  recordPush(
+    pushed: CatalogModel | undefined,
+    listed: readonly Entry[] | undefined,
+    files: readonly string[],
+    targetOf: FileTarget,
+  ): void {
+    if (!pushed) {
+      this.recordFailedPush(files);
+      return;
+    }
+    const remote = this._remoteByPath(pushed, targetOf);
+    const out: SemanticSyncRecord['files'] = {};
+    for (const file of files) {
+      const rel = this.relative(file);
+      const localDigest = fileDigest(file);
+      out[rel] = {
+        ...(localDigest ? {localDigest} : {}),
+        ...(remote.has(rel) ? {remoteDigest: remote.get(rel)} : {}),
+      };
+    }
+    // A file the catalog holds that push read under another name is still
+    // the catalog's.
+    for (const [rel, remoteDigest] of remote) out[rel] ??= {remoteDigest};
+    this._write({
+      model: pushed.model.name,
+      ...(listed ? {entries: entryTimes(listed)} : {}),
+      files: out,
+    });
+  }
+
+  /**
+   * Records a push that stopped partway: the local side of the record is kept
+   * (and started for files it did not hold), so the next pull keeps every
+   * file changed since the last sync instead of overwriting it, and the next
+   * push does not refuse on what this push wrote.
+   */
+  recordFailedPush(files: readonly string[]): void {
+    const base = this.record;
+    const out: SemanticSyncRecord['files'] = {...(base?.files ?? {})};
+    for (const file of files) out[this.relative(file)] ??= {};
+    this._write({
+      model: base?.model ?? '',
+      ...(base?.entries ? {entries: base.entries} : {}),
+      files: out,
+      pendingPush: true,
+    });
+  }
+
+  /**
+   * Decides, per file of `files`, what pull does. `catalog` is the model pull
+   * read; `listed` the entry group's listing when the read returned it. With
+   * no record, every file is written as before the record existed.
+   */
+  planPull(
+    catalog: CatalogModel,
+    listed: readonly Entry[] | undefined,
+    files: readonly PulledFile[],
+    orphans: readonly string[] = [],
+  ): SemanticPullPlan {
+    const base = this.record;
+    const actions = new Map<string, SemanticPullAction>();
+    if (!base) {
+      for (const f of files) actions.set(f.path, 'write');
+      return {actions};
+    }
+    const unmoved = !!base.entries && !!listed &&
+        nothingMoved(movedEntries(base.entries, entryTimes(listed)));
+    const live = unmoved ? undefined : catalogFileDigests(catalog, this._scope);
+    for (const f of files) {
+      const rec = base.files[this.relative(f.path)];
+      const remoteChanged = live !== undefined && live.get(f.fileName) !== rec?.remoteDigest;
+      actions.set(f.path, this._pullAction(f, rec, remoteChanged, !!base.pendingPush));
+    }
+    for (const file of orphans) {
+      const action = this._orphanAction(file, base.files[this.relative(file)], !!base.pendingPush);
+      if (action) actions.set(file, action);
+    }
+    return {actions};
+  }
+
+  // What pull does with `file`, a local profile file or overview sidecar the
+  // catalog does not hold, or undefined to leave it to pull's own handling of
+  // files the catalog lacks. Only a file the catalog held at the last sync
+  // was deleted there.
+  private _orphanAction(
+    file: string,
+    rec: SemanticFileRecord | undefined,
+    pendingPush: boolean,
+  ): SemanticPullAction | undefined {
+    if (!rec?.remoteDigest) return undefined;
+    const local = fileDigest(file);
+    if (local === undefined) return undefined;
+    if (rec.conflict && !this.hasConflictCopy(file)) return 'resolved';
+    if (local === rec.localDigest) return 'delete-local';
+    if (pendingPush) return 'keep-local';
+    return 'conflict';
+  }
+
+  private _pullAction(
+    f: PulledFile,
+    rec: SemanticFileRecord | undefined,
+    remoteChanged: boolean,
+    pendingPush: boolean,
+  ): SemanticPullAction {
+    const local = fileDigest(f.path);
+    const resolved = !!rec?.conflict && !this.hasConflictCopy(f.path);
+    if (local === undefined) {
+      // A file the record never held is new from the catalog. Deleting a
+      // conflicted file and its catalog copy takes the catalog's version.
+      if (!rec || resolved) return 'write';
+      if (pendingPush || !remoteChanged) return 'keep-deleted';
+      return 'conflict';
+    }
+    if (rec && local === rec.localDigest) return 'write';
+    if (resolved) return 'resolved';
+    if (pendingPush || !remoteChanged) return 'keep-local';
+    return local === sha256Text(f.content) ? 'write' : 'conflict';
+  }
+
+  /**
+   * Records what pull leaves, after it wrote the files `plan` says to write.
+   * A kept or conflicted file keeps the catalog's side of its record from
+   * before the pull, so the next push still refuses and the next pull still
+   * reports it until it is resolved. A file pull meant to write but did not
+   * (a link puts it outside the entry group directory) keeps its record too.
+   */
+  recordPull(
+    catalog: CatalogModel,
+    listed: readonly Entry[] | undefined,
+    files: readonly PulledFile[],
+    plan: SemanticPullPlan,
+    orphans: readonly string[] = [],
+  ): void {
+    const base = this.record;
+    const live = catalogFileDigests(catalog, this._scope);
+    const out: SemanticSyncRecord['files'] = {};
+    let unresolved = false;
+    for (const f of files) {
+      const rel = this.relative(f.path);
+      const rec = base?.files[rel];
+      const remoteDigest = live.get(f.fileName);
+      const remote = remoteDigest ? {remoteDigest} : {};
+      switch (plan.actions.get(f.path) ?? 'write') {
+        case 'write': {
+          const localDigest = fileDigest(f.path);
+          if (localDigest === sha256Text(f.content)) {
+            out[rel] = {localDigest, ...remote};
+          } else if (rec) {
+            out[rel] = rec;
+            unresolved = true;
+          }
+          this.removeConflictCopy(f.path);
+          break;
+        }
+        case 'resolved':
+          // The author merged the catalog's copy into the file: the catalog
+          // side is now the catalog's, the local side stays changed.
+          out[rel] = {...(rec?.localDigest ? {localDigest: rec.localDigest} : {}), ...remote};
+          break;
+        case 'conflict':
+          out[rel] = {...(rec ?? {}), conflict: true};
+          unresolved = true;
+          break;
+        default:
+          if (rec) out[rel] = rec;
+          // A kept file whose catalog side moved is still behind.
+          if (rec?.remoteDigest !== remoteDigest) unresolved = true;
+      }
+    }
+    for (const file of orphans) {
+      const rel = this.relative(file);
+      const rec = base?.files[rel];
+      switch (plan.actions.get(file)) {
+        case 'delete-local':
+          this.removeConflictCopy(file);
+          break;
+        case 'resolved':
+          // Kept on purpose: a new local file, which push publishes.
+          out[rel] = rec?.localDigest ? {localDigest: rec.localDigest} : {};
+          break;
+        case 'conflict':
+          out[rel] = {...(rec ?? {}), conflict: true, remoteDeleted: true};
+          unresolved = true;
+          break;
+        default:
+          // A local file the catalog never held keeps its record; a kept
+          // file the catalog deleted is still behind.
+          if (rec) out[rel] = rec;
+          if (rec?.remoteDigest) unresolved = true;
+      }
+    }
+    // A conflict whose file is gone from both sides needs no saved copy.
+    for (const [rel, rec] of Object.entries(base?.files ?? {})) {
+      if (rec.conflict && !(rel in out)) {
+        this.removeConflictCopy(path.join(this._workspaceRoot, rel));
+      }
+    }
+    const entries = unresolved ? base?.entries : listed ? entryTimes(listed) : undefined;
+    // A push to finish is still pending only while pull kept a local change
+    // or deletion that push has to publish. Once every file took the
+    // catalog's version, the record describes the catalog again, and push
+    // checks it as usual.
+    const keptLocal = [...plan.actions.values()].some(
+        a => a === 'keep-local' || a === 'keep-deleted');
+    this._write({
+      model: catalog.model.name,
+      ...(entries ? {entries} : {}),
+      files: out,
+      ...(base?.pendingPush && keptLocal ? {pendingPush: true} : {}),
+    });
+  }
+
+  /**
+   * Records a pull that found no model in the entry group: each file's
+   * catalog side is now "none", and its local side is kept, so push re-creates
+   * the model from the local files without refusing, and deleting the files
+   * accepts the removal. Returns whether there was a record to update.
+   */
+  recordNoModel(): boolean {
+    const base = this.record;
+    if (!base) return false;
+    const files: SemanticSyncRecord['files'] = {};
+    for (const [rel, rec] of Object.entries(base.files)) {
+      files[rel] = rec.localDigest ? {localDigest: rec.localDigest} : {};
+      // With no model in the catalog there is no conflict left, nor a
+      // catalog copy to merge.
+      if (rec.conflict) this.removeConflictCopy(path.join(this._workspaceRoot, rel));
+    }
+    this._write({model: base.model, entries: {}, files});
+    return true;
+  }
+
+  /** Removes the record. */
+  clear(): void {
+    writeSyncStateSection(this._workspaceRoot, this._entryGroup, SEMANTIC_SECTION, undefined);
+    this._record = undefined;
+  }
+
+  /**
+   * Saves `content`, the catalog's copy of the conflicted local file `file`,
+   * under `.kcmd/conflicts/semantic-model/`, and returns where, relative to
+   * the workspace.
+   */
+  saveConflictCopy(file: string, content: string): string {
+    const rel = this._conflictRelative(file);
+    const target = resolveUnderConflicts(this._workspaceRoot, rel);
+    fs.mkdirSync(path.dirname(target), {recursive: true});
+    fs.writeFileSync(target, content, 'utf8');
+    return `${SYNC_STATE_DIR}/${CONFLICTS_DIR}/${rel}`;
+  }
+
+  /**
+   * Saves a note in place of the catalog's copy of `file`, which the catalog
+   * deleted while it changed locally, and returns where, relative to the
+   * workspace. Deleting the note marks the conflict resolved, as for a copy.
+   */
+  saveDeletedNote(file: string): string {
+    const name = path.basename(file);
+    return this.saveConflictCopy(
+        file,
+        `# ${name} was deleted in Knowledge Catalog since the last sync, and ` +
+            'changed locally.\n' +
+            `# Delete ${name} to accept the deletion, or keep it to publish it ` +
+            'again; then delete this note and run `kcmd pull`.\n');
+  }
+
+  /** Whether the catalog's copy of `file` is saved under `.kcmd/conflicts/`. */
+  hasConflictCopy(file: string): boolean {
+    try {
+      return fs.existsSync(resolveUnderConflicts(this._workspaceRoot, this._conflictRelative(file)));
+    } catch {
+      return false;
+    }
+  }
+
+  /** Removes the saved catalog copy of `file`, if any. */
+  removeConflictCopy(file: string): void {
+    let target: string;
+    try {
+      target = resolveUnderConflicts(this._workspaceRoot, this._conflictRelative(file));
+    } catch {
+      return;
+    }
+    removeUnderSyncStateDir(this._workspaceRoot, target);
+  }
+
+  /** `file`'s path relative to the workspace, in POSIX form. */
+  relative(file: string): string {
+    return path.relative(path.resolve(this._workspaceRoot), path.resolve(file))
+        .split(path.sep).join('/');
+  }
+
+  // The digest of the catalog's text for each file, by its path relative to
+  // the workspace.
+  private _remoteByPath(catalog: CatalogModel | undefined, targetOf: FileTarget): Map<string, string> {
+    const out = new Map<string, string>();
+    if (!catalog) return out;
+    for (const [fileName, digest] of catalogFileDigests(catalog, this._scope)) {
+      const target = targetOf(catalog.model.name, fileName);
+      if (target) out.set(this.relative(target), digest);
+    }
+    return out;
+  }
+
+  // The files whose catalog text differs from the record, by path.
+  private _remoteChanges(catalog: CatalogModel | undefined, targetOf: FileTarget): string[] {
+    const base = this.record!;
+    const live = this._remoteByPath(catalog, targetOf);
+    const paths = new Set([
+      ...live.keys(),
+      ...Object.entries(base.files).filter(([, r]) => r.remoteDigest).map(([p]) => p),
+    ]);
+    return [...paths].filter(p => live.get(p) !== base.files[p]?.remoteDigest).sort();
+  }
+
+  // `<model files dir>/<name>.remote<ext>` under the semantic conflicts dir.
+  private _conflictRelative(file: string): string {
+    const rel = this.relative(file);
+    const ext = path.posix.extname(rel);
+    const stem = ext ? rel.slice(0, -ext.length) : rel;
+    return `${SEMANTIC_CONFLICTS}/${stem}.remote${ext}`;
+  }
+
+  private _read(): SemanticSyncRecord | undefined {
+    const doc = readSyncStateDocument(this._workspaceRoot, this._entryGroup);
+    const section = doc?.[SEMANTIC_SECTION];
+    if (section === undefined) return undefined;
+    if (!isRecord(section)) {
+      throw invalidSyncStateError('Malformed semantic model sync state');
+    }
+    return section;
+  }
+
+  private _write(record: SemanticSyncRecord): void {
+    const files: SemanticSyncRecord['files'] = {};
+    for (const key of Object.keys(record.files).sort()) files[key] = record.files[key];
+    const sorted = {...record, files};
+    writeSyncStateSection(this._workspaceRoot, this._entryGroup, SEMANTIC_SECTION, sorted);
+    this._record = sorted;
+  }
+}
+
+function isRecord(value: unknown): value is SemanticSyncRecord {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
+  const r = value as Record<string, unknown>;
+  const optionalString = (v: unknown) => v === undefined || typeof v === 'string';
+  const files = r['files'];
+  const entries = r['entries'];
+  return (
+    typeof r['model'] === 'string' &&
+    (r['pendingPush'] === undefined || typeof r['pendingPush'] === 'boolean') &&
+    (entries === undefined ||
+      (!!entries && typeof entries === 'object' && !Array.isArray(entries) &&
+        Object.values(entries).every(t => typeof t === 'string'))) &&
+    !!files && typeof files === 'object' && !Array.isArray(files) &&
+    Object.values(files as object).every(
+      f => !!f && typeof f === 'object' &&
+        optionalString((f as any).localDigest) &&
+        optionalString((f as any).remoteDigest) &&
+        ((f as any).conflict === undefined || typeof (f as any).conflict === 'boolean') &&
+        ((f as any).remoteDeleted === undefined || typeof (f as any).remoteDeleted === 'boolean'),
+    )
+  );
+}
+
+/** Push's refusal when the catalog's copy of some model files changed since the last sync. */
+export function formatSemanticPushRefusal(
+  model: string,
+  changedFiles: readonly string[],
+  removed: boolean,
+  dryRun: boolean,
+): string {
+  const what = removed ?
+      ['  - the model was removed from Knowledge Catalog'] :
+      changedFiles.map(f => `  - ${f}: changed in Knowledge Catalog`);
+  const header = dryRun ?
+      `Dry run: semantic model '${model}' changed in Knowledge Catalog since the last sync, so push would refuse (no changes sent):` :
+      `Refusing to push: semantic model '${model}' changed in Knowledge Catalog since the last sync (nothing sent):`;
+  return [
+    header,
+    ...what,
+    '',
+    'To recover without losing remote or local work:',
+    removed ?
+        '  1. Run `kcmd pull`. It keeps your files and records the removal; then push re-creates the model, or delete the files to accept the removal.' :
+        '  1. Run `kcmd pull`. Files you did not edit take the catalog\'s changes; files you edited are kept, and any file both sides changed is saved under `.kcmd/conflicts/semantic-model/` for you to merge.',
+    '  2. Resolve any reported conflicts, then re-run `kcmd push --dry-run` and `kcmd push`.',
+  ].join('\n');
+}
+
+/** Pull's report of the files it kept because both sides changed them. */
+export function formatSemanticPullConflicts(
+  conflicts: ReadonlyArray<{
+    file: string;
+    copy?: string;
+    deleted?: boolean;
+    remoteDeleted?: boolean;
+  }>,
+  dryRun: boolean,
+): string {
+  const header = dryRun ?
+      `Dry run: ${conflicts.length} semantic model file(s) changed both locally and in Knowledge Catalog since the last sync (no files written):` :
+      `Pull kept ${conflicts.length} semantic model file(s) that changed both locally and in Knowledge Catalog since the last sync:`;
+  return [
+    header,
+    ...conflicts.map(c =>
+      `  - ${c.file}${c.deleted ? ' (deleted locally)' : ''}${c.remoteDeleted ? ' (deleted in Knowledge Catalog)' : ''}${c.copy ? ` — ${c.remoteDeleted ? 'note' : 'catalog copy'} saved to ${c.copy}` : ''}`),
+    '',
+    'To resolve without losing work:',
+    dryRun ?
+        '  1. Run `kcmd pull` to take the other changes and save the catalog\'s copy of each file under `.kcmd/conflicts/semantic-model/`.' :
+        '  1. Merge the catalog copy into your file (e.g. `diff -u <file> <catalog copy>`), or delete your file to take the catalog\'s version (for a file deleted in Knowledge Catalog, delete it to accept the deletion, or keep it to publish it again).',
+    '  2. Delete the catalog copy to mark the file resolved, and run `kcmd pull` to record it.',
+    '  3. Run `kcmd push --dry-run` and `kcmd push`.',
+  ].join('\n');
+}

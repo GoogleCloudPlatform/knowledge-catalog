@@ -1,22 +1,44 @@
 // Local base sync state, pure 3-way conflict planning, and conflict-sidecar
 // storage for OKF workspaces.
 //
-// Stored outside `bundle/` at `<workspace>/.kcmd/sync-state.json` so `bundle/`
+// Stored outside `bundle/` in the `entries` section of
+// `<workspace>/.kcmd/sync-state.json` (see ../sync_state.ts) so `bundle/`
 // stays pure OKF, frontmatter round-trips stay untouched, and fresh git clones
 // (which have no `.kcmd/sync-state.json`) are cleanly distinguished from
 // workspaces that have previously pulled or pushed.
 
-import * as crypto from 'node:crypto';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 
 import * as gcp from '../gcp';
+import {
+  canonicalJson,
+  CONFLICTS_DIR,
+  invalidSyncStateError,
+  readSyncStateDocument,
+  removeUnderSyncStateDir,
+  resolveUnderConflicts,
+  sha256Text,
+  SYNC_STATE_DIR,
+  SYNC_STATE_VERSION,
+  writeSyncStateSection,
+} from '../sync_state';
 import {OVERVIEW_ASPECT_KEY, typeFacetKey} from './catalog_residue';
 
-export const SYNC_STATE_DIR = '.kcmd';
-export const SYNC_STATE_FILE = 'sync-state.json';
-export const CONFLICTS_DIR = 'conflicts';
-export const SYNC_STATE_VERSION = 1;
+export {
+  canonicalJson,
+  CONFLICTS_DIR,
+  fileDigest,
+  relativeSyncStatePath,
+  sha256Text,
+  SYNC_STATE_DIR,
+  SYNC_STATE_FILE,
+  SYNC_STATE_VERSION,
+  syncStatePath,
+} from '../sync_state';
+
+/** The section of the sync-state file the OKF bundle half owns. */
+const OKF_SECTION = 'entries';
 
 // entrySource fields an OKF concept owns; a remote value with no local
 // counterpart still differs, since the update rewrites `entry_source` whole.
@@ -81,31 +103,6 @@ export interface PullConflict {
 }
 
 export type PullAction = 'write' | 'unchanged' | 'preserve-local' | 'conflict';
-
-export function sha256Text(text: string): string {
-  return crypto.createHash('sha256').update(text, 'utf8').digest('hex');
-}
-
-export function fileDigest(filePath: string | undefined): string | undefined {
-  if (!filePath || !fs.existsSync(filePath)) return undefined;
-  return crypto.createHash('sha256').update(fs.readFileSync(filePath)).digest('hex');
-}
-
-export function canonicalJson(value: unknown): string {
-  const sort = (v: unknown): unknown => {
-    if (Array.isArray(v)) return v.map(sort);
-    if (v && typeof v === 'object') {
-      const out: Record<string, unknown> = {};
-      for (const key of Object.keys(v as object).sort()) {
-        const inner = (v as Record<string, unknown>)[key];
-        if (inner !== undefined) out[key] = sort(inner);
-      }
-      return out;
-    }
-    return v;
-  };
-  return JSON.stringify(sort(value ?? null));
-}
 
 export function remoteUpdateTimeOf(entry: gcp.Entry | undefined): string | undefined {
   return entry?.updateTime || entry?.entrySource?.updateTime || undefined;
@@ -380,22 +377,6 @@ export function classifyPushConflicts(input: {
   return conflicts;
 }
 
-export function syncStatePath(basePath: string): string {
-  return path.join(basePath, SYNC_STATE_DIR, SYNC_STATE_FILE);
-}
-
-export function relativeSyncStatePath(): string {
-  return `${SYNC_STATE_DIR}/${SYNC_STATE_FILE}`;
-}
-
-function invalidSyncStateError(reason: string): Error {
-  return new Error(
-    `${reason} in '${relativeSyncStatePath()}'. ` +
-      `Remove '${relativeSyncStatePath()}' and run 'kcmd pull' to rebuild base sync state ` +
-      `(locally edited files that differ from Knowledge Catalog will be preserved and reported as conflicts).`,
-  );
-}
-
 function isValidRecord(value: unknown): value is EntryBaseState {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
   const r = value as Record<string, unknown>;
@@ -413,49 +394,27 @@ function isValidRecord(value: unknown): value is EntryBaseState {
 }
 
 /**
- * Reads `<basePath>/.kcmd/sync-state.json`.
+ * Reads the OKF section of `<basePath>/.kcmd/sync-state.json`.
  *
  * Returns `undefined` when the file does not exist (fresh git clone / untracked
- * workspace) or when it belongs to a different entry group. Throws an error if
- * the file exists but is malformed so conflict protection never fails open.
+ * workspace), when it belongs to a different entry group, or when the OKF half
+ * has not synced yet (only another half's section is present). Throws an error
+ * if the file exists but is malformed so conflict protection never fails open.
  */
 export function readSyncState(
   basePath: string,
   entryGroup: string,
 ): OkfSyncState | undefined {
-  const file = syncStatePath(basePath);
-  if (!fs.existsSync(file)) return undefined;
-
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(fs.readFileSync(file, 'utf8'));
-  } catch (err: any) {
-    throw invalidSyncStateError(`Invalid sync state: ${err?.message || err}`);
-  }
-
-  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
-    throw invalidSyncStateError('Invalid sync state: expected a JSON object');
-  }
-  const obj = parsed as Record<string, unknown>;
-  if (obj['version'] !== SYNC_STATE_VERSION) {
-    throw invalidSyncStateError(
-      `Unsupported sync state version '${String(obj['version'])}'`,
-    );
-  }
-  if (
-    typeof obj['entryGroup'] !== 'string' ||
-    !obj['entries'] ||
-    typeof obj['entries'] !== 'object' ||
-    Array.isArray(obj['entries'])
-  ) {
+  const doc = readSyncStateDocument(basePath, entryGroup);
+  if (!doc) return undefined;
+  const section = doc[OKF_SECTION];
+  if (section === undefined) return undefined;
+  if (!section || typeof section !== 'object' || Array.isArray(section)) {
     throw invalidSyncStateError('Malformed sync state');
-  }
-  if (obj['entryGroup'] !== entryGroup) {
-    return undefined;
   }
 
   const entries: Record<string, EntryBaseState> = {};
-  for (const [k, v] of Object.entries(obj['entries'] as Record<string, unknown>)) {
+  for (const [k, v] of Object.entries(section as Record<string, unknown>)) {
     if (!isValidRecord(v)) {
       throw invalidSyncStateError(`Malformed entry record '${k}'`);
     }
@@ -470,50 +429,22 @@ export function readSyncState(
 
   return {
     version: SYNC_STATE_VERSION,
-    entryGroup: obj['entryGroup'],
-    updatedAt: typeof obj['updatedAt'] === 'string' ? obj['updatedAt'] : '',
+    entryGroup,
+    updatedAt: typeof doc['updatedAt'] === 'string' ? doc['updatedAt'] : '',
     entries,
   };
 }
 
-/** Atomically writes `<basePath>/.kcmd/sync-state.json`. */
+/**
+ * Atomically writes the OKF section of `<basePath>/.kcmd/sync-state.json`,
+ * keeping every other half's section.
+ */
 export function writeSyncState(basePath: string, state: OkfSyncState): void {
-  const dir = path.join(basePath, SYNC_STATE_DIR);
-  fs.mkdirSync(dir, {recursive: true});
   const sortedEntries: Record<string, EntryBaseState> = {};
   for (const key of Object.keys(state.entries).sort()) {
     sortedEntries[key] = state.entries[key];
   }
-  const payload =
-    JSON.stringify(
-      {
-        version: SYNC_STATE_VERSION,
-        entryGroup: state.entryGroup,
-        updatedAt: state.updatedAt,
-        entries: sortedEntries,
-      },
-      null,
-      2,
-    ) + '\n';
-  const target = syncStatePath(basePath);
-  const tmp = path.join(
-    dir,
-    `.${SYNC_STATE_FILE}.${process.pid}.${crypto.randomBytes(6).toString('hex')}.tmp`,
-  );
-  let renamed = false;
-  try {
-    fs.writeFileSync(tmp, payload, 'utf8');
-    fs.renameSync(tmp, target);
-    renamed = true;
-  } finally {
-    if (!renamed) {
-      try {
-        fs.rmSync(tmp, {force: true});
-      } catch {
-        // Best-effort cleanup of temp file.
-      }
-    }
-  }
+  writeSyncStateSection(basePath, state.entryGroup, OKF_SECTION, sortedEntries);
 }
 
 /**
@@ -521,20 +452,11 @@ export function writeSyncState(basePath: string, state: OkfSyncState): void {
  * entry ID that could escape `.kcmd/conflicts/`.
  */
 export function resolveConflictPath(basePath: string, localName: string): string {
-  if (
-    !localName ||
-    localName.includes('\0') ||
-    path.posix.isAbsolute(localName) ||
-    path.win32.isAbsolute(localName)
-  ) {
+  try {
+    return resolveUnderConflicts(basePath, `${localName}.remote.md`);
+  } catch {
     throw new Error(`entry id '${localName}' escapes ${SYNC_STATE_DIR}/${CONFLICTS_DIR}/`);
   }
-  const root = path.resolve(basePath, SYNC_STATE_DIR, CONFLICTS_DIR);
-  const file = path.resolve(root, `${localName}.remote.md`);
-  if (!file.startsWith(root + path.sep)) {
-    throw new Error(`entry id '${localName}' escapes ${SYNC_STATE_DIR}/${CONFLICTS_DIR}/`);
-  }
-  return file;
 }
 
 export function relativeConflictPath(localName: string): string {
@@ -562,15 +484,7 @@ export function removeConflictRemoteCopy(
   } catch {
     return;
   }
-  if (!fs.existsSync(file)) return;
-  fs.unlinkSync(file);
-  const stopAt = path.resolve(basePath, SYNC_STATE_DIR);
-  let cur = path.dirname(file);
-  while (cur.startsWith(stopAt + path.sep) && cur !== stopAt) {
-    if (!fs.existsSync(cur) || fs.readdirSync(cur).length > 0) break;
-    fs.rmdirSync(cur);
-    cur = path.dirname(cur);
-  }
+  removeUnderSyncStateDir(basePath, file);
 }
 
 function describePushConflict(c: PushConflict): string {

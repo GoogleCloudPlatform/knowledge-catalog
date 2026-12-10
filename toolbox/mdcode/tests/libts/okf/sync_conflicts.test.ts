@@ -33,6 +33,7 @@ import {
   writeSyncState,
 } from '../../../src/libts/okf/sync_state';
 import {CatalogSnapshot} from '../../../src/libts/snapshot';
+import {readSyncStateDocument, writeSyncStateSection} from '../../../src/libts/sync_state';
 import {CatalogSync} from '../../../src/libts/sync';
 import {pull as cliPull, push as cliPush} from '../../../src/tool/commands';
 
@@ -1151,5 +1152,65 @@ describe('Split --context-set workspaces and CLI commands integration', () => {
     } finally {
       process.chdir(prevCwd);
     }
+  });
+});
+
+describe('OKF push checks and the semantic-model half', () => {
+  test('checkPush reports a conflict without writing or printing, and passes when there is none', async () => {
+    const catalog = new InMemoryCatalog();
+    catalog.seed('terms/kpi', 'KPI', 'v1\n');
+    catalog.installSpies();
+    const ws = makeOkfWorkspace('context-set.p.us.kb', '');
+    expect((await runSyncPull(ws)).success).toBe(true);
+
+    const sync = async () =>
+      new CatalogSync(new CatalogClient(CTX), await CatalogSnapshot.fromPath(ws, CTX));
+    const log = spyOn(console, 'log').mockClear();
+    expect(await (await sync()).checkPush()).toEqual({success: true});
+
+    catalog.seed('terms/kpi', 'KPI', 'v2 from elsewhere\n');
+    writeConcept(ws, 'terms/kpi', 'KPI', 'v2 local');
+    catalog.mutations.length = 0;
+    log.mockClear();
+    const checked = await (await sync()).checkPush();
+    expect(checked.success).toBe(false);
+    expect(checked.details).toContain('bundle/terms/kpi.md');
+    expect(catalog.mutations).toEqual([]);
+    expect(log).not.toHaveBeenCalled();
+  });
+
+  test('an OKF workspace refuses to delete a semantic model it does not manage', async () => {
+    const catalog = new InMemoryCatalog();
+    catalog.seed('commerce/entities/Customer', 'Customer', 'model entity', {
+      entryType: SEMANTIC_ENTITY_TYPE,
+    });
+    catalog.installSpies();
+    const ws = makeOkfWorkspace();
+    writeConcept(ws, 'terms/rev', 'Revenue', 'body');
+
+    for (const validateOnly of [true, false]) {
+      const res = await runSyncPush(ws, {validateOnly});
+      expect(res.success).toBe(false);
+      expect(res.details).toContain('holds a semantic model');
+      expect(res.details).toContain('commerce/entities/Customer');
+      expect(res.details).toContain('--context-set');
+    }
+    expect(catalog.mutations).toEqual([]);
+  });
+
+  test('OKF pull and push keep the semantic-model section of the sync-state file', async () => {
+    const catalog = new InMemoryCatalog();
+    catalog.seed('terms/kpi', 'KPI', 'v1\n');
+    catalog.installSpies();
+    const ws = makeOkfWorkspace('context-set.p.us.kb', '');
+    writeSyncStateSection(ws, GROUP, 'semanticModel', {model: 'm', remoteDigest: 'd', files: {}});
+
+    expect((await runSyncPull(ws)).success).toBe(true);
+    writeConcept(ws, 'terms/kpi', 'KPI', 'v2 local');
+    expect((await runSyncPush(ws)).success).toBe(true);
+    expect(readSyncStateDocument(ws, GROUP)?.['semanticModel']).toEqual({
+      model: 'm', remoteDigest: 'd', files: {},
+    });
+    expect(readSyncState(ws, GROUP)?.entries['terms/kpi']).toBeDefined();
   });
 });

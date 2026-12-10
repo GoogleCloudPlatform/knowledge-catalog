@@ -1375,6 +1375,10 @@ semantic_model:
     }
     const catalog = fakeCatalog();
     expect(await push({deployment: false})).toBe(0);
+    // The catalog stands for a push from another workspace: this one keeps no
+    // record of it, so its local files read as an older copy, not as edits
+    // made since the push (see semantic_sync_state.test.ts for those).
+    fs.rmSync(path.join(dir, '.kcmd'), {recursive: true, force: true});
     return catalog;
   }
 
@@ -3776,6 +3780,11 @@ semantic_model:
          };
 
          fs.writeFileSync(modelPath, WITHOUT_INSTRUCTIONS);
+         // This workspace has not pulled the other writer's change, so with
+         // its sync record push would refuse to overwrite it (see
+         // semantic_sync_state.test.ts). The case is what push writes over
+         // it, as from a workspace with no record.
+         fs.rmSync(path.join(dir, '.kcmd'), {recursive: true, force: true});
          const errorSpy = spyOn(console, 'error').mockImplementation(() => {});
          const code = await push({});
 

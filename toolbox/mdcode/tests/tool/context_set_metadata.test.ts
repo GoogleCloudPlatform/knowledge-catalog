@@ -622,6 +622,10 @@ describe('context-set workspace', () => {
     fs.mkdirSync(path.join('catalog', 'EntryGroups', 'commerce_eg'),
                  {recursive: true});
     fs.mkdirSync('bundle', {recursive: true});
+    spyOn(kcmd.CatalogSync.prototype, 'checkPush').mockImplementation(async () => {
+      events.push('sync.checkPush');
+      return {success: true} as any;
+    });
     spyOn(kcmd.CatalogSync.prototype, 'push').mockImplementation(async () => {
       events.push('sync.push');
       return {success: true} as any;
@@ -663,9 +667,10 @@ describe('context-set workspace', () => {
          fs.mkdirSync('bundle', {recursive: true});
          writeWorkspace(SPLIT_SCOPE, 'description: Edited locally.\n');
          expect(await commands.push({skipSourceCheck: true})).toBe(0);
+         // The bundle half's checks run before the model half writes.
          expect(events).toEqual([
-           'preflight', 'apply', 'sync.push', 'getEntryGroup',
-           'updateEntryGroup',
+           'sync.checkPush', 'preflight', 'apply', 'sync.push',
+           'getEntryGroup', 'updateEntryGroup',
          ]);
        });
 

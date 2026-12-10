@@ -227,6 +227,21 @@ at `<workspace>/.kcmd/sync-state.json` (keeping `bundle/` pure OKF):
   false conflicts. Add `.kcmd/` to `.gitignore` so teammates do not share one
   workspace's local base snapshot.
 
+The semantic model of a `layout: semantic-model` workspace or of the model half
+of `--context-set` keeps its own section of the same file (`semanticModel`),
+per model file rather than per entry, since one model file holds many entries.
+Pull keeps a model file changed only locally, updates one changed only in
+Knowledge Catalog, and saves the catalog's copy of one changed on both sides
+under `.kcmd/conflicts/semantic-model/`; push refuses when the model changed in
+Knowledge Catalog since the last sync (see
+[Local edits, catalog changes and conflicts](semantic-model/README.md#local-edits-catalog-changes-and-conflicts)).
+Each half reads and writes only its own section. A `--context-set` push runs
+the bundle half's checks before the model half writes, so a conflict in either
+half stops the push before anything is sent, and a `--context-set` pull reports
+the conflicts of both halves. An OKF workspace (`--entry-group --format okf`)
+on an entry group that also holds a semantic model refuses to push rather than
+delete the model's entries; author both in a `--context-set` workspace.
+
 **NOTE: IDE Workspace**
 An IDE workspace, like the one in Antigravity, can include one or more such
 directories, organized according to the user's preferences.

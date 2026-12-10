@@ -39,6 +39,7 @@ import {generateSkill, SkillPackage} from '../libts/semantic/skills';
 import {dialectErrors, labeledFiles, SourceDialects, sourceDialects} from '../libts/semantic/source_dialect';
 import {sourceEntryErrors} from '../libts/semantic/source_entries';
 import {loadSqlEngine} from '../libts/semantic/sql_parser';
+import {CatalogModel, FileTarget, formatSemanticPullConflicts, SemanticSyncState} from '../libts/semantic/sync_state';
 import {DeploymentPlan, inlineBindingWarnings, localChecks, pruningLines, validateBigQueryActionStatements, validateBigQueryDataSources, validateSpannerActionStatements, validateSpannerGraph, withProfileFiles, yamlChangedStatementErrors} from '../libts/semantic/validate';
 import {entryGroupCoordinates, Sources} from '../libts/source';
 import {SemanticModelSource} from '../libts/sources/semantic-model';
@@ -358,16 +359,21 @@ export async function pull(options: PullOptions = {}): Promise<number> {
   }
 
   if (snapshot.manifest.source.type === Sources.SEMANTIC_MODEL) {
-    const code = await pullSemanticModel(ctx, snapshot, options);
-    if (code !== 0) return code;
-    return await pullMetadata();
+    // A model file kept as a conflict does not stop the metadata pull, so
+    // one pull reports everything; the conflict still fails the pull.
+    const model = await pullSemanticModel(ctx, snapshot, options);
+    if (model.code !== 0 && !model.keptConflicts) return model.code;
+    const metadata = await pullMetadata();
+    return model.code || metadata;
   }
 
   if (snapshot.manifest.source.type === Sources.CONTEXT_SET) {
     const split = snapshot.layout as SplitLayout;
-    const modelCode =
+    // A model file kept as a conflict does not stop the bundle half, so one
+    // pull reports every conflict of both halves.
+    const model =
         await pullSemanticModel(ctx, snapshot, options, split.semantic);
-    if (modelCode !== 0) return modelCode;
+    if (model.code !== 0 && !model.keptConflicts) return model.code;
     const catalog = new dataplex.CatalogClient(ctx);
     const sync = new kcmd.CatalogSync(catalog, snapshot);
     const result = await sync.pull({
@@ -377,7 +383,8 @@ export async function pull(options: PullOptions = {}): Promise<number> {
     if (!result.success) {
       throw new Error(result.details || 'Error pulling OKF bundle');
     }
-    return await pullMetadata();
+    const metadata = await pullMetadata();
+    return model.code || metadata;
   }
 
   const catalog = new dataplex.CatalogClient(ctx);
@@ -1056,10 +1063,22 @@ export async function push(options: PushOptions): Promise<number> {
     // directly to the OKF bundle leg.
     if (!splitWorkspace || layoutDocs.length > 0 ||
         deploymentFlags(options.deployment).named) {
+      // The bundle half's checks run before the model half writes, so a
+      // bundle conflict stops the push before either half changes the
+      // catalog.
+      if (splitWorkspace) {
+        const checked =
+            await new kcmd.CatalogSync(new dataplex.CatalogClient(ctx), snapshot)
+                .checkPush({validateOnly: options.validateOnly});
+        if (!checked.success) {
+          if (checked.details) console.error(`Error: ${checked.details}`);
+          return 1;
+        }
+      }
       return await pushInTwoPhases(
           options,
           {ctx, layout, source, docs: layoutDocs, profileDocs, contextSet},
-          finish);
+          finish, semanticSyncState(snapshot));
     }
     // The two-phase checks hold the length check; with no model to check,
     // it runs here.
@@ -1167,7 +1186,8 @@ interface TwoPhaseScope {
 // Returns a process exit code.
 async function pushInTwoPhases(
     options: PushOptions, scope: Omit<TwoPhaseScope, 'load'>,
-    finish: () => Promise<number>): Promise<number> {
+    finish: () => Promise<number>,
+    syncState: SemanticSyncState): Promise<number> {
   const {ctx, source} = scope;
   const fail = printErrors;
   const {named, negated} = deploymentFlags(options.deployment);
@@ -1194,6 +1214,18 @@ async function pushInTwoPhases(
   for (const w of preflightWarnings) console.warn(`Warning: ${w}`);
   if (preflight.result && !preflight.result.success) {
     return reportCatalogResult(preflight.result, options);
+  }
+  // Push refuses to overwrite what the catalog changed since the last pull or
+  // push, before any write and before any graph DDL.
+  if (preflight.prepared) {
+    const refusal = await syncState
+                        .pushRefusal(
+                            preflight.prepared.existing,
+                            () => readCatalogModel(ctx, source),
+                            fileTarget(scope.layout),
+                            !!options.validateOnly)
+                        .catch((err: any) => String(err?.message || err));
+    if (refusal) return fail(refusal);
   }
   // The local checks and the catalog preflight have passed, so what pruning
   // leaves out is worth reading now.
@@ -1264,7 +1296,26 @@ async function pushInTwoPhases(
   const published =
       await kc.applyKnowledgeCatalog(preflight.prepared!, ctx, kcOptions);
   const publishedCode = reportCatalogResult(published, options);
-  if (publishedCode !== 0) return publishedCode;
+  if (publishedCode !== 0) {
+    // A push that stopped partway leaves the catalog between two models. The
+    // record keeps the local side, so the next pull keeps the edits this push
+    // did not finish publishing, and the next push may finish it.
+    try {
+      syncState.recordFailedPush(semanticFiles(scope));
+    } catch (err: any) {
+      console.warn(
+          `Warning: could not record the semantic model's sync state: ${
+              err?.message || err}`);
+    }
+    return publishedCode;
+  }
+  // The catalog already holds the model, so a record that cannot be written
+  // warns rather than failing the push.
+  await recordSemanticPush(syncState, scope, overviews).catch((err: any) => {
+    console.warn(
+        `Warning: could not record the semantic model's sync state: ${
+            err?.message || err}`);
+  });
   for (const {deployment, model} of plans) {
     header(deployment);
     if (deployment.engine === 'alloydb') {
@@ -1390,6 +1441,76 @@ async function checkBeforeWrites(
   const leftOut = checked.plans.flatMap(pruningLines);
   return {plans: checked.plans, kcModels: models, leftOut, overviews};
 }
+
+// The semantic-model half's sync state for the workspace of `snapshot`.
+function semanticSyncState(snapshot: kcmd.CatalogSnapshot): SemanticSyncState {
+  const {project, location, entryGroup} =
+      entryGroupCoordinates(snapshot.manifest.source);
+  return new SemanticSyncState(
+      snapshot.basePath || '.', {project, location, entryGroup});
+}
+
+// The model the entry group of `source` holds, as pull reads it, or undefined
+// when it holds none.
+async function readCatalogModel(
+    ctx: context.ApiContext,
+    source: SemanticModelSource): Promise<CatalogModel|undefined> {
+  const read = await pullKc.pullKnowledgeCatalog(
+      new dataplex.CatalogClient(ctx), {
+        project: source.project,
+        location: source.location,
+        entryGroup: source.entryGroup,
+      });
+  const [model] = read.models;
+  return model && {model, overviews: read.overviews};
+}
+
+// Where pull writes each catalog file of a model in `layout`.
+function fileTarget(layout: SemanticModelLayout): FileTarget {
+  return (model, fileName) =>
+             pulledFileTarget(layout, model, fileName, true)?.path;
+}
+
+// The local model, profile and overview sidecar files a push reads.
+function semanticFiles(scope: Omit<TwoPhaseScope, 'load'>): string[] {
+  const {layout, docs} = scope;
+  return [
+    ...docs.flatMap(
+        d => [layout.modelPath(d.name), ...layout.profileFilePaths(d.name)]),
+    ...layout.overviewSidecarPaths().map(s => s.path),
+  ];
+}
+
+// Records what a push that wrote the catalog leaves: the model as pull would
+// read it back, the entry group's listing after the writes, and the local
+// files push read. Without a listing the next push reads the model to check
+// it; without a model pull would read back, the record is marked as a push to
+// finish (see SemanticSyncState.recordFailedPush).
+async function recordSemanticPush(
+    syncState: SemanticSyncState, scope: Omit<TwoPhaseScope, 'load'>,
+    overviews: ReadonlyMap<string, OverviewSidecar>|undefined): Promise<void> {
+  const {ctx, layout, source, docs, profileDocs} = scope;
+  const form = docs.length === 1 ?
+      catalogForm(docs[0], profileDocs, source) :
+      {error: 'more than one model file'};
+  if ('error' in form) {
+    syncState.recordFailedPush(semanticFiles(scope));
+    return;
+  }
+  let listed: dataplex.Entry[]|undefined = [];
+  try {
+    for await (const entry of new dataplex.CatalogClient(ctx).listEntries(
+                   source.project, source.location, source.entryGroup)) {
+      listed.push(entry);
+    }
+  } catch {
+    listed = undefined;
+  }
+  syncState.recordPush(
+      {model: form.model, overviews}, listed, semanticFiles(scope),
+      fileTarget(layout));
+}
+
 
 // The errors of one deployment's live checks, which change nothing. They read
 // the BigQuery dataset or the Spanner database and instance, probe each
@@ -2128,7 +2249,7 @@ function printReport({report, error}: MetadataReport): number {
 async function pullSemanticModel(
     ctx: context.ApiContext, snapshot: kcmd.CatalogSnapshot,
     options: PullOptions,
-    modelLayout?: SemanticModelLayout): Promise<number> {
+    modelLayout?: SemanticModelLayout): Promise<SemanticPullOutcome> {
   // The semantic-model source always resolves to the SemanticModel layout
   // (see createLayout), and a context-set passes split.semantic explicitly.
   const layout = modelLayout ?? (snapshot.layout as SemanticModelLayout);
@@ -2154,7 +2275,17 @@ async function pullSemanticModel(
     console.log(
         result.firstGeneration ? 'Wrote no model files.' :
                                  'No semantic models found.');
-    return 0;
+    // A model this workspace synced before was removed from the catalog. The
+    // record now says so, so push re-creates the model from the local files
+    // instead of refusing, and deleting them accepts the removal.
+    if (!result.firstGeneration?.length && !options.dryRun &&
+        semanticSyncState(snapshot).recordNoModel()) {
+      console.log(
+          'The semantic model was removed from Knowledge Catalog since the ' +
+          'last sync; your local files are kept. Push re-creates the model, ' +
+          'or delete the files to accept the removal.');
+    }
+    return {code: 0, keptConflicts: false};
   }
 
   const pulled = result.models[0];
@@ -2355,7 +2486,7 @@ async function pullSemanticModel(
               forceRemove(quoted(deletedFiles)),
             ])}`);
       }
-      return printErrors(...errors);
+      return {code: printErrors(...errors), keptConflicts: false};
     }
     for (const name of staleLocal) {
       // Its profile files go too, since push refuses a profile file with no
@@ -2376,15 +2507,88 @@ async function pullSemanticModel(
   const updated =
       updatedFiles(layout, source, pulled.name, pulledFiles, options.dryRun);
   updated.push(...sidecars);
+  // Each file the catalog and the local workspace both changed since the last
+  // sync is kept, and so is each file only the workspace changed. Pull writes
+  // the rest.
+  const syncState = semanticSyncState(snapshot);
+  const catalogModel = {model: pulled, overviews: result.overviews};
+  const planned = updated.flatMap(({fileName, content}) => {
+    const target = pulledFileTarget(layout, pulled.name, fileName, true);
+    return target ? [{fileName, path: target.path, content}] : [];
+  });
+  // The local profile files and sidecars the catalog lacks. One the catalog
+  // held at the last sync was deleted there since. --force-remove deletes them
+  // all, as it always has.
+  const orphans = options.forceRemove ?
+      [] :
+      unwritten.flatMap(
+          f => f.outside || f.kind === 'profile directory' ? [] : [f.path]);
+  const plan =
+      syncState.planPull(catalogModel, result.listed, planned, orphans);
+  const conflicts: Array<
+      {file: string; copy?: string; deleted?: boolean; remoteDeleted?: boolean}> =
+      [];
+  const toWrite = updated.filter(({fileName, content}) => {
+    const target = pulledFileTarget(layout, pulled.name, fileName, true);
+    const action = target && plan.actions.get(target.path);
+    if (!target || !action || action === 'write') return true;
+    const kept = {
+      'keep-local': 'local changes not pushed yet',
+      'keep-deleted': 'deleted locally, not pushed yet',
+      'delete-local': 'deleted in the catalog',
+      'resolved': 'conflict resolved; push publishes it',
+      'conflict': 'changed locally and in the catalog',
+    }[action];
+    console.log(`  kept ${target.path} (${kept})`);
+    if (action === 'conflict') {
+      conflicts.push({
+        file: target.path,
+        ...(fs.existsSync(target.path) ? {} : {deleted: true}),
+        ...(options.dryRun ?
+                {} :
+                {copy: syncState.saveConflictCopy(target.path, content)}),
+      });
+    }
+    return false;
+  });
+  // What the plan decides for a file the catalog deleted replaces pull's
+  // warning that the file is not in the catalog.
+  const removedInCatalog: string[] = [];
+  const stillUnwritten = unwritten.filter(f => {
+    const action = plan.actions.get(f.path);
+    if (!action) return true;
+    if (action === 'delete-local') {
+      if (!options.dryRun) layout.removeFile(f.path);
+      console.log(`  ${options.dryRun ? 'would remove' : 'removed'} ${
+          f.path} (deleted in the catalog)`);
+      removedInCatalog.push(f.path);
+    } else if (action === 'conflict') {
+      console.log(`  kept ${f.path} (changed locally, deleted in the catalog)`);
+      conflicts.push({
+        file: f.path,
+        remoteDeleted: true,
+        ...(options.dryRun ? {} : {copy: syncState.saveDeletedNote(f.path)}),
+      });
+    } else {
+      console.log(`  kept ${f.path} (${
+          action === 'resolved' ? 'conflict resolved; push publishes it' :
+                                  'local changes not pushed yet'})`);
+    }
+    return false;
+  });
   const code = writePulledFiles(
-      layout, pulled.name, updated, options, unwritten, removed.length);
+      layout, pulled.name, toWrite, options, stillUnwritten,
+      removed.length + removedInCatalog.length);
+  if (!options.dryRun) {
+    syncState.recordPull(catalogModel, result.listed, planned, plan, orphans);
+  }
   // Push's checks read the files the entry group holds after the pull. Under
   // --dry-run those on disk are not the ones pull leaves, so the checks read
   // the text pull writes for each file it writes, find no file it deletes,
   // and read every other file on disk. Pull writes no file that a link puts
   // outside the entry group directory.
   const groupDir = path.dirname(layout.modelPath(pulled.name));
-  const written = new Map(updated.flatMap(({fileName, content}) => {
+  const written = new Map(toWrite.flatMap(({fileName, content}) => {
     const target = pulledFileTarget(layout, pulled.name, fileName, true);
     return target && !layout.outsideGroup(target.path, true) ?
         [[path.resolve(target.path), content] as const] :
@@ -2392,6 +2596,7 @@ async function pullSemanticModel(
   }));
   const deleted = [
     ...removed,
+    ...removedInCatalog,
     ...options.forceRemove ?
         unwritten.flatMap(f => f.outside ? [] : [f.path]) :
         [],
@@ -2411,7 +2616,23 @@ async function pullSemanticModel(
             writes ? 'writes' : 'leaves'} it: ${
             /[.!?]$/.test(error) ? error : `${error}.`}`);
   }
-  return code;
+  if (conflicts.length) {
+    return {
+      code: printErrors(
+          formatSemanticPullConflicts(conflicts, !!options.dryRun)),
+      keptConflicts: true,
+    };
+  }
+  return {code, keptConflicts: false};
+}
+
+// What the semantic-model half of a pull did: its exit code, and whether it
+// failed only because it kept files that changed both locally and in the
+// catalog. It wrote everything else then, so a context-set pull goes on to
+// the bundle half.
+interface SemanticPullOutcome {
+  code: number;
+  keptConflicts: boolean;
 }
 
 
