@@ -162,12 +162,13 @@ interface NamedColumn {
   written?: string;
 }
 
-// The sentence saying that `part`, a part of `col` the text quotes, misses a
-// name of `declared` only by letter case, or undefined when it does not. Only
-// a quoted part can miss so, since a quoted name names only the declared name
-// it spells (see declaredName). `role` is what the sentence calls the part,
-// and `kind` what it calls a declared name. The sentence shows the reference
-// as referenceAsWritten gives it.
+// The sentence saying that `part` misses a name of `declared` only by letter
+// case, or undefined when it does not. `part` is the qualifier or the name of
+// `col`, and whether the text quotes it. Only a quoted part can miss so, since
+// a quoted name names only the declared name it spells (see declaredName).
+// `role` is what the sentence calls the part, and `kind` what it calls a
+// declared name. The sentence shows the reference as referenceAsWritten gives
+// it.
 function caseMiss(
     col: NamedColumn, part: {name?: string; quoted?: true},
     declared: DeclaredNames, role: string, kind: string): string|undefined {
@@ -206,10 +207,10 @@ export function qualifierCaseError(
   return miss && `${where}: ${miss}.`;
 }
 
-// The errors for the references among `columns` that read `name` on entity
-// `entity` with a quoted name that misses one of `fieldNames`, the entity's
-// fields, only by letter case (see caseMiss), each error once. `where` names
-// the field or metric.
+// The errors for each reference among `columns` that reads `name` on entity
+// `entity` in quotes, when the quoted name misses one of `fieldNames` only by
+// letter case (see caseMiss). `fieldNames` are the entity's fields, and
+// `where` names the field or metric. Each error is given once.
 export function fieldCaseErrors(
     where: string, columns: ReadonlyArray<NamedColumn>, entity: string,
     name: string, fieldNames: DeclaredNames): string[] {
