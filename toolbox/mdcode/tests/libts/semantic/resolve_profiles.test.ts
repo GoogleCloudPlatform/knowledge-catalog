@@ -3264,6 +3264,34 @@ semantic_model:
     ]);
   });
 
+  // An entry of fields_exclude that names no declared field excludes nothing,
+  // so a reference that names no declared field reaches no entry.
+  test('an entry that names no declared field excludes nothing', () => {
+    const model = loadModels(`version: "0.2.0.dev0/google"
+semantic_model:
+  - name: shop
+    entities:
+      - name: orders
+        source: "${BQ('orders')}"
+        primary_key: [id]
+        fields:
+          - {name: id, expression: id}
+          - {name: tax, expression: t}
+          - {name: net, expression: "orders.bogus + 1"}
+    metrics: [{name: total_tax, entity: orders, expression: "SUM(orders.\`TAX\`)"}]
+`).models[0];
+    const errors = validateProfileCompleteness(model, {
+      name: 'p',
+      entities: [{name: 'orders', source: BQ('orders_p'), fieldsExclude: ['bogus', 'TAX']}],
+      relationships: [],
+    }).join('\n');
+    expect(errors).toContain("field 'orders.bogus' in 'fields_exclude' is not in the logical model");
+    expect(errors).not.toMatch(/depends on|reaches/);
+    model.entities[0].excludedFields = ['bogus', 'TAX'];
+    const {report} = pruneUnavailable(model, 'default');
+    expect([...report.droppedFields, ...report.droppedMetrics]).toEqual([]);
+  });
+
   // A reference names a declared field only, and an entry of fields_exclude
   // is compared with that field's name exactly. A bare name reads a field of
   // the metric's entity in any case. [the metric, the entry, whether the

@@ -145,6 +145,11 @@ export function pruneUnavailable(
   // that entity.
   const unbound = new Set<string>();
   const resolved = resolvedEntities(clone);
+  // A reference resolves to a declared field when one matches, and is kept as
+  // written otherwise. An entry of `fields_exclude` makes a field unavailable
+  // only when it names a declared field exactly, so a reference that names no
+  // declared field reaches no entry.
+  const declared = declaredFieldNames(clone);
   for (const e of resolved) {
     // An abstract entity has no table and no bindings by design: it survives
     // only as a label on its subtypes (which bind its inherited fields on their
@@ -155,7 +160,7 @@ export function pruneUnavailable(
       if (!isFieldBound(f)) unbound.add(`${e.name}.${f.name}`);
     }
     for (const name of e.excludedFields ?? []) {
-      unbound.add(`${e.name}.${name}`);
+      if (declared.get(e.name)?.has(name)) unbound.add(`${e.name}.${name}`);
       report.excludedFields.push(`${e.name}.${name}`);
     }
   }
@@ -167,10 +172,6 @@ export function pruneUnavailable(
   const unavailable = new Set(unbound);
   const unreadable = new Set<string>();
   const dependencies = new Map<string, string[]>();
-  // A reference resolves to a declared field when one matches, and is kept as
-  // written otherwise. An entry of `fields_exclude` is compared exactly with
-  // the name a reference gives.
-  const declared = declaredFieldNames(clone);
   if (unbound.size) {
     for (const e of resolved) {
       if (e.abstract) continue;
@@ -1776,7 +1777,7 @@ export function validateProfileCompleteness(
   const fieldsOf = fieldsByEntity(baseModel);
   // The names of those fields, by entity. A reference resolves to one of them
   // when one matches, and is kept as written otherwise. An entry of
-  // `fields_exclude` is compared exactly with the name a reference gives.
+  // `fields_exclude` excludes a field only when it names one of them exactly.
   const fieldNamesOf = new Map(
       [...fieldsOf].map(([e, fields]) => [e, new Set(fields.keys())]));
   // The entities whose own ancestors do not resolve in the model file, so
@@ -1987,8 +1988,12 @@ export function validateProfileCompleteness(
   for (const e of entities) {
     if (e.abstract) continue;
     const pe = bindingOf.get(e.name);
+    // An entry that names no declared field is reported where the profile is
+    // read, and excludes nothing here.
     for (const name of pe?.fieldsExclude ?? []) {
-      excluded.add(`${e.name}.${name}`);
+      if (fieldNamesOf.get(e.name)?.has(name)) {
+        excluded.add(`${e.name}.${name}`);
+      }
     }
     // A field the profile lists in `fields`, on this entity or on a concrete
     // ancestor that has the field, is bound by it. One whose expression the
