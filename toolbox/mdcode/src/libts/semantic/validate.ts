@@ -23,7 +23,7 @@ import {declaredFields, expressionProblems, ifResolvable, inlineDialectProblems,
 import {GraphElement} from './graph_ddl';
 import {Action, ActionParameter, Constraint, coversKey, DATA_TYPES, Entity, Executor, expressionForDialect, Field, FIELD_DEFINITION_KEYS, isFieldBound, matchesKey, Metric, ProfileSpec, SemanticModel, SQL_EXECUTOR_VERBS} from './ir';
 import {databaseOf, entitiesWord, entityWord, HALF_BOUND_JOIN_PROBLEM, joinLengthProblem, listed, LoadedModel, plural, SemanticModelError, undefinedEndpointProblem} from './loader';
-import {declaredName, MAX_BIGQUERY_DESCRIPTION, MAX_BIGQUERY_EXTENSION_VALUE, MAX_BIGQUERY_SYNONYM_COUNT, MAX_BIGQUERY_SYNONYM_LENGTH, MAX_ENTRY_DESCRIPTION, NameKind, nameProblem} from './names';
+import {MAX_BIGQUERY_DESCRIPTION, MAX_BIGQUERY_EXTENSION_VALUE, MAX_BIGQUERY_SYNONYM_COUNT, MAX_BIGQUERY_SYNONYM_LENGTH, MAX_ENTRY_DESCRIPTION, NameKind, nameProblem} from './names';
 import {bindScalar, followedBy, storeCodeFor, storeMessage} from './parameters';
 import {DeclaredConcept, declaredConceptFields, InheritanceError, resolveInheritance} from './resolve_inheritance';
 import {appliedProfileWarnings, applyProfile, AvailabilityReport, columnBinding, DeclaredProfiles, DEFAULT_PROFILE, DialectLoad, importHint, inheritanceErrorOf, inheritedNamesOf, loadProfileFile, LocalCheckError, namedProfileErrors, ProfileFiles, pruneUnavailable, reservedProfileNameError, resolvedEntities, sourcesDialect, transpileAdvice, TranspileOutcomes, undeclaredProfileError} from './resolve_profiles';
@@ -1688,10 +1688,6 @@ function judgedConstraintErrors(
 // The two segments must be adjacent to the dot, which is what keeps a sentence
 // boundary ("check the memo. Every credit...") out of the scan. A decimal
 // number cannot survive either, since no entity is named `30`.
-//
-// Each segment names a declared name as an unquoted name in an expression
-// does (see declaredName), so `Orders.Amount` names field `amount` of entity
-// `orders`.
 function unknownFieldRefs(
     judgment: string, where: string,
     fieldsByEntity: Map<string, Set<string>>|undefined,
@@ -1701,7 +1697,7 @@ function unknownFieldRefs(
   const seen = new Set<string>();
   const token = /\b([A-Za-z_]\w*)\.([A-Za-z_]\w*)/g;
   for (let m = token.exec(judgment); m; m = token.exec(judgment)) {
-    const [, written, field] = m;
+    const [, entity, field] = m;
     // A token with a third segment (`Order.lineItems.amount`) is a path rather
     // than a field of `Order`, and reading its middle segment as one would
     // reject it for a field the author never claimed existed. Nothing in the
@@ -1712,24 +1708,16 @@ function unknownFieldRefs(
     if (/^\.\w/.test(after) || (m.index > 0 && judgment[m.index - 1] === '.')) {
       continue;
     }
-    const entity = declaredName(written, false, fieldsByEntity.keys());
-    const fields =
-        entity === undefined ? undefined : fieldsByEntity.get(entity);
-    if (!fields || !fields.size ||
-        declaredName(field, false, fields) !== undefined) {
-      continue;
-    }
+    const fields = fieldsByEntity.get(entity);
+    if (!fields || !fields.size || fields.has(field)) continue;
     // The tail names something the model declares that is not a field of the
     // head: another entity, a relationship, or a metric. `Customer.Order` and
     // `LineItem.BelongsTo` are traversals and `Order.total_revenue` is a metric
     // reference, none of which this scan can settle, and all of which an author
     // writing prose reaches for. Only a tail the model does not declare at all
     // is read as the misspelling this check exists to catch.
-    if (declaredName(field, false, fieldsByEntity.keys()) !== undefined ||
-        declaredName(field, false, nonFieldNames) !== undefined) {
-      continue;
-    }
-    const ref = `${written}.${field}`;
+    if (fieldsByEntity.has(field) || nonFieldNames.has(field)) continue;
+    const ref = `${entity}.${field}`;
     if (seen.has(ref)) continue;
     seen.add(ref);
     errors.push(

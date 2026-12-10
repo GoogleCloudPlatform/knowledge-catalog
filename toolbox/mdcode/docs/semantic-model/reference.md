@@ -1120,11 +1120,10 @@ opens. A `[` or `{` closed by the wrong kind of bracket keeps YAML's position.
   rather than defaulting. Any of the three words is allowed, `reject` included;
   leaving the key out is the error, because an unmarked constraint rejects and
   that is too strong a consequence to inherit by silence. Every `Entity.field`
-  token in the judgment is resolved against the model, in any letter case, so a
-  field name that has been renamed out from under the sentence is caught.
-  Quoted text is scanned too: in prose, quotes usually set off a field name for
-  emphasis, and skipping those would hide the renames this check exists to
-  catch. A qualifier that is
+  token in the judgment is resolved against the model, so a field name that has
+  been renamed out from under the sentence is caught. Quoted text is scanned
+  too: in prose, quotes usually set off a field name for emphasis, and skipping
+  those would hide the renames this check exists to catch. A qualifier that is
   not a known entity — a relationship-qualified name like `OrderedAs.quantity`,
   or a metric reference — is left alone rather than guessed at, so a valid
   sentence is never falsely rejected. So is a token whose **tail** names

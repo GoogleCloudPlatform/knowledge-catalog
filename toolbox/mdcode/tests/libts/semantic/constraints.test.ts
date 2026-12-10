@@ -222,16 +222,6 @@ describe('validatePushRequirements gates constraints', () => {
     expect(errs).toEqual([]);
   });
 
-  test('a reference names its entity and field in any letter case', () => {
-    const errs = (judgment: string) => validatePushRequirements(
-        [loaded([{name: 'C', judgment, onViolation: 'reject'}])]);
-    expect(errs('The Customer.BALANCE must not go below zero.')).toEqual([]);
-    expect(errs('The CUSTOMER.blance must not go below zero.')).toEqual([
-      "constraint 'C' in model 'm' (doc) references 'CUSTOMER.blance', but " +
-          "entity 'customer' declares no field 'blance'.",
-    ]);
-  });
-
   test('a leading qualifier that is not an entity is left to the judge', () => {
          // `OrderedAs` names a relationship rather than an entity. Guessing
          // here would falsely reject a valid constraint, so validation stays
