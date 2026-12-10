@@ -11,6 +11,9 @@ import {resolveInheritance} from '../../../../src/libts/semantic/resolve_inherit
 import {actionTools, modelTools, readableEntities} from '../../../../src/libts/semantic/runtime/agent_tools';
 import {dialectFor} from '../../../../src/libts/semantic/runtime/dialect';
 import {SemanticRuntime} from '../../../../src/libts/semantic/runtime/runtime';
+import {pinOssie03} from '../../ossie03';
+
+pinOssie03('0');
 
 const FIXTURES = path.join(__dirname, '..', 'fixtures');
 

@@ -9,7 +9,10 @@ import {BigQueryClient} from '../../../src/libts/gcp/bigquery';
 import {semanticLinkId} from '../../../src/libts/semantic/kc_ids';
 import {REGIONAL_INSTANCE} from '../../libts/gcp/location_responses';
 
+import {pinOssie03} from '../../libts/ossie03';
 import {ALLOYDB, at, boundAt, boundTo, bqGraph, bqTable, Case, CTX, CUSTOMER, deploymentNames, err, EXPRESSION_KEY, has, kcResult, modelFile, msg, PREPARED, pushed, PushRun, REAL, refused, scenarios, Scope, SNOWFLAKE_METRIC, SPANNER_CUSTOMER, spannerGraph, when} from './harness';
+
+pinOssie03('0');
 
 const header = (d: string) => `\n-- Deployment '${d}' --`;
 // What push adds when deployment `d` fails after the catalog write.

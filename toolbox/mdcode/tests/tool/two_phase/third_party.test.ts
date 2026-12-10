@@ -6,7 +6,10 @@ import {expect} from 'bun:test';
 
 import {entryDenied} from '../../libts/gcp/location_responses';
 
+import {pinOssie03} from '../../libts/ossie03';
 import {ALLOYDB, bqTable, CUSTOMER, err, has, scenarios, spannerGraph} from './harness';
+
+pinOssie03('0');
 
 const entry = (group: string, id: string) =>
     `projects/test-project/locations/us/entryGroups/${group}/entries/${id}`;

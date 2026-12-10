@@ -10,6 +10,9 @@
 import {describe, expect, test} from 'bun:test';
 
 import {loadSemanticModels} from '../../../src/libts/semantic/loader';
+import {pinOssie03} from '../ossie03';
+
+pinOssie03('0');
 
 // A minimal loader-valid document: one model, one dataset (with a primary key
 // so it does not warn), no metrics.

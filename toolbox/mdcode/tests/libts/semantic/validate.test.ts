@@ -9,6 +9,9 @@ import {applyProfile, applyProfileFile} from '../../../src/libts/semantic/resolv
 import {isColumnName} from '../../../src/libts/semantic/sql_expr_utils';
 import {inlineBindingWarnings, validateBigQueryActionStatements, validateBigQueryDataSources, validateDeployments, validateExpressionReferences, validateInheritedColumns, validateInlineDialects, validatePushRequirements, validateSpannerActionStatements} from '../../../src/libts/semantic/validate';
 import {BigQueryClientMock, mockSchema, SpannerClientMock} from '../mocks';
+import {pinOssie03} from '../ossie03';
+
+pinOssie03('0');
 
 // A parsed BigQuery Graph deployment target the strict matcher accepts.
 const BQ_TARGET =

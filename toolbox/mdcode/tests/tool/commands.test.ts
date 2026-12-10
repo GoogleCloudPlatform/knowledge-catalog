@@ -26,7 +26,10 @@ import * as validateMod from '../../src/libts/semantic/validate';
 import {profiles, pull, push, skillsGenerate} from '../../src/tool/commands';
 import {entryDenied} from '../libts/gcp/location_responses';
 import {passCatalogPreflight, passGraphChecks, passSourceCheck} from '../libts/mocks';
+import {pinOssie03, withOssie03} from '../libts/ossie03';
 import {FIRST_GEN_MODEL_FILE, FIRST_GEN_OPTS, firstGenEntries} from '../libts/semantic/fixtures/first_gen_entries';
+
+pinOssie03('0');
 
 const CTX = new ApiContext('test-project', 'us', 'test-token');
 
@@ -1067,13 +1070,20 @@ describe('a profile file that binds a Cloud SQL table', () => {
 
   // A model file in a version this kcmd does not support gives the version
   // error. Push and kcmd profiles look up no table of it or of its profile
-  // files first. Every other model file keeps its lookups.
+  // files first. Every other model file keeps its lookups. With the 0.3 flag
+  // on, kcmd supports no 0.2.0.dev0 version, and a vanilla model file in one
+  // gets the version error in place of the refusal of a profile file beside
+  // it.
   const TABLE = `${CLOUDSQL}/tables/customer`;
   // The model file with the version line `version`, on TABLE.
   const onTable = (version: string) =>
       ROUND_TRIP_MODEL.replace('version: "0.2.0.dev0/google"\n', version)
           .replace(/source: .*/, `source: ${TABLE}`);
-  test.each([
+  const ON_0_3 = "is not supported by this kcmd; expected '0.3.0.dev0' or " +
+      "'0.3.0.dev0/google'.";
+  // Each row gives the model file, the error, and the flag, which is off
+  // unless the row sets it.
+  test.each<[string, string, string|undefined, string?]>([
     ['of version 0.4.0', onTable('version: "0.4.0"\n'),
      "version '0.4.0' is not supported by this kcmd"],
     ['with no version', onTable(''), undefined],
@@ -1082,8 +1092,14 @@ describe('a profile file that binds a Cloud SQL table', () => {
     ['that does not parse',
      onTable('version: "0.4.0"\nversion: "0.4.0"\n'), undefined],
     ['whose top level is a list', '- version: "0.4.0"\n', undefined],
+    ['of version 0.2.0.dev0/google, with the 0.3 flag on',
+     onTable('version: "0.2.0.dev0/google"\n'),
+     `version '0.2.0.dev0/google' ${ON_0_3}`, '1'],
+    ['of version 0.2.0.dev0, with the 0.3 flag on',
+     onTable('version: "0.2.0.dev0"\n'), `version '0.2.0.dev0' ${ON_0_3}`,
+     '1'],
   ])('a model file %s, on tables whose lookups fail',
-     async (_, model, error) => {
+     async (_, model, error, flag = '0') => {
        writeRoundTripWorkspace(
            PROD_PROFILE.replace(/source: .*/, `source: ${TABLE}`));
        fs.writeFileSync(path.join(entryGroupDir(), 'commerce.yaml'), model);
@@ -1092,12 +1108,30 @@ describe('a profile file that binds a Cloud SQL table', () => {
        for (const run of [() => push({validateOnly: true}), () => profiles({})]) {
          (console.error as Mock<any>).mockClear();
          lookup.mockClear();
-         expect(await run()).toBe(1);
+         expect(await withOssie03(flag, run)).toBe(1);
          if (error) expect(messages(console.error)).toContain(error);
          if (error) expect(lookup).not.toHaveBeenCalled();
          else expect(lookup).toHaveBeenCalled();
        }
      });
+
+  test('with the 0.3 flag on, skills-generate, kcmd profiles and the runtime ' +
+           'refuse a 0.2.0.dev0/google model file for its version',
+       async () => {
+         writeRoundTripWorkspace();
+         const runs: Array<() => Promise<unknown>> = [
+           () => skillsGenerate({out: 'skills'}),
+           ...[{profile: 'prod'}, {printStore: true}].map(
+               o => () => profiles(o)),
+           () => createSemanticRuntimes({ctx: CTX, onWarning: () => {}}),
+         ];
+         for (const run of runs) {
+           (console.error as Mock<any>).mockClear();
+           const result: any = await withOssie03('1', run);
+           expect(`${result?.error ?? ''}${messages(console.error)}`)
+               .toContain(`version '0.2.0.dev0/google' ${ON_0_3}`);
+         }
+       });
 });
 
 

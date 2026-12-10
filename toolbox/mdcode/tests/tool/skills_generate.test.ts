@@ -25,6 +25,9 @@ import {storeLine} from '../../src/libts/semantic/runtime/store';
 import {validatePushRequirements} from '../../src/libts/semantic/validate';
 import {profiles, skillsGenerate} from '../../src/tool/commands';
 import {passGraphChecks, passSourceCheck} from '../libts/mocks';
+import {pinOssie03} from '../libts/ossie03';
+
+pinOssie03('0');
 
 const CTX = new ApiContext('test-project', 'us', 'test-token');
 

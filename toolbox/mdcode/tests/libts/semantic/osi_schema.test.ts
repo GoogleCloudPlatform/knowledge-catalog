@@ -20,6 +20,9 @@ import { nameProblem } from '../../../src/libts/semantic/names';
 import { applyProfile, loadProfileFile, reservedProfileNameError, validateProfileCompleteness } from '../../../src/libts/semantic/resolve_profiles';
 import { undeclaredProfileError } from '../../../src/libts/semantic/resolve_profiles';
 import { validateDeployments, validateInlineDialects, validatePushRequirements } from '../../../src/libts/semantic/validate';
+import { pinOssie03 } from '../ossie03';
+
+pinOssie03('0');
 
 const fixturesDir = join(__dirname, 'fixtures');
 const readJson = (path: string) => JSON.parse(readFileSync(path, 'utf8'));

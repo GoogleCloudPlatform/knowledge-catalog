@@ -16,6 +16,9 @@ import {semanticLinkId} from '../../../src/libts/semantic/kc_ids';
 import {generateCatalogResources, KcGenerateOptions} from '../../../src/libts/semantic/knowledge_catalog';
 import {loadModels} from '../../../src/libts/semantic/loader';
 import {applyProfileFile, loadProfileFile} from '../../../src/libts/semantic/resolve_profiles';
+import {pinOssie03} from '../ossie03';
+
+pinOssie03('0');
 
 const OPTS = {
   project: 'dest-proj',

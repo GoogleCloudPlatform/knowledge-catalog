@@ -22,6 +22,9 @@ import {catalogFileDigests} from '../../src/libts/semantic/sync_state';
 import {readSyncStateDocument} from '../../src/libts/sync_state';
 import {pull, push} from '../../src/tool/commands';
 import {passCatalogPreflight, passGraphChecks, passSourceCheck} from '../libts/mocks';
+import {pinOssie03} from '../libts/ossie03';
+
+pinOssie03('0');
 
 const CTX = new ApiContext('test-project', 'us', 'test-token');
 const GROUP = 'projects/test-project/locations/us/entryGroups/commerce_eg';

@@ -4,7 +4,10 @@
 
 import {expect} from 'bun:test';
 
+import {pinOssie03} from '../../libts/ossie03';
 import {bqGraph, bqTable, Case, has, modelFile, pushed, ReportStep, Scope, scenarios, spannerGraph} from './harness';
+
+pinOssie03('0');
 
 const graph = (name: string, profile?: string) =>
     ({name, target: bqGraph(`commerce_${name}`, 'prod'), profile});

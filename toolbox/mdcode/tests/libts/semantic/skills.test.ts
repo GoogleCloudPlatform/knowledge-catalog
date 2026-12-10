@@ -29,6 +29,9 @@ import {Action, SemanticModel} from '../../../src/libts/semantic/ir';
 import {loadModels} from '../../../src/libts/semantic/loader';
 import {SemanticRuntime} from '../../../src/libts/semantic/runtime/runtime';
 import {generateSkill, skillNameFor, whyNameIsInvalid} from '../../../src/libts/semantic/skills';
+import {pinOssie03} from '../ossie03';
+
+pinOssie03('0');
 
 const FIXTURES = path.join(__dirname, 'fixtures');
 

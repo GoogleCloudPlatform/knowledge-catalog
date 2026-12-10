@@ -35,7 +35,7 @@ import {Action, AiContext, Constraint, DATA_TYPES, DataType, Entity, Field, FIEL
 import {isActionEntry, readAction} from './kc_actions';
 import {isConstraintEntry, readConstraint} from './kc_constraints';
 import {entryIdOf} from './kc_ids';
-import {DEFAULT_DIALECT, isStoredVersion, readFieldExpression, sourceToDataSource} from './loader';
+import {DEFAULT_DIALECT, isOlderStoredVersion, isStoredVersion, readFieldExpression, sourceToDataSource} from './loader';
 import {compact, nonEmpty} from './osi_converter';
 
 export interface ReadResult {
@@ -201,6 +201,10 @@ const UNSUPPORTED_VERSION_ADVICE = {
   push: 'Upgrade kcmd to a version that supports it, or, if losing that ' +
       'model is acceptable, delete it in Knowledge Catalog and push again.',
 };
+// What pull and push say to do when the catalog holds a model in a version
+// that an older kcmd wrote (see isOlderStoredVersion).
+const OLDER_VERSION_ADVICE = 'If losing that model is acceptable, delete it ' +
+    'in Knowledge Catalog and push again.';
 
 
 // The error that `command` gives when a stored model's version is not one
@@ -216,7 +220,9 @@ export function unsupportedVersionMessage(
       `the stored version '${version}' of model '${model}' in entry group ` +
           `'${entryGroup}' is not supported by this kcmd, so ${
               command} wrote nothing for it. ${
-              UNSUPPORTED_VERSION_ADVICE[command]}`;
+              isOlderStoredVersion(version) ?
+                  OLDER_VERSION_ADVICE :
+                  UNSUPPORTED_VERSION_ADVICE[command]}`;
 }
 
 

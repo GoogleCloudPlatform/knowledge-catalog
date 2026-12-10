@@ -15,6 +15,9 @@ import {deploySpanner} from '../../../src/libts/semantic/deploy_spanner';
 import {spannerGraphTargets} from '../../../src/libts/semantic/deployment_target';
 import {SemanticModel} from '../../../src/libts/semantic/ir';
 import {loadSemanticModels} from '../../../src/libts/semantic/loader';
+import {pinOssie03} from '../ossie03';
+
+pinOssie03('0');
 
 const CTX = new ApiContext('test-project', 'us', 'test-token');
 

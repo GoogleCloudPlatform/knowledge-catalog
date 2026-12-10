@@ -13,7 +13,7 @@ import * as yaml from 'yaml';
 import * as z from 'zod';
 
 import {deploymentTargetKey} from './deployment_target';
-import {Action, ActionParameter, AffectedConcept, AiContext, ALLOWED_DIALECTS, CONCEPT_OPERATIONS, Constraint, CONSTRAINT_SEVERITIES, CustomExtension, DATA_TYPES, DataType, DialectExpression, Entity, Executor, Field, Flavor, isFieldBound, Metric, normalizeDataType, OSSIE_SQL, ProfileSpec, Relationship, SemanticModel, SqlDialect, VIOLATION_EFFECTS,} from './ir';
+import {Action, ActionParameter, AffectedConcept, AiContext, ALLOWED_DIALECTS, CONCEPT_OPERATIONS, Constraint, CONSTRAINT_SEVERITIES, CustomExtension, DATA_TYPES, DataType, DialectExpression, Entity, Executor, Field, Flavor, isFieldBound, Metric, normalizeDataType, OSSIE_0_3_VERSION, OSSIE_SQL, ProfileSpec, Relationship, SemanticModel, SqlDialect, VIOLATION_EFFECTS,} from './ir';
 import {NameKind, nameProblem} from './names';
 import {DeclaredConcept, declaredConceptFields} from './resolve_inheritance';
 import {DEFAULT_PROFILE, fieldsOnTables, importCommand, importHint, noTextFor, profileSpecOf, sourcesDialect, TableDialects, tableDialects, TranspileOutcomes} from './resolve_profiles';
@@ -117,9 +117,10 @@ function sourceRequiredMessage(entity: string): string {
 
 export const DEFAULT_DIALECT = 'BIGQUERY';
 const FALLBACK_DIALECT = 'ANSI_SQL';
-// The two accepted format versions. Every document MUST declare one at the top
-// level (a missing or unrecognized `version` is a load error). The value
-// selects which extension surface is legal:
+// The two Apache Ossie 0.2.0.dev0 format versions, which kcmd accepts with the
+// 0.3 flag off (see ossie03Enabled). Every document MUST declare an accepted
+// version at the top level (a missing or unrecognized `version` is a load
+// error). The value selects which extension surface is legal:
 //   - OSSIE_VERSION: vanilla Apache Ossie. kcmd's extensions ride ONLY in
 //     Ossie's `custom_extensions` carrier; the native extension keys
 //     (`entities` alias, `extends`, `abstract`, `deployments`, `actions`,
@@ -131,9 +132,6 @@ const FALLBACK_DIALECT = 'ANSI_SQL';
 // Both parse into the same IR, so a downstream leg never sees the difference.
 export const OSSIE_VERSION = '0.2.0.dev0';
 export const GOOGLE_VERSION = '0.2.0.dev0/google';
-// The version an Apache Ossie 0.3.0.dev0 file declares. Such a file holds its
-// model at the document root.
-export const OSSIE_ROOT_VERSION = '0.3.0.dev0';
 // The sentence a load error adds for a file only `kcmd import` reads.
 const IMPORT_ADVICE =
     `Run 'kcmd import <file> --flavor <ossie|google>' to convert it.`;
@@ -157,25 +155,54 @@ function deploymentsVersionHint(version: FormatVersion): string {
  * (`SemanticModel.version`).
  */
 export type FormatVersion = NonNullable<SemanticModel['version']>;
-// The two versions of Apache Ossie 0.2.0.dev0 that kcmd reads.
-const OSSIE_0_2_VERSIONS: readonly string[] = [OSSIE_VERSION, GOOGLE_VERSION];
+// The two versions of Apache Ossie 0.2.0.dev0.
+const OSSIE_0_2_VERSIONS: readonly FormatVersion[] =
+    [OSSIE_VERSION, GOOGLE_VERSION];
+// The two versions of Apache Ossie 0.3.0.
+const OSSIE_0_3_VERSIONS: readonly FormatVersion[] =
+    [OSSIE_0_3_VERSION, `${OSSIE_0_3_VERSION}/google`];
+
+// Whether the 0.3 flag is on when KCMD_OSSIE_0_3 is neither '0' nor '1'.
+const OSSIE_0_3_DEFAULT = false;
+
+// Whether the 0.3 flag is on. With it on, kcmd reads and writes the Apache
+// Ossie 0.3.0 versions in place of the 0.2.0.dev0 ones. KCMD_OSSIE_0_3 set to
+// '1' turns it on and set to '0' turns it off. Any other value, or none, gives
+// OSSIE_0_3_DEFAULT. Read at each call.
+export function ossie03Enabled(): boolean {
+  const value = process.env.KCMD_OSSIE_0_3;
+  return value === '1' || value !== '0' && OSSIE_0_3_DEFAULT;
+}
+
+// The vanilla and the Google-flavor version that kcmd reads and writes in the
+// current state of the 0.3 flag, in that order.
+function currentVersions(): readonly FormatVersion[] {
+  return ossie03Enabled() ? OSSIE_0_3_VERSIONS : OSSIE_0_2_VERSIONS;
+}
 
 // Whether the load's version check accepts version `v`.
 export function isFormatVersion(v: string): v is FormatVersion {
-  return OSSIE_0_2_VERSIONS.includes(v);
+  return currentVersions().includes(v as FormatVersion);
 }
 
 // Whether push and pull read a model that Knowledge Catalog stores in version
 // `v`.
 export function isStoredVersion(v: string): v is FormatVersion {
-  return OSSIE_0_2_VERSIONS.includes(v);
+  return currentVersions().includes(v as FormatVersion);
+}
+
+// Whether Knowledge Catalog stores a model in version `v` that an older kcmd
+// wrote and that this kcmd no longer reads: a 0.2.0.dev0 version with the 0.3
+// flag on. Upgrading kcmd does not make such a model readable.
+export function isOlderStoredVersion(v: string): boolean {
+  return ossie03Enabled() && OSSIE_0_2_VERSIONS.includes(v as FormatVersion);
 }
 
 // Whether `kcmd import` reads a model file of version `v` that holds its model
 // in `semantic_model`, as kcmd writes it. rootModelVersion gives the versions
 // of a file with its model at the document root.
 export function isImportVersion(v: string): v is FormatVersion {
-  return OSSIE_0_2_VERSIONS.includes(v);
+  return currentVersions().includes(v as FormatVersion);
 }
 
 // The flavor of a model of `version`. A model with no version is Google flavor.
@@ -187,7 +214,8 @@ export function flavorOf(version: FormatVersion|undefined): Flavor {
 
 // The version kcmd writes for a model of `flavor`.
 export function writtenVersion(flavor: Flavor): FormatVersion {
-  return flavor === 'google' ? GOOGLE_VERSION : OSSIE_VERSION;
+  const [vanilla, google] = currentVersions();
+  return flavor === 'google' ? google : vanilla;
 }
 
 // The Google-flavor version of the same Apache Ossie version as `version`.
@@ -1634,7 +1662,7 @@ function listedProfiles(e: Record<string, unknown>): {json: string}|'none'|
  * caller finds a profile even in a model that does not load, as it finds a
  * profile file. Only the profiles in the model's GOOGLE blocks are read, and
  * the load reports a problem with any other key. Empty for a document that is
- * not a vanilla model.
+ * not a vanilla model in a version the load accepts (see readsBlockProfiles).
  *
  * A profile's field binding that is not blank needs the SQL parser, so call
  * `loadSqlEngine()` first. Without it, this throws the parser's plain Error.
@@ -1676,12 +1704,19 @@ export function googleBlockProfiles(text: string): ProfileSpec[] {
   return blockProfilesOf(doc);
 }
 
+// Whether googleBlockProfiles reads the GOOGLE blocks of a model document of
+// version `version`: a vanilla 0.2.0.dev0 document, when the load accepts that
+// version. With the 0.3 flag on, it reads none.
+function readsBlockProfiles(version: unknown): boolean {
+  return version === OSSIE_VERSION && isFormatVersion(version);
+}
+
 // The profiles in the GOOGLE blocks of the model in the parsed document `doc`,
 // read as googleBlockProfiles reads text that parses. When `unreadable` is
 // set, a GOOGLE block whose profiles cannot be read throws it.
 function blockProfilesOf(
     doc: unknown, unreadable?: SemanticModelError): ProfileSpec[] {
-  if (!isRecord(doc) || doc.version !== OSSIE_VERSION) return [];
+  if (!isRecord(doc) || !readsBlockProfiles(doc.version)) return [];
   // The load rejects a `semantic_model` written as one mapping, and reports it.
   const m = asList(doc.semantic_model)[0];
   if (!isRecord(m)) return [];
@@ -1728,7 +1763,7 @@ function googleBlockProfilesPastYamlError(
   const parsed = yaml.parseDocument(text, {...YAML_OPTIONS, uniqueKeys: false});
   const errors = yaml.parseDocument(text, YAML_OPTIONS).errors;
   const version = versionPastYamlError(parsed, errors);
-  if (version !== undefined && version !== OSSIE_VERSION) return [];
+  if (version !== undefined && !readsBlockProfiles(version)) return [];
   if (version === undefined || !blocksReadOneWay(parsed, errors)) {
     throw yamlError;
   }
@@ -2002,8 +2037,10 @@ export function loadModels(text: string, opts: LoadOptions = {}): LoadResult {
  */
 export function fromDocument(doc: unknown, opts: LoadOptions = {}): LoadResult {
   // Only `kcmd import` reads a model at the document root, so the load error
-  // says to run it.
-  const advice = rootModelVersion(doc) ? IMPORT_ADVICE : undefined;
+  // says to run it. With the 0.3 flag on, import reads no such file that the
+  // load refuses.
+  const advice =
+      !ossie03Enabled() && rootModelVersion(doc) ? IMPORT_ADVICE : undefined;
   const version = readVersion(doc, advice, opts.callVersionUnknown);
   const extended = flavorOf(version) === 'google';
   const proto =
@@ -2302,27 +2339,29 @@ export function entityAndMetricWarnings(
 // Reads and validates the top-level `version`. It is REQUIRED and must be one
 // of the accepted values: the version selects which extension surface is legal,
 // so it cannot be guessed, and a missing or unrecognized version is a hard load
-// error rather than a warning (agreed with Dmitri). An unknown version's error
-// says this kcmd does not support the version, or with `callVersionUnknown`
-// that the version is unknown, and ends with `advice` when given. An Apache
-// Ossie '0.3.0.dev0' document with neither `datasets` nor `semantic_model`,
-// such as an Ossie ontology or mapping document, holds no semantic model, and
-// its error says so.
+// error rather than a warning (agreed with Dmitri). The errors name the
+// versions the load accepts in the current state of the 0.3 flag. An unknown
+// version's error says this kcmd does not support the version, or with
+// `callVersionUnknown` that the version is unknown, and ends with `advice`
+// when given. An Apache Ossie '0.3.0.dev0' document with neither `datasets`
+// nor `semantic_model`, such as an Ossie ontology or mapping document, holds
+// no semantic model, and its error says so.
 function readVersion(
     doc: unknown, advice?: string, callVersionUnknown = false): FormatVersion {
   const version =
       (doc && typeof doc === 'object') ? (doc as any).version : undefined;
+  const [vanilla, google] = currentVersions();
   if (typeof version !== 'string' || version.length === 0) {
     throw new SemanticModelError(
         `Semantic model load error: missing 'version'; declare ` +
-        `'${OSSIE_VERSION}' (vanilla Ossie) or '${GOOGLE_VERSION}' (the ` +
+        `'${vanilla}' (vanilla Ossie) or '${google}' (the ` +
         `extended profile) at the top level.`);
   }
-  if (version === OSSIE_ROOT_VERSION && isRecord(doc) &&
+  if (version === OSSIE_0_3_VERSION && isRecord(doc) &&
       !('datasets' in doc) && !('semantic_model' in doc)) {
     throw new SemanticModelError(
         `Semantic model load error: the document has version ` +
-        `'${OSSIE_ROOT_VERSION}' and no 'datasets', so it holds no Apache ` +
+        `'${OSSIE_0_3_VERSION}' and no 'datasets', so it holds no Apache ` +
         `Ossie semantic model. kcmd reads no other Ossie document, such as an ` +
         `ontology or a mapping.`);
   }
@@ -2331,8 +2370,8 @@ function readVersion(
         `unknown version '${version}'` :
         `version '${version}' is not supported by this kcmd`;
     throw new SemanticModelError(
-        `Semantic model load error: ${problem}; expected '${OSSIE_VERSION}' ` +
-        `or '${GOOGLE_VERSION}'.` + (advice ? ` ${advice}` : ''));
+        `Semantic model load error: ${problem}; expected '${vanilla}' ` +
+        `or '${google}'.` + (advice ? ` ${advice}` : ''));
   }
   return version;
 }
@@ -2351,15 +2390,16 @@ export function unsupportedVersion(doc: unknown): string|undefined {
 /**
  * The version of `doc` when it holds an Ossie model at the document root,
  * with `datasets` and no `semantic_model`: an Apache Ossie '0.3.0.dev0' file,
- * or a '0.2.0.dev0' file as the Ossie converters write it. Undefined for any
- * other document.
+ * or, with the 0.3 flag off, a '0.2.0.dev0' file as the Ossie converters write
+ * it. Undefined for any other document.
  */
 export function rootModelVersion(doc: unknown): string|undefined {
   if (!isRecord(doc) || 'semantic_model' in doc || !('datasets' in doc)) {
     return undefined;
   }
   const {version} = doc;
-  return version === OSSIE_ROOT_VERSION || version === OSSIE_VERSION ?
+  return version === OSSIE_0_3_VERSION ||
+          !ossie03Enabled() && version === OSSIE_VERSION ?
       version :
       undefined;
 }

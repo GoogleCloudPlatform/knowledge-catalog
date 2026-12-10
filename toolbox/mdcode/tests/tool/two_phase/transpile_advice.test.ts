@@ -14,7 +14,10 @@ import {SpannerClient} from '../../../src/libts/gcp/spanner';
 import * as engine from '../../../src/libts/semantic/import_model';
 import {ImportCommandOptions, importModel, profiles, skillsGenerate} from '../../../src/tool/commands';
 
+import {pinOssie03} from '../../libts/ossie03';
 import {bqTable, CTX, CUSTOMER, runPush, Scope, SPANNER, SPANNER_CUSTOMER, writeScope} from './harness';
+
+pinOssie03('0');
 
 const snowflake = (text: string) =>
     ({dialects: [{dialect: 'SNOWFLAKE', expression: text}]});

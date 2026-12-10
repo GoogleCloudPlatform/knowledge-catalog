@@ -25,6 +25,9 @@ import {isTimeDimension} from '../../../src/libts/semantic/ir';
 import {loadModels, loadSemanticModels} from '../../../src/libts/semantic/loader';
 import {localChecks} from '../../../src/libts/semantic/validate';
 import {owl} from '../../../src/tool/commands';
+import {pinOssie03} from '../ossie03';
+
+pinOssie03('0');
 
 const FIXTURES = path.join(__dirname, 'fixtures', 'owl');
 

@@ -7,6 +7,9 @@ import {describe, expect, test} from 'bun:test';
 import {ALLOYDB_FORM, BQ_GRAPH_FORM, googleDeploymentTargets, parseDeploymentSelection, resolveModelDeployments, SPANNER_GRAPH_FORM} from '../../../src/libts/semantic/deployment_target';
 import {SemanticModel} from '../../../src/libts/semantic/ir';
 import {loadModels} from '../../../src/libts/semantic/loader';
+import {pinOssie03} from '../ossie03';
+
+pinOssie03('0');
 
 const BQ =
     'bigquery.googleapis.com/projects/acme/datasets/sales/propertyGraphs/retail';

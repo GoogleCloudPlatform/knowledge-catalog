@@ -20,6 +20,9 @@ import {applyKnowledgeCatalog, deployEmittedModels, deployKnowledgeCatalog, Emit
 import {entryIdOf, semanticLinkId} from '../../../src/libts/semantic/kc_ids';
 import {generateCatalogResources} from '../../../src/libts/semantic/knowledge_catalog';
 import {loadSemanticModels} from '../../../src/libts/semantic/loader';
+import {pinOssie03, withOssie03} from '../ossie03';
+
+pinOssie03('0');
 
 const CTX = new ApiContext('test-project', 'us', 'test-token');
 const FIXTURES = path.join(__dirname, 'fixtures');
@@ -1461,14 +1464,25 @@ describe('deployKnowledgeCatalog: stored model versions', () => {
       'does not support. Upgrade kcmd to a version that supports it, or, if ' +
       'losing that model is acceptable, re-run with --force-remove to delete ' +
       'it.';
+  // With the 0.3 flag on, upgrading kcmd does not make a model stored in a
+  // 0.2.0.dev0 version readable, so push advises only deleting it.
+  const OLDER = `the stored version '0.2.0.dev0/google' of model 'sales' in ` +
+      "entry group 'eg' is not supported by this kcmd, so push wrote nothing " +
+      'for it. If losing that model is acceptable, delete it in Knowledge ' +
+      'Catalog and push again.';
+  const OLDER_IN = (model: string) =>
+      `Model '${model}' is stored in version '0.2.0.dev0', which this kcmd ` +
+      'does not support. If losing that model is acceptable, re-run with ' +
+      '--force-remove to delete it.';
 
   // Each row gives a name for what the catalog holds, the stub's options, the
   // stub's answer to each read of a model entry, and the error push reports.
-  // The options may also set `docs` to push other documents than DOCS, and
-  // `reads` to require that push reads exactly those entries, in that order.
+  // The options may also set `docs` to push other documents than DOCS,
+  // `reads` to require that push reads exactly those entries, in that order,
+  // and `flag` to push with KCMD_OSSIE_0_3 set to it.
   test.each<[string,
              Parameters<typeof stubClient>[0] &
-                 {docs?: typeof DOCS, reads?: string[]},
+                 {docs?: typeof DOCS, reads?: string[], flag?: string},
              any, string]>([
     ['a model entry whose read fails', LISTED(), denied,
      UNREAD('Permission denied.')],
@@ -1509,16 +1523,32 @@ describe('deployKnowledgeCatalog: stored model versions', () => {
          modelEntry({specVersion: '0.4.0'}, undefined, 'older')),
      `${REFUSED}old, older. Re-run with --force-remove to delete old. ${
          STORED_IN('older', '0.4.0')}`],
+    ['a model entry of version 0.2.0.dev0/google, with the 0.3 flag on',
+     {...LISTED(), flag: '1'},
+     serving(modelEntry({specVersion: '0.2.0.dev0/google'})), OLDER],
+    // A stored 0.4.0 model keeps the advice to upgrade.
+    ['a group that also holds models of version 0.2.0.dev0, 0.4.0 and ' +
+         '0.3.0.dev0/google, with the 0.3 flag on',
+     {existing: ['old', 'older', 'newer'].map(id => ({id, type: MODEL_TYPE})),
+      flag: '1'},
+     serving(
+         modelEntry({specVersion: '0.2.0.dev0'}, undefined, 'old'),
+         modelEntry({specVersion: '0.4.0'}, undefined, 'older'),
+         modelEntry({specVersion: '0.3.0.dev0/google'}, undefined, 'newer')),
+     `${REFUSED}old, older, newer. Re-run with --force-remove to delete ` +
+         `newer. ${OLDER_IN('old')} ${STORED_IN('older', '0.4.0')}`],
   ])('push writes nothing over %s', async (_, catalog, read, error) => {
-    const {docs = DOCS, reads, ...stub} = catalog;
+    const {docs = DOCS, reads, flag = '0', ...stub} = catalog;
     // Each catalog stops a dry run too.
     for (const validateOnly of [false, true]) {
       const {lookup, create, update, del, getEntryType, getAspectType} =
           stubClient(stub);
       lookup.mockImplementation(read as any);
 
-      const result = await deployKnowledgeCatalog(
-          models(docs), CTX, {...OPTS, validateOnly});
+      const loaded = models(docs);
+      const result = await withOssie03(
+          flag,
+          () => deployKnowledgeCatalog(loaded, CTX, {...OPTS, validateOnly}));
 
       expect(result.details).toBe(error);
       if (reads) {

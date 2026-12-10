@@ -5,7 +5,10 @@
 
 import {expect} from 'bun:test';
 
+import {pinOssie03} from '../../libts/ossie03';
 import {at, CUSTOMER, err, has, scenarios, SPANNER, SPANNER_CUSTOMER, spannerGraph, when} from './harness';
+
+pinOssie03('0');
 
 const BAD_NAME = has("deployment 'sp' targets Spanner graph 'my-graph', but");
 

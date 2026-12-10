@@ -9,6 +9,9 @@ import {loadModels} from '../../../src/libts/semantic/loader';
 import {loadProfileFile} from '../../../src/libts/semantic/resolve_profiles';
 import {sourceDialects} from '../../../src/libts/semantic/source_dialect';
 import {entryDenied} from '../gcp/location_responses';
+import {pinOssie03, withOssie03} from '../ossie03';
+
+pinOssie03('0');
 
 const BQ_PREFIX = 'bigquery.googleapis.com/projects/acme/datasets/sales';
 const BQ_TABLE = `${BQ_PREFIX}/tables/orders`;
@@ -284,6 +287,27 @@ describe('conversion, strict mode, and translation', () => {
     expect(res.ok).toBe(false);
     expect(res.files).toEqual([]);
     expect(res.errors.some(e => e.includes(expectedMsg))).toBe(true);
+  });
+
+  // With the 0.3 flag on, import reads no 0.2.0.dev0 file, wrapped or with
+  // its model at the root, and gives no advice. Only an import without
+  // --input first-party calls the version unknown.
+  const ROOT_MODEL = 'version: "0.2.0.dev0"\nname: m\ndatasets: []\n';
+  test.each([
+    ['a vanilla file', ossieDoc(), {}, "unknown version '0.2.0.dev0'"],
+    ['a Google-flavor file', googleDoc(), {},
+     "unknown version '0.2.0.dev0/google'"],
+    ['a file with its model at the root', ROOT_MODEL, {},
+     "unknown version '0.2.0.dev0'"],
+    ['a Google-flavor file under --input first-party', googleDoc(),
+     {strict: true}, "version '0.2.0.dev0/google' is not supported by this kcmd"],
+    ['a file with its model at the root under --input first-party', ROOT_MODEL,
+     {strict: true}, "version '0.2.0.dev0' is not supported by this kcmd"],
+  ])('with the 0.3 flag on, refuses %s', async (_, input, opts, problem) => {
+    expect(await withOssie03('1', () => importSemanticModelYaml(input, opts)))
+        .toEqual({ok: false, files: [], warnings: [], errors: [
+          `Semantic model load error: ${problem}; expected '0.3.0.dev0' or ` +
+          "'0.3.0.dev0/google'."]});
   });
 
   // A quote, `[` or `{` left open is reported where the innermost one opens,

@@ -12,6 +12,12 @@
 export type Flavor = 'ossie'|'google';
 
 /**
+ * The Apache Ossie 0.3.0 version that kcmd reads and writes. The Google
+ * flavor's version is this one followed by `/google`.
+ */
+export const OSSIE_0_3_VERSION = '0.3.0.dev0';
+
+/**
  * AI-first annotations, from the open format's `ai_context`.
  *
  * The format allows either a bare instructions string (shorthand) or a
@@ -83,7 +89,9 @@ export interface SemanticModel {
   constraints?: Constraint[];
   // Vendor extension blocks carried verbatim (round-trip fidelity).
   customExtensions?: CustomExtension[];
-  version?: '0.2.0.dev0'|'0.2.0.dev0/google';  // the flavor the document declared
+  // The version the document declared, which also gives its flavor.
+  version?: '0.2.0.dev0'|'0.2.0.dev0/google'|typeof OSSIE_0_3_VERSION|
+      `${typeof OSSIE_0_3_VERSION}/google`;
   // The flavor whose words messages about the model use, when it is not
   // `version`. The load sets it from LoadOptions.messageFlavor.
   messageFlavor?: SemanticModel['version'];

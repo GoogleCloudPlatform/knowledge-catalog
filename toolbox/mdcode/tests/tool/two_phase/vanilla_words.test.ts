@@ -16,7 +16,10 @@ import {importSemanticModelYaml} from '../../../src/libts/semantic/import_model'
 import {profiles, skillsGenerate} from '../../../src/tool/commands';
 import {NOT_FOUND} from '../../libts/gcp/location_responses';
 
+import {pinOssie03} from '../../libts/ossie03';
 import {ALLOYDB, bqGraph, bqTable, CTX, REAL, runPush, Services, SPANNER, spannerGraph, writeScope} from './harness';
+
+pinOssie03('0');
 
 // A Google-flavor line in a vanilla model's words. A quoted key name stays.
 const NOUN: Record<string, string> =

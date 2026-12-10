@@ -17,6 +17,9 @@ import {ApiContext} from '../../../../src/libts/gcp/context';
 import {SemanticModel} from '../../../../src/libts/semantic/ir';
 import {loadModels} from '../../../../src/libts/semantic/loader';
 import {AlloyDbDatabase, resolveStore, storeLine, withPrimaryInstance} from '../../../../src/libts/semantic/runtime/store';
+import {pinOssie03} from '../../ossie03';
+
+pinOssie03('0');
 
 // The store `model` runs against under `profile`, read with no declared
 // profile.

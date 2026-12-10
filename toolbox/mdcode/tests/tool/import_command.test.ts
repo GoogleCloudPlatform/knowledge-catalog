@@ -17,6 +17,9 @@ import {SpannerClient} from '../../src/libts/gcp/spanner';
 import * as engine from '../../src/libts/semantic/import_model';
 import {Sources} from '../../src/libts/source';
 import {ImportCommandOptions, importModel} from '../../src/tool/commands';
+import {pinOssie03} from '../libts/ossie03';
+
+pinOssie03('0');
 
 const PREFIX = 'bigquery.googleapis.com/projects/acme/datasets/sales';
 // A vanilla model the engine imports as it is.

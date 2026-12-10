@@ -18,6 +18,9 @@ import * as sqlParser from '../../src/libts/semantic/sql_parser';
 import {profiles, push} from '../../src/tool/commands';
 import {entryDenied} from '../libts/gcp/location_responses';
 import {passCatalogPreflight, passGraphChecks, passSourceCheck, stubCloudSqlEntry} from '../libts/mocks';
+import {pinOssie03} from '../libts/ossie03';
+
+pinOssie03('0');
 
 
 const CTX = new ApiContext('test-project', 'us', 'test-token');

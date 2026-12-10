@@ -23,6 +23,9 @@ import {Entity, Field, SemanticModel, SqlDialect} from '../../../src/libts/seman
 import {loadModels} from '../../../src/libts/semantic/loader';
 import {applyProfile, pruneUnavailable} from '../../../src/libts/semantic/resolve_profiles';
 import {GenerateOptions, generateSpannerPropertyGraph} from '../../../src/libts/semantic/spanner';
+import {pinOssie03} from '../ossie03';
+
+pinOssie03('0');
 
 const FIXTURES = path.join(__dirname, 'fixtures');
 

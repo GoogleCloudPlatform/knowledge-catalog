@@ -9,6 +9,9 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 
 import {filesAfter, formatOverviewSidecar, parseOverviewSidecar, SemanticModelLayout} from '../../../src/libts/layouts/semantic-model';
+import {pinOssie03} from '../ossie03';
+
+pinOssie03('0');
 
 let root: string;
 let catalogPath: string;
