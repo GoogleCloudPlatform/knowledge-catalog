@@ -31,11 +31,11 @@
 
 import {Field, OSSIE_SQL, ProfileSpec, SemanticModel, SqlDialect} from './ir';
 import {article, entityWord} from './loader';
-import {entityMissedByCase, referenceAsWritten} from './names';
+import {qualifierCaseMiss} from './names';
 import {ossieToBigQuery} from './ossie_translate';
 import {columnReferences} from './sql_expr_utils';
 import {isReservedKeyword, isSimpleIdentifier} from './sql_identifiers';
-import {loadedSqlEngine, loadSqlEngine, mysqlForEngine, PolyglotEngine, SqlColumn, SqlToken, sqlExpressionTree} from './sql_parser';
+import {loadedSqlEngine, loadSqlEngine, mysqlForEngine, PolyglotEngine, SqlToken, sqlExpressionTree} from './sql_parser';
 
 // The target dialect this pass rewrites into. The whole point of the pass is to
 // reach GoogleSQL/BigQuery, so it is fixed rather than a knob; the polyglot
@@ -314,18 +314,15 @@ export async function transpileModel(
     // entity in another case without naming it. Reading the output, rather
     // than the vendor input, avoids false positives from dialect-specific
     // identifier quoting.
-    const miscased = miscasedQualifier(res.sql, target, entityNames);
-    if (miscased === undefined) {
+    const miss = miscasedQualifier(res.sql, target, entityNames, word);
+    if (miss === undefined) {
       warnings.push(
           `${ctx}: transpiled '${request.dialect}' -> '${target}' could not ` +
           `be parsed; qualifier check was skipped`);
-    } else if (miscased) {
-      const {column, entity} = miscased;
+    } else if (miss) {
       warnings.push(
-          `${ctx}: transpiled '${request.dialect}' -> '${target}' but '${
-              referenceAsWritten(column)}' quotes qualifier '${
-              column.qualifier}', which differs in case from ${word} '${
-              entity}'; left untranslated`);
+          `${ctx}: transpiled '${request.dialect}' -> '${target}' but ${
+              miss}; left untranslated`);
       continue;
     }
     p.accept(res.sql);
@@ -342,18 +339,18 @@ export async function transpileModel(
   return {model: clone, warnings};
 }
 
-// The first column of `sql`, read in `target`, whose qualifier misses an
-// entity of `entityNames` only by letter case (see entityMissedByCase). The
-// result also gives that entity. Null when no column has such a qualifier.
-// Undefined when the parser cannot read `sql`.
+// What qualifierCaseMiss says of the first column of `sql`, read in
+// `target`, whose qualifier misses an entity of `entityNames` only by letter
+// case. `word` is what it calls an entity. Null when no column has such a
+// qualifier. Undefined when the parser cannot read `sql`.
 function miscasedQualifier(
-    sql: string, target: string, entityNames: string[]):
-    {column: SqlColumn; entity: string}|null|undefined {
+    sql: string, target: string, entityNames: string[],
+    word: 'entity'|'dataset' = 'entity'): string|null|undefined {
   const columns = columnReferences(sql, target);
   if (columns === undefined) return undefined;
   for (const column of columns) {
-    const entity = entityMissedByCase(column, entityNames);
-    if (entity !== undefined) return {column, entity};
+    const miss = qualifierCaseMiss(column, entityNames, word);
+    if (miss !== undefined) return miss;
   }
   return null;
 }

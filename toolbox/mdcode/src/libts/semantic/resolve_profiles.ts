@@ -160,7 +160,8 @@ export function pruneUnavailable(
       if (!isFieldBound(f)) unbound.add(`${e.name}.${f.name}`);
     }
     for (const name of e.excludedFields ?? []) {
-      if (declared.get(e.name)?.has(name)) unbound.add(`${e.name}.${name}`);
+      if (!declared.get(e.name)?.has(name)) continue;
+      unbound.add(`${e.name}.${name}`);
       report.excludedFields.push(`${e.name}.${name}`);
     }
   }
@@ -389,7 +390,9 @@ function firstUnboundReferenced(
 
 // The names of the fields each entity of `model` declares or inherits, by
 // entity. A field a profile excludes is still declared. A `fields_exclude`
-// entry that names no field is not.
+// entry that names no field is not. This decides whether a name a profile
+// writes in `fields` or `fields_exclude` is a field of its entity, even for an
+// entity whose own hierarchy does not resolve.
 function declaredFieldNames(model: SemanticModel):
     Map<string, ReadonlySet<string>> {
   const byName = new Map((model.entities ?? []).map(e => [e.name, e]));
@@ -894,6 +897,7 @@ export function profileProblems(
     }
   }
   const byName = new Map((model.entities ?? []).map(e => [e.name, e]));
+  const fieldNames = declaredFieldNames(model);
   for (const pe of profile.entities) {
     const e = byName.get(pe.name);
     if (!e) {
@@ -906,16 +910,15 @@ export function profileProblems(
           `bind it`);
       continue;
     }
-    const declared = new Set(e.fields.map(f => f.name));
-    const inherited = inheritedNamesOf(model, e.name, byName);
+    const declared = fieldNames.get(e.name)!;
     for (const pf of pe.fields ?? []) {
-      if (!declared.has(pf.name) && !inherited.has(pf.name)) {
+      if (!declared.has(pf.name)) {
         problems.push(`${at}: field '${pe.name}.${
             pf.name}' is not in the logical model`);
       }
     }
     for (const name of pe.fieldsExclude ?? []) {
-      if (!declared.has(name) && !inherited.has(name)) {
+      if (!declared.has(name)) {
         problems.push(`${at}: field '${pe.name}.${
             name}' in 'fields_exclude' is not in the logical model`);
       }
@@ -1775,11 +1778,12 @@ export function validateProfileCompleteness(
   // then. An entity whose own ancestors do not resolve shows only its declared
   // fields, so the rules that need what it inherits leave it out.
   const fieldsOf = fieldsByEntity(baseModel);
-  // The names of those fields, by entity. A reference resolves to one of them
-  // when one matches, and is kept as written otherwise. An entry of
-  // `fields_exclude` excludes a field only when it names one of them exactly.
-  const fieldNamesOf = new Map(
-      [...fieldsOf].map(([e, fields]) => [e, new Set(fields.keys())]));
+  // The names of the fields each entity declares or inherits, as
+  // profileProblems reads them (see declaredFieldNames). A reference resolves
+  // to one of them when one matches, and is kept as written otherwise. An
+  // entry of `fields_exclude` excludes a field only when it names one of them
+  // exactly.
+  const fieldNamesOf = declaredFieldNames(baseModel);
   // The entities whose own ancestors do not resolve in the model file, so
   // what they inherit is not known.
   const unknownAncestry = unresolvedEntities(baseModel);
@@ -1988,8 +1992,8 @@ export function validateProfileCompleteness(
   for (const e of entities) {
     if (e.abstract) continue;
     const pe = bindingOf.get(e.name);
-    // An entry that names no declared field is reported where the profile is
-    // read, and excludes nothing here.
+    // An entry that names no declared field excludes nothing. profileProblems
+    // reports it, as called above.
     for (const name of pe?.fieldsExclude ?? []) {
       if (fieldNamesOf.get(e.name)?.has(name)) {
         excluded.add(`${e.name}.${name}`);

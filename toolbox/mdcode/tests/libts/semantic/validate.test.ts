@@ -1993,9 +1993,9 @@ ${metricBlock}`).models[0];
       expect(validatePushRequirements([loaded(m)])).toEqual(message ? [message] : []);
     });
 
-    // A metric whose text writes one name in two ways, bare and quoted, gets
-    // every distinct message those two give, once each, in either order.
-    // [the two ways, written in both orders, and the messages]
+    // A metric whose text holds two references gets every distinct message
+    // they give, once each, in either order. [the two references, written in
+    // both orders, and the messages]
     const isMetric = `${at('avg_order')}: 'revenue' is a metric, and a metric over ` +
         'other metrics is not supported in this version; write the expression of ' +
         "'revenue' in its place.";

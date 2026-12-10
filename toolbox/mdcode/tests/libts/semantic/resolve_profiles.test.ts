@@ -3289,7 +3289,36 @@ semantic_model:
     expect(errors).not.toMatch(/depends on|reaches/);
     model.entities[0].excludedFields = ['bogus', 'TAX'];
     const {report} = pruneUnavailable(model, 'default');
-    expect([...report.droppedFields, ...report.droppedMetrics]).toEqual([]);
+    expect([...report.droppedFields, ...report.droppedMetrics, ...report.excludedFields])
+        .toEqual([]);
+  });
+
+  // Whether an entry names a field is decided the same way for an entity whose
+  // own hierarchy does not resolve: d inherits z from both b and c.
+  test('an entry that names an inherited field of an unresolved entity excludes it', () => {
+    const model = loadModels(`version: "0.2.0.dev0/google"
+semantic_model:
+  - name: shop
+    entities:
+      - {name: b, abstract: true, fields: [{name: x}, {name: z}]}
+      - {name: c, abstract: true, fields: [{name: z}]}
+      - name: d
+        extends: [b, c]
+        source: "${BQ('d')}"
+        primary_key: [id]
+        fields: [{name: id, expression: id}, {name: y, expression: "d.x + 1"}]
+    metrics: [{name: m_x, entity: d, expression: "SUM(d.x)"}]
+`).models[0];
+    const errors = validateProfileCompleteness(model, {
+      name: 'p', entities: [{name: 'd', source: BQ('d_p'), fieldsExclude: ['x']}],
+      relationships: [],
+    });
+    expect(errors).toContain(
+        "profile 'p': field 'd.y' depends on 'd.x', which this profile excludes; add 'y' " +
+        "to the 'fields_exclude' of entity 'd', or rebind it");
+    expect(errors).toContain(
+        "profile 'p': metric 'm_x' reaches 'd.x', which this profile excludes; add 'm_x' " +
+        "to 'metrics_exclude'");
   });
 
   // A reference names a declared field only, and an entry of fields_exclude

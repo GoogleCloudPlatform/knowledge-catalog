@@ -101,9 +101,10 @@ export function lowerAscii(text: string): string {
 }
 
 // Names a model declares, such as its entity names or the field names of one
-// entity. declaredName reads a collection into a lookup the first time it
-// meets it, and again whenever its size has changed. A change in place that
-// keeps the size is not supported.
+// entity. declaredName searches a list of four names or fewer directly. It
+// reads a longer list, or a set, into a lookup the first time it meets it,
+// and again whenever its size has changed. A change in place that keeps the
+// size is not supported.
 export type DeclaredNames = ReadonlySet<string>|ReadonlyArray<string>;
 
 // A collection of declared names, read for lookup.
@@ -184,37 +185,42 @@ interface NamedColumn {
   written?: string;
 }
 
-// The entity of `entityNames` that `col`'s qualifier misses only by letter
-// case, or undefined. Only a quoted qualifier can miss so, since a quoted name
-// names only the declared name it spells (see declaredName).
-export function entityMissedByCase(
-    col: NamedColumn, entityNames: DeclaredNames): string|undefined {
+// The sentence saying that `col`'s qualifier misses an entity of
+// `entityNames` only by letter case, or undefined when it does not. Only a
+// quoted qualifier can miss so, since a quoted name names only the declared
+// name it spells (see declaredName). `word` is what the sentence calls an
+// entity, as entityWord gives it. The sentence shows the reference as
+// referenceAsWritten gives it.
+export function qualifierCaseMiss(
+    col: NamedColumn, entityNames: DeclaredNames,
+    word: 'entity'|'dataset'): string|undefined {
   const q = col.qualifier;
   if (q === undefined || !col.quotedQualifier ||
       declaredName(q, true, entityNames) !== undefined) {
     return undefined;
   }
-  return declaredName(q, false, entityNames);
+  const entity = declaredName(q, false, entityNames);
+  return entity &&
+      `'${referenceAsWritten({...col, qualifier: q})}' quotes qualifier '${
+          q}', which differs in case from ${word} '${entity}'`;
 }
 
 // The error for a reference whose qualifier misses one of `entityNames` only
-// by letter case (see entityMissedByCase), or undefined. `where` names the
+// by letter case (see qualifierCaseMiss), or undefined. `where` names the
 // field or metric, and `word` is what the message calls an entity, as
-// entityWord gives it. The message shows the reference as referenceAsWritten
-// gives it.
+// entityWord gives it.
 export function qualifierCaseError(
     where: string, col: NamedColumn, entityNames: DeclaredNames,
     word: 'entity'|'dataset' = 'entity'): string|undefined {
-  const entity = entityMissedByCase(col, entityNames);
-  return entity &&
-      `${where}: '${referenceAsWritten(col)}' quotes qualifier '${
-          col.qualifier}', which differs in case from ${word} '${
-          entity}'; a quoted name matches only in its own letter case.`;
+  const miss = qualifierCaseMiss(col, entityNames, word);
+  return miss &&
+      `${where}: ${miss}; a quoted name matches only in its own letter case.`;
 }
 
-// How a message shows the reference of `col`, a column with a qualifier: its
-// `written` form, in the text's own quotes, or else the qualifier and the name
-// without quotes.
-export function referenceAsWritten(col: NamedColumn): string {
+// How a message shows a column's reference. It is the column's `written`
+// form, in the text's own quotes, when the column has one. Otherwise it is
+// the qualifier and the name without quotes.
+export function referenceAsWritten(
+    col: {qualifier: string; name: string; written?: string}): string {
   return col.written ?? `${col.qualifier}.${col.name}`;
 }
