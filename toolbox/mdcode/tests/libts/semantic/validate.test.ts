@@ -2013,6 +2013,13 @@ ${metricBlock}`).models[0];
       ['x', '`x`', [bare('x')]],
       ['`Orders`.`b`', '`Orders.b`',
        [quotedOrders(at('avg_order'), '`Orders`.`b`'), bare('Orders.b')]],
+      // Each quoted name is read against its own entity's fields: customer
+      // declares amount, and orders does not.
+      ['SUM(customer.`AMOUNT`)', 'SUM(orders.`AMOUNT`)', [
+        `${at('avg_order')}: 'customer.\`AMOUNT\`' uses field name 'AMOUNT', which ` +
+            "differs in case from field 'amount'.",
+        noField(at('avg_order'), 'AMOUNT'),
+      ]],
     ])('a metric over %s and %s gives each distinct message once', (a, b, messages) => {
       for (const expression of [`${a} + ${b}`, `${b} + ${a}`]) {
         const m = model({
@@ -2079,9 +2086,13 @@ ${metricBlock}`).models[0];
       ['`Orders`.net_amount', ["field 'orders.net'", "metric 'net_revenue'"].map(
         what => `${what} in model 'm' (doc): '\`Orders\`.net_amount' uses ` +
             "qualifier 'Orders', which differs in case from entity 'orders'.")],
-      ['orders.`NET_AMOUNT`', ["field 'orders.net'", "metric 'net_revenue'"].map(
-        what => `${what} in model 'm' (doc): 'orders.\`NET_AMOUNT\`' uses field ` +
-            "name 'NET_AMOUNT', which differs in case from field 'net_amount'.")],
+      // A reference shows only the quotes it writes, even where the text
+      // quotes its qualifier elsewhere.
+      ...['orders.`NET_AMOUNT`', '`orders`.net_amount + orders.`NET_AMOUNT`'].map(
+        reference => [reference, ["field 'orders.net'", "metric 'net_revenue'"].map(
+          what => `${what} in model 'm' (doc): 'orders.\`NET_AMOUNT\`' uses field ` +
+              "name 'NET_AMOUNT', which differs in case from field 'net_amount'.")] as
+            [string, string[]]),
       ['ORDERS.net_amont', [
         "field 'orders.net' in model 'm' (doc) references " +
             "'orders.net_amont', which is not a declared or inherited " +
