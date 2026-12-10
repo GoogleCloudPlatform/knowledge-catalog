@@ -14,6 +14,9 @@ import * as path from 'node:path';
 
 import pkg from '../../package.json';
 import lock from '../../package-lock.json';
+import {pinOssie03, withOssie03} from '../libts/ossie03';
+
+pinOssie03('0');
 
 const ROOT = path.resolve(__dirname, '..', '..');
 const DIST_DIR = path.join(ROOT, 'dist');
@@ -256,5 +259,13 @@ describe('semantic tarball build (npm run pack:semantic)', () => {
     expect(importRes.code).toBe(0);
     expect(fs.existsSync(importOut)).toBe(true);
     expect(fs.readFileSync(importOut, 'utf8')).toContain('semantic_model:');
+
+    // The bundled CLI reads the 0.3 flag.
+    const flagged = withOssie03(
+        '1',
+        () => runInstalled(
+            'import', sqlFixture, '--flavor', 'ossie', '--out', importOut));
+    expect(flagged.code).toBe(1);
+    expect(flagged.stderr).toContain("unknown version '0.2.0.dev0'");
   }, 180000);
 });

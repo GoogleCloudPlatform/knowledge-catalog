@@ -39,6 +39,8 @@
     "test:tool": "npx bun test ./tests/tool/",
     "test:gcp": "npx bun test ./tests/libts/gcp/",
     "test": "npm run test:libts && npm run test:gcp && npm run test:semantic && npm run test:tool",
+    "test:ossie03-off": "KCMD_OSSIE_0_3=0 npm test && KCMD_OSSIE_0_3=0 npm run test:semantic-pkg",
+    "test:ossie03-on": "KCMD_OSSIE_0_3=1 npm test && KCMD_OSSIE_0_3=1 npm run test:semantic-pkg",
     "x:mcp": "npx @modelcontextprotocol/inspector dist/kcmd mcp"
   },
   "keywords": [],
