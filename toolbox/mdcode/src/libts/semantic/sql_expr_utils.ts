@@ -248,7 +248,7 @@ export function standInQualified(
 // this gives when it gives one, and a BigQuery push rejects a metric it gives
 // several or none for (see validate.ts).
 export function measureEntities(
-    expression: string, entityNames: ReadonlyArray<string>,
+    expression: string, entityNames: DeclaredNames,
     entity?: string): string[] {
   const read = qualifiersIn(expression, entityNames, 'BIGQUERY');
   const reached = [...new Set(read?.at.map(a => a.name) ?? [])];

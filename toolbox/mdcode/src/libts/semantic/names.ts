@@ -100,46 +100,38 @@ export function lowerAscii(text: string): string {
   return text.replace(/[A-Z]/g, c => c.toLowerCase());
 }
 
-// Names a model declares, such as its entity names or the field names of one
-// entity. declaredName searches a list of four names or fewer directly. It
-// reads a longer list, or a set, into a lookup the first time it meets it,
-// and again whenever its size has changed. A change in place that keeps the
-// size is not supported.
-export type DeclaredNames = ReadonlySet<string>|ReadonlyArray<string>;
+// The names a model declares in one namespace, such as its entity names or
+// the field names of one entity, read once so that declaredName finds a name
+// in constant time. It holds its own copy, so a later change to the names it
+// was built from does not reach it: build it where the names are read, and
+// again after they change.
+export class NameLookup {
+  private readonly exact: ReadonlySet<string>;
+  // Each name by its spelling in ASCII lower case. Of two names equal ignoring
+  // case, the first is kept.
+  readonly byLower: ReadonlyMap<string, string>;
 
-// A collection of declared names, read for lookup.
-interface NameLookup {
-  // The collection's size when it was read.
-  size: number;
-  exact: ReadonlySet<string>;
-  // Each name by its spelling in ASCII lower case.
-  byLower: ReadonlyMap<string, string>;
-}
-
-const LOOKUPS = new WeakMap<DeclaredNames, NameLookup>();
-
-// A list this short is searched name by name. A longer one is read into a
-// lookup once.
-const SHORT_LIST = 4;
-
-// The lookup of `declared`. A collection whose size has changed is read again.
-function lookupOf(declared: DeclaredNames): NameLookup {
-  const size = 'size' in declared ? declared.size : declared.length;
-  const known = LOOKUPS.get(declared);
-  if (known?.size === size) return known;
-  const byLower = new Map<string, string>();
-  for (const name of declared) {
-    const lower = lowerAscii(name);
-    if (!byLower.has(lower)) byLower.set(lower, name);
+  constructor(names: Iterable<string>) {
+    const exact = new Set<string>();
+    const byLower = new Map<string, string>();
+    for (const name of names) {
+      exact.add(name);
+      const lower = lowerAscii(name);
+      if (!byLower.has(lower)) byLower.set(lower, name);
+    }
+    this.exact = exact;
+    this.byLower = byLower;
   }
-  const lookup: NameLookup = {
-    size,
-    exact: 'has' in declared ? declared : new Set(declared),
-    byLower,
-  };
-  LOOKUPS.set(declared, lookup);
-  return lookup;
+
+  // Whether `name` is one of the names, in its own case.
+  has(name: string): boolean {
+    return this.exact.has(name);
+  }
 }
+
+// Names a model declares, for declaredName: a lookup, or a list searched name
+// by name, which suits a short list such as one entity's name.
+export type DeclaredNames = NameLookup|ReadonlyArray<string>;
 
 // The name in `declared` that `written` names, or undefined when it names
 // none. `written` is a name as an expression writes it, such as `ORDERS` in
@@ -150,30 +142,14 @@ function lookupOf(declared: DeclaredNames): NameLookup {
 export function declaredName(
     written: string, quoted: boolean|undefined,
     declared: DeclaredNames): string|undefined {
-  if (Array.isArray(declared) && declared.length <= SHORT_LIST) {
-    if (declared.includes(written)) return written;
-    if (quoted) return undefined;
-    const lower = lowerAscii(written);
-    return declared.find(name => lowerAscii(name) === lower);
+  if (declared instanceof NameLookup) {
+    if (declared.has(written)) return written;
+    return quoted ? undefined : declared.byLower.get(lowerAscii(written));
   }
-  const {exact, byLower} = lookupOf(declared);
-  if (exact.has(written)) return written;
-  return quoted ? undefined : byLower.get(lowerAscii(written));
-}
-
-const NAMES =
-    new WeakMap<ReadonlyArray<{name: string}>, ReadonlyArray<string>>();
-
-// The names of `items`, such as an entity's fields, listed once for each list.
-// A list whose length changes is listed again, as when a field is appended. A
-// change in place that keeps its length is not supported.
-export function namesOf(items: ReadonlyArray<{name: string}>):
-    ReadonlyArray<string> {
-  const known = NAMES.get(items);
-  if (known?.length === items.length) return known;
-  const names = items.map(item => item.name);
-  NAMES.set(items, names);
-  return names;
+  if (declared.includes(written)) return written;
+  if (quoted) return undefined;
+  const lower = lowerAscii(written);
+  return declared.find(name => lowerAscii(name) === lower);
 }
 
 // A column a message names: its qualifier, if any, its name, whether quotes

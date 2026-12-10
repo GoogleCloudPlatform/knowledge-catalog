@@ -377,7 +377,7 @@ describe('entitiesReached', () => {
   test('returns declared entities referenced in order without duplicates', () => {
     const cols = columnReferences(
         'orders.amount + customer.id + orders.tax + other.x', 'BIGQUERY')!;
-    expect(entitiesReached(cols, new Set(['orders', 'customer'])))
+    expect(entitiesReached(cols, ['orders', 'customer']))
         .toEqual(['orders', 'customer']);
   });
 });

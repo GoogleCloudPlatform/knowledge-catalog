@@ -30,7 +30,7 @@
 import {queryProblem, selfReferences} from './expression_checks';
 import {Action, coversKey, Entity, expressionForDialect, Field, FIELD_BINDING_KEYS, isFieldBound, Metric, ProfileEntityBinding, ProfileRelationshipBinding, ProfileSpec, Relationship, SemanticModel, SqlDialect} from './ir';
 import {cloudSqlTableOf, COMMA_ADVICE, databaseOf, DEFAULT_DIALECT, DIALECT_OF_ENTRY_TYPE, DIALECT_OF_FQN_PREFIX, dialectLookupKey, entitiesWord, entityAndMetricWarnings, entityWord, expressionDocOf, flavorOf, googleBlockProfiles, inferMetricEntities, inheritedNoSqlProblems, joinLengthMessage, listed, LoadOptions, loadSemanticModels, ModelDocument, modelDocumentError, modelFileKeysAt, noSqlReason, parseExecutor, parseFieldBinding, parseFieldExpression, parseSource, readFieldExpression, SemanticModelError, spannerDatabaseOf, thirdPartyEntryOf, writtenSource} from './loader';
-import {DeclaredNames, declaredName, qualifierCaseError} from './names';
+import {DeclaredNames, declaredName, NameLookup, qualifierCaseError} from './names';
 import {declaredConceptFields, InheritanceError, resolveInheritance} from './resolve_inheritance';
 import {columnReferences, columnsForSource, columnsWithoutDialect, entitiesReached, fieldsReadOn, holdsSubquery, isColumnName, selfReferenceMessage} from './sql_expr_utils';
 import {SqlColumn} from './sql_parser';
@@ -376,7 +376,7 @@ function ancestorsOf(
 // column names one of those fields as fieldsReadOn reads it.
 function firstUnboundReferenced(
     columns: SqlColumn[], unbound: Set<string>,
-    declared: ReadonlyMap<string, ReadonlySet<string>>): string|null {
+    declared: ReadonlyMap<string, NameLookup>): string|null {
   for (const key of unbound) {
     const dot = key.indexOf('.');
     const entity = key.slice(0, dot);
@@ -389,16 +389,15 @@ function firstUnboundReferenced(
 }
 
 // The names of the fields each entity of `model` declares or inherits, by
-// entity. A field a profile excludes is still declared. A `fields_exclude`
-// entry that names no field is not. This decides whether a name a profile
-// writes in `fields` or `fields_exclude` is a field of its entity, even for an
-// entity whose own hierarchy does not resolve.
-function declaredFieldNames(model: SemanticModel):
-    Map<string, ReadonlySet<string>> {
+// entity, each read into a lookup. A field a profile excludes is still
+// declared. A `fields_exclude` entry that names no field is not. This decides
+// whether a name a profile writes in `fields` or `fields_exclude` is a field
+// of its entity, even for an entity whose own hierarchy does not resolve.
+function declaredFieldNames(model: SemanticModel): Map<string, NameLookup> {
   const byName = new Map((model.entities ?? []).map(e => [e.name, e]));
   return new Map([...byName.values()].map(e => [
     e.name,
-    new Set([
+    new NameLookup([
       ...(e.fields ?? []).map(f => f.name),
       ...inheritedNamesOf(model, e.name, byName),
     ]),

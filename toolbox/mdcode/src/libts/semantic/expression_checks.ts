@@ -2,7 +2,7 @@
 
 import {Entity, expressionForDialect, Field, Metric, SemanticModel} from './ir';
 import {entitiesWord, entityWord, flavorOf, googleVersionOf, inheritedNoSqlProblems, messageVersion, noSqlProblemOf, noSqlReason, writtenSource} from './loader';
-import {declaredName, qualifierCaseError} from './names';
+import {declaredName, NameLookup, qualifierCaseError} from './names';
 import {declaredConceptFields, resolveInheritance} from './resolve_inheritance';
 import {boundDeclaration, DialectLoad, expressionSources, fieldsOnTables, firstEntityPerDatabase, noTextFor, possibleDialects, sourcesDialect, textsFor} from './resolve_profiles';
 import {columnsForSource, columnsWithoutDialect, entitiesReached, fieldsNamed, fieldsReadOn, holdsSubquery, measureEntities, selfReferenceMessage} from './sql_expr_utils';
@@ -125,6 +125,11 @@ export function expressionProblems(
     return errors;
   }
   const entityNames = [...fieldsByEntity.keys()];
+  // The names each reference is matched against (see declaredName), read once
+  // for the run: the entity names, and the field names of each entity.
+  const entityLookup = new NameLookup(entityNames);
+  const fieldLookups = new Map(
+      [...fieldsByEntity].map(([e, names]) => [e, new NameLookup(names)]));
   const sourcesRead = sourcesDialect(model);
   const dialectless = sourcesRead === null && !!load.readWithoutDialect;
   const impliedDialect = dialectless ? undefined : sourcesRead;
@@ -171,7 +176,7 @@ export function expressionProblems(
 
   for (const entity of model.entities ?? []) {
     const others = entityNames.filter(n => n !== entity.name);
-    const knownFields = fieldsByEntity.get(entity.name)!;
+    const knownFields = fieldLookups.get(entity.name)!;
     for (const field of entity.fields ?? []) {
       const item = {entity: entity.name, field: field.name};
       // A text with no SQL has nothing to read, so it gets no warning.
@@ -201,7 +206,7 @@ export function expressionProblems(
                 document})`, queried, word) + '.'});
       }
       for (const other of others) {
-        const refs = fieldsReadOn(allColumns, other, fieldsByEntity.get(other));
+        const refs = fieldsReadOn(allColumns, other, fieldLookups.get(other));
         if (refs.length) {
           errors.push({item, problem:
               `field '${entity.name}.${field.name}' in model '${
@@ -216,7 +221,7 @@ export function expressionProblems(
       const where = `field '${entity.name}.${field.name}' in model '${
           model.name}' (${document})`;
       errors.push(...[...new Set(allColumns.flatMap(
-          c => qualifierCaseError(where, c, entityNames, word) ?? []))]
+          c => qualifierCaseError(where, c, entityLookup, word) ?? []))]
           .map(problem => ({item, problem})));
       if (!fieldsPruned) {
         for (const ref of fieldsReadOn(allColumns, entity.name, knownFields)) {
@@ -249,7 +254,7 @@ export function expressionProblems(
 
   const entityOfMetric =
       new Map((model.metrics ?? []).map(m => [m.name, m.entity]));
-  const metricNames = [...entityOfMetric.keys()];
+  const metricNames = new NameLookup(entityOfMetric.keys());
   for (const metric of model.metrics ?? []) {
     const item = {metric: metric.name};
     const authored = metric.authoredEntity;
@@ -269,7 +274,7 @@ export function expressionProblems(
       if (on === undefined ?
               anchor !== undefined &&
                   declaredName(
-                      written, quoted, fieldsByEntity.get(anchor) ?? []) !==
+                      written, quoted, fieldLookups.get(anchor) ?? []) !==
                       undefined :
               entityOfMetric.get(name) !== on) {
         return false;
@@ -315,7 +320,7 @@ export function expressionProblems(
           queried, word, true) + '.'});
     }
 
-    const reached = entitiesReached(allColumns, entityNames);
+    const reached = entitiesReached(allColumns, entityLookup);
 
     const collision = metricFieldCollisionError(
         metric, anchor, fieldsByEntity, model, document);
@@ -365,7 +370,7 @@ export function expressionProblems(
 
     if (!fieldsPruned) {
       for (const entityName of reached) {
-        const knownFields = fieldsByEntity.get(entityName)!;
+        const knownFields = fieldLookups.get(entityName)!;
         for (const ref of fieldsReadOn(allColumns, entityName, knownFields)) {
           if (knownFields.has(ref)) continue;
           // Each way the text quotes the name where it names no field. A
@@ -400,7 +405,7 @@ export function expressionProblems(
     const said = new Set<string>();
     for (const col of allColumns) {
       if (col.qualifier !== undefined &&
-          (declaredName(col.qualifier, col.quotedQualifier, entityNames) !==
+          (declaredName(col.qualifier, col.quotedQualifier, entityLookup) !==
                undefined ||
            col.qualifier === anchor)) {
         continue;
@@ -415,7 +420,7 @@ export function expressionProblems(
                undefined :
                `${where}: '${token}' must be written as '${word}.field'; ` +
                    `a metric reads fields, never columns.`) :
-          qualifierCaseError(where, col, entityNames, word) ??
+          qualifierCaseError(where, col, entityLookup, word) ??
               `${where}: '${token}' has qualifier '${col.qualifier}', which ` +
                   `is not a declared ${word} in model '${model.name}'; ` +
                   `write '${word}.field' starting with a declared ${word}.`;
@@ -573,7 +578,7 @@ function selfReferenceCycles(
   // A field the entity excludes is left off its table.
   const fields = (entity.fields ?? [])
                      .filter(f => !entity.excludedFields?.includes(f.name));
-  const names = new Set(fields.map(f => f.name));
+  const names = new NameLookup(fields.map(f => f.name));
   // The dialects read, each on its own: those of the texts textsFor gives.
   const dialects = new Set(
       fields.flatMap(f => textsFor(f, impliedDialect).map(t => t.dialect)));
@@ -719,7 +724,7 @@ export function placementProblems(
     alreadyFlagged: ReadonlySet<string>,
     hint: (metric: Metric) => string = () => ''): ExpressionProblem[] {
   const problems: ExpressionProblem[] = [];
-  const entityNames = (model.entities ?? []).map(e => e.name);
+  const entityNames = new NameLookup((model.entities ?? []).map(e => e.name));
   const word = entityWord(model);
   for (const metric of model.metrics ?? []) {
     if (alreadyFlagged.has(metric.name)) continue;

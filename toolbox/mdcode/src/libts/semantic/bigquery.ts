@@ -23,7 +23,7 @@
 import {generateGraphDdl, GenerateResult, GraphEngine, MetricPlacementInput, nodeKey, physicalColumn, PlacedMetrics} from './graph_ddl';
 import {AiContext, Entity, expressionForDialect, Field, isTimeDimension, Metric, SemanticModel,} from './ir';
 import {entitiesWord, listed} from './loader';
-import {declaredName, namesOf} from './names';
+import {declaredName} from './names';
 import {columnReferences, measureAggregates, measureEntities, replacedAggregates, requalified, sqlWithoutComments, standInQualified, withoutQualifier} from './sql_expr_utils';
 import {isSimpleIdentifier, quoteColumnIfReserved, quoteIfReserved} from './sql_identifiers';
 import {soleColumn} from './sql_parser';
@@ -431,7 +431,7 @@ function readOperand(
       (column.qualifier === undefined ||
        column.qualifier.toLowerCase() === stand);
   const name = own ?
-      declaredName(column.name, column.quotedName, namesOf(entity.fields)) :
+      declaredName(column.name, column.quotedName, input.fieldNames(entity)) :
       undefined;
   const field =
       name === undefined ? undefined : entity.fields.find(f => f.name === name);

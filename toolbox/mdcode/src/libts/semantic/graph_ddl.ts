@@ -25,7 +25,7 @@
 
 import {AiContext, Association, Entity, Field, isFieldBound, Metric, Relationship, SemanticModel, SqlDialect,} from './ir';
 import {entityWord} from './loader';
-import {namesOf} from './names';
+import {NameLookup} from './names';
 import {resolveInheritance} from './resolve_inheritance';
 import {fieldsNamed, isColumnName, selfReferenceMessage, withSiblingsSpliced} from './sql_expr_utils';
 import {quoteColumnIfReserved, quoteIdentifier, quoteIfReserved} from './sql_identifiers';
@@ -86,6 +86,9 @@ export interface MetricPlacementInput {
   // `<entity>.` qualifier. When a field it names has no SQL, `reads` is as for
   // renderedFieldSql.
   localSql(entity: Entity, sql: string): {sql: string}|{reads: string};
+  // The names of `entity`'s fields, read into a lookup once for the
+  // generation.
+  fieldNames(entity: Entity): NameLookup;
 }
 
 // The properties an engine's measure placement adds to one node table after
@@ -214,6 +217,10 @@ export function generateGraphDdl(
   });
 
   const entityByName = new Map(entities.map(e => [e.name, e]));
+  // Each entity with its field names read once for the generation. The
+  // generation renders its own copy of the model (see resolveInheritance) and
+  // changes no field list.
+  const owners = new Map(entities.map(e => [e.name, fieldOwner(e)]));
 
   // The ancestors some node table carries as labels. An abstract entity or a
   // parent that none of them carries produces no graph element at all, so warn
@@ -293,16 +300,18 @@ export function generateGraphDdl(
         skipped,
         parents: parentNames,
         word,
-        renderedFieldSql: (entity, field) =>
-            readOf(entity, fieldSql(field, entity, engine), [field.name]),
+        renderedFieldSql: (entity, field) => readOf(
+            entity, fieldSql(field, owners.get(entity.name)!, engine),
+            [field.name]),
         localSql: (entity, sql) => readOf(
             entity,
             siblingsRead(
-                sql, entity,
+                sql, owners.get(entity.name)!,
                 name => fieldSql(
-                    entity.fields.find(f => f.name === name)!, entity,
-                    engine)),
+                    entity.fields.find(f => f.name === name)!,
+                    owners.get(entity.name)!, engine)),
             []),
+        fieldNames: entity => owners.get(entity.name)!.names,
       },
       warnings);
 
@@ -326,13 +335,14 @@ export function generateGraphDdl(
                 field => leaves.every(
                     leaf => leaf.fields.some(
                         f => f.name === field &&
-                            'sql' in fieldSql(f, leaf, engine)))));
+                            'sql' in fieldSql(
+                                f, owners.get(leaf.name)!, engine)))));
   }
 
   const elements: GraphElement[] = [];
   const nodeTables = validEntities.map(
       entity => renderNodeTable(
-          entity,
+          entity, owners.get(entity.name)!,
           measurePropertiesByEntity.get(entity.name) ??
               {operands: [], measures: []},
           ancestorProperties, engine, warnings, elements));
@@ -392,9 +402,10 @@ function declaredOrInherited(
 }
 
 
-// Renders an entity's node table, and adds its record to `elements`.
+// Renders an entity's node table, and adds its record to `elements`. `owner`
+// is the entity with its field names read (see fieldOwner).
 function renderNodeTable(
-    entity: Entity, placed: PlacedMetrics,
+    entity: Entity, owner: FieldOwner, placed: PlacedMetrics,
     ancestorProperties: Map<string, string[]>, engine: GraphEngine,
     warnings: string[], elements: GraphElement[]): string {
   const table =
@@ -415,12 +426,12 @@ function renderNodeTable(
   // that names a sibling the engine has no SQL for has none either, so it is
   // skipped with a warning naming that sibling.
   const boundFields = entity.fields.filter(f => {
-    const sql = fieldSql(f, entity, engine);
+    const sql = fieldSql(f, owner, engine);
     if ('sql' in sql) return true;
     warnings.push(
         'through' in sql ?
             `entity '${entity.name}': field '${f.name}' reads ${
-                missingSibling(sql.through, entity, engine)}; omitted from ` +
+                missingSibling(sql.through, owner, engine)}; omitted from ` +
                 `the node table` :
             isFieldBound(f) ?
             `entity '${entity.name}': field '${f.name}' has no '${
@@ -437,7 +448,7 @@ function renderNodeTable(
   // carries the binding of the nearest ancestor that gives one, which
   // resolveInheritance localized to this table.
   const rendered = new Map(
-      boundFields.map(f => [f.name, renderFieldProperty(f, entity, engine)]));
+      boundFields.map(f => [f.name, renderFieldProperty(f, owner, engine)]));
   const properties =
       [...rendered.values(), ...placed.operands, ...placed.measures];
 
@@ -478,7 +489,7 @@ function renderNodeTable(
     table,
     key,
     references: [],
-    properties: boundFields.map(f => propertyOf(f, entity, engine)),
+    properties: boundFields.map(f => propertyOf(f, owner, engine)),
     measures: placed.measures,
   });
   return lines.join('\n');
@@ -495,7 +506,21 @@ function propertiesClause(properties: string[]): string {
 
 // The fields a field expression may name as `<name>.<field>`: an entity's,
 // or a relationship's association table's under the relationship's name.
-type FieldOwner = Pick<Entity, 'name'|'fields'>;
+// `names` holds their names, read once for the generation.
+interface FieldOwner {
+  name: string;
+  fields: Field[];
+  names: NameLookup;
+}
+
+// `owner`'s name and fields, with their names read into a lookup.
+function fieldOwner(owner: Pick<Entity, 'name'|'fields'>): FieldOwner {
+  return {
+    name: owner.name,
+    fields: owner.fields,
+    names: new NameLookup(owner.fields.map(f => f.name)),
+  };
+}
 
 // What a field renders from on one engine: its SQL, local to its table; or
 // `noSql` when the engine has no SQL for it; or, when it names a sibling the
@@ -536,11 +561,7 @@ function fieldSql(
 function siblingsRead(
     expr: string, owner: FieldOwner,
     read: (name: string) => FieldSql): {sql: string}|{through: string[]} {
-  // Each generation renders its own copy of the model (see
-  // resolveInheritance). It changes no field list, so namesOf lists each one
-  // once.
-  const named =
-      new Set(fieldsNamed(expr, owner.name, namesOf(owner.fields)) ?? []);
+  const named = new Set(fieldsNamed(expr, owner.name, owner.names) ?? []);
   const replacements = new Map<string, string>();
   for (const name of named) {
     const sibling = read(name);
@@ -569,7 +590,8 @@ function parenthesized(sql: string): string {
 // What a warning says a field reads when it names a sibling the engine has no
 // SQL for: each sibling on `through`, and what the last one lacks.
 function missingSibling(
-    through: string[], owner: FieldOwner, engine: GraphEngine): string {
+    through: string[], owner: Pick<FieldOwner, 'fields'>,
+    engine: GraphEngine): string {
   const last = owner.fields.find(f => f.name === through[through.length - 1]);
   const lacks = last && isFieldBound(last) ?
       `has no '${engine.dialect}' or 'ANSI_SQL' expression` :
@@ -800,7 +822,7 @@ function renderAssociationEdge(
 
   // The junction's own non-key fields are the edge's properties. They name
   // each other under the relationship's name.
-  const owner: FieldOwner = {name: rel.name, fields: assoc.fields ?? []};
+  const owner = fieldOwner({name: rel.name, fields: assoc.fields ?? []});
   const listed =
       owner.fields
           .filter(f => {

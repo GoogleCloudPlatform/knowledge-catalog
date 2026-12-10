@@ -2,7 +2,7 @@
 
 import {describe, expect, test} from 'bun:test';
 
-import {declaredName, MAX_ENTRY_DESCRIPTION, NameKind, nameProblem, namesOf, qualifierCaseError} from '../../../src/libts/semantic/names';
+import {declaredName, MAX_ENTRY_DESCRIPTION, NameKind, NameLookup, nameProblem, qualifierCaseError} from '../../../src/libts/semantic/names';
 
 const KINDS: NameKind[] =
     ['model', 'profile', 'deployment', 'entity', 'metric', 'relationship', 'field'];
@@ -72,25 +72,24 @@ describe('nameProblem', () => {
 });
 
 describe('declaredName', () => {
-  // A short list is searched name by name, and a longer one through a lookup.
-  test.each([['a short', ['key']], ['a long', ['a', 'b', 'c', 'd', 'key']]])(
-      'in %s list, a bare name matches in any ASCII case and a quoted one exactly', (_, names) => {
+  // A list is searched name by name, and a lookup holds a copy of its names.
+  test.each([['a list', ['key']], ['a lookup', new NameLookup(['a', 'key'])]])(
+      'in %s, a bare name matches in any ASCII case and a quoted one exactly', (_, names) => {
         expect(['key', 'KEY', '\u212Aey'].map(w => declaredName(w, false, names)))
             .toEqual(['key', 'key', undefined]);
         expect(['key', 'KEY'].map(w => declaredName(w, true, names)))
             .toEqual(['key', undefined]);
       });
 
-  test('a list that grows is read again, and of two names equal ignoring case the first matches', () => {
+  test('a list renamed in place is read as it is now, and of two names equal ignoring case the first matches', () => {
     const names = ['a', 'b', 'c', 'd', 'e'];
-    expect(declaredName('F', false, names)).toBeUndefined();
-    names.push('f');
+    expect(declaredName('E', false, names)).toBe('e');
+    names[4] = 'f';
+    expect(declaredName('E', false, names)).toBeUndefined();
     expect(declaredName('F', false, names)).toBe('f');
-    const fields = [{name: 'a'}];
-    expect(namesOf(fields)).toEqual(['a']);
-    fields.push({name: 'b'});
-    expect(namesOf(fields)).toEqual(['a', 'b']);
-    expect(declaredName('KEY', false, ['a', 'b', 'c', 'Key', 'key'])).toBe('Key');
+    for (const declared of [['Key', 'key'], new NameLookup(['Key', 'key'])]) {
+      expect(declaredName('KEY', false, declared)).toBe('Key');
+    }
   });
 });
 
