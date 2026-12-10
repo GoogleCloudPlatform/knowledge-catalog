@@ -2,7 +2,7 @@
 
 import {describe, expect, test} from 'bun:test';
 
-import {MAX_ENTRY_DESCRIPTION, NameKind, nameProblem} from '../../../src/libts/semantic/names';
+import {declaredName, MAX_ENTRY_DESCRIPTION, NameKind, nameProblem} from '../../../src/libts/semantic/names';
 
 const KINDS: NameKind[] =
     ['model', 'profile', 'deployment', 'entity', 'metric', 'relationship', 'field'];
@@ -69,4 +69,15 @@ describe('nameProblem', () => {
   test('a catalog entry description holds 2,000 characters', () => {
     expect(MAX_ENTRY_DESCRIPTION).toBe(2000);
   });
+});
+
+describe('declaredName', () => {
+  // A short list is searched name by name, and a longer one through a lookup.
+  test.each([['a short', ['key']], ['a long', ['a', 'b', 'c', 'd', 'key']]])(
+      'in %s list, a bare name matches in any ASCII case and a quoted one exactly', (_, names) => {
+        expect(['key', 'KEY', '\u212Aey'].map(w => declaredName(w, false, names)))
+            .toEqual(['key', 'key', undefined]);
+        expect(['key', 'KEY'].map(w => declaredName(w, true, names)))
+            .toEqual(['key', undefined]);
+      });
 });

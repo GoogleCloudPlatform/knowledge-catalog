@@ -15,7 +15,7 @@
 //
 
 import {Field, fieldBinding, OSSIE_SQL} from './ir';
-import {declaredName} from './names';
+import {DeclaredNames, declaredName} from './names';
 import {OSSIE_RESERVED} from './ossie_parser';
 import {isSimpleIdentifier, quoteIfReserved} from './sql_identifiers';
 import {SqlColumn, sqlColumns, sqlExpressionTree, SqlToken, sqlTokens, withoutComments} from './sql_parser';
@@ -31,17 +31,16 @@ function graphReading(dialect?: string): string {
 // tokens and the name of `names` it names, in the order written. A qualifier
 // names a name bare in any letter case, or quoted as the dialect quotes an
 // identifier in the name's own case (see declaredName). One after a dot is not
-// a qualifier, so the second `orders` in the struct path
-// `orders.orders.id` is not one. The SQL parser decides which candidates are
-// qualifiers, so a string literal, a comment or a function namespace such as
-// `NET.` in `NET.HOST(orders.url)` holds none. The parser reads each
-// candidate as a placeholder name, so one it reserves as a keyword, such as
-// `Date` in `Date.days`, still reads as a qualifier. When the parser cannot
-// read the text even so, every candidate is taken as a qualifier. Undefined
-// when the engine cannot tokenize the text.
+// a qualifier, so the second `orders` in the struct path `orders.orders.id`
+// is not one. The SQL parser decides which candidates are qualifiers, so a
+// string literal, a comment or a function namespace such as `NET.` in
+// `NET.HOST(orders.url)` holds none. The parser reads each candidate as a
+// placeholder name, so one it reserves as a keyword, such as `Date` in
+// `Date.days`, still reads as a qualifier. When the parser cannot read the
+// text even so, every candidate written exactly as its name is taken as a
+// qualifier. Undefined when the engine cannot tokenize the text.
 function qualifiersIn(
-    expression: string, names: ReadonlySet<string>|ReadonlyArray<string>,
-    dialect: string):
+    expression: string, names: DeclaredNames, dialect: string):
     {tokens: SqlToken[]; at: Array<{i: number; name: string}>}|undefined {
   const tokens = sqlTokens(expression, dialect);
   if (!tokens) return undefined;
@@ -71,8 +70,10 @@ function qualifiersIn(
   });
   text += chars.slice(end).join('');
   const columns = columnReferences(text, dialect);
-  const at = !columns ? candidates : candidates.filter(
-      (_, k) => columns.some(c => c.qualifier?.toLowerCase() === stem + k));
+  const at = columns ?
+      candidates.filter(
+          (_, k) => columns.some(c => c.qualifier?.toLowerCase() === stem + k)) :
+      candidates.filter(({i, name}) => tokens[i].text === name);
   return {tokens, at};
 }
 
@@ -118,6 +119,7 @@ function spliced(
   if (!read?.at.length) return expression;
   const {tokens, at} = read;
   const chars = Array.from(expression);
+  const keys = [...replacements.keys()];
   let out = '';
   let end = 0;
   for (const {i} of at) {
@@ -125,7 +127,7 @@ function spliced(
     const column = tokens[i + 2];
     const field = column && declaredName(
         nameOf(column, chars), column.token_type === 'QUOTED_IDENTIFIER',
-        replacements.keys());
+        keys);
     const replacement =
         field === undefined ? undefined : replacements.get(field);
     if (replacement !== undefined) {
@@ -143,12 +145,12 @@ function spliced(
 // writes before a column (see qualifiersIn), as declared, in the order
 // written. A column names a field bare in any letter case, or quoted in the
 // field's own case (see declaredName), so with fields `a` and `b`,
-// ``orders.A + `orders`.`b`.c + orders.d`` gives `a` and `b`. The text is read in `dialect`, as withoutQualifier reads it, so a
-// qualifier the parser reserves, such as `Date` in `Date.days`, gives its
-// field too. `fields` is read once for each such column, and not at all for
-// a text that names none. Undefined when the engine cannot tokenize the text.
+// ``orders.A + `orders`.`b`.c + orders.d`` gives `a` and `b`. The text is
+// read in `dialect`, as withoutQualifier reads it, so a qualifier the parser
+// reserves, such as `Date` in `Date.days`, gives its field too. Undefined
+// when the engine cannot tokenize the text.
 export function fieldsNamed(
-    expression: string, owner: string, fields: Iterable<string>,
+    expression: string, owner: string, fields: DeclaredNames,
     dialect?: string): string[]|undefined {
   const read = qualifiersIn(expression, [owner], graphReading(dialect));
   if (!read) return undefined;
@@ -363,8 +365,7 @@ export function columnsWithoutDialect(
 // an entity bare in any letter case, or quoted in the entity's own case (see
 // declaredName).
 export function entitiesReached(
-    columns: ReadonlyArray<SqlColumn>,
-    entityNames: ReadonlySet<string>|ReadonlyArray<string>): string[] {
+    columns: ReadonlyArray<SqlColumn>, entityNames: DeclaredNames): string[] {
   const reached: string[] = [];
   for (const c of columns) {
     const entity = c.qualifier === undefined ?
@@ -382,7 +383,7 @@ export function entitiesReached(
 // of them, and as written otherwise.
 export function fieldsReadOn(
     columns: ReadonlyArray<SqlColumn>, entityName: string,
-    fields: ReadonlySet<string>|ReadonlyArray<string> = []): string[] {
+    fields: DeclaredNames = []): string[] {
   const read: string[] = [];
   for (const c of columns) {
     if (c.qualifier === undefined ||

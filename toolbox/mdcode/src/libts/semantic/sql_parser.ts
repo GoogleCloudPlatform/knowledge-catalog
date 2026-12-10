@@ -152,25 +152,59 @@ const PARSER_DIALECTS: Record<string, string> = {
 // A column an expression reads: its name, and the qualifier written before it,
 // if any, each without its quotes. `quotedQualifier` and `quotedName` are set
 // when the text writes that part in quotes, as `` `orders`.amount `` writes
-// the qualifier.
+// the qualifier. `written` is the reference as the text writes it, quotes
+// included. It is set when the qualifier is quoted.
 export interface SqlColumn {
   qualifier?: string;
   name: string;
   quotedQualifier?: true;
   quotedName?: true;
+  written?: string;
+}
+
+// A part of a reference: its name, whether quotes wrap it, and the part as
+// written, quotes included, when known.
+interface ReferencePart {
+  name: string;
+  quoted?: boolean;
+  written?: string;
 }
 
 // The column a reference whose parts are `qualifier`, if any, and `name`
-// reads, each part with its name and whether quotes wrap it.
+// reads.
 function columnOf(
-    qualifier: {name: string; quoted?: boolean}|undefined,
-    name: {name: string; quoted?: boolean}): SqlColumn {
+    qualifier: ReferencePart|undefined, name: ReferencePart): SqlColumn {
+  const written = qualifier?.quoted && qualifier.written !== undefined ?
+      `${qualifier.written}.${name.written ?? name.name}` :
+      undefined;
   return {
     ...(qualifier ? {qualifier: qualifier.name} : {}),
     name: name.name,
     ...(qualifier?.quoted ? {quotedQualifier: true} : {}),
     ...(name.quoted ? {quotedName: true} : {}),
+    ...(written !== undefined ? {written} : {}),
   };
+}
+
+// `columns`, read from `expression` in `dialect`, with `written` set on each
+// one whose qualifier is quoted. Each quoted part is written as the text first
+// writes that name in quotes.
+function withWritten(
+    columns: SqlColumn[], expression: string, dialect: string): SqlColumn[] {
+  if (!columns.some(c => c.quotedQualifier)) return columns;
+  const chars = Array.from(expression);
+  const spelled = new Map<string, string>();
+  for (const t of sqlTokens(expression, dialect) ?? []) {
+    if (t.token_type === 'QUOTED_IDENTIFIER' && !spelled.has(t.text)) {
+      spelled.set(t.text, chars.slice(t.span.start, t.span.end).join(''));
+    }
+  }
+  const part = (name: string, quoted?: true) =>
+      quoted ? spelled.get(name) ?? name : name;
+  return columns.map(c => c.quotedQualifier ? {
+    ...c,
+    written: `${part(c.qualifier!, true)}.${part(c.name, c.quotedName)}`,
+  } : c);
 }
 
 // Every column `expression` reads, in the order written, or undefined when the
@@ -198,7 +232,7 @@ export function sqlColumns(expression: string, dialect: string): SqlColumn[]|
   const columns: SqlColumn[] = [];
   collectColumns(tree, columns, new Set(),
                  PARSER_DIALECTS[dialect.toUpperCase()] ?? 'generic');
-  return columns;
+  return withWritten(columns, expression, dialect);
 }
 
 // The column `expression` is, read in `dialect`, when it is one column and

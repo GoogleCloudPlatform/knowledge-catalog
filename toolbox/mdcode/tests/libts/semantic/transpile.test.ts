@@ -171,15 +171,15 @@ describe('transpileModel', () => {
         expect(rev.importedExpression).toBe('SUM(orders.amt)');
         expect(warnings.some(
                    w => w.includes(`metric 'rev'`) &&
-                       w.includes('quotes an entity qualifier in another')))
+                       w.includes("which differs in case from entity 'orders'")))
             .toBe(true);
         // A 0.2.0.dev0 model calls an entity a dataset.
         const vanilla = await transpileModel(
             {...baseModel(), version: '0.2.0.dev0'}, {transpiler});
         expect(vanilla.warnings).toContain(
-            "metric 'rev': transpiled 'SNOWFLAKE' -> 'BIGQUERY' but it " +
-            'quotes a dataset qualifier in another letter case, which names ' +
-            'no dataset ({} vs {orders}); left untranslated');
+            "metric 'rev': transpiled 'SNOWFLAKE' -> 'BIGQUERY' but " +
+            "'`Orders`.amt' quotes qualifier 'Orders', which differs in case " +
+            "from dataset 'orders'; left untranslated");
       });
 
   test(
@@ -193,10 +193,10 @@ describe('transpileModel', () => {
         });
         const texts = [
           'SUM(orders.amt)', 'SUM(Orders.amt)', 'SUM("Orders".amt)',
-          "TO_CHAR(orders.d, 'YYYY')",
+          'SUM(orders.amt) + SUM("Orders".tax)', "TO_CHAR(orders.d, 'YYYY')",
         ];
         expect(texts.map(e => translatesToBigQuery(node(e), ['orders'])))
-            .toEqual([true, true, false, false]);
+            .toEqual([true, true, false, false, false]);
       });
 
   test(

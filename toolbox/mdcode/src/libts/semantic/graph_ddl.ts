@@ -25,6 +25,7 @@
 
 import {AiContext, Association, Entity, Field, isFieldBound, Metric, Relationship, SemanticModel, SqlDialect,} from './ir';
 import {entityWord} from './loader';
+import {namesOf} from './names';
 import {resolveInheritance} from './resolve_inheritance';
 import {fieldsNamed, isColumnName, selfReferenceMessage, withSiblingsSpliced} from './sql_expr_utils';
 import {quoteColumnIfReserved, quoteIdentifier, quoteIfReserved} from './sql_identifiers';
@@ -535,7 +536,11 @@ function fieldSql(
 function siblingsRead(
     expr: string, owner: FieldOwner,
     read: (name: string) => FieldSql): {sql: string}|{through: string[]} {
-  const named = new Set(fieldsNamed(expr, owner.name, namesOf(owner)) ?? []);
+  // Each generation renders its own copy of the model (see
+  // resolveInheritance). It changes no field list, so namesOf lists each one
+  // once.
+  const named =
+      new Set(fieldsNamed(expr, owner.name, namesOf(owner.fields)) ?? []);
   const replacements = new Map<string, string>();
   for (const name of named) {
     const sibling = read(name);
@@ -546,21 +551,6 @@ function siblingsRead(
     replacements.set(name, parenthesized(quoteColumnIfReserved(sibling.sql)));
   }
   return {sql: withSiblingsSpliced(expr, owner.name, replacements)};
-}
-
-// The names in each field list the graph generators render, by the list. Each
-// generation renders its own copy of the model (see resolveInheritance) and
-// changes none of its field lists, so each list's names are listed once.
-const FIELD_NAMES = new WeakMap<readonly Field[], ReadonlySet<string>>();
-
-// The names of `owner`'s fields.
-function namesOf(owner: FieldOwner): ReadonlySet<string> {
-  let names = FIELD_NAMES.get(owner.fields);
-  if (!names) {
-    names = new Set(owner.fields.map(f => f.name));
-    FIELD_NAMES.set(owner.fields, names);
-  }
-  return names;
 }
 
 // `sql` in parentheses, unless it is a lone column, TRUE, FALSE or NULL, or

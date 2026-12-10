@@ -3264,6 +3264,35 @@ semantic_model:
     ]);
   });
 
+  // A reference names a declared field only, and an entry of fields_exclude
+  // is compared with that field's name exactly. A bare name reads a field of
+  // the metric's entity in any case. [the metric, the entry, whether the
+  // completeness check and pruning find the metric reaching the field]
+  test.each([
+    ['{name: total_tax, expression: SUM(orders.tax)}', 'TAX', false],
+    ['{name: total_tax, entity: orders, expression: SUM(TAX)}', 'tax', true],
+  ])('metric %s with %s excluded', (metric, entry, reaches) => {
+    const model = loadModels(`version: "0.2.0.dev0/google"
+semantic_model:
+  - name: shop
+    entities:
+      - name: orders
+        source: "${BQ('orders')}"
+        primary_key: [id]
+        fields: [{name: id, expression: id}, {name: tax, expression: t}]
+    metrics: [${metric}]
+`).models[0];
+    const errors = validateProfileCompleteness(model, {
+      name: 'p',
+      entities: [{name: 'orders', source: BQ('orders_p'), fieldsExclude: [entry]}],
+      relationships: [],
+    }).join('\n');
+    expect(errors.includes("metric 'total_tax' reaches")).toBe(reaches);
+    model.entities[0].excludedFields = [entry];
+    expect(pruneUnavailable(model, 'default').report.droppedMetrics.length)
+        .toBe(reaches ? 1 : 0);
+  });
+
   // For a binding with no dialect list, the text is the imported one when its
   // dialect is the profile's, as expressionForDialect selects it for the
   // generators.

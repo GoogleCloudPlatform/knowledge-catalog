@@ -100,8 +100,8 @@ export function declaredFields(model: SemanticModel): Map<string, Set<string>> {
 //        scalar expression over its own dataset. Rules 1 and 2 leave such a
 //        text out.
 //
-// A reference names an entity, and a field of it, as declaredName matches
-// them, so `Orders.AMOUNT` names field `amount` of entity `orders`.
+// Each name in a reference is matched with declaredName. For example,
+// `Orders.AMOUNT` names field `amount` of entity `orders`.
 //
 // With `load.readWithoutDialect`, an ANSI_SQL text of tables whose dialect no
 // lookup read is read as columnsWithoutDialect reads it in the dialects those
@@ -249,20 +249,28 @@ export function expressionProblems(
 
   const entityOfMetric =
       new Map((model.metrics ?? []).map(m => [m.name, m.entity]));
+  const metricNames = [...entityOfMetric.keys()];
   for (const metric of model.metrics ?? []) {
     const item = {metric: metric.name};
     const authored = metric.authoredEntity;
     const anchor = authored ?? metric.entity;
-    // Whether `name`, read where a field belongs, names another metric of
+    // Whether `written`, read where a field belongs, names another metric of
     // the model: qualified with `on`, that metric's entity, or unqualified
-    // and no field of this metric's entity, declared or inherited. A metric
-    // cannot read another metric, so each such metric gets one message,
-    // with no advice on how to name a field.
+    // and no field of this metric's entity, declared or inherited. A name
+    // names a metric or a field as declaredName matches it, and `quoted`
+    // says whether the text quotes it. A metric cannot read another metric,
+    // so each such metric gets one message, with no advice on how to name a
+    // field.
     const metricsRead = new Set<string>();
-    const readsMetric = (name: string, on?: string) => {
-      if (name === metric.name || !entityOfMetric.has(name)) return false;
+    const readsMetric =
+        (written: string, quoted: boolean|undefined, on?: string) => {
+      const name = declaredName(written, quoted, metricNames);
+      if (name === undefined || name === metric.name) return false;
       if (on === undefined ?
-              anchor !== undefined && fieldsByEntity.get(anchor)?.has(name) :
+              anchor !== undefined &&
+                  declaredName(
+                      written, quoted, fieldsByEntity.get(anchor) ?? []) !==
+                      undefined :
               entityOfMetric.get(name) !== on) {
         return false;
       }
@@ -359,7 +367,13 @@ export function expressionProblems(
       for (const entityName of reached) {
         const knownFields = fieldsByEntity.get(entityName)!;
         for (const ref of fieldsReadOn(allColumns, entityName, knownFields)) {
-          if (!knownFields.has(ref) && !readsMetric(ref, entityName)) {
+          if (knownFields.has(ref)) continue;
+          // Whether the text quotes the name, where it first writes it.
+          const quoted = allColumns.find(
+              c => c.name === ref && c.qualifier !== undefined &&
+                  declaredName(c.qualifier, c.quotedQualifier, [entityName]) !==
+                      undefined)?.quotedName;
+          if (!readsMetric(ref, quoted, entityName)) {
             errors.push({item, problem:
                 `metric '${metric.name}' in model '${model.name}' (${
                     document}): expression references '${entityName}.${
@@ -385,7 +399,7 @@ export function expressionProblems(
       if (seenUnqualified.has(token)) continue;
       seenUnqualified.add(token);
       if (col.qualifier === undefined) {
-        if (readsMetric(col.name)) continue;
+        if (readsMetric(col.name, col.quotedName)) continue;
         errors.push({item, problem:
             `metric '${metric.name}' in model '${model.name}' (${
                 document}): '${token}' must be written as ` +

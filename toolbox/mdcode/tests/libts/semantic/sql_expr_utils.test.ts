@@ -277,7 +277,7 @@ describe('columnReferences', () => {
   test('reads a dialect name in any case', () => {
     expect(columnReferences('SUM("orders"."amount")', 'snowflake'))
         .toEqual([{qualifier: 'orders', name: 'amount', quotedQualifier: true,
-                   quotedName: true}]);
+                   quotedName: true, written: '"orders"."amount"'}]);
   });
 
   test('matches a bare name in any case and a quoted one in its own case', () => {
@@ -303,7 +303,7 @@ describe('columnReferences', () => {
     // them.
     expect(columnReferences('SUM([orders].[amount])', 'SQLSERVER'))
         .toEqual([{qualifier: 'orders', name: 'amount', quotedQualifier: true,
-                   quotedName: true}]);
+                   quotedName: true, written: '[orders].[amount]'}]);
     expect(columnReferences('COUNT(DISTINCT orders.[customer id])', 'SQLSERVER'))
         .toEqual([{qualifier: 'orders', name: 'customer id', quotedName: true}]);
     expect(columnReferences('SUM([orders].[amount])', 'ANSI_SQL'))
@@ -455,9 +455,12 @@ describe('withoutQualifier', () => {
         .toBe('amount');
   });
 
-  test('strips every qualifier of SQL the parser cannot read', () => {
+  test('strips every qualifier written exactly as the name in SQL the parser cannot read', () => {
     expect(withoutQualifier('orders.', 'orders')).toBe('');
     expect(withoutQualifier('orders.a orders.b', 'orders')).toBe('a b');
+    expect(withoutQualifier(
+               'SAFE.DIVIDE(safe.a, IF(safe.b > 0, safe.b, NULL)) OVER ()', 'safe'))
+        .toBe('SAFE.DIVIDE(a, IF(b > 0, b, NULL)) OVER ()');
   });
 });
 

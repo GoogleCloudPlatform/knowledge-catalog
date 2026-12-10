@@ -94,37 +94,95 @@ export const MAX_BIGQUERY_EXTENSION_VALUE = 1024;
 export const MAX_BIGQUERY_SYNONYM_COUNT = 8;
 export const MAX_BIGQUERY_SYNONYM_LENGTH = 300;
 
+// `text` with its ASCII letters in lower case. PostgreSQL folds only these in
+// a UTF-8 database. A name kcmd declares holds no other letters.
+export function lowerAscii(text: string): string {
+  return text.replace(/[A-Z]/g, c => c.toLowerCase());
+}
+
+// Names a model declares, such as its entity names or the field names of one
+// entity. A collection is read once and must not change after that.
+export type DeclaredNames = ReadonlySet<string>|ReadonlyArray<string>;
+
+// A collection of declared names, read for lookup.
+interface NameLookup {
+  // The collection's size when it was read.
+  size: number;
+  exact: ReadonlySet<string>;
+  // Each name by its spelling in ASCII lower case.
+  byLower: ReadonlyMap<string, string>;
+}
+
+const LOOKUPS = new WeakMap<DeclaredNames, NameLookup>();
+
+// A list this short is searched name by name. A longer one is read into a
+// lookup once.
+const SHORT_LIST = 4;
+
+// The lookup of `declared`. A collection whose size has changed is read again.
+function lookupOf(declared: DeclaredNames): NameLookup {
+  const size = 'size' in declared ? declared.size : declared.length;
+  const known = LOOKUPS.get(declared);
+  if (known?.size === size) return known;
+  const byLower = new Map<string, string>();
+  for (const name of declared) {
+    const lower = lowerAscii(name);
+    if (!byLower.has(lower)) byLower.set(lower, name);
+  }
+  const lookup: NameLookup = {
+    size,
+    exact: 'has' in declared ? declared : new Set(declared),
+    byLower,
+  };
+  LOOKUPS.set(declared, lookup);
+  return lookup;
+}
+
 // The name in `declared` that `written` names, or undefined when it names
-// none. `written` is a name as a text writes it in a reference such as
-// `orders.amount`. A name written without quotes names a declared name in any
+// none. `written` is a name as an expression writes it, such as `ORDERS` in
+// `ORDERS.amount`. A name without quotes names a declared name in any ASCII
 // letter case, as Apache Ossie 0.3.0.dev0 reads it. A quoted name names only
-// the declared name it spells. A model's entity names, and the field names of
-// one entity, are unique ignoring case, so at most one declared name matches.
+// the declared name it spells. A model's entity names are unique ignoring
+// case, and so are the field names of one entity, so at most one name matches.
 export function declaredName(
     written: string, quoted: boolean|undefined,
-    declared: Iterable<string>): string|undefined {
-  if (declared instanceof Set) {
-    if (declared.has(written)) return written;
+    declared: DeclaredNames): string|undefined {
+  if (Array.isArray(declared) && declared.length <= SHORT_LIST) {
+    if (declared.includes(written)) return written;
     if (quoted) return undefined;
+    const lower = lowerAscii(written);
+    return declared.find(name => lowerAscii(name) === lower);
   }
-  const lower = written.toLowerCase();
-  let match: string|undefined;
-  for (const name of declared) {
-    if (name === written) return name;
-    if (!quoted && name.toLowerCase() === lower) match ??= name;
-  }
-  return match;
+  const {exact, byLower} = lookupOf(declared);
+  if (exact.has(written)) return written;
+  return quoted ? undefined : byLower.get(lowerAscii(written));
+}
+
+const NAMES =
+    new WeakMap<ReadonlyArray<{name: string}>, ReadonlyArray<string>>();
+
+// The names of `items`, such as an entity's fields, listed once for each list.
+// A list must not change after it is first read. A list whose length has
+// changed is listed again.
+export function namesOf(items: ReadonlyArray<{name: string}>):
+    ReadonlyArray<string> {
+  const known = NAMES.get(items);
+  if (known?.length === items.length) return known;
+  const names = items.map(item => item.name);
+  NAMES.set(items, names);
+  return names;
 }
 
 // The error for a reference whose qualifier is quoted and spells one of
 // `entityNames` in another letter case, or undefined. A quoted name names only
 // the declared name it spells (see declaredName). `where` names the field or
 // metric, and `word` is what the message calls an entity, as entityWord gives
-// it.
+// it. The message quotes the reference as the text writes it.
 export function qualifierCaseError(
     where: string,
-    col: {qualifier?: string; name: string; quotedQualifier?: true},
-    entityNames: ReadonlyArray<string>,
+    col: {qualifier?: string; name: string; quotedQualifier?: true;
+          written?: string},
+    entityNames: DeclaredNames,
     word: 'entity'|'dataset' = 'entity'): string|undefined {
   const q = col.qualifier;
   if (q === undefined || !col.quotedQualifier ||
@@ -133,7 +191,7 @@ export function qualifierCaseError(
   }
   const entity = declaredName(q, false, entityNames);
   return entity &&
-      `${where}: '${q}.${col.name}' quotes qualifier '${q}', which differs ` +
-      `in case from ${word} '${entity}'; a quoted name matches only in its ` +
-      `own letter case.`;
+      `${where}: '${col.written ?? `${q}.${col.name}`}' quotes qualifier '${
+          q}', which differs in case from ${word} '${entity}'; a quoted name ` +
+      `matches only in its own letter case.`;
 }

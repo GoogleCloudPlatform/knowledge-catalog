@@ -1952,6 +1952,13 @@ ${metricBlock}`).models[0];
       ['avg_order', 'orders.revenue / COUNT(*)', `${at('avg_order')}: 'revenue' is a metric, ` +
        'and a metric over other metrics is not supported in this version; write the ' +
        "expression of 'revenue' in its place."],
+      // A metric's name matches in any case, unless quoted.
+      ...['2 * ORDERS.REVENUE', '2 * REVENUE'].map(e => ['avg_order', e, `${at('avg_order')}: ` +
+       "'revenue' is a metric, and a metric over other metrics is not supported in this " +
+       "version; write the expression of 'revenue' in its place."] as [string, string, string]),
+      ['avg_order', '2 * orders.`REVENUE`', `${at('avg_order')}: expression references ` +
+       "'orders.REVENUE', but entity 'orders' has no field 'REVENUE'; metric expressions " +
+       'must reference declared fields, not physical columns.'],
       // A bare metric name reads that metric, even when another entity has a
       // field of that name, and reads a field of the metric's own entity.
       ['avg_order', 'SUM(amount) / COUNT(*)', `${at('avg_order')}: 'amount' is a metric, and a ` +
@@ -2015,7 +2022,7 @@ ${metricBlock}`).models[0];
       ['Orders.net_amount', []],
       ['ORDERS.Net_Amount', []],
       ['`Orders`.net_amount', ["field 'orders.net'", "metric 'net_revenue'"].map(
-        what => `${what} in model 'm' (doc): 'Orders.net_amount' quotes ` +
+        what => `${what} in model 'm' (doc): '\`Orders\`.net_amount' quotes ` +
             "qualifier 'Orders', which differs in case from entity 'orders'; " +
             'a quoted name matches only in its own letter case.')],
       ['orders.`NET_AMOUNT`', [

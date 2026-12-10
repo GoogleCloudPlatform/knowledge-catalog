@@ -32,7 +32,7 @@ const UNKNOWN_ACTION =
     [{name: 'nothing', executor: {sql: {statements: ['SELECT 1']}}}];
 
 const WRONG_CASE = "[commerce.profile.staging.yaml] profile 'staging': field " +
-    "'customer.c_id': 'Purchase.p_id' quotes qualifier 'Purchase', which " +
+    "'customer.c_id': '`Purchase`.p_id' quotes qualifier 'Purchase', which " +
     "differs in case from entity 'purchase'; a quoted name matches only in " +
     'its own letter case.';
 

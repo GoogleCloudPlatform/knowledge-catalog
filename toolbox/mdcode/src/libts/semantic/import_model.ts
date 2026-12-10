@@ -9,7 +9,7 @@ import {checkCatalogAspects} from './deploy_knowledge_catalog';
 import {deploymentTargetError, targetProblem} from './deployment_target';
 import {ALLOWED_DIALECTS, isFieldBound, normalizeDataType, OSSIE_SQL, ProfileSpec, SemanticModel, SqlDialect} from './ir';
 import {article, bareNameParts, bareNameSegments, ConstructPlacement, dialectLookupKey, dottedPartProblem, entitiesWord, entityWord, fillForm, FLAVOR_PLACEMENT, flavorOf, FormatVersion, fromDocument, GOOGLE_VENDOR, googleVersionOf, hasGoogleBlock, hasUnquotedWhitespace, isAcceptedSource, isGoogleCloudForm, isGoogleVendor, isImportVersion, isRecord, loadModels, metricTableEntities, modelAiContexts, NO_SPACE, noSqlReason, oldSourceForm, OSSIE_ROOT_VERSION, OSSIE_VERSION, parseSource, rootModelVersion, SemanticModelError, TABLE_FORMS, THIRD_PARTY_SOURCE, writtenVersion} from './loader';
-import {MAX_ENTRY_DESCRIPTION, NameKind, nameProblem} from './names';
+import {lowerAscii, MAX_ENTRY_DESCRIPTION, NameKind, nameProblem} from './names';
 import {SerializedFile} from './osi_converter';
 import {sentence} from './parameters';
 import {updatedData} from './pull_update';
@@ -1544,14 +1544,6 @@ function sourceParts(source: string, prefix?: ParsedSourcePrefix):
   }
   const segs = prefixParts(trimmed, prefix?.base ?? '');
   return segs.length && segs.every(s => s.text.length) ? segs : undefined;
-}
-
-/**
- * `text` with its ASCII letters in lower case. PostgreSQL folds only these in a
- * UTF-8 database.
- */
-function lowerAscii(text: string): string {
-  return text.replace(/[A-Z]/g, c => c.toLowerCase());
 }
 
 /**
