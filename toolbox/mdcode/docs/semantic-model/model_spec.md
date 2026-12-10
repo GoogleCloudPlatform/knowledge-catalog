@@ -312,9 +312,7 @@ bare string (a column name or SQL computation) or as a `dialects` list in either
 flavor. In both places, the bare-string shorthand normalizes to a single
 `ANSI_SQL` entry. `ANSI_SQL` is the portable fallback. An `expression`
 references logical fields as `entity.field`; the qualifiers are what let a
-metric's entity be derived ([§2.3](#23-metric)). The unquoted entity and field
-names of a reference match the declared names in any letter case, so
-`Orders.AMOUNT` names field `amount` of entity `orders`.
+metric's entity be derived ([§2.3](#23-metric)).
 
 Ossie `0.2.0.dev0` with a `semantic_model` list closes `dialect` to an enum:
 `ANSI_SQL`, `SNOWFLAKE`, `MDX`, `TABLEAU`, `DATABRICKS`, `MAQL`, `BIGQUERY`,
