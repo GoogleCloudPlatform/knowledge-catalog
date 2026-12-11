@@ -52,7 +52,8 @@ import {constraintEntries} from './kc_constraints';
 import {Namer, ownedEntryIdPrefixes, semanticLinkId} from './kc_ids';
 import {entityWord, writtenVersion} from './loader';
 import {nonEmpty} from './osi_converter';
-import {DEFAULT_PROFILE, inheritedNamesOf, statesKey} from './resolve_profiles';
+import {declaredFieldNames, EntityFieldNames} from './resolve_inheritance';
+import {DEFAULT_PROFILE, statesKey} from './resolve_profiles';
 
 export interface KcGenerateOptions {
   project: string;     // project the entries are created in (destination)
@@ -131,6 +132,7 @@ export function generateCatalogResources(
   }];
 
   const word = entityWord(model);
+  const fieldNames = declaredFieldNames(model);
   // Maps an entity's model name to its published entry name, so a relationship
   // can resolve its endpoints to the entries the link references. Only entities
   // actually emitted (not skipped for a duplicate id) are recorded.
@@ -153,7 +155,7 @@ export function generateCatalogResources(
       entrySource: source(entity.name, entity.description),
       // semantic-entity and schema are required. The file header lists the
       // optional aspects.
-      aspects: aspectMap(names, entityAspects(model, entity)),
+      aspects: aspectMap(names, entityAspects(model, entity, fieldNames)),
     });
   }
 
@@ -376,9 +378,11 @@ function unstorableValue(value: unknown): string|undefined {
 }
 
 // The fields `entity` declares, leaving out each line that only rebinds a
-// field it inherits.
-function declaredFields(model: SemanticModel, entity: Entity): Field[] {
-  const inherited = inheritedNamesOf(model, entity.name);
+// field it inherits. `fieldNames` holds each entity's field names.
+function declaredFields(
+    entity: Entity,
+    fieldNames: ReadonlyMap<string, EntityFieldNames>): Field[] {
+  const inherited = fieldNames.get(entity.name)!.inherited;
   return entity.fields.filter(f => !inherited.has(f.name));
 }
 
@@ -452,10 +456,13 @@ function modelAspectData(model: SemanticModel): Record<string, any> {
 }
 
 // The aspects of an entity entry. Its schema lists the fields it declares, each
-// with its own aspects at its path.
+// with its own aspects at its path. `fieldNames` holds each entity's field
+// names.
 function entityAspects(
-    model: SemanticModel, entity: Entity): Record<string, Record<string, any>> {
-  const fields = declaredFields(model, entity);
+    model: SemanticModel, entity: Entity,
+    fieldNames: ReadonlyMap<string, EntityFieldNames>):
+    Record<string, Record<string, any>> {
+  const fields = declaredFields(entity, fieldNames);
   return compact({
     'semantic-entity': entityAspectData(model, entity),
     'schema': schemaAspectData(fields),

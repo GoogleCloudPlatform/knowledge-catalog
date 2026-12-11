@@ -6,7 +6,7 @@
 import {describe, expect, test} from 'bun:test';
 
 import {Entity, Field, SemanticModel} from '../../../src/libts/semantic/ir';
-import {resolveInheritance} from '../../../src/libts/semantic/resolve_inheritance';
+import {declaredFieldNames, resolveInheritance} from '../../../src/libts/semantic/resolve_inheritance';
 
 // Minimal field/entity builders so a test reads as the hierarchy it describes.
 function field(name: string): Field {
@@ -605,5 +605,53 @@ describe('a subtype rebinding an inherited field', () => {
         "entity 'child' inherits field 'Id' from 'parent_a' and field 'id' " +
         "from 'parent_b' (case-insensitive collision); field names on an " +
         'entity must be unique ignoring case');
+  });
+});
+
+describe('declaredFieldNames', () => {
+  const party = entity('party', ['id', 'name'], undefined, {abstract: true});
+  // [what the row shows, the model's entities, the entity read, its names in
+  // order, its inherited names in order]
+  test.each<[string, Entity[], string, string[], string[]]>([
+    ['an entity with no extends has only its own names',
+     [entity('a', ['x', 'y'])], 'a', ['x', 'y'], []],
+    ["a chain lists the entity's names, then its parent's, then its grandparent's",
+     [entity('a', ['x']), entity('b', ['y'], ['a']), entity('c', ['z'], ['b'])],
+     'c', ['z', 'y', 'x'], ['y', 'x']],
+    ["a diamond lists each ancestor's names once",
+     [entity('a', ['x']), entity('b', ['y'], ['a']), entity('c', ['z'], ['a']),
+      entity('d', ['w'], ['b', 'c'])],
+     'd', ['w', 'y', 'z', 'x'], ['y', 'z', 'x']],
+    ['a field the entity redeclares to rebind it is listed once, and is inherited',
+     [party, entity('customer', ['id', 'email'], ['party'])],
+     'customer', ['id', 'email', 'name'], ['id', 'name']],
+    ['an abstract entity has its own names', [party], 'party', ['id', 'name'], []],
+    ['an excluded field stays listed, and an exclusion that names no field adds nothing',
+     [party, entity('customer', ['email'], ['party'], {excludedFields: ['name', 'bogus']})],
+     'customer', ['email', 'id', 'name'], ['id', 'name']],
+    ['an extends entry that names no entity adds nothing',
+     [party, entity('customer', ['email'], ['ghost', 'party'])],
+     'customer', ['email', 'id', 'name'], ['id', 'name']],
+    ["in a cycle, each entity lists its own names, then the other's",
+     [entity('a', ['x'], ['b']), entity('b', ['y'], ['a'])], 'b', ['y', 'x'], ['x']],
+    ['an entity that extends itself inherits nothing',
+     [entity('a', ['x'], ['a'])], 'a', ['x'], []],
+    ['a field that two unrelated ancestors declare is listed once',
+     [entity('b', ['x', 'z']), entity('c', ['z']), entity('d', ['w'], ['b', 'c'])],
+     'd', ['w', 'x', 'z'], ['x', 'z']],
+    ['names that differ only in letter case are both listed, its own first',
+     [party, entity('customer', ['Id'], ['party'])],
+     'customer', ['Id', 'id', 'name'], ['id', 'name']],
+    ['a name a middle entity redeclares is listed in that entity\'s place',
+     [entity('a', ['x', 'z']), entity('b', ['x', 'y'], ['a']), entity('c', ['w'], ['b'])],
+     'c', ['w', 'x', 'y', 'z'], ['x', 'y', 'z']],
+  ])('%s', (_, entities, name, names, inherited) => {
+    const got = declaredFieldNames(model(entities)).get(name)!;
+    expect([...got.names]).toEqual(names);
+    expect([...got.inherited]).toEqual(inherited);
+  });
+
+  test('a model with no entities has no entries', () => {
+    expect(declaredFieldNames(model([])).size).toBe(0);
   });
 });
