@@ -7,7 +7,7 @@ import * as yaml from 'yaml';
 import {checkProfileFileName, ProfileFileError, profileNameError, profileParseError, vanillaSiblingError} from '../layouts/semantic-model';
 import {checkCatalogAspects} from './deploy_knowledge_catalog';
 import {deploymentTargetError, targetProblem} from './deployment_target';
-import {ALLOWED_DIALECTS, isFieldBound, normalizeDataType, OSSIE_0_3_VERSION, OSSIE_SQL, ProfileSpec, SemanticModel, SqlDialect} from './ir';
+import {ALLOWED_DIALECTS, isFieldBound, isOssie03Version, normalizeDataType, OSSIE_0_3_VERSION, ossie03Enabled, OSSIE_SQL, ProfileSpec, SemanticModel, SqlDialect} from './ir';
 import {article, bareNameParts, bareNameSegments, ConstructPlacement, dialectLookupKey, dottedPartProblem, entitiesWord, entityWord, fillForm, FLAVOR_PLACEMENT, flavorOf, FormatVersion, fromDocument, GOOGLE_VENDOR, googleVersionOf, hasGoogleBlock, hasUnquotedWhitespace, isAcceptedSource, isGoogleCloudForm, isGoogleVendor, isImportVersion, isRecord, keepsBlockProfiles, loadModels, metricTableEntities, modelAiContexts, NO_SPACE, noSqlReason, oldSourceForm, parseSource, rootModelVersion, SemanticModelError, TABLE_FORMS, THIRD_PARTY_SOURCE, writtenVersion} from './loader';
 import {lowerAscii, MAX_ENTRY_DESCRIPTION, NameKind, nameProblem} from './names';
 import {SerializedFile} from './osi_converter';
@@ -423,7 +423,11 @@ function asRecords(v: unknown): Record<string, any>[] {
  * block.
  */
 function documentHasGoogleBlock(doc: Record<string, any>): boolean {
-  for (const m of asRecords(doc.semantic_model)) {
+  const models = isRecord(doc) && typeof doc.version === 'string' &&
+          isOssie03Version(doc.version) ?
+      [doc] :
+      asRecords(doc.semantic_model);
+  for (const m of models) {
     const nodes = [
       m,
       ...asRecords(m.datasets),
@@ -488,9 +492,12 @@ const SCHEMA_LINE =
  * GOOGLE block in a file with its model at the document root.
  */
 function ossieFileError(doc: unknown, strict: boolean): string|undefined {
-  if (isRecord(doc) && doc.version === OSSIE_0_3_VERSION &&
-      'semantic_model' in doc && !isImportVersion(doc.version)) {
-    return `Document is a '${OSSIE_0_3_VERSION}' file with a ` +
+  if (isRecord(doc) && typeof doc.version === 'string' &&
+      'semantic_model' in doc &&
+      (ossie03Enabled() ? isOssie03Version(doc.version) :
+                          doc.version === OSSIE_0_3_VERSION &&
+                              !isImportVersion(doc.version))) {
+    return `Document is a '${doc.version}' file with a ` +
         `'semantic_model' list; such a file holds its model at the document ` +
         `root. Move the model's keys to the root in place of 'semantic_model'.`;
   }
@@ -1315,12 +1322,17 @@ function parseImportDocument(
   }
 
   // 2. Verify the top-level document envelope (`version` is a recognized format
-  // version and `semantic_model[0]` is a model object). If malformed, delegate
-  // to `loadModels` so the caller receives the loader's canonical schema error.
+  // version and, for 0.2.0dev, `semantic_model[0]` is a model object). If
+  // malformed (or a 0.3.0 ontology/mapping with no `datasets`/`entities`),
+  // delegate to `loadModels` so the caller receives the loader's canonical error.
+  const is03 = isRecord(parsedDoc) && typeof parsedDoc.version === 'string' &&
+      isOssie03Version(parsedDoc.version) && isImportVersion(parsedDoc.version);
+  const is03NoModel = is03 && parsedDoc.version === OSSIE_0_3_VERSION &&
+      !('datasets' in parsedDoc) && !('entities' in parsedDoc);
   if (!isRecord(parsedDoc) || typeof parsedDoc.version !== 'string' ||
-      !isImportVersion(parsedDoc.version) ||
-      !Array.isArray(parsedDoc.semantic_model) ||
-      !isRecord(parsedDoc.semantic_model[0])) {
+      !isImportVersion(parsedDoc.version) || is03NoModel ||
+      (!is03 && (!Array.isArray(parsedDoc.semantic_model) ||
+                 !isRecord(parsedDoc.semantic_model[0])))) {
     try {
       loadModels(rawYaml, {
         bindingOptional: true,
@@ -1331,8 +1343,25 @@ function parseImportDocument(
       return err?.message ?? String(err);
     }
   }
+  // Until b/591942968 lands, 0.3.0 import supports only first-party files in
+  // their own flavor without --transpile.
+  if (is03) {
+    if (!opts.strict) {
+      return `kcmd import does not support third-party '${
+          parsedDoc.version}' files yet.`;
+    }
+    if (opts.flavor !== undefined &&
+        opts.flavor !== flavorOf(parsedDoc.version)) {
+      return `kcmd import cannot convert a '${
+          parsedDoc.version}' file to another flavor yet.`;
+    }
+    if (opts.transpile) {
+      return `kcmd import does not support '--transpile' for '${
+          parsedDoc.version}' files yet.`;
+    }
+  }
   // Import names the file it writes after the model.
-  const modelName = parsedDoc.semantic_model[0].name;
+  const modelName = (is03 ? parsedDoc : parsedDoc.semantic_model[0]).name;
   if (typeof modelName !== 'string') {
     return modelName === undefined ?
         `Model name is missing; give the model a 'name', since import names ` +
@@ -1395,7 +1424,8 @@ function parseImportDocument(
   // 5. Deep-copy `parsedDoc` via `plainCopy` to decouple shared YAML anchor /
   // alias references before in-place mutations, and assemble `ImportDocument`.
   const root = plainCopy(parsedDoc) as Record<string, any>;
-  const model = root.semantic_model[0] as Record<string, any>;
+  const model =
+      (is03 ? root : root.semantic_model[0]) as Record<string, any>;
   const links = linkNodes(root, document.contents);
   // A model the text edits could not wrap moves by value from the root, and
   // so do metrics they could not move (see rootModelText).
@@ -1883,8 +1913,11 @@ function metricEntities(
   const anchor =
       [mt.entity, ...parseGoogleBlocks(mt.custom_extensions).map(b => b.entity)]
           .find((a): a is string => typeof a === 'string');
+  const rawDialects = isOssie03Version(doc.inputVersion) ?
+      mt.expression?.nonportable_dialects :
+      mt.expression?.dialects;
   const dialects =
-      asRecords(mt.expression?.dialects)
+      asRecords(rawDialects)
           .filter(
               e => typeof e.dialect === 'string' &&
                   typeof e.expression === 'string')
@@ -1894,11 +1927,15 @@ function metricEntities(
                     e.dialect,
                 expression: e.expression,
               }));
+  const sql = isOssie03Version(doc.inputVersion) &&
+          typeof mt.expression?.sql === 'string' ?
+      mt.expression.sql :
+      undefined;
   const names = doc.datasets.map(ds => ds.name)
                     .filter((n): n is string => typeof n === 'string');
   const run = metricTableEntities(
-      {name: String(mt.name), authoredEntity: anchor, dialects}, names,
-      undefined, doc.impliedDialect);
+      {name: String(mt.name), authoredEntity: anchor, sql, dialects}, names,
+      undefined, doc.impliedDialect, doc.inputVersion);
   return doc.datasets.filter(ds => run.includes(ds.name));
 }
 
@@ -1924,13 +1961,22 @@ function unanchoredMetricProblem(
 
   // 2. Collect all SQL dialect expressions on the metric; if none are present
   // or any entry holds no SQL, leave the metric for `loadModels` to diagnose.
-  const sources = typeof mt.expression === 'string' ?
+  const ossie03 = isOssie03Version(version);
+  const sources: Array<{text: string; dialect: string; fromSql?: boolean}> =
+      typeof mt.expression === 'string' ?
       [{text: mt.expression, dialect: 'ANSI_SQL'}] :
-      asRecords(mt.expression?.dialects)
-          .filter(
-              d => typeof d.dialect === 'string' &&
-                  typeof d.expression === 'string')
-          .map(d => ({text: d.expression, dialect: d.dialect}));
+      [
+        ...(ossie03 && typeof mt.expression?.sql === 'string' ?
+                [{text: mt.expression.sql, dialect: OSSIE_SQL, fromSql: true}] :
+                []),
+        ...asRecords(
+               ossie03 ? mt.expression?.nonportable_dialects :
+                         mt.expression?.dialects)
+            .filter(
+                d => typeof d.dialect === 'string' &&
+                    typeof d.expression === 'string')
+            .map(d => ({text: d.expression, dialect: d.dialect})),
+      ];
   if (!sources.length ||
       sources.some(s => noSqlReason(s.text, s.dialect) !== undefined)) {
     return undefined;
@@ -1942,14 +1988,24 @@ function unanchoredMetricProblem(
           s => s.dialect === 'ANSI_SQL' && hasDoubleQuotedColumn(s.text))) {
     return undefined;
   }
-  const parsed =
-      sources.map(s => columnsForSource(s.text, s.dialect, impliedDialect));
-  const allColumns = parsed.flatMap(c => c ?? []);
+  const parsed = sources.map(s => ({
+    cols: columnsForSource(s.text, s.dialect, impliedDialect),
+    mode: s.fromSql ? ('upper' as const) :
+        ossie03     ? ('anyCase' as const) :
+                      ('exact' as const),
+  }));
+  const allColumns = parsed.flatMap(p => p.cols ?? []);
 
   // 3. Flag the unanchored metric if its parsed expressions reference zero
   // columns (e.g. `COUNT(*)`) or span multiple declared entities.
-  const reached = entitiesReached(allColumns, entityNames);
-  if (parsed.every(c => c !== undefined) && allColumns.length === 0) {
+  const reached: string[] = [];
+  for (const p of parsed) {
+    if (!p.cols) continue;
+    for (const e of entitiesReached(p.cols, entityNames, p.mode)) {
+      if (!reached.includes(e)) reached.push(e);
+    }
+  }
+  if (parsed.every(p => p.cols !== undefined) && allColumns.length === 0) {
     return `reaches no declared ${entityWord(version)}`;
   }
   if (reached.length > 1) {
@@ -2261,7 +2317,8 @@ async function repairDocument(
   // 1. Prune extra models after `semantic_model[0]` because `kcmd` allows only
   // a single model per document, and cap the model's `description` at 2,000
   // characters (`MAX_ENTRY_DESCRIPTION`).
-  if (doc.root.semantic_model.length > 1) {
+  if (Array.isArray(doc.root.semantic_model) &&
+      doc.root.semantic_model.length > 1) {
     for (const extra of doc.root.semantic_model.slice(1)) {
       const name =
           isRecord(extra) && typeof extra.name === 'string' ? extra.name : '';
@@ -2397,7 +2454,10 @@ function adaptToOssieVersion(doc: ImportDocument): void {
   // into `{dialects: [{dialect: 'ANSI_SQL', expression: "<sql>"}]}`, since
   // `0.2.0.dev0` requires the `expression.dialects` object form.
   const wrapShortForm = (obj: Record<string, any>, label: string) => {
-    if (typeof obj.expression !== 'string') return;
+    if (isOssie03Version(doc.targetVersion) ||
+        typeof obj.expression !== 'string') {
+      return;
+    }
     obj.expression = {
       dialects: [{dialect: 'ANSI_SQL', expression: obj.expression}],
     };
@@ -3008,8 +3068,10 @@ function writeDocument(
   // The vanilla flavor lists a model's entities under `datasets:` and the
   // Google flavor under `entities:`. Renaming the key keeps the comments of
   // the list and of every entity in it.
-  const node = doc.document.getIn(['semantic_model', 0]);
-  const model = asRecords(root.semantic_model)[0] ?? {};
+  const is03 = typeof root.version === 'string' && isOssie03Version(root.version);
+  const node =
+      is03 ? doc.document.contents : doc.document.getIn(['semantic_model', 0]);
+  const model = is03 ? root : asRecords(root.semantic_model)[0] ?? {};
   for (const pair of yaml.isMap(node) ? node.items : []) {
     if (!yaml.isScalar(pair.key)) continue;
     const from = String(pair.key.value);

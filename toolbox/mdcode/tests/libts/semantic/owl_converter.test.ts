@@ -80,11 +80,16 @@ describe('sales ontology matches the user-guide CUJ', () => {
   });
 
   // With the 0.3 flag on, the import writes the Google flavor's 0.3.0 version
-  // and is otherwise the same.
+  // with the model at the document root, and the loader reads it back.
   test('writes version 0.3.0.dev0/google with the 0.3 flag on', () => {
     const {yaml} = withOssie03('1', () => convertOwlToOsi(ttl, 'sales'));
-    expect(yaml).toEqual(readFixture('sales.osi.golden.yaml').replace(
-        /^version: 0\.2\.0\.dev0\/google$/m, 'version: 0.3.0.dev0/google'));
+    const expected = readFixture('sales.osi.golden.yaml')
+        .replace(/^version: 0\.2\.0\.dev0\/google$/m, 'version: 0.3.0.dev0/google')
+        .replace(/^semantic_model:\n  - /m, '')
+        .replace(/^    /gm, '');
+    expect(yaml).toEqual(expected);
+    expect(withOssie03('1', () => load(yaml).models[0].version))
+        .toBe('0.3.0.dev0/google');
   });
 
   test('reports the documented conversion counts', () => {

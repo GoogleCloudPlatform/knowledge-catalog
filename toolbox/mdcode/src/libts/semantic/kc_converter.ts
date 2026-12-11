@@ -463,7 +463,8 @@ function expressionOf(records: any[], where: string):
   const doc = short ? short.sql : {
     dialects: records.map(r => ({dialect: r.dialect, expression: r.sql})),
   };
-  return readFieldExpression(doc, where, DEFAULT_DIALECT, () => undefined);
+  // Reads stored 0.2.0dev records until b/591942260 switches KC storage to 0.3.0.
+  return readFieldExpression(doc, where, DEFAULT_DIALECT, () => undefined, '0.2');
 }
 
 

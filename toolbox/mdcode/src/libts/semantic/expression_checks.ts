@@ -1,7 +1,7 @@
 // Push's checks of the SQL of each field and metric.
 
-import {Entity, expressionForDialect, Field, Metric, SemanticModel} from './ir';
-import {entitiesWord, entityWord, flavorOf, googleVersionOf, inheritedNoSqlProblems, messageVersion, noSqlProblemOf, noSqlReason, writtenSource} from './loader';
+import {Entity, expressionForDialect, Field, isOssie03Version, Metric, OSSIE_SQL, SemanticModel} from './ir';
+import {entitiesWord, entityWord, expressionFormFor, flavorOf, googleVersionOf, inheritedNoSqlProblems, messageVersion, noSqlProblemOf, noSqlReason, writtenSource} from './loader';
 import {declaredName, fieldCaseErrors, NameLookup, qualifierCaseError} from './names';
 import {declaredConceptFields, declaredFieldNames, EntityFieldNames, resolveInheritance} from './resolve_inheritance';
 import {boundDeclaration, DialectLoad, expressionSources, fieldsOnTables, firstEntityPerDatabase, noTextFor, possibleDialects, sourcesDialect, textsFor} from './resolve_profiles';
@@ -188,7 +188,10 @@ export function expressionProblems(
       const item = {entity: entity.name, field: field.name};
       // A text with no SQL has nothing to read, so it gets no warning.
       const sources = expressionSources(field).filter(
-          s => noSqlReason(s.text, s.dialect, entity.name) === undefined);
+          s => noSqlReason(
+                   s.text, s.dialect,
+                   s.dialect === OSSIE_SQL ? undefined : entity.name) ===
+              undefined);
       const allColumns: SqlColumn[] = [];
       const unreadDialects: string[] = [];
       const queried: string[] = [];
@@ -469,11 +472,12 @@ export function queryProblem(
 // edge property, read on its relationship.
 function fieldNoSqlProblems(
     model: SemanticModel, document: string): ExpressionProblem[] {
+  const form = expressionFormFor(model.version);
   const where = `in model '${model.name}' (${document})`;
   const errors: ExpressionProblem[] = [];
   for (const e of model.entities ?? []) {
     for (const f of e.fields ?? []) {
-      const problem = noSqlProblemOf(f, e.name);
+      const problem = noSqlProblemOf(f, e.name, form);
       if (problem) {
         errors.push({item: {entity: e.name, field: f.name}, problem:
             `field '${e.name}.${f.name}' ${where}: ${problem}; write the ` +
@@ -485,7 +489,8 @@ function fieldNoSqlProblems(
     const concepts = ifResolvable(() => declaredConceptFields(model));
     const inherited = concepts ?
         inheritedNoSqlProblems(
-            model.entities ?? [], concepts, noSqlProblemOf,
+            model.entities ?? [], concepts,
+            (f, entity) => noSqlProblemOf(f, entity, form),
             entityWord(model)) :
         [];
     for (const problem of inherited) {
@@ -495,7 +500,7 @@ function fieldNoSqlProblems(
   }
   for (const rel of model.relationships ?? []) {
     for (const f of rel.association?.fields ?? []) {
-      const problem = noSqlProblemOf(f, rel.name);
+      const problem = noSqlProblemOf(f, rel.name, form);
       if (problem) {
         errors.push({problem:
             `relationship '${rel.name}' field '${f.name}' ${where}: ${
@@ -660,7 +665,7 @@ function metricNoSqlError(
   if (!readable.length) {
     return `${where} has no SQL in 'expression'; write the metric's SQL.`;
   }
-  const problem = noSqlProblemOf(metric);
+  const problem = noSqlProblemOf(metric, undefined, expressionFormFor(model.version));
   return problem && `${where}: ${problem}; write the metric's SQL.`;
 }
 
@@ -749,11 +754,16 @@ export function placementProblems(
     // The text BigQuery runs: its `BIGQUERY` entry, else its `ANSI_SQL` one,
     // else `expression` for a metric held without a dialect list.
     const bqText = expressionForDialect(metric, 'BIGQUERY');
-    if (bqText === undefined && metric.importedExpression !== undefined) {
+    if (bqText === undefined &&
+        (metric.importedExpression !== undefined ||
+         (isOssie03Version(model.version) && metric.sql !== undefined))) {
+      const kind = metric.importedExpression !== undefined ?
+          (metric.importedDialect ?? 'vendor') :
+          'sql';
       problems.push({item, problem:
-          `${prefix} targets a BigQuery graph with only a '${
-              metric.importedDialect ?? 'vendor'}' expression; supply a ` +
-          `'BIGQUERY' or 'ANSI_SQL' expression${hint(metric)}.`});
+          `${prefix} targets a BigQuery graph with only a '${kind}' ` +
+          `expression; supply a 'BIGQUERY' or 'ANSI_SQL' expression${
+              hint(metric)}.`});
       continue;
     }
     const placed =

@@ -100,6 +100,20 @@ export function lowerAscii(text: string): string {
   return text.replace(/[A-Z]/g, c => c.toLowerCase());
 }
 
+// `text` with its ASCII letters in upper case, as Apache Ossie 0.3.0 compares
+// a quoted name in OSSIE_SQL_2026 against a declared name.
+export function upperAscii(text: string): string {
+  return text.replace(/[a-z]/g, c => c.toUpperCase());
+}
+
+/**
+ * How a quoted identifier matches a declared name:
+ * - `'exact'`: matches only the declared spelling (0.2.0dev).
+ * - `'upper'`: matches only the ASCII upper-case spelling (0.3.0 `sql`).
+ * - `'anyCase'`: matches in any ASCII letter case (0.3.0 dialect entries).
+ */
+export type QuotedMatch = 'exact'|'upper'|'anyCase';
+
 // The names a model declares in one namespace, such as its entity names or
 // the field names of one entity, read once so that declaredName finds a name
 // in constant time. It holds its own copy, so a later change to the names it
@@ -151,15 +165,30 @@ export type DeclaredNames = NameLookup|ReadonlyArray<string>;
 // case, and so are the field names of one entity, so at most one name matches.
 export function declaredName(
     written: string, quoted: boolean|undefined,
-    declared: DeclaredNames): string|undefined {
-  if (declared instanceof NameLookup) {
-    if (declared.has(written)) return written;
-    return quoted ? undefined : declared.byLower.get(lowerAscii(written));
+    declared: DeclaredNames,
+    quotedMatch: QuotedMatch = 'exact'): string|undefined {
+  if (!quoted || quotedMatch === 'anyCase') {
+    if (declared instanceof NameLookup) {
+      return declared.has(written) ? written :
+                                     declared.byLower.get(lowerAscii(written));
+    }
+    if (declared.includes(written)) return written;
+    const lower = lowerAscii(written);
+    return declared.find(name => lowerAscii(name) === lower);
   }
-  if (declared.includes(written)) return written;
-  if (quoted) return undefined;
-  const lower = lowerAscii(written);
-  return declared.find(name => lowerAscii(name) === lower);
+  if (quotedMatch === 'upper') {
+    if (declared instanceof NameLookup) {
+      const candidate = declared.byLower.get(lowerAscii(written));
+      return candidate !== undefined && upperAscii(candidate) === written ?
+          candidate :
+          undefined;
+    }
+    return declared.find(name => upperAscii(name) === written);
+  }
+  if (declared instanceof NameLookup) {
+    return declared.has(written) ? written : undefined;
+  }
+  return declared.includes(written) ? written : undefined;
 }
 
 // A column a message names: its qualifier, if any, its name, whether quotes
