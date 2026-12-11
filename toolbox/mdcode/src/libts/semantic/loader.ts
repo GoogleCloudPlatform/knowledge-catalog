@@ -2042,10 +2042,8 @@ export function loadModels(text: string, opts: LoadOptions = {}): LoadResult {
  */
 export function fromDocument(doc: unknown, opts: LoadOptions = {}): LoadResult {
   // Only `kcmd import` reads a model at the document root, so the load error
-  // says to run it. With the 0.3 flag on, import reads no 0.2.0.dev0 file, so
-  // the error gives no such advice.
-  const advice =
-      !ossie03Enabled() && rootModelVersion(doc) ? IMPORT_ADVICE : undefined;
+  // says to run it on a file rootModelVersion finds, which import converts.
+  const advice = rootModelVersion(doc) ? IMPORT_ADVICE : undefined;
   const version = readVersion(doc, advice, opts.callVersionUnknown);
   const extended = flavorOf(version) === 'google';
   const proto =

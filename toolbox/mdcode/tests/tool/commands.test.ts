@@ -1069,8 +1069,9 @@ describe('a profile file that binds a Cloud SQL table', () => {
   }
 
   // A model file in a version this kcmd does not support gives the version
-  // error. Push and kcmd profiles look up no table of it or of its profile
-  // files first. Every other model file keeps its lookups. With the 0.3 flag
+  // error. Push, kcmd profiles and skills-generate look up no table of it or
+  // of its profile files first. Push and kcmd profiles keep the lookups of
+  // every other model file. With the 0.3 flag
   // on, kcmd supports no 0.2.0.dev0 version, and a vanilla model file in one
   // gets the version error in place of the refusal of a profile file beside
   // it.
@@ -1105,32 +1106,35 @@ describe('a profile file that binds a Cloud SQL table', () => {
        fs.writeFileSync(path.join(entryGroupDir(), 'commerce.yaml'), model);
        const lookup = spyOn(CatalogClient.prototype, 'lookupEntry')
                           .mockResolvedValue({status: 403, message: 'denied'});
-       for (const run of [() => push({validateOnly: true}), () => profiles({})]) {
+       const skills = () => skillsGenerate({out: 'skills', force: true});
+       for (const run of [() => push({validateOnly: true}), () => profiles({}),
+                          skills]) {
          (console.error as Mock<any>).mockClear();
          lookup.mockClear();
          expect(await withOssie03(flag, run)).toBe(1);
-         if (error) expect(messages(console.error)).toContain(error);
-         if (error) expect(lookup).not.toHaveBeenCalled();
-         else expect(lookup).toHaveBeenCalled();
+         if (error) {
+           expect(messages(console.error)).toContain(error);
+           expect(lookup).not.toHaveBeenCalled();
+         } else if (run !== skills) {
+           expect(lookup).toHaveBeenCalled();
+         }
        }
      });
 
-  test('with the 0.3 flag on, skills-generate, kcmd profiles and the runtime ' +
-           'refuse a 0.2.0.dev0/google model file for its version',
+  test('with the 0.3 flag on, kcmd profiles with --profile or --print-store ' +
+           'and the runtime refuse a 0.2.0.dev0/google model file for its ' +
+           'version',
        async () => {
          writeRoundTripWorkspace();
-         const runs: Array<() => Promise<unknown>> = [
-           () => skillsGenerate({out: 'skills'}),
-           ...[{profile: 'prod'}, {printStore: true}].map(
-               o => () => profiles(o)),
-           () => createSemanticRuntimes({ctx: CTX, onWarning: () => {}}),
-         ];
-         for (const run of runs) {
+         const refused = `version '0.2.0.dev0/google' ${ON_0_3}`;
+         for (const options of [{profile: 'prod'}, {printStore: true}]) {
            (console.error as Mock<any>).mockClear();
-           const result: any = await withOssie03('1', run);
-           expect(`${result?.error ?? ''}${messages(console.error)}`)
-               .toContain(`version '0.2.0.dev0/google' ${ON_0_3}`);
+           expect(await withOssie03('1', () => profiles(options))).toBe(1);
+           expect(messages(console.error)).toContain(refused);
          }
+         const runtimes = await withOssie03(
+             '1', () => createSemanticRuntimes({ctx: CTX, onWarning: () => {}}));
+         expect('error' in runtimes && runtimes.error).toContain(refused);
        });
 });
 
@@ -1933,6 +1937,33 @@ semantic_model:
                  `${NO_LOAD}${error}${dryRun ? advice : ''}`);
            });
     }
+  }
+
+  // With the 0.3 flag on, pull writes a model the catalog stores in a 0.3.0
+  // version over a local 0.2.0dev model file, which does not load.
+  for (const [flavor, files, written, stored] of [
+    ['vanilla', {'commerce.yaml': VANILLA}, '0.2.0.dev0', '0.3.0.dev0'],
+    ['Google-flavor', BOTH(MODEL), '0.2.0.dev0/google', '0.3.0.dev0/google'],
+  ] as const) {
+    test(`with the 0.3 flag on, writes a ${flavor} model stored with ` +
+             `version ${stored} over a local ${written} model file`,
+         async () => {
+           const {entries} = await pushed(files);
+           Object.values([...entries.values()].find(
+                             e => entryIdOf(e.name) === 'commerce')!.aspects!)
+               .find(a => a.aspectType!.endsWith('/semantic-model'))!
+               .data!.specVersion = stored;
+
+           expect(await withOssie03('1', () => pull({}))).toBe(0);
+           expect((console.warn as Mock<any>).mock.calls.map(c => c.join(' ')))
+               .toContain(`${NO_LOAD}version '${written}' is not supported by ` +
+                          "this kcmd; expected '0.3.0.dev0' or '0.3.0.dev0/google'.");
+           const text = fs.readFileSync(local('commerce.yaml'), 'utf8');
+           expect(withOssie03('1', () => loaderMod.loadModels(
+                                           text, {bindingOptional: true}))
+                      .models[0].version)
+               .toBe(stored);
+         });
   }
 
   // Pull and push stop and write nothing on a model the catalog holds in a

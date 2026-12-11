@@ -1545,7 +1545,10 @@ describe('deployKnowledgeCatalog: stored model versions', () => {
           stubClient(stub);
       lookup.mockImplementation(read as any);
 
-      const loaded = models(docs);
+      // With the flag on, push loads the documents in their 0.3.0 versions.
+      const loaded = withOssie03(flag, () => models(flag === '0' ? docs : docs.map(
+          d => ({...d, text: d.text.replace(/^version: "0\.2\.0\.dev0/m,
+                                            'version: "0.3.0.dev0')}))));
       const result = await withOssie03(
           flag,
           () => deployKnowledgeCatalog(loaded, CTX, {...OPTS, validateOnly}));

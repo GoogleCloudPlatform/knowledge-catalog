@@ -803,12 +803,16 @@ describe('document-level handling', () => {
         "'0.2.0.dev0' or '0.2.0.dev0/google'."));
   });
 
-  test.each([
+  // With the 0.3 flag on, import converts a 0.3.0.dev0 file, and the load reads
+  // its version.
+  const SCHEMA = "the document: 'semantic_model' is missing; it takes a list\nthe document: unknown keys " +
+    "'name' and 'datasets'; it takes 'version' and 'semantic_model'\n";
+  test.each<[string, string, string?]>([
     ['0.3.0.dev0', "version '0.3.0.dev0' is not supported by this kcmd; expected '0.2.0.dev0' or " +
         "'0.2.0.dev0/google'. "],
-    ['0.2.0.dev0', "the document: 'semantic_model' is missing; it takes a list\nthe document: unknown keys " +
-        "'name' and 'datasets'; it takes 'version' and 'semantic_model'\n"],
-  ])('a %s file with its model at the document root is refused with advice to import it', (version, problem) => {
+    ['0.2.0.dev0', SCHEMA],
+    ['0.3.0.dev0', SCHEMA, '1'],
+  ])('a %s file with its model at the document root is refused with advice to import it', (version, problem, flag = '0') => {
     const text = `version: "${version}"
 name: retail
 datasets:
@@ -817,7 +821,7 @@ datasets:
     primary_key: [id]
     fields: []
 `;
-    expect(loadSemanticModels([{name: 'retail', text}]).error).toBe(
+    expect(withOssie03(flag, () => loadSemanticModels([{name: 'retail', text}])).error).toBe(
         `Model document 'retail': Semantic model load error: ${problem}` +
         "Run 'kcmd import <file> --flavor <ossie|google>' to convert it.");
   });
@@ -849,8 +853,7 @@ datasets:
 
   // The version errors name the versions the load accepts. With the 0.3 flag
   // on, a 0.2.0.dev0 file with its model at the root gets no advice to import
-  // it, since import reads no 0.2.0.dev0 file, and neither does a 0.3.0.dev0
-  // one.
+  // it, since import reads no 0.2.0.dev0 file.
   test.each([
     ['0', '0.2.0.dev0', []],
     ['1', '0.3.0.dev0', [
@@ -866,10 +869,6 @@ datasets:
         expect(() => fromDocument(doc)).toThrow(new Error(
           `Semantic model load error: version '${doc.version}' is not supported by this kcmd; ` +
           `expected '${accepted}' or '${accepted}/google'.`));
-      }
-      if (flag === '1') {
-        const text = 'version: "0.3.0.dev0"\nname: m\ndatasets: []\n';
-        expect(loadSemanticModels([{ name: 'm', text }]).error ?? '').not.toContain('kcmd import');
       }
     }));
 
