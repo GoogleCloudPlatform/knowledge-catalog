@@ -29,7 +29,7 @@
 
 import {queryProblem, selfReferences} from './expression_checks';
 import {Action, coversKey, Entity, expressionForDialect, Field, FIELD_BINDING_KEYS, isFieldBound, isOssie03Version, Metric, OSSIE_SQL, ProfileEntityBinding, ProfileRelationshipBinding, ProfileSpec, Relationship, sameBinding, SemanticModel, SqlDialect} from './ir';
-import {cloudSqlTableOf, COMMA_ADVICE, databaseOf, DEFAULT_DIALECT, DIALECT_OF_ENTRY_TYPE, DIALECT_OF_FQN_PREFIX, dialectLookupKey, entitiesWord, entityAndMetricWarnings, entityWord, expressionDocOf, ExpressionForm, expressionFormFor, flavorOf, FormatVersion, googleBlockProfiles, inferMetricEntities, inheritedNoSqlProblems, joinLengthMessage, listed, LoadOptions, loadSemanticModels, ModelDocument, modelDocumentError, modelFileKeysAt, noSqlProblemOf, noSqlReason, parseExecutor, parseFieldBinding, parseFieldExpression, parseSource, readFieldExpression, SemanticModelError, spannerDatabaseOf, thirdPartyEntryOf, writtenSource} from './loader';
+import {cloudSqlTableOf, COMMA_ADVICE, databaseOf, DEFAULT_DIALECT, DIALECT_OF_ENTRY_TYPE, DIALECT_OF_FQN_PREFIX, dialectLookupKey, entitiesWord, entityAndMetricWarnings, entityWord, expressionDocOf, ExpressionForm, expressionFormFor, flavorOf, FormatVersion, googleBlockProfiles, inferMetricEntities, inheritedNoSqlProblems, joinLengthMessage, listed, LoadOptions, loadSemanticModels, ModelDocument, modelDocumentError, modelFileKeysAt, noSqlProblemOf, noSqlReason, parseExecutor, parseFieldBinding, parseFieldExpression, parseSource, readFieldExpression, rejectDuplicateKeyEntries, SemanticModelError, spannerDatabaseOf, thirdPartyEntryOf, writtenSource} from './loader';
 import {DeclaredNames, declaredName, fieldCaseErrors, qualifierCaseError, QuotedMatch} from './names';
 import {ancestorsOf, declaredConceptFields, declaredFieldNames, EntityFieldNames, InheritanceError, resolveInheritance} from './resolve_inheritance';
 import {columnReferences, columnsForSource, columnsWithoutDialect, entitiesReached, entryQuotedMatch, fieldsReadOn, holdsSubquery, isColumnName, selfReferenceMessage} from './sql_expr_utils';
@@ -863,7 +863,8 @@ export function profileProblems(
   const problems: string[] = [];
   const sql = logicalSqlExecutorError(model, profile.name);
   if (sql) problems.push(sql);
-  problems.push(...profileStructureErrors(profile, expressionFormFor(model.version)));
+  problems.push(
+      ...profileStructureErrors(profile, expressionFormFor(model.version), word));
   const actions = new Set((model.actions ?? []).map(a => a.name));
   for (const pa of profile.actions ?? []) {
     if (!actions.has(pa.name)) {
@@ -953,7 +954,8 @@ function profileJoinMessage(relationship: string): string {
 // bind, a repeated dialect, a field both bound and excluded, and `"*"` inside
 // a list. A profile file never has these; a profile built in memory may.
 function profileStructureErrors(
-    profile: ProfileSpec, form: ExpressionForm = expressionFormFor()): string[] {
+    profile: ProfileSpec, form: ExpressionForm = expressionFormFor(),
+    entityLabel = 'entity'): string[] {
   const at = `profile '${profile.name}'`;
   const errors: string[] = [];
   const twice = (names: string[]) =>
@@ -962,6 +964,29 @@ function profileStructureErrors(
   if (dupEntity) errors.push(`${at} 'entities' lists '${dupEntity}' twice`);
   for (const pe of profile.entities) {
     const where = `${at}: entity '${pe.name}'`;
+    if (form === '0.3') {
+      const keyWhere = `${at}: ${entityLabel} '${pe.name}'`;
+      try {
+        rejectDuplicateKeyEntries(pe.primaryKey, `${keyWhere} primary_key`);
+      } catch (err) {
+        if (!(err instanceof SemanticModelError)) throw err;
+        errors.push(err.message);
+      }
+      (pe.uniqueKeys ?? []).forEach((uk, i) => {
+        if (!uk.length) {
+          errors.push(
+              `${keyWhere} 'unique_keys' entry ${i + 1} lists no entry`);
+          return;
+        }
+        try {
+          rejectDuplicateKeyEntries(
+              uk, `${keyWhere} unique_keys entry ${i + 1}`);
+        } catch (err) {
+          if (!(err instanceof SemanticModelError)) throw err;
+          errors.push(err.message);
+        }
+      });
+    }
     const bound = (pe.fields ?? []).map(f => f.name);
     const dupField = twice(bound);
     if (dupField) errors.push(`${where} 'fields' lists '${dupField}' twice`);
@@ -1207,6 +1232,7 @@ export function profileSpecOf(
     doc: any, profileName: string,
     opts?: {version?: FormatVersion}): ProfileSpec {
   const form = expressionFormFor(opts?.version);
+  const entityLabel = opts?.version ? entityWord(opts.version) : 'entity';
   const where = `profile '${profileName}'`;
   if (!doc || typeof doc !== 'object' || Array.isArray(doc) ||
       doc.semantic_model !== undefined) {
@@ -1232,7 +1258,7 @@ export function profileSpecOf(
   const spec: ProfileSpec = {
     name: profileName,
     entities: listOf(doc.entities, `${where} 'entities'`)
-                  .map(e => profileEntity(e, where, form)),
+                  .map(e => profileEntity(e, where, form, entityLabel)),
     relationships:
         listOf(doc.relationships, `${where} 'relationships'`).map(r => {
           requireKeys(
@@ -1282,16 +1308,17 @@ export function profileSpecOf(
   }
   // A repeated name, a field with nothing to bind, a field both bound and
   // excluded, and "*" inside a list, judged as for a profile held in memory.
-  const problems = profileStructureErrors(spec, form);
+  const problems = profileStructureErrors(spec, form, entityLabel);
   if (problems.length) throw new SemanticModelError(problems[0]);
   return spec;
 }
 
 function profileEntity(
-    e: any, where: string, form: ExpressionForm = expressionFormFor()):
-    ProfileEntityBinding {
+    e: any, where: string, form: ExpressionForm = expressionFormFor(),
+    entityLabel = 'entity'): ProfileEntityBinding {
   requireKeys(e, PROFILE_ENTITY_KEYS, `${where}: entity`, ['datasets', 0]);
   const at = `${where}: entity '${e.name}'`;
+  const keyAt = `${where}: ${entityLabel} '${e.name}'`;
   const binding: ProfileEntityBinding = {name: e.name};
   if (e.source !== undefined) {
     if (typeof e.source !== 'string') {
@@ -1301,10 +1328,22 @@ function profileEntity(
   }
   if (e.primary_key !== undefined) {
     binding.primaryKey = stringList(e.primary_key, `${at} 'primary_key'`);
+    if (form === '0.3') {
+      rejectDuplicateKeyEntries(binding.primaryKey, `${keyAt} primary_key`);
+    }
   }
   if (e.unique_keys !== undefined) {
     binding.uniqueKeys = listOf(e.unique_keys, `${at} 'unique_keys'`)
                              .map(k => stringList(k, `${at} 'unique_keys'`));
+    if (form === '0.3') {
+      binding.uniqueKeys.forEach((uk, i) => {
+        if (!uk.length) {
+          throw new SemanticModelError(
+              `${keyAt} 'unique_keys' entry ${i + 1} lists no entry`);
+        }
+        rejectDuplicateKeyEntries(uk, `${keyAt} unique_keys entry ${i + 1}`);
+      });
+    }
   }
   if (e.fields !== undefined) {
     binding.fields = listOf(e.fields, `${at} 'fields'`).map(f => {

@@ -14,7 +14,8 @@ import * as z from 'zod';
 
 import {deploymentTargetKey} from './deployment_target';
 import {Action, ActionParameter, AffectedConcept, AiContext, ALLOWED_DIALECTS, ALLOWED_DIALECTS_0_3, CONCEPT_OPERATIONS, Constraint, CONSTRAINT_SEVERITIES, CustomExtension, DATA_TYPES, DataType, DialectExpression, Entity, Executor, Field, Flavor, isFieldBound, isOssie03Version, Metric, normalizeDataType, OSSIE_0_3_VERSION, ossie03Enabled, OSSIE_SQL, ProfileSpec, Relationship, SemanticModel, SqlDialect, VIOLATION_EFFECTS,} from './ir';
-import {NameKind, nameProblem, QuotedMatch} from './names';
+import {lowerAscii, NameKind, nameProblem, QuotedMatch} from './names';
+import {validateOssieSql} from './ossie_parser';
 import {DeclaredConcept, declaredConceptFields} from './resolve_inheritance';
 import {DEFAULT_PROFILE, fieldsOnTables, importCommand, importHint, noTextFor, profileSpecOf, sourcesDialect, TableDialects, tableDialects, TranspileOutcomes} from './resolve_profiles';
 import {columnsForSource, entitiesReached, entryQuotedMatch, withoutQualifier} from './sql_expr_utils';
@@ -473,6 +474,30 @@ function noSqlProblem(
   return listed(problems);
 }
 
+// Why a 0.3.0 expression's non-blank `sql` fails Ossie parser / call checks,
+// or undefined when it passes or warns as unsupported.
+function ossieSqlError(
+    raw: ExpressionDoc|undefined, isField: boolean): string|undefined {
+  if (!raw || typeof raw === 'string') return undefined;
+  const e = raw as Expression03ObjectDoc;
+  if (e.dialects !== undefined || e.sql === undefined) return undefined;
+  if (noSqlReason(e.sql, OSSIE_SQL) !== undefined) return undefined;
+  const checked = validateOssieSql(e.sql, {isField});
+  return 'error' in checked ? `'sql' of 'expression': ${checked.error}` :
+                              undefined;
+}
+
+// Warning for a 0.3.0 expression's `sql` when it uses a valid SQL construct
+// kcmd's Ossie parser cannot read yet.
+function ossieSqlWarning(
+    sql: string|undefined, isField: boolean): string|undefined {
+  if (sql === undefined || noSqlReason(sql, OSSIE_SQL) !== undefined) {
+    return undefined;
+  }
+  const checked = validateOssieSql(sql, {isField});
+  return 'warning' in checked ? checked.warning : undefined;
+}
+
 // `problems` as one list, "a, b and c", or undefined when there are none.
 // `conjunction` replaces the "and".
 export function listed(problems: string[], conjunction = 'and'): string|
@@ -554,6 +579,7 @@ export function noSqlProblemOf(
   const ossie03 = form === '0.3';
   const doc = expressionDocOf(x, form);
   const problems = [noSqlProblem(doc, entity, ossie03)];
+  if (ossie03) problems.push(ossieSqlError(doc, entity !== undefined));
   const texts = [
     ['expression', x.expression, 'BIGQUERY'],
     ['importedExpression', x.importedExpression, x.importedDialect ?? 'BIGQUERY'],
@@ -1021,8 +1047,11 @@ function buildDocumentSchema(bindingOptional: boolean, version: FormatVersion) {
       z.object({
          name: z.string(),
          source: z.string().optional(),
-         primary_key: z.array(z.string()).optional(),
-         unique_keys: z.array(z.array(z.string())).optional(),
+         primary_key: ossie03 ? z.array(z.string()).min(1).optional() :
+                                z.array(z.string()).optional(),
+         unique_keys: ossie03 ?
+             z.array(z.array(z.string()).min(1)).min(1).optional() :
+             z.array(z.array(z.string())).optional(),
          description: z.string().optional(),
          ai_context: aiContext.optional(),
          fields: z.array(field).optional(),
@@ -1119,6 +1148,17 @@ function buildDocumentSchema(bindingOptional: boolean, version: FormatVersion) {
                   path,
                   message: `${label}: ${problem}${fix}`,
                 });
+                return;
+              }
+              if (ossie03) {
+                const sqlErr = ossieSqlError(raw, true);
+                if (sqlErr) {
+                  ctx.addIssue({
+                    code: z.ZodIssueCode.custom,
+                    path,
+                    message: `${label}: ${sqlErr}`,
+                  });
+                }
               }
             };
             const fieldFix = !ossie03 || extended ?
@@ -1192,6 +1232,15 @@ function buildDocumentSchema(bindingOptional: boolean, version: FormatVersion) {
                   message: `metric '${mt.name}': ${problem}; write the ` +
                       `metric's SQL`,
                 });
+              } else if (ossie03) {
+                const sqlErr = ossieSqlError(mt.expression, false);
+                if (sqlErr) {
+                  ctx.addIssue({
+                    code: z.ZodIssueCode.custom,
+                    path: ['expression'],
+                    message: `metric '${mt.name}': ${sqlErr}`,
+                  });
+                }
               }
             }
             if (placement.metric.entity === 'native' ||
@@ -2466,18 +2515,35 @@ export function entityAndMetricWarnings(
     textChecked = false, document = model.name,
     outcomes?: TranspileOutcomes): string[] {
   const entities = model.entities ?? [];
-  const out = fieldWarnings(model, preferred, textChecked, document, outcomes);
+  const ossie03 = isOssie03Version(model.version);
+  const word = entityWord(model);
+  const out: string[] = [];
+  if (ossie03) {
+    for (const e of entities) {
+      out.push(...uniqueKeyWarnings(e.uniqueKeys, `${word} '${e.name}'`));
+      const excluded = new Set(e.excludedFields);
+      for (const f of e.fields) {
+        if (excluded.has(f.name)) continue;
+        const w = ossieSqlWarning(f.sql, true);
+        if (w) out.push(`field '${e.name}.${f.name}': 'sql' ${w}`);
+      }
+    }
+  }
+  out.push(
+      ...fieldWarnings(model, preferred, textChecked, document, outcomes));
   const entityNames = entities.map(e => e.name);
   const impliedDialect = sourcesDialect(model);
   const excluded = new Set(model.excludedMetrics);
   for (const m of model.metrics ?? []) {
     if (excluded.has(m.name)) continue;
+    const sqlWarn = ossie03 ? ossieSqlWarning(m.sql, false) : undefined;
+    if (sqlWarn) out.push(`metric '${m.name}': 'sql' ${sqlWarn}`);
     const {warning: mw} = inferMetricEntities(
         m, entityNames, preferred, impliedDialect, messageVersion(model));
     const w = metricWarning(
         m, {...model, entities}, preferred, impliedDialect, document, outcomes);
     if (w) out.push(w);
-    if (mw) out.push(mw);
+    if (mw && !(sqlWarn && !m.dialects?.length)) out.push(mw);
   }
   return [...new Set(out)];
 }
@@ -2560,10 +2626,11 @@ export function rootModelVersion(doc: unknown): string|undefined {
 // warning. With `ignoreCase`, two names that differ only in case are rejected
 // too, naming the first-seen spelling.
 function rejectDuplicateNames(
-    names: string[], kind: string, scope: string, ignoreCase = false): void {
+    names: string[], kind: string, scope: string, ignoreCase = false,
+    asciiOnly = false): void {
   const seen = new Map<string, string>();
   for (const n of names) {
-    const key = ignoreCase ? n.toLowerCase() : n;
+    const key = ignoreCase ? (asciiOnly ? lowerAscii(n) : n.toLowerCase()) : n;
     const first = seen.get(key);
     if (first !== undefined) {
       const collision =
@@ -2573,6 +2640,39 @@ function rejectDuplicateNames(
     }
     seen.set(key, n);
   }
+}
+
+/**
+ * Rejects repeated entries (ASCII case-insensitive) in a 0.3.0 `primary_key`
+ * or `unique_keys` entry. Shared by model files, profile files and GOOGLE-block
+ * profiles.
+ */
+export function rejectDuplicateKeyEntries(
+    entries: string[]|undefined, scope: string): void {
+  if (!entries || entries.length < 2) return;
+  rejectDuplicateNames(entries, 'entry', scope, true, true);
+}
+
+// Warns when two unique keys on one dataset list the same entries in any order
+// and ASCII letter case. A unique key equal to `primary_key` draws no warning.
+function uniqueKeyWarnings(
+    uniqueKeys: string[][]|undefined, ctxLabel: string): string[] {
+  if (!uniqueKeys || uniqueKeys.length < 2) return [];
+  const warnings: string[] = [];
+  const seen = new Map<string, number>();
+  for (let i = 0; i < uniqueKeys.length; i++) {
+    const uk = uniqueKeys[i];
+    const sig = [...new Set(uk.map(lowerAscii))].sort().join('\0');
+    const first = seen.get(sig);
+    if (first !== undefined) {
+      warnings.push(
+          `${ctxLabel}: unique_keys entry ${i + 1} (${uk.join(', ')}) ` +
+          `restates unique_keys entry ${first}; remove the duplicate.`);
+    } else {
+      seen.set(sig, i + 1);
+    }
+  }
+  return warnings;
 }
 
 // Rejects a name that breaks its kind's pattern or length limit (see
@@ -2757,8 +2857,15 @@ function convertDataset(
       undefined;
   const dataSource = parsedSource ? parsedSource.dataSource : '';
   const keys = ds.primary_key ?? [];
+  if (isOssie03Version(version)) {
+    rejectDuplicateKeyEntries(ds.primary_key, `${ctxLabel} primary_key`);
+    (ds.unique_keys ?? []).forEach((uk, i) => {
+      rejectDuplicateKeyEntries(uk, `${ctxLabel} unique_keys entry ${i + 1}`);
+    });
+    warnings.push(...uniqueKeyWarnings(ds.unique_keys, ctxLabel));
+  }
   const fields = (ds.fields ?? []).map(
-      f => convertField(f, ds.name, version, dialect, ctxLabel));
+      f => convertField(f, ds.name, version, dialect, ctxLabel, warnings));
   rejectDuplicateNames(fields.map(f => f.name), 'field name', ctxLabel, true);
 
   const entity: Entity = {name: ds.name, dataSource, keys, fields};
@@ -2882,7 +2989,9 @@ export function parseFieldExpression(
     raw: unknown, where: string, dialect: string,
     entity: string, form: ExpressionForm = '0.2'): FieldExpression {
   return readFieldExpression(
-      raw, where, dialect, doc => noSqlProblem(doc, entity, form === '0.3'),
+      raw, where, dialect,
+      doc => noSqlProblem(doc, entity, form === '0.3') ??
+          (form === '0.3' ? ossieSqlError(doc, true) : undefined),
       form);
 }
 
@@ -2946,7 +3055,7 @@ export function parseFieldBinding(
 // `entityLabel`.
 function convertField(
     f: FieldDoc, entityName: string, version: FormatVersion, dialect: string,
-    entityLabel: string): Field {
+    entityLabel: string, warnings?: string[]): Field {
   rejectInvalidName('field', f.name, entityLabel);
   // `label`, `dimension`, and AI-first annotations are carried structurally on
   // the IR (not folded into `description`) so an emitter can route each to its
@@ -2959,6 +3068,10 @@ function convertField(
   if (f.expression !== undefined) {
     if (!ossie03) rejectVanillaShortFormExpression(f.expression, version, ctx);
     Object.assign(field, fieldExpression(f.expression, dialect, ossie03));
+    if (ossie03) {
+      const w = ossieSqlWarning(field.sql, true);
+      if (w) warnings?.push(`${ctx}: 'sql' ${w}`);
+    }
   }
   // else: an unbound field. It carries meaning (label, description, AI context)
   // but names no physical column. A field is unbound exactly when it has no
@@ -3048,6 +3161,8 @@ function convertMetric(
   if (!ossie03) rejectVanillaShortFormExpression(mt.expression, version, ctx);
   const {sql, dialects, stringForm, picked} =
       convertExpression(mt.expression, dialect, ossie03);
+  const sqlWarn = ossie03 ? ossieSqlWarning(sql, false) : undefined;
+  if (sqlWarn) warnings.push(`${ctx}: 'sql' ${sqlWarn}`);
   // Infer referenced entities across all dialect entries (and `sql`) of the metric.
   const {referenced, warning: mw} = inferMetricEntities(
       {
@@ -3072,7 +3187,9 @@ function convertMetric(
       {entities, version, messageFlavor, thirdPartyImport}, dialect,
       impliedDialect, document, outcomes);
   if (ew) warnings.push(ew);
-  if (mw) warnings.push(mw);
+  // Avoid emitting a second "could not be parsed" warning when `sqlWarn`
+  // already reported that the metric's sole `sql` uses an unsupported construct.
+  if (mw && !(sqlWarn && !dialects?.length)) warnings.push(mw);
   const metric: Metric = {name: mt.name, stringForm};
   if (sql !== undefined) metric.sql = sql;
   if (dialects !== undefined) metric.dialects = dialects;

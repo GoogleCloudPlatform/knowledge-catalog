@@ -419,7 +419,7 @@ function calledConstant(node: Call): Constant|undefined {
   const name = node.name.name.toUpperCase();
   const [fewest, most] = arity(name) ?? [1, 0];
   if (node.name.quoted || node.over || node.filter || node.distinct || node.star ||
-      node.args.length < fewest || node.args.length > most) {
+      node.nullTreatment || node.args.length < fewest || node.args.length > most) {
     return undefined;
   }
   const values = node.args.map(constant);
@@ -654,6 +654,7 @@ class Translator {
       ordered && PERCENTILES.has(name) && 'over a window with ORDER BY or a frame',
       ordered && node.distinct && 'with DISTINCT over a window with ORDER BY or a frame',
       node.over && node.distinct && UNDISTINCT.has(name) && 'with DISTINCT and OVER',
+      node.nullTreatment && `with ${node.nullTreatment} NULLS`,
     ].find(c => c);
     if (clause) refuse(`${fn} ${clause}`);
     // HOUR, MINUTE and SECOND read the part they are named for.
