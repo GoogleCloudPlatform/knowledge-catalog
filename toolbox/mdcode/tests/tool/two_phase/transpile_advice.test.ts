@@ -14,7 +14,7 @@ import {SpannerClient} from '../../../src/libts/gcp/spanner';
 import * as engine from '../../../src/libts/semantic/import_model';
 import {ImportCommandOptions, importModel, profiles, skillsGenerate} from '../../../src/tool/commands';
 
-import {pinOssie03} from '../../libts/ossie03';
+import {pinOssie03, withOssie03} from '../../libts/ossie03';
 import {bqTable, CTX, CUSTOMER, runPush, Scope, SPANNER, SPANNER_CUSTOMER, writeScope} from './harness';
 
 pinOssie03('0');
@@ -244,6 +244,37 @@ semantic_model:
         expect(after.code).toBe(0);
         expect([...after.errors, ...after.warnings].join('\n')).not.toContain('kcmd import');
       });
+
+  // With the 0.3 flag on, push's advice for a 0.3.0.dev0 vanilla model names
+  // an import that reads the file, and following it clears the advice.
+  test('names an import that works for a 0.3.0.dev0 vanilla model with the 0.3 flag on', () =>
+    withOssie03('1', async () => {
+      writeScope(dir, {noModel: true, files: {'commerce.yaml': `version: "0.3.0.dev0"
+semantic_model:
+  - name: commerce
+    datasets:
+      - name: Customer
+        source: ${bqTable('customer')}
+        primary_key: [key]
+        fields:
+          - {name: key, expression: {dialects: [{dialect: BIGQUERY, expression: c_key}]}}
+          - {name: code, expression: {dialects: [{dialect: SNOWFLAKE, expression: 'IFF(TRUE, c_key, 0)'}]}}
+`}});
+      const first = await runPush({}, {validateOnly: true});
+      expect(first.warnings).toContain(
+          "Warning: [commerce] field 'Customer.code': no 'BIGQUERY' or 'ANSI_SQL' dialect, so a " +
+          "BIGQUERY table cannot run its 'SNOWFLAKE' expression; give it one, or add one with " +
+          "'kcmd import <file> --input first-party --flavor ossie --transpile'");
+      spyOn(ApiContext, 'default').mockReturnValue(CTX);
+      spyOn(console, 'warn').mockImplementation(() => {});
+      spyOn(console, 'log').mockImplementation(() => {});
+      expect(await importModel(VANILLA, {flavor: 'ossie', input: 'first-party', transpile: true}))
+          .toBe(0);
+      mock.restore();
+      const after = await runPush({}, {validateOnly: true});
+      expect(after.code).toBe(0);
+      expect([...after.errors, ...after.warnings].join('\n')).not.toContain('kcmd import');
+    }));
 
   // An in-place third-party import that stops on a deployment target writes
   // nothing over its input, so the import its advice suggests reads the

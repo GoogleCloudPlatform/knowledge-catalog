@@ -1071,10 +1071,9 @@ describe('a profile file that binds a Cloud SQL table', () => {
   // A model file in a version this kcmd does not support gives the version
   // error. Push, kcmd profiles and skills-generate look up no table of it or
   // of its profile files first. Push and kcmd profiles keep the lookups of
-  // every other model file. With the 0.3 flag
-  // on, kcmd supports no 0.2.0.dev0 version, and a vanilla model file in one
-  // gets the version error in place of the refusal of a profile file beside
-  // it.
+  // every other model file. With the 0.3 flag on, kcmd supports no 0.2.0.dev0
+  // version, and a vanilla model file in one gets the version error in place
+  // of the refusal of a profile file beside it.
   const TABLE = `${CLOUDSQL}/tables/customer`;
   // The model file with the version line `version`, on TABLE.
   const onTable = (version: string) =>

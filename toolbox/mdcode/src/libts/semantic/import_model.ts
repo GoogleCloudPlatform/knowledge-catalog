@@ -478,11 +478,14 @@ const SCHEMA_LINE =
     /^[ \t]*#[ \t]*yaml-language-server:[ \t]*\$schema=.*(?:\r?\n|$)/m;
 
 /**
- * Why import stops on `doc`, the value of its input, or undefined: a
- * '0.3.0.dev0' file with a `semantic_model` list when import reads no such
- * file (see isImportVersion), as with the 0.3 flag off, an Ossie file with its
- * model at the document root under `--input first-party` (`strict`), or a
- * GOOGLE block in such a file.
+ * Why import stops on `doc`, the value of its input. Undefined when nothing
+ * stops it.
+ *
+ * Import stops on a '0.3.0.dev0' file with a `semantic_model` list when it
+ * reads no wrapped file of that version (see isImportVersion). That is the
+ * case with the 0.3 flag off. Under `--input first-party` (`strict`), it stops
+ * on an Ossie file with its model at the document root. It also stops on a
+ * GOOGLE block in a file with its model at the document root.
  */
 function ossieFileError(doc: unknown, strict: boolean): string|undefined {
   if (isRecord(doc) && doc.version === OSSIE_0_3_VERSION &&
