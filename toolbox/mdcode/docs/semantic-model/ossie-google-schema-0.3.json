@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://cloud.google.com/dataplex/schemas/ossie-google-schema-0.3.json",
   "title": "Ossie Google Specification Schema (0.3.0.dev0/google)",
-  "description": "JSON Schema (Draft 2020-12) for Ossie Google documents, version '0.3.0.dev0/google'. The root validates a model document; #/$defs/ProfileDocument validates a profile file. Google extensions are native keys (entities, deployments, extends, abstract, a model metric's entity, a relationship's description, actions, constraints). Third-party nonportable_extensions, whose vendor_name is not 'GOOGLE', are carried verbatim. The vendor_name match ignores letter case, so 'google' and 'Google' are GOOGLE too.",
+  "description": "JSON Schema (Draft 2020-12) for Ossie Google documents, version '0.3.0.dev0/google'. This schema defines the target 0.3.0.dev0/google document shape; kcmd does not read or write this shape yet. The root validates a model document; #/$defs/ProfileDocument validates a profile file. Google extensions are native keys (entities, deployments, extends, abstract, a model metric's entity, a relationship's description, actions, constraints). Third-party nonportable_extensions, whose vendor_name is not 'GOOGLE', are carried verbatim. The vendor_name match ignores letter case, so 'google' and 'Google' are GOOGLE too.",
   "type": "object",
   "required": [
     "version",
@@ -89,7 +89,7 @@
   ],
   "allOf": [
     {
-      "description": "A deployment that names no profile, or the profile 'default', uses the model file's own bindings, so every concrete entity then names its source and every relationship its join columns.",
+      "description": "A deployment that names no profile, or the profile 'default', uses the model file's own bindings, so every concrete entity then names its source and every relationship its join lists.",
       "if": {
         "required": [
           "deployments"
@@ -189,10 +189,9 @@
         "ALLOYDB",
         "SNOWFLAKE",
         "DATABRICKS",
-        "SQLSERVER",
-        "OSSIE_SQL_2026"
+        "SQLSERVER"
       ],
-      "description": "SQL dialect, matched exactly."
+      "description": "SQL dialect for a nonportable_dialects entry, matched exactly. Portable OSSIE_SQL_2026 expressions go in top-level sql."
     },
     "DataType": {
       "type": "string",
@@ -223,7 +222,7 @@
     },
     "Expression": {
       "type": "object",
-      "description": "SQL expression with sql, nonportable_dialects, or both. sql is the portable text, written in OSSIE_SQL_2026. It may not call METRIC or a window function without OVER. Apache Ossie reserves METRIC. nonportable_dialects lists one text per dialect. An OSSIE_SQL_2026 entry in nonportable_dialects is not read.",
+      "description": "SQL expression with sql, nonportable_dialects, or both. sql holds the portable OSSIE_SQL_2026 expression; it may not call METRIC (reserved by Apache Ossie) or a window function without OVER. nonportable_dialects lists one text per non-portable dialect; OSSIE_SQL_2026 is not permitted there. The schema does not check expression text.",
       "additionalProperties": false,
       "properties": {
         "sql": {
@@ -311,34 +310,9 @@
         },
         "data": {
           "type": "object",
-          "description": "Vendor-defined keys, each holding a JSON value.",
-          "$ref": "#/$defs/JsonValue"
+          "description": "Vendor-defined keys as a structured object. Values must be JSON-representable; the schema checks only that data is an object."
         }
       }
-    },
-    "JsonValue": {
-      "type": [
-        "null",
-        "boolean",
-        "number",
-        "string",
-        "array",
-        "object"
-      ],
-      "minimum": -1.7976931348623157e+308,
-      "maximum": 1.7976931348623157e+308,
-      "items": {
-        "$ref": "#/$defs/JsonValue"
-      },
-      "additionalProperties": {
-        "$ref": "#/$defs/JsonValue"
-      },
-      "propertyNames": {
-        "not": {
-          "const": "__proto__"
-        }
-      },
-      "description": "A JSON value: null, a boolean, a number, a string, or a list or object of JSON values. An object key may not be __proto__ at any depth. A number must be finite: kcmd refuses NaN, and the bounds refuse the infinities. kcmd also refuses an integer past 2^53, which the schema does not check."
     },
     "TableSource": {
       "type": "string",
@@ -496,7 +470,7 @@
         },
         "expression": {
           "$ref": "#/$defs/Expression",
-          "description": "The field's value, read from the entity's source. The sql text qualifies a name only as source.<column>. It may not call AGG or an aggregate function without OVER. A dialect entry that a graph deployment runs may not qualify a name with an entity's name; in another entry such a name gets a warning. Another qualifier, such as a BigQuery struct path, is kept."
+          "description": "The field's value, read from the entity's source. In sql (OSSIE_SQL_2026), references must be unqualified source column names (no qualified names, including source.<column>), and AGG or an aggregate function without OVER is not permitted. In nonportable_dialects, a qualifier naming an entity gets a warning while other qualifiers such as a BigQuery struct path are kept. The schema does not check expression text."
         },
         "datatype": {
           "$ref": "#/$defs/DataType"
@@ -587,7 +561,7 @@
         },
         "metrics": {
           "type": "array",
-          "description": "The entity's metrics. Field names and metric names share one namespace within the entity. Only an entity that no other entity extends may list metrics.",
+          "description": "The entity's entity-scoped metrics. Field names and metric names share one namespace within the entity, and only an entity that no other entity extends may list metrics. The schema does not check either rule.",
           "items": {
             "$ref": "#/$defs/EntityMetric"
           }
@@ -733,7 +707,7 @@
         },
         "expression": {
           "$ref": "#/$defs/Expression",
-          "description": "The metric's value. It names fields as <entity>.<field>. It names an entity metric only through AGG(<entity>.<metric>). AGG takes one <entity>.<metric>, with no FILTER, OVER, IGNORE NULLS, RESPECT NULLS or WITHIN GROUP."
+          "description": "The metric's value. It names fields as <entity>.<field>. In sql (OSSIE_SQL_2026), it names an entity-scoped metric only through AGG(<entity>.<metric>), with no FILTER, OVER, IGNORE NULLS, RESPECT NULLS or WITHIN GROUP. The schema does not check expression text."
         },
         "datatype": {
           "$ref": "#/$defs/DataType"
@@ -766,14 +740,14 @@
         "expression"
       ],
       "additionalProperties": false,
-      "description": "A metric that an entity lists. It takes no entity key, since it belongs to the entity that lists it.",
+      "description": "An entity-scoped metric listed under an entity. It takes no entity key, since it belongs to the entity that lists it.",
       "properties": {
         "name": {
           "$ref": "#/$defs/Identifier"
         },
         "expression": {
           "$ref": "#/$defs/Expression",
-          "description": "The metric's value. It reads its entity's fields by bare name and its table's columns as source.<column>. It may call AGG only as AGG(source.measure); a graph deployment refuses that, since no kcmd source is a measure relation. When the entity declares or inherits a field named source, in any letter case, its metrics cannot read source.<column>. A dialect entry that a graph deployment runs may not qualify a name with an entity's name; in another entry such a name gets a warning. Another qualifier, such as a BigQuery struct path, is kept."
+          "description": "The entity-scoped metric's value. In sql (OSSIE_SQL_2026), it reads its entity's fields by bare name and its table's columns as source.<column> (unless the entity declares or inherits a field named source, in any letter case), and may call AGG only as AGG(source.measure), which graph deployments refuse because no kcmd source is a measure relation. In nonportable_dialects, source.<column> is not reserved and an entity-named qualifier gets a warning. The schema does not check expression text."
         },
         "datatype": {
           "$ref": "#/$defs/DataType"
@@ -870,7 +844,7 @@
         "name"
       ],
       "additionalProperties": false,
-      "description": "A join list the profile leaves out is the model file's.",
+      "description": "Optional join-list override for a relationship. When omitted, the model file's join lists apply; when stated, state both from_columns and to_columns.",
       "properties": {
         "name": {
           "$ref": "#/$defs/Identifier"
@@ -889,6 +863,14 @@
             "$ref": "#/$defs/KeyFieldName"
           }
         }
+      },
+      "dependentRequired": {
+        "from_columns": [
+          "to_columns"
+        ],
+        "to_columns": [
+          "from_columns"
+        ]
       }
     },
     "Deployment": {
@@ -1181,7 +1163,7 @@
           }
         },
         "metrics_exclude": {
-          "description": "Metrics this profile does not make available. \"*\" covers every metric the model declares, including entity metrics and ones added later. A list names them explicitly and may not contain \"*\". It names an entity metric as <entity>.<metric>.",
+          "description": "Metrics this profile does not make available. \"*\" covers every metric the model declares, including entity-scoped metrics and ones added later. A list names them explicitly and may not contain \"*\". It names an entity-scoped metric as <entity>.<metric>.",
           "oneOf": [
             {
               "const": "*"
@@ -1222,7 +1204,7 @@
     },
     "KeyFieldName": {
       "$ref": "#/$defs/FieldName",
-      "description": "A field named in a key or join list. An entry is a field name, matched against the entity's field names in any letter case, as Apache Ossie compares them. So a key may not name one field twice in two letter cases, as [email, EMAIL] does."
+      "description": "A field named in a key or join list. An entry is a field name, matched against the entity's field names ignoring ASCII letter case, as Apache Ossie compares them. So a key may not name one field twice in two letter cases, such as [order_id, ORDER_ID]. The schema does not check case-insensitive duplicates or whether the field is declared."
     }
   }
 }

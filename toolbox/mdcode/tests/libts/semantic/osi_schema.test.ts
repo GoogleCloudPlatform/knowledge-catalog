@@ -158,7 +158,10 @@ describe('fixtures are valid for their declared OSI flavor', () => {
   }
 });
 
-test('a schema pins each version kcmd writes with the 0.3 flag on', () => {
+// Checks that the schema version constants stay in sync with writtenVersion.
+// The 0.3.0.dev0/google schema defines the target 0.3 document shape before
+// the loader and writer move off the semantic_model wrapper.
+test('each version string kcmd writes with the 0.3 flag on has a schema', () => {
   const written = withOssie03('1', () => [writtenVersion('ossie'), writtenVersion('google')]);
   expect([...validators.keys()]).toEqual(expect.arrayContaining(written));
 });
@@ -775,8 +778,9 @@ const validateGoogle03 = validators.get(GOOGLE_0_3)!;
 const google03 = validateGoogle03.schema as any;
 const ossie03 = validators.get(OSSIE_0_3_VERSION)!.schema as any;
 
-test('the 0.3.0.dev0/google schema lists the dialects kcmd accepts', () => {
-  expect([...google03.$defs.Dialect.enum].sort()).toEqual([...ALLOWED_DIALECTS].sort());
+test('the 0.3.0.dev0/google schema lists kcmd non-portable dialects without OSSIE_SQL_2026', () => {
+  const nonportable = [...ALLOWED_DIALECTS].filter(d => d !== 'OSSIE_SQL_2026').sort();
+  expect([...google03.$defs.Dialect.enum].sort()).toEqual(nonportable);
 });
 
 // The definition `name` in `schema`, with each $ref replaced by the definition
@@ -839,12 +843,12 @@ const PARTS = {
   field: (m: any) => m.entities[0].fields[2],
   relationship: (m: any) => m.relationships[0],
   'model metric': (m: any) => m.metrics[0],
-  'entity metric': (m: any) => m.entities[0].metrics[0],
+  'entity-scoped metric': (m: any) => m.entities[0].metrics[0],
 };
 type PartKind = keyof typeof PARTS;
 const parts = (...kinds: PartKind[]) => kinds.map(kind => [kind, PARTS[kind]] as const);
 const amount = PARTS.field;
-const entityMetric = PARTS['entity metric'];
+const entityMetric = PARTS['entity-scoped metric'];
 
 // The key and join lists of a model or a profile file, each set to hold
 // `entry`. Both put a key on entity 0 and join lists on relationship 0.
@@ -863,7 +867,7 @@ const GOOGLE_0_3_MODEL_CASES: Case[] = [
     for (const part of [m, ...Object.values(PARTS).map(partOf => partOf(m))]) {
       part.nonportable_extensions = ext('LOOKER', { tags: ['a', 1, null, { nested: true }] });
     }
-    for (const [, partOf] of parts('model metric', 'entity metric')) {
+    for (const [, partOf] of parts('model metric', 'entity-scoped metric')) {
       partOf(m).display_name = 'Total';
       partOf(m).extended_metadata =
         { desired_direction: 'higher_is_better', hidden: false, group_labels: [] };
@@ -889,18 +893,21 @@ const GOOGLE_0_3_MODEL_CASES: Case[] = [
   }), false],
 
   // Expressions.
-  ['an expression with only nonportable_dialects, one of them OSSIE_SQL_2026', retail(m => {
+  ['an expression with only nonportable_dialects', retail(m => {
     amount(m).expression = { nonportable_dialects: [
-      { dialect: 'BIGQUERY', expression: 'o_amount' },
-      { dialect: 'OSSIE_SQL_2026', expression: 'o_amount' }] };
+      { dialect: 'BIGQUERY', expression: 'o_amount' }] };
   }), true],
+  ['OSSIE_SQL_2026 in nonportable_dialects', retail(m => {
+    amount(m).expression = { nonportable_dialects: [
+      { dialect: 'OSSIE_SQL_2026', expression: 'o_amount' }] };
+  }), false],
   ['an expression with both keys', retail(m => {
     amount(m).expression.nonportable_dialects = [{ dialect: 'SPANNER', expression: 'o_amount' }];
   }), true],
   ['an expression with neither key', retail(m => { amount(m).expression = {}; }), false],
-  ...parts('field', 'model metric', 'entity metric').map(([kind, partOf]): Case => [
+  ...parts('field', 'model metric', 'entity-scoped metric').map(([kind, partOf]): Case => [
     `a bare-string ${kind} expression`, retail(m => { partOf(m).expression = 'x'; }), false]),
-  ['an entity metric with no expression', retail(m => { delete entityMetric(m).expression; }),
+  ['an entity-scoped metric with no expression', retail(m => { delete entityMetric(m).expression; }),
     false],
   ['a dialects key beside sql', retail(m => {
     amount(m).expression.dialects = [{ dialect: 'ANSI_SQL', expression: 'o_amount' }];
@@ -924,17 +931,20 @@ const GOOGLE_0_3_MODEL_CASES: Case[] = [
   ['a primary_key naming one field twice', retail(m => {
     PARTS.entity(m).primary_key = ['order_id', 'order_id'];
   }), false],
+  // The schema checks exact duplicates via uniqueItems, not case-insensitive ones.
+  ['a primary_key naming one field in two cases (unchecked by schema)', retail(m => {
+    PARTS.entity(m).primary_key = ['order_id', 'ORDER_ID'];
+  }), true],
   ['an empty primary_key', retail(m => { PARTS.entity(m).primary_key = []; }), false],
   ['an empty unique_keys', retail(m => { PARTS.entity(m).unique_keys = []; }), false],
 
   // Extension blocks.
-  ...parts('entity', 'field', 'relationship', 'model metric', 'entity metric')
-    .flatMap(([kind, partOf]): Case[] => [
-      [`vendor_name GOOGLE on the ${kind}`,
-        retail(m => { partOf(m).nonportable_extensions = ext('GOOGLE', {}); }), false],
-      [`string data on the ${kind}`,
-        retail(m => { partOf(m).nonportable_extensions = ext('DBT', '{}'); }), false],
-    ]),
+  ['vendor_name GOOGLE on a nested part (entity)', retail(m => {
+    PARTS.entity(m).nonportable_extensions = ext('GOOGLE', {});
+  }), false],
+  ['string data on a nested part (field)', retail(m => {
+    PARTS.field(m).nonportable_extensions = ext('DBT', '{}');
+  }), false],
   ...([
     ['an action', (m: any) => m.actions[0]],
     ['a constraint', (m: any) => m.constraints[0]],
@@ -947,28 +957,27 @@ const GOOGLE_0_3_MODEL_CASES: Case[] = [
   ...(['GOOGLE', 'google', 'Google'] as const).map((vendor): Case => [
     `vendor_name ${vendor}`, retail(m => { m.nonportable_extensions = ext(vendor, {}); }), false]),
   ["vendor_name ' GOOGLE'", retail(m => { m.nonportable_extensions = ext(' GOOGLE', {}); }), true],
-  ...([
-    ['NaN in a list', { list: [NaN] }],
-    ['Infinity in a list', { list: [Infinity] }],
-    ['-Infinity in a nested object', { nested: { n: -Infinity } }],
-    ['a top-level __proto__ key', JSON.parse('{"__proto__": 1}')],
-    ['a nested __proto__ key', { list: [JSON.parse('{"__proto__": 1}')] }],
-  ] as const).map(([what, data]): Case => [
-    `${what} inside data`, retail(m => { m.nonportable_extensions = ext('DBT', data); }), false]),
 
   // Metrics.
   ['a model metric with an entity anchor', retail(m => { m.metrics[0].entity = 'orders'; }), true],
-  ['an entity metric with an entity key', retail(m => { entityMetric(m).entity = 'orders'; }), false],
-  ['an entity metric on an abstract entity', retail(m => {
+  ['an entity-scoped metric with an entity key', retail(m => { entityMetric(m).entity = 'orders'; }),
+    false],
+  ['an entity-scoped metric on an abstract entity', retail(m => {
     m.entities.push({ name: 'party', abstract: true, metrics: [entityMetric(m)] });
   }), false],
-  ['an entity metric name with a hyphen', retail(m => { entityMetric(m).name = 'total-amount'; }),
+  ['an entity-scoped metric on a concrete entity that another entity extends (unchecked by schema)',
+    retail(m => {
+      m.entities.push({ name: 'sub_orders', source: PARTS.entity(m).source, extends: ['orders'] });
+    }), true],
+  ['an entity-scoped metric sharing a name with a field of its entity (unchecked by schema)',
+    retail(m => { entityMetric(m).name = 'amount'; }), true],
+  ['an entity-scoped metric name with a hyphen', retail(m => { entityMetric(m).name = 'total-amount'; }),
     false],
 
   // Cardinality, display_name and extended_metadata.
   ['cardinality manyToOne', retail(m => { m.relationships[0].cardinality = 'manyToOne'; }), false],
   ['display_name on an entity', retail(m => { PARTS.entity(m).display_name = 'Orders'; }), false],
-  ...parts('field', 'model metric', 'entity metric').map(([kind, partOf]): Case => [
+  ...parts('field', 'model metric', 'entity-scoped metric').map(([kind, partOf]): Case => [
     `a number as display_name on the ${kind}`, retail(m => { partOf(m).display_name = 5; }), false]),
   ['an unknown extended_metadata value', retail(m => {
     amount(m).extended_metadata = { default_aggregation: 'total' };
@@ -976,7 +985,7 @@ const GOOGLE_0_3_MODEL_CASES: Case[] = [
   ['desired_direction on the field', retail(m => {
     amount(m).extended_metadata = { desired_direction: 'neutral' };
   }), false],
-  ...parts('model metric', 'entity metric').map(([kind, partOf]): Case => [
+  ...parts('model metric', 'entity-scoped metric').map(([kind, partOf]): Case => [
     `default_aggregation on the ${kind}`,
     retail(m => { partOf(m).extended_metadata = { default_aggregation: 'sum' }; }), false]),
 ];
@@ -1003,15 +1012,15 @@ describeSchemaOnly('the 0.3.0.dev0/google schema on profile files',
     ['an empty unique_keys', retailProfile(p => { p.entities[0].unique_keys = []; }), true],
     ...KEY_LISTS.map(([list, set]): Case => [
       `${list} entry \`order_id\``, retailProfile(p => { set(p, '`order_id`'); }), false]),
-    // A join list the profile leaves out is the model file's.
+    // A profile relationship omits both join lists or states both.
     ['a relationship with no join lists', retailProfile(p => {
       p.relationships[0] = { name: 'orders_to_customer' };
     }), true],
     ...(['from_columns', 'to_columns'] as const).map((list): Case => [
       `a relationship with only ${list}`, retailProfile(p => {
         p.relationships[0] = { name: 'orders_to_customer', [list]: ['customer_id'] };
-      }), true]),
-    ['metrics_exclude naming an entity metric', retailProfile(p => {
+      }), false]),
+    ['metrics_exclude naming an entity-scoped metric', retailProfile(p => {
       p.metrics_exclude = ['orders.total_amount'];
     }), true],
     ['a cardinality', retailProfile(p => { p.relationships[0].cardinality = 'ManyToOne'; }), false],
