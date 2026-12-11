@@ -45,7 +45,10 @@ import * as validateMod from '../../src/libts/semantic/validate';
 import {profiles, push, skillsGenerate} from '../../src/tool/commands';
 import {passCatalogPreflight, passGraphChecks, passSourceCheck} from '../libts/mocks';
 
+import {pinOssie03} from '../libts/ossie03';
 import {msg} from './two_phase/harness';
+
+pinOssie03('0');
 
 const CTX = new ApiContext('test-project', 'us', 'test-token');
 

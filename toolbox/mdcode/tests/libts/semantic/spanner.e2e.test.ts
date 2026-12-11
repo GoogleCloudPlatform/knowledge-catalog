@@ -20,6 +20,9 @@ import * as path from 'path';
 
 import {loadModels, LoadOptions} from '../../../src/libts/semantic/loader';
 import {generateSpannerPropertyGraph} from '../../../src/libts/semantic/spanner';
+import {pinOssie03} from '../ossie03';
+
+pinOssie03('0');
 
 const FIXTURES = path.join(__dirname, 'fixtures');
 

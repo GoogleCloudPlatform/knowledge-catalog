@@ -17,6 +17,9 @@ import {fromDocument, LoadedModel, loadModels} from '../../../src/libts/semantic
 import {serializeModel} from '../../../src/libts/semantic/osi_converter';
 import {generateSpannerPropertyGraph} from '../../../src/libts/semantic/spanner';
 import {validatePushRequirements} from '../../../src/libts/semantic/validate';
+import {pinOssie03} from '../ossie03';
+
+pinOssie03('0');
 
 const FIXTURES = path.join(__dirname, 'fixtures');
 const OPTS = {

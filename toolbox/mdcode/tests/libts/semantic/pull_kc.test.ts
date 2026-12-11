@@ -27,7 +27,10 @@ import {applyProfile, loadProfileFile} from '../../../src/libts/semantic/resolve
 import {generateSpannerPropertyGraph} from '../../../src/libts/semantic/spanner';
 import {loadSqlEngine} from '../../../src/libts/semantic/sql_parser';
 
+import {pinOssie03, withOssie03} from '../ossie03';
 import {FIRST_GEN_OPTS, firstGenEntries} from './fixtures/first_gen_entries';
+
+pinOssie03('0');
 
 const OPTS = {
   project: 'dest',
@@ -251,6 +254,28 @@ describe('pullKnowledgeCatalog: single-model invariant and robustness', () => {
          await expect(pullKnowledgeCatalog(new CatalogClient({} as any), OPTS))
              .rejects.toThrow("the stored version '0.4.0' of model 'sales'");
        });
+
+  // With the 0.3 flag on, upgrading kcmd does not make a model stored in a
+  // 0.2.0.dev0 version readable, so pull advises only deleting it. A stored
+  // 0.4.0 model keeps the advice to upgrade.
+  test.each([
+    ['0.2.0.dev0', 'If losing that model is acceptable, delete it in ' +
+         'Knowledge Catalog and push again.'],
+    ['0.4.0', 'Upgrade kcmd to a version that supports it.'],
+  ])('with the 0.3 flag on, a model stored with version %s stops the pull',
+     async (version, advice) => {
+       const entries = storeVersion(entriesFor(SALES), version);
+       stubClient(entries, entries);
+
+       await expect(withOssie03(
+                        '1',
+                        () => pullKnowledgeCatalog(
+                            new CatalogClient({} as any), OPTS)))
+           .rejects.toThrow(new Error(
+               `the stored version '${version}' of model 'sales' in entry ` +
+               "group 'eg' is not supported by this kcmd, so pull wrote " +
+               `nothing for it. ${advice}`));
+     });
 
   test(
       'a child whose parentEntry does not resolve is kept (sole-anchor ' +

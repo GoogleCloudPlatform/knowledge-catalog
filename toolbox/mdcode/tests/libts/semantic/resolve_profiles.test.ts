@@ -18,6 +18,9 @@ import * as sqlUtils from '../../../src/libts/semantic/sql_expr_utils';
 import {loadSqlEngine} from '../../../src/libts/semantic/sql_parser';
 import {validatePushRequirements} from '../../../src/libts/semantic/validate';
 import {YAML_OPTIONS} from '../../../src/libts/semantic/yaml_options';
+import {pinOssie03} from '../ossie03';
+
+pinOssie03('0');
 
 beforeAll(async () => {
   await loadSqlEngine();

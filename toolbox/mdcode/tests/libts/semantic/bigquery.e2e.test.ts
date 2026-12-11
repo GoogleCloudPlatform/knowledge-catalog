@@ -32,6 +32,9 @@ import {loadModels, LoadOptions, loadSemanticModels} from '../../../src/libts/se
 import {applyProfileFile, pruneUnavailable} from '../../../src/libts/semantic/resolve_profiles';
 import {loadSqlEngine} from '../../../src/libts/semantic/sql_parser';
 import {validatePushRequirements} from '../../../src/libts/semantic/validate';
+import {pinOssie03} from '../ossie03';
+
+pinOssie03('0');
 
 beforeAll(async () => {
   await loadSqlEngine();

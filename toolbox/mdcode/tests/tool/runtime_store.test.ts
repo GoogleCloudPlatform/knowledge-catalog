@@ -13,6 +13,9 @@ import {SpannerClient} from '../../src/libts/gcp/spanner';
 import {createSemanticRuntimes} from '../../src/libts/semantic/runtime/runtime';
 import {profiles, skillsGenerate} from '../../src/tool/commands';
 import {stubCloudSqlEntry, stubSpannerDialect} from '../libts/mocks';
+import {pinOssie03} from '../libts/ossie03';
+
+pinOssie03('0');
 
 const CTX = new ApiContext('test-project', 'us', 'test-token');
 const SPANNER_DB =

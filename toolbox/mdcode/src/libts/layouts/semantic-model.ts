@@ -14,7 +14,7 @@ import * as path from 'node:path';
 
 import {CatalogLayout} from '../layout';
 import * as md from '../metadata';
-import {flavorOf, isFormatVersion, listed, ModelDocument, modelDocumentVersion} from '../semantic/loader';
+import {keepsBlockProfiles, listed, ModelDocument, modelDocumentVersion} from '../semantic/loader';
 import {nameProblem} from '../semantic/names';
 import {PROFILE_FILE_KEYS} from '../semantic/resolve_profiles';
 import {documentValue, yamlErrorMessage} from '../semantic/yaml_options';
@@ -495,12 +495,10 @@ export class SemanticModelLayout implements CatalogLayout {
           `file is named after its model, so name the model file and its ` +
           `profile files after '${header.name}'.`);
     }
-    // The model file's version when it is a vanilla version the load reads.
-    const vanilla = header.version !== undefined &&
-            isFormatVersion(header.version) &&
-            flavorOf(header.version) === 'ossie' ?
-        header.version :
-        undefined;
+    // The model file's version when its model keeps its profiles in its
+    // GOOGLE blocks.
+    const vanilla =
+        keepsBlockProfiles(header.version) ? header.version : undefined;
     const docs: {name: string; text: string; path: string}[] = [];
     const seen = new Map<string, string>();
     for (const {name, path: p} of siblings) {

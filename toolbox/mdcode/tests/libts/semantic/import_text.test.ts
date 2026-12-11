@@ -7,6 +7,9 @@ import {expect, test} from 'bun:test';
 import * as yaml from 'yaml';
 
 import {importSemanticModelYaml} from '../../../src/libts/semantic/import_model';
+import {pinOssie03} from '../ossie03';
+
+pinOssie03('0');
 
 // How a generated file is written. Every file has a comment above each item
 // and after each line, a blank line above each item, and mixed quoting.

@@ -18,6 +18,9 @@ import {CatalogSnapshot} from '../../src/libts/snapshot';
 import {CatalogSync} from '../../src/libts/sync';
 import {init, profiles, pull, push} from '../../src/tool/commands';
 import {passGraphChecks, passSourceCheck} from '../libts/mocks';
+import {pinOssie03} from '../libts/ossie03';
+
+pinOssie03('0');
 
 const CTX = new ApiContext('proj', 'us', 'test-token');
 const GROUP = 'projects/proj/locations/us/entryGroups/cs';

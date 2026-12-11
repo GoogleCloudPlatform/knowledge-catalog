@@ -6,6 +6,9 @@ import {describe, expect, test} from 'bun:test';
 import {importSemanticModelYaml} from '../../../src/libts/semantic/import_model';
 import {sourceDialects} from '../../../src/libts/semantic/source_dialect';
 import {entryDenied} from '../gcp/location_responses';
+import {pinOssie03} from '../ossie03';
+
+pinOssie03('0');
 
 const TABLES = 'bigquery.googleapis.com/projects/acme/datasets/sales/tables';
 

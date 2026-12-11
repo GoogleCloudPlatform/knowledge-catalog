@@ -75,7 +75,7 @@ import {anchorId, collectEntityNames, collectOwnedEntries, entryAspectKeys, entr
 import {entryIdOf} from './kc_ids';
 import {mapConcurrent, READ_CONCURRENCY, readEveryAspect, semanticAspectTypes} from './kc_read';
 import * as kcEmit from './knowledge_catalog';
-import {LoadedModel, plural} from './loader';
+import {isOlderStoredVersion, LoadedModel, plural} from './loader';
 
 export interface KcDeployOptions {
   // Project that owns the destination entry group. Flag overrides are applied
@@ -586,11 +586,17 @@ async function validateEntryGroup(
       covered.push(foreignAnchorIds[i]);
       return;
     }
+    const remove =
+        'losing that model is acceptable, re-run with --force-remove to ' +
+        'delete it.';
+    // Upgrading kcmd does not make a model an older kcmd wrote readable.
     unsupported.push(
         `Model '${foreignAnchorIds[i]}' is stored in version '${version}', ` +
-        `which this kcmd does not support. Upgrade kcmd to a version that ` +
-        `supports it, or, if losing that model is acceptable, re-run with ` +
-        `--force-remove to delete it.`);
+        `which this kcmd does not support. ${
+            isOlderStoredVersion(version) ?
+                `If ${remove}` :
+                `Upgrade kcmd to a version that supports it, or, if ${
+                    remove}`}`);
   });
   const advice = !unsupported.length ?
       ['Re-run with --force-remove to delete them.'] :

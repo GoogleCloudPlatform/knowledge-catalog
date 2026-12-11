@@ -9,6 +9,9 @@ import {loadModels} from '../../../src/libts/semantic/loader';
 import {loadProfileFile} from '../../../src/libts/semantic/resolve_profiles';
 import {sourceDialects} from '../../../src/libts/semantic/source_dialect';
 import {entryDenied} from '../gcp/location_responses';
+import {pinOssie03, withOssie03} from '../ossie03';
+
+pinOssie03('0');
 
 const BQ_PREFIX = 'bigquery.googleapis.com/projects/acme/datasets/sales';
 const BQ_TABLE = `${BQ_PREFIX}/tables/orders`;
@@ -285,6 +288,59 @@ describe('conversion, strict mode, and translation', () => {
     expect(res.files).toEqual([]);
     expect(res.errors.some(e => e.includes(expectedMsg))).toBe(true);
   });
+
+  // With the 0.3 flag on, import reads no 0.2.0.dev0 file, wrapped or with
+  // its model at the root, and gives no advice. Only an import without
+  // --input first-party calls the version unknown.
+  const ROOT_MODEL = 'version: "0.2.0.dev0"\nname: m\ndatasets: []\n';
+  test.each([
+    ['a vanilla file', ossieDoc(), {}, "unknown version '0.2.0.dev0'"],
+    ['a Google-flavor file', googleDoc(), {},
+     "unknown version '0.2.0.dev0/google'"],
+    ['a file with its model at the root', ROOT_MODEL, {},
+     "unknown version '0.2.0.dev0'"],
+    ['a Google-flavor file under --input first-party', googleDoc(),
+     {strict: true}, "version '0.2.0.dev0/google' is not supported by this kcmd"],
+    ['a file with its model at the root under --input first-party', ROOT_MODEL,
+     {strict: true}, "version '0.2.0.dev0' is not supported by this kcmd"],
+  ])('with the 0.3 flag on, refuses %s', async (_, input, opts, problem) => {
+    expect(await withOssie03('1', () => importSemanticModelYaml(input, opts)))
+        .toEqual({ok: false, files: [], warnings: [], errors: [
+          `Semantic model load error: ${problem}; expected '0.3.0.dev0' or ` +
+          "'0.3.0.dev0/google'."]});
+  });
+
+  // With the 0.3 flag on, import reads a 0.3.0.dev0 file, wrapped as kcmd
+  // writes it or with its model at the root, and writes the 0.3.0 version of
+  // the flavor. Its output imports again unchanged under --input first-party.
+  const WRAPPED_0_3 =
+      ossieDoc().replace('version: "0.2.0.dev0"', 'version: "0.3.0.dev0"');
+  const ROOT_0_3 = `version: "0.3.0.dev0"
+name: retail
+datasets:
+  - name: orders
+    source: ${BQ_TABLE}
+    primary_key: [order_id]
+    fields:
+      - name: order_id
+        expression: {dialects: [{dialect: BIGQUERY, expression: order_id}]}
+`;
+  test.each([
+    ['a wrapped file', WRAPPED_0_3, false],
+    ['a wrapped file under --input first-party', WRAPPED_0_3, true],
+    ['a file with its model at the root', ROOT_0_3, false],
+  ])('with the 0.3 flag on, imports %s in each flavor', (_, input, strict) =>
+    withOssie03('1', async () => {
+      for (const [flavor, version] of [['ossie', '0.3.0.dev0'], ['google', '0.3.0.dev0/google']] as const) {
+        const res = await importSemanticModelYaml(input, {flavor, strict});
+        expect(res.errors).toEqual([]);
+        const {content} = res.files[0];
+        expect(loadModels(content).models[0].version).toBe(version);
+        const again = await importSemanticModelYaml(content, {flavor, strict: true});
+        expect(again.errors).toEqual([]);
+        expect(again.files[0].content).toBe(content);
+      }
+    }));
 
   // A quote, `[` or `{` left open is reported where the innermost one opens,
   // whether the file or a less-indented line ends it. Any other YAML error
@@ -2727,8 +2783,13 @@ semantic_model:
     expect(res.files[0].content).toContain(block);
   });
 
-  test('refuses profileFiles beside a vanilla model when target flavor is google, as push does', async () => {
-    const googleRes = await importSemanticModelYaml(ossieDoc(), {
+  // With the 0.3 flag on, a 0.3.0.dev0 model keeps its profiles in its GOOGLE
+  // block too.
+  test.each([['0', '0.2.0.dev0'], ['1', '0.3.0.dev0']])(
+      'refuses profileFiles beside a vanilla model when target flavor is google, as push does, with KCMD_OSSIE_0_3=%s',
+      async (flag, version) => {
+    const googleRes = await withOssie03(flag, () => importSemanticModelYaml(
+        ossieDoc().replace('"0.2.0.dev0"', `"${version}"`), {
       flavor: 'google',
       strict: true,
       profileFiles: [
@@ -2737,12 +2798,12 @@ semantic_model:
           content: 'name: default\nentities: [{name: orders, source: orders}]\n',
         },
       ],
-    });
+    }));
 
     expect(googleRes.ok).toBe(false);
     expect(googleRes.errors).toEqual([
       "Profile file 'retail.profile.default.yaml' sits beside 'retail.yaml', which is a " +
-      '0.2.0.dev0 document; sibling profile files are Google-flavor only, and a 0.2.0.dev0 ' +
+      `${version} document; sibling profile files are Google-flavor only, and a ${version} ` +
       'model keeps its profiles in its GOOGLE block.',
     ]);
   });

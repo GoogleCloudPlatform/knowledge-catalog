@@ -14,9 +14,12 @@ import {join} from 'path';
 
 import { googleDeploymentTargets } from '../../../src/libts/semantic/deployment_target';
 import {DATA_TYPES, isTimeDimension} from '../../../src/libts/semantic/ir';
-import {bareNameSegments, databaseOf, flavorOf, fromDocument, googleBlockProfiles, googleVersionOf, HALF_BOUND_JOIN_PROBLEM, loadModels, LoadOptions, loadSemanticModels, writtenSource, writtenVersion} from '../../../src/libts/semantic/loader';
+import {bareNameSegments, databaseOf, flavorOf, fromDocument, googleBlockProfiles, googleVersionOf, HALF_BOUND_JOIN_PROBLEM, isFormatVersion, isImportVersion, isOlderStoredVersion, isStoredVersion, loadModels, LoadOptions, loadSemanticModels, ossie03Enabled, rootModelVersion, writtenSource, writtenVersion} from '../../../src/libts/semantic/loader';
 import { resolveInheritance } from '../../../src/libts/semantic/resolve_inheritance';
 import { loadProfileFile, validateProfileCompleteness, validateProfileConsistency } from '../../../src/libts/semantic/resolve_profiles';
+import { pinOssie03, withOssie03 } from '../ossie03';
+
+pinOssie03('0');
 
 // Shorthand for the format's per-dialect expression object.
 function expr(expression: string, dialect = 'BIGQUERY') {
@@ -800,12 +803,16 @@ describe('document-level handling', () => {
         "'0.2.0.dev0' or '0.2.0.dev0/google'."));
   });
 
-  test.each([
+  // With the 0.3 flag on, import converts a 0.3.0.dev0 file, and the load reads
+  // its version.
+  const SCHEMA = "the document: 'semantic_model' is missing; it takes a list\nthe document: unknown keys " +
+    "'name' and 'datasets'; it takes 'version' and 'semantic_model'\n";
+  test.each<[string, string, string?]>([
     ['0.3.0.dev0', "version '0.3.0.dev0' is not supported by this kcmd; expected '0.2.0.dev0' or " +
         "'0.2.0.dev0/google'. "],
-    ['0.2.0.dev0', "the document: 'semantic_model' is missing; it takes a list\nthe document: unknown keys " +
-        "'name' and 'datasets'; it takes 'version' and 'semantic_model'\n"],
-  ])('a %s file with its model at the document root is refused with advice to import it', (version, problem) => {
+    ['0.2.0.dev0', SCHEMA],
+    ['0.3.0.dev0', SCHEMA, '1'],
+  ])('a %s file with its model at the document root is refused with advice to import it', (version, problem, flag = '0') => {
     const text = `version: "${version}"
 name: retail
 datasets:
@@ -814,10 +821,56 @@ datasets:
     primary_key: [id]
     fields: []
 `;
-    expect(loadSemanticModels([{name: 'retail', text}]).error).toBe(
+    expect(withOssie03(flag, () => loadSemanticModels([{name: 'retail', text}])).error).toBe(
         `Model document 'retail': Semantic model load error: ${problem}` +
         "Run 'kcmd import <file> --flavor <ossie|google>' to convert it.");
   });
+
+  test('the 0.3 flag is on only when KCMD_OSSIE_0_3 is 1', () => {
+    for (const [value, on] of [
+      [undefined, false], ['0', false], ['1', true], ['', false], ['true', false], [' 1', false],
+    ] as const) {
+      expect(withOssie03(value, ossie03Enabled)).toBe(on);
+    }
+  });
+
+  // With the 0.3 flag on, kcmd reads and writes only the 0.3.0 versions. The
+  // 0.2.0.dev0 versions are then ones an older kcmd wrote.
+  test.each([
+    ['0', '0.2.0.dev0', '0.2.0.dev0/google'],
+    ['1', '0.3.0.dev0', '0.3.0.dev0/google'],
+  ])('with KCMD_OSSIE_0_3=%s, kcmd reads and writes only %s and %s', (flag, vanilla, google) =>
+    withOssie03(flag, () => {
+      for (const v of ['0.2.0.dev0', '0.2.0.dev0/google', '0.3.0.dev0', '0.3.0.dev0/google', '0.4.0', '', '0.3.0.DEV0']) {
+        const read = v === vanilla || v === google;
+        expect([isFormatVersion(v), isStoredVersion(v), isImportVersion(v)]).toEqual([read, read, read]);
+        expect(isOlderStoredVersion(v)).toBe(flag === '1' && v.startsWith('0.2.0.dev0'));
+        expect(rootModelVersion({ version: v, name: 'm', datasets: [] }))
+          .toBe(v === vanilla || v === '0.3.0.dev0' ? v : undefined);
+      }
+      expect<string[]>([writtenVersion('ossie'), writtenVersion('google')]).toEqual([vanilla, google]);
+    }));
+
+  // The version errors name the versions the load accepts. With the 0.3 flag
+  // on, a 0.2.0.dev0 file with its model at the root gets no advice to import
+  // it, since import reads no 0.2.0.dev0 file.
+  test.each([
+    ['0', '0.2.0.dev0', []],
+    ['1', '0.3.0.dev0', [
+      { version: '0.2.0.dev0/google', semantic_model: [{ name: 'm', entities: [] }] },
+      { version: '0.2.0.dev0', name: 'm', datasets: [] },
+    ]],
+  ])('with KCMD_OSSIE_0_3=%s, the version errors name the %s versions', (flag, accepted, refused) =>
+    withOssie03(flag, () => {
+      expect(() => fromDocument({ semantic_model: [] })).toThrow(new Error(
+        `Semantic model load error: missing 'version'; declare '${accepted}' (vanilla Ossie) or ` +
+        `'${accepted}/google' (the extended profile) at the top level.`));
+      for (const doc of refused) {
+        expect(() => fromDocument(doc)).toThrow(new Error(
+          `Semantic model load error: version '${doc.version}' is not supported by this kcmd; ` +
+          `expected '${accepted}' or '${accepted}/google'.`));
+      }
+    }));
 
   test('a 0.3.0.dev0 document with no datasets, such as an Ossie ontology, is refused as holding no model', () => {
     const text = 'version: 0.3.0.dev0\nname: Flights\nontology:\n  concepts: []\n';
@@ -2406,7 +2459,7 @@ describe('vanilla: GOOGLE blocks are read into the model', () => {
   });
 
   test('googleBlockProfiles reads past a YAML error elsewhere in the text', () => {
-    const text = (extra: string) => `version: "${VANILLA}"
+    const text = (extra: string, version = VANILLA) => `version: "${version}"
 semantic_model:
   - name: m
 ${extra}    custom_extensions:
@@ -2419,6 +2472,34 @@ ${extra}    custom_extensions:
     ]) {
       expect(() => loadModels(text(extra))).toThrow(problem);
       expect(googleBlockProfiles(text(extra)).map(p => p.name)).toEqual(['prod']);
+      // With the 0.3 flag on, a 0.3.0.dev0 model keeps its profiles there.
+      expect(withOssie03('1', () => googleBlockProfiles(text(extra, '0.3.0.dev0')).map(p => p.name)))
+        .toEqual(['prod']);
+    }
+  });
+
+  // With the 0.3 flag on, the load reads the GOOGLE blocks of a 0.3.0.dev0
+  // model, so push and kcmd profiles check the profiles in them.
+  test('googleBlockProfiles reads the profiles the load reads with the 0.3 flag on', () => withOssie03('1', () => {
+    const text = JSON.stringify({ version: '0.3.0.dev0', semantic_model: [atLevel('model', google({ profiles: [PROD] }))] });
+    const { profiles } = loadModels(text).models[0];
+    expect(profiles).toHaveLength(1);
+    expect(googleBlockProfiles(text)).toEqual(profiles!);
+  }));
+
+  // With the 0.3 flag on, the load refuses a 0.2.0.dev0 document, so its
+  // blocks are not read, and text whose reading past a YAML error would be
+  // ambiguous does not throw.
+  test('googleBlockProfiles reads no GOOGLE block of a 0.2.0.dev0 file with the 0.3 flag on, also in text with a YAML error', () => {
+    const text = `version: "${VANILLA}"
+semantic_model:
+  - name: m
+    custom_extensions:
+      - vendor_name: GOOGLE
+        data: '${JSON.stringify({ profiles: [PROD] })}'
+`;
+    for (const t of [text, `${text}semantic_model: []\n`]) {
+      expect(withOssie03('1', () => googleBlockProfiles(t))).toEqual([]);
     }
   });
 

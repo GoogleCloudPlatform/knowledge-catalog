@@ -10,7 +10,10 @@ import * as path from 'node:path';
 import {createSemanticRuntimes} from '../../../src/libts/semantic/runtime/runtime';
 import {cloudSqlEntry} from '../../libts/mocks';
 
+import {pinOssie03} from '../../libts/ossie03';
 import {ALLOYDB, boundAt, boundTo, bqGraph, bqTable, Case, CTX, CUSTOMER, err, EXPRESSION_KEY, has, kcResult, modelFile, msg, PREPARED, profileFile, pushed, scenarios, Scope, SNOWFLAKE_METRIC, SPANNER, SPANNER_CUSTOMER, spannerGraph, writeScope} from './harness';
+
+pinOssie03('0');
 
 const PROD = boundTo('prod');
 const PLAN = ['-- Knowledge Catalog --', 'PLAN LINE'];

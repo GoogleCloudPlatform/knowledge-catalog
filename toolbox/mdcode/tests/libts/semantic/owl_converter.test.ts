@@ -25,6 +25,9 @@ import {isTimeDimension} from '../../../src/libts/semantic/ir';
 import {loadModels, loadSemanticModels} from '../../../src/libts/semantic/loader';
 import {localChecks} from '../../../src/libts/semantic/validate';
 import {owl} from '../../../src/tool/commands';
+import {pinOssie03, withOssie03} from '../ossie03';
+
+pinOssie03('0');
 
 const FIXTURES = path.join(__dirname, 'fixtures', 'owl');
 
@@ -74,6 +77,14 @@ describe('sales ontology matches the user-guide CUJ', () => {
   test('produces exactly the documented OSI (golden)', () => {
     const {yaml} = convertOwlToOsi(ttl, 'sales');
     expect(yaml).toEqual(readFixture('sales.osi.golden.yaml'));
+  });
+
+  // With the 0.3 flag on, the import writes the Google flavor's 0.3.0 version
+  // and is otherwise the same.
+  test('writes version 0.3.0.dev0/google with the 0.3 flag on', () => {
+    const {yaml} = withOssie03('1', () => convertOwlToOsi(ttl, 'sales'));
+    expect(yaml).toEqual(readFixture('sales.osi.golden.yaml').replace(
+        /^version: 0\.2\.0\.dev0\/google$/m, 'version: 0.3.0.dev0/google'));
   });
 
   test('reports the documented conversion counts', () => {

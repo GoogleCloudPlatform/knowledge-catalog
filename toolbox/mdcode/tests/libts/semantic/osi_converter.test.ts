@@ -23,6 +23,9 @@ import {generateCatalogResources} from '../../../src/libts/semantic/knowledge_ca
 import {loadModels} from '../../../src/libts/semantic/loader';
 import {modelDocument, serializeModel, serializeModelFiles} from '../../../src/libts/semantic/osi_converter';
 import {loadProfileFile} from '../../../src/libts/semantic/resolve_profiles';
+import {pinOssie03} from '../ossie03';
+
+pinOssie03('0');
 
 const FIXTURES = path.join(__dirname, 'fixtures');
 
