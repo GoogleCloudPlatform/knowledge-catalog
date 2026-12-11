@@ -7,17 +7,22 @@
 // vanilla `0.3.0.dev0` document is validated against the vendored Apache Ossie
 // 0.3.0.dev0 schema (fixtures/ossie/ossie-schema.json). A `0.2.0.dev0/google`
 // document is validated against the published Google flavor schema
-// (docs/semantic-model/osi-google-schema.json). All are Draft 2020-12,
-// checked in-process with ajv. This catches fixtures drifting from the spec,
-// so the loader's own tests exercise only valid input.
+// (docs/semantic-model/osi-google-schema.json), and a `0.3.0.dev0/google`
+// document against docs/semantic-model/ossie-google-schema-0.3.json. A profile
+// file is validated against the ProfileDocument of the schema for the version
+// of the model file beside it. All are Draft 2020-12, checked in-process with
+// ajv. This catches fixtures drifting from the spec, so the loader's own tests
+// exercise only valid input.
 
 import { describe, test, expect } from 'bun:test';
 import Ajv2020, { type ValidateFunction } from 'ajv/dist/2020';
 import * as yaml from 'yaml';
-import { readFileSync, readdirSync } from 'fs';
-import { join } from 'path';
-import { fromDocument, SemanticModelError, writtenVersion } from '../../../src/libts/semantic/loader';
+import { existsSync, readFileSync, readdirSync } from 'fs';
+import { basename, dirname, join } from 'path';
+import { profileFileName, vanillaSiblingError } from '../../../src/libts/layouts/semantic-model';
+import { FormatVersion, fromDocument, googleVersionOf, keepsBlockProfiles, SemanticModelError, writtenVersion } from '../../../src/libts/semantic/loader';
 import { resolveModelDeployments } from '../../../src/libts/semantic/deployment_target';
+import { ALLOWED_DIALECTS, OSSIE_0_3_VERSION } from '../../../src/libts/semantic/ir';
 import { nameProblem } from '../../../src/libts/semantic/names';
 import { applyProfile, loadProfileFile, reservedProfileNameError, validateProfileCompleteness } from '../../../src/libts/semantic/resolve_profiles';
 import { undeclaredProfileError } from '../../../src/libts/semantic/resolve_profiles';
@@ -27,6 +32,7 @@ import { pinOssie03, withOssie03 } from '../ossie03';
 pinOssie03('0');
 
 const fixturesDir = join(__dirname, 'fixtures');
+const docsDir = join(__dirname, '..', '..', '..', 'docs', 'semantic-model');
 const readJson = (path: string) => JSON.parse(readFileSync(path, 'utf8'));
 
 // strict:false: the vanilla schema is authored by a third party; we validate
@@ -38,17 +44,53 @@ const validators = new Map<string, ValidateFunction>(
   [
     join(fixturesDir, 'ossie', 'osi-schema.json'),
     join(fixturesDir, 'ossie', 'ossie-schema.json'),
-    join(__dirname, '..', '..', '..', 'docs', 'semantic-model',
-         'osi-google-schema.json'),
+    join(docsDir, 'osi-google-schema.json'),
+    join(docsDir, 'ossie-google-schema-0.3.json'),
   ].map(path => {
     const schema = readJson(path);
     return [schema.properties.version.const, ajv.compile(schema)];
   }));
 
+// The validator for #/$defs/ProfileDocument in the schema of `validate`.
+const profileDocumentOf = (validate: ValidateFunction) => ajv.getSchema(
+    `${(validate.schema as {$id: string}).$id}#/$defs/ProfileDocument`)!;
+
 const GOOGLE = '0.2.0.dev0/google';
 const validateGoogle = validators.get(GOOGLE)!;
-const validateProfile = ajv.getSchema(
-    `${(validateGoogle.schema as {$id: string}).$id}#/$defs/ProfileDocument`)!;
+const validateProfile = profileDocumentOf(validateGoogle);
+
+// Whether a model of `version` keeps its profiles in its GOOGLE blocks, as
+// keepsBlockProfiles tells the layout. It asks with the 0.3 flag in the state
+// that reads `version`.
+const keepsBlock = (version: unknown) => (['0', '1'] as const)
+  .some(flag => withOssie03(flag, () => keepsBlockProfiles(version)));
+
+// The validator for the profile file `file` beside `modelFile`: the
+// ProfileDocument of the schema for the model file's version. `model` is the
+// parsed model file, or undefined when there is none. A model that keeps its
+// profiles in its GOOGLE blocks has no profile file beside it.
+function profileValidator(
+    file: string, modelFile: string,
+    model: {version?: unknown}|undefined): ValidateFunction {
+  if (model === undefined) {
+    throw new Error(`Profile file '${file}' has no model file '${modelFile}' beside it.`);
+  }
+  const version = model.version as FormatVersion;
+  const validate = validators.get(version);
+  if (!validate) throw new Error(`${modelFile}: unknown version '${version}'`);
+  if (keepsBlock(version)) {
+    throw new Error(vanillaSiblingError(file, modelFile, version));
+  }
+  return profileDocumentOf(validate);
+}
+
+// The parsed model file `modelFile` in the directory of `path`, or undefined
+// when there is none.
+function modelBeside(path: string, modelFile: string): {version?: unknown}|undefined {
+  const modelPath = join(dirname(path), modelFile);
+  return existsSync(modelPath) ?
+    yaml.parse(readFileSync(modelPath, 'utf8')) ?? {} : undefined;
+}
 
 // Recursively collect every *.yaml/*.yml fixture, so a newly added fixture is
 // schema-checked automatically without editing this file.
@@ -95,7 +137,11 @@ describe('fixtures are valid for their declared OSI flavor', () => {
     // its fixture validates, and fail only for the reason it is excluded.
     test(`${rel} ${excluded ? 'is still excluded' : 'validates'}`, () => {
       const doc = yaml.parse(readFileSync(path, 'utf8'));
-      const validate = rel.includes('.profile.') ? validateProfile : validators.get(doc?.version);
+      const profile = profileFileName(basename(path));
+      const modelFile = `${profile?.model}.yaml`;
+      const validate = profile ?
+        profileValidator(basename(path), modelFile, modelBeside(path, modelFile)) :
+        validators.get(doc?.version);
       if (!validate) throw new Error(`${rel}: unknown version '${doc?.version}'`);
       const errors = validate(doc) ? [] : validate.errors ?? [];
       if (excluded) {
@@ -112,9 +158,30 @@ describe('fixtures are valid for their declared OSI flavor', () => {
   }
 });
 
-test('a schema pins the vanilla version kcmd writes with the 0.3 flag on', () => {
-  const written = withOssie03('1', () => [writtenVersion('ossie')]);
+// Checks that the schema version constants stay in sync with writtenVersion.
+// The 0.3.0.dev0/google schema defines the target 0.3 document shape before
+// the loader and writer move off the semantic_model wrapper.
+test('each version string kcmd writes with the 0.3 flag on has a schema', () => {
+  const written = withOssie03('1', () => [writtenVersion('ossie'), writtenVersion('google')]);
   expect([...validators.keys()]).toEqual(expect.arrayContaining(written));
+});
+
+test('a profile fixture fails beside a vanilla model, a model of an unknown version or no model', () => {
+  const error = (model?: {version?: unknown}) => {
+    try {
+      profileValidator('m.profile.p.yaml', 'm.yaml', model);
+      return undefined;
+    } catch (err) {
+      return (err as Error).message;
+    }
+  };
+  expect([{ version: OSSIE_0_3_VERSION }, { version: '0.2.0.dev0' }, { version: '9' }, undefined]
+    .map(error)).toEqual([
+    vanillaSiblingError('m.profile.p.yaml', 'm.yaml', OSSIE_0_3_VERSION),
+    vanillaSiblingError('m.profile.p.yaml', 'm.yaml', '0.2.0.dev0'),
+    "m.yaml: unknown version '9'",
+    "Profile file 'm.profile.p.yaml' has no model file 'm.yaml' beside it.",
+  ]);
 });
 
 // ---------------------------------------------------------------------------
@@ -699,3 +766,265 @@ test('the Google flavor rejects a GOOGLE custom_extensions block in any letter c
   expect(Object.fromEntries(['GOOGLE', 'google', 'Google', 'LOOKER'].map(v => [v, valid(v)])))
     .toEqual({ GOOGLE: false, google: false, Google: false, LOOKER: true });
 });
+
+// ---------------------------------------------------------------------------
+// The 0.3.0.dev0/google schema alone. The loader does not read the 0.3.0 shape
+// yet, so each case checks only the schema's verdict. A case moves into an
+// agreement table once the loader reads its construct.
+// ---------------------------------------------------------------------------
+
+const GOOGLE_0_3 = googleVersionOf(OSSIE_0_3_VERSION);
+const validateGoogle03 = validators.get(GOOGLE_0_3)!;
+const google03 = validateGoogle03.schema as any;
+const ossie03 = validators.get(OSSIE_0_3_VERSION)!.schema as any;
+
+test('the 0.3.0.dev0/google schema lists kcmd non-portable dialects without OSSIE_SQL_2026', () => {
+  const nonportable = [...ALLOWED_DIALECTS].filter(d => d !== 'OSSIE_SQL_2026').sort();
+  expect([...google03.$defs.Dialect.enum].sort()).toEqual(nonportable);
+});
+
+// The definition `name` in `schema`, with each $ref replaced by the definition
+// it names and every description left out. A keyword beside a $ref is kept.
+function definition(schema: any, name: string): unknown {
+  const named = (ref: string) => {
+    const def = schema.$defs[ref];
+    if (def === undefined) throw new Error(`${schema.$id} has no definition ${ref}`);
+    return def;
+  };
+  const inline = (node: any): any => {
+    if (Array.isArray(node)) return node.map(inline);
+    if (node === null || typeof node !== 'object') return node;
+    const ref = typeof node.$ref === 'string' ? node.$ref : undefined;
+    const own = Object.fromEntries(Object.entries(node)
+      .filter(([key, value]) =>
+        !(key === '$ref' && ref) && (key !== 'description' || typeof value !== 'string'))
+      .map(([key, value]) => [key, inline(value)]));
+    return ref ? { ...inline(named(ref.replace('#/$defs/', ''))), ...own } : own;
+  };
+  return inline(named(name));
+}
+
+test('the 0.3.0.dev0/google schema takes extended_metadata and cardinality from Apache Ossie', () => {
+  for (const name of ['FieldExtendedMetadata', 'MetricExtendedMetadata', 'Cardinality']) {
+    expect(definition(google03, name), name).toEqual(definition(ossie03, name));
+  }
+});
+
+// One test per case: the schema gives the case's verdict.
+function describeSchemaOnly(title: string, validate: ValidateFunction, cases: Case[]): void {
+  describe(title, () => {
+    for (const [label, doc, valid] of cases) {
+      test(`${label}: ${valid ? 'valid' : 'invalid'}`, () => {
+        const errors = schemaErrors(validate, doc);
+        expect(errors === undefined, errors ?? '  passes').toBe(valid);
+      });
+    }
+  });
+}
+
+const readFixture = (rel: string) => yaml.parse(readFileSync(join(fixturesDir, rel), 'utf8'));
+const ext = (vendor_name = 'DBT', data: unknown = { owner: 'analytics' }) =>
+  [{ vendor_name, data }];
+
+// The retail fixture with a model metric, an action and a constraint, edited
+// by `edit` when given.
+function retail(edit?: (m: any) => void): any {
+  const m = readFixture('ossie03/retail.yaml');
+  m.metrics = [{ name: 'customer_count', expression: { sql: 'COUNT(DISTINCT orders.customer_id)' } }];
+  m.actions = [{ name: 'cancel_order' }];
+  m.constraints = [{ name: 'positive', judgment: 'Amounts are positive.', on_violation: 'warn' }];
+  edit?.(m);
+  return m;
+}
+
+// The parts of the retail model below the root that a case edits.
+const PARTS = {
+  entity: (m: any) => m.entities[0],
+  field: (m: any) => m.entities[0].fields[2],
+  relationship: (m: any) => m.relationships[0],
+  'model metric': (m: any) => m.metrics[0],
+  'entity-scoped metric': (m: any) => m.entities[0].metrics[0],
+};
+type PartKind = keyof typeof PARTS;
+const parts = (...kinds: PartKind[]) => kinds.map(kind => [kind, PARTS[kind]] as const);
+const amount = PARTS.field;
+const entityMetric = PARTS['entity-scoped metric'];
+
+// The key and join lists of a model or a profile file, each set to hold
+// `entry`. Both put a key on entity 0 and join lists on relationship 0.
+const KEY_LISTS: Array<[string, (d: any, entry: string) => void]> = [
+  ['primary_key', (d, entry) => { d.entities[0].primary_key = [entry]; }],
+  ['unique_keys', (d, entry) => { d.entities[0].unique_keys = [[entry]]; }],
+  ['from_columns', (d, entry) => { d.relationships[0].from_columns = [entry]; }],
+  ['to_columns', (d, entry) => { d.relationships[0].to_columns = [entry]; }],
+];
+
+const GOOGLE_0_3_MODEL_CASES: Case[] = [
+  // Every addition at once: an extension block at each level that takes one,
+  // display_name and extended_metadata on both kinds of metric, and an
+  // abstract parent with an empty metrics list.
+  ['a full model', retail(m => {
+    for (const part of [m, ...Object.values(PARTS).map(partOf => partOf(m))]) {
+      part.nonportable_extensions = ext('LOOKER', { tags: ['a', 1, null, { nested: true }] });
+    }
+    for (const [, partOf] of parts('model metric', 'entity-scoped metric')) {
+      partOf(m).display_name = 'Total';
+      partOf(m).extended_metadata =
+        { desired_direction: 'higher_is_better', hidden: false, group_labels: [] };
+    }
+    m.entities.push({ name: 'party', abstract: true, fields: [{ name: 'id' }], metrics: [] });
+    PARTS.entity(m).extends = ['party'];
+  }), true],
+  ['datasets: in place of entities:', retail(m => {
+    m.datasets = m.entities;
+    delete m.entities;
+  }), true],
+
+  // Document shape.
+  ['a model with no name', retail(m => { delete m.name; }), false],
+  ['a semantic_model wrapper', (() => {
+    const { version, ...model } = retail();
+    return { version, semantic_model: [model] };
+  })(), false],
+  ['both entities: and datasets:', retail(m => { m.datasets = m.entities; }), false],
+  ["a deployment on the model file's own bindings with an entity with no source", retail(m => {
+    delete m.deployments[0].profile;
+    delete m.entities[1].source;
+  }), false],
+
+  // Expressions.
+  ['an expression with only nonportable_dialects', retail(m => {
+    amount(m).expression = { nonportable_dialects: [
+      { dialect: 'BIGQUERY', expression: 'o_amount' }] };
+  }), true],
+  ['OSSIE_SQL_2026 in nonportable_dialects', retail(m => {
+    amount(m).expression = { nonportable_dialects: [
+      { dialect: 'OSSIE_SQL_2026', expression: 'o_amount' }] };
+  }), false],
+  ['an expression with both keys', retail(m => {
+    amount(m).expression.nonportable_dialects = [{ dialect: 'SPANNER', expression: 'o_amount' }];
+  }), true],
+  ['an expression with neither key', retail(m => { amount(m).expression = {}; }), false],
+  ...parts('field', 'model metric', 'entity-scoped metric').map(([kind, partOf]): Case => [
+    `a bare-string ${kind} expression`, retail(m => { partOf(m).expression = 'x'; }), false]),
+  ['an entity-scoped metric with no expression', retail(m => { delete entityMetric(m).expression; }),
+    false],
+  ['a dialects key beside sql', retail(m => {
+    amount(m).expression.dialects = [{ dialect: 'ANSI_SQL', expression: 'o_amount' }];
+  }), false],
+  ['a blank sql', retail(m => { amount(m).expression = { sql: ' \n' }; }), false],
+  ['an empty nonportable_dialects', retail(m => {
+    amount(m).expression.nonportable_dialects = [];
+  }), false],
+  ['a dialect outside the list', retail(m => {
+    amount(m).expression.nonportable_dialects = [{ dialect: 'DUCKDB', expression: 'o_amount' }];
+  }), false],
+
+  // Keys and join lists name fields.
+  ...([
+    ['"ORDER_ID"', false], ['"order_id"', false], ['`order_id`', false], ['1id', false],
+    ['número', false],
+  ] as const).map(([entry, valid]): Case => [
+    `primary_key entry ${entry}`, retail(m => { KEY_LISTS[0][1](m, entry); }), valid]),
+  ...KEY_LISTS.slice(1).map(([list, set]): Case => [
+    `${list} entry \`order_id\``, retail(m => { set(m, '`order_id`'); }), false]),
+  ['a primary_key naming one field twice', retail(m => {
+    PARTS.entity(m).primary_key = ['order_id', 'order_id'];
+  }), false],
+  // The schema checks exact duplicates via uniqueItems, not case-insensitive ones.
+  ['a primary_key naming one field in two cases (unchecked by schema)', retail(m => {
+    PARTS.entity(m).primary_key = ['order_id', 'ORDER_ID'];
+  }), true],
+  ['an empty primary_key', retail(m => { PARTS.entity(m).primary_key = []; }), false],
+  ['an empty unique_keys', retail(m => { PARTS.entity(m).unique_keys = []; }), false],
+
+  // Extension blocks.
+  ['vendor_name GOOGLE on a nested part (entity)', retail(m => {
+    PARTS.entity(m).nonportable_extensions = ext('GOOGLE', {});
+  }), false],
+  ['string data on a nested part (field)', retail(m => {
+    PARTS.field(m).nonportable_extensions = ext('DBT', '{}');
+  }), false],
+  ...([
+    ['an action', (m: any) => m.actions[0]],
+    ['a constraint', (m: any) => m.constraints[0]],
+    ['a deployment', (m: any) => m.deployments[0]],
+  ] as const).map(([what, partOf]): Case => [
+    `nonportable_extensions on ${what}`,
+    retail(m => { partOf(m).nonportable_extensions = ext(); }), false]),
+  ['custom_extensions', retail(m => { m.custom_extensions = ext(); }), false],
+  ['string data', retail(m => { m.nonportable_extensions = ext('DBT', '{}'); }), false],
+  ...(['GOOGLE', 'google', 'Google'] as const).map((vendor): Case => [
+    `vendor_name ${vendor}`, retail(m => { m.nonportable_extensions = ext(vendor, {}); }), false]),
+  ["vendor_name ' GOOGLE'", retail(m => { m.nonportable_extensions = ext(' GOOGLE', {}); }), true],
+
+  // Metrics.
+  ['a model metric with an entity anchor', retail(m => { m.metrics[0].entity = 'orders'; }), true],
+  ['an entity-scoped metric with an entity key', retail(m => { entityMetric(m).entity = 'orders'; }),
+    false],
+  ['an entity-scoped metric on an abstract entity', retail(m => {
+    m.entities.push({ name: 'party', abstract: true, metrics: [entityMetric(m)] });
+  }), false],
+  ['an entity-scoped metric on a concrete entity that another entity extends (unchecked by schema)',
+    retail(m => {
+      m.entities.push({ name: 'sub_orders', source: PARTS.entity(m).source, extends: ['orders'] });
+    }), true],
+  ['an entity-scoped metric sharing a name with a field of its entity (unchecked by schema)',
+    retail(m => { entityMetric(m).name = 'amount'; }), true],
+  ['an entity-scoped metric name with a hyphen', retail(m => { entityMetric(m).name = 'total-amount'; }),
+    false],
+
+  // Cardinality, display_name and extended_metadata.
+  ['cardinality manyToOne', retail(m => { m.relationships[0].cardinality = 'manyToOne'; }), false],
+  ['display_name on an entity', retail(m => { PARTS.entity(m).display_name = 'Orders'; }), false],
+  ...parts('field', 'model metric', 'entity-scoped metric').map(([kind, partOf]): Case => [
+    `a number as display_name on the ${kind}`, retail(m => { partOf(m).display_name = 5; }), false]),
+  ['an unknown extended_metadata value', retail(m => {
+    amount(m).extended_metadata = { default_aggregation: 'total' };
+  }), false],
+  ['desired_direction on the field', retail(m => {
+    amount(m).extended_metadata = { desired_direction: 'neutral' };
+  }), false],
+  ...parts('model metric', 'entity-scoped metric').map(([kind, partOf]): Case => [
+    `default_aggregation on the ${kind}`,
+    retail(m => { partOf(m).extended_metadata = { default_aggregation: 'sum' }; }), false]),
+];
+
+describeSchemaOnly('the 0.3.0.dev0/google schema on model documents', validateGoogle03,
+  GOOGLE_0_3_MODEL_CASES);
+
+// The retail fixture's profile file, edited by `edit`.
+function retailProfile(edit: (p: any) => void): any {
+  const p = readFixture('ossie03/retail.profile.prod.yaml');
+  edit(p);
+  return p;
+}
+
+describeSchemaOnly('the 0.3.0.dev0/google schema on profile files',
+  profileDocumentOf(validateGoogle03), [
+    ['a bare-string field expression', retailProfile(p => {
+      p.entities[0].fields[0].expression = 'o_id';
+    }), false],
+    ['display_name on a field', retailProfile(p => { p.entities[0].fields[0].display_name = 'Id'; }),
+      false],
+    // An empty list clears the model file's keys.
+    ['an empty primary_key', retailProfile(p => { p.entities[0].primary_key = []; }), true],
+    ['an empty unique_keys', retailProfile(p => { p.entities[0].unique_keys = []; }), true],
+    ...KEY_LISTS.map(([list, set]): Case => [
+      `${list} entry \`order_id\``, retailProfile(p => { set(p, '`order_id`'); }), false]),
+    // A profile relationship omits both join lists or states both.
+    ['a relationship with no join lists', retailProfile(p => {
+      p.relationships[0] = { name: 'orders_to_customer' };
+    }), true],
+    ...(['from_columns', 'to_columns'] as const).map((list): Case => [
+      `a relationship with only ${list}`, retailProfile(p => {
+        p.relationships[0] = { name: 'orders_to_customer', [list]: ['customer_id'] };
+      }), false]),
+    ['metrics_exclude naming an entity-scoped metric', retailProfile(p => {
+      p.metrics_exclude = ['orders.total_amount'];
+    }), true],
+    ['a cardinality', retailProfile(p => { p.relationships[0].cardinality = 'ManyToOne'; }), false],
+    ['nonportable_extensions on an entity', retailProfile(p => {
+      p.entities[0].nonportable_extensions = ext();
+    }), false],
+  ]);
