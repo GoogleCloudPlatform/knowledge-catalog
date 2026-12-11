@@ -15,7 +15,7 @@
 //
 
 import {Field, fieldBinding, OSSIE_SQL} from './ir';
-import {DeclaredNames, declaredName} from './names';
+import {DeclaredNames, declaredName, QuotedMatch} from './names';
 import {OSSIE_RESERVED} from './ossie_parser';
 import {isSimpleIdentifier, quoteIfReserved} from './sql_identifiers';
 import {SqlColumn, sqlColumns, sqlExpressionTree, SqlToken, sqlTokens, withoutComments} from './sql_parser';
@@ -365,12 +365,13 @@ export function columnsWithoutDialect(
 // an entity bare in any letter case, or quoted in the entity's own case (see
 // declaredName).
 export function entitiesReached(
-    columns: ReadonlyArray<SqlColumn>, entityNames: DeclaredNames): string[] {
+    columns: ReadonlyArray<SqlColumn>, entityNames: DeclaredNames,
+    quotedMatch: QuotedMatch = 'exact'): string[] {
   const reached: string[] = [];
   for (const c of columns) {
     const entity = c.qualifier === undefined ?
         undefined :
-        declaredName(c.qualifier, c.quotedQualifier, entityNames);
+        declaredName(c.qualifier, c.quotedQualifier, entityNames, quotedMatch);
     if (entity !== undefined && !reached.includes(entity)) reached.push(entity);
   }
   return reached;

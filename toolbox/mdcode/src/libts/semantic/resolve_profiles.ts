@@ -28,8 +28,8 @@
 //     a relationship.
 
 import {queryProblem, selfReferences} from './expression_checks';
-import {Action, coversKey, Entity, expressionForDialect, Field, FIELD_BINDING_KEYS, isFieldBound, Metric, ProfileEntityBinding, ProfileRelationshipBinding, ProfileSpec, Relationship, SemanticModel, SqlDialect} from './ir';
-import {cloudSqlTableOf, COMMA_ADVICE, databaseOf, DEFAULT_DIALECT, DIALECT_OF_ENTRY_TYPE, DIALECT_OF_FQN_PREFIX, dialectLookupKey, entitiesWord, entityAndMetricWarnings, entityWord, expressionDocOf, flavorOf, googleBlockProfiles, inferMetricEntities, inheritedNoSqlProblems, joinLengthMessage, listed, LoadOptions, loadSemanticModels, ModelDocument, modelDocumentError, modelFileKeysAt, noSqlReason, parseExecutor, parseFieldBinding, parseFieldExpression, parseSource, readFieldExpression, SemanticModelError, spannerDatabaseOf, thirdPartyEntryOf, writtenSource} from './loader';
+import {Action, coversKey, Entity, expressionForDialect, Field, FIELD_BINDING_KEYS, isFieldBound, isOssie03Version, Metric, OSSIE_SQL, ProfileEntityBinding, ProfileRelationshipBinding, ProfileSpec, Relationship, sameBinding, SemanticModel, SqlDialect} from './ir';
+import {cloudSqlTableOf, COMMA_ADVICE, databaseOf, DEFAULT_DIALECT, DIALECT_OF_ENTRY_TYPE, DIALECT_OF_FQN_PREFIX, dialectLookupKey, entitiesWord, entityAndMetricWarnings, entityWord, expressionDocOf, ExpressionForm, expressionFormFor, flavorOf, FormatVersion, googleBlockProfiles, inferMetricEntities, inheritedNoSqlProblems, joinLengthMessage, listed, LoadOptions, loadSemanticModels, ModelDocument, modelDocumentError, modelFileKeysAt, noSqlProblemOf, noSqlReason, parseExecutor, parseFieldBinding, parseFieldExpression, parseSource, readFieldExpression, SemanticModelError, spannerDatabaseOf, thirdPartyEntryOf, writtenSource} from './loader';
 import {DeclaredNames, declaredName, fieldCaseErrors, qualifierCaseError} from './names';
 import {ancestorsOf, declaredConceptFields, declaredFieldNames, EntityFieldNames, InheritanceError, resolveInheritance} from './resolve_inheritance';
 import {columnReferences, columnsForSource, columnsWithoutDialect, entitiesReached, fieldsReadOn, holdsSubquery, isColumnName, selfReferenceMessage} from './sql_expr_utils';
@@ -708,16 +708,36 @@ export function profileForDocument(
  * load gives, are left out. Empty unless profileForDocument applies the
  * profile as a profile file.
  */
+/**
+ * Whether `warning` is a loader no-text warning for a field or metric whose
+ * table cannot run its expression. Used to avoid printing the loader's warning
+ * alongside push's inline-dialect or profile-completeness missing-text warning
+ * for an undeployed 0.3.0 binding.
+ */
+export function isNoTextWarning(warning: string): boolean {
+  return /: no '[^']+'(?:, '[^']+')* or 'ANSI_SQL' dialect, so (?:a [A-Z]+ table|the .+ table of (?:entity|dataset) '[^']+') cannot run /.test(
+      warning);
+}
+
+/** Whether any declared deployment in `deployments` uses `profileName`. */
+export function profileDeployed(
+    deployments: ReadonlyArray<{profile: string}>|undefined,
+    profileName: string): boolean {
+  return !!deployments?.some(d => d.profile === profileName);
+}
+
 export function appliedProfileWarnings(
     doc: {name: string; text: string}, profiles: DeclaredProfile[],
-    profileName: string, own: string[], load: DialectLoad = {}): string[] {
+    profileName: string, own: string[], load: DialectLoad = {},
+    skipNoText = false): string[] {
   // Push reports a field the model file's own table cannot run on the model
   // file, so the profile's load leaves it out, as the model file's load does.
   const res = profileForDocument(
       doc, profiles, profileName, {...load, fieldTextChecked: true},
       {skipActions: true});
   if (res.kind !== 'file') return [];
-  return res.warnings.filter(w => !own.includes(w))
+  return res.warnings
+      .filter(w => !own.includes(w) && (!skipNoText || !isNoTextWarning(w)))
       .map(w => `profile '${profileName}': ${w}`);
 }
 
@@ -842,7 +862,7 @@ export function profileProblems(
   const problems: string[] = [];
   const sql = logicalSqlExecutorError(model, profile.name);
   if (sql) problems.push(sql);
-  problems.push(...profileStructureErrors(profile));
+  problems.push(...profileStructureErrors(profile, expressionFormFor(model.version)));
   const actions = new Set((model.actions ?? []).map(a => a.name));
   for (const pa of profile.actions ?? []) {
     if (!actions.has(pa.name)) {
@@ -931,7 +951,8 @@ function profileJoinMessage(relationship: string): string {
 // checks, with its messages: a repeated name, a field entry with nothing to
 // bind, a repeated dialect, a field both bound and excluded, and `"*"` inside
 // a list. A profile file never has these; a profile built in memory may.
-function profileStructureErrors(profile: ProfileSpec): string[] {
+function profileStructureErrors(
+    profile: ProfileSpec, form: ExpressionForm = expressionFormFor()): string[] {
   const at = `profile '${profile.name}'`;
   const errors: string[] = [];
   const twice = (names: string[]) =>
@@ -953,9 +974,9 @@ function profileStructureErrors(profile: ProfileSpec): string[] {
       // Checked by the loader's reader, as a profile file's is. A binding
       // with no dialect list, which only a profile built in memory has, is
       // read as parseFieldBinding reads it.
-      if (expressionDocOf(pf) !== undefined) {
+      if (expressionDocOf(pf, form) !== undefined) {
         try {
-          parseFieldBinding(pf, fat, DEFAULT_DIALECT, pe.name);
+          parseFieldBinding(pf, fat, DEFAULT_DIALECT, pe.name, form);
         } catch (err) {
           if (!(err instanceof SemanticModelError)) throw err;
           errors.push(err.message);
@@ -1009,6 +1030,7 @@ function applyBindings(
   const out: SemanticModel = structuredClone(model);
   const word = entityWord(model);
   const load = opts.load ?? {};
+  const form = expressionFormFor(model.version);
   const preferred = load.dialect ?? DEFAULT_DIALECT;
   // A source or expression the loader's readers reject is left unapplied. A
   // rejected source is listed in `errors`. A rejected expression is not:
@@ -1078,11 +1100,13 @@ function applyBindings(
       // rejects only for holding no SQL is read as the schema accepts it.
       const where = `field '${e.name}.${pf.name}'`;
       const binding =
-          read(() => parseFieldBinding(pf, where, preferred, e.name), false) ??
+          read(() => parseFieldBinding(pf, where, preferred, e.name, form),
+               false) ??
           (opts.noSqlAsWritten ?
                read(
                    () => readFieldExpression(
-                       expressionDocOf(pf), where, preferred, () => undefined),
+                       expressionDocOf(pf, form), where, preferred,
+                       () => undefined, form),
                    false) :
                undefined);
       if (!binding) continue;
@@ -1095,7 +1119,7 @@ function applyBindings(
         e.fields.push(f);
       }
       for (const k of FIELD_BINDING_KEYS) delete f[k];
-      if (pf.dialects?.length) {
+      if (pf.dialects?.length || (form === '0.3' && pf.sql !== undefined)) {
         Object.assign(f, binding);
       } else {
         // A profile built in memory may carry a binding with no dialect list,
@@ -1178,7 +1202,10 @@ function entitiesWithDescendants(model: SemanticModel): Set<string> {
 // Reads a parsed profile file into a ProfileSpec, throwing on anything a
 // profile may not say. Shared by loadProfileFile and the loader's reading of a
 // vanilla GOOGLE block's profiles, so the two agree on what a valid profile is.
-export function profileSpecOf(doc: any, profileName: string): ProfileSpec {
+export function profileSpecOf(
+    doc: any, profileName: string,
+    opts?: {version?: FormatVersion}): ProfileSpec {
+  const form = expressionFormFor(opts?.version);
   const where = `profile '${profileName}'`;
   if (!doc || typeof doc !== 'object' || Array.isArray(doc) ||
       doc.semantic_model !== undefined) {
@@ -1204,7 +1231,7 @@ export function profileSpecOf(doc: any, profileName: string): ProfileSpec {
   const spec: ProfileSpec = {
     name: profileName,
     entities: listOf(doc.entities, `${where} 'entities'`)
-                  .map(e => profileEntity(e, where)),
+                  .map(e => profileEntity(e, where, form)),
     relationships:
         listOf(doc.relationships, `${where} 'relationships'`).map(r => {
           requireKeys(
@@ -1254,12 +1281,14 @@ export function profileSpecOf(doc: any, profileName: string): ProfileSpec {
   }
   // A repeated name, a field with nothing to bind, a field both bound and
   // excluded, and "*" inside a list, judged as for a profile held in memory.
-  const problems = profileStructureErrors(spec);
+  const problems = profileStructureErrors(spec, form);
   if (problems.length) throw new SemanticModelError(problems[0]);
   return spec;
 }
 
-function profileEntity(e: any, where: string): ProfileEntityBinding {
+function profileEntity(
+    e: any, where: string, form: ExpressionForm = expressionFormFor()):
+    ProfileEntityBinding {
   requireKeys(e, PROFILE_ENTITY_KEYS, `${where}: entity`, ['datasets', 0]);
   const at = `${where}: entity '${e.name}'`;
   const binding: ProfileEntityBinding = {name: e.name};
@@ -1286,7 +1315,7 @@ function profileEntity(e: any, where: string): ProfileEntityBinding {
           {
             name: f.name,
             ...parseFieldExpression(
-                f.expression, fat, DEFAULT_DIALECT, e.name),
+                f.expression, fat, DEFAULT_DIALECT, e.name, form),
           };
     });
   }
@@ -1356,10 +1385,13 @@ const DIALECT_OF_SYSTEM: Record<string, string> = {
 export function expressionSources(
     f: Pick<
         Field,
-        'expression'|'dialects'|'importedExpression'|'importedDialect'>):
+        'sql'|'expression'|'dialects'|'importedExpression'|'importedDialect'>):
     Array<{text: string; dialect: string}> {
-  const out: Array<{text: string; dialect: string}> = (f.dialects ?? []).map(
-      d => ({text: d.expression, dialect: d.dialect}));
+  const out: Array<{text: string; dialect: string}> = [];
+  if (f.sql !== undefined) out.push({text: f.sql, dialect: OSSIE_SQL});
+  for (const d of f.dialects ?? []) {
+    out.push({text: d.expression, dialect: d.dialect});
+  }
   for (const text of [f.expression, f.importedExpression]) {
     if (text !== undefined && !out.some(o => o.text === text)) {
       out.push({text, dialect: dialectOf(f, text)});
@@ -1379,7 +1411,7 @@ export function expressionSources(
 export function textsFor(
     f: Pick<
         Field,
-        'expression'|'dialects'|'importedExpression'|'importedDialect'>,
+        'sql'|'expression'|'dialects'|'importedExpression'|'importedDialect'>,
     dialect: string|null|undefined): Array<{text: string; dialect: string}> {
   if (dialect === null) return [];
   if (dialect === undefined) return expressionSources(f);
@@ -1481,6 +1513,7 @@ export function importCommand(
 // BigQuery table gives that advice.
 export function transpilesSomething(
     model: SemanticModel, profiles: ProfileSpec[] = []): boolean {
+  if (isOssie03Version(model.version)) return false;
   const onBigQuery =
       (e: Pick<Entity, 'abstract'|'authoredSource'|'dataSource'>) =>
           sourcesDialect({entities: [e]}) === 'BIGQUERY';
@@ -1515,8 +1548,10 @@ export function transpileAdvice(
     model: Pick<SemanticModel, 'entities'|'version'|'thirdPartyImport'>,
     document: string,
     node: Pick<
-        Field, 'dialects'|'expression'|'importedExpression'|'importedDialect'>,
+        Field,
+        'sql'|'dialects'|'expression'|'importedExpression'|'importedDialect'>,
     outcomes?: TranspileOutcomes): string|undefined {
+  if (isOssie03Version(model.version)) return undefined;
   if (!node.importedExpression ||
       bigQueryTranslation(node, (model.entities ?? []).map(e => e.name)) ===
           undefined) {
@@ -1693,6 +1728,14 @@ export interface CompletenessOptions extends DialectLoad {
   // The model file's document, which push's messages that the advice to add a
   // BigQuery text quotes name. Defaults to the model's name.
   document?: string;
+  // For 0.3.0 models, whether missing target/ANSI_SQL text refuses (true when
+  // a deployment uses this profile) or warns (false on undeployed / catalog-only
+  // profiles). Ignored for 0.2.0dev, which always refuses.
+  refusesMissingText?: boolean;
+  // For 0.3.0 models, whether the model file's own bindings refuse missing
+  // text (true when a deployment uses 'default'). Used to avoid suppressing
+  // a deployed profile's error when the model file only warns.
+  defaultRefusesMissingText?: boolean;
 }
 
 /**
@@ -1763,7 +1806,11 @@ export function validateProfileCompleteness(
     const checked = inheritanceErrorOf(asWritten) ? profiled : asWritten;
     const inherited =
         inheritedNoSqlProblems(
-            checked.entities, declaredConceptFields(checked), undefined, word);
+            checked.entities, declaredConceptFields(checked),
+            isOssie03Version(baseModel.version) ?
+                (f, entity) => noSqlProblemOf(f, entity, '0.3') :
+                undefined,
+            word);
     errors.push(...inherited.map(p => `${at}: ${p}`));
   }
   const seenOf = fieldsByEntity(profiled);
@@ -2006,11 +2053,12 @@ export function validateProfileCompleteness(
   // other entry in the dialect it is written in, as this check does.
   const readOtherwise = new Set<string>();
   const noteUnread =
-      (what: string, owner: Pick<Field, 'dialects'>,
+      (what: string, owner: Pick<Field, 'sql'|'dialects'>,
        text: {text: string; dialect: string}) => {
         const asWritten = text.dialect !== 'ANSI_SQL' &&
-            (owner.dialects ?? []).some(
-                d => d.dialect === text.dialect && d.expression === text.text);
+            ((text.dialect === OSSIE_SQL && owner.sql === text.text) ||
+             (owner.dialects ?? []).some(
+                 d => d.dialect === text.dialect && d.expression === text.text));
         // The caller warns about an ANSI_SQL text it cannot read either.
         const callerFails = !!opts.ownSqlOnly &&
             !columnsForSource(text.text, 'ANSI_SQL', opts.ownSqlOnly.dialect);
@@ -2018,18 +2066,24 @@ export function validateProfileCompleteness(
       };
   // Every bound field, and every metric the profile keeps, has a text this
   // profile's database can run, checked once its sources name one database.
+  // For 0.3.0 models, undeployed profiles warn instead of refusing.
   if (dialect) {
+    const ossie03 = isOssie03Version(baseModel.version);
+    const refuses = !ossie03 || (opts.refusesMissingText ?? true);
+    const defaultRefuses = !ossie03 || (opts.defaultRefusesMissingText ?? true);
+    const missingDest = refuses ? errors : warnings;
     for (const e of entities) {
       if (e.abstract || rejected.has(e.name)) continue;
       for (const f of seenOf.get(e.name)?.values() ?? []) {
-        // validateInlineDialects reports a field inherited unchanged.
+        // validateInlineDialects reports a field inherited unchanged, unless
+        // this profile is deployed (refuses) and the model file only warns.
         const asInModelFile = fieldsOf.get(e.name)?.get(f.name);
         const reported = !!asInModelFile &&
-            JSON.stringify(expressionSources(f)) ===
-                JSON.stringify(expressionSources(asInModelFile)) &&
-            sourcesDialect({entities: [e]}) === dialect;
+            sameBinding(f, asInModelFile) &&
+            sourcesDialect({entities: [e]}) === dialect &&
+            !(refuses && !defaultRefuses);
         if (noTextFor(f, [dialect]) && !reported) {
-          errors.push(
+          missingDest.push(
               `${at}: field '${e.name}.${f.name}' has no expression for ${
                   dialect} or ANSI_SQL, and this profile's sources are ${
                   dialect}${
@@ -2053,7 +2107,7 @@ export function validateProfileCompleteness(
               advice.endsWith(`'${importCommand('--transpile', baseModel)}'`) ?
               ['give it one', advice, `add it to 'metrics_exclude'`] :
               ['give it one', `add it to 'metrics_exclude'`, advice];
-          errors.push(
+          missingDest.push(
               `${at}: metric '${m.name}' has no expression for ${dialect} or ` +
               `ANSI_SQL, and this profile's sources are ${dialect}; ${
                   choices.slice(0, -1).join(', ')}, or ${choices.at(-1)}`);
@@ -2253,7 +2307,9 @@ export function namedProfileErrors(
     docs: Array<{name: string; text: string}>,
     baseByDoc: Map<string, SemanticModel>,
     profileDocs: ProfileFiles, declared: DeclaredProfiles,
-    warnings: string[], load: DialectLoad): LocalCheckError[] {
+    warnings: string[], load: DialectLoad,
+    deployedByDoc?: ReadonlyMap<string, ReadonlyArray<{profile: string}>>):
+    LocalCheckError[] {
   const errors: LocalCheckError[] = [];
   for (const d of docs) {
     // Each named profile, with the label its errors carry and a function that
@@ -2313,10 +2369,18 @@ export function namedProfileErrors(
       }
       specs.push(spec);
       const profileWarnings: string[] = [];
+      const docDeployments = deployedByDoc?.get(d.name);
+      const refusesMissingText = !isOssie03Version(logical.version) ||
+          deployedByDoc === undefined || profileDeployed(docDeployments, p.name);
+      const defaultRefusesMissingText = !isOssie03Version(logical.version) ||
+          deployedByDoc === undefined ||
+          profileDeployed(docDeployments, DEFAULT_PROFILE);
       errors.push(
           ...validateProfileCompleteness(logical, spec, profileWarnings, {
             ownSqlOnly,
             document: d.name,
+            refusesMissingText,
+            defaultRefusesMissingText,
             ...load,
           }).map(tag));
       warnings.push(...profileWarnings.map(at));

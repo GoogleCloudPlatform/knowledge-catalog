@@ -46,7 +46,7 @@
 import * as yaml from 'yaml';
 import {stringifyString} from 'yaml/util';
 
-import {Action, ActionParameter, AffectedConcept, AiContext, ALLOWED_DIALECTS, Constraint, CustomExtension, Entity, Executor, Field, Metric, ProfileSpec, Relationship, SemanticModel, SqlDialect} from './ir';
+import {Action, ActionParameter, AffectedConcept, AiContext, ALLOWED_DIALECTS, ALLOWED_DIALECTS_0_3, Constraint, CustomExtension, Entity, Executor, Field, isOssie03Version, Metric, ProfileSpec, Relationship, SemanticModel, SqlDialect} from './ir';
 import {entityWord, FLAVOR_PLACEMENT, flavorOf, FormatVersion, writtenSource, writtenVersion} from './loader';
 import {nameProblem} from './names';
 import {declaredConceptFields} from './resolve_inheritance';
@@ -64,6 +64,8 @@ const CANONICAL_DIALECT = 'BIGQUERY';
 
 // Only dialect labels the loader accepts are ever written out.
 const ALLOWED_DIALECT_SET: ReadonlySet<string> = new Set(ALLOWED_DIALECTS);
+const ALLOWED_DIALECT_0_3_SET: ReadonlySet<string> =
+    new Set(ALLOWED_DIALECTS_0_3);
 
 export interface SerializedFile {
   fileName: string;
@@ -109,7 +111,7 @@ export function serializeModelFiles(
   ];
 
   if (FLAVOR_PLACEMENT[flavorOf(version)].model.profiles === 'file') {
-    for (const {name, doc} of profileDocuments(model, warnings)) {
+    for (const {name, doc} of profileDocuments(model, version, warnings)) {
       files.push({
         fileName: `${model.name}.profile.${name}.yaml`,
         content: render(doc, opts),
@@ -141,7 +143,8 @@ type ProfileDoc = Record<string, any>;
  * the same name rules the profile-file layout and `readBlockProfiles` enforce
  * on load.
  */
-function profileDocuments(model: SemanticModel, warnings: string[]):
+function profileDocuments(
+    model: SemanticModel, version: FormatVersion, warnings: string[]):
     Array<{name: string; doc: ProfileDoc}> {
   const seen = new Map<string, string>();
   const out: Array<{name: string; doc: ProfileDoc}> = [];
@@ -173,7 +176,7 @@ function profileDocuments(model: SemanticModel, warnings: string[]):
     seen.set(lower, profile.name);
     out.push({
       name: profile.name,
-      doc: profileDocument(profile, warnings),
+      doc: profileDocument(profile, version, warnings),
     });
   }
   return out;
@@ -333,9 +336,10 @@ export function modelDocument(
     model: SemanticModel, warnings: string[] = [],
     logical = false): Record<string, any> {
   const version = formatVersionOf(model);
-  return {
+  const body = modelDoc(model, warnings, logical, version);
+  return isOssie03Version(version) ? {version, ...body} : {
     version,
-    semantic_model: [modelDoc(model, warnings, logical, version)],
+    semantic_model: [body],
   };
 }
 
@@ -345,7 +349,9 @@ export function modelDocument(
 // `fields`, `fields_exclude`, `metrics_exclude`, `actions`) are written
 // whenever defined, even when empty, so a ProfileSpec that loadProfileFile read
 // comes back the same from this file.
-function profileDocument(profile: ProfileSpec, warnings: string[]): ProfileDoc {
+function profileDocument(
+    profile: ProfileSpec, version: FormatVersion,
+    warnings: string[]): ProfileDoc {
   return compact({
     name: profile.name,
     entities: nonEmpty(profile.entities.map(
@@ -357,13 +363,24 @@ function profileDocument(profile: ProfileSpec, warnings: string[]): ProfileDoc {
           fields: pe.fields?.map(pf => {
             const where = `profile '${profile.name}': entity '${
                 pe.name}': field '${pf.name}'`;
-            const expression =
-                expressionDoc(pf, /* isGoogleFlavor= */ true, where, warnings);
+            const expression = expressionDoc(
+                pf, version, where, warnings, /* profile= */ true);
             // loadProfileFile rejects an entry with nothing to bind, and
             // (like a model load) any blank SQL text.
             const texts = typeof expression === 'string' ?
                 [expression] :
-                (expression?.dialects ?? []).map(d => d.expression);
+                [
+                  ...(expression && 'sql' in expression &&
+                              expression.sql !== undefined ?
+                          [expression.sql] :
+                          []),
+                  ...(expression && 'dialects' in expression ?
+                          expression.dialects :
+                          expression && 'nonportable_dialects' in expression ?
+                          expression.nonportable_dialects ?? [] :
+                          [])
+                      .map(d => d.expression),
+                ];
             if (expression === undefined) {
               warnings.push(
                   `${where}: no expression; the profile file will not load ` +
@@ -425,7 +442,7 @@ function modelDoc(
       nonEmpty(namedDeployments) :
       undefined;
   const blockProfiles = placement.model.profiles === 'block' ?
-      nonEmpty(profileDocuments(model, warnings).map(p => p.doc)) :
+      nonEmpty(profileDocuments(model, version, warnings).map(p => p.doc)) :
       undefined;
   const blockDeployments = placement.model.deployments === 'block' ?
       nonEmpty(namedDeployments) :
@@ -562,7 +579,7 @@ function fieldDoc(
     version: FormatVersion): Record<string, any> {
   const isGoogleFlavor = flavorOf(version) === 'google';
   const expression =
-      expressionDoc(field, isGoogleFlavor, `field '${field.name}'`, warnings);
+      expressionDoc(field, version, `field '${field.name}'`, warnings);
   // In the Google flavor a field with no expression reloads unbound. A logical
   // field, or one on an abstract entity, has none on purpose and is not warned.
   // The Ossie flavor requires an expression on every field.
@@ -597,7 +614,7 @@ function metricDoc(metric: Metric, warnings: string[], version: FormatVersion):
   // in the metric's GOOGLE block in the Ossie flavor). A derived
   // `metric.entity` is recomputed by the loader from SQL qualifiers.
   const expression = expressionDoc(
-      metric, isGoogleFlavor, `metric '${metric.name}'`, warnings);
+      metric, version, `metric '${metric.name}'`, warnings);
   if (!expression) {
     warnings.push(
         `metric '${metric.name}': no expression; the loader requires one per ` +
@@ -837,14 +854,69 @@ function relationshipDoc(
 //      populate `expression` (plus optional `importedExpression`).
 function expressionDoc(
     item: {
+      sql?: string;
       expression?: string;
       importedExpression?: string;
       importedDialect?: string;
       dialects?: Array<{dialect: SqlDialect; expression: string}>;
       stringForm?: boolean;
     },
-    isGoogleFlavor: boolean, where: string, warnings: string[]): string|
-    {dialects: Array<{dialect: string; expression: string}>}|undefined {
+    version: FormatVersion, where: string, warnings: string[],
+    profile = false):
+    string|{dialects: Array<{dialect: string; expression: string}>}|
+    {sql?: string; nonportable_dialects?: Array<{dialect: string; expression: string}>}|
+    undefined {
+  const isGoogleFlavor = profile || flavorOf(version) === 'google';
+  if (isOssie03Version(version)) {
+    const out: {
+      sql?: string;
+      nonportable_dialects?: Array<{dialect: string; expression: string}>;
+    } = {};
+    if (item.sql !== undefined) out.sql = item.sql;
+    if (item.dialects?.length) {
+      const allowed: Array<{dialect: string; expression: string}> = [];
+      for (const d of item.dialects) {
+        if (ALLOWED_DIALECT_0_3_SET.has(d.dialect)) {
+          allowed.push({dialect: d.dialect, expression: d.expression});
+        } else {
+          warnings.push(
+              `${where}: expression in dialect '${d.dialect}' is not a ` +
+              `dialect the loader accepts and is not serialized`);
+        }
+      }
+      if (allowed.length) out.nonportable_dialects = allowed;
+    } else if (item.expression !== undefined ||
+               item.importedExpression !== undefined) {
+      const dialects: Array<{dialect: string; expression: string}> = [];
+      if (item.expression !== undefined) {
+        dialects.push({
+          dialect: item.stringForm ? 'ANSI_SQL' : CANONICAL_DIALECT,
+          expression: item.expression,
+        });
+      }
+      if (item.importedExpression !== undefined) {
+        const label = item.importedDialect;
+        if (label === undefined) {
+          warnings.push(
+              `${where}: imported expression has no dialect and is not serialized`);
+        } else if (!ALLOWED_DIALECT_0_3_SET.has(label)) {
+          warnings.push(
+              `${where}: imported expression in dialect '${label}' is not a ` +
+              `dialect the loader accepts and is not serialized`);
+        } else if (dialects.some(d => d.dialect === label)) {
+          warnings.push(
+              `${where}: imported expression in dialect '${label}' has the ` +
+              `same dialect as the expression and is not serialized`);
+        } else {
+          dialects.push({dialect: label, expression: item.importedExpression});
+        }
+      }
+      if (dialects.length) out.nonportable_dialects = dialects;
+    }
+    return out.sql !== undefined || out.nonportable_dialects !== undefined ?
+        out :
+        undefined;
+  }
   // Path 1 (YAML round-trip): re-emit the original `dialects` list in authored
   // order. In the Google flavor, `stringForm` means the author wrote a bare
   // string shorthand (`expression: "SUM(amt)"`), so emit the bare string back;

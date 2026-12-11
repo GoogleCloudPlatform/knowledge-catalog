@@ -1545,10 +1545,14 @@ describe('deployKnowledgeCatalog: stored model versions', () => {
           stubClient(stub);
       lookup.mockImplementation(read as any);
 
-      // With the flag on, push loads the documents in their 0.3.0 versions.
+      // With the flag on, push loads the documents in their 0.3.0 root shape.
+      const to03 = (text: string) => text
+          .replace(/^version: "0\.2\.0\.dev0/m, 'version: "0.3.0.dev0')
+          .replace(/^semantic_model:\n  - /m, '')
+          .replace(/^    /gm, '')
+          .replace(/^(\s+)dialects:$/gm, '$1nonportable_dialects:');
       const loaded = withOssie03(flag, () => models(flag === '0' ? docs : docs.map(
-          d => ({...d, text: d.text.replace(/^version: "0\.2\.0\.dev0/m,
-                                            'version: "0.3.0.dev0')}))));
+          d => ({...d, text: to03(d.text)}))));
       const result = await withOssie03(
           flag,
           () => deployKnowledgeCatalog(loaded, CTX, {...OPTS, validateOnly}));

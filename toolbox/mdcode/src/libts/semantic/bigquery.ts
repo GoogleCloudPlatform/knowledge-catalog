@@ -236,7 +236,8 @@ function placeMetric(
   const expression = metricExpression(metric);
   if (expression === undefined) {
     warnings.push(
-        metric.dialects?.length || metric.importedExpression !== undefined ?
+        metric.sql !== undefined || metric.dialects?.length ||
+                metric.importedExpression !== undefined ?
             `metric '${metric.name}' has no 'BIGQUERY' or 'ANSI_SQL' ` +
                 `expression; skipped (nothing to emit as a MEASURE)` :
             `metric '${metric.name}' has no expression; skipped (nothing ` +

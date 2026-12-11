@@ -25,14 +25,14 @@ import * as kc from '../libts/semantic/deploy_knowledge_catalog';
 import * as deploySpannerLeg from '../libts/semantic/deploy_spanner';
 import {googleDeploymentTargets, parseDeploymentSelection, ResolvedDeployment, resolveModelDeployments, unnamedDeployments} from '../libts/semantic/deployment_target';
 import {importSemanticModelYaml} from '../libts/semantic/import_model';
-import {ProfileSpec, SemanticModel} from '../libts/semantic/ir';
+import {isOssie03Version, ProfileSpec, SemanticModel} from '../libts/semantic/ir';
 import {provisionCustomTypes} from '../libts/semantic/kc_custom_types';
 import {entityWord, flavorOf, listed, LoadedModel, loadModels, loadSemanticModels, plural, SemanticModelError, withoutImportAdvice, writtenSource} from '../libts/semantic/loader';
 import {SerializedFile, serializeModelFiles} from '../libts/semantic/osi_converter';
 import {catalogForm, updatedText} from '../libts/semantic/pull_update';
 import {storeMessage} from '../libts/semantic/parameters';
 import * as pullKc from '../libts/semantic/pull_kc';
-import {DeclaredProfile, DeclaredProfiles, declaredProfiles, DEFAULT_PROFILE, DialectLoad, importCommand, loadAlone, loadProfileFile, LocalCheckError, namedProfileErrors, profileDialect, profileErrorMessage, profileForDocument, profileSources, pruneUnavailable, sourcesDialect, transpilesSomething,} from '../libts/semantic/resolve_profiles';
+import {DeclaredProfile, DeclaredProfiles, declaredProfiles, DEFAULT_PROFILE, DialectLoad, fieldsOnTables, importCommand, isNoTextWarning, loadAlone, loadProfileFile, LocalCheckError, namedProfileErrors, noTextFor, profileDialect, profileErrorMessage, profileForDocument, profileSources, pruneUnavailable, sourcesDialect, transpilesSomething,} from '../libts/semantic/resolve_profiles';
 import {createSemanticRuntimes} from '../libts/semantic/runtime/runtime';
 import {profileTargets, storeLine} from '../libts/semantic/runtime/store';
 import {generateSkill, SkillPackage} from '../libts/semantic/skills';
@@ -40,7 +40,7 @@ import {dialectErrors, labeledFiles, SourceDialects, sourceDialects} from '../li
 import {sourceEntryErrors} from '../libts/semantic/source_entries';
 import {loadSqlEngine} from '../libts/semantic/sql_parser';
 import {CatalogModel, FileTarget, formatSemanticPullConflicts, SemanticSyncState} from '../libts/semantic/sync_state';
-import {DeploymentPlan, inlineBindingWarnings, localChecks, pruningLines, validateBigQueryActionStatements, validateBigQueryDataSources, validateSpannerActionStatements, validateSpannerGraph, withProfileFiles, yamlChangedStatementErrors} from '../libts/semantic/validate';
+import {DeploymentPlan, inlineBindingWarnings, localChecks, pruningLines, validateBigQueryActionStatements, validateBigQueryDataSources, validateInlineDialects, validateSpannerActionStatements, validateSpannerGraph, withProfileFiles, yamlChangedStatementErrors} from '../libts/semantic/validate';
 import {entryGroupCoordinates, Sources} from '../libts/source';
 import {SemanticModelSource} from '../libts/sources/semantic-model';
 
@@ -1376,7 +1376,30 @@ async function checkBeforeWrites(
   const loaded = loadSemanticModels(
       docs, {bindingOptional: true, ...load, fieldTextChecked: true});
   if (loaded.error) return fail(loaded.error);
-  for (const w of loaded.warnings) warn(w);
+  // For an undeployed 0.3.0 model file, localChecks prints one missing-text
+  // warning per field through validateInlineDialects; filter those same
+  // fields' no-text load warnings here so each field warns once.
+  const reportedFieldPrefixes = new Set<string>();
+  for (const {document, model} of loaded.models) {
+    if (!isOssie03Version(model.version)) continue;
+    const defaultDeployed = (model.deployments ?? []).some(
+        d => (d.profile ?? DEFAULT_PROFILE) === DEFAULT_PROFILE);
+    if (defaultDeployed || !sourcesDialect(model)) continue;
+    for (const {entity: e, field: f, table} of fieldsOnTables(model)) {
+      if (noTextFor(f, table.dialects)) {
+        reportedFieldPrefixes.add(`[${document}] field '${e.name}.${f.name}':`);
+      }
+    }
+  }
+  for (const w of loaded.warnings) {
+    if (reportedFieldPrefixes.size && isNoTextWarning(w)) {
+      const end = w.indexOf("':");
+      if (end >= 0 && reportedFieldPrefixes.has(w.slice(0, end + 2))) {
+        continue;
+      }
+    }
+    warn(w);
+  }
   if (selected && !loaded.models.length) {
     return fail(
         `--deployment names ${selected.map(n => `'${n}'`).join(', ')}, but ` +
@@ -1842,7 +1865,13 @@ export async function profiles(options: ProfilesOptions = {}): Promise<number> {
       (model: SemanticModel, document: string, named: boolean,
        report = true) => {
         if (report) printProfileReport(model, DEFAULT_PROFILE);
-        for (const w of inlineBindingWarnings(model, document, named)) {
+        const inlineWarnings = [...inlineBindingWarnings(model, document, named)];
+        if (isOssie03Version(model.version) &&
+            !(model.deployments ?? []).some(
+                d => (d.profile ?? DEFAULT_PROFILE) === DEFAULT_PROFILE)) {
+          validateInlineDialects(model, document, load, inlineWarnings);
+        }
+        for (const w of inlineWarnings) {
           console.warn(`  profile '${DEFAULT_PROFILE}': warning: ${w}`);
         }
       };

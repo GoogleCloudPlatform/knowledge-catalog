@@ -803,15 +803,12 @@ describe('document-level handling', () => {
         "'0.2.0.dev0' or '0.2.0.dev0/google'."));
   });
 
-  // With the 0.3 flag on, import converts a 0.3.0.dev0 file, and the load reads
-  // its version.
   const SCHEMA = "the document: 'semantic_model' is missing; it takes a list\nthe document: unknown keys " +
     "'name' and 'datasets'; it takes 'version' and 'semantic_model'\n";
   test.each<[string, string, string?]>([
     ['0.3.0.dev0', "version '0.3.0.dev0' is not supported by this kcmd; expected '0.2.0.dev0' or " +
         "'0.2.0.dev0/google'. "],
     ['0.2.0.dev0', SCHEMA],
-    ['0.3.0.dev0', SCHEMA, '1'],
   ])('a %s file with its model at the document root is refused with advice to import it', (version, problem, flag = '0') => {
     const text = `version: "${version}"
 name: retail
@@ -825,6 +822,32 @@ datasets:
         `Model document 'retail': Semantic model load error: ${problem}` +
         "Run 'kcmd import <file> --flavor <ossie|google>' to convert it.");
   });
+
+  test('with KCMD_OSSIE_0_3=1, a 0.3.0.dev0 file loads at the document root and refuses a semantic_model list', () =>
+    withOssie03('1', () => {
+      const root = `version: "0.3.0.dev0"
+name: retail
+datasets:
+  - name: orders
+    source: bigquery.googleapis.com/projects/p/datasets/d/tables/orders
+    primary_key: [id]
+    fields:
+      - name: id
+        expression: {sql: id}
+`;
+      const loaded = loadSemanticModels([{name: 'retail', text: root}]);
+      expect(loaded.error).toBeUndefined();
+      expect(loaded.models[0].model.version).toBe('0.3.0.dev0');
+      const wrapped = `version: "0.3.0.dev0"
+semantic_model:
+  - name: retail
+    datasets: []
+`;
+      expect(loadSemanticModels([{name: 'retail', text: wrapped}]).error).toBe(
+          "Model document 'retail': Semantic model load error: Document is a '0.3.0.dev0' file with a " +
+          "'semantic_model' list; such a file holds its model at the document root. Move the model's keys " +
+          "to the root in place of 'semantic_model'.");
+    }));
 
   test('the 0.3 flag is on only when KCMD_OSSIE_0_3 is 1', () => {
     for (const [value, on] of [
@@ -846,7 +869,7 @@ datasets:
         expect([isFormatVersion(v), isStoredVersion(v), isImportVersion(v)]).toEqual([read, read, read]);
         expect(isOlderStoredVersion(v)).toBe(flag === '1' && v.startsWith('0.2.0.dev0'));
         expect(rootModelVersion({ version: v, name: 'm', datasets: [] }))
-          .toBe(v === vanilla || v === '0.3.0.dev0' ? v : undefined);
+          .toBe(flag === '0' && (v === vanilla || v === '0.3.0.dev0') ? v : undefined);
       }
       expect<string[]>([writtenVersion('ossie'), writtenVersion('google')]).toEqual([vanilla, google]);
     }));
@@ -2459,12 +2482,18 @@ describe('vanilla: GOOGLE blocks are read into the model', () => {
   });
 
   test('googleBlockProfiles reads past a YAML error elsewhere in the text', () => {
-    const text = (extra: string, version = VANILLA) => `version: "${version}"
+    const text = (extra: string) => `version: "${VANILLA}"
 semantic_model:
   - name: m
 ${extra}    custom_extensions:
       - vendor_name: GOOGLE
         data: '${JSON.stringify({ profiles: [PROD] })}'
+`;
+    const text03 = (extra: string) => `version: "0.3.0.dev0"
+name: m
+${extra.replace(/^    /gm, '')}custom_extensions:
+  - vendor_name: GOOGLE
+    data: '${JSON.stringify({ profiles: [PROD] })}'
 `;
     for (const [extra, problem] of [
       ['    description: a\n    description: b\n', 'Map keys must be unique'],
@@ -2472,16 +2501,26 @@ ${extra}    custom_extensions:
     ]) {
       expect(() => loadModels(text(extra))).toThrow(problem);
       expect(googleBlockProfiles(text(extra)).map(p => p.name)).toEqual(['prod']);
-      // With the 0.3 flag on, a 0.3.0.dev0 model keeps its profiles there.
-      expect(withOssie03('1', () => googleBlockProfiles(text(extra, '0.3.0.dev0')).map(p => p.name)))
+      // With the 0.3 flag on, a 0.3.0.dev0 model at the root keeps its profiles there.
+      expect(withOssie03('1', () => googleBlockProfiles(text03(extra)).map(p => p.name)))
         .toEqual(['prod']);
     }
   });
 
   // With the 0.3 flag on, the load reads the GOOGLE blocks of a 0.3.0.dev0
-  // model, so push and kcmd profiles check the profiles in them.
+  // root model, so push and kcmd profiles check the profiles in them.
   test('googleBlockProfiles reads the profiles the load reads with the 0.3 flag on', () => withOssie03('1', () => {
-    const text = JSON.stringify({ version: '0.3.0.dev0', semantic_model: [atLevel('model', google({ profiles: [PROD] }))] });
+    const text = JSON.stringify({
+      version: '0.3.0.dev0',
+      name: 'm',
+      datasets: [{
+        name: 'orders',
+        source: 'bigquery.googleapis.com/projects/p/datasets/d/tables/orders',
+        primary_key: ['id'],
+        fields: [{ name: 'id', expression: { sql: 'id' } }],
+      }],
+      custom_extensions: [google({ profiles: [PROD] })],
+    });
     const { profiles } = loadModels(text).models[0];
     expect(profiles).toHaveLength(1);
     expect(googleBlockProfiles(text)).toEqual(profiles!);

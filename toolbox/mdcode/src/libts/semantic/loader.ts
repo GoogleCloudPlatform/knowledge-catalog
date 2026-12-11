@@ -13,12 +13,12 @@ import * as yaml from 'yaml';
 import * as z from 'zod';
 
 import {deploymentTargetKey} from './deployment_target';
-import {Action, ActionParameter, AffectedConcept, AiContext, ALLOWED_DIALECTS, CONCEPT_OPERATIONS, Constraint, CONSTRAINT_SEVERITIES, CustomExtension, DATA_TYPES, DataType, DialectExpression, Entity, Executor, Field, Flavor, isFieldBound, Metric, normalizeDataType, OSSIE_0_3_VERSION, OSSIE_SQL, ProfileSpec, Relationship, SemanticModel, SqlDialect, VIOLATION_EFFECTS,} from './ir';
+import {Action, ActionParameter, AffectedConcept, AiContext, ALLOWED_DIALECTS, ALLOWED_DIALECTS_0_3, CONCEPT_OPERATIONS, Constraint, CONSTRAINT_SEVERITIES, CustomExtension, DATA_TYPES, DataType, DialectExpression, Entity, Executor, Field, Flavor, isFieldBound, isOssie03Version, Metric, normalizeDataType, OSSIE_0_3_VERSION, ossie03Enabled, OSSIE_SQL, ProfileSpec, Relationship, SemanticModel, SqlDialect, VIOLATION_EFFECTS,} from './ir';
 import {NameKind, nameProblem} from './names';
 import {DeclaredConcept, declaredConceptFields} from './resolve_inheritance';
 import {DEFAULT_PROFILE, fieldsOnTables, importCommand, importHint, noTextFor, profileSpecOf, sourcesDialect, TableDialects, tableDialects, TranspileOutcomes} from './resolve_profiles';
 import {columnsForSource, entitiesReached, withoutQualifier} from './sql_expr_utils';
-import {holdsNoSql, SqlColumn, withoutComments} from './sql_parser';
+import {holdsNoSql, withoutComments} from './sql_parser';
 import {doubleQuotedNames, hasDoubleQuotedColumn} from './transpile';
 import {documentValue, parseLeniently, YAML_OPTIONS, yamlErrorMessage} from './yaml_options';
 
@@ -162,17 +162,7 @@ const OSSIE_0_2_VERSIONS: readonly FormatVersion[] =
 const OSSIE_0_3_VERSIONS: readonly FormatVersion[] =
     [OSSIE_0_3_VERSION, `${OSSIE_0_3_VERSION}/google`];
 
-// Whether the 0.3 flag is on when KCMD_OSSIE_0_3 is neither '0' nor '1'.
-const OSSIE_0_3_DEFAULT = false;
-
-// Whether the 0.3 flag is on. With it on, kcmd reads and writes the Apache
-// Ossie 0.3.0 versions in place of the 0.2.0.dev0 ones. KCMD_OSSIE_0_3 set to
-// '1' turns it on and set to '0' turns it off. Any other value, or none, gives
-// OSSIE_0_3_DEFAULT. Read at each call.
-export function ossie03Enabled(): boolean {
-  const value = process.env.KCMD_OSSIE_0_3;
-  return value === '1' || value !== '0' && OSSIE_0_3_DEFAULT;
-}
+export {ossie03Enabled};
 
 // The vanilla and the Google-flavor version that kcmd reads and writes in the
 // current state of the 0.3 flag, in that order.
@@ -369,6 +359,108 @@ const expressionSchema = z.union([
   expressionObjectSchema,
 ]);
 
+// The schemas of keys a document schema accepts only so that the loader can
+// reject them with its own message. A message about an unknown key does not
+// list them among the keys an object takes.
+const UNLISTED_KEYS = new WeakSet<z.ZodType>();
+function unlisted<T extends z.ZodType>(schema: T): T {
+  UNLISTED_KEYS.add(schema);
+  return schema;
+}
+
+// 0.3.0 expression: an object with `sql` (OSSIE_SQL_2026),
+// `nonportable_dialects` (kcmd's 0.3.0 closed list without OSSIE_SQL_2026),
+// or both. `dialects` is accepted only to report the rename cleanly on any
+// value, and a bare string is refused with a message naming both forms.
+const expressionDialectEntry03Schema =
+    z.object({
+       dialect: z.string().superRefine((d, ctx) => {
+         if (d === OSSIE_SQL) {
+           ctx.addIssue({
+             code: z.ZodIssueCode.custom,
+             message: `'${OSSIE_SQL}' is not allowed in ` +
+                 `'nonportable_dialects'; write portable ${OSSIE_SQL} text ` +
+                 `in the top-level 'sql' key instead.`,
+           });
+         } else if (!(ALLOWED_DIALECTS_0_3 as readonly string[]).includes(d)) {
+           ctx.addIssue({
+             code: z.ZodIssueCode.custom,
+             message: `Unknown dialect '${d}' in expression ` +
+                 `nonportable_dialects. Expected one of ` +
+                 `${ALLOWED_DIALECTS_0_3.join(', ')}.`,
+           });
+         }
+       }),
+       expression: z.string(),
+     }).strict();
+
+const expression03ObjectSchema =
+    z.object({
+       sql: z.string().optional(),
+       nonportable_dialects:
+           z.array(expressionDialectEntry03Schema)
+               .min(1)
+               .superRefine((entries, ctx) => {
+                 const seen = new Set<string>();
+                 for (let i = 0; i < entries.length; i++) {
+                   const d = entries[i].dialect;
+                   if (seen.has(d)) {
+                     ctx.addIssue({
+                       code: z.ZodIssueCode.custom,
+                       path: [i, 'dialect'],
+                       message: `Duplicate dialect '${d}' in expression ` +
+                           `nonportable_dialects.`,
+                     });
+                   }
+                   seen.add(d);
+                 }
+               })
+               .optional(),
+       dialects: unlisted(z.unknown().optional()),
+     })
+        .strict()
+        .superRefine((e, ctx) => {
+          if (e.dialects !== undefined) {
+            ctx.addIssue({
+              code: z.ZodIssueCode.custom,
+              path: ['dialects'],
+              message: `'dialects' was renamed to 'nonportable_dialects' in ` +
+                  `0.3.0; rename the key to 'nonportable_dialects'.`,
+            });
+            return;
+          }
+          if (e.sql === undefined && e.nonportable_dialects === undefined) {
+            ctx.addIssue({
+              code: z.ZodIssueCode.custom,
+              message: `'expression' must set 'sql', 'nonportable_dialects', ` +
+                  `or both.`,
+            });
+          }
+        });
+
+const expression03Schema = z.union([
+  z.string(),
+  expression03ObjectSchema,
+]);
+
+/** Expression wire shape: `'0.2'` (`dialects`/bare string) or `'0.3'` (`sql`/`nonportable_dialects`). */
+export type ExpressionForm = '0.2'|'0.3';
+
+export function expressionFormFor(version?: string): ExpressionForm {
+  return version !== undefined ?
+      (isOssie03Version(version) ? '0.3' : '0.2') :
+      (ossie03Enabled() ? '0.3' : '0.2');
+}
+
+function bareString03Message(
+    ctx: string, version?: FormatVersion): string {
+  const scope = version ? `a '${version}' document` : 'a 0.3.0 expression';
+  return `${ctx}: ${scope} does not support the bare-string 'expression' ` +
+      `shorthand. Write 'sql' for portable ${OSSIE_SQL} text, or an ` +
+      `'ANSI_SQL' entry in 'nonportable_dialects' to keep what the bare ` +
+      `string meant.`;
+}
+
 // Why `text`, an expression written for `dialect`, holds no SQL: it "is
 // blank", "is only a comment", or, for a field of `entity`, is only that
 // entity's qualifier, which the graph generators remove. Undefined when it
@@ -392,12 +484,35 @@ export function noSqlReason(
 // such entry. No expression at all passes. `entity` is the entity a field
 // expression belongs to, and is absent for a metric.
 function noSqlProblem(
-    raw: ExpressionDoc|undefined, entity?: string): string|undefined {
+    raw: ExpressionDoc|undefined, entity?: string,
+    ossie03 = false): string|undefined {
   if (typeof raw === 'string') {
+    if (ossie03) return undefined;
     const reason = noSqlReason(raw, 'ANSI_SQL', entity);
     return reason && `'expression' ${reason}`;
   }
-  return listed((raw?.dialects ?? []).flatMap(d => {
+  if (!raw) return undefined;
+  if (ossie03) {
+    const e = raw as Expression03ObjectDoc;
+    if (e.dialects !== undefined) return undefined;
+    const problems: string[] = [];
+    if (e.sql !== undefined) {
+      // `sql` is OSSIE_SQL_2026 (# starts no comment) and no generator strips
+      // an entity qualifier from it, so `entity` is omitted.
+      const reason = noSqlReason(e.sql, OSSIE_SQL);
+      if (reason) problems.push(`'sql' of 'expression' ${reason}`);
+    }
+    for (const d of e.nonportable_dialects ?? []) {
+      const reason = noSqlReason(d.expression, d.dialect, entity);
+      if (reason) {
+        problems.push(
+            `the ${d.dialect} entry of 'nonportable_dialects' ${reason}`);
+      }
+    }
+    return listed(problems);
+  }
+  const e = raw as z.infer<typeof expressionObjectSchema>;
+  return listed((e.dialects ?? []).flatMap(d => {
     const reason = noSqlReason(d.expression, d.dialect, entity);
     return reason ? [`the ${d.dialect} entry of 'expression' ${reason}`] : [];
   }));
@@ -427,24 +542,51 @@ function docReads(
       read === 'ANSI_SQL' && dialect === 'BIGQUERY' ||
       noSqlReason(text, read, entity) !== undefined;
   if (typeof doc === 'string') return doc === text && covers('ANSI_SQL');
-  return (doc?.dialects ?? [])
+  if (!doc) return false;
+  if ('nonportable_dialects' in doc || 'sql' in doc) {
+    const e = doc as Expression03ObjectDoc;
+    if (e.sql === text && dialect === OSSIE_SQL) return true;
+    return (e.nonportable_dialects ?? [])
+        .some(d => d.expression === text && covers(d.dialect));
+  }
+  return ((doc as z.infer<typeof expressionObjectSchema>).dialects ?? [])
       .some(d => d.expression === text && covers(d.dialect));
 }
 
-// `f`'s expression as a document writes it: its string form or its dialect
-// list. A binding built in memory with no dialect list gives its imported
-// text as an entry of its imported dialect. When it also has a target text,
-// that text is a BIGQUERY entry beside it, as serializeModel writes the two. A
-// target text alone is the string form. So is a target text beside an
-// imported text that a dialect list cannot hold: one with no imported
-// dialect, or one marked BIGQUERY, since a list names each dialect once. An
-// imported text with no imported dialect and no target text is the string
-// form too. Undefined when `f` carries no text.
 export function expressionDocOf(
     f: Pick<
         Field,
-        'expression'|'dialects'|'stringForm'|'importedExpression'|
-        'importedDialect'>): string|{dialects: DialectExpression[]}|undefined {
+        'sql'|'expression'|'dialects'|'stringForm'|'importedExpression'|
+        'importedDialect'>,
+    form: ExpressionForm = '0.2'):
+    string|{dialects: DialectExpression[]}|
+    {sql?: string; nonportable_dialects?: DialectExpression[]}|undefined {
+  if (form === '0.3') {
+    const out: {sql?: string; nonportable_dialects?: DialectExpression[]} = {};
+    if (f.sql !== undefined) out.sql = f.sql;
+    if (f.dialects?.length) {
+      out.nonportable_dialects = f.dialects;
+    } else if (f.expression !== undefined || f.importedExpression !== undefined) {
+      const entries: DialectExpression[] = [];
+      if (f.expression !== undefined) {
+        entries.push({
+          dialect: f.stringForm ? 'ANSI_SQL' : 'BIGQUERY',
+          expression: f.expression,
+        });
+      }
+      if (f.importedExpression !== undefined && f.importedDialect &&
+          !entries.some(e => e.dialect === f.importedDialect)) {
+        entries.push({
+          dialect: f.importedDialect as SqlDialect,
+          expression: f.importedExpression,
+        });
+      }
+      if (entries.length) out.nonportable_dialects = entries;
+    }
+    return out.sql !== undefined || out.nonportable_dialects !== undefined ?
+        out :
+        undefined;
+  }
   if (f.dialects?.length) {
     return f.stringForm ? f.dialects[0].expression : {dialects: f.dialects};
   }
@@ -463,22 +605,15 @@ export function expressionDocOf(
   };
 }
 
-// Why a field or metric holds no SQL, or undefined. Its expression is read as
-// a document writes it, as expressionDocOf gives it. Then its target text is
-// read as BigQuery, and its imported text in its imported dialect, or as
-// BigQuery with none, unless that reading already read or named it.
-// serializeModel writes both. Either text can be outside the dialect list
-// when the field or metric was built in memory. The problem names each text
-// that holds no SQL. `entity` is the entity a field belongs to, and is absent
-// for a metric.
 export function noSqlProblemOf(
     x: Pick<
         Field,
-        'expression'|'dialects'|'stringForm'|'importedExpression'|
+        'sql'|'expression'|'dialects'|'stringForm'|'importedExpression'|
         'importedDialect'>,
-    entity?: string): string|undefined {
-  const doc = expressionDocOf(x);
-  const problems = [noSqlProblem(doc, entity)];
+    entity?: string, form: ExpressionForm = '0.2'): string|undefined {
+  const ossie03 = form === '0.3';
+  const doc = expressionDocOf(x, form);
+  const problems = [noSqlProblem(doc, entity, ossie03)];
   const texts = [
     ['expression', x.expression, 'BIGQUERY'],
     ['importedExpression', x.importedExpression, x.importedDialect ?? 'BIGQUERY'],
@@ -637,9 +772,11 @@ const dimensionSchema = z.object({
 // column via `expression`; a field with no `expression` is UNBOUND (no column
 // under this binding). A field is never required to be bound -- an unbound
 // field loads and the availability pass prunes it before generation.
+const anyExpressionSchema = z.union([expressionSchema, expression03ObjectSchema]);
+
 const fieldBase = z.object({
   name: z.string(),
-  expression: expressionSchema.optional(),
+  expression: anyExpressionSchema.optional(),
   // A plain string here; whether it is valid, and its canonical spelling,
   // depend on the flavor and are decided in convertField (normalizeDataType).
   datatype: z.string().optional(),
@@ -709,7 +846,7 @@ const metricSchema = z.object({
   // The entity the metric belongs to, as the author wrote it. Google flavor
   // only (buildDocumentSchema rejects it in vanilla).
   entity: z.string().optional(),
-  expression: expressionSchema,
+  expression: anyExpressionSchema,
   // A plain string; validated and canonicalized in convertMetric
   // (normalizeDataType).
   datatype: z.string().optional(),
@@ -900,15 +1037,6 @@ const modelBase = z.object({
 // `custom_extensions` encoding, so they do not take it.
 const customExtensionsKey = {custom_extensions: z.array(customExtensionSchema).optional()};
 
-// The schemas of keys a document schema accepts only so that the loader can
-// reject them with its own message. A message about an unknown key does not
-// list them among the keys an object takes.
-const UNLISTED_KEYS = new WeakSet<z.ZodType>();
-function unlisted<T extends z.ZodType>(schema: T): T {
-  UNLISTED_KEYS.add(schema);
-  return schema;
-}
-
 // Builds the document schema for one (bindingOptional, version) combination.
 // Every object is `.strict()`, so an unknown key is a hard error rather than
 // silently dropped. Two axes shape it:
@@ -928,15 +1056,17 @@ function unlisted<T extends z.ZodType>(schema: T): T {
 //     `bindingOptional`.
 function buildDocumentSchema(bindingOptional: boolean, version: FormatVersion) {
   const extended = flavorOf(version) === 'google';
+  const ossie03 = isOssie03Version(version);
   const placement = FLAVOR_PLACEMENT[flavorOf(version)];
   // The five data levels take this flavor's ai_context; actions and
   // constraints are Google-only and keep the Google form.
   const aiContext = aiContextSchemaFor(extended);
+  const exprSchema = ossie03 ? expression03Schema : expressionSchema;
 
   const field =
       z.object({
          name: z.string(),
-         expression: expressionSchema.optional(),
+         expression: exprSchema.optional(),
          // Validated per flavor in convertField (normalizeDataType).
          datatype: z.string().optional(),
          description: z.string().optional(),
@@ -1030,6 +1160,30 @@ function buildDocumentSchema(bindingOptional: boolean, version: FormatVersion) {
             // rejectVanillaShortFormExpression), since that form is the first
             // thing to fix.
             (ds.fields ?? []).forEach((f: any, i: number) => {
+              if (ossie03) {
+                if (typeof f.expression === 'string') {
+                  ctx.addIssue({
+                    code: z.ZodIssueCode.custom,
+                    path: ['fields', i, 'expression'],
+                    message: bareString03Message(
+                        `field '${ds.name}.${f.name}'`, version),
+                  });
+                  return;
+                }
+                const problem = noSqlProblem(f.expression, ds.name, true);
+                if (problem) {
+                  const fix = extended ?
+                      `; write the field's SQL, or remove 'expression' to ` +
+                          `leave the field unbound` :
+                      `; write the field's SQL`;
+                  ctx.addIssue({
+                    code: z.ZodIssueCode.custom,
+                    path: ['fields', i, 'expression'],
+                    message: `field '${ds.name}.${f.name}': ${problem}${fix}`,
+                  });
+                }
+                return;
+              }
               if (!extended && typeof f.expression === 'string') return;
               const problem = noSqlProblem(f.expression, ds.name);
               if (problem) {
@@ -1072,7 +1226,7 @@ function buildDocumentSchema(bindingOptional: boolean, version: FormatVersion) {
   const metric =
       z.object({
          name: z.string(),
-         expression: expressionSchema,
+         expression: exprSchema,
          // Validated per flavor in convertMetric (normalizeDataType).
          datatype: z.string().optional(),
          description: z.string().optional(),
@@ -1087,18 +1241,38 @@ function buildDocumentSchema(bindingOptional: boolean, version: FormatVersion) {
        })
           .strict()
           .superRefine((mt, ctx) => {
-            // A metric's `expression` is required, so one with no SQL is an
-            // error. A vanilla string form is reported as for a field.
-            const problem = !extended && typeof mt.expression === 'string' ?
-                undefined :
-                noSqlProblem(mt.expression);
-            if (problem) {
-              ctx.addIssue({
-                code: z.ZodIssueCode.custom,
-                path: ['expression'],
-                message: `metric '${mt.name}': ${problem}; write the ` +
-                    `metric's SQL`,
-              });
+            if (ossie03) {
+              if (typeof mt.expression === 'string') {
+                ctx.addIssue({
+                  code: z.ZodIssueCode.custom,
+                  path: ['expression'],
+                  message: bareString03Message(`metric '${mt.name}'`, version),
+                });
+              } else {
+                const problem = noSqlProblem(mt.expression, undefined, true);
+                if (problem) {
+                  ctx.addIssue({
+                    code: z.ZodIssueCode.custom,
+                    path: ['expression'],
+                    message: `metric '${mt.name}': ${problem}; write the ` +
+                        `metric's SQL`,
+                  });
+                }
+              }
+            } else {
+              // A metric's `expression` is required, so one with no SQL is an
+              // error. A vanilla string form is reported as for a field.
+              const problem = !extended && typeof mt.expression === 'string' ?
+                  undefined :
+                  noSqlProblem(mt.expression);
+              if (problem) {
+                ctx.addIssue({
+                  code: z.ZodIssueCode.custom,
+                  path: ['expression'],
+                  message: `metric '${mt.name}': ${problem}; write the ` +
+                      `metric's SQL`,
+                });
+              }
             }
             if (placement.metric.entity === 'native' ||
                 mt.entity === undefined) {
@@ -1166,21 +1340,25 @@ function buildDocumentSchema(bindingOptional: boolean, version: FormatVersion) {
             {constraints: z.array(constraint).optional()} :
             {}),
   };
-  const model = z.object({
-                   name: z.string(),
-                   description: z.string().optional(),
-                   ai_context: aiContext.optional(),
-                   datasets: z.array(dataset).min(1),
-                   relationships: z.array(relationship).optional(),
-                   metrics: z.array(metric).optional(),
-                   ...customExtensionsKey,
-                   // Native extension keys: extended profile only. `actions`
-                   // and `constraints` are among them because vanilla Ossie has
-                   // neither construct and no `custom_extensions` encoding for
-                   // either, so under OSSIE_VERSION such a key is rejected as
-                   // unknown rather than silently dropped.
-                   ...modelExtensions,
-                 }).strict();
+  const modelShape = {
+    name: z.string(),
+    description: z.string().optional(),
+    ai_context: aiContext.optional(),
+    datasets: z.array(dataset).min(1),
+    relationships: z.array(relationship).optional(),
+    metrics: z.array(metric).optional(),
+    ...customExtensionsKey,
+    // Native extension keys: extended profile only. `actions`
+    // and `constraints` are among them because vanilla Ossie has
+    // neither construct and no `custom_extensions` encoding for
+    // either, so under OSSIE_VERSION such a key is rejected as
+    // unknown rather than silently dropped.
+    ...modelExtensions,
+  };
+  if (ossie03) {
+    return z.object({version: z.string(), ...modelShape}).strict();
+  }
+  const model = z.object(modelShape).strict();
 
   return z
       .object({
@@ -1220,7 +1398,8 @@ function makeDocumentSchema(
   return schema;
 }
 
-type ExpressionDoc = z.infer<typeof expressionSchema>;
+type Expression03ObjectDoc = z.infer<typeof expression03ObjectSchema>;
+type ExpressionDoc = z.infer<typeof anyExpressionSchema>;
 type DatasetDoc = z.infer<typeof datasetBase>;
 type FieldDoc = z.infer<typeof fieldBase>;
 type RelationshipDoc = z.infer<typeof relationshipSchema>;
@@ -1306,6 +1485,17 @@ function normalizeDocumentSugars(
     doc: unknown, version: FormatVersion): unknown {
   if (!doc || typeof doc !== 'object') return doc;
   const cloned = structuredClone(doc) as any;
+  if (isOssie03Version(version)) {
+    if ('semantic_model' in cloned) {
+      throw new SemanticModelError(
+          `Semantic model load error: Document is a '${version}' file with a ` +
+          `'semantic_model' list; such a file holds its model at the ` +
+          `document root. Move the model's keys to the root in place of ` +
+          `'semantic_model'.`);
+    }
+    normalizeModelSugars(cloned, version);
+    return cloned;
+  }
   const models = cloned.semantic_model;
   if (!Array.isArray(models)) return cloned;
   for (const m of models) {
@@ -1532,7 +1722,7 @@ function readGoogleBlocks(
             (key === 'extends' ? `, listing every parent there.` : `.`));
       }
       if (key === 'profiles') {
-        values.profiles = readBlockProfiles(value, error, ctx);
+        values.profiles = readBlockProfiles(value, error, ctx, version);
         continue;
       }
       const parsed = GOOGLE_BLOCK_SCHEMAS[key].safeParse(value);
@@ -1556,7 +1746,7 @@ function readGoogleBlocks(
 // and no two names are equal ignoring case.
 function readBlockProfiles(
     value: unknown, error: (problem: string) => SemanticModelError,
-    ctx: string): ProfileSpec[] {
+    ctx: string, version: FormatVersion): ProfileSpec[] {
   const block = `${GOOGLE_VENDOR} custom_extensions block`;
   if (!Array.isArray(value)) {
     throw error(`'profiles' in a ${block} must be a list.`);
@@ -1586,7 +1776,7 @@ function readBlockProfiles(
       }
     }
     try {
-      return profileSpecOf(p, p.name);
+      return profileSpecOf(p, p.name, {version});
     } catch (err) {
       if (!(err instanceof SemanticModelError)) throw err;
       throw error(err.message);
@@ -1685,8 +1875,8 @@ function listedProfiles(e: Record<string, unknown>): {json: string}|'none'|
  * error is a key set twice, an alias whose anchor is not set, or an alias
  * inside the value its anchor names, since any other error, such as a bad
  * indent, can move the blocks, cut them short or change the version. The
- * document sets `version` once, to one keepsBlockProfiles accepts, and
- * `semantic_model` at most once. Its model sets `custom_extensions` at most
+ * document sets `version` once, to one keepsBlockProfiles accepts, and (in
+ * 0.2.0dev) `semantic_model` at most once. Its model sets `custom_extensions` at most
  * once, and each block that is a mapping sets `vendor_name` once, to a string.
  * A GOOGLE block sets `data` and `profiles` at most once each, and holds no
  * alias. Every key of a mapping on that path is a string, so not an alias or a
@@ -1723,7 +1913,7 @@ function blockProfilesOf(
   const {version} = doc;
   if (!keepsBlockProfiles(version)) return [];
   // The load rejects a `semantic_model` written as one mapping, and reports it.
-  const m = asList(doc.semantic_model)[0];
+  const m = isOssie03Version(version) ? doc : asList(doc.semantic_model)[0];
   if (!isRecord(m)) return [];
   const blocks: CustomExtensionDoc[] = [];
   // The load rejects a `custom_extensions` written as one mapping, and reports
@@ -1769,7 +1959,7 @@ function googleBlockProfilesPastYamlError(
   const errors = yaml.parseDocument(text, YAML_OPTIONS).errors;
   const version = versionPastYamlError(parsed, errors);
   if (version !== undefined && !keepsBlockProfiles(version)) return [];
-  if (version === undefined || !blocksReadOneWay(parsed, errors)) {
+  if (version === undefined || !blocksReadOneWay(parsed, errors, version)) {
     throw yamlError;
   }
   let doc: unknown;
@@ -1841,20 +2031,26 @@ function versionPastYamlError(
 
 // Whether a text that is not valid YAML gives one reading of its model's GOOGLE
 // blocks. `parsed` is the text parsed with keys set twice allowed, and `errors`
-// are the errors of the strict parse, each a key set twice. The document sets
-// `semantic_model` at most once, its first model sets `custom_extensions` at
-// most once, and each block that is a mapping sets `vendor_name` once, to a
+// are the errors of the strict parse, each a key set twice. In 0.2.0dev the
+// document sets `semantic_model` at most once; in 0.3.0 the model sits at the
+// root. Its model sets `custom_extensions` at most once, and each block that is a mapping sets `vendor_name` once, to a
 // string. A GOOGLE block sets `data` and `profiles` at most once each, and
 // holds no alias, since an alias may name an anchor set on a key set twice.
 // Every key of a mapping on that path is a string, so not an alias or a merge
 // key, and no value on it is an alias. No key is set twice inside
 // `custom_extensions`.
 function blocksReadOneWay(
-    parsed: yaml.Document.Parsed, errors: yaml.YAMLError[]): boolean {
-  const models = onlyValue(parsed.contents, 'semantic_model');
-  if (models === null) return false;
-  const model = yaml.isSeq(models) ? models.items[0] : models;
-  if (yaml.isAlias(model)) return false;
+    parsed: yaml.Document.Parsed, errors: yaml.YAMLError[],
+    version?: string): boolean {
+  let model: unknown;
+  if (isOssie03Version(version)) {
+    model = parsed.contents;
+  } else {
+    const models = onlyValue(parsed.contents, 'semantic_model');
+    if (models === null) return false;
+    model = yaml.isSeq(models) ? models.items[0] : models;
+    if (yaml.isAlias(model)) return false;
+  }
   const exts = onlyValue(model, 'custom_extensions');
   if (exts === null) return false;
   if (!yaml.isNode(exts)) return true;
@@ -1957,7 +2153,13 @@ export function*
   const list = (v: unknown) => (Array.isArray(v) ? v : []);
   const named = (kind: string, name: unknown) =>
       typeof name === 'string' ? `${kind} '${name}'` : kind;
-  const models = isRecord(doc) ? list(doc.semantic_model) : [];
+  const docVersion =
+      version ?? (isRecord(doc) && typeof doc.version === 'string' ?
+                      doc.version :
+                      undefined);
+  const models = !isRecord(doc) ? [] :
+      isOssie03Version(docVersion) ? [doc] :
+                                     list(doc.semantic_model);
   for (const m of models) {
     if (!isRecord(m)) continue;
     if (isRecord(m.ai_context)) {
@@ -2054,19 +2256,21 @@ export function fromDocument(doc: unknown, opts: LoadOptions = {}): LoadResult {
 
   const normalized = normalizeDocumentSugars(doc, version);
   const schema = makeDocumentSchema(opts.bindingOptional ?? false, version);
+  const ossie03 = isOssie03Version(version);
   const result = schema.safeParse(normalized);
   if (!result.success) {
     throw new SemanticModelError(`Semantic model load error: ${
         schemaProblems(result.error.issues, {
-          schema, doc: normalized, authored: doc, extended,
+          schema, doc: normalized, authored: doc, extended, ossie03,
           subject: 'the document', words: opts.messageFlavor,
         })}${advice ? `\n${advice}` : ''}`);
   }
 
   const warnings: string[] = [];
-  const parsed = result.data as DocumentDoc;
+  const rawModels = ossie03 ? [result.data as ModelDoc] :
+                              (result.data as DocumentDoc).semantic_model;
 
-  const models = parsed.semantic_model.map(
+  const models = rawModels.map(
       m => convertModel(m, version, opts, warnings));
   return {models, warnings: [...new Set(warnings)]};
 }
@@ -2112,12 +2316,21 @@ interface Subject {
 function expressionWarning(
     item: Pick<
         Field,
-        'expression'|'dialects'|'stringForm'|'importedExpression'|
+        'sql'|'expression'|'dialects'|'stringForm'|'importedExpression'|
         'importedDialect'>,
     subject: Subject, dialect: string, preferred: string): string|undefined {
   const {ctx} = subject;
   const dialects = item.dialects ?? [];
-  if (!dialects.length) return undefined;
+  if (!dialects.length) {
+    if (item.sql === undefined || dialect !== preferred.toUpperCase()) {
+      return undefined;
+    }
+    return `${ctx}: no '${preferred}' or '${FALLBACK_DIALECT}' dialect, so a ${
+               preferred} table cannot run its 'sql' expression${
+        importHint(
+            item, preferred.toUpperCase(), subject.model, subject.document,
+            subject.outcomes)}`;
+  }
   if (dialects.some(d => d.dialect === dialect)) return undefined;
   const ansi = dialects.find(d => d.dialect === FALLBACK_DIALECT);
   const database = DOUBLE_QUOTES_AS_TEXT[dialect];
@@ -2164,7 +2377,7 @@ function runsDialect(
 function tableWarning(
     item: Pick<
         Field,
-        'expression'|'dialects'|'stringForm'|'importedExpression'|
+        'sql'|'expression'|'dialects'|'stringForm'|'importedExpression'|
         'importedDialect'>,
     subject: Subject, table: TableDialects, entity: string, preferred: string,
     textChecked: boolean): string|undefined {
@@ -2207,7 +2420,7 @@ function fieldWarnings(
 function metricWarning(
     metric: Pick<
         Metric,
-        'name'|'authoredEntity'|'expression'|'dialects'|'stringForm'|
+        'name'|'authoredEntity'|'sql'|'expression'|'dialects'|'stringForm'|
         'importedExpression'|'importedDialect'>,
     model: Pick<SemanticModel, 'version'|'messageFlavor'|'thirdPartyImport'>&
     {entities: Entity[]},
@@ -2217,7 +2430,8 @@ function metricWarning(
   const subject =
       {ctx: `metric '${metric.name}'`, metric: true, model, document, outcomes};
   const names = metricTableEntities(
-      metric, entities.map(e => e.name), preferred, impliedDialect);
+      metric, entities.map(e => e.name), preferred, impliedDialect,
+      model.version);
   const tables =
       entities.filter(e => names.includes(e.name))
           .sort((a, b) => names.indexOf(a.name) - names.indexOf(b.name));
@@ -2245,15 +2459,20 @@ function metricWarning(
 export function inferMetricEntities(
     metric: Pick<
         Metric,
-        'name'|'authoredEntity'|'expression'|'importedExpression'|
+        'name'|'authoredEntity'|'sql'|'expression'|'importedExpression'|
         'importedDialect'|'dialects'>,
     entityNames: string[], preferred: string = DEFAULT_DIALECT,
     impliedDialect?: string|null, version?: FormatVersion):
     {referenced: string[]; warning?: string} {
   const ctx = `metric '${metric.name}'`;
-  const sources: Array<{text: string; dialect: string}> =
-      (metric.dialects ?? [])
-          .map(d => ({text: d.expression, dialect: d.dialect}));
+  const ossie03 = isOssie03Version(version);
+  const sources: Array<{text: string; dialect: string; fromSql?: boolean}> = [];
+  if (metric.sql !== undefined) {
+    sources.push({text: metric.sql, dialect: OSSIE_SQL, fromSql: true});
+  }
+  for (const d of metric.dialects ?? []) {
+    sources.push({text: d.expression, dialect: d.dialect});
+  }
   if (!sources.length) {
     const text = metric.expression ?? metric.importedExpression ?? '';
     const dialect = metric.expression !== undefined ?
@@ -2261,19 +2480,21 @@ export function inferMetricEntities(
         (metric.importedDialect ?? preferred);
     if (text) sources.push({text, dialect});
   }
-  const allCols: SqlColumn[] = [];
+  const referenced: string[] = [];
   // The dialect of the first text that could not be parsed.
   let unparsed: string|undefined;
-  for (const {text, dialect} of sources) {
+  for (const {text, dialect, fromSql} of sources) {
     if (!text) continue;
     const cols = columnsForSource(text, dialect, impliedDialect ?? undefined);
     if (cols === undefined) {
       unparsed ??= dialect;
     } else {
-      allCols.push(...cols);
+      const mode = fromSql ? 'upper' : ossie03 ? 'anyCase' : 'exact';
+      for (const e of entitiesReached(cols, entityNames, mode)) {
+        if (!referenced.includes(e)) referenced.push(e);
+      }
     }
   }
-  const referenced = entitiesReached(allCols, entityNames);
   if (metric.authoredEntity === undefined && !referenced.length) {
     const entityHint = version !== undefined && flavorOf(version) === 'ossie' ?
         `set 'entity' in a ${GOOGLE_VENDOR} custom_extensions block on the ` +
@@ -2282,7 +2503,9 @@ export function inferMetricEntities(
         `set 'entity' on the metric`;
     // Ossie's grammar quotes a name in double quotes, and reserves ORDER.
     const quoting = unparsed === OSSIE_SQL ?
-        'double-quote a reserved qualifier, such as "Order".amount' :
+        (ossie03 ?
+             'double-quote a reserved qualifier in upper case, such as "ORDER".amount' :
+             'double-quote a reserved qualifier, such as "Order".amount') :
         'backtick-quote a reserved qualifier, such as `Date`.amount';
     return {
       referenced,
@@ -2303,21 +2526,22 @@ export function inferMetricEntities(
 export function metricTableEntities(
     metric: Parameters<typeof inferMetricEntities>[0], entityNames: string[],
     preferred: string = DEFAULT_DIALECT,
-    impliedDialect?: string|null): string[] {
-  const {referenced} =
-      inferMetricEntities(metric, entityNames, preferred, impliedDialect);
+    impliedDialect?: string|null, version?: FormatVersion): string[] {
+  const {referenced} = inferMetricEntities(
+      metric, entityNames, preferred, impliedDialect, version);
   const named = [...new Set([metric.authoredEntity, ...referenced])].filter(
       (n): n is string => n !== undefined && entityNames.includes(n));
   return named.length ? named : entityNames;
 }
 
 // Every warning a load gives about `model`'s entities and metrics, in the
-// order a load gives them: each field's expression warning, then each metric's
-// expression warning and its warning when it names no entity. A metric a
-// profile excludes gives none. `textChecked` is LoadOptions.fieldTextChecked,
-// and `document` and `outcomes` are LoadOptions.document and
-// LoadOptions.transpileOutcomes. A profile changes only these; a load's other
-// warnings, about actions, come after them.
+// order a load gives them: each entity's duplicate unique keys and each
+// field's Ossie SQL warning (0.3.0), each field's expression warning, then
+// each metric's Ossie SQL warning (0.3.0), expression warning, and its warning
+// when it names no entity. A metric a profile excludes gives none.
+// `textChecked` is LoadOptions.fieldTextChecked, and `document` and `outcomes`
+// are LoadOptions.document and LoadOptions.transpileOutcomes. A profile
+// changes only these; a load's other warnings, about actions, come after them.
 export function entityAndMetricWarnings(
     model: SemanticModel, preferred: string = DEFAULT_DIALECT,
     textChecked = false, document = model.name,
@@ -2361,7 +2585,8 @@ function readVersion(
         `extended profile) at the top level.`);
   }
   if (version === OSSIE_0_3_VERSION && isRecord(doc) &&
-      !('datasets' in doc) && !('semantic_model' in doc)) {
+      !('datasets' in doc) && !('semantic_model' in doc) &&
+      !(ossie03Enabled() && 'entities' in doc)) {
     throw new SemanticModelError(
         `Semantic model load error: the document has version ` +
         `'${OSSIE_0_3_VERSION}' and no 'datasets', so it holds no Apache ` +
@@ -2397,6 +2622,7 @@ export function unsupportedVersion(doc: unknown): string|undefined {
  * it. Undefined for any other document.
  */
 export function rootModelVersion(doc: unknown): string|undefined {
+  if (ossie03Enabled()) return undefined;
   if (!isRecord(doc) || 'semantic_model' in doc || !('datasets' in doc)) {
     return undefined;
   }
@@ -2522,7 +2748,12 @@ function convertModel(
     });
   }
   const inheritedProblem = inheritanceResolved ?
-      inheritedNoSqlProblems(entities, concepts, undefined, word)[0] :
+      inheritedNoSqlProblems(
+          entities, concepts,
+          isOssie03Version(version) ?
+              (f, entity) => noSqlProblem(expressionDocOf(f, '0.3'), entity, true) :
+              undefined,
+          word)[0] :
       undefined;
   if (inheritedProblem) {
     throw new SemanticModelError(`Semantic model load error: model '${
@@ -2667,11 +2898,24 @@ function rejectVanillaShortFormExpression(
 }
 
 function convertExpression(
-    raw: z.infer<typeof expressionSchema>, dialect: string): {
-  dialects: DialectExpression[];
+    raw: ExpressionDoc, dialect: string, ossie03 = false): {
+  sql?: string;
+  dialects?: DialectExpression[];
   stringForm: boolean;
   picked: PickedExpression;
 } {
+  if (ossie03) {
+    const obj = raw as Expression03ObjectDoc;
+    const entries: DialectExpression[] = (obj.nonportable_dialects ?? []).map(
+        d => ({dialect: d.dialect as SqlDialect, expression: d.expression}));
+    return {
+      sql: obj.sql,
+      dialects: entries.length ? entries : undefined,
+      stringForm: false,
+      picked: entries.length ? pickDialect({dialects: entries}, dialect, true) :
+                               {},
+    };
+  }
   if (typeof raw === 'string') {
     return {
       dialects: [{dialect: 'ANSI_SQL', expression: raw}],
@@ -2679,23 +2923,29 @@ function convertExpression(
       picked: {expression: raw},
     };
   }
+  const obj = raw as z.infer<typeof expressionObjectSchema>;
   return {
-    dialects: raw.dialects.map(
+    dialects: obj.dialects.map(
         d => ({dialect: d.dialect as SqlDialect, expression: d.expression})),
     stringForm: false,
-    picked: pickDialect(raw, dialect),
+    picked: pickDialect(obj, dialect),
   };
 }
 
 type FieldExpression = Pick<
     Field,
-    'expression'|'dialects'|'stringForm'|'importedExpression'|'importedDialect'>;
+    'sql'|'expression'|'dialects'|'stringForm'|'importedExpression'|
+    'importedDialect'>;
 
 // The binding a field takes from its expression: every dialect text, and the
 // texts picked for `dialect`.
-function fieldExpression(raw: ExpressionDoc, dialect: string): FieldExpression {
-  const {dialects, stringForm, picked} = convertExpression(raw, dialect);
-  const out: FieldExpression = {dialects, stringForm};
+function fieldExpression(
+    raw: ExpressionDoc, dialect: string, ossie03 = false): FieldExpression {
+  const {sql, dialects, stringForm, picked} =
+      convertExpression(raw, dialect, ossie03);
+  const out: FieldExpression = {stringForm};
+  if (sql !== undefined) out.sql = sql;
+  if (dialects !== undefined) out.dialects = dialects;
   if (picked.expression !== undefined) out.expression = picked.expression;
   if (picked.importedExpression !== undefined) {
     out.importedExpression = picked.importedExpression;
@@ -2707,21 +2957,48 @@ function fieldExpression(raw: ExpressionDoc, dialect: string): FieldExpression {
 // A field expression written outside a model document, such as in a profile
 // file, checked against the loader's schema and read as a load reads a field's
 // expression, with the texts picked for `dialect`. The string form means
-// ANSI_SQL in either flavor. Throws naming `where` and every problem the schema
-// finds, or naming `where` when the expression holds no SQL for a field of
-// `entity`.
+// ANSI_SQL in either flavor for 0.2.0dev, and is refused for 0.3.0.
 export function parseFieldExpression(
     raw: unknown, where: string, dialect: string,
-    entity: string): FieldExpression {
+    entity: string, form: ExpressionForm = '0.2'): FieldExpression {
+  if (form === '0.3') {
+    return readFieldExpression(
+        raw, where, dialect, doc => noSqlProblem(doc, entity, true), '0.3');
+  }
   return readFieldExpression(
-      raw, where, dialect, doc => noSqlProblem(doc, entity));
+      raw, where, dialect, doc => noSqlProblem(doc, entity), '0.2');
 }
 
 // A field expression read as parseFieldExpression reads it, with `problemOf`
 // saying why one the schema accepts holds no SQL.
 export function readFieldExpression(
     raw: unknown, where: string, dialect: string,
-    problemOf: (doc: ExpressionDoc) => string | undefined): FieldExpression {
+    problemOf: (doc: ExpressionDoc) => string | undefined,
+    form: ExpressionForm = '0.2'): FieldExpression {
+  if (form === '0.3') {
+    if (typeof raw === 'string') {
+      throw new SemanticModelError(bareString03Message(where));
+    }
+    if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) {
+      throw new SemanticModelError(
+          `${where}: 'expression' must be a mapping with 'sql', ` +
+          `'nonportable_dialects', or both`);
+    }
+    const result = expression03ObjectSchema.safeParse(raw);
+    if (!result.success) {
+      throw new SemanticModelError(keyProblems(
+          result.error, expression03ObjectSchema, 'expression', raw, where,
+          true));
+    }
+    const problem = problemOf(result.data);
+    if (problem) {
+      const suffix = problem.startsWith(`'sql' of 'expression': `) ?
+          '' :
+          `; write the field's SQL`;
+      throw new SemanticModelError(`${where}: ${problem}${suffix}`);
+    }
+    return fieldExpression(result.data, dialect, true);
+  }
   if (typeof raw !== 'string' &&
       (raw === null || typeof raw !== 'object' || Array.isArray(raw))) {
     throw new SemanticModelError(
@@ -2750,15 +3027,16 @@ export function readFieldExpression(
 export function parseFieldBinding(
     binding: Pick<
         Field,
-        'expression'|'dialects'|'stringForm'|'importedExpression'|
+        'sql'|'expression'|'dialects'|'stringForm'|'importedExpression'|
         'importedDialect'>,
-    where: string, dialect: string, entity: string): FieldExpression {
-  const doc = expressionDocOf(binding);
-  if (binding.dialects?.length) {
-    return parseFieldExpression(doc, where, dialect, entity);
+    where: string, dialect: string, entity: string,
+    form: ExpressionForm = '0.2'): FieldExpression {
+  const doc = expressionDocOf(binding, form);
+  if (binding.dialects?.length || (form === '0.3' && binding.sql !== undefined)) {
+    return parseFieldExpression(doc, where, dialect, entity, form);
   }
   return readFieldExpression(
-      doc, where, dialect, () => noSqlProblemOf(binding, entity));
+      doc, where, dialect, () => noSqlProblemOf(binding, entity, form), form);
 }
 
 // Converts the field `f` of the entity `entityName`, which messages call
@@ -2772,11 +3050,12 @@ function convertField(
   // own destination and a 1P round-trip stays lossless.
   const description = composeDescription(f.description);
   const ctx = `field '${entityName}.${f.name}'`;
+  const ossie03 = isOssie03Version(version);
 
   const field: Field = {name: f.name};
   if (f.expression !== undefined) {
-    rejectVanillaShortFormExpression(f.expression, version, ctx);
-    Object.assign(field, fieldExpression(f.expression, dialect));
+    if (!ossie03) rejectVanillaShortFormExpression(f.expression, version, ctx);
+    Object.assign(field, fieldExpression(f.expression, dialect, ossie03));
   }
   // else: an unbound field. It carries meaning (label, description, AI context)
   // but names no physical column. A field is unbound exactly when it has no
@@ -2860,16 +3139,18 @@ function convertMetric(
   const ctx = `metric '${mt.name}'`;
   const entityNames = entities.map(e => e.name);
   const block = readGoogleBlocks(mt.custom_extensions, version, 'metric', ctx);
+  const ossie03 = isOssie03Version(version);
   // The anchor the author wrote, natively or in a vanilla GOOGLE block.
   const authored = mt.entity ?? block.values.entity;
-  rejectVanillaShortFormExpression(mt.expression, version, ctx);
-  const {dialects, stringForm, picked} =
-      convertExpression(mt.expression, dialect);
-  // Infer referenced entities across all dialect entries of the metric.
+  if (!ossie03) rejectVanillaShortFormExpression(mt.expression, version, ctx);
+  const {sql, dialects, stringForm, picked} =
+      convertExpression(mt.expression, dialect, ossie03);
+  // Infer referenced entities across all dialect entries (and `sql`) of the metric.
   const {referenced, warning: mw} = inferMetricEntities(
       {
         name: mt.name,
         authoredEntity: authored,
+        sql,
         expression: picked.expression,
         importedExpression: picked.importedExpression,
         importedDialect: picked.importedDialect,
@@ -2880,6 +3161,7 @@ function convertMetric(
       {
         name: mt.name,
         authoredEntity: authored,
+        sql,
         dialects,
         stringForm,
         ...picked
@@ -2888,7 +3170,9 @@ function convertMetric(
       impliedDialect, document, outcomes);
   if (ew) warnings.push(ew);
   if (mw) warnings.push(mw);
-  const metric: Metric = {name: mt.name, dialects, stringForm};
+  const metric: Metric = {name: mt.name, stringForm};
+  if (sql !== undefined) metric.sql = sql;
+  if (dialects !== undefined) metric.dialects = dialects;
   if (authored !== undefined) {
     // Like a relationship endpoint, an anchor must name a dataset the model
     // declares; a dangling one would attach the metric to nothing downstream.
@@ -3220,12 +3504,12 @@ function convertParameter(
 // `subject`.
 function keyProblems(
     error: z.ZodError, schema: z.ZodType, key: string, value: unknown,
-    subject: string): string {
+    subject: string, ossie03 = false): string {
   const doc = {[key]: value};
   return schemaProblems(
       error.issues.map(i => ({...i, path: [key, ...i.path]})),
       {schema: z.object({[key]: schema}), doc, authored: doc, extended: true,
-       subject});
+       ossie03, subject});
 }
 
 type SchemaIssue = z.ZodError['issues'][number];
@@ -3238,6 +3522,7 @@ interface SchemaInput {
   doc: unknown;
   authored: unknown;
   extended: boolean;
+  ossie03?: boolean;
   subject: string;
   // The flavor whose word for an entry of `datasets` lines use, when it is not
   // the document's own (LoadOptions.messageFlavor).
@@ -3305,9 +3590,10 @@ function keysAt(schema: z.ZodType, path: readonly PropertyKey[]): string[] {
 // The keys a Google-flavor model file takes on the object at `path` below its
 // model, such as ['datasets', 0, 'fields', 0] for a field.
 export function modelFileKeysAt(path: readonly PropertyKey[]): string[] {
+  const version = writtenVersion('google');
   return keysAt(
-      makeDocumentSchema(true, writtenVersion('google')),
-      ['semantic_model', 0, ...path]);
+      makeDocumentSchema(true, version),
+      isOssie03Version(version) ? path : ['semantic_model', 0, ...path]);
 }
 
 // Where `path` points in `input.doc`: the innermost named object, as messages
@@ -3323,6 +3609,17 @@ function schemaLocation(path: readonly PropertyKey[], input: SchemaInput): {
   let name: string|undefined;
   let entity: string|undefined;
   let datasets = 'datasets';
+  if (input.ossie03 && input.subject === 'the document' && isRecord(input.doc)) {
+    const written = input.authored as any;
+    datasets = input.extended && written?.datasets === undefined ?
+        'entities' :
+        'datasets';
+    if (typeof input.doc.name === 'string' && path.length > 0 &&
+        path[0] !== 'version') {
+      name = input.doc.name;
+      subject = `model '${name}'`;
+    }
+  }
   let rest: PropertyKey[] = [];
   let node: any = input.doc;
   for (const seg of path) {
@@ -3417,11 +3714,12 @@ function schemaProblem(issue: SchemaIssue, input: SchemaInput): string {
     case 'invalid_type':
       return takes(expected(issue.expected));
     case 'invalid_union': {
-      // A vanilla document writes an expression only as a mapping.
+      // A vanilla document (and any 0.3.0 document) writes an expression only
+      // as a mapping.
       const types = issue.errors.flatMap(b => b.flatMap(
           i => i.code === 'invalid_type' ? [i.expected] : []));
       const offered = types.filter(
-          t => input.extended || t !== 'string' ||
+          t => (input.extended && !input.ossie03) || t !== 'string' ||
               issue.path.at(-1) !== 'expression');
       return takes(listed([...new Set(offered.map(expected))], 'or'));
     }
@@ -3436,9 +3734,19 @@ function schemaProblem(issue: SchemaIssue, input: SchemaInput): string {
       }
       break;
     case 'custom':
-      // A rule on a named object quotes the object's name in its message.
-      if (name !== undefined && issue.message.includes(`'${name}'`)) {
-        return issue.message;
+      // A rule on a named object starts its message with `<kind> '<name>'`.
+      // For 0.3.0 require the kind prefix so a dataset or metric named
+      // `dialects` or `sql` still keeps its subject prefix, while avoiding a
+      // double prefix when messageFlavor differs from the document's flavor.
+      if (name !== undefined) {
+        const alreadyNamed = input.ossie03 ?
+            ['model', 'entity', 'dataset', 'field', 'relationship', 'metric',
+             'action', 'constraint', 'parameter', 'deployment']
+                .some(
+                    k => issue.message.startsWith(`${k} '${name}':`) ||
+                        issue.message.startsWith(`${k} '${name}' `)) :
+            issue.message.includes(`'${name}'`);
+        if (alreadyNamed) return issue.message;
       }
       return `${subject}: ${issue.message}`;
   }
@@ -3503,15 +3811,17 @@ interface PickedExpression {
 
 function pickDialect(
     expr: z.infer<typeof expressionObjectSchema>,
-    preferred: string): PickedExpression {
+    preferred: string, ossie03 = false): PickedExpression {
   const preferredUpper = preferred.toUpperCase();
   const byName = (name: string) =>
       expr.dialects.find(d => d.dialect === name.toUpperCase());
 
   // The original vendor variant, if any: the first dialect that is neither the
-  // target nor the portable canonical. Kept as `importedExpression`.
+  // target nor the portable canonical (nor OSSIE_SQL_2026 in 0.3.0). Kept as
+  // `importedExpression`.
   const vendor = expr.dialects.find(
-      d => d.dialect !== preferredUpper && d.dialect !== FALLBACK_DIALECT);
+      d => d.dialect !== preferredUpper && d.dialect !== FALLBACK_DIALECT &&
+          (!ossie03 || d.dialect !== OSSIE_SQL));
 
   const out: PickedExpression = {};
   if (vendor) {
