@@ -4,23 +4,25 @@
 // A vanilla `0.2.0.dev0` document is validated against the vendored Apache
 // Ossie schema (fixtures/ossie/osi-schema.json; see that directory's README),
 // the same JSON Schema check the Apache validator runs as its first step. A
-// `0.2.0.dev0/google` document is validated against the published Google
-// flavor schema (docs/semantic-model/osi-google-schema.json). Both are Draft
-// 2020-12, checked in-process with ajv. This catches fixtures drifting from
-// the spec, so the loader's own tests exercise only valid input.
+// vanilla `0.3.0.dev0` document is validated against the vendored Apache Ossie
+// 0.3.0.dev0 schema (fixtures/ossie/ossie-schema.json). A `0.2.0.dev0/google`
+// document is validated against the published Google flavor schema
+// (docs/semantic-model/osi-google-schema.json). All are Draft 2020-12,
+// checked in-process with ajv. This catches fixtures drifting from the spec,
+// so the loader's own tests exercise only valid input.
 
 import { describe, test, expect } from 'bun:test';
 import Ajv2020, { type ValidateFunction } from 'ajv/dist/2020';
 import * as yaml from 'yaml';
 import { readFileSync, readdirSync } from 'fs';
 import { join } from 'path';
-import { fromDocument, SemanticModelError } from '../../../src/libts/semantic/loader';
+import { fromDocument, SemanticModelError, writtenVersion } from '../../../src/libts/semantic/loader';
 import { resolveModelDeployments } from '../../../src/libts/semantic/deployment_target';
 import { nameProblem } from '../../../src/libts/semantic/names';
 import { applyProfile, loadProfileFile, reservedProfileNameError, validateProfileCompleteness } from '../../../src/libts/semantic/resolve_profiles';
 import { undeclaredProfileError } from '../../../src/libts/semantic/resolve_profiles';
 import { validateDeployments, validateInlineDialects, validatePushRequirements } from '../../../src/libts/semantic/validate';
-import { pinOssie03 } from '../ossie03';
+import { pinOssie03, withOssie03 } from '../ossie03';
 
 pinOssie03('0');
 
@@ -35,6 +37,7 @@ const ajv = new Ajv2020({ allErrors: true, strict: false });
 const validators = new Map<string, ValidateFunction>(
   [
     join(fixturesDir, 'ossie', 'osi-schema.json'),
+    join(fixturesDir, 'ossie', 'ossie-schema.json'),
     join(__dirname, '..', '..', '..', 'docs', 'semantic-model',
          'osi-google-schema.json'),
   ].map(path => {
@@ -107,6 +110,11 @@ describe('fixtures are valid for their declared OSI flavor', () => {
       }
     });
   }
+});
+
+test('a schema pins the vanilla version kcmd writes with the 0.3 flag on', () => {
+  const written = withOssie03('1', () => [writtenVersion('ossie')]);
+  expect([...validators.keys()]).toEqual(expect.arrayContaining(written));
 });
 
 // ---------------------------------------------------------------------------
