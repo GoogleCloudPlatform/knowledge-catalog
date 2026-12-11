@@ -85,7 +85,7 @@ def lookup_table_info(table_name: str) -> t.Tuple[str, bool]:
       ],
     )
   )
-  table_info = jsonpb.MessageToDict(table_entry._pb)
+  table_info = jsonpb.MessageToDict(dataplex.Entry.pb(table_entry))
   aspects = table_info.get('aspects', {})
   schema = aspects.get(SCHEMA_ASPECT_KEY, {}).get('data', {})
   descriptions = aspects.get(DESCRIPTIONS_ASPECT_KEY, {}).get('data', {})
