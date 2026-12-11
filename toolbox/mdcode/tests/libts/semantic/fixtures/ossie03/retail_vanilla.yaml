@@ -1,0 +1,41 @@
+# A small vanilla Apache Ossie 0.3.0.dev0 model: datasets with `sql`
+# expressions, keys and join lists that name fields, a dataset metric and a
+# relationship cardinality. The amount field gives a BigQuery text beside its
+# portable `sql` and carries display_name and extended_metadata, and the metric
+# carries extended_metadata too.
+version: "0.3.0.dev0"
+name: retail_vanilla
+datasets:
+  - name: orders
+    source: bigquery.googleapis.com/projects/acme/datasets/retail/tables/orders
+    primary_key: [order_id]
+    fields:
+      - name: order_id
+        expression: { sql: o_id }
+      - name: customer_id
+        expression: { sql: o_cust_id }
+      - name: amount
+        expression:
+          sql: o_amount
+          nonportable_dialects:
+            - dialect: BIGQUERY
+              expression: o_amount
+        display_name: Sales Amount
+        extended_metadata: { default_aggregation: sum }
+    metrics:
+      - name: total_amount
+        expression: { sql: SUM(amount) }
+        extended_metadata: { desired_direction: higher_is_better }
+  - name: customer
+    source: bigquery.googleapis.com/projects/acme/datasets/retail/tables/customers
+    primary_key: [customer_id]
+    fields:
+      - name: customer_id
+        expression: { sql: c_id }
+relationships:
+  - name: orders_to_customer
+    from: orders
+    to: customer
+    from_columns: [customer_id]
+    to_columns: [customer_id]
+    cardinality: ManyToOne
