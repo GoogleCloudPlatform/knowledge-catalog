@@ -1,0 +1,40 @@
+# A small Ossie Google 0.3.0.dev0 model: the model at the document root,
+# expressions written as `sql`, keys and join lists that name fields, an
+# entity metric, a relationship cardinality, and display_name and
+# extended_metadata on a field. The prod deployment binds it through the
+# profile file beside it.
+version: "0.3.0.dev0/google"
+name: retail
+deployments:
+  - name: prod
+    target: bigquery.googleapis.com/projects/acme-prod/datasets/retail/propertyGraphs/retail
+    profile: prod
+entities:
+  - name: orders
+    source: bigquery.googleapis.com/projects/acme/datasets/retail/tables/orders
+    primary_key: [order_id]
+    fields:
+      - name: order_id
+        expression: { sql: o_id }
+      - name: customer_id
+        expression: { sql: o_cust_id }
+      - name: amount
+        expression: { sql: o_amount }
+        display_name: Sales Amount
+        extended_metadata: { default_aggregation: sum }
+    metrics:
+      - name: total_amount
+        expression: { sql: SUM(amount) }
+  - name: customer
+    source: bigquery.googleapis.com/projects/acme/datasets/retail/tables/customers
+    primary_key: [customer_id]
+    fields:
+      - name: customer_id
+        expression: { sql: c_id }
+relationships:
+  - name: orders_to_customer
+    from: orders
+    to: customer
+    from_columns: [customer_id]
+    to_columns: [customer_id]
+    cardinality: ManyToOne

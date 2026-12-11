@@ -33,7 +33,7 @@ const ANY_PROFILE_FILE = /\.profile\.(.*\.)?yaml$/;
 
 // The model and profile a `<model>.profile.<name>.yaml` file name names, or
 // undefined when `fileName` is not one.
-function profileFileName(fileName: string):
+export function profileFileName(fileName: string):
     {model: string; profile: string}|undefined {
   const m = fileName.match(PROFILE_FILE);
   return m ? {model: m[1], profile: m[2]} : undefined;
