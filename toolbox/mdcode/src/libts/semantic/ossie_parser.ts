@@ -127,6 +127,7 @@ export type OssieNode = OssieSpan&(
       readonly kind: 'position';
       readonly substring: OssieNode;
       readonly string: OssieNode;
+      readonly nullTreatment?: 'IGNORE' | 'RESPECT';
     }|{readonly kind: 'parenthesized'; readonly inner: OssieNode}|{
       readonly kind: 'unary';
       readonly op: '+' | '-';
@@ -380,9 +381,9 @@ const PARSES_0_3 =
  * it as one expression, or else where it stops and what it expects there. A
  * text that holds no token is no expression.
  */
-export function parseOssie(text: string):
+export function parseOssie(
+    text: string, allowNullTreatment = ossie03Enabled()):
     {tree: OssieNode}|{error: OssieSyntaxError} {
-  const allowNullTreatment = ossie03Enabled();
   const cache = allowNullTreatment ? PARSES_0_3 : PARSES;
   const cached = cache.get(text);
   if (cached) return cached;
@@ -811,6 +812,11 @@ class OssieParser {
   }
 
   private unary(): OssieNode {
+    if (this.allowNullTreatment && this.is('NOT')) {
+      const not = this.advance();
+      const operand = this.nested(() => this.notExpr());
+      return {kind: 'not', operand, start: not.start, end: operand.end};
+    }
     const op = ['+', '-'].find(o => this.is(o)) as '+' | '-' | undefined;
     if (op === undefined) return this.nested(() => this.primary());
     const start = this.advance().start;
@@ -916,13 +922,17 @@ class OssieParser {
     const distinct = !star && !!this.accept('DISTINCT', `'DISTINCT'`);
     const args: OssieNode[] = [];
     let nullTreatment: 'IGNORE'|'RESPECT'|undefined;
-    if (distinct || !star && !this.is(')')) {
-      args.push(this.expr());
-      while (this.accept(',', `','`)) args.push(this.expr());
+    if (star) {
       nullTreatment = this.nullTreatment();
+    } else if (distinct || !this.is(')')) {
+      args.push(this.expr());
+      if (nullTreatment === undefined) nullTreatment = this.nullTreatment();
+      while (this.accept(',', `','`)) {
+        args.push(this.expr());
+        if (nullTreatment === undefined) nullTreatment = this.nullTreatment();
+      }
     }
     this.take(')');
-    if (nullTreatment === undefined) nullTreatment = this.nullTreatment();
     let withinGroup: OssieSortItem[]|undefined;
     let filter: OssieNode|undefined;
     let over: OssieWindow|undefined;
@@ -940,6 +950,7 @@ class OssieParser {
       filter = this.expr();
       this.take(')');
     }
+    if (nullTreatment === undefined) nullTreatment = this.nullTreatment();
     const overAt = this.peek()?.start;
     if (this.accept('OVER')) over = this.window(overAt!);
     return {
@@ -1113,7 +1124,7 @@ class OssieParser {
   private positionRead(): OssieNode {
     const keyword = this.advance();
     const save = this.pos;
-    const attempt = (split?: number): OssieNode|undefined => {
+    const attempt = (split?: number): Extract<OssieNode, {kind: 'position'}>|undefined => {
       this.pos = save;
       try {
         this.take('(');
@@ -1143,16 +1154,13 @@ class OssieParser {
       }
     };
     const read = attempt() ??
-        this.ins(save).reverse().reduce<OssieNode|undefined>(
+        this.ins(save).reverse().reduce<Extract<OssieNode, {kind: 'position'}>|undefined>(
             (found, split) => found ?? attempt(split), undefined);
-    const hasNullTreatment = this.allowNullTreatment &&
-        this.peek()?.type === 'name' &&
-        (this.peek()!.written.toUpperCase() === 'IGNORE' ||
-         this.peek()!.written.toUpperCase() === 'RESPECT') &&
-        this.is('NULLS', 1);
-    if (read && !hasNullTreatment &&
-        !['WITHIN', 'FILTER', 'OVER'].some(w => this.is(w))) {
-      return read;
+    if (read && !['WITHIN', 'FILTER', 'OVER'].some(w => this.is(w))) {
+      const nullTreatment = this.nullTreatment();
+      return nullTreatment ?
+          {...read, nullTreatment, end: this.lastEnd} :
+          read;
     }
     this.pos = save;
     return this.functionCall(ossieIdentifier(keyword));
@@ -1184,353 +1192,27 @@ export const OSSIE_WINDOW_FUNCTIONS: ReadonlySet<string> = new Set([
 ]);
 
 // Aggregate functions forbidden without OVER in a field's `sql`, matching
-// Apache Ossie's validator (validate_field_aggregates) and ossie_translate.ts.
+// Apache Ossie's validator (validate_field_aggregates / sqlglot exp.AggFunc).
 export const OSSIE_FIELD_AGGREGATES: ReadonlySet<string> = new Set([
   'SUM', 'COUNT', 'AVG', 'MIN', 'MAX', 'STDDEV', 'STDDEV_POP', 'STDDEV_SAMP',
   'STDEV', 'VARIANCE', 'VARIANCE_POP', 'VARIANCE_SAMP', 'VAR_POP', 'VAR_SAMP',
-  'APPROX_COUNT_DISTINCT', 'APPROX_DISTINCT', 'MEDIAN', 'PERCENTILE_CONT',
-  'PERCENTILE_DISC', 'APPROX_PERCENTILE', 'APPROX_QUANTILE', 'APPROX_QUANTILES',
-  'APPROX_TOP_K', 'ANY_VALUE', 'ARG_MAX', 'ARG_MIN', 'ARGMAX', 'ARGMIN',
-  'ARRAY_AGG', 'ARRAYAGG', 'ARRAY_CONCAT_AGG', 'ARRAY_UNION_AGG',
-  'ARRAY_UNIQUE_AGG', 'BITWISE_AND_AGG', 'BITWISE_OR_AGG', 'BITWISE_XOR_AGG',
-  'BOOL_AND', 'BOOL_OR', 'BOOLAND_AGG', 'BOOLOR_AGG', 'BOOLXOR_AGG', 'CORR',
-  'COUNT_IF', 'COUNTIF', 'COVAR_POP', 'COVAR_SAMP', 'FIRST', 'GROUP_CONCAT',
-  'GROUPING', 'GROUPING_ID', 'JSON_OBJECTAGG', 'KURTOSIS', 'LAST',
-  'LOGICAL_AND', 'LOGICAL_OR', 'MAX_BY', 'MIN_BY', 'MODE', 'OBJECT_AGG',
-  'QUANTILE', 'REGR_AVGX', 'REGR_AVGY', 'REGR_COUNT', 'REGR_INTERCEPT',
-  'REGR_R2', 'REGR_SLOPE', 'REGR_SXX', 'REGR_SXY', 'REGR_SYY', 'REGR_VALX',
-  'REGR_VALY', 'SKEWNESS', 'STRING_AGG',
+  'AI_AGG', 'AI_SUMMARIZE_AGG', 'ANY_VALUE', 'APPROXIMATE_JACCARD_INDEX',
+  'APPROXIMATE_SIMILARITY', 'APPROX_COUNT_DISTINCT', 'APPROX_DISTINCT',
+  'APPROX_PERCENTILE', 'APPROX_PERCENTILE_ACCUMULATE',
+  'APPROX_PERCENTILE_COMBINE', 'APPROX_QUANTILE', 'APPROX_QUANTILES',
+  'APPROX_TOP_K', 'APPROX_TOP_K_ACCUMULATE', 'APPROX_TOP_K_COMBINE',
+  'APPROX_TOP_SUM', 'ARG_MAX', 'ARG_MIN', 'ARGMAX', 'ARGMIN', 'ARRAY_AGG',
+  'ARRAYAGG', 'ARRAY_CONCAT_AGG', 'ARRAY_UNION_AGG', 'ARRAY_UNIQUE_AGG',
+  'BITMAP_CONSTRUCT_AGG', 'BITMAP_OR_AGG', 'BITWISE_AND_AGG',
+  'BITWISE_OR_AGG', 'BITWISE_XOR_AGG', 'BOOL_AND', 'BOOL_OR', 'BOOLAND_AGG',
+  'BOOLOR_AGG', 'BOOLXOR_AGG', 'CORR', 'COUNT_IF', 'COUNTIF', 'COVAR_POP',
+  'COVAR_SAMP', 'FIRST', 'GROUP_CONCAT', 'GROUPING', 'GROUPING_ID',
+  'HASH_AGG', 'HLL', 'JSON_ARRAY_AGG', 'JSON_OBJECT_AGG', 'JSON_OBJECTAGG',
+  'JSONB_OBJECT_AGG', 'KURTOSIS', 'LAST', 'LOGICAL_AND', 'LOGICAL_OR',
+  'MAX_BY', 'MEDIAN', 'MIN_BY', 'MINHASH', 'MINHASH_COMBINE', 'MODE',
+  'OBJECT_AGG', 'PERCENTILE_CONT', 'PERCENTILE_DISC', 'QUANTILE',
+  'REGR_AVGX', 'REGR_AVGY', 'REGR_COUNT', 'REGR_INTERCEPT', 'REGR_R2',
+  'REGR_SLOPE', 'REGR_SXX', 'REGR_SXY', 'REGR_SYY', 'REGR_VALX', 'REGR_VALY',
+  'SKEWNESS', 'STRING_AGG',
 ]);
-
-export type OssieSqlCheck =
-    {ok: true; tree: OssieNode}|{warning: string}|{error: string};
-
-/**
- * Validates `text`, a non-blank OSSIE_SQL_2026 `sql` expression, directly with
- * kcmd's Ossie parser:
- * - Parses with `parseOssie`. When parsed, refuses `METRIC(...)` in any case,
- *   unwindowed window functions in any `sql`, and `AGG(...)` or unwindowed
- *   aggregates in a field's `sql`.
- * - When `parseOssie` cannot read `text`, separates valid SQL constructs that
- *   Apache Ossie's validator accepts and kcmd's parser does not read yet
- *   (returning a load warning so tree-based checks skip it) from syntax errors
- *   and forbidden constructs (returning `parseOssie`'s position error).
- */
-export function validateOssieSql(
-    text: string, opts: {isField?: boolean} = {}): OssieSqlCheck {
-  const parsed = parseOssie(text);
-  if ('tree' in parsed) {
-    for (const node of ossieNodes(parsed.tree)) {
-      if (node.kind !== 'functionCall') continue;
-      const name = node.name.name.toUpperCase();
-      if (name === 'METRIC') {
-        return {
-          error: 'METRIC is reserved for metric definition and cannot be ' +
-              'called; in a metric remove the METRIC wrapper, and in a field ' +
-              'define the aggregation as a metric instead',
-        };
-      }
-      if (OSSIE_WINDOW_FUNCTIONS.has(name) && !node.over) {
-        return {
-          error: `${name} is a window function and requires an OVER clause`,
-        };
-      }
-      if (opts.isField) {
-        if (name === 'AGG') {
-          return {
-            error: 'a field expression must be scalar and cannot call AGG; ' +
-                'define the aggregation as a metric instead',
-          };
-        }
-        if (OSSIE_FIELD_AGGREGATES.has(name) && !node.over) {
-          return {
-            error: `a field expression must be scalar and cannot call ` +
-                `aggregate function ${name} without an OVER clause; define ` +
-                `the aggregation as a metric instead`,
-          };
-        }
-      }
-    }
-    return {ok: true, tree: parsed.tree};
-  }
-  if (!parsed.error.message.includes('levels of nesting')) {
-    const unsupported = unsupportedOssieConstruct(text, parsed.error.offset);
-    if (unsupported) {
-      return {
-        warning: `uses a SQL construct (${unsupported}) that kcmd's Ossie ` +
-            `parser cannot read yet; checks that need a parse tree will skip it`,
-      };
-    }
-  }
-  return {error: parsed.error.message};
-}
-
-interface RawSqlToken {
-  kind: 'word'|'quoted'|'string'|'number'|'symbol';
-  value: string;  // upper-cased for 'word', text as written otherwise
-  start: number;
-  end: number;
-}
-
-const FORBIDDEN_CHARS = new Set('[]{}?:@;`');
-const STATEMENT_VERBS = new Set([
-  'SELECT', 'INSERT', 'UPDATE', 'DELETE', 'CREATE', 'DROP', 'ALTER', 'WITH',
-  'MERGE', 'GRANT', 'REVOKE', 'TRUNCATE',
-]);
-const BINARY_BITWISE = new Set(['&', '|', '^', '<<', '>>']);
-const CAST_TYPE_NEXT = new Set([
-  'PRECISION', 'VARYING', 'WITH', 'WITHOUT', 'CHAR', 'CHARACTER', 'INT',
-  'INTEGER', 'BIGINT', 'SMALLINT', 'TINYINT',
-]);
-
-// Lightweight scanner for `unsupportedOssieConstruct`. Returns undefined if
-// `text` has unterminated quotes/comments, unbalanced parens, or forbidden
-// OSSIE_SQL_2026 punctuation/constructs.
-function scanForUnsupported(text: string): RawSqlToken[]|undefined {
-  const tokens: RawSqlToken[] = [];
-  let depth = 0;
-  let i = 0;
-  while (i < text.length) {
-    const c = text[i];
-    if (c === ' ' || c === '\t' || c === '\r' || c === '\n') {
-      i++;
-    } else if (text.startsWith('--', i)) {
-      while (i < text.length && text[i] !== '\r' && text[i] !== '\n') i++;
-    } else if (text.startsWith('/*', i)) {
-      const close = text.indexOf('*/', i + 2);
-      if (close < 0) return undefined;
-      i = close + 2;
-    } else if (c === '\'' || c === '"') {
-      let end = i + 1;
-      for (;; end++) {
-        if (end >= text.length) return undefined;
-        if (text[end] === c) {
-          if (text[end + 1] === c) end++;
-          else break;
-        }
-      }
-      tokens.push({
-        kind: c === '\'' ? 'string' : 'quoted',
-        value: text.slice(i, end + 1),
-        start: i,
-        end: end + 1,
-      });
-      i = end + 1;
-    } else if (FORBIDDEN_CHARS.has(c)) {
-      return undefined;
-    } else if ((c >= '0' && c <= '9') ||
-               (c === '.' && text[i + 1] >= '0' && text[i + 1] <= '9')) {
-      let end = i;
-      while (text[end] >= '0' && text[end] <= '9') end++;
-      if (text[end] === '.') {
-        end++;
-        while (text[end] >= '0' && text[end] <= '9') end++;
-      }
-      if (text[end] === 'e' || text[end] === 'E') {
-        const sign = text[end + 1] === '+' || text[end + 1] === '-' ? 1 : 0;
-        if (text[end + 1 + sign] >= '0' && text[end + 1 + sign] <= '9') {
-          end += 1 + sign;
-          while (text[end] >= '0' && text[end] <= '9') end++;
-        }
-      }
-      tokens.push({kind: 'number', value: text.slice(i, end), start: i, end});
-      i = end;
-    } else if (regularNameEnd(text, i) > i) {
-      const end = regularNameEnd(text, i);
-      tokens.push({
-        kind: 'word',
-        value: text.slice(i, end).toUpperCase(),
-        start: i,
-        end,
-      });
-      i = end;
-    } else if (text.startsWith('<<', i) || text.startsWith('>>', i) ||
-               TWO_CHARACTER_SYMBOLS.has(text.slice(i, i + 2))) {
-      tokens.push(
-          {kind: 'symbol', value: text.slice(i, i + 2), start: i, end: i + 2});
-      i += 2;
-    } else if (SYMBOLS.has(c) || c === '&' || c === '|' || c === '^' ||
-               c === '~') {
-      if (c === '(') depth++;
-      else if (c === ')') {
-        depth--;
-        if (depth < 0) return undefined;
-      }
-      tokens.push({kind: 'symbol', value: c, start: i, end: i + 1});
-      i++;
-    } else {
-      return undefined;
-    }
-  }
-  if (depth !== 0 || !tokens.length) return undefined;
-  // Reject top-level SQL statements and constructs forbidden in OSSIE_SQL_2026.
-  if (tokens[0].kind === 'word' && STATEMENT_VERBS.has(tokens[0].value)) {
-    return undefined;
-  }
-  for (let k = 0; k < tokens.length; k++) {
-    const tk = tokens[k];
-    const next = tokens[k + 1];
-    if (tk.kind === 'word' && tk.value === 'INTERVAL' &&
-        (next?.kind === 'string' || next?.kind === 'number' ||
-         next?.value === '+' || next?.value === '-')) {
-      return undefined;
-    }
-    if (tk.kind === 'word' && tk.value === 'ESCAPE') return undefined;
-    if (tk.kind === 'word' && tk.value === 'IN' && next?.value === '(' &&
-        tokens[k + 2]?.value === ')') {
-      return undefined;
-    }
-    if (tk.kind === 'word' && tk.value === 'DISTINCT' && next?.value === ')') {
-      return undefined;
-    }
-  }
-  return tokens;
-}
-
-// Finds the innermost enclosing `(` ... `)` around token `idx`, along with the
-// word right before `(` when it is a call or clause keyword (such as `CAST`,
-// `SAFE_CAST`, `SUBSTRING`, `TRIM`, `OVERLAY` or `OVER`).
-function enclosingParen(tokens: RawSqlToken[], idx: number):
-    {name?: string; open: number; close: number}|undefined {
-  let depth = 0;
-  for (let i = idx - 1; i >= 0; i--) {
-    if (tokens[i].value === ')') depth++;
-    else if (tokens[i].value === '(') {
-      if (depth === 0) {
-        const before = tokens[i - 1];
-        let closeDepth = 1;
-        for (let j = i + 1; j < tokens.length; j++) {
-          if (tokens[j].value === '(') closeDepth++;
-          else if (tokens[j].value === ')') {
-            closeDepth--;
-            if (closeDepth === 0) {
-              return {
-                name: before?.kind === 'word' ? before.value : undefined,
-                open: i,
-                close: j,
-              };
-            }
-          }
-        }
-        return undefined;
-      }
-      depth--;
-    }
-  }
-  return undefined;
-}
-
-function isOperandEnd(t: RawSqlToken|undefined): boolean {
-  return !!t &&
-      (t.kind === 'word' || t.kind === 'quoted' || t.kind === 'string' ||
-       t.kind === 'number' || t.value === ')');
-}
-
-function isOperandStart(t: RawSqlToken|undefined): boolean {
-  return !!t &&
-      (t.kind === 'word' || t.kind === 'quoted' || t.kind === 'string' ||
-       t.kind === 'number' || t.value === '(' || t.value === '+' ||
-       t.value === '-' || t.value === '~');
-}
-
-// Returns the name of a verified valid SQL construct that `ossie_parser.ts`
-// cannot read yet when `parseOssie` stopped at `offset`, or undefined if the
-// failure is a syntax error or forbidden construct.
-function unsupportedOssieConstruct(
-    text: string, offset: number): string|undefined {
-  const tokens = scanForUnsupported(text);
-  if (!tokens) return undefined;
-  const idx = tokens.findIndex(t => t.start <= offset && offset < t.end);
-  if (idx < 0) return undefined;
-  const t = tokens[idx];
-  const prev = tokens[idx - 1];
-  const next = tokens[idx + 1];
-
-  const paren = enclosingParen(tokens, idx);
-  // 1. Subquery in parentheses: (SELECT ...), IN (SELECT ...), EXISTS (SELECT ...)
-  const firstInParen = paren ? tokens[paren.open + 1] : undefined;
-  if (paren && firstInParen?.kind === 'word' &&
-      (firstInParen.value === 'SELECT' || firstInParen.value === 'WITH') &&
-      paren.close > paren.open + 2) {
-    return 'subquery';
-  }
-  // 2. SAFE_CAST(expr AS type)
-  if (paren?.name === 'SAFE_CAST' && t.kind === 'word' && t.value === 'AS' &&
-      (next?.kind === 'word' || next?.kind === 'quoted') &&
-      idx + 1 < paren.close) {
-    return 'SAFE_CAST';
-  }
-  // 3. Multi-word CAST / TRY_CAST type (e.g. DOUBLE PRECISION, TIMESTAMP WITH TIME ZONE)
-  if ((paren?.name === 'CAST' || paren?.name === 'TRY_CAST') &&
-      t.kind === 'word' && CAST_TYPE_NEXT.has(t.value) &&
-      tokens.slice(paren.open + 1, idx).some(
-          k => k.kind === 'word' && k.value === 'AS')) {
-    return 'multi-word CAST type';
-  }
-  // 4. SQL-standard keyword-argument functions: SUBSTRING(... FROM ...),
-  //    TRIM(... FROM ...), OVERLAY(... PLACING ... FROM ...)
-  if (paren?.name === 'SUBSTRING' && t.kind === 'word' && t.value === 'FROM' &&
-      idx + 1 < paren.close && isOperandStart(next)) {
-    return 'SUBSTRING(... FROM ...)';
-  }
-  if (paren?.name === 'TRIM' &&
-      ((t.kind === 'word' && t.value === 'FROM' && idx + 1 < paren.close &&
-        isOperandStart(next)) ||
-       (prev?.kind === 'word' &&
-        (prev.value === 'LEADING' || prev.value === 'TRAILING' ||
-         prev.value === 'BOTH') &&
-        tokens.slice(idx, paren.close).some(
-            k => k.kind === 'word' && k.value === 'FROM')))) {
-    return 'TRIM(... FROM ...)';
-  }
-  if (paren?.name === 'OVERLAY' && t.kind === 'word' && t.value === 'PLACING' &&
-      tokens.slice(idx + 1, paren.close).some(
-          k => k.kind === 'word' && k.value === 'FROM')) {
-    return 'OVERLAY(... PLACING ...)';
-  }
-  // 5. Boolean truth predicates: IS [NOT] TRUE | FALSE | UNKNOWN
-  const beforeIs = prev?.kind === 'word' && prev.value === 'NOT' ?
-      tokens[idx - 2] :
-      prev;
-  if (beforeIs?.kind === 'word' && beforeIs.value === 'IS' &&
-      t.kind === 'word' &&
-      (t.value === 'TRUE' || t.value === 'FALSE' || t.value === 'UNKNOWN')) {
-    return `IS ${t.value}`;
-  }
-  // 6. AT TIME ZONE
-  if (t.kind === 'word' && t.value === 'AT' && next?.kind === 'word' &&
-      next.value === 'TIME' && tokens[idx + 2]?.kind === 'word' &&
-      tokens[idx + 2]?.value === 'ZONE' && isOperandStart(tokens[idx + 3])) {
-    return 'AT TIME ZONE';
-  }
-  // 7. Window GROUPS frame unit or EXCLUDE frame clause
-  if (paren?.name === 'OVER' && t.kind === 'word' &&
-      (t.value === 'GROUPS' || t.value === 'EXCLUDE') &&
-      idx + 1 < paren.close) {
-    return `window ${t.value}`;
-  }
-  // 8. SIMILAR TO predicate
-  if (t.kind === 'word' && t.value === 'SIMILAR' && next?.kind === 'word' &&
-      next.value === 'TO' && isOperandStart(tokens[idx + 2])) {
-    return 'SIMILAR TO';
-  }
-  // 9. Bitwise operators (&, |, ^, ~, <<, >>)
-  if (t.kind === 'symbol' && t.value === '~' && isOperandStart(next)) {
-    return `bitwise '${t.value}'`;
-  }
-  if (t.kind === 'symbol' && BINARY_BITWISE.has(t.value) &&
-      isOperandEnd(prev) && isOperandStart(next)) {
-    return `bitwise '${t.value}'`;
-  }
-  // 10. Infix DIV
-  if (t.kind === 'word' && t.value === 'DIV' && isOperandEnd(prev) &&
-      isOperandStart(next)) {
-    return 'DIV';
-  }
-  // 11. Adjacent string literals ('a' 'b')
-  if (t.kind === 'string' && prev?.kind === 'string') {
-    return 'adjacent string literals';
-  }
-  return undefined;
-}
 
