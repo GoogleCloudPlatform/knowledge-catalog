@@ -21,12 +21,12 @@ import {deploySpanner} from './deploy_spanner';
 import {alloyDbTargets, ResolvedDeployment, resolveModelDeployments, SpannerGraphTarget, spannerGraphTargets, tablesOutsideTarget} from './deployment_target';
 import {expressionProblems, ifResolvable, inlineDialectProblems, placementProblems, resolvableFieldNames} from './expression_checks';
 import {GraphElement} from './graph_ddl';
-import {Action, ActionParameter, Constraint, coversKey, DATA_TYPES, Entity, Executor, expressionForDialect, Field, FIELD_DEFINITION_KEYS, isFieldBound, isOssie03Version, matchesKey, Metric, ProfileSpec, SemanticModel, SQL_EXECUTOR_VERBS} from './ir';
+import {Action, ActionParameter, Constraint, coversKey, DATA_TYPES, Entity, Executor, expressionForDialect, Field, FIELD_DEFINITION_KEYS, isFieldBound, matchesKey, Metric, ProfileSpec, SemanticModel, SQL_EXECUTOR_VERBS} from './ir';
 import {databaseOf, entitiesWord, entityWord, HALF_BOUND_JOIN_PROBLEM, joinLengthProblem, listed, LoadedModel, plural, SemanticModelError, undefinedEndpointProblem} from './loader';
 import {MAX_BIGQUERY_DESCRIPTION, MAX_BIGQUERY_EXTENSION_VALUE, MAX_BIGQUERY_SYNONYM_COUNT, MAX_BIGQUERY_SYNONYM_LENGTH, MAX_ENTRY_DESCRIPTION, NameKind, nameProblem} from './names';
 import {bindScalar, followedBy, storeCodeFor, storeMessage} from './parameters';
 import {DeclaredConcept, declaredConceptFields, declaredFieldNames, EntityFieldNames, InheritanceError, resolveInheritance} from './resolve_inheritance';
-import {appliedProfileWarnings, applyProfile, AvailabilityReport, columnBinding, DeclaredProfiles, DEFAULT_PROFILE, DialectLoad, importHint, inheritanceErrorOf, loadProfileFile, LocalCheckError, namedProfileErrors, profileDeployed, ProfileFiles, pruneUnavailable, reservedProfileNameError, resolvedEntities, sourcesDialect, transpileAdvice, TranspileOutcomes, undeclaredProfileError} from './resolve_profiles';
+import {appliedProfileWarnings, applyProfile, AvailabilityReport, columnBinding, DeclaredProfiles, DEFAULT_PROFILE, DialectLoad, importHint, inheritanceErrorOf, loadProfileFile, LocalCheckError, namedProfileErrors, ProfileFiles, pruneUnavailable, reservedProfileNameError, resolvedEntities, sourcesDialect, transpileAdvice, TranspileOutcomes, undeclaredProfileError} from './resolve_profiles';
 import {generateSpannerPropertyGraph} from './spanner';
 import {columnsForSource, isColumnName, measureAggregates, measureEntities, projectlessFunction, standInQualified, unusedName} from './sql_expr_utils';
 import {boundParameter, hashStartsComment, leadingDmlVerb, referencedParameters, SQL_CODE_DIALECTS} from './sql_identifiers';
@@ -374,21 +374,12 @@ function measurePlacementErrors(
 // its entity's source (see inlineDialectProblems). Returns one message per
 // problem.
 export function validateInlineDialects(
-    model: SemanticModel, document: string, load: DialectLoad,
-    warnings?: string[]): string[] {
-  const problems = inlineDialectProblems(
-      model, document, load.sourceDatabases,
-      (_, f, dialect) => importHint(
-          f, dialect, model, document, load.transpileOutcomes));
-  if (!warnings) return problems.map(p => p.problem);
-  const errors: string[] = [];
-  for (const p of problems) {
-    // `item` marks a per-field missing-text problem; without `item` it is the
-    // multi-database error, which always refuses.
-    if (p.item) warnings.push(p.problem);
-    else errors.push(p.problem);
-  }
-  return errors;
+    model: SemanticModel, document: string, load: DialectLoad): string[] {
+  return inlineDialectProblems(
+             model, document, load.sourceDatabases,
+             (_, f, dialect) => importHint(
+                 f, dialect, model, document, load.transpileOutcomes))
+      .map(p => p.problem);
 }
 
 // Push's checks of the SQL of each field and metric of `models` (see
@@ -2204,21 +2195,15 @@ export async function localChecks(
   const profileWarnings: string[] = [];
   const profileErrors = namedProfileErrors(
       docs, new Map(loaded.models.map(m => [m.document, m.model])),
-      profileDocs, declaredBy, profileWarnings, load, everyByDoc);
+      profileDocs, declaredBy, profileWarnings, load);
   for (const {document, model} of models) {
-    const every = everyByDoc.get(document)!;
-    const inlineMissingWarnings = isOssie03Version(model.version) &&
-            !profileDeployed(every, DEFAULT_PROFILE) ?
-        profileWarnings :
-        undefined;
     profileErrors.push(
         ...ofProfile(
             document, DEFAULT_PROFILE,
-            ...validateInlineDialects(
-                model, document, load, inlineMissingWarnings),
+            ...validateInlineDialects(model, document, load),
             ...validateInheritedColumns(model, document)),
         // One call per profile, so each error carries its deployments' profile.
-        ...[...new Set(every.map(d => d.profile))].flatMap(
+        ...[...new Set(everyByDoc.get(document)!.map(d => d.profile))].flatMap(
             profile => ofProfile(document, profile, ...validateDeployments({
               ...model,
               deployments: model.deployments!.filter(
@@ -2239,11 +2224,8 @@ export async function localChecks(
               e => e.document === document && e.profile === name)) {
         continue;
       }
-      const skipNoText = isOssie03Version(model.version) &&
-          !profileDeployed(every, name);
       profileWarnings.push(
-          ...appliedProfileWarnings(
-              doc, declared, name, loaded.warnings, load, skipNoText));
+          ...appliedProfileWarnings(doc, declared, name, loaded.warnings, load));
     }
   }
   const kcWarnings: string[] = [];

@@ -223,12 +223,6 @@ export const ALLOWED_DIALECTS_0_3 = [
   'POSTGRES', 'ALLOYDB', 'SQLSERVER', 'SNOWFLAKE', 'DATABRICKS',
 ] as const;
 
-/** The dialect names allowed in a dialect list for `version`. */
-export function allowedDialectsFor(version: string|undefined):
-    readonly SqlDialect[] {
-  return isOssie03Version(version) ? ALLOWED_DIALECTS_0_3 : ALLOWED_DIALECTS;
-}
-
 export interface DialectExpression {
   dialect: SqlDialect;
   expression: string;

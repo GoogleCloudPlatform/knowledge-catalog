@@ -177,18 +177,15 @@ export function declaredName(
     return declared.find(name => lowerAscii(name) === lower);
   }
   if (quotedMatch === 'upper') {
-    if (declared instanceof NameLookup) {
-      const candidate = declared.byLower.get(lowerAscii(written));
-      return candidate !== undefined && upperAscii(candidate) === written ?
-          candidate :
-          undefined;
-    }
-    return declared.find(name => upperAscii(name) === written);
+    const match = declared instanceof NameLookup ?
+        declared.byLower.get(lowerAscii(written)) :
+        declared.find(name => upperAscii(name) === written);
+    return match !== undefined && upperAscii(match) === written ? match :
+                                                                  undefined;
   }
-  if (declared instanceof NameLookup) {
-    return declared.has(written) ? written : undefined;
-  }
-  return declared.includes(written) ? written : undefined;
+  const has = declared instanceof NameLookup ? declared.has(written) :
+                                               declared.includes(written);
+  return has ? written : undefined;
 }
 
 // A column a message names: its qualifier, if any, its name, whether quotes

@@ -866,67 +866,30 @@ function expressionDoc(
     string|{dialects: Array<{dialect: string; expression: string}>}|
     {sql?: string; nonportable_dialects?: Array<{dialect: string; expression: string}>}|
     undefined {
+  const ossie03 = isOssie03Version(version);
   const isGoogleFlavor = profile || flavorOf(version) === 'google';
-  if (isOssie03Version(version)) {
+  const allowStringForm = !ossie03 && isGoogleFlavor && Boolean(item.stringForm);
+  const allowedDialects = ossie03 ? ALLOWED_DIALECT_0_3_SET : ALLOWED_DIALECT_SET;
+  const finish = (entries: Array<{dialect: string; expression: string}>) => {
+    if (!ossie03) return entries.length ? {dialects: entries} : undefined;
     const out: {
       sql?: string;
       nonportable_dialects?: Array<{dialect: string; expression: string}>;
     } = {};
     if (item.sql !== undefined) out.sql = item.sql;
-    if (item.dialects?.length) {
-      const allowed: Array<{dialect: string; expression: string}> = [];
-      for (const d of item.dialects) {
-        if (ALLOWED_DIALECT_0_3_SET.has(d.dialect)) {
-          allowed.push({dialect: d.dialect, expression: d.expression});
-        } else {
-          warnings.push(
-              `${where}: expression in dialect '${d.dialect}' is not a ` +
-              `dialect the loader accepts and is not serialized`);
-        }
-      }
-      if (allowed.length) out.nonportable_dialects = allowed;
-    } else if (item.expression !== undefined ||
-               item.importedExpression !== undefined) {
-      const dialects: Array<{dialect: string; expression: string}> = [];
-      if (item.expression !== undefined) {
-        dialects.push({
-          dialect: item.stringForm ? 'ANSI_SQL' : CANONICAL_DIALECT,
-          expression: item.expression,
-        });
-      }
-      if (item.importedExpression !== undefined) {
-        const label = item.importedDialect;
-        if (label === undefined) {
-          warnings.push(
-              `${where}: imported expression has no dialect and is not serialized`);
-        } else if (!ALLOWED_DIALECT_0_3_SET.has(label)) {
-          warnings.push(
-              `${where}: imported expression in dialect '${label}' is not a ` +
-              `dialect the loader accepts and is not serialized`);
-        } else if (dialects.some(d => d.dialect === label)) {
-          warnings.push(
-              `${where}: imported expression in dialect '${label}' has the ` +
-              `same dialect as the expression and is not serialized`);
-        } else {
-          dialects.push({dialect: label, expression: item.importedExpression});
-        }
-      }
-      if (dialects.length) out.nonportable_dialects = dialects;
-    }
+    if (entries.length) out.nonportable_dialects = entries;
     return out.sql !== undefined || out.nonportable_dialects !== undefined ?
         out :
         undefined;
-  }
-  // Path 1 (YAML round-trip): re-emit the original `dialects` list in authored
-  // order. In the Google flavor, `stringForm` means the author wrote a bare
-  // string shorthand (`expression: "SUM(amt)"`), so emit the bare string back;
-  // in the Ossie flavor bare strings are forbidden, so emit `{dialects:
-  // [...]}`.
+  };
+  // Path 1 (YAML round-trip): re-emit the original dialect list in authored
+  // order. In 0.2.0 Google flavor, `stringForm` emits the bare string back; in
+  // vanilla and in 0.3.0 bare strings are forbidden.
   if (item.dialects?.length) {
-    const allowed: Array<{dialect: SqlDialect; expression: string}> = [];
+    const allowed: Array<{dialect: string; expression: string}> = [];
     for (const d of item.dialects) {
-      if (ALLOWED_DIALECT_SET.has(d.dialect)) {
-        allowed.push(d);
+      if (allowedDialects.has(d.dialect)) {
+        allowed.push({dialect: d.dialect, expression: d.expression});
       } else {
         warnings.push(
             `${where}: expression in dialect '${d.dialect}' is not a dialect ` +
@@ -934,18 +897,14 @@ function expressionDoc(
       }
     }
     if (allowed.length) {
-      if (isGoogleFlavor && item.stringForm) {
-        return allowed[0].expression;
-      }
-      return {
-        dialects:
-            allowed.map(d => ({dialect: d.dialect, expression: d.expression})),
-      };
+      if (allowStringForm) return allowed[0].expression;
+      return finish(allowed);
     }
+    if (ossie03) return finish([]);
   }
   // Path 2 (OWL import / fallback): `dialects` is absent, so synthesize it
   // from `expression` and `importedExpression`.
-  if (isGoogleFlavor && item.stringForm && item.expression !== undefined &&
+  if (allowStringForm && item.expression !== undefined &&
       item.importedExpression === undefined) {
     return item.expression;
   }
@@ -966,7 +925,7 @@ function expressionDoc(
     if (label === undefined) {
       warnings.push(
           `${where}: imported expression has no dialect and is not serialized`);
-    } else if (!ALLOWED_DIALECT_SET.has(label)) {
+    } else if (!allowedDialects.has(label)) {
       warnings.push(
           `${where}: imported expression in dialect '${label}' is not a ` +
           `dialect the loader accepts and is not serialized`);
@@ -978,7 +937,7 @@ function expressionDoc(
       dialects.push({dialect: label, expression: item.importedExpression});
     }
   }
-  return dialects.length ? {dialects} : undefined;
+  return finish(dialects);
 }
 
 // Emits the field's `dimension` block when present, inverting

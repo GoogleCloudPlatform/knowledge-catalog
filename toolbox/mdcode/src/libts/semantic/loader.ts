@@ -17,7 +17,7 @@ import {Action, ActionParameter, AffectedConcept, AiContext, ALLOWED_DIALECTS, A
 import {NameKind, nameProblem} from './names';
 import {DeclaredConcept, declaredConceptFields} from './resolve_inheritance';
 import {DEFAULT_PROFILE, fieldsOnTables, importCommand, importHint, noTextFor, profileSpecOf, sourcesDialect, TableDialects, tableDialects, TranspileOutcomes} from './resolve_profiles';
-import {columnsForSource, entitiesReached, withoutQualifier} from './sql_expr_utils';
+import {columnsForSource, entitiesReached, entryQuotedMatch, withoutQualifier} from './sql_expr_utils';
 import {holdsNoSql, withoutComments} from './sql_parser';
 import {doubleQuotedNames, hasDoubleQuotedColumn} from './transpile';
 import {documentValue, parseLeniently, YAML_OPTIONS, yamlErrorMessage} from './yaml_options';
@@ -315,49 +315,47 @@ export const FLAVOR_PLACEMENT:
       },
     };
 
-// An expression is supplied as one or more per-dialect variants, or (in the
-// Google flavor only) as a bare SQL string shorthand for a single ANSI_SQL
-// entry. Every dialect is validated against ALLOWED_DIALECTS (exact casing in
-// both flavors), and a repeated dialect inside one list is rejected.
-const expressionDialectEntrySchema =
-    z.object({
-       dialect: z.string().superRefine((d, ctx) => {
-         if (!(ALLOWED_DIALECTS as readonly string[]).includes(d)) {
-           ctx.addIssue({
-             code: z.ZodIssueCode.custom,
-             message: `Unknown dialect '${d}' in expression dialects. ` +
-                 `Expected one of ${ALLOWED_DIALECTS.join(', ')}.`,
-           });
-         }
-       }),
-       expression: z.string(),
-     }).strict();
-
-const expressionObjectSchema =
-    z.object({
-       dialects: z.array(expressionDialectEntrySchema)
-                     .min(1)
-                     .superRefine((entries, ctx) => {
-                       const seen = new Set<string>();
-                       for (let i = 0; i < entries.length; i++) {
-                         const d = entries[i].dialect;
-                         if (seen.has(d)) {
-                           ctx.addIssue({
-                             code: z.ZodIssueCode.custom,
-                             path: [i, 'dialect'],
-                             message:
-                                 `Duplicate dialect '${d}' in expression dialects.`,
-                           });
-                         }
-                         seen.add(d);
-                       }
-                     }),
-     }).strict();
-
-const expressionSchema = z.union([
-  z.string(),
-  expressionObjectSchema,
-]);
+// Shared dialect-list schema for 0.2.0 (`dialects`) and 0.3.0
+// (`nonportable_dialects`). Every dialect is validated against `allowed`
+// (exact casing), and a repeated dialect inside one list is rejected.
+function dialectListSchema(
+    key: 'dialects'|'nonportable_dialects', allowed: readonly string[],
+    rejectOssieSql = false) {
+  const entry =
+      z.object({
+         dialect: z.string().superRefine((d, ctx) => {
+           if (rejectOssieSql && d === OSSIE_SQL) {
+             ctx.addIssue({
+               code: z.ZodIssueCode.custom,
+               message: `'${OSSIE_SQL}' is not allowed in '${key}'; write ` +
+                   `portable ${OSSIE_SQL} text in the 'sql' key of ` +
+                   `'expression' instead.`,
+             });
+           } else if (!allowed.includes(d)) {
+             ctx.addIssue({
+               code: z.ZodIssueCode.custom,
+               message: `Unknown dialect '${d}' in expression ${key}. ` +
+                   `Expected one of ${allowed.join(', ')}.`,
+             });
+           }
+         }),
+         expression: z.string(),
+       }).strict();
+  return z.array(entry).min(1).superRefine((entries, ctx) => {
+    const seen = new Set<string>();
+    for (let i = 0; i < entries.length; i++) {
+      const d = entries[i].dialect;
+      if (seen.has(d)) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: [i, 'dialect'],
+          message: `Duplicate dialect '${d}' in expression ${key}.`,
+        });
+      }
+      seen.add(d);
+    }
+  });
+}
 
 // The schemas of keys a document schema accepts only so that the loader can
 // reject them with its own message. A message about an unknown key does not
@@ -368,53 +366,20 @@ function unlisted<T extends z.ZodType>(schema: T): T {
   return schema;
 }
 
-// 0.3.0 expression: an object with `sql` (OSSIE_SQL_2026),
-// `nonportable_dialects` (kcmd's 0.3.0 closed list without OSSIE_SQL_2026),
-// or both. `dialects` is accepted only to report the rename cleanly on any
-// value, and a bare string is refused with a message naming both forms.
-const expressionDialectEntry03Schema =
-    z.object({
-       dialect: z.string().superRefine((d, ctx) => {
-         if (d === OSSIE_SQL) {
-           ctx.addIssue({
-             code: z.ZodIssueCode.custom,
-             message: `'${OSSIE_SQL}' is not allowed in ` +
-                 `'nonportable_dialects'; write portable ${OSSIE_SQL} text ` +
-                 `in the 'sql' key of 'expression' instead.`,
-           });
-         } else if (!(ALLOWED_DIALECTS_0_3 as readonly string[]).includes(d)) {
-           ctx.addIssue({
-             code: z.ZodIssueCode.custom,
-             message: `Unknown dialect '${d}' in expression ` +
-                 `nonportable_dialects. Expected one of ` +
-                 `${ALLOWED_DIALECTS_0_3.join(', ')}.`,
-           });
-         }
-       }),
-       expression: z.string(),
-     }).strict();
+const expressionObjectSchema =
+    z.object({dialects: dialectListSchema('dialects', ALLOWED_DIALECTS)})
+        .strict();
 
+const expressionSchema = z.union([z.string(), expressionObjectSchema]);
+
+// 0.3.0 expression: an object with `sql` (OSSIE_SQL_2026),
+// `nonportable_dialects` (without OSSIE_SQL_2026), or both. `dialects` is
+// accepted only to report the rename cleanly on any value.
 const expression03ObjectSchema =
     z.object({
        sql: z.string().optional(),
        nonportable_dialects:
-           z.array(expressionDialectEntry03Schema)
-               .min(1)
-               .superRefine((entries, ctx) => {
-                 const seen = new Set<string>();
-                 for (let i = 0; i < entries.length; i++) {
-                   const d = entries[i].dialect;
-                   if (seen.has(d)) {
-                     ctx.addIssue({
-                       code: z.ZodIssueCode.custom,
-                       path: [i, 'dialect'],
-                       message: `Duplicate dialect '${d}' in expression ` +
-                           `nonportable_dialects.`,
-                     });
-                   }
-                   seen.add(d);
-                 }
-               })
+           dialectListSchema('nonportable_dialects', ALLOWED_DIALECTS_0_3, true)
                .optional(),
        dialects: unlisted(z.unknown().optional()),
      })
@@ -438,10 +403,7 @@ const expression03ObjectSchema =
           }
         });
 
-const expression03Schema = z.union([
-  z.string(),
-  expression03ObjectSchema,
-]);
+const expression03Schema = z.union([z.string(), expression03ObjectSchema]);
 
 /** Expression wire shape: `'0.2'` (`dialects`/bare string) or `'0.3'` (`sql`/`nonportable_dialects`). */
 export type ExpressionForm = '0.2'|'0.3';
@@ -492,30 +454,21 @@ function noSqlProblem(
     return reason && `'expression' ${reason}`;
   }
   if (!raw) return undefined;
-  if (ossie03) {
-    const e = raw as Expression03ObjectDoc;
-    if (e.dialects !== undefined) return undefined;
-    const problems: string[] = [];
-    if (e.sql !== undefined) {
-      // `sql` is OSSIE_SQL_2026 (# starts no comment) and no generator strips
-      // an entity qualifier from it, so `entity` is omitted.
-      const reason = noSqlReason(e.sql, OSSIE_SQL);
-      if (reason) problems.push(`'sql' of 'expression' ${reason}`);
-    }
-    for (const d of e.nonportable_dialects ?? []) {
-      const reason = noSqlReason(d.expression, d.dialect, entity);
-      if (reason) {
-        problems.push(
-            `the ${d.dialect} entry of 'nonportable_dialects' ${reason}`);
-      }
-    }
-    return listed(problems);
+  const e = raw as Expression03ObjectDoc&{dialects?: DialectExpression[]};
+  if (ossie03 && e.dialects !== undefined) return undefined;
+  const problems: string[] = [];
+  if (ossie03 && e.sql !== undefined) {
+    // `sql` is OSSIE_SQL_2026 (# starts no comment) and no generator strips an
+    // entity qualifier from it, so `entity` is omitted.
+    const reason = noSqlReason(e.sql, OSSIE_SQL);
+    if (reason) problems.push(`'sql' of 'expression' ${reason}`);
   }
-  const e = raw as z.infer<typeof expressionObjectSchema>;
-  return listed((e.dialects ?? []).flatMap(d => {
+  const where = ossie03 ? 'nonportable_dialects' : 'expression';
+  for (const d of (ossie03 ? e.nonportable_dialects : e.dialects) ?? []) {
     const reason = noSqlReason(d.expression, d.dialect, entity);
-    return reason ? [`the ${d.dialect} entry of 'expression' ${reason}`] : [];
-  }));
+    if (reason) problems.push(`the ${d.dialect} entry of '${where}' ${reason}`);
+  }
+  return listed(problems);
 }
 
 // `problems` as one list, "a, b and c", or undefined when there are none.
@@ -543,13 +496,9 @@ function docReads(
       noSqlReason(text, read, entity) !== undefined;
   if (typeof doc === 'string') return doc === text && covers('ANSI_SQL');
   if (!doc) return false;
-  if ('nonportable_dialects' in doc || 'sql' in doc) {
-    const e = doc as Expression03ObjectDoc;
-    if (e.sql === text && dialect === OSSIE_SQL) return true;
-    return (e.nonportable_dialects ?? [])
-        .some(d => d.expression === text && covers(d.dialect));
-  }
-  return ((doc as z.infer<typeof expressionObjectSchema>).dialects ?? [])
+  const e = doc as Expression03ObjectDoc&{dialects?: DialectExpression[]};
+  if (e.sql === text && dialect === OSSIE_SQL) return true;
+  return (e.nonportable_dialects ?? e.dialects ?? [])
       .some(d => d.expression === text && covers(d.dialect));
 }
 
@@ -561,48 +510,43 @@ export function expressionDocOf(
     form: ExpressionForm = '0.2'):
     string|{dialects: DialectExpression[]}|
     {sql?: string; nonportable_dialects?: DialectExpression[]}|undefined {
-  if (form === '0.3') {
-    const out: {sql?: string; nonportable_dialects?: DialectExpression[]} = {};
-    if (f.sql !== undefined) out.sql = f.sql;
+  if (form === '0.2') {
     if (f.dialects?.length) {
-      out.nonportable_dialects = f.dialects;
-    } else if (f.expression !== undefined || f.importedExpression !== undefined) {
-      const entries: DialectExpression[] = [];
-      if (f.expression !== undefined) {
-        entries.push({
-          dialect: f.stringForm ? 'ANSI_SQL' : 'BIGQUERY',
-          expression: f.expression,
-        });
-      }
-      if (f.importedExpression !== undefined && f.importedDialect &&
-          !entries.some(e => e.dialect === f.importedDialect)) {
-        entries.push({
-          dialect: f.importedDialect as SqlDialect,
-          expression: f.importedExpression,
-        });
-      }
-      if (entries.length) out.nonportable_dialects = entries;
+      return f.stringForm ? f.dialects[0].expression : {dialects: f.dialects};
     }
-    return out.sql !== undefined || out.nonportable_dialects !== undefined ?
-        out :
-        undefined;
+    if (f.importedExpression === undefined || !f.importedDialect ||
+        f.expression !== undefined && f.importedDialect === 'BIGQUERY') {
+      return f.expression ?? f.importedExpression;
+    }
+    const imported: DialectExpression = {
+      dialect: f.importedDialect as SqlDialect,
+      expression: f.importedExpression,
+    };
+    return {
+      dialects: f.expression === undefined ?
+          [imported] :
+          [{dialect: 'BIGQUERY', expression: f.expression}, imported],
+    };
   }
-  if (f.dialects?.length) {
-    return f.stringForm ? f.dialects[0].expression : {dialects: f.dialects};
+  const entries: DialectExpression[] = f.dialects?.length ? f.dialects : [
+    ...(f.expression !== undefined ? [{
+      dialect: (f.stringForm ? 'ANSI_SQL' : 'BIGQUERY') as SqlDialect,
+      expression: f.expression,
+    }] : []),
+  ];
+  if (!f.dialects?.length && f.importedExpression !== undefined &&
+      f.importedDialect && !entries.some(e => e.dialect === f.importedDialect)) {
+    entries.push({
+      dialect: f.importedDialect as SqlDialect,
+      expression: f.importedExpression,
+    });
   }
-  if (f.importedExpression === undefined || !f.importedDialect ||
-      f.expression !== undefined && f.importedDialect === 'BIGQUERY') {
-    return f.expression ?? f.importedExpression;
-  }
-  const imported = {
-    dialect: f.importedDialect as SqlDialect,
-    expression: f.importedExpression,
-  };
-  return {
-    dialects: f.expression === undefined ?
-        [imported] :
-        [{dialect: 'BIGQUERY', expression: f.expression}, imported],
-  };
+  const out: {sql?: string; nonportable_dialects?: DialectExpression[]} = {};
+  if (f.sql !== undefined) out.sql = f.sql;
+  if (entries.length) out.nonportable_dialects = entries;
+  return out.sql !== undefined || out.nonportable_dialects !== undefined ?
+      out :
+      undefined;
 }
 
 export function noSqlProblemOf(
@@ -1159,42 +1103,35 @@ function buildDocumentSchema(bindingOptional: boolean, version: FormatVersion) {
             // form is reported by convertField instead (see
             // rejectVanillaShortFormExpression), since that form is the first
             // thing to fix.
-            (ds.fields ?? []).forEach((f: any, i: number) => {
-              if (ossie03) {
-                if (typeof f.expression === 'string') {
-                  ctx.addIssue({
-                    code: z.ZodIssueCode.custom,
-                    path: ['fields', i, 'expression'],
-                    message: bareString03Message(
-                        `field '${ds.name}.${f.name}'`, version),
-                  });
-                  return;
-                }
-                const problem = noSqlProblem(f.expression, ds.name, true);
-                if (problem) {
-                  const fix = extended ?
-                      `; write the field's SQL, or remove 'expression' to ` +
-                          `leave the field unbound` :
-                      `; write the field's SQL`;
-                  ctx.addIssue({
-                    code: z.ZodIssueCode.custom,
-                    path: ['fields', i, 'expression'],
-                    message: `field '${ds.name}.${f.name}': ${problem}${fix}`,
-                  });
-                }
+            const checkExpr = (
+                raw: ExpressionDoc|undefined, path: PropertyKey[],
+                label: string, entity: string|undefined, fix: string) => {
+              if (ossie03 && typeof raw === 'string') {
+                ctx.addIssue({
+                  code: z.ZodIssueCode.custom,
+                  path,
+                  message: bareString03Message(label, version),
+                });
                 return;
               }
-              if (!extended && typeof f.expression === 'string') return;
-              const problem = noSqlProblem(f.expression, ds.name);
+              if (!extended && !ossie03 && typeof raw === 'string') return;
+              const problem = noSqlProblem(raw, entity, ossie03);
               if (problem) {
                 ctx.addIssue({
                   code: z.ZodIssueCode.custom,
-                  path: ['fields', i, 'expression'],
-                  message: `field '${ds.name}.${f.name}': ${problem}; write ` +
-                      `the field's SQL, or remove 'expression' to leave the ` +
-                      `field unbound`,
+                  path,
+                  message: `${label}: ${problem}${fix}`,
                 });
               }
+            };
+            const fieldFix = !ossie03 || extended ?
+                `; write the field's SQL, or remove 'expression' to leave ` +
+                    `the field unbound` :
+                `; write the field's SQL`;
+            (ds.fields ?? []).forEach((f: any, i: number) => {
+              checkExpr(
+                  f.expression, ['fields', i, 'expression'],
+                  `field '${ds.name}.${f.name}'`, ds.name, fieldFix);
             });
           });
 
@@ -1241,30 +1178,16 @@ function buildDocumentSchema(bindingOptional: boolean, version: FormatVersion) {
        })
           .strict()
           .superRefine((mt, ctx) => {
-            if (ossie03) {
-              if (typeof mt.expression === 'string') {
-                ctx.addIssue({
-                  code: z.ZodIssueCode.custom,
-                  path: ['expression'],
-                  message: bareString03Message(`metric '${mt.name}'`, version),
-                });
-              } else {
-                const problem = noSqlProblem(mt.expression, undefined, true);
-                if (problem) {
-                  ctx.addIssue({
-                    code: z.ZodIssueCode.custom,
-                    path: ['expression'],
-                    message: `metric '${mt.name}': ${problem}; write the ` +
-                        `metric's SQL`,
-                  });
-                }
-              }
-            } else {
+            if (ossie03 && typeof mt.expression === 'string') {
+              ctx.addIssue({
+                code: z.ZodIssueCode.custom,
+                path: ['expression'],
+                message: bareString03Message(`metric '${mt.name}'`, version),
+              });
+            } else if (extended || ossie03 || typeof mt.expression !== 'string') {
               // A metric's `expression` is required, so one with no SQL is an
-              // error. A vanilla string form is reported as for a field.
-              const problem = !extended && typeof mt.expression === 'string' ?
-                  undefined :
-                  noSqlProblem(mt.expression);
+              // error. A 0.2.0 vanilla string form is reported by convertMetric.
+              const problem = noSqlProblem(mt.expression, undefined, ossie03);
               if (problem) {
                 ctx.addIssue({
                   code: z.ZodIssueCode.custom,
@@ -2466,9 +2389,9 @@ export function inferMetricEntities(
     {referenced: string[]; warning?: string} {
   const ctx = `metric '${metric.name}'`;
   const ossie03 = isOssie03Version(version);
-  const sources: Array<{text: string; dialect: string; fromSql?: boolean}> = [];
+  const sources: Array<{text: string; dialect: string}> = [];
   if (metric.sql !== undefined) {
-    sources.push({text: metric.sql, dialect: OSSIE_SQL, fromSql: true});
+    sources.push({text: metric.sql, dialect: OSSIE_SQL});
   }
   for (const d of metric.dialects ?? []) {
     sources.push({text: d.expression, dialect: d.dialect});
@@ -2483,13 +2406,13 @@ export function inferMetricEntities(
   const referenced: string[] = [];
   // The dialect of the first text that could not be parsed.
   let unparsed: string|undefined;
-  for (const {text, dialect, fromSql} of sources) {
+  for (const {text, dialect} of sources) {
     if (!text) continue;
     const cols = columnsForSource(text, dialect, impliedDialect ?? undefined);
     if (cols === undefined) {
       unparsed ??= dialect;
     } else {
-      const mode = fromSql ? 'upper' : ossie03 ? 'anyCase' : 'exact';
+      const mode = entryQuotedMatch(version, dialect);
       for (const e of entitiesReached(cols, entityNames, mode)) {
         if (!referenced.includes(e)) referenced.push(e);
       }
@@ -2960,12 +2883,9 @@ function fieldExpression(
 export function parseFieldExpression(
     raw: unknown, where: string, dialect: string,
     entity: string, form: ExpressionForm = '0.2'): FieldExpression {
-  if (form === '0.3') {
-    return readFieldExpression(
-        raw, where, dialect, doc => noSqlProblem(doc, entity, true), '0.3');
-  }
   return readFieldExpression(
-      raw, where, dialect, doc => noSqlProblem(doc, entity), '0.2');
+      raw, where, dialect, doc => noSqlProblem(doc, entity, form === '0.3'),
+      form);
 }
 
 // A field expression read as parseFieldExpression reads it, with `problemOf`
@@ -2974,47 +2894,33 @@ export function readFieldExpression(
     raw: unknown, where: string, dialect: string,
     problemOf: (doc: ExpressionDoc) => string | undefined,
     form: ExpressionForm = '0.2'): FieldExpression {
-  if (form === '0.3') {
-    if (typeof raw === 'string') {
-      throw new SemanticModelError(bareString03Message(where));
-    }
-    if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) {
-      throw new SemanticModelError(
-          `${where}: 'expression' must be a mapping with 'sql', ` +
-          `'nonportable_dialects', or both`);
-    }
-    const result = expression03ObjectSchema.safeParse(raw);
-    if (!result.success) {
-      throw new SemanticModelError(keyProblems(
-          result.error, expression03ObjectSchema, 'expression', raw, where,
-          true));
-    }
-    const problem = problemOf(result.data);
-    if (problem) {
-      const suffix = problem.startsWith(`'sql' of 'expression': `) ?
-          '' :
-          `; write the field's SQL`;
-      throw new SemanticModelError(`${where}: ${problem}${suffix}`);
-    }
-    return fieldExpression(result.data, dialect, true);
+  const ossie03 = form === '0.3';
+  if (ossie03 && typeof raw === 'string') {
+    throw new SemanticModelError(bareString03Message(where));
   }
-  if (typeof raw !== 'string' &&
-      (raw === null || typeof raw !== 'object' || Array.isArray(raw))) {
+  const isObj = raw !== null && typeof raw === 'object' && !Array.isArray(raw);
+  if (!isObj && (ossie03 || typeof raw !== 'string')) {
     throw new SemanticModelError(
-        `${where}: 'expression' must be a string or a list of dialects`);
+        ossie03 ?
+            `${where}: 'expression' must be a mapping with 'sql', ` +
+                `'nonportable_dialects', or both` :
+            `${where}: 'expression' must be a string or a list of dialects`);
   }
-  const result = typeof raw === 'string' ?
-      z.string().safeParse(raw) :
-      expressionObjectSchema.safeParse(raw);
+  const objSchema = ossie03 ? expression03ObjectSchema : expressionObjectSchema;
+  const result = typeof raw === 'string' ? z.string().safeParse(raw) :
+                                           objSchema.safeParse(raw);
   if (!result.success) {
-    throw new SemanticModelError(keyProblems(
-        result.error, expressionObjectSchema, 'expression', raw, where));
+    throw new SemanticModelError(
+        keyProblems(result.error, objSchema, 'expression', raw, where, ossie03));
   }
   const problem = problemOf(result.data);
   if (problem) {
-    throw new SemanticModelError(`${where}: ${problem}; write the field's SQL`);
+    const suffix = ossie03 && problem.startsWith(`'sql' of 'expression': `) ?
+        '' :
+        `; write the field's SQL`;
+    throw new SemanticModelError(`${where}: ${problem}${suffix}`);
   }
-  return fieldExpression(result.data, dialect);
+  return fieldExpression(result.data, dialect, ossie03);
 }
 
 // A profile's binding of a field, read as parseFieldExpression reads a

@@ -14,11 +14,21 @@
 // name as declaredName does.
 //
 
-import {Field, fieldBinding, OSSIE_SQL} from './ir';
+import {Field, fieldBinding, isOssie03Version, OSSIE_SQL} from './ir';
 import {DeclaredNames, declaredName, QuotedMatch} from './names';
 import {OSSIE_RESERVED} from './ossie_parser';
 import {isSimpleIdentifier, quoteIfReserved} from './sql_identifiers';
 import {SqlColumn, sqlColumns, sqlExpressionTree, SqlToken, sqlTokens, withoutComments} from './sql_parser';
+
+/**
+ * How a quoted identifier matches a declared name in an expression entry of
+ * `dialect` inside a model of `version`.
+ */
+export function entryQuotedMatch(
+    version: string|undefined, dialect: string): QuotedMatch {
+  if (!isOssie03Version(version)) return 'exact';
+  return dialect === OSSIE_SQL ? 'upper' : 'anyCase';
+}
 
 // The dialect a graph generator reads `dialect` in: an ANSI_SQL text, or a
 // text with no dialect, is read as BigQuery.
@@ -40,7 +50,8 @@ function graphReading(dialect?: string): string {
 // text even so, every candidate written exactly as its name is taken as a
 // qualifier. Undefined when the engine cannot tokenize the text.
 function qualifiersIn(
-    expression: string, names: DeclaredNames, dialect: string):
+    expression: string, names: DeclaredNames, dialect: string,
+    quotedMatch: QuotedMatch = 'exact'):
     {tokens: SqlToken[]; at: Array<{i: number; name: string}>}|undefined {
   const tokens = sqlTokens(expression, dialect);
   if (!tokens) return undefined;
@@ -55,7 +66,7 @@ function qualifiersIn(
     }
     const quoted = t.token_type === 'QUOTED_IDENTIFIER';
     const name = (quoted || asWritten(t) === t.text) ?
-        declaredName(t.text, quoted, names) :
+        declaredName(t.text, quoted, names, quotedMatch) :
         undefined;
     if (name !== undefined) candidates.push({i, name});
   });
@@ -73,7 +84,9 @@ function qualifiersIn(
   const at = columns ?
       candidates.filter(
           (_, k) => columns.some(c => c.qualifier?.toLowerCase() === stem + k)) :
-      candidates.filter(({i, name}) => tokens[i].text === name);
+      candidates.filter(
+          ({i, name}) => quotedMatch === 'exact' ? tokens[i].text === name :
+                                                   true);
   return {tokens, at};
 }
 
@@ -151,15 +164,15 @@ function spliced(
 // when the engine cannot tokenize the text.
 export function fieldsNamed(
     expression: string, owner: string, fields: DeclaredNames,
-    dialect?: string): string[]|undefined {
-  const read = qualifiersIn(expression, [owner], graphReading(dialect));
+    dialect?: string, quotedMatch: QuotedMatch = 'exact'): string[]|undefined {
+  const read = qualifiersIn(expression, [owner], graphReading(dialect), quotedMatch);
   if (!read) return undefined;
   const chars = Array.from(expression);
   return read.at.flatMap(({i}) => {
     const column = read.tokens[i + 2];
     const field = column && declaredName(
         nameOf(column, chars), column.token_type === 'QUOTED_IDENTIFIER',
-        fields);
+        fields, quotedMatch);
     return field === undefined ? [] : [field];
   });
 }

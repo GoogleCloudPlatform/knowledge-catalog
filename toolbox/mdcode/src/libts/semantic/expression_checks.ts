@@ -5,7 +5,7 @@ import {entitiesWord, entityWord, expressionFormFor, flavorOf, googleVersionOf, 
 import {declaredName, fieldCaseErrors, NameLookup, qualifierCaseError, QuotedMatch} from './names';
 import {declaredConceptFields, declaredFieldNames, EntityFieldNames, resolveInheritance} from './resolve_inheritance';
 import {boundDeclaration, DialectLoad, expressionSources, fieldsOnTables, firstEntityPerDatabase, noTextFor, possibleDialects, sourcesDialect, textsFor} from './resolve_profiles';
-import {columnsForSource, columnsWithoutDialect, entitiesReached, fieldsNamed, fieldsReadOn, holdsSubquery, measureEntities, selfReferenceMessage} from './sql_expr_utils';
+import {columnsForSource, columnsWithoutDialect, entitiesReached, entryQuotedMatch, fieldsNamed, fieldsReadOn, holdsSubquery, measureEntities, selfReferenceMessage} from './sql_expr_utils';
 import {hashStartsComment} from './sql_identifiers';
 import {SqlColumn} from './sql_parser';
 
@@ -192,7 +192,8 @@ export function expressionProblems(
                    s.text, s.dialect,
                    s.dialect === OSSIE_SQL ? undefined : entity.name) ===
               undefined);
-      const allColumns: SqlColumn[] = [];
+      const entryColumns:
+          Array<{columns: readonly SqlColumn[]; quotedMatch: QuotedMatch}> = [];
       const unreadDialects: string[] = [];
       const queried: string[] = [];
       for (const {text, dialect} of sources) {
@@ -205,7 +206,8 @@ export function expressionProblems(
           unreadDialects.push(dialect);
           continue;
         }
-        allColumns.push(...columns);
+        entryColumns.push(
+            {columns, quotedMatch: entryQuotedMatch(model.version, dialect)});
       }
       addUnreadableWarning(
           `field '${entity.name}.${field.name}'`, sources.length,
@@ -216,14 +218,16 @@ export function expressionProblems(
                 document})`, queried, word) + '.'});
       }
       for (const other of others) {
-        const refs =
-            fieldsReadOn(allColumns, other, fieldsByEntity.get(other)?.names);
-        if (refs.length) {
+        const otherFields = fieldsByEntity.get(other)?.names;
+        const firstRef = entryColumns
+            .flatMap(({columns, quotedMatch}) =>
+                fieldsReadOn(columns, other, otherFields, quotedMatch))[0];
+        if (firstRef !== undefined) {
           errors.push({item, problem:
               `field '${entity.name}.${field.name}' in model '${
                   model.name}' (${document}) references ${word} '${
                   other}' ('${other}.${
-                  refs[0]}'); a field expression may only reference its ` +
+                  firstRef}'); a field expression may only reference its ` +
               `own ${word} '${
                   entity.name}' or unqualified columns of its backing ` +
               `table.`});
@@ -231,19 +235,35 @@ export function expressionProblems(
       }
       const where = `field '${entity.name}.${field.name}' in model '${
           model.name}' (${document})`;
-      errors.push(...[...new Set(allColumns.flatMap(
-          c => qualifierCaseError(where, c, entityLookup, word) ?? []))]
+      errors.push(...[...new Set(entryColumns.flatMap(
+          ({columns, quotedMatch}) => columns.flatMap(
+              c => qualifierCaseError(where, c, entityLookup, word, quotedMatch) ??
+                  [])))]
           .map(problem => ({item, problem})));
       if (!fieldsPruned) {
-        for (const ref of fieldsReadOn(allColumns, entity.name, knownFields)) {
-          if (knownFields.has(ref)) continue;
-          const cased = fieldCaseErrors(
-              where, allColumns, entity.name, ref, knownFields);
-          errors.push(
-              ...(cased.length ? cased : [
-                   `${where} references '${entity.name}.${ref}', which is ` +
-                   `not a declared or inherited field of '${entity.name}'.`
-                 ]).map(problem => ({item, problem})));
+        const reportedRefs = new Set<string>();
+        for (const {columns, quotedMatch} of entryColumns) {
+          for (const ref of fieldsReadOn(
+                   columns, entity.name, knownFields, quotedMatch)) {
+            if (reportedRefs.has(ref)) continue;
+            const unmatched = columns.some(
+                c => c.name === ref && c.qualifier !== undefined &&
+                    declaredName(
+                        c.qualifier, c.quotedQualifier, [entity.name],
+                        quotedMatch) !== undefined &&
+                    declaredName(
+                        c.name, c.quotedName, knownFields, quotedMatch) ===
+                        undefined);
+            if (!unmatched) continue;
+            reportedRefs.add(ref);
+            const cased = fieldCaseErrors(
+                where, columns, entity.name, ref, knownFields, quotedMatch);
+            errors.push(
+                ...(cased.length ? cased : [
+                     `${where} references '${entity.name}.${ref}', which is ` +
+                     `not a declared or inherited field of '${entity.name}'.`
+                   ]).map(problem => ({item, problem})));
+          }
         }
       }
     }
@@ -326,10 +346,8 @@ export function expressionProblems(
         continue;
       }
       partial ||= skipped;
-      const quotedMatch: QuotedMatch =
-          isOssie03Version(model.version) && dialect === OSSIE_SQL ? 'upper' :
-                                                                     'exact';
-      entryColumns.push({columns, quotedMatch});
+      entryColumns.push(
+          {columns, quotedMatch: entryQuotedMatch(model.version, dialect)});
       allColumns.push(...columns);
     }
     addUnreadableWarning(
@@ -400,7 +418,7 @@ export function expressionProblems(
         for (const {columns, quotedMatch} of entryColumns) {
           for (const ref of fieldsReadOn(
                    columns, entityName, knownFields, quotedMatch)) {
-            if (knownFields.has(ref) || reportedRefs.has(ref)) continue;
+            if (reportedRefs.has(ref)) continue;
             // Each way the text quotes the name where it names no field. A
             // metric's name quoted in another case reads no metric, so each way
             // is read on its own.
@@ -415,6 +433,7 @@ export function expressionProblems(
                                 c.name, c.quotedName, knownFields,
                                 quotedMatch) === undefined)
                     .map(c => c.quotedName));
+            if (!quotings.size) continue;
             const readsNoMetric = [...quotings].filter(
                 q => !readsMetric(ref, q, entityName, quotedMatch));
             if (readsNoMetric.length) {
@@ -445,7 +464,7 @@ export function expressionProblems(
             (declaredName(
                  col.qualifier, col.quotedQualifier, entityLookup,
                  quotedMatch) !== undefined ||
-             col.qualifier === anchor)) {
+             (!fieldsByEntity.has(anchor ?? '') && col.qualifier === anchor))) {
           continue;
         }
         const token = col.qualifier !== undefined ?
@@ -569,7 +588,7 @@ export function selfReferences(
     if (e.abstract) continue;
     const resolved = resolvedByName.get(e.name) ?? e;
     for (const {cycle, dialect} of selfReferenceCycles(
-             resolved, impliedDialect)) {
+             resolved, impliedDialect, model.version)) {
       const owners = cycle.map(
           n => boundDeclaration(model, e.name, n) ??
               {owner: e.name, field: resolved.fields.find(f => f.name === n)!});
@@ -615,7 +634,8 @@ export function selfReferences(
 // graph renders them (see resolve_inheritance.localizeInheritedField), so a
 // field can reach itself through one it inherits.
 function selfReferenceCycles(
-    entity: Entity, impliedDialect: string|null|undefined):
+    entity: Entity, impliedDialect: string|null|undefined,
+    version?: string):
     Array<{cycle: string[]; dialect: string}> {
   // A field the entity excludes is left off its table.
   const fields = (entity.fields ?? [])
@@ -630,15 +650,20 @@ function selfReferenceCycles(
     // graph generators read them (see graph_ddl.siblingsRead), so a qualifier
     // the parser reserves, such as `Date` in `Date.days`, names them too.
     const reads = new Map<string, string[]>();
+    const quotedMatch = entryQuotedMatch(version, dialect);
     for (const f of fields) {
       const text = textsFor(f, dialect)[0]?.text;
       if (text === undefined ||
-          noSqlReason(text, dialect, entity.name) !== undefined) {
+          noSqlReason(
+              text, dialect, dialect === OSSIE_SQL ? undefined : entity.name) !==
+              undefined) {
         continue;
       }
       reads.set(
           f.name,
-          [...new Set(fieldsNamed(text, entity.name, names, dialect) ?? [])]);
+          [...new Set(
+              fieldsNamed(text, entity.name, names, dialect, quotedMatch) ??
+              [])]);
     }
     for (const f of fields) {
       const through = pathBack(f.name, reads);
