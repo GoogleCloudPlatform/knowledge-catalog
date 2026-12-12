@@ -108,26 +108,27 @@ function isMergeKey(key: unknown): boolean {
       key.value.description === '<<';
 }
 
-// The key and value nodes of each pair of the mapping `n` in `doc`, as YAML
-// 1.1 builds the mapping's value. Its own pairs come first, in document
-// order. Of two own pairs with one key, as when an alias key repeats a key,
-// the last one is kept, at the place of the first. Then come the pairs of
-// each mapping its merge key merges, in the order they apply, each only when
-// no earlier pair has its key. Keys compare by value and type, so a merged `1`
-// stays beside an own "1". The merge key is known from its key node, whatever
-// it merges, and is not a pair itself. An alias, as a key or a value, reads as
-// the node its anchor names (see resolved). Empty when `n` is not a mapping.
+// The key and value nodes of each pair of the mapping (or single-entry YAML
+// 1.1 `!!pairs` Pair) `n` in `doc`, as YAML 1.1 builds the mapping's value.
+// Its own pairs come first, in document order. Of two own pairs with one key,
+// as when an alias key repeats a key, the last one is kept, at the place of
+// the first. Then come the pairs of each mapping its merge key merges, in the
+// order they apply, each only when no earlier pair has its key. Keys compare
+// by value and type, so a merged `1` stays beside an own "1". The merge key is
+// known from its key node, whatever it merges, and is not a pair itself. An
+// alias, as a key or a value, reads as the node its anchor names (see
+// resolved). Empty when `n` is neither a mapping nor a Pair.
 export function mappingPairs(doc: yaml.Document, n: unknown):
     Array<{key: unknown; value: unknown}> {
   n = resolved(doc, n);
-  if (!yaml.isMap(n)) return [];
+  if (!yaml.isMap(n) && !yaml.isPair(n)) return [];
   // What a key compares by: a scalar's value, and any other node itself.
   const keyOf = (key: unknown) => yaml.isScalar(key) ? key.value : key;
   const pairs: Array<{key: unknown; value: unknown}> = [];
   // The place in `pairs` of each key.
   const places = new Map<unknown, number>();
   const merged: unknown[] = [];
-  for (const pair of n.items) {
+  for (const pair of yaml.isPair(n) ? [n] : n.items) {
     const key = resolved(doc, pair.key);
     const value = resolved(doc, pair.value);
     if (isMergeKey(key)) {

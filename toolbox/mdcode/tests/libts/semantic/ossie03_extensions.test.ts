@@ -136,10 +136,11 @@ describe('0.3.0 nonportable_extensions load and round-trip', () => {
          'non-empty string'],
     ['.nan', model(VANILLA, {field: {nonportable_extensions: [{vendor_name: 'DBT', data: {a: [1, NaN]}}]}}),
      `field 'orders.id': ${DATA} holds a number that is not finite at 'a[1]', which JSON cannot ` +
-         'hold; quote it to keep it as text.'],
+         'hold; quote it with no tag to keep it as text.'],
     ['float 1.0e+20', written('relationship', '{id: 1.0e+20}'),
      `relationship 'to_customers': ${DATA} holds a whole number past 2^53 - 1 at 'id', and kcmd ` +
-         'refuses every such number, floats such as 1.0e+20 included; quote it to keep its digits.'],
+         'refuses every such number, floats such as 1.0e+20 included; quote it with no tag to ' +
+         'keep its digits.'],
     ['integer key beside quoted key', written('model', '{1: a, "1": b}'),
      `model 'm': ${KEY('1', 'a number')}`],
     ['boolean key under entities', written('entity', '{true: a}').replace('datasets:', 'entities:'),
@@ -160,6 +161,8 @@ describe('0.3.0 nonportable_extensions load and round-trip', () => {
      `model 'm': ${KEY('1', 'a number')}`],
     ['YAML 1.1 date key', yaml11('{2001-12-14: a}'),
      `model 'm': ${KEY('2001-12-14', 'a value other than a string')}`],
+    ['YAML 1.1 !!pairs nested non-string key', yaml11('{p: !!pairs [{a: {1: a, "1": b}}]}'),
+     `model 'm': ${KEY('1', 'a number', " in 'p[0].a'")}`],
     ['bracketed path segments', written('model', '{"": {"b.c": {1: x}}}'),
      `model 'm': ${KEY('1', 'a number', ` in '[""]["b.c"]'`)}`],
     ...['data', 'nonportable_extensions'].map(name => [

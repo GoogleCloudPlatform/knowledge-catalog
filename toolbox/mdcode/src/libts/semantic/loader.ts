@@ -884,13 +884,13 @@ export function extensionDataProblems(data: Record<string, unknown>):
       problems.push({
         problem: `holds a number that is not finite at '${at}', which JSON ` +
             `cannot hold`,
-        fix: 'quote it to keep it as text',
+        fix: 'quote it with no tag to keep it as text',
       });
     } else if (Number.isInteger(value) && !Number.isSafeInteger(value)) {
       problems.push({
         problem: `holds a whole number past 2^53 - 1 at '${at}', and kcmd ` +
             `refuses every such number, floats such as 1.0e+20 included`,
-        fix: 'quote it to keep its digits',
+        fix: 'quote it with no tag to keep its digits',
       });
     } else if (typeof value === 'number') {
       return;
@@ -2520,7 +2520,8 @@ function nonStringBlockKey(
     let [start, end] = node.range;
     const children = yaml.isMap(node) ?
         node.items.flatMap(p => [p.key, p.value]) :
-        yaml.isSeq(node) ? node.items : [];
+        yaml.isSeq(node) ?
+        node.items.flatMap(i => yaml.isPair(i) ? [i.key, i.value] : [i]) : [];
     for (const child of children) {
       const span = nodeSpan(child);
       if (!span) continue;
