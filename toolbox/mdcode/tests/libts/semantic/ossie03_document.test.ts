@@ -171,6 +171,12 @@ describe('0.3.0 expressions (sql and nonportable_dialects)', () => {
       ], metrics: [],
     }), {bindingOptional: true}).models[0];
     expect(selfReferences(inh, undefined).some(c => c.entity === 'Child' && c.cycle.includes('b'))).toBe(true);
+    expect(() => loadModels(googleDoc({
+      entities: [
+        {name: 'Base', fields: [{name: 'bad', expression: bq('`BASE`.`CHILD`.')}]},
+        {name: 'Child', extends: ['Base'], fields: [{name: 'id', expression: bq('o_id')}]},
+      ], metrics: [],
+    }), {bindingOptional: true})).toThrow(/Child/);
 
     // BigQuery DDL and placementProblems match backticked 0.3.0 identifiers in any ASCII case.
     const bqModel = loadModels(googleDoc({
