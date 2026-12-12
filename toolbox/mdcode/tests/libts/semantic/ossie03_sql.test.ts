@@ -4,11 +4,12 @@
 
 import {beforeAll, describe, expect, test} from 'bun:test';
 
+import {expressionProblems} from '../../../src/libts/semantic/expression_checks';
 import {loadModels} from '../../../src/libts/semantic/loader';
-import {parseOssie, validateOssieSql} from '../../../src/libts/semantic/ossie_parser';
+import {parseOssie} from '../../../src/libts/semantic/ossie_parser';
 import {ossieToBigQuery} from '../../../src/libts/semantic/ossie_translate';
-import {applyProfile, loadProfileFile} from '../../../src/libts/semantic/resolve_profiles';
-import {loadSqlEngine} from '../../../src/libts/semantic/sql_parser';
+import {applyProfile, loadProfileFile, validateProfileCompleteness} from '../../../src/libts/semantic/resolve_profiles';
+import {loadSqlEngine, validateOssieSql} from '../../../src/libts/semantic/sql_parser';
 import {pinOssie03, withOssie03} from '../ossie03';
 
 pinOssie03('1');
@@ -32,21 +33,28 @@ function modelWith(fields: object[], metrics: object[] = [], extra: Record<strin
 }
 
 describe('0.3.0 IGNORE NULLS / RESPECT NULLS in ossie_parser', () => {
-  test('parses inside args and postfix before OVER/FILTER/WITHIN GROUP', () => {
+  test('parses inside args, after star, on POSITION, and postfix after FILTER/WITHIN GROUP before OVER', () => {
     for (const [sql, expected] of [
       ['FIRST_VALUE(x IGNORE NULLS)', 'IGNORE'],
       ['LAG(x, 1 RESPECT NULLS)', 'RESPECT'],
+      ['LAG(x IGNORE NULLS, 1) OVER (ORDER BY y)', 'IGNORE'],
+      ['COUNT(* IGNORE NULLS)', 'IGNORE'],
       ['ARRAY_AGG(x IGNORE NULLS)', 'IGNORE'],
       ['FIRST_VALUE(x) IGNORE NULLS OVER (ORDER BY y)', 'IGNORE'],
       ['LAST_VALUE(x) RESPECT NULLS OVER (PARTITION BY a ORDER BY y)', 'RESPECT'],
-      ['ARRAY_AGG(x) IGNORE NULLS FILTER (WHERE x > 0)', 'IGNORE'],
+      ['FIRST_VALUE(x) FILTER (WHERE y > 0) IGNORE NULLS OVER (ORDER BY z)', 'IGNORE'],
+      ['PERCENTILE_CONT(0.5) WITHIN GROUP (ORDER BY x) IGNORE NULLS', 'IGNORE'],
+      ['POSITION(a IN b) IGNORE NULLS', 'IGNORE'],
     ] as const) {
       const res = parseOssie(sql);
       expect('tree' in res).toBe(true);
-      if ('tree' in res && res.tree.kind === 'functionCall') {
+      if ('tree' in res && (res.tree.kind === 'functionCall' || res.tree.kind === 'position')) {
         expect(res.tree.nullTreatment).toBe(expected);
       }
     }
+    // Apache Ossie rejects IGNORE NULLS before FILTER or WITHIN GROUP.
+    expect('error' in parseOssie('FIRST_VALUE(x) IGNORE NULLS FILTER (WHERE y > 0) OVER (ORDER BY z)')).toBe(true);
+    expect('error' in parseOssie('PERCENTILE_CONT(0.5) IGNORE NULLS WITHIN GROUP (ORDER BY x) OVER ()')).toBe(true);
   });
 
   test('keeps ignore and respect usable as column and function names', () => {
@@ -63,8 +71,14 @@ describe('0.3.0 IGNORE NULLS / RESPECT NULLS in ossie_parser', () => {
   });
 
   test('ossieToBigQuery refuses IGNORE/RESPECT NULLS instead of silently dropping it', () => {
-    expect('error' in ossieToBigQuery('FIRST_VALUE(x IGNORE NULLS) OVER (ORDER BY y)')).toBe(true);
-    expect('error' in ossieToBigQuery('FIRST_VALUE(x) RESPECT NULLS OVER (ORDER BY y)')).toBe(true);
+    for (const sql of [
+      'FIRST_VALUE(x IGNORE NULLS) OVER (ORDER BY y)',
+      'FIRST_VALUE(x) RESPECT NULLS OVER (ORDER BY y)',
+      'POSITION(a IN b) IGNORE NULLS',
+      'LAG(x, ABS(-1 IGNORE NULLS)) OVER (ORDER BY y)',
+    ]) {
+      expect('error' in ossieToBigQuery(sql)).toBe(true);
+    }
   });
 });
 
@@ -105,14 +119,18 @@ describe('0.3.0 validateOssieSql and loader integration', () => {
 
   test('refuses METRIC() in any case in both fields and metrics', () => {
     for (const sql of ['METRIC(m)', 'metric(m)', '"METRIC"(m)', 'COALESCE(METRIC(m), 0)']) {
-      for (const isField of [true, false]) {
-        const v = validateOssieSql(sql, {isField});
-        expect('error' in v).toBe(true);
-        if ('error' in v) expect(v.error).toContain('METRIC');
-      }
+      const vf = validateOssieSql(sql, {isField: true});
+      expect('error' in vf && vf.error.includes('define the aggregation as a metric instead')).toBe(true);
+      const vm = validateOssieSql(sql, {isField: false});
+      expect('error' in vm && vm.error.includes('remove the METRIC wrapper')).toBe(true);
     }
     const nestedMetric = validateOssieSql('SUM(METRIC(m))', {isField: false});
     expect('error' in nestedMetric && nestedMetric.error.includes('METRIC')).toBe(true);
+    expect(() => loadModels(modelWith([], [{name: 'bad', expression: {sql: 'METRIC(m)'}}]))).toThrow('METRIC');
+    expect(() => loadModels(modelWith([], [{name: 'bad', expression: {sql: 'ROW_NUMBER()'}}]))).toThrow('OVER');
+    expect(() => loadProfileFile(
+        `name: prod\nentities:\n  - name: orders\n    source: ${BQ_TABLE}\n    fields: [{name: f, expression: {sql: "SUM(x)"}}]\n`,
+        'prod')).toThrow('aggregate function SUM');
   });
 
   test('refuses window functions without OVER in fields and metrics', () => {
@@ -134,37 +152,123 @@ describe('0.3.0 validateOssieSql and loader integration', () => {
       'AGG(x)', 'agg(x)',
       'SUM(x)', 'COUNT(*)', 'AVG(x)', 'MIN(x)', 'MAX(x)',
       'ANY_VALUE(x)', 'ARRAY_AGG(x)', "STRING_AGG(x, ',')", 'STDDEV(x)',
+      'HLL(x)', 'HASH_AGG(x)', 'APPROX_TOP_SUM(x, y, 5)',
       'SUM(SUM(x)) OVER ()',
     ]) {
       expect('error' in validateOssieSql(sql, {isField: true})).toBe(true);
     }
     expect('ok' in validateOssieSql('SUM(x) OVER (PARTITION BY y)', {isField: true})).toBe(true);
     expect('ok' in validateOssieSql('AGG(orders.rev)', {isField: false})).toBe(true);
+    expect('ok' in validateOssieSql('interval', {isField: true})).toBe(true);
+    expect('error' in validateOssieSql('interval + 1', {isField: true})).toBe(true);
+    expect(withOssie03('0', () => 'ok' in validateOssieSql('FIRST_VALUE(x IGNORE NULLS) OVER (ORDER BY y)', {isField: true}))).toBe(true);
   });
 
-  test('warns on unsupported Ossie constructs and refuses malformed syntax', () => {
+  test('warns on valid SQL outside ossie_parser and refuses malformed or forbidden SQL', () => {
     for (const sql of [
       'x IN (SELECT 1)',
       'EXISTS (SELECT 1)',
       '(SELECT 1)',
       'x = ANY (SELECT 1)',
       'SAFE_CAST(x AS INT64)',
+      'SAFE_CAST(escape AS INT64)',
+      'escape & 1',
+      'escape IS TRUE',
       'CAST(x AS DOUBLE PRECISION)',
+      'CAST(tags AS ARRAY<INT64>)',
+      'CAST(x AS STRUCT<a INT, b STRING>)',
+      'CAST(x AS MAP<STRING, INT>)',
+      'CAST(x AS INT ARRAY)',
       'SUBSTRING(x FROM 1)',
+      'SUBSTRING(x FOR 3)',
       "TRIM(LEADING ' ' FROM x)",
+      "OVERLAY(a PLACING b FROM 2)",
       "x SIMILAR TO 'a'",
+      "name NOT SIMILAR TO 'a%'",
+      "name RLIKE '^a'",
+      "name NOT RLIKE '^a'",
+      "name REGEXP '^a'",
       '1 DIV 2',
       'a & b',
+      '~a',
       "'a' 'b'",
+      "ts AT TIME ZONE 'UTC'",
+      'SUM(x) OVER (ORDER BY y GROUPS 1 PRECEDING)',
+      'SUM(x) OVER w',
+      '(a, b) IN ((1, 2), (3, 4))',
+      '(a, b) = (1, 2)',
+      'a = b = c',
+      'a = b IS NULL',
+      'x IN (a = 1, b = 2)',
+      'o_id;',
+      'o_id;;',
+      'CURRENT_TIMESTAMP(6)',
+      'x BETWEEN SYMMETRIC 1 AND 10',
+      'STRUCT(1 AS a, 2 AS b)',
+      'NET.HOST(url)',
+      'x <=> y',
+      "x -> 'a'",
+      "x ->> 'a'",
+      'EXTRACT(WEEK(MONDAY) FROM ts)',
     ]) {
       const v = validateOssieSql(sql, {isField: true});
       expect('warning' in v).toBe(true);
     }
+    expect('ok' in validateOssieSql('x = NOT y', {isField: true})).toBe(true);
+    for (const sql of [
+      "STRING_AGG(orders.id, ',' ORDER BY orders.id)",
+      'ARRAY_AGG(orders.id ORDER BY orders.id)',
+      'COUNT(ALL orders.id)',
+      'COUNT(t.*)',
+    ]) {
+      expect('warning' in validateOssieSql(sql, {isField: false})).toBe(true);
+    }
 
-    for (const bad of ['SUM(', 'a + * b', 'SELECT x FROM t', 'a; b', '((a)']) {
+    for (const bad of [
+      'SUM(', 'a + * b', 'SELECT x FROM t', 'a; b', '((a)',
+      'x IS TRUE AND ', '(SELECT 1 +)', '(SELECT 1) +', '(SELECT 1) a b',
+      '(SELECT * FROM)', '(SELECT * FROM t)', '1 DIV +', '1 & +', '~+',
+      '1 << +', "x ~ 'a'", "TRIM(LEADING ' ' FROM )",
+      'OVERLAY(a PLACING b FROM )', 'SAFE_CAST(x, y AS INT64)',
+      'CAST(x AS TIMESTAMP WITH)', 'CAST(x AS INT PRECISION)',
+      'SAFE_CAST(x AS INT64) +', 'x IS TRUE AND METRIC(m)',
+      'METRIC(m) + (a & b)', 'x IN (SELECT 1) AND SUM(y)',
+      '(SELECT 1) + AGG(x)', 'a & b + ROW_NUMBER()',
+      '(SELECT INTERVAL x DAY)', 'x::INT', 'a[1]', "{'a': 1}",
+      "x LIKE 'a%' ESCAPE '\\\\'", 'x IN ()', 'COUNT(DISTINCT)',
+      '*', 't.*', '@p', ':p', '?', "X'1F'", "E'abc'", "r'abc'", 'x MOD 2',
+      '`col`',
+    ]) {
       const v = validateOssieSql(bad, {isField: true});
       expect('error' in v).toBe(true);
     }
+  });
+
+  test('in-memory noSqlProblemOf does not duplicate inherited sql errors or append garbled advice', () => {
+    const base = loadModels(modelWith([], [])).models[0];
+    base.entities = [
+      {
+        name: 'Base', dataSource: 'p.d.b', authoredSource: BQ_TABLE, keys: ['id'],
+        fields: [
+          {name: 'id', sql: 'id', dialects: [{dialect: 'BIGQUERY', expression: 'id'}], expression: 'id'},
+          {name: 'bad', sql: 'SUM(x)'},
+        ],
+      },
+      {
+        name: 'Child', extends: ['Base'], dataSource: 'p.d.c', authoredSource: BQ_TABLE, keys: ['id'],
+        fields: [{name: 'id', sql: 'id', dialects: [{dialect: 'BIGQUERY', expression: 'id'}], expression: 'id'}],
+      },
+    ];
+    base.metrics = [{name: 'm', entity: 'Base', sql: 'METRIC(x)'}];
+    const probs = expressionProblems(base, 'retail.yaml').map(p => p.problem);
+    const badProbs = probs.filter(p => p.includes('aggregate function SUM'));
+    expect(badProbs).toHaveLength(1);
+    expect(badProbs[0]).toContain("field 'Base.bad'");
+    expect(badProbs[0]).not.toContain('inherits field');
+    expect(badProbs[0]).not.toContain("write the field's SQL");
+    const metricProbs = probs.filter(p => p.includes('METRIC'));
+    expect(metricProbs).toHaveLength(1);
+    expect(metricProbs[0]).not.toContain("write the metric's SQL");
   });
 
   test('loader enforces sql errors and updates sql warnings on profile override', () => {
@@ -244,31 +348,51 @@ describe('0.3.0 key uniqueness and non-empty rules', () => {
     expect(cleared.entities[0].primaryKey).toEqual([]);
     expect(cleared.entities[0].uniqueKeys).toEqual([]);
 
-    // Vanilla GOOGLE block profile enforces the same rule.
-    expect(() => loadModels(JSON.stringify({
-      version: '0.3.0.dev0',
-      name: 'retail',
-      datasets: [{
-        name: 'orders',
-        source: BQ_TABLE,
-        primary_key: ['id'],
-        fields: [{name: 'id', expression: {sql: 'o_id'}}],
-      }],
-      custom_extensions: [{
-        vendor_name: 'GOOGLE',
-        data: JSON.stringify({
-          profiles: [{name: 'prod', entities: [{name: 'orders', source: BQ_TABLE, primary_key: ['id', 'ID']}]}],
-        }),
-      }],
-    }))).toThrow("case-insensitive collision with 'id'");
+    // Non-ASCII pairs with ASCII casefold do not collide (ASCII folding only).
+    expect(loadModels(modelWith([], [], {
+      primary_key: ['ß', 'SS'], unique_keys: [['İ', 'i']],
+    })).models).toHaveLength(1);
+
+    // In-memory ProfileSpec enforces the same 0.3.0 key rules via profileStructureErrors.
+    const baseModel = loadModels(modelWith([], [])).models[0];
+    expect(validateProfileCompleteness(baseModel, {
+      name: 'prod',
+      entities: [{name: 'orders', source: BQ_TABLE, primaryKey: ['id', 'ID'], uniqueKeys: [[], ['a', 'A']]}],
+      relationships: [],
+    }).join('\n')).toContain("case-insensitive collision with 'id'");
+
+    // Vanilla GOOGLE block profile enforces the same rules with 'dataset' wording.
+    for (const [patch, expected] of [
+      [{primary_key: ['id', 'ID']}, "dataset 'orders' primary_key"],
+      [{unique_keys: [[]]}, "dataset 'orders' 'unique_keys' entry 1 lists no entry"],
+      [{unique_keys: [['a', 'A']]}, "dataset 'orders' unique_keys entry 1"],
+    ] as const) {
+      expect(() => loadModels(JSON.stringify({
+        version: '0.3.0.dev0',
+        name: 'retail',
+        datasets: [{
+          name: 'orders',
+          source: BQ_TABLE,
+          primary_key: ['id'],
+          fields: [{name: 'id', expression: {sql: 'o_id'}}],
+        }],
+        custom_extensions: [{
+          vendor_name: 'GOOGLE',
+          data: JSON.stringify({
+            profiles: [{name: 'prod', entities: [{name: 'orders', source: BQ_TABLE, ...patch}]}],
+          }),
+        }],
+      }))).toThrow(expected);
+    }
   });
 
   test('warns on duplicate unique_keys sets in any order or case, skipping primary_key', () => {
     const dup = loadModels(modelWith([], [], {
       primary_key: ['id'],
-      unique_keys: [['id'], ['a', 'b'], ['B', 'A']],
+      unique_keys: [['id'], ['a', 'b'], ['B', 'A'], ['a\u0000b', 'c'], ['a', 'b\u0000c']],
     }));
-    // unique_keys[0] == primary_key draws no warning; unique_keys[2] restates unique_keys[1].
+    // unique_keys[0] == primary_key draws no warning; unique_keys[2] restates unique_keys[1];
+    // embedded NUL bytes do not collide across entries 4 and 5.
     const ukWarns = dup.warnings.filter(w => w.includes('unique_keys'));
     expect(ukWarns).toEqual([
       "entity 'orders': unique_keys entry 3 (B, A) restates unique_keys entry 2; remove the duplicate.",

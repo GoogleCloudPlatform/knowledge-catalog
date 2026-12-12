@@ -555,7 +555,7 @@ function applyProfileSpec(
       inheritedNoSqlProblems(
           applied.model.entities, concepts,
           isOssie03Version(applied.model.version) ?
-              (f, entity) => noSqlProblemOf(f, entity, '0.3') :
+              (f, entity) => noSqlProblemOf(f, entity, '0.3', true) :
               undefined,
           entityWord(applied.model))[0];
   if (inherited) return {error: `profile '${profile.name}': ${inherited}`};
@@ -951,8 +951,10 @@ function profileJoinMessage(relationship: string): string {
 
 // What loadProfileFile rejects in a profile's structure, in the order it
 // checks, with its messages: a repeated name, a field entry with nothing to
-// bind, a repeated dialect, a field both bound and excluded, and `"*"` inside
-// a list. A profile file never has these; a profile built in memory may.
+// bind, a repeated dialect, a field both bound and excluded, `"*"` inside
+// a list, and (for 0.3.0) repeated primary_key or unique_keys entries and
+// empty inner unique_keys lists. A profile file never has these; a profile
+// built in memory may.
 function profileStructureErrors(
     profile: ProfileSpec, form: ExpressionForm = expressionFormFor(),
     entityLabel = 'entity'): string[] {
@@ -1854,7 +1856,7 @@ export function validateProfileCompleteness(
         inheritedNoSqlProblems(
             checked.entities, declaredConceptFields(checked),
             isOssie03Version(baseModel.version) ?
-                (f, entity) => noSqlProblemOf(f, entity, '0.3') :
+                (f, entity) => noSqlProblemOf(f, entity, '0.3', true) :
                 undefined,
             word);
     errors.push(...inherited.map(p => `${at}: ${p}`));

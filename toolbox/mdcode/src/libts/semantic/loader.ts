@@ -15,11 +15,10 @@ import * as z from 'zod';
 import {deploymentTargetKey} from './deployment_target';
 import {Action, ActionParameter, AffectedConcept, AiContext, ALLOWED_DIALECTS, ALLOWED_DIALECTS_0_3, CONCEPT_OPERATIONS, Constraint, CONSTRAINT_SEVERITIES, CustomExtension, DATA_TYPES, DataType, DialectExpression, Entity, Executor, Field, Flavor, isFieldBound, isOssie03Version, Metric, normalizeDataType, OSSIE_0_3_VERSION, ossie03Enabled, OSSIE_SQL, ProfileSpec, Relationship, SemanticModel, SqlDialect, VIOLATION_EFFECTS,} from './ir';
 import {lowerAscii, NameKind, nameProblem, QuotedMatch} from './names';
-import {validateOssieSql} from './ossie_parser';
 import {DeclaredConcept, declaredConceptFields} from './resolve_inheritance';
 import {DEFAULT_PROFILE, fieldsOnTables, importCommand, importHint, noTextFor, profileSpecOf, sourcesDialect, TableDialects, tableDialects, TranspileOutcomes} from './resolve_profiles';
 import {columnsForSource, entitiesReached, entryQuotedMatch, withoutQualifier} from './sql_expr_utils';
-import {holdsNoSql, withoutComments} from './sql_parser';
+import {holdsNoSql, validateOssieSql, withoutComments} from './sql_parser';
 import {doubleQuotedNames, hasDoubleQuotedColumn} from './transpile';
 import {documentValue, parseLeniently, YAML_OPTIONS, yamlErrorMessage} from './yaml_options';
 
@@ -575,11 +574,12 @@ export function noSqlProblemOf(
         Field,
         'sql'|'expression'|'dialects'|'stringForm'|'importedExpression'|
         'importedDialect'>,
-    entity?: string, form: ExpressionForm = '0.2'): string|undefined {
+    entity?: string, form: ExpressionForm = '0.2',
+    isField?: boolean): string|undefined {
   const ossie03 = form === '0.3';
   const doc = expressionDocOf(x, form);
   const problems = [noSqlProblem(doc, entity, ossie03)];
-  if (ossie03) problems.push(ossieSqlError(doc, entity !== undefined));
+  if (ossie03) problems.push(ossieSqlError(doc, isField ?? entity !== undefined));
   const texts = [
     ['expression', x.expression, 'BIGQUERY'],
     ['importedExpression', x.importedExpression, x.importedDialect ?? 'BIGQUERY'],
@@ -2662,7 +2662,7 @@ function uniqueKeyWarnings(
   const seen = new Map<string, number>();
   for (let i = 0; i < uniqueKeys.length; i++) {
     const uk = uniqueKeys[i];
-    const sig = [...new Set(uk.map(lowerAscii))].sort().join('\0');
+    const sig = JSON.stringify([...new Set(uk.map(lowerAscii))].sort());
     const first = seen.get(sig);
     if (first !== undefined) {
       warnings.push(
@@ -3022,7 +3022,7 @@ export function readFieldExpression(
   }
   const problem = problemOf(result.data);
   if (problem) {
-    const suffix = ossie03 && problem.startsWith(`'sql' of 'expression': `) ?
+    const suffix = ossie03 && problem.includes(`'sql' of 'expression': `) ?
         '' :
         `; write the field's SQL`;
     throw new SemanticModelError(`${where}: ${problem}${suffix}`);

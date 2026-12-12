@@ -11,7 +11,7 @@
 import {readFileSync} from 'node:fs';
 
 import {OSSIE_SQL} from './ir';
-import {ossieReferences, ossieSoleReference, ossieTree, tokenizeOssie} from './ossie_parser';
+import {OSSIE_FIELD_AGGREGATES, OSSIE_WINDOW_FUNCTIONS, OssieNode, ossieNodes, ossieReferences, ossieSoleReference, ossieTree, parseOssie, tokenizeOssie} from './ossie_parser';
 
 // The subset of the @polyglot-sql/sdk `/manual` surface kcmd uses. Declared
 // locally because the package's `/manual` subpath does not re-export its named
@@ -798,4 +798,229 @@ export function withoutComments(expression: string, dialect: string): string {
     end = t.span.end;
   }
   return out;
+}
+
+export type OssieSqlCheck =
+    {ok: true; tree: OssieNode}|{warning: string}|{error: string};
+
+function metricReservedMessage(isField?: boolean): string {
+  if (isField === true) {
+    return 'METRIC is reserved for metric definition and cannot be called; ' +
+        'define the aggregation as a metric instead';
+  }
+  if (isField === false) {
+    return 'METRIC is reserved for metric definition and cannot be called; ' +
+        'remove the METRIC wrapper';
+  }
+  return 'METRIC is reserved for metric definition and cannot be called; in ' +
+      'a metric remove the METRIC wrapper, and in a field define the ' +
+      'aggregation as a metric instead';
+}
+
+function bannedOssieCallError(
+    name: string, windowed: boolean, isField?: boolean): string|undefined {
+  if (name === 'METRIC') return metricReservedMessage(isField);
+  if (OSSIE_WINDOW_FUNCTIONS.has(name) && !windowed) {
+    return `${name} is a window function and requires an OVER clause`;
+  }
+  if (isField) {
+    if (name === 'AGG') {
+      return 'a field expression must be scalar and cannot call AGG; define ' +
+          'the aggregation as a metric instead';
+    }
+    if (OSSIE_FIELD_AGGREGATES.has(name) && !windowed) {
+      return `a field expression must be scalar and cannot call aggregate ` +
+          `function ${name} without an OVER clause; define the aggregation ` +
+          `as a metric instead`;
+    }
+  }
+  return undefined;
+}
+
+const POLYGLOT_OPERAND_END = new Set([
+  'VAR', 'QUOTED_IDENTIFIER', 'STRING', 'NUMBER', 'R_PAREN', 'TRUE', 'FALSE',
+  'NULL', 'NATIONAL_STRING',
+]);
+const POLYGLOT_OPERAND_START = new Set([
+  'VAR', 'QUOTED_IDENTIFIER', 'STRING', 'NUMBER', 'L_PAREN', 'PLUS', 'DASH',
+  'TILDE', 'TRUE', 'FALSE', 'NULL', 'NATIONAL_STRING', 'NOT', 'CASE', 'CAST',
+  'TRY_CAST', 'EXTRACT', 'EXISTS',
+]);
+const POLYGLOT_VENDOR_STRINGS = new Set([
+  'HEX_STRING', 'BIT_STRING', 'RAW_STRING', 'ESCAPE_STRING',
+]);
+const POLYGLOT_WINDOW_WRAPPERS = new Set([
+  'within_group', 'filter', 'ignore_nulls', 'respect_nulls',
+]);
+const POLYGLOT_CALL_ARG_PARENTS = new Set([
+  'count', 'function', 'aggregate_function',
+]);
+
+// Verifies a single expression's tokens and polyglot generic AST against
+// Apache Ossie's portable OSSIE_SQL_2026 rules when `parseOssie` cannot read
+// the construct directly. Returns an error message when invalid or forbidden,
+// or undefined when valid SQL outside kcmd's Ossie parser grammar.
+function polyglotOssieFallbackError(
+    text: string, parseError: string, isField?: boolean): string|undefined {
+  if (!loadedEngine) return parseError;
+  const tokRes = loadedEngine.tokenize(text, 'generic');
+  if (!tokRes.success || !tokRes.tokens?.length) return parseError;
+  const tokens = tokRes.tokens;
+  const chars = [...text];
+  let hasInfixMod = false;
+  for (let i = 0; i < tokens.length; i++) {
+    const t = tokens[i];
+    const prev = tokens[i - 1];
+    const next = tokens[i + 1];
+    if (t.token_type === 'D_COLON') {
+      return `'::' casts are not part of OSSIE_SQL_2026; write CAST(x AS type)`;
+    }
+    if (t.token_type === 'L_BRACKET') {
+      return `'[...]' arrays and subscripts are not part of OSSIE_SQL_2026`;
+    }
+    if (t.token_type === 'L_BRACE') {
+      return `'{...}' literals are not part of OSSIE_SQL_2026`;
+    }
+    if (t.token_type === 'PARAMETER' ||
+        (t.token_type === 'VAR' && t.text.startsWith('@'))) {
+      return 'query parameters are not part of OSSIE_SQL_2026';
+    }
+    if (POLYGLOT_VENDOR_STRINGS.has(t.token_type)) return parseError;
+    if (t.token_type === 'QUOTED_IDENTIFIER' && chars[t.span.start] === '`') {
+      return 'backtick identifiers are not part of OSSIE_SQL_2026; use double quotes';
+    }
+    if (t.token_type === 'TILDE' && prev &&
+        POLYGLOT_OPERAND_END.has(prev.token_type)) {
+      return parseError;
+    }
+    if ((t.token_type === 'WITH' || t.token_type === 'WITHOUT') &&
+        next?.token_type === 'R_PAREN') {
+      return parseError;
+    }
+    if (t.token_type === 'VAR' && t.text.toUpperCase() === 'MOD' && prev &&
+        next && POLYGLOT_OPERAND_END.has(prev.token_type) &&
+        POLYGLOT_OPERAND_START.has(next.token_type)) {
+      hasInfixMod = true;
+    }
+  }
+  const wrapped = loadedEngine.parse(`SELECT ${text}`, 'generic');
+  if (!wrapped.success || !wrapped.ast) return parseError;
+  const stmts = wrapped.ast.filter(Boolean);
+  if (stmts.length !== 1) {
+    return `expected a single expression but found ${stmts.length} statements`;
+  }
+  const root = stmts[0] as Record<string, any>;
+  const sel = root?.select;
+  if (!sel || !Array.isArray(sel.expressions) || sel.expressions.length !== 1) {
+    return parseError;
+  }
+  for (const [k, v] of Object.entries(sel)) {
+    if (k === 'expressions') continue;
+    if (v === null || v === undefined || v === false) continue;
+    if (Array.isArray(v) && v.length === 0) continue;
+    return parseError;
+  }
+  const expr = sel.expressions[0];
+  const walk = (node: unknown, windowed: boolean, inStruct: boolean,
+                inCallArg: boolean): string|undefined => {
+    if (!node || typeof node !== 'object') return undefined;
+    if (Array.isArray(node)) {
+      for (const el of node) {
+        const err = walk(el, false, inStruct, inCallArg);
+        if (err) return err;
+      }
+      return undefined;
+    }
+    const entries = Object.entries(node as Record<string, any>);
+    if (entries.length !== 1) return undefined;
+    const [kind, body] = entries[0];
+    if (kind === 'interval') return 'INTERVAL is not part of OSSIE_SQL_2026';
+    if (kind === 'parameter' || kind === 'placeholder') {
+      return 'query parameters are not part of OSSIE_SQL_2026';
+    }
+    if (kind === 'mod' && hasInfixMod) return parseError;
+    if ((kind === 'like' || kind === 'ilike') && body?.escape != null) {
+      return 'LIKE ... ESCAPE is not part of OSSIE_SQL_2026';
+    }
+    if (kind === 'in' && body?.query == null &&
+        (!Array.isArray(body?.expressions) || body.expressions.length === 0)) {
+      return 'IN list must contain at least one value';
+    }
+    if (kind === 'alias' && !inStruct) {
+      return 'expected an expression, found an alias';
+    }
+    if (kind === 'star' && !inCallArg) {
+      return `'*' is only valid as the argument of a function call, as in COUNT(*)`;
+    }
+    const upper = kind.toUpperCase();
+    const callName = (kind === 'function' || kind === 'aggregate_function') &&
+            typeof body?.name === 'string' ?
+        body.name.toUpperCase() :
+        kind === 'n_tile' ?
+        'NTILE' :
+        (OSSIE_WINDOW_FUNCTIONS.has(upper) ||
+         OSSIE_FIELD_AGGREGATES.has(upper)) ?
+        upper :
+        undefined;
+    if (callName) {
+      const err = bannedOssieCallError(callName, windowed, isField);
+      if (err) return err;
+    }
+    if (!body || typeof body !== 'object') return undefined;
+    const childStruct = kind === 'function' &&
+        typeof body.name === 'string' && body.name.toUpperCase() === 'STRUCT';
+    const childCallArg = POLYGLOT_CALL_ARG_PARENTS.has(kind);
+    for (const [k, v] of Object.entries(body)) {
+      const childWindowed =
+          kind === 'window_function' ? k === 'this' :
+          POLYGLOT_WINDOW_WRAPPERS.has(kind) ? (k === 'this' && windowed) :
+                                               false;
+      const err = walk(
+          v, childWindowed, childStruct && k === 'args',
+          childCallArg && (k === 'this' || k === 'args'));
+      if (err) return err;
+    }
+    return undefined;
+  };
+  return walk(expr, false, false, false);
+}
+
+/**
+ * Validates `text`, a non-blank OSSIE_SQL_2026 `sql` expression:
+ * - Parses with kcmd's `parseOssie` (with 0.3.0 syntax enabled). When parsed,
+ *   refuses `INTERVAL` arithmetic, `METRIC(...)`, unwindowed window functions,
+ *   and (on fields) `AGG(...)` or unwindowed aggregate functions.
+ * - When `parseOssie` cannot read `text`, verifies the full expression with
+ *   polyglot's generic SQL parser against Apache Ossie's portable rules and
+ *   banned calls: valid SQL returns a warning so tree-based checks skip it,
+ *   and invalid or forbidden SQL returns an error.
+ */
+export function validateOssieSql(
+    text: string, opts: {isField?: boolean} = {}): OssieSqlCheck {
+  const parsed = parseOssie(text, true);
+  if ('tree' in parsed) {
+    for (const node of ossieNodes(parsed.tree)) {
+      if (node.kind === 'additive' && (node.op === '+' || node.op === '-') &&
+          node.left.kind === 'reference' && node.left.parts.length === 1 &&
+          !node.left.parts[0].quoted &&
+          node.left.parts[0].name.toUpperCase() === 'INTERVAL') {
+        return {error: 'INTERVAL is not part of OSSIE_SQL_2026'};
+      }
+      if (node.kind !== 'functionCall') continue;
+      const err = bannedOssieCallError(
+          node.name.name.toUpperCase(), !!node.over, opts.isField);
+      if (err) return {error: err};
+    }
+    return {ok: true, tree: parsed.tree};
+  }
+  if (parsed.error.message.includes('levels of nesting')) {
+    return {error: parsed.error.message};
+  }
+  const err = polyglotOssieFallbackError(
+      text, parsed.error.message, opts.isField);
+  if (err) return {error: err};
+  return {
+    warning: "uses SQL syntax that kcmd's Ossie parser cannot read yet; " +
+        'checks that need a parse tree will skip it',
+  };
 }
