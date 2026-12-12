@@ -8,7 +8,7 @@ import {checkProfileFileName, ProfileFileError, profileNameError, profileParseEr
 import {checkCatalogAspects} from './deploy_knowledge_catalog';
 import {deploymentTargetError, targetProblem} from './deployment_target';
 import {ALLOWED_DIALECTS, isFieldBound, isOssie03Version, normalizeDataType, OSSIE_0_3_VERSION, ossie03Enabled, OSSIE_SQL, ProfileSpec, SemanticModel, SqlDialect} from './ir';
-import {article, bareNameParts, bareNameSegments, ConstructPlacement, dialectLookupKey, dottedPartProblem, entitiesWord, entityWord, fillForm, FLAVOR_PLACEMENT, flavorOf, FormatVersion, fromDocument, GOOGLE_VENDOR, googleVersionOf, hasGoogleBlock, hasUnquotedWhitespace, isAcceptedSource, isGoogleCloudForm, isGoogleVendor, isImportVersion, isRecord, keepsBlockProfiles, loadModels, metricTableEntities, modelAiContexts, NO_SPACE, noSqlReason, oldSourceForm, parseSource, rootModelVersion, SemanticModelError, TABLE_FORMS, THIRD_PARTY_SOURCE, writtenVersion} from './loader';
+import {article, bareNameParts, bareNameSegments, ConstructPlacement, dialectLookupKey, dottedPartProblem, entitiesWord, entityWord, extensionsKey, fillForm, FLAVOR_PLACEMENT, flavorOf, FormatVersion, fromDocument, GOOGLE_VENDOR, googleVersionOf, hasGoogleBlock, hasUnquotedWhitespace, isAcceptedSource, isGoogleCloudForm, isGoogleVendor, isImportVersion, isRecord, keepsBlockProfiles, loadModels, metricTableEntities, modelAiContexts, NO_SPACE, noSqlReason, oldSourceForm, parseSource, rootModelVersion, SemanticModelError, TABLE_FORMS, THIRD_PARTY_SOURCE, writtenVersion} from './loader';
 import {lowerAscii, MAX_ENTRY_DESCRIPTION, NameKind, nameProblem} from './names';
 import {SerializedFile} from './osi_converter';
 import {sentence} from './parameters';
@@ -419,14 +419,13 @@ function asRecords(v: unknown): Record<string, any>[] {
 }
 
 /**
- * Returns true if any node in `doc` carries a `GOOGLE` `custom_extensions`
- * block.
+ * Returns true if any node in `doc` carries a `GOOGLE` extension block.
  */
 function documentHasGoogleBlock(doc: Record<string, any>): boolean {
-  const models = isRecord(doc) && typeof doc.version === 'string' &&
-          isOssie03Version(doc.version) ?
-      [doc] :
-      asRecords(doc.semantic_model);
+  const ossie03 = isRecord(doc) && typeof doc.version === 'string' &&
+      isOssie03Version(doc.version);
+  const models = ossie03 ? [doc] : asRecords(doc.semantic_model);
+  const key = ossie03 ? 'nonportable_extensions' : 'custom_extensions';
   for (const m of models) {
     const nodes = [
       m,
@@ -437,7 +436,7 @@ function documentHasGoogleBlock(doc: Record<string, any>): boolean {
       ...asRecords(m.datasets).flatMap(ds => asRecords(ds.fields)),
       ...asRecords(m.entities).flatMap(ds => asRecords(ds.fields)),
     ];
-    if (nodes.some(n => hasGoogleBlock(asRecords(n.custom_extensions)))) {
+    if (nodes.some(n => hasGoogleBlock(asRecords(n[key])))) {
       return true;
     }
   }
@@ -1185,7 +1184,9 @@ function convertRootModel(
   // Each moved metric is anchored on its dataset, after its extension blocks
   // are converted.
   for (const {metric, dataset} of moved) {
-    if (!unanchored.has(metric)) putGoogleBlock(metric, {entity: dataset});
+    if (!unanchored.has(metric)) {
+      putGoogleBlock(metric, {entity: dataset}, doc.inputVersion);
+    }
   }
 
   convertTextNames(doc, moved);
@@ -1412,7 +1413,8 @@ function parseImportDocument(
   // `GOOGLE` block, or a Google-flavor model converting to vanilla.
   const strict = !!opts.strict;
   if (!strict && documentHasGoogleBlock(parsedDoc as Record<string, any>)) {
-    return `Document contains a '${GOOGLE_VENDOR}' custom_extensions block ` +
+    return `Document contains a '${GOOGLE_VENDOR}' ${
+        extensionsKey((parsedDoc as Record<string, any>).version)} block ` +
         `(written for kcmd); use '--input first-party' to convert a ` +
         `first-party model.`;
   }
@@ -1491,14 +1493,23 @@ function parseProfileName(fileName: string): string {
 }
 
 /**
- * Extracts and parses all valid JSON object payloads from `GOOGLE`
- * `custom_extensions` blocks on `exts`, leaving malformed JSON to be reported
- * by `fromDocument`.
+ * Returns the data of each `GOOGLE` block among `exts`, the extension blocks
+ * of an object in a model of `version` (see extensionsKey), in the form that
+ * version takes: a mapping in a 0.3.0 model, and the parsed JSON object from
+ * string data in a 0.2.0.dev0 model. Data of any other form, malformed JSON
+ * included, is left for `fromDocument` to report.
  */
-function parseGoogleBlocks(exts: unknown): Array<Record<string, unknown>> {
+function parseGoogleBlocks(
+    exts: unknown, version: FormatVersion): Array<Record<string, unknown>> {
   const blocks: Array<Record<string, unknown>> = [];
+  const mapping = isOssie03Version(version);
   for (const b of asRecords(exts)) {
-    if (!isGoogleVendor(b.vendor_name) || typeof b.data !== 'string') continue;
+    if (!isGoogleVendor(b.vendor_name)) continue;
+    if (mapping) {
+      if (isRecord(b.data)) blocks.push(b.data);
+      continue;
+    }
+    if (typeof b.data !== 'string') continue;
     try {
       const parsed: unknown = JSON.parse(b.data);
       if (isRecord(parsed)) blocks.push(parsed);
@@ -1560,7 +1571,8 @@ function validateInputDocument(doc: ImportDocument): void {
   const modelScope = typeof doc.model.name === 'string' ?
       `model '${doc.model.name}'` :
       'model';
-  const googleBlocks = parseGoogleBlocks(doc.model.custom_extensions);
+  const googleBlocks = parseGoogleBlocks(
+      doc.model[extensionsKey(doc.inputVersion)], doc.inputVersion);
   validateObjectNames(doc, googleBlocks, modelScope);
 }
 
@@ -1914,8 +1926,12 @@ function relabelVendorDialects(
 function metricEntities(
     mt: Record<string, any>, doc: ImportDocument): Array<Record<string, any>> {
   const anchor =
-      [mt.entity, ...parseGoogleBlocks(mt.custom_extensions).map(b => b.entity)]
-          .find((a): a is string => typeof a === 'string');
+      [
+        mt.entity,
+        ...parseGoogleBlocks(
+               mt[extensionsKey(doc.inputVersion)], doc.inputVersion)
+            .map(b => b.entity),
+      ].find((a): a is string => typeof a === 'string');
   const rawDialects = isOssie03Version(doc.inputVersion) ?
       mt.expression?.nonportable_dialects :
       mt.expression?.dialects;
@@ -1956,9 +1972,9 @@ function unanchoredMetricProblem(
     impliedDialect?: string|null, translatesLater = false,
     version?: FormatVersion): string|undefined {
   // 1. Skip metrics that already declare an `entity` anchor natively or inside
-  // a `GOOGLE` `custom_extensions` block.
+  // a `GOOGLE` extension block.
   if (mt.entity !== undefined ||
-      hasGoogleBlock(asRecords(mt.custom_extensions))) {
+      hasGoogleBlock(asRecords(mt[extensionsKey(version)]))) {
     return undefined;
   }
 
@@ -2228,9 +2244,9 @@ function keepsMetric(
   if (problem) {
     const vanilla = flavorOf(version) === 'ossie';
     const anchor = vanilla ?
-        `'entity' in a ${GOOGLE_VENDOR} custom_extensions block on the ` +
-            `metric (or use version '${googleVersionOf(version)}' and set ` +
-            `'entity' on the metric)` :
+        `'entity' in a ${GOOGLE_VENDOR} ${extensionsKey(version)} block on ` +
+            `the metric (or use version '${googleVersionOf(version)}' and ` +
+            `set 'entity' on the metric)` :
         `'entity' on the metric`;
     const how =
         vanilla ? `with ${anchor}` : `with an 'entity' anchor`;
@@ -2379,7 +2395,9 @@ async function repairDocument(
   for (const r of doc.relationships) {
     const rLabel = `relationship '${r.name}'`;
     truncateDescription(r, rLabel, doc);
-    for (const b of parseGoogleBlocks(r.custom_extensions)) {
+    const blocks =
+        parseGoogleBlocks(r[extensionsKey(doc.inputVersion)], doc.inputVersion);
+    for (const b of blocks) {
       truncateDescription(b, rLabel, doc);
     }
   }
@@ -2486,16 +2504,16 @@ function adaptToOssieVersion(doc: ImportDocument): void {
   // A conversion from Google has moved them already (`moveConstructs`).
   for (const r of doc.relationships) {
     if (typeof r.description !== 'string') continue;
-    putGoogleBlock(r, {description: r.description});
+    putGoogleBlock(r, {description: r.description}, doc.targetVersion);
     delete r.description;
     doc.modified = true;
     // In strict mode nothing is written, so the author edits the input.
     doc.repair(
         `relationship '${r.name}': moved 'description' into a ` +
-            `${GOOGLE_VENDOR} custom_extensions block for ` +
+            `${GOOGLE_VENDOR} ${extensionsKey(doc.targetVersion)} block for ` +
             `'${doc.targetVersion}'.`,
         `relationship '${r.name}': move 'description' into a ` +
-            `${GOOGLE_VENDOR} custom_extensions block for ` +
+            `${GOOGLE_VENDOR} ${extensionsKey(doc.inputVersion)} block for ` +
             `'${doc.inputVersion}'.`);
   }
 }
@@ -2525,18 +2543,21 @@ function setAfter(
 }
 
 /**
- * Removes the `GOOGLE` blocks from `obj.custom_extensions`, and the list when
- * no block is left in it, and returns the values the blocks carry.
+ * Removes the `GOOGLE` blocks from `obj`'s extension block list, and the list
+ * when no block is left in it, and returns the values the blocks carry, read
+ * as a model of `version` writes them (see parseGoogleBlocks).
  */
-function takeGoogleBlocks(obj: Record<string, any>): Record<string, unknown> {
-  const values = Object.assign({}, ...parseGoogleBlocks(obj.custom_extensions));
-  if (!hasGoogleBlock(asRecords(obj.custom_extensions))) return values;
-  const kept = obj.custom_extensions.filter(
+function takeGoogleBlocks(
+    obj: Record<string, any>, version: FormatVersion): Record<string, unknown> {
+  const key = extensionsKey(version);
+  const values = Object.assign({}, ...parseGoogleBlocks(obj[key], version));
+  if (!hasGoogleBlock(asRecords(obj[key]))) return values;
+  const kept = obj[key].filter(
       (b: unknown) => !isRecord(b) || !isGoogleVendor(b.vendor_name));
   if (kept.length) {
-    obj.custom_extensions = kept;
+    obj[key] = kept;
   } else {
-    delete obj.custom_extensions;
+    delete obj[key];
   }
   return values;
 }
@@ -2548,13 +2569,18 @@ function isEmpty(value: unknown): boolean {
        Object.keys(value).length === 0);
 }
 
-/** Appends a `GOOGLE` block that carries `values` to `obj.custom_extensions`. */
+/** Appends a `GOOGLE` block that carries `values` to `obj`'s extension blocks. */
 function putGoogleBlock(
-    obj: Record<string, any>, values: Record<string, unknown>): void {
+    obj: Record<string, any>, values: Record<string, unknown>,
+    version: FormatVersion): void {
   if (Object.keys(values).length === 0) return;
-  obj.custom_extensions = [
-    ...(Array.isArray(obj.custom_extensions) ? obj.custom_extensions : []),
-    {vendor_name: GOOGLE_VENDOR, data: JSON.stringify(values)},
+  const key = extensionsKey(version);
+  obj[key] = [
+    ...(Array.isArray(obj[key]) ? obj[key] : []),
+    {
+      vendor_name: GOOGLE_VENDOR,
+      data: isOssie03Version(version) ? values : JSON.stringify(values),
+    },
   ];
 }
 
@@ -2580,7 +2606,7 @@ function moveConstructs(
         Record<string, ConstructPlacement>;
     const was = placement(doc.inputVersion);
     for (const obj of objects) {
-      const block = takeGoogleBlocks(obj);
+      const block = takeGoogleBlocks(obj, doc.inputVersion);
       const moved: Record<string, unknown> = {};
       for (const [key, place] of Object.entries(placement(doc.targetVersion))) {
         // A key the input's flavor has no place for stays as written.
@@ -2608,7 +2634,7 @@ function moveConstructs(
           moved[key] = value;
         }
       }
-      putGoogleBlock(obj, moved);
+      putGoogleBlock(obj, moved, doc.targetVersion);
     }
   }
   return files;
@@ -2678,8 +2704,8 @@ async function transpileDocument(
     }
     // A profile in a GOOGLE block is JSON text, so a block whose profiles
     // gained an entry is written back as JSON in the block's own layout.
-    for (const block of asRecords(doc.model.custom_extensions)) {
-      const data = parseGoogleBlocks([block])[0];
+    for (const block of asRecords(doc.model[extensionsKey(doc.inputVersion)])) {
+      const data = parseGoogleBlocks([block], doc.inputVersion)[0];
       let changed = false;
       for (const p of asRecords(data?.profiles)) {
         changed = syncProfile(p, profile(p.name)) || changed;

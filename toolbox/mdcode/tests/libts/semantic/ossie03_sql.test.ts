@@ -939,11 +939,11 @@ describe('0.3.0 key uniqueness and non-empty rules', () => {
       primary_key: ['id'],
       fields: [{name: 'id', expression: {sql: 'o_id'}}],
     }],
-    custom_extensions: [{
+    nonportable_extensions: [{
       vendor_name: 'GOOGLE',
-      data: JSON.stringify({
+      data: {
         profiles: [{name: 'prod', entities: [{name: 'orders', source: BQ_TABLE, ...patch}]}],
-      }),
+      },
     }],
   });
   const profileFile = (keys: string) =>

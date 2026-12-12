@@ -1965,6 +1965,51 @@ semantic_model:
          });
   }
 
+  // With the 0.3 flag on, pull writes stored extension blocks as 0.3.0
+  // mapping blocks and drops blocks a 0.3.0 file cannot hold.
+  const withBlocks = (...blocks: string[]) => VANILLA.replace(
+      '    ai_context: Answer in dollars.\n',
+      `    ai_context: Answer in dollars.\n    custom_extensions:\n${
+          blocks.map(b => `      - ${b}\n`).join('')}`);
+  const pushed03 = async (files: Record<string, string>) => {
+    const {entries} = await pushed(files);
+    const aspect = (type: string) => Object.values(
+        [...entries.values()].find(e => entryIdOf(e.name) === 'commerce')!.aspects!)
+        .find(a => a.aspectType!.endsWith(`/${type}`));
+    aspect('semantic-model')!.data!.specVersion = '0.3.0.dev0';
+    return () => aspect('semantic-extensions')?.data?.customExtensions;
+  };
+  test('with the 0.3 flag on, writes a stored vendor block as a mapping and warns with push refusal',
+       async () => {
+         await pushed03({'commerce.yaml': withBlocks(`{vendor_name: DBT, data: '{"a": 1}'}`)});
+         expect(await withOssie03('1', () => pull({}))).toBe(0);
+         const text = fs.readFileSync(local('commerce.yaml'), 'utf8');
+         expect(text).toContain(
+             'nonportable_extensions:\n  - vendor_name: DBT\n    data:\n      a: 1\n');
+         expect(messages(console.warn)).toContain(
+             "Warning: push refuses catalog/EntryGroups/commerce_eg/commerce.yaml as pull " +
+             "writes it: model 'commerce' (commerce) has a 'DBT' block in " +
+             "'nonportable_extensions'; Knowledge Catalog does not store the vendor data of a " +
+             '0.3.0 model yet, so remove the block to push the model.');
+       });
+
+  test('with the 0.3 flag on, drops unserializable stored blocks and next push removes them',
+       async () => {
+         const blocks = await pushed03({'commerce.yaml': withBlocks(
+             "{vendor_name: LOOKER, data: 'not json'}", "{vendor_name: '', data: '{}'}")});
+         expect(blocks()).toHaveLength(2);
+         expect(await withOssie03('1', () => pull({}))).toBe(0);
+         const removes = 'and the next push removes it from Knowledge Catalog';
+         expect(messages(console.warn)).toContain(
+             "model 'commerce': the data of its 'LOOKER' extension block is not a mapping that " +
+             `a '0.3.0.dev0' document holds, so the block is not serialized, ${removes}`);
+         expect(messages(console.warn)).toContain(
+             "model 'commerce': its extension block with an empty vendor name is not " +
+             `serialized, since a '0.3.0.dev0' document needs one, ${removes}`);
+         expect(await withOssie03('1', () => push({deployment: false}))).toBe(0);
+         expect(blocks()).toBeUndefined();
+       });
+
   // Pull and push stop and write nothing on a model the catalog holds in a
   // version this kcmd does not support, and so do their dry runs. Push stops
   // before the line that starts the publish. With --skip-source-check, a
