@@ -2655,12 +2655,13 @@ function convertModel(
   let concepts: Map<string, DeclaredConcept>;
   let inheritanceResolved = true;
   try {
-    concepts =
-        declaredConceptFields({name: m.name, entities, relationships, metrics});
+    concepts = declaredConceptFields(
+        {name: m.name, version, entities, relationships, metrics});
   } catch {
     inheritanceResolved = false;
     concepts = declaredConceptFields({
       name: m.name,
+      version,
       entities: entities.map(e => ({...e, extends: undefined})),
       relationships,
       metrics,
