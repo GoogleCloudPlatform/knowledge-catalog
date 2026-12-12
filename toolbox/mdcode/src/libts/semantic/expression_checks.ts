@@ -1,11 +1,11 @@
 // Push's checks of the SQL of each field and metric.
 
-import {Entity, expressionForDialect, Field, Metric, SemanticModel} from './ir';
-import {entitiesWord, entityWord, flavorOf, googleVersionOf, inheritedNoSqlProblems, messageVersion, noSqlProblemOf, noSqlReason, writtenSource} from './loader';
-import {declaredName, fieldCaseErrors, NameLookup, qualifierCaseError} from './names';
+import {Entity, expressionForDialect, Field, isOssie03Version, Metric, OSSIE_SQL, SemanticModel} from './ir';
+import {entitiesWord, entityWord, expressionFormFor, flavorOf, googleVersionOf, inheritedNoSqlProblems, messageVersion, noSqlProblemOf, noSqlReason, writtenSource} from './loader';
+import {declaredName, fieldCaseErrors, NameLookup, qualifierCaseError, QuotedMatch} from './names';
 import {declaredConceptFields, declaredFieldNames, EntityFieldNames, resolveInheritance} from './resolve_inheritance';
-import {boundDeclaration, DialectLoad, expressionSources, fieldsOnTables, firstEntityPerDatabase, noTextFor, possibleDialects, sourcesDialect, textsFor} from './resolve_profiles';
-import {columnsForSource, columnsWithoutDialect, entitiesReached, fieldsNamed, fieldsReadOn, holdsSubquery, measureEntities, selfReferenceMessage} from './sql_expr_utils';
+import {boundDeclaration, DialectLoad, expressionSources, fieldsOnTables, firstEntityPerDatabase, noTextFor, possibleDialects, sourcesDialect, textsFor, textsOrSql} from './resolve_profiles';
+import {columnsForSource, columnsWithoutDialect, entitiesReached, entryQuotedMatch, fieldsNamed, fieldsReadOn, holdsSubquery, measureEntities, selfReferenceMessage} from './sql_expr_utils';
 import {hashStartsComment} from './sql_identifiers';
 import {SqlColumn} from './sql_parser';
 
@@ -188,8 +188,12 @@ export function expressionProblems(
       const item = {entity: entity.name, field: field.name};
       // A text with no SQL has nothing to read, so it gets no warning.
       const sources = expressionSources(field).filter(
-          s => noSqlReason(s.text, s.dialect, entity.name) === undefined);
-      const allColumns: SqlColumn[] = [];
+          s => noSqlReason(
+                   s.text, s.dialect,
+                   s.dialect === OSSIE_SQL ? undefined : entity.name,
+                   entryQuotedMatch(model.version, s.dialect)) === undefined);
+      const entryColumns:
+          Array<{columns: readonly SqlColumn[]; quotedMatch: QuotedMatch}> = [];
       const unreadDialects: string[] = [];
       const queried: string[] = [];
       for (const {text, dialect} of sources) {
@@ -202,7 +206,8 @@ export function expressionProblems(
           unreadDialects.push(dialect);
           continue;
         }
-        allColumns.push(...columns);
+        entryColumns.push(
+            {columns, quotedMatch: entryQuotedMatch(model.version, dialect)});
       }
       addUnreadableWarning(
           `field '${entity.name}.${field.name}'`, sources.length,
@@ -213,14 +218,16 @@ export function expressionProblems(
                 document})`, queried, word) + '.'});
       }
       for (const other of others) {
-        const refs =
-            fieldsReadOn(allColumns, other, fieldsByEntity.get(other)?.names);
-        if (refs.length) {
+        const otherFields = fieldsByEntity.get(other)?.names;
+        const firstRef = entryColumns
+            .flatMap(({columns, quotedMatch}) =>
+                fieldsReadOn(columns, other, otherFields, quotedMatch))[0];
+        if (firstRef !== undefined) {
           errors.push({item, problem:
               `field '${entity.name}.${field.name}' in model '${
                   model.name}' (${document}) references ${word} '${
                   other}' ('${other}.${
-                  refs[0]}'); a field expression may only reference its ` +
+                  firstRef}'); a field expression may only reference its ` +
               `own ${word} '${
                   entity.name}' or unqualified columns of its backing ` +
               `table.`});
@@ -228,19 +235,35 @@ export function expressionProblems(
       }
       const where = `field '${entity.name}.${field.name}' in model '${
           model.name}' (${document})`;
-      errors.push(...[...new Set(allColumns.flatMap(
-          c => qualifierCaseError(where, c, entityLookup, word) ?? []))]
+      errors.push(...[...new Set(entryColumns.flatMap(
+          ({columns, quotedMatch}) => columns.flatMap(
+              c => qualifierCaseError(where, c, entityLookup, word, quotedMatch) ??
+                  [])))]
           .map(problem => ({item, problem})));
       if (!fieldsPruned) {
-        for (const ref of fieldsReadOn(allColumns, entity.name, knownFields)) {
-          if (knownFields.has(ref)) continue;
-          const cased = fieldCaseErrors(
-              where, allColumns, entity.name, ref, knownFields);
-          errors.push(
-              ...(cased.length ? cased : [
-                   `${where} references '${entity.name}.${ref}', which is ` +
-                   `not a declared or inherited field of '${entity.name}'.`
-                 ]).map(problem => ({item, problem})));
+        const reportedRefs = new Set<string>();
+        for (const {columns, quotedMatch} of entryColumns) {
+          for (const ref of fieldsReadOn(
+                   columns, entity.name, knownFields, quotedMatch)) {
+            if (reportedRefs.has(ref)) continue;
+            const unmatched = columns.some(
+                c => c.name === ref && c.qualifier !== undefined &&
+                    declaredName(
+                        c.qualifier, c.quotedQualifier, [entity.name],
+                        quotedMatch) !== undefined &&
+                    declaredName(
+                        c.name, c.quotedName, knownFields, quotedMatch) ===
+                        undefined);
+            if (!unmatched) continue;
+            reportedRefs.add(ref);
+            const cased = fieldCaseErrors(
+                where, columns, entity.name, ref, knownFields, quotedMatch);
+            errors.push(
+                ...(cased.length ? cased : [
+                     `${where} references '${entity.name}.${ref}', which is ` +
+                     `not a declared or inherited field of '${entity.name}'.`
+                   ]).map(problem => ({item, problem})));
+          }
         }
       }
     }
@@ -277,14 +300,15 @@ export function expressionProblems(
     // field.
     const metricsRead = new Set<string>();
     const readsMetric =
-        (written: string, quoted: boolean|undefined, on?: string) => {
-      const name = declaredName(written, quoted, metricNames);
+        (written: string, quoted: boolean|undefined, on?: string,
+         quotedMatch: QuotedMatch = 'exact') => {
+      const name = declaredName(written, quoted, metricNames, quotedMatch);
       if (name === undefined || name === metric.name) return false;
       if (on === undefined ?
               anchor !== undefined &&
                   declaredName(
                       written, quoted,
-                      fieldsByEntity.get(anchor)?.names ?? []) !==
+                      fieldsByEntity.get(anchor)?.names ?? [], quotedMatch) !==
                       undefined :
               entityOfMetric.get(name) !== on) {
         return false;
@@ -304,6 +328,8 @@ export function expressionProblems(
     const readable =
         sources.filter(s => noSqlReason(s.text, s.dialect) === undefined);
     const allColumns: SqlColumn[] = [];
+    const entryColumns:
+        Array<{columns: readonly SqlColumn[]; quotedMatch: QuotedMatch}> = [];
     const unreadDialects: string[] = [];
     const queried: string[] = [];
     // Whether the read left a name out of a text.
@@ -320,6 +346,8 @@ export function expressionProblems(
         continue;
       }
       partial ||= skipped;
+      entryColumns.push(
+          {columns, quotedMatch: entryQuotedMatch(model.version, dialect)});
       allColumns.push(...columns);
     }
     addUnreadableWarning(
@@ -330,7 +358,12 @@ export function expressionProblems(
           queried, word, true) + '.'});
     }
 
-    const reached = entitiesReached(allColumns, entityLookup);
+    const reached: string[] = [];
+    for (const {columns, quotedMatch} of entryColumns) {
+      for (const e of entitiesReached(columns, entityLookup, quotedMatch)) {
+        if (!reached.includes(e)) reached.push(e);
+      }
+    }
 
     const collision = metricFieldCollisionError(
         metric, anchor, fieldsByEntity, model, document);
@@ -381,28 +414,34 @@ export function expressionProblems(
     if (!fieldsPruned) {
       for (const entityName of reached) {
         const knownFields = fieldsByEntity.get(entityName)!.names;
-        for (const ref of fieldsReadOn(allColumns, entityName, knownFields)) {
-          if (knownFields.has(ref)) continue;
+        const reportedRefs = new Set<string>();
+        const entries = entryColumns.flatMap(({columns, quotedMatch}) =>
+            fieldsReadOn(columns, entityName, knownFields, quotedMatch)
+                .map(ref => ({ref, columns, quotedMatch})));
+        for (const {ref, columns, quotedMatch} of entries) {
+          if (reportedRefs.has(ref)) continue;
           // Each way the text quotes the name where it names no field. A
           // metric's name quoted in another case reads no metric, so each way
           // is read on its own.
           const quotings = new Set(
-              allColumns
+              columns
                   .filter(
                       c => c.name === ref && c.qualifier !== undefined &&
                           declaredName(
-                              c.qualifier, c.quotedQualifier, [entityName]) !==
-                              undefined &&
-                          declaredName(c.name, c.quotedName, knownFields) ===
-                              undefined)
+                              c.qualifier, c.quotedQualifier, [entityName],
+                              quotedMatch) !== undefined &&
+                          declaredName(c.name, c.quotedName, knownFields,
+                                       quotedMatch) === undefined)
                   .map(c => c.quotedName));
-          const readsNoMetric =
-              [...quotings].filter(q => !readsMetric(ref, q, entityName));
+          if (!quotings.size) continue;
+          const readsNoMetric = [...quotings].filter(
+              q => !readsMetric(ref, q, entityName, quotedMatch));
           if (readsNoMetric.length) {
+            reportedRefs.add(ref);
             const where = `metric '${metric.name}' in model '${
                 model.name}' (${document})`;
             const cased = fieldCaseErrors(
-                where, allColumns, entityName, ref, knownFields);
+                where, columns, entityName, ref, knownFields, quotedMatch);
             errors.push(
                 ...(cased.length ? cased : [
                      `${where}: expression references '${entityName}.${
@@ -418,11 +457,13 @@ export function expressionProblems(
     // Each message given. A column gets a message unless one with the same
     // text is given, as a field's columns do.
     const said = new Set<string>();
-    for (const col of allColumns) {
+    const tagged = entryColumns.flatMap(
+        ({columns, quotedMatch}) => columns.map(col => ({col, quotedMatch})));
+    for (const {col, quotedMatch} of tagged) {
       if (col.qualifier !== undefined &&
-          (declaredName(col.qualifier, col.quotedQualifier, entityLookup) !==
-               undefined ||
-           col.qualifier === anchor)) {
+          (declaredName(col.qualifier, col.quotedQualifier, entityLookup,
+                        quotedMatch) !== undefined ||
+           (!fieldsByEntity.has(anchor ?? '') && col.qualifier === anchor))) {
         continue;
       }
       const token = col.qualifier !== undefined ?
@@ -431,11 +472,11 @@ export function expressionProblems(
       const where =
           `metric '${metric.name}' in model '${model.name}' (${document})`;
       const problem = col.qualifier === undefined ?
-          (readsMetric(col.name, col.quotedName) ?
+          (readsMetric(col.name, col.quotedName, undefined, quotedMatch) ?
                undefined :
                `${where}: '${token}' must be written as '${word}.field'; ` +
                    `a metric reads fields, never columns.`) :
-          qualifierCaseError(where, col, entityLookup, word) ??
+          qualifierCaseError(where, col, entityLookup, word, quotedMatch) ??
               `${where}: '${token}' has qualifier '${col.qualifier}', which ` +
                   `is not a declared ${word} in model '${model.name}'; ` +
                   `write '${word}.field' starting with a declared ${word}.`;
@@ -469,11 +510,12 @@ export function queryProblem(
 // edge property, read on its relationship.
 function fieldNoSqlProblems(
     model: SemanticModel, document: string): ExpressionProblem[] {
+  const form = expressionFormFor(model.version);
   const where = `in model '${model.name}' (${document})`;
   const errors: ExpressionProblem[] = [];
   for (const e of model.entities ?? []) {
     for (const f of e.fields ?? []) {
-      const problem = noSqlProblemOf(f, e.name);
+      const problem = noSqlProblemOf(f, e.name, form);
       if (problem) {
         errors.push({item: {entity: e.name, field: f.name}, problem:
             `field '${e.name}.${f.name}' ${where}: ${problem}; write the ` +
@@ -485,7 +527,8 @@ function fieldNoSqlProblems(
     const concepts = ifResolvable(() => declaredConceptFields(model));
     const inherited = concepts ?
         inheritedNoSqlProblems(
-            model.entities ?? [], concepts, noSqlProblemOf,
+            model.entities ?? [], concepts,
+            (f, entity) => noSqlProblemOf(f, entity, form),
             entityWord(model)) :
         [];
     for (const problem of inherited) {
@@ -495,7 +538,7 @@ function fieldNoSqlProblems(
   }
   for (const rel of model.relationships ?? []) {
     for (const f of rel.association?.fields ?? []) {
-      const problem = noSqlProblemOf(f, rel.name);
+      const problem = noSqlProblemOf(f, rel.name, form);
       if (problem) {
         errors.push({problem:
             `relationship '${rel.name}' field '${f.name}' ${where}: ${
@@ -542,7 +585,7 @@ export function selfReferences(
     if (e.abstract) continue;
     const resolved = resolvedByName.get(e.name) ?? e;
     for (const {cycle, dialect} of selfReferenceCycles(
-             resolved, impliedDialect)) {
+             resolved, impliedDialect, model.version)) {
       const owners = cycle.map(
           n => boundDeclaration(model, e.name, n) ??
               {owner: e.name, field: resolved.fields.find(f => f.name === n)!});
@@ -588,30 +631,36 @@ export function selfReferences(
 // graph renders them (see resolve_inheritance.localizeInheritedField), so a
 // field can reach itself through one it inherits.
 function selfReferenceCycles(
-    entity: Entity, impliedDialect: string|null|undefined):
+    entity: Entity, impliedDialect: string|null|undefined,
+    version?: string):
     Array<{cycle: string[]; dialect: string}> {
   // A field the entity excludes is left off its table.
   const fields = (entity.fields ?? [])
                      .filter(f => !entity.excludedFields?.includes(f.name));
   const names = new NameLookup(fields.map(f => f.name));
-  // The dialects read, each on its own: those of the texts textsFor gives.
+  // The dialects read, each on its own: those of the texts textsOrSql gives.
   const dialects = new Set(
-      fields.flatMap(f => textsFor(f, impliedDialect).map(t => t.dialect)));
+      fields.flatMap(f => textsOrSql(f, impliedDialect).map(t => t.dialect)));
   const cycles: Array<{cycle: string[]; dialect: string}> = [];
   for (const dialect of dialects) {
     // The fields of `entity` each field names, in this dialect, read as the
     // graph generators read them (see graph_ddl.siblingsRead), so a qualifier
     // the parser reserves, such as `Date` in `Date.days`, names them too.
     const reads = new Map<string, string[]>();
+    const quotedMatch = entryQuotedMatch(version, dialect);
     for (const f of fields) {
       const text = textsFor(f, dialect)[0]?.text;
       if (text === undefined ||
-          noSqlReason(text, dialect, entity.name) !== undefined) {
+          noSqlReason(
+              text, dialect, dialect === OSSIE_SQL ? undefined : entity.name,
+              quotedMatch) !== undefined) {
         continue;
       }
       reads.set(
           f.name,
-          [...new Set(fieldsNamed(text, entity.name, names, dialect) ?? [])]);
+          [...new Set(
+              fieldsNamed(text, entity.name, names, dialect, quotedMatch) ??
+              [])]);
     }
     for (const f of fields) {
       const through = pathBack(f.name, reads);
@@ -660,7 +709,7 @@ function metricNoSqlError(
   if (!readable.length) {
     return `${where} has no SQL in 'expression'; write the metric's SQL.`;
   }
-  const problem = noSqlProblemOf(metric);
+  const problem = noSqlProblemOf(metric, undefined, expressionFormFor(model.version));
   return problem && `${where}: ${problem}; write the metric's SQL.`;
 }
 
@@ -749,15 +798,21 @@ export function placementProblems(
     // The text BigQuery runs: its `BIGQUERY` entry, else its `ANSI_SQL` one,
     // else `expression` for a metric held without a dialect list.
     const bqText = expressionForDialect(metric, 'BIGQUERY');
-    if (bqText === undefined && metric.importedExpression !== undefined) {
+    if (bqText === undefined &&
+        (metric.importedExpression !== undefined ||
+         (isOssie03Version(model.version) && metric.sql !== undefined))) {
+      const kind = metric.importedExpression !== undefined ?
+          (metric.importedDialect ?? 'vendor') :
+          'sql';
       problems.push({item, problem:
-          `${prefix} targets a BigQuery graph with only a '${
-              metric.importedDialect ?? 'vendor'}' expression; supply a ` +
-          `'BIGQUERY' or 'ANSI_SQL' expression${hint(metric)}.`});
+          `${prefix} targets a BigQuery graph with only a '${kind}' ` +
+          `expression; supply a 'BIGQUERY' or 'ANSI_SQL' expression${
+              hint(metric)}.`});
       continue;
     }
-    const placed =
-        measureEntities(bqText ?? '', entityNames, metric.entity);
+    const placed = measureEntities(
+        bqText ?? '', entityNames, metric.entity,
+        entryQuotedMatch(model.version, 'BIGQUERY'));
     if (placed.length > 1) {
       problems.push({item, problem:
           `${prefix} targets a BigQuery graph and its BigQuery SQL reads ` +

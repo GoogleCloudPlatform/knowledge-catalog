@@ -14,11 +14,21 @@
 // name as declaredName does.
 //
 
-import {Field, fieldBinding, OSSIE_SQL} from './ir';
-import {DeclaredNames, declaredName} from './names';
+import {Field, fieldBinding, isOssie03Version, OSSIE_SQL} from './ir';
+import {DeclaredNames, declaredName, QuotedMatch, upperAscii} from './names';
 import {OSSIE_RESERVED} from './ossie_parser';
 import {isSimpleIdentifier, quoteIfReserved} from './sql_identifiers';
 import {SqlColumn, sqlColumns, sqlExpressionTree, SqlToken, sqlTokens, withoutComments} from './sql_parser';
+
+/**
+ * How a quoted identifier matches a declared name in an expression entry of
+ * `dialect` inside a model of `version`.
+ */
+export function entryQuotedMatch(
+    version: string|undefined, dialect: string): QuotedMatch {
+  if (!isOssie03Version(version)) return 'exact';
+  return dialect === OSSIE_SQL ? 'upper' : 'anyCase';
+}
 
 // The dialect a graph generator reads `dialect` in: an ANSI_SQL text, or a
 // text with no dialect, is read as BigQuery.
@@ -40,7 +50,8 @@ function graphReading(dialect?: string): string {
 // text even so, every candidate written exactly as its name is taken as a
 // qualifier. Undefined when the engine cannot tokenize the text.
 function qualifiersIn(
-    expression: string, names: DeclaredNames, dialect: string):
+    expression: string, names: DeclaredNames, dialect: string,
+    quotedMatch: QuotedMatch = 'exact'):
     {tokens: SqlToken[]; at: Array<{i: number; name: string}>}|undefined {
   const tokens = sqlTokens(expression, dialect);
   if (!tokens) return undefined;
@@ -55,7 +66,7 @@ function qualifiersIn(
     }
     const quoted = t.token_type === 'QUOTED_IDENTIFIER';
     const name = (quoted || asWritten(t) === t.text) ?
-        declaredName(t.text, quoted, names) :
+        declaredName(t.text, quoted, names, quotedMatch) :
         undefined;
     if (name !== undefined) candidates.push({i, name});
   });
@@ -73,7 +84,9 @@ function qualifiersIn(
   const at = columns ?
       candidates.filter(
           (_, k) => columns.some(c => c.qualifier?.toLowerCase() === stem + k)) :
-      candidates.filter(({i, name}) => tokens[i].text === name);
+      candidates.filter(
+          ({i, name}) => quotedMatch === 'exact' ? tokens[i].text === name :
+                                                   true);
   return {tokens, at};
 }
 
@@ -92,8 +105,9 @@ export function unusedName(text: string, base: string): string {
 // generators read it. Returns `expression` itself when it writes no such
 // qualifier or the engine cannot tokenize it.
 export function withoutQualifier(
-    expression: string, qualifier: string, dialect?: string): string {
-  return spliced(expression, qualifier, graphReading(dialect), new Map());
+    expression: string, qualifier: string, dialect?: string,
+    quotedMatch: QuotedMatch = 'exact'): string {
+  return spliced(expression, qualifier, graphReading(dialect), new Map(), quotedMatch);
 }
 
 // `expression`, BigQuery SQL on `qualifier`'s table, as withoutQualifier gives
@@ -103,19 +117,21 @@ export function withoutQualifier(
 // graph_ddl.fieldSql).
 export function withSiblingsSpliced(
     expression: string, qualifier: string,
-    siblings: ReadonlyMap<string, string>): string {
-  return spliced(expression, qualifier, 'BIGQUERY', siblings);
+    siblings: ReadonlyMap<string, string>,
+    quotedMatch: QuotedMatch = 'exact'): string {
+  return spliced(expression, qualifier, 'BIGQUERY', siblings, quotedMatch);
 }
 
 // `expression`, read in `dialect`, without each `<qualifier>.` it writes
 // before a column (see qualifiersIn), and with each `<qualifier>.<column>`
 // whose column names a key of `replacements` replaced, whole, by the SQL that
-// key maps to. A column names a key bare in any letter case, or quoted in the
-// key's own case (see declaredName).
+// key maps to. A column names a key as `declaredName` matches it under
+// `quotedMatch`.
 function spliced(
     expression: string, qualifier: string, dialect: string,
-    replacements: ReadonlyMap<string, string>): string {
-  const read = qualifiersIn(expression, [qualifier], dialect);
+    replacements: ReadonlyMap<string, string>,
+    quotedMatch: QuotedMatch = 'exact'): string {
+  const read = qualifiersIn(expression, [qualifier], dialect, quotedMatch);
   if (!read?.at.length) return expression;
   const {tokens, at} = read;
   const chars = Array.from(expression);
@@ -127,7 +143,7 @@ function spliced(
     const column = tokens[i + 2];
     const field = column && declaredName(
         nameOf(column, chars), column.token_type === 'QUOTED_IDENTIFIER',
-        keys);
+        keys, quotedMatch);
     const replacement =
         field === undefined ? undefined : replacements.get(field);
     if (replacement !== undefined) {
@@ -151,15 +167,15 @@ function spliced(
 // when the engine cannot tokenize the text.
 export function fieldsNamed(
     expression: string, owner: string, fields: DeclaredNames,
-    dialect?: string): string[]|undefined {
-  const read = qualifiersIn(expression, [owner], graphReading(dialect));
+    dialect?: string, quotedMatch: QuotedMatch = 'exact'): string[]|undefined {
+  const read = qualifiersIn(expression, [owner], graphReading(dialect), quotedMatch);
   if (!read) return undefined;
   const chars = Array.from(expression);
   return read.at.flatMap(({i}) => {
     const column = read.tokens[i + 2];
     const field = column && declaredName(
         nameOf(column, chars), column.token_type === 'QUOTED_IDENTIFIER',
-        fields);
+        fields, quotedMatch);
     return field === undefined ? [] : [field];
   });
 }
@@ -210,8 +226,9 @@ function columnIn(name: string, dialect?: string): string {
 // reads it. Returns `expression` itself when it writes no such qualifier or
 // the engine cannot tokenize it.
 export function requalified(
-    expression: string, from: string, to: string, dialect?: string): string {
-  const read = qualifiersIn(expression, [from], graphReading(dialect));
+    expression: string, from: string, to: string, dialect?: string,
+    quotedMatch: QuotedMatch = 'exact'): string {
+  const read = qualifiersIn(expression, [from], graphReading(dialect), quotedMatch);
   if (!read?.at.length) return expression;
   const {tokens, at} = read;
   const chars = Array.from(expression);
@@ -219,11 +236,13 @@ export function requalified(
   let end = 0;
   for (const {i} of at) {
     const {start, end: after} = tokens[i].span;
-    // A quoted qualifier spells `from` exactly, inside its quotes. A bare one
-    // may spell it in another letter case.
+    // A quoted qualifier keeps its quotes; `tokens[i].text` holds its unquoted
+    // spelling (which may differ in case under 'anyCase'/'upper').
+    const replacement = quotedMatch === 'upper' ? upperAscii(to) : to;
     out += chars.slice(end, start).join('') +
         (tokens[i].token_type === 'QUOTED_IDENTIFIER' ?
-             chars.slice(start, after).join('').replace(from, () => to) :
+             chars.slice(start, after).join('').replace(
+                 tokens[i].text, () => replacement) :
              to);
     end = after;
   }
@@ -236,9 +255,13 @@ export function requalified(
 // `SUM(Date.days)`. The BigQuery generator reads a metric and its operands so
 // (see bigquery.ts placeMetric), and push's checks read them as it does.
 export function standInQualified(
-    expression: string, entity: string): {text: string; stand: string} {
+    expression: string, entity: string,
+    quotedMatch: QuotedMatch = 'exact'): {text: string; stand: string} {
   const stand = unusedName(expression, 'kcmd_entity');
-  return {text: requalified(expression, entity, stand), stand};
+  return {
+    text: requalified(expression, entity, stand, undefined, quotedMatch),
+    stand,
+  };
 }
 
 // The entities from `entityNames` whose qualifier a metric's BigQuery SQL
@@ -249,8 +272,8 @@ export function standInQualified(
 // several or none for (see validate.ts).
 export function measureEntities(
     expression: string, entityNames: DeclaredNames,
-    entity?: string): string[] {
-  const read = qualifiersIn(expression, entityNames, 'BIGQUERY');
+    entity?: string, quotedMatch: QuotedMatch = 'exact'): string[] {
+  const read = qualifiersIn(expression, entityNames, 'BIGQUERY', quotedMatch);
   const reached = [...new Set(read?.at.map(a => a.name) ?? [])];
   return reached.length || !entity ? reached : [entity];
 }
@@ -365,12 +388,13 @@ export function columnsWithoutDialect(
 // an entity bare in any letter case, or quoted in the entity's own case (see
 // declaredName).
 export function entitiesReached(
-    columns: ReadonlyArray<SqlColumn>, entityNames: DeclaredNames): string[] {
+    columns: ReadonlyArray<SqlColumn>, entityNames: DeclaredNames,
+    quotedMatch: QuotedMatch = 'exact'): string[] {
   const reached: string[] = [];
   for (const c of columns) {
     const entity = c.qualifier === undefined ?
         undefined :
-        declaredName(c.qualifier, c.quotedQualifier, entityNames);
+        declaredName(c.qualifier, c.quotedQualifier, entityNames, quotedMatch);
     if (entity !== undefined && !reached.includes(entity)) reached.push(entity);
   }
   return reached;
@@ -383,15 +407,17 @@ export function entitiesReached(
 // of them, and as written otherwise.
 export function fieldsReadOn(
     columns: ReadonlyArray<SqlColumn>, entityName: string,
-    fields: DeclaredNames = []): string[] {
+    fields: DeclaredNames = [],
+    quotedMatch: QuotedMatch = 'exact'): string[] {
   const read: string[] = [];
   for (const c of columns) {
     if (c.qualifier === undefined ||
-        declaredName(c.qualifier, c.quotedQualifier, [entityName]) ===
+        declaredName(c.qualifier, c.quotedQualifier, [entityName], quotedMatch) ===
             undefined) {
       continue;
     }
-    const field = declaredName(c.name, c.quotedName, fields) ?? c.name;
+    const field =
+        declaredName(c.name, c.quotedName, fields, quotedMatch) ?? c.name;
     if (!read.includes(field)) read.push(field);
   }
   return read;
