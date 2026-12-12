@@ -987,13 +987,13 @@ function polyglotOssieFallbackError(
            matchingOpenParen(tokens, i - 1) > 0 &&
            ['TIME', 'TIMESTAMP'].includes(
                tokens[matchingOpenParen(tokens, i - 1) - 1].token_type));
-      if (afterTime &&
-          (next?.token_type === 'R_PAREN' ||
-           (next && isUnquotedWord(next) && next.text.toUpperCase() === 'TIME' &&
-            (!tokens[i + 2] || !isUnquotedWord(tokens[i + 2]) ||
-             tokens[i + 2].text.toUpperCase() !== 'ZONE')))) {
-        return parseError;
-      }
+      const wordAt = (idx: number, w: string) =>
+          Boolean(tokens[idx] && isUnquotedWord(tokens[idx]) &&
+                  tokens[idx].text.toUpperCase() === w);
+      const validTz = (wordAt(i + 1, 'TIME') && wordAt(i + 2, 'ZONE')) ||
+          (t.token_type === 'WITH' && wordAt(i + 1, 'LOCAL') &&
+           wordAt(i + 2, 'TIME') && wordAt(i + 3, 'ZONE'));
+      if (afterTime && !validTz) return parseError;
     }
     if (isUnquotedWord(t) && (upperTok === 'IGNORE' || upperTok === 'RESPECT') &&
         next && isUnquotedWord(next) && next.text.toUpperCase() === 'NULLS' &&
@@ -1074,10 +1074,7 @@ function polyglotOssieFallbackError(
     if (kind === 'star' && !inCallArg) {
       return `'*' is only valid as the argument of a function call, as in COUNT(*)`;
     }
-    if (kind === 'window_function' && body?.this &&
-        typeof body.this === 'object' && 'paren' in body.this) {
-      return parseError;
-    }
+    if (kind === 'paren' && windowed) return parseError;
     const upper = kind.toUpperCase();
     const callName = (kind === 'function' || kind === 'aggregate_function') &&
             typeof body?.name === 'string' ?
