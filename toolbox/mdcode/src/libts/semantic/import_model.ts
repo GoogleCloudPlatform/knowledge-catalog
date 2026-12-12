@@ -6,17 +6,17 @@ import * as yaml from 'yaml';
 
 import {checkProfileFileName, ProfileFileError, profileNameError, profileParseError, vanillaSiblingError} from '../layouts/semantic-model';
 import {checkCatalogAspects} from './deploy_knowledge_catalog';
-import {deploymentTargetError, resolveModelDeployments, targetProblem} from './deployment_target';
+import {deploymentTargetError, targetProblem} from './deployment_target';
 import {ALLOWED_DIALECTS, isFieldBound, isOssie03Version, normalizeDataType, OSSIE_0_3_VERSION, ossie03Enabled, OSSIE_SQL, ProfileSpec, SemanticModel, SqlDialect} from './ir';
 import {article, bareNameParts, bareNameSegments, ConstructPlacement, dialectLookupKey, dottedPartProblem, entitiesWord, entityWord, fillForm, FLAVOR_PLACEMENT, flavorOf, FormatVersion, fromDocument, GOOGLE_VENDOR, googleVersionOf, hasGoogleBlock, hasUnquotedWhitespace, isAcceptedSource, isGoogleCloudForm, isGoogleVendor, isImportVersion, isRecord, keepsBlockProfiles, loadModels, metricTableEntities, modelAiContexts, NO_SPACE, noSqlReason, oldSourceForm, parseSource, rootModelVersion, SemanticModelError, TABLE_FORMS, THIRD_PARTY_SOURCE, writtenVersion} from './loader';
 import {lowerAscii, MAX_ENTRY_DESCRIPTION, NameKind, nameProblem} from './names';
 import {SerializedFile} from './osi_converter';
 import {sentence} from './parameters';
 import {updatedData} from './pull_update';
-import {declaredProfiles, DialectLoad, filterReportedInlineNoTextWarnings, loadProfileFile, namedProfileErrors, plainCopy, ProfileFiles, readerMessage, sourcesDialect, transpilesSomething, TranspileOutcomes} from './resolve_profiles';
+import {declaredProfiles, DialectLoad, loadProfileFile, namedProfileErrors, plainCopy, ProfileFiles, readerMessage, sourcesDialect, transpilesSomething, TranspileOutcomes} from './resolve_profiles';
 import {dialectErrors, SourceDialects, sourcesToLookUp, tableFqnParts} from './source_dialect';
 import {OssieNode, ossieNodes, ossieReferences, ossieTree} from './ossie_parser';
-import {columnReferences, columnsForSource, entitiesReached, isColumnName, requalified, withoutQualifier} from './sql_expr_utils';
+import {columnReferences, columnsForSource, entitiesReached, entryQuotedMatch, isColumnName, requalified, withoutQualifier} from './sql_expr_utils';
 import {loadSqlEngine, soleColumn} from './sql_parser';
 import {hasDoubleQuotedColumn, transpileModel} from './transpile';
 import {localChecks, pruningLines, withProfileFiles, yamlChangedStatementErrors} from './validate';
@@ -1964,12 +1964,12 @@ function unanchoredMetricProblem(
   // 2. Collect all SQL dialect expressions on the metric; if none are present
   // or any entry holds no SQL, leave the metric for `loadModels` to diagnose.
   const ossie03 = isOssie03Version(version);
-  const sources: Array<{text: string; dialect: string; fromSql?: boolean}> =
+  const sources: Array<{text: string; dialect: string}> =
       typeof mt.expression === 'string' ?
       (ossie03 ? [] : [{text: mt.expression, dialect: 'ANSI_SQL'}]) :
       [
         ...(ossie03 && typeof mt.expression?.sql === 'string' ?
-                [{text: mt.expression.sql, dialect: OSSIE_SQL, fromSql: true}] :
+                [{text: mt.expression.sql, dialect: OSSIE_SQL}] :
                 []),
         ...asRecords(
                ossie03 ? mt.expression?.nonportable_dialects :
@@ -1992,9 +1992,7 @@ function unanchoredMetricProblem(
   }
   const parsed = sources.map(s => ({
     cols: columnsForSource(s.text, s.dialect, impliedDialect),
-    mode: s.fromSql ? ('upper' as const) :
-        ossie03     ? ('anyCase' as const) :
-                      ('exact' as const),
+    mode: entryQuotedMatch(version, s.dialect),
   }));
   const allColumns = parsed.flatMap(p => p.cols ?? []);
 
@@ -3182,15 +3180,7 @@ async function validateOutputDocument(
         ]]) :
         undefined;
     const loaded = loadModels(content, {...loadOptions, transpileOutcomes});
-    const hasLoaderSourceWarning =
-        loaded.warnings.some(w => LOADER_SOURCE_WARNING.test(w));
-    const loadWarnings = !hasLoaderSourceWarning && !doc.errors.length &&
-            loaded.models.length > 0 ?
-        filterReportedInlineNoTextWarnings(
-            [{document, model: loaded.models[0]}], loaded.warnings, false,
-            load.sourceDatabases) :
-        loaded.warnings;
-    for (const w of loadWarnings) {
+    for (const w of loaded.warnings) {
       // The repair step has reported each source the loader warns about.
       if (LOADER_SOURCE_WARNING.test(w)) continue;
       if (!doc.warnings.includes(w) && !doc.errors.includes(w)) {
@@ -3237,18 +3227,12 @@ async function validateOutputDocument(
         p => 'spec' in p ? {...p, label: where(p.name, model.name)} : p);
     // Push stops at a source its loader rejects. Import still reports each
     // profile's problems, its sources among them.
-    if (hasLoaderSourceWarning) {
-      const resolved = resolveModelDeployments(loaded.models[0]);
-      const deployedByDoc = new Map([[
-        model.name,
-        'error' in resolved ? [] : resolved.deployments,
-      ]]);
+    if (loaded.warnings.some(w => LOADER_SOURCE_WARNING.test(w))) {
       for (const {error} of namedProfileErrors(
                [model], new Map([[model.name, loaded.models[0]]]),
                () => profiles, declaredBy, doc.warnings,
                {...load, transpileOutcomes,
-                messageFlavor: baseLoad.messageFlavor},
-               deployedByDoc)) {
+                messageFlavor: baseLoad.messageFlavor})) {
         doc.warnOrError(error);
       }
       return;

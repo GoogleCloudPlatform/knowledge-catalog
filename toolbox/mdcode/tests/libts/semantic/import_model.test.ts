@@ -315,26 +315,13 @@ describe('conversion, strict mode, and translation', () => {
   // third-party 0.3.0 imports until b/591942968 lands.
   const WRAPPED_0_3 =
       ossieDoc().replace('version: "0.2.0.dev0"', 'version: "0.3.0.dev0"');
-  const ROOT_0_3_VANILLA = `version: "0.3.0.dev0"
-name: retail
-datasets:
-  - name: orders
-    source: ${BQ_TABLE}
-    primary_key: [order_id]
-    fields:
-      - name: order_id
-        expression: {sql: order_id}
-`;
-  const ROOT_0_3_GOOGLE = `version: "0.3.0.dev0/google"
-name: retail
-entities:
-  - name: orders
-    source: ${BQ_TABLE}
-    primary_key: [order_id]
-    fields:
-      - name: order_id
-        expression: {sql: order_id}
-`;
+  const root03 = (version: string, list: string) =>
+      `version: "${version}"\nname: retail\n${list}:\n  - name: orders\n` +
+      `    source: ${BQ_TABLE}\n    primary_key: [order_id]\n    fields:\n` +
+      `      - name: order_id\n` +
+      `        expression: {sql: order_id, nonportable_dialects: [{dialect: BIGQUERY, expression: order_id}]}\n`;
+  const ROOT_0_3_VANILLA = root03('0.3.0.dev0', 'datasets');
+  const ROOT_0_3_GOOGLE = root03('0.3.0.dev0/google', 'entities');
   test.each([
     ['vanilla', ROOT_0_3_VANILLA, 'ossie', '0.3.0.dev0'],
     ['google', ROOT_0_3_GOOGLE, 'google', '0.3.0.dev0/google'],

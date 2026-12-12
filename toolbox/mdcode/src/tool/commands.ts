@@ -25,14 +25,14 @@ import * as kc from '../libts/semantic/deploy_knowledge_catalog';
 import * as deploySpannerLeg from '../libts/semantic/deploy_spanner';
 import {googleDeploymentTargets, parseDeploymentSelection, ResolvedDeployment, resolveModelDeployments, unnamedDeployments} from '../libts/semantic/deployment_target';
 import {importSemanticModelYaml} from '../libts/semantic/import_model';
-import {isOssie03Version, ProfileSpec, SemanticModel} from '../libts/semantic/ir';
+import {ProfileSpec, SemanticModel} from '../libts/semantic/ir';
 import {provisionCustomTypes} from '../libts/semantic/kc_custom_types';
 import {entityWord, flavorOf, listed, LoadedModel, loadModels, loadSemanticModels, plural, SemanticModelError, withoutImportAdvice, writtenSource} from '../libts/semantic/loader';
 import {SerializedFile, serializeModelFiles} from '../libts/semantic/osi_converter';
 import {catalogForm, updatedText} from '../libts/semantic/pull_update';
 import {storeMessage} from '../libts/semantic/parameters';
 import * as pullKc from '../libts/semantic/pull_kc';
-import {DeclaredProfile, DeclaredProfiles, declaredProfiles, DEFAULT_PROFILE, DialectLoad, filterReportedInlineNoTextWarnings, importCommand, loadAlone, loadProfileFile, LocalCheckError, namedProfileErrors, profileDialect, profileErrorMessage, profileForDocument, profileSources, pruneUnavailable, sourcesDialect, transpilesSomething,} from '../libts/semantic/resolve_profiles';
+import {DeclaredProfile, DeclaredProfiles, declaredProfiles, DEFAULT_PROFILE, DialectLoad, importCommand, loadAlone, loadProfileFile, LocalCheckError, namedProfileErrors, profileDialect, profileErrorMessage, profileForDocument, profileSources, pruneUnavailable, sourcesDialect, transpilesSomething,} from '../libts/semantic/resolve_profiles';
 import {createSemanticRuntimes} from '../libts/semantic/runtime/runtime';
 import {profileTargets, storeLine} from '../libts/semantic/runtime/store';
 import {generateSkill, SkillPackage} from '../libts/semantic/skills';
@@ -40,7 +40,7 @@ import {dialectErrors, labeledFiles, SourceDialects, sourceDialects} from '../li
 import {sourceEntryErrors} from '../libts/semantic/source_entries';
 import {loadSqlEngine} from '../libts/semantic/sql_parser';
 import {CatalogModel, FileTarget, formatSemanticPullConflicts, SemanticSyncState} from '../libts/semantic/sync_state';
-import {DeploymentPlan, inlineBindingWarnings, localChecks, pruningLines, validateBigQueryActionStatements, validateBigQueryDataSources, validateInlineDialects, validateSpannerActionStatements, validateSpannerGraph, withProfileFiles, yamlChangedStatementErrors} from '../libts/semantic/validate';
+import {DeploymentPlan, inlineBindingWarnings, localChecks, pruningLines, validateBigQueryActionStatements, validateBigQueryDataSources, validateSpannerActionStatements, validateSpannerGraph, withProfileFiles, yamlChangedStatementErrors} from '../libts/semantic/validate';
 import {entryGroupCoordinates, Sources} from '../libts/source';
 import {SemanticModelSource} from '../libts/sources/semantic-model';
 
@@ -1376,13 +1376,7 @@ async function checkBeforeWrites(
   const loaded = loadSemanticModels(
       docs, {bindingOptional: true, ...load, fieldTextChecked: true});
   if (loaded.error) return fail(loaded.error);
-  // For an undeployed 0.3.0 model file, localChecks prints one missing-text
-  // warning per field through validateInlineDialects; filter those same
-  // fields' no-text load warnings here so each field warns once.
-  for (const w of filterReportedInlineNoTextWarnings(
-           loaded.models, loaded.warnings, true, load.sourceDatabases)) {
-    warn(w);
-  }
+  for (const w of loaded.warnings) warn(w);
   if (selected && !loaded.models.length) {
     return fail(
         `--deployment names ${selected.map(n => `'${n}'`).join(', ')}, but ` +
@@ -1686,17 +1680,13 @@ async function printStore(
           loadSemanticModels(docs, {bindingOptional: true, ...load});
       // Push refuses several models, or a deployment target in no accepted
       // form, before it checks the named profiles. The runtime refuses both.
-      if (models.length > 1) return true;
-      const deployedByDoc = new Map<string, ResolvedDeployment[]>();
-      for (const m of models) {
-        const resolved = resolveModelDeployments(m.model);
-        if ('error' in resolved) return true;
-        deployedByDoc.set(m.document, resolved.deployments);
+      if (models.length > 1 ||
+          models.some(m => 'error' in resolveModelDeployments(m.model))) {
+        return true;
       }
       refused = namedProfileErrors(
                     docs, new Map(models.map(m => [m.document, m.model])),
-                    profileDocs, declaredProfilesReader(profileDocs), [], load,
-                    deployedByDoc)
+                    profileDocs, declaredProfilesReader(profileDocs), [], load)
                     .map(e => e.error);
       return !refused.length;
     },
@@ -1852,13 +1842,7 @@ export async function profiles(options: ProfilesOptions = {}): Promise<number> {
       (model: SemanticModel, document: string, named: boolean,
        report = true) => {
         if (report) printProfileReport(model, DEFAULT_PROFILE);
-        const inlineWarnings = [...inlineBindingWarnings(model, document, named)];
-        if (isOssie03Version(model.version) &&
-            !(model.deployments ?? []).some(
-                d => (d.profile ?? DEFAULT_PROFILE) === DEFAULT_PROFILE)) {
-          validateInlineDialects(model, document, load, inlineWarnings);
-        }
-        for (const w of inlineWarnings) {
+        for (const w of inlineBindingWarnings(model, document, named)) {
           console.warn(`  profile '${DEFAULT_PROFILE}': warning: ${w}`);
         }
       };
