@@ -1655,9 +1655,13 @@ function cloneWithSymbols(v: unknown, seen = new Map<object, unknown>()): unknow
     return v.forEach(item => out.push(cloneWithSymbols(item, seen))), out;
   }
   if (!isPlainRecord(v)) return v;
-  const out: Record<string, unknown> = {};
+  const out: Record<string, unknown> = Object.create(Object.getPrototypeOf(v));
   seen.set(v, out);
-  for (const [k, val] of Object.entries(v)) out[k] = cloneWithSymbols(val, seen);
+  for (const [k, val] of Object.entries(v)) {
+    Object.defineProperty(out, k, {
+      value: cloneWithSymbols(val, seen), enumerable: true, writable: true, configurable: true,
+    });
+  }
   return out;
 }
 
