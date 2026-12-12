@@ -221,6 +221,7 @@ describe('0.3.0 validateOssieSql and loader integration', () => {
       "TRIM(LEADING ' ' FROM without)",
       '(SAFE_CAST(x AS INT64) + without)',
       'COALESCE(a & b, "without")',
+      '(WITH time AS (SELECT 1) SELECT 1 FROM time)',
     ]) {
       const v = validateOssieSql(sql, {isField: true});
       expect('warning' in v).toBe(true);
@@ -248,7 +249,9 @@ describe('0.3.0 validateOssieSql and loader integration', () => {
       'CAST(x AS TIMESTAMP WITH TIME)', 'CAST(x AS TIMESTAMP WITHOUT "ZONE")',
       'CAST(x AS INT PRECISION)',
       'FIRST_VALUE(x) "IGNORE" NULLS OVER ()', 'FIRST_VALUE(x) IGNORE "NULLS" OVER ()',
-      '(x) IGNORE NULLS OVER ()', 'FIRST_VALUE(x) IGNORE NULLS FILTER (WHERE y > 0) OVER (ORDER BY z)',
+      '(x) IGNORE NULLS OVER ()', 'NOT (x) IGNORE NULLS OVER ()',
+      'CASE WHEN (x) IGNORE NULLS OVER () THEN 1 END',
+      'FIRST_VALUE(x) IGNORE NULLS FILTER (WHERE y > 0) OVER (ORDER BY z)',
       'PERCENTILE_CONT(0.5) IGNORE NULLS WITHIN GROUP (ORDER BY x) OVER ()',
       'DISTINCT x', 'x, y',
       'SAFE_CAST(x AS INT64) +', 'x IS TRUE AND METRIC(m)',
