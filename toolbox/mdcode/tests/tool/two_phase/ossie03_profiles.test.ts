@@ -161,4 +161,41 @@ describe('0.3.0 deployment-scoped missing-text checks', () => {
         .toBe(true);
     expect(warns.join('\n')).not.toContain('kcmd import');
   });
+
+  test('kcmd profiles --print-store allows undeployed sql-only named profile beside deployed default', async () => {
+    const bqExpr = '{nonportable_dialects: [{dialect: BIGQUERY, expression: c_x}]}';
+    writeScope(dir, {
+      noModel: true,
+      files: {
+        'commerce.yaml': modelYaml(bqExpr, [{name: 'd1', target: GRAPH_DEFAULT}]),
+        'commerce.profile.prod.yaml': profileYaml('{sql: c_b}'),
+      },
+    });
+    spyOn(ApiContext, 'default').mockReturnValue(CTX);
+    const logs: string[] = [];
+    const errs: string[] = [];
+    spyOn(console, 'log').mockImplementation((...a: unknown[]) => logs.push(a.join(' ')));
+    spyOn(console, 'error').mockImplementation((...a: unknown[]) => errs.push(a.join(' ')));
+    expect(await profiles({printStore: true})).toBe(0);
+    expect(errs).toEqual([]);
+    expect(logs).toEqual(['bigquery:p/d']);
+  });
+
+  test('push accepts upper-case quoted sql metric qualifier and dedupes warning for colon doc names', async () => {
+    const orderModel = (sql: string) =>
+        `version: "0.3.0.dev0/google"\nname: commerce\nentities:\n  - name: Order\n` +
+        `    source: ${bqTable('orders')}\n    primary_key: [id]\n    fields:\n` +
+        `      - {name: id, expression: {nonportable_dialects: [{dialect: BIGQUERY, expression: o_id}]}}\n` +
+        `      - {name: amount, expression: {sql: o_amt}}\nmetrics:\n  - name: rev\n    expression: {sql: '${sql}'}\n`;
+    writeScope(dir, {noModel: true, files: {"a':b.yaml": orderModel('SUM("ORDER".amount)')}});
+    const ok = await runPush({}, {validateOnly: true});
+    expect(ok.code).toBe(0);
+    expect(ok.errors).toEqual([]);
+    expect(ok.warnings.filter(w => w.includes('Order.amount'))).toHaveLength(1);
+
+    writeScope(dir, {noModel: true, files: {'commerce.yaml': orderModel('SUM("Order".amount)')}});
+    const bad = await runPush({}, {validateOnly: true});
+    expect(bad.code).toBe(1);
+    expect(bad.errors[0]).toContain('only in upper case (\'"ORDER"\')');
+  });
 });
