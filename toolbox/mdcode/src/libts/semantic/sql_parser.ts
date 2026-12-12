@@ -892,9 +892,23 @@ function hasUnclosedBlockComment(text: string): boolean {
   return false;
 }
 
-// Rewrites ANSI postfix `) IGNORE|RESPECT NULLS OVER` to `) OVER` (keeping
-// offsets) so polyglot's generic parser can validate expressions where an inner
-// clause outside `ossie_parser` sits beside postfix null treatment.
+const isUnquotedWord = (t: SqlToken): boolean =>
+    t.token_type !== 'STRING' && t.token_type !== 'QUOTED_IDENTIFIER' &&
+    /^[A-Za-z_][A-Za-z0-9_]*$/.test(t.text);
+
+// Index of the matching `(` for `tokens[close]` (`R_PAREN`), or -1.
+function matchingOpenParen(tokens: SqlToken[], close: number): number {
+  let depth = 0;
+  for (let i = close; i >= 0; i--) {
+    if (tokens[i].token_type === 'R_PAREN') depth++;
+    else if (tokens[i].token_type === 'L_PAREN' && --depth === 0) return i;
+  }
+  return -1;
+}
+
+// Rewrites ANSI postfix `fn(...) IGNORE|RESPECT NULLS OVER` to `fn(...) OVER`
+// (keeping offsets) so polyglot's generic parser can validate expressions where
+// an inner clause outside `ossie_parser` sits beside postfix null treatment.
 function stripPostfixNullTreatmentBeforeOver(
     text: string, tokens: SqlToken[]): string|undefined {
   const chars = [...text];
@@ -902,9 +916,13 @@ function stripPostfixNullTreatmentBeforeOver(
   for (let i = 1; i + 2 < tokens.length; i++) {
     const prev = tokens[i - 1];
     const w = tokens[i].text.toUpperCase();
-    if (prev.token_type === 'R_PAREN' && (w === 'IGNORE' || w === 'RESPECT') &&
+    if (prev.token_type === 'R_PAREN' && isUnquotedWord(tokens[i]) &&
+        (w === 'IGNORE' || w === 'RESPECT') && isUnquotedWord(tokens[i + 1]) &&
         tokens[i + 1].text.toUpperCase() === 'NULLS' &&
         tokens[i + 2].token_type === 'OVER') {
+      const open = matchingOpenParen(tokens, i - 1);
+      // Only strip after a call, FILTER(...), or WITHIN GROUP(...), never `(x)`.
+      if (open < 1 || !isUnquotedWord(tokens[open - 1])) continue;
       for (let k = tokens[i].span.start; k < tokens[i + 1].span.end; k++) {
         chars[k] = ' ';
       }
@@ -953,16 +971,34 @@ function polyglotOssieFallbackError(
     if (t.token_type === 'QUOTED_IDENTIFIER' && chars[t.span.start] === '`') {
       return 'backtick identifiers are not part of OSSIE_SQL_2026; use double quotes';
     }
-    if (t.token_type === 'NOT_R_LIKE' || t.token_type === 'NOT_I_R_LIKE' ||
+    if (t.token_type === 'I_R_LIKE' || t.token_type === 'NOT_R_LIKE' ||
+        t.token_type === 'NOT_I_R_LIKE' ||
         (t.token_type === 'TILDE' && prev &&
          POLYGLOT_OPERAND_END.has(prev.token_type))) {
       return parseError;
     }
     const upperTok = t.text.toUpperCase();
-    if ((t.token_type === 'WITH' || upperTok === 'WITHOUT') &&
-        (next?.token_type === 'R_PAREN' ||
-         (next?.text.toUpperCase() === 'TIME' &&
-          tokens[i + 2]?.text.toUpperCase() !== 'ZONE'))) {
+    // Reject truncated TIME/TIMESTAMP WITH/WITHOUT [TIME] without ZONE, and
+    // IGNORE/RESPECT NULLS written before FILTER or WITHIN GROUP.
+    if (isUnquotedWord(t) && (t.token_type === 'WITH' || upperTok === 'WITHOUT')) {
+      const afterTime = prev?.token_type === 'TIME' ||
+          prev?.token_type === 'TIMESTAMP' ||
+          (prev?.token_type === 'R_PAREN' &&
+           matchingOpenParen(tokens, i - 1) > 0 &&
+           ['TIME', 'TIMESTAMP'].includes(
+               tokens[matchingOpenParen(tokens, i - 1) - 1].token_type));
+      if ((afterTime && next?.token_type === 'R_PAREN') ||
+          (next && isUnquotedWord(next) && next.text.toUpperCase() === 'TIME' &&
+           (!tokens[i + 2] || !isUnquotedWord(tokens[i + 2]) ||
+            tokens[i + 2].text.toUpperCase() !== 'ZONE'))) {
+        return parseError;
+      }
+    }
+    if (isUnquotedWord(t) && (upperTok === 'IGNORE' || upperTok === 'RESPECT') &&
+        next && isUnquotedWord(next) && next.text.toUpperCase() === 'NULLS' &&
+        tokens[i + 2] && isUnquotedWord(tokens[i + 2]) &&
+        (tokens[i + 2].text.toUpperCase() === 'FILTER' ||
+         tokens[i + 2].text.toUpperCase() === 'WITHIN')) {
       return parseError;
     }
     if (t.token_type === 'VAR' && upperTok === 'MOD' && prev && next &&
@@ -987,7 +1023,7 @@ function polyglotOssieFallbackError(
     return parseError;
   }
   for (const [k, v] of Object.entries(sel)) {
-    if (k === 'expressions') continue;
+    if (k === 'expressions' || k === 'post_select_comments') continue;
     if (v === null || v === undefined || v === false) continue;
     if (Array.isArray(v) && v.length === 0) continue;
     return parseError;
