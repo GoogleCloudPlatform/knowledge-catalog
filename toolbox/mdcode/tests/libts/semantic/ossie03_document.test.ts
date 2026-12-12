@@ -44,20 +44,14 @@ const googleDoc = (o: Record<string, unknown> = {}) => doc('google', o);
 
 describe('0.3.0 document shape', () => {
   test('loads and round-trips root documents in both flavors', () => {
-    for (const [text, version, listKey] of [
-      [vanillaDoc(), '0.3.0.dev0', 'datasets:'], [googleDoc(), '0.3.0.dev0/google', 'entities:'],
-    ] as const) {
+    for (const [text, version, listKey] of [[vanillaDoc(), '0.3.0.dev0', 'datasets:'], [googleDoc(), '0.3.0.dev0/google', 'entities:']] as const) {
       const loaded = loadModels(text);
       const [model] = loaded.models;
-      expect([model.version, model.name, model.entities[0].fields[0].sql, model.metrics[0].sql])
-          .toEqual([version, 'retail', 'o_id', 'SUM(orders.amount)']);
+      expect([model.version, model.name, model.entities[0].fields[0].sql, model.metrics[0].sql]).toEqual([version, 'retail', 'o_id', 'SUM(orders.amount)']);
       const {files} = serializeModelFiles(model);
       const written = files[0].content;
-      expect(files).toHaveLength(1);
-      expect(written).not.toContain('semantic_model:');
-      for (const s of [`version: ${version}`, listKey, 'sql: o_id', 'nonportable_dialects:']) {
-        expect(written).toContain(s);
-      }
+      expect([files.length, written.includes('semantic_model:'), ...[`version: ${version}`, listKey, 'sql: o_id', 'nonportable_dialects:'].map(s => written.includes(s))])
+          .toEqual([1, false, true, true, true, true]);
       expect(loadModels(written).models).toEqual(loaded.models);
     }
   });
@@ -68,12 +62,11 @@ describe('0.3.0 document shape', () => {
           .toThrow(`Document is a '${version}' file with a 'semantic_model' list; such a file holds ` +
               "its model at the document root. Move the model's keys to the root in place of 'semantic_model'.");
     }
-    expect(() => fromDocument({
-      version: '0.3.0.dev0', name: 'retail', entities: [{name: 'orders', source: BQ_TABLE, fields: []}],
-    })).toThrow("'entities' is a '0.3.0.dev0/google' extension");
-    const ontology = 'version: "0.3.0.dev0"\nname: sales_ontology\nclasses:\n  - name: Order\n';
-    expect(() => loadModels(ontology)).toThrow('holds no Apache Ossie semantic model');
-    const imp = await importSemanticModelYaml(ontology, {flavor: 'ossie', strict: true});
+    for (const [fn, msg] of [
+      [() => fromDocument({version: '0.3.0.dev0', name: 'retail', entities: [{name: 'orders', source: BQ_TABLE, fields: []}]}), "'entities' is a '0.3.0.dev0/google' extension"],
+      [() => loadModels('version: "0.3.0.dev0"\nname: sales_ontology\nclasses:\n  - name: Order\n'), 'holds no Apache Ossie semantic model'],
+    ] as Array<[() => unknown, string]>) expect(fn).toThrow(msg);
+    const imp = await importSemanticModelYaml('version: "0.3.0.dev0"\nname: sales_ontology\nclasses:\n  - name: Order\n', {flavor: 'ossie', strict: true});
     expect([imp.ok, imp.errors[0]]).toEqual([false, expect.stringContaining('holds no Apache Ossie semantic model')]);
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'kcmd-03-layout-'));
     try {
@@ -83,9 +76,7 @@ describe('0.3.0 document shape', () => {
       const layout = new SemanticModelLayout(dir, 'eg');
       await layout.init();
       expect(layout.declaredModelName('retail')).toBe('retail_root');
-    } finally {
-      fs.rmSync(dir, {recursive: true, force: true});
-    }
+    } finally { fs.rmSync(dir, {recursive: true, force: true}); }
   });
 });
 
@@ -108,6 +99,7 @@ describe('0.3.0 expressions (sql and nonportable_dialects)', () => {
       [{nonportable_dialects: [{dialect: 'OSSIE_SQL_2026', expression: 'o_id'}]}, "'OSSIE_SQL_2026' is not allowed in 'nonportable_dialects'; write portable OSSIE_SQL_2026 text in the 'sql' key of 'expression' instead."],
       [{nonportable_dialects: [{dialect: 'BIGQUERY', expression: 'o_id'}, {dialect: 'BIGQUERY', expression: 'o_id'}]}, "Duplicate dialect 'BIGQUERY'"],
       [{sql: ''}, 'is blank'], [{sql: '   '}, 'is blank'], [{sql: '-- comment only'}, 'is only a comment'],
+      [bq('`ORDERS`.'), "is only the qualifier 'orders.'"],
     ] as Array<[unknown, string]>) expect(() => loadModels(fieldWith(expr))).toThrow(expected);
     const oracle = () => loadModels(fieldWith({nonportable_dialects: [{dialect: 'ORACLE', expression: 'o_id'}]}));
     expect(oracle).toThrow(new RegExp(ALLOWED_DIALECTS_0_3.join('.*')));
@@ -171,11 +163,11 @@ describe('0.3.0 expressions (sql and nonportable_dialects)', () => {
     expect(columnBinding(model, 'Order', 'tax_ok')).toBeUndefined();
     expect(pruneUnavailable(model, 'default').report.droppedMetrics.map(d => d.name)).toContain('m_unbound');
 
-    // Inherited sql cycle resolves through ancestor requalification.
+    // Inherited sql cycle (bare and upper-quoted) resolves through ancestor requalification.
     const inh = loadModels(googleDoc({
       entities: [
-        {name: 'Base', fields: [{name: 'id', expression: {sql: 'o_id'}}, {name: 'a', expression: {sql: 'Base.b + 1'}}, {name: 'b', expression: {sql: 'col_b'}}]},
-        {name: 'Child', extends: ['Base'], fields: [{name: 'b', expression: {sql: 'Child.a + 1'}}]},
+        {name: 'Base', fields: [{name: 'id', expression: {sql: 'o_id'}}, {name: 'a', expression: {sql: '"BASE".b + 1'}}, {name: 'b', expression: {sql: 'col_b'}}]},
+        {name: 'Child', extends: ['Base'], fields: [{name: 'b', expression: {sql: '"CHILD".a + 1'}}]},
       ], metrics: [],
     }), {bindingOptional: true}).models[0];
     expect(selfReferences(inh, undefined).some(c => c.entity === 'Child' && c.cycle.includes('b'))).toBe(true);
@@ -195,30 +187,18 @@ describe('0.3.0 expressions (sql and nonportable_dialects)', () => {
         {name: 'cross', entity: 'OrderItem', expression: bq('SUM(`orderitem`.`amount` * `customer`.`rate`)')},
       ],
     })).models[0];
-    expect(placementProblems(bqModel, 'retail.yaml', new Set()).map(p => p.problem))
-        .toEqual([expect.stringContaining('reads several entities (OrderItem, Customer)')]);
+    expect(placementProblems(bqModel, 'retail.yaml', new Set()).map(p => p.problem)).toEqual([expect.stringContaining('reads several entities (OrderItem, Customer)')]);
     const ddl = generatePropertyGraph({...bqModel, metrics: [bqModel.metrics[0]]}, {project: 'p', dataset: 'd', graphName: 'g'}).ddl;
-    expect(ddl).toContain('o_amt * 2 AS DoubleAmt');
-    expect(ddl).toContain('MEASURE(SUM(o_amt)) AS rev');
-
-    const prof = loadProfileFile(
-        `name: prod\nentities:\n  - name: Order\n    source: ${BQ_TABLE}\n    primary_key: [id]\n` +
-        `    fields_exclude: [amount]\n    fields: [{name: tax_ok, expression: {sql: '"ORDER".id * 2', nonportable_dialects: [{dialect: BIGQUERY, expression: 'o_id * 2'}]}}]\n`, 'prod');
+    expect([ddl.includes('o_amt * 2 AS DoubleAmt'), ddl.includes('MEASURE(SUM(o_amt)) AS rev')]).toEqual([true, true]);
+    const prof = loadProfileFile(`name: prod\nentities:\n  - name: Order\n    source: ${BQ_TABLE}\n    primary_key: [id]\n    fields_exclude: [amount]\n    fields: [{name: tax_ok, expression: {sql: '"ORDER".id * 2', nonportable_dialects: [{dialect: BIGQUERY, expression: 'o_id * 2'}]}}]\n`, 'prod');
     const pErrs = validateProfileCompleteness(model, prof);
-    expect(pErrs.some(e => e.includes('tax_ok'))).toBe(false);
-    expect(pErrs.some(e => e.includes("metric 'm_ok'") && e.includes('Order.amount'))).toBe(true);
+    expect([pErrs.some(e => e.includes('tax_ok')), pErrs.some(e => e.includes("metric 'm_ok'") && e.includes('Order.amount'))]).toEqual([false, true]);
   });
 
   test('refuses sql-only metric on BigQuery graph, checks sameBinding, and serializes in-memory fallback fields', () => {
-    const {models} = loadModels(googleDoc({
-      deployments: [{name: 'g', target: BQ_GRAPH}],
-      metrics: [{name: 'rev', entity: 'orders', expression: {sql: 'SUM(orders.amount)'}}],
-    }));
-    expect(placementProblems(models[0], 'retail.yaml', new Set()).map(p => p.problem)).toContain(
-        "metric 'rev' in model 'retail' (retail.yaml) targets a BigQuery graph with only a 'sql' " +
-        "expression; supply a 'BIGQUERY' or 'ANSI_SQL' expression.");
-    expect(generatePropertyGraph(models[0], {project: 'p', dataset: 'd', graphName: 'g'}).warnings).toContain(
-        "metric 'rev' has no 'BIGQUERY' or 'ANSI_SQL' expression; skipped (nothing to emit as a MEASURE)");
+    const {models} = loadModels(googleDoc({deployments: [{name: 'g', target: BQ_GRAPH}], metrics: [{name: 'rev', entity: 'orders', expression: {sql: 'SUM(orders.amount)'}}]}));
+    expect(placementProblems(models[0], 'retail.yaml', new Set()).map(p => p.problem)).toContain("metric 'rev' in model 'retail' (retail.yaml) targets a BigQuery graph with only a 'sql' expression; supply a 'BIGQUERY' or 'ANSI_SQL' expression.");
+    expect(generatePropertyGraph(models[0], {project: 'p', dataset: 'd', graphName: 'g'}).warnings).toContain("metric 'rev' has no 'BIGQUERY' or 'ANSI_SQL' expression; skipped (nothing to emit as a MEASURE)");
 
     const bqA = [{dialect: 'BIGQUERY' as const, expression: 'a'}];
     const bqB = [{dialect: 'BIGQUERY' as const, expression: 'b'}];
@@ -226,19 +206,14 @@ describe('0.3.0 expressions (sql and nonportable_dialects)', () => {
       [{sql: 'a'}, {sql: 'a'}, true], [{sql: 'a'}, {sql: 'b'}, false], [{sql: 'a'}, {dialects: bqA}, false],
       [{sql: 'a', dialects: bqA}, {sql: 'a', dialects: bqA}, true], [{sql: 'a', dialects: bqA}, {sql: 'a', dialects: bqB}, false],
     ] as const) expect(sameBinding(a, b)).toBe(eq);
-
     const mem = loadModels(googleDoc({metrics: []})).models[0];
     mem.entities[0].fields = [
       {name: 'a', expression: 'col_a', importedExpression: 'col_sf', importedDialect: 'SNOWFLAKE'},
       {name: 'b', expression: 'col_b', importedExpression: 'col_dup', importedDialect: 'BIGQUERY'},
-      {name: 'c', importedExpression: 'col_no_d'},
-      {name: 'd', dialects: [{dialect: 'OSSIE_SQL_2026', expression: 'x'}], sql: 'col_d'},
+      {name: 'c', importedExpression: 'col_no_d'}, {name: 'd', dialects: [{dialect: 'OSSIE_SQL_2026', expression: 'x'}], sql: 'col_d'},
     ];
     const ser = serializeModelFiles(mem);
-    expect(ser.files[0].content).toContain('dialect: SNOWFLAKE');
-    for (const w of ['OSSIE_SQL_2026', 'same dialect', 'has no dialect']) {
-      expect(ser.warnings.some(x => x.includes(w))).toBe(true);
-    }
+    expect([ser.files[0].content.includes('dialect: SNOWFLAKE'), ...['OSSIE_SQL_2026', 'same dialect', 'has no dialect'].map(w => ser.warnings.some(x => x.includes(w)))]).toEqual([true, true, true, true]);
     expect(expressionProblems({...mem, entities: [{...mem.entities[0], fields: [mem.entities[0].fields[0], {name: 'e', expression: 'col_e', stringForm: true}]}]}, 'retail.yaml')).toEqual([]);
   });
 });

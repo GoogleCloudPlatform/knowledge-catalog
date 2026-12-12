@@ -14,7 +14,7 @@ import * as z from 'zod';
 
 import {deploymentTargetKey} from './deployment_target';
 import {Action, ActionParameter, AffectedConcept, AiContext, ALLOWED_DIALECTS, ALLOWED_DIALECTS_0_3, CONCEPT_OPERATIONS, Constraint, CONSTRAINT_SEVERITIES, CustomExtension, DATA_TYPES, DataType, DialectExpression, Entity, Executor, Field, Flavor, isFieldBound, isOssie03Version, Metric, normalizeDataType, OSSIE_0_3_VERSION, ossie03Enabled, OSSIE_SQL, ProfileSpec, Relationship, SemanticModel, SqlDialect, VIOLATION_EFFECTS,} from './ir';
-import {NameKind, nameProblem} from './names';
+import {NameKind, nameProblem, QuotedMatch} from './names';
 import {DeclaredConcept, declaredConceptFields} from './resolve_inheritance';
 import {DEFAULT_PROFILE, fieldsOnTables, importCommand, importHint, noTextFor, profileSpecOf, sourcesDialect, TableDialects, tableDialects, TranspileOutcomes} from './resolve_profiles';
 import {columnsForSource, entitiesReached, entryQuotedMatch, withoutQualifier} from './sql_expr_utils';
@@ -430,13 +430,14 @@ function bareString03Message(
 // text as generic SQL and as BigQuery SQL, since the graph generators read
 // that text as BigQuery SQL, where `#` also starts a comment.
 export function noSqlReason(
-    text: string, dialect: string, entity?: string): string|undefined {
+    text: string, dialect: string, entity?: string,
+    quotedMatch: QuotedMatch = 'exact'): string|undefined {
   if (text.trim() === '') return 'is blank';
   const readers = dialect === 'ANSI_SQL' ? ['ANSI_SQL', 'BIGQUERY'] : [dialect];
   if (readers.some(d => holdsNoSql(text, d))) return 'is only a comment';
   if (entity === undefined) return undefined;
   const onlyQualifier = (d: string) =>
-      withoutQualifier(withoutComments(text, d), entity, d).trim() === '';
+      withoutQualifier(withoutComments(text, d), entity, d, quotedMatch).trim() === '';
   return readers.some(onlyQualifier) ? `is only the qualifier '${entity}.'` :
                                        undefined;
 }
@@ -463,9 +464,10 @@ function noSqlProblem(
     const reason = noSqlReason(e.sql, OSSIE_SQL);
     if (reason) problems.push(`'sql' of 'expression' ${reason}`);
   }
+  const quotedMatch: QuotedMatch = ossie03 ? 'anyCase' : 'exact';
   const where = ossie03 ? 'nonportable_dialects' : 'expression';
   for (const d of (ossie03 ? e.nonportable_dialects : e.dialects) ?? []) {
-    const reason = noSqlReason(d.expression, d.dialect, entity);
+    const reason = noSqlReason(d.expression, d.dialect, entity, quotedMatch);
     if (reason) problems.push(`the ${d.dialect} entry of '${where}' ${reason}`);
   }
   return listed(problems);
@@ -490,10 +492,10 @@ export function plural(n: number, one: string, many: string): string {
 // ANSI_SQL entry are read both as ANSI_SQL and as BigQuery.
 function docReads(
     doc: ExpressionDoc|undefined, text: string, dialect: string,
-    entity?: string): boolean {
+    entity?: string, quotedMatch: QuotedMatch = 'exact'): boolean {
   const covers = (read: string) => read === dialect ||
       read === 'ANSI_SQL' && dialect === 'BIGQUERY' ||
-      noSqlReason(text, read, entity) !== undefined;
+      noSqlReason(text, read, entity, quotedMatch) !== undefined;
   if (typeof doc === 'string') return doc === text && covers('ANSI_SQL');
   if (!doc) return false;
   const e = doc as Expression03ObjectDoc&{dialects?: DialectExpression[]};
@@ -556,9 +558,10 @@ export function noSqlProblemOf(
     ['expression', x.expression, 'BIGQUERY'],
     ['importedExpression', x.importedExpression, x.importedDialect ?? 'BIGQUERY'],
   ] as const;
+  const quotedMatch: QuotedMatch = ossie03 ? 'anyCase' : 'exact';
   for (const [key, text, dialect] of texts) {
-    if (text === undefined || docReads(doc, text, dialect, entity)) continue;
-    const reason = noSqlReason(text, dialect, entity);
+    if (text === undefined || docReads(doc, text, dialect, entity, quotedMatch)) continue;
+    const reason = noSqlReason(text, dialect, entity, quotedMatch);
     problems.push(reason && `'${key}' ${reason}`);
   }
   return listed(problems.filter((p): p is string => p !== undefined));
