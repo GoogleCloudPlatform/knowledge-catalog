@@ -23,9 +23,9 @@
 // ./bigquery supplies the BigQuery engine, and ./spanner the Spanner engine.
 //
 
-import {AiContext, Association, Entity, Field, isFieldBound, Metric, Relationship, SemanticModel, SqlDialect,} from './ir';
+import {AiContext, Association, Entity, Field, isFieldBound, isOssie03Version, Metric, Relationship, SemanticModel, SqlDialect,} from './ir';
 import {entityWord} from './loader';
-import {NameLookup} from './names';
+import {NameLookup, QuotedMatch} from './names';
 import {declaredFieldNames, resolveInheritance} from './resolve_inheritance';
 import {fieldsNamed, isColumnName, selfReferenceMessage, withSiblingsSpliced} from './sql_expr_utils';
 import {quoteColumnIfReserved, quoteIdentifier, quoteIfReserved} from './sql_identifiers';
@@ -89,6 +89,8 @@ export interface MetricPlacementInput {
   // The names of `entity`'s fields, read into a lookup once for the
   // generation.
   fieldNames(entity: Entity): NameLookup;
+  // How quoted identifiers match declared names in this model's dialect SQL.
+  quotedMatch?: QuotedMatch;
 }
 
 // The properties an engine's measure placement adds to one node table after
@@ -216,11 +218,13 @@ export function generateGraphDdl(
     return false;
   });
 
+  const quotedMatch: QuotedMatch =
+      isOssie03Version(model.version) ? 'anyCase' : 'exact';
   const entityByName = new Map(entities.map(e => [e.name, e]));
   // Each entity with its field names read once for the generation. The
   // generation renders its own copy of the model (see resolveInheritance) and
   // changes no field list.
-  const owners = new Map(entities.map(e => [e.name, fieldOwner(e)]));
+  const owners = new Map(entities.map(e => [e.name, fieldOwner(e, quotedMatch)]));
 
   // The ancestors some node table carries as labels. An abstract entity or a
   // parent that none of them carries produces no graph element at all, so warn
@@ -312,6 +316,7 @@ export function generateGraphDdl(
                     owners.get(entity.name)!, engine)),
             []),
         fieldNames: entity => owners.get(entity.name)!.names,
+        quotedMatch,
       },
       warnings);
 
@@ -366,7 +371,7 @@ export function generateGraphDdl(
             return false;
           })
           .map(rel => renderEdgeTable(
-                   rel, entitiesByName, engine, warnings, elements));
+                   rel, entitiesByName, engine, warnings, elements, quotedMatch));
 
   const graphName = engine.graphName(resolved.model);
 
@@ -499,14 +504,18 @@ interface FieldOwner {
   name: string;
   fields: Field[];
   names: NameLookup;
+  quotedMatch: QuotedMatch;
 }
 
 // `owner`'s name and fields, with their names read into a lookup.
-function fieldOwner(owner: Pick<Entity, 'name'|'fields'>): FieldOwner {
+function fieldOwner(
+    owner: Pick<Entity, 'name'|'fields'>,
+    quotedMatch: QuotedMatch = 'exact'): FieldOwner {
   return {
     name: owner.name,
     fields: owner.fields,
     names: new NameLookup(owner.fields.map(f => f.name)),
+    quotedMatch,
   };
 }
 
@@ -549,7 +558,9 @@ function fieldSql(
 function siblingsRead(
     expr: string, owner: FieldOwner,
     read: (name: string) => FieldSql): {sql: string}|{through: string[]} {
-  const named = new Set(fieldsNamed(expr, owner.name, owner.names) ?? []);
+  const named = new Set(
+      fieldsNamed(expr, owner.name, owner.names, undefined, owner.quotedMatch) ??
+      []);
   const replacements = new Map<string, string>();
   for (const name of named) {
     const sibling = read(name);
@@ -559,7 +570,9 @@ function siblingsRead(
     // and one bound to TRUE, FALSE or NULL reads that value.
     replacements.set(name, parenthesized(quoteColumnIfReserved(sibling.sql)));
   }
-  return {sql: withSiblingsSpliced(expr, owner.name, replacements)};
+  return {
+    sql: withSiblingsSpliced(expr, owner.name, replacements, owner.quotedMatch),
+  };
 }
 
 // `sql` in parentheses, unless it is a lone column, TRUE, FALSE or NULL, or
@@ -668,12 +681,13 @@ function physicalColumns(
 function renderEdgeTable(
     rel: Relationship, entitiesByName: Map<string, Entity>,
     engine: GraphEngine, warnings: string[],
-    elements: GraphElement[]): string {
+    elements: GraphElement[], quotedMatch: QuotedMatch = 'exact'): string {
   // A many-to-many relationship is backed by its own association table rather
   // than a source entity's foreign key; render it from that block.
   if (rel.association) {
     return renderAssociationEdge(
-        rel, rel.association, entitiesByName, engine, warnings, elements);
+        rel, rel.association, entitiesByName, engine, warnings, elements,
+        quotedMatch);
   }
   // A relationship is a direct foreign key: the SOURCE entity's own base table
   // backs the edge (one edge row per source row). Its FK columns
@@ -757,7 +771,7 @@ function renderEdgeTable(
 function renderAssociationEdge(
     rel: Relationship, assoc: Association, entitiesByName: Map<string, Entity>,
     engine: GraphEngine, warnings: string[],
-    elements: GraphElement[]): string {
+    elements: GraphElement[], quotedMatch: QuotedMatch = 'exact'): string {
   const relCtx = `relationship '${rel.name}'`;
   const backing = engine.table(assoc.dataSource, warnings, relCtx);
   if (!assoc.keys?.length) {
@@ -810,7 +824,8 @@ function renderAssociationEdge(
 
   // The junction's own non-key fields are the edge's properties. They name
   // each other under the relationship's name.
-  const owner = fieldOwner({name: rel.name, fields: assoc.fields ?? []});
+  const owner =
+      fieldOwner({name: rel.name, fields: assoc.fields ?? []}, quotedMatch);
   const listed =
       owner.fields
           .filter(f => {
