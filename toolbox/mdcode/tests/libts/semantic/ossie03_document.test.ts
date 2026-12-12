@@ -15,7 +15,7 @@ import {importSemanticModelYaml} from '../../../src/libts/semantic/import_model'
 import {ALLOWED_DIALECTS_0_3, sameBinding} from '../../../src/libts/semantic/ir';
 import {fromDocument, inferMetricEntities, loadModels, loadSemanticModels, metricTableEntities} from '../../../src/libts/semantic/loader';
 import {serializeModelFiles} from '../../../src/libts/semantic/osi_converter';
-import {loadProfileFile} from '../../../src/libts/semantic/resolve_profiles';
+import {applyProfile, loadProfileFile} from '../../../src/libts/semantic/resolve_profiles';
 import {loadSqlEngine} from '../../../src/libts/semantic/sql_parser';
 import {pinOssie03} from '../ossie03';
 
@@ -147,7 +147,7 @@ describe('0.3.0 expressions (sql and nonportable_dialects)', () => {
       expect(() => loadModels(fieldWith({dialects: val}))).toThrow("'dialects' was renamed to 'nonportable_dialects' in 0.3.0");
     }
     expect(() => loadModels(fieldWith({nonportable_dialects: [{dialect: 'OSSIE_SQL_2026', expression: 'o_id'}]})))
-        .toThrow("'OSSIE_SQL_2026' is not allowed in 'nonportable_dialects'");
+        .toThrow("'OSSIE_SQL_2026' is not allowed in 'nonportable_dialects'; write portable OSSIE_SQL_2026 text in the 'sql' key of 'expression' instead.");
     const oracle = () => loadModels(fieldWith({nonportable_dialects: [{dialect: 'ORACLE', expression: 'o_id'}]}));
     expect(oracle).toThrow(new RegExp(ALLOWED_DIALECTS_0_3.join('.*')));
     expect(oracle).not.toThrow(/OSSIE_SQL_2026/);
@@ -225,7 +225,40 @@ describe('0.3.0 first-party import and OWL import', () => {
     expect(res.ok).toBe(true);
     expect(res.files[0].content).toContain(BQ_TABLE);
     expect(res.files[0].content).not.toContain('semantic_model:');
+    expect(res.warnings.filter(w => w.includes('orders.order_id'))).toHaveLength(1);
     expect(loadSemanticModels([{name: 'retail.yaml', text: res.files[0].content}]).error).toBeUndefined();
+
+    // 0.3.0 import refuses legacy dialects: with the rename message and bare-string metric with bare-string message.
+    const oldDialects = await importSemanticModelYaml(googleDoc({
+      entities: [{name: 'orders', source: BQ_TABLE, fields: [{name: 'order_id', expression: {dialects: [{dialect: 'bigquery', expression: 'o_id'}]}}]}],
+      metrics: [],
+    }), {flavor: 'google', strict: true});
+    expect(oldDialects.ok).toBe(false);
+    expect(oldDialects.errors[0]).toContain("'dialects' was renamed to 'nonportable_dialects'");
+    const bareMetric = await importSemanticModelYaml(googleDoc({
+      metrics: [{name: 'm', expression: 'COUNT(*)'}],
+    }), {flavor: 'google', strict: true});
+    expect(bareMetric.ok).toBe(false);
+    expect(bareMetric.errors[0]).toContain("bare-string 'expression' shorthand");
+  });
+
+  test('applyProfile names nonportable_dialects on inherited qualifier-only 0.3.0 field', () => {
+    const base = loadModels(googleDoc({
+      entities: [
+        {name: 'Base', source: BQ_TABLE, primary_key: ['id'], fields: [
+          {name: 'id', expression: {nonportable_dialects: [{dialect: 'BIGQUERY', expression: 'id'}]}},
+          {name: 'x', expression: {nonportable_dialects: [{dialect: 'BIGQUERY', expression: 'col_x'}]}},
+        ]},
+        {name: 'Child', extends: ['Base'], source: BQ_TABLE, primary_key: ['id'], fields: [
+          {name: 'id', expression: {nonportable_dialects: [{dialect: 'BIGQUERY', expression: 'id'}]}},
+        ]},
+      ],
+      metrics: [],
+    })).models[0];
+    const prof = loadProfileFile(
+        `name: prod\nentities:\n  - {name: Base, source: ${BQ_TABLE}, primary_key: [id], fields: [{name: x, expression: {nonportable_dialects: [{dialect: BIGQUERY, expression: "Base.Child."}]}}]}\n  - {name: Child, source: ${BQ_TABLE}, primary_key: [id]}\n`,
+        'prod');
+    expect(() => applyProfile(base, prof)).toThrow("the BIGQUERY entry of 'nonportable_dialects' is only the qualifier 'Child.'");
   });
 
   test('refuses third-party, flavor change, and --transpile on 0.3.0 inputs', async () => {

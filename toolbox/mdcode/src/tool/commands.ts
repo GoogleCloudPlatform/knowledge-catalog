@@ -32,7 +32,7 @@ import {SerializedFile, serializeModelFiles} from '../libts/semantic/osi_convert
 import {catalogForm, updatedText} from '../libts/semantic/pull_update';
 import {storeMessage} from '../libts/semantic/parameters';
 import * as pullKc from '../libts/semantic/pull_kc';
-import {DeclaredProfile, DeclaredProfiles, declaredProfiles, DEFAULT_PROFILE, DialectLoad, fieldsOnTables, importCommand, isNoTextWarning, loadAlone, loadProfileFile, LocalCheckError, namedProfileErrors, noTextFor, profileDialect, profileErrorMessage, profileForDocument, profileSources, pruneUnavailable, sourcesDialect, transpilesSomething,} from '../libts/semantic/resolve_profiles';
+import {DeclaredProfile, DeclaredProfiles, declaredProfiles, DEFAULT_PROFILE, DialectLoad, filterReportedInlineNoTextWarnings, importCommand, loadAlone, loadProfileFile, LocalCheckError, namedProfileErrors, profileDialect, profileErrorMessage, profileForDocument, profileSources, pruneUnavailable, sourcesDialect, transpilesSomething,} from '../libts/semantic/resolve_profiles';
 import {createSemanticRuntimes} from '../libts/semantic/runtime/runtime';
 import {profileTargets, storeLine} from '../libts/semantic/runtime/store';
 import {generateSkill, SkillPackage} from '../libts/semantic/skills';
@@ -1379,25 +1379,8 @@ async function checkBeforeWrites(
   // For an undeployed 0.3.0 model file, localChecks prints one missing-text
   // warning per field through validateInlineDialects; filter those same
   // fields' no-text load warnings here so each field warns once.
-  const reportedFieldPrefixes = new Set<string>();
-  for (const {document, model} of loaded.models) {
-    if (!isOssie03Version(model.version)) continue;
-    const defaultDeployed = (model.deployments ?? []).some(
-        d => (d.profile ?? DEFAULT_PROFILE) === DEFAULT_PROFILE);
-    if (defaultDeployed || !sourcesDialect(model)) continue;
-    for (const {entity: e, field: f, table} of fieldsOnTables(model)) {
-      if (noTextFor(f, table.dialects)) {
-        reportedFieldPrefixes.add(`[${document}] field '${e.name}.${f.name}':`);
-      }
-    }
-  }
-  for (const w of loaded.warnings) {
-    if (reportedFieldPrefixes.size && isNoTextWarning(w)) {
-      const end = w.indexOf("':");
-      if (end >= 0 && reportedFieldPrefixes.has(w.slice(0, end + 2))) {
-        continue;
-      }
-    }
+  for (const w of filterReportedInlineNoTextWarnings(
+           loaded.models, loaded.warnings, true, load.sourceDatabases)) {
     warn(w);
   }
   if (selected && !loaded.models.length) {
@@ -1703,13 +1686,17 @@ async function printStore(
           loadSemanticModels(docs, {bindingOptional: true, ...load});
       // Push refuses several models, or a deployment target in no accepted
       // form, before it checks the named profiles. The runtime refuses both.
-      if (models.length > 1 ||
-          models.some(m => 'error' in resolveModelDeployments(m.model))) {
-        return true;
+      if (models.length > 1) return true;
+      const deployedByDoc = new Map<string, ResolvedDeployment[]>();
+      for (const m of models) {
+        const resolved = resolveModelDeployments(m.model);
+        if ('error' in resolved) return true;
+        deployedByDoc.set(m.document, resolved.deployments);
       }
       refused = namedProfileErrors(
                     docs, new Map(models.map(m => [m.document, m.model])),
-                    profileDocs, declaredProfilesReader(profileDocs), [], load)
+                    profileDocs, declaredProfilesReader(profileDocs), [], load,
+                    deployedByDoc)
                     .map(e => e.error);
       return !refused.length;
     },

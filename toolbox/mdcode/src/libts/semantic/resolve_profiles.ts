@@ -536,7 +536,10 @@ function applyProfileSpec(
   const inherited =
       concepts &&
       inheritedNoSqlProblems(
-          applied.model.entities, concepts, undefined,
+          applied.model.entities, concepts,
+          isOssie03Version(applied.model.version) ?
+              (f, entity) => noSqlProblemOf(f, entity, '0.3') :
+              undefined,
           entityWord(applied.model))[0];
   if (inherited) return {error: `profile '${profile.name}': ${inherited}`};
   return {
@@ -724,6 +727,59 @@ export function profileDeployed(
     deployments: ReadonlyArray<{profile: string}>|undefined,
     profileName: string): boolean {
   return !!deployments?.some(d => d.profile === profileName);
+}
+
+/**
+ * Filters out load warnings about missing dialect text for undeployed 0.3.0
+ * model-file fields that `validateInlineDialects` reports once per field.
+ * When `prefixed` is true, each warning starts with `[<document>] `.
+ */
+export function filterReportedInlineNoTextWarnings(
+    models: ReadonlyArray<{document: string; model: SemanticModel}>,
+    warnings: readonly string[], prefixed: boolean,
+    sourceDatabases?: ReadonlyMap<string, string>): string[] {
+  const byDoc = new Map<string, Set<string>>();
+  for (const {document, model} of models) {
+    if (!isOssie03Version(model.version)) continue;
+    const defaultDeployed = (model.deployments ?? []).some(
+        d => (d.profile ?? DEFAULT_PROFILE) === DEFAULT_PROFILE);
+    if (defaultDeployed || !sourcesDialect(model)) continue;
+    const sources = (model.entities ?? []).flatMap(e => {
+      const source = writtenSource(e);
+      return !e.abstract && source ?
+          [{entity: e.name, source, lookedUp: e.sourceDialect}] :
+          [];
+    });
+    if (firstEntityPerDatabase(sources, sourceDatabases).length > 1) continue;
+    const fields = new Set<string>();
+    for (const {entity: e, field: f, table} of fieldsOnTables(model)) {
+      if (noTextFor(f, table.dialects)) {
+        fields.add(`field '${e.name}.${f.name}':`);
+      }
+    }
+    if (fields.size) byDoc.set(document, fields);
+  }
+  if (!byDoc.size) return [...warnings];
+  return warnings.filter(w => {
+    if (!isNoTextWarning(w)) return true;
+    if (prefixed) {
+      for (const [doc, fields] of byDoc) {
+        const tag = `[${doc}] `;
+        if (!w.startsWith(tag)) continue;
+        const rest = w.slice(tag.length);
+        const end = rest.indexOf("':");
+        if (end >= 0 && fields.has(rest.slice(0, end + 2))) return false;
+      }
+      return true;
+    }
+    const end = w.indexOf("':");
+    if (end < 0) return true;
+    const head = w.slice(0, end + 2);
+    for (const fields of byDoc.values()) {
+      if (fields.has(head)) return false;
+    }
+    return true;
+  });
 }
 
 export function appliedProfileWarnings(

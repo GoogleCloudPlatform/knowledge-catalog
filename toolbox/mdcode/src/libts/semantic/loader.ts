@@ -380,7 +380,7 @@ const expressionDialectEntry03Schema =
              code: z.ZodIssueCode.custom,
              message: `'${OSSIE_SQL}' is not allowed in ` +
                  `'nonportable_dialects'; write portable ${OSSIE_SQL} text ` +
-                 `in the top-level 'sql' key instead.`,
+                 `in the 'sql' key of 'expression' instead.`,
            });
          } else if (!(ALLOWED_DIALECTS_0_3 as readonly string[]).includes(d)) {
            ctx.addIssue({
@@ -2535,10 +2535,9 @@ export function metricTableEntities(
 }
 
 // Every warning a load gives about `model`'s entities and metrics, in the
-// order a load gives them: each entity's duplicate unique keys and each
-// field's Ossie SQL warning (0.3.0), each field's expression warning, then
-// each metric's Ossie SQL warning (0.3.0), expression warning, and its warning
-// when it names no entity. A metric a profile excludes gives none.
+// order a load gives them: each field's expression warning, then each
+// metric's expression warning and its warning when it names no entity. A
+// metric a profile excludes gives none.
 // `textChecked` is LoadOptions.fieldTextChecked, and `document` and `outcomes`
 // are LoadOptions.document and LoadOptions.transpileOutcomes. A profile
 // changes only these; a load's other warnings, about actions, come after them.

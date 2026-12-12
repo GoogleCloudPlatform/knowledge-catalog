@@ -384,15 +384,17 @@ export function entitiesReached(
 // of them, and as written otherwise.
 export function fieldsReadOn(
     columns: ReadonlyArray<SqlColumn>, entityName: string,
-    fields: DeclaredNames = []): string[] {
+    fields: DeclaredNames = [],
+    quotedMatch: QuotedMatch = 'exact'): string[] {
   const read: string[] = [];
   for (const c of columns) {
     if (c.qualifier === undefined ||
-        declaredName(c.qualifier, c.quotedQualifier, [entityName]) ===
+        declaredName(c.qualifier, c.quotedQualifier, [entityName], quotedMatch) ===
             undefined) {
       continue;
     }
-    const field = declaredName(c.name, c.quotedName, fields) ?? c.name;
+    const field =
+        declaredName(c.name, c.quotedName, fields, quotedMatch) ?? c.name;
     if (!read.includes(field)) read.push(field);
   }
   return read;
