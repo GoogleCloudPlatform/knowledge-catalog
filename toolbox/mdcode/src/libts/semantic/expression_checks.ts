@@ -515,11 +515,14 @@ function fieldNoSqlProblems(
   const errors: ExpressionProblem[] = [];
   for (const e of model.entities ?? []) {
     for (const f of e.fields ?? []) {
-      const problem = noSqlProblemOf(f, e.name, form);
+      const problem = noSqlProblemOf(f, e.name, form, true);
       if (problem) {
+        const suffix = problem.includes(`'sql' of 'expression': `) ?
+            '.' :
+            `; write the field's SQL, or remove 'expression' to leave the ` +
+                `field unbound.`;
         errors.push({item: {entity: e.name, field: f.name}, problem:
-            `field '${e.name}.${f.name}' ${where}: ${problem}; write the ` +
-            `field's SQL, or remove 'expression' to leave the field unbound.`});
+            `field '${e.name}.${f.name}' ${where}: ${problem}${suffix}`});
       }
     }
   }
@@ -528,7 +531,7 @@ function fieldNoSqlProblems(
     const inherited = concepts ?
         inheritedNoSqlProblems(
             model.entities ?? [], concepts,
-            (f, entity) => noSqlProblemOf(f, entity, form),
+            (f, entity) => noSqlProblemOf(f, entity, form, true),
             entityWord(model)) :
         [];
     for (const problem of inherited) {
@@ -538,11 +541,14 @@ function fieldNoSqlProblems(
   }
   for (const rel of model.relationships ?? []) {
     for (const f of rel.association?.fields ?? []) {
-      const problem = noSqlProblemOf(f, rel.name, form);
+      const problem = noSqlProblemOf(f, rel.name, form, true);
       if (problem) {
+        const suffix = problem.includes(`'sql' of 'expression': `) ?
+            '.' :
+            `; write the field's SQL.`;
         errors.push({problem:
             `relationship '${rel.name}' field '${f.name}' ${where}: ${
-                problem}; write the field's SQL.`});
+                problem}${suffix}`});
       }
     }
   }
@@ -709,8 +715,12 @@ function metricNoSqlError(
   if (!readable.length) {
     return `${where} has no SQL in 'expression'; write the metric's SQL.`;
   }
-  const problem = noSqlProblemOf(metric, undefined, expressionFormFor(model.version));
-  return problem && `${where}: ${problem}; write the metric's SQL.`;
+  const problem = noSqlProblemOf(
+      metric, undefined, expressionFormFor(model.version), false);
+  if (!problem) return undefined;
+  return problem.includes(`'sql' of 'expression': `) ?
+      `${where}: ${problem}.` :
+      `${where}: ${problem}; write the metric's SQL.`;
 }
 
 // The error for a metric whose name matches, ignoring case, a declared or

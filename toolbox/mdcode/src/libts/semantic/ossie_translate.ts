@@ -9,7 +9,7 @@
 // literal NULL, constant folding where BigQuery takes only a literal, and the
 // window NULL placement Ossie requires. Anything else stays untranslated.
 
-import {isStackOverflow, ossieDatePart, OssieFrameBound, OssieNode, OssieSortItem, OssieSpan, OssieWindow, parseOssie, tokenizeOssie} from './ossie_parser';
+import {isStackOverflow, OSSIE_WINDOW_FUNCTIONS, ossieDatePart, OssieFrameBound, OssieNode, OssieSortItem, OssieSpan, OssieWindow, parseOssie, tokenizeOssie} from './ossie_parser';
 import {backtick, quoteIdentifier} from './sql_identifiers';
 
 // The reminder for each form whose value can differ from the source's in a
@@ -101,7 +101,7 @@ const AGGREGATES = new Set([
   'APPROX_COUNT_DISTINCT', 'MEDIAN', 'PERCENTILE_CONT', 'PERCENTILE_DISC', 'APPROX_PERCENTILE',
 ]);
 const FRAMELESS = new Set(['ROW_NUMBER', 'RANK', 'DENSE_RANK', 'PERCENT_RANK', 'CUME_DIST', 'NTILE', 'LAG', 'LEAD']);
-const WINDOW_FUNCTIONS = new Set([...FRAMELESS, 'FIRST_VALUE', 'LAST_VALUE', 'NTH_VALUE']);
+const WINDOW_FUNCTIONS = OSSIE_WINDOW_FUNCTIONS;
 const PERCENTILES = new Set(['MEDIAN', 'PERCENTILE_CONT', 'PERCENTILE_DISC', 'APPROX_PERCENTILE']);
 
 // The aggregates BigQuery has no form of over a window, and those it takes
@@ -419,7 +419,7 @@ function calledConstant(node: Call): Constant|undefined {
   const name = node.name.name.toUpperCase();
   const [fewest, most] = arity(name) ?? [1, 0];
   if (node.name.quoted || node.over || node.filter || node.distinct || node.star ||
-      node.args.length < fewest || node.args.length > most) {
+      node.nullTreatment || node.args.length < fewest || node.args.length > most) {
     return undefined;
   }
   const values = node.args.map(constant);
@@ -569,6 +569,7 @@ class Translator {
         return atom(`EXTRACT(${part} FROM ${this.out(node.operand).sql})`);
       }
       case 'position':
+        if (node.nullTreatment) refuse(`${node.nullTreatment} NULLS`);
         return atom(`STRPOS(${this.out(node.string).sql}, ${this.out(node.substring).sql})`);
       case 'functionCall':
         return this.call(node);
@@ -654,6 +655,7 @@ class Translator {
       ordered && PERCENTILES.has(name) && 'over a window with ORDER BY or a frame',
       ordered && node.distinct && 'with DISTINCT over a window with ORDER BY or a frame',
       node.over && node.distinct && UNDISTINCT.has(name) && 'with DISTINCT and OVER',
+      node.nullTreatment && `with ${node.nullTreatment} NULLS`,
     ].find(c => c);
     if (clause) refuse(`${fn} ${clause}`);
     // HOUR, MINUTE and SECOND read the part they are named for.
