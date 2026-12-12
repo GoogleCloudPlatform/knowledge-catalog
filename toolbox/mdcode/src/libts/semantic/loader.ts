@@ -854,6 +854,15 @@ function nonJsonKind(value: unknown): string {
                                   'a value of a kind JSON does not have';
 }
 
+// How to rewrite a non-JSON YAML 1.1 value so JSON can hold it.
+function nonJsonFix(value: unknown): string {
+  return value instanceof Date || ArrayBuffer.isView(value) ?
+      'quote it with no tag to keep it as text' :
+      value instanceof Map ? 'remove the tag to write it as a plain list' :
+      value instanceof Set ? 'remove the tag to write it as a plain mapping' :
+                             'write it as a JSON value with no tag';
+}
+
 // What kcmd refuses in the data of an extension block of a 0.3.0 model, one
 // entry per value: what the value is and where in the data it sits
 // (`problem`), and how to fix it (`fix`). A value must be a string, a finite
@@ -902,7 +911,7 @@ export function extensionDataProblems(data: Record<string, unknown>):
       problems.push({
         problem: `holds ${nonJsonKind(value)}${at ? ` at '${at}'` : ''}, ` +
             `which JSON cannot hold`,
-        fix: 'quote it to keep it as text',
+        fix: nonJsonFix(value),
       });
     }
   };
@@ -1790,16 +1799,19 @@ function rejectGoogleBlock(
 // Rejects the first value extensionDataProblems refuses in the data of a block
 // among `exts`, the extension blocks of the object `ctx` in a 0.3.0 model of
 // `version`. A 0.2.0.dev0 block's data is JSON text, which is not walked.
+// `indices` gives each block's 0-based position in the object's full block list
+// when `exts` was filtered.
 function rejectBlockData(
     exts: CustomExtensionDoc[]|undefined, version: FormatVersion,
-    ctx: string): void {
+    ctx: string, indices?: readonly number[]): void {
   (exts ?? []).forEach(({data}, i) => {
     if (typeof data === 'string') return;
     const [found] = extensionDataProblems(data);
     if (found) {
       throw new SemanticModelError(
-          `Semantic model load error: ${ctx}: 'data' of entry ${i + 1} of ` +
-          `'${extensionsKey(version)}' ${found.problem}; ${found.fix}.`);
+          `Semantic model load error: ${ctx}: 'data' of entry ${
+              (indices?.[i] ?? i) + 1} of '${
+              extensionsKey(version)}' ${found.problem}; ${found.fix}.`);
     }
   });
 }
@@ -1840,10 +1852,10 @@ interface GoogleBlockValues {
 // `deploymentTargets`, which `deployments` replaces.
 function readGoogleBlocks(
     exts: CustomExtensionDoc[]|undefined, version: FormatVersion,
-    level: BlockLevel, ctx: string):
+    level: BlockLevel, ctx: string, indices?: readonly number[]):
     {values: GoogleBlockValues; kept?: CustomExtension[]} {
   rejectGoogleBlock(exts, version, level, ctx);
-  rejectBlockData(exts, version, ctx);
+  rejectBlockData(exts, version, ctx, indices);
   const error = (problem: string) =>
       new SemanticModelError(`Semantic model load error: ${ctx}: ${problem}`);
   const block = googleBlockName(version);
@@ -2108,10 +2120,11 @@ function blockProfilesOf(
   const m = root ? doc : asList(doc.semantic_model)[0];
   if (!isRecord(m)) return [];
   const blocks: CustomExtensionDoc[] = [];
+  const indices: number[] = [];
   // The load rejects a block list written as one mapping, and reports it. The
   // mapping is read as one block.
-  for (const e of asList(m[extensionsKey(version)])) {
-    if (!isRecord(e) || !isGoogleVendor(e.vendor_name)) continue;
+  asList(m[extensionsKey(version)]).forEach((e, i) => {
+    if (!isRecord(e) || !isGoogleVendor(e.vendor_name)) return;
     const ext = (root ? nonportableExtensionSchema : customExtensionSchema)
                     .safeParse(e);
     const listed = listedProfiles(e, root);
@@ -2124,15 +2137,17 @@ function blockProfilesOf(
           e.data :
           listed.data;
       blocks.push({vendor_name: GOOGLE_VENDOR, data});
+      indices.push(i);
     } else if (listed === 'unread' && ext.success && !root) {
       // JSON text that is not a JSON object, rejected as for any block. In a
       // 0.3.0 document, data that is not a plain mapping is left to the load,
       // whose message names the block.
       blocks.push(ext.data as CustomExtensionDoc);
+      indices.push(i);
     }
-  }
+  });
   const label = typeof m.name === 'string' ? `model '${m.name}'` : 'model';
-  return readGoogleBlocks(blocks, version, 'model', label)
+  return readGoogleBlocks(blocks, version, 'model', label, indices)
              .values.profiles ??
       [];
 }
@@ -2498,15 +2513,31 @@ function nonStringBlockKey(
       owners.push([`${noun} '${name(n)}'`, n]);
     }
   }
+  // Explicit `?` block-mapping keys in yaml v2 can report a range that starts
+  // after the first pair's key, so widen the span to cover direct children.
+  const nodeSpan = (node: unknown): [number, number]|undefined => {
+    if (!yaml.isNode(node) || !node.range) return undefined;
+    let [start, end] = node.range;
+    const children = yaml.isMap(node) ?
+        node.items.flatMap(p => [p.key, p.value]) :
+        yaml.isSeq(node) ? node.items : [];
+    for (const child of children) {
+      const span = nodeSpan(child);
+      if (!span) continue;
+      if (span[0] < start) start = span[0];
+      if (span[1] > end) end = span[1];
+    }
+    return [start, end];
+  };
   // The problem with the first key in `data`, the data of a block.
   const problem = (data: unknown): string|undefined => {
     for (const {key, path} of documentPairs(document, data)) {
       if (yaml.isScalar(key) && typeof key.value === 'string') continue;
       const at = dataPathText(path);
-      const range = yaml.isNode(key) ? key.range : undefined;
+      const span = nodeSpan(key);
       // A key written over lines reads on one line.
-      const written = range ?
-          text.slice(range[0], range[1]).trim().replace(/\s*\n\s*/g, ' ') :
+      const written = span ?
+          text.slice(span[0], span[1]).trim().replace(/\s*\n\s*/g, ' ') :
           '';
       const value = yaml.isScalar(key) ? key.value : key;
       const read = yaml.isMap(value)  ? 'a mapping' :

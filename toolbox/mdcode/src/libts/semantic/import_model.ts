@@ -2439,12 +2439,13 @@ function adaptToGoogleVersion(doc: ImportDocument): void {
 }
 
 /**
- * Adapts `doc` to the vanilla (`0.2.0.dev0`) version: converts a Google file's
- * version, entity list and custom `ai_context` members, wraps short-form
- * string expressions into a single-entry `ANSI_SQL` dialect list, and moves
- * plain relationship `description`s into a `GOOGLE` `custom_extensions` block.
- * The vanilla flavor rejects the last two forms, so in a vanilla file each of
- * those changes is a repair and goes through `doc.repair`.
+ * Adapts `doc` to the vanilla (`0.2.0.dev0` or `0.3.0.dev0`) version: converts
+ * a Google file's version, entity list and custom `ai_context` members, wraps
+ * short-form string expressions into a single-entry `ANSI_SQL` dialect list
+ * (0.2.0.dev0 only), and moves plain relationship `description`s into a
+ * `GOOGLE` extension block. The vanilla flavor rejects the last two forms, so
+ * in a vanilla file each of those changes is a repair and goes through
+ * `doc.repair`.
  */
 function adaptToOssieVersion(doc: ImportDocument): void {
   // 0. A Google file takes the vanilla version and entity list, and each
@@ -2497,10 +2498,10 @@ function adaptToOssieVersion(doc: ImportDocument): void {
   for (const mt of doc.metrics) wrapShortForm(mt, `metric '${mt.name}'`);
 
   // 2. Relocate any top-level `description` on a relationship into a `GOOGLE`
-  // `custom_extensions` block. The vanilla `0.2.0.dev0` schema does not allow
-  // `description` directly on a relationship, but `kcmd` reads and preserves
-  // relationship descriptions from a `{vendor_name: 'GOOGLE', data: ...}`
-  // extension entry (`FLAVOR_PLACEMENT.ossie.relationship`).
+  // extension block. The vanilla schema does not allow `description` directly
+  // on a relationship, but `kcmd` reads and preserves relationship
+  // descriptions from a `{vendor_name: 'GOOGLE', data: ...}` extension entry
+  // (`FLAVOR_PLACEMENT.ossie.relationship`).
   // A conversion from Google has moved them already (`moveConstructs`).
   for (const r of doc.relationships) {
     if (typeof r.description !== 'string') continue;
@@ -2702,8 +2703,9 @@ async function transpileDocument(
       syncNode(
           mt, transpiled.model.metrics.find(x => x.name === mt.name)?.dialects);
     }
-    // A profile in a GOOGLE block is JSON text, so a block whose profiles
-    // gained an entry is written back as JSON in the block's own layout.
+    // A 0.2.0.dev0 GOOGLE block holds JSON text, so a block whose profiles
+    // gained an entry is written back as JSON in the block's own layout. A
+    // 0.3.0 block already holds a mapping mutated in place by syncProfile.
     for (const block of asRecords(doc.model[extensionsKey(doc.inputVersion)])) {
       const data = parseGoogleBlocks([block], doc.inputVersion)[0];
       let changed = false;
@@ -2711,7 +2713,9 @@ async function transpileDocument(
         changed = syncProfile(p, profile(p.name)) || changed;
       }
       if (changed) {
-        block.data = updatedData(block.data, data) ?? JSON.stringify(data);
+        if (typeof block.data === 'string') {
+          block.data = updatedData(block.data, data) ?? JSON.stringify(data);
+        }
         doc.modified = true;
       }
     }

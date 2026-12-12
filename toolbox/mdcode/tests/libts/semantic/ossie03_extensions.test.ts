@@ -149,6 +149,8 @@ describe('0.3.0 nonportable_extensions load and round-trip', () => {
     ['multi-line list key', written('metric', '{x: [{[a,\n          b]: b}]}', VANILLA),
      `metric 'n': ${KEY('[a, b]', 'a list', " in 'x[0]'")}`],
     ['mapping key', written('model', '{? {a: 1} : b}'), `model 'm': ${KEY('{a: 1}', 'a mapping')}`],
+    ['explicit block-mapping key', written('model', '\n      ? a: 1\n      : b'),
+     `model 'm': ${KEY('a: 1', 'a mapping')}`],
     ['tagged key', written('model', '{!!int "7": a}'), `model 'm': ${KEY('"7"', 'a number')}`],
     ['empty key', written('model', '{? : a}'), `model 'm': ${DATA} has an empty key, which ` +
          'YAML reads as null; write the key as a quoted string with no tag.'],
@@ -170,11 +172,14 @@ describe('0.3.0 nonportable_extensions load and round-trip', () => {
     ['custom_extensions on entity named custom_extensions',
      model(GOOGLE, {entity: {custom_extensions: []}}),
      `entity 'custom_extensions': ${RENAME}`, ['orders', 'custom_extensions']],
-    ...[['a date', '{d: 2001-12-14}', 'd'], ['binary data', '{b: !!binary aGVsbG8=}', 'b'],
-        ['an ordered mapping', '{o: !!omap [{a: 1}]}', 'o'], ['a set', '{s: !!set {a: null}}', 's']]
-        .map(([kind, flow, at]) => [`YAML 1.1 ${kind} value`, yaml11(flow),
-                                    `model 'm': ${DATA} holds ${kind} at '${at}', which JSON ` +
-                                        'cannot hold; quote it to keep it as text.']),
+    ...[['a date', '{d: 2001-12-14}', 'd', 'quote it with no tag to keep it as text'],
+        ['binary data', '{b: !!binary aGVsbG8=}', 'b', 'quote it with no tag to keep it as text'],
+        ['an ordered mapping', '{o: !!omap [{a: 1}]}', 'o',
+         'remove the tag to write it as a plain list'],
+        ['a set', '{s: !!set {a: null}}', 's', 'remove the tag to write it as a plain mapping']]
+        .map(([kind, flow, at, fix]) => [`YAML 1.1 ${kind} value`, yaml11(flow),
+                                         `model 'm': ${DATA} holds ${kind} at '${at}', which ` +
+                                             `JSON cannot hold; ${fix}.`]),
     ['key in merged blocks', `%YAML 1.1\n---\n${
          custom(written('model', '{}'), 'base: &base {nonportable_extensions: ' +
                                         '[{vendor_name: DBT, data: {1: a, "1": b}}]}')
@@ -227,7 +232,7 @@ describe('0.3.0 nonportable_extensions load and round-trip', () => {
     }
   });
 
-  test('googleBlockProfiles skips non-mapping GOOGLE data and leaves it to loadModels', () => {
+  test('googleBlockProfiles skips non-mapping GOOGLE data and matches loadModels entry index', () => {
     expect(googleBlockProfiles(yaml.stringify(model(VANILLA, {model: {nonportable_extensions: [
       {vendor_name: 'GOOGLE', data: '{"profiles": [{"name": "prod"}]}'}]}})))).toEqual([]);
     const date = yaml11('{a: 1}').replace(
@@ -235,6 +240,15 @@ describe('0.3.0 nonportable_extensions load and round-trip', () => {
     expect(googleBlockProfiles(date)).toEqual([]);
     expect(loadError(date)).toBe(`${LOAD_ERROR}model 'm': 'data' of entry 2 of ` +
         "'nonportable_extensions' is a date; it takes a mapping");
+    const badProfile = yaml11('{a: 1}').replace(
+        'data: {a: 1}\n',
+        'data: {a: 1}\n  - {vendor_name: GOOGLE, data: {}}\n' +
+            '  - {vendor_name: GOOGLE, data: {profiles: [{name: prod, x: 2001-12-14}]}}\n');
+    const expected = `${LOAD_ERROR}model 'm': 'data' of entry 3 of 'nonportable_extensions' ` +
+        "holds a date at 'profiles[0].x', which JSON cannot hold; quote it with no tag to keep " +
+        'it as text.';
+    expect(() => googleBlockProfiles(badProfile)).toThrow(expected);
+    expect(loadError(badProfile)).toBe(expected);
   });
 });
 
