@@ -190,8 +190,8 @@ export function expressionProblems(
       const sources = expressionSources(field).filter(
           s => noSqlReason(
                    s.text, s.dialect,
-                   s.dialect === OSSIE_SQL ? undefined : entity.name) ===
-              undefined);
+                   s.dialect === OSSIE_SQL ? undefined : entity.name,
+                   entryQuotedMatch(model.version, s.dialect)) === undefined);
       const entryColumns:
           Array<{columns: readonly SqlColumn[]; quotedMatch: QuotedMatch}> = [];
       const unreadDialects: string[] = [];
@@ -652,8 +652,8 @@ function selfReferenceCycles(
       const text = textsFor(f, dialect)[0]?.text;
       if (text === undefined ||
           noSqlReason(
-              text, dialect, dialect === OSSIE_SQL ? undefined : entity.name) !==
-              undefined) {
+              text, dialect, dialect === OSSIE_SQL ? undefined : entity.name,
+              quotedMatch) !== undefined) {
         continue;
       }
       reads.set(

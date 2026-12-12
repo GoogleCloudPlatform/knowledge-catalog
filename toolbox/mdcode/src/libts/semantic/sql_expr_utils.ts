@@ -15,7 +15,7 @@
 //
 
 import {Field, fieldBinding, isOssie03Version, OSSIE_SQL} from './ir';
-import {DeclaredNames, declaredName, QuotedMatch} from './names';
+import {DeclaredNames, declaredName, QuotedMatch, upperAscii} from './names';
 import {OSSIE_RESERVED} from './ossie_parser';
 import {isSimpleIdentifier, quoteIfReserved} from './sql_identifiers';
 import {SqlColumn, sqlColumns, sqlExpressionTree, SqlToken, sqlTokens, withoutComments} from './sql_parser';
@@ -238,10 +238,11 @@ export function requalified(
     const {start, end: after} = tokens[i].span;
     // A quoted qualifier keeps its quotes; `tokens[i].text` holds its unquoted
     // spelling (which may differ in case under 'anyCase'/'upper').
+    const replacement = quotedMatch === 'upper' ? upperAscii(to) : to;
     out += chars.slice(end, start).join('') +
         (tokens[i].token_type === 'QUOTED_IDENTIFIER' ?
              chars.slice(start, after).join('').replace(
-                 tokens[i].text, () => to) :
+                 tokens[i].text, () => replacement) :
              to);
     end = after;
   }

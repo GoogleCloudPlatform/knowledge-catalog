@@ -1878,7 +1878,8 @@ export function validateProfileCompleteness(
       const texts = expressionSources(pf).filter(
           s => noSqlReason(
                    s.text, s.dialect,
-                   s.dialect === OSSIE_SQL ? undefined : pe.name) ===
+                   s.dialect === OSSIE_SQL ? undefined : pe.name,
+                   entryQuotedMatch(baseModel.version, s.dialect)) ===
               undefined);
       const queried = texts.filter(
           s => holdsSubquery(s.text, s.dialect, dialect, candidates));
@@ -2554,9 +2555,11 @@ function fieldDependencies(
   const deps = new Set<string>();
   for (const text of textsOrSql(bound.field, dialect)) {
     // A text with no SQL has nothing to read.
+    const quotedMatch = entryQuotedMatch(model.version, text.dialect);
     if (noSqlReason(
             text.text, text.dialect,
-            text.dialect === OSSIE_SQL ? undefined : name) !== undefined) {
+            text.dialect === OSSIE_SQL ? undefined : name, quotedMatch) !==
+        undefined) {
       continue;
     }
     const columns = columnReferences(text.text, text.dialect);
@@ -2565,7 +2568,6 @@ function fieldDependencies(
       onUnread?.(fieldLabel(name, field), bound.field, text);
       continue;
     }
-    const quotedMatch = entryQuotedMatch(model.version, text.dialect);
     for (const dep of fieldsReadOn(columns, name, fields, quotedMatch)) {
       deps.add(dep);
     }
