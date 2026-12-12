@@ -728,9 +728,83 @@ export function profileForDocument(
  * load gives, are left out. Empty unless profileForDocument applies the
  * profile as a profile file.
  */
+/**
+ * Whether `warning` is a loader no-text warning for a field or metric whose
+ * table cannot run its expression. Used to avoid printing the loader's warning
+ * alongside push's inline-dialect or profile-completeness missing-text warning
+ * for an undeployed 0.3.0 binding.
+ */
+export function isNoTextWarning(warning: string): boolean {
+  return /: no '[^']+'(?:, '[^']+')* or 'ANSI_SQL' dialect, so (?:a [A-Z]+ table|the .+ table of (?:entity|dataset) '[^']+') cannot run /.test(
+      warning);
+}
+
+/** Whether any declared deployment in `deployments` uses `profileName`. */
+export function profileDeployed(
+    deployments: ReadonlyArray<{profile?: string}>|undefined,
+    profileName: string): boolean {
+  return !!deployments?.some(
+      d => (d.profile ?? DEFAULT_PROFILE) === profileName);
+}
+
+/**
+ * Filters out load warnings about missing dialect text for undeployed 0.3.0
+ * model-file fields that `validateInlineDialects` reports once per field.
+ * When `prefixed` is true, each warning starts with `[<document>] `.
+ */
+export function filterReportedInlineNoTextWarnings(
+    models: ReadonlyArray<{document: string; model: SemanticModel}>,
+    warnings: readonly string[], prefixed: boolean,
+    sourceDatabases?: ReadonlyMap<string, string>): string[] {
+  const byDoc = new Map<string, Set<string>>();
+  for (const {document, model} of models) {
+    if (!isOssie03Version(model.version) ||
+        profileDeployed(model.deployments, DEFAULT_PROFILE) ||
+        !sourcesDialect(model)) {
+      continue;
+    }
+    const sources = (model.entities ?? []).flatMap(e => {
+      const source = writtenSource(e);
+      return !e.abstract && source ?
+          [{entity: e.name, source, lookedUp: e.sourceDialect}] :
+          [];
+    });
+    if (firstEntityPerDatabase(sources, sourceDatabases).length > 1) continue;
+    const fields = new Set<string>();
+    for (const {entity: e, field: f, table} of fieldsOnTables(model)) {
+      if (noTextFor(f, table.dialects)) {
+        fields.add(`field '${e.name}.${f.name}':`);
+      }
+    }
+    if (fields.size) byDoc.set(document, fields);
+  }
+  if (!byDoc.size) return [...warnings];
+  return warnings.filter(w => {
+    if (!isNoTextWarning(w)) return true;
+    if (prefixed) {
+      for (const [doc, fields] of byDoc) {
+        const tag = `[${doc}] `;
+        if (!w.startsWith(tag)) continue;
+        const rest = w.slice(tag.length);
+        const end = rest.indexOf("':");
+        if (end >= 0 && fields.has(rest.slice(0, end + 2))) return false;
+      }
+      return true;
+    }
+    const end = w.indexOf("':");
+    if (end < 0) return true;
+    const head = w.slice(0, end + 2);
+    for (const fields of byDoc.values()) {
+      if (fields.has(head)) return false;
+    }
+    return true;
+  });
+}
+
 export function appliedProfileWarnings(
     doc: {name: string; text: string}, profiles: DeclaredProfile[],
-    profileName: string, own: string[], load: DialectLoad = {}): string[] {
+    profileName: string, own: string[], load: DialectLoad = {},
+    skipNoText = false): string[] {
   // Push reports a field the model file's own table cannot run on the model
   // file, so the profile's load leaves it out, as the model file's load does.
   const res = profileForDocument(
@@ -738,7 +812,7 @@ export function appliedProfileWarnings(
       {skipActions: true});
   if (res.kind !== 'file') return [];
   return res.warnings
-      .filter(w => !own.includes(w))
+      .filter(w => !own.includes(w) && (!skipNoText || !isNoTextWarning(w)))
       .map(w => `profile '${profileName}': ${w}`);
 }
 
@@ -1784,6 +1858,14 @@ export interface CompletenessOptions extends DialectLoad {
   // The model file's document, which push's messages that the advice to add a
   // BigQuery text quotes name. Defaults to the model's name.
   document?: string;
+  // For 0.3.0 models, whether missing target/ANSI_SQL text refuses (true when
+  // a deployment uses this profile) or warns (false on undeployed / catalog-only
+  // profiles). Ignored for 0.2.0dev, which always refuses.
+  refusesMissingText?: boolean;
+  // For 0.3.0 models, whether the model file's own bindings refuse missing
+  // text (true when a deployment uses 'default'). Used to avoid suppressing
+  // a deployed profile's error when the model file only warns.
+  defaultRefusesMissingText?: boolean;
 }
 
 /**
@@ -2130,17 +2212,24 @@ export function validateProfileCompleteness(
       };
   // Every bound field, and every metric the profile keeps, has a text this
   // profile's database can run, checked once its sources name one database.
+  // For 0.3.0 models, undeployed profiles warn instead of refusing.
   if (dialect) {
+    const ossie03 = isOssie03Version(baseModel.version);
+    const refuses = !ossie03 || (opts.refusesMissingText ?? true);
+    const defaultRefuses = !ossie03 || (opts.defaultRefusesMissingText ?? true);
+    const missingDest = refuses ? errors : warnings;
     for (const e of entities) {
       if (e.abstract || rejected.has(e.name)) continue;
       for (const f of seenOf.get(e.name)?.values() ?? []) {
-        // validateInlineDialects reports a field inherited unchanged.
+        // validateInlineDialects reports a field inherited unchanged, unless
+        // this profile is deployed (refuses) and the model file only warns.
         const asInModelFile = fieldsOf.get(e.name)?.get(f.name);
         const reported = !!asInModelFile &&
             sameBinding(f, asInModelFile) &&
-            sourcesDialect({entities: [e]}) === dialect;
+            sourcesDialect({entities: [e]}) === dialect &&
+            !(refuses && !defaultRefuses);
         if (noTextFor(f, [dialect]) && !reported) {
-          errors.push(
+          missingDest.push(
               `${at}: field '${e.name}.${f.name}' has no expression for ${
                   dialect} or ANSI_SQL, and this profile's sources are ${
                   dialect}${
@@ -2164,7 +2253,7 @@ export function validateProfileCompleteness(
               advice.endsWith(`'${importCommand('--transpile', baseModel)}'`) ?
               ['give it one', advice, `add it to 'metrics_exclude'`] :
               ['give it one', `add it to 'metrics_exclude'`, advice];
-          errors.push(
+          missingDest.push(
               `${at}: metric '${m.name}' has no expression for ${dialect} or ` +
               `ANSI_SQL, and this profile's sources are ${dialect}; ${
                   choices.slice(0, -1).join(', ')}, or ${choices.at(-1)}`);
@@ -2373,7 +2462,9 @@ export function namedProfileErrors(
     docs: Array<{name: string; text: string}>,
     baseByDoc: Map<string, SemanticModel>,
     profileDocs: ProfileFiles, declared: DeclaredProfiles,
-    warnings: string[], load: DialectLoad): LocalCheckError[] {
+    warnings: string[], load: DialectLoad,
+    deployedByDoc?: ReadonlyMap<string, ReadonlyArray<{profile?: string}>>):
+    LocalCheckError[] {
   const errors: LocalCheckError[] = [];
   for (const d of docs) {
     // Each named profile, with the label its errors carry and a function that
@@ -2433,10 +2524,18 @@ export function namedProfileErrors(
       }
       specs.push(spec);
       const profileWarnings: string[] = [];
+      const docDeployments = deployedByDoc?.get(d.name);
+      const refusesMissingText = !isOssie03Version(logical.version) ||
+          deployedByDoc === undefined || profileDeployed(docDeployments, p.name);
+      const defaultRefusesMissingText = !isOssie03Version(logical.version) ||
+          deployedByDoc === undefined ||
+          profileDeployed(docDeployments, DEFAULT_PROFILE);
       errors.push(
           ...validateProfileCompleteness(logical, spec, profileWarnings, {
             ownSqlOnly,
             document: d.name,
+            refusesMissingText,
+            defaultRefusesMissingText,
             ...load,
           }).map(tag));
       warnings.push(...profileWarnings.map(at));

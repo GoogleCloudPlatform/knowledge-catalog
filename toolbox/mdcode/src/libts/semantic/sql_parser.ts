@@ -818,7 +818,8 @@ function metricReservedMessage(isField?: boolean): string {
 }
 
 function bannedOssieCallError(
-    name: string, windowed: boolean, isField?: boolean): string|undefined {
+    name: string, windowed: boolean, isField?: boolean,
+    inSubquery = false): string|undefined {
   if (name === 'METRIC') return metricReservedMessage(isField);
   if (OSSIE_WINDOW_FUNCTIONS.has(name) && !windowed) {
     return `${name} is a window function and requires an OVER clause`;
@@ -828,7 +829,7 @@ function bannedOssieCallError(
       return 'a field expression must be scalar and cannot call AGG; define ' +
           'the aggregation as a metric instead';
     }
-    if (OSSIE_FIELD_AGGREGATES.has(name) && !windowed) {
+    if (!inSubquery && OSSIE_FIELD_AGGREGATES.has(name) && !windowed) {
       return `a field expression must be scalar and cannot call aggregate ` +
           `function ${name} without an OVER clause; define the aggregation ` +
           `as a metric instead`;
@@ -838,8 +839,8 @@ function bannedOssieCallError(
 }
 
 const POLYGLOT_OPERAND_END = new Set([
-  'VAR', 'QUOTED_IDENTIFIER', 'STRING', 'NUMBER', 'R_PAREN', 'TRUE', 'FALSE',
-  'NULL', 'NATIONAL_STRING',
+  'VAR', 'QUOTED_IDENTIFIER', 'STRING', 'NUMBER', 'R_PAREN', 'END', 'TRUE',
+  'FALSE', 'NULL', 'NATIONAL_STRING',
 ]);
 const POLYGLOT_OPERAND_START = new Set([
   'VAR', 'QUOTED_IDENTIFIER', 'STRING', 'NUMBER', 'L_PAREN', 'PLUS', 'DASH',
@@ -855,6 +856,63 @@ const POLYGLOT_WINDOW_WRAPPERS = new Set([
 const POLYGLOT_CALL_ARG_PARENTS = new Set([
   'count', 'function', 'aggregate_function',
 ]);
+const POLYGLOT_AGG_KINDS: Record<string, string> = {
+  n_tile: 'NTILE',
+  j_s_o_n_object_agg: 'JSON_OBJECTAGG',
+  j_s_o_n_array_agg: 'JSON_ARRAYAGG',
+  list_agg: 'LISTAGG',
+  bitwise_and_agg: 'BIT_AND',
+  bitwise_or_agg: 'BIT_OR',
+  bitwise_xor_agg: 'BIT_XOR',
+  logical_and: 'BOOL_AND',
+  logical_or: 'BOOL_OR',
+  count_if: 'COUNTIF',
+};
+
+function hasUnclosedBlockComment(text: string): boolean {
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (ch === "'" || ch === '"') {
+      for (i++; i < text.length; i++) {
+        if (text[i] === ch) {
+          if (text[i + 1] === ch) i++;
+          else break;
+        }
+      }
+    } else if (ch === '-' && text[i + 1] === '-') {
+      const nl = text.indexOf('\n', i + 2);
+      if (nl < 0) return false;
+      i = nl;
+    } else if (ch === '/' && text[i + 1] === '*') {
+      const close = text.indexOf('*/', i + 2);
+      if (close < 0) return true;
+      i = close + 1;
+    }
+  }
+  return false;
+}
+
+// Rewrites ANSI postfix `) IGNORE|RESPECT NULLS OVER` to `) OVER` (keeping
+// offsets) so polyglot's generic parser can validate expressions where an inner
+// clause outside `ossie_parser` sits beside postfix null treatment.
+function stripPostfixNullTreatmentBeforeOver(
+    text: string, tokens: SqlToken[]): string|undefined {
+  const chars = [...text];
+  let changed = false;
+  for (let i = 1; i + 2 < tokens.length; i++) {
+    const prev = tokens[i - 1];
+    const w = tokens[i].text.toUpperCase();
+    if (prev.token_type === 'R_PAREN' && (w === 'IGNORE' || w === 'RESPECT') &&
+        tokens[i + 1].text.toUpperCase() === 'NULLS' &&
+        tokens[i + 2].token_type === 'OVER') {
+      for (let k = tokens[i].span.start; k < tokens[i + 1].span.end; k++) {
+        chars[k] = ' ';
+      }
+      changed = true;
+    }
+  }
+  return changed ? chars.join('') : undefined;
+}
 
 // Verifies a single expression's tokens and polyglot generic AST against
 // Apache Ossie's portable OSSIE_SQL_2026 rules when `parseOssie` cannot read
@@ -862,10 +920,16 @@ const POLYGLOT_CALL_ARG_PARENTS = new Set([
 // or undefined when valid SQL outside kcmd's Ossie parser grammar.
 function polyglotOssieFallbackError(
     text: string, parseError: string, isField?: boolean): string|undefined {
-  if (!loadedEngine) return parseError;
+  if (!loadedEngine) {
+    throw new Error('the SQL parser is not loaded; call loadSqlEngine() first');
+  }
+  if (hasUnclosedBlockComment(text)) return parseError;
   const tokRes = loadedEngine.tokenize(text, 'generic');
   if (!tokRes.success || !tokRes.tokens?.length) return parseError;
   const tokens = tokRes.tokens;
+  if (tokens[0].token_type === 'ALL' && tokens.length > 1) {
+    return 'expected an expression, found an alias';
+  }
   const chars = [...text];
   let hasInfixMod = false;
   for (let i = 0; i < tokens.length; i++) {
@@ -889,21 +953,29 @@ function polyglotOssieFallbackError(
     if (t.token_type === 'QUOTED_IDENTIFIER' && chars[t.span.start] === '`') {
       return 'backtick identifiers are not part of OSSIE_SQL_2026; use double quotes';
     }
-    if (t.token_type === 'TILDE' && prev &&
-        POLYGLOT_OPERAND_END.has(prev.token_type)) {
+    if (t.token_type === 'NOT_R_LIKE' || t.token_type === 'NOT_I_R_LIKE' ||
+        (t.token_type === 'TILDE' && prev &&
+         POLYGLOT_OPERAND_END.has(prev.token_type))) {
       return parseError;
     }
-    if ((t.token_type === 'WITH' || t.token_type === 'WITHOUT') &&
-        next?.token_type === 'R_PAREN') {
+    const upperTok = t.text.toUpperCase();
+    if ((t.token_type === 'WITH' || upperTok === 'WITHOUT') &&
+        (next?.token_type === 'R_PAREN' ||
+         (next?.text.toUpperCase() === 'TIME' &&
+          tokens[i + 2]?.text.toUpperCase() !== 'ZONE'))) {
       return parseError;
     }
-    if (t.token_type === 'VAR' && t.text.toUpperCase() === 'MOD' && prev &&
-        next && POLYGLOT_OPERAND_END.has(prev.token_type) &&
+    if (t.token_type === 'VAR' && upperTok === 'MOD' && prev && next &&
+        POLYGLOT_OPERAND_END.has(prev.token_type) &&
         POLYGLOT_OPERAND_START.has(next.token_type)) {
       hasInfixMod = true;
     }
   }
-  const wrapped = loadedEngine.parse(`SELECT ${text}`, 'generic');
+  let wrapped = loadedEngine.parse(`SELECT ${text}`, 'generic');
+  if (!wrapped.success || !wrapped.ast) {
+    const alt = stripPostfixNullTreatmentBeforeOver(text, tokens);
+    if (alt) wrapped = loadedEngine.parse(`SELECT ${alt}`, 'generic');
+  }
   if (!wrapped.success || !wrapped.ast) return parseError;
   const stmts = wrapped.ast.filter(Boolean);
   if (stmts.length !== 1) {
@@ -922,24 +994,37 @@ function polyglotOssieFallbackError(
   }
   const expr = sel.expressions[0];
   const walk = (node: unknown, windowed: boolean, inStruct: boolean,
-                inCallArg: boolean): string|undefined => {
+                inCallArg: boolean, inSubquery: boolean): string|undefined => {
     if (!node || typeof node !== 'object') return undefined;
     if (Array.isArray(node)) {
       for (const el of node) {
-        const err = walk(el, false, inStruct, inCallArg);
+        const err = walk(el, false, inStruct, inCallArg, inSubquery);
         if (err) return err;
       }
       return undefined;
     }
     const entries = Object.entries(node as Record<string, any>);
-    if (entries.length !== 1) return undefined;
+    // Multi-key structs (over, joins, order_by, cte) and 1-key struct wrappers
+    // ({this: <expr>} on where_clause/having/qualify/limit, or array fields)
+    // are walked through all of their property values. Unit AST variants such
+    // as `{row_number: null}` have `body === null` and stay tagged nodes.
+    if (entries.length !== 1 || entries[0][0] === 'this' ||
+        Array.isArray(entries[0][1]) ||
+        (entries[0][1] !== null && typeof entries[0][1] !== 'object')) {
+      for (const [, v] of entries) {
+        const err = walk(v, false, false, false, inSubquery);
+        if (err) return err;
+      }
+      return undefined;
+    }
     const [kind, body] = entries[0];
     if (kind === 'interval') return 'INTERVAL is not part of OSSIE_SQL_2026';
     if (kind === 'parameter' || kind === 'placeholder') {
       return 'query parameters are not part of OSSIE_SQL_2026';
     }
     if (kind === 'mod' && hasInfixMod) return parseError;
-    if ((kind === 'like' || kind === 'ilike') && body?.escape != null) {
+    if ((kind === 'like' || kind === 'i_like' || kind === 'similar_to') &&
+        body?.escape != null) {
       return 'LIKE ... ESCAPE is not part of OSSIE_SQL_2026';
     }
     if (kind === 'in' && body?.query == null &&
@@ -956,20 +1041,20 @@ function polyglotOssieFallbackError(
     const callName = (kind === 'function' || kind === 'aggregate_function') &&
             typeof body?.name === 'string' ?
         body.name.toUpperCase() :
-        kind === 'n_tile' ?
-        'NTILE' :
-        (OSSIE_WINDOW_FUNCTIONS.has(upper) ||
-         OSSIE_FIELD_AGGREGATES.has(upper)) ?
-        upper :
-        undefined;
+        POLYGLOT_AGG_KINDS[kind] ??
+        ((OSSIE_WINDOW_FUNCTIONS.has(upper) ||
+          OSSIE_FIELD_AGGREGATES.has(upper)) ?
+             upper :
+             undefined);
     if (callName) {
-      const err = bannedOssieCallError(callName, windowed, isField);
+      const err = bannedOssieCallError(callName, windowed, isField, inSubquery);
       if (err) return err;
     }
-    if (!body || typeof body !== 'object') return undefined;
+    if (!body) return undefined;
     const childStruct = kind === 'function' &&
         typeof body.name === 'string' && body.name.toUpperCase() === 'STRUCT';
     const childCallArg = POLYGLOT_CALL_ARG_PARENTS.has(kind);
+    const childSubquery = inSubquery || kind === 'select';
     for (const [k, v] of Object.entries(body)) {
       const childWindowed =
           kind === 'window_function' ? k === 'this' :
@@ -977,12 +1062,20 @@ function polyglotOssieFallbackError(
                                                false;
       const err = walk(
           v, childWindowed, childStruct && k === 'args',
-          childCallArg && (k === 'this' || k === 'args'));
+          childCallArg && (k === 'this' || k === 'args'), childSubquery);
       if (err) return err;
     }
     return undefined;
   };
-  return walk(expr, false, false, false);
+  return walk(expr, false, false, false, false);
+}
+
+function endsWithBareInterval(node: OssieNode): boolean {
+  if (node.kind === 'reference') {
+    return node.parts.length === 1 && !node.parts[0].quoted &&
+        node.parts[0].name.toUpperCase() === 'INTERVAL';
+  }
+  return node.kind === 'additive' && endsWithBareInterval(node.right);
 }
 
 /**
@@ -1001,9 +1094,7 @@ export function validateOssieSql(
   if ('tree' in parsed) {
     for (const node of ossieNodes(parsed.tree)) {
       if (node.kind === 'additive' && (node.op === '+' || node.op === '-') &&
-          node.left.kind === 'reference' && node.left.parts.length === 1 &&
-          !node.left.parts[0].quoted &&
-          node.left.parts[0].name.toUpperCase() === 'INTERVAL') {
+          endsWithBareInterval(node.left)) {
         return {error: 'INTERVAL is not part of OSSIE_SQL_2026'};
       }
       if (node.kind !== 'functionCall') continue;

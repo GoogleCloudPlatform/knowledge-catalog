@@ -814,7 +814,7 @@ class OssieParser {
   private unary(): OssieNode {
     if (this.allowNullTreatment && this.is('NOT')) {
       const not = this.advance();
-      const operand = this.nested(() => this.notExpr());
+      const operand = this.nested(() => this.unary());
       return {kind: 'not', operand, start: not.start, end: operand.end};
     }
     const op = ['+', '-'].find(o => this.is(o)) as '+' | '-' | undefined;
@@ -1203,16 +1203,16 @@ export const OSSIE_FIELD_AGGREGATES: ReadonlySet<string> = new Set([
   'APPROX_TOP_K', 'APPROX_TOP_K_ACCUMULATE', 'APPROX_TOP_K_COMBINE',
   'APPROX_TOP_SUM', 'ARG_MAX', 'ARG_MIN', 'ARGMAX', 'ARGMIN', 'ARRAY_AGG',
   'ARRAYAGG', 'ARRAY_CONCAT_AGG', 'ARRAY_UNION_AGG', 'ARRAY_UNIQUE_AGG',
-  'BITMAP_CONSTRUCT_AGG', 'BITMAP_OR_AGG', 'BITWISE_AND_AGG',
-  'BITWISE_OR_AGG', 'BITWISE_XOR_AGG', 'BOOL_AND', 'BOOL_OR', 'BOOLAND_AGG',
-  'BOOLOR_AGG', 'BOOLXOR_AGG', 'CORR', 'COUNT_IF', 'COUNTIF', 'COVAR_POP',
-  'COVAR_SAMP', 'FIRST', 'GROUP_CONCAT', 'GROUPING', 'GROUPING_ID',
-  'HASH_AGG', 'HLL', 'JSON_ARRAY_AGG', 'JSON_OBJECT_AGG', 'JSON_OBJECTAGG',
-  'JSONB_OBJECT_AGG', 'KURTOSIS', 'LAST', 'LOGICAL_AND', 'LOGICAL_OR',
-  'MAX_BY', 'MEDIAN', 'MIN_BY', 'MINHASH', 'MINHASH_COMBINE', 'MODE',
-  'OBJECT_AGG', 'PERCENTILE_CONT', 'PERCENTILE_DISC', 'QUANTILE',
-  'REGR_AVGX', 'REGR_AVGY', 'REGR_COUNT', 'REGR_INTERCEPT', 'REGR_R2',
-  'REGR_SLOPE', 'REGR_SXX', 'REGR_SXY', 'REGR_SYY', 'REGR_VALX', 'REGR_VALY',
-  'SKEWNESS', 'STRING_AGG',
+  'BITMAP_CONSTRUCT_AGG', 'BITMAP_OR_AGG', 'BIT_AND', 'BIT_OR', 'BIT_XOR',
+  'BITWISE_AND_AGG', 'BITWISE_OR_AGG', 'BITWISE_XOR_AGG', 'BOOL_AND', 'BOOL_OR',
+  'BOOLAND_AGG', 'BOOLOR_AGG', 'BOOLXOR_AGG', 'CORR', 'COUNT_IF', 'COUNTIF',
+  'COVAR_POP', 'COVAR_SAMP', 'EVERY', 'FIRST', 'GROUP_CONCAT', 'GROUPING',
+  'GROUPING_ID', 'HASH_AGG', 'HLL', 'JSON_ARRAY_AGG', 'JSON_ARRAYAGG',
+  'JSON_OBJECT_AGG', 'JSON_OBJECTAGG', 'JSONB_OBJECT_AGG', 'KURTOSIS', 'LAST',
+  'LISTAGG', 'LOGICAL_AND', 'LOGICAL_OR', 'MAX_BY', 'MEDIAN', 'MIN_BY',
+  'MINHASH', 'MINHASH_COMBINE', 'MODE', 'OBJECT_AGG', 'PERCENTILE_CONT',
+  'PERCENTILE_DISC', 'QUANTILE', 'REGR_AVGX', 'REGR_AVGY', 'REGR_COUNT',
+  'REGR_INTERCEPT', 'REGR_R2', 'REGR_SLOPE', 'REGR_SXX', 'REGR_SXY', 'REGR_SYY',
+  'REGR_VALX', 'REGR_VALY', 'SKEWNESS', 'STRING_AGG',
 ]);
 

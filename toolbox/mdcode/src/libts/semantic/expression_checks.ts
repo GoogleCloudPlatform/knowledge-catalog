@@ -541,11 +541,14 @@ function fieldNoSqlProblems(
   }
   for (const rel of model.relationships ?? []) {
     for (const f of rel.association?.fields ?? []) {
-      const problem = noSqlProblemOf(f, rel.name, form);
+      const problem = noSqlProblemOf(f, rel.name, form, true);
       if (problem) {
+        const suffix = problem.includes(`'sql' of 'expression': `) ?
+            '.' :
+            `; write the field's SQL.`;
         errors.push({problem:
             `relationship '${rel.name}' field '${f.name}' ${where}: ${
-                problem}; write the field's SQL.`});
+                problem}${suffix}`});
       }
     }
   }
