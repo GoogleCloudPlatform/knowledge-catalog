@@ -1427,7 +1427,7 @@ export function textsFor(
 
 // Like textsFor, falling back to `f.sql` when `dialect` has no native/ANSI_SQL
 // entry so dependency and pruning checks still inspect a sql-only 0.3.0 binding.
-function textsOrSql(
+export function textsOrSql(
     f: Parameters<typeof textsFor>[0],
     dialect: string|null|undefined): Array<{text: string; dialect: string}> {
   const texts = textsFor(f, dialect);

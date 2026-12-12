@@ -253,8 +253,9 @@ function placeMetric(
   // provides one (an authored `entity` in `0.2.0.dev0/google`, an entity
   // inferred from another dialect entry, or hand-built IR), so it can still be
   // placed rather than dropped as "references no entity".
-  const referenced =
-      measureEntities(expression, [...entityByName.keys()], metric.entity);
+  const quotedMatch = input.quotedMatch ?? 'exact';
+  const referenced = measureEntities(
+      expression, [...entityByName.keys()], metric.entity, quotedMatch);
 
   if (referenced.length !== 1) {
     const detail = referenced.length === 0 ?
@@ -329,11 +330,12 @@ function placeMetric(
   // emit DDL BigQuery rejects. The SQL parser finds the aggregates and their
   // operands with the entity's qualifier renamed to a name it does not
   // reserve, since it cannot read one it reserves, as in `SUM(Date.days)`.
-  const {text: written, stand} = standInQualified(expression, entityName);
+  const {text: written, stand} =
+      standInQualified(expression, entityName, quotedMatch);
   const shape = measureAggregates(written, 'BIGQUERY');
   if ('problem' in shape) {
     warnings.push(`metric '${metric.name}' expression '${
-        withoutQualifier(expression, entityName)}' cannot be a measure: ${
+        withoutQualifier(expression, entityName, undefined, quotedMatch)}' cannot be a measure: ${
         shape.problem}; skipped`);
     return;
   }
@@ -350,7 +352,8 @@ function placeMetric(
   // so a metric skipped here leaves no property behind.
   const reads: Array<Exclude<OperandRead, {skip: string}>> = [];
   for (const agg of shape.aggregates) {
-    const operand = requalified(agg.operand, stand, entityName);
+    const operand =
+        requalified(agg.operand, stand, entityName, undefined, quotedMatch);
     let read: OperandRead;
     if (operand === '*') {
       // A key names a column, never a field, so a field of the same name does
@@ -426,13 +429,16 @@ function readOperand(
   // name another column, while a column of the same name may hold something
   // else. The SQL parser reads the entity's qualifier renamed, as placeMetric
   // does, since it cannot read one it reserves, as in `Date.days`.
-  const {text, stand} = standInQualified(operand, entity.name);
+  const quotedMatch = input.quotedMatch ?? 'exact';
+  const {text, stand} = standInQualified(operand, entity.name, quotedMatch);
   const column = soleColumn(text, 'BIGQUERY');
   const own = column !== undefined &&
       (column.qualifier === undefined ||
        column.qualifier.toLowerCase() === stand);
   const name = own ?
-      declaredName(column.name, column.quotedName, input.fieldNames(entity)) :
+      declaredName(
+          column.name, column.quotedName, input.fieldNames(entity),
+          quotedMatch) :
       undefined;
   const field =
       name === undefined ? undefined : entity.fields.find(f => f.name === name);

@@ -4,7 +4,7 @@ import {Entity, expressionForDialect, Field, isOssie03Version, Metric, OSSIE_SQL
 import {entitiesWord, entityWord, expressionFormFor, flavorOf, googleVersionOf, inheritedNoSqlProblems, messageVersion, noSqlProblemOf, noSqlReason, writtenSource} from './loader';
 import {declaredName, fieldCaseErrors, NameLookup, qualifierCaseError, QuotedMatch} from './names';
 import {declaredConceptFields, declaredFieldNames, EntityFieldNames, resolveInheritance} from './resolve_inheritance';
-import {boundDeclaration, DialectLoad, expressionSources, fieldsOnTables, firstEntityPerDatabase, noTextFor, possibleDialects, sourcesDialect, textsFor} from './resolve_profiles';
+import {boundDeclaration, DialectLoad, expressionSources, fieldsOnTables, firstEntityPerDatabase, noTextFor, possibleDialects, sourcesDialect, textsFor, textsOrSql} from './resolve_profiles';
 import {columnsForSource, columnsWithoutDialect, entitiesReached, entryQuotedMatch, fieldsNamed, fieldsReadOn, holdsSubquery, measureEntities, selfReferenceMessage} from './sql_expr_utils';
 import {hashStartsComment} from './sql_identifiers';
 import {SqlColumn} from './sql_parser';
@@ -415,41 +415,40 @@ export function expressionProblems(
       for (const entityName of reached) {
         const knownFields = fieldsByEntity.get(entityName)!.names;
         const reportedRefs = new Set<string>();
-        for (const {columns, quotedMatch} of entryColumns) {
-          for (const ref of fieldsReadOn(
-                   columns, entityName, knownFields, quotedMatch)) {
-            if (reportedRefs.has(ref)) continue;
-            // Each way the text quotes the name where it names no field. A
-            // metric's name quoted in another case reads no metric, so each way
-            // is read on its own.
-            const quotings = new Set(
-                columns
-                    .filter(
-                        c => c.name === ref && c.qualifier !== undefined &&
-                            declaredName(
-                                c.qualifier, c.quotedQualifier, [entityName],
-                                quotedMatch) !== undefined &&
-                            declaredName(
-                                c.name, c.quotedName, knownFields,
-                                quotedMatch) === undefined)
-                    .map(c => c.quotedName));
-            if (!quotings.size) continue;
-            const readsNoMetric = [...quotings].filter(
-                q => !readsMetric(ref, q, entityName, quotedMatch));
-            if (readsNoMetric.length) {
-              reportedRefs.add(ref);
-              const where = `metric '${metric.name}' in model '${
-                  model.name}' (${document})`;
-              const cased = fieldCaseErrors(
-                  where, columns, entityName, ref, knownFields, quotedMatch);
-              errors.push(
-                  ...(cased.length ? cased : [
-                       `${where}: expression references '${entityName}.${
-                           ref}', but ${word} '${entityName}' has no field '${
-                           ref}'; metric expressions must reference declared ` +
-                       `fields, not physical columns.`
-                     ]).map(problem => ({item, problem})));
-            }
+        const entries = entryColumns.flatMap(({columns, quotedMatch}) =>
+            fieldsReadOn(columns, entityName, knownFields, quotedMatch)
+                .map(ref => ({ref, columns, quotedMatch})));
+        for (const {ref, columns, quotedMatch} of entries) {
+          if (reportedRefs.has(ref)) continue;
+          // Each way the text quotes the name where it names no field. A
+          // metric's name quoted in another case reads no metric, so each way
+          // is read on its own.
+          const quotings = new Set(
+              columns
+                  .filter(
+                      c => c.name === ref && c.qualifier !== undefined &&
+                          declaredName(
+                              c.qualifier, c.quotedQualifier, [entityName],
+                              quotedMatch) !== undefined &&
+                          declaredName(c.name, c.quotedName, knownFields,
+                                       quotedMatch) === undefined)
+                  .map(c => c.quotedName));
+          if (!quotings.size) continue;
+          const readsNoMetric = [...quotings].filter(
+              q => !readsMetric(ref, q, entityName, quotedMatch));
+          if (readsNoMetric.length) {
+            reportedRefs.add(ref);
+            const where = `metric '${metric.name}' in model '${
+                model.name}' (${document})`;
+            const cased = fieldCaseErrors(
+                where, columns, entityName, ref, knownFields, quotedMatch);
+            errors.push(
+                ...(cased.length ? cased : [
+                     `${where}: expression references '${entityName}.${
+                         ref}', but ${word} '${entityName}' has no field '${
+                         ref}'; metric expressions must reference declared ` +
+                     `fields, not physical columns.`
+                   ]).map(problem => ({item, problem})));
           }
         }
       }
@@ -458,34 +457,32 @@ export function expressionProblems(
     // Each message given. A column gets a message unless one with the same
     // text is given, as a field's columns do.
     const said = new Set<string>();
-    for (const {columns, quotedMatch} of entryColumns) {
-      for (const col of columns) {
-        if (col.qualifier !== undefined &&
-            (declaredName(
-                 col.qualifier, col.quotedQualifier, entityLookup,
-                 quotedMatch) !== undefined ||
-             (!fieldsByEntity.has(anchor ?? '') && col.qualifier === anchor))) {
-          continue;
-        }
-        const token = col.qualifier !== undefined ?
-            `${col.qualifier}.${col.name}` :
-            col.name;
-        const where =
-            `metric '${metric.name}' in model '${model.name}' (${document})`;
-        const problem = col.qualifier === undefined ?
-            (readsMetric(col.name, col.quotedName, undefined, quotedMatch) ?
-                 undefined :
-                 `${where}: '${token}' must be written as '${word}.field'; ` +
-                     `a metric reads fields, never columns.`) :
-            qualifierCaseError(where, col, entityLookup, word, quotedMatch) ??
-                `${where}: '${token}' has qualifier '${col.qualifier}', ` +
-                    `which is not a declared ${word} in model '${
-                        model.name}'; write '${word}.field' starting with a ` +
-                    `declared ${word}.`;
-        if (problem !== undefined && !said.has(problem)) {
-          said.add(problem);
-          errors.push({item, problem});
-        }
+    const tagged = entryColumns.flatMap(
+        ({columns, quotedMatch}) => columns.map(col => ({col, quotedMatch})));
+    for (const {col, quotedMatch} of tagged) {
+      if (col.qualifier !== undefined &&
+          (declaredName(col.qualifier, col.quotedQualifier, entityLookup,
+                        quotedMatch) !== undefined ||
+           (!fieldsByEntity.has(anchor ?? '') && col.qualifier === anchor))) {
+        continue;
+      }
+      const token = col.qualifier !== undefined ?
+          `${col.qualifier}.${col.name}` :
+          col.name;
+      const where =
+          `metric '${metric.name}' in model '${model.name}' (${document})`;
+      const problem = col.qualifier === undefined ?
+          (readsMetric(col.name, col.quotedName, undefined, quotedMatch) ?
+               undefined :
+               `${where}: '${token}' must be written as '${word}.field'; ` +
+                   `a metric reads fields, never columns.`) :
+          qualifierCaseError(where, col, entityLookup, word, quotedMatch) ??
+              `${where}: '${token}' has qualifier '${col.qualifier}', which ` +
+                  `is not a declared ${word} in model '${model.name}'; ` +
+                  `write '${word}.field' starting with a declared ${word}.`;
+      if (problem !== undefined && !said.has(problem)) {
+        said.add(problem);
+        errors.push({item, problem});
       }
     }
   }
@@ -641,9 +638,9 @@ function selfReferenceCycles(
   const fields = (entity.fields ?? [])
                      .filter(f => !entity.excludedFields?.includes(f.name));
   const names = new NameLookup(fields.map(f => f.name));
-  // The dialects read, each on its own: those of the texts textsFor gives.
+  // The dialects read, each on its own: those of the texts textsOrSql gives.
   const dialects = new Set(
-      fields.flatMap(f => textsFor(f, impliedDialect).map(t => t.dialect)));
+      fields.flatMap(f => textsOrSql(f, impliedDialect).map(t => t.dialect)));
   const cycles: Array<{cycle: string[]; dialect: string}> = [];
   for (const dialect of dialects) {
     // The fields of `entity` each field names, in this dialect, read as the
@@ -813,8 +810,9 @@ export function placementProblems(
               hint(metric)}.`});
       continue;
     }
-    const placed =
-        measureEntities(bqText ?? '', entityNames, metric.entity);
+    const placed = measureEntities(
+        bqText ?? '', entityNames, metric.entity,
+        entryQuotedMatch(model.version, 'BIGQUERY'));
     if (placed.length > 1) {
       problems.push({item, problem:
           `${prefix} targets a BigQuery graph and its BigQuery SQL reads ` +

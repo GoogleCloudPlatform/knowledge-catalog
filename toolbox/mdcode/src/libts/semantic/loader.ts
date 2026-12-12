@@ -510,43 +510,37 @@ export function expressionDocOf(
     form: ExpressionForm = '0.2'):
     string|{dialects: DialectExpression[]}|
     {sql?: string; nonportable_dialects?: DialectExpression[]}|undefined {
-  if (form === '0.2') {
-    if (f.dialects?.length) {
-      return f.stringForm ? f.dialects[0].expression : {dialects: f.dialects};
-    }
-    if (f.importedExpression === undefined || !f.importedDialect ||
-        f.expression !== undefined && f.importedDialect === 'BIGQUERY') {
-      return f.expression ?? f.importedExpression;
-    }
-    const imported: DialectExpression = {
-      dialect: f.importedDialect as SqlDialect,
-      expression: f.importedExpression,
-    };
-    return {
-      dialects: f.expression === undefined ?
-          [imported] :
-          [{dialect: 'BIGQUERY', expression: f.expression}, imported],
-    };
+  if (form === '0.3') {
+    const entries: DialectExpression[] = f.dialects?.length ? f.dialects : [
+      ...(f.expression !== undefined ? [{
+        dialect: (f.stringForm ? 'ANSI_SQL' : 'BIGQUERY') as SqlDialect,
+        expression: f.expression,
+      }] : []),
+      ...(f.importedExpression !== undefined && f.importedDialect &&
+              !(f.expression !== undefined && f.importedDialect === 'BIGQUERY') ?
+              [{dialect: f.importedDialect as SqlDialect, expression: f.importedExpression}] :
+              []),
+    ];
+    return f.sql !== undefined || entries.length ?
+        {...(f.sql !== undefined ? {sql: f.sql} : {}), ...(entries.length ? {nonportable_dialects: entries} : {})} :
+        undefined;
   }
-  const entries: DialectExpression[] = f.dialects?.length ? f.dialects : [
-    ...(f.expression !== undefined ? [{
-      dialect: (f.stringForm ? 'ANSI_SQL' : 'BIGQUERY') as SqlDialect,
-      expression: f.expression,
-    }] : []),
-  ];
-  if (!f.dialects?.length && f.importedExpression !== undefined &&
-      f.importedDialect && !entries.some(e => e.dialect === f.importedDialect)) {
-    entries.push({
-      dialect: f.importedDialect as SqlDialect,
-      expression: f.importedExpression,
-    });
+  if (f.dialects?.length) {
+    return f.stringForm ? f.dialects[0].expression : {dialects: f.dialects};
   }
-  const out: {sql?: string; nonportable_dialects?: DialectExpression[]} = {};
-  if (f.sql !== undefined) out.sql = f.sql;
-  if (entries.length) out.nonportable_dialects = entries;
-  return out.sql !== undefined || out.nonportable_dialects !== undefined ?
-      out :
-      undefined;
+  if (f.importedExpression === undefined || !f.importedDialect ||
+      f.expression !== undefined && f.importedDialect === 'BIGQUERY') {
+    return f.expression ?? f.importedExpression;
+  }
+  const imported = {
+    dialect: f.importedDialect as SqlDialect,
+    expression: f.importedExpression,
+  };
+  return {
+    dialects: f.expression === undefined ?
+        [imported] :
+        [{dialect: 'BIGQUERY', expression: f.expression}, imported],
+  };
 }
 
 export function noSqlProblemOf(

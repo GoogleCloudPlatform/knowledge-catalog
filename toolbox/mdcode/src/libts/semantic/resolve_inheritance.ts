@@ -36,10 +36,10 @@
 // case. A diamond is not the third case: two paths reaching ONE declaration
 // resolve to it, and an exact redeclaration of an inherited field rebinds it.
 
-import {Entity, Field, FIELD_BINDING_KEYS, FIELD_DEFINITION_KEYS, isFieldBound, SemanticModel} from './ir';
+import {Entity, Field, FIELD_BINDING_KEYS, FIELD_DEFINITION_KEYS, isFieldBound, OSSIE_SQL, SemanticModel} from './ir';
 import {article, entityWord} from './loader';
 import {NameLookup} from './names';
-import {requalified, sqlWithoutComments, withoutQualifier} from './sql_expr_utils';
+import {entryQuotedMatch, requalified, sqlWithoutComments, withoutQualifier} from './sql_expr_utils';
 
 /**
  * Why inheritance cannot be resolved. `unknown-parent` can be a pruning
@@ -284,7 +284,7 @@ export function resolveInheritance(
           chain ? mergeBinding(
                       mergeChain(
                           f.name, chain, ownFields, ancestorNames,
-                          targetDialect, into),
+                          targetDialect, into, model.version),
                       f) :
                   f);
     }
@@ -292,7 +292,8 @@ export function resolveInheritance(
       if (seenField.has(name)) continue;
       seenField.add(name);
       flattened.push(mergeChain(
-          name, chain, ownFields, ancestorNames, targetDialect, into));
+          name, chain, ownFields, ancestorNames, targetDialect, into,
+          model.version));
     }
     // A field the binding profile excludes on this entity is left off it.
     // Descendants read the snapshot of declared fields, so they still inherit
@@ -350,13 +351,18 @@ export function resolveInheritance(
 // is read.
 function localizeInheritedField(
     field: Field, ancestor: string, targetDialect?: string,
-    into?: string): Field {
+    into?: string, version?: string): Field {
   const clone = structuredClone(field);
   const local = (text: string, dialect?: string) => {
     const bare = sqlWithoutComments(text, dialect);
-    return into === undefined ? withoutQualifier(bare, ancestor, dialect) :
-                                requalified(bare, ancestor, into, dialect);
+    const mode = entryQuotedMatch(version, dialect ?? '');
+    return into === undefined ?
+        withoutQualifier(bare, ancestor, dialect, mode) :
+        requalified(bare, ancestor, into, dialect, mode);
   };
+  if (clone.sql !== undefined) {
+    clone.sql = local(clone.sql, OSSIE_SQL);
+  }
   if (clone.expression !== undefined) {
     clone.expression = local(clone.expression, targetDialect);
   }
@@ -404,12 +410,13 @@ function mergeBinding(base: Field, over: Field): Field {
 function mergeChain(
     name: string, chain: string[], ownFields: Map<string, Field[]>,
     ancestorNames: Map<string, string[]>, targetDialect?: string,
-    into?: string): Field {
+    into?: string, version?: string): Field {
   const depth = (n: string) => (ancestorNames.get(n) ?? []).length;
   let merged: Field|undefined;
   for (const anc of [...chain].sort((a, b) => depth(a) - depth(b))) {
     const own = (ownFields.get(anc) ?? []).find(f => f.name === name)!;
-    const local = localizeInheritedField(own, anc, targetDialect, into);
+    const local =
+        localizeInheritedField(own, anc, targetDialect, into, version);
     merged = merged ? mergeBinding(merged, local) : local;
   }
   return merged!;
