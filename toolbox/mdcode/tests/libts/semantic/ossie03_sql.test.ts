@@ -210,11 +210,19 @@ describe('0.3.0 validateOssieSql and loader integration', () => {
       "x -> 'a'",
       "x ->> 'a'",
       'EXTRACT(WEEK(MONDAY) FROM ts)',
+      'FIRST_VALUE(x) FILTER (WHERE y IS TRUE) IGNORE NULLS OVER (ORDER BY z)',
+      'FIRST_VALUE(x) FILTER (WHERE y & 1 = 0) IGNORE NULLS OVER (ORDER BY z)',
+      'POSITION(a IN b) IGNORE NULLS OVER ()',
+      '(SELECT SUM(y) FROM t)',
+      '(SELECT 1 FROM t WHERE SUM(y) > 0)',
     ]) {
       const v = validateOssieSql(sql, {isField: true});
       expect('warning' in v).toBe(true);
     }
     expect('ok' in validateOssieSql('x = NOT y', {isField: true})).toBe(true);
+    // Unary NOT does not swallow lower-precedence '+' or '=' (F9a).
+    const mulNot = parseOssie('a * NOT b + c', true);
+    expect('tree' in mulNot && mulNot.tree.kind === 'additive').toBe(true);
     for (const sql of [
       "STRING_AGG(orders.id, ',' ORDER BY orders.id)",
       'ARRAY_AGG(orders.id ORDER BY orders.id)',
@@ -228,20 +236,41 @@ describe('0.3.0 validateOssieSql and loader integration', () => {
       'SUM(', 'a + * b', 'SELECT x FROM t', 'a; b', '((a)',
       'x IS TRUE AND ', '(SELECT 1 +)', '(SELECT 1) +', '(SELECT 1) a b',
       '(SELECT * FROM)', '(SELECT * FROM t)', '1 DIV +', '1 & +', '~+',
-      '1 << +', "x ~ 'a'", "TRIM(LEADING ' ' FROM )",
+      '1 << +', "x ~ 'a'", "a !~ 'b'", "a !~* 'b'", "TRIM(LEADING ' ' FROM )",
       'OVERLAY(a PLACING b FROM )', 'SAFE_CAST(x, y AS INT64)',
-      'CAST(x AS TIMESTAMP WITH)', 'CAST(x AS INT PRECISION)',
+      'CAST(x AS TIMESTAMP WITH)', 'CAST(x AS TIMESTAMP WITHOUT)',
+      'CAST(x AS TIMESTAMP WITH TIME)', 'CAST(x AS INT PRECISION)',
       'SAFE_CAST(x AS INT64) +', 'x IS TRUE AND METRIC(m)',
       'METRIC(m) + (a & b)', 'x IN (SELECT 1) AND SUM(y)',
       '(SELECT 1) + AGG(x)', 'a & b + ROW_NUMBER()',
       '(SELECT INTERVAL x DAY)', 'x::INT', 'a[1]', "{'a': 1}",
-      "x LIKE 'a%' ESCAPE '\\\\'", 'x IN ()', 'COUNT(DISTINCT)',
+      "x LIKE 'a%' ESCAPE '\\\\'", "x ILIKE 'a%' ESCAPE '!'",
+      "x SIMILAR TO 'a%' ESCAPE '!'", 'x IN ()', 'COUNT(DISTINCT)',
       '*', 't.*', '@p', ':p', '?', "X'1F'", "E'abc'", "r'abc'", 'x MOD 2',
-      '`col`',
+      '`col`', 'ALL x', "(a & b) /* unclosed",
+      'CASE WHEN x > 0 THEN 1 ELSE 2 END MOD 2',
+      "CASE WHEN x > 0 THEN 'a' ELSE 'b' END ~ 'a'",
+      'SUM(x) OVER (PARTITION BY METRIC(m) ORDER BY a & b)',
+      'SUM(x) OVER (ORDER BY ROW_NUMBER() GROUPS 1 PRECEDING)',
+      'SUM(x) OVER (PARTITION BY SUM(y) ORDER BY z GROUPS 1 PRECEDING)',
+      '(SELECT 1 FROM t WHERE METRIC(m) > 0)',
+      '(SELECT 1 FROM t GROUP BY a HAVING METRIC(m) > 0)',
+      '(SELECT 1 FROM t1 JOIN t2 ON METRIC(m) = t2.id)',
+      '(SELECT 1 FROM t QUALIFY ROW_NUMBER() = 1)',
+      '(SELECT 1 FROM t ORDER BY METRIC(m))',
+      '(WITH cte AS (SELECT METRIC(m) FROM t) SELECT 1 FROM cte)',
+      'JSON_OBJECTAGG(k VALUE v)', "LISTAGG(x, ',')", 'JSON_ARRAYAGG(x)',
+      'BIT_AND(x)', 'BIT_AND(x) + (a & b)', 'EVERY(x)',
+      'x + INTERVAL - 1', "DATE '2026-01-01' + INTERVAL + 1",
+      '('.repeat(260) + 'x' + ')'.repeat(260),
     ]) {
       const v = validateOssieSql(bad, {isField: true});
       expect('error' in v).toBe(true);
     }
+    expect('error' in validateOssieSql('STRING_AGG(x ORDER BY METRIC(m))', {isField: false})).toBe(true);
+    expect('error' in validateOssieSql('METRIC(m)')).toBe(true);
+    const bitErr = validateOssieSql('BIT_AND(x) + (a & b)', {isField: true});
+    expect('error' in bitErr && bitErr.error.includes('BIT_AND')).toBe(true);
   });
 
   test('in-memory noSqlProblemOf does not duplicate inherited sql errors or append garbled advice', () => {
@@ -260,12 +289,14 @@ describe('0.3.0 validateOssieSql and loader integration', () => {
       },
     ];
     base.metrics = [{name: 'm', entity: 'Base', sql: 'METRIC(x)'}];
+    base.relationships = [{
+      name: 'r', source: {entity: 'Base', columns: ['id']}, destination: {entity: 'Child', columns: ['id']},
+      association: {dataSource: 'p.d.r', keys: ['id'], sourceColumns: ['id'], destinationColumns: ['id'], fields: [{name: 'edge_bad', sql: 'SUM(x)'}]},
+    }];
     const probs = expressionProblems(base, 'retail.yaml').map(p => p.problem);
     const badProbs = probs.filter(p => p.includes('aggregate function SUM'));
-    expect(badProbs).toHaveLength(1);
-    expect(badProbs[0]).toContain("field 'Base.bad'");
-    expect(badProbs[0]).not.toContain('inherits field');
-    expect(badProbs[0]).not.toContain("write the field's SQL");
+    expect(badProbs).toHaveLength(2);
+    expect(badProbs.every(p => !p.includes('inherits field') && !p.includes("write the field's SQL"))).toBe(true);
     const metricProbs = probs.filter(p => p.includes('METRIC'));
     expect(metricProbs).toHaveLength(1);
     expect(metricProbs[0]).not.toContain("write the metric's SQL");
