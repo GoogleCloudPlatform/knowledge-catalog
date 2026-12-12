@@ -135,36 +135,25 @@ describe('0.3.0 nonportable_extensions load and round-trip', () => {
      "metric 'n': 'vendor_name' of entry 1 of 'nonportable_extensions' is empty; it takes a " +
          'non-empty string'],
     ['.nan', model(VANILLA, {field: {nonportable_extensions: [{vendor_name: 'DBT', data: {a: [1, NaN]}}]}}),
-     `field 'orders.id': ${DATA} holds a number that is not finite at 'a[1]', which JSON cannot ` +
-         'hold; quote it with no tag to keep it as text.'],
+     `field 'orders.id': ${DATA} holds a number that is not finite at 'a[1]', which JSON cannot hold; quote it with no tag to keep it as text.`],
     ['float 1.0e+20', written('relationship', '{id: 1.0e+20}'),
-     `relationship 'to_customers': ${DATA} holds a whole number past 2^53 - 1 at 'id', and kcmd ` +
-         'refuses every such number, floats such as 1.0e+20 included; quote it with no tag to ' +
-         'keep its digits.'],
-    ['integer key beside quoted key', written('model', '{1: a, "1": b}'),
-     `model 'm': ${KEY('1', 'a number')}`],
-    ['boolean key under entities', written('entity', '{true: a}').replace('datasets:', 'entities:'),
-     `entity 'orders': ${KEY('true', 'a boolean')}`],
-    ['nested null key', written('field', '{x: {null: a}}'),
-     `field 'orders.id': ${KEY('null', 'null', " in 'x'")}`],
-    ['multi-line list key', written('metric', '{x: [{[a,\n          b]: b}]}', VANILLA),
-     `metric 'n': ${KEY('[a, b]', 'a list', " in 'x[0]'")}`],
+     `relationship 'to_customers': ${DATA} holds a whole number past 2^53 - 1 at 'id', and kcmd refuses every such number, floats such as 1.0e+20 included; quote it with no tag to keep its digits.`],
+    ['integer key beside quoted key', written('model', '{1: a, "1": b}'), `model 'm': ${KEY('1', 'a number')}`],
+    ['boolean key under entities', written('entity', '{true: a}').replace('datasets:', 'entities:'), `entity 'orders': ${KEY('true', 'a boolean')}`],
+    ['nested null key', written('field', '{x: {null: a}}'), `field 'orders.id': ${KEY('null', 'null', " in 'x'")}`],
+    ['multi-line list key', written('metric', '{x: [{[a,\n          b]: b}]}', VANILLA), `metric 'n': ${KEY('[a, b]', 'a list', " in 'x[0]'")}`],
     ['mapping key', written('model', '{? {a: 1} : b}'), `model 'm': ${KEY('{a: 1}', 'a mapping')}`],
-    ['explicit block-mapping key', written('model', '\n      ? a: 1\n      : b'),
-     `model 'm': ${KEY('a: 1', 'a mapping')}`],
+    ['explicit block-mapping key', written('model', '\n      ? a: 1\n      : b'), `model 'm': ${KEY('a: 1', 'a mapping')}`],
     ['tagged key', written('model', '{!!int "7": a}'), `model 'm': ${KEY('"7"', 'a number')}`],
-    ['empty key', written('model', '{? : a}'), `model 'm': ${DATA} has an empty key, which ` +
-         'YAML reads as null; write the key as a quoted string with no tag.'],
-    ['key inside aliased mapping', custom(written('model', '{a: *k}'), 'k: &k {3: c}'),
-     `model 'm': ${KEY('3', 'a number', " in 'a'")}`],
-    ['merged key beside quoted key', yaml11('{<<: *base, "1": b}', 'base: &base {1: a}'),
-     `model 'm': ${KEY('1', 'a number')}`],
-    ['YAML 1.1 date key', yaml11('{2001-12-14: a}'),
-     `model 'm': ${KEY('2001-12-14', 'a value other than a string')}`],
-    ['YAML 1.1 !!pairs nested non-string key', yaml11('{p: !!pairs [{a: {1: a, "1": b}}]}'),
-     `model 'm': ${KEY('1', 'a number', " in 'p[0].a'")}`],
-    ['bracketed path segments', written('model', '{"": {"b.c": {1: x}}}'),
-     `model 'm': ${KEY('1', 'a number', ` in '[""]["b.c"]'`)}`],
+    ['empty key', written('model', '{? : a}'), `model 'm': ${DATA} has an empty key, which YAML reads as null; write the key as a quoted string with no tag.`],
+    ['key inside aliased mapping', custom(written('model', '{a: *k}'), 'k: &k {3: c}'), `model 'm': ${KEY('3', 'a number', " in 'a'")}`],
+    ['merged key beside quoted key', yaml11('{<<: *base, "1": b}', 'base: &base {1: a}'), `model 'm': ${KEY('1', 'a number')}`],
+    ['YAML 1.1 date key', yaml11('{2001-12-14: a}'), `model 'm': ${KEY('2001-12-14', 'a value other than a string')}`],
+    ['YAML 1.1 !!pairs nested non-string key', yaml11('{p: !!pairs [{a: {1: a, "1": b}}]}'), `model 'm': ${KEY('1', 'a number', " in 'p[0].a'")}`],
+    ['YAML 1.1 !!str << merge key', yaml11('{!!str <<: *base, "1": b}', 'base: &base {1: a}'), `model 'm': ${KEY('1', 'a number')}`],
+    ['YAML 1.1 aliased merge key', yaml11('{*m : {x: {1: a, "1": b}}, x: {ok: 1}}', 'b: &b {ok: 1}, d: {&m << : *b}'), `model 'm': ${KEY('<<', 'a value other than a string')}`],
+    ['YAML 1.1 !!merge value', yaml11('{x: !!merge "<<"}'), `model 'm': ${DATA} holds a value of a kind JSON does not have at 'x', which JSON cannot hold; write it as a JSON value with no tag.`],
+    ['bracketed path segments', written('model', '{"": {"b.c": {1: x}}}'), `model 'm': ${KEY('1', 'a number', ` in '[""]["b.c"]'`)}`],
     ...['data', 'nonportable_extensions'].map(name => [
       `YAML 1.1 date data on dataset named ${name}`,
       yaml11('2001-12-14', '', 'entity').replaceAll('orders', name),
@@ -189,33 +178,13 @@ describe('0.3.0 nonportable_extensions load and round-trip', () => {
              .replace('    primary_key:', '    <<: *base\n    primary_key:')
              .replace('- name: n\n', '- name: "n"\n')}`,
      `entity 'orders': ${KEY('1', 'a number')}`],
-    ['key under alias key', custom(
-         written('model', '{1: a}').replace('\nnonportable_extensions:', '\n*n :'),
-         'n: &n nonportable_extensions'),
-     `model 'm': ${KEY('1', 'a number')}`],
-    ['data as list comes before key check', written('model', '[{1: a}]'),
-     `model 'm': ${DATA} is a list; it takes a mapping`],
-    ['unknown key comes before key check', written('model', '{1: a}').replace('m\n', 'm\nnote: x\n'),
-     "the document: unknown key 'note'; it takes 'version', 'name', 'description', 'ai_context', " +
-         "'datasets', 'relationships', 'metrics', 'nonportable_extensions', 'deployments', " +
-         "'actions' and 'constraints'"],
-    ['GOOGLE block in mixed case in Google flavor',
-     written('model', '{1: a}').replace('vendor_name: DBT', 'vendor_name: Google'),
-     "model 'm': a 'GOOGLE' nonportable_extensions block is not accepted in a " +
-         "'0.3.0.dev0/google' document. Everything it would carry is a native key in this " +
-         'flavor; write it as one.'],
-    ['nested __proto__ key', model(VANILLA, {model: google(JSON.parse('{"a": {"__proto__": {}}}'))}),
-     `model 'm': ${DATA} has a '__proto__' key in 'a', which kcmd does not take; rename it.`],
-    ['deploymentTargets in vanilla block', model(VANILLA, {model: google({deploymentTargets: []})}),
-     "model 'm': 'deploymentTargets' is no longer supported; use 'deployments' inside the " +
-         'GOOGLE nonportable_extensions block instead, for example deployments: [{name: ' +
-         'default, target: <target>}].'],
-    ['plain relationship description in vanilla', model(VANILLA, {relationship: {description: 'd'}}),
-     "relationship 'to_customers': a '0.3.0.dev0' document cannot carry a plain 'description' " +
-         "on a relationship, since Ossie's Relationship has no such key. The description is " +
-         'still available; carry it in a GOOGLE block on the relationship:\n' +
-         '  nonportable_extensions:\n    - vendor_name: GOOGLE\n      data:\n' +
-         `        description: "..."\nor set the document version to '${GOOGLE}'.`],
+    ['key under alias key', custom(written('model', '{1: a}').replace('\nnonportable_extensions:', '\n*n :'), 'n: &n nonportable_extensions'), `model 'm': ${KEY('1', 'a number')}`],
+    ['data as list comes before key check', written('model', '[{1: a}]'), `model 'm': ${DATA} is a list; it takes a mapping`],
+    ['unknown key comes before key check', written('model', '{1: a}').replace('m\n', 'm\nnote: x\n'), "the document: unknown key 'note'; it takes 'version', 'name', 'description', 'ai_context', 'datasets', 'relationships', 'metrics', 'nonportable_extensions', 'deployments', 'actions' and 'constraints'"],
+    ['GOOGLE block in mixed case in Google flavor', written('model', '{1: a}').replace('vendor_name: DBT', 'vendor_name: Google'), "model 'm': a 'GOOGLE' nonportable_extensions block is not accepted in a '0.3.0.dev0/google' document. Everything it would carry is a native key in this flavor; write it as one."],
+    ['nested __proto__ key', model(VANILLA, {model: google(JSON.parse('{"a": {"__proto__": {}}}'))}), `model 'm': ${DATA} has a '__proto__' key in 'a', which kcmd does not take; rename it.`],
+    ['deploymentTargets in vanilla block', model(VANILLA, {model: google({deploymentTargets: []})}), "model 'm': 'deploymentTargets' is no longer supported; use 'deployments' inside the GOOGLE nonportable_extensions block instead, for example deployments: [{name: default, target: <target>}]."],
+    ['plain relationship description in vanilla', model(VANILLA, {relationship: {description: 'd'}}), "relationship 'to_customers': a '0.3.0.dev0' document cannot carry a plain 'description' on a relationship, since Ossie's Relationship has no such key. The description is still available; carry it in a GOOGLE block on the relationship:\n  nonportable_extensions:\n    - vendor_name: GOOGLE\n      data:\n        description: \"...\"\nor set the document version to '" + GOOGLE + "'."],
   ])('refuses %s', (_, doc, message, [from, to] = ['', '']) => {
     const text = typeof doc === 'string' ? doc : yaml.stringify(doc).replaceAll(from, to);
     expect(loadError(text)).toBe(LOAD_ERROR + message);

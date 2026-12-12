@@ -1646,10 +1646,31 @@ export const GOOGLE_VENDOR = 'GOOGLE';
 // `entities:` in vanilla. Under the extended profile, `entities:` is rewritten
 // to `datasets:`. Operates on the parsed document before validation. `version`
 // is the version the document declares.
+function cloneWithSymbols(v: unknown, seen = new Map<object, unknown>()): unknown {
+  if (typeof v !== 'object' || v === null) return v;
+  if (seen.has(v)) return seen.get(v);
+  if (Array.isArray(v)) {
+    const out: unknown[] = [];
+    seen.set(v, out);
+    return v.forEach(item => out.push(cloneWithSymbols(item, seen))), out;
+  }
+  if (!isPlainRecord(v)) return v;
+  const out: Record<string, unknown> = {};
+  seen.set(v, out);
+  for (const [k, val] of Object.entries(v)) out[k] = cloneWithSymbols(val, seen);
+  return out;
+}
+
 function normalizeDocumentSugars(
     doc: unknown, version: FormatVersion): unknown {
   if (!doc || typeof doc !== 'object') return doc;
-  const cloned = structuredClone(doc) as any;
+  let cloned: any;
+  try {
+    cloned = structuredClone(doc);
+  } catch (err) {
+    if (!isOssie03Version(version)) throw err;
+    cloned = cloneWithSymbols(doc);
+  }
   if (isOssie03Version(version)) {
     if ('semantic_model' in cloned) {
       throw new SemanticModelError(
@@ -2532,6 +2553,7 @@ function nonStringBlockKey(
   };
   // The problem with the first key in `data`, the data of a block.
   const problem = (data: unknown): string|undefined => {
+    if (data === undefined) return undefined;
     for (const {key, path} of documentPairs(document, data)) {
       if (yaml.isScalar(key) && typeof key.value === 'string') continue;
       const at = dataPathText(path);

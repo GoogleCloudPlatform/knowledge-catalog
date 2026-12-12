@@ -101,11 +101,17 @@ export function resolved(doc: yaml.Document, n: unknown): unknown {
   return targets.get(n);
 }
 
-// Whether `key`, a key node read through any alias, is the merge key `<<` of
-// a YAML 1.1 document.
-function isMergeKey(key: unknown): boolean {
-  return yaml.isScalar(key) && typeof key.value === 'symbol' &&
-      key.value.description === '<<';
+// Whether unresolved `key` is a merge key `<<` in `doc`, matching yaml v2's
+// addPairToJSMap (Symbol('<<') or YAML 1.1 plain scalar '<<' when merge is a
+// default tag, never an alias).
+function isMergeKey(doc: yaml.Document, key: unknown): boolean {
+  if (!yaml.isScalar(key)) return false;
+  const merges =
+      (typeof key.value === 'symbol' && key.value.description === '<<') ||
+      (key.value === '<<' && (!key.type || key.type === yaml.Scalar.PLAIN));
+  return merges && doc.schema.tags.some(
+      t => 'tag' in t && t.tag === 'tag:yaml.org,2002:merge' &&
+          'default' in t && Boolean(t.default));
 }
 
 // The key and value nodes of each pair of the mapping (or single-entry YAML
@@ -115,9 +121,9 @@ function isMergeKey(key: unknown): boolean {
 // the first. Then come the pairs of each mapping its merge key merges, in the
 // order they apply, each only when no earlier pair has its key. Keys compare
 // by value and type, so a merged `1` stays beside an own "1". The merge key is
-// known from its key node, whatever it merges, and is not a pair itself. An
-// alias, as a key or a value, reads as the node its anchor names (see
-// resolved). Empty when `n` is neither a mapping nor a Pair.
+// known from its unresolved key node, whatever it merges, and is not a pair
+// itself. An alias, as a key or a value, reads as the node its anchor names
+// (see resolved). Empty when `n` is neither a mapping nor a Pair.
 export function mappingPairs(doc: yaml.Document, n: unknown):
     Array<{key: unknown; value: unknown}> {
   n = resolved(doc, n);
@@ -129,12 +135,12 @@ export function mappingPairs(doc: yaml.Document, n: unknown):
   const places = new Map<unknown, number>();
   const merged: unknown[] = [];
   for (const pair of yaml.isPair(n) ? [n] : n.items) {
-    const key = resolved(doc, pair.key);
     const value = resolved(doc, pair.value);
-    if (isMergeKey(key)) {
+    if (isMergeKey(doc, pair.key)) {
       merged.push(...yaml.isSeq(value) ? value.items : [value]);
       continue;
     }
+    const key = resolved(doc, pair.key);
     const place = places.get(keyOf(key));
     if (place === undefined) {
       places.set(keyOf(key), pairs.length);
