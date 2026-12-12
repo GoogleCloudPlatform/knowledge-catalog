@@ -641,6 +641,7 @@
         "to"
       ],
       "additionalProperties": false,
+      "description": "A relationship from one entity to another. from_columns and to_columns list the same number of fields, paired in order. The schema does not check this.",
       "properties": {
         "name": {
           "$ref": "#/$defs/Identifier"
@@ -792,6 +793,7 @@
     },
     "ProfileEntity": {
       "type": "object",
+      "description": "A named profile's binding of an entity. Whether the profile states its keys or takes them from the model file, they keep the model file's key shape: a primary key wherever the model file declares one, the same number of unique keys, and the same number of fields in each key. The schema does not check this.",
       "required": [
         "name",
         "source"
@@ -806,13 +808,17 @@
         },
         "primary_key": {
           "type": "array",
+          "minItems": 1,
           "uniqueItems": true,
+          "description": "Optional override of the entity's primary key, as field names. When left out, the model file's primary_key applies. When stated, it lists at least one field.",
           "items": {
             "$ref": "#/$defs/KeyFieldName"
           }
         },
         "unique_keys": {
           "type": "array",
+          "minItems": 1,
+          "description": "Optional override of the entity's unique keys, as field names. When left out, the model file's unique_keys apply. When stated, it lists at least one key, and each key lists at least one field.",
           "items": {
             "type": "array",
             "minItems": 1,
@@ -829,7 +835,7 @@
           }
         },
         "fields_exclude": {
-          "description": "Field names left unbound under this profile. Unlike metrics_exclude, '*' is not supported; list the field names explicitly.",
+          "description": "Field names left unbound under this profile. Unlike metrics_exclude, '*' is not supported; list the field names explicitly. A field that this profile's primary_key or unique_keys name, or that a relationship's from_columns or to_columns name, may not be listed, whether the profile states those lists or takes them from the model file. The schema does not check this.",
           "type": "array",
           "items": {
             "$ref": "#/$defs/FieldName"
@@ -844,7 +850,7 @@
         "name"
       ],
       "additionalProperties": false,
-      "description": "Optional join-list override for a relationship. When omitted, the model file's join lists apply; when stated, state both from_columns and to_columns.",
+      "description": "Optional join-list override for a relationship. When omitted, the model file's join lists apply; when stated, state both from_columns and to_columns, each listing at least one field. The two list the same number of fields, paired in order; the schema does not check this.",
       "properties": {
         "name": {
           "$ref": "#/$defs/Identifier"

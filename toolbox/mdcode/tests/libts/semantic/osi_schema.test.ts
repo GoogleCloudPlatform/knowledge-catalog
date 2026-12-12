@@ -1007,12 +1007,15 @@ describeSchemaOnly('the 0.3.0.dev0/google schema on profile files',
     }), false],
     ['display_name on a field', retailProfile(p => { p.entities[0].fields[0].display_name = 'Id'; }),
       false],
-    // An empty list clears the model file's keys.
-    ['an empty primary_key', retailProfile(p => { p.entities[0].primary_key = []; }), true],
-    ['an empty unique_keys', retailProfile(p => { p.entities[0].unique_keys = []; }), true],
+    // A key list a profile states names at least one field; a profile that
+    // leaves it out takes the model file's.
+    ['an empty primary_key', retailProfile(p => { p.entities[0].primary_key = []; }), false],
+    ['an empty unique_keys', retailProfile(p => { p.entities[0].unique_keys = []; }), false],
+    ['unique_keys holding an empty key', retailProfile(p => { p.entities[0].unique_keys = [[]]; }), false],
     ...KEY_LISTS.map(([list, set]): Case => [
       `${list} entry \`order_id\``, retailProfile(p => { set(p, '`order_id`'); }), false]),
-    // A profile relationship omits both join lists or states both.
+    // A profile relationship omits both join lists or states both, each
+    // naming at least one field.
     ['a relationship with no join lists', retailProfile(p => {
       p.relationships[0] = { name: 'orders_to_customer' };
     }), true],
@@ -1020,6 +1023,9 @@ describeSchemaOnly('the 0.3.0.dev0/google schema on profile files',
       `a relationship with only ${list}`, retailProfile(p => {
         p.relationships[0] = { name: 'orders_to_customer', [list]: ['customer_id'] };
       }), false]),
+    ['a relationship with empty join lists', retailProfile(p => {
+      p.relationships[0] = { name: 'orders_to_customer', from_columns: [], to_columns: [] };
+    }), false],
     ['metrics_exclude naming an entity-scoped metric', retailProfile(p => {
       p.metrics_exclude = ['orders.total_amount'];
     }), true],
