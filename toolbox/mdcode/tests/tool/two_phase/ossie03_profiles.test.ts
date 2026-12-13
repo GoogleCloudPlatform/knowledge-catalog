@@ -181,7 +181,7 @@ describe('0.3.0 deployment-scoped missing-text checks', () => {
     writeScope(dir, {noModel: true, files: {'commerce.yaml': orderModel('SUM("Order".amount)')}});
     const bad = await runPush({}, {validateOnly: true});
     expect(bad.code).toBe(1);
-    expect(bad.errors[0]).toContain('only in upper case (\'"ORDER"\')');
+    expect(bad.errors[0]).toContain('only in upper case, so write "ORDER".');
 
     // First-party import on an undeployed sql-only model with an abstract entity
     // and sql-only metric deduplicates the field warning and keeps the metric warning.
