@@ -2448,7 +2448,9 @@ function metricWarning(
 // the metric belongs to, so a `COUNT(*)` with one is not warned about. An
 // ANSI_SQL text whose `impliedDialect` no lookup read (null) is read as
 // generic SQL, the closest reading there is. The warning uses the words and
-// advice of a model of `version`, as messageVersion gives it.
+// advice of a model of `version`, as messageVersion gives it. When an
+// expression could not be parsed, `skipped` is the warning's clause that
+// inference was skipped, with its advice.
 export function inferMetricEntities(
     metric: Pick<
         Metric,
@@ -2456,7 +2458,7 @@ export function inferMetricEntities(
         'importedDialect'|'dialects'>,
     entityNames: string[], preferred: string = DEFAULT_DIALECT,
     impliedDialect?: string|null, version?: FormatVersion):
-    {referenced: string[]; warning?: string} {
+    {referenced: string[]; warning?: string; skipped?: string} {
   const ctx = `metric '${metric.name}'`;
   const ossie03 = isOssie03Version(version);
   const sources: Array<{text: string; dialect: string}> = [];
@@ -2500,17 +2502,31 @@ export function inferMetricEntities(
              'double-quote a reserved qualifier in upper case, such as "ORDER".amount' :
              'double-quote a reserved qualifier, such as "Order".amount') :
         'backtick-quote a reserved qualifier, such as `Date`.amount';
+    const skipped = unparsed ?
+        `${entityWord(version)} inference was skipped (${entityHint}, or ${
+            quoting})` :
+        undefined;
     return {
       referenced,
-      warning: unparsed ?
-          `${ctx}: expression could not be parsed; ${
-              entityWord(version)} inference was skipped (${entityHint}, or ${
-              quoting})` :
+      warning: skipped !== undefined ?
+          `${ctx}: expression could not be parsed; ${skipped}` :
           `${ctx}: expression references no known ${entityWord(version)}; ` +
               `it may not be placeable downstream`,
+      skipped,
     };
   }
   return {referenced};
+}
+
+// The load's warning for a 0.3.0 metric's `sql` that kcmd's Ossie parser
+// cannot read, where `sqlWarn` is ossieSqlWarning's text. When that `sql` is
+// the metric's only text, the warning also gives the advice of the entity
+// inference it stops (inferMetricEntities' `skipped`), so the metric gets one
+// warning.
+function metricSqlWarning(
+    metric: string, sqlWarn: string, skipped: string|undefined): string {
+  return `metric '${metric}': 'sql' ${sqlWarn}${
+      skipped ? `, and ${skipped}` : ''}`;
 }
 
 // The entities whose tables run `metric`, of those named in `entityNames`: its
@@ -2561,13 +2577,17 @@ export function entityAndMetricWarnings(
   for (const m of model.metrics ?? []) {
     if (excluded.has(m.name)) continue;
     const sqlWarn = ossie03 ? ossieSqlWarning(m.sql, false) : undefined;
-    if (sqlWarn) out.push(`metric '${m.name}': 'sql' ${sqlWarn}`);
-    const {warning: mw} = inferMetricEntities(
+    const soleSql = !!sqlWarn && !m.dialects?.length;
+    const {warning: mw, skipped} = inferMetricEntities(
         m, entityNames, preferred, impliedDialect, messageVersion(model));
+    if (sqlWarn) {
+      out.push(
+          metricSqlWarning(m.name, sqlWarn, soleSql ? skipped : undefined));
+    }
     const w = metricWarning(
         m, {...model, entities}, preferred, impliedDialect, document, outcomes);
     if (w) out.push(w);
-    if (mw && !(sqlWarn && !m.dialects?.length)) out.push(mw);
+    if (mw && !soleSql) out.push(mw);
   }
   return [...new Set(out)];
 }
@@ -3189,9 +3209,8 @@ function convertMetric(
   const {sql, dialects, stringForm, picked} =
       convertExpression(mt.expression, dialect, ossie03);
   const sqlWarn = ossie03 ? ossieSqlWarning(sql, false) : undefined;
-  if (sqlWarn) warnings.push(`${ctx}: 'sql' ${sqlWarn}`);
   // Infer referenced entities across all dialect entries (and `sql`) of the metric.
-  const {referenced, warning: mw} = inferMetricEntities(
+  const {referenced, warning: mw, skipped} = inferMetricEntities(
       {
         name: mt.name,
         authoredEntity: authored,
@@ -3202,6 +3221,13 @@ function convertMetric(
         dialects,
       },
       entityNames, dialect, impliedDialect, messageFlavor ?? version);
+  // A metric whose only text is a `sql` kcmd cannot read gets one warning,
+  // which carries the inference advice.
+  const soleSql = !!sqlWarn && !dialects?.length;
+  if (sqlWarn) {
+    warnings.push(
+        metricSqlWarning(mt.name, sqlWarn, soleSql ? skipped : undefined));
+  }
   const ew = metricWarning(
       {
         name: mt.name,
@@ -3214,9 +3240,7 @@ function convertMetric(
       {entities, version, messageFlavor, thirdPartyImport}, dialect,
       impliedDialect, document, outcomes);
   if (ew) warnings.push(ew);
-  // Avoid emitting a second "could not be parsed" warning when `sqlWarn`
-  // already reported that the metric's sole `sql` uses an unsupported construct.
-  if (mw && !(sqlWarn && !dialects?.length)) warnings.push(mw);
+  if (mw && !soleSql) warnings.push(mw);
   const metric: Metric = {name: mt.name, stringForm};
   if (sql !== undefined) metric.sql = sql;
   if (dialects !== undefined) metric.dialects = dialects;

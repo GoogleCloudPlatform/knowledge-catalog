@@ -156,14 +156,19 @@ export function expressionProblems(
     const r = columnsWithoutDialect(text, candidates);
     return {columns: r?.columns, skipped: !!r?.skipped};
   };
+  // A 0.3.0 `sql` kcmd cannot read already has the load's warning, so only
+  // the dialect entries count here. A dialect entry kcmd cannot read still
+  // gets its own warning.
+  const ossie03 = isOssie03Version(model.version);
   const addUnreadableWarning =
       (what: string, total: number, unread: string[]) => {
+        const named = ossie03 ? unread.filter(d => d !== OSSIE_SQL) : unread;
         // A caller that looked up no table's dialect and did not set
         // readWithoutDialect reads no ANSI_SQL text when every table needs
         // the lookup, so it warns about none.
         const unreadDialects = impliedDialect === null ?
-            unread.filter(d => d !== 'ANSI_SQL') :
-            unread;
+            named.filter(d => d !== 'ANSI_SQL') :
+            named;
         if (!unreadDialects.length) return;
         if (unreadDialects.length === total) {
           warnings.push(

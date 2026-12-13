@@ -275,7 +275,7 @@ export function pruneUnavailable(
           columns: read,
           quotedMatch: entryQuotedMatch(clone.version, textDialect),
         });
-      } else {
+      } else if (!loadWarnsUnread(clone, textDialect)) {
         unread++;
       }
     }
@@ -1026,12 +1026,29 @@ function profileJoinMessage(relationship: string): string {
       `'to_columns' itself`;
 }
 
+// The error for a 0.3.0 profile's empty primary_key or unique_keys list, with
+// `at` naming the entity. A profile that leaves the list out takes the model
+// file's.
+function emptyKeyListMessage(
+    at: string, key: 'primary_key'|'unique_keys'): string {
+  const entry = key === 'primary_key' ? 'field' : 'key';
+  return `${at} '${key}' is an empty list; list at least one ${entry}, or ` +
+      `leave '${key}' out to take the model file's`;
+}
+
+// The error for an empty unique key, entry `index` of a 0.3.0 profile's
+// unique_keys, in the words a model file's load gives it.
+function emptyUniqueKeyMessage(at: string, index: number): string {
+  return `${at}: entry ${index + 1} of 'unique_keys' is an empty list; ` +
+      `list at least one field in it, or remove the entry`;
+}
+
 // What loadProfileFile rejects in a profile's structure, in the order it
 // checks, with its messages: a repeated name, a field entry with nothing to
 // bind, a repeated dialect, a field both bound and excluded, `"*"` inside
-// a list, and (for 0.3.0) repeated primary_key or unique_keys entries and
-// empty inner unique_keys lists. A profile file never has these; a profile
-// built in memory may.
+// a list, and (for 0.3.0) an empty primary_key or unique_keys list, repeated
+// entries in either, and an empty unique key. A profile file never has these;
+// a profile built in memory may.
 function profileStructureErrors(
     profile: ProfileSpec, form: ExpressionForm = expressionFormFor(),
     entityLabel = 'entity'): string[] {
@@ -1045,16 +1062,21 @@ function profileStructureErrors(
     const where = `${at}: entity '${pe.name}'`;
     if (form === '0.3') {
       const keyWhere = `${at}: ${entityLabel} '${pe.name}'`;
+      if (pe.primaryKey?.length === 0) {
+        errors.push(emptyKeyListMessage(keyWhere, 'primary_key'));
+      }
       try {
         rejectDuplicateKeyEntries(pe.primaryKey, `${keyWhere} primary_key`);
       } catch (err) {
         if (!(err instanceof SemanticModelError)) throw err;
         errors.push(err.message);
       }
+      if (pe.uniqueKeys?.length === 0) {
+        errors.push(emptyKeyListMessage(keyWhere, 'unique_keys'));
+      }
       (pe.uniqueKeys ?? []).forEach((uk, i) => {
         if (!uk.length) {
-          errors.push(
-              `${keyWhere} 'unique_keys' entry ${i + 1} lists no entry`);
+          errors.push(emptyUniqueKeyMessage(keyWhere, i));
           return;
         }
         try {
@@ -1408,6 +1430,9 @@ function profileEntity(
   if (e.primary_key !== undefined) {
     binding.primaryKey = stringList(e.primary_key, `${at} 'primary_key'`);
     if (form === '0.3') {
+      if (!binding.primaryKey.length) {
+        throw new SemanticModelError(emptyKeyListMessage(keyAt, 'primary_key'));
+      }
       rejectDuplicateKeyEntries(binding.primaryKey, `${keyAt} primary_key`);
     }
   }
@@ -1415,10 +1440,12 @@ function profileEntity(
     binding.uniqueKeys = listOf(e.unique_keys, `${at} 'unique_keys'`)
                              .map(k => stringList(k, `${at} 'unique_keys'`));
     if (form === '0.3') {
+      if (!binding.uniqueKeys.length) {
+        throw new SemanticModelError(emptyKeyListMessage(keyAt, 'unique_keys'));
+      }
       binding.uniqueKeys.forEach((uk, i) => {
         if (!uk.length) {
-          throw new SemanticModelError(
-              `${keyAt} 'unique_keys' entry ${i + 1} lists no entry`);
+          throw new SemanticModelError(emptyUniqueKeyMessage(keyAt, i));
         }
         rejectDuplicateKeyEntries(uk, `${keyAt} unique_keys entry ${i + 1}`);
       });
@@ -2024,7 +2051,9 @@ export function validateProfileCompleteness(
             columnReferences(
                 text, written === 'ANSI_SQL' && dialect ? dialect : written);
         if (!columns) {
-          unreadable.add(fieldLabel(pe.name, pf.name));
+          if (!loadWarnsUnread(baseModel, written)) {
+            unreadable.add(fieldLabel(pe.name, pf.name));
+          }
           continue;
         }
         const quotedMatch = entryQuotedMatch(baseModel.version, written);
@@ -2337,7 +2366,7 @@ export function validateProfileCompleteness(
                     {...c, qualifier: m.entity} :
                     c),
           });
-        } else {
+        } else if (!loadWarnsUnread(baseModel, text.dialect)) {
           unreadable.add(metricLabel(m.name));
           noteUnread(metricLabel(m.name), m, text);
         }
@@ -2707,8 +2736,10 @@ function fieldDependencies(
     }
     const columns = columnReferences(text.text, text.dialect);
     if (!columns) {
-      unreadable.add(fieldLabel(name, field));
-      onUnread?.(fieldLabel(name, field), bound.field, text);
+      if (!loadWarnsUnread(model, text.dialect)) {
+        unreadable.add(fieldLabel(name, field));
+        onUnread?.(fieldLabel(name, field), bound.field, text);
+      }
       continue;
     }
     for (const dep of fieldsReadOn(columns, name, fields, quotedMatch)) {
@@ -2716,6 +2747,15 @@ function fieldDependencies(
     }
   }
   return [...deps];
+}
+
+// Whether the load of `model` already warned about a text in `dialect` that
+// kcmd cannot read: a 0.3.0 `sql`, which a load or applyProfile warns about
+// once, so the checks that read it give no second warning. A dialect entry
+// kcmd cannot read gets their warning.
+function loadWarnsUnread(
+    model: Pick<SemanticModel, 'version'>, dialect: string): boolean {
+  return dialect === OSSIE_SQL && isOssie03Version(model.version);
 }
 
 // Whether a primary key and unique keys state a key. An empty unique key

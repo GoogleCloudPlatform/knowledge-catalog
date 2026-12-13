@@ -195,4 +195,116 @@ describe('0.3.0 deployment-scoped missing-text checks', () => {
     expect(imp.warnings.filter(w => w.includes('Order.id'))).toHaveLength(1);
     expect(imp.warnings.some(w => w.includes("metric 'rev'"))).toBe(true);
   });
+
+  const BQ_X = 'nonportable_dialects: [{dialect: BIGQUERY, expression: c_x}]';
+  const UNREAD = "'sql' uses SQL syntax that kcmd's Ossie parser cannot read yet; checks that need a parse tree will skip it";
+  const withMetric = (model: string, metric: string) => `${model}metrics:\n  - ${metric}\n`;
+  const SAFE_CAST_COUNT = "'COUNT(SAFE_CAST(Customer.key AS INT64))'";
+
+  // Each catalog-only push, and the one warning it gives for the field or metric whose sql kcmd cannot read.
+  const unreadRows: Array<[string, Record<string, string>, string, string[]]> = [
+    ['a field with an unreadable sql and a BIGQUERY entry',
+     {'commerce.yaml': modelYaml(`{sql: 'SAFE_CAST(c_x AS INT64)', ${BQ_X}}`)},
+     'Customer.x', [`Warning: [commerce] field 'Customer.x': ${UNREAD}`]],
+    ['a metric with an unreadable sql and a BIGQUERY entry',
+     {'commerce.yaml': withMetric(
+         modelYaml(`{${BQ_X}}`),
+         `{name: m, expression: {sql: ${SAFE_CAST_COUNT}, ` +
+         "nonportable_dialects: [{dialect: BIGQUERY, expression: 'COUNT(Customer.key)'}]}}")},
+     "metric 'm'", [`Warning: [commerce] metric 'm': ${UNREAD}`]],
+    // The warning keeps the entity inference advice. The second line is the missing BigQuery text.
+    ['a metric whose only text is an unreadable sql',
+     {'commerce.yaml': withMetric(modelYaml(`{${BQ_X}}`), `{name: m, expression: {sql: ${SAFE_CAST_COUNT}}}`)},
+     "metric 'm'", [
+       `Warning: [commerce] metric 'm': ${UNREAD}, and entity inference was skipped (set 'entity' on the ` +
+       `metric, or double-quote a reserved qualifier in upper case, such as "ORDER".amount)`,
+       "Warning: [commerce] metric 'm': no 'BIGQUERY' or 'ANSI_SQL' dialect, so a BIGQUERY table cannot run " +
+       "its 'sql' expression; give it one",
+     ]],
+    ['a profile that restates the field with an unreadable sql',
+     {
+       'commerce.yaml': modelYaml(`{${BQ_X}}`),
+       'commerce.profile.prod.yaml': profileYaml(
+           "{sql: 'SAFE_CAST(c_y AS INT64)', nonportable_dialects: [{dialect: BIGQUERY, expression: c_y}]}"),
+     },
+     'Customer.x', [`Warning: profile 'prod': [commerce] field 'Customer.x': ${UNREAD}`]],
+    ['a model file and a profile with the same unreadable sql',
+     {
+       'commerce.yaml': modelYaml(`{sql: 'SAFE_CAST(c_x AS INT64)', ${BQ_X}}`),
+       'commerce.profile.prod.yaml': profileYaml(
+           "{sql: 'SAFE_CAST(c_x AS INT64)', nonportable_dialects: [{dialect: BIGQUERY, expression: c_y}]}"),
+     },
+     'Customer.x', [`Warning: [commerce] field 'Customer.x': ${UNREAD}`]],
+  ];
+  for (const [name, files, item, expected] of unreadRows) {
+    test(`catalog-only push gives one unreadable-sql warning for ${name}`, async () => {
+      writeScope(dir, {noModel: true, files});
+      const res = await runPush({}, {validateOnly: true});
+      expect(res.code).toBe(0);
+      expect(res.errors).toEqual([]);
+      expect(res.warnings.filter(w => w.includes(item))).toEqual(expected);
+    });
+  }
+
+  test('a named profile warns about a sql-only metric unless a deployment uses it', async () => {
+    const files = (deployments: Array<{name: string; target: string; profile?: string}>) => ({
+      'commerce.yaml': withMetric(
+          modelYaml(`{${BQ_X}}`, deployments), "{name: m, expression: {sql: 'COUNT(Customer.key)'}}"),
+      'commerce.profile.prod.yaml': profileYaml(
+          '{nonportable_dialects: [{dialect: BIGQUERY, expression: c_y}]}'),
+    });
+    const missing = "[commerce.profile.prod.yaml] profile 'prod': metric 'm' has no expression for BIGQUERY " +
+        "or ANSI_SQL, and this profile's sources are BIGQUERY; give it one, or add it to 'metrics_exclude'";
+    writeScope(dir, {noModel: true, files: files([])});
+    const undeployed = await runPush({}, {validateOnly: true});
+    expect(undeployed.code).toBe(0);
+    expect(undeployed.errors).toEqual([]);
+    expect(undeployed.warnings).toContain(`Warning: ${missing}`);
+
+    writeScope(dir, {noModel: true, files: files([{name: 'g', target: GRAPH_PROD, profile: 'prod'}])});
+    const deployed = await runPush({}, {validateOnly: true});
+    expect(deployed.code).toBe(1);
+    expect(deployed.errors).toContain(`Error: ${missing}`);
+  });
+
+  test('an undeployed profile that binds a field only with sql gets one warning for it', async () => {
+    writeScope(dir, {noModel: true, files: {
+      'commerce.yaml': modelYaml(`{${BQ_X}}`),
+      'commerce.profile.prod.yaml': profileYaml('{sql: c_b}'),
+    }});
+    const res = await runPush({}, {validateOnly: true});
+    expect(res.code).toBe(0);
+    expect(res.warnings.filter(w => w.includes('Customer.x'))).toEqual([
+      "Warning: [commerce.profile.prod.yaml] profile 'prod': field 'Customer.x' has no expression for " +
+      "BIGQUERY or ANSI_SQL, and this profile's sources are BIGQUERY; give it one",
+    ]);
+  });
+
+  // A model file with no primary_key or unique_keys of its own, and a profile that states an empty one.
+  const keysModel = (keys: string) =>
+      `version: "0.3.0.dev0/google"\nname: commerce\nentities:\n  - name: Customer\n` +
+      `    source: ${bqTable('customer')}\n${keys}    fields:\n` +
+      `      - ${KEY_FIELD}\n      - {name: x, expression: {${BQ_X}}}\n`;
+  const keysProfile = (keys: string) =>
+      `name: prod\nentities:\n  - name: Customer\n    source: ${bqTable('customer', 'prod')}\n${keys}` +
+      `    fields:\n      - ${KEY_FIELD}\n` +
+      `      - {name: x, expression: {nonportable_dialects: [{dialect: BIGQUERY, expression: c_y}]}}\n`;
+  for (const [name, modelKeys, profileKeys, error] of [
+    ['primary_key', '', '    primary_key: []\n',
+     "profile 'prod': entity 'Customer' 'primary_key' is an empty list; list at least one field, or " +
+     "leave 'primary_key' out to take the model file's"],
+    ['unique_keys', '    primary_key: [key]\n', '    primary_key: [key]\n    unique_keys: []\n',
+     "profile 'prod': entity 'Customer' 'unique_keys' is an empty list; list at least one key, or " +
+     "leave 'unique_keys' out to take the model file's"],
+  ]) {
+    test(`a profile refuses an empty ${name} where the model file has none`, async () => {
+      writeScope(dir, {noModel: true, files: {
+        'commerce.yaml': keysModel(modelKeys),
+        'commerce.profile.prod.yaml': keysProfile(profileKeys),
+      }});
+      const res = await runPush({}, {validateOnly: true});
+      expect(res.code).toBe(1);
+      expect(res.errors).toEqual([`Error: [commerce.profile.prod.yaml] ${error}`]);
+    });
+  }
 });

@@ -346,11 +346,16 @@ describe('0.3.0 validateOssieSql and loader integration', () => {
     applyProfile(base.models[0], subProfile, {warnings: addedWarnings});
     expect(addedWarnings.some(w => w.includes("field 'orders.sub': 'sql'"))).toBe(true);
 
-    // Metric whose sole sql uses an unsupported construct suppresses duplicate parse warning.
+    // A metric whose sole sql uses an unsupported construct gets one warning about it, which keeps the
+    // entity inference advice.
     const soleMetric = loadModels(modelWith([], [
       {name: 'rev', expression: {sql: 'SUM(x IN (SELECT 1))'}},
     ]));
-    expect(soleMetric.warnings.some(w => w.includes("metric 'rev': 'sql'"))).toBe(true);
+    expect(soleMetric.warnings.filter(w => w.includes("metric 'rev'") && !w.includes("no 'BIGQUERY'"))).toEqual([
+      "metric 'rev': 'sql' uses SQL syntax that kcmd's Ossie parser cannot read yet; checks that need a parse " +
+      'tree will skip it, and entity inference was skipped (set \'entity\' on the metric, or double-quote a ' +
+      'reserved qualifier in upper case, such as "ORDER".amount)',
+    ]);
     expect(soleMetric.warnings.some(w => w.includes('could not be parsed'))).toBe(false);
 
     // When a second dialect entry exists beside unreadable sql, parse advice names "ORDER".amount.
@@ -372,6 +377,27 @@ describe('0.3.0 key uniqueness and non-empty rules', () => {
     expect(() => loadModels(modelWith([], [], {unique_keys: [[]]}))).toThrow('is an empty list');
   });
 
+  // A vanilla model whose GOOGLE block holds profile 'prod' binding 'orders' with `patch`.
+  const vanillaWithProfile = (patch: object) => JSON.stringify({
+    version: '0.3.0.dev0',
+    name: 'retail',
+    datasets: [{
+      name: 'orders',
+      source: BQ_TABLE,
+      primary_key: ['id'],
+      fields: [{name: 'id', expression: {sql: 'o_id'}}],
+    }],
+    custom_extensions: [{
+      vendor_name: 'GOOGLE',
+      data: JSON.stringify({
+        profiles: [{name: 'prod', entities: [{name: 'orders', source: BQ_TABLE, ...patch}]}],
+      }),
+    }],
+  });
+  const profileFile = (keys: string) =>
+      `name: prod\nentities:\n  - name: orders\n    source: ${BQ_TABLE}\n${keys}`;
+  const EMPTY_INNER = "entry 1 of 'unique_keys' is an empty list; list at least one field in it, or remove the entry";
+
   test('refuses duplicate entries (ASCII case-insensitive) in primary_key and unique_keys across model, profile file, and GOOGLE block', () => {
     expect(() => loadModels(modelWith([], [], {primary_key: ['id', 'id']})))
         .toThrow("duplicate entry 'id'");
@@ -380,22 +406,12 @@ describe('0.3.0 key uniqueness and non-empty rules', () => {
     expect(() => loadModels(modelWith([], [], {unique_keys: [['email', 'EMAIL']]})))
         .toThrow("case-insensitive collision with 'email'");
 
-    expect(() => loadProfileFile(
-        `name: prod\nentities:\n  - name: orders\n    source: ${BQ_TABLE}\n    primary_key: [id, ID]\n`,
-        'prod')).toThrow("case-insensitive collision with 'id'");
-    expect(() => loadProfileFile(
-        `name: prod\nentities:\n  - name: orders\n    source: ${BQ_TABLE}\n    unique_keys: [[a, A]]\n`,
-        'prod')).toThrow("case-insensitive collision with 'a'");
-    expect(() => loadProfileFile(
-        `name: prod\nentities:\n  - name: orders\n    source: ${BQ_TABLE}\n    unique_keys: [[]]\n`,
-        'prod')).toThrow("entry 1 lists no entry");
-
-    // Profile may still clear primary_key or unique_keys with [].
-    const cleared = loadProfileFile(
-        `name: prod\nentities:\n  - name: orders\n    source: ${BQ_TABLE}\n    primary_key: []\n    unique_keys: []\n`,
-        'prod');
-    expect(cleared.entities[0].primaryKey).toEqual([]);
-    expect(cleared.entities[0].uniqueKeys).toEqual([]);
+    expect(() => loadProfileFile(profileFile('    primary_key: [id, ID]\n'), 'prod'))
+        .toThrow("case-insensitive collision with 'id'");
+    expect(() => loadProfileFile(profileFile('    unique_keys: [[a, A]]\n'), 'prod'))
+        .toThrow("case-insensitive collision with 'a'");
+    expect(() => loadProfileFile(profileFile('    unique_keys: [[]]\n'), 'prod'))
+        .toThrow(`profile 'prod': entity 'orders': ${EMPTY_INNER}`);
 
     // Non-ASCII pairs with ASCII casefold do not collide (ASCII folding only).
     expect(loadModels(modelWith([], [], {
@@ -404,35 +420,64 @@ describe('0.3.0 key uniqueness and non-empty rules', () => {
 
     // In-memory ProfileSpec enforces the same 0.3.0 key rules via profileStructureErrors.
     const baseModel = loadModels(modelWith([], [])).models[0];
-    expect(validateProfileCompleteness(baseModel, {
+    const inMemory = validateProfileCompleteness(baseModel, {
       name: 'prod',
       entities: [{name: 'orders', source: BQ_TABLE, primaryKey: ['id', 'ID'], uniqueKeys: [[], ['a', 'A']]}],
       relationships: [],
-    }).join('\n')).toContain("case-insensitive collision with 'id'");
+    });
+    expect(inMemory.join('\n')).toContain("case-insensitive collision with 'id'");
+    expect(inMemory).toContain(`profile 'prod': entity 'orders': ${EMPTY_INNER}`);
 
     // Vanilla GOOGLE block profile enforces the same rules with 'dataset' wording.
     for (const [patch, expected] of [
       [{primary_key: ['id', 'ID']}, "dataset 'orders' primary_key"],
-      [{unique_keys: [[]]}, "dataset 'orders' 'unique_keys' entry 1 lists no entry"],
+      [{unique_keys: [[]]}, `dataset 'orders': ${EMPTY_INNER}`],
       [{unique_keys: [['a', 'A']]}, "dataset 'orders' unique_keys entry 1"],
     ] as const) {
-      expect(() => loadModels(JSON.stringify({
-        version: '0.3.0.dev0',
-        name: 'retail',
-        datasets: [{
-          name: 'orders',
-          source: BQ_TABLE,
-          primary_key: ['id'],
-          fields: [{name: 'id', expression: {sql: 'o_id'}}],
-        }],
-        custom_extensions: [{
-          vendor_name: 'GOOGLE',
-          data: JSON.stringify({
-            profiles: [{name: 'prod', entities: [{name: 'orders', source: BQ_TABLE, ...patch}]}],
-          }),
-        }],
-      }))).toThrow(expected);
+      expect(() => loadModels(vanillaWithProfile(patch))).toThrow(expected);
     }
+  });
+
+  // A 0.3.0 profile leaves a key list out to take the model file's, and never states an empty one.
+  const EMPTY_PK = "'primary_key' is an empty list; list at least one field, or leave 'primary_key' out to take the model file's";
+  const EMPTY_UK = "'unique_keys' is an empty list; list at least one key, or leave 'unique_keys' out to take the model file's";
+  for (const [name, read, expected] of [
+    ['a profile file with primary_key: []',
+     () => loadProfileFile(profileFile('    primary_key: []\n'), 'prod'),
+     `profile 'prod': entity 'orders' ${EMPTY_PK}`],
+    ['a profile file with unique_keys: []',
+     () => loadProfileFile(profileFile('    unique_keys: []\n'), 'prod'),
+     `profile 'prod': entity 'orders' ${EMPTY_UK}`],
+    ['a GOOGLE block profile with primary_key: []',
+     () => loadModels(vanillaWithProfile({primary_key: []})),
+     `profile 'prod': dataset 'orders' ${EMPTY_PK}`],
+    ['a GOOGLE block profile with unique_keys: []',
+     () => loadModels(vanillaWithProfile({unique_keys: []})),
+     `profile 'prod': dataset 'orders' ${EMPTY_UK}`],
+  ] as const) {
+    test(`refuses ${name}`, () => {
+      expect(read).toThrow(expected);
+    });
+  }
+  const inMemoryRows: Array<[string, {name: string; source: string; primaryKey?: string[]; uniqueKeys?: string[][]}, string]> = [
+    ['primaryKey: []', {name: 'orders', source: BQ_TABLE, primaryKey: []},
+     `profile 'prod': entity 'orders' ${EMPTY_PK}`],
+    ['uniqueKeys: []', {name: 'orders', source: BQ_TABLE, uniqueKeys: []},
+     `profile 'prod': entity 'orders' ${EMPTY_UK}`],
+  ];
+  for (const [name, entity, expected] of inMemoryRows) {
+    test(`refuses an in-memory profile with ${name}`, () => {
+      const baseModel = loadModels(modelWith([], [])).models[0];
+      expect(validateProfileCompleteness(baseModel, {name: 'prod', entities: [entity], relationships: []}))
+          .toContain(expected);
+    });
+  }
+
+  test('a 0.2.0 profile file still takes an empty primary_key or unique_keys', () => {
+    const cleared = withOssie03('0', () => loadProfileFile(
+        profileFile('    primary_key: []\n    unique_keys: []\n'), 'prod'));
+    expect(cleared.entities[0].primaryKey).toEqual([]);
+    expect(cleared.entities[0].uniqueKeys).toEqual([]);
   });
 
   test('warns on duplicate unique_keys sets in any order or case, skipping primary_key', () => {
