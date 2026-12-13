@@ -8,7 +8,7 @@ import {beforeAll, describe, expect, test} from 'bun:test';
 
 import {expressionProblems} from '../../../src/libts/semantic/expression_checks';
 import {ProfileSpec} from '../../../src/libts/semantic/ir';
-import {loadModels} from '../../../src/libts/semantic/loader';
+import {fromDocument, loadModels} from '../../../src/libts/semantic/loader';
 import {parseOssie, tokenizeOssie} from '../../../src/libts/semantic/ossie_parser';
 import {ossieToBigQuery} from '../../../src/libts/semantic/ossie_translate';
 import {applyProfile, loadProfileFile, validateProfileCompleteness} from '../../../src/libts/semantic/resolve_profiles';
@@ -155,6 +155,199 @@ describe('0.3.0 sql names follow ANSI SQL naming', () => {
   });
 });
 
+// The refusal of a 0.3.0 `sql` that writes what OSSIE_SQL_2026 does not have,
+// as `what` says.
+const notInOssie = (what: string) =>
+    `'sql' ${what}; write engine-specific SQL in a 'nonportable_dialects' entry, such as BIGQUERY`;
+
+// expression_language.md lists every function a 0.3.0 `sql` may call, and
+// the CAST target types and date parts it takes.
+describe('0.3.0 sql calls only the functions, types and date parts the spec lists', () => {
+  // A sample of each section of the spec, in each category it marks.
+  const listed: Record<string, string[]> = {
+    aggregates: [
+      'SUM(x)', 'COUNT(DISTINCT x)', 'STDDEV_SAMP(x)', 'VARIANCE(x)', 'MEDIAN(x)',
+      'PERCENTILE_DISC(0.5) WITHIN GROUP (ORDER BY x)', 'APPROX_COUNT_DISTINCT(x)', 'APPROX_PERCENTILE(x, 0.95)',
+      'SUM(x) FILTER (WHERE y > 0)', 'AGG(orders.rev)',
+    ],
+    'date and time': [
+      'YEAR(d) + QUARTER(d) + DAYOFYEAR(d) + SECOND(t)', "DATE_PART('year', d)", "DATE_TRUNC('month', d)",
+      'DATEADD(day, 7, d)', 'DATEDIFF(month, a, b)', 'TO_DATE(s)', "TO_TIMESTAMP(s, 'YYYY-MM-DD')",
+      "TO_CHAR(d, 'YYYY')", 'CURRENT_DATE', 'CURRENT_TIMESTAMP()',
+    ],
+    strings: [
+      "CONCAT(a, ' ', b)", 'LENGTH(s) + CHARINDEX(a, s)', "SPLIT_PART(s, ',', 2)", "REPLACE(s, 'a', 'b')",
+      'LEFT(s, 2) || RIGHT(s, 2)', 'SUBSTRING(s, 1, 3)', "STARTSWITH(s, 'a') AND ENDSWITH(s, 'z')",
+      "CONTAINS(s, 'x')", 'POSITION(a IN s)', "REGEXP_LIKE(s, '^a')", "REGEXP_EXTRACT(s, 'a+')",
+      "REGEXP_REPLACE(s, 'a', 'b') || REGEXP_COUNT(s, 'a')", 'LOWER(UPPER(TRIM(LTRIM(RTRIM(s)))))',
+    ],
+    math: [
+      'ABS(x) + ROUND(x, 2) + FLOOR(x) + CEIL(x) + CEILING(x)', 'TRUNC(x, 1) + TRUNCATE(x, 1) + MOD(x, 3) + SIGN(x)',
+      'POWER(x, 2) + SQRT(x) + EXP(x) + LN(x) + LOG(10, x) + LOG10(x)',
+      'SIN(x) + COS(x) + TAN(x) + ASIN(x) + ACOS(x) + ATAN(x) + ATAN2(y, x)',
+      'RADIANS(x) + DEGREES(x) + PI()', 'GREATEST(a, b, c) - LEAST(a, b)',
+    ],
+    conditional: [
+      'IF(a > 0, a, 0)', 'IFF(a > 0, a, 0)', 'NULLIF(a, 0)', 'COALESCE(a, b, 0)', 'IFNULL(a, 0) + NVL(b, 0)',
+      'NVL2(a, 1, 0)', 'ZEROIFNULL(a) + NULLIFZERO(b)', "CASE WHEN a > 0 THEN 'p' ELSE 'n' END",
+    ],
+    window: [
+      'ROW_NUMBER() OVER (ORDER BY id)', 'RANK() OVER (ORDER BY x) + DENSE_RANK() OVER (ORDER BY x)',
+      'NTILE(4) OVER (ORDER BY x)', 'PERCENT_RANK() OVER (ORDER BY x) + CUME_DIST() OVER (ORDER BY x)',
+      'LAG(x, 1, 0) OVER (ORDER BY d) + LEAD(x) OVER (ORDER BY d)',
+      'FIRST_VALUE(x) OVER (ORDER BY d) + LAST_VALUE(x) OVER (ORDER BY d) + NTH_VALUE(x, 2) OVER (ORDER BY d)',
+      'AVG(x) OVER (ORDER BY d ROWS BETWEEN 6 PRECEDING AND CURRENT ROW)',
+    ],
+    'names in any case': ['sum(x)', 'Sum(x)', '"sum"(x)', 'coalesce(a, 0) + Abs(b)', 'zeroifnull(x)'],
+  };
+  for (const [category, sqls] of Object.entries(listed)) {
+    test(`takes the spec's ${category} as a metric sql`, () => {
+      for (const sql of sqls) {
+        expect(validateOssieSql(sql, {isField: false})).toMatchObject({ok: true});
+      }
+    });
+  }
+
+  test('takes each listed CAST and TRY_CAST type, in any case and with parameters', () => {
+    for (const type of [
+      'VARCHAR', 'STRING', 'INTEGER', 'INT', 'BIGINT', 'DECIMAL', 'NUMERIC', 'FLOAT', 'DOUBLE', 'BOOLEAN',
+      'DATE', 'TIMESTAMP', 'TIMESTAMP_NTZ', 'TIME', 'varchar', 'Decimal', 'DECIMAL(10, 2)', 'NUMERIC(38)',
+      'VARCHAR(20)',
+    ]) {
+      for (const cast of ['CAST', 'TRY_CAST']) {
+        expect(validateOssieSql(`${cast}(x AS ${type})`, {isField: true})).toMatchObject({ok: true});
+      }
+    }
+  });
+
+  test('takes each listed date part, written as a name or a string', () => {
+    const extractParts = [
+      'YEAR', 'QUARTER', 'MONTH', 'WEEK', 'DAY', 'DAYOFWEEK', 'DAYOFYEAR', 'HOUR', 'MINUTE', 'SECOND', 'MILLISECOND',
+    ];
+    const truncationParts = ['year', 'quarter', 'month', 'week', 'day', 'hour', 'minute', 'second'];
+    for (const part of extractParts) {
+      for (const sql of [`EXTRACT(${part} FROM d)`, `DATE_PART('${part.toLowerCase()}', d)`, `DATE_PART(${part}, d)`]) {
+        expect(validateOssieSql(sql, {isField: true})).toMatchObject({ok: true});
+      }
+    }
+    for (const part of truncationParts) {
+      for (const sql of [`DATE_TRUNC('${part}', d)`, `DATE_TRUNC(${part}, d)`, `DATEDIFF(${part}, a, b)`]) {
+        expect(validateOssieSql(sql, {isField: true})).toMatchObject({ok: true});
+      }
+    }
+    // The spec lists no parts for DATEADD, so its part is not checked.
+    expect(validateOssieSql('DATEADD(fortnight, 1, d)', {isField: true})).toMatchObject({ok: true});
+    // A quoted name is a column, not a part.
+    expect(validateOssieSql('DATE_TRUNC("decade", d)', {isField: true})).toMatchObject({ok: true});
+  });
+
+  const SAFE_DIVIDE = notInOssie(`calls SAFE_DIVIDE, which is not an OSSIE_SQL_2026 function`);
+  const refusals: Array<[string, string]> = [
+    ['SAFE_DIVIDE(a, b)', SAFE_DIVIDE],
+    ['ARRAY_AGG(x)', notInOssie(`calls ARRAY_AGG, which is not an OSSIE_SQL_2026 function`)],
+    ["STRING_AGG(x, ',')", notInOssie(`calls STRING_AGG, which is not an OSSIE_SQL_2026 function`)],
+    ['COUNT_IF(x > 0)', notInOssie(`calls COUNT_IF, which is not an OSSIE_SQL_2026 function`)],
+    ['DATE_DIFF(a, b, DAY)', notInOssie(`calls DATE_DIFF, which is not an OSSIE_SQL_2026 function`)],
+    ['TIMESTAMP_TRUNC(t, DAY)', notInOssie(`calls TIMESTAMP_TRUNC, which is not an OSSIE_SQL_2026 function`)],
+    ["FORMAT_DATE('%Y', d)", notInOssie(`calls FORMAT_DATE, which is not an OSSIE_SQL_2026 function`)],
+    ['CAST(x AS INT64)', notInOssie(`casts to INT64, which is not an OSSIE_SQL_2026 type`)],
+    ['TRY_CAST(x AS FLOAT64)', notInOssie(`casts to FLOAT64, which is not an OSSIE_SQL_2026 type`)],
+    ['EXTRACT(ISOWEEK FROM d)',
+     notInOssie(`gives EXTRACT the date part ISOWEEK, which is not an OSSIE_SQL_2026 date part for EXTRACT`)],
+    ["DATE_TRUNC('decade', d)",
+     notInOssie(`gives DATE_TRUNC the date part 'decade', which is not an OSSIE_SQL_2026 date part for DATE_TRUNC`)],
+    // Names the spec mentions, but not as a function it lists.
+    ['EXISTS_IN(x)', notInOssie(`calls EXISTS_IN, which is not an OSSIE_SQL_2026 function`)],
+    ['PERCENTILE(x, 0.5)', notInOssie(`calls PERCENTILE, which is not an OSSIE_SQL_2026 function`)],
+    ['WEEK(d)', notInOssie(`calls WEEK, which is not an OSSIE_SQL_2026 function`)],
+    ['BOOLEAN(x)', notInOssie(`calls BOOLEAN, which is not an OSSIE_SQL_2026 function`)],
+    ['YYYY(d)', notInOssie(`calls YYYY, which is not an OSSIE_SQL_2026 function`)],
+    ['safe_divide(a, b)', notInOssie(`calls safe_divide, which is not an OSSIE_SQL_2026 function`)],
+    ['CAST(x AS DOUBLE_PRECISION)', notInOssie(`casts to DOUBLE_PRECISION, which is not an OSSIE_SQL_2026 type`)],
+    ["DATE_TRUNC('millisecond', d)",
+     notInOssie(`gives DATE_TRUNC the date part 'millisecond', which is not an OSSIE_SQL_2026 date part for DATE_TRUNC`)],
+    ['DATEDIFF(fortnight, a, b)',
+     notInOssie(`gives DATEDIFF the date part fortnight, which is not an OSSIE_SQL_2026 date part for DATEDIFF`)],
+    // A part goes first, as the spec writes DATE_TRUNC.
+    ['DATE_TRUNC(d, MONTH)',
+     notInOssie(`gives DATE_TRUNC the date part d, which is not an OSSIE_SQL_2026 date part for DATE_TRUNC`)],
+  ];
+  for (const [sql, error] of refusals) {
+    test(`refuses ${sql} in a metric and a field`, () => {
+      for (const isField of [false, true]) {
+        expect(validateOssieSql(sql, {isField})).toEqual({error});
+      }
+    });
+  }
+
+  // Each text gets one problem: what OSSIE_SQL_2026 does not have, in text
+  // order, before where a listed function may stand.
+  test('gives the first problem only, functions, types and parts before placement', () => {
+    expect(validateOssieSql('ARRAY_AGG(x)', {isField: true})).toEqual({
+      error: notInOssie(`calls ARRAY_AGG, which is not an OSSIE_SQL_2026 function`),
+    });
+    expect(validateOssieSql('SUM(SAFE_DIVIDE(a, b))', {isField: true})).toEqual({error: SAFE_DIVIDE});
+    expect(validateOssieSql('CAST(SAFE_DIVIDE(a, b) AS INT64)', {isField: true})).toEqual({error: SAFE_DIVIDE});
+    expect(validateOssieSql('ROW_NUMBER() + SAFE_DIVIDE(a, b)', {isField: false})).toEqual({error: SAFE_DIVIDE});
+    expect(validateOssieSql('METRIC(SAFE_DIVIDE(a, b))', {isField: false})).toEqual({
+      error: "'sql' of 'expression': METRIC is reserved for metric definition and cannot be called; remove the " +
+          'METRIC wrapper',
+    });
+  });
+
+  test('refuses on every load path, with its place in the model', () => {
+    expect(() => loadModels(modelWith([{name: 'r', expression: {sql: 'SAFE_DIVIDE(a, b)'}}])))
+        .toThrow(`field 'orders.r': ${SAFE_DIVIDE}`);
+    expect(() => loadModels(modelWith([], [{name: 'm', expression: {sql: 'SUM(CAST(x AS INT64))'}}])))
+        .toThrow(`metric 'm': ${notInOssie(`casts to INT64, which is not an OSSIE_SQL_2026 type`)}`);
+    expect(() => loadProfileFile(
+        `name: prod\nentities:\n  - name: orders\n    source: ${BQ_TABLE}\n    primary_key: [id]\n` +
+        `    fields:\n      - {name: id, expression: {sql: "SAFE_DIVIDE(a, b)"}}\n`, 'prod'))
+        .toThrow(`profile 'prod': entity 'orders': field 'id': ${SAFE_DIVIDE}`);
+    const vanilla = JSON.stringify({
+      version: '0.3.0.dev0',
+      name: 'retail',
+      datasets: [{name: 'orders', source: BQ_TABLE, primary_key: ['id'], fields: [{name: 'id', expression: {sql: 'o_id'}}]}],
+      custom_extensions: [{vendor_name: 'GOOGLE', data: JSON.stringify({
+        profiles: [{name: 'prod', entities: [{
+          name: 'orders', source: BQ_TABLE, fields: [{name: 'id', expression: {sql: "EXTRACT(ISOWEEK FROM d)"}}],
+        }]}],
+      })}],
+    });
+    expect(() => loadModels(vanilla)).toThrow(
+        `model 'retail': profile 'prod': entity 'orders': field 'id': ${
+            notInOssie('gives EXTRACT the date part ISOWEEK, which is not an OSSIE_SQL_2026 date part for EXTRACT')}`);
+    const base = loadModels(modelWith([])).models[0];
+    const inMemory: ProfileSpec = {
+      name: 'prod',
+      entities: [{
+        name: 'orders', source: BQ_TABLE, primaryKey: ['id'],
+        fields: [{name: 'id', sql: 'SAFE_DIVIDE(a, b)', dialects: [{dialect: 'BIGQUERY', expression: 'p_id'}]}],
+      }],
+      relationships: [],
+    };
+    expect(validateProfileCompleteness(base, inMemory))
+        .toEqual([`profile 'prod': entity 'orders': field 'id': ${SAFE_DIVIDE}`]);
+  });
+
+  test('flag off: a 0.2.0 OSSIE_SQL_2026 entry may call any function, type and part as before', () => {
+    withOssie03('0', () => {
+      const sql = 'SAFE_DIVIDE(d.a, CAST(d.b AS INT64)) + EXTRACT(ISOWEEK FROM d.c)';
+      const {models} = fromDocument({
+        version: '0.2.0.dev0',
+        semantic_model: [{
+          name: 'm',
+          datasets: [{
+            name: 'd', source: BQ_TABLE, primary_key: ['id'],
+            fields: [{name: 'f', expression: {dialects: [{dialect: 'OSSIE_SQL_2026', expression: sql}]}}],
+          }],
+        }],
+      });
+      expect(models[0].entities[0].fields[0].dialects).toEqual([{dialect: 'OSSIE_SQL_2026', expression: sql}]);
+    });
+  });
+});
+
 describe('0.3.0 validateOssieSql and loader integration', () => {
   test('accepts representative Apache Ossie 0.3.0 valid expressions', () => {
     const validField = [
@@ -236,14 +429,23 @@ describe('0.3.0 validateOssieSql and loader integration', () => {
   });
 
   test('refuses AGG() and unwindowed or nested aggregates in fields, accepts windowed aggregates', () => {
-    for (const sql of [
-      'AGG(x)', 'agg(x)',
-      'SUM(x)', 'COUNT(*)', 'AVG(x)', 'MIN(x)', 'MAX(x)',
-      'ANY_VALUE(x)', 'ARRAY_AGG(x)', "STRING_AGG(x, ',')", 'STDDEV(x)',
-      'HLL(x)', 'HASH_AGG(x)', 'APPROX_TOP_SUM(x, y, 5)',
-      'SUM(SUM(x)) OVER ()',
+    for (const sql of ['AGG(x)', 'agg(x)']) {
+      expect(validateOssieSql(sql, {isField: true})).toEqual({
+        error: "'sql' of 'expression': a field expression must be scalar and cannot call AGG; define the " +
+            'aggregation as a metric instead',
+      });
+    }
+    for (const [sql, fn] of [
+      ['SUM(x)', 'SUM'], ['COUNT(*)', 'COUNT'], ['AVG(x)', 'AVG'], ['MIN(x)', 'MIN'], ['MAX(x)', 'MAX'],
+      ['STDDEV(x)', 'STDDEV'], ['MEDIAN(x)', 'MEDIAN'], ['VAR_POP(x)', 'VAR_POP'],
+      ['APPROX_COUNT_DISTINCT(x)', 'APPROX_COUNT_DISTINCT'], ['APPROX_PERCENTILE(x, 0.5)', 'APPROX_PERCENTILE'],
+      ['PERCENTILE_CONT(0.5) WITHIN GROUP (ORDER BY x)', 'PERCENTILE_CONT'],
+      ['SUM(SUM(x)) OVER ()', 'SUM'],
     ]) {
-      expect('error' in validateOssieSql(sql, {isField: true})).toBe(true);
+      expect(validateOssieSql(sql, {isField: true})).toEqual({
+        error: `'sql' of 'expression': a field expression must be scalar and cannot call aggregate function ${
+            fn} without an OVER clause; define the aggregation as a metric instead`,
+      });
     }
     expect('ok' in validateOssieSql('SUM(x) OVER (PARTITION BY y)', {isField: true})).toBe(true);
     expect('ok' in validateOssieSql('AGG(orders.rev)', {isField: false})).toBe(true);

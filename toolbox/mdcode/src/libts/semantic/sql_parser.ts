@@ -804,37 +804,79 @@ export function withoutComments(expression: string, dialect: string): string {
 // it, or else the problem that refuses it.
 export type OssieSqlCheck = {ok: true; tree: OssieNode}|{error: string};
 
-// Ranking and offset window functions, which require an OVER clause in any
-// OSSIE_SQL_2026 expression (field or metric). Matches Apache Ossie's validator
-// (WINDOW_FUNCTIONS) and ossie_translate.ts.
-const OSSIE_WINDOW_FUNCTIONS: ReadonlySet<string> = new Set([
-  'ROW_NUMBER', 'RANK', 'DENSE_RANK', 'PERCENT_RANK', 'CUME_DIST', 'NTILE',
-  'LAG', 'LEAD', 'FIRST_VALUE', 'LAST_VALUE', 'NTH_VALUE',
+// What a function the spec lists is: an aggregate, which a field's `sql` calls
+// only with OVER; a window function, which every `sql` calls only with OVER;
+// AGG, which only a metric calls; or a scalar function.
+type OssieFunctionKind = 'aggregate'|'window'|'agg'|'scalar';
+
+// Each of `names` with its kind, for OSSIE_FUNCTIONS.
+const ofKind = (kind: OssieFunctionKind, ...names: string[]) =>
+    names.map(name => [name, kind] as const);
+
+// The functions Apache Ossie's expression_language.md lists, in every
+// category (REQUIRED, RECOMMENDED and EXPERIMENTAL), by their names in upper
+// case, as the spec compares function names in any case. DATE_PART is listed
+// only in a code block. CAST, TRY_CAST, EXTRACT, CASE and CURRENT_DATE,
+// CURRENT_TIME and CURRENT_TIMESTAMP have syntax of their own, so no call
+// names them. POSITION has syntax of its own and is listed as a function.
+// METRIC is reserved (see metricReservedMessage).
+const OSSIE_FUNCTIONS: ReadonlyMap<string, OssieFunctionKind> = new Map([
+  // Aggregation Functions.
+  ...ofKind(
+      'aggregate', 'SUM', 'COUNT', 'AVG', 'MIN', 'MAX', 'STDDEV', 'STDDEV_POP',
+      'STDDEV_SAMP', 'VARIANCE', 'VAR_POP', 'VAR_SAMP', 'MEDIAN',
+      'PERCENTILE_CONT', 'PERCENTILE_DISC', 'APPROX_COUNT_DISTINCT',
+      'APPROX_PERCENTILE'),
+  // Measure Evaluation.
+  ...ofKind('agg', 'AGG'),
+  // Date/Time Functions.
+  ...ofKind(
+      'scalar', 'YEAR', 'QUARTER', 'MONTH', 'DAY', 'DAYOFYEAR', 'HOUR',
+      'MINUTE', 'SECOND', 'DATE_PART', 'DATE_TRUNC', 'DATEADD', 'DATEDIFF',
+      'TO_DATE', 'TO_TIMESTAMP', 'TO_CHAR'),
+  // String Functions.
+  ...ofKind(
+      'scalar', 'CONCAT', 'LENGTH', 'LOWER', 'UPPER', 'TRIM', 'LTRIM', 'RTRIM',
+      'LEFT', 'RIGHT', 'SUBSTRING', 'REPLACE', 'SPLIT_PART', 'POSITION',
+      'CHARINDEX', 'CONTAINS', 'STARTSWITH', 'ENDSWITH', 'REGEXP_LIKE',
+      'REGEXP_EXTRACT', 'REGEXP_REPLACE', 'REGEXP_COUNT'),
+  // Mathematical Functions.
+  ...ofKind(
+      'scalar', 'ABS', 'ROUND', 'FLOOR', 'CEIL', 'CEILING', 'TRUNC', 'TRUNCATE',
+      'MOD', 'SIGN', 'POWER', 'SQRT', 'EXP', 'LN', 'LOG', 'LOG10', 'SIN', 'COS',
+      'TAN', 'ASIN', 'ACOS', 'ATAN', 'ATAN2', 'RADIANS', 'DEGREES', 'PI',
+      'GREATEST', 'LEAST'),
+  // Conditional Functions.
+  ...ofKind(
+      'scalar', 'IF', 'IFF', 'NULLIF', 'COALESCE', 'IFNULL', 'NVL', 'NVL2',
+      'ZEROIFNULL', 'NULLIFZERO'),
+  // Window Functions: ranking and offset functions.
+  ...ofKind(
+      'window', 'ROW_NUMBER', 'RANK', 'DENSE_RANK', 'NTILE', 'PERCENT_RANK',
+      'CUME_DIST', 'LAG', 'LEAD', 'FIRST_VALUE', 'LAST_VALUE', 'NTH_VALUE'),
 ]);
 
-// Aggregate functions forbidden without OVER in a field's `sql`, matching
-// Apache Ossie's validator (validate_field_aggregates / sqlglot exp.AggFunc).
-const OSSIE_FIELD_AGGREGATES: ReadonlySet<string> = new Set([
-  'SUM', 'COUNT', 'AVG', 'MIN', 'MAX', 'STDDEV', 'STDDEV_POP', 'STDDEV_SAMP',
-  'STDEV', 'VARIANCE', 'VARIANCE_POP', 'VARIANCE_SAMP', 'VAR_POP', 'VAR_SAMP',
-  'AI_AGG', 'AI_SUMMARIZE_AGG', 'ANY_VALUE', 'APPROXIMATE_JACCARD_INDEX',
-  'APPROXIMATE_SIMILARITY', 'APPROX_COUNT_DISTINCT', 'APPROX_DISTINCT',
-  'APPROX_PERCENTILE', 'APPROX_PERCENTILE_ACCUMULATE',
-  'APPROX_PERCENTILE_COMBINE', 'APPROX_QUANTILE', 'APPROX_QUANTILES',
-  'APPROX_TOP_K', 'APPROX_TOP_K_ACCUMULATE', 'APPROX_TOP_K_COMBINE',
-  'APPROX_TOP_SUM', 'ARG_MAX', 'ARG_MIN', 'ARGMAX', 'ARGMIN', 'ARRAY_AGG',
-  'ARRAYAGG', 'ARRAY_CONCAT_AGG', 'ARRAY_UNION_AGG', 'ARRAY_UNIQUE_AGG',
-  'BITMAP_CONSTRUCT_AGG', 'BITMAP_OR_AGG', 'BIT_AND', 'BIT_OR', 'BIT_XOR',
-  'BITWISE_AND_AGG', 'BITWISE_OR_AGG', 'BITWISE_XOR_AGG', 'BOOL_AND', 'BOOL_OR',
-  'BOOLAND_AGG', 'BOOLOR_AGG', 'BOOLXOR_AGG', 'CORR', 'COUNT_IF', 'COUNTIF',
-  'COVAR_POP', 'COVAR_SAMP', 'EVERY', 'FIRST', 'GROUP_CONCAT', 'GROUPING',
-  'GROUPING_ID', 'HASH_AGG', 'HLL', 'JSON_ARRAY_AGG', 'JSON_ARRAYAGG',
-  'JSON_OBJECT_AGG', 'JSON_OBJECTAGG', 'JSONB_OBJECT_AGG', 'KURTOSIS', 'LAST',
-  'LISTAGG', 'LOGICAL_AND', 'LOGICAL_OR', 'MAX_BY', 'MEDIAN', 'MIN_BY',
-  'MINHASH', 'MINHASH_COMBINE', 'MODE', 'OBJECT_AGG', 'PERCENTILE_CONT',
-  'PERCENTILE_DISC', 'QUANTILE', 'REGR_AVGX', 'REGR_AVGY', 'REGR_COUNT',
-  'REGR_INTERCEPT', 'REGR_R2', 'REGR_SLOPE', 'REGR_SXX', 'REGR_SXY', 'REGR_SYY',
-  'REGR_VALX', 'REGR_VALY', 'SKEWNESS', 'STRING_AGG',
+// The target types of CAST and TRY_CAST the spec lists, in upper case. A type
+// takes the parameters the grammar reads, as DECIMAL(10, 2) does.
+const OSSIE_CAST_TYPES: ReadonlySet<string> = new Set([
+  'VARCHAR', 'STRING', 'INTEGER', 'INT', 'BIGINT', 'DECIMAL', 'NUMERIC',
+  'FLOAT', 'DOUBLE', 'BOOLEAN', 'DATE', 'TIMESTAMP', 'TIMESTAMP_NTZ', 'TIME',
+]);
+
+// The date parts the spec lists for each form that takes one, in upper case:
+// one list for EXTRACT and DATE_PART, one for DATE_TRUNC, and DATE_TRUNC's for
+// DATEDIFF ("`part` is one of the parts of `DATE_TRUNC`"). The spec lists no
+// parts for DATEADD, so its part is not checked.
+const EXTRACT_PARTS: ReadonlySet<string> = new Set([
+  'YEAR', 'QUARTER', 'MONTH', 'WEEK', 'DAY', 'DAYOFWEEK', 'DAYOFYEAR', 'HOUR',
+  'MINUTE', 'SECOND', 'MILLISECOND',
+]);
+const TRUNCATION_PARTS: ReadonlySet<string> = new Set([
+  'YEAR', 'QUARTER', 'MONTH', 'WEEK', 'DAY', 'HOUR', 'MINUTE', 'SECOND',
+]);
+const OSSIE_DATE_PARTS: ReadonlyMap<string, ReadonlySet<string>> = new Map([
+  ['EXTRACT', EXTRACT_PARTS], ['DATE_PART', EXTRACT_PARTS],
+  ['DATE_TRUNC', TRUNCATION_PARTS], ['DATEDIFF', TRUNCATION_PARTS],
 ]);
 
 // How validateOssieSql's problems start: one the parser cannot read, one with
@@ -842,6 +884,16 @@ const OSSIE_FIELD_AGGREGATES: ReadonlySet<string> = new Set([
 const NOT_OSSIE_SQL = `'sql' is not ${OSSIE_SQL} (`;
 const LONG_NAME = `'sql' names '`;
 const SQL_PROBLEM = `'sql' of 'expression': `;
+// The advice that ends each problem that OSSIE_SQL_2026 cannot say.
+const NONPORTABLE_ADVICE =
+    `; write engine-specific SQL in a 'nonportable_dialects' entry, such as ` +
+    `BIGQUERY`;
+
+// The problem of a `sql` that writes what OSSIE_SQL_2026 does not have, as
+// `what` says, with the advice to write it in a dialect entry.
+function notInOssieSql(what: string): string {
+  return `'sql' ${what}${NONPORTABLE_ADVICE}`;
+}
 
 // The most characters an OSSIE_SQL_2026 name takes, as the spec's "size
 // limitation of 128 characters for identifiers" says, counted in code points.
@@ -874,36 +926,123 @@ function metricReservedMessage(isField?: boolean): string {
       'aggregation as a metric instead';
 }
 
-function bannedOssieCallError(
+// The date part `node` gives a form that takes a listed part: the form, the
+// part as written, where it starts, and the part in upper case. It is
+// EXTRACT's part, or the first argument of a call of DATE_PART, DATE_TRUNC or
+// DATEDIFF when that is a name without quotes or a qualifier, or a string.
+// Undefined for any other node.
+function datePartOf(node: OssieNode):
+    {form: string; written: string; at: number; part: string}|undefined {
+  if (node.kind === 'extract') {
+    return {
+      form: 'EXTRACT', written: node.field.written, at: node.field.start,
+      part: node.field.name.toUpperCase(),
+    };
+  }
+  if (node.kind !== 'functionCall') return undefined;
+  const form = node.name.name.toUpperCase();
+  const [first] = node.args;
+  if (!OSSIE_DATE_PARTS.has(form) || !first) return undefined;
+  if (first.kind === 'literal' && first.type === 'string') {
+    return {
+      form, written: first.text, at: first.start,
+      part: first.value.toUpperCase(),
+    };
+  }
+  if (first.kind === 'reference' && first.parts.length === 1 &&
+      !first.parts[0].quoted) {
+    const [name] = first.parts;
+    return {
+      form, written: name.written, at: name.start,
+      part: name.name.toUpperCase(),
+    };
+  }
+  return undefined;
+}
+
+// Why `node` writes what OSSIE_SQL_2026 does not have, and where: a call of
+// METRIC, a call of a function the spec does not list, a cast to a type it
+// does not list, or a date part it does not list for its form. `at` is where
+// the name of the function, type or part starts. Undefined when it writes
+// none of them.
+function vocabularyProblem(node: OssieNode, isField?: boolean):
+    {at: number; problem: string}|undefined {
+  if (node.kind === 'functionCall') {
+    const name = node.name.name.toUpperCase();
+    if (name === 'METRIC') {
+      return {
+        at: node.name.start,
+        problem: `${SQL_PROBLEM}${metricReservedMessage(isField)}`,
+      };
+    }
+    if (!OSSIE_FUNCTIONS.has(name)) {
+      return {
+        at: node.name.start,
+        problem: notInOssieSql(
+            `calls ${node.name.written}, which is not an ${OSSIE_SQL} ` +
+            `function`),
+      };
+    }
+  }
+  if (node.kind === 'cast' &&
+      !OSSIE_CAST_TYPES.has(node.type.name.name.toUpperCase())) {
+    return {
+      at: node.type.start,
+      problem: notInOssieSql(
+          `casts to ${node.type.name.written}, which is not an ${OSSIE_SQL} ` +
+          `type`),
+    };
+  }
+  const part = datePartOf(node);
+  if (part && !OSSIE_DATE_PARTS.get(part.form)!.has(part.part)) {
+    return {
+      at: part.at,
+      problem: notInOssieSql(
+          `gives ${part.form} the date part ${part.written}, which is not an ` +
+          `${OSSIE_SQL} date part for ${part.form}`),
+    };
+  }
+  return undefined;
+}
+
+// Why a call of `name`, a function the spec lists, in upper case, cannot stand
+// where it does: a window function without OVER (`windowed`), and, in a
+// field's `sql` (`isField`), AGG or an aggregate without OVER.
+function placementProblem(
     name: string, windowed: boolean, isField?: boolean): string|undefined {
-  if (name === 'METRIC') return metricReservedMessage(isField);
-  if (OSSIE_WINDOW_FUNCTIONS.has(name) && !windowed) {
+  const kind = OSSIE_FUNCTIONS.get(name);
+  if (kind === 'window' && !windowed) {
     return `${name} is a window function and requires an OVER clause`;
   }
-  if (isField) {
-    if (name === 'AGG') {
-      return 'a field expression must be scalar and cannot call AGG; define ' +
-          'the aggregation as a metric instead';
-    }
-    if (OSSIE_FIELD_AGGREGATES.has(name) && !windowed) {
-      return `a field expression must be scalar and cannot call aggregate ` +
-          `function ${name} without an OVER clause; define the aggregation ` +
-          `as a metric instead`;
-    }
+  if (!isField) return undefined;
+  if (kind === 'agg') {
+    return 'a field expression must be scalar and cannot call AGG; define ' +
+        'the aggregation as a metric instead';
+  }
+  if (kind === 'aggregate' && !windowed) {
+    return `a field expression must be scalar and cannot call aggregate ` +
+        `function ${name} without an OVER clause; define the aggregation ` +
+        `as a metric instead`;
   }
   return undefined;
 }
 
 /**
- * Validates `text`, a non-blank 0.3.0 `sql`, as OSSIE_SQL_2026. kcmd's Ossie
- * parser decides the syntax, reading what Ossie's grammar reads. A text it
- * cannot read is refused with where the reading stops and what the grammar
- * expects there, and the advice to write engine-specific SQL in a
- * `nonportable_dialects` entry, as the spec says. A text it reads is refused
- * when a name in it, quoted or not, spells more than 128 characters, when it
- * calls METRIC or calls a window function without OVER, and, for a field's
- * `sql` (`isField`), when it calls AGG or an aggregate without OVER. Each
- * problem names the `sql` and ends with its advice (see holdsOssieSqlError).
+ * Validates `text`, a non-blank 0.3.0 `sql`, as OSSIE_SQL_2026, in this order:
+ * - kcmd's Ossie parser decides the syntax, reading what Ossie's grammar
+ *   reads. A text it cannot read is refused with where the reading stops and
+ *   what the grammar expects there.
+ * - A name, quoted or not, may spell at most 128 characters.
+ * - In text order, a call may not name METRIC, nor a function the spec does
+ *   not list; CAST and TRY_CAST cast only to a type the spec lists; and
+ *   EXTRACT, DATE_PART, DATE_TRUNC and DATEDIFF take only a date part the
+ *   spec lists for them.
+ * - In text order, a window function needs OVER, and a field's `sql`
+ *   (`isField`) calls neither AGG nor an aggregate without OVER.
+ * So a text gets one problem, the first of these it has. Each problem names
+ * the `sql`, and one that OSSIE_SQL_2026 cannot say ends with the advice to
+ * write engine-specific SQL in a `nonportable_dialects` entry, as the spec
+ * says (see holdsOssieSqlError).
  */
 export function validateOssieSql(
     text: string, opts: {isField?: boolean} = {}): OssieSqlCheck {
@@ -915,9 +1054,7 @@ export function validateOssieSql(
       return {error: `${SQL_PROBLEM}${parsed.error.message}`};
     }
     return {
-      error: `${NOT_OSSIE_SQL}${parsed.error.message}); write ` +
-          `engine-specific SQL in a 'nonportable_dialects' entry, such as ` +
-          `BIGQUERY`,
+      error: `${NOT_OSSIE_SQL}${parsed.error.message})${NONPORTABLE_ADVICE}`,
     };
   }
   const long = ossieNames(parsed.tree)
@@ -930,11 +1067,17 @@ export function validateOssieSql(
           `take at most ${MAX_OSSIE_NAME}`,
     };
   }
-  for (const node of ossieNodes(parsed.tree)) {
+  const nodes = ossieNodes(parsed.tree);
+  const [first] =
+      nodes.flatMap(node => vocabularyProblem(node, opts.isField) ?? [])
+          .sort((a, b) => a.at - b.at);
+  if (first) return {error: first.problem};
+  // A call comes before the calls inside it, so these are in text order too.
+  for (const node of nodes) {
     if (node.kind !== 'functionCall') continue;
-    const err = bannedOssieCallError(
+    const problem = placementProblem(
         node.name.name.toUpperCase(), !!node.over, opts.isField);
-    if (err) return {error: `${SQL_PROBLEM}${err}`};
+    if (problem) return {error: `${SQL_PROBLEM}${problem}`};
   }
   return {ok: true, tree: parsed.tree};
 }
@@ -944,6 +1087,6 @@ export function validateOssieSql(
  * its own advice, so a caller adds none.
  */
 export function holdsOssieSqlError(problem: string): boolean {
-  return [NOT_OSSIE_SQL, LONG_NAME, SQL_PROBLEM].some(
-      start => problem.includes(start));
+  return [NONPORTABLE_ADVICE, LONG_NAME, SQL_PROBLEM].some(
+      part => problem.includes(part));
 }

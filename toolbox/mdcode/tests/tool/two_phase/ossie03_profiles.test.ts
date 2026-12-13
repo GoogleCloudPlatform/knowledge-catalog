@@ -254,6 +254,45 @@ describe('0.3.0 deployment-scoped missing-text checks', () => {
     expect(imp.errors).toEqual([`Semantic model load error: field 'Customer.x': ${FIELD_REFUSAL}`]);
   });
 
+  // The refusal of a 0.3.0 `sql` that writes what OSSIE_SQL_2026 does not have, as `what` says.
+  const notInOssie = (what: string) =>
+      `'sql' ${what}; write engine-specific SQL in a 'nonportable_dialects' entry, such as BIGQUERY`;
+
+  test('catalog-only push refuses a field whose sql calls a function the spec does not list', async () => {
+    writeScope(dir, {noModel: true, files: {
+      'commerce.yaml': modelYaml(`{sql: 'SAFE_DIVIDE(c_x, c_y)', ${BQ_X}}`),
+    }});
+    const res = await runPush({}, {validateOnly: true});
+    expect(res.code).toBe(1);
+    expect(res.errors).toEqual([
+      `${MODEL_LOAD} field 'Customer.x': ${notInOssie('calls SAFE_DIVIDE, which is not an OSSIE_SQL_2026 function')}`,
+    ]);
+  });
+
+  test('catalog-only push refuses a profile file whose sql casts to a type the spec does not list', async () => {
+    writeScope(dir, {noModel: true, files: {
+      'commerce.yaml': modelYaml(`{${BQ_X}}`),
+      'commerce.profile.prod.yaml': profileYaml(
+          "{sql: 'CAST(c_y AS INT64)', nonportable_dialects: [{dialect: BIGQUERY, expression: c_y}]}"),
+    }});
+    const res = await runPush({}, {validateOnly: true});
+    expect(res.code).toBe(1);
+    expect(res.errors).toEqual([
+      `Error: [commerce.profile.prod.yaml] profile 'prod': entity 'Customer': field 'x': ${
+          notInOssie('casts to INT64, which is not an OSSIE_SQL_2026 type')}`,
+    ]);
+  });
+
+  test('import refuses a 0.3.0 field whose sql truncates to a date part the spec does not list', async () => {
+    const imp = await importSemanticModelYaml(
+        modelYaml(`{sql: "DATE_TRUNC('decade', c_x)", ${BQ_X}}`), {flavor: 'google', strict: true});
+    expect(imp.ok).toBe(false);
+    expect(imp.errors).toEqual([
+      `Semantic model load error: field 'Customer.x': ${notInOssie(
+          "gives DATE_TRUNC the date part 'decade', which is not an OSSIE_SQL_2026 date part for DATE_TRUNC")}`,
+    ]);
+  });
+
   test('a named profile warns about a sql-only metric unless a deployment uses it', async () => {
     const files = (deployments: Array<{name: string; target: string; profile?: string}>) => ({
       'commerce.yaml': withMetric(

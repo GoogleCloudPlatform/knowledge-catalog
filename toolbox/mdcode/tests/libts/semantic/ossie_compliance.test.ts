@@ -27,9 +27,10 @@ const VALID = expressions('valid.txt');
 const INVALID = expressions('invalid.txt');
 
 // The lines of valid.txt that the spec's semantic rules refuse as a metric's
-// `sql`, each with its refusal: METRIC(...), which the spec reserves, and a
-// window function without OVER. The fixtures hold no such line, as each
-// exercises the grammar only.
+// `sql`, each with its refusal: METRIC(...), which the spec reserves, a
+// window function without OVER, and a function, CAST type or date part the
+// spec does not list. The fixtures hold no such line, as each exercises the
+// grammar only, with functions the spec lists.
 const SEMANTIC_EXCEPTIONS: ReadonlyMap<string, string> = new Map();
 
 describe("Ossie's compliance/expressions fixtures", () => {
