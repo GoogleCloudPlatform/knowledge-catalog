@@ -1639,6 +1639,34 @@ function composeDescription(...parts: (string|undefined)[]): string|undefined {
 // The vendor tag for Google-specific extension blocks.
 export const GOOGLE_VENDOR = 'GOOGLE';
 
+// A copy of `v` for a 0.3.0 document that structuredClone cannot copy, because
+// YAML 1.1 parsed a value as a Symbol. Plain objects and arrays are copied, and
+// each own key, `__proto__` included, is kept through defineProperty. Any other
+// object, such as a Symbol's holder, is shared with `v`.
+function cloneWithSymbols(
+    v: unknown, seen = new Map<object, unknown>()): unknown {
+  if (typeof v !== 'object' || v === null) return v;
+  if (seen.has(v)) return seen.get(v);
+  if (Array.isArray(v)) {
+    const out: unknown[] = [];
+    seen.set(v, out);
+    for (const item of v) out.push(cloneWithSymbols(item, seen));
+    return out;
+  }
+  if (!isPlainRecord(v)) return v;
+  const out: Record<string, unknown> = Object.create(Object.getPrototypeOf(v));
+  seen.set(v, out);
+  for (const [k, val] of Object.entries(v)) {
+    Object.defineProperty(out, k, {
+      value: cloneWithSymbols(val, seen),
+      enumerable: true,
+      writable: true,
+      configurable: true,
+    });
+  }
+  return out;
+}
+
 // Rewrites the author-friendly sugar forms into the canonical wire shape the
 // schema validates, and rejects deprecated or flavor-mismatched model keys up
 // front with actionable messages: the removed `deployment_target:` key,
@@ -1646,25 +1674,6 @@ export const GOOGLE_VENDOR = 'GOOGLE';
 // `entities:` in vanilla. Under the extended profile, `entities:` is rewritten
 // to `datasets:`. Operates on the parsed document before validation. `version`
 // is the version the document declares.
-function cloneWithSymbols(v: unknown, seen = new Map<object, unknown>()): unknown {
-  if (typeof v !== 'object' || v === null) return v;
-  if (seen.has(v)) return seen.get(v);
-  if (Array.isArray(v)) {
-    const out: unknown[] = [];
-    seen.set(v, out);
-    return v.forEach(item => out.push(cloneWithSymbols(item, seen))), out;
-  }
-  if (!isPlainRecord(v)) return v;
-  const out: Record<string, unknown> = Object.create(Object.getPrototypeOf(v));
-  seen.set(v, out);
-  for (const [k, val] of Object.entries(v)) {
-    Object.defineProperty(out, k, {
-      value: cloneWithSymbols(val, seen), enumerable: true, writable: true, configurable: true,
-    });
-  }
-  return out;
-}
-
 function normalizeDocumentSugars(
     doc: unknown, version: FormatVersion): unknown {
   if (!doc || typeof doc !== 'object') return doc;
