@@ -32,7 +32,7 @@ import {SerializedFile, serializeModelFiles} from '../libts/semantic/osi_convert
 import {catalogForm, updatedText} from '../libts/semantic/pull_update';
 import {storeMessage} from '../libts/semantic/parameters';
 import * as pullKc from '../libts/semantic/pull_kc';
-import {DeclaredProfile, DeclaredProfiles, declaredProfiles, DEFAULT_PROFILE, DialectLoad, filterReportedInlineNoTextWarnings, importCommand, loadAlone, loadProfileFile, LocalCheckError, namedProfileErrors, profileDeployed, profileDialect, profileErrorMessage, profileForDocument, profileSources, pruneUnavailable, sourcesDialect, transpilesSomething,} from '../libts/semantic/resolve_profiles';
+import {DeclaredProfile, DeclaredProfiles, declaredProfiles, DEFAULT_PROFILE, DialectLoad, filterReportedInlineNoTextWarnings, importCommand, isNoTextWarning, loadAlone, loadProfileFile, LocalCheckError, namedProfileErrors, profileDeployed, profileDialect, profileErrorMessage, profileForDocument, profileSources, ProfileWarning, pruneUnavailable, sourcesDialect, transpilesSomething,} from '../libts/semantic/resolve_profiles';
 import {createSemanticRuntimes} from '../libts/semantic/runtime/runtime';
 import {profileTargets, storeLine} from '../libts/semantic/runtime/store';
 import {generateSkill, SkillPackage} from '../libts/semantic/skills';
@@ -1177,6 +1177,9 @@ interface TwoPhaseScope {
   // The workspace's metadata file, whose display name and description push
   // writes to the context set. A check that writes nothing leaves it out.
   contextSet?: MetadataFile;
+  // When given, the checks collect here the warnings of each named profile,
+  // with the model and profile each belongs to, as LocalCheckScope does.
+  profileWarnings?: ProfileWarning[];
 }
 
 // Runs checkBeforeWrites and the checks that call a service, then publishes to
@@ -1435,8 +1438,11 @@ async function checkBeforeWrites(
 
   const declaredBy = declaredProfilesReader(profileDocs);
   const checked = await localChecks(
-      {docs, loaded, models, profileDocs, declaredBy, load}, warn,
-      noDeployment ? [] : selected);
+      {
+        docs, loaded, models, profileDocs, declaredBy, load,
+        profileWarnings: scope.profileWarnings,
+      },
+      warn, noDeployment ? [] : selected);
   if ('errors' in checked) return checked;
   // A display name or description Knowledge Catalog refuses would fail the
   // push after the entries are written, so it stops the push here.
@@ -1863,7 +1869,9 @@ export async function profiles(options: ProfilesOptions = {}): Promise<number> {
       };
 
   // The errors of a plain push's local checks, each reported under the model
-  // and profile it belongs to.
+  // and profile it belongs to, and the warnings push gives about each named
+  // profile.
+  const profileWarnings: ProfileWarning[] = [];
   const checked = await checkBeforeWrites(
       {}, {
         ctx,
@@ -1873,6 +1881,7 @@ export async function profiles(options: ProfilesOptions = {}): Promise<number> {
         profileDocs,
         load,
         contextSet: metadata.file,
+        profileWarnings,
       },
       true);
   const pushErrors = 'errors' in checked ? checked.errors : [];
@@ -1996,9 +2005,25 @@ export async function profiles(options: ProfilesOptions = {}): Promise<number> {
         model = res.model;
       }
       console.log(`  profile '${name}'`);
-      // The warnings print under the profile they belong to.
+      // Push prints the warnings its checks give about a 0.3.0 profile, such
+      // as an undeployed profile's missing text, whether or not the profile
+      // has errors of its own. A 0.2.0 profile's report is as it was.
+      const ossie03 = !!ownModel && isOssie03Version(ownModel.version);
+      if (ossie03) {
+        const own = profileWarnings.filter(
+            w => w.document === doc.name && w.profile === name);
+        for (const w of new Set(own.map(w => w.warning))) {
+          console.warn(`  profile '${name}': warning: ${w}`);
+        }
+      }
+      // The warnings print under the profile they belong to. For a 0.3.0
+      // profile no deployment uses, the warnings above give its missing text,
+      // so push leaves out the load's warnings about it.
+      const skipNoText =
+          ossie03 && !profileDeployed(ownModel!.deployments, name);
       if (published?.kind === 'file') {
         for (const w of published.warnings) {
+          if (skipNoText && isNoTextWarning(w)) continue;
           console.warn(`  profile '${name}': warning: ${w}`);
         }
       }

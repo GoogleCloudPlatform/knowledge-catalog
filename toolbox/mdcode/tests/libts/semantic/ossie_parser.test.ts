@@ -328,7 +328,7 @@ describe('parseOssie', () => {
     const nested = (n: number) => `${'('.repeat(n - 1)}x${')'.repeat(n - 1)}`;
     expect(refusal(nested(MAX_DEPTH))).toBeUndefined();
     expect(parseOssie(nested(MAX_DEPTH + 1)))
-        .toEqual({error: {offset: MAX_DEPTH, message: `line 1, column ${MAX_DEPTH + 1}: ${DEEP}`}});
+        .toEqual({error: {offset: MAX_DEPTH, message: `line 1, column ${MAX_DEPTH + 1}: ${DEEP}`, deep: true}});
     expect(refusal(`${'NOT '.repeat(100000)}p`)).toEndWith(DEEP);
   });
 

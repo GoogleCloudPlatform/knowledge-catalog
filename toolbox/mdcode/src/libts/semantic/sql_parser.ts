@@ -11,6 +11,7 @@
 import {readFileSync} from 'node:fs';
 
 import {OSSIE_SQL} from './ir';
+import {upperAscii} from './names';
 import {OssieIdentifier, OssieNode, ossieNodes, ossieReferences, ossieSoleReference, ossieTree, parseOssie, tokenizeOssie} from './ossie_parser';
 
 // The subset of the @polyglot-sql/sdk `/manual` surface kcmd uses. Declared
@@ -814,12 +815,14 @@ const ofKind = (kind: OssieFunctionKind, ...names: string[]) =>
     names.map(name => [name, kind] as const);
 
 // The functions Apache Ossie's expression_language.md lists, in every
-// category (REQUIRED, RECOMMENDED and EXPERIMENTAL), by their names in upper
-// case, as the spec compares function names in any case. DATE_PART is listed
-// only in a code block. CAST, TRY_CAST, EXTRACT, CASE and CURRENT_DATE,
-// CURRENT_TIME and CURRENT_TIMESTAMP have syntax of their own, so no call
-// names them. POSITION has syntax of its own and is listed as a function.
-// METRIC is reserved (see metricReservedMessage).
+// category (REQUIRED, RECOMMENDED and EXPERIMENTAL), by their names in ASCII
+// upper case, as the spec compares function names in any case. DATE_PART is
+// listed only in a code block, and EXISTS_IN only in "Not Supported in
+// Expressions", as the way to filter on a subquery. CAST, TRY_CAST, EXTRACT,
+// CASE and CURRENT_DATE, CURRENT_TIME and CURRENT_TIMESTAMP have syntax of
+// their own, so no call names them. So has POSITION, so a call of it is
+// refused (see vocabularyProblem). METRIC is reserved (see
+// metricReservedMessage).
 const OSSIE_FUNCTIONS: ReadonlyMap<string, OssieFunctionKind> = new Map([
   // Aggregation Functions.
   ...ofKind(
@@ -837,9 +840,9 @@ const OSSIE_FUNCTIONS: ReadonlyMap<string, OssieFunctionKind> = new Map([
   // String Functions.
   ...ofKind(
       'scalar', 'CONCAT', 'LENGTH', 'LOWER', 'UPPER', 'TRIM', 'LTRIM', 'RTRIM',
-      'LEFT', 'RIGHT', 'SUBSTRING', 'REPLACE', 'SPLIT_PART', 'POSITION',
-      'CHARINDEX', 'CONTAINS', 'STARTSWITH', 'ENDSWITH', 'REGEXP_LIKE',
-      'REGEXP_EXTRACT', 'REGEXP_REPLACE', 'REGEXP_COUNT'),
+      'LEFT', 'RIGHT', 'SUBSTRING', 'REPLACE', 'SPLIT_PART', 'CHARINDEX',
+      'CONTAINS', 'STARTSWITH', 'ENDSWITH', 'REGEXP_LIKE', 'REGEXP_EXTRACT',
+      'REGEXP_REPLACE', 'REGEXP_COUNT'),
   // Mathematical Functions.
   ...ofKind(
       'scalar', 'ABS', 'ROUND', 'FLOOR', 'CEIL', 'CEILING', 'TRUNC', 'TRUNCATE',
@@ -854,6 +857,8 @@ const OSSIE_FUNCTIONS: ReadonlyMap<string, OssieFunctionKind> = new Map([
   ...ofKind(
       'window', 'ROW_NUMBER', 'RANK', 'DENSE_RANK', 'NTILE', 'PERCENT_RANK',
       'CUME_DIST', 'LAG', 'LEAD', 'FIRST_VALUE', 'LAST_VALUE', 'NTH_VALUE'),
+  // Not Supported in Expressions: the alternative to a subquery.
+  ...ofKind('scalar', 'EXISTS_IN'),
 ]);
 
 // The target types of CAST and TRY_CAST the spec lists, in upper case. A type
@@ -888,6 +893,14 @@ const SQL_PROBLEM = `'sql' of 'expression': `;
 const NONPORTABLE_ADVICE =
     `; write engine-specific SQL in a 'nonportable_dialects' entry, such as ` +
     `BIGQUERY`;
+// The advice for a call of POSITION, which the spec writes with IN, and whose
+// comma form it names CHARINDEX.
+const POSITION_ADVICE =
+    `, which is not an ${OSSIE_SQL} form; write POSITION(substr IN str), or ` +
+    `CHARINDEX(substr, str)`;
+// How the advice for a quoted name in a call's part position starts (see
+// partAdvice).
+const PART_ADVICE = `; write the part as a `;
 
 // The problem of a `sql` that writes what OSSIE_SQL_2026 does not have, as
 // `what` says, with the advice to write it in a dialect entry.
@@ -927,52 +940,73 @@ function metricReservedMessage(isField?: boolean): string {
 }
 
 // The date part `node` gives a form that takes a listed part: the form, the
-// part as written, where it starts, and the part in upper case. It is
-// EXTRACT's part, or the first argument of a call of DATE_PART, DATE_TRUNC or
-// DATEDIFF when that is a name without quotes or a qualifier, or a string.
+// part as written in `text`, where it starts, and the name it spells in ASCII
+// upper case, which is undefined when it is no name or string. It is
+// EXTRACT's part, whose slot the grammar reads as a name, quoted or not, or
+// the first argument of a call of DATE_PART, DATE_TRUNC or DATEDIFF: a
+// string, a name of one part without quotes, or any other expression, which
+// spells no part. A quoted name there reads as a column, as every other
+// reader of a call takes it, so it spells no part and `quoted` is set.
 // Undefined for any other node.
-function datePartOf(node: OssieNode):
-    {form: string; written: string; at: number; part: string}|undefined {
+function datePartOf(node: OssieNode, text: string):
+    {form: string; written: string; at: number; part?: string; quoted?: true}|
+    undefined {
   if (node.kind === 'extract') {
     return {
       form: 'EXTRACT', written: node.field.written, at: node.field.start,
-      part: node.field.name.toUpperCase(),
+      part: upperAscii(node.field.name),
     };
   }
   if (node.kind !== 'functionCall') return undefined;
-  const form = node.name.name.toUpperCase();
+  const form = upperAscii(node.name.name);
   const [first] = node.args;
   if (!OSSIE_DATE_PARTS.has(form) || !first) return undefined;
+  const at = {form, written: text.slice(first.start, first.end), at: first.start};
   if (first.kind === 'literal' && first.type === 'string') {
-    return {
-      form, written: first.text, at: first.start,
-      part: first.value.toUpperCase(),
-    };
+    return {...at, part: upperAscii(first.value)};
   }
-  if (first.kind === 'reference' && first.parts.length === 1 &&
-      !first.parts[0].quoted) {
-    const [name] = first.parts;
-    return {
-      form, written: name.written, at: name.start,
-      part: name.name.toUpperCase(),
-    };
+  if (first.kind === 'reference' && first.parts.length === 1) {
+    return first.parts[0].quoted ?
+        {...at, quoted: true} :
+        {...at, part: upperAscii(first.parts[0].name)};
   }
-  return undefined;
+  return at;
 }
 
-// Why `node` writes what OSSIE_SQL_2026 does not have, and where: a call of
-// METRIC, a call of a function the spec does not list, a cast to a type it
-// does not list, or a date part it does not list for its form. `at` is where
-// the name of the function, type or part starts. Undefined when it writes
-// none of them.
-function vocabularyProblem(node: OssieNode, isField?: boolean):
+// The advice for a quoted name in the part position of `form`, a call that
+// takes a listed part, as the spec writes it: DATEDIFF takes the part as a
+// name, and DATE_TRUNC and DATE_PART as a string.
+function partAdvice(form: string): string {
+  return form === 'DATEDIFF' ? `${PART_ADVICE}name, such as day` :
+                               `${PART_ADVICE}string, such as 'month'`;
+}
+
+// Why `node`, read from `text`, writes what OSSIE_SQL_2026 does not have, and
+// where: a call of METRIC, a call of POSITION, a call of a
+// function the spec does not list, a cast to a type it does not list, a
+// quoted name where a call takes its date part, or a date part the spec does
+// not list for its form. Names match the spec's lists in
+// ASCII letter case only, as keywords do. `at` is where the name of the
+// function or type, or the part, starts. Undefined when it writes none of
+// them.
+function vocabularyProblem(node: OssieNode, text: string, isField?: boolean):
     {at: number; problem: string}|undefined {
   if (node.kind === 'functionCall') {
-    const name = node.name.name.toUpperCase();
+    const name = upperAscii(node.name.name);
     if (name === 'METRIC') {
       return {
         at: node.name.start,
         problem: `${SQL_PROBLEM}${metricReservedMessage(isField)}`,
+      };
+    }
+    // The spec writes POSITION only with IN, which the parser reads as its
+    // own form, so a call of POSITION is not the spec's; its comma form is
+    // CHARINDEX.
+    if (name === 'POSITION') {
+      return {
+        at: node.name.start,
+        problem: `'sql' calls ${node.name.written} as a function${
+            POSITION_ADVICE}`,
       };
     }
     if (!OSSIE_FUNCTIONS.has(name)) {
@@ -985,7 +1019,7 @@ function vocabularyProblem(node: OssieNode, isField?: boolean):
     }
   }
   if (node.kind === 'cast' &&
-      !OSSIE_CAST_TYPES.has(node.type.name.name.toUpperCase())) {
+      !OSSIE_CAST_TYPES.has(upperAscii(node.type.name.name))) {
     return {
       at: node.type.start,
       problem: notInOssieSql(
@@ -993,8 +1027,17 @@ function vocabularyProblem(node: OssieNode, isField?: boolean):
           `type`),
     };
   }
-  const part = datePartOf(node);
-  if (part && !OSSIE_DATE_PARTS.get(part.form)!.has(part.part)) {
+  const part = datePartOf(node, text);
+  if (part?.quoted) {
+    return {
+      at: part.at,
+      problem: `'sql' gives ${part.form} the quoted name ${part.written} as ` +
+          `its date part, which reads as a column${partAdvice(part.form)}`,
+    };
+  }
+  if (part &&
+      (part.part === undefined ||
+       !OSSIE_DATE_PARTS.get(part.form)!.has(part.part))) {
     return {
       at: part.at,
       problem: notInOssieSql(
@@ -1033,10 +1076,12 @@ function placementProblem(
  *   reads. A text it cannot read is refused with where the reading stops and
  *   what the grammar expects there.
  * - A name, quoted or not, may spell at most 128 characters.
- * - In text order, a call may not name METRIC, nor a function the spec does
- *   not list; CAST and TRY_CAST cast only to a type the spec lists; and
- *   EXTRACT, DATE_PART, DATE_TRUNC and DATEDIFF take only a date part the
- *   spec lists for them.
+ * - In text order, a call may not name METRIC, POSITION, which the spec
+ *   writes only with IN, nor a function the spec does not list; CAST and
+ *   TRY_CAST cast only to a type the spec lists; and EXTRACT, DATE_PART,
+ *   DATE_TRUNC and DATEDIFF take only a date part the spec lists for them,
+ *   which a call writes as a string or a name, never a quoted name.
+ *   These names match the spec's lists in ASCII letter case only.
  * - In text order, a window function needs OVER, and a field's `sql`
  *   (`isField`) calls neither AGG nor an aggregate without OVER.
  * So a text gets one problem, the first of these it has. Each problem names
@@ -1050,7 +1095,7 @@ export function validateOssieSql(
   if ('error' in parsed) {
     // A text nested deeper than the parser reads is refused with the
     // parser's message alone.
-    if (parsed.error.message.includes('levels of nesting')) {
+    if (parsed.error.deep) {
       return {error: `${SQL_PROBLEM}${parsed.error.message}`};
     }
     return {
@@ -1069,14 +1114,14 @@ export function validateOssieSql(
   }
   const nodes = ossieNodes(parsed.tree);
   const [first] =
-      nodes.flatMap(node => vocabularyProblem(node, opts.isField) ?? [])
+      nodes.flatMap(node => vocabularyProblem(node, text, opts.isField) ?? [])
           .sort((a, b) => a.at - b.at);
   if (first) return {error: first.problem};
   // A call comes before the calls inside it, so these are in text order too.
   for (const node of nodes) {
     if (node.kind !== 'functionCall') continue;
     const problem = placementProblem(
-        node.name.name.toUpperCase(), !!node.over, opts.isField);
+        upperAscii(node.name.name), !!node.over, opts.isField);
     if (problem) return {error: `${SQL_PROBLEM}${problem}`};
   }
   return {ok: true, tree: parsed.tree};
@@ -1087,6 +1132,7 @@ export function validateOssieSql(
  * its own advice, so a caller adds none.
  */
 export function holdsOssieSqlError(problem: string): boolean {
-  return [NONPORTABLE_ADVICE, LONG_NAME, SQL_PROBLEM].some(
-      part => problem.includes(part));
+  return [
+    NONPORTABLE_ADVICE, POSITION_ADVICE, PART_ADVICE, LONG_NAME, SQL_PROBLEM,
+  ].some(part => problem.includes(part));
 }

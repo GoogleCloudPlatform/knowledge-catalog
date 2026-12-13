@@ -1027,13 +1027,12 @@ function profileJoinMessage(relationship: string): string {
 }
 
 // The error for a 0.3.0 profile's empty primary_key or unique_keys list, with
-// `at` naming the entity. A profile that leaves the list out takes the model
-// file's.
+// `at` naming the entity. A named profile states the keys the model file
+// states (see validateProfileCompleteness), so the advice is to list one.
 function emptyKeyListMessage(
     at: string, key: 'primary_key'|'unique_keys'): string {
   const entry = key === 'primary_key' ? 'field' : 'key';
-  return `${at} '${key}' is an empty list; list at least one ${entry}, or ` +
-      `leave '${key}' out to take the model file's`;
+  return `${at} '${key}' is an empty list; list at least one ${entry}`;
 }
 
 // The error for an empty unique key, entry `index` of a 0.3.0 profile's
@@ -2051,7 +2050,11 @@ export function validateProfileCompleteness(
             columnReferences(
                 text, written === 'ANSI_SQL' && dialect ? dialect : written);
         if (!columns) {
-          unreadable.add(fieldLabel(pe.name, pf.name));
+          // A 0.3.0 `sql` kcmd cannot read is refused above, as applyBindings
+          // reads it, so it gets that one message.
+          if (!refusedWhenUnread(baseModel, written)) {
+            unreadable.add(fieldLabel(pe.name, pf.name));
+          }
           continue;
         }
         const quotedMatch = entryQuotedMatch(baseModel.version, written);
@@ -2125,14 +2128,21 @@ export function validateProfileCompleteness(
   }
 
   // The profile's own keys, where the model file states keys: those name
-  // columns of the model file's table.
+  // columns of the model file's table. profileStructureErrors refuses a
+  // 0.3.0 list the profile states with no key in it, so that list is not
+  // reported again here.
+  const statedIn03 = (list: unknown[]|undefined) =>
+      list !== undefined && isOssie03Version(baseModel.version);
   for (const e of entities) {
     const pe = bindingOf.get(e.name);
     if (!pe || e.abstract) continue;
     const missing: string[] = [];
-    if (e.keys.length && !pe.primaryKey?.length) missing.push('primary_key');
+    if (e.keys.length && !pe.primaryKey?.length &&
+        !statedIn03(pe.primaryKey)) {
+      missing.push('primary_key');
+    }
     if (nonEmptyKeys(e.uniqueKeys).length &&
-        !nonEmptyKeys(pe.uniqueKeys).length) {
+        !nonEmptyKeys(pe.uniqueKeys).length && !statedIn03(pe.uniqueKeys)) {
       missing.push('unique_keys');
     }
     if (missing.length) {
@@ -2478,6 +2488,14 @@ export interface LocalCheckError {
   profile?: string;
 }
 
+// A warning namedProfileErrors gives about `profile`, a named profile of the
+// model in `document`, as push prints it.
+export interface ProfileWarning {
+  warning: string;
+  document: string;
+  profile: string;
+}
+
 // The errors the named profiles of each model in `docs` give: each profile
 // file, and each profile a vanilla model carries in its GOOGLE block, checked
 // on its own for completeness. An error about a profile file names that file,
@@ -2486,15 +2504,16 @@ export interface LocalCheckError {
 // which `baseByDoc` holds. A file under the reserved name 'default', which no
 // push deploys, is not read here. Push also checks the
 // keys and join columns of the model file and of each named profile. The
-// warnings go to `warnings`. `profileDocs` gives a model's profile files, and
+// warnings go to `warnings`, and also to `tagged`, when given, with the model
+// and profile they belong to. `profileDocs` gives a model's profile files, and
 // `declared` the profiles a document declares, as push reads them.
 export function namedProfileErrors(
     docs: Array<{name: string; text: string}>,
     baseByDoc: Map<string, SemanticModel>,
     profileDocs: ProfileFiles, declared: DeclaredProfiles,
     warnings: string[], load: DialectLoad,
-    deployedByDoc?: ReadonlyMap<string, ReadonlyArray<{profile?: string}>>):
-    LocalCheckError[] {
+    deployedByDoc?: ReadonlyMap<string, ReadonlyArray<{profile?: string}>>,
+    tagged?: ProfileWarning[]): LocalCheckError[] {
   const errors: LocalCheckError[] = [];
   for (const d of docs) {
     // Each named profile, with the label its errors carry and a function that
@@ -2569,6 +2588,8 @@ export function namedProfileErrors(
             ...load,
           }).map(tag));
       warnings.push(...profileWarnings.map(at));
+      tagged?.push(...profileWarnings.map(
+          w => ({warning: at(w), document: d.name, profile: p.name})));
     }
     // A named profile's error names its file and belongs to it, as its other
     // errors do.
@@ -2743,6 +2764,14 @@ function fieldDependencies(
     }
   }
   return [...deps];
+}
+
+// Whether a text in `dialect` that kcmd cannot read is a 0.3.0 `sql`, which
+// validateOssieSql refuses, so a check that gives that refusal gives no
+// warning beside it.
+function refusedWhenUnread(
+    model: Pick<SemanticModel, 'version'>, dialect: string): boolean {
+  return dialect === OSSIE_SQL && isOssie03Version(model.version);
 }
 
 // Whether a primary key and unique keys state a key. An empty unique key

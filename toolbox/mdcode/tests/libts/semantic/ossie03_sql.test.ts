@@ -199,6 +199,13 @@ describe('0.3.0 sql calls only the functions, types and date parts the spec list
       'AVG(x) OVER (ORDER BY d ROWS BETWEEN 6 PRECEDING AND CURRENT ROW)',
     ],
     'names in any case': ['sum(x)', 'Sum(x)', '"sum"(x)', 'coalesce(a, 0) + Abs(b)', 'zeroifnull(x)'],
+    // The spec's "Not Supported in Expressions" table names EXISTS_IN as the way to filter on a subquery.
+    'EXISTS_IN': ['EXISTS_IN(x)', 'EXISTS_IN(a, b, c)', 'exists_in()'],
+    // POSITION is written with IN, and CHARINDEX is its comma form.
+    'POSITION and CHARINDEX': [
+      "POSITION('a' IN s)", "POSITION('a' IN s) + 1", "SUM(POSITION('a' IN s)) OVER (ORDER BY d)",
+      "COUNT(*) FILTER (WHERE POSITION('a' IN s) > 0)", "CHARINDEX('a', s)",
+    ],
   };
   for (const [category, sqls] of Object.entries(listed)) {
     test(`takes the spec's ${category} as a metric sql`, () => {
@@ -237,11 +244,15 @@ describe('0.3.0 sql calls only the functions, types and date parts the spec list
     }
     // The spec lists no parts for DATEADD, so its part is not checked.
     expect(validateOssieSql('DATEADD(fortnight, 1, d)', {isField: true})).toMatchObject({ok: true});
-    // A quoted name is a column, not a part.
-    expect(validateOssieSql('DATE_TRUNC("decade", d)', {isField: true})).toMatchObject({ok: true});
+    // EXTRACT's part slot is a name in the grammar, so a quoted name there is read by the name it spells.
+    expect(validateOssieSql('EXTRACT("year" FROM d)', {isField: true})).toMatchObject({ok: true});
   });
 
   const SAFE_DIVIDE = notInOssie(`calls SAFE_DIVIDE, which is not an OSSIE_SQL_2026 function`);
+  // The refusal of a quoted name `written` where `form` takes its date part.
+  const quotedPart = (form: string, written: string) =>
+      `'sql' gives ${form} the quoted name ${written} as its date part, which reads as a column; ` +
+      (form === 'DATEDIFF' ? 'write the part as a name, such as day' : "write the part as a string, such as 'month'");
   const refusals: Array<[string, string]> = [
     ['SAFE_DIVIDE(a, b)', SAFE_DIVIDE],
     ['ARRAY_AGG(x)', notInOssie(`calls ARRAY_AGG, which is not an OSSIE_SQL_2026 function`)],
@@ -257,7 +268,6 @@ describe('0.3.0 sql calls only the functions, types and date parts the spec list
     ["DATE_TRUNC('decade', d)",
      notInOssie(`gives DATE_TRUNC the date part 'decade', which is not an OSSIE_SQL_2026 date part for DATE_TRUNC`)],
     // Names the spec mentions, but not as a function it lists.
-    ['EXISTS_IN(x)', notInOssie(`calls EXISTS_IN, which is not an OSSIE_SQL_2026 function`)],
     ['PERCENTILE(x, 0.5)', notInOssie(`calls PERCENTILE, which is not an OSSIE_SQL_2026 function`)],
     ['WEEK(d)', notInOssie(`calls WEEK, which is not an OSSIE_SQL_2026 function`)],
     ['BOOLEAN(x)', notInOssie(`calls BOOLEAN, which is not an OSSIE_SQL_2026 function`)],
@@ -271,6 +281,49 @@ describe('0.3.0 sql calls only the functions, types and date parts the spec list
     // A part goes first, as the spec writes DATE_TRUNC.
     ['DATE_TRUNC(d, MONTH)',
      notInOssie(`gives DATE_TRUNC the date part d, which is not an OSSIE_SQL_2026 date part for DATE_TRUNC`)],
+    // A part is one of the listed values, written as a string or a name. A call's quoted name reads as a
+    // column, as push's checks and the translator read it, so it is no part.
+    ['DATE_TRUNC("month", d)', quotedPart('DATE_TRUNC', '"month"')],
+    ['DATE_TRUNC("day", d)', quotedPart('DATE_TRUNC', '"day"')],
+    ['DATE_TRUNC("year", d)', quotedPart('DATE_TRUNC', '"year"')],
+    ['DATE_TRUNC("decade", d)', quotedPart('DATE_TRUNC', '"decade"')],
+    ['DATEDIFF("day", a, b)', quotedPart('DATEDIFF', '"day"')],
+    ['DATEDIFF("decade", a, b)', quotedPart('DATEDIFF', '"decade"')],
+    ['DATE_PART("year", d)', quotedPart('DATE_PART', '"year"')],
+    ['DATE_PART("decade", d)', quotedPart('DATE_PART', '"decade"')],
+    // Nor is any expression but a name or a string.
+    ['DATE_TRUNC(o.gran, d)',
+     notInOssie(`gives DATE_TRUNC the date part o.gran, which is not an OSSIE_SQL_2026 date part for DATE_TRUNC`)],
+    ['DATE_TRUNC(1, d)',
+     notInOssie(`gives DATE_TRUNC the date part 1, which is not an OSSIE_SQL_2026 date part for DATE_TRUNC`)],
+    ["DATE_TRUNC(CONCAT('dec','ade'), d)",
+     notInOssie(`gives DATE_TRUNC the date part CONCAT('dec','ade'), which is not an OSSIE_SQL_2026 date part ` +
+                `for DATE_TRUNC`)],
+    ['DATE_TRUNC(NULL, d)',
+     notInOssie(`gives DATE_TRUNC the date part NULL, which is not an OSSIE_SQL_2026 date part for DATE_TRUNC`)],
+    ["DATE_TRUNC(gran || '', d)",
+     notInOssie(`gives DATE_TRUNC the date part gran || '', which is not an OSSIE_SQL_2026 date part for ` +
+                `DATE_TRUNC`)],
+    // The comma form of POSITION is CHARINDEX.
+    ["POSITION('a', s)",
+     `'sql' calls POSITION as a function, which is not an OSSIE_SQL_2026 form; write POSITION(substr IN str), ` +
+     `or CHARINDEX(substr, str)`],
+    // POSITION(a IN (b)) before OVER reads only as a call, whose argument is an IN list.
+    ["POSITION('a' IN (s)) OVER ()",
+     `'sql' calls POSITION as a function, which is not an OSSIE_SQL_2026 form; write POSITION(substr IN str), ` +
+     `or CHARINDEX(substr, str)`],
+    ['position()',
+     `'sql' calls position as a function, which is not an OSSIE_SQL_2026 form; write POSITION(substr IN str), ` +
+     `or CHARINDEX(substr, str)`],
+    // Names match the spec's lists in ASCII letter case only, as keywords do.
+    ['ſum(x)', notInOssie(`calls ſum, which is not an OSSIE_SQL_2026 function`)],
+    ['ıf(a, 1, 2)', notInOssie(`calls ıf, which is not an OSSIE_SQL_2026 function`)],
+    ['ﬁrst_value(x) OVER ()', notInOssie(`calls ﬁrst_value, which is not an OSSIE_SQL_2026 function`)],
+    ['CAST(x AS ſtring)', notInOssie(`casts to ſtring, which is not an OSSIE_SQL_2026 type`)],
+    ["DATE_TRUNC('ſecond', d)",
+     notInOssie(`gives DATE_TRUNC the date part 'ſecond', which is not an OSSIE_SQL_2026 date part for DATE_TRUNC`)],
+    ['EXTRACT(ſecond FROM d)',
+     notInOssie(`gives EXTRACT the date part ſecond, which is not an OSSIE_SQL_2026 date part for EXTRACT`)],
   ];
   for (const [sql, error] of refusals) {
     test(`refuses ${sql} in a metric and a field`, () => {
@@ -529,6 +582,9 @@ describe('0.3.0 validateOssieSql and loader integration', () => {
       'x::INT', 'a[1]', "{'a': 1}", "x LIKE 'a%' ESCAPE '!'", 'x IN ()', 'COUNT(DISTINCT)',
       '*', 't.*', '@p', ':p', '?', "X'1F'", "E'abc'", 'x MOD 2', '`col`', 'ALL x',
       "x + INTERVAL '1' DAY", "DATE '2026-01-01' + INTERVAL '1' DAY",
+      // POSITION's own form takes no OVER, FILTER or WITHIN GROUP, as the grammar reads it.
+      "POSITION('a' IN s) OVER ()", "POSITION('a' IN s) FILTER (WHERE x)",
+      "POSITION('a' IN s) WITHIN GROUP (ORDER BY x)",
     ]) {
       for (const isField of [true, false]) {
         const v = validateOssieSql(sql, {isField});
@@ -539,6 +595,10 @@ describe('0.3.0 validateOssieSql and loader integration', () => {
     // A text nested deeper than the parser reads keeps the parser's message.
     expect(validateOssieSql('('.repeat(260) + 'x' + ')'.repeat(260), {isField: true})).toEqual({
       error: `'sql' of 'expression': line 1, column 251: expected at most 250 levels of nesting, found a deeper expression`,
+    });
+    // A text that only holds those words gets the usual refusal.
+    expect(validateOssieSql("x 'levels of nesting'", {isField: true})).toEqual({
+      error: notOssie(`line 1, column 3: expected an operator or the end of the text, found ''levels of nesting''`),
     });
   });
 
@@ -551,6 +611,7 @@ describe('0.3.0 validateOssieSql and loader integration', () => {
           {name: 'id', sql: 'id', dialects: [{dialect: 'BIGQUERY', expression: 'id'}], expression: 'id'},
           {name: 'bad', sql: 'SUM(x)'},
           {name: 'unread', sql: 'SAFE_CAST(x AS INT64)'},
+          {name: 'entry', sql: 'o_e', dialects: [{dialect: 'BIGQUERY', expression: 'LOWER(c_e'}]},
         ],
       },
       {
@@ -577,13 +638,11 @@ describe('0.3.0 validateOssieSql and loader integration', () => {
       `field 'Base.unread' in model 'retail' (retail.yaml): ${SAFE_CAST_AT_13}.`,
       `metric 'm2' in model 'retail' (retail.yaml): ${notOssie(`line 1, column 16: expected an expression, found '*'`)}.`,
     ]);
-    // Beside the refusal, the checks that read the text warn as main does for
-    // any text kcmd cannot read.
+    // The refusal is the one message for that item. A dialect entry kcmd
+    // cannot read still warns, as on main.
     expect(warnings.filter(w => w.includes('could not read'))).toEqual([
-      `field 'Base.unread' in model 'retail' (retail.yaml): kcmd could not read its SQL, ` +
-      'so the fields it reads were not checked.',
-      `metric 'm2' in model 'retail' (retail.yaml): kcmd could not read its SQL, ` +
-      'so the fields it reads were not checked.',
+      `field 'Base.entry' in model 'retail' (retail.yaml): kcmd could not read its 'BIGQUERY' SQL, ` +
+      'so the fields that entry reads were not checked.',
     ]);
   });
 
@@ -624,12 +683,11 @@ describe('0.3.0 validateOssieSql and loader integration', () => {
       }],
       relationships: [],
     };
+    // The refusal is the one message for that field.
     const profileWarnings: string[] = [];
     expect(validateProfileCompleteness(base, inMemory, profileWarnings))
         .toEqual([`profile 'prod': entity 'orders': field 'sub': ${SAFE_CAST_AT_13}`]);
-    expect(profileWarnings).toEqual([
-      "profile 'prod': kcmd could not read the SQL of field 'orders.sub', so the fields it reads were not checked",
-    ]);
+    expect(profileWarnings).toEqual([]);
     expect(() => applyProfile(base, inMemory))
         .toThrow(`profile 'prod': entity 'orders': field 'sub': ${SAFE_CAST_AT_13}`);
   });
@@ -703,9 +761,19 @@ describe('0.3.0 key uniqueness and non-empty rules', () => {
     }
   });
 
-  // A 0.3.0 profile leaves a key list out to take the model file's, and never states an empty one.
-  const EMPTY_PK = "'primary_key' is an empty list; list at least one field, or leave 'primary_key' out to take the model file's";
-  const EMPTY_UK = "'unique_keys' is an empty list; list at least one key, or leave 'unique_keys' out to take the model file's";
+  // A 0.3.0 profile never states an empty key list. Until b/591942817 lifts the 0.2.0 rule that a named
+  // profile states the keys the model file states, the advice is only to list one.
+  const EMPTY_PK = "'primary_key' is an empty list; list at least one field";
+  const EMPTY_UK = "'unique_keys' is an empty list; list at least one key";
+  // The message `read` throws.
+  const thrown = (read: () => unknown) => {
+    try {
+      read();
+    } catch (err) {
+      return (err as Error).message;
+    }
+    return undefined;
+  };
   for (const [name, read, expected] of [
     ['a profile file with primary_key: []',
      () => loadProfileFile(profileFile('    primary_key: []\n'), 'prod'),
@@ -721,22 +789,44 @@ describe('0.3.0 key uniqueness and non-empty rules', () => {
      `profile 'prod': dataset 'orders' ${EMPTY_UK}`],
   ] as const) {
     test(`refuses ${name}`, () => {
-      expect(read).toThrow(expected);
+      expect(thrown(read)).toEndWith(expected);
     });
   }
-  const inMemoryRows: Array<[string, {name: string; source: string; primaryKey?: string[]; uniqueKeys?: string[][]}, string]> = [
-    ['primaryKey: []', {name: 'orders', source: BQ_TABLE, primaryKey: []},
+  // Each in-memory profile, the key list it states empty, and the one message about that list.
+  const inMemoryRows: Array<[string, {name: string; source: string; primaryKey?: string[]; uniqueKeys?: string[][]}, string, string]> = [
+    ['primaryKey: []', {name: 'orders', source: BQ_TABLE, primaryKey: []}, 'primary_key',
      `profile 'prod': entity 'orders' ${EMPTY_PK}`],
-    ['uniqueKeys: []', {name: 'orders', source: BQ_TABLE, uniqueKeys: []},
+    ['uniqueKeys: []', {name: 'orders', source: BQ_TABLE, primaryKey: ['id'], uniqueKeys: []}, 'unique_keys',
      `profile 'prod': entity 'orders' ${EMPTY_UK}`],
+    ['uniqueKeys: [[]]', {name: 'orders', source: BQ_TABLE, primaryKey: ['id'], uniqueKeys: [[]]}, 'unique_keys',
+     `profile 'prod': entity 'orders': ${EMPTY_INNER}`],
   ];
-  for (const [name, entity, expected] of inMemoryRows) {
-    test(`refuses an in-memory profile with ${name}`, () => {
-      const baseModel = loadModels(modelWith([], [])).models[0];
-      expect(validateProfileCompleteness(baseModel, {name: 'prod', entities: [entity], relationships: []}))
-          .toContain(expected);
+  for (const [name, entity, key, expected] of inMemoryRows) {
+    test(`refuses an in-memory profile with ${name}, once`, () => {
+      // The model file states both lists, so a profile that left one out would be told to state it.
+      const baseModel = loadModels(modelWith([], [], {unique_keys: [['id']]})).models[0];
+      const errors = validateProfileCompleteness(baseModel, {name: 'prod', entities: [entity], relationships: []});
+      expect(errors.filter(e => e.includes(key))).toEqual([expected]);
     });
   }
+  test('flag off: an in-memory 0.2.0 profile with an empty primary_key is told to state its keys', () => {
+    withOssie03('0', () => {
+      const baseModel = loadModels(JSON.stringify({
+        version: '0.2.0.dev0',
+        semantic_model: [{
+          name: 'retail',
+          datasets: [{name: 'orders', source: BQ_TABLE, primary_key: ['id'],
+            fields: [{name: 'id', expression: {dialects: [{dialect: 'BIGQUERY', expression: 'o_id'}]}}]}],
+        }],
+      })).models[0];
+      const errors = validateProfileCompleteness(
+          baseModel, {name: 'prod', entities: [{name: 'orders', source: BQ_TABLE, primaryKey: []}], relationships: []});
+      expect(errors.filter(e => e.includes('primary_key'))).toEqual([
+        "profile 'prod': dataset 'orders' has no primary_key in this profile; the model file's keys are columns of " +
+        "its own table, so state this profile's keys",
+      ]);
+    });
+  });
 
   test('a 0.2.0 profile file still takes an empty primary_key or unique_keys', () => {
     const cleared = withOssie03('0', () => loadProfileFile(
@@ -745,7 +835,7 @@ describe('0.3.0 key uniqueness and non-empty rules', () => {
     expect(cleared.entities[0].uniqueKeys).toEqual([]);
   });
 
-  test('warns on duplicate unique_keys sets in any order or case, skipping primary_key', () => {
+  test('warns on duplicate unique_keys sets in any order or case, not on a unique key equal to primary_key', () => {
     const dup = loadModels(modelWith([], [], {
       primary_key: ['id'],
       unique_keys: [['id'], ['a', 'b'], ['B', 'A'], ['a\u0000b', 'c'], ['a', 'b\u0000c']],
@@ -755,6 +845,11 @@ describe('0.3.0 key uniqueness and non-empty rules', () => {
     const ukWarns = dup.warnings.filter(w => w.includes('unique_keys'));
     expect(ukWarns).toEqual([
       "entity 'orders': unique_keys entry 3 (B, A) restates unique_keys entry 2; remove the duplicate.",
+    ]);
+    // Two unique keys equal to primary_key restate each other, as in Ossie's validator.
+    const twice = loadModels(modelWith([], [], {primary_key: ['id'], unique_keys: [['id'], ['ID']]}));
+    expect(twice.warnings.filter(w => w.includes('unique_keys'))).toEqual([
+      "entity 'orders': unique_keys entry 2 (ID) restates unique_keys entry 1; remove the duplicate.",
     ]);
   });
 });

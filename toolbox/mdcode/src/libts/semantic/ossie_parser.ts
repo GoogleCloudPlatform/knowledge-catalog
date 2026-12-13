@@ -205,11 +205,13 @@ export interface OssieComment extends OssieSpan {
  * Where a text stops reading as an expression: the offset in code units, and
  * a message with the line and column from 1, what the grammar expects there
  * and what the text holds there, as `line 1, column 5: expected ')', found
- * the end of the text`.
+ * the end of the text`. `deep` is set when the text nests deeper than the
+ * parser reads (see MAX_DEPTH).
  */
 export interface OssieSyntaxError {
   readonly offset: number;
   readonly message: string;
+  readonly deep?: true;
 }
 
 /**
@@ -592,7 +594,10 @@ function syntaxError(
 // The error for a text whose tree nests more than MAX_DEPTH levels deep, at
 // `offset`, where it gets that deep.
 function deepError(text: string, offset: number): OssieSyntaxError {
-  return syntaxError(text, offset, `at most ${MAX_DEPTH} levels of nesting`, 'a deeper expression');
+  return {
+    ...syntaxError(text, offset, `at most ${MAX_DEPTH} levels of nesting`, 'a deeper expression'),
+    deep: true,
+  };
 }
 
 // Thrown where the reading stops. The parser has recorded why.

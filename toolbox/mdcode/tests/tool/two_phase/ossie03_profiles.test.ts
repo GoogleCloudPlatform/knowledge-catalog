@@ -11,8 +11,8 @@ import * as path from 'node:path';
 import {ApiContext} from '../../../src/libts/gcp/context';
 import {importSemanticModelYaml} from '../../../src/libts/semantic/import_model';
 import {profiles} from '../../../src/tool/commands';
-import {pinOssie03} from '../../libts/ossie03';
-import {bqTable, CTX, runPush, writeScope} from './harness';
+import {pinOssie03, withOssie03} from '../../libts/ossie03';
+import {bqTable, CTX, CUSTOMER, runPush, writeScope} from './harness';
 
 pinOssie03('1');
 
@@ -165,6 +165,105 @@ describe('0.3.0 deployment-scoped missing-text checks', () => {
     expect(ps.code).toBe(0);
     expect(ps.errs).toEqual([]);
     expect(ps.logs).toEqual(['bigquery:p/d']);
+  });
+
+  // A model file whose field x and metric n hold only `sql`, with `keys` beside its primary_key.
+  const sqlOnlyModel = (keys = '') =>
+      `version: "0.3.0.dev0/google"\nname: commerce\nentities:\n  - name: Customer\n` +
+      `    source: ${bqTable('customer')}\n    primary_key: [key]\n${keys}    fields:\n` +
+      `      - ${KEY_FIELD}\n      - {name: x, expression: {sql: c_x}}\n` +
+      `metrics:\n  - {name: n, expression: {sql: COUNT(Customer.key)}}\n`;
+  // An undeployed profile prod that restates x with `sql` only.
+  const SQL_ONLY_PROD =
+      `name: prod\nentities:\n  - name: Customer\n    source: ${bqTable('customer', 'prod')}\n` +
+      `    primary_key: [key]\n    fields:\n      - ${KEY_FIELD}\n      - {name: x, expression: {sql: c_y}}\n`;
+  // Push's missing-text warnings about prod, tagged with `label`.
+  const prodMissingText = (label: string) => [
+    `[${label}] profile 'prod': field 'Customer.x' has no expression for BIGQUERY or ANSI_SQL, and this ` +
+        `profile's sources are BIGQUERY; give it one`,
+    `[${label}] profile 'prod': metric 'n' has no expression for BIGQUERY or ANSI_SQL, and this profile's ` +
+        `sources are BIGQUERY; give it one, or add it to 'metrics_exclude'`,
+  ];
+  // The lines kcmd profiles prints under prod as warnings.
+  const prodWarnings = (warns: string[]) => warns.filter(w => w.startsWith("  profile 'prod': warning: "));
+
+  test('kcmd profiles shows an undeployed profile\'s missing-text warnings as push gives them', async () => {
+    writeScope(dir, {noModel: true, files: {
+      'commerce.yaml': sqlOnlyModel(),
+      'commerce.profile.prod.yaml': SQL_ONLY_PROD,
+    }});
+    const push = await runPush({}, {validateOnly: true});
+    expect(push.code).toBe(0);
+    const expected = prodMissingText('commerce.profile.prod.yaml');
+    for (const w of expected) expect(push.warnings).toContain(`Warning: ${w}`);
+    mock.restore();
+    const p = await runProfiles({});
+    expect(p.code).toBe(0);
+    expect(prodWarnings(p.warns)).toEqual(expected.map(w => `  profile 'prod': warning: ${w}`));
+    expect(p.warns.join('\n')).not.toContain("no 'BIGQUERY' or 'ANSI_SQL' dialect");
+  });
+
+  test('kcmd profiles shows those warnings beside the errors of a profile that has its own', async () => {
+    writeScope(dir, {noModel: true, files: {
+      'commerce.yaml': sqlOnlyModel('    unique_keys: [[x]]\n'),
+      'commerce.profile.prod.yaml': SQL_ONLY_PROD,
+    }});
+    const p = await runProfiles({});
+    expect(p.code).toBe(1);
+    expect(prodWarnings(p.warns))
+        .toEqual(prodMissingText('commerce.profile.prod.yaml').map(w => `  profile 'prod': warning: ${w}`));
+    expect(p.errs).toEqual([
+      '    push rejects:',
+      "      [commerce.profile.prod.yaml] profile 'prod': entity 'Customer' has no unique_keys in this profile; " +
+      "the model file's keys are columns of its own table, so state this profile's keys",
+    ]);
+  });
+
+  test('kcmd profiles shows a GOOGLE-block profile\'s missing-text warnings tagged with the model file', async () => {
+    const block = {name: 'prod', entities: [{
+      name: 'Customer', source: bqTable('customer', 'prod'), primary_key: ['key'],
+      fields: [
+        {name: 'key', expression: {nonportable_dialects: [{dialect: 'BIGQUERY', expression: 'c_key'}]}},
+        {name: 'x', expression: {sql: 'c_y'}},
+      ],
+    }]};
+    writeScope(dir, {noModel: true, files: {'commerce.yaml':
+      `version: "0.3.0.dev0"\nname: commerce\ncustom_extensions:\n  - vendor_name: GOOGLE\n` +
+      `    data: '${JSON.stringify({profiles: [block]})}'\ndatasets:\n  - name: Customer\n` +
+      `    source: ${bqTable('customer')}\n    primary_key: [key]\n    fields:\n      - ${KEY_FIELD}\n` +
+      `      - {name: x, expression: {sql: c_x}}\n`,
+    }});
+    const p = await runProfiles({});
+    expect(p.code).toBe(0);
+    expect(prodWarnings(p.warns)).toEqual([
+      "  profile 'prod': warning: [commerce] profile 'prod': field 'Customer.x' has no expression for BIGQUERY or " +
+      "ANSI_SQL, and this profile's sources are BIGQUERY; give it one",
+    ]);
+  });
+
+  test('flag off: kcmd profiles prints a 0.2.0 named profile as before, without its unread-SQL warning', async () => {
+    await withOssie03('0', async () => {
+      writeScope(dir, {profiles: {prod: {entities: {Customer: {
+        ...CUSTOMER, source: bqTable('customer', 'prod'), fields: [{name: 'key', expression: 'LOWER(c_key'}],
+      }}}}});
+      const push = await runPush({}, {validateOnly: true});
+      expect(push.warnings.join('\n')).toContain('could not read the SQL');
+      mock.restore();
+      const p = await runProfiles({});
+      expect(p).toEqual({
+        code: 0,
+        logs: [
+          "Model 'commerce' (commerce_eg):",
+          "  profile 'prod'",
+          '    target: (none; no deployment names this profile)',
+          '    sources:',
+          '      Customer -> bigquery.googleapis.com/projects/test-project/datasets/prod/tables/customer',
+          '    cannot answer: nothing withheld.',
+        ],
+        warns: [],
+        errs: [],
+      });
+    });
   });
 
   test('push accepts upper-case quoted sql metric qualifier and dedupes warning for colon doc names', async () => {
@@ -338,11 +437,9 @@ describe('0.3.0 deployment-scoped missing-text checks', () => {
       `      - {name: x, expression: {nonportable_dialects: [{dialect: BIGQUERY, expression: c_y}]}}\n`;
   for (const [name, modelKeys, profileKeys, error] of [
     ['primary_key', '', '    primary_key: []\n',
-     "profile 'prod': entity 'Customer' 'primary_key' is an empty list; list at least one field, or " +
-     "leave 'primary_key' out to take the model file's"],
+     "profile 'prod': entity 'Customer' 'primary_key' is an empty list; list at least one field"],
     ['unique_keys', '    primary_key: [key]\n', '    primary_key: [key]\n    unique_keys: []\n',
-     "profile 'prod': entity 'Customer' 'unique_keys' is an empty list; list at least one key, or " +
-     "leave 'unique_keys' out to take the model file's"],
+     "profile 'prod': entity 'Customer' 'unique_keys' is an empty list; list at least one key"],
   ]) {
     test(`a profile refuses an empty ${name} where the model file has none`, async () => {
       writeScope(dir, {noModel: true, files: {
@@ -354,4 +451,35 @@ describe('0.3.0 deployment-scoped missing-text checks', () => {
       expect(res.errors).toEqual([`Error: [commerce.profile.prod.yaml] ${error}`]);
     });
   }
+
+  // A model file that states both key lists.
+  const BOTH_KEYS = '    primary_key: [key]\n    unique_keys: [[x]]\n';
+
+  test('a profile that states an empty primary_key where the model file has one gets one error', async () => {
+    writeScope(dir, {noModel: true, files: {
+      'commerce.yaml': keysModel(BOTH_KEYS),
+      'commerce.profile.prod.yaml': keysProfile('    primary_key: []\n    unique_keys: [[x]]\n'),
+    }});
+    const res = await runPush({}, {validateOnly: true});
+    expect(res.code).toBe(1);
+    expect(res.errors).toEqual([
+      "Error: [commerce.profile.prod.yaml] profile 'prod': entity 'Customer' 'primary_key' is an empty list; " +
+      'list at least one field',
+    ]);
+  });
+
+  // A named profile states the keys the model file states, as in 0.2.0. b/591942817 lifts that rule for
+  // 0.3.0, so the profile takes the model file's primary_key, and flips this row.
+  test('a profile that leaves out a primary_key the model file has is told to state it', async () => {
+    writeScope(dir, {noModel: true, files: {
+      'commerce.yaml': keysModel(BOTH_KEYS),
+      'commerce.profile.prod.yaml': keysProfile('    unique_keys: [[x]]\n'),
+    }});
+    const res = await runPush({}, {validateOnly: true});
+    expect(res.code).toBe(1);
+    expect(res.errors).toEqual([
+      "Error: [commerce.profile.prod.yaml] profile 'prod': entity 'Customer' has no primary_key in this profile; " +
+      "the model file's keys are columns of its own table, so state this profile's keys",
+    ]);
+  });
 });

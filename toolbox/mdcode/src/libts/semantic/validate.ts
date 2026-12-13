@@ -26,7 +26,7 @@ import {databaseOf, entitiesWord, entityWord, HALF_BOUND_JOIN_PROBLEM, joinLengt
 import {MAX_BIGQUERY_DESCRIPTION, MAX_BIGQUERY_EXTENSION_VALUE, MAX_BIGQUERY_SYNONYM_COUNT, MAX_BIGQUERY_SYNONYM_LENGTH, MAX_ENTRY_DESCRIPTION, NameKind, nameProblem} from './names';
 import {bindScalar, followedBy, storeCodeFor, storeMessage} from './parameters';
 import {DeclaredConcept, declaredConceptFields, declaredFieldNames, EntityFieldNames, InheritanceError, resolveInheritance} from './resolve_inheritance';
-import {appliedProfileWarnings, applyProfile, AvailabilityReport, columnBinding, DeclaredProfiles, DEFAULT_PROFILE, DialectLoad, importHint, inheritanceErrorOf, loadProfileFile, LocalCheckError, namedProfileErrors, profileDeployed, ProfileFiles, pruneUnavailable, reservedProfileNameError, resolvedEntities, sourcesDialect, transpileAdvice, TranspileOutcomes, undeclaredProfileError} from './resolve_profiles';
+import {appliedProfileWarnings, applyProfile, AvailabilityReport, columnBinding, DeclaredProfiles, DEFAULT_PROFILE, DialectLoad, importHint, inheritanceErrorOf, loadProfileFile, LocalCheckError, namedProfileErrors, profileDeployed, ProfileFiles, ProfileWarning, pruneUnavailable, reservedProfileNameError, resolvedEntities, sourcesDialect, transpileAdvice, TranspileOutcomes, undeclaredProfileError} from './resolve_profiles';
 import {generateSpannerPropertyGraph} from './spanner';
 import {columnsForSource, entryQuotedMatch, isColumnName, measureAggregates, measureEntities, projectlessFunction, standInQualified, unusedName} from './sql_expr_utils';
 import {boundParameter, hashStartsComment, leadingDmlVerb, referencedParameters, SQL_CODE_DIALECTS} from './sql_identifiers';
@@ -2119,7 +2119,9 @@ export function spannerMetricsErrors(
 }
 
 // What localChecks reads. `loaded` is the load of `docs` with the dialects in
-// `load`, and `models` holds each loaded model after withProfileFiles.
+// `load`, and `models` holds each loaded model after withProfileFiles. When
+// `profileWarnings` is given, namedProfileErrors also collects its warnings
+// there, with the model and profile each belongs to.
 export interface LocalCheckScope {
   docs: Array<{name: string; text: string}>;
   loaded: {models: LoadedModel[]; warnings: string[]};
@@ -2127,6 +2129,7 @@ export interface LocalCheckScope {
   profileDocs: ProfileFiles;
   declaredBy: DeclaredProfiles;
   load: DialectLoad;
+  profileWarnings?: ProfileWarning[];
 }
 
 // One selected deployment, its message prefix, the model it deploys and what
@@ -2206,7 +2209,8 @@ export async function localChecks(
   const profileWarnings: string[] = [];
   const profileErrors = namedProfileErrors(
       docs, new Map(loaded.models.map(m => [m.document, m.model])),
-      profileDocs, declaredBy, profileWarnings, load, everyByDoc);
+      profileDocs, declaredBy, profileWarnings, load, everyByDoc,
+      scope.profileWarnings);
   for (const {document, model} of models) {
     const every = everyByDoc.get(document)!;
     const inlineMissingWarnings = isOssie03Version(model.version) &&
