@@ -45,6 +45,7 @@
 // loader cannot produce one), so only its direct foreign-key view (from/to +
 // columns) is serialized; the junction detail is dropped with a note.
 
+import {isDeepStrictEqual} from 'node:util';
 import * as yaml from 'yaml';
 import {stringifyString} from 'yaml/util';
 
@@ -994,14 +995,22 @@ type ExtensionDoc = {vendor_name: string; data: CustomExtension['data']};
 const NEXT_PUSH_REMOVES =
     'and the next push removes it from Knowledge Catalog';
 
-// `text`, the JSON text that holds the data of an extension block, as the data
-// as written (see WrittenData), or undefined when YAML does not read it. JSON
-// is YAML, and a key set twice keeps its last value, as JSON.parse keeps it.
-function jsonTextData(text: string): WrittenData|undefined {
+// `text`, the JSON text that holds the data of an extension block, read as
+// YAML so its numbers can be checked against their text (see WrittenData).
+// JSON is YAML, apart from a bare carriage return, which JSON reads as a space
+// and YAML does not; it is read as a line break, which keeps every offset,
+// since JSON allows no raw control character inside a string. A key set twice
+// keeps its last value, as JSON.parse keeps it. Undefined when YAML does not
+// read `text` as `parsed`, the value JSON.parse gives it.
+function jsonTextData(text: string, parsed: unknown): WrittenData|undefined {
+  const lines = text.replace(/\r/g, '\n');
   const document =
-      yaml.parseDocument(text, {...YAML_OPTIONS, uniqueKeys: false});
-  return document.errors.length ? undefined :
-                                  {node: document.contents, document, text};
+      yaml.parseDocument(lines, {...YAML_OPTIONS, uniqueKeys: false});
+  if (document.errors.length ||
+      !isDeepStrictEqual(document.toJS(), parsed)) {
+    return undefined;
+  }
+  return {node: document.contents, document, text: lines};
 }
 
 // The data of the extension block `ext` in a 0.3.0 write, which `where`
@@ -1009,7 +1018,8 @@ function jsonTextData(text: string): WrittenData|undefined {
 // with a warning, for data the 0.3.0 load does not read back: no data, data
 // of another form, or a mapping or JSON text holding a value
 // extensionDataProblems refuses, which the warning names. A number in JSON
-// text is checked against its text.
+// text is checked against its text, and JSON text that YAML does not read as
+// JSON.parse does is not written, since its numbers cannot be checked.
 function blockData(
     ext: CustomExtension, where: string, version: FormatVersion,
     warnings: string[]): Record<string, unknown>|undefined {
@@ -1021,12 +1031,13 @@ function blockData(
       // Warned about below.
     }
   }
-  const written =
-      typeof ext.data === 'string' ? jsonTextData(ext.data) : undefined;
-  const [found] = isRecord(data) ? extensionDataProblems(data, written) : [];
-  if (isRecord(data) && !found) return data;
-  const what = found ? found.problem :
-                       `is not a mapping that a '${version}' document holds`;
+  const json = typeof ext.data === 'string' && isRecord(data);
+  const written = json ? jsonTextData(ext.data as string, data) : undefined;
+  const what = !isRecord(data) ?
+      `is not a mapping that a '${version}' document holds` :
+      json && !written ? 'is JSON text whose numbers kcmd cannot check' :
+                         extensionDataProblems(data, written)[0]?.problem;
+  if (what === undefined) return data as Record<string, unknown>;
   warnings.push(
       `${where}: the data of its '${ext.vendorName}' extension block ${what}, ` +
       `so the block is not serialized, ${NEXT_PUSH_REMOVES}`);

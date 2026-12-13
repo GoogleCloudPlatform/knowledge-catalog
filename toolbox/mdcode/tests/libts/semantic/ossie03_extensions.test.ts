@@ -10,7 +10,7 @@ import {deployKnowledgeCatalog} from '../../../src/libts/semantic/deploy_knowled
 import {importSemanticModelYaml} from '../../../src/libts/semantic/import_model';
 import {CustomExtension, SemanticModel} from '../../../src/libts/semantic/ir';
 import {generateCatalogResources} from '../../../src/libts/semantic/knowledge_catalog';
-import {googleBlockProfiles, loadModels} from '../../../src/libts/semantic/loader';
+import {extensionDataProblems, googleBlockProfiles, loadModels} from '../../../src/libts/semantic/loader';
 import {serializeModelFiles} from '../../../src/libts/semantic/osi_converter';
 import {loadSqlEngine} from '../../../src/libts/semantic/sql_parser';
 import {pinOssie03, withOssie03} from '../ossie03';
@@ -122,12 +122,14 @@ describe('0.3.0 nonportable_extensions load and round-trip', () => {
   const custom = (text: string, members: string) =>
       text.replace('name: m\n', `name: m\nai_context: {custom: {${members}}}\n`);
   // A YAML 1.1 model of `version` with `at` set on the object at `level`, in
-  // which the string MERGE reads as the Symbol YAML 1.1 gives a `!!merge` tag.
+  // which the string MERGE reads as `value`, by default the Symbol YAML 1.1
+  // gives a `!!merge` tag.
   const MERGE = 'MERGE_SYMBOL';
-  const merged = (level: Level, at: object, version = VANILLA) => `%YAML 1.1\n---\n${
-      yaml.stringify(model(version, {[level]: at}))
-          .replace(MERGE, '!!merge "<<"')
-          .replace('- name: n\n', '- name: "n"\n')}`;
+  const merged = (level: Level, at: object, version = VANILLA, value = '!!merge "<<"') =>
+      `%YAML 1.1\n---\n${
+          yaml.stringify(model(version, {[level]: at}))
+              .replace(MERGE, value)
+              .replace('- name: n\n', '- name: "n"\n')}`;
   const NO_JSON = 'holds a YAML 1.1 value with no JSON form; write it as a plain value.';
   const EXECUTOR = {mcp: {server: '//agentregistry.googleapis.com/x/mcpServers/commerce', tool: 't'}};
 
@@ -178,6 +180,20 @@ describe('0.3.0 nonportable_extensions load and round-trip', () => {
     ['YAML 1.1 !!merge in an ordered mapping in a custom member',
      yaml11('{}', 'custom: {o: !!omap [{a: 1}, {b: !!merge "<<"}]}', 'model', GOOGLE),
      `model 'm': ai_context member 'custom.o.b' ${NO_JSON}`],
+    ['YAML 1.1 !!merge key of an ordered mapping in a custom member',
+     yaml11('{}', 'custom: {s: !!omap [{!!merge "<<": 1}]}', 'model', GOOGLE),
+     `model 'm': ai_context member 'custom.s' ${NO_JSON}`],
+    ['YAML 1.1 explicit !!merge key of an ordered mapping in a custom member',
+     yaml11('{}', 'custom: {s: !!omap [{? !!merge "<<" : {a: 1}}]}', 'model', GOOGLE),
+     `model 'm': ai_context member 'custom.s' ${NO_JSON}`],
+    ['YAML 1.1 !!merge key of an ordered mapping in a list in a custom member',
+     yaml11('{}', 'custom: {s: [!!omap [{!!merge "<<": 1}]]}', 'model', GOOGLE),
+     `model 'm': ai_context member 'custom.s[0]' ${NO_JSON}`],
+    ['YAML 1.1 !!merge key of an ordered mapping in an action parameter default',
+     merged('model', {actions: [{name: 'A', executor: EXECUTOR,
+                                 parameters: [{name: 'q', type: 'Integer', default: MERGE}]}]}, GOOGLE,
+            '!!omap [{!!merge "<<": 1}]'),
+     `action 'A': 'parameters[0].default' ${NO_JSON}`],
     ['YAML 1.1 !!merge in a field custom member',
      merged('field', {ai_context: {custom: {s: MERGE}}}),
      `field 'orders.id': ai_context member 'custom.s' ${NO_JSON}`],
@@ -299,6 +315,27 @@ describe('0.3.0 nonportable_extensions load and round-trip', () => {
     expect(Object.is(data.num, value) || typeof value === 'object').toBe(true);
   });
 
+  test.each([['plain', false], ['YAML 1.1 merged', true]])(
+      'the number check reads a %s mapping of block data in linear time', (_, merge) => {
+        // The milliseconds the check takes on a mapping of `k` keys, each a number.
+        const check = (k: number) => {
+          const keys = Array.from({length: k}, (_, i) => `k${i}: ${i}`).join(', ');
+          const text = merge ? `%YAML 1.1\n---\nb: &b {${keys}}\nd: {<<: *b, z: 1}\n` :
+                               `d: {${keys}}\n`;
+          const document = yaml.parseDocument(
+              text, {resolveKnownTags: false, logLevel: 'error', uniqueKeys: false});
+          const node = (document.contents as yaml.YAMLMap).get('d');
+          const data = (document.toJS() as {d: Record<string, unknown>}).d;
+          const start = performance.now();
+          expect(extensionDataProblems(data, {node, document, text})).toEqual([]);
+          return performance.now() - start;
+        };
+        check(2000);
+        // Ten times the keys take about ten times as long. A walk that read every
+        // pair of the mapping for each key took about a hundred times as long.
+        expect(check(20000)).toBeLessThan(25 * check(2000) + 200);
+      });
+
   test('quoted numeric/boolean keys and YAML 1.1 merge shadowing load cleanly', () => {
     expect(loadModels(written('model', '{"1": a, "true": b}')).models[0].customExtensions)
         .toEqual([{vendorName: 'DBT', data: {1: 'a', true: 'b'}}]);
@@ -364,6 +401,19 @@ describe('0.3.0 serialization, catalog emission, deploy refusal, and import', ()
          `at 'a[0]', which kcmd cannot store exactly, so the block is not serialized, ${REMOVES}`]],
     ['JSON number a double keeps', GOOGLE, {vendorName: 'DBT', data: '{"a": 1e21}'},
      [{vendor_name: 'DBT', data: {a: 1e21}}], []],
+    // JSON reads a bare carriage return as a space, and the writer's check
+    // reads it so too.
+    ['JSON number before a bare carriage return', GOOGLE,
+     {vendorName: 'DBT', data: '{"a": 12345678901234567890\r}'}, undefined,
+     ["model 'm': the data of its 'DBT' extension block holds the number 12345678901234567890 " +
+         `at 'a', which kcmd cannot store exactly, so the block is not serialized, ${REMOVES}`]],
+    ['JSON number after a bare carriage return', GOOGLE,
+     {vendorName: 'DBT', data: '{"b": 1,\r"a": [12345678901234567890]}'}, undefined,
+     ["model 'm': the data of its 'DBT' extension block holds the number 12345678901234567890 " +
+         `at 'a[0]', which kcmd cannot store exactly, so the block is not serialized, ${REMOVES}`]],
+    ['JSON key set twice across a bare carriage return', GOOGLE,
+     {vendorName: 'DBT', data: '{"a": 0.1000000000000000055511151231257827,\r"a": 0.1}'},
+     [{vendor_name: 'DBT', data: {a: 0.1}}], []],
     ['empty vendor name', GOOGLE, {vendorName: '', data: {}}, undefined,
      ["model 'm': its extension block with an empty vendor name is not serialized, since a " +
          `'0.3.0.dev0/google' document needs one, ${REMOVES}`]],

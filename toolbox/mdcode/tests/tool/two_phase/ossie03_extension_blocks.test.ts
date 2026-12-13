@@ -5,7 +5,7 @@ import {expect} from 'bun:test';
 import * as YAML from 'yaml';
 
 import {pinOssie03} from '../../libts/ossie03';
-import {bqGraph, bqTable, err, scenarios} from './harness';
+import {bqGraph, bqTable, err, REAL, scenarios} from './harness';
 
 pinOssie03('1');
 
@@ -47,6 +47,25 @@ scenarios('0.3.0 vendor block push refusal', [
       files: {'commerce.yaml': model({model: {nonportable_extensions: google({})}})},
       code: 0, events: ['preflight', 'apply'],
     }],
+  },
+  {
+    // The harness answers a push's preflight with a prepared plan unless the
+    // case runs the real one, as here. Push runs that preflight, which refuses
+    // the block, on every push before it writes.
+    name: 'DBT block stops a push that is not validate-only in the real preflight',
+    noModel: true,
+    files: {'commerce.yaml': model(
+        {field: {nonportable_extensions: [{vendor_name: 'DBT', data: {model: 'customer'}}]}})},
+    flags: {validateOnly: false},
+    services: {preflight: (...a: any[]) => (REAL.preflight as any)(...a)},
+    code: 1,
+    errors: [`Error pushing semantic model to Knowledge Catalog: ${REFUSED}`],
+    nothingWritten: true,
+    check: r => {
+      expect(r.fake.preflight).toHaveBeenCalledTimes(1);
+      expect(r.fake.getEntryGroup).not.toHaveBeenCalled();
+      expect(r.fake.apply).not.toHaveBeenCalled();
+    },
   },
 ]);
 

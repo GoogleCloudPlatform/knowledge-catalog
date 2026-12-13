@@ -873,8 +873,9 @@ export interface WrittenData {
 
 // The data of each extension block a 0.3.0 load reads from text, as the load
 // holds it, with the data as written. fromDocument and blockProfilesOf note
-// it, and rejectBlockData reads it, so the number check of
-// extensionDataProblems sees the text of each number.
+// it while they read the blocks and remove the notes before they return, so
+// the IR does not keep the document. rejectBlockData reads it, so the number
+// check of extensionDataProblems sees the text of each number.
 const WRITTEN_DATA = new WeakMap<object, WrittenData>();
 
 // The value a number is written with, as decimalValue gives it, from `source`,
@@ -998,6 +999,8 @@ export function extensionDataProblems(
         walk(v, [...path, i], yaml.isSeq(list) ? list.items[i] : undefined);
       });
     } else if (isPlainRecord(value)) {
+      // Read once for the mapping, so the walk takes time linear in the data.
+      const nodes = written && stringKeyNodes(written.document, node);
       if (Object.hasOwn(value, '__proto__')) {
         problems.push({
           problem: `has a '__proto__' key${at ? ` in '${at}'` : ''}, which ` +
@@ -1007,7 +1010,7 @@ export function extensionDataProblems(
       }
       for (const [k, v] of Object.entries(value)) {
         if (k === '__proto__') continue;
-        walk(v, [...path, k], written && nodeAt(written.document, node, k));
+        walk(v, [...path, k], nodes?.get(k));
       }
     } else {
       problems.push({
@@ -2249,7 +2252,7 @@ export function keepsBlockProfiles(version: unknown): version is FormatVersion {
 // set, a GOOGLE block whose profiles cannot be read throws it. `source` is the
 // YAML document `doc` was parsed from and its text, when they are known, so a
 // 0.3.0 model's profiles are checked with their text as a load checks them
-// (see WRITTEN_DATA).
+// (see WRITTEN_DATA). The notes are removed before it returns.
 function blockProfilesOf(
     doc: unknown, unreadable?: SemanticModelError,
     source?: {document: yaml.Document; text: string}): ProfileSpec[] {
@@ -2264,44 +2267,50 @@ function blockProfilesOf(
   if (!isRecord(m)) return [];
   const blocks: CustomExtensionDoc[] = [];
   const indices: number[] = [];
-  // The load rejects a block list written as one mapping, and reports it. The
-  // mapping is read as one block.
-  asList(m[extensionsKey(version)]).forEach((e, i) => {
-    if (!isRecord(e) || !isGoogleVendor(e.vendor_name)) return;
-    const ext = (root ? nonportableExtensionSchema : customExtensionSchema)
-                    .safeParse(e);
-    const listed = listedProfiles(e, root);
-    if (listed === 'unread' && unreadable) throw unreadable;
-    if (typeof listed === 'object') {
-      // JSON text that sets `profiles` twice, or a key twice inside them, is
-      // rejected as for any block.
-      const data =
-          typeof e.data === 'string' && setsAProfilesKeyTwice(e.data) ?
-          e.data :
-          listed.data;
-      if (root && source && isRecord(data)) {
-        const {document, text} = source;
-        const blockNodes = nodeItems(
-            document,
-            nodeAt(document, resolved(document, document.contents),
-                   'nonportable_extensions'));
-        const node = nodeAt(document, blockNodes[i], 'data');
-        WRITTEN_DATA.set(data, {node, document, text});
+  const noted: object[] = [];
+  try {
+    // The load rejects a block list written as one mapping, and reports it.
+    // The mapping is read as one block.
+    asList(m[extensionsKey(version)]).forEach((e, i) => {
+      if (!isRecord(e) || !isGoogleVendor(e.vendor_name)) return;
+      const ext = (root ? nonportableExtensionSchema : customExtensionSchema)
+                      .safeParse(e);
+      const listed = listedProfiles(e, root);
+      if (listed === 'unread' && unreadable) throw unreadable;
+      if (typeof listed === 'object') {
+        // JSON text that sets `profiles` twice, or a key twice inside them, is
+        // rejected as for any block.
+        const data =
+            typeof e.data === 'string' && setsAProfilesKeyTwice(e.data) ?
+            e.data :
+            listed.data;
+        if (root && source && isRecord(data)) {
+          const {document, text} = source;
+          const blockNodes = nodeItems(
+              document,
+              nodeAt(document, resolved(document, document.contents),
+                     'nonportable_extensions'));
+          const node = nodeAt(document, blockNodes[i], 'data');
+          WRITTEN_DATA.set(data, {node, document, text});
+          noted.push(data);
+        }
+        blocks.push({vendor_name: GOOGLE_VENDOR, data});
+        indices.push(i);
+      } else if (listed === 'unread' && ext.success && !root) {
+        // JSON text that is not a JSON object, rejected as for any block. In a
+        // 0.3.0 document, data that is not a plain mapping is left to the
+        // load, whose message names the block.
+        blocks.push(ext.data as CustomExtensionDoc);
+        indices.push(i);
       }
-      blocks.push({vendor_name: GOOGLE_VENDOR, data});
-      indices.push(i);
-    } else if (listed === 'unread' && ext.success && !root) {
-      // JSON text that is not a JSON object, rejected as for any block. In a
-      // 0.3.0 document, data that is not a plain mapping is left to the load,
-      // whose message names the block.
-      blocks.push(ext.data as CustomExtensionDoc);
-      indices.push(i);
-    }
-  });
-  const label = typeof m.name === 'string' ? `model '${m.name}'` : 'model';
-  return readGoogleBlocks(blocks, version, 'model', label, indices)
-             .values.profiles ??
-      [];
+    });
+    const label = typeof m.name === 'string' ? `model '${m.name}'` : 'model';
+    return readGoogleBlocks(blocks, version, 'model', label, indices)
+               .values.profiles ??
+        [];
+  } finally {
+    for (const data of noted) WRITTEN_DATA.delete(data);
+  }
 }
 
 // The profiles the model in a vanilla document carries in its GOOGLE blocks,
@@ -2633,9 +2642,23 @@ function holdsBlocks(doc: Record<string, unknown>): boolean {
 // `document`, as the document's value reads it (see mappingPairs). Undefined
 // when `n` is not a mapping or has no such key.
 function nodeAt(document: yaml.Document, n: unknown, key: string): unknown {
-  return mappingPairs(document, n)
-      .find(p => yaml.isScalar(p.key) && p.key.value === key)
-      ?.value;
+  return stringKeyNodes(document, n).get(key);
+}
+
+// The node of the value of each string key of the mapping `n` of `document`,
+// as the document's value reads it (see mappingPairs), by key. Empty when `n`
+// is not a mapping. A caller that reads many keys of one mapping reads this
+// once, since mappingPairs reads every pair of the mapping each time.
+function stringKeyNodes(
+    document: yaml.Document, n: unknown): Map<string, unknown> {
+  const nodes = new Map<string, unknown>();
+  for (const {key, value} of mappingPairs(document, n)) {
+    if (yaml.isScalar(key) && typeof key.value === 'string' &&
+        !nodes.has(key.value)) {
+      nodes.set(key.value, value);
+    }
+  }
+  return nodes;
 }
 
 // The items of the list `n` of `document`, each read through an alias (see
@@ -2693,9 +2716,12 @@ function blockOwners(document: yaml.Document, word: string): BlockOwner[] {
 
 // Notes in WRITTEN_DATA the data of each extension block of `m`, the model at
 // the root of the 0.3.0 document `document`, parsed from `text`, as the schema
-// reads it, with that data as written.
+// reads it, with that data as written. Returns the data it notes, which the
+// caller removes from WRITTEN_DATA once it is done, so the IR does not keep
+// the document.
 function noteWrittenData(
-    m: unknown, document: yaml.Document, text: string): void {
+    m: unknown, document: yaml.Document, text: string): object[] {
+  const noted: object[] = [];
   for (const {node, place} of blockOwners(document, '')) {
     let owner: any = m;
     for (const k of place) owner = owner?.[k];
@@ -2707,8 +2733,10 @@ function noteWrittenData(
           if (!isRecord(data)) return;
           WRITTEN_DATA.set(
               data, {node: nodeAt(document, block, 'data'), document, text});
+          noted.push(data);
         });
   }
+  return noted;
 }
 
 // The first key in the data of an extension block of the model at the root of
@@ -2790,11 +2818,18 @@ function symbolValueProblem(doc: unknown, word: string): string|undefined {
     if (typeof v === 'symbol') return path;
     if (typeof v !== 'object' || v === null || seen.has(v)) return undefined;
     seen.add(v);
-    // A YAML 1.1 ordered mapping reads as a Map and a set as a Set.
+    // A YAML 1.1 ordered mapping reads as a Map and a set as a Set, whose keys
+    // (a Set's members) may hold a Symbol too. Such a key is named by the path
+    // of its Map or Set.
+    if (v instanceof Map || v instanceof Set) {
+      for (const key of v.keys()) {
+        if (find(key, path)) return path;
+      }
+    }
     const entries = Array.isArray(v) ? [...v.entries()] :
-        v instanceof Map             ? [...v.entries()] :
-        v instanceof Set             ? [...v].map((x, i) => [i, x]) :
-                                       Object.entries(v);
+        v instanceof Map ? [...v.entries()].map(([k, x]) => [String(k), x]) :
+        v instanceof Set ? [] :
+                           Object.entries(v);
     for (const [k, x] of entries) {
       const found = find(x, [...path, k]);
       if (found) return found;
@@ -2869,12 +2904,18 @@ export function fromDocument(
   const warnings: string[] = [];
   const rawModels = ossie03 ? [result.data as ModelDoc] :
                               (result.data as DocumentDoc).semantic_model;
-  if (ossie03 && source && isRecord(doc) && holdsBlocks(doc)) {
-    noteWrittenData(result.data, source.document, source.text);
-  }
+  // The block data the conversion reads with its text, noted only while it
+  // runs (see noteWrittenData).
+  const noted = ossie03 && source && isRecord(doc) && holdsBlocks(doc) ?
+      noteWrittenData(result.data, source.document, source.text) :
+      [];
 
-  const models = rawModels.map(
-      m => convertModel(m, version, opts, warnings));
+  let models: SemanticModel[];
+  try {
+    models = rawModels.map(m => convertModel(m, version, opts, warnings));
+  } finally {
+    for (const data of noted) WRITTEN_DATA.delete(data);
+  }
   // Checked once the models are converted, so a value of a key with a schema
   // gets its own message first. A 0.2.0.dev0 load refuses such a value
   // earlier, when normalizeDocumentSugars copies the document.
