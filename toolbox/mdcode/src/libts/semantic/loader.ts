@@ -18,7 +18,7 @@ import {lowerAscii, NameKind, nameProblem, QuotedMatch} from './names';
 import {DeclaredConcept, declaredConceptFields} from './resolve_inheritance';
 import {DEFAULT_PROFILE, fieldsOnTables, importCommand, importHint, noTextFor, profileSpecOf, sourcesDialect, TableDialects, tableDialects, TranspileOutcomes} from './resolve_profiles';
 import {columnsForSource, entitiesReached, entryQuotedMatch, withoutQualifier} from './sql_expr_utils';
-import {holdsNoSql, validateOssieSql, withoutComments} from './sql_parser';
+import {holdsNoSql, holdsOssieSqlError, validateOssieSql, withoutComments} from './sql_parser';
 import {doubleQuotedNames, hasDoubleQuotedColumn} from './transpile';
 import {documentValue, parseLeniently, YAML_OPTIONS, yamlErrorMessage} from './yaml_options';
 
@@ -476,8 +476,8 @@ function noSqlProblem(
   return listed(problems);
 }
 
-// Why a 0.3.0 expression's non-blank `sql` fails Ossie parser / call checks,
-// or undefined when it passes or warns as unsupported.
+// Why a 0.3.0 expression's non-blank `sql` is refused, as validateOssieSql
+// gives it, or undefined when the load takes it.
 function ossieSqlError(
     raw: ExpressionDoc|undefined, isField: boolean): string|undefined {
   if (!raw || typeof raw === 'string') return undefined;
@@ -485,19 +485,7 @@ function ossieSqlError(
   if (e.dialects !== undefined || e.sql === undefined) return undefined;
   if (noSqlReason(e.sql, OSSIE_SQL) !== undefined) return undefined;
   const checked = validateOssieSql(e.sql, {isField});
-  return 'error' in checked ? `'sql' of 'expression': ${checked.error}` :
-                              undefined;
-}
-
-// Warning for a 0.3.0 expression's `sql` when it uses a valid SQL construct
-// kcmd's Ossie parser cannot read yet.
-function ossieSqlWarning(
-    sql: string|undefined, isField: boolean): string|undefined {
-  if (sql === undefined || noSqlReason(sql, OSSIE_SQL) !== undefined) {
-    return undefined;
-  }
-  const checked = validateOssieSql(sql, {isField});
-  return 'warning' in checked ? checked.warning : undefined;
+  return 'error' in checked ? checked.error : undefined;
 }
 
 // `problems` as one list, "a, b and c", or undefined when there are none.
@@ -2448,9 +2436,7 @@ function metricWarning(
 // the metric belongs to, so a `COUNT(*)` with one is not warned about. An
 // ANSI_SQL text whose `impliedDialect` no lookup read (null) is read as
 // generic SQL, the closest reading there is. The warning uses the words and
-// advice of a model of `version`, as messageVersion gives it. When an
-// expression could not be parsed, `skipped` is the warning's clause that
-// inference was skipped, with its advice.
+// advice of a model of `version`, as messageVersion gives it.
 export function inferMetricEntities(
     metric: Pick<
         Metric,
@@ -2458,7 +2444,7 @@ export function inferMetricEntities(
         'importedDialect'|'dialects'>,
     entityNames: string[], preferred: string = DEFAULT_DIALECT,
     impliedDialect?: string|null, version?: FormatVersion):
-    {referenced: string[]; warning?: string; skipped?: string} {
+    {referenced: string[]; warning?: string} {
   const ctx = `metric '${metric.name}'`;
   const ossie03 = isOssie03Version(version);
   const sources: Array<{text: string; dialect: string}> = [];
@@ -2502,31 +2488,17 @@ export function inferMetricEntities(
              'double-quote a reserved qualifier in upper case, such as "ORDER".amount' :
              'double-quote a reserved qualifier, such as "Order".amount') :
         'backtick-quote a reserved qualifier, such as `Date`.amount';
-    const skipped = unparsed ?
-        `${entityWord(version)} inference was skipped (${entityHint}, or ${
-            quoting})` :
-        undefined;
     return {
       referenced,
-      warning: skipped !== undefined ?
-          `${ctx}: expression could not be parsed; ${skipped}` :
+      warning: unparsed ?
+          `${ctx}: expression could not be parsed; ${
+              entityWord(version)} inference was skipped (${entityHint}, or ${
+              quoting})` :
           `${ctx}: expression references no known ${entityWord(version)}; ` +
               `it may not be placeable downstream`,
-      skipped,
     };
   }
   return {referenced};
-}
-
-// The load's warning for a 0.3.0 metric's `sql` that kcmd's Ossie parser
-// cannot read, where `sqlWarn` is ossieSqlWarning's text. When that `sql` is
-// the metric's only text, the warning also gives the advice of the entity
-// inference it stops (inferMetricEntities' `skipped`), so the metric gets one
-// warning.
-function metricSqlWarning(
-    metric: string, sqlWarn: string, skipped: string|undefined): string {
-  return `metric '${metric}': 'sql' ${sqlWarn}${
-      skipped ? `, and ${skipped}` : ''}`;
 }
 
 // The entities whose tables run `metric`, of those named in `entityNames`: its
@@ -2555,18 +2527,11 @@ export function entityAndMetricWarnings(
     textChecked = false, document = model.name,
     outcomes?: TranspileOutcomes): string[] {
   const entities = model.entities ?? [];
-  const ossie03 = isOssie03Version(model.version);
   const word = entityWord(model);
   const out: string[] = [];
-  if (ossie03) {
+  if (isOssie03Version(model.version)) {
     for (const e of entities) {
       out.push(...uniqueKeyWarnings(e.uniqueKeys, `${word} '${e.name}'`));
-      const excluded = new Set(e.excludedFields);
-      for (const f of e.fields) {
-        if (excluded.has(f.name)) continue;
-        const w = ossieSqlWarning(f.sql, true);
-        if (w) out.push(`field '${e.name}.${f.name}': 'sql' ${w}`);
-      }
     }
   }
   out.push(
@@ -2576,18 +2541,12 @@ export function entityAndMetricWarnings(
   const excluded = new Set(model.excludedMetrics);
   for (const m of model.metrics ?? []) {
     if (excluded.has(m.name)) continue;
-    const sqlWarn = ossie03 ? ossieSqlWarning(m.sql, false) : undefined;
-    const soleSql = !!sqlWarn && !m.dialects?.length;
-    const {warning: mw, skipped} = inferMetricEntities(
+    const {warning: mw} = inferMetricEntities(
         m, entityNames, preferred, impliedDialect, messageVersion(model));
-    if (sqlWarn) {
-      out.push(
-          metricSqlWarning(m.name, sqlWarn, soleSql ? skipped : undefined));
-    }
     const w = metricWarning(
         m, {...model, entities}, preferred, impliedDialect, document, outcomes);
     if (w) out.push(w);
-    if (mw && !soleSql) out.push(mw);
+    if (mw) out.push(mw);
   }
   return [...new Set(out)];
 }
@@ -2910,7 +2869,7 @@ function convertDataset(
     warnings.push(...uniqueKeyWarnings(ds.unique_keys, ctxLabel));
   }
   const fields = (ds.fields ?? []).map(
-      f => convertField(f, ds.name, version, dialect, ctxLabel, warnings));
+      f => convertField(f, ds.name, version, dialect, ctxLabel));
   rejectDuplicateNames(fields.map(f => f.name), 'field name', ctxLabel, true);
 
   const entity: Entity = {name: ds.name, dataSource, keys, fields};
@@ -3069,7 +3028,7 @@ export function readFieldExpression(
   }
   const problem = problemOf(result.data);
   if (problem) {
-    const suffix = ossie03 && problem.includes(`'sql' of 'expression': `) ?
+    const suffix = ossie03 && holdsOssieSqlError(problem) ?
         '' :
         `; write the field's SQL`;
     throw new SemanticModelError(`${where}: ${problem}${suffix}`);
@@ -3102,7 +3061,7 @@ export function parseFieldBinding(
 // `entityLabel`.
 function convertField(
     f: FieldDoc, entityName: string, version: FormatVersion, dialect: string,
-    entityLabel: string, warnings?: string[]): Field {
+    entityLabel: string): Field {
   rejectInvalidName('field', f.name, entityLabel, version);
   // `label`, `dimension`, and AI-first annotations are carried structurally on
   // the IR (not folded into `description`) so an emitter can route each to its
@@ -3115,10 +3074,6 @@ function convertField(
   if (f.expression !== undefined) {
     if (!ossie03) rejectVanillaShortFormExpression(f.expression, version, ctx);
     Object.assign(field, fieldExpression(f.expression, dialect, ossie03));
-    if (ossie03) {
-      const w = ossieSqlWarning(field.sql, true);
-      if (w) warnings?.push(`${ctx}: 'sql' ${w}`);
-    }
   }
   // else: an unbound field. It carries meaning (label, description, AI context)
   // but names no physical column. A field is unbound exactly when it has no
@@ -3208,9 +3163,8 @@ function convertMetric(
   if (!ossie03) rejectVanillaShortFormExpression(mt.expression, version, ctx);
   const {sql, dialects, stringForm, picked} =
       convertExpression(mt.expression, dialect, ossie03);
-  const sqlWarn = ossie03 ? ossieSqlWarning(sql, false) : undefined;
   // Infer referenced entities across all dialect entries (and `sql`) of the metric.
-  const {referenced, warning: mw, skipped} = inferMetricEntities(
+  const {referenced, warning: mw} = inferMetricEntities(
       {
         name: mt.name,
         authoredEntity: authored,
@@ -3221,13 +3175,6 @@ function convertMetric(
         dialects,
       },
       entityNames, dialect, impliedDialect, messageFlavor ?? version);
-  // A metric whose only text is a `sql` kcmd cannot read gets one warning,
-  // which carries the inference advice.
-  const soleSql = !!sqlWarn && !dialects?.length;
-  if (sqlWarn) {
-    warnings.push(
-        metricSqlWarning(mt.name, sqlWarn, soleSql ? skipped : undefined));
-  }
   const ew = metricWarning(
       {
         name: mt.name,
@@ -3240,7 +3187,7 @@ function convertMetric(
       {entities, version, messageFlavor, thirdPartyImport}, dialect,
       impliedDialect, document, outcomes);
   if (ew) warnings.push(ew);
-  if (mw && !soleSql) warnings.push(mw);
+  if (mw) warnings.push(mw);
   const metric: Metric = {name: mt.name, stringForm};
   if (sql !== undefined) metric.sql = sql;
   if (dialects !== undefined) metric.dialects = dialects;

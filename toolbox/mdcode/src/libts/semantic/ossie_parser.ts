@@ -17,6 +17,12 @@
 // in its length, apart from the parentheses of POSITION. The parser can read
 // those again for each IN that stands in them outside other parentheses and
 // CASE.
+//
+// Under the 0.3 flag, KCMD_OSSIE_0_3, the parser reads Apache Ossie 0.3.0's
+// `sql`, where one rule of the spec differs from the grammar: a name without
+// quotes follows ANSI SQL naming, so it may hold letters outside ASCII (see
+// regularNameEnd). Everything else reads as the grammar reads it, with or
+// without the flag.
 
 import {ossie03Enabled} from './ir';
 
@@ -103,7 +109,6 @@ export type OssieNode = OssieSpan&(
       readonly star: boolean;
       readonly distinct: boolean;
       readonly args: readonly OssieNode[];
-      readonly nullTreatment?: 'IGNORE' | 'RESPECT';
       readonly withinGroup?: readonly OssieSortItem[];
       readonly filter?: OssieNode;
       readonly over?: OssieWindow;
@@ -127,7 +132,6 @@ export type OssieNode = OssieSpan&(
       readonly kind: 'position';
       readonly substring: OssieNode;
       readonly string: OssieNode;
-      readonly nullTreatment?: 'IGNORE' | 'RESPECT';
     }|{readonly kind: 'parenthesized'; readonly inner: OssieNode}|{
       readonly kind: 'unary';
       readonly op: '+' | '-';
@@ -254,9 +258,12 @@ const THE_END = 'the end of the text';
 /**
  * The tokens of `text`, an OSSIE_SQL_2026 text, without its spaces, and its
  * comments, each in text order, or where a character starts no token. A block
- * comment with no end is a `/` and a `*`, as the grammar reads it.
+ * comment with no end is a `/` and a `*`, as the grammar reads it. With
+ * `unicodeNames`, which the 0.3 flag sets, a regular name follows ANSI SQL
+ * naming (see regularNameEnd), and a keyword is still a word of ASCII letters
+ * in any ASCII letter case.
  */
-export function tokenizeOssie(text: string):
+export function tokenizeOssie(text: string, unicodeNames = ossie03Enabled()):
     {tokens: OssieToken[]; comments: OssieComment[]}|{error: OssieSyntaxError} {
   const tokens: OssieToken[] = [];
   const comments: OssieComment[] = [];
@@ -324,9 +331,14 @@ export function tokenizeOssie(text: string):
       }
       push('number', i, end);
       i = end;
-    } else if (regularNameEnd(text, i) > i) {
-      const end = regularNameEnd(text, i);
-      const upper = text.slice(i, end).toUpperCase();
+    } else if (regularNameEnd(text, i, unicodeNames) > i) {
+      const end = regularNameEnd(text, i, unicodeNames);
+      const word = text.slice(i, end);
+      // A word with a letter outside ASCII is never a keyword, also when its
+      // upper case is one.
+      const upper = unicodeNames && /[^\x00-\x7f]/.test(word) ?
+          '' :
+          word.toUpperCase();
       if (KEYWORDS.has(upper)) push('keyword', i, end, upper);
       else push('name', i, end);
       i = end;
@@ -347,14 +359,32 @@ export function tokenizeOssie(text: string):
 /**
  * The end of the regular identifier, [A-Za-z_][A-Za-z0-9_$]*, that starts at
  * offset `start` of `text`, or `start` when none starts there. Ossie reads
- * such a name without quotes, in any letter case.
+ * such a name without quotes, in any letter case. With `unicode`, the name
+ * follows ANSI SQL naming, as Apache Ossie 0.3.0's spec says names do
+ * (expression_language.md, "Namespacing and Identifier Resolution"): it
+ * starts with a Unicode letter or `_`, and goes on with letters, digits,
+ * combining marks, connector punctuation or the grammar's `$`.
  */
-function regularNameEnd(text: string, start: number): number {
+function regularNameEnd(text: string, start: number, unicode = false): number {
+  if (unicode) {
+    const at = (i: number) =>
+        i < text.length ? String.fromCodePoint(text.codePointAt(i)!) : '';
+    if (!NAME_START.test(at(start))) return start;
+    let end = start + at(start).length;
+    while (NAME_PART.test(at(end))) end += at(end).length;
+    return end;
+  }
   if (!/[A-Za-z_]/.test(text[start] ?? '')) return start;
   let end = start + 1;
   while (/[A-Za-z0-9_$]/.test(text[end] ?? '')) end++;
   return end;
 }
+
+// The characters that start a regular name under ANSI SQL naming, and those
+// that go on with it (see regularNameEnd).
+const NAME_START = /^[\p{Lu}\p{Ll}\p{Lt}\p{Lm}\p{Lo}\p{Nl}_]$/u;
+const NAME_PART =
+    /^[\p{Lu}\p{Ll}\p{Lt}\p{Lm}\p{Lo}\p{Nl}\p{Nd}\p{Mn}\p{Mc}\p{Pc}$]$/u;
 
 /** Token `t`, a name, a quoted name or a keyword, as a name a text writes. */
 function ossieIdentifier(t: OssieToken): OssieIdentifier {
@@ -369,28 +399,28 @@ function ossieIdentifier(t: OssieToken): OssieIdentifier {
 }
 
 // The most trees PARSES keeps, so a long import reads each text once without
-// holding every tree. Separate caches keep flag-off and flag-on parses isolated
-// when tests toggle KCMD_OSSIE_0_3 in one process.
+// holding every tree. PARSES_UNICODE keeps the trees read with unicodeNames,
+// so a process that sets the 0.3 flag and clears it again, as tests do, reads
+// each text in the mode it asks for.
 const MAX_CACHED_PARSES = 65536;
 const PARSES = new Map<string, {tree: OssieNode}|{error: OssieSyntaxError}>();
-const PARSES_0_3 =
+const PARSES_UNICODE =
     new Map<string, {tree: OssieNode}|{error: OssieSyntaxError}>();
 
 /**
  * The tree of `text`, an OSSIE_SQL_2026 text, when the grammar reads all of
  * it as one expression, or else where it stops and what it expects there. A
- * text that holds no token is no expression.
+ * text that holds no token is no expression. `unicodeNames` is as
+ * tokenizeOssie takes it.
  */
-export function parseOssie(
-    text: string, allowNullTreatment = ossie03Enabled()):
+export function parseOssie(text: string, unicodeNames = ossie03Enabled()):
     {tree: OssieNode}|{error: OssieSyntaxError} {
-  const cache = allowNullTreatment ? PARSES_0_3 : PARSES;
+  const cache = unicodeNames ? PARSES_UNICODE : PARSES;
   const cached = cache.get(text);
   if (cached) return cached;
-  const tokens = tokenizeOssie(text);
-  const parsed = 'error' in tokens ?
-      tokens :
-      new OssieParser(text, tokens.tokens, allowNullTreatment).parse();
+  const tokens = tokenizeOssie(text, unicodeNames);
+  const parsed = 'error' in tokens ? tokens :
+                                     new OssieParser(text, tokens.tokens).parse();
   if (cache.size >= MAX_CACHED_PARSES) cache.clear();
   cache.set(text, parsed);
   return parsed;
@@ -598,8 +628,7 @@ class OssieParser {
   private expected: string[] = [];
 
   constructor(
-      private readonly text: string, private readonly tokens: OssieToken[],
-      private readonly allowNullTreatment = false) {
+      private readonly text: string, private readonly tokens: OssieToken[]) {
     this.limit = tokens.length;
   }
 
@@ -812,11 +841,6 @@ class OssieParser {
   }
 
   private unary(): OssieNode {
-    if (this.allowNullTreatment && this.is('NOT')) {
-      const not = this.advance();
-      const operand = this.nested(() => this.unary());
-      return {kind: 'not', operand, start: not.start, end: operand.end};
-    }
     const op = ['+', '-'].find(o => this.is(o)) as '+' | '-' | undefined;
     if (op === undefined) return this.nested(() => this.primary());
     const start = this.advance().start;
@@ -901,36 +925,14 @@ class OssieParser {
     return {kind: 'reference', parts, start, end: this.lastEnd};
   }
 
-  // Reads an IGNORE NULLS or RESPECT NULLS null treatment when enabled.
-  private nullTreatment(): 'IGNORE'|'RESPECT'|undefined {
-    if (!this.allowNullTreatment) return undefined;
-    const t = this.peek();
-    if (t?.type === 'name' && this.is('NULLS', 1)) {
-      const upper = t.written.toUpperCase();
-      if (upper === 'IGNORE' || upper === 'RESPECT') {
-        this.advance();
-        this.advance();
-        return upper;
-      }
-    }
-    return undefined;
-  }
-
   private functionCall(name: OssieIdentifier): OssieNode {
     this.take('(');
     const star = !!this.accept('*', `'*'`);
     const distinct = !star && !!this.accept('DISTINCT', `'DISTINCT'`);
     const args: OssieNode[] = [];
-    let nullTreatment: 'IGNORE'|'RESPECT'|undefined;
-    if (star) {
-      nullTreatment = this.nullTreatment();
-    } else if (distinct || !this.is(')')) {
+    if (distinct || !star && !this.is(')')) {
       args.push(this.expr());
-      if (nullTreatment === undefined) nullTreatment = this.nullTreatment();
-      while (this.accept(',', `','`)) {
-        args.push(this.expr());
-        if (nullTreatment === undefined) nullTreatment = this.nullTreatment();
-      }
+      while (this.accept(',', `','`)) args.push(this.expr());
     }
     this.take(')');
     let withinGroup: OssieSortItem[]|undefined;
@@ -950,12 +952,10 @@ class OssieParser {
       filter = this.expr();
       this.take(')');
     }
-    if (nullTreatment === undefined) nullTreatment = this.nullTreatment();
     const overAt = this.peek()?.start;
     if (this.accept('OVER')) over = this.window(overAt!);
     return {
       kind: 'functionCall', name, star, distinct, args,
-      ...nullTreatment ? {nullTreatment} : {},
       ...withinGroup ? {withinGroup} : {}, ...filter ? {filter} : {},
       ...over ? {over} : {}, start: name.start, end: this.lastEnd,
     };
@@ -1124,7 +1124,7 @@ class OssieParser {
   private positionRead(): OssieNode {
     const keyword = this.advance();
     const save = this.pos;
-    const attempt = (split?: number): Extract<OssieNode, {kind: 'position'}>|undefined => {
+    const attempt = (split?: number): OssieNode|undefined => {
       this.pos = save;
       try {
         this.take('(');
@@ -1154,14 +1154,9 @@ class OssieParser {
       }
     };
     const read = attempt() ??
-        this.ins(save).reverse().reduce<Extract<OssieNode, {kind: 'position'}>|undefined>(
+        this.ins(save).reverse().reduce<OssieNode|undefined>(
             (found, split) => found ?? attempt(split), undefined);
-    if (read && !['WITHIN', 'FILTER', 'OVER'].some(w => this.is(w))) {
-      const nullTreatment = this.nullTreatment();
-      return nullTreatment ?
-          {...read, nullTreatment, end: this.lastEnd} :
-          read;
-    }
+    if (read && !['WITHIN', 'FILTER', 'OVER'].some(w => this.is(w))) return read;
     this.pos = save;
     return this.functionCall(ossieIdentifier(keyword));
   }
@@ -1182,37 +1177,4 @@ class OssieParser {
     return found;
   }
 }
-
-// Ranking and offset window functions, which require an OVER clause in any
-// OSSIE_SQL_2026 expression (field or metric). Matches Apache Ossie's validator
-// (WINDOW_FUNCTIONS) and ossie_translate.ts.
-export const OSSIE_WINDOW_FUNCTIONS: ReadonlySet<string> = new Set([
-  'ROW_NUMBER', 'RANK', 'DENSE_RANK', 'PERCENT_RANK', 'CUME_DIST', 'NTILE',
-  'LAG', 'LEAD', 'FIRST_VALUE', 'LAST_VALUE', 'NTH_VALUE',
-]);
-
-// Aggregate functions forbidden without OVER in a field's `sql`, matching
-// Apache Ossie's validator (validate_field_aggregates / sqlglot exp.AggFunc).
-export const OSSIE_FIELD_AGGREGATES: ReadonlySet<string> = new Set([
-  'SUM', 'COUNT', 'AVG', 'MIN', 'MAX', 'STDDEV', 'STDDEV_POP', 'STDDEV_SAMP',
-  'STDEV', 'VARIANCE', 'VARIANCE_POP', 'VARIANCE_SAMP', 'VAR_POP', 'VAR_SAMP',
-  'AI_AGG', 'AI_SUMMARIZE_AGG', 'ANY_VALUE', 'APPROXIMATE_JACCARD_INDEX',
-  'APPROXIMATE_SIMILARITY', 'APPROX_COUNT_DISTINCT', 'APPROX_DISTINCT',
-  'APPROX_PERCENTILE', 'APPROX_PERCENTILE_ACCUMULATE',
-  'APPROX_PERCENTILE_COMBINE', 'APPROX_QUANTILE', 'APPROX_QUANTILES',
-  'APPROX_TOP_K', 'APPROX_TOP_K_ACCUMULATE', 'APPROX_TOP_K_COMBINE',
-  'APPROX_TOP_SUM', 'ARG_MAX', 'ARG_MIN', 'ARGMAX', 'ARGMIN', 'ARRAY_AGG',
-  'ARRAYAGG', 'ARRAY_CONCAT_AGG', 'ARRAY_UNION_AGG', 'ARRAY_UNIQUE_AGG',
-  'BITMAP_CONSTRUCT_AGG', 'BITMAP_OR_AGG', 'BIT_AND', 'BIT_OR', 'BIT_XOR',
-  'BITWISE_AND_AGG', 'BITWISE_OR_AGG', 'BITWISE_XOR_AGG', 'BOOL_AND', 'BOOL_OR',
-  'BOOLAND_AGG', 'BOOLOR_AGG', 'BOOLXOR_AGG', 'CORR', 'COUNT_IF', 'COUNTIF',
-  'COVAR_POP', 'COVAR_SAMP', 'EVERY', 'FIRST', 'GROUP_CONCAT', 'GROUPING',
-  'GROUPING_ID', 'HASH_AGG', 'HLL', 'JSON_ARRAY_AGG', 'JSON_ARRAYAGG',
-  'JSON_OBJECT_AGG', 'JSON_OBJECTAGG', 'JSONB_OBJECT_AGG', 'KURTOSIS', 'LAST',
-  'LISTAGG', 'LOGICAL_AND', 'LOGICAL_OR', 'MAX_BY', 'MEDIAN', 'MIN_BY',
-  'MINHASH', 'MINHASH_COMBINE', 'MODE', 'OBJECT_AGG', 'PERCENTILE_CONT',
-  'PERCENTILE_DISC', 'QUANTILE', 'REGR_AVGX', 'REGR_AVGY', 'REGR_COUNT',
-  'REGR_INTERCEPT', 'REGR_R2', 'REGR_SLOPE', 'REGR_SXX', 'REGR_SXY', 'REGR_SYY',
-  'REGR_VALX', 'REGR_VALY', 'SKEWNESS', 'STRING_AGG',
-]);
 

@@ -1,5 +1,6 @@
 // Tests for 0.3.0 deployment-scoped missing-text checks, sameBinding whole-
-// binding comparison, duplicate load-warning suppression, --no-deployment /
+// binding comparison, duplicate load-warning suppression, the refusal of a
+// `sql` kcmd's Ossie parser cannot read on push and import, --no-deployment /
 // --deployment using all declared deployments, and `kcmd profiles`.
 
 import {afterEach, beforeEach, describe, expect, mock, spyOn, test} from 'bun:test';
@@ -197,54 +198,61 @@ describe('0.3.0 deployment-scoped missing-text checks', () => {
   });
 
   const BQ_X = 'nonportable_dialects: [{dialect: BIGQUERY, expression: c_x}]';
-  const UNREAD = "'sql' uses SQL syntax that kcmd's Ossie parser cannot read yet; checks that need a parse tree will skip it";
   const withMetric = (model: string, metric: string) => `${model}metrics:\n  - ${metric}\n`;
   const SAFE_CAST_COUNT = "'COUNT(SAFE_CAST(Customer.key AS INT64))'";
+  // The refusal of a 0.3.0 `sql` kcmd's Ossie parser cannot read, which stops where `position` says.
+  const notOssie = (position: string) =>
+      `'sql' is not OSSIE_SQL_2026 (${position}); write engine-specific SQL in a ` +
+      `'nonportable_dialects' entry, such as BIGQUERY`;
+  const FIELD_REFUSAL = notOssie(`line 1, column 15: expected an operator, ',' or ')', found 'AS'`);
+  const METRIC_REFUSAL = notOssie(`line 1, column 30: expected an operator, ',' or ')', found 'AS'`);
+  const MODEL_LOAD = "Error: Model document 'catalog/EntryGroups/commerce_eg/commerce.yaml': Semantic model load error:";
 
-  // Each catalog-only push, and the one warning it gives for the field or metric whose sql kcmd cannot read.
-  const unreadRows: Array<[string, Record<string, string>, string, string[]]> = [
-    ['a field with an unreadable sql and a BIGQUERY entry',
+  // Each catalog-only push of a `sql` kcmd's Ossie parser cannot read, and the one error that refuses it.
+  const refusedRows: Array<[string, Record<string, string>, string]> = [
+    ['a field with SAFE_CAST in sql and a BIGQUERY entry',
      {'commerce.yaml': modelYaml(`{sql: 'SAFE_CAST(c_x AS INT64)', ${BQ_X}}`)},
-     'Customer.x', [`Warning: [commerce] field 'Customer.x': ${UNREAD}`]],
-    ['a metric with an unreadable sql and a BIGQUERY entry',
+     `${MODEL_LOAD} field 'Customer.x': ${FIELD_REFUSAL}`],
+    ['a metric with SAFE_CAST in sql and a BIGQUERY entry',
      {'commerce.yaml': withMetric(
          modelYaml(`{${BQ_X}}`),
          `{name: m, expression: {sql: ${SAFE_CAST_COUNT}, ` +
          "nonportable_dialects: [{dialect: BIGQUERY, expression: 'COUNT(Customer.key)'}]}}")},
-     "metric 'm'", [`Warning: [commerce] metric 'm': ${UNREAD}`]],
-    // The warning keeps the entity inference advice. The second line is the missing BigQuery text.
-    ['a metric whose only text is an unreadable sql',
+     `${MODEL_LOAD} metric 'm': ${METRIC_REFUSAL}`],
+    ['a metric whose only text is a sql with SAFE_CAST',
      {'commerce.yaml': withMetric(modelYaml(`{${BQ_X}}`), `{name: m, expression: {sql: ${SAFE_CAST_COUNT}}}`)},
-     "metric 'm'", [
-       `Warning: [commerce] metric 'm': ${UNREAD}, and entity inference was skipped (set 'entity' on the ` +
-       `metric, or double-quote a reserved qualifier in upper case, such as "ORDER".amount)`,
-       "Warning: [commerce] metric 'm': no 'BIGQUERY' or 'ANSI_SQL' dialect, so a BIGQUERY table cannot run " +
-       "its 'sql' expression; give it one",
-     ]],
-    ['a profile that restates the field with an unreadable sql',
+     `${MODEL_LOAD} metric 'm': ${METRIC_REFUSAL}`],
+    ['a profile file that restates the field with SAFE_CAST in sql',
      {
        'commerce.yaml': modelYaml(`{${BQ_X}}`),
        'commerce.profile.prod.yaml': profileYaml(
-           "{sql: 'SAFE_CAST(c_y AS INT64)', nonportable_dialects: [{dialect: BIGQUERY, expression: c_y}]}"),
+           "{sql: 'SAFE_CAST(c_x AS INT64)', nonportable_dialects: [{dialect: BIGQUERY, expression: c_y}]}"),
      },
-     'Customer.x', [`Warning: profile 'prod': [commerce] field 'Customer.x': ${UNREAD}`]],
-    ['a model file and a profile with the same unreadable sql',
+     `Error: [commerce.profile.prod.yaml] profile 'prod': entity 'Customer': field 'x': ${FIELD_REFUSAL}`],
+    ['a model file and a profile file with the same SAFE_CAST sql',
      {
        'commerce.yaml': modelYaml(`{sql: 'SAFE_CAST(c_x AS INT64)', ${BQ_X}}`),
        'commerce.profile.prod.yaml': profileYaml(
            "{sql: 'SAFE_CAST(c_x AS INT64)', nonportable_dialects: [{dialect: BIGQUERY, expression: c_y}]}"),
      },
-     'Customer.x', [`Warning: [commerce] field 'Customer.x': ${UNREAD}`]],
+     `${MODEL_LOAD} field 'Customer.x': ${FIELD_REFUSAL}`],
   ];
-  for (const [name, files, item, expected] of unreadRows) {
-    test(`catalog-only push gives one unreadable-sql warning for ${name}`, async () => {
+  for (const [name, files, expected] of refusedRows) {
+    test(`catalog-only push refuses ${name}`, async () => {
       writeScope(dir, {noModel: true, files});
       const res = await runPush({}, {validateOnly: true});
-      expect(res.code).toBe(0);
-      expect(res.errors).toEqual([]);
-      expect(res.warnings.filter(w => w.includes(item))).toEqual(expected);
+      expect(res.code).toBe(1);
+      expect(res.errors).toEqual([expected]);
+      expect(res.warnings.join('\n')).not.toContain('cannot read');
     });
   }
+
+  test('import refuses a 0.3.0 field whose sql uses SAFE_CAST', async () => {
+    const imp = await importSemanticModelYaml(
+        modelYaml(`{sql: 'SAFE_CAST(c_x AS INT64)', ${BQ_X}}`), {flavor: 'google', strict: true});
+    expect(imp.ok).toBe(false);
+    expect(imp.errors).toEqual([`Semantic model load error: field 'Customer.x': ${FIELD_REFUSAL}`]);
+  });
 
   test('a named profile warns about a sql-only metric unless a deployment uses it', async () => {
     const files = (deployments: Array<{name: string; target: string; profile?: string}>) => ({

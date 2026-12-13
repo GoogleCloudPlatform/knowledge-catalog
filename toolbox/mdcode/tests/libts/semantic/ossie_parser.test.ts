@@ -9,6 +9,7 @@ import {join} from 'node:path';
 import {MAX_DEPTH, OssieFrameBound, OssieNode, ossieNodes, OssieSortItem, OssieWindow, parseOssie, tokenizeOssie} from '../../../src/libts/semantic/ossie_parser';
 import {columnReferences, withoutQualifier} from '../../../src/libts/semantic/sql_expr_utils';
 import {holdsNoSql, loadedSqlEngine, loadSqlEngine, soleColumn, sqlExpressionTree, sqlTokens, withoutComments} from '../../../src/libts/semantic/sql_parser';
+import {withOssie03} from '../ossie03';
 
 // The texts of a block, one per line.
 const lines = (block: string) => block.split('\n').filter(l => l.trim());
@@ -307,11 +308,16 @@ describe('parseOssie', () => {
     ['a.b(c)', `line 1, column 4: expected an operator or the end of the text, found '('`],
     ['x NOT y', `line 1, column 3: expected an operator or the end of the text, found 'NOT'`],
     ['a = b = c', `line 1, column 7: expected an operator or the end of the text, found '='`],
-    ['é', `line 1, column 1: expected a token, found 'é'`],
     ['a\u00a0+ b', `line 1, column 2: expected a token, found '\u00a0'`],
     ['a /* open', `line 1, column 4: expected an expression, found '*'`],
   ])('refuses %p: %s', (text, expected) => {
     expect(refusal(text)).toBe(expected);
+  });
+
+  // The 0.3 flag reads a name as the spec's ANSI SQL naming does, so the
+  // grammar's ASCII names hold with the flag off.
+  test('refuses a letter outside ASCII in a name with the 0.3 flag off', () => {
+    expect(withOssie03('0', () => refusal('é'))).toBe(`line 1, column 1: expected a token, found 'é'`);
   });
 
   // The message, after its line and column, for a text that nests more than

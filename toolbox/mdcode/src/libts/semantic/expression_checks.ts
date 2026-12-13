@@ -7,7 +7,7 @@ import {declaredConceptFields, declaredFieldNames, EntityFieldNames, resolveInhe
 import {boundDeclaration, DialectLoad, expressionSources, fieldsOnTables, firstEntityPerDatabase, noTextFor, possibleDialects, sourcesDialect, textsFor, textsOrSql} from './resolve_profiles';
 import {columnsForSource, columnsWithoutDialect, entitiesReached, entryQuotedMatch, fieldsNamed, fieldsReadOn, holdsSubquery, measureEntities, selfReferenceMessage} from './sql_expr_utils';
 import {hashStartsComment} from './sql_identifiers';
-import {SqlColumn} from './sql_parser';
+import {holdsOssieSqlError, SqlColumn} from './sql_parser';
 
 // A field of an entity, or a metric.
 export type ExpressionItem = {entity: string; field: string}|{metric: string};
@@ -156,19 +156,14 @@ export function expressionProblems(
     const r = columnsWithoutDialect(text, candidates);
     return {columns: r?.columns, skipped: !!r?.skipped};
   };
-  // A 0.3.0 `sql` kcmd cannot read already has the load's warning, so only
-  // the dialect entries count here. A dialect entry kcmd cannot read still
-  // gets its own warning.
-  const ossie03 = isOssie03Version(model.version);
   const addUnreadableWarning =
       (what: string, total: number, unread: string[]) => {
-        const named = ossie03 ? unread.filter(d => d !== OSSIE_SQL) : unread;
         // A caller that looked up no table's dialect and did not set
         // readWithoutDialect reads no ANSI_SQL text when every table needs
         // the lookup, so it warns about none.
         const unreadDialects = impliedDialect === null ?
-            named.filter(d => d !== 'ANSI_SQL') :
-            named;
+            unread.filter(d => d !== 'ANSI_SQL') :
+            unread;
         if (!unreadDialects.length) return;
         if (unreadDialects.length === total) {
           warnings.push(
@@ -530,7 +525,7 @@ function fieldNoSqlProblems(
     for (const f of e.fields ?? []) {
       const problem = noSqlProblemOf(f, e.name, form, true);
       if (problem) {
-        const suffix = problem.includes(`'sql' of 'expression': `) ?
+        const suffix = holdsOssieSqlError(problem) ?
             '.' :
             `; write the field's SQL, or remove 'expression' to leave the ` +
                 `field unbound.`;
@@ -556,7 +551,7 @@ function fieldNoSqlProblems(
     for (const f of rel.association?.fields ?? []) {
       const problem = noSqlProblemOf(f, rel.name, form, true);
       if (problem) {
-        const suffix = problem.includes(`'sql' of 'expression': `) ?
+        const suffix = holdsOssieSqlError(problem) ?
             '.' :
             `; write the field's SQL.`;
         errors.push({problem:
@@ -731,7 +726,7 @@ function metricNoSqlError(
   const problem = noSqlProblemOf(
       metric, undefined, expressionFormFor(model.version), false);
   if (!problem) return undefined;
-  return problem.includes(`'sql' of 'expression': `) ?
+  return holdsOssieSqlError(problem) ?
       `${where}: ${problem}.` :
       `${where}: ${problem}; write the metric's SQL.`;
 }

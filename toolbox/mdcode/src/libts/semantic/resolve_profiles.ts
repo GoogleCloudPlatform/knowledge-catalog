@@ -275,7 +275,7 @@ export function pruneUnavailable(
           columns: read,
           quotedMatch: entryQuotedMatch(clone.version, textDialect),
         });
-      } else if (!loadWarnsUnread(clone, textDialect)) {
+      } else {
         unread++;
       }
     }
@@ -2051,9 +2051,7 @@ export function validateProfileCompleteness(
             columnReferences(
                 text, written === 'ANSI_SQL' && dialect ? dialect : written);
         if (!columns) {
-          if (!loadWarnsUnread(baseModel, written)) {
-            unreadable.add(fieldLabel(pe.name, pf.name));
-          }
+          unreadable.add(fieldLabel(pe.name, pf.name));
           continue;
         }
         const quotedMatch = entryQuotedMatch(baseModel.version, written);
@@ -2366,7 +2364,7 @@ export function validateProfileCompleteness(
                     {...c, qualifier: m.entity} :
                     c),
           });
-        } else if (!loadWarnsUnread(baseModel, text.dialect)) {
+        } else {
           unreadable.add(metricLabel(m.name));
           noteUnread(metricLabel(m.name), m, text);
         }
@@ -2736,10 +2734,8 @@ function fieldDependencies(
     }
     const columns = columnReferences(text.text, text.dialect);
     if (!columns) {
-      if (!loadWarnsUnread(model, text.dialect)) {
-        unreadable.add(fieldLabel(name, field));
-        onUnread?.(fieldLabel(name, field), bound.field, text);
-      }
+      unreadable.add(fieldLabel(name, field));
+      onUnread?.(fieldLabel(name, field), bound.field, text);
       continue;
     }
     for (const dep of fieldsReadOn(columns, name, fields, quotedMatch)) {
@@ -2747,15 +2743,6 @@ function fieldDependencies(
     }
   }
   return [...deps];
-}
-
-// Whether the load of `model` already warned about a text in `dialect` that
-// kcmd cannot read: a 0.3.0 `sql`, which a load or applyProfile warns about
-// once, so the checks that read it give no second warning. A dialect entry
-// kcmd cannot read gets their warning.
-function loadWarnsUnread(
-    model: Pick<SemanticModel, 'version'>, dialect: string): boolean {
-  return dialect === OSSIE_SQL && isOssie03Version(model.version);
 }
 
 // Whether a primary key and unique keys state a key. An empty unique key

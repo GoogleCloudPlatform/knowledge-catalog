@@ -1,12 +1,15 @@
-// Tests for 0.3.0 OSSIE_SQL_2026 validation (IGNORE/RESPECT NULLS,
-// validateOssieSql, unsupported-construct warnings vs malformed syntax errors)
-// and 0.3.0 key uniqueness / non-empty rules on model files and profiles.
+// Tests for 0.3.0 OSSIE_SQL_2026 validation (validateOssieSql, with kcmd's
+// Ossie parser as the only reader of a 0.3.0 `sql`, the spec's rules on
+// names, METRIC, AGG, window functions and aggregates, and the refusal on
+// every load path) and 0.3.0 key uniqueness / non-empty rules on model files
+// and profiles.
 
 import {beforeAll, describe, expect, test} from 'bun:test';
 
 import {expressionProblems} from '../../../src/libts/semantic/expression_checks';
+import {ProfileSpec} from '../../../src/libts/semantic/ir';
 import {loadModels} from '../../../src/libts/semantic/loader';
-import {parseOssie} from '../../../src/libts/semantic/ossie_parser';
+import {parseOssie, tokenizeOssie} from '../../../src/libts/semantic/ossie_parser';
 import {ossieToBigQuery} from '../../../src/libts/semantic/ossie_translate';
 import {applyProfile, loadProfileFile, validateProfileCompleteness} from '../../../src/libts/semantic/resolve_profiles';
 import {loadSqlEngine, validateOssieSql} from '../../../src/libts/semantic/sql_parser';
@@ -32,29 +35,39 @@ function modelWith(fields: object[], metrics: object[] = [], extra: Record<strin
   });
 }
 
-describe('0.3.0 IGNORE NULLS / RESPECT NULLS in ossie_parser', () => {
-  test('parses inside args, after star, on POSITION, and postfix after FILTER/WITHIN GROUP before OVER', () => {
-    for (const [sql, expected] of [
-      ['FIRST_VALUE(x IGNORE NULLS)', 'IGNORE'],
-      ['LAG(x, 1 RESPECT NULLS)', 'RESPECT'],
-      ['LAG(x IGNORE NULLS, 1) OVER (ORDER BY y)', 'IGNORE'],
-      ['COUNT(* IGNORE NULLS)', 'IGNORE'],
-      ['ARRAY_AGG(x IGNORE NULLS)', 'IGNORE'],
-      ['FIRST_VALUE(x) IGNORE NULLS OVER (ORDER BY y)', 'IGNORE'],
-      ['LAST_VALUE(x) RESPECT NULLS OVER (PARTITION BY a ORDER BY y)', 'RESPECT'],
-      ['FIRST_VALUE(x) FILTER (WHERE y > 0) IGNORE NULLS OVER (ORDER BY z)', 'IGNORE'],
-      ['PERCENTILE_CONT(0.5) WITHIN GROUP (ORDER BY x) IGNORE NULLS', 'IGNORE'],
-      ['POSITION(a IN b) IGNORE NULLS', 'IGNORE'],
-    ] as const) {
-      const res = parseOssie(sql);
-      expect('tree' in res).toBe(true);
-      if ('tree' in res && (res.tree.kind === 'functionCall' || res.tree.kind === 'position')) {
-        expect(res.tree.nullTreatment).toBe(expected);
-      }
+// The refusal of a 0.3.0 `sql` kcmd's Ossie parser cannot read, which stops
+// where `position` says.
+const notOssie = (position: string) =>
+    `'sql' is not OSSIE_SQL_2026 (${position}); write engine-specific SQL in a ` +
+    `'nonportable_dialects' entry, such as BIGQUERY`;
+
+// The refusal of a 0.3.0 `sql` with a name of more than 128 characters, which
+// starts with `start`, its first 20 characters.
+const longName = (start: string) =>
+    `'sql' names '${start}...', which is longer than 128 characters; ` +
+    `OSSIE_SQL_2026 names take at most 128`;
+
+const SAFE_CAST_AT_13 = notOssie(`line 1, column 13: expected an operator, ',' or ')', found 'AS'`);
+
+describe('0.3.0 sql is read as Ossie\'s grammar reads it', () => {
+  // Null treatment is in neither the spec, the grammar nor Ossie's fixtures.
+  test('refuses IGNORE NULLS and RESPECT NULLS wherever they stand', () => {
+    for (const sql of [
+      'FIRST_VALUE(x IGNORE NULLS)',
+      'LAG(x, 1 RESPECT NULLS)',
+      'LAG(x IGNORE NULLS, 1) OVER (ORDER BY y)',
+      'COUNT(* IGNORE NULLS)',
+      'ARRAY_AGG(x IGNORE NULLS)',
+      'FIRST_VALUE(x) IGNORE NULLS OVER (ORDER BY y)',
+      'LAST_VALUE(x) RESPECT NULLS OVER (PARTITION BY a ORDER BY y)',
+      'FIRST_VALUE(x) FILTER (WHERE y > 0) IGNORE NULLS OVER (ORDER BY z)',
+      'PERCENTILE_CONT(0.5) WITHIN GROUP (ORDER BY x) IGNORE NULLS',
+      'POSITION(a IN b) IGNORE NULLS',
+    ]) {
+      expect('error' in parseOssie(sql)).toBe(true);
+      const v = validateOssieSql(sql, {isField: false});
+      expect('error' in v && v.error).toStartWith(`'sql' is not OSSIE_SQL_2026 (line 1, column `);
     }
-    // Apache Ossie rejects IGNORE NULLS before FILTER or WITHIN GROUP.
-    expect('error' in parseOssie('FIRST_VALUE(x) IGNORE NULLS FILTER (WHERE y > 0) OVER (ORDER BY z)')).toBe(true);
-    expect('error' in parseOssie('PERCENTILE_CONT(0.5) IGNORE NULLS WITHIN GROUP (ORDER BY x) OVER ()')).toBe(true);
   });
 
   test('keeps ignore and respect usable as column and function names', () => {
@@ -63,14 +76,29 @@ describe('0.3.0 IGNORE NULLS / RESPECT NULLS in ossie_parser', () => {
     expect('tree' in parseOssie('respect(a, b)')).toBe(true);
   });
 
-  test('refuses zero-arg null treatment, duplicate null treatment, and flag-off syntax', () => {
-    expect('error' in parseOssie('COUNT(IGNORE NULLS)')).toBe(true);
-    expect('error' in parseOssie('FIRST_VALUE(x IGNORE NULLS) RESPECT NULLS')).toBe(true);
-    expect(withOssie03('0', () => 'error' in parseOssie('FIRST_VALUE(x IGNORE NULLS)'))).toBe(true);
-    expect(withOssie03('0', () => 'error' in parseOssie('FIRST_VALUE(x) IGNORE NULLS OVER (ORDER BY y)'))).toBe(true);
+  // The operands of a comparison, and of + - * / and %, are value expressions.
+  test('refuses NOT as an operand of a comparison or an arithmetic operator', () => {
+    for (const [sql, column] of [
+      ['x = NOT y', 5], ['x = NOT NOT y', 5], ['a * NOT b + c', 5], ['- NOT 1', 3],
+      ['range IN ( NOT amount )', 12],
+    ] as const) {
+      expect(validateOssieSql(sql, {isField: true})).toEqual({
+        error: notOssie(`line 1, column ${column}: expected an expression, found 'NOT'`),
+      });
+    }
+    expect('ok' in validateOssieSql('NOT x = y', {isField: true})).toBe(true);
   });
 
-  test('ossieToBigQuery refuses IGNORE/RESPECT NULLS instead of silently dropping it', () => {
+  test('reads a text the same way with the 0.3 flag on and off, apart from names', () => {
+    for (const sql of [
+      'FIRST_VALUE(x IGNORE NULLS) OVER (ORDER BY y)', 'x = NOT y', 'a * NOT b + c',
+      'SUM(x) OVER (ORDER BY y)', "first_name || ' ' || last_name",
+    ]) {
+      expect(withOssie03('1', () => parseOssie(sql))).toEqual(withOssie03('0', () => parseOssie(sql)));
+    }
+  });
+
+  test('ossieToBigQuery refuses null treatment, which the parser does not read', () => {
     for (const sql of [
       'FIRST_VALUE(x IGNORE NULLS) OVER (ORDER BY y)',
       'FIRST_VALUE(x) RESPECT NULLS OVER (ORDER BY y)',
@@ -79,6 +107,51 @@ describe('0.3.0 IGNORE NULLS / RESPECT NULLS in ossie_parser', () => {
     ]) {
       expect('error' in ossieToBigQuery(sql)).toBe(true);
     }
+  });
+});
+
+describe('0.3.0 sql names follow ANSI SQL naming', () => {
+  const NAME_128 = 'a'.repeat(128);
+  const NAME_129 = 'b'.repeat(129);
+
+  test('reads a name without quotes that holds letters outside ASCII', () => {
+    for (const sql of ['número + 1', 'café_total', 'a٣', 'SUM(número) OVER ()', 'orders.número', '"número"']) {
+      expect(validateOssieSql(sql, {isField: true})).toMatchObject({ok: true});
+    }
+    expect(parseOssie('número + 1')).toMatchObject({
+      tree: {kind: 'additive', left: {kind: 'reference', parts: [{name: 'número', quoted: false}]}},
+    });
+  });
+
+  test('refuses a character that starts no name, and never reads a non-ASCII word as a keyword', () => {
+    expect(validateOssieSql('٣a', {isField: true})).toEqual({error: notOssie(`line 1, column 1: expected a token, found '٣'`)});
+    expect(validateOssieSql('x € 1', {isField: true})).toEqual({error: notOssie(`line 1, column 3: expected a token, found '€'`)});
+    // The upper case of `ın` (dotless i) is IN, but it is a name.
+    const read = tokenizeOssie('ın IN (x)');
+    expect('tokens' in read && read.tokens.map(t => `${t.type}:${t.value}`)).toEqual([
+      'name:ın', 'keyword:IN', 'symbol:(', 'name:x', 'symbol:)',
+    ]);
+  });
+
+  test('takes a name of 128 characters and refuses one of 129, quoted or not', () => {
+    expect(validateOssieSql(NAME_128, {isField: true})).toMatchObject({ok: true});
+    expect(validateOssieSql(`"${'q'.repeat(127)}"""`, {isField: true})).toMatchObject({ok: true});
+    for (const sql of [NAME_129, `"${NAME_129}"`, `t.${NAME_129} + 1`, `${NAME_129}(x)`, `CAST(x AS ${NAME_129})`]) {
+      expect(validateOssieSql(sql, {isField: true})).toEqual({error: longName('b'.repeat(20))});
+    }
+    expect(() => loadModels(modelWith([{name: 'n', expression: {sql: `${NAME_129} + 1`}}])))
+        .toThrow(`field 'orders.n': ${longName('b'.repeat(20))}`);
+  });
+
+  test('flag off: a name with letters outside ASCII is refused as before', () => {
+    withOssie03('0', () => {
+      expect(parseOssie('número + 1')).toEqual({
+        error: {offset: 1, message: `line 1, column 2: expected a token, found 'ú'`},
+      });
+      expect('error' in tokenizeOssie('café_total')).toBe(true);
+    });
+    // Each mode keeps its own trees.
+    expect('tree' in parseOssie('número + 1')).toBe(true);
   });
 });
 
@@ -94,8 +167,7 @@ describe('0.3.0 validateOssieSql and loader integration', () => {
       'EXTRACT(YEAR FROM created_at)',
       'SUM(amount) OVER (PARTITION BY customer_id ORDER BY created_at ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW)',
       'ROW_NUMBER() OVER (PARTITION BY customer_id ORDER BY created_at)',
-      'FIRST_VALUE(amount IGNORE NULLS) OVER (ORDER BY created_at)',
-      'LAST_VALUE(amount) RESPECT NULLS OVER (ORDER BY created_at)',
+      'FIRST_VALUE(amount) OVER (ORDER BY created_at)',
       'x BETWEEN 1 AND 10',
       "name LIKE 'A%'",
       'x IS DISTINCT FROM y',
@@ -117,6 +189,19 @@ describe('0.3.0 validateOssieSql and loader integration', () => {
     }
   });
 
+  // The spec lists `str1 || str2`. INTERVAL is no keyword of the grammar, so
+  // `interval` is a name.
+  test('accepts ||, a column named interval, and CAST to a listed type', () => {
+    const sqls = ["first_name || ' ' || last_name", 'interval * 2', 'interval + 1', 'x + INTERVAL - 1', 'CAST(id AS INTEGER) + 1'];
+    for (const sql of sqls) {
+      for (const isField of [true, false]) {
+        expect(validateOssieSql(sql, {isField})).toMatchObject({ok: true});
+      }
+    }
+    const loaded = loadModels(modelWith(sqls.map((sql, i) => ({name: `f${i}`, expression: {sql}}))));
+    expect(loaded.models[0].entities[0].fields.map(f => f.sql)).toEqual(['o_id', ...sqls]);
+  });
+
   test('refuses METRIC() in any case in both fields and metrics', () => {
     for (const sql of ['METRIC(m)', 'metric(m)', '"METRIC"(m)', 'COALESCE(METRIC(m), 0)']) {
       const vf = validateOssieSql(sql, {isField: true});
@@ -126,8 +211,11 @@ describe('0.3.0 validateOssieSql and loader integration', () => {
     }
     const nestedMetric = validateOssieSql('SUM(METRIC(m))', {isField: false});
     expect('error' in nestedMetric && nestedMetric.error.includes('METRIC')).toBe(true);
-    expect(() => loadModels(modelWith([], [{name: 'bad', expression: {sql: 'METRIC(m)'}}]))).toThrow('METRIC');
-    expect(() => loadModels(modelWith([], [{name: 'bad', expression: {sql: 'ROW_NUMBER()'}}]))).toThrow('OVER');
+    expect(() => loadModels(modelWith([], [{name: 'bad', expression: {sql: 'METRIC(m)'}}]))).toThrow(
+        "metric 'bad': 'sql' of 'expression': METRIC is reserved for metric definition and cannot be called; " +
+        'remove the METRIC wrapper');
+    expect(() => loadModels(modelWith([], [{name: 'bad', expression: {sql: 'ROW_NUMBER()'}}]))).toThrow(
+        "metric 'bad': 'sql' of 'expression': ROW_NUMBER is a window function and requires an OVER clause");
     expect(() => loadProfileFile(
         `name: prod\nentities:\n  - name: orders\n    source: ${BQ_TABLE}\n    fields: [{name: f, expression: {sql: "SUM(x)"}}]\n`,
         'prod')).toThrow('aggregate function SUM');
@@ -160,17 +248,40 @@ describe('0.3.0 validateOssieSql and loader integration', () => {
     expect('ok' in validateOssieSql('SUM(x) OVER (PARTITION BY y)', {isField: true})).toBe(true);
     expect('ok' in validateOssieSql('AGG(orders.rev)', {isField: false})).toBe(true);
     expect('ok' in validateOssieSql('interval', {isField: true})).toBe(true);
-    expect('error' in validateOssieSql('interval + 1', {isField: true})).toBe(true);
-    expect(withOssie03('0', () => 'ok' in validateOssieSql('FIRST_VALUE(x IGNORE NULLS) OVER (ORDER BY y)', {isField: true}))).toBe(true);
   });
 
-  test('warns on valid SQL outside ossie_parser and refuses malformed or forbidden SQL', () => {
+  // Each text kcmd's Ossie parser cannot read, with where it stops and what
+  // the grammar expects there.
+  const refusals: Array<[string, string]> = [
+    ["SUM(amount) OVER (ORDER BY ts RANGE BETWEEN INTERVAL '7' DAY PRECEDING AND CURRENT ROW)",
+     `line 1, column 54: expected an operator or 'PRECEDING' or 'FOLLOWING', found ''7''`],
+    ['COUNT(DISTINCT *)', `line 1, column 16: expected an expression, found '*'`],
+    ['SAFE.METRIC(x)', `line 1, column 12: expected an operator or the end of the text, found '('`],
+    ['x.ROW_NUMBER() OVER ()', `line 1, column 13: expected an operator or the end of the text, found '('`],
+    ['x = NOT', `line 1, column 5: expected an expression, found 'NOT'`],
+    ['x = NOT y', `line 1, column 5: expected an expression, found 'NOT'`],
+    ['x IN 1', `line 1, column 6: expected '(', found '1'`],
+    ['CAST(x AS INTERVAL DAY)', `line 1, column 20: expected ')', found 'DAY'`],
+    ['SAFE_CAST(x AS INT64)', `line 1, column 13: expected an operator, ',' or ')', found 'AS'`],
+    ['(SELECT MAX(x) FROM t)', `line 1, column 9: expected an operator or ')', found 'MAX'`],
+    ['x IS JSON', `line 1, column 6: expected 'NOT', 'NULL' or 'DISTINCT', found 'JSON'`],
+    ['FIRST_VALUE(x IGNORE NULLS) OVER (ORDER BY y)',
+     `line 1, column 15: expected an operator, ',' or ')', found 'IGNORE'`],
+  ];
+  for (const [sql, position] of refusals) {
+    test(`refuses ${sql} with the parser's position and the nonportable_dialects advice`, () => {
+      for (const isField of [true, false]) {
+        expect(validateOssieSql(sql, {isField})).toEqual({error: notOssie(position)});
+      }
+    });
+  }
+
+  test('refuses every text the parser cannot read, with no warning in its place', () => {
     for (const sql of [
       'x IN (SELECT 1)',
       'EXISTS (SELECT 1)',
       '(SELECT 1)',
       'x = ANY (SELECT 1)',
-      'SAFE_CAST(x AS INT64)',
       'SAFE_CAST(escape AS INT64)',
       'escape & 1',
       'escape IS TRUE',
@@ -186,7 +297,6 @@ describe('0.3.0 validateOssieSql and loader integration', () => {
       "x SIMILAR TO 'a'",
       "name NOT SIMILAR TO 'a%'",
       "name RLIKE '^a'",
-      "name NOT RLIKE '^a'",
       "name REGEXP '^a'",
       '1 DIV 2',
       'a & b',
@@ -201,94 +311,33 @@ describe('0.3.0 validateOssieSql and loader integration', () => {
       'a = b IS NULL',
       'x IN (a = 1, b = 2)',
       'o_id;',
-      'o_id;;',
       'CURRENT_TIMESTAMP(6)',
       'x BETWEEN SYMMETRIC 1 AND 10',
       'STRUCT(1 AS a, 2 AS b)',
       'NET.HOST(url)',
       'x <=> y',
       "x -> 'a'",
-      "x ->> 'a'",
       'EXTRACT(WEEK(MONDAY) FROM ts)',
-      'FIRST_VALUE(x) FILTER (WHERE y IS TRUE) IGNORE NULLS OVER (ORDER BY z)',
-      'FIRST_VALUE(x) FILTER (WHERE y & 1 = 0) IGNORE NULLS OVER (ORDER BY z)',
-      'POSITION(a IN b) IGNORE NULLS OVER ()',
-      '(SELECT SUM(y) FROM t)',
-      '(SELECT 1 FROM t WHERE SUM(y) > 0)',
       '-- leading\nSAFE_CAST(x AS INT64)',
-      '/* ok */ (a & b)',
-      "COALESCE(SAFE_CAST(a AS STRING), 'without')",
-      "TRIM(LEADING ' ' FROM without)",
-      '(SAFE_CAST(x AS INT64) + without)',
-      'COALESCE(a & b, "without")',
-      '(WITH time AS (SELECT 1) SELECT 1 FROM time)',
-    ]) {
-      const v = validateOssieSql(sql, {isField: true});
-      expect('warning' in v).toBe(true);
-    }
-    expect('ok' in validateOssieSql('x = NOT y', {isField: true})).toBe(true);
-    // Unary NOT does not swallow lower-precedence '+' or '=' (F9a).
-    const mulNot = parseOssie('a * NOT b + c', true);
-    expect('tree' in mulNot && mulNot.tree.kind === 'additive').toBe(true);
-    for (const sql of [
       "STRING_AGG(orders.id, ',' ORDER BY orders.id)",
       'ARRAY_AGG(orders.id ORDER BY orders.id)',
       'COUNT(ALL orders.id)',
       'COUNT(t.*)',
-    ]) {
-      expect('warning' in validateOssieSql(sql, {isField: false})).toBe(true);
-    }
-
-    for (const bad of [
       'SUM(', 'a + * b', 'SELECT x FROM t', 'a; b', '((a)',
-      'x IS TRUE AND ', '(SELECT 1 +)', '(SELECT 1) +', '(SELECT 1) a b',
-      '(SELECT * FROM)', '(SELECT * FROM t)', '1 DIV +', '1 & +', '~+',
-      '1 << +', "x ~ 'a'", "a ~* 'b'", "a !~ 'b'", "a !~* 'b'", "TRIM(LEADING ' ' FROM )",
-      'OVERLAY(a PLACING b FROM )', 'SAFE_CAST(x, y AS INT64)',
-      'CAST(x AS TIMESTAMP WITH)', 'CAST(x AS TIMESTAMP WITHOUT)',
-      'CAST(x AS TIMESTAMP WITH TIME)', 'CAST(x AS TIMESTAMP WITHOUT "ZONE")',
-      'CAST(x AS STRUCT<a TIMESTAMP WITH>)', 'CAST(x AS TIMESTAMP WITH ZONE)',
-      'CAST(x AS INT PRECISION)',
-      'FIRST_VALUE(x) "IGNORE" NULLS OVER ()', 'FIRST_VALUE(x) IGNORE "NULLS" OVER ()',
-      '(x) IGNORE NULLS OVER ()', 'NOT (x) IGNORE NULLS OVER ()',
-      '(x) FILTER (WHERE y > 0) OVER ()',
-      'NOT (x) FILTER (WHERE y > 0) IGNORE NULLS OVER ()',
-      '(x) WITHIN GROUP (ORDER BY y) OVER ()',
-      'CASE WHEN (x) IGNORE NULLS OVER () THEN 1 END',
-      'FIRST_VALUE(x) IGNORE NULLS FILTER (WHERE y > 0) OVER (ORDER BY z)',
-      'PERCENTILE_CONT(0.5) IGNORE NULLS WITHIN GROUP (ORDER BY x) OVER ()',
-      'DISTINCT x', 'x, y',
-      'SAFE_CAST(x AS INT64) +', 'x IS TRUE AND METRIC(m)',
-      'METRIC(m) + (a & b)', 'x IN (SELECT 1) AND SUM(y)',
-      '(SELECT 1) + AGG(x)', 'a & b + ROW_NUMBER()',
-      '(SELECT INTERVAL x DAY)', 'x::INT', 'a[1]', "{'a': 1}",
-      "x LIKE 'a%' ESCAPE '\\\\'", "x ILIKE 'a%' ESCAPE '!'",
-      "x SIMILAR TO 'a%' ESCAPE '!'", 'x IN ()', 'COUNT(DISTINCT)',
-      '*', 't.*', '@p', ':p', '?', "X'1F'", "E'abc'", "r'abc'", 'x MOD 2',
-      '`col`', 'ALL x', "(a & b) /* unclosed",
-      'CASE WHEN x > 0 THEN 1 ELSE 2 END MOD 2',
-      "CASE WHEN x > 0 THEN 'a' ELSE 'b' END ~ 'a'",
-      'SUM(x) OVER (PARTITION BY METRIC(m) ORDER BY a & b)',
-      'SUM(x) OVER (ORDER BY ROW_NUMBER() GROUPS 1 PRECEDING)',
-      'SUM(x) OVER (PARTITION BY SUM(y) ORDER BY z GROUPS 1 PRECEDING)',
-      '(SELECT 1 FROM t WHERE METRIC(m) > 0)',
-      '(SELECT 1 FROM t GROUP BY a HAVING METRIC(m) > 0)',
-      '(SELECT 1 FROM t1 JOIN t2 ON METRIC(m) = t2.id)',
-      '(SELECT 1 FROM t QUALIFY ROW_NUMBER() = 1)',
-      '(SELECT 1 FROM t ORDER BY METRIC(m))',
-      '(WITH cte AS (SELECT METRIC(m) FROM t) SELECT 1 FROM cte)',
-      'JSON_OBJECTAGG(k VALUE v)', "LISTAGG(x, ',')", 'JSON_ARRAYAGG(x)',
-      'BIT_AND(x)', 'BIT_AND(x) + (a & b)', 'EVERY(x)',
-      'x + INTERVAL - 1', "DATE '2026-01-01' + INTERVAL + 1",
-      '('.repeat(260) + 'x' + ')'.repeat(260),
+      'x::INT', 'a[1]', "{'a': 1}", "x LIKE 'a%' ESCAPE '!'", 'x IN ()', 'COUNT(DISTINCT)',
+      '*', 't.*', '@p', ':p', '?', "X'1F'", "E'abc'", 'x MOD 2', '`col`', 'ALL x',
+      "x + INTERVAL '1' DAY", "DATE '2026-01-01' + INTERVAL '1' DAY",
     ]) {
-      const v = validateOssieSql(bad, {isField: true});
-      expect('error' in v).toBe(true);
+      for (const isField of [true, false]) {
+        const v = validateOssieSql(sql, {isField});
+        expect('error' in v && v.error).toStartWith(`'sql' is not OSSIE_SQL_2026 (line `);
+        expect(v).not.toHaveProperty('warning');
+      }
     }
-    expect('error' in validateOssieSql('STRING_AGG(x ORDER BY METRIC(m))', {isField: false})).toBe(true);
-    expect('error' in validateOssieSql('METRIC(m)')).toBe(true);
-    const bitErr = validateOssieSql('BIT_AND(x) + (a & b)', {isField: true});
-    expect('error' in bitErr && bitErr.error.includes('BIT_AND')).toBe(true);
+    // A text nested deeper than the parser reads keeps the parser's message.
+    expect(validateOssieSql('('.repeat(260) + 'x' + ')'.repeat(260), {isField: true})).toEqual({
+      error: `'sql' of 'expression': line 1, column 251: expected at most 250 levels of nesting, found a deeper expression`,
+    });
   });
 
   test('in-memory noSqlProblemOf does not duplicate inherited sql errors or append garbled advice', () => {
@@ -299,6 +348,7 @@ describe('0.3.0 validateOssieSql and loader integration', () => {
         fields: [
           {name: 'id', sql: 'id', dialects: [{dialect: 'BIGQUERY', expression: 'id'}], expression: 'id'},
           {name: 'bad', sql: 'SUM(x)'},
+          {name: 'unread', sql: 'SAFE_CAST(x AS INT64)'},
         ],
       },
       {
@@ -306,67 +356,80 @@ describe('0.3.0 validateOssieSql and loader integration', () => {
         fields: [{name: 'id', sql: 'id', dialects: [{dialect: 'BIGQUERY', expression: 'id'}], expression: 'id'}],
       },
     ];
-    base.metrics = [{name: 'm', entity: 'Base', sql: 'METRIC(x)'}];
+    base.metrics = [{name: 'm', entity: 'Base', sql: 'METRIC(x)'}, {name: 'm2', entity: 'Base', sql: 'COUNT(DISTINCT *)'}];
     base.relationships = [{
       name: 'r', source: {entity: 'Base', columns: ['id']}, destination: {entity: 'Child', columns: ['id']},
       association: {dataSource: 'p.d.r', keys: ['id'], sourceColumns: ['id'], destinationColumns: ['id'], fields: [{name: 'edge_bad', sql: 'SUM(x)'}]},
     }];
     const probs = expressionProblems(base, 'retail.yaml').map(p => p.problem);
+    const warnings: string[] = [];
+    expressionProblems(base, 'retail.yaml', false, warnings);
     const badProbs = probs.filter(p => p.includes('aggregate function SUM'));
     expect(badProbs).toHaveLength(2);
     expect(badProbs.every(p => !p.includes('inherits field') && !p.includes("write the field's SQL"))).toBe(true);
     const metricProbs = probs.filter(p => p.includes('METRIC'));
     expect(metricProbs).toHaveLength(1);
     expect(metricProbs[0]).not.toContain("write the metric's SQL");
+    // A sql the parser cannot read is refused once, with its own advice.
+    expect(probs.filter(p => p.includes("'sql' is not OSSIE_SQL_2026"))).toEqual([
+      `field 'Base.unread' in model 'retail' (retail.yaml): ${SAFE_CAST_AT_13}.`,
+      `metric 'm2' in model 'retail' (retail.yaml): ${notOssie(`line 1, column 16: expected an expression, found '*'`)}.`,
+    ]);
+    // Beside the refusal, the checks that read the text warn as main does for
+    // any text kcmd cannot read.
+    expect(warnings.filter(w => w.includes('could not read'))).toEqual([
+      `field 'Base.unread' in model 'retail' (retail.yaml): kcmd could not read its SQL, ` +
+      'so the fields it reads were not checked.',
+      `metric 'm2' in model 'retail' (retail.yaml): kcmd could not read its SQL, ` +
+      'so the fields it reads were not checked.',
+    ]);
   });
 
-  test('loader enforces sql errors and updates sql warnings on profile override', () => {
-    expect(() => loadModels(modelWith([{name: 'bad', expression: {sql: 'SUM(x)'}}])))
-        .toThrow('aggregate function');
-    expect(() => loadModels(modelWith([{name: 'bad', expression: {sql: 'a + * b'}}])))
-        .toThrow("field 'orders.bad'");
-
-    const warned = loadModels(modelWith([{name: 'sub', expression: {sql: 'x IN (SELECT 1)'}}]));
-    expect(warned.warnings.some(w => w.includes("field 'orders.sub': 'sql'"))).toBe(true);
-
-    // Profile overriding the field with clean SQL clears the unsupported-construct warning.
-    const cleanProfile = loadProfileFile(
-        `name: prod\nentities:\n  - name: orders\n    source: ${BQ_TABLE}\n    fields:\n      - {name: sub, expression: {sql: o_sub}}\n`,
-        'prod');
-    const cleanWarnings: string[] = [];
-    applyProfile(warned.models[0], cleanProfile, {warnings: cleanWarnings});
-    expect(cleanWarnings.some(w => w.includes("field 'orders.sub': 'sql'"))).toBe(false);
-
-    // Profile introducing an unsupported construct adds the warning.
-    const base = loadModels(modelWith([{name: 'sub', expression: {sql: 'o_sub'}}]));
-    const subProfile = loadProfileFile(
-        `name: prod\nentities:\n  - name: orders\n    source: ${BQ_TABLE}\n    fields:\n      - {name: sub, expression: {sql: "x IN (SELECT 1)"}}\n`,
-        'prod');
-    const addedWarnings: string[] = [];
-    applyProfile(base.models[0], subProfile, {warnings: addedWarnings});
-    expect(addedWarnings.some(w => w.includes("field 'orders.sub': 'sql'"))).toBe(true);
-
-    // A metric whose sole sql uses an unsupported construct gets one warning about it, which keeps the
-    // entity inference advice.
-    const soleMetric = loadModels(modelWith([], [
-      {name: 'rev', expression: {sql: 'SUM(x IN (SELECT 1))'}},
-    ]));
-    expect(soleMetric.warnings.filter(w => w.includes("metric 'rev'") && !w.includes("no 'BIGQUERY'"))).toEqual([
-      "metric 'rev': 'sql' uses SQL syntax that kcmd's Ossie parser cannot read yet; checks that need a parse " +
-      'tree will skip it, and entity inference was skipped (set \'entity\' on the metric, or double-quote a ' +
-      'reserved qualifier in upper case, such as "ORDER".amount)',
+  test('refuses a sql the parser cannot read on every load path, with its place in the model', () => {
+    // A model file's field and metric.
+    expect(() => loadModels(modelWith([{name: 'bad', expression: {sql: 'SAFE_CAST(x AS INT64)'}}])))
+        .toThrow(`field 'orders.bad': ${SAFE_CAST_AT_13}`);
+    expect(() => loadModels(modelWith([], [{name: 'rev', expression: {sql: 'SUM(x IN (SELECT 1))'}}])))
+        .toThrow(`metric 'rev': ${notOssie(`line 1, column 18: expected an operator, ',' or ')', found '1'`)}`);
+    // A profile file.
+    const profileText = `name: prod\nentities:\n  - name: orders\n    source: ${BQ_TABLE}\n` +
+        `    primary_key: [id]\n    fields:\n      - {name: id, expression: {sql: "SAFE_CAST(x AS INT64)"}}\n`;
+    expect(() => loadProfileFile(profileText, 'prod'))
+        .toThrow(`profile 'prod': entity 'orders': field 'id': ${SAFE_CAST_AT_13}`);
+    // A GOOGLE-block profile of a vanilla model.
+    const vanilla = JSON.stringify({
+      version: '0.3.0.dev0',
+      name: 'retail',
+      datasets: [{name: 'orders', source: BQ_TABLE, primary_key: ['id'], fields: [{name: 'id', expression: {sql: 'o_id'}}]}],
+      custom_extensions: [{vendor_name: 'GOOGLE', data: JSON.stringify({
+        profiles: [{name: 'prod', entities: [{
+          name: 'orders', source: BQ_TABLE, fields: [{name: 'id', expression: {sql: 'SAFE_CAST(x AS INT64)'}}],
+        }]}],
+      })}],
+    });
+    expect(() => loadModels(vanilla))
+        .toThrow(`model 'retail': profile 'prod': entity 'orders': field 'id': ${SAFE_CAST_AT_13}`);
+    // A profile built in memory, and one applied over the model file.
+    const base = loadModels(modelWith([{name: 'sub', expression: {sql: 'o_sub'}}])).models[0];
+    const inMemory: ProfileSpec = {
+      name: 'prod',
+      entities: [{
+        name: 'orders', source: BQ_TABLE, primaryKey: ['id'],
+        fields: [
+          {name: 'id', sql: 'p_id', dialects: [{dialect: 'BIGQUERY', expression: 'p_id'}]},
+          {name: 'sub', sql: 'SAFE_CAST(x AS INT64)'},
+        ],
+      }],
+      relationships: [],
+    };
+    const profileWarnings: string[] = [];
+    expect(validateProfileCompleteness(base, inMemory, profileWarnings))
+        .toEqual([`profile 'prod': entity 'orders': field 'sub': ${SAFE_CAST_AT_13}`]);
+    expect(profileWarnings).toEqual([
+      "profile 'prod': kcmd could not read the SQL of field 'orders.sub', so the fields it reads were not checked",
     ]);
-    expect(soleMetric.warnings.some(w => w.includes('could not be parsed'))).toBe(false);
-
-    // When a second dialect entry exists beside unreadable sql, parse advice names "ORDER".amount.
-    const mixedMetric = loadModels(modelWith([], [{
-      name: 'rev',
-      expression: {
-        sql: 'SUM(x IN (SELECT 1))',
-        nonportable_dialects: [{dialect: 'BIGQUERY', expression: 'COUNT(*)'}],
-      },
-    }]));
-    expect(mixedMetric.warnings.some(w => w.includes('"ORDER".amount'))).toBe(true);
+    expect(() => applyProfile(base, inMemory))
+        .toThrow(`profile 'prod': entity 'orders': field 'sub': ${SAFE_CAST_AT_13}`);
   });
 });
 
