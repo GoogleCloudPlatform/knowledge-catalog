@@ -149,8 +149,8 @@
       "type": "string",
       "minLength": 1,
       "pattern": "^[A-Za-z][A-Za-z0-9_]*$",
-      "description": "An entity, metric or relationship name. A letter, then letters, digits or underscores, up to 500 characters.",
-      "maxLength": 500
+      "description": "An entity, metric or relationship name. A letter, then letters, digits or underscores, up to 128 characters, the identifier limit of Apache Ossie's expression language.",
+      "maxLength": 128
     },
     "ModelName": {
       "type": "string",
@@ -1143,8 +1143,8 @@
     },
     "FieldName": {
       "type": "string",
-      "pattern": "^[A-Za-z_][A-Za-z0-9_]{0,299}$",
-      "description": "A field name. A BigQuery column name: a letter or underscore, then letters, digits or underscores, up to 300 characters."
+      "pattern": "^[A-Za-z_][A-Za-z0-9_]{0,127}$",
+      "description": "A field name. A letter or underscore, then letters, digits or underscores, up to 128 characters, the identifier limit of Apache Ossie's expression language."
     },
     "ProfileDocument": {
       "type": "object",

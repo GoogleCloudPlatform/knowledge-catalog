@@ -974,6 +974,19 @@ const GOOGLE_0_3_MODEL_CASES: Case[] = [
   ['an entity-scoped metric name with a hyphen', retail(m => { entityMetric(m).name = 'total-amount'; }),
     false],
 
+  // Names take at most 128 characters, the identifier limit of Ossie's
+  // expression language. Model and deployment names keep 500.
+  ...([
+    ['field', (m: any, name: string) => { amount(m).name = name; }],
+    ['entity', (m: any, name: string) => { PARTS.entity(m).name = name; }],
+    ['relationship', (m: any, name: string) => { PARTS.relationship(m).name = name; }],
+    ['model metric', (m: any, name: string) => { PARTS['model metric'](m).name = name; }],
+    ['entity-scoped metric', (m: any, name: string) => { entityMetric(m).name = name; }],
+    ['model', (m: any, name: string) => { m.name = name; }],
+  ] as const).flatMap(([kind, rename]) => [128, 129, 500, 501].map((n): Case => [
+    `${kind} name of ${n} characters`, retail(m => { rename(m, nameOf(n)); }),
+    kind === 'model' ? n <= 500 : n <= 128])),
+
   // Cardinality, display_name and extended_metadata.
   ['cardinality manyToOne', retail(m => { m.relationships[0].cardinality = 'manyToOne'; }), false],
   ['display_name on an entity', retail(m => { PARTS.entity(m).display_name = 'Orders'; }), false],
@@ -1033,4 +1046,11 @@ describeSchemaOnly('the 0.3.0.dev0/google schema on profile files',
     ['nonportable_extensions on an entity', retailProfile(p => {
       p.entities[0].nonportable_extensions = ext();
     }), false],
+    // A profile's names take at most 128 characters, as the model file's do.
+    ...([
+      ['a field name', (p: any, name: string) => { p.entities[0].fields[0].name = name; }],
+      ['an entity name', (p: any, name: string) => { p.entities[0].name = name; }],
+      ['a fields_exclude entry', (p: any, name: string) => { p.entities[0].fields_exclude = [name]; }],
+    ] as const).flatMap(([what, rename]) => [128, 129].map((n): Case => [
+      `${what} of ${n} characters`, retailProfile(p => { rename(p, nameOf(n)); }), n === 128])),
   ]);
