@@ -863,18 +863,115 @@ function nonJsonFix(value: unknown): string {
                              'write it as a JSON value with no tag';
 }
 
+// The data of an extension block as written in a YAML document: its node in
+// `document`, parsed from `text`.
+export interface WrittenData {
+  node: unknown;
+  document: yaml.Document;
+  text: string;
+}
+
+// The data of each extension block a 0.3.0 load reads from text, as the load
+// holds it, with the data as written. fromDocument and blockProfilesOf note
+// it, and rejectBlockData reads it, so the number check of
+// extensionDataProblems sees the text of each number.
+const WRITTEN_DATA = new WeakMap<object, WrittenData>();
+
+// The value a number is written with, as decimalValue gives it, from `source`,
+// the text of a YAML number scalar, read with a tag of `format`, as the yaml
+// package's int and float tags give it: 'HEX', 'OCT' and 'BIN' for an integer
+// in base 16, 8 and 2, 'TIME' for a YAML 1.1 base-60 number such as 1:30.5,
+// and none for a decimal. YAML 1.1 allows `_` between digits. Undefined for a
+// text of another form.
+function writtenValue(source: string, format: string|undefined):
+    string|undefined {
+  const negative = source.startsWith('-');
+  const body = source.replace(/^[-+]/, '').replace(/_/g, '');
+  const radix: Record<string, string> = {HEX: '0x', OCT: '0o', BIN: '0b'};
+  try {
+    if (format !== undefined && format in radix) {
+      // A YAML 1.1 octal integer starts with 0 and YAML 1.2's with 0o.
+      const digits = format === 'OCT' ? body.replace(/^0o?/, '') :
+                                        body.slice(2);
+      return decimal(
+          negative, BigInt(`${radix[format]}${digits || '0'}`).toString(), 0);
+    }
+    if (format === 'TIME') {
+      const parts = body.split(':');
+      const [whole, fraction = ''] = parts.pop()!.split('.');
+      let n = 0n;
+      for (const part of [...parts, whole]) n = n * 60n + BigInt(part || '0');
+      return decimal(negative, `${n}${fraction}`, -fraction.length);
+    }
+  } catch {
+    return undefined;
+  }
+  return decimalValue(`${negative ? '-' : ''}${body}`);
+}
+
+// The value of `text`, a decimal number with an optional sign, fraction and
+// exponent, as decimal writes it. Undefined when `text` is not one.
+function decimalValue(text: string): string|undefined {
+  const m = /^([-+]?)(\d*)(?:\.(\d*))?(?:[eE]([-+]?\d+))?$/.exec(text);
+  if (!m || !(m[2] || m[3])) return undefined;
+  const fraction = m[3] ?? '';
+  return decimal(
+      m[1] === '-', `${m[2]}${fraction}`, Number(m[4] ?? 0) - fraction.length);
+}
+
+// The number `digits`, a string of decimal digits, times ten to the power
+// `exponent`, negated when `negative`, written one way for each value: a
+// sign, the digits with no zero at either end, `e` and the exponent, and 0 for
+// zero of either sign.
+function decimal(negative: boolean, digits: string, exponent: number): string {
+  let start = 0;
+  let end = digits.length;
+  while (start < end && digits[start] === '0') start++;
+  if (start === end) return '0';
+  while (digits[end - 1] === '0') end--;
+  return `${negative ? '-' : ''}${digits.slice(start, end)}e${
+      exponent + digits.length - end}`;
+}
+
+// The text of `node`, the YAML number scalar `value` is read from in
+// `written`, when the value it writes is not the value of `value`, the double
+// kcmd stores, as the shortest text that reads as `value` (String(value))
+// writes it. Text written over lines reads on one line. Undefined when the
+// values are the same, and when `node` is not the scalar of `value`.
+function unstoredNumber(
+    written: WrittenData, node: unknown, value: number): string|undefined {
+  const scalar = resolved(written.document, node);
+  if (!yaml.isScalar(scalar) || !Object.is(scalar.value, value) ||
+      typeof scalar.source !== 'string') {
+    return undefined;
+  }
+  const exact = writtenValue(scalar.source, scalar.format);
+  if (exact === undefined || exact === decimalValue(String(value))) {
+    return undefined;
+  }
+  const range = scalar.range;
+  return range ?
+      written.text.slice(range[0], range[1]).trim().replace(/\s*\n\s*/g, ' ') :
+      scalar.source;
+}
+
 // What kcmd refuses in the data of an extension block of a 0.3.0 model, one
 // entry per value: what the value is and where in the data it sits
 // (`problem`), and how to fix it (`fix`). A value must be a string, a finite
 // number, true, false, null, a list or a plain mapping. kcmd refuses
-// non-finite numbers (such as YAML `.inf` and `.nan`), whole numbers past
-// 2^53 - 1 (floats such as 1.0e+20 included), `__proto__` keys at any depth,
-// and non-JSON YAML 1.1 kinds (see nonJsonKind). nonStringBlockKey refuses a
-// key that is not a string.
-export function extensionDataProblems(data: Record<string, unknown>):
+// non-finite numbers (such as YAML `.inf` and `.nan`), `__proto__` keys at
+// any depth, and non-JSON YAML 1.1 kinds (see nonJsonKind). With `written`,
+// the data as written, it also refuses a number whose written value is not
+// the value of the double kcmd stores (see unstoredNumber), such as
+// 12345678901234567890 or 0.1000000000000000055511151231257827. Data with no
+// text keeps each double as it is. nonStringBlockKey refuses a key that is not
+// a string.
+export function extensionDataProblems(
+    data: Record<string, unknown>, written?: WrittenData):
     Array<{problem: string; fix: string}> {
   const problems: Array<{problem: string; fix: string}> = [];
-  const walk = (value: unknown, path: PropertyKey[]) => {
+  // `node` is the node `value` is read from in `written`, when known.
+  const walk = (value: unknown, path: PropertyKey[], node: unknown) => {
     const at = dataPathText(path);
     if (value === null || typeof value === 'string' ||
         typeof value === 'boolean') {
@@ -886,16 +983,20 @@ export function extensionDataProblems(data: Record<string, unknown>):
             `cannot hold`,
         fix: 'quote it with no tag to keep it as text',
       });
-    } else if (Number.isInteger(value) && !Number.isSafeInteger(value)) {
-      problems.push({
-        problem: `holds a whole number past 2^53 - 1 at '${at}', and kcmd ` +
-            `refuses every such number, floats such as 1.0e+20 included`,
-        fix: 'quote it with no tag to keep its digits',
-      });
     } else if (typeof value === 'number') {
-      return;
+      const text = written && unstoredNumber(written, node, value);
+      if (text !== undefined) {
+        problems.push({
+          problem: `holds the number ${text} at '${at}', which kcmd cannot ` +
+              `store exactly`,
+          fix: 'quote it to keep its digits',
+        });
+      }
     } else if (Array.isArray(value)) {
-      value.forEach((v, i) => walk(v, [...path, i]));
+      const list = written && resolved(written.document, node);
+      value.forEach((v, i) => {
+        walk(v, [...path, i], yaml.isSeq(list) ? list.items[i] : undefined);
+      });
     } else if (isPlainRecord(value)) {
       if (Object.hasOwn(value, '__proto__')) {
         problems.push({
@@ -905,7 +1006,8 @@ export function extensionDataProblems(data: Record<string, unknown>):
         });
       }
       for (const [k, v] of Object.entries(value)) {
-        if (k !== '__proto__') walk(v, [...path, k]);
+        if (k === '__proto__') continue;
+        walk(v, [...path, k], written && nodeAt(written.document, node, k));
       }
     } else {
       problems.push({
@@ -915,7 +1017,7 @@ export function extensionDataProblems(data: Record<string, unknown>):
       });
     }
   };
-  walk(data, []);
+  walk(data, [], written?.node);
   return problems;
 }
 
@@ -1642,7 +1744,8 @@ export const GOOGLE_VENDOR = 'GOOGLE';
 // A copy of `v` for a 0.3.0 document that structuredClone cannot copy, because
 // YAML 1.1 parsed a value as a Symbol. Plain objects and arrays are copied, and
 // each own key, `__proto__` included, is kept through defineProperty. Any other
-// object, such as a Symbol's holder, is shared with `v`.
+// object, such as a Symbol's holder, is shared with `v`. The load refuses the
+// Symbol once the models are converted (see symbolValueProblem).
 function cloneWithSymbols(
     v: unknown, seen = new Map<object, unknown>()): unknown {
   if (typeof v !== 'object' || v === null) return v;
@@ -1832,7 +1935,8 @@ function rejectGoogleBlock(
 
 // Rejects the first value extensionDataProblems refuses in the data of a block
 // among `exts`, the extension blocks of the object `ctx` in a 0.3.0 model of
-// `version`. A 0.2.0.dev0 block's data is JSON text, which is not walked.
+// `version`, with the data as written when the load noted it (see
+// WRITTEN_DATA). A 0.2.0.dev0 block's data is JSON text, which is not walked.
 // `indices` gives each block's 0-based position in the object's full block list
 // when `exts` was filtered.
 function rejectBlockData(
@@ -1840,7 +1944,7 @@ function rejectBlockData(
     ctx: string, indices?: readonly number[]): void {
   (exts ?? []).forEach(({data}, i) => {
     if (typeof data === 'string') return;
-    const [found] = extensionDataProblems(data);
+    const [found] = extensionDataProblems(data, WRITTEN_DATA.get(data));
     if (found) {
       throw new SemanticModelError(
           `Semantic model load error: ${ctx}: 'data' of entry ${
@@ -2122,13 +2226,14 @@ function listedProfiles(e: Record<string, unknown>, mapping: boolean):
  * a mapping.
  */
 export function googleBlockProfiles(text: string): ProfileSpec[] {
+  const parsed = yaml.parseDocument(text, YAML_OPTIONS);
   let doc: unknown;
   try {
-    doc = documentValue(text);
+    doc = documentValue(text, parsed);
   } catch (err: any) {
     return googleBlockProfilesPastYamlError(text, yamlErrorMessage(err, text));
   }
-  return blockProfilesOf(doc);
+  return blockProfilesOf(doc, undefined, {document: parsed, text});
 }
 
 // Whether the model in a document of version `version` keeps its profiles in
@@ -2141,9 +2246,13 @@ export function keepsBlockProfiles(version: unknown): version is FormatVersion {
 
 // The profiles in the GOOGLE blocks of the model in the parsed document `doc`,
 // read as googleBlockProfiles reads text that parses. When `unreadable` is
-// set, a GOOGLE block whose profiles cannot be read throws it.
+// set, a GOOGLE block whose profiles cannot be read throws it. `source` is the
+// YAML document `doc` was parsed from and its text, when they are known, so a
+// 0.3.0 model's profiles are checked with their text as a load checks them
+// (see WRITTEN_DATA).
 function blockProfilesOf(
-    doc: unknown, unreadable?: SemanticModelError): ProfileSpec[] {
+    doc: unknown, unreadable?: SemanticModelError,
+    source?: {document: yaml.Document; text: string}): ProfileSpec[] {
   if (!isRecord(doc)) return [];
   const {version} = doc;
   if (!keepsBlockProfiles(version)) return [];
@@ -2170,6 +2279,15 @@ function blockProfilesOf(
           typeof e.data === 'string' && setsAProfilesKeyTwice(e.data) ?
           e.data :
           listed.data;
+      if (root && source && isRecord(data)) {
+        const {document, text} = source;
+        const blockNodes = nodeItems(
+            document,
+            nodeAt(document, resolved(document, document.contents),
+                   'nonportable_extensions'));
+        const node = nodeAt(document, blockNodes[i], 'data');
+        WRITTEN_DATA.set(data, {node, document, text});
+      }
       blocks.push({vendor_name: GOOGLE_VENDOR, data});
       indices.push(i);
     } else if (listed === 'unread' && ext.success && !root) {
@@ -2483,7 +2601,7 @@ export function loadModels(text: string, opts: LoadOptions = {}): LoadResult {
         `Semantic model load error: could not parse input: ${
             yamlErrorMessage(err, text)}`);
   }
-  const loaded = fromDocument(doc, opts);
+  const loaded = fromDocument(doc, opts, {document: parsed, text});
   // Checked once the rest of the load accepts the document, so each other
   // problem gets its own message first, and only when it holds a block.
   if (isRecord(doc) && typeof doc.version === 'string' &&
@@ -2511,6 +2629,88 @@ function holdsBlocks(doc: Record<string, unknown>): boolean {
   ].some(o => isRecord(o) && Object.hasOwn(o, 'nonportable_extensions'));
 }
 
+// The node of the value of the string key `key` in the mapping `n` of
+// `document`, as the document's value reads it (see mappingPairs). Undefined
+// when `n` is not a mapping or has no such key.
+function nodeAt(document: yaml.Document, n: unknown, key: string): unknown {
+  return mappingPairs(document, n)
+      .find(p => yaml.isScalar(p.key) && p.key.value === key)
+      ?.value;
+}
+
+// The items of the list `n` of `document`, each read through an alias (see
+// resolved). Empty when `n` is not a list.
+function nodeItems(document: yaml.Document, n: unknown): unknown[] {
+  n = resolved(document, n);
+  return yaml.isSeq(n) ? n.items.map(item => resolved(document, item)) : [];
+}
+
+// An object that lists extension blocks, as blockOwners gives it.
+interface BlockOwner {
+  label: string;
+  node: unknown;
+  place: Array<string|number>;
+}
+
+// The objects that list extension blocks in the model at the root of the
+// 0.3.0 document `document`: the model, each entity and each of its fields,
+// each relationship and each metric, in that order. Each comes with its node,
+// what a message calls it (`word` is what a message calls an entity), and its
+// place in the model as the schema reads it, where the entities are under
+// `datasets`.
+function blockOwners(document: yaml.Document, word: string): BlockOwner[] {
+  const name = (n: unknown) => {
+    const v = nodeAt(document, n, 'name');
+    return yaml.isScalar(v) ? String(v.value) : '';
+  };
+  const model = resolved(document, document.contents);
+  const owners: BlockOwner[] =
+      [{label: `model '${name(model)}'`, node: model, place: []}];
+  const datasets = nodeAt(document, model, 'datasets') ??
+      nodeAt(document, model, 'entities');
+  for (const [i, ds] of nodeItems(document, datasets).entries()) {
+    const dsName = name(ds);
+    owners.push(
+        {label: `${word} '${dsName}'`, node: ds, place: ['datasets', i]});
+    for (const [j, f] of nodeItems(document, nodeAt(document, ds, 'fields'))
+             .entries()) {
+      owners.push({
+        label: `field '${dsName}.${name(f)}'`,
+        node: f,
+        place: ['datasets', i, 'fields', j],
+      });
+    }
+  }
+  for (const [list, noun] of [['relationships', 'relationship'],
+                              ['metrics', 'metric']]) {
+    for (const [i, n] of nodeItems(document, nodeAt(document, model, list))
+             .entries()) {
+      owners.push({label: `${noun} '${name(n)}'`, node: n, place: [list, i]});
+    }
+  }
+  return owners;
+}
+
+// Notes in WRITTEN_DATA the data of each extension block of `m`, the model at
+// the root of the 0.3.0 document `document`, parsed from `text`, as the schema
+// reads it, with that data as written.
+function noteWrittenData(
+    m: unknown, document: yaml.Document, text: string): void {
+  for (const {node, place} of blockOwners(document, '')) {
+    let owner: any = m;
+    for (const k of place) owner = owner?.[k];
+    const blocks = isRecord(owner) ? owner.nonportable_extensions : undefined;
+    if (!Array.isArray(blocks)) continue;
+    nodeItems(document, nodeAt(document, node, 'nonportable_extensions'))
+        .forEach((block, i) => {
+          const data = isRecord(blocks[i]) ? blocks[i].data : undefined;
+          if (!isRecord(data)) return;
+          WRITTEN_DATA.set(
+              data, {node: nodeAt(document, block, 'data'), document, text});
+        });
+  }
+}
+
 // The first key in the data of an extension block of the model at the root of
 // `document`, parsed from `text`, that is not a string, as a problem naming
 // its object. Undefined when there is none. YAML reads a key such as `1`,
@@ -2521,32 +2721,6 @@ function holdsBlocks(doc: Record<string, unknown>): boolean {
 // an entity.
 function nonStringBlockKey(
     document: yaml.Document, text: string, word: string): string|undefined {
-  // The value of `key` in the mapping `n`, as the document's value reads it.
-  const get = (n: unknown, key: string): unknown =>
-      mappingPairs(document, n)
-          .find(p => yaml.isScalar(p.key) && p.key.value === key)
-          ?.value;
-  const items = (n: unknown): unknown[] =>
-      yaml.isSeq(n) ? n.items.map(item => resolved(document, item)) : [];
-  const name = (n: unknown) => {
-    const v = get(n, 'name');
-    return yaml.isScalar(v) ? String(v.value) : '';
-  };
-  const model = resolved(document, document.contents);
-  const owners: Array<[string, unknown]> = [[`model '${name(model)}'`, model]];
-  for (const ds of items(get(model, 'datasets') ?? get(model, 'entities'))) {
-    const dsName = name(ds);
-    owners.push([`${word} '${dsName}'`, ds]);
-    for (const f of items(get(ds, 'fields'))) {
-      owners.push([`field '${dsName}.${name(f)}'`, f]);
-    }
-  }
-  for (const [list, noun] of [['relationships', 'relationship'],
-                              ['metrics', 'metric']]) {
-    for (const n of items(get(model, list))) {
-      owners.push([`${noun} '${name(n)}'`, n]);
-    }
-  }
   // Explicit `?` block-mapping keys in yaml v2 can report a range that starts
   // after the first pair's key, so widen the span to cover direct children.
   const nodeSpan = (node: unknown): [number, number]|undefined => {
@@ -2588,10 +2762,11 @@ function nonStringBlockKey(
     }
     return undefined;
   };
-  for (const [label, owner] of owners) {
-    const blocks = items(get(owner, 'nonportable_extensions'));
+  for (const {label, node} of blockOwners(document, word)) {
+    const blocks =
+        nodeItems(document, nodeAt(document, node, 'nonportable_extensions'));
     for (const [i, block] of blocks.entries()) {
-      const found = problem(get(block, 'data'));
+      const found = problem(nodeAt(document, block, 'data'));
       if (found) {
         return `${label}: 'data' of entry ${i + 1} of ` +
             `'nonportable_extensions' ${found}.`;
@@ -2601,12 +2776,72 @@ function nonStringBlockKey(
   return undefined;
 }
 
+// The first value in `doc`, the document of a 0.3.0 model, that YAML 1.1 read
+// as a Symbol, such as a custom ai_context member tagged `!!merge`, as a
+// problem naming its object. Undefined when there is none. Such a value has no
+// JSON form, so the model could not be written or pushed. `word` is what the
+// message calls an entity. A value under an object's `ai_context` is named as
+// a member of it, and any other by its path under its object, as
+// dataPathText writes it.
+function symbolValueProblem(doc: unknown, word: string): string|undefined {
+  // The keys and list positions from `v` to the first Symbol under it.
+  const seen = new Set<object>();
+  const find = (v: unknown, path: PropertyKey[]): PropertyKey[]|undefined => {
+    if (typeof v === 'symbol') return path;
+    if (typeof v !== 'object' || v === null || seen.has(v)) return undefined;
+    seen.add(v);
+    // A YAML 1.1 ordered mapping reads as a Map and a set as a Set.
+    const entries = Array.isArray(v) ? [...v.entries()] :
+        v instanceof Map             ? [...v.entries()] :
+        v instanceof Set             ? [...v].map((x, i) => [i, x]) :
+                                       Object.entries(v);
+    for (const [k, x] of entries) {
+      const found = find(x, [...path, k]);
+      if (found) return found;
+    }
+    return undefined;
+  };
+  const path = find(doc, []);
+  if (!path) return undefined;
+  // The name of the object at `keys` in `doc`.
+  const name = (keys: PropertyKey[]) =>
+      String(keys.reduce<any>((o, k) => o?.[k as any], doc)?.name ?? '');
+  const [list, i, sub, j] = path;
+  let owner = `model '${name([])}'`;
+  let rest = path;
+  if ((list === 'datasets' || list === 'entities') && typeof i === 'number') {
+    [owner, rest] = sub === 'fields' && typeof j === 'number' ?
+        [`field '${name([list, i])}.${name([list, i, sub, j])}'`,
+         path.slice(4)] :
+        [`${word} '${name([list, i])}'`, path.slice(2)];
+  } else if (
+      ['relationships', 'metrics', 'actions', 'constraints'].includes(
+          String(list)) &&
+      typeof i === 'number') {
+    // The noun is the list's name less its final s.
+    [owner, rest] =
+        [`${String(list).slice(0, -1)} '${name([list, i])}'`, path.slice(2)];
+  }
+  const where = rest[0] === 'ai_context' && rest.length > 1 ?
+      `ai_context member '${dataPathText(rest.slice(1))}'` :
+      `'${dataPathText(rest)}'`;
+  return `${owner}: ${where} holds a YAML 1.1 value with no JSON form; ` +
+      `write it as a plain value.`;
+}
+
 /**
  * Converts an already-parsed document object into the Semantic Model IR. Throws
  * on a structurally invalid document; softer, lossy conversions are reported in
  * `warnings` rather than thrown.
+ *
+ * `source` is the YAML document `doc` was parsed from and its text, when
+ * there is one. A 0.3.0 load then refuses a number in the data of an extension
+ * block whose written value the double it reads does not keep (see
+ * extensionDataProblems).
  */
-export function fromDocument(doc: unknown, opts: LoadOptions = {}): LoadResult {
+export function fromDocument(
+    doc: unknown, opts: LoadOptions = {},
+    source?: {document: yaml.Document; text: string}): LoadResult {
   // With the 0.3 flag off, only `kcmd import` reads a model at the document
   // root, so the load error says to run it on a file rootModelVersion finds,
   // which import converts.
@@ -2634,9 +2869,22 @@ export function fromDocument(doc: unknown, opts: LoadOptions = {}): LoadResult {
   const warnings: string[] = [];
   const rawModels = ossie03 ? [result.data as ModelDoc] :
                               (result.data as DocumentDoc).semantic_model;
+  if (ossie03 && source && isRecord(doc) && holdsBlocks(doc)) {
+    noteWrittenData(result.data, source.document, source.text);
+  }
 
   const models = rawModels.map(
       m => convertModel(m, version, opts, warnings));
+  // Checked once the models are converted, so a value of a key with a schema
+  // gets its own message first. A 0.2.0.dev0 load refuses such a value
+  // earlier, when normalizeDocumentSugars copies the document.
+  if (ossie03) {
+    const problem =
+        symbolValueProblem(doc, entityWord(opts.messageFlavor ?? version));
+    if (problem) {
+      throw new SemanticModelError(`Semantic model load error: ${problem}`);
+    }
+  }
   return {models, warnings: [...new Set(warnings)]};
 }
 

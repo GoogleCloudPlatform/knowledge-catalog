@@ -49,10 +49,11 @@ import * as yaml from 'yaml';
 import {stringifyString} from 'yaml/util';
 
 import {Action, ActionParameter, AffectedConcept, AiContext, ALLOWED_DIALECTS, ALLOWED_DIALECTS_0_3, Constraint, CustomExtension, Entity, Executor, Field, isOssie03Version, Metric, ProfileSpec, Relationship, SemanticModel, SqlDialect} from './ir';
-import {entityWord, extensionDataProblems, extensionsKey, FLAVOR_PLACEMENT, flavorOf, FormatVersion, isGoogleVendor, isRecord, writtenSource, writtenVersion} from './loader';
+import {entityWord, extensionDataProblems, extensionsKey, FLAVOR_PLACEMENT, flavorOf, FormatVersion, isGoogleVendor, isRecord, WrittenData, writtenSource, writtenVersion} from './loader';
 import {nameProblem} from './names';
 import {declaredConceptFields} from './resolve_inheritance';
 import {DEFAULT_PROFILE} from './resolve_profiles';
+import {YAML_OPTIONS} from './yaml_options';
 
 // The vendor tag for Google-specific extension blocks on the IR (kept in sync
 // with loader.GOOGLE_VENDOR).
@@ -993,11 +994,22 @@ type ExtensionDoc = {vendor_name: string; data: CustomExtension['data']};
 const NEXT_PUSH_REMOVES =
     'and the next push removes it from Knowledge Catalog';
 
+// `text`, the JSON text that holds the data of an extension block, as the data
+// as written (see WrittenData), or undefined when YAML does not read it. JSON
+// is YAML, and a key set twice keeps its last value, as JSON.parse keeps it.
+function jsonTextData(text: string): WrittenData|undefined {
+  const document =
+      yaml.parseDocument(text, {...YAML_OPTIONS, uniqueKeys: false});
+  return document.errors.length ? undefined :
+                                  {node: document.contents, document, text};
+}
+
 // The data of the extension block `ext` in a 0.3.0 write, which `where`
 // names: a mapping as it is, and JSON text as the mapping it holds. Undefined,
 // with a warning, for data the 0.3.0 load does not read back: no data, data
 // of another form, or a mapping or JSON text holding a value
-// extensionDataProblems refuses, which the warning names.
+// extensionDataProblems refuses, which the warning names. A number in JSON
+// text is checked against its text.
 function blockData(
     ext: CustomExtension, where: string, version: FormatVersion,
     warnings: string[]): Record<string, unknown>|undefined {
@@ -1009,7 +1021,9 @@ function blockData(
       // Warned about below.
     }
   }
-  const [found] = isRecord(data) ? extensionDataProblems(data) : [];
+  const written =
+      typeof ext.data === 'string' ? jsonTextData(ext.data) : undefined;
+  const [found] = isRecord(data) ? extensionDataProblems(data, written) : [];
   if (isRecord(data) && !found) return data;
   const what = found ? found.problem :
                        `is not a mapping that a '${version}' document holds`;

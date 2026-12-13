@@ -55,6 +55,20 @@ const LOAD = (problem: string) =>
         `error: ${problem}`);
 const BLOCK = 'GOOGLE nonportable_extensions block';
 
+scenarios('0.3.0 YAML 1.1 value with no JSON form', [{
+  name: 'a !!merge value in a custom ai_context member stops push before it writes',
+  noModel: true,
+  files: {
+    'commerce.yaml': `%YAML 1.1\n---\n${
+        model({model: {ai_context: {instructions: 'x', custom: {s: 'MERGE', t: 'kept'}}}})
+            .replace('MERGE', '!!merge "<<"')}`,
+  },
+  code: 1,
+  errors: [LOAD("model 'commerce': ai_context member 'custom.s' holds a YAML 1.1 value with no " +
+                'JSON form; write it as a plain value.')],
+  nothingWritten: true,
+}]);
+
 scenarios('0.3.0 messages naming nonportable_extensions', [
   ['deployments in vanilla', model({model: {deployments: []}}),
    LOAD(`model 'commerce': 'deployments' is not in the open format ('${VANILLA}'); list ` +

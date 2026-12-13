@@ -113,13 +113,23 @@ describe('0.3.0 nonportable_extensions load and round-trip', () => {
       .replace('data: DATA', `data: ${flow}`);
   const KEY = (key: string, read: string, where = '') => `${DATA} has the key ${key}${where}, ` +
       `which YAML reads as ${read}; write the key as a quoted string with no tag.`;
-  const yaml11 = (flow: string, members = '', at: Level = 'model') => `%YAML 1.1\n---\n${
-      written(at, flow, VANILLA)
-          .replace('name: m\n', `name: m\nai_context: {instructions: x${
-              members && `, ${members}`}}\n`)
-          .replace('- name: n\n', '- name: "n"\n')}`;
+  const yaml11 = (flow: string, members = '', at: Level = 'model', version = VANILLA) =>
+      `%YAML 1.1\n---\n${
+          written(at, flow, version)
+              .replace('name: m\n', `name: m\nai_context: {instructions: x${
+                  members && `, ${members}`}}\n`)
+              .replace('- name: n\n', '- name: "n"\n')}`;
   const custom = (text: string, members: string) =>
       text.replace('name: m\n', `name: m\nai_context: {custom: {${members}}}\n`);
+  // A YAML 1.1 model of `version` with `at` set on the object at `level`, in
+  // which the string MERGE reads as the Symbol YAML 1.1 gives a `!!merge` tag.
+  const MERGE = 'MERGE_SYMBOL';
+  const merged = (level: Level, at: object, version = VANILLA) => `%YAML 1.1\n---\n${
+      yaml.stringify(model(version, {[level]: at}))
+          .replace(MERGE, '!!merge "<<"')
+          .replace('- name: n\n', '- name: "n"\n')}`;
+  const NO_JSON = 'holds a YAML 1.1 value with no JSON form; write it as a plain value.';
+  const EXECUTOR = {mcp: {server: '//agentregistry.googleapis.com/x/mcpServers/commerce', tool: 't'}};
 
   test.each([
     ['custom_extensions on a field', model(VANILLA, {field: {custom_extensions: [DBT]}}),
@@ -136,8 +146,10 @@ describe('0.3.0 nonportable_extensions load and round-trip', () => {
          'non-empty string'],
     ['.nan', model(VANILLA, {field: {nonportable_extensions: [{vendor_name: 'DBT', data: {a: [1, NaN]}}]}}),
      `field 'orders.id': ${DATA} holds a number that is not finite at 'a[1]', which JSON cannot hold; quote it with no tag to keep it as text.`],
-    ['float 1.0e+20', written('relationship', '{id: 1.0e+20}'),
-     `relationship 'to_customers': ${DATA} holds a whole number past 2^53 - 1 at 'id', and kcmd refuses every such number, floats such as 1.0e+20 included; quote it with no tag to keep its digits.`],
+    ['.inf on the model', written('model', '{a: .inf}'),
+     `model 'm': ${DATA} holds a number that is not finite at 'a', which JSON cannot hold; quote it with no tag to keep it as text.`],
+    ['-.inf in a list on a vanilla dataset', written('entity', '{a: [-.inf]}', VANILLA),
+     `dataset 'orders': ${DATA} holds a number that is not finite at 'a[0]', which JSON cannot hold; quote it with no tag to keep it as text.`],
     ['integer key beside quoted key', written('model', '{1: a, "1": b}'), `model 'm': ${KEY('1', 'a number')}`],
     ['boolean key under entities', written('entity', '{true: a}').replace('datasets:', 'entities:'), `entity 'orders': ${KEY('true', 'a boolean')}`],
     ['nested null key', written('field', '{x: {null: a}}'), `field 'orders.id': ${KEY('null', 'null', " in 'x'")}`],
@@ -154,6 +166,40 @@ describe('0.3.0 nonportable_extensions load and round-trip', () => {
     ['YAML 1.1 aliased merge key', yaml11('{*m : {x: {1: a, "1": b}}, x: {ok: 1}}', 'b: &b {ok: 1}, d: {&m << : *b}'), `model 'm': ${KEY('<<', 'a value other than a string')}`],
     ['YAML 1.1 !!merge value', yaml11('{x: !!merge "<<"}'), `model 'm': ${DATA} holds a value of a kind JSON does not have at 'x', which JSON cannot hold; write it as a JSON value with no tag.`],
     ['YAML 1.1 __proto__ beside !!merge in ai_context', yaml11('{__proto__: 1}', 'sym: !!merge "<<"'), `model 'm': ${DATA} has a '__proto__' key, which kcmd does not take; rename it.`],
+    ['YAML 1.1 !!merge in a vanilla custom member', yaml11('{}', 'custom: {s: !!merge "<<", t: kept}'),
+     `model 'm': ai_context member 'custom.s' ${NO_JSON}`],
+    ['YAML 1.1 !!merge in a Google custom member',
+     yaml11('{}', 'custom: {s: !!merge "<<", t: kept}', 'model', GOOGLE),
+     `model 'm': ai_context member 'custom.s' ${NO_JSON}`],
+    ['YAML 1.1 !!merge in a vanilla ai_context member', yaml11('{}', 'sym: !!merge "<<"'),
+     `model 'm': ai_context member 'sym' ${NO_JSON}`],
+    ['YAML 1.1 !!merge nested in a custom member', yaml11('{}', 'custom: {a: [1, {b: !!merge "<<"}]}'),
+     `model 'm': ai_context member 'custom.a[1].b' ${NO_JSON}`],
+    ['YAML 1.1 !!merge in an ordered mapping in a custom member',
+     yaml11('{}', 'custom: {o: !!omap [{a: 1}, {b: !!merge "<<"}]}', 'model', GOOGLE),
+     `model 'm': ai_context member 'custom.o.b' ${NO_JSON}`],
+    ['YAML 1.1 !!merge in a field custom member',
+     merged('field', {ai_context: {custom: {s: MERGE}}}),
+     `field 'orders.id': ai_context member 'custom.s' ${NO_JSON}`],
+    ['YAML 1.1 !!merge in a dataset custom member',
+     merged('entity', {ai_context: {custom: {s: MERGE}}}),
+     `dataset 'orders': ai_context member 'custom.s' ${NO_JSON}`],
+    ['YAML 1.1 !!merge in a relationship custom member',
+     merged('relationship', {ai_context: {custom: {s: MERGE}}}, GOOGLE),
+     `relationship 'to_customers': ai_context member 'custom.s' ${NO_JSON}`],
+    ['YAML 1.1 !!merge in a metric custom member',
+     merged('metric', {ai_context: {custom: {s: MERGE}}}),
+     `metric 'n': ai_context member 'custom.s' ${NO_JSON}`],
+    ['YAML 1.1 !!merge in an action parameter default',
+     merged('model', {actions: [{name: 'A', executor: EXECUTOR,
+                                 parameters: [{name: 'q', type: 'Integer', default: MERGE}]}]}, GOOGLE),
+     `action 'A': 'parameters[0].default' ${NO_JSON}`],
+    ['YAML 1.1 !!merge in an action custom member',
+     merged('model', {actions: [{name: 'A', executor: EXECUTOR, ai_context: {custom: {s: MERGE}}}]},
+            GOOGLE),
+     `action 'A': ai_context member 'custom.s' ${NO_JSON}`],
+    ['YAML 1.1 !!merge member before a later non-string block key',
+     yaml11('{1: a}', 'custom: {s: !!merge "<<"}'), `model 'm': ai_context member 'custom.s' ${NO_JSON}`],
     ['bracketed path segments', written('model', '{"": {"b.c": {1: x}}}'), `model 'm': ${KEY('1', 'a number', ` in '[""]["b.c"]'`)}`],
     ...['data', 'nonportable_extensions'].map(name => [
       `YAML 1.1 date data on dataset named ${name}`,
@@ -191,6 +237,68 @@ describe('0.3.0 nonportable_extensions load and round-trip', () => {
     expect(loadError(text)).toBe(LOAD_ERROR + message);
   });
 
+  test('kcmd import and a 0.2.0.dev0 load refuse a YAML 1.1 !!merge member', async () => {
+    const imported =
+        await importSemanticModelYaml(yaml11('{}', 'custom: {s: !!merge "<<", t: kept}'), {strict: true});
+    expect(imported.errors).toEqual([`${LOAD_ERROR}model 'm': ai_context member 'custom.s' ${NO_JSON}`]);
+    expect(imported.files).toEqual([]);
+    // A 0.2.0.dev0 load still refuses the value as it did.
+    const old = `%YAML 1.1\n---\n${yaml.stringify({
+      version: '0.2.0.dev0', semantic_model: [{
+        name: 'm', ai_context: {instructions: 'x', custom: {s: MERGE}},
+        datasets: [{name: 'orders', source: table('orders'), primary_key: ['id'], fields: [
+          {name: 'id', expression: {dialects: [{dialect: 'BIGQUERY', expression: 'o_id'}]}}]}],
+      }],
+    }).replace(MERGE, '!!merge "<<"')}`;
+    withOssie03('0', () => expect(() => loadModels(old)).toThrow('The object can not be cloned.'));
+  });
+
+  // A number in block data is refused only when the double kcmd reads does not
+  // keep the value written.
+  const NUMBER = (n: string, at = 'num') => `${DATA} holds the number ${n} at '${at}', which ` +
+      'kcmd cannot store exactly; quote it to keep its digits.';
+  test.each([
+    ...['12345678901234567890', '9007199254740993', '123456789012345678',
+        '0.1000000000000000055511151231257827', '3.14159265358979323846', '1234567890123456.7',
+        '3e-324', '1e-400'].map(n => [n, written('model', `{num: ${n}}`), `model 'm': ${NUMBER(n)}`]),
+    ['integer past 2^53 on a metric', written('metric', '{id: 9007199254740993}'),
+     `metric 'n': ${NUMBER('9007199254740993', 'id')}`],
+    ['in a list on a field', written('field', '{a: [1, 12345678901234567890]}'),
+     `field 'orders.id': ${NUMBER('12345678901234567890', 'a[1]')}`],
+    ['in a vanilla GOOGLE block',
+     written('relationship', '{description: 12345678901234567890}', VANILLA)
+         .replace('vendor_name: DBT', 'vendor_name: GOOGLE'),
+     `relationship 'to_customers': ${NUMBER('12345678901234567890', 'description')}`],
+    ['hexadecimal past 2^53', written('model', '{num: 0x20000000000001}'),
+     `model 'm': ${NUMBER('0x20000000000001')}`],
+    ['YAML 1.1 binary past 2^53', yaml11(`{num: 0b1${'0'.repeat(52)}1}`),
+     `model 'm': ${NUMBER(`0b1${'0'.repeat(52)}1`)}`],
+    ['YAML 1.1 underscores', yaml11('{num: 1_0000_0000_0000_0001}'),
+     `model 'm': ${NUMBER('1_0000_0000_0000_0001')}`],
+    ['YAML 1.1 base 60', yaml11('{num: 1:00:00.1000000000000000055511151231257827}'),
+     `model 'm': ${NUMBER('1:00:00.1000000000000000055511151231257827')}`],
+  ])('refuses the number %s in block data', (_, text, message) => {
+    expect(loadError(text)).toBe(LOAD_ERROR + message);
+  });
+
+  test.each<[string, string, Level, unknown]>([
+    ...['1e21', '1.5e300', '9007199254740992', '-9007199254740992', '1e20',
+        '1.7976931348623157e308', '0.1', '0.30000000000000004', '1.10', '1e2', '.5', '+1', '007',
+        '0x1F', '0o17', '4503599627370495.5', '5e-324', '-0']
+        .map((n): [string, string, Level, unknown] =>
+            [n, written('model', `{num: ${n}}`), 'model', Number(n)]),
+    ['float 1.0e+20 on a relationship', written('relationship', '{num: 1.0e+20}'), 'relationship',
+     1e20],
+    ['YAML 1.1 forms', yaml11('{num: [007, 0b101, 1_000, 1:30, 190:20:30.15, 0x1_F, 1_0.5e3]}'),
+     'model', [7, 5, 1000, 90, 685230.15, 31, 10500]],
+  ])('keeps the number %s in block data', (_, text, level, value) => {
+    const data = blocksOf(loadModels(text).models[0])[LEVELS.indexOf(level)]?.[0].data as
+        {num: unknown};
+    expect(data).toEqual({num: value});
+    // toEqual does not tell -0 from 0.
+    expect(Object.is(data.num, value) || typeof value === 'object').toBe(true);
+  });
+
   test('quoted numeric/boolean keys and YAML 1.1 merge shadowing load cleanly', () => {
     expect(loadModels(written('model', '{"1": a, "true": b}')).models[0].customExtensions)
         .toEqual([{vendorName: 'DBT', data: {1: 'a', true: 'b'}}]);
@@ -222,6 +330,14 @@ describe('0.3.0 nonportable_extensions load and round-trip', () => {
         'it as text.';
     expect(() => googleBlockProfiles(badProfile)).toThrow(expected);
     expect(loadError(badProfile)).toBe(expected);
+    const bigNumber = yaml11('{a: 1}').replace(
+        'data: {a: 1}\n',
+        'data: {a: 1}\n  - {vendor_name: GOOGLE, data: {profiles: [{name: prod, x: 12345678901234567890}]}}\n');
+    const number = `${LOAD_ERROR}model 'm': 'data' of entry 2 of 'nonportable_extensions' ` +
+        "holds the number 12345678901234567890 at 'profiles[0].x', which kcmd cannot store " +
+        'exactly; quote it to keep its digits.';
+    expect(() => googleBlockProfiles(bigNumber)).toThrow(number);
+    expect(loadError(bigNumber)).toBe(number);
   });
 });
 
@@ -242,6 +358,12 @@ describe('0.3.0 serialization, catalog emission, deploy refusal, and import', ()
     ['non-finite JSON number', GOOGLE, {vendorName: 'DBT', data: '{"a": 1e999}'}, undefined,
      ["model 'm': the data of its 'DBT' extension block holds a number that is not finite at " +
          `'a', which JSON cannot hold, so the block is not serialized, ${REMOVES}`]],
+    ['JSON number a double does not keep', GOOGLE,
+     {vendorName: 'DBT', data: '{"a": [12345678901234567890]}'}, undefined,
+     ["model 'm': the data of its 'DBT' extension block holds the number 12345678901234567890 " +
+         `at 'a[0]', which kcmd cannot store exactly, so the block is not serialized, ${REMOVES}`]],
+    ['JSON number a double keeps', GOOGLE, {vendorName: 'DBT', data: '{"a": 1e21}'},
+     [{vendor_name: 'DBT', data: {a: 1e21}}], []],
     ['empty vendor name', GOOGLE, {vendorName: '', data: {}}, undefined,
      ["model 'm': its extension block with an empty vendor name is not serialized, since a " +
          `'0.3.0.dev0/google' document needs one, ${REMOVES}`]],
