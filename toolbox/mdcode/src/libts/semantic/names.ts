@@ -13,6 +13,8 @@
 //   and is capped shorter.
 // The 500-character cap is a Knowledge Catalog limit.
 
+import {OSSIE_RESERVED} from './ossie_parser';
+
 export type NameKind = 'model'|'profile'|'deployment'|'entity'|'dataset'|
     'metric'|'relationship'|'field';
 
@@ -218,9 +220,14 @@ function caseMiss(
   const name = declaredName(written, false, declared);
   if (!name) return undefined;
   if (quotedMatch === 'upper') {
+    // The bare spelling reads the name in any letter case, unless Ossie
+    // reserves the word, which then must stay quoted.
+    const quoted = `"${upperAscii(name)}"`;
+    const spellings = OSSIE_RESERVED.has(upperAscii(name)) ?
+        quoted : `${name} or ${quoted}`;
     return `'${referenceAsWritten({...col, qualifier: q})}' uses quoted ${
         role} '${written}'; in Ossie SQL, a quoted name matches ${kind} '${
-        name}' only in upper case ('"${upperAscii(name)}"')`;
+        name}' only in upper case, so write ${spellings}`;
   }
   return `'${referenceAsWritten({...col, qualifier: q})}' uses ${role} '${
       written}', which differs in case from ${kind} '${name}'`;

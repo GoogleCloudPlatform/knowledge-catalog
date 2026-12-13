@@ -347,7 +347,7 @@ describe('conversion, strict mode, and translation', () => {
       }
       const thirdParty = await importSemanticModelYaml(ROOT_0_3_VANILLA, {flavor: 'ossie', strict: false});
       expect(thirdParty.errors).toEqual([
-        "kcmd import does not support third-party '0.3.0.dev0' files yet.",
+        "kcmd import does not support third-party '0.3.0.dev0' files yet; for a file kcmd wrote, use --input first-party.",
       ]);
     }));
 

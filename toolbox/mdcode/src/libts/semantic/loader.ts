@@ -189,8 +189,10 @@ export function isOlderStoredVersion(v: string): boolean {
 }
 
 // Whether `kcmd import` reads a model file of version `v` that holds its model
-// in `semantic_model`, as kcmd writes it. rootModelVersion gives the versions
-// of a file with its model at the document root.
+// in `semantic_model`, as kcmd writes it with the 0.3 flag off, or at the
+// document root, as kcmd writes a 0.3.0 version with the flag on.
+// rootModelVersion gives the versions of a file with its model at the
+// document root that import converts with the flag off.
 export function isImportVersion(v: string): v is FormatVersion {
   return currentVersions().includes(v as FormatVersion);
 }
@@ -504,6 +506,18 @@ function docReads(
       .some(d => d.expression === text && covers(d.dialect));
 }
 
+// `f`'s expression as a document writes it. For `form` '0.3' it is an object
+// with `sql` and a `nonportable_dialects` list, each present only when `f`
+// has it; a binding built in memory with no dialect list gives its target and
+// imported texts as entries. For '0.2' it is its string form or its dialect
+// list. A binding built in memory with no dialect list gives its imported text
+// as an entry of its imported dialect. When it also has a target text, that
+// text is a BIGQUERY entry beside it, as serializeModel writes the two. A
+// target text alone is the string form. So is a target text beside an imported
+// text that a dialect list cannot hold: one with no imported dialect, or one
+// marked BIGQUERY, since a list names each dialect once. An imported text with
+// no imported dialect and no target text is the string form too. Undefined
+// when `f` carries no text.
 export function expressionDocOf(
     f: Pick<
         Field,
@@ -545,6 +559,14 @@ export function expressionDocOf(
   };
 }
 
+// Why a field or metric holds no SQL, or undefined. Its expression is read as
+// a document of `form` writes it, as expressionDocOf gives it. Then its target
+// text is read as BigQuery, and its imported text in its imported dialect, or
+// as BigQuery with none, unless that reading already read or named it.
+// serializeModel writes both. Either text can be outside the dialect list when
+// the field or metric was built in memory. The problem names each text that
+// holds no SQL. `entity` is the entity a field belongs to, and is absent for a
+// metric.
 export function noSqlProblemOf(
     x: Pick<
         Field,
@@ -2163,8 +2185,9 @@ export function loadModels(text: string, opts: LoadOptions = {}): LoadResult {
  * `warnings` rather than thrown.
  */
 export function fromDocument(doc: unknown, opts: LoadOptions = {}): LoadResult {
-  // Only `kcmd import` reads a model at the document root, so the load error
-  // says to run it on a file rootModelVersion finds, which import converts.
+  // With the 0.3 flag off, only `kcmd import` reads a model at the document
+  // root, so the load error says to run it on a file rootModelVersion finds,
+  // which import converts.
   const advice = rootModelVersion(doc) ? IMPORT_ADVICE : undefined;
   const version = readVersion(doc, advice, opts.callVersionUnknown);
   const extended = flavorOf(version) === 'google';
@@ -2535,10 +2558,11 @@ export function unsupportedVersion(doc: unknown): string|undefined {
 }
 
 /**
- * The version of `doc` when it holds an Ossie model at the document root,
- * with `datasets` and no `semantic_model`: an Apache Ossie '0.3.0.dev0' file,
- * or, with the 0.3 flag off, a '0.2.0.dev0' file as the Ossie converters write
- * it. Undefined for any other document.
+ * With the 0.3 flag off, the version of `doc` when it holds an Ossie model at
+ * the document root, with `datasets` and no `semantic_model`: an Apache Ossie
+ * '0.3.0.dev0' file, or a '0.2.0.dev0' file as the Ossie converters write it.
+ * Undefined for any other document, and always with the flag on, when a 0.3.0
+ * model sits at the root as kcmd reads it.
  */
 export function rootModelVersion(doc: unknown): string|undefined {
   if (ossie03Enabled()) return undefined;
@@ -2546,8 +2570,7 @@ export function rootModelVersion(doc: unknown): string|undefined {
     return undefined;
   }
   const {version} = doc;
-  return version === OSSIE_0_3_VERSION ||
-          !ossie03Enabled() && version === OSSIE_VERSION ?
+  return version === OSSIE_0_3_VERSION || version === OSSIE_VERSION ?
       version :
       undefined;
 }
@@ -2877,7 +2900,9 @@ function fieldExpression(
 // A field expression written outside a model document, such as in a profile
 // file, checked against the loader's schema and read as a load reads a field's
 // expression, with the texts picked for `dialect`. The string form means
-// ANSI_SQL in either flavor for 0.2.0dev, and is refused for 0.3.0.
+// ANSI_SQL in either flavor for 0.2.0dev, and is refused for 0.3.0. Throws
+// naming `where` and every problem the schema finds, or naming `where` when
+// the expression holds no SQL for a field of `entity`.
 export function parseFieldExpression(
     raw: unknown, where: string, dialect: string,
     entity: string, form: ExpressionForm = '0.2'): FieldExpression {

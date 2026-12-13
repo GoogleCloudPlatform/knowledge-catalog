@@ -1348,7 +1348,8 @@ function parseImportDocument(
   if (is03) {
     if (!opts.strict) {
       return `kcmd import does not support third-party '${
-          parsedDoc.version}' files yet.`;
+          parsedDoc.version}' files yet; for a file kcmd wrote, use ` +
+          `--input first-party.`;
     }
     if (opts.flavor !== undefined &&
         opts.flavor !== flavorOf(parsedDoc.version)) {

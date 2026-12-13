@@ -39,16 +39,18 @@ function graphReading(dialect?: string): string {
 // Each `<name>.` qualifier that `expression`, read in `dialect`, writes before
 // a column, for a name in `names`, as the index of its token in the text's
 // tokens and the name of `names` it names, in the order written. A qualifier
-// names a name bare in any letter case, or quoted as the dialect quotes an
-// identifier in the name's own case (see declaredName). One after a dot is not
-// a qualifier, so the second `orders` in the struct path `orders.orders.id`
-// is not one. The SQL parser decides which candidates are qualifiers, so a
-// string literal, a comment or a function namespace such as `NET.` in
-// `NET.HOST(orders.url)` holds none. The parser reads each candidate as a
-// placeholder name, so one it reserves as a keyword, such as `Date` in
-// `Date.days`, still reads as a qualifier. When the parser cannot read the
-// text even so, every candidate written exactly as its name is taken as a
-// qualifier. Undefined when the engine cannot tokenize the text.
+// names a name as declaredName matches it under `quotedMatch`: bare in any
+// letter case, and quoted in the name's own case ('exact'), in upper case
+// ('upper') or in any case ('anyCase'). One after a dot is not a qualifier, so
+// the second `orders` in the struct path `orders.orders.id` is not one. The
+// SQL parser decides which candidates are qualifiers, so a string literal, a
+// comment or a function namespace such as `NET.` in `NET.HOST(orders.url)`
+// holds none. The parser reads each candidate as a placeholder name, so one it
+// reserves as a keyword, such as `Date` in `Date.days`, still reads as a
+// qualifier. When the parser cannot read the text even so, the candidates are
+// taken as qualifiers: under 'exact', each written exactly as its name, and
+// under 'upper' or 'anyCase', each in any letter case. Undefined when the
+// engine cannot tokenize the text.
 function qualifiersIn(
     expression: string, names: DeclaredNames, dialect: string,
     quotedMatch: QuotedMatch = 'exact'):
@@ -385,8 +387,8 @@ export function columnsWithoutDialect(
 
 // The entities from `entityNames` whose names `columns` write as a
 // qualifier, as declared, deduplicated in first-seen order. A qualifier names
-// an entity bare in any letter case, or quoted in the entity's own case (see
-// declaredName).
+// an entity as declaredName matches it under `quotedMatch`: bare in any letter
+// case, and quoted in the entity's own case, in upper case or in any case.
 export function entitiesReached(
     columns: ReadonlyArray<SqlColumn>, entityNames: DeclaredNames,
     quotedMatch: QuotedMatch = 'exact'): string[] {

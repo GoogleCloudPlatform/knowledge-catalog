@@ -14,7 +14,7 @@ import * as path from 'node:path';
 
 import {CatalogLayout} from '../layout';
 import * as md from '../metadata';
-import {isOssie03Version} from '../semantic/ir';
+import {isOssie03Version, ossie03Enabled} from '../semantic/ir';
 import {keepsBlockProfiles, listed, ModelDocument, modelDocumentVersion} from '../semantic/loader';
 import {nameProblem} from '../semantic/names';
 import {PROFILE_FILE_KEYS} from '../semantic/resolve_profiles';
@@ -688,7 +688,8 @@ export class SemanticModelLayout implements CatalogLayout {
         // A YAML error; the name stays undefined.
       }
       const version = modelDocumentVersion(text);
-      const name = version !== undefined && isOssie03Version(version) ?
+      const name =
+          version !== undefined && isOssie03Version(version) && ossie03Enabled() ?
           doc?.name :
           Array.isArray(doc?.semantic_model) ? doc.semantic_model[0]?.name :
                                                undefined;

@@ -17,7 +17,7 @@ import {fromDocument, inferMetricEntities, loadModels, loadSemanticModels, metri
 import {serializeModelFiles} from '../../../src/libts/semantic/osi_converter';
 import {applyProfile, columnBinding, loadProfileFile, pruneUnavailable, validateProfileCompleteness} from '../../../src/libts/semantic/resolve_profiles';
 import {loadSqlEngine} from '../../../src/libts/semantic/sql_parser';
-import {pinOssie03} from '../ossie03';
+import {pinOssie03, withOssie03} from '../ossie03';
 
 pinOssie03('1');
 beforeAll(loadSqlEngine);
@@ -76,7 +76,80 @@ describe('0.3.0 document shape', () => {
       const layout = new SemanticModelLayout(dir, 'eg');
       await layout.init();
       expect(layout.declaredModelName('retail')).toBe('retail_root');
+      // With the flag off, a 0.3.0 file's root name is not read, as on main.
+      await withOssie03('0', async () => {
+        const off = new SemanticModelLayout(dir, 'eg');
+        await off.init();
+        expect(off.declaredModelName('retail')).toBeUndefined();
+      });
     } finally { fs.rmSync(dir, {recursive: true, force: true}); }
+  });
+});
+
+describe('flag-off output matches main where 0.3.0 support split the checks per entry', () => {
+  test('two dialect entries that miscase one field each get their own line', () => {
+    withOssie03('0', () => {
+      const model = loadModels([
+        'version: "0.2.0.dev0/google"',
+        'semantic_model:',
+        '  - name: commerce',
+        '    entities:',
+        '      - name: Customer',
+        '        source: bigquery.googleapis.com/projects/p/datasets/d/tables/customer',
+        '        primary_key: [c_key]',
+        '        fields:',
+        '          - {name: key, expression: c_key}',
+        '          - name: x',
+        '            expression:',
+        '              dialects:',
+        "                - {dialect: BIGQUERY, expression: 'Customer.`KEY` + 1'}",
+        "                - {dialect: SNOWFLAKE, expression: 'Customer.\"KEY\" + 1'}",
+        '    metrics:',
+        '      - name: m',
+        '        entity: Customer',
+        '        expression:',
+        '          dialects:',
+        "            - {dialect: BIGQUERY, expression: 'SUM(Customer.`KEY`)'}",
+        "            - {dialect: SNOWFLAKE, expression: 'SUM(Customer.\"KEY\")'}",
+      ].join('\n')).models[0];
+      const probs = expressionProblems(model, 'commerce.yaml').map(p => p.problem);
+      for (const owner of ["field 'Customer.x'", "metric 'm'"]) {
+        expect(probs.filter(p => p.startsWith(owner) && p.includes('differs in case')).length)
+            .toBe(2);
+      }
+    });
+  });
+
+  test('an unavailable metric names the first unbound field in declaration order', () => {
+    withOssie03('0', () => {
+      const model = loadModels([
+        'version: "0.2.0.dev0/google"',
+        'semantic_model:',
+        '  - name: commerce',
+        '    entities:',
+        '      - name: Customer',
+        '        source: bigquery.googleapis.com/projects/p/datasets/d/tables/customer',
+        '        primary_key: [c_key]',
+        '        fields:',
+        '          - {name: key, expression: c_key}',
+        '          - {name: a}',
+        '          - {name: b}',
+        '      - name: Orders',
+        '        source: spanner.googleapis.com/projects/p/instances/i/databases/db/tables/Orders',
+        '        primary_key: [o_key]',
+        '        fields:',
+        '          - {name: key, expression: o_key}',
+        '    metrics:',
+        '      - name: m',
+        '        entity: Customer',
+        '        expression:',
+        '          dialects:',
+        '            - {dialect: BIGQUERY, expression: SUM(Customer.b)}',
+        '            - {dialect: SPANNER, expression: SUM(Customer.a)}',
+      ].join('\n'), {bindingOptional: true}).models[0];
+      expect(pruneUnavailable(model, 'default').report.droppedMetrics)
+          .toEqual([{name: 'm', reason: 'field Customer.a is unbound', field: 'Customer.a'}]);
+    });
   });
 });
 
@@ -130,6 +203,27 @@ describe('0.3.0 expressions (sql and nonportable_dialects)', () => {
       [() => loadProfileFile(`name: prod\nentities:\n  - {name: orders, source: ${BQ_TABLE}, fields: [{name: f, expression: 42}]}\n`, 'prod'), "must be a mapping with 'sql', 'nonportable_dialects', or both"],
       [() => loadProfileFile(`name: prod\nentities:\n  - {name: orders, source: ${BQ_TABLE}, fields: [{name: f, expression: {}}]}\n`, 'prod'), "must set 'sql', 'nonportable_dialects', or both"],
     ] as Array<[() => unknown, string]>) expect(fn).toThrow(msg);
+  });
+
+  test('upper-case advice offers the bare spelling unless Ossie reserves the word', () => {
+    const model = loadModels(JSON.stringify({
+      version: '0.3.0.dev0/google', name: 'retail',
+      entities: [
+        {name: 'Customer', source: BQ_TABLE.replace('orders', 'customers'), primary_key: ['id'], fields: [
+          {name: 'id', expression: bq('c_id')}, {name: 'amount', expression: {sql: 'c_amt'}}]},
+        {name: 'Order', source: BQ_TABLE, primary_key: ['id'], fields: [
+          {name: 'id', expression: bq('o_id')}, {name: 'amount', expression: {sql: 'o_amt'}}]},
+      ],
+      metrics: [
+        {name: 'm_customer', entity: 'Customer', expression: {sql: 'SUM("customer".amount)'}},
+        {name: 'm_order', entity: 'Order', expression: {sql: 'SUM("order".amount)'}},
+      ],
+    })).models[0];
+    const probs = expressionProblems(model, 'retail.yaml').map(p => p.problem);
+    expect(probs.find(p => p.startsWith("metric 'm_customer'")))
+        .toContain('only in upper case, so write Customer or "CUSTOMER"');
+    expect(probs.find(p => p.startsWith("metric 'm_order'")))
+        .toContain('only in upper case, so write "ORDER"');
   });
 
   test('applies 0.3.0 quoted matching across checks, self-references, inheritance, BigQuery DDL, and profiles', () => {
@@ -236,7 +330,7 @@ describe('0.3.0 first-party import and OWL import', () => {
     const importCases: Array<[string, Parameters<typeof importSemanticModelYaml>[1], string]> = [
       [googleDoc({entities: [{name: 'orders', source: BQ_TABLE, fields: [{name: 'order_id', expression: {dialects: [{dialect: 'bigquery', expression: 'o_id'}]}}]}], metrics: []}), {flavor: 'google', strict: true}, "'dialects' was renamed to 'nonportable_dialects'"],
       [googleDoc({metrics: [{name: 'm', expression: 'COUNT(*)'}]}), {flavor: 'google', strict: true}, "bare-string 'expression' shorthand"],
-      [vanillaDoc(), {flavor: 'ossie', strict: false}, "kcmd import does not support third-party '0.3.0.dev0' files yet."],
+      [vanillaDoc(), {flavor: 'ossie', strict: false}, "kcmd import does not support third-party '0.3.0.dev0' files yet; for a file kcmd wrote, use --input first-party."],
       [vanillaDoc(), {flavor: 'google', strict: true}, "kcmd import cannot convert a '0.3.0.dev0' file to another flavor yet."],
       [googleDoc(), {flavor: 'google', strict: true, transpile: true}, "kcmd import does not support '--transpile' for '0.3.0.dev0/google' files yet."],
     ];

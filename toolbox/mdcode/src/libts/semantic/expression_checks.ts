@@ -256,8 +256,13 @@ export function expressionProblems(
                         undefined);
             if (!unmatched) continue;
             reportedRefs.add(ref);
-            const cased = fieldCaseErrors(
-                where, columns, entity.name, ref, knownFields, quotedMatch);
+            // Every entry's way of writing the name, each read by its own
+            // matching, so two entries that miscase it differently each get
+            // their line.
+            const cased = [...new Set(entryColumns.flatMap(
+                e => fieldCaseErrors(
+                    where, e.columns, entity.name, ref, knownFields,
+                    e.quotedMatch)))];
             errors.push(
                 ...(cased.length ? cased : [
                      `${where} references '${entity.name}.${ref}', which is ` +
@@ -440,8 +445,11 @@ export function expressionProblems(
             reportedRefs.add(ref);
             const where = `metric '${metric.name}' in model '${
                 model.name}' (${document})`;
-            const cased = fieldCaseErrors(
-                where, columns, entityName, ref, knownFields, quotedMatch);
+            // Every entry's way of writing the name, as for a field.
+            const cased = [...new Set(entryColumns.flatMap(
+                e => fieldCaseErrors(
+                    where, e.columns, entityName, ref, knownFields,
+                    e.quotedMatch)))];
             errors.push(
                 ...(cased.length ? cased : [
                      `${where}: expression references '${entityName}.${

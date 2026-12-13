@@ -259,10 +259,18 @@ datasets:
       - {name: key, expression: {nonportable_dialects: [{dialect: BIGQUERY, expression: c_key}]}}
       - {name: code, expression: {nonportable_dialects: [{dialect: SNOWFLAKE, expression: 'IFF(TRUE, c_key, 0)'}]}}
 `}});
+      const imports = spyOn(engine, 'importSemanticModelYaml');
       const first = await runPush({}, {validateOnly: true});
       expect(first.code).toBe(1);
       expect(first.errors.some(e => e.includes("Customer.code") && e.includes('give it one'))).toBe(true);
       expect([...first.errors, ...first.warnings].join('\n')).not.toContain('kcmd import');
+      expect(imports).not.toHaveBeenCalled();
+      mock.restore();
+      // kcmd profiles does the same, and runs no import either.
+      const listed = await report(() => profiles({}));
+      expect(listed.runs).toBe(0);
+      expect(listed.lines.some(l => l.includes('Customer.code') && l.includes('give it one'))).toBe(true);
+      expect(listed.lines.join('\n')).not.toContain('kcmd import');
     }));
 
   // An in-place third-party import that stops on a deployment target writes

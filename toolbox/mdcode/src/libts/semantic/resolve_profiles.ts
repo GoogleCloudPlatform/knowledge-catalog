@@ -280,16 +280,15 @@ export function pruneUnavailable(
       }
     }
     // An unqualified name reads a field of the metric's entity.
-    let hit: string|null = null;
-    for (const {columns, quotedMatch} of entryColumns) {
-      hit = firstUnboundReferenced(
-          columns.map(
+    const hit = firstUnboundReferenced(
+        entryColumns.map(({columns, quotedMatch}) => ({
+          columns: columns.map(
               c => c.qualifier === undefined && mt.entity ?
                   {...c, qualifier: mt.entity} :
                   c),
-          unavailable, declared, quotedMatch);
-      if (hit) break;
-    }
+          quotedMatch,
+        })),
+        unavailable, declared);
     if (hit) {
       report.droppedMetrics.push({
         name: mt.name,
@@ -356,19 +355,23 @@ export function resolvedEntities(model: SemanticModel): Entity[] {
   }
 }
 
-// The first unbound "Entity.field" among the columns a metric expression
-// reads, or null. `declared` holds each entity's field names. A column names
-// one of those fields as fieldsReadOn reads it.
+// The first unbound "Entity.field", in the order of `unbound`, that any of a
+// metric's readable entries reads, or null. Each entry holds its columns and
+// the matching its dialect uses. `declared` holds each entity's field names. A
+// column names one of those fields as fieldsReadOn reads it.
 function firstUnboundReferenced(
-    columns: readonly SqlColumn[], unbound: Set<string>,
-    declared: ReadonlyMap<string, EntityFieldNames>,
-    quotedMatch: QuotedMatch = 'exact'): string|null {
+    entries: ReadonlyArray<
+        {columns: readonly SqlColumn[]; quotedMatch: QuotedMatch}>,
+    unbound: Set<string>,
+    declared: ReadonlyMap<string, EntityFieldNames>): string|null {
   for (const key of unbound) {
     const dot = key.indexOf('.');
     const entity = key.slice(0, dot);
-    if (fieldsReadOn(
-            columns, entity, declared.get(entity)?.names ?? [], quotedMatch)
-            .includes(key.slice(dot + 1))) {
+    const names = declared.get(entity)?.names ?? [];
+    if (entries.some(
+            ({columns, quotedMatch}) =>
+                fieldsReadOn(columns, entity, names, quotedMatch)
+                    .includes(key.slice(dot + 1)))) {
       return key;
     }
   }
