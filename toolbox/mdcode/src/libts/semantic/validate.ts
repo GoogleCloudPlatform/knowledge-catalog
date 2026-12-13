@@ -121,7 +121,7 @@ function nameAndDescriptionErrors(
   const at = `model '${model.name}' (${document})`;
   const errors: string[] = [];
   const check = (kind: NameKind, name: string) => {
-    const problem = nameProblem(kind, name);
+    const problem = nameProblem(kind, name, model.version);
     if (problem) errors.push(`${at}: ${problem}`);
   };
   const tooLong = (what: string, description: string|undefined) => {

@@ -887,7 +887,7 @@ function convertTextNames(doc: ImportDocument, moved: MovedMetric[]): void {
               `field '${own.name}.${taken.name}' reads another column` :
               metric ?
               `a field named '${name}' would collide with metric '${metric.name}'` :
-              nameProblem('field', name) ?
+              nameProblem('field', name, doc.targetVersion) ?
               `a field named '${name}' breaks kcmd's name rules` :
               own.fields != null && !Array.isArray(own.fields) ?
               `'fields' of ${word} '${own.name}' is not a list` :
@@ -1076,7 +1076,7 @@ function convertRootModel(
     const other = `${dataset}_${name}`;
     const clash = taken.has(name.toLowerCase());
     const renamed = clash && !taken.has(other.toLowerCase()) &&
-        !nameProblem('metric', other);
+        !nameProblem('metric', other, doc.targetVersion);
     if (renamed) metric.name = other;
     taken.add(metric.name.toLowerCase());
     report(
@@ -1521,7 +1521,7 @@ function validateObjectNames(
   // `nameProblem` and appends any error to `doc.errors`.
   const validateName = (kind: NameKind, name: unknown, scope?: string) => {
     if (typeof name !== 'string') return;
-    const problem = nameProblem(kind, name);
+    const problem = nameProblem(kind, name, doc.targetVersion);
     if (problem) doc.errors.push(scope ? `${scope}: ${problem}` : problem);
   };
   // Validates the `name` property of every record in `records`.

@@ -11,8 +11,11 @@
 //   entity a dataset.
 // - A field name is a BigQuery column name, so it may begin with an underscore
 //   and is capped shorter.
-// The 500-character cap is a Knowledge Catalog limit.
+// The 500-character cap is a Knowledge Catalog limit. In a 0.3.0 model, an
+// entity, dataset, metric, relationship or field name takes at most 128
+// characters, the identifier limit of Apache Ossie's expression language.
 
+import {isOssie03Version} from './ir';
 import {OSSIE_RESERVED} from './ossie_parser';
 
 export type NameKind = 'model'|'profile'|'deployment'|'entity'|'dataset'|
@@ -57,6 +60,16 @@ const RULES: Record<NameKind, NameRule> = {
   field: FIELD,
 };
 
+// The most characters Apache Ossie's expression language allows in an
+// identifier: names "follow ANSI SQL naming, with the size limitation of 128
+// characters".
+export const OSSIE_NAME_MAX = 128;
+
+// The kinds whose names a 0.3.0 model's `sql` can name, so they take at most
+// OSSIE_NAME_MAX characters there.
+const OSSIE_LIMITED: ReadonlySet<NameKind> =
+    new Set(['entity', 'dataset', 'metric', 'relationship', 'field']);
+
 const LABEL: Record<NameKind, string> = {
   model: 'Model',
   profile: 'Profile',
@@ -68,19 +81,25 @@ const LABEL: Record<NameKind, string> = {
   field: 'Field',
 };
 
-// Why `name` is not a valid name for a `kind`, or undefined when it is. A name
-// over the length limit is shown cut short, so the message stays readable.
-export function nameProblem(kind: NameKind, name: string): string|undefined {
+// Why `name` is not a valid name for a `kind` in a model of `version`, or
+// undefined when it is. A name over the length limit is shown cut short, so the
+// message stays readable. Only a 0.3.0 version changes the limit.
+export function nameProblem(
+    kind: NameKind, name: string, version?: string): string|undefined {
   const rule = RULES[kind];
-  if (name.length > rule.max) {
+  const ossie03 = isOssie03Version(version) && OSSIE_LIMITED.has(kind);
+  const max = ossie03 ? OSSIE_NAME_MAX : rule.max;
+  if (name.length > max) {
     return `${LABEL[kind]} name '${
         Array.from(name).slice(0, 40).join('')}...' is ${
-        name.length} characters long; names may be at most ${
-        rule.max} characters.`;
+        name.length} characters long; names may be at most ${max} characters.`;
   }
   if (!rule.pattern.test(name)) {
+    const shown = ossie03 && rule === FIELD ?
+        `^[A-Za-z_][A-Za-z0-9_]{0,${OSSIE_NAME_MAX - 1}}$` :
+        rule.shown;
     return `${LABEL[kind]} name '${name}' is not valid; names must match ${
-        rule.shown}: ${rule.says}.`;
+        shown}: ${rule.says}.`;
   }
   return undefined;
 }

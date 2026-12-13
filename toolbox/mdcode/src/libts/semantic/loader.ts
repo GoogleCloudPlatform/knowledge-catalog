@@ -2598,10 +2598,11 @@ function rejectDuplicateNames(
   }
 }
 
-// Rejects a name that breaks its kind's pattern or length limit (see
-// names.ts), naming the scope it is in when one is given.
-function rejectInvalidName(kind: NameKind, name: string, scope?: string): void {
-  const problem = nameProblem(kind, name);
+// Rejects a name that breaks its kind's pattern or length limit in a model of
+// `version` (see names.ts), naming the scope it is in when one is given.
+function rejectInvalidName(
+    kind: NameKind, name: string, scope?: string, version?: string): void {
+  const problem = nameProblem(kind, name, version);
   if (problem) {
     throw new SemanticModelError(scope ? `${scope}: ${problem}` : problem);
   }
@@ -2770,7 +2771,7 @@ function convertDataset(
     ds: DatasetDoc, block: ReturnType<typeof readGoogleBlocks>,
     version: FormatVersion, opts: LoadOptions, warnings: string[],
     dialect: string, word: ReturnType<typeof entityWord>): Entity {
-  rejectInvalidName(word, ds.name);
+  rejectInvalidName(word, ds.name, undefined, version);
   const ctxLabel = `${word} '${ds.name}'`;
   // An abstract entity has no physical table, so it carries no source (empty
   // dataSource) and no key -- both are meaningless for a class never
@@ -2972,7 +2973,7 @@ export function parseFieldBinding(
 function convertField(
     f: FieldDoc, entityName: string, version: FormatVersion, dialect: string,
     entityLabel: string): Field {
-  rejectInvalidName('field', f.name, entityLabel);
+  rejectInvalidName('field', f.name, entityLabel, version);
   // `label`, `dimension`, and AI-first annotations are carried structurally on
   // the IR (not folded into `description`) so an emitter can route each to its
   // own destination and a 1P round-trip stays lossless.
@@ -3023,7 +3024,7 @@ function convertField(
 function convertRelationship(
     r: RelationshipDoc, version: FormatVersion, entityNames: Set<string>,
     word: string): Relationship {
-  rejectInvalidName('relationship', r.name);
+  rejectInvalidName('relationship', r.name, undefined, version);
   const ctx = `relationship '${r.name}'`;
   rejectVanillaRelationshipDescription(r, version);
   if (!entityNames.has(r.from)) {
@@ -3063,7 +3064,7 @@ function convertMetric(
     warnings: string[], dialect: string,
     impliedDialect: string|null|undefined, thirdPartyImport: boolean|undefined,
     document: string, outcomes?: TranspileOutcomes): Metric {
-  rejectInvalidName('metric', mt.name);
+  rejectInvalidName('metric', mt.name, undefined, version);
   const ctx = `metric '${mt.name}'`;
   const entityNames = entities.map(e => e.name);
   const block = readGoogleBlocks(mt.custom_extensions, version, 'metric', ctx);

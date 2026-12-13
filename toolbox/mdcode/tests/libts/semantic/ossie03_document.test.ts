@@ -17,6 +17,7 @@ import {fromDocument, inferMetricEntities, loadModels, loadSemanticModels, metri
 import {serializeModelFiles} from '../../../src/libts/semantic/osi_converter';
 import {applyProfile, columnBinding, loadProfileFile, pruneUnavailable, validateProfileCompleteness} from '../../../src/libts/semantic/resolve_profiles';
 import {loadSqlEngine} from '../../../src/libts/semantic/sql_parser';
+import {validatePushRequirements} from '../../../src/libts/semantic/validate';
 import {pinOssie03, withOssie03} from '../ossie03';
 
 pinOssie03('1');
@@ -43,6 +44,63 @@ const vanillaDoc = (o: Record<string, unknown> = {}) => doc('ossie', o);
 const googleDoc = (o: Record<string, unknown> = {}) => doc('google', o);
 
 describe('0.3.0 document shape', () => {
+  test('0.3.0 names that sql can name take at most 128 characters; 0.2.0 keeps 300 and 500', async () => {
+    const n = (c: string, length: number) => c.repeat(length);
+    const longField = (...names: string[]) => {
+      const d = JSON.parse(googleDoc());
+      for (const name of names) d.entities[0].fields.push({name, expression: bq('c')});
+      return JSON.stringify(d);
+    };
+    expect(loadModels(longField(n('f', 128))).models[0].entities[0].fields[2].name).toBe(n('f', 128));
+    expect(() => loadModels(longField(n('f', 129))))
+        .toThrow(`Field name '${n('f', 40)}...' is 129 characters long; names may be at most 128 characters.`);
+    const edits: Array<[string, (d: any) => void]> = [
+      ['Entity', d => { d.entities[0].name = n('e', 129); }],
+      ['Metric', d => { d.metrics[0].name = n('m', 129); }],
+      ['Relationship', d => {
+        d.relationships = [{name: n('r', 129), from: 'orders', to: 'orders',
+          from_columns: ['order_id'], to_columns: ['order_id']}];
+      }],
+    ];
+    for (const [label, edit] of edits) {
+      const d = JSON.parse(googleDoc());
+      edit(d);
+      expect(() => loadModels(JSON.stringify(d)), label)
+          .toThrow(`${label} name '`);
+      expect(() => loadModels(JSON.stringify(d)), label)
+          .toThrow('is 129 characters long; names may be at most 128 characters.');
+    }
+    const vanilla = JSON.parse(vanillaDoc());
+    vanilla.datasets[0].name = n('d', 129);
+    expect(() => loadModels(JSON.stringify(vanilla)))
+        .toThrow(`Dataset name '${n('d', 40)}...' is 129 characters long; names may be at most 128 characters.`);
+    // Model names keep 500.
+    expect(loadModels(googleDoc({name: n('a', 500)})).models[0].name).toBe(n('a', 500));
+    // A model built in memory gets the same limit at push.
+    const model = loadModels(googleDoc()).models[0];
+    model.entities[0].fields[0].name = n('f', 129);
+    expect(validatePushRequirements([{document: 'retail.yaml', model}]).join('\n'))
+        .toContain('is 129 characters long; names may be at most 128 characters.');
+    // Import names every 0.3.0 name over the limit at once.
+    const imp = await importSemanticModelYaml(longField(n('f', 129), n('g', 129)), {flavor: 'google', strict: true});
+    expect(imp.ok).toBe(false);
+    expect([n('f', 40), n('g', 40)].map(p => imp.errors.some(e =>
+      e.includes(`'${p}...' is 129 characters long; names may be at most 128 characters.`))))
+        .toEqual([true, true]);
+    // 0.2.0 is unchanged: 300 for a field, 500 for an entity.
+    withOssie03('0', () => {
+      const v02 = (fieldName: string, entityName = 'orders') => JSON.stringify({
+        version: '0.2.0.dev0/google',
+        semantic_model: [{name: 'retail', entities: [{
+          name: entityName, source: BQ_TABLE, primary_key: ['order_id'],
+          fields: [{name: 'order_id', expression: 'o_id'}, {name: fieldName, expression: 'c'}],
+        }]}],
+      });
+      expect(loadModels(v02(n('f', 300))).models[0].entities[0].fields[1].name).toBe(n('f', 300));
+      expect(() => loadModels(v02(n('f', 301)))).toThrow('names may be at most 300 characters.');
+      expect(loadModels(v02('c', n('e', 500))).models[0].entities[0].name).toBe(n('e', 500));
+    });
+  });
   test('loads and round-trips root documents in both flavors', () => {
     for (const [text, version, listKey] of [[vanillaDoc(), '0.3.0.dev0', 'datasets:'], [googleDoc(), '0.3.0.dev0/google', 'entities:']] as const) {
       const loaded = loadModels(text);
