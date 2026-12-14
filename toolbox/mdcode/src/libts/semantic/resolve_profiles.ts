@@ -724,22 +724,22 @@ export function profileForDocument(
 }
 
 /**
- * The warnings that applying the profile `profileName` among `profiles` to the
- * model document `doc` gives, each labeled with the profile. The profile is
- * applied as push publishes it, without actions, so a profile whose actions
- * do not apply gives them too. The warnings in `own`, which the document's own
- * load gives, are left out. Empty unless profileForDocument applies the
- * profile as a profile file.
- */
-/**
  * Whether `warning` is a loader no-text warning for a field or metric whose
- * table cannot run its expression. Used to avoid printing the loader's warning
- * alongside push's inline-dialect or profile-completeness missing-text warning
- * for an undeployed 0.3.0 binding.
+ * table cannot run its expression.
  */
 export function isNoTextWarning(warning: string): boolean {
   return /: no '[^']+'(?:, '[^']+')* or 'ANSI_SQL' dialect, so (?:a [A-Z]+ table|the .+ table of (?:entity|dataset) '[^']+') cannot run /.test(
       warning);
+}
+
+/**
+ * The field or metric a warning isNoTextWarning matches is about, as
+ * fieldLabel and metricLabel name it, or undefined for any other warning.
+ */
+export function noTextItem(warning: string): string|undefined {
+  return isNoTextWarning(warning) ?
+      /(?:^|\] )((?:field|metric) '[^']+'): no '/.exec(warning)?.[1] :
+      undefined;
 }
 
 /** Whether any declared deployment in `deployments` uses `profileName`. */
@@ -751,63 +751,55 @@ export function profileDeployed(
 }
 
 /**
- * Filters out load warnings about missing dialect text for undeployed 0.3.0
- * model-file fields that `validateInlineDialects` reports once per field.
- * When `prefixed` is true, each warning starts with `[<document>] `.
+ * What push's missing-text checks reported in one run, so that a message is
+ * left out only when the message that reports its item prints in the same
+ * output: the fields of each model document validateInlineDialects reported,
+ * as fieldLabel names them, and each named profile whose missing text
+ * validateProfileCompleteness checked.
+ */
+export interface MissingTextRecord {
+  inline: Map<string, Set<string>>;
+  profiles: MissingTextChecked[];
+}
+
+/** A MissingTextRecord of a run that has reported nothing yet. */
+export function missingTextRecord(): MissingTextRecord {
+  return {inline: new Map(), profiles: []};
+}
+
+/**
+ * `warnings`, a load's warnings, less each warning that a field has no text
+ * its table runs about a field `inline` lists for its document, which
+ * validateInlineDialects reported in this run. Each warning starts with
+ * `[<document>] `, or, when `document` is given, is about that document's
+ * model and has no such tag.
  */
 export function filterReportedInlineNoTextWarnings(
-    models: ReadonlyArray<{document: string; model: SemanticModel}>,
-    warnings: readonly string[], prefixed: boolean,
-    sourceDatabases?: ReadonlyMap<string, string>): string[] {
-  const byDoc = new Map<string, Set<string>>();
-  for (const {document, model} of models) {
-    if (!isOssie03Version(model.version) ||
-        profileDeployed(model.deployments, DEFAULT_PROFILE) ||
-        !sourcesDialect(model)) {
-      continue;
-    }
-    const sources = (model.entities ?? []).flatMap(e => {
-      const source = writtenSource(e);
-      return !e.abstract && source ?
-          [{entity: e.name, source, lookedUp: e.sourceDialect}] :
-          [];
-    });
-    if (firstEntityPerDatabase(sources, sourceDatabases).length > 1) continue;
-    const fields = new Set<string>();
-    for (const {entity: e, field: f, table} of fieldsOnTables(model)) {
-      if (noTextFor(f, table.dialects)) {
-        fields.add(`field '${e.name}.${f.name}':`);
-      }
-    }
-    if (fields.size) byDoc.set(document, fields);
-  }
-  if (!byDoc.size) return [...warnings];
+    warnings: readonly string[],
+    inline: ReadonlyMap<string, ReadonlySet<string>>,
+    document?: string): string[] {
   return warnings.filter(w => {
-    if (!isNoTextWarning(w)) return true;
-    if (prefixed) {
-      for (const [doc, fields] of byDoc) {
-        const tag = `[${doc}] `;
-        if (!w.startsWith(tag)) continue;
-        const rest = w.slice(tag.length);
-        const end = rest.indexOf("':");
-        if (end >= 0 && fields.has(rest.slice(0, end + 2))) return false;
-      }
-      return true;
-    }
-    const end = w.indexOf("':");
-    if (end < 0) return true;
-    const head = w.slice(0, end + 2);
-    for (const fields of byDoc.values()) {
-      if (fields.has(head)) return false;
-    }
-    return true;
+    const item = noTextItem(w);
+    if (item === undefined) return true;
+    if (document !== undefined) return !inline.get(document)?.has(item);
+    return ![...inline].some(
+        ([doc, items]) => w.startsWith(`[${doc}] `) && items.has(item));
   });
 }
 
+/**
+ * The warnings that applying the profile `profileName` among `profiles` to the
+ * model document `doc` gives, each labeled with the profile. The profile is
+ * applied as push publishes it, without actions, so a profile whose actions
+ * do not apply gives them too. The warnings in `own`, which the document's own
+ * load gives, are left out, and so is each warning that a field or metric in
+ * `reported` has no text its table runs. Empty unless profileForDocument
+ * applies the profile as a profile file.
+ */
 export function appliedProfileWarnings(
     doc: {name: string; text: string}, profiles: DeclaredProfile[],
     profileName: string, own: string[], load: DialectLoad = {},
-    skipNoText = false): string[] {
+    reported: ReadonlySet<string> = new Set()): string[] {
   // Push reports a field the model file's own table cannot run on the model
   // file, so the profile's load leaves it out, as the model file's load does.
   const res = profileForDocument(
@@ -815,7 +807,10 @@ export function appliedProfileWarnings(
       {skipActions: true});
   if (res.kind !== 'file') return [];
   return res.warnings
-      .filter(w => !own.includes(w) && (!skipNoText || !isNoTextWarning(w)))
+      .filter(w => {
+        const item = noTextItem(w);
+        return !own.includes(w) && (item === undefined || !reported.has(item));
+      })
       .map(w => `profile '${profileName}': ${w}`);
 }
 
@@ -1895,6 +1890,17 @@ export interface CompletenessOptions extends DialectLoad {
   // text (true when a deployment uses 'default'). Used to avoid suppressing
   // a deployed profile's error when the model file only warns.
   defaultRefusesMissingText?: boolean;
+  // For 0.3.0 models, the model file's fields validateInlineDialects reported
+  // in this run, as fieldLabel names them. When given, a field the profile
+  // binds as the model file does is left to that report only when it is
+  // listed here, and this check reports it otherwise.
+  inlineItems?: ReadonlySet<string>;
+  // Called when the check has read each field and metric for a text this
+  // profile's database runs, which it does only once the profile's sources
+  // give one dialect, with those it reports as having none and the fields it
+  // leaves to validateInlineDialects' report, as fieldLabel and metricLabel
+  // name them.
+  onMissingTextChecked?: (reported: string[], deferred: string[]) => void;
 }
 
 /**
@@ -2258,17 +2264,26 @@ export function validateProfileCompleteness(
     const refuses = !ossie03 || (opts.refusesMissingText ?? true);
     const defaultRefuses = !ossie03 || (opts.defaultRefusesMissingText ?? true);
     const missingDest = refuses ? errors : warnings;
+    const missingItems: string[] = [];
+    const deferredItems: string[] = [];
     for (const e of entities) {
       if (e.abstract || rejected.has(e.name)) continue;
       for (const f of seenOf.get(e.name)?.values() ?? []) {
         // validateInlineDialects reports a field inherited unchanged, unless
-        // this profile is deployed (refuses) and the model file only warns.
+        // this profile is deployed (refuses) and the model file only warns,
+        // or, for 0.3.0, unless its report in this run leaves the field out.
         const asInModelFile = fieldsOf.get(e.name)?.get(f.name);
+        const label = fieldLabel(e.name, f.name);
         const reported = !!asInModelFile &&
             sameBinding(f, asInModelFile) &&
             sourcesDialect({entities: [e]}) === dialect &&
-            !(refuses && !defaultRefuses);
-        if (noTextFor(f, [dialect]) && !reported) {
+            !(refuses && !defaultRefuses) &&
+            (!ossie03 || !opts.inlineItems || opts.inlineItems.has(label));
+        if (!noTextFor(f, [dialect])) continue;
+        if (reported) {
+          deferredItems.push(label);
+        } else {
+          missingItems.push(label);
           missingDest.push(
               `${at}: field '${e.name}.${f.name}' has no expression for ${
                   dialect} or ANSI_SQL, and this profile's sources are ${
@@ -2293,6 +2308,7 @@ export function validateProfileCompleteness(
               advice.endsWith(`'${importCommand('--transpile', baseModel)}'`) ?
               ['give it one', advice, `add it to 'metrics_exclude'`] :
               ['give it one', `add it to 'metrics_exclude'`, advice];
+          missingItems.push(metricLabel(m.name));
           missingDest.push(
               `${at}: metric '${m.name}' has no expression for ${dialect} or ` +
               `ANSI_SQL, and this profile's sources are ${dialect}; ${
@@ -2300,6 +2316,7 @@ export function validateProfileCompleteness(
         }
       }
     }
+    opts.onMissingTextChecked?.(missingItems, deferredItems);
   }
 
   // Each field that depends on an excluded one, and the excluded field it
@@ -2496,6 +2513,18 @@ export interface ProfileWarning {
   profile: string;
 }
 
+// A named profile of the model in `document` whose missing text
+// namedProfileErrors checked: each field and metric that check reported as
+// having no text the profile's database runs, and each field it left to
+// validateInlineDialects, which reported it in the same run, as fieldLabel
+// and metricLabel name them.
+export interface MissingTextChecked {
+  document: string;
+  profile: string;
+  items: string[];
+  deferred: string[];
+}
+
 // The errors the named profiles of each model in `docs` give: each profile
 // file, and each profile a vanilla model carries in its GOOGLE block, checked
 // on its own for completeness. An error about a profile file names that file,
@@ -2505,7 +2534,10 @@ export interface ProfileWarning {
 // push deploys, is not read here. Push also checks the
 // keys and join columns of the model file and of each named profile. The
 // warnings go to `warnings`, and also to `tagged`, when given, with the model
-// and profile they belong to. `profileDocs` gives a model's profile files, and
+// and profile they belong to. With `missingText`, the checks leave a field to
+// the model file's report only when its `inline` lists the field, and each
+// profile whose missing text they read, one whose sources give one dialect,
+// goes to its `profiles`. `profileDocs` gives a model's profile files, and
 // `declared` the profiles a document declares, as push reads them.
 export function namedProfileErrors(
     docs: Array<{name: string; text: string}>,
@@ -2513,7 +2545,8 @@ export function namedProfileErrors(
     profileDocs: ProfileFiles, declared: DeclaredProfiles,
     warnings: string[], load: DialectLoad,
     deployedByDoc?: ReadonlyMap<string, ReadonlyArray<{profile?: string}>>,
-    tagged?: ProfileWarning[]): LocalCheckError[] {
+    tagged?: ProfileWarning[],
+    missingText?: MissingTextRecord): LocalCheckError[] {
   const errors: LocalCheckError[] = [];
   for (const d of docs) {
     // Each named profile, with the label its errors carry and a function that
@@ -2586,6 +2619,11 @@ export function namedProfileErrors(
             refusesMissingText,
             defaultRefusesMissingText,
             ...load,
+            inlineItems: missingText &&
+                (missingText.inline.get(d.name) ?? new Set()),
+            onMissingTextChecked: (items, deferred) =>
+                missingText?.profiles.push(
+                    {document: d.name, profile: p.name, items, deferred}),
           }).map(tag));
       warnings.push(...profileWarnings.map(at));
       tagged?.push(...profileWarnings.map(
@@ -2671,7 +2709,7 @@ export function inheritanceErrorOf(model: SemanticModel): string|undefined {
 
 // How a warning names a field, "field 'Entity.field'". The checks that skip a
 // warning compare these labels, so each label comes from here.
-function fieldLabel(entity: string, field: string): string {
+export function fieldLabel(entity: string, field: string): string {
   return `field '${entity}.${field}'`;
 }
 

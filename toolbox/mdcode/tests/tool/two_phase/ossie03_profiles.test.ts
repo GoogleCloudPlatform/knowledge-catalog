@@ -10,9 +10,10 @@ import * as path from 'node:path';
 
 import {ApiContext} from '../../../src/libts/gcp/context';
 import {importSemanticModelYaml} from '../../../src/libts/semantic/import_model';
+import {sourceDialects} from '../../../src/libts/semantic/source_dialect';
 import {profiles} from '../../../src/tool/commands';
 import {pinOssie03, withOssie03} from '../../libts/ossie03';
-import {bqTable, CTX, CUSTOMER, runPush, writeScope} from './harness';
+import {ALLOYDB, bqTable, CTX, CUSTOMER, runPush, SPANNER_CUSTOMER, writeScope} from './harness';
 
 pinOssie03('1');
 
@@ -168,8 +169,8 @@ describe('0.3.0 deployment-scoped missing-text checks', () => {
   });
 
   // A model file whose field x and metric n hold only `sql`, with `keys` beside its primary_key.
-  const sqlOnlyModel = (keys = '') =>
-      `version: "0.3.0.dev0/google"\nname: commerce\nentities:\n  - name: Customer\n` +
+  const sqlOnlyModel = (keys = '', deployments = '') =>
+      `version: "0.3.0.dev0/google"\nname: commerce\n${deployments}entities:\n  - name: Customer\n` +
       `    source: ${bqTable('customer')}\n    primary_key: [key]\n${keys}    fields:\n` +
       `      - ${KEY_FIELD}\n      - {name: x, expression: {sql: c_x}}\n` +
       `metrics:\n  - {name: n, expression: {sql: COUNT(Customer.key)}}\n`;
@@ -216,6 +217,98 @@ describe('0.3.0 deployment-scoped missing-text checks', () => {
       '    push rejects:',
       "      [commerce.profile.prod.yaml] profile 'prod': entity 'Customer' has no unique_keys in this profile; " +
       "the model file's keys are columns of its own table, so state this profile's keys",
+    ]);
+  });
+
+  test('kcmd profiles keeps an undeployed profile\'s load warnings when push stops before checking it', async () => {
+    for (const deployment of [
+      `{name: d9, target: ${GRAPH_PROD}, profile: staging}`,
+      `{name: d1, target: ${bqTable('not_a_graph')}}`,
+    ]) {
+      writeScope(dir, {noModel: true, files: {
+        'commerce.yaml': sqlOnlyModel('', `deployments:\n  - ${deployment}\n`),
+        'commerce.profile.prod.yaml': SQL_ONLY_PROD,
+      }});
+      const p = await runProfiles({});
+      mock.restore();
+      expect(p.code).toBe(1);
+      expect(prodWarnings(p.warns)).toEqual(["field 'Customer.x'", "metric 'n'"].map(item =>
+        `  profile 'prod': warning: [commerce] ${item}: no 'BIGQUERY' or 'ANSI_SQL' dialect, so a BIGQUERY table ` +
+        "cannot run its 'sql' expression; give it one"));
+    }
+  });
+
+  test('kcmd profiles --profile keeps the load warning about a field the profile binds as the model file does', async () => {
+    writeScope(dir, {noModel: true, files: {
+      'commerce.yaml': modelYaml('{sql: c_x}'),
+      'commerce.profile.prod.yaml': profileYaml('{sql: c_x}'),
+    }});
+    // The full report gives x's missing text once, under 'default', which a report narrowed to prod leaves out.
+    const full = await runProfiles({});
+    mock.restore();
+    expect(full.code).toBe(0);
+    expect(full.warns.filter(w => w.includes('Customer.x'))).toHaveLength(1);
+    expect(prodWarnings(full.warns)).toEqual([]);
+    const narrowed = await runProfiles({profile: 'prod'});
+    expect(narrowed.code).toBe(0);
+    expect(prodWarnings(narrowed.warns)).toEqual([
+      "  profile 'prod': warning: [commerce] field 'Customer.x': no 'BIGQUERY' or 'ANSI_SQL' dialect, so a " +
+      "BIGQUERY table cannot run its 'sql' expression; give it one",
+    ]);
+  });
+
+  // The lines of a kcmd profiles report about field x.
+  const xLines = (p: {errs: string[]; warns: string[]}) => [...p.errs, ...p.warns].filter(l => l.includes("'Customer.x'"));
+  // validateInlineDialects' message about the model file's field x.
+  const INLINE_X = "field 'Customer.x' in model 'commerce' (commerce) has no expression for BIGQUERY or ANSI_SQL, and " +
+      "the model file binds entity 'Customer' to a BIGQUERY source; give it one.";
+
+  test('kcmd profiles --profile prints a field once when a deployment uses the model file\'s bindings', async () => {
+    writeScope(dir, {noModel: true, files: {
+      'commerce.yaml': modelYaml('{sql: c_x}', [{name: 'd1', target: GRAPH_DEFAULT}]),
+      'commerce.profile.prod.yaml': profileYaml('{sql: c_x}'),
+    }});
+    const p = await runProfiles({profile: 'prod'});
+    expect(p.code).toBe(1);
+    expect(xLines(p)).toEqual([`    ${INLINE_X}`]);
+  });
+
+  test('kcmd profiles --profile reports a field left to the model file when the profile has its own error', async () => {
+    writeScope(dir, {noModel: true, files: {
+      'commerce.yaml': modelYaml("{sql: '1 + 1'}"),
+      'commerce.profile.prod.yaml': `${profileYaml("{sql: '1 + 1'}")}    fields_exclude: [nosuch]\n`,
+    }});
+    const p = await runProfiles({profile: 'prod'});
+    expect(p.code).toBe(1);
+    expect(p.errs.join('\n')).toContain("field 'Customer.nosuch' in 'fields_exclude' is not in the logical model");
+    expect(xLines(p)).toEqual([
+      "  profile 'prod': warning: [commerce] field 'Customer.x': no 'BIGQUERY' or 'ANSI_SQL' dialect, so a BIGQUERY " +
+      "table cannot run its 'sql' expression; give it one",
+    ]);
+  });
+
+  test('kcmd profiles prints a field once after push\'s checks stop before the profile checks', async () => {
+    writeScope(dir, {noModel: true, files: {
+      'commerce.yaml': modelYaml('{sql: c_x}', [{name: 'd9', target: GRAPH_PROD, profile: 'staging'}]),
+      'commerce.profile.prod.yaml': profileYaml('{sql: c_x}'),
+    }});
+    const p = await runProfiles({});
+    expect(p.code).toBe(1);
+    expect(xLines(p)).toEqual([`  profile 'default': warning: ${INLINE_X}`]);
+  });
+
+  test('kcmd profiles reports a field once when the model file binds tables in more than one database', async () => {
+    const order = (source: string) => `  - name: Order\n    source: ${source}\n    primary_key: [key]\n    fields:\n` +
+        '      - {name: key, expression: {nonportable_dialects: [{dialect: ANSI_SQL, expression: c_key}]}}\n';
+    writeScope(dir, {noModel: true, files: {
+      'commerce.yaml': modelYaml('{sql: c_x}') + order(`${ALLOYDB}/schemas/public/tables/orders`),
+      'commerce.profile.prod.yaml': profileYaml('{sql: c_x}') + order(bqTable('order', 'prod')),
+    }});
+    const p = await runProfiles({});
+    expect(p.code).toBe(1);
+    expect(xLines(p)).toEqual([
+      "  profile 'prod': warning: [commerce.profile.prod.yaml] profile 'prod': field 'Customer.x' has no expression " +
+      "for BIGQUERY or ANSI_SQL, and this profile's sources are BIGQUERY; give it one",
     ]);
   });
 
@@ -424,6 +517,54 @@ describe('0.3.0 deployment-scoped missing-text checks', () => {
       "Warning: [commerce.profile.prod.yaml] profile 'prod': field 'Customer.x' has no expression for " +
       "BIGQUERY or ANSI_SQL, and this profile's sources are BIGQUERY; give it one",
     ]);
+  });
+
+  test('import keeps an undeployed profile\'s missing-text warnings when it cannot read its table\'s dialect', async () => {
+    // Spanner refuses the dialect read, as it does for a database kcmd import cannot read.
+    const denied = (texts: string[]) => sourceDialects(texts, {
+      lookupEntry: async () => ({status: 403, message: 'denied'}),
+    }, {spanner: {getDatabase: async () => ({status: 403, message: 'Permission denied.'})}});
+    const imp = await importSemanticModelYaml(modelYaml(`{sql: c_x, ${BQ_X}}`), {
+      flavor: 'google', strict: true, fileName: 'commerce.yaml', readDialects: denied,
+      profileFiles: [{
+        fileName: 'commerce.profile.prod.yaml',
+        content: `name: prod\nentities:\n  - name: Customer\n    source: ${SPANNER_CUSTOMER}\n    primary_key: [key]\n`,
+      }],
+    });
+    expect(imp.ok).toBe(true);
+    expect(imp.warnings.filter(w => w.startsWith("profile 'prod': "))).toEqual(['key', 'x'].map(f =>
+      `profile 'prod': [commerce] field 'Customer.${f}': no 'SPANNER', 'POSTGRES' or 'ANSI_SQL' dialect, so the ` +
+      "Spanner table of entity 'Customer' cannot run it"));
+  });
+
+  test('push and import keep the model file\'s field warning when they stop before checking its text', async () => {
+    const LOAD_X = "field 'Customer.x': no 'BIGQUERY' or 'ANSI_SQL' dialect, so a BIGQUERY table cannot run its 'sql' " +
+        'expression; give it one';
+    const scopes: Array<Record<string, string>> = [
+      {'commerce.yaml': modelYaml('{sql: c_x}', [{name: 'd9', target: GRAPH_PROD, profile: 'staging'}])},
+      {
+        'commerce.yaml': modelYaml('{sql: c_x}', [{name: 'd9', target: bqTable('not_a_graph'), profile: 'prod'}]),
+        'commerce.profile.prod.yaml': profileYaml(),
+      },
+      {
+        'commerce.yaml': modelYaml('{sql: c_x}'),
+        'commerce.profile.default.yaml': profileYaml().replace('name: prod', 'name: default'),
+      },
+    ];
+    for (const files of scopes) {
+      writeScope(dir, {noModel: true, files});
+      const push = await runPush({}, {validateOnly: true});
+      mock.restore();
+      expect(push.code).toBe(1);
+      expect(push.warnings).toContain(`Warning: [commerce] ${LOAD_X}`);
+      const {'commerce.yaml': model, ...rest} = files;
+      const imp = await importSemanticModelYaml(model, {
+        flavor: 'google', strict: true, fileName: 'commerce.yaml',
+        profileFiles: Object.entries(rest).map(([fileName, content]) => ({fileName, content})),
+      });
+      expect(imp.ok).toBe(false);
+      expect(imp.warnings).toContain(LOAD_X);
+    }
   });
 
   // A model file with no primary_key or unique_keys of its own, and a profile that states an empty one.
