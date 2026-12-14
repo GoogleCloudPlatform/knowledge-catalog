@@ -433,14 +433,19 @@ function guidelinesAspectData(ai: AiContext|undefined): Record<string, any>|
 }
 
 // semantic-extensions: every extension block from a vendor other than GOOGLE,
-// as written and in order. Undefined when there is none. A 0.3.0 model matches
-// GOOGLE ignoring letter case; a 0.2.0.dev0 model keeps exact matching.
+// one record per block, in order. Undefined when there is none. A 0.2.0.dev0
+// model matches GOOGLE exactly and keeps each block as written. A 0.3.0 model
+// matches GOOGLE ignoring letter case and writes each block's data, a
+// mapping, as JSON text with its keys in the mapping's order, as a 0.2.0.dev0
+// block's data is text; pull reads it back (see storedBlocks).
 function extensionsAspectData(
     extensions: CustomExtension[]|undefined,
     version?: SemanticModel['version']): Record<string, any>|undefined {
-  const blocks = (extensions ?? []).filter(
-      isOssie03Version(version) ? x => !isGoogleVendor(x.vendorName) :
-                                  x => x.vendorName !== 'GOOGLE');
+  const blocks = isOssie03Version(version) ?
+      (extensions ?? [])
+          .filter(x => !isGoogleVendor(x.vendorName))
+          .map(x => ({vendorName: x.vendorName, data: JSON.stringify(x.data)})) :
+      (extensions ?? []).filter(x => x.vendorName !== 'GOOGLE');
   return blocks.length ? {customExtensions: blocks} : undefined;
 }
 

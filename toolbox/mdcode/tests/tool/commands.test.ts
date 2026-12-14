@@ -1979,30 +1979,31 @@ semantic_model:
     aspect('semantic-model')!.data!.specVersion = '0.3.0.dev0';
     return () => aspect('semantic-extensions')?.data?.customExtensions;
   };
-  test('with the 0.3 flag on, writes a stored vendor block as a mapping and warns with push refusal',
+  test('with the 0.3 flag on, writes a stored vendor block as a mapping, and push stores it ' +
+           'back as JSON text',
        async () => {
-         await pushed03({'commerce.yaml': withBlocks(`{vendor_name: DBT, data: '{"a": 1}'}`)});
+         const blocks = await pushed03(
+             {'commerce.yaml': withBlocks(`{vendor_name: DBT, data: '{"a": 1}'}`)});
          expect(await withOssie03('1', () => pull({}))).toBe(0);
          const text = fs.readFileSync(local('commerce.yaml'), 'utf8');
          expect(text).toContain(
              'nonportable_extensions:\n  - vendor_name: DBT\n    data:\n      a: 1\n');
-         expect(messages(console.warn)).toContain(
-             "Warning: push refuses catalog/EntryGroups/commerce_eg/commerce.yaml as pull " +
-             "writes it: model 'commerce' (commerce) has a 'DBT' block in " +
-             "'nonportable_extensions'; Knowledge Catalog does not store the vendor data of a " +
-             '0.3.0 model yet, so remove the block to push the model.');
+         expect(messages(console.warn)).not.toContain('push refuses');
+         expect(await withOssie03('1', () => push({deployment: false}))).toBe(0);
+         expect(blocks()).toEqual([{vendorName: 'DBT', data: '{"a":1}'}]);
        });
 
-  test('with the 0.3 flag on, drops unserializable stored blocks and next push removes them',
+  test('with the 0.3 flag on, drops unserializable stored blocks and a push from the pulled ' +
+           'file removes them',
        async () => {
          const blocks = await pushed03({'commerce.yaml': withBlocks(
              "{vendor_name: LOOKER, data: 'not json'}", "{vendor_name: '', data: '{}'}")});
          expect(blocks()).toHaveLength(2);
          expect(await withOssie03('1', () => pull({}))).toBe(0);
-         const removes = 'and the next push removes it from Knowledge Catalog';
+         const removes = 'and a push from the pulled file removes it from Knowledge Catalog';
          expect(messages(console.warn)).toContain(
-             "model 'commerce': the data of its 'LOOKER' extension block is not a mapping that " +
-             `a '0.3.0.dev0' document holds, so the block is not serialized, ${removes}`);
+             "model 'commerce': the stored data of its 'LOOKER' extension block is not JSON " +
+             `text of an object, so pull leaves the block out, ${removes}`);
          expect(messages(console.warn)).toContain(
              "model 'commerce': its extension block with an empty vendor name is not " +
              `serialized, since a '0.3.0.dev0' document needs one, ${removes}`);

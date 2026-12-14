@@ -1903,14 +1903,68 @@ export function hasGoogleBlock(
   return !!exts?.some(e => isGoogleVendor(e.vendor_name));
 }
 
+// The keys of the object a GOOGLE block sits on that carriesNativeKeysOnly
+// reads. Import passes a document no schema has checked, so each is unknown.
+interface BlockOwnerDoc {
+  source?: unknown;
+  primary_key?: unknown;
+  unique_keys?: unknown;
+  fields?: unknown;
+}
+
+// Whether the dataset document `ds` names part of a table: a `source`, a
+// `primary_key` or `unique_keys`, or a field with an `expression`. An abstract
+// entity has no table, so it can have none of them: the load refuses a
+// `source` on one, and validate.ts inheritanceRuleErrors refuses the others.
+// Once the 0.3.0 schema has checked `ds`, a key list it names is not empty and
+// a field with an `expression` is bound, so this reads what those rules read.
+function namesTablePart(ds: BlockOwnerDoc): boolean {
+  return ds.source !== undefined || ds.primary_key !== undefined ||
+      ds.unique_keys !== undefined ||
+      (Array.isArray(ds.fields) &&
+       ds.fields.some(f => isRecord(f) && f.expression !== undefined));
+}
+
+// Whether a Google-flavor file can write all that `data`, the data of one
+// GOOGLE block on `owner` at `level`, carries as native keys there: `data` is
+// a mapping with at least one key, and the Google flavor writes each of its
+// keys natively at that level (see FLAVOR_PLACEMENT), such as `deployments`,
+// `actions` and `constraints` on a model and `extends` and `abstract` on an
+// entity. It cannot write `abstract: true` on an entity that names part of a
+// table (see namesTablePart). Only `owner` is read: a relationship or metric
+// on the entity, or a profile file that binds it, is refused later, in a
+// message that names the entity.
+export function carriesNativeKeysOnly(
+    data: unknown, level: BlockLevel, owner: BlockOwnerDoc): boolean {
+  if (!isRecord(data)) return false;
+  const google =
+      FLAVOR_PLACEMENT.google[level] as Record<string, ConstructPlacement>;
+  const keys = Object.keys(data);
+  return keys.length > 0 &&
+      keys.every(k => Object.hasOwn(google, k) && google[k] === 'native') &&
+      !(data.abstract === true && namesTablePart(owner));
+}
+
+// The advice for a GOOGLE block the Google flavor refuses, when it can write
+// all the block carries as native keys.
+const WRITE_NATIVE_KEYS = 'Everything it would carry is a native key in ' +
+    'this flavor; write it as one.';
+
 // Rejects a GOOGLE extension block where the flavor gives it no meaning. In
-// the Google flavor that is everywhere: each thing a GOOGLE block would carry
-// is a native key there. In vanilla it is only a field, the one level the
-// format defines no GOOGLE payload for. Third-party blocks are accepted at
-// every level in both flavors.
+// the Google flavor that is everywhere: each thing a vanilla GOOGLE block
+// carries is a native key there or goes in a profile file. In vanilla it is
+// only a field, the one level the format defines no GOOGLE payload for.
+// Third-party blocks are accepted at every level in both flavors. A 0.3.0
+// Google-flavor model, whose block data is a mapping, gets one line for each
+// GOOGLE block on the object: the advice to write it as native keys when
+// carriesNativeKeysOnly says so for `owner`, the object, and to remove it
+// otherwise. With more than one such block, each line names the block's
+// entry; `indices` gives each block's 0-based position in the object's full
+// block list when `exts` was filtered.
 function rejectGoogleBlock(
     exts: CustomExtensionDoc[]|undefined, version: FormatVersion,
-    level: ExtensionLevel, ctx: string): void {
+    level: ExtensionLevel, ctx: string, indices?: readonly number[],
+    owner: BlockOwnerDoc = {}): void {
   if (!hasGoogleBlock(exts)) return;
   const google = flavorOf(version) === 'google';
   const key = extensionsKey(version);
@@ -1920,12 +1974,26 @@ function rejectGoogleBlock(
         `${key} block is not accepted on a field; the format ` +
         `defines no field-level ${GOOGLE_VENDOR} extension.`);
   }
+  if (google && isOssie03Version(version)) {
+    const blocks = exts!.map((e, i) => ({e, at: indices?.[i] ?? i}))
+                       .filter(({e}) => isGoogleVendor(e.vendor_name));
+    const lines = blocks.map(({e, at}) => {
+      const block = blocks.length === 1 ?
+          `a '${GOOGLE_VENDOR}' ${key} block` :
+          `the '${GOOGLE_VENDOR}' block at entry ${at + 1} of '${key}'`;
+      return `${ctx}: ${block} is not accepted in a '${version}' document` +
+          (carriesNativeKeysOnly(e.data, level as BlockLevel, owner) ?
+               `. ${WRITE_NATIVE_KEYS}` :
+               '; remove it.');
+    });
+    throw new SemanticModelError(
+        `Semantic model load error: ${lines.join('\n')}`);
+  }
   if (google) {
     throw new SemanticModelError(
         `Semantic model load error: ${ctx}: a '${GOOGLE_VENDOR}' ` +
-        `${key} block is not accepted in a '${version}' ` +
-        `document. Everything it would carry is a native key in this ` +
-        `flavor; write it as one.`);
+        `${key} block is not accepted in a '${version}' document. ` +
+        WRITE_NATIVE_KEYS);
   }
   if (level === 'field') {
     throw new SemanticModelError(
@@ -1990,12 +2058,14 @@ interface GoogleBlockValues {
 // rejectBlockData refuses, on JSON text that is not a JSON object or that sets
 // a key twice, a key the level does not take, `abstract` included, a key two
 // blocks both set, a value the Google flavor rejects, and a model's
-// `deploymentTargets`, which `deployments` replaces.
+// `deploymentTargets`, which `deployments` replaces. `owner` is the object,
+// for rejectGoogleBlock.
 function readGoogleBlocks(
     exts: CustomExtensionDoc[]|undefined, version: FormatVersion,
-    level: BlockLevel, ctx: string, indices?: readonly number[]):
+    level: BlockLevel, ctx: string, indices?: readonly number[],
+    owner?: BlockOwnerDoc):
     {values: GoogleBlockValues; kept?: CustomExtension[]} {
-  rejectGoogleBlock(exts, version, level, ctx);
+  rejectGoogleBlock(exts, version, level, ctx, indices, owner);
   rejectBlockData(exts, version, ctx, indices);
   const error = (problem: string) =>
       new SemanticModelError(`Semantic model load error: ${ctx}: ${problem}`);
@@ -3387,7 +3457,7 @@ function convertModel(
   const datasetBlocks = m.datasets.map(
       ds => readGoogleBlocks(
           ds[extensionsKey(version)], version, 'dataset',
-          `${word} '${ds.name}'`));
+          `${word} '${ds.name}'`, undefined, ds));
   if (flavorOf(version) === 'ossie') {
     requireVanillaBindings(m, version);
   }

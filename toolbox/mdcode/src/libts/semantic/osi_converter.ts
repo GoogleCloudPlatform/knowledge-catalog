@@ -45,16 +45,14 @@
 // loader cannot produce one), so only its direct foreign-key view (from/to +
 // columns) is serialized; the junction detail is dropped with a note.
 
-import {isDeepStrictEqual} from 'node:util';
 import * as yaml from 'yaml';
 import {stringifyString} from 'yaml/util';
 
 import {Action, ActionParameter, AffectedConcept, AiContext, ALLOWED_DIALECTS, ALLOWED_DIALECTS_0_3, Constraint, CustomExtension, Entity, Executor, Field, isOssie03Version, Metric, ProfileSpec, Relationship, SemanticModel, SqlDialect} from './ir';
-import {entityWord, extensionDataProblems, extensionsKey, FLAVOR_PLACEMENT, flavorOf, FormatVersion, isGoogleVendor, isRecord, WrittenData, writtenSource, writtenVersion} from './loader';
+import {entityWord, extensionDataProblems, extensionsKey, FLAVOR_PLACEMENT, flavorOf, FormatVersion, isGoogleVendor, isRecord, writtenSource, writtenVersion} from './loader';
 import {nameProblem} from './names';
 import {declaredConceptFields} from './resolve_inheritance';
 import {DEFAULT_PROFILE} from './resolve_profiles';
-import {YAML_OPTIONS} from './yaml_options';
 
 // The vendor tag for Google-specific extension blocks on the IR (kept in sync
 // with loader.GOOGLE_VENDOR).
@@ -989,58 +987,31 @@ interface GoogleBlockPayload {
 // An extension block as a document writes it.
 type ExtensionDoc = {vendor_name: string; data: CustomExtension['data']};
 
-// The end of the warning about a stored extension block that a 0.3.0 write
-// leaves out. Push writes each object's extension blocks as one aspect and
-// removes the aspect's blocks the model no longer has (see entryAspectKeys).
-const NEXT_PUSH_REMOVES =
-    'and the next push removes it from Knowledge Catalog';
-
-// `text`, the JSON text that holds the data of an extension block, read as
-// YAML so its numbers can be checked against their text (see WrittenData).
-// JSON is YAML, apart from a bare carriage return, which JSON reads as a space
-// and YAML does not; it is read as a line break, which keeps every offset,
-// since JSON allows no raw control character inside a string. A key set twice
-// keeps its last value, as JSON.parse keeps it. Undefined when YAML does not
-// read `text` as `parsed`, the value JSON.parse gives it.
-function jsonTextData(text: string, parsed: unknown): WrittenData|undefined {
-  const lines = text.replace(/\r/g, '\n');
-  const document =
-      yaml.parseDocument(lines, {...YAML_OPTIONS, uniqueKeys: false});
-  if (document.errors.length ||
-      !isDeepStrictEqual(document.toJS(), parsed)) {
-    return undefined;
-  }
-  return {node: document.contents, document, text: lines};
-}
+// The end of the warning about a stored extension block that pull or a 0.3.0
+// write leaves out. Push writes each object's extension blocks as one aspect
+// and removes the aspect's blocks the model no longer has (see
+// entryAspectKeys), so a push from the file pull writes removes the block.
+// Pull may keep a changed local file instead, which still holds the block.
+export const PULLED_FILE_PUSH_REMOVES =
+    'and a push from the pulled file removes it from Knowledge Catalog';
 
 // The data of the extension block `ext` in a 0.3.0 write, which `where`
-// names: a mapping as it is, and JSON text as the mapping it holds. Undefined,
-// with a warning, for data the 0.3.0 load does not read back: no data, data
-// of another form, or a mapping or JSON text holding a value
-// extensionDataProblems refuses, which the warning names. A number in JSON
-// text is checked against its text, and JSON text that YAML does not read as
-// JSON.parse does is not written, since its numbers cannot be checked.
+// names: a mapping as it is. Undefined, with a warning, for data the 0.3.0
+// load does not read back: no data, data of another form, or a mapping
+// holding a value extensionDataProblems refuses, which the warning names. The
+// load and pull's read of stored JSON text (see storedBlockData) give only
+// mappings they checked.
 function blockData(
     ext: CustomExtension, where: string, version: FormatVersion,
     warnings: string[]): Record<string, unknown>|undefined {
-  let data: unknown = ext.data;
-  if (typeof data === 'string') {
-    try {
-      data = JSON.parse(data);
-    } catch {
-      // Warned about below.
-    }
-  }
-  const json = typeof ext.data === 'string' && isRecord(data);
-  const written = json ? jsonTextData(ext.data as string, data) : undefined;
+  const data = ext.data;
   const what = !isRecord(data) ?
       `is not a mapping that a '${version}' document holds` :
-      json && !written ? 'is JSON text whose numbers kcmd cannot check' :
-                         extensionDataProblems(data, written)[0]?.problem;
+      extensionDataProblems(data)[0]?.problem;
   if (what === undefined) return data as Record<string, unknown>;
   warnings.push(
       `${where}: the data of its '${ext.vendorName}' extension block ${what}, ` +
-      `so the block is not serialized, ${NEXT_PUSH_REMOVES}`);
+      `so the block is not serialized, ${PULLED_FILE_PUSH_REMOVES}`);
   return undefined;
 }
 
@@ -1078,7 +1049,7 @@ function customExtensionsDoc(
       warnings.push(
           `${where}: its extension block with an empty vendor name is not ` +
           `serialized, since a '${version}' document needs one, ` +
-          NEXT_PUSH_REMOVES);
+          PULLED_FILE_PUSH_REMOVES);
     } else if (!v03) {
       kept.push({vendor_name: e.vendorName, data: e.data});
     } else {
@@ -1087,9 +1058,9 @@ function customExtensionsDoc(
     }
   }
   if (droppedGoogle > 0) {
-    // A 0.3.0 write says, as for any block it leaves out, what the next push
-    // does with them.
-    const removes = v03 ? `, and the next push removes ${
+    // A 0.3.0 write says, as for any block it leaves out, what a push from
+    // the pulled file does with them.
+    const removes = v03 ? `, and a push from the pulled file removes ${
                               droppedGoogle > 1 ? 'them' : 'it'} from ` +
             'Knowledge Catalog' :
                           '';

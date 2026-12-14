@@ -1,4 +1,4 @@
-// Tests for 0.3.0 extension block push refusal, message wording across loader,
+// Tests for 0.3.0 extension block pushes, message wording across loader,
 // expression checks, inheritance validation, and runtime store checks.
 
 import {expect} from 'bun:test';
@@ -27,45 +27,28 @@ const model = (
       {},
 });
 
-const REFUSED = "field 'Customer.key' in model 'commerce' (commerce) has a 'DBT' block in " +
-    "'nonportable_extensions'; Knowledge Catalog does not store the vendor data of a 0.3.0 " +
-    'model yet, so remove the block to push the model.';
-
-scenarios('0.3.0 vendor block push refusal', [
-  {
-    name: 'DBT block stops push before reading entry group, matches kcmd profiles, and GOOGLE block passes',
-    noModel: true,
-    files: {'commerce.yaml': model(
-        {field: {nonportable_extensions: [{vendor_name: 'DBT', data: {model: 'customer'}}]}})},
-    flags: {validateOnly: true},
-    code: 1,
-    errors: [`Error pushing semantic model to Knowledge Catalog: ${REFUSED}`],
-    nothingWritten: true,
-    check: r => expect(r.fake.getEntryGroup).not.toHaveBeenCalled(),
-    report: {code: 1, rejects: {'model': [REFUSED], 'no profiles': []}},
-    then: [{
-      files: {'commerce.yaml': model({model: {nonportable_extensions: google({})}})},
-      code: 0, events: ['preflight', 'apply'],
-    }],
-  },
+scenarios('0.3.0 vendor block push', [
   {
     // The harness answers a push's preflight with a prepared plan unless the
-    // case runs the real one, as here. Push runs that preflight, which refuses
-    // the block, on every push before it writes.
-    name: 'DBT block stops a push that is not validate-only in the real preflight',
+    // case runs the real one, as here. Push stores the block's data as JSON
+    // text, and kcmd profiles reports nothing for it.
+    name: 'DBT block on a field passes the real preflight and kcmd profiles, and push stores ' +
+        'its data as JSON text',
     noModel: true,
     files: {'commerce.yaml': model(
         {field: {nonportable_extensions: [{vendor_name: 'DBT', data: {model: 'customer'}}]}})},
     flags: {validateOnly: false},
     services: {preflight: (...a: any[]) => (REAL.preflight as any)(...a)},
-    code: 1,
-    errors: [`Error pushing semantic model to Knowledge Catalog: ${REFUSED}`],
-    nothingWritten: true,
+    code: 0,
+    events: ['preflight', 'apply'],
     check: r => {
-      expect(r.fake.preflight).toHaveBeenCalledTimes(1);
-      expect(r.fake.getEntryGroup).not.toHaveBeenCalled();
-      expect(r.fake.apply).not.toHaveBeenCalled();
+      const [prepared] = r.fake.apply.mock.calls[0];
+      const entity = prepared.emitted[0].resources.entries.find(
+          (e: any) => e.name.endsWith('/entities/Customer'));
+      expect(entity.aspects['dataplex-types.global.semantic-extensions@Schema.key'].data)
+          .toEqual({customExtensions: [{vendorName: 'DBT', data: '{"model":"customer"}'}]});
     },
+    report: {code: 0, rejects: {'no profiles': []}},
   },
 ]);
 
@@ -139,6 +122,35 @@ scenarios('0.3.0 messages naming nonportable_extensions', [
   name: name as string, noModel: true, files: {'commerce.yaml': file as string}, code: 1,
   errors: [error],
 })));
+
+// A GOOGLE block holding abstract: true on an entity that names no part of a
+// table keeps the advice to write it natively, whatever the rest of the model
+// or another file says about the entity; the refusal that follows names it.
+scenarios('0.3.0 Google-flavor abstract block advice', [{
+  name: 'a relationship, a metric and a profile on the entity keep the native advice',
+  noModel: true,
+  files: {
+    'commerce.yaml': YAML.stringify({
+      version: GOOGLE, name: 'commerce',
+      deployments: [{name: 'g', target: bqGraph('g'), profile: 'prod'}],
+      entities: [
+        {name: 'Customer', source: bqTable('customer'), primary_key: ['key'],
+         fields: [{name: 'key', expression: BQ('c_key')}]},
+        {name: 'Orders', nonportable_extensions: google({abstract: true}),
+         fields: [{name: 'key'}, {name: 'customer_key'}]},
+      ],
+      relationships: [{name: 'placed_by', from: 'Orders', to: 'Customer',
+                       from_columns: ['customer_key'], to_columns: ['key']}],
+      metrics: [{name: 'n', entity: 'Orders', expression: {sql: 'COUNT(Orders.key)'}}],
+    }),
+    'commerce.profile.prod.yaml': YAML.stringify(
+        {name: 'prod', entities: [{name: 'Orders', source: bqTable('orders', 'prod')}]}),
+  },
+  code: 1,
+  errors: [LOAD(`entity 'Orders': a 'GOOGLE' nonportable_extensions block is not accepted in a ` +
+                `'${GOOGLE}' document. ` +
+                'Everything it would carry is a native key in this flavor; write it as one.')],
+}]);
 
 const UNPLACED = YAML.stringify({
   version: VANILLA, name: 'commerce',

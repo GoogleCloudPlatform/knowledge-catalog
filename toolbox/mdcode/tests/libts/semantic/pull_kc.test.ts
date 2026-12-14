@@ -632,6 +632,47 @@ semantic_model:
   test('a vanilla model pulled and pushed again gives what its push gave',
        () => roundTrip(VANILLA, {}));
 
+  // A 0.3.0 model stores each third-party block's data as JSON text, which
+  // pull reads back into the mapping. Its field has no expression, which pull
+  // does not read back for 0.3.0 until b/591942260.
+  const V03 = `version: "0.3.0.dev0/google"
+name: store
+nonportable_extensions:
+  - {vendor_name: DBT, data: {owner: crm, tags: [a, {b: 1}], n: null}}
+  - {vendor_name: DBT, data: {z: 1.5}}
+entities:
+  - name: customers
+    source: ${TABLE('customers')}
+    primary_key: [id]
+    fields:
+      - name: id
+        nonportable_extensions: [{vendor_name: HEX, data: {k: [1, 2]}}]
+`;
+  test('with the 0.3 flag on, a 0.3.0 model\'s blocks pull back as mappings ' +
+           'in order and pushed again give what their push gave, and a record ' +
+           'that is not JSON text of an object is left out with a warning',
+       () => withOssie03('1', async () => {
+         const {entries, pulled} = await roundTrip(V03, {});
+         const {customExtensions} = loadModels(V03).models[0];
+         expect(pulled.models[0].customExtensions).toEqual(customExtensions);
+         expect(pulled.models[0].entities[0].fields[0].customExtensions)
+             .toEqual([{vendorName: 'HEX', data: {k: [1, 2]}}]);
+         expect(pulled.warnings).toEqual([]);
+
+         mock.restore();
+         entries[0].aspects![KEY('semantic-extensions')]
+             .data!.customExtensions[1].data = 'not json';
+         stubClient(entries, entries);
+         const read = await pullKnowledgeCatalog(cat, OPTS);
+         expect(read.models[0].customExtensions)
+             .toEqual([customExtensions![0]]);
+         expect(read.warnings).toEqual([
+           "model 'store': the stored data of its 'DBT' extension block is not " +
+               'JSON text of an object, so pull leaves the block out, and a ' +
+               'push from the pulled file removes it from Knowledge Catalog',
+         ]);
+       }));
+
   test('a third-party table\'s entry name pulls back exactly as written, and ' +
            'pushed again gives what its push gave',
        async () => {

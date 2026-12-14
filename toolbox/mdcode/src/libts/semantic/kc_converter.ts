@@ -28,15 +28,19 @@
 // read from its own entry, and no entry link is read. A model an older kcmd
 // pushed with the first-generation types is not rebuilt.
 
+import {isDeepStrictEqual} from 'node:util';
+import * as yaml from 'yaml';
+
 import type {Aspect, Entry} from '../gcp/dataplex';
 import type {OverviewSidecar} from '../layouts/semantic-model';
 
-import {Action, AiContext, Constraint, DATA_TYPES, DataType, Entity, Field, FIELD_BINDING_KEYS, Metric, ProfileSpec, Relationship, SemanticModel} from './ir';
+import {Action, AiContext, Constraint, CustomExtension, DATA_TYPES, DataType, Entity, Field, FIELD_BINDING_KEYS, isOssie03Version, Metric, ProfileSpec, Relationship, SemanticModel} from './ir';
 import {isActionEntry, readAction} from './kc_actions';
 import {isConstraintEntry, readConstraint} from './kc_constraints';
 import {entryIdOf} from './kc_ids';
-import {DEFAULT_DIALECT, isOlderStoredVersion, isStoredVersion, readFieldExpression, sourceToDataSource} from './loader';
-import {compact, nonEmpty} from './osi_converter';
+import {DEFAULT_DIALECT, entityWord, extensionDataProblems, isOlderStoredVersion, isRecord, isStoredVersion, readFieldExpression, sourceToDataSource, WrittenData} from './loader';
+import {compact, nonEmpty, PULLED_FILE_PUSH_REMOVES} from './osi_converter';
+import {YAML_OPTIONS} from './yaml_options';
 
 export interface ReadResult {
   models: SemanticModel[];
@@ -139,7 +143,8 @@ export function modelsFromCatalogResources(entries: Entry[]): ReadResult {
     overviewSidecars([anchor, ...entities, ...metrics, ...relationships])
         .forEach((sidecar, id) => overviews.set(id, sidecar));
     const model = readModelV2(
-        anchor, modelNameOf(anchor), entities, metrics, relationships);
+        anchor, modelNameOf(anchor), entities, metrics, relationships,
+        warnings);
     readActionsAndConstraints(
         model, sortedByName(children(actionEntries)),
         sortedByName(children(constraintEntries)), warnings);
@@ -242,20 +247,24 @@ function readActionsAndConstraints(
 
 // Rebuilds a model from the second-generation types: its model entry and the
 // entity, metric and relationship entries under it, each kind sorted by name.
+// A stored extension block the model cannot hold adds a warning to
+// `warnings` (see storedBlocks).
 function readModelV2(
     anchor: Entry, name: string, entityEntries: Entry[], metricEntries: Entry[],
-    relationshipEntries: Entry[]): SemanticModel {
+    relationshipEntries: Entry[], warnings: string[]): SemanticModel {
   const data = aspectData(anchor, 'semantic-model');
+  const version = storedSpecVersion(anchor) as SemanticModel['version'];
+  const read: BlockRead = {version, warnings};
   // The named profiles in stored order, which the readers below fill in.
   const profiles = new Map<string, ProfileSpec>(
       stringList(asArray(data.profiles).map(p => p?.name))
           .map(p => [p, {name: p, entities: [], relationships: []}]));
   const entities =
-      sortedByName(entityEntries).map(e => readEntityV2(e, profiles));
+      sortedByName(entityEntries).map(e => readEntityV2(e, profiles, read));
   const relationships = sortedByName(relationshipEntries)
-                            .map(e => readRelationshipV2(e, profiles));
+                            .map(e => readRelationshipV2(e, profiles, read));
   const sortedMetrics = sortedByName(metricEntries);
-  const metrics = sortedMetrics.map(readMetricV2);
+  const metrics = sortedMetrics.map(e => readMetricV2(e, read));
 
   // Each profile excludes '*' when it excludes every metric, and otherwise the
   // metrics it excludes, in name order.
@@ -273,12 +282,13 @@ function readModelV2(
 
   return compact({
     name,
-    version: storedSpecVersion(anchor) as SemanticModel['version'],
+    version,
     entities,
     relationships,
     metrics,
     ...objectPropertiesV2(
-        anchor, '', data.synonyms, anchor.entrySource?.description),
+        anchor, '', data.synonyms, anchor.entrySource?.description,
+        `model '${name}'`, read),
     profiles: nonEmpty([...profiles.values()]),
     deployments: nonEmpty(asArray(data.deployments).map(
         d => compact({name: d?.name, target: d?.target, profile: d?.profile}))),
@@ -289,7 +299,7 @@ function readModelV2(
 // Rebuilds an entity with every field its schema lists, and each field it
 // only rebinds, and adds each named profile's binding of it to `profiles`.
 function readEntityV2(
-    entry: Entry, profiles: Map<string, ProfileSpec>): Entity {
+    entry: Entry, profiles: Map<string, ProfileSpec>, read: BlockRead): Entity {
   const name = idOf(entry.name);
   const data = aspectData(entry, 'semantic-entity');
   const records =
@@ -324,10 +334,11 @@ function readEntityV2(
     fields: withRebindings(
         asArray(aspectData(entry, 'schema').fields)
             .filter(fd => typeof fd?.name === 'string')
-            .map(fd => readFieldV2(entry, name, fd, inline)),
+            .map(fd => readFieldV2(entry, name, fd, inline, read)),
         inline, name),
     ...objectPropertiesV2(
-        entry, '', data.synonyms, entry.entrySource?.description),
+        entry, '', data.synonyms, entry.entrySource?.description,
+        `${entityWord(read.version)} '${name}'`, read),
   });
 }
 
@@ -355,7 +366,8 @@ function withRebindings(
 // Rebuilds a field from its schema record `fd`, the entity's sql-expressions
 // `records` that name no profile, and its aspects at its path.
 function readFieldV2(
-    entry: Entry, entity: string, fd: any, records: any[]): Field {
+    entry: Entry, entity: string, fd: any, records: any[],
+    read: BlockRead): Field {
   const isTime = fd.annotations?.is_time;
   return compact({
     name: fd.name,
@@ -369,14 +381,15 @@ function readFieldV2(
         undefined,
     label: fd.annotations?.label || undefined,
     ...objectPropertiesV2(
-        entry, `Schema.${fd.name}`, fd.synonyms, fd.description),
+        entry, `Schema.${fd.name}`, fd.synonyms, fd.description,
+        `field '${entity}.${fd.name}'`, read),
   });
 }
 
 
 // Rebuilds a metric. Its entity is the one push stored, declared or derived,
 // and pull writes it back as declared.
-function readMetricV2(entry: Entry): Metric {
+function readMetricV2(entry: Entry, read: BlockRead): Metric {
   const name = idOf(entry.name);
   const data = aspectData(entry, 'semantic-metric');
   const entity = typeof data.entity === 'string' ? data.entity : undefined;
@@ -389,7 +402,8 @@ function readMetricV2(entry: Entry): Metric {
     entity,
     authoredEntity: entity,
     ...objectPropertiesV2(
-        entry, '', data.synonyms, entry.entrySource?.description),
+        entry, '', data.synonyms, entry.entrySource?.description,
+        `metric '${name}'`, read),
   });
 }
 
@@ -398,7 +412,8 @@ function readMetricV2(entry: Entry): Metric {
 // `profiles`. A name holds no '/', so the last segment of the entry id, after
 // `<model>/relationships/`, is the name as written.
 function readRelationshipV2(
-    entry: Entry, profiles: Map<string, ProfileSpec>): Relationship {
+    entry: Entry, profiles: Map<string, ProfileSpec>,
+    read: BlockRead): Relationship {
   const name = idOf(entry.name);
   const data = aspectData(entry, 'semantic-relationship');
   for (const p of asArray(data.profiles)) {
@@ -415,19 +430,30 @@ function readRelationshipV2(
     destination:
         {entity: data.target?.name, columns: stringList(data.target?.fields)},
     ...objectPropertiesV2(
-        entry, '', data.synonyms, entry.entrySource?.description),
+        entry, '', data.synonyms, entry.entrySource?.description,
+        `relationship '${name}'`, read),
   });
+}
+
+
+// What the readers below need to read an object's stored extension blocks:
+// the model's stored version, and the warnings of the read.
+interface BlockRead {
+  version: SemanticModel['version'];
+  warnings: string[];
 }
 
 
 // An object's `description`, ai_context and extension blocks, read from its
 // aspects on `entry` at `path`, which is `Schema.<field>` for a field and
 // empty otherwise. `synonyms` come from the object's own aspect. A part with
-// nothing in it is undefined, and custom members are sorted by name.
+// nothing in it is undefined, and custom members are sorted by name. `where`
+// names the object in a warning about its extension blocks (see
+// storedBlocks).
 function objectPropertiesV2(
     entry: Entry, path: string, synonyms: unknown,
-    description: string|
-    undefined): Pick<Entity, 'description'|'aiContext'|'customExtensions'> {
+    description: string|undefined, where: string,
+    read: BlockRead): Pick<Entity, 'description'|'aiContext'|'customExtensions'> {
   const guidelines = aspectDataOf(entry.aspects, 'guidelines', path);
   // Knowledge Catalog's own guidelines are not part of the model.
   const authored = guidelines.userManaged !== false ? guidelines : {};
@@ -445,11 +471,81 @@ function objectPropertiesV2(
   return {
     description,
     aiContext: Object.keys(ai).length ? ai : undefined,
-    customExtensions: nonEmpty(
+    customExtensions: nonEmpty(storedBlocks(
         asArray(aspectDataOf(entry.aspects, 'semantic-extensions', path)
-                    .customExtensions)
-            .map(x => ({vendorName: x?.vendorName, data: x?.data}))),
+                    .customExtensions),
+        where, read)),
   };
+}
+
+
+// The extension blocks of the object `where` names, in stored order, from
+// `records`, the records of its semantic-extensions aspect. A 0.2.0.dev0
+// model keeps each record's data as stored. A 0.3.0 model's record holds its
+// data as JSON text (see extensionsAspectData), which is read back into the
+// mapping. A 0.3.0 record whose data storedBlockData does not read is left
+// out, with a warning naming the object, the vendor and why. A record with
+// no vendor name, which Dataplex gives for an empty one, is named as one with
+// an empty vendor name.
+function storedBlocks(
+    records: any[], where: string, read: BlockRead): CustomExtension[] {
+  const blocks: CustomExtension[] =
+      records.map(x => ({vendorName: x?.vendorName, data: x?.data}));
+  if (!isOssie03Version(read.version)) return blocks;
+  return blocks.flatMap(block => {
+    const stored = storedBlockData(block.data);
+    if ('data' in stored) return [{...block, data: stored.data}];
+    const named = block.vendorName ?
+        `its '${block.vendorName}' extension block` :
+        'its extension block with an empty vendor name';
+    read.warnings.push(
+        `${where}: the stored data of ${named} ${stored.problem}, so pull ` +
+        `leaves the block out, ${PULLED_FILE_PUSH_REMOVES}`);
+    return [];
+  });
+}
+
+
+// The mapping that `text`, the stored data of an extension block of a 0.3.0
+// model, holds as JSON text, or what keeps it from giving one: data that is
+// not JSON text of an object, or an object holding a value
+// extensionDataProblems refuses, such as a number whose double does not keep
+// the value written. The numbers are checked against the text, read as YAML
+// (see jsonTextData). JSON text that YAML does not read as JSON.parse does is
+// not taken, since its numbers cannot be checked.
+function storedBlockData(text: unknown):
+    {data: Record<string, unknown>}|{problem: string} {
+  let data: unknown;
+  try {
+    data = typeof text === 'string' ? JSON.parse(text) : undefined;
+  } catch {
+    // Not JSON, which is reported below.
+  }
+  if (!isRecord(data)) return {problem: 'is not JSON text of an object'};
+  const written = jsonTextData(text as string, data);
+  const problem = !written ?
+      'is JSON text whose numbers kcmd cannot check' :
+      extensionDataProblems(data, written)[0]?.problem;
+  return problem === undefined ? {data} : {problem};
+}
+
+
+// `text`, JSON text that holds the data of an extension block, read as YAML
+// so its numbers can be checked against their text (see WrittenData). JSON is
+// YAML, apart from a bare carriage return, which JSON reads as a space and
+// YAML does not; it is read as a line break, which keeps every offset, since
+// JSON allows no raw control character inside a string. A key set twice keeps
+// its last value, as JSON.parse keeps it. Undefined when YAML does not read
+// `text` as `parsed`, the value JSON.parse gives it.
+function jsonTextData(text: string, parsed: unknown): WrittenData|undefined {
+  const lines = text.replace(/\r/g, '\n');
+  const document =
+      yaml.parseDocument(lines, {...YAML_OPTIONS, uniqueKeys: false});
+  if (document.errors.length ||
+      !isDeepStrictEqual(document.toJS(), parsed)) {
+    return undefined;
+  }
+  return {node: document.contents, document, text: lines};
 }
 
 

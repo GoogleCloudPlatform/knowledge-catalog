@@ -1,14 +1,13 @@
 // Tests for 0.3.0 `nonportable_extensions` loading, vanilla GOOGLE mapping
-// blocks, YAML 1.1 key/value checks, serialization, catalog emission/refusal,
-// and import integration under KCMD_OSSIE_0_3=1.
+// blocks, YAML 1.1 key/value checks, serialization, catalog emission, pull's
+// read of stored blocks, and import integration under KCMD_OSSIE_0_3=1.
 
 import {beforeAll, describe, expect, test} from 'bun:test';
 import * as yaml from 'yaml';
 
-import {ApiContext} from '../../../src/libts/gcp/context';
-import {deployKnowledgeCatalog} from '../../../src/libts/semantic/deploy_knowledge_catalog';
 import {importSemanticModelYaml} from '../../../src/libts/semantic/import_model';
 import {CustomExtension, SemanticModel} from '../../../src/libts/semantic/ir';
+import {modelsFromCatalogResources} from '../../../src/libts/semantic/kc_converter';
 import {generateCatalogResources} from '../../../src/libts/semantic/knowledge_catalog';
 import {extensionDataProblems, googleBlockProfiles, loadModels} from '../../../src/libts/semantic/loader';
 import {serializeModelFiles} from '../../../src/libts/semantic/osi_converter';
@@ -50,9 +49,9 @@ const everywhere = (...blocks: object[]) =>
 const blocksOf = (m: SemanticModel) =>
     [m, m.entities[0], m.entities[0].fields[0], m.relationships[0], m.metrics[0]]
         .map(o => o.customExtensions);
-const loadError = (text: string): string|undefined => {
+const loadError = (text: string, opts: {bindingOptional?: boolean} = {}): string|undefined => {
   try {
-    loadModels(text);
+    loadModels(text, opts);
     return undefined;
   } catch (err: any) {
     return err.message;
@@ -244,13 +243,56 @@ describe('0.3.0 nonportable_extensions load and round-trip', () => {
     ['key under alias key', custom(written('model', '{1: a}').replace('\nnonportable_extensions:', '\n*n :'), 'n: &n nonportable_extensions'), `model 'm': ${KEY('1', 'a number')}`],
     ['data as list comes before key check', written('model', '[{1: a}]'), `model 'm': ${DATA} is a list; it takes a mapping`],
     ['unknown key comes before key check', written('model', '{1: a}').replace('m\n', 'm\nnote: x\n'), "the document: unknown key 'note'; it takes 'version', 'name', 'description', 'ai_context', 'datasets', 'relationships', 'metrics', 'nonportable_extensions', 'deployments', 'actions' and 'constraints'"],
-    ['GOOGLE block in mixed case in Google flavor', written('model', '{1: a}').replace('vendor_name: DBT', 'vendor_name: Google'), "model 'm': a 'GOOGLE' nonportable_extensions block is not accepted in a '0.3.0.dev0/google' document. Everything it would carry is a native key in this flavor; write it as one."],
+    ['GOOGLE block in mixed case in Google flavor', written('model', '{1: a}').replace('vendor_name: DBT', 'vendor_name: Google'), "model 'm': a 'GOOGLE' nonportable_extensions block is not accepted in a '0.3.0.dev0/google' document; remove it."],
+    // The advice to write a Google-flavor GOOGLE block as native keys comes
+    // only when it holds nothing but keys the Google flavor writes natively at
+    // its level, and not for abstract: true on an entity with a source, which
+    // the load refuses. Each GOOGLE block on an object gets its own line.
+    ['GOOGLE block of native keys in Google flavor',
+     model(GOOGLE, {model: google({deployments: [
+       {name: 'g', target: table('t').replace('tables', 'propertyGraphs')}]})}),
+     "model 'm': a 'GOOGLE' nonportable_extensions block is not accepted in a '0.3.0.dev0/google' document. Everything it would carry is a native key in this flavor; write it as one."],
+    ['GOOGLE block of abstract: false in Google flavor', model(GOOGLE, {entity: google({abstract: false})}),
+     "entity 'orders': a 'GOOGLE' nonportable_extensions block is not accepted in a '0.3.0.dev0/google' document. Everything it would carry is a native key in this flavor; write it as one."],
+    ['GOOGLE block of abstract: true on an entity with a source in Google flavor',
+     model(GOOGLE, {entity: google({abstract: true})}),
+     "entity 'orders': a 'GOOGLE' nonportable_extensions block is not accepted in a '0.3.0.dev0/google' document; remove it."],
+    ['GOOGLE blocks of native keys and of another key in Google flavor',
+     model(GOOGLE, {model: {nonportable_extensions: [
+       {vendor_name: 'GOOGLE', data: {deployments: [
+         {name: 'g', target: table('t').replace('tables', 'propertyGraphs')}]}},
+       DBT, {vendor_name: 'GOOGLE', data: {x: 1}}]}}),
+     "model 'm': the 'GOOGLE' block at entry 1 of 'nonportable_extensions' is not accepted in a '0.3.0.dev0/google' document. Everything it would carry is a native key in this flavor; write it as one.\n" +
+         "model 'm': the 'GOOGLE' block at entry 3 of 'nonportable_extensions' is not accepted in a '0.3.0.dev0/google' document; remove it."],
+    ['GOOGLE block with a key no level takes in Google flavor', model(GOOGLE, {entity: google({extends: ['customers'], x: 1})}),
+     "entity 'orders': a 'GOOGLE' nonportable_extensions block is not accepted in a '0.3.0.dev0/google' document; remove it."],
+    ['GOOGLE block with a key native at another level in Google flavor', model(GOOGLE, {relationship: google({entity: 'orders'})}),
+     "relationship 'to_customers': a 'GOOGLE' nonportable_extensions block is not accepted in a '0.3.0.dev0/google' document; remove it."],
+    ['empty GOOGLE block in Google flavor', model(GOOGLE, {metric: google({})}),
+     "metric 'n': a 'GOOGLE' nonportable_extensions block is not accepted in a '0.3.0.dev0/google' document; remove it."],
     ['nested __proto__ key', model(VANILLA, {model: google(JSON.parse('{"a": {"__proto__": {}}}'))}), `model 'm': ${DATA} has a '__proto__' key in 'a', which kcmd does not take; rename it.`],
     ['deploymentTargets in vanilla block', model(VANILLA, {model: google({deploymentTargets: []})}), "model 'm': 'deploymentTargets' is no longer supported; use 'deployments' inside the GOOGLE nonportable_extensions block instead, for example deployments: [{name: default, target: <target>}]."],
     ['plain relationship description in vanilla', model(VANILLA, {relationship: {description: 'd'}}), "relationship 'to_customers': a '0.3.0.dev0' document cannot carry a plain 'description' on a relationship, since Ossie's Relationship has no such key. The description is still available; carry it in a GOOGLE block on the relationship:\n  nonportable_extensions:\n    - vendor_name: GOOGLE\n      data:\n        description: \"...\"\nor set the document version to '" + GOOGLE + "'."],
   ])('refuses %s', (_, doc, message, [from, to] = ['', '']) => {
     const text = typeof doc === 'string' ? doc : yaml.stringify(doc).replaceAll(from, to);
     expect(loadError(text)).toBe(LOAD_ERROR + message);
+  });
+
+  // A GOOGLE block holding abstract: true is told to be removed, too, when its
+  // entity names another part of a table: a primary_key, unique_keys or a
+  // field with an expression, which push refuses on an abstract entity. `base`
+  // names none until the row adds one. The load does not require its source,
+  // as import, kcmd profiles and a catalog-only push load.
+  test.each([
+    ['a primary_key', {primary_key: ['id']}],
+    ['unique_keys', {unique_keys: [['id']]}],
+    ['a field with an expression', {fields: [{name: 'id', expression: both('id')}]}],
+  ])('refuses GOOGLE block of abstract: true on an entity with %s in Google flavor', (_, part) => {
+    const doc = model(GOOGLE);
+    doc.datasets.push({name: 'base', fields: [{name: 'id'}], ...part, ...google({abstract: true})});
+    expect(loadError(JSON.stringify(doc), {bindingOptional: true})).toBe(
+        LOAD_ERROR + "entity 'base': a 'GOOGLE' nonportable_extensions block is not accepted " +
+        "in a '0.3.0.dev0/google' document; remove it.");
   });
 
   test('kcmd import and a 0.2.0.dev0 load refuse a YAML 1.1 !!merge member', async () => {
@@ -378,8 +420,8 @@ describe('0.3.0 nonportable_extensions load and round-trip', () => {
   });
 });
 
-describe('0.3.0 serialization, catalog emission, deploy refusal, and import', () => {
-  const REMOVES = 'and the next push removes it from Knowledge Catalog';
+describe('0.3.0 serialization, catalog emission, stored block reads, and import', () => {
+  const REMOVES = 'and a push from the pulled file removes it from Knowledge Catalog';
   const OLD = '0.2.0.dev0/google';
   const stored = (version: string, more: Partial<SemanticModel>): SemanticModel => ({
     name: 'm', version: version as SemanticModel['version'], relationships: [], metrics: [],
@@ -387,33 +429,9 @@ describe('0.3.0 serialization, catalog emission, deploy refusal, and import', ()
   });
 
   test.each([
-    ['JSON string', GOOGLE, {vendorName: 'DBT', data: '{"a": 1}'},
-     [{vendor_name: 'DBT', data: {a: 1}}], []],
     ['missing data', GOOGLE, {vendorName: 'DBT'}, undefined,
      ["model 'm': the data of its 'DBT' extension block is not a mapping that a " +
          `'0.3.0.dev0/google' document holds, so the block is not serialized, ${REMOVES}`]],
-    ['non-finite JSON number', GOOGLE, {vendorName: 'DBT', data: '{"a": 1e999}'}, undefined,
-     ["model 'm': the data of its 'DBT' extension block holds a number that is not finite at " +
-         `'a', which JSON cannot hold, so the block is not serialized, ${REMOVES}`]],
-    ['JSON number a double does not keep', GOOGLE,
-     {vendorName: 'DBT', data: '{"a": [12345678901234567890]}'}, undefined,
-     ["model 'm': the data of its 'DBT' extension block holds the number 12345678901234567890 " +
-         `at 'a[0]', which kcmd cannot store exactly, so the block is not serialized, ${REMOVES}`]],
-    ['JSON number a double keeps', GOOGLE, {vendorName: 'DBT', data: '{"a": 1e21}'},
-     [{vendor_name: 'DBT', data: {a: 1e21}}], []],
-    // JSON reads a bare carriage return as a space, and the writer's check
-    // reads it so too.
-    ['JSON number before a bare carriage return', GOOGLE,
-     {vendorName: 'DBT', data: '{"a": 12345678901234567890\r}'}, undefined,
-     ["model 'm': the data of its 'DBT' extension block holds the number 12345678901234567890 " +
-         `at 'a', which kcmd cannot store exactly, so the block is not serialized, ${REMOVES}`]],
-    ['JSON number after a bare carriage return', GOOGLE,
-     {vendorName: 'DBT', data: '{"b": 1,\r"a": [12345678901234567890]}'}, undefined,
-     ["model 'm': the data of its 'DBT' extension block holds the number 12345678901234567890 " +
-         `at 'a[0]', which kcmd cannot store exactly, so the block is not serialized, ${REMOVES}`]],
-    ['JSON key set twice across a bare carriage return', GOOGLE,
-     {vendorName: 'DBT', data: '{"a": 0.1000000000000000055511151231257827,\r"a": 0.1}'},
-     [{vendor_name: 'DBT', data: {a: 0.1}}], []],
     ['empty vendor name', GOOGLE, {vendorName: '', data: {}}, undefined,
      ["model 'm': its extension block with an empty vendor name is not serialized, since a " +
          `'0.3.0.dev0/google' document needs one, ${REMOVES}`]],
@@ -440,8 +458,8 @@ describe('0.3.0 serialization, catalog emission, deploy refusal, and import', ()
         {vendorName: 'GOOGLE', data: {}}, {vendorName: 'google', data: {}}]}]}]}), {logical: true})
         .warnings).toContain(
             "field 'id': 2 GOOGLE nonportable_extensions block(s) have no representation on a " +
-            "field under '0.3.0.dev0' and are not serialized, and the next push removes them " +
-            'from Knowledge Catalog');
+            "field under '0.3.0.dev0' and are not serialized, and a push from the pulled file " +
+            'removes them from Knowledge Catalog');
     expect(serializeModelFiles(stored(GOOGLE, {actions: [
       {name: 'a', parameters: [], customExtensions: [{vendorName: 'DBT', data: {}}]}]}),
       {logical: true}).warnings).toContain(
@@ -449,7 +467,59 @@ describe('0.3.0 serialization, catalog emission, deploy refusal, and import', ()
           "'0.3.0.dev0/google' and are not serialized");
   });
 
-  test('catalog emitter filters GOOGLE case-insensitively only for 0.3.0, and deployKnowledgeCatalog refuses non-GOOGLE blocks', async () => {
+  // Pull reads a stored 0.3.0 record's JSON text back into the mapping, and
+  // leaves out, with a warning, a record whose data is not JSON text of an
+  // object or holds a value the 0.3.0 load refuses. The numbers are checked
+  // against the text, where JSON reads a bare carriage return as a space.
+  const LEFT_OUT = (vendor: string, problem: string) =>
+      `model 'm': the stored data of its '${vendor}' extension block ${problem}, so pull ` +
+      `leaves the block out, ${REMOVES}`;
+  // What pull reads from a 0.3.0 model whose one stored record is `record`.
+  const pulledFrom = (record: Record<string, unknown>) => {
+    const {entries} = generateCatalogResources(
+        stored(VANILLA, {customExtensions: [{vendorName: 'DBT', data: {}}]}),
+        {project: 'p', location: 'us', entryGroup: 'eg'});
+    entries[0].aspects!['dataplex-types.global.semantic-extensions'].data!.customExtensions =
+        [record];
+    return modelsFromCatalogResources(entries);
+  };
+  test.each<[string, unknown, CustomExtension[], string[]]>([
+    ['JSON text of an object', '{"a": 1}', [{vendorName: 'DBT', data: {a: 1}}], []],
+    ['text that is not JSON', 'not json', [], [LEFT_OUT('DBT', 'is not JSON text of an object')]],
+    ['JSON text of a list', '[1]', [], [LEFT_OUT('DBT', 'is not JSON text of an object')]],
+    ['a mapping', {a: 1}, [], [LEFT_OUT('DBT', 'is not JSON text of an object')]],
+    ['a non-finite JSON number', '{"a": 1e999}', [],
+     [LEFT_OUT('DBT', "holds a number that is not finite at 'a', which JSON cannot hold")]],
+    ['a JSON number a double does not keep', '{"a": [12345678901234567890]}', [],
+     [LEFT_OUT('DBT', "holds the number 12345678901234567890 at 'a[0]', which kcmd cannot " +
+                          'store exactly')]],
+    ['a JSON number a double keeps', '{"a": 1e21}', [{vendorName: 'DBT', data: {a: 1e21}}], []],
+    ['a JSON number before a bare carriage return', '{"a": 12345678901234567890\r}', [],
+     [LEFT_OUT('DBT', "holds the number 12345678901234567890 at 'a', which kcmd cannot " +
+                          'store exactly')]],
+    ['a JSON number after a bare carriage return', '{"b": 1,\r"a": [12345678901234567890]}', [],
+     [LEFT_OUT('DBT', "holds the number 12345678901234567890 at 'a[0]', which kcmd cannot " +
+                          'store exactly')]],
+    ['a JSON key set twice across a bare carriage return',
+     '{"a": 0.1000000000000000055511151231257827,\r"a": 0.1}', [{vendorName: 'DBT', data: {a: 0.1}}],
+     []],
+    ['a __proto__ key', '{"__proto__": 1}', [],
+     [LEFT_OUT('DBT', "has a '__proto__' key, which kcmd does not take")]],
+  ])('pull reads stored data that is %s', (_, data, blocks, warnings) => {
+    const read = pulledFrom({vendorName: 'DBT', data});
+    expect(read.models[0].customExtensions ?? []).toEqual(blocks);
+    expect(read.warnings).toEqual(warnings);
+  });
+
+  // Dataplex gives no vendorName for an empty one.
+  test('pull names a stored record with no vendor name as one with an empty vendor name', () => {
+    expect(pulledFrom({data: 'not json'}).warnings).toEqual([
+      `model 'm': the stored data of its extension block with an empty vendor name is not JSON ` +
+          `text of an object, so pull leaves the block out, ${REMOVES}`,
+    ]);
+  });
+
+  test('catalog emitter filters GOOGLE case-insensitively only for 0.3.0', () => {
     const kcOpts = {project: 'p', location: 'us', entryGroup: 'eg'};
     const extKey = 'dataplex-types.global.semantic-extensions';
     const v03 = generateCatalogResources(
@@ -460,27 +530,13 @@ describe('0.3.0 serialization, catalog emission, deploy refusal, and import', ()
     expect(v02.entries[0].aspects?.[extKey]?.data).toEqual({
       customExtensions: [{vendorName: 'google', data: '{}'}],
     });
-
-    const loaded = loadModels(JSON.stringify(model(VANILLA, {model: {nonportable_extensions: [DBT]}})));
-    const ctx = new ApiContext('p', 'us', 'tok');
-    const res = await deployKnowledgeCatalog(
-        [{document: 'm', model: loaded.models[0]}], ctx, kcOpts);
-    expect(res.success).toBe(false);
-    expect(res.details).toBe(
-        "model 'm' (m) has a 'DBT' block in 'nonportable_extensions'; Knowledge Catalog does not " +
-        'store the vendor data of a 0.3.0 model yet, so remove the block to push the model.');
   });
 
   test.each<[string, string, string[]]>([
-    ...([['field', "field 'orders.id'"], ['entity', "dataset 'orders'"],
-         ['relationship', "relationship 'to_customers'"], ['metric', "metric 'n'"]] as const)
-        .map(([level, label]): [string, string, string[]] => [
-          `push refusal on ${level}`,
-          JSON.stringify(model(VANILLA, {[level]: {nonportable_extensions: [DBT]}})),
-          [`${label} in model 'm' (m) has a 'DBT' block in 'nonportable_extensions'; Knowledge ` +
-               'Catalog does not store the vendor data of a 0.3.0 model yet, so remove the block ' +
-               'to push the model.'],
-        ]),
+    // Import runs push's check that Knowledge Catalog can store each aspect,
+    // which a vendor block passes.
+    ['no error for a DBT block on each level',
+     JSON.stringify(model(VANILLA, everywhere(DBT))), []],
     ['relationship description advice',
      JSON.stringify(model(VANILLA, {relationship: {description: 'who ordered'}})),
      ["relationship 'to_customers': move 'description' into a GOOGLE nonportable_extensions " +

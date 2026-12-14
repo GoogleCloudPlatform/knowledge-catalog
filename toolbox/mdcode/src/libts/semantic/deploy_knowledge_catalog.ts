@@ -69,14 +69,13 @@ import * as crm from '../gcp/crm';
 import {_typeRefToName, Aspect, CatalogClient, Entry, EntryLink} from '../gcp/dataplex';
 import type {OverviewSidecar} from '../layouts/semantic-model';
 
-import {CustomExtension, isOssie03Version} from './ir';
 import {modelNameOf, unsupportedSpecVersion, unsupportedVersionMessage} from './kc_converter';
 import {collectCustomTypes, customTypeHome, PUSH_FINISHED, PUSH_STATE_LABEL, PUSH_WRITING} from './kc_custom_types';
 import {anchorId, collectEntityNames, collectOwnedEntries, entryAspectKeys, entryId, entryTypeId, isAnchorEntry, isDependentEntry, isEntryOwner, isLinkOwner, isModelLink, KcAnchor, linkId, linkTypeId, sameLinkReferences,} from './kc_entries';
 import {entryIdOf} from './kc_ids';
 import {mapConcurrent, READ_CONCURRENCY, readEveryAspect, semanticAspectTypes} from './kc_read';
 import * as kcEmit from './knowledge_catalog';
-import {entityWord, isGoogleVendor, isOlderStoredVersion, LoadedModel, plural} from './loader';
+import {isOlderStoredVersion, LoadedModel, plural} from './loader';
 
 export interface KcDeployOptions {
   // Project that owns the destination entry group. Flag overrides are applied
@@ -264,22 +263,12 @@ async function withPropagationRetry<T>(
  *      model exists in the target project.
  *   7. Returns the emitted resources, entry-group listing, warnings, and plan
  *      as `prepared` for `applyKnowledgeCatalog`.
- * Step 1 also refuses an extension block vendorBlockError refuses, and step 2
- * checks every aspect's size.
+ * Step 2 also checks every aspect's size.
  */
 export async function preflightKnowledgeCatalog(
     models: LoadedModel[], ctx: context.ApiContext, opts: KcDeployOptions):
     Promise<{prepared?: KcPreparedDeploy; result?: KcDeployResult}> {
   const emit = emitModels(models, opts);
-  const refused = models.map(vendorBlockError).find(e => e);
-  if (refused) {
-    return {
-      result: {
-        success: false, warnings: emit.warnings, ...noCounts(), plan: [],
-        details: refused,
-      },
-    };
-  }
   return preflightEmittedModels(emit.emitted, emit.warnings, ctx, opts);
 }
 
@@ -385,13 +374,6 @@ export async function deployKnowledgeCatalog(
     models: LoadedModel[], ctx: context.ApiContext,
     opts: KcDeployOptions): Promise<KcDeployResult> {
   const emit = emitModels(models, opts);
-  const refused = models.map(vendorBlockError).find(e => e);
-  if (refused) {
-    return {
-      success: false, warnings: emit.warnings, ...noCounts(), plan: [],
-      details: refused,
-    };
-  }
   return deployEmittedModels(emit.emitted, emit.warnings, ctx, opts);
 }
 
@@ -634,54 +616,15 @@ export const MAX_ASPECT_DATA_BYTES = 120 * 1024;
 const MAX_SCHEMA_ASPECT_DATA_BYTES = 2 * 1024 * 1024;
 
 /**
- * The emitter's warnings for `models`, and why push's catalog leg cannot write
- * them: the first extension block that vendorBlockError refuses, or else the
- * first aspect too large to store. Calls no service.
+ * The emitter's warnings for `models`, and the first aspect too large to
+ * store, which is why push's catalog leg cannot write them. Calls no service.
  */
 export function checkCatalogAspects(
     models: LoadedModel[],
     opts: KcDeployOptions): {error?: string; warnings: string[]} {
   const emit = emitModels(models, opts);
-  const error = models.map(vendorBlockError).find(e => e) ??
-      emit.emitted.map(emittedAspectsError).find(e => e);
+  const error = emit.emitted.map(emittedAspectsError).find(e => e);
   return {error, warnings: emit.warnings};
-}
-
-// Why push cannot store the model `model`, which `document` holds: its first
-// extension block from a vendor other than GOOGLE, on any of its objects,
-// when it is a 0.3.0 model. Such a block's data is a mapping, which the
-// semantic-extensions aspect, holding JSON text, does not take. Undefined for
-// any other model. A vanilla model's GOOGLE blocks stay out of the catalog's
-// extension data, so they are not refused.
-function vendorBlockError({document, model}: LoadedModel): string|undefined {
-  if (!isOssie03Version(model.version)) return undefined;
-  const word = entityWord(model);
-  const inModel = `model '${model.name}' (${document})`;
-  const objects: Array<[string, {customExtensions?: CustomExtension[]}]> =
-      [[inModel, model]];
-  for (const e of model.entities ?? []) {
-    objects.push([`${word} '${e.name}' in ${inModel}`, e]);
-    for (const f of e.fields ?? []) {
-      objects.push([`field '${e.name}.${f.name}' in ${inModel}`, f]);
-    }
-  }
-  for (const r of model.relationships ?? []) {
-    objects.push([`relationship '${r.name}' in ${inModel}`, r]);
-  }
-  for (const m of model.metrics ?? []) {
-    objects.push([`metric '${m.name}' in ${inModel}`, m]);
-  }
-  for (const [label, object] of objects) {
-    const block =
-        object.customExtensions?.find(b => !isGoogleVendor(b.vendorName));
-    if (block) {
-      return `${label} has a '${block.vendorName}' block in ` +
-          `'nonportable_extensions'; Knowledge Catalog does not store the ` +
-          `vendor data of a 0.3.0 model yet, so remove the block to push ` +
-          `the model.`;
-    }
-  }
-  return undefined;
 }
 
 // Why push cannot write what `model` emits, or undefined when it can.

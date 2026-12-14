@@ -22,7 +22,7 @@ import {catalogFileDigests} from '../../src/libts/semantic/sync_state';
 import {readSyncStateDocument} from '../../src/libts/sync_state';
 import {pull, push} from '../../src/tool/commands';
 import {passCatalogPreflight, passGraphChecks, passSourceCheck} from '../libts/mocks';
-import {pinOssie03} from '../libts/ossie03';
+import {pinOssie03, withOssie03} from '../libts/ossie03';
 
 pinOssie03('0');
 
@@ -819,4 +819,44 @@ semantic_model:
     expect(await push({})).toBe(0);
     expect(record().files).toEqual(pulled);
   });
+});
+
+describe('a 0.3.0 model with third-party extension blocks', () => {
+  // Its field has no expression, which pull does not read back for 0.3.0
+  // until b/591942260.
+  const V03 = `version: "0.3.0.dev0/google"
+name: commerce
+nonportable_extensions:
+  - {vendor_name: DBT, data: {owner: sales, tags: [a, {b: 1}]}}
+  - {vendor_name: DBT, data: {z: 1.5}}
+entities:
+  - name: Customer
+    source: ${CUSTOMER_TABLE}
+    primary_key: [key]
+    fields:
+      - name: key
+        nonportable_extensions: [{vendor_name: HEX, data: {k: [1, 2]}}]
+`;
+
+  // Push stores each block's data as JSON text and pull reads it back, so the
+  // file keeps its blocks and both record the same digests.
+  test('records the same digests on pull and on the push of what it pulled, and the file ' +
+           'keeps its blocks', () => withOssie03('1', async () => {
+    const model = pulledForm(V03, '');
+    writeWorkspace(model);
+    catalogHolds(model, listing('t1'));
+    expect(await pull()).toBe(0);
+    const pulled = record().files;
+    expect(pulled[MODEL_PATH].remoteDigest).toBe(digestOf(model));
+    expect(fs.readFileSync(modelFile(), 'utf8')).toContain(
+        'nonportable_extensions:\n' +
+        '  - vendor_name: DBT\n    data:\n      owner: sales\n      tags:\n        - a\n' +
+        '        - b: 1\n  - vendor_name: DBT\n    data:\n      z: 1.5\n');
+
+    baseMocks();
+    preflightLists(listing('t1'));
+    listsAfterPush(listing('t3'));
+    expect(await push({})).toBe(0);
+    expect(record().files).toEqual(pulled);
+  }));
 });
