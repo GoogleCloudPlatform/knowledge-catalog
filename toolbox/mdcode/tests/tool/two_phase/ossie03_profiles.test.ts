@@ -168,6 +168,26 @@ describe('0.3.0 deployment-scoped missing-text checks', () => {
     expect(ps.logs).toEqual(['bigquery:p/d']);
   });
 
+  test('kcmd profiles --print-store refuses a deployed profile that binds a field with no text as the model file does', async () => {
+    // With 'default' deployed too; a profile whose text differs is refused the same way.
+    for (const prodX of ['{sql: c_x}', '{sql: c_b}']) {
+      writeScope(dir, {noModel: true, files: {
+        'commerce.yaml': modelYaml('{sql: c_x}', [
+          {name: 'd1', target: GRAPH_DEFAULT}, {name: 'd2', target: GRAPH_PROD, profile: 'prod'},
+        ]),
+        'commerce.profile.prod.yaml': profileYaml(prodX),
+      }});
+      const ps = await runProfiles({profile: 'prod', printStore: true});
+      mock.restore();
+      expect(ps.code).toBe(1);
+      expect(ps.logs).toEqual([]);
+      expect(ps.errs).toEqual([
+        "Error: [commerce.profile.prod.yaml] profile 'prod': field 'Customer.x' has no expression for BIGQUERY or " +
+        "ANSI_SQL, and this profile's sources are BIGQUERY; give it one",
+      ]);
+    }
+  });
+
   // A model file whose field x and metric n hold only `sql`, with `keys` beside its primary_key.
   const sqlOnlyModel = (keys = '', deployments = '') =>
       `version: "0.3.0.dev0/google"\nname: commerce\n${deployments}entities:\n  - name: Customer\n` +

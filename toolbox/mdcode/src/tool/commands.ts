@@ -1720,10 +1720,12 @@ async function printStore(
         if ('error' in resolved) return true;
         deployedByDoc.set(m.document, resolved.deployments);
       }
+      // validateInlineDialects does not run here, so no profile leaves a
+      // field to its report.
       refused = namedProfileErrors(
                     docs, new Map(models.map(m => [m.document, m.model])),
                     profileDocs, declaredProfilesReader(profileDocs), [], load,
-                    deployedByDoc)
+                    deployedByDoc, undefined, missingTextRecord())
                     .map(e => e.error);
       return !refused.length;
     },
