@@ -1,0 +1,24 @@
+# The prod binding of retail.yaml: the same tables in the acme-prod project,
+# where the orders table names its customer column o_customer.
+name: prod
+entities:
+  - name: orders
+    source: bigquery.googleapis.com/projects/acme-prod/datasets/retail/tables/orders
+    primary_key: [order_id]
+    fields:
+      - name: order_id
+        expression: { sql: o_id }
+      - name: customer_id
+        expression: { sql: o_customer }
+      - name: amount
+        expression: { sql: o_amount }
+  - name: customer
+    source: bigquery.googleapis.com/projects/acme-prod/datasets/retail/tables/customers
+    primary_key: [customer_id]
+    fields:
+      - name: customer_id
+        expression: { sql: c_id }
+relationships:
+  - name: orders_to_customer
+    from_columns: [customer_id]
+    to_columns: [customer_id]
