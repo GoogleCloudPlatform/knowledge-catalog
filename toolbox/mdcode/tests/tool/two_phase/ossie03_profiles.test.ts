@@ -526,6 +526,27 @@ describe('0.3.0 deployment-scoped missing-text checks', () => {
     expect(p.errs).toEqual(['push rejects:', `  ${refusal.slice('Error: '.length)}`]);
   });
 
+  test('push and kcmd profiles refuse a call, CAST type or date part the spec does not write', async () => {
+    for (const [sql, problem] of [
+      ['ROUND(c_x)', notInOssie('calls ROUND with 1 argument; OSSIE_SQL_2026 writes ROUND(x, d)')],
+      [`CAST(c_x AS "integer")`, `'sql' casts to the quoted name "integer", which is not an OSSIE_SQL_2026 ` +
+          'type; write the type name without quotes'],
+      ['DATE_TRUNC(month, c_d)', `'sql' gives DATE_TRUNC the date part month as a name; write the part as a ` +
+          `string, such as 'month'`],
+    ]) {
+      writeScope(dir, {noModel: true, files: {'commerce.yaml': modelYaml(`{sql: '${sql.replace(/'/g, "''")}'}`)}});
+      const refusal = `${MODEL_LOAD} field 'Customer.x': ${problem}`;
+      const push = await runPush({}, {validateOnly: true});
+      expect(push.code).toBe(1);
+      expect(push.errors).toEqual([refusal]);
+      mock.restore();
+      const p = await runProfiles({});
+      expect(p.code).toBe(1);
+      expect(p.errs).toEqual(['push rejects:', `  ${refusal.slice('Error: '.length)}`]);
+      mock.restore();
+    }
+  });
+
   test('catalog-only push refuses a profile file whose sql casts to a type the spec does not list', async () => {
     writeScope(dir, {noModel: true, files: {
       'commerce.yaml': modelYaml(`{${BQ_X}}`),

@@ -12,7 +12,7 @@ import {readFileSync} from 'node:fs';
 
 import {OSSIE_SQL} from './ir';
 import {upperAscii} from './names';
-import {OssieIdentifier, OssieNode, ossieNodes, ossieReferences, ossieSoleReference, ossieTree, parseOssie, tokenizeOssie} from './ossie_parser';
+import {OSSIE_RESERVED, OssieIdentifier, OssieNode, ossieNodes, ossieReferences, ossieSoleReference, ossieTree, parseOssie, tokenizeOssie} from './ossie_parser';
 
 // The subset of the @polyglot-sql/sdk `/manual` surface kcmd uses. Declared
 // locally because the package's `/manual` subpath does not re-export its named
@@ -810,68 +810,164 @@ export type OssieSqlCheck = {ok: true; tree: OssieNode}|{error: string};
 // AGG, which only a metric calls; or a scalar function.
 type OssieFunctionKind = 'aggregate'|'window'|'agg'|'scalar';
 
-// Each of `names` with its kind, for OSSIE_FUNCTIONS.
-const ofKind = (kind: OssieFunctionKind, ...names: string[]) =>
-    names.map(name => [name, kind] as const);
+// The calls the spec writes for a function: the fewest and most arguments
+// (`most` is Infinity for a list, as in `COALESCE(expr1, expr2, ...)`), and
+// the forms its tables write, which a refusal shows. `star` marks COUNT(*).
+interface OssieShape {
+  readonly fewest: number;
+  readonly most: number;
+  readonly forms: readonly string[];
+  readonly star: boolean;
+}
+
+// A function the spec lists: its kind and, when the spec writes its calls,
+// their shape.
+interface OssieFunction {
+  readonly kind: OssieFunctionKind;
+  readonly shape?: OssieShape;
+}
+
+// Each of `forms`, a form the spec writes such as `ROUND(x, d)`, or a bare
+// name for a function with no form, as [its name, its kind, the form].
+const ofKind = (kind: OssieFunctionKind, ...forms: string[]) =>
+    forms.map(form => [form.split('(')[0], kind, form] as const);
+
+// The functions `entries` give, by name, each with the shape of the forms
+// written for it: a function takes as many arguments as one of its forms
+// writes, and more when that form ends in `...`, or, for a name in `fewest`,
+// as few as `fewest` gives.
+function functionTable(
+    entries: ReadonlyArray<readonly [string, OssieFunctionKind, string]>,
+    fewest: ReadonlyMap<string, number>): ReadonlyMap<string, OssieFunction> {
+  const table = new Map<string, OssieFunction>();
+  for (const [name, kind, form] of entries) {
+    const before = table.get(name)?.shape;
+    if (!form.includes('(')) {
+      table.set(name, {kind});
+      continue;
+    }
+    const inside = form.slice(form.indexOf('(') + 1, form.indexOf(')'));
+    const args = inside ? inside.split(', ') : [];
+    const listed = args.at(-1) === '...';
+    const count = listed ? args.length - 1 : args.length;
+    table.set(name, {
+      kind,
+      shape: {
+        fewest: fewest.get(name) ?? Math.min(before?.fewest ?? count, count),
+        most: Math.max(before?.most ?? 0, listed ? Infinity : count),
+        forms: [...before?.forms ?? [], form],
+        star: !!before?.star || inside === '*',
+      },
+    });
+  }
+  return table;
+}
 
 // The functions Apache Ossie's expression_language.md lists, in every
 // category (REQUIRED, RECOMMENDED and EXPERIMENTAL), by their names in ASCII
-// upper case, as the spec compares function names in any case. DATE_PART is
-// listed only in a code block, and EXISTS_IN only in "Not Supported in
-// Expressions", as the way to filter on a subquery. CAST, TRY_CAST, EXTRACT,
-// CASE and CURRENT_DATE, CURRENT_TIME and CURRENT_TIMESTAMP have syntax of
-// their own, so no call names them. So has POSITION, so a call of it is
-// refused (see vocabularyProblem). METRIC is reserved (see
-// metricReservedMessage).
-const OSSIE_FUNCTIONS: ReadonlyMap<string, OssieFunctionKind> = new Map([
+// upper case, as the spec compares function names in any case, each with the
+// syntax its table writes. DATE_PART is listed only in a code block, and
+// EXISTS_IN only in "Not Supported in Expressions", as the way to filter on a
+// subquery, with no form, so it takes any arguments, written here as
+// `EXISTS_IN(...)`. AGG's forms are checked with entity-scoped metrics
+// (b/591942009), so it has no shape here. The date-part functions
+// show a listed part, written as the spec's text writes it ("`DATEDIFF`
+// takes it unquoted, as `DATEADD` does ..., while `DATE_TRUNC` takes it as a
+// string literal"). LAG and LEAD take their offset and default as optional:
+// the spec says window functions "should act consistently with window
+// functions in ANSI SQL", whose LAG and LEAD (SQL:2011 6.10) do, and its own
+// conformance model writes LAG(amount) and its TPC-DS example LAG(..., 1).
+// A refusal still shows the table's form. CAST, TRY_CAST, EXTRACT, CASE and CURRENT_DATE,
+// CURRENT_TIME and CURRENT_TIMESTAMP have syntax of their own, so no call
+// names them. So has POSITION, so a call of it is refused (see
+// vocabularyProblem). METRIC is reserved (see metricReservedMessage).
+const OSSIE_FUNCTIONS: ReadonlyMap<string, OssieFunction> = functionTable([
   // Aggregation Functions.
   ...ofKind(
-      'aggregate', 'SUM', 'COUNT', 'AVG', 'MIN', 'MAX', 'STDDEV', 'STDDEV_POP',
-      'STDDEV_SAMP', 'VARIANCE', 'VAR_POP', 'VAR_SAMP', 'MEDIAN',
-      'PERCENTILE_CONT', 'PERCENTILE_DISC', 'APPROX_COUNT_DISTINCT',
-      'APPROX_PERCENTILE'),
+      'aggregate', 'SUM(expr)', 'COUNT(expr)', 'COUNT(*)',
+      'COUNT(DISTINCT expr)', 'AVG(expr)', 'MIN(expr)', 'MAX(expr)',
+      'STDDEV(expr)', 'STDDEV_POP(expr)', 'STDDEV_SAMP(expr)',
+      'VARIANCE(expr)', 'VAR_POP(expr)', 'VAR_SAMP(expr)', 'MEDIAN(expr)',
+      'PERCENTILE_CONT(p) WITHIN GROUP (ORDER BY expr)',
+      'PERCENTILE_DISC(p) WITHIN GROUP (ORDER BY expr)',
+      'APPROX_COUNT_DISTINCT(expr)', 'APPROX_PERCENTILE(expr, p)'),
   // Measure Evaluation.
   ...ofKind('agg', 'AGG'),
   // Date/Time Functions.
   ...ofKind(
-      'scalar', 'YEAR', 'QUARTER', 'MONTH', 'DAY', 'DAYOFYEAR', 'HOUR',
-      'MINUTE', 'SECOND', 'DATE_PART', 'DATE_TRUNC', 'DATEADD', 'DATEDIFF',
-      'TO_DATE', 'TO_TIMESTAMP', 'TO_CHAR'),
+      'scalar', 'YEAR(date_expr)', 'QUARTER(date_expr)', 'MONTH(date_expr)',
+      'DAY(date_expr)', 'DAYOFYEAR(date_expr)', 'HOUR(timestamp_expr)',
+      'MINUTE(timestamp_expr)', 'SECOND(timestamp_expr)',
+      `DATE_PART('year', date_expr)`, `DATE_TRUNC('month', date_expr)`,
+      'DATEADD(day, amount, date_expr)', 'DATEDIFF(day, start_date, end_date)',
+      'TO_DATE(string)', 'TO_DATE(string, format)', 'TO_TIMESTAMP(string)',
+      'TO_TIMESTAMP(string, format)', 'TO_CHAR(date_expr, format)'),
   // String Functions.
   ...ofKind(
-      'scalar', 'CONCAT', 'LENGTH', 'LOWER', 'UPPER', 'TRIM', 'LTRIM', 'RTRIM',
-      'LEFT', 'RIGHT', 'SUBSTRING', 'REPLACE', 'SPLIT_PART', 'CHARINDEX',
-      'CONTAINS', 'STARTSWITH', 'ENDSWITH', 'REGEXP_LIKE', 'REGEXP_EXTRACT',
-      'REGEXP_REPLACE', 'REGEXP_COUNT'),
+      'scalar', 'CONCAT(str1, str2, ...)', 'LENGTH(str)', 'LOWER(str)',
+      'UPPER(str)', 'TRIM(str)', 'LTRIM(str)', 'RTRIM(str)', 'LEFT(str, n)',
+      'RIGHT(str, n)', 'SUBSTRING(str, start, length)',
+      'REPLACE(str, from, to)', 'SPLIT_PART(str, delimiter, part)',
+      'CHARINDEX(substr, str)', 'CONTAINS(str, substr)',
+      'STARTSWITH(str, prefix)', 'ENDSWITH(str, suffix)',
+      'REGEXP_LIKE(str, pattern)', 'REGEXP_EXTRACT(str, pattern)',
+      'REGEXP_REPLACE(str, pattern, replacement)',
+      'REGEXP_COUNT(str, pattern)'),
   // Mathematical Functions.
   ...ofKind(
-      'scalar', 'ABS', 'ROUND', 'FLOOR', 'CEIL', 'CEILING', 'TRUNC', 'TRUNCATE',
-      'MOD', 'SIGN', 'POWER', 'SQRT', 'EXP', 'LN', 'LOG', 'LOG10', 'SIN', 'COS',
-      'TAN', 'ASIN', 'ACOS', 'ATAN', 'ATAN2', 'RADIANS', 'DEGREES', 'PI',
-      'GREATEST', 'LEAST'),
+      'scalar', 'ABS(x)', 'ROUND(x, d)', 'FLOOR(x)', 'CEIL(x)', 'CEILING(x)',
+      'TRUNC(x, d)', 'TRUNCATE(x, d)', 'MOD(x, y)', 'SIGN(x)', 'POWER(x, y)',
+      'SQRT(x)', 'EXP(x)', 'LN(x)', 'LOG(base, x)', 'LOG10(x)', 'SIN(x)',
+      'COS(x)', 'TAN(x)', 'ASIN(x)', 'ACOS(x)', 'ATAN(x)', 'ATAN2(y, x)',
+      'RADIANS(degrees)', 'DEGREES(radians)', 'PI()', 'GREATEST(x, y, ...)',
+      'LEAST(x, y, ...)'),
   // Conditional Functions.
   ...ofKind(
-      'scalar', 'IF', 'IFF', 'NULLIF', 'COALESCE', 'IFNULL', 'NVL', 'NVL2',
-      'ZEROIFNULL', 'NULLIFZERO'),
+      'scalar', 'IF(condition, true_result, false_result)',
+      'IFF(condition, true_result, false_result)', 'NULLIF(expr1, expr2)',
+      'COALESCE(expr1, expr2, ...)', 'IFNULL(expr, default)',
+      'NVL(expr, default)', 'NVL2(expr, not_null_result, null_result)',
+      'ZEROIFNULL(expr)', 'NULLIFZERO(expr)'),
   // Window Functions: ranking and offset functions.
   ...ofKind(
-      'window', 'ROW_NUMBER', 'RANK', 'DENSE_RANK', 'NTILE', 'PERCENT_RANK',
-      'CUME_DIST', 'LAG', 'LEAD', 'FIRST_VALUE', 'LAST_VALUE', 'NTH_VALUE'),
+      'window', 'ROW_NUMBER() OVER (...)', 'RANK() OVER (...)',
+      'DENSE_RANK() OVER (...)', 'NTILE(n) OVER (...)',
+      'PERCENT_RANK() OVER (...)', 'CUME_DIST() OVER (...)',
+      'LAG(expr, offset, default) OVER (...)',
+      'LEAD(expr, offset, default) OVER (...)', 'FIRST_VALUE(expr) OVER (...)',
+      'LAST_VALUE(expr) OVER (...)', 'NTH_VALUE(expr, n) OVER (...)'),
   // Not Supported in Expressions: the alternative to a subquery.
-  ...ofKind('scalar', 'EXISTS_IN'),
+  ...ofKind('scalar', 'EXISTS_IN(...)'),
+], new Map([['LAG', 1], ['LEAD', 1]]));
+
+// The aggregates that take DISTINCT: the general set functions of SQL:2003
+// (10.9) that the spec lists, and STDDEV and VARIANCE, its names for
+// STDDEV_SAMP and VAR_SAMP. The spec: "SUM / COUNT aggregation functions
+// support `DISTINCT`".
+const DISTINCT_AGGREGATES: ReadonlySet<string> = new Set([
+  'SUM', 'COUNT', 'AVG', 'MIN', 'MAX', 'STDDEV', 'STDDEV_POP', 'STDDEV_SAMP',
+  'VARIANCE', 'VAR_POP', 'VAR_SAMP',
 ]);
 
-// The target types of CAST and TRY_CAST the spec lists, in upper case. A type
-// takes the parameters the grammar reads, as DECIMAL(10, 2) does.
-const OSSIE_CAST_TYPES: ReadonlySet<string> = new Set([
-  'VARCHAR', 'STRING', 'INTEGER', 'INT', 'BIGINT', 'DECIMAL', 'NUMERIC',
-  'FLOAT', 'DOUBLE', 'BOOLEAN', 'DATE', 'TIMESTAMP', 'TIMESTAMP_NTZ', 'TIME',
+// The aggregates the spec writes only with WITHIN GROUP and one sort key.
+const WITHIN_GROUP_AGGREGATES: ReadonlySet<string> =
+    new Set(['PERCENTILE_CONT', 'PERCENTILE_DISC']);
+
+// The target types of CAST and TRY_CAST the spec lists, in upper case, each
+// with the most parameters it takes. The spec writes DECIMAL(p, s); SQL:2003
+// (6.1) gives NUMERIC and DECIMAL a precision and a scale, VARCHAR a length,
+// and FLOAT, TIME and TIMESTAMP a precision, and the others none. STRING and
+// TIMESTAMP_NTZ are not SQL:2003 types, and the spec writes them bare.
+const OSSIE_CAST_TYPES: ReadonlyMap<string, number> = new Map([
+  ['VARCHAR', 1], ['STRING', 0], ['INTEGER', 0], ['INT', 0], ['BIGINT', 0],
+  ['DECIMAL', 2], ['NUMERIC', 2], ['FLOAT', 1], ['DOUBLE', 0], ['BOOLEAN', 0],
+  ['DATE', 0], ['TIMESTAMP', 1], ['TIMESTAMP_NTZ', 0], ['TIME', 1],
 ]);
 
 // The date parts the spec lists for each form that takes one, in upper case:
 // one list for EXTRACT and DATE_PART, one for DATE_TRUNC, and DATE_TRUNC's for
 // DATEDIFF ("`part` is one of the parts of `DATE_TRUNC`"). The spec lists no
-// parts for DATEADD, so its part is not checked.
+// parts for DATEADD, so only its form is checked (see PART_FORMS).
 const EXTRACT_PARTS: ReadonlySet<string> = new Set([
   'YEAR', 'QUARTER', 'MONTH', 'WEEK', 'DAY', 'DAYOFWEEK', 'DAYOFYEAR', 'HOUR',
   'MINUTE', 'SECOND', 'MILLISECOND',
@@ -882,6 +978,15 @@ const TRUNCATION_PARTS: ReadonlySet<string> = new Set([
 const OSSIE_DATE_PARTS: ReadonlyMap<string, ReadonlySet<string>> = new Map([
   ['EXTRACT', EXTRACT_PARTS], ['DATE_PART', EXTRACT_PARTS],
   ['DATE_TRUNC', TRUNCATION_PARTS], ['DATEDIFF', TRUNCATION_PARTS],
+]);
+// How each form that takes a date part writes it, as the spec does: "`DATEDIFF`
+// takes it unquoted, as `DATEADD` does (`DATEDIFF(month, ...)`), while
+// `DATE_TRUNC` takes it as a string literal (`DATE_TRUNC('month', ...)`)".
+// The spec writes DATE_PART's part only as a string, and EXTRACT's slot is a
+// name in the grammar.
+const PART_FORMS: ReadonlyMap<string, 'string'|'name'> = new Map([
+  ['EXTRACT', 'name'], ['DATE_PART', 'string'], ['DATE_TRUNC', 'string'],
+  ['DATEDIFF', 'name'], ['DATEADD', 'name'],
 ]);
 
 // How validateOssieSql's problems start: one the parser cannot read, one with
@@ -901,8 +1006,11 @@ const POSITION_ADVICE =
 // How the advice for a quoted name in a call's part position starts (see
 // partAdvice).
 const PART_ADVICE = `; write the part as a `;
-// The advice for a call whose name is quoted.
+// The advice for a quoted name where OSSIE_SQL_2026 takes a key word: a
+// function name, a CAST type or EXTRACT's part.
 const QUOTED_CALL_ADVICE = `; write the function name without quotes`;
+const QUOTED_TYPE_ADVICE = `; write the type name without quotes`;
+const QUOTED_EXTRACT_ADVICE = `; write the part without quotes`;
 
 // The problem of a `sql` that writes what OSSIE_SQL_2026 does not have, as
 // `what` says, with the advice to write it in a dialect entry.
@@ -941,53 +1049,112 @@ function metricReservedMessage(isField?: boolean): string {
       'aggregation as a metric instead';
 }
 
-// The date part `node` gives a form that takes a listed part: the form, the
-// part as written in `text`, where it starts, and the name it spells in ASCII
-// upper case, which is undefined when it is no name or string. It is
-// EXTRACT's part, whose slot the grammar reads as a name, quoted or not, or
-// the first argument of a call of DATE_PART, DATE_TRUNC or DATEDIFF: a
-// string, a name of one part without quotes, or any other expression, which
-// spells no part. A quoted name there reads as a column, as every other
-// reader of a call takes it, so it spells no part and `quoted` is set.
-// Undefined for any other node.
-function datePartOf(node: OssieNode, text: string):
-    {form: string; written: string; at: number; part?: string; quoted?: true}|
-    undefined {
+// The date part `node` gives a form that takes one: the form, the part as
+// written in `text`, where it starts, how it is written (a string, a name of
+// one part without quotes, a quoted name, or any other expression), and the
+// name or string it spells in ASCII upper case. It is EXTRACT's part, whose
+// slot the grammar reads as a name, or the first argument of a call of
+// DATE_PART, DATE_TRUNC, DATEDIFF or DATEADD. Undefined for any other node.
+function datePartOf(node: OssieNode, text: string): {
+  form: string; written: string; at: number;
+  shape: 'string'|'name'|'quoted'|'other'; part?: string;
+}|undefined {
   if (node.kind === 'extract') {
     return {
       form: 'EXTRACT', written: node.field.written, at: node.field.start,
+      shape: node.field.quoted ? 'quoted' : 'name',
       part: upperAscii(node.field.name),
     };
   }
   if (node.kind !== 'functionCall') return undefined;
   const form = upperAscii(node.name.name);
   const [first] = node.args;
-  if (!OSSIE_DATE_PARTS.has(form) || !first) return undefined;
+  if (!PART_FORMS.has(form) || !first) return undefined;
   const at = {form, written: text.slice(first.start, first.end), at: first.start};
   if (first.kind === 'literal' && first.type === 'string') {
-    return {...at, part: upperAscii(first.value)};
+    return {...at, shape: 'string', part: upperAscii(first.value)};
   }
   if (first.kind === 'reference' && first.parts.length === 1) {
-    return first.parts[0].quoted ?
-        {...at, quoted: true} :
-        {...at, part: upperAscii(first.parts[0].name)};
+    const [name] = first.parts;
+    return {
+      ...at, shape: name.quoted ? 'quoted' : 'name',
+      part: upperAscii(name.name),
+    };
   }
-  return at;
+  return {...at, shape: 'other'};
 }
 
-// The advice for a quoted name in the part position of `form`, a call that
-// takes a listed part, as the spec writes it: DATEDIFF takes the part as a
-// name, and DATE_TRUNC and DATE_PART as a string.
-function partAdvice(form: string): string {
-  return form === 'DATEDIFF' ? `${PART_ADVICE}name, such as day` :
-                               `${PART_ADVICE}string, such as 'month'`;
+// A date part `form` takes, to show in advice: `part`, the part a text
+// spells in upper case, when `form` takes it, or else the one the spec's
+// examples write, written as `form` takes it.
+function partExample(form: string, part?: string): string {
+  const listed = OSSIE_DATE_PARTS.get(form);
+  // A part with no list is shown as written when it is a name the grammar
+  // reads as one, never a reserved word such as FROM or a literal such as
+  // NULL.
+  const taken = part !== undefined &&
+      (listed ? listed.has(part) :
+                /^[A-Z_][A-Z0-9_]*$/.test(part) && !OSSIE_RESERVED.has(part));
+  const word = taken ? part.toLowerCase() :
+      PART_FORMS.get(form) === 'string' ? 'month' : 'day';
+  return PART_FORMS.get(form) === 'string' ? `'${word}'` : word;
+}
+
+// The advice for a date part `form` takes as PART_FORMS says.
+function partAdvice(form: string, part?: string): string {
+  return `${PART_ADVICE}${PART_FORMS.get(form)}, such as ${
+      partExample(form, part)}`;
+}
+
+// The forms `shape` lists, as a refusal shows them: "A", "A or B", or "A, B
+// or C".
+function formsOf(shape: OssieShape): string {
+  const {forms} = shape;
+  return forms.length < 2 ?
+      forms[0] :
+      `${forms.slice(0, -1).join(', ')} or ${forms[forms.length - 1]}`;
+}
+
+// Why `node`, a call of `fn`, the function the spec lists as `name`, is not a
+// call the spec writes, as what the call has: a `*` other than COUNT(*), a
+// number of arguments its forms do not take, DISTINCT on a function that
+// does not take it, WITHIN GROUP where the spec does not write it or none
+// where it does, or one with more than one sort key, and FILTER or OVER on
+// a function that takes neither. Undefined for a call the spec writes, and
+// for AGG, which has no shape here.
+function shapeProblem(
+    node: Extract<OssieNode, {kind: 'functionCall'}>, name: string,
+    fn: OssieFunction): string|undefined {
+  const {shape, kind} = fn;
+  if (!shape) return undefined;
+  const count = node.args.length;
+  const keys = node.withinGroup?.length ?? 0;
+  const what =
+      node.star && !shape.star ? 'with *' :
+      !node.star && (count < shape.fewest || count > shape.most) ?
+          `with ${count || 'no'} argument${count === 1 ? '' : 's'}` :
+      node.distinct && !DISTINCT_AGGREGATES.has(name) ? 'with DISTINCT' :
+      WITHIN_GROUP_AGGREGATES.has(name) && !node.withinGroup ?
+          'without WITHIN GROUP' :
+      node.withinGroup && !WITHIN_GROUP_AGGREGATES.has(name) ?
+          'with WITHIN GROUP' :
+      keys > 1 ? `with WITHIN GROUP over ${keys} sort keys` :
+      node.filter && kind !== 'aggregate' ? 'with FILTER' :
+      node.over && kind !== 'aggregate' && kind !== 'window' ? 'with OVER' :
+      undefined;
+  return what &&
+      notInOssieSql(
+          `calls ${node.name.written} ${what}; ${OSSIE_SQL} writes ${
+              formsOf(shape)}`);
 }
 
 // Why `node`, read from `text`, writes what OSSIE_SQL_2026 does not have, and
 // where: a call whose name is quoted, a call of METRIC, a call of POSITION, a
-// call of a function the spec does not list, a cast to a type it does not
-// list, a quoted name where a call takes its date part, or a date part the
-// spec does not list for its form. Names match the spec's lists in ASCII
+// call of a function the spec does not list, a call of one it lists in a
+// shape the spec does not write (see shapeProblem), a cast to a quoted type,
+// to a type the spec does not list or with more parameters than its type
+// takes, or a date part that is quoted, not written as its form takes it, or
+// not one the spec lists for its form. Names match the spec's lists in ASCII
 // letter case only, as keywords do. `at` is where the name of the function or
 // type, or the part, starts. Undefined when it writes none of them.
 function vocabularyProblem(node: OssieNode, text: string, isField?: boolean):
@@ -999,12 +1166,18 @@ function vocabularyProblem(node: OssieNode, text: string, isField?: boolean):
     // such as SUM or COALESCE. And the spec calls comparing quoted and
     // unquoted names DB specific and advises simple names for portability:
     // engines read a quoted function name differently, so no quoted spelling
-    // is portable.
+    // is portable. A quoted name whose unquoted form is no listed function
+    // gets the refusal of a function the spec does not list, since dropping
+    // its quotes would not make it one.
     if (node.name.quoted) {
       return {
         at: node.name.start,
-        problem: `'sql' calls the quoted name ${node.name.written}, which ` +
-            `is not an ${OSSIE_SQL} function${QUOTED_CALL_ADVICE}`,
+        problem: OSSIE_FUNCTIONS.has(upperAscii(node.name.name)) ?
+            `'sql' calls the quoted name ${node.name.written}, which is not ` +
+                `an ${OSSIE_SQL} function${QUOTED_CALL_ADVICE}` :
+            notInOssieSql(
+                `calls ${node.name.written}, which is not an ${OSSIE_SQL} ` +
+                `function`),
       };
     }
     const name = upperAscii(node.name.name);
@@ -1024,7 +1197,8 @@ function vocabularyProblem(node: OssieNode, text: string, isField?: boolean):
             POSITION_ADVICE}`,
       };
     }
-    if (!OSSIE_FUNCTIONS.has(name)) {
+    const fn = OSSIE_FUNCTIONS.get(name);
+    if (!fn) {
       return {
         at: node.name.start,
         problem: notInOssieSql(
@@ -1032,27 +1206,75 @@ function vocabularyProblem(node: OssieNode, text: string, isField?: boolean):
             `function`),
       };
     }
+    const shaped = shapeProblem(node, name, fn);
+    if (shaped) return {at: node.name.start, problem: shaped};
   }
-  if (node.kind === 'cast' &&
-      !OSSIE_CAST_TYPES.has(upperAscii(node.type.name.name))) {
-    return {
-      at: node.type.start,
-      problem: notInOssieSql(
-          `casts to ${node.type.name.written}, which is not an ${OSSIE_SQL} ` +
-          `type`),
-    };
+  if (node.kind === 'cast') {
+    const type = upperAscii(node.type.name.name);
+    const most = OSSIE_CAST_TYPES.get(type);
+    const written = text.slice(node.type.start, node.type.end);
+    // A quoted type is a delimited identifier, as a quoted function name is
+    // (see above), so it names no type the spec lists. Dropping its quotes
+    // is the advice only when that gives a listed type.
+    if (node.type.name.quoted) {
+      return {
+        at: node.type.start,
+        problem: most === undefined ?
+            notInOssieSql(
+                `casts to ${node.type.name.written}, which is not an ` +
+                `${OSSIE_SQL} type`) :
+            `'sql' casts to the quoted name ${node.type.name.written}, ` +
+                `which is not an ${OSSIE_SQL} type${QUOTED_TYPE_ADVICE}`,
+      };
+    }
+    if (most === undefined) {
+      return {
+        at: node.type.start,
+        problem: notInOssieSql(
+            `casts to ${node.type.name.written}, which is not an ` +
+            `${OSSIE_SQL} type`),
+      };
+    }
+    if (node.type.params.length > most) {
+      const takes = ['no parameters', 'at most one parameter'][most];
+      return {
+        at: node.type.start,
+        problem: notInOssieSql(
+            `casts to ${written}, which is not an ${OSSIE_SQL} type; ${type} ` +
+            `takes ${takes}`),
+      };
+    }
   }
   const part = datePartOf(node, text);
-  if (part?.quoted) {
+  if (!part) return undefined;
+  const wanted = PART_FORMS.get(part.form);
+  // EXTRACT's part is a key word in SQL:2003, so a quoted one, a delimited
+  // identifier, is none of them, as a quoted function name is no function.
+  if (part.shape === 'quoted' && part.form === 'EXTRACT') {
+    return {
+      at: part.at,
+      problem: `'sql' gives EXTRACT the quoted name ${part.written} as its ` +
+          `date part${QUOTED_EXTRACT_ADVICE}, such as ${
+              EXTRACT_PARTS.has(part.part!) ? part.part : 'YEAR'}`,
+    };
+  }
+  if (part.shape === 'quoted') {
     return {
       at: part.at,
       problem: `'sql' gives ${part.form} the quoted name ${part.written} as ` +
-          `its date part, which reads as a column${partAdvice(part.form)}`,
+          `its date part, which reads as a column${
+              partAdvice(part.form, part.part)}`,
     };
   }
-  if (part &&
-      (part.part === undefined ||
-       !OSSIE_DATE_PARTS.get(part.form)!.has(part.part))) {
+  if (part.shape !== 'other' && part.shape !== wanted) {
+    return {
+      at: part.at,
+      problem: `'sql' gives ${part.form} the date part ${part.written} as a ${
+          part.shape}${partAdvice(part.form, part.part)}`,
+    };
+  }
+  const listed = OSSIE_DATE_PARTS.get(part.form);
+  if (part.shape === 'other' || (listed && !listed.has(part.part!))) {
     return {
       at: part.at,
       problem: notInOssieSql(
@@ -1068,7 +1290,7 @@ function vocabularyProblem(node: OssieNode, text: string, isField?: boolean):
 // field's `sql` (`isField`), AGG or an aggregate without OVER.
 function placementProblem(
     name: string, windowed: boolean, isField?: boolean): string|undefined {
-  const kind = OSSIE_FUNCTIONS.get(name);
+  const kind = OSSIE_FUNCTIONS.get(name)?.kind;
   if (kind === 'window' && !windowed) {
     return `${name} is a window function and requires an OVER clause`;
   }
@@ -1096,10 +1318,16 @@ function placementProblem(
  *   the spec calls comparing quoted and unquoted names DB specific, so no
  *   quoted spelling is portable. Nor may a call name METRIC, POSITION,
  *   which the spec writes only with IN, or a function the spec does not
- *   list. CAST and
- *   TRY_CAST cast only to a type the spec lists; and EXTRACT, DATE_PART,
- *   DATE_TRUNC and DATEDIFF take only a date part the spec lists for them,
- *   which a call writes as a string or a name, never a quoted name.
+ *   list, nor call a listed one other than as the spec writes it: with the
+ *   arguments its forms take, `*` only in COUNT(*), DISTINCT only on the
+ *   aggregates that take it, WITHIN GROUP on PERCENTILE_CONT and
+ *   PERCENTILE_DISC only and always, FILTER only on an aggregate, and OVER
+ *   only on an aggregate or a window function. CAST and TRY_CAST cast only
+ *   to a type the spec lists, written without quotes, with no more
+ *   parameters than it takes. EXTRACT, DATE_PART, DATE_TRUNC, DATEDIFF and
+ *   DATEADD take their part as the spec writes it: a string for DATE_TRUNC
+ *   and DATE_PART, a name without quotes for the others, and one the spec
+ *   lists where it lists them.
  *   These names match the spec's lists in ASCII letter case only.
  * - In text order, a window function needs OVER, and a field's `sql`
  *   (`isField`) calls neither AGG nor an aggregate without OVER.
@@ -1153,6 +1381,6 @@ export function validateOssieSql(
 export function holdsOssieSqlError(problem: string): boolean {
   return [
     NONPORTABLE_ADVICE, POSITION_ADVICE, PART_ADVICE, QUOTED_CALL_ADVICE,
-    LONG_NAME, SQL_PROBLEM,
+    QUOTED_TYPE_ADVICE, QUOTED_EXTRACT_ADVICE, LONG_NAME, SQL_PROBLEM,
   ].some(part => problem.includes(part));
 }

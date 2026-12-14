@@ -2663,8 +2663,10 @@ export function modelUniqueKeyWarnings(model: SemanticModel): string[] {
 }
 
 // Warns when two unique keys on one dataset list the same entries in any order
-// and ASCII letter case. A unique key equal to `primary_key` draws none, as in
-// Ossie's validator: the warning compares unique keys only with each other.
+// and ASCII letter case. A unique key equal to `primary_key` draws none: the
+// spec warns only about "Two `unique_keys` definitions that name the same
+// fields" (spec.md, Unique Keys), and its own example lists `order_id` both
+// as `primary_key` and as a unique key.
 function uniqueKeyWarnings(
     uniqueKeys: string[][]|undefined, ctxLabel: string): string[] {
   if (!uniqueKeys || uniqueKeys.length < 2) return [];

@@ -194,7 +194,7 @@ describe('0.3.0 sql calls only the functions, types and date parts the spec list
     window: [
       'ROW_NUMBER() OVER (ORDER BY id)', 'RANK() OVER (ORDER BY x) + DENSE_RANK() OVER (ORDER BY x)',
       'NTILE(4) OVER (ORDER BY x)', 'PERCENT_RANK() OVER (ORDER BY x) + CUME_DIST() OVER (ORDER BY x)',
-      'LAG(x, 1, 0) OVER (ORDER BY d) + LEAD(x) OVER (ORDER BY d)',
+      'LAG(x, 1, 0) OVER (ORDER BY d) + LEAD(x, 1, NULL) OVER (ORDER BY d)',
       'FIRST_VALUE(x) OVER (ORDER BY d) + LAST_VALUE(x) OVER (ORDER BY d) + NTH_VALUE(x, 2) OVER (ORDER BY d)',
       'AVG(x) OVER (ORDER BY d ROWS BETWEEN 6 PRECEDING AND CURRENT ROW)',
     ],
@@ -227,32 +227,31 @@ describe('0.3.0 sql calls only the functions, types and date parts the spec list
     }
   });
 
-  test('takes each listed date part, written as a name or a string', () => {
+  test('takes each listed date part, written as its function takes it', () => {
     const extractParts = [
       'YEAR', 'QUARTER', 'MONTH', 'WEEK', 'DAY', 'DAYOFWEEK', 'DAYOFYEAR', 'HOUR', 'MINUTE', 'SECOND', 'MILLISECOND',
     ];
     const truncationParts = ['year', 'quarter', 'month', 'week', 'day', 'hour', 'minute', 'second'];
     for (const part of extractParts) {
-      for (const sql of [`EXTRACT(${part} FROM d)`, `DATE_PART('${part.toLowerCase()}', d)`, `DATE_PART(${part}, d)`]) {
+      for (const sql of [`EXTRACT(${part} FROM d)`, `DATE_PART('${part.toLowerCase()}', d)`]) {
         expect(validateOssieSql(sql, {isField: true})).toMatchObject({ok: true});
       }
     }
     for (const part of truncationParts) {
-      for (const sql of [`DATE_TRUNC('${part}', d)`, `DATE_TRUNC(${part}, d)`, `DATEDIFF(${part}, a, b)`]) {
+      for (const sql of [`DATE_TRUNC('${part}', d)`, `DATEDIFF(${part}, a, b)`]) {
         expect(validateOssieSql(sql, {isField: true})).toMatchObject({ok: true});
       }
     }
-    // The spec lists no parts for DATEADD, so its part is not checked.
+    // The spec lists no parts for DATEADD, so only its form is checked.
     expect(validateOssieSql('DATEADD(fortnight, 1, d)', {isField: true})).toMatchObject({ok: true});
-    // EXTRACT's part slot is a name in the grammar, so a quoted name there is read by the name it spells.
-    expect(validateOssieSql('EXTRACT("year" FROM d)', {isField: true})).toMatchObject({ok: true});
   });
 
   const SAFE_DIVIDE = notInOssie(`calls SAFE_DIVIDE, which is not an OSSIE_SQL_2026 function`);
-  // The refusal of a quoted name `written` where `form` takes its date part.
-  const quotedPart = (form: string, written: string) =>
+  // The refusal of a quoted name `written` where `form` takes its date part,
+  // whose advice shows `example`.
+  const quotedPart = (form: string, written: string, example: string) =>
       `'sql' gives ${form} the quoted name ${written} as its date part, which reads as a column; ` +
-      (form === 'DATEDIFF' ? 'write the part as a name, such as day' : "write the part as a string, such as 'month'");
+      `write the part as a ${form === 'DATEDIFF' ? 'name' : 'string'}, such as ${example}`;
   const refusals: Array<[string, string]> = [
     ['SAFE_DIVIDE(a, b)', SAFE_DIVIDE],
     ['ARRAY_AGG(x)', notInOssie(`calls ARRAY_AGG, which is not an OSSIE_SQL_2026 function`)],
@@ -279,18 +278,17 @@ describe('0.3.0 sql calls only the functions, types and date parts the spec list
     ['DATEDIFF(fortnight, a, b)',
      notInOssie(`gives DATEDIFF the date part fortnight, which is not an OSSIE_SQL_2026 date part for DATEDIFF`)],
     // A part goes first, as the spec writes DATE_TRUNC.
-    ['DATE_TRUNC(d, MONTH)',
-     notInOssie(`gives DATE_TRUNC the date part d, which is not an OSSIE_SQL_2026 date part for DATE_TRUNC`)],
+    ['DATE_TRUNC(d, MONTH)', `'sql' gives DATE_TRUNC the date part d as a name; write the part as a string, such as 'month'`],
     // A part is one of the listed values, written as a string or a name. A call's quoted name reads as a
     // column, as push's checks and the translator read it, so it is no part.
-    ['DATE_TRUNC("month", d)', quotedPart('DATE_TRUNC', '"month"')],
-    ['DATE_TRUNC("day", d)', quotedPart('DATE_TRUNC', '"day"')],
-    ['DATE_TRUNC("year", d)', quotedPart('DATE_TRUNC', '"year"')],
-    ['DATE_TRUNC("decade", d)', quotedPart('DATE_TRUNC', '"decade"')],
-    ['DATEDIFF("day", a, b)', quotedPart('DATEDIFF', '"day"')],
-    ['DATEDIFF("decade", a, b)', quotedPart('DATEDIFF', '"decade"')],
-    ['DATE_PART("year", d)', quotedPart('DATE_PART', '"year"')],
-    ['DATE_PART("decade", d)', quotedPart('DATE_PART', '"decade"')],
+    ['DATE_TRUNC("month", d)', quotedPart('DATE_TRUNC', '"month"', "'month'")],
+    ['DATE_TRUNC("day", d)', quotedPart('DATE_TRUNC', '"day"', "'day'")],
+    ['DATE_TRUNC("year", d)', quotedPart('DATE_TRUNC', '"year"', "'year'")],
+    ['DATE_TRUNC("decade", d)', quotedPart('DATE_TRUNC', '"decade"', "'month'")],
+    ['DATEDIFF("day", a, b)', quotedPart('DATEDIFF', '"day"', 'day')],
+    ['DATEDIFF("decade", a, b)', quotedPart('DATEDIFF', '"decade"', 'day')],
+    ['DATE_PART("year", d)', quotedPart('DATE_PART', '"year"', "'year'")],
+    ['DATE_PART("decade", d)', quotedPart('DATE_PART', '"decade"', "'month'")],
     // Nor is any expression but a name or a string.
     ['DATE_TRUNC(o.gran, d)',
      notInOssie(`gives DATE_TRUNC the date part o.gran, which is not an OSSIE_SQL_2026 date part for DATE_TRUNC`)],
@@ -401,6 +399,194 @@ describe('0.3.0 sql calls only the functions, types and date parts the spec list
   });
 });
 
+// expression_language.md writes each function's calls, each CAST type's
+// parameters and each date part's form. SQL:2003 decides where it is silent.
+describe('0.3.0 sql writes calls, types and date parts as the spec writes them', () => {
+  // The refusal of a call of `name` that has `what`, with the forms the spec
+  // writes for it.
+  const shape = (name: string, what: string, forms: string) =>
+      notInOssie(`calls ${name} ${what}; OSSIE_SQL_2026 writes ${forms}`);
+  const shapeRows: Array<[string, boolean, string]> = [
+    // Arguments.
+    ['ABS(1, 2, 3)', true, shape('ABS', 'with 3 arguments', 'ABS(x)')],
+    ['UPPER()', true, shape('UPPER', 'with no arguments', 'UPPER(str)')],
+    ['PI(1)', true, shape('PI', 'with 1 argument', 'PI()')],
+    ['ROUND(x)', true, shape('ROUND', 'with 1 argument', 'ROUND(x, d)')],
+    ['trunc(x)', true, shape('trunc', 'with 1 argument', 'TRUNC(x, d)')],
+    ['SUBSTRING(s, 1)', true, shape('SUBSTRING', 'with 2 arguments', 'SUBSTRING(str, start, length)')],
+    ['CONCAT(s)', true, shape('CONCAT', 'with 1 argument', 'CONCAT(str1, str2, ...)')],
+    ['COALESCE(x)', true, shape('COALESCE', 'with 1 argument', 'COALESCE(expr1, expr2, ...)')],
+    ["TO_DATE(s, 'YYYY', 1)", true,
+     shape('TO_DATE', 'with 3 arguments', 'TO_DATE(string) or TO_DATE(string, format)')],
+    ['DATE_TRUNC()', true, shape('DATE_TRUNC', 'with no arguments', "DATE_TRUNC('month', date_expr)")],
+    ['DATEDIFF(day, a)', true, shape('DATEDIFF', 'with 2 arguments', 'DATEDIFF(day, start_date, end_date)')],
+    // LAG and LEAD take 1 to 3, as in ANSI SQL; the refusal shows the spec's table form.
+    ['LAG(a, b, c, d) OVER (ORDER BY d)', true,
+     shape('LAG', 'with 4 arguments', 'LAG(expr, offset, default) OVER (...)')],
+    ['LEAD() OVER (ORDER BY d)', true, shape('LEAD', 'with no arguments', 'LEAD(expr, offset, default) OVER (...)')],
+    ['NTILE() OVER (ORDER BY d)', true, shape('NTILE', 'with no arguments', 'NTILE(n) OVER (...)')],
+    ['COUNT()', false, shape('COUNT', 'with no arguments', 'COUNT(expr), COUNT(*) or COUNT(DISTINCT expr)')],
+    ['APPROX_PERCENTILE(x)', false, shape('APPROX_PERCENTILE', 'with 1 argument', 'APPROX_PERCENTILE(expr, p)')],
+    // `*` only in COUNT(*).
+    ['UPPER(*)', true, shape('UPPER', 'with *', 'UPPER(str)')],
+    ['SUM(*)', false, shape('SUM', 'with *', 'SUM(expr)')],
+    // DISTINCT only on the aggregates that take it.
+    ['UPPER(DISTINCT x)', true, shape('UPPER', 'with DISTINCT', 'UPPER(str)')],
+    ['MEDIAN(DISTINCT x)', false, shape('MEDIAN', 'with DISTINCT', 'MEDIAN(expr)')],
+    ['COUNT(DISTINCT a, b)', false,
+     shape('COUNT', 'with 2 arguments', 'COUNT(expr), COUNT(*) or COUNT(DISTINCT expr)')],
+    // WITHIN GROUP only on, and always on, PERCENTILE_CONT and PERCENTILE_DISC, with one sort key.
+    ['PERCENTILE_CONT(0.5)', false,
+     shape('PERCENTILE_CONT', 'without WITHIN GROUP', 'PERCENTILE_CONT(p) WITHIN GROUP (ORDER BY expr)')],
+    ['PERCENTILE_DISC(0.5) WITHIN GROUP (ORDER BY a, b)', false,
+     shape('PERCENTILE_DISC', 'with WITHIN GROUP over 2 sort keys', 'PERCENTILE_DISC(p) WITHIN GROUP (ORDER BY expr)')],
+    ['SUM(x) WITHIN GROUP (ORDER BY d)', false, shape('SUM', 'with WITHIN GROUP', 'SUM(expr)')],
+    // FILTER only on aggregates, OVER only on aggregates and window functions.
+    ['UPPER(x) FILTER (WHERE y > 0)', true, shape('UPPER', 'with FILTER', 'UPPER(str)')],
+    ['ROW_NUMBER() FILTER (WHERE y > 0) OVER (ORDER BY d)', true,
+     shape('ROW_NUMBER', 'with FILTER', 'ROW_NUMBER() OVER (...)')],
+    ['UPPER(x) OVER ()', true, shape('UPPER', 'with OVER', 'UPPER(str)')],
+    // EXISTS_IN takes any arguments, and the modifier rules hold for it as for any call.
+    ['EXISTS_IN(x) OVER ()', true, shape('EXISTS_IN', 'with OVER', 'EXISTS_IN(...)')],
+    ['EXISTS_IN(x) FILTER (WHERE y > 0)', true, shape('EXISTS_IN', 'with FILTER', 'EXISTS_IN(...)')],
+    ['EXISTS_IN(*)', true, shape('EXISTS_IN', 'with *', 'EXISTS_IN(...)')],
+    ['EXISTS_IN(DISTINCT x)', false, shape('EXISTS_IN', 'with DISTINCT', 'EXISTS_IN(...)')],
+    ['EXISTS_IN(x) WITHIN GROUP (ORDER BY y)', false, shape('EXISTS_IN', 'with WITHIN GROUP', 'EXISTS_IN(...)')],
+  ];
+  for (const [sql, isField, error] of shapeRows) {
+    test(`refuses ${sql}`, () => {
+      expect(validateOssieSql(sql, {isField})).toEqual({error});
+    });
+  }
+
+  test('takes the calls the spec writes', () => {
+    for (const sql of [
+      'COUNT(*)', 'COUNT(DISTINCT x)', 'SUM(DISTINCT x)', 'AVG(DISTINCT x) OVER ()', 'STDDEV(DISTINCT x)',
+      'COUNT(*) FILTER (WHERE y > 0)', 'MEDIAN(x) FILTER (WHERE y > 0)', 'SUM(x) OVER (ORDER BY d)',
+      'PERCENTILE_CONT(0.5) WITHIN GROUP (ORDER BY x DESC)', "TO_DATE(s, 'YYYY')", 'TO_DATE(s)',
+      'CONCAT(a, b, c, d)', 'GREATEST(a, b)', 'LAG(x, 1, NULL) OVER (ORDER BY d)', 'LAG(x) OVER (ORDER BY d)',
+      'LEAD(x, 1) OVER (ORDER BY d)', 'EXISTS_IN()', 'EXISTS_IN(a, b, c)',
+    ]) {
+      expect(validateOssieSql(sql, {isField: false})).toMatchObject({ok: true});
+    }
+  });
+
+  // Each refusal shows the forms the spec writes; each passes as written,
+  // with `...` dropped and a window for OVER (...). The spec's placeholder
+  // `from` is a keyword, so it gets another name.
+  test('every form a refusal shows passes', () => {
+    const names = [
+      'SUM', 'COUNT', 'AVG', 'MIN', 'MAX', 'STDDEV', 'STDDEV_POP', 'STDDEV_SAMP', 'VARIANCE', 'VAR_POP',
+      'VAR_SAMP', 'MEDIAN', 'PERCENTILE_CONT', 'PERCENTILE_DISC', 'APPROX_COUNT_DISTINCT', 'APPROX_PERCENTILE',
+      'YEAR', 'QUARTER', 'MONTH', 'DAY', 'DAYOFYEAR', 'HOUR', 'MINUTE', 'SECOND', 'DATE_PART', 'DATE_TRUNC',
+      'DATEADD', 'DATEDIFF', 'TO_DATE', 'TO_TIMESTAMP', 'TO_CHAR', 'CONCAT', 'LENGTH', 'LOWER', 'UPPER',
+      'TRIM', 'LTRIM', 'RTRIM', 'LEFT', 'RIGHT', 'SUBSTRING', 'REPLACE', 'SPLIT_PART', 'CHARINDEX',
+      'CONTAINS', 'STARTSWITH', 'ENDSWITH', 'REGEXP_LIKE', 'REGEXP_EXTRACT', 'REGEXP_REPLACE', 'REGEXP_COUNT',
+      'ABS', 'ROUND', 'FLOOR', 'CEIL', 'CEILING', 'TRUNC', 'TRUNCATE', 'MOD', 'SIGN', 'POWER', 'SQRT', 'EXP',
+      'LN', 'LOG', 'LOG10', 'SIN', 'COS', 'TAN', 'ASIN', 'ACOS', 'ATAN', 'ATAN2', 'RADIANS', 'DEGREES', 'PI',
+      'GREATEST', 'LEAST', 'IF', 'IFF', 'NULLIF', 'COALESCE', 'IFNULL', 'NVL', 'NVL2', 'ZEROIFNULL',
+      'NULLIFZERO', 'ROW_NUMBER', 'RANK', 'DENSE_RANK', 'NTILE', 'PERCENT_RANK', 'CUME_DIST', 'LAG', 'LEAD',
+      'FIRST_VALUE', 'LAST_VALUE', 'NTH_VALUE',
+    ];
+    for (const name of names) {
+      const refused = [`${name}()`, `${name}(a, b, c, d, e, f)`]
+                          .map(sql => validateOssieSql(sql, {isField: false}))
+                          .find(v => 'error' in v && v.error.includes(' writes '));
+      const shown = refused && 'error' in refused ?
+          refused.error.split(' writes ')[1].split('; write engine-specific')[0] : '';
+      const forms = shown.split(/, (?=[A-Z_]+\()| or /);
+      expect(forms.length).toBeGreaterThan(0);
+      for (const form of forms) {
+        const sql = form.replace(', ...', '').replace('OVER (...)', 'OVER (ORDER BY d)')
+                        .replace(/\bfrom\b/, 'from_str');
+        expect([name, validateOssieSql(sql, {isField: false})]).toMatchObject([name, {ok: true}]);
+      }
+    }
+  });
+
+  test('refuses a CAST type with more parameters than it takes', () => {
+    for (const [sql, written, type, takes] of [
+      ['CAST(x AS INTEGER(5))', 'INTEGER(5)', 'INTEGER', 'no parameters'],
+      ['CAST(x AS boolean(1))', 'boolean(1)', 'BOOLEAN', 'no parameters'],
+      ['CAST(x AS DATE(3))', 'DATE(3)', 'DATE', 'no parameters'],
+      ['CAST(x AS VARCHAR(10, 2))', 'VARCHAR(10, 2)', 'VARCHAR', 'at most one parameter'],
+      ['TRY_CAST(x AS FLOAT(10, 2))', 'FLOAT(10, 2)', 'FLOAT', 'at most one parameter'],
+    ]) {
+      expect(validateOssieSql(sql, {isField: true})).toEqual({
+        error: notInOssie(`casts to ${written}, which is not an OSSIE_SQL_2026 type; ${type} takes ${takes}`),
+      });
+    }
+    for (const type of ['DECIMAL(10, 2)', 'NUMERIC(38)', 'VARCHAR(10)', 'FLOAT(10)', 'TIMESTAMP(6)', 'TIME(3)']) {
+      expect(validateOssieSql(`CAST(x AS ${type})`, {isField: true})).toMatchObject({ok: true});
+    }
+  });
+
+  // A quoted CAST type and a quoted EXTRACT part are delimited identifiers,
+  // never the key words SQL:2003 spells types and parts with, as a quoted
+  // function name is never a built-in.
+  test('refuses a quoted CAST type and a quoted EXTRACT part', () => {
+    for (const [sql, error] of [
+      ['CAST(x AS "integer")', `'sql' casts to the quoted name "integer", which is not an OSSIE_SQL_2026 type; ` +
+          'write the type name without quotes'],
+      ['TRY_CAST(x AS "INTEGER")', `'sql' casts to the quoted name "INTEGER", which is not an OSSIE_SQL_2026 type; ` +
+          'write the type name without quotes'],
+      ['EXTRACT("year" FROM d)', `'sql' gives EXTRACT the quoted name "year" as its date part; ` +
+          'write the part without quotes, such as YEAR'],
+      ['EXTRACT("Month" FROM d)', `'sql' gives EXTRACT the quoted name "Month" as its date part; ` +
+          'write the part without quotes, such as MONTH'],
+      ['EXTRACT("decade" FROM d)', `'sql' gives EXTRACT the quoted name "decade" as its date part; ` +
+          'write the part without quotes, such as YEAR'],
+      // Dropping the quotes of a name that is no listed type gives no type, so the advice is a dialect entry.
+      ['CAST(x AS "foo")', notInOssie('casts to "foo", which is not an OSSIE_SQL_2026 type')],
+      ['CAST(x AS "")', notInOssie('casts to "", which is not an OSSIE_SQL_2026 type')],
+    ]) {
+      expect(validateOssieSql(sql, {isField: true})).toEqual({error});
+    }
+  });
+
+  // The spec: "`DATEDIFF` takes it unquoted, as `DATEADD` does
+  // (`DATEDIFF(month, ...)`), while `DATE_TRUNC` takes it as a string literal
+  // (`DATE_TRUNC('month', ...)`)". It writes DATE_PART's part as a string.
+  test('refuses a date part not written as its function takes it', () => {
+    for (const [sql, error] of [
+      ['DATE_TRUNC(month, d)', `'sql' gives DATE_TRUNC the date part month as a name; ` +
+          `write the part as a string, such as 'month'`],
+      ['DATE_TRUNC(fortnight, d)', `'sql' gives DATE_TRUNC the date part fortnight as a name; ` +
+          `write the part as a string, such as 'month'`],
+      ['DATE_PART(YEAR, d)', `'sql' gives DATE_PART the date part YEAR as a name; ` +
+          `write the part as a string, such as 'year'`],
+      ["DATEDIFF('month', a, b)", `'sql' gives DATEDIFF the date part 'month' as a string; ` +
+          'write the part as a name, such as month'],
+      ["DATEADD('day', 1, d)", `'sql' gives DATEADD the date part 'day' as a string; ` +
+          'write the part as a name, such as day'],
+      ['DATEADD("day", 1, d)', `'sql' gives DATEADD the quoted name "day" as its date part, which reads as a ` +
+          'column; write the part as a name, such as day'],
+      ['DATEADD(1, 1, d)', notInOssie('gives DATEADD the date part 1, which is not an OSSIE_SQL_2026 date part ' +
+          'for DATEADD')],
+      // The advice never shows a reserved word or a literal, which no name can be.
+      ["DATEADD('from', 1, d)", `'sql' gives DATEADD the date part 'from' as a string; ` +
+          'write the part as a name, such as day'],
+      ["DATEADD('null', 1, d)", `'sql' gives DATEADD the date part 'null' as a string; ` +
+          'write the part as a name, such as day'],
+      ["DATEADD('True', 1, d)", `'sql' gives DATEADD the date part 'True' as a string; ` +
+          'write the part as a name, such as day'],
+      ['DATEADD("order", 1, d)', `'sql' gives DATEADD the quoted name "order" as its date part, which reads as a ` +
+          'column; write the part as a name, such as day'],
+      ["DATEADD('week', 1, d)", `'sql' gives DATEADD the date part 'week' as a string; ` +
+          'write the part as a name, such as week'],
+    ]) {
+      expect(validateOssieSql(sql, {isField: true})).toEqual({error});
+    }
+  });
+
+  // A load and push read a date part the same way, since a call that loads
+  // has the arguments push's checks read a part in.
+  test('refuses MAX(DATE_TRUNC(month)) at load, as push would', () => {
+    expect(() => loadModels(modelWith([], [{name: 'm', expression: {sql: 'MAX(DATE_TRUNC(month))'}}])))
+        .toThrow(`metric 'm': ${shape('DATE_TRUNC', 'with 1 argument', "DATE_TRUNC('month', date_expr)")}`);
+  });
+});
+
 describe('0.3.0 validateOssieSql and loader integration', () => {
   test('accepts representative Apache Ossie 0.3.0 valid expressions', () => {
     const validField = [
@@ -409,7 +595,7 @@ describe('0.3.0 validateOssieSql and loader integration', () => {
       'price * quantity',
       "CASE WHEN status = 'open' THEN 1 ELSE 0 END",
       'CAST(x AS DECIMAL(10, 2))',
-      'DATE_TRUNC(month, created_at)',
+      "DATE_TRUNC('month', created_at)",
       'EXTRACT(YEAR FROM created_at)',
       'SUM(amount) OVER (PARTITION BY customer_id ORDER BY created_at ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW)',
       'ROW_NUMBER() OVER (PARTITION BY customer_id ORDER BY created_at)',
@@ -482,10 +668,18 @@ describe('0.3.0 validateOssieSql and loader integration', () => {
       ['"AGG"(orders.m)', '"AGG"', false],
       ['"AGG"(m)', '"AGG"', true],
       ['"ROW_NUMBER"() OVER ()', '"ROW_NUMBER"', true],
-      ['"METRIC"(x)', '"METRIC"', false],
-      ['"METRIC"(x)', '"METRIC"', true],
     ] as Array<[string, string, boolean]>) {
       expect(validateOssieSql(sql, {isField})).toEqual({error: quotedCall(written)});
+    }
+    // Dropping the quotes of a name that is no listed function gives no function, so such a name gets the
+    // refusal of a function the spec does not list.
+    for (const [sql, isField, written] of [
+      ['"METRIC"(x)', false, '"METRIC"'], ['"METRIC"(x)', true, '"METRIC"'], ['"foo"(x)', true, '"foo"'],
+      ['""(x)', true, '""'], ['"POSITION"(a, b)', true, '"POSITION"'],
+    ] as Array<[string, boolean, string]>) {
+      expect(validateOssieSql(sql, {isField})).toEqual({
+        error: notInOssie(`calls ${written}, which is not an OSSIE_SQL_2026 function`),
+      });
     }
     // A load gives that one message for a field and for a metric.
     const thrown = (read: () => unknown) => {
@@ -498,14 +692,14 @@ describe('0.3.0 validateOssieSql and loader integration', () => {
     };
     expect(thrown(() => loadModels(modelWith([{name: 'f', expression: {sql: '"AGG"(m)'}}]))))
         .toBe(`Semantic model load error: field 'orders.f': ${quotedCall('"AGG"')}`);
-    expect(thrown(() => loadModels(modelWith([], [{name: 'm', expression: {sql: '"METRIC"(SUM(orders.id))'}}]))))
-        .toBe(`Semantic model load error: metric 'm': ${quotedCall('"METRIC"')}`);
+    expect(thrown(() => loadModels(modelWith([], [{name: 'm', expression: {sql: '"SUM"(orders.id)'}}]))))
+        .toBe(`Semantic model load error: metric 'm': ${quotedCall('"SUM"')}`);
   });
 
   test('refuses window functions without OVER in fields and metrics', () => {
     for (const sql of [
       'ROW_NUMBER()', 'RANK()', 'DENSE_RANK()', 'NTILE(4)',
-      'LAG(x)', 'LEAD(x)', 'FIRST_VALUE(x)', 'LAST_VALUE(x)',
+      'LAG(x, 1, 0)', 'LEAD(x, 1, NULL)', 'FIRST_VALUE(x)', 'LAST_VALUE(x)',
       'NTH_VALUE(x, 2)', 'PERCENT_RANK()', 'CUME_DIST()',
     ]) {
       for (const isField of [true, false]) {
@@ -882,7 +1076,8 @@ describe('0.3.0 key uniqueness and non-empty rules', () => {
     expect(ukWarns).toEqual([
       "entity 'orders': unique_keys entry 3 (B, A) restates unique_keys entry 2; remove the duplicate.",
     ]);
-    // Two unique keys equal to primary_key restate each other, as in Ossie's validator.
+    // Two unique keys equal to primary_key restate each other: the spec warns
+    // about two unique_keys that name the same fields (spec.md, Unique Keys).
     const twice = loadModels(modelWith([], [], {primary_key: ['id'], unique_keys: [['id'], ['ID']]}));
     expect(twice.warnings.filter(w => w.includes('unique_keys'))).toEqual([
       "entity 'orders': unique_keys entry 2 (ID) restates unique_keys entry 1; remove the duplicate.",
