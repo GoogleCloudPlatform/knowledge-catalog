@@ -320,6 +320,13 @@ describe('parseOssie', () => {
     expect(withOssie03('0', () => refusal('é'))).toBe(`line 1, column 1: expected a token, found 'é'`);
   });
 
+  // The 0.3 flag shows a character outside the BMP whole where no token
+  // starts. The flag-off message is unchanged.
+  test('shows an emoji where no token starts as itself with the 0.3 flag', () => {
+    expect(withOssie03('1', () => refusal('x 😀 y'))).toBe(`line 1, column 3: expected a token, found '😀'`);
+    expect(withOssie03('0', () => refusal('x 😀 y'))).toBe(`line 1, column 3: expected a token, found '\ud83d'`);
+  });
+
   // The message, after its line and column, for a text that nests more than
   // MAX_DEPTH levels deep.
   const DEEP = `expected at most ${MAX_DEPTH} levels of nesting, found a deeper expression`;

@@ -198,7 +198,7 @@ describe('0.3.0 sql calls only the functions, types and date parts the spec list
       'FIRST_VALUE(x) OVER (ORDER BY d) + LAST_VALUE(x) OVER (ORDER BY d) + NTH_VALUE(x, 2) OVER (ORDER BY d)',
       'AVG(x) OVER (ORDER BY d ROWS BETWEEN 6 PRECEDING AND CURRENT ROW)',
     ],
-    'names in any case': ['sum(x)', 'Sum(x)', '"sum"(x)', 'coalesce(a, 0) + Abs(b)', 'zeroifnull(x)'],
+    'names in any case': ['sum(x)', 'Sum(x)', 'coalesce(a, 0) + Abs(b)', 'zeroifnull(x)'],
     // The spec's "Not Supported in Expressions" table names EXISTS_IN as the way to filter on a subquery.
     'EXISTS_IN': ['EXISTS_IN(x)', 'EXISTS_IN(a, b, c)', 'exists_in()'],
     // POSITION is written with IN, and CHARINDEX is its comma form.
@@ -449,7 +449,7 @@ describe('0.3.0 validateOssieSql and loader integration', () => {
   });
 
   test('refuses METRIC() in any case in both fields and metrics', () => {
-    for (const sql of ['METRIC(m)', 'metric(m)', '"METRIC"(m)', 'COALESCE(METRIC(m), 0)']) {
+    for (const sql of ['METRIC(m)', 'metric(m)', 'COALESCE(METRIC(m), 0)']) {
       const vf = validateOssieSql(sql, {isField: true});
       expect('error' in vf && vf.error.includes('define the aggregation as a metric instead')).toBe(true);
       const vm = validateOssieSql(sql, {isField: false});
@@ -465,6 +465,41 @@ describe('0.3.0 validateOssieSql and loader integration', () => {
     expect(() => loadProfileFile(
         `name: prod\nentities:\n  - name: orders\n    source: ${BQ_TABLE}\n    fields: [{name: f, expression: {sql: "SUM(x)"}}]\n`,
         'prod')).toThrow('aggregate function SUM');
+  });
+
+  // A quoted name in call position names no OSSIE_SQL_2026 function. Under
+  // SQL:2003 it is a delimited identifier, never a built-in function, and the
+  // spec calls comparing quoted and unquoted names DB specific, so no quoted
+  // spelling is portable.
+  const quotedCall = (written: string) =>
+      `'sql' calls the quoted name ${written}, which is not an OSSIE_SQL_2026 function; ` +
+      'write the function name without quotes';
+  test('refuses a call whose name is quoted with one message, whatever the name', () => {
+    for (const [sql, written, isField] of [
+      ['"SUM"(x)', '"SUM"', false],
+      ['"sum"(x)', '"sum"', false],
+      ['"DATE_TRUNC"(month, d)', '"DATE_TRUNC"', true],
+      ['"AGG"(orders.m)', '"AGG"', false],
+      ['"AGG"(m)', '"AGG"', true],
+      ['"ROW_NUMBER"() OVER ()', '"ROW_NUMBER"', true],
+      ['"METRIC"(x)', '"METRIC"', false],
+      ['"METRIC"(x)', '"METRIC"', true],
+    ] as Array<[string, string, boolean]>) {
+      expect(validateOssieSql(sql, {isField})).toEqual({error: quotedCall(written)});
+    }
+    // A load gives that one message for a field and for a metric.
+    const thrown = (read: () => unknown) => {
+      try {
+        read();
+      } catch (err) {
+        return (err as Error).message;
+      }
+      return undefined;
+    };
+    expect(thrown(() => loadModels(modelWith([{name: 'f', expression: {sql: '"AGG"(m)'}}]))))
+        .toBe(`Semantic model load error: field 'orders.f': ${quotedCall('"AGG"')}`);
+    expect(thrown(() => loadModels(modelWith([], [{name: 'm', expression: {sql: '"METRIC"(SUM(orders.id))'}}]))))
+        .toBe(`Semantic model load error: metric 'm': ${quotedCall('"METRIC"')}`);
   });
 
   test('refuses window functions without OVER in fields and metrics', () => {
@@ -751,11 +786,12 @@ describe('0.3.0 key uniqueness and non-empty rules', () => {
     expect(inMemory.join('\n')).toContain("case-insensitive collision with 'id'");
     expect(inMemory).toContain(`profile 'prod': entity 'orders': ${EMPTY_INNER}`);
 
-    // Vanilla GOOGLE block profile enforces the same rules with 'dataset' wording.
+    // A vanilla model's GOOGLE block profile enforces the same rules, and its
+    // errors say 'entity', the word of the block's own 'entities' list.
     for (const [patch, expected] of [
-      [{primary_key: ['id', 'ID']}, "dataset 'orders' primary_key"],
-      [{unique_keys: [[]]}, `dataset 'orders': ${EMPTY_INNER}`],
-      [{unique_keys: [['a', 'A']]}, "dataset 'orders' unique_keys entry 1"],
+      [{primary_key: ['id', 'ID']}, "profile 'prod': entity 'orders' primary_key"],
+      [{unique_keys: [[]]}, `profile 'prod': entity 'orders': ${EMPTY_INNER}`],
+      [{unique_keys: [['a', 'A']]}, "profile 'prod': entity 'orders' unique_keys entry 1"],
     ] as const) {
       expect(() => loadModels(vanillaWithProfile(patch))).toThrow(expected);
     }
@@ -783,10 +819,10 @@ describe('0.3.0 key uniqueness and non-empty rules', () => {
      `profile 'prod': entity 'orders' ${EMPTY_UK}`],
     ['a GOOGLE block profile with primary_key: []',
      () => loadModels(vanillaWithProfile({primary_key: []})),
-     `profile 'prod': dataset 'orders' ${EMPTY_PK}`],
+     `profile 'prod': entity 'orders' ${EMPTY_PK}`],
     ['a GOOGLE block profile with unique_keys: []',
      () => loadModels(vanillaWithProfile({unique_keys: []})),
-     `profile 'prod': dataset 'orders' ${EMPTY_UK}`],
+     `profile 'prod': entity 'orders' ${EMPTY_UK}`],
   ] as const) {
     test(`refuses ${name}`, () => {
       expect(thrown(read)).toEndWith(expected);

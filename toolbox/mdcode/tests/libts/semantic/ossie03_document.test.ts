@@ -262,7 +262,7 @@ describe('0.3.0 expressions (sql and nonportable_dialects)', () => {
       [() => loadModels(googleDoc({metrics: [{name: 'blank', expression: {sql: '   '}}]})), 'is blank'],
       [() => loadProfileFile(`name: prod\nentities:\n  - {name: orders, source: ${BQ_TABLE}, fields: [{name: f, expression: 42}]}\n`, 'prod'), "must be a mapping with 'sql', 'nonportable_dialects', or both"],
       [() => loadProfileFile(`name: prod\nentities:\n  - {name: orders, source: ${BQ_TABLE}, fields: [{name: f, expression: {}}]}\n`, 'prod'), "must set 'sql', 'nonportable_dialects', or both"],
-      [() => loadProfileFile(`name: prod\nentities:\n  - {name: orders, source: ${BQ_TABLE}, fields: [{name: f, expression: {sql: '"ORDERS".'}}]}\n`, 'prod'), "'sql' of 'expression' is only the qualifier 'orders.'"],
+      [() => loadProfileFile(`name: prod\nentities:\n  - {name: orders, source: ${BQ_TABLE}, fields: [{name: f, expression: {sql: '"ORDERS".'}}]}\n`, 'prod'), "profile 'prod': entity 'orders': field 'f': 'sql' of 'expression' is only the qualifier 'orders.'; write the field's SQL"],
     ] as Array<[() => unknown, string]>) expect(fn).toThrow(msg);
   });
 

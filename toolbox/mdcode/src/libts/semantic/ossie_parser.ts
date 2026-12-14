@@ -352,7 +352,11 @@ export function tokenizeOssie(text: string, unicodeNames = ossie03Enabled()):
       push('symbol', i, i + 1);
       i++;
     } else {
-      return {error: syntaxError(text, i, 'a token', `'${c}'`)};
+      // With unicodeNames, the message shows the whole code point at `i`, so
+      // an emoji prints as itself.
+      const shown =
+          unicodeNames ? String.fromCodePoint(text.codePointAt(i)!) : c;
+      return {error: syntaxError(text, i, 'a token', `'${shown}'`)};
     }
   }
   return {tokens, comments};

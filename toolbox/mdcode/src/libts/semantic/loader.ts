@@ -2527,13 +2527,7 @@ export function entityAndMetricWarnings(
     textChecked = false, document = model.name,
     outcomes?: TranspileOutcomes): string[] {
   const entities = model.entities ?? [];
-  const word = entityWord(model);
-  const out: string[] = [];
-  if (isOssie03Version(model.version)) {
-    for (const e of entities) {
-      out.push(...uniqueKeyWarnings(e.uniqueKeys, `${word} '${e.name}'`));
-    }
-  }
+  const out = modelUniqueKeyWarnings(model);
   out.push(
       ...fieldWarnings(model, preferred, textChecked, document, outcomes));
   const entityNames = entities.map(e => e.name);
@@ -2654,6 +2648,18 @@ export function rejectDuplicateKeyEntries(
     entries: string[]|undefined, scope: string): void {
   if (!entries || entries.length < 2) return;
   rejectDuplicateNames(entries, 'entry', scope, true, true);
+}
+
+/**
+ * The warnings a 0.3.0 `model` gives for each unique key that restates another
+ * on the same entity, as its load gives them (see uniqueKeyWarnings). Empty
+ * for any other version.
+ */
+export function modelUniqueKeyWarnings(model: SemanticModel): string[] {
+  if (!isOssie03Version(model.version)) return [];
+  const word = entityWord(model);
+  return (model.entities ?? []).flatMap(
+      e => uniqueKeyWarnings(e.uniqueKeys, `${word} '${e.name}'`));
 }
 
 // Warns when two unique keys on one dataset list the same entries in any order

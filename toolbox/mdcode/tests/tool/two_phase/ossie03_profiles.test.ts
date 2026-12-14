@@ -354,6 +354,38 @@ describe('0.3.0 deployment-scoped missing-text checks', () => {
     ]);
   });
 
+  test('kcmd profiles prints the model file\'s repeated unique key warning under default, as push does', async () => {
+    const bqX = '{nonportable_dialects: [{dialect: BIGQUERY, expression: c_x}]}';
+    const keys = (uniqueKeys: string) => (text: string) =>
+        text.replace('    primary_key: [key]\n', `    primary_key: [key]\n    unique_keys: ${uniqueKeys}\n`);
+    const repeated =
+        "[commerce] entity 'Customer': unique_keys entry 2 (KEY) restates unique_keys entry 1; remove the duplicate.";
+    // The model file alone, beside a named profile that states its own keys,
+    // and beside one that restates the model file's repeated keys, whose
+    // warning push and this report print once.
+    for (const files of [
+      {'commerce.yaml': keys('[[key], [KEY]]')(modelYaml(bqX))},
+      {
+        'commerce.yaml': keys('[[key], [KEY]]')(modelYaml(bqX)),
+        'commerce.profile.prod.yaml': keys('[[key]]')(profileYaml(bqX)),
+      },
+      {
+        'commerce.yaml': keys('[[key], [KEY]]')(modelYaml(bqX)),
+        'commerce.profile.prod.yaml': keys('[[key], [KEY]]')(profileYaml(bqX)),
+      },
+    ] as Array<Record<string, string>>) {
+      writeScope(dir, {noModel: true, files});
+      const push = await runPush({}, {validateOnly: true});
+      expect(push.code).toBe(0);
+      expect(push.warnings.filter(w => w.includes('unique_keys'))).toEqual([`Warning: ${repeated}`]);
+      mock.restore();
+      const p = await runProfiles({});
+      expect(p.code).toBe(0);
+      expect(p.warns.filter(w => w.includes('unique_keys'))).toEqual([`  profile 'default': warning: ${repeated}`]);
+      mock.restore();
+    }
+  });
+
   test('flag off: kcmd profiles prints a 0.2.0 named profile as before, without its unread-SQL warning', async () => {
     await withOssie03('0', async () => {
       writeScope(dir, {profiles: {prod: {entities: {Customer: {
@@ -479,6 +511,19 @@ describe('0.3.0 deployment-scoped missing-text checks', () => {
     expect(res.errors).toEqual([
       `${MODEL_LOAD} field 'Customer.x': ${notInOssie('calls SAFE_DIVIDE, which is not an OSSIE_SQL_2026 function')}`,
     ]);
+  });
+
+  test('push and kcmd profiles refuse a field whose sql quotes a function name', async () => {
+    writeScope(dir, {noModel: true, files: {'commerce.yaml': modelYaml(`{sql: '"DATE_TRUNC"(month, CURRENT_DATE)'}`)}});
+    const refusal = `${MODEL_LOAD} field 'Customer.x': 'sql' calls the quoted name "DATE_TRUNC", which is not an ` +
+        'OSSIE_SQL_2026 function; write the function name without quotes';
+    const push = await runPush({}, {validateOnly: true});
+    expect(push.code).toBe(1);
+    expect(push.errors).toEqual([refusal]);
+    mock.restore();
+    const p = await runProfiles({});
+    expect(p.code).toBe(1);
+    expect(p.errs).toEqual(['push rejects:', `  ${refusal.slice('Error: '.length)}`]);
   });
 
   test('catalog-only push refuses a profile file whose sql casts to a type the spec does not list', async () => {

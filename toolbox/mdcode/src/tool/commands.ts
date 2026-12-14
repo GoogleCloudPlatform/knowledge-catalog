@@ -27,7 +27,7 @@ import {googleDeploymentTargets, parseDeploymentSelection, ResolvedDeployment, r
 import {importSemanticModelYaml} from '../libts/semantic/import_model';
 import {isOssie03Version, ProfileSpec, SemanticModel} from '../libts/semantic/ir';
 import {provisionCustomTypes} from '../libts/semantic/kc_custom_types';
-import {entityWord, flavorOf, listed, LoadedModel, loadModels, loadSemanticModels, plural, SemanticModelError, withoutImportAdvice, writtenSource} from '../libts/semantic/loader';
+import {entityWord, flavorOf, listed, LoadedModel, loadModels, loadSemanticModels, modelUniqueKeyWarnings, plural, SemanticModelError, withoutImportAdvice, writtenSource} from '../libts/semantic/loader';
 import {SerializedFile, serializeModelFiles} from '../libts/semantic/osi_converter';
 import {catalogForm, updatedText} from '../libts/semantic/pull_update';
 import {storeMessage} from '../libts/semantic/parameters';
@@ -1876,10 +1876,15 @@ export async function profiles(options: ProfilesOptions = {}): Promise<number> {
       `bindings, as authored -- nothing merged.`;
   // The warnings push gives about the own bindings of `model`, the model
   // document `document` loaded on its own, and the fields among them that
-  // have no text their table runs, as fieldLabel names them.
+  // have no text their table runs, as fieldLabel names them. For a 0.3.0
+  // model, they start with its load's warnings about unique keys that
+  // restate each other, as push prints them.
   const inlineWarnings =
       (model: SemanticModel, document: string, named: boolean) => {
-        const warnings = [...inlineBindingWarnings(model, document, named)];
+        const warnings = [
+          ...modelUniqueKeyWarnings(model).map(w => `[${document}] ${w}`),
+          ...inlineBindingWarnings(model, document, named),
+        ];
         const items: string[] = [];
         if (isOssie03Version(model.version) &&
             !profileDeployed(model.deployments, DEFAULT_PROFILE)) {
@@ -2092,9 +2097,16 @@ export async function profiles(options: ProfilesOptions = {}): Promise<number> {
              (modelReported.has(item) &&
               deferredOf(name, pushed).includes(item)));
       };
+      // Push prints a warning of the model file's load once, and leaves out a
+      // profile's warning equal to it (see appliedProfileWarnings). So for a
+      // 0.3.0 model, a profile's warning that the full report prints under
+      // 'default', such as the model file's restated unique keys, is left
+      // out here.
+      const printedUnderDefault = (w: string) =>
+          ossie03 && !only && inline.warnings.includes(w);
       if (published?.kind === 'file') {
         for (const w of published.warnings) {
-          if (reported(w)) continue;
+          if (reported(w) || printedUnderDefault(w)) continue;
           console.warn(`  profile '${name}': warning: ${w}`);
         }
       } else if (ossie03 && errors.length) {

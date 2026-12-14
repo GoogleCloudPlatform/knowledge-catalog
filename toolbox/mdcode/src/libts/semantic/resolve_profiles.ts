@@ -935,8 +935,7 @@ export function profileProblems(
   const problems: string[] = [];
   const sql = logicalSqlExecutorError(model, profile.name);
   if (sql) problems.push(sql);
-  problems.push(
-      ...profileStructureErrors(profile, expressionFormFor(model.version), word));
+  problems.push(...profileStructureErrors(profile, expressionFormFor(model.version)));
   const actions = new Set((model.actions ?? []).map(a => a.name));
   for (const pa of profile.actions ?? []) {
     if (!actions.has(pa.name)) {
@@ -1044,8 +1043,8 @@ function emptyUniqueKeyMessage(at: string, index: number): string {
 // entries in either, and an empty unique key. A profile file never has these;
 // a profile built in memory may.
 function profileStructureErrors(
-    profile: ProfileSpec, form: ExpressionForm = expressionFormFor(),
-    entityLabel = 'entity'): string[] {
+    profile: ProfileSpec, form: ExpressionForm = expressionFormFor()):
+    string[] {
   const at = `profile '${profile.name}'`;
   const errors: string[] = [];
   const twice = (names: string[]) =>
@@ -1055,27 +1054,26 @@ function profileStructureErrors(
   for (const pe of profile.entities) {
     const where = `${at}: entity '${pe.name}'`;
     if (form === '0.3') {
-      const keyWhere = `${at}: ${entityLabel} '${pe.name}'`;
       if (pe.primaryKey?.length === 0) {
-        errors.push(emptyKeyListMessage(keyWhere, 'primary_key'));
+        errors.push(emptyKeyListMessage(where, 'primary_key'));
       }
       try {
-        rejectDuplicateKeyEntries(pe.primaryKey, `${keyWhere} primary_key`);
+        rejectDuplicateKeyEntries(pe.primaryKey, `${where} primary_key`);
       } catch (err) {
         if (!(err instanceof SemanticModelError)) throw err;
         errors.push(err.message);
       }
       if (pe.uniqueKeys?.length === 0) {
-        errors.push(emptyKeyListMessage(keyWhere, 'unique_keys'));
+        errors.push(emptyKeyListMessage(where, 'unique_keys'));
       }
       (pe.uniqueKeys ?? []).forEach((uk, i) => {
         if (!uk.length) {
-          errors.push(emptyUniqueKeyMessage(keyWhere, i));
+          errors.push(emptyUniqueKeyMessage(where, i));
           return;
         }
         try {
           rejectDuplicateKeyEntries(
-              uk, `${keyWhere} unique_keys entry ${i + 1}`);
+              uk, `${where} unique_keys entry ${i + 1}`);
         } catch (err) {
           if (!(err instanceof SemanticModelError)) throw err;
           errors.push(err.message);
@@ -1327,7 +1325,6 @@ export function profileSpecOf(
     doc: any, profileName: string,
     opts?: {version?: FormatVersion}): ProfileSpec {
   const form = expressionFormFor(opts?.version);
-  const entityLabel = opts?.version ? entityWord(opts.version) : 'entity';
   const where = `profile '${profileName}'`;
   if (!doc || typeof doc !== 'object' || Array.isArray(doc) ||
       doc.semantic_model !== undefined) {
@@ -1353,7 +1350,7 @@ export function profileSpecOf(
   const spec: ProfileSpec = {
     name: profileName,
     entities: listOf(doc.entities, `${where} 'entities'`)
-                  .map(e => profileEntity(e, where, form, entityLabel)),
+                  .map(e => profileEntity(e, where, form)),
     relationships:
         listOf(doc.relationships, `${where} 'relationships'`).map(r => {
           requireKeys(
@@ -1403,17 +1400,16 @@ export function profileSpecOf(
   }
   // A repeated name, a field with nothing to bind, a field both bound and
   // excluded, and "*" inside a list, judged as for a profile held in memory.
-  const problems = profileStructureErrors(spec, form, entityLabel);
+  const problems = profileStructureErrors(spec, form);
   if (problems.length) throw new SemanticModelError(problems[0]);
   return spec;
 }
 
 function profileEntity(
-    e: any, where: string, form: ExpressionForm = expressionFormFor(),
-    entityLabel = 'entity'): ProfileEntityBinding {
+    e: any, where: string, form: ExpressionForm = expressionFormFor()):
+    ProfileEntityBinding {
   requireKeys(e, PROFILE_ENTITY_KEYS, `${where}: entity`, ['datasets', 0]);
   const at = `${where}: entity '${e.name}'`;
-  const keyAt = `${where}: ${entityLabel} '${e.name}'`;
   const binding: ProfileEntityBinding = {name: e.name};
   if (e.source !== undefined) {
     if (typeof e.source !== 'string') {
@@ -1425,9 +1421,9 @@ function profileEntity(
     binding.primaryKey = stringList(e.primary_key, `${at} 'primary_key'`);
     if (form === '0.3') {
       if (!binding.primaryKey.length) {
-        throw new SemanticModelError(emptyKeyListMessage(keyAt, 'primary_key'));
+        throw new SemanticModelError(emptyKeyListMessage(at, 'primary_key'));
       }
-      rejectDuplicateKeyEntries(binding.primaryKey, `${keyAt} primary_key`);
+      rejectDuplicateKeyEntries(binding.primaryKey, `${at} primary_key`);
     }
   }
   if (e.unique_keys !== undefined) {
@@ -1435,13 +1431,13 @@ function profileEntity(
                              .map(k => stringList(k, `${at} 'unique_keys'`));
     if (form === '0.3') {
       if (!binding.uniqueKeys.length) {
-        throw new SemanticModelError(emptyKeyListMessage(keyAt, 'unique_keys'));
+        throw new SemanticModelError(emptyKeyListMessage(at, 'unique_keys'));
       }
       binding.uniqueKeys.forEach((uk, i) => {
         if (!uk.length) {
-          throw new SemanticModelError(emptyUniqueKeyMessage(keyAt, i));
+          throw new SemanticModelError(emptyUniqueKeyMessage(at, i));
         }
-        rejectDuplicateKeyEntries(uk, `${keyAt} unique_keys entry ${i + 1}`);
+        rejectDuplicateKeyEntries(uk, `${at} unique_keys entry ${i + 1}`);
       });
     }
   }

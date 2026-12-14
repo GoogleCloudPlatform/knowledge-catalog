@@ -901,6 +901,8 @@ const POSITION_ADVICE =
 // How the advice for a quoted name in a call's part position starts (see
 // partAdvice).
 const PART_ADVICE = `; write the part as a `;
+// The advice for a call whose name is quoted.
+const QUOTED_CALL_ADVICE = `; write the function name without quotes`;
 
 // The problem of a `sql` that writes what OSSIE_SQL_2026 does not have, as
 // `what` says, with the advice to write it in a dialect entry.
@@ -982,16 +984,29 @@ function partAdvice(form: string): string {
 }
 
 // Why `node`, read from `text`, writes what OSSIE_SQL_2026 does not have, and
-// where: a call of METRIC, a call of POSITION, a call of a
-// function the spec does not list, a cast to a type it does not list, a
-// quoted name where a call takes its date part, or a date part the spec does
-// not list for its form. Names match the spec's lists in
-// ASCII letter case only, as keywords do. `at` is where the name of the
-// function or type, or the part, starts. Undefined when it writes none of
-// them.
+// where: a call whose name is quoted, a call of METRIC, a call of POSITION, a
+// call of a function the spec does not list, a cast to a type it does not
+// list, a quoted name where a call takes its date part, or a date part the
+// spec does not list for its form. Names match the spec's lists in ASCII
+// letter case only, as keywords do. `at` is where the name of the function or
+// type, or the part, starts. Undefined when it writes none of them.
 function vocabularyProblem(node: OssieNode, text: string, isField?: boolean):
     {at: number; problem: string}|undefined {
   if (node.kind === 'functionCall') {
+    // A quoted name in call position names no OSSIE_SQL_2026 function,
+    // whatever it spells. Under SQL:2003, the spec's base, a quoted name is a
+    // delimited identifier and never a key word, so it is never a built-in
+    // such as SUM or COALESCE. And the spec calls comparing quoted and
+    // unquoted names DB specific and advises simple names for portability:
+    // engines read a quoted function name differently, so no quoted spelling
+    // is portable.
+    if (node.name.quoted) {
+      return {
+        at: node.name.start,
+        problem: `'sql' calls the quoted name ${node.name.written}, which ` +
+            `is not an ${OSSIE_SQL} function${QUOTED_CALL_ADVICE}`,
+      };
+    }
     const name = upperAscii(node.name.name);
     if (name === 'METRIC') {
       return {
@@ -1076,8 +1091,12 @@ function placementProblem(
  *   reads. A text it cannot read is refused with where the reading stops and
  *   what the grammar expects there.
  * - A name, quoted or not, may spell at most 128 characters.
- * - In text order, a call may not name METRIC, POSITION, which the spec
- *   writes only with IN, nor a function the spec does not list; CAST and
+ * - In text order, a call may not have a quoted name. Under SQL:2003 a
+ *   quoted name is a delimited identifier, never a built-in function, and
+ *   the spec calls comparing quoted and unquoted names DB specific, so no
+ *   quoted spelling is portable. Nor may a call name METRIC, POSITION,
+ *   which the spec writes only with IN, or a function the spec does not
+ *   list. CAST and
  *   TRY_CAST cast only to a type the spec lists; and EXTRACT, DATE_PART,
  *   DATE_TRUNC and DATEDIFF take only a date part the spec lists for them,
  *   which a call writes as a string or a name, never a quoted name.
@@ -1133,6 +1152,7 @@ export function validateOssieSql(
  */
 export function holdsOssieSqlError(problem: string): boolean {
   return [
-    NONPORTABLE_ADVICE, POSITION_ADVICE, PART_ADVICE, LONG_NAME, SQL_PROBLEM,
+    NONPORTABLE_ADVICE, POSITION_ADVICE, PART_ADVICE, QUOTED_CALL_ADVICE,
+    LONG_NAME, SQL_PROBLEM,
   ].some(part => problem.includes(part));
 }
