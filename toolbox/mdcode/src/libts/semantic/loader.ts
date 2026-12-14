@@ -14,11 +14,11 @@ import * as z from 'zod';
 
 import {deploymentTargetKey} from './deployment_target';
 import {Action, ActionParameter, AffectedConcept, AiContext, ALLOWED_DIALECTS, ALLOWED_DIALECTS_0_3, CONCEPT_OPERATIONS, Constraint, CONSTRAINT_SEVERITIES, CustomExtension, DATA_TYPES, DataType, DialectExpression, Entity, Executor, Field, Flavor, isFieldBound, isOssie03Version, Metric, normalizeDataType, OSSIE_0_3_VERSION, ossie03Enabled, OSSIE_SQL, ProfileSpec, Relationship, SemanticModel, SqlDialect, VIOLATION_EFFECTS,} from './ir';
-import {NameKind, nameProblem, QuotedMatch} from './names';
+import {lowerAscii, NameKind, nameProblem, QuotedMatch} from './names';
 import {DeclaredConcept, declaredConceptFields} from './resolve_inheritance';
 import {DEFAULT_PROFILE, fieldsOnTables, importCommand, importHint, noTextFor, profileSpecOf, sourcesDialect, TableDialects, tableDialects, TranspileOutcomes} from './resolve_profiles';
 import {columnsForSource, entitiesReached, entryQuotedMatch, withoutQualifier} from './sql_expr_utils';
-import {holdsNoSql, withoutComments} from './sql_parser';
+import {holdsNoSql, holdsOssieSqlError, validateOssieSql, withoutComments} from './sql_parser';
 import {doubleQuotedNames, hasDoubleQuotedColumn} from './transpile';
 import {documentValue, parseLeniently, YAML_OPTIONS, yamlErrorMessage} from './yaml_options';
 
@@ -476,6 +476,18 @@ function noSqlProblem(
   return listed(problems);
 }
 
+// Why a 0.3.0 expression's non-blank `sql` is refused, as validateOssieSql
+// gives it, or undefined when the load takes it.
+function ossieSqlError(
+    raw: ExpressionDoc|undefined, isField: boolean): string|undefined {
+  if (!raw || typeof raw === 'string') return undefined;
+  const e = raw as Expression03ObjectDoc;
+  if (e.dialects !== undefined || e.sql === undefined) return undefined;
+  if (noSqlReason(e.sql, OSSIE_SQL) !== undefined) return undefined;
+  const checked = validateOssieSql(e.sql, {isField});
+  return 'error' in checked ? checked.error : undefined;
+}
+
 // `problems` as one list, "a, b and c", or undefined when there are none.
 // `conjunction` replaces the "and".
 export function listed(problems: string[], conjunction = 'and'): string|
@@ -573,10 +585,12 @@ export function noSqlProblemOf(
         Field,
         'sql'|'expression'|'dialects'|'stringForm'|'importedExpression'|
         'importedDialect'>,
-    entity?: string, form: ExpressionForm = '0.2'): string|undefined {
+    entity?: string, form: ExpressionForm = '0.2',
+    isField?: boolean): string|undefined {
   const ossie03 = form === '0.3';
   const doc = expressionDocOf(x, form);
   const problems = [noSqlProblem(doc, entity, ossie03)];
+  if (ossie03) problems.push(ossieSqlError(doc, isField ?? entity !== undefined));
   const texts = [
     ['expression', x.expression, 'BIGQUERY'],
     ['importedExpression', x.importedExpression, x.importedDialect ?? 'BIGQUERY'],
@@ -1044,8 +1058,11 @@ function buildDocumentSchema(bindingOptional: boolean, version: FormatVersion) {
       z.object({
          name: z.string(),
          source: z.string().optional(),
-         primary_key: z.array(z.string()).optional(),
-         unique_keys: z.array(z.array(z.string())).optional(),
+         primary_key: ossie03 ? z.array(z.string()).min(1).optional() :
+                                z.array(z.string()).optional(),
+         unique_keys: ossie03 ?
+             z.array(z.array(z.string()).min(1)).min(1).optional() :
+             z.array(z.array(z.string())).optional(),
          description: z.string().optional(),
          ai_context: aiContext.optional(),
          fields: z.array(field).optional(),
@@ -1142,6 +1159,17 @@ function buildDocumentSchema(bindingOptional: boolean, version: FormatVersion) {
                   path,
                   message: `${label}: ${problem}${fix}`,
                 });
+                return;
+              }
+              if (ossie03) {
+                const sqlErr = ossieSqlError(raw, true);
+                if (sqlErr) {
+                  ctx.addIssue({
+                    code: z.ZodIssueCode.custom,
+                    path,
+                    message: `${label}: ${sqlErr}`,
+                  });
+                }
               }
             };
             const fieldFix = !ossie03 || extended ?
@@ -1215,6 +1243,15 @@ function buildDocumentSchema(bindingOptional: boolean, version: FormatVersion) {
                   message: `metric '${mt.name}': ${problem}; write the ` +
                       `metric's SQL`,
                 });
+              } else if (ossie03) {
+                const sqlErr = ossieSqlError(mt.expression, false);
+                if (sqlErr) {
+                  ctx.addIssue({
+                    code: z.ZodIssueCode.custom,
+                    path: ['expression'],
+                    message: `metric '${mt.name}': ${sqlErr}`,
+                  });
+                }
               }
             }
             if (placement.metric.entity === 'native' ||
@@ -2490,7 +2527,9 @@ export function entityAndMetricWarnings(
     textChecked = false, document = model.name,
     outcomes?: TranspileOutcomes): string[] {
   const entities = model.entities ?? [];
-  const out = fieldWarnings(model, preferred, textChecked, document, outcomes);
+  const out = modelUniqueKeyWarnings(model);
+  out.push(
+      ...fieldWarnings(model, preferred, textChecked, document, outcomes));
   const entityNames = entities.map(e => e.name);
   const impliedDialect = sourcesDialect(model);
   const excluded = new Set(model.excludedMetrics);
@@ -2584,10 +2623,11 @@ export function rootModelVersion(doc: unknown): string|undefined {
 // warning. With `ignoreCase`, two names that differ only in case are rejected
 // too, naming the first-seen spelling.
 function rejectDuplicateNames(
-    names: string[], kind: string, scope: string, ignoreCase = false): void {
+    names: string[], kind: string, scope: string, ignoreCase = false,
+    asciiOnly = false): void {
   const seen = new Map<string, string>();
   for (const n of names) {
-    const key = ignoreCase ? n.toLowerCase() : n;
+    const key = ignoreCase ? (asciiOnly ? lowerAscii(n) : n.toLowerCase()) : n;
     const first = seen.get(key);
     if (first !== undefined) {
       const collision =
@@ -2597,6 +2637,54 @@ function rejectDuplicateNames(
     }
     seen.set(key, n);
   }
+}
+
+/**
+ * Rejects repeated entries (ASCII case-insensitive) in a 0.3.0 `primary_key`
+ * or `unique_keys` entry. Shared by model files, profile files and GOOGLE-block
+ * profiles.
+ */
+export function rejectDuplicateKeyEntries(
+    entries: string[]|undefined, scope: string): void {
+  if (!entries || entries.length < 2) return;
+  rejectDuplicateNames(entries, 'entry', scope, true, true);
+}
+
+/**
+ * The warnings a 0.3.0 `model` gives for each unique key that restates another
+ * on the same entity, as its load gives them (see uniqueKeyWarnings). Empty
+ * for any other version.
+ */
+export function modelUniqueKeyWarnings(model: SemanticModel): string[] {
+  if (!isOssie03Version(model.version)) return [];
+  const word = entityWord(model);
+  return (model.entities ?? []).flatMap(
+      e => uniqueKeyWarnings(e.uniqueKeys, `${word} '${e.name}'`));
+}
+
+// Warns when two unique keys on one dataset list the same entries in any order
+// and ASCII letter case. A unique key equal to `primary_key` draws none: the
+// spec warns only about "Two `unique_keys` definitions that name the same
+// fields" (spec.md, Unique Keys), and its own example lists `order_id` both
+// as `primary_key` and as a unique key.
+function uniqueKeyWarnings(
+    uniqueKeys: string[][]|undefined, ctxLabel: string): string[] {
+  if (!uniqueKeys || uniqueKeys.length < 2) return [];
+  const warnings: string[] = [];
+  const seen = new Map<string, number>();
+  for (let i = 0; i < uniqueKeys.length; i++) {
+    const uk = uniqueKeys[i];
+    const sig = JSON.stringify([...new Set(uk.map(lowerAscii))].sort());
+    const first = seen.get(sig);
+    if (first !== undefined) {
+      warnings.push(
+          `${ctxLabel}: unique_keys entry ${i + 1} (${uk.join(', ')}) ` +
+          `restates unique_keys entry ${first}; remove the duplicate.`);
+    } else {
+      seen.set(sig, i + 1);
+    }
+  }
+  return warnings;
 }
 
 // Rejects a name that breaks its kind's pattern or length limit in a model of
@@ -2782,6 +2870,13 @@ function convertDataset(
       undefined;
   const dataSource = parsedSource ? parsedSource.dataSource : '';
   const keys = ds.primary_key ?? [];
+  if (isOssie03Version(version)) {
+    rejectDuplicateKeyEntries(ds.primary_key, `${ctxLabel} primary_key`);
+    (ds.unique_keys ?? []).forEach((uk, i) => {
+      rejectDuplicateKeyEntries(uk, `${ctxLabel} unique_keys entry ${i + 1}`);
+    });
+    warnings.push(...uniqueKeyWarnings(ds.unique_keys, ctxLabel));
+  }
   const fields = (ds.fields ?? []).map(
       f => convertField(f, ds.name, version, dialect, ctxLabel));
   rejectDuplicateNames(fields.map(f => f.name), 'field name', ctxLabel, true);
@@ -2909,7 +3004,9 @@ export function parseFieldExpression(
     raw: unknown, where: string, dialect: string,
     entity: string, form: ExpressionForm = '0.2'): FieldExpression {
   return readFieldExpression(
-      raw, where, dialect, doc => noSqlProblem(doc, entity, form === '0.3'),
+      raw, where, dialect,
+      doc => noSqlProblem(doc, entity, form === '0.3') ??
+          (form === '0.3' ? ossieSqlError(doc, true) : undefined),
       form);
 }
 
@@ -2940,7 +3037,7 @@ export function readFieldExpression(
   }
   const problem = problemOf(result.data);
   if (problem) {
-    const suffix = ossie03 && problem.startsWith(`'sql' of 'expression': `) ?
+    const suffix = ossie03 && holdsOssieSqlError(problem) ?
         '' :
         `; write the field's SQL`;
     throw new SemanticModelError(`${where}: ${problem}${suffix}`);

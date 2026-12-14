@@ -587,6 +587,8 @@ function metricAspectData(
 
 // The records of one expression, in the order written. A plain string gives
 // one record with no `dialect`, so a pull can tell it from a dialect list.
+// Writes 0.2.0dev records, which hold no 0.3.0 `sql`, until b/591942260
+// switches KC storage to 0.3.0.
 function expressionRecords({dialects = [], stringForm}: Pick<
     Field, 'dialects'|'stringForm'>): Array<{dialect?: string; sql: string}> {
   return stringForm ?

@@ -262,7 +262,7 @@ describe('0.3.0 expressions (sql and nonportable_dialects)', () => {
       [() => loadModels(googleDoc({metrics: [{name: 'blank', expression: {sql: '   '}}]})), 'is blank'],
       [() => loadProfileFile(`name: prod\nentities:\n  - {name: orders, source: ${BQ_TABLE}, fields: [{name: f, expression: 42}]}\n`, 'prod'), "must be a mapping with 'sql', 'nonportable_dialects', or both"],
       [() => loadProfileFile(`name: prod\nentities:\n  - {name: orders, source: ${BQ_TABLE}, fields: [{name: f, expression: {}}]}\n`, 'prod'), "must set 'sql', 'nonportable_dialects', or both"],
-      [() => loadProfileFile(`name: prod\nentities:\n  - {name: orders, source: ${BQ_TABLE}, fields: [{name: f, expression: {sql: '"ORDERS".'}}]}\n`, 'prod'), "'sql' of 'expression' is only the qualifier 'orders.'"],
+      [() => loadProfileFile(`name: prod\nentities:\n  - {name: orders, source: ${BQ_TABLE}, fields: [{name: f, expression: {sql: '"ORDERS".'}}]}\n`, 'prod'), "profile 'prod': entity 'orders': field 'f': 'sql' of 'expression' is only the qualifier 'orders.'; write the field's SQL"],
     ] as Array<[() => unknown, string]>) expect(fn).toThrow(msg);
   });
 
@@ -332,10 +332,11 @@ describe('0.3.0 expressions (sql and nonportable_dialects)', () => {
         {name: 'Child', extends: ['Base'], fields: [{name: 'id', expression: bq('o_id')}]},
       ], metrics: [],
     }), {bindingOptional: true})).toThrow(/Child/);
-    // A qualifier-only sql is refused where it is declared, and where inheritance leaves only the child's qualifier.
+    // A qualifier-only sql is refused where it is declared. Text that inheritance would leave as only the
+    // child's qualifier is not OSSIE_SQL_2026, so the load refuses it where it is declared.
     for (const [sql, expected] of [
       ['"BASE".', "field 'Base.bad': 'sql' of 'expression' is only the qualifier 'Base.'"],
-      ['"BASE"."CHILD".', "entity 'Child' inherits field 'bad': read on 'Child', 'sql' of 'expression' is only the qualifier 'Child.'"],
+      ['"BASE"."CHILD".', "field 'Base.bad': 'sql' is not OSSIE_SQL_2026"],
     ]) {
       expect(() => loadModels(googleDoc({
         entities: [
@@ -344,8 +345,7 @@ describe('0.3.0 expressions (sql and nonportable_dialects)', () => {
         ], metrics: [],
       }), {bindingOptional: true})).toThrow(expected);
     }
-    const inhProf = loadProfileFile(`name: prod\nentities:\n  - {name: Base, source: ${BQ_TABLE}, primary_key: [id], fields: [{name: a, expression: {sql: '"BASE"."CHILD".'}}]}\n  - {name: Child, source: ${BQ_TABLE}, primary_key: [id]}\n`, 'prod');
-    expect(() => applyProfile(inh, inhProf)).toThrow("entity 'Child' inherits field 'a': read on 'Child', 'sql' of 'expression' is only the qualifier 'Child.'");
+    expect(() => loadProfileFile(`name: prod\nentities:\n  - {name: Base, source: ${BQ_TABLE}, primary_key: [id], fields: [{name: a, expression: {sql: '"BASE"."CHILD".'}}]}\n  - {name: Child, source: ${BQ_TABLE}, primary_key: [id]}\n`, 'prod')).toThrow("'sql' is not OSSIE_SQL_2026");
 
     // BigQuery DDL and placementProblems match backticked 0.3.0 identifiers in any ASCII case.
     const bqModel = loadModels(googleDoc({

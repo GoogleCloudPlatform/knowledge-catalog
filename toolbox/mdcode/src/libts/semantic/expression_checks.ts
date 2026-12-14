@@ -7,7 +7,7 @@ import {declaredConceptFields, declaredFieldNames, EntityFieldNames, resolveInhe
 import {boundDeclaration, DialectLoad, expressionSources, fieldsOnTables, firstEntityPerDatabase, noTextFor, possibleDialects, sourcesDialect, textsFor, textsOrSql} from './resolve_profiles';
 import {columnsForSource, columnsWithoutDialect, entitiesReached, entryQuotedMatch, fieldsNamed, fieldsReadOn, holdsSubquery, measureEntities, selfReferenceMessage} from './sql_expr_utils';
 import {hashStartsComment} from './sql_identifiers';
-import {SqlColumn} from './sql_parser';
+import {holdsOssieSqlError, SqlColumn} from './sql_parser';
 
 // A field of an entity, or a metric.
 export type ExpressionItem = {entity: string; field: string}|{metric: string};
@@ -156,14 +156,18 @@ export function expressionProblems(
     const r = columnsWithoutDialect(text, candidates);
     return {columns: r?.columns, skipped: !!r?.skipped};
   };
+  // A 0.3.0 `sql` kcmd cannot read is refused (see validateOssieSql), so only
+  // its dialect entries draw this warning, and the item gets one message.
+  const ossie03 = isOssie03Version(model.version);
   const addUnreadableWarning =
       (what: string, total: number, unread: string[]) => {
+        const named = ossie03 ? unread.filter(d => d !== OSSIE_SQL) : unread;
         // A caller that looked up no table's dialect and did not set
         // readWithoutDialect reads no ANSI_SQL text when every table needs
         // the lookup, so it warns about none.
         const unreadDialects = impliedDialect === null ?
-            unread.filter(d => d !== 'ANSI_SQL') :
-            unread;
+            named.filter(d => d !== 'ANSI_SQL') :
+            named;
         if (!unreadDialects.length) return;
         if (unreadDialects.length === total) {
           warnings.push(
@@ -523,11 +527,14 @@ function fieldNoSqlProblems(
   const errors: ExpressionProblem[] = [];
   for (const e of model.entities ?? []) {
     for (const f of e.fields ?? []) {
-      const problem = noSqlProblemOf(f, e.name, form);
+      const problem = noSqlProblemOf(f, e.name, form, true);
       if (problem) {
+        const suffix = holdsOssieSqlError(problem) ?
+            '.' :
+            `; write the field's SQL, or remove 'expression' to leave the ` +
+                `field unbound.`;
         errors.push({item: {entity: e.name, field: f.name}, problem:
-            `field '${e.name}.${f.name}' ${where}: ${problem}; write the ` +
-            `field's SQL, or remove 'expression' to leave the field unbound.`});
+            `field '${e.name}.${f.name}' ${where}: ${problem}${suffix}`});
       }
     }
   }
@@ -536,7 +543,7 @@ function fieldNoSqlProblems(
     const inherited = concepts ?
         inheritedNoSqlProblems(
             model.entities ?? [], concepts,
-            (f, entity) => noSqlProblemOf(f, entity, form),
+            (f, entity) => noSqlProblemOf(f, entity, form, true),
             entityWord(model)) :
         [];
     for (const problem of inherited) {
@@ -546,11 +553,14 @@ function fieldNoSqlProblems(
   }
   for (const rel of model.relationships ?? []) {
     for (const f of rel.association?.fields ?? []) {
-      const problem = noSqlProblemOf(f, rel.name, form);
+      const problem = noSqlProblemOf(f, rel.name, form, true);
       if (problem) {
+        const suffix = holdsOssieSqlError(problem) ?
+            '.' :
+            `; write the field's SQL.`;
         errors.push({problem:
             `relationship '${rel.name}' field '${f.name}' ${where}: ${
-                problem}; write the field's SQL.`});
+                problem}${suffix}`});
       }
     }
   }
@@ -717,8 +727,12 @@ function metricNoSqlError(
   if (!readable.length) {
     return `${where} has no SQL in 'expression'; write the metric's SQL.`;
   }
-  const problem = noSqlProblemOf(metric, undefined, expressionFormFor(model.version));
-  return problem && `${where}: ${problem}; write the metric's SQL.`;
+  const problem = noSqlProblemOf(
+      metric, undefined, expressionFormFor(model.version), false);
+  if (!problem) return undefined;
+  return holdsOssieSqlError(problem) ?
+      `${where}: ${problem}.` :
+      `${where}: ${problem}; write the metric's SQL.`;
 }
 
 // The error for a metric whose name matches, ignoring case, a declared or

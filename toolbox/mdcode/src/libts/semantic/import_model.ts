@@ -13,7 +13,7 @@ import {lowerAscii, MAX_ENTRY_DESCRIPTION, NameKind, nameProblem} from './names'
 import {SerializedFile} from './osi_converter';
 import {sentence} from './parameters';
 import {updatedData} from './pull_update';
-import {declaredProfiles, DialectLoad, loadProfileFile, namedProfileErrors, plainCopy, ProfileFiles, readerMessage, sourcesDialect, transpilesSomething, TranspileOutcomes} from './resolve_profiles';
+import {declaredProfiles, DialectLoad, filterReportedInlineNoTextWarnings, loadProfileFile, missingTextRecord, namedProfileErrors, plainCopy, ProfileFiles, readerMessage, sourcesDialect, transpilesSomething, TranspileOutcomes} from './resolve_profiles';
 import {dialectErrors, SourceDialects, sourcesToLookUp, tableFqnParts} from './source_dialect';
 import {OssieNode, ossieNodes, ossieReferences, ossieTree} from './ossie_parser';
 import {columnReferences, columnsForSource, entitiesReached, entryQuotedMatch, isColumnName, requalified, withoutQualifier} from './sql_expr_utils';
@@ -3181,11 +3181,18 @@ async function validateOutputDocument(
         ]]) :
         undefined;
     const loaded = loadModels(content, {...loadOptions, transpileOutcomes});
+    const hasLoaderSourceWarning =
+        loaded.warnings.some(w => LOADER_SOURCE_WARNING.test(w));
+    // The load warnings this import adds. Step 2 takes back a 0.3.0 model
+    // file's warning that a field has no text its table runs when its checks
+    // report that field.
+    const added: string[] = [];
     for (const w of loaded.warnings) {
       // The repair step has reported each source the loader warns about.
       if (LOADER_SOURCE_WARNING.test(w)) continue;
       if (!doc.warnings.includes(w) && !doc.errors.includes(w)) {
         doc.warnings.push(w);
+        added.push(w);
       }
     }
 
@@ -3228,12 +3235,19 @@ async function validateOutputDocument(
         p => 'spec' in p ? {...p, label: where(p.name, model.name)} : p);
     // Push stops at a source its loader rejects. Import still reports each
     // profile's problems, its sources among them.
-    if (loaded.warnings.some(w => LOADER_SOURCE_WARNING.test(w))) {
+    if (hasLoaderSourceWarning) {
+      // Whether a deployment uses a profile reads only the profile it names,
+      // so a deployment target in no accepted form does not change it.
+      const deployedByDoc =
+          new Map([[model.name, loaded.models[0].deployments ?? []]]);
       for (const {error} of namedProfileErrors(
                [model], new Map([[model.name, loaded.models[0]]]),
                () => profiles, declaredBy, doc.warnings,
                {...load, transpileOutcomes,
-                messageFlavor: baseLoad.messageFlavor})) {
+                messageFlavor: baseLoad.messageFlavor},
+               // validateInlineDialects does not run here, so no profile
+               // leaves a field to its report.
+               deployedByDoc, undefined, missingTextRecord())) {
         doc.warnOrError(error);
       }
       return;
@@ -3245,6 +3259,7 @@ async function validateOutputDocument(
     const warn = (w: string) => {
       if (!own.includes(w) && !doc.warnings.includes(w)) doc.warnings.push(w);
     };
+    const missingText = missingTextRecord();
     const checked = 'errors' in withFiles ? withFiles : await localChecks(
         {
           docs: [model],
@@ -3252,6 +3267,7 @@ async function validateOutputDocument(
           models: [withFiles],
           profileDocs: () => profiles,
           declaredBy,
+          missingText,
           // A profile's warnings come from a second load of the model file,
           // which names the same import command as the first.
           load: {
@@ -3262,6 +3278,13 @@ async function validateOutputDocument(
           },
         },
         warn);
+    // The model file's load warning that a field has no text its table runs
+    // goes when validateInlineDialects reported that field in this run.
+    const kept = filterReportedInlineNoTextWarnings(
+        added, missingText.inline, model.name);
+    for (const w of added) {
+      if (!kept.includes(w)) doc.warnings.splice(doc.warnings.indexOf(w), 1);
+    }
     // Push prints each error once.
     const errors = 'errors' in checked ? checked.errors : [];
     for (const error of new Set(errors.map(e => e.error))) {

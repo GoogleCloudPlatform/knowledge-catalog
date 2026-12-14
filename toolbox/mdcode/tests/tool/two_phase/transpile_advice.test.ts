@@ -245,9 +245,10 @@ semantic_model:
         expect([...after.errors, ...after.warnings].join('\n')).not.toContain('kcmd import');
       });
 
-  // With the 0.3 flag on, a 0.3.0.dev0 vanilla model gives no --transpile
-  // advice until b/591942968 lands.
-  test('gives no import advice for a 0.3.0.dev0 vanilla model with the 0.3 flag on', () =>
+  // With the 0.3 flag on, a catalog-only push of a 0.3.0.dev0 vanilla model
+  // warns once (no duplicate load warning) and gives no --transpile advice
+  // until b/591942968 lands.
+  test('warns once without import advice for a 0.3.0.dev0 vanilla model with the 0.3 flag on', () =>
     withOssie03('1', async () => {
       writeScope(dir, {noModel: true, files: {'commerce.yaml': `version: "0.3.0.dev0"
 name: commerce
@@ -261,9 +262,13 @@ datasets:
 `}});
       const imports = spyOn(engine, 'importSemanticModelYaml');
       const first = await runPush({}, {validateOnly: true});
-      expect(first.code).toBe(1);
-      expect(first.errors.some(e => e.includes("Customer.code") && e.includes('give it one'))).toBe(true);
-      expect([...first.errors, ...first.warnings].join('\n')).not.toContain('kcmd import');
+      expect(first.code).toBe(0);
+      expect(first.errors).toEqual([]);
+      expect(first.warnings.filter(w => w.includes("Customer.code"))).toEqual([
+        "Warning: field 'Customer.code' in model 'commerce' (commerce) has no expression for " +
+        "BIGQUERY or ANSI_SQL, and the model file binds dataset 'Customer' to a BIGQUERY source; give it one.",
+      ]);
+      expect(first.warnings.join('\n')).not.toContain('kcmd import');
       expect(imports).not.toHaveBeenCalled();
       mock.restore();
       // kcmd profiles does the same, and runs no import either.

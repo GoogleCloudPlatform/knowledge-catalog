@@ -29,7 +29,7 @@
 
 import {queryProblem, selfReferences} from './expression_checks';
 import {Action, coversKey, Entity, expressionForDialect, Field, FIELD_BINDING_KEYS, isFieldBound, isOssie03Version, Metric, OSSIE_SQL, ProfileEntityBinding, ProfileRelationshipBinding, ProfileSpec, Relationship, sameBinding, SemanticModel, SqlDialect} from './ir';
-import {cloudSqlTableOf, COMMA_ADVICE, databaseOf, DEFAULT_DIALECT, DIALECT_OF_ENTRY_TYPE, DIALECT_OF_FQN_PREFIX, dialectLookupKey, entitiesWord, entityAndMetricWarnings, entityWord, expressionDocOf, ExpressionForm, expressionFormFor, flavorOf, FormatVersion, googleBlockProfiles, inferMetricEntities, inheritedNoSqlProblems, joinLengthMessage, listed, LoadOptions, loadSemanticModels, ModelDocument, modelDocumentError, modelFileKeysAt, noSqlProblemOf, noSqlReason, parseExecutor, parseFieldBinding, parseFieldExpression, parseSource, readFieldExpression, SemanticModelError, spannerDatabaseOf, thirdPartyEntryOf, writtenSource} from './loader';
+import {cloudSqlTableOf, COMMA_ADVICE, databaseOf, DEFAULT_DIALECT, DIALECT_OF_ENTRY_TYPE, DIALECT_OF_FQN_PREFIX, dialectLookupKey, entitiesWord, entityAndMetricWarnings, entityWord, expressionDocOf, ExpressionForm, expressionFormFor, flavorOf, FormatVersion, googleBlockProfiles, inferMetricEntities, inheritedNoSqlProblems, joinLengthMessage, listed, LoadOptions, loadSemanticModels, ModelDocument, modelDocumentError, modelFileKeysAt, noSqlProblemOf, noSqlReason, parseExecutor, parseFieldBinding, parseFieldExpression, parseSource, readFieldExpression, rejectDuplicateKeyEntries, SemanticModelError, spannerDatabaseOf, thirdPartyEntryOf, writtenSource} from './loader';
 import {DeclaredNames, declaredName, fieldCaseErrors, qualifierCaseError, QuotedMatch} from './names';
 import {ancestorsOf, declaredConceptFields, declaredFieldNames, EntityFieldNames, InheritanceError, resolveInheritance} from './resolve_inheritance';
 import {columnReferences, columnsForSource, columnsWithoutDialect, entitiesReached, entryQuotedMatch, fieldsReadOn, holdsSubquery, isColumnName, selfReferenceMessage} from './sql_expr_utils';
@@ -558,7 +558,7 @@ function applyProfileSpec(
       inheritedNoSqlProblems(
           applied.model.entities, concepts,
           isOssie03Version(applied.model.version) ?
-              (f, entity) => noSqlProblemOf(f, entity, '0.3') :
+              (f, entity) => noSqlProblemOf(f, entity, '0.3', true) :
               undefined,
           entityWord(applied.model))[0];
   if (inherited) return {error: `profile '${profile.name}': ${inherited}`};
@@ -724,16 +724,82 @@ export function profileForDocument(
 }
 
 /**
+ * Whether `warning` is a loader no-text warning for a field or metric whose
+ * table cannot run its expression.
+ */
+export function isNoTextWarning(warning: string): boolean {
+  return /: no '[^']+'(?:, '[^']+')* or 'ANSI_SQL' dialect, so (?:a [A-Z]+ table|the .+ table of (?:entity|dataset) '[^']+') cannot run /.test(
+      warning);
+}
+
+/**
+ * The field or metric a warning isNoTextWarning matches is about, as
+ * fieldLabel and metricLabel name it, or undefined for any other warning.
+ */
+export function noTextItem(warning: string): string|undefined {
+  return isNoTextWarning(warning) ?
+      /(?:^|\] )((?:field|metric) '[^']+'): no '/.exec(warning)?.[1] :
+      undefined;
+}
+
+/** Whether any declared deployment in `deployments` uses `profileName`. */
+export function profileDeployed(
+    deployments: ReadonlyArray<{profile?: string}>|undefined,
+    profileName: string): boolean {
+  return !!deployments?.some(
+      d => (d.profile ?? DEFAULT_PROFILE) === profileName);
+}
+
+/**
+ * What push's missing-text checks reported in one run, so that a message is
+ * left out only when the message that reports its item prints in the same
+ * output: the fields of each model document validateInlineDialects reported,
+ * as fieldLabel names them, and each named profile whose missing text
+ * validateProfileCompleteness checked.
+ */
+export interface MissingTextRecord {
+  inline: Map<string, Set<string>>;
+  profiles: MissingTextChecked[];
+}
+
+/** A MissingTextRecord of a run that has reported nothing yet. */
+export function missingTextRecord(): MissingTextRecord {
+  return {inline: new Map(), profiles: []};
+}
+
+/**
+ * `warnings`, a load's warnings, less each warning that a field has no text
+ * its table runs about a field `inline` lists for its document, which
+ * validateInlineDialects reported in this run. Each warning starts with
+ * `[<document>] `, or, when `document` is given, is about that document's
+ * model and has no such tag.
+ */
+export function filterReportedInlineNoTextWarnings(
+    warnings: readonly string[],
+    inline: ReadonlyMap<string, ReadonlySet<string>>,
+    document?: string): string[] {
+  return warnings.filter(w => {
+    const item = noTextItem(w);
+    if (item === undefined) return true;
+    if (document !== undefined) return !inline.get(document)?.has(item);
+    return ![...inline].some(
+        ([doc, items]) => w.startsWith(`[${doc}] `) && items.has(item));
+  });
+}
+
+/**
  * The warnings that applying the profile `profileName` among `profiles` to the
  * model document `doc` gives, each labeled with the profile. The profile is
  * applied as push publishes it, without actions, so a profile whose actions
  * do not apply gives them too. The warnings in `own`, which the document's own
- * load gives, are left out. Empty unless profileForDocument applies the
- * profile as a profile file.
+ * load gives, are left out, and so is each warning that a field or metric in
+ * `reported` has no text its table runs. Empty unless profileForDocument
+ * applies the profile as a profile file.
  */
 export function appliedProfileWarnings(
     doc: {name: string; text: string}, profiles: DeclaredProfile[],
-    profileName: string, own: string[], load: DialectLoad = {}): string[] {
+    profileName: string, own: string[], load: DialectLoad = {},
+    reported: ReadonlySet<string> = new Set()): string[] {
   // Push reports a field the model file's own table cannot run on the model
   // file, so the profile's load leaves it out, as the model file's load does.
   const res = profileForDocument(
@@ -741,7 +807,10 @@ export function appliedProfileWarnings(
       {skipActions: true});
   if (res.kind !== 'file') return [];
   return res.warnings
-      .filter(w => !own.includes(w))
+      .filter(w => {
+        const item = noTextItem(w);
+        return !own.includes(w) && (item === undefined || !reported.has(item));
+      })
       .map(w => `profile '${profileName}': ${w}`);
 }
 
@@ -951,12 +1020,31 @@ function profileJoinMessage(relationship: string): string {
       `'to_columns' itself`;
 }
 
+// The error for a 0.3.0 profile's empty primary_key or unique_keys list, with
+// `at` naming the entity. A named profile states the keys the model file
+// states (see validateProfileCompleteness), so the advice is to list one.
+function emptyKeyListMessage(
+    at: string, key: 'primary_key'|'unique_keys'): string {
+  const entry = key === 'primary_key' ? 'field' : 'key';
+  return `${at} '${key}' is an empty list; list at least one ${entry}`;
+}
+
+// The error for an empty unique key, entry `index` of a 0.3.0 profile's
+// unique_keys, in the words a model file's load gives it.
+function emptyUniqueKeyMessage(at: string, index: number): string {
+  return `${at}: entry ${index + 1} of 'unique_keys' is an empty list; ` +
+      `list at least one field in it, or remove the entry`;
+}
+
 // What loadProfileFile rejects in a profile's structure, in the order it
 // checks, with its messages: a repeated name, a field entry with nothing to
-// bind, a repeated dialect, a field both bound and excluded, and `"*"` inside
-// a list. A profile file never has these; a profile built in memory may.
+// bind, a repeated dialect, a field both bound and excluded, `"*"` inside
+// a list, and (for 0.3.0) an empty primary_key or unique_keys list, repeated
+// entries in either, and an empty unique key. A profile file never has these;
+// a profile built in memory may.
 function profileStructureErrors(
-    profile: ProfileSpec, form: ExpressionForm = expressionFormFor()): string[] {
+    profile: ProfileSpec, form: ExpressionForm = expressionFormFor()):
+    string[] {
   const at = `profile '${profile.name}'`;
   const errors: string[] = [];
   const twice = (names: string[]) =>
@@ -965,6 +1053,33 @@ function profileStructureErrors(
   if (dupEntity) errors.push(`${at} 'entities' lists '${dupEntity}' twice`);
   for (const pe of profile.entities) {
     const where = `${at}: entity '${pe.name}'`;
+    if (form === '0.3') {
+      if (pe.primaryKey?.length === 0) {
+        errors.push(emptyKeyListMessage(where, 'primary_key'));
+      }
+      try {
+        rejectDuplicateKeyEntries(pe.primaryKey, `${where} primary_key`);
+      } catch (err) {
+        if (!(err instanceof SemanticModelError)) throw err;
+        errors.push(err.message);
+      }
+      if (pe.uniqueKeys?.length === 0) {
+        errors.push(emptyKeyListMessage(where, 'unique_keys'));
+      }
+      (pe.uniqueKeys ?? []).forEach((uk, i) => {
+        if (!uk.length) {
+          errors.push(emptyUniqueKeyMessage(where, i));
+          return;
+        }
+        try {
+          rejectDuplicateKeyEntries(
+              uk, `${where} unique_keys entry ${i + 1}`);
+        } catch (err) {
+          if (!(err instanceof SemanticModelError)) throw err;
+          errors.push(err.message);
+        }
+      });
+    }
     const bound = (pe.fields ?? []).map(f => f.name);
     const dupField = twice(bound);
     if (dupField) errors.push(`${where} 'fields' lists '${dupField}' twice`);
@@ -1304,10 +1419,27 @@ function profileEntity(
   }
   if (e.primary_key !== undefined) {
     binding.primaryKey = stringList(e.primary_key, `${at} 'primary_key'`);
+    if (form === '0.3') {
+      if (!binding.primaryKey.length) {
+        throw new SemanticModelError(emptyKeyListMessage(at, 'primary_key'));
+      }
+      rejectDuplicateKeyEntries(binding.primaryKey, `${at} primary_key`);
+    }
   }
   if (e.unique_keys !== undefined) {
     binding.uniqueKeys = listOf(e.unique_keys, `${at} 'unique_keys'`)
                              .map(k => stringList(k, `${at} 'unique_keys'`));
+    if (form === '0.3') {
+      if (!binding.uniqueKeys.length) {
+        throw new SemanticModelError(emptyKeyListMessage(at, 'unique_keys'));
+      }
+      binding.uniqueKeys.forEach((uk, i) => {
+        if (!uk.length) {
+          throw new SemanticModelError(emptyUniqueKeyMessage(at, i));
+        }
+        rejectDuplicateKeyEntries(uk, `${at} unique_keys entry ${i + 1}`);
+      });
+    }
   }
   if (e.fields !== undefined) {
     binding.fields = listOf(e.fields, `${at} 'fields'`).map(f => {
@@ -1746,6 +1878,25 @@ export interface CompletenessOptions extends DialectLoad {
   // The model file's document, which push's messages that the advice to add a
   // BigQuery text quotes name. Defaults to the model's name.
   document?: string;
+  // For 0.3.0 models, whether missing target/ANSI_SQL text refuses (true when
+  // a deployment uses this profile) or warns (false on undeployed / catalog-only
+  // profiles). Ignored for 0.2.0dev, which always refuses.
+  refusesMissingText?: boolean;
+  // For 0.3.0 models, whether the model file's own bindings refuse missing
+  // text (true when a deployment uses 'default'). Used to avoid suppressing
+  // a deployed profile's error when the model file only warns.
+  defaultRefusesMissingText?: boolean;
+  // For 0.3.0 models, the model file's fields validateInlineDialects reported
+  // in this run, as fieldLabel names them. When given, a field the profile
+  // binds as the model file does is left to that report only when it is
+  // listed here, and this check reports it otherwise.
+  inlineItems?: ReadonlySet<string>;
+  // Called when the check has read each field and metric for a text this
+  // profile's database runs, which it does only once the profile's sources
+  // give one dialect, with those it reports as having none and the fields it
+  // leaves to validateInlineDialects' report, as fieldLabel and metricLabel
+  // name them.
+  onMissingTextChecked?: (reported: string[], deferred: string[]) => void;
 }
 
 /**
@@ -1818,7 +1969,7 @@ export function validateProfileCompleteness(
         inheritedNoSqlProblems(
             checked.entities, declaredConceptFields(checked),
             isOssie03Version(baseModel.version) ?
-                (f, entity) => noSqlProblemOf(f, entity, '0.3') :
+                (f, entity) => noSqlProblemOf(f, entity, '0.3', true) :
                 undefined,
             word);
     errors.push(...inherited.map(p => `${at}: ${p}`));
@@ -1901,7 +2052,11 @@ export function validateProfileCompleteness(
             columnReferences(
                 text, written === 'ANSI_SQL' && dialect ? dialect : written);
         if (!columns) {
-          unreadable.add(fieldLabel(pe.name, pf.name));
+          // A 0.3.0 `sql` kcmd cannot read is refused above, as applyBindings
+          // reads it, so it gets that one message.
+          if (!refusedWhenUnread(baseModel, written)) {
+            unreadable.add(fieldLabel(pe.name, pf.name));
+          }
           continue;
         }
         const quotedMatch = entryQuotedMatch(baseModel.version, written);
@@ -1975,14 +2130,21 @@ export function validateProfileCompleteness(
   }
 
   // The profile's own keys, where the model file states keys: those name
-  // columns of the model file's table.
+  // columns of the model file's table. profileStructureErrors refuses a
+  // 0.3.0 list the profile states with no key in it, so that list is not
+  // reported again here.
+  const statedIn03 = (list: unknown[]|undefined) =>
+      list !== undefined && isOssie03Version(baseModel.version);
   for (const e of entities) {
     const pe = bindingOf.get(e.name);
     if (!pe || e.abstract) continue;
     const missing: string[] = [];
-    if (e.keys.length && !pe.primaryKey?.length) missing.push('primary_key');
+    if (e.keys.length && !pe.primaryKey?.length &&
+        !statedIn03(pe.primaryKey)) {
+      missing.push('primary_key');
+    }
     if (nonEmptyKeys(e.uniqueKeys).length &&
-        !nonEmptyKeys(pe.uniqueKeys).length) {
+        !nonEmptyKeys(pe.uniqueKeys).length && !statedIn03(pe.uniqueKeys)) {
       missing.push('unique_keys');
     }
     if (missing.length) {
@@ -2092,17 +2254,33 @@ export function validateProfileCompleteness(
       };
   // Every bound field, and every metric the profile keeps, has a text this
   // profile's database can run, checked once its sources name one database.
+  // For 0.3.0 models, undeployed profiles warn instead of refusing.
   if (dialect) {
+    const ossie03 = isOssie03Version(baseModel.version);
+    const refuses = !ossie03 || (opts.refusesMissingText ?? true);
+    const defaultRefuses = !ossie03 || (opts.defaultRefusesMissingText ?? true);
+    const missingDest = refuses ? errors : warnings;
+    const missingItems: string[] = [];
+    const deferredItems: string[] = [];
     for (const e of entities) {
       if (e.abstract || rejected.has(e.name)) continue;
       for (const f of seenOf.get(e.name)?.values() ?? []) {
-        // validateInlineDialects reports a field inherited unchanged.
+        // validateInlineDialects reports a field inherited unchanged, unless
+        // this profile is deployed (refuses) and the model file only warns,
+        // or, for 0.3.0, unless its report in this run leaves the field out.
         const asInModelFile = fieldsOf.get(e.name)?.get(f.name);
+        const label = fieldLabel(e.name, f.name);
         const reported = !!asInModelFile &&
             sameBinding(f, asInModelFile) &&
-            sourcesDialect({entities: [e]}) === dialect;
-        if (noTextFor(f, [dialect]) && !reported) {
-          errors.push(
+            sourcesDialect({entities: [e]}) === dialect &&
+            !(refuses && !defaultRefuses) &&
+            (!ossie03 || !opts.inlineItems || opts.inlineItems.has(label));
+        if (!noTextFor(f, [dialect])) continue;
+        if (reported) {
+          deferredItems.push(label);
+        } else {
+          missingItems.push(label);
+          missingDest.push(
               `${at}: field '${e.name}.${f.name}' has no expression for ${
                   dialect} or ANSI_SQL, and this profile's sources are ${
                   dialect}${
@@ -2126,13 +2304,15 @@ export function validateProfileCompleteness(
               advice.endsWith(`'${importCommand('--transpile', baseModel)}'`) ?
               ['give it one', advice, `add it to 'metrics_exclude'`] :
               ['give it one', `add it to 'metrics_exclude'`, advice];
-          errors.push(
+          missingItems.push(metricLabel(m.name));
+          missingDest.push(
               `${at}: metric '${m.name}' has no expression for ${dialect} or ` +
               `ANSI_SQL, and this profile's sources are ${dialect}; ${
                   choices.slice(0, -1).join(', ')}, or ${choices.at(-1)}`);
         }
       }
     }
+    opts.onMissingTextChecked?.(missingItems, deferredItems);
   }
 
   // Each field that depends on an excluded one, and the excluded field it
@@ -2321,6 +2501,26 @@ export interface LocalCheckError {
   profile?: string;
 }
 
+// A warning namedProfileErrors gives about `profile`, a named profile of the
+// model in `document`, as push prints it.
+export interface ProfileWarning {
+  warning: string;
+  document: string;
+  profile: string;
+}
+
+// A named profile of the model in `document` whose missing text
+// namedProfileErrors checked: each field and metric that check reported as
+// having no text the profile's database runs, and each field it left to
+// validateInlineDialects, which reported it in the same run, as fieldLabel
+// and metricLabel name them.
+export interface MissingTextChecked {
+  document: string;
+  profile: string;
+  items: string[];
+  deferred: string[];
+}
+
 // The errors the named profiles of each model in `docs` give: each profile
 // file, and each profile a vanilla model carries in its GOOGLE block, checked
 // on its own for completeness. An error about a profile file names that file,
@@ -2329,13 +2529,20 @@ export interface LocalCheckError {
 // which `baseByDoc` holds. A file under the reserved name 'default', which no
 // push deploys, is not read here. Push also checks the
 // keys and join columns of the model file and of each named profile. The
-// warnings go to `warnings`. `profileDocs` gives a model's profile files, and
+// warnings go to `warnings`, and also to `tagged`, when given, with the model
+// and profile they belong to. With `missingText`, the checks leave a field to
+// the model file's report only when its `inline` lists the field, and each
+// profile whose missing text they read, one whose sources give one dialect,
+// goes to its `profiles`. `profileDocs` gives a model's profile files, and
 // `declared` the profiles a document declares, as push reads them.
 export function namedProfileErrors(
     docs: Array<{name: string; text: string}>,
     baseByDoc: Map<string, SemanticModel>,
     profileDocs: ProfileFiles, declared: DeclaredProfiles,
-    warnings: string[], load: DialectLoad): LocalCheckError[] {
+    warnings: string[], load: DialectLoad,
+    deployedByDoc?: ReadonlyMap<string, ReadonlyArray<{profile?: string}>>,
+    tagged?: ProfileWarning[],
+    missingText?: MissingTextRecord): LocalCheckError[] {
   const errors: LocalCheckError[] = [];
   for (const d of docs) {
     // Each named profile, with the label its errors carry and a function that
@@ -2395,13 +2602,28 @@ export function namedProfileErrors(
       }
       specs.push(spec);
       const profileWarnings: string[] = [];
+      const docDeployments = deployedByDoc?.get(d.name);
+      const refusesMissingText = !isOssie03Version(logical.version) ||
+          deployedByDoc === undefined || profileDeployed(docDeployments, p.name);
+      const defaultRefusesMissingText = !isOssie03Version(logical.version) ||
+          deployedByDoc === undefined ||
+          profileDeployed(docDeployments, DEFAULT_PROFILE);
       errors.push(
           ...validateProfileCompleteness(logical, spec, profileWarnings, {
             ownSqlOnly,
             document: d.name,
+            refusesMissingText,
+            defaultRefusesMissingText,
             ...load,
+            inlineItems: missingText &&
+                (missingText.inline.get(d.name) ?? new Set()),
+            onMissingTextChecked: (items, deferred) =>
+                missingText?.profiles.push(
+                    {document: d.name, profile: p.name, items, deferred}),
           }).map(tag));
       warnings.push(...profileWarnings.map(at));
+      tagged?.push(...profileWarnings.map(
+          w => ({warning: at(w), document: d.name, profile: p.name})));
     }
     // A named profile's error names its file and belongs to it, as its other
     // errors do.
@@ -2483,7 +2705,7 @@ export function inheritanceErrorOf(model: SemanticModel): string|undefined {
 
 // How a warning names a field, "field 'Entity.field'". The checks that skip a
 // warning compare these labels, so each label comes from here.
-function fieldLabel(entity: string, field: string): string {
+export function fieldLabel(entity: string, field: string): string {
   return `field '${entity}.${field}'`;
 }
 
@@ -2576,6 +2798,14 @@ function fieldDependencies(
     }
   }
   return [...deps];
+}
+
+// Whether a text in `dialect` that kcmd cannot read is a 0.3.0 `sql`, which
+// validateOssieSql refuses, so a check that gives that refusal gives no
+// warning beside it.
+function refusedWhenUnread(
+    model: Pick<SemanticModel, 'version'>, dialect: string): boolean {
+  return dialect === OSSIE_SQL && isOssie03Version(model.version);
 }
 
 // Whether a primary key and unique keys state a key. An empty unique key

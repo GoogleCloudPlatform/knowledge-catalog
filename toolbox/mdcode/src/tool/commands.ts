@@ -25,14 +25,14 @@ import * as kc from '../libts/semantic/deploy_knowledge_catalog';
 import * as deploySpannerLeg from '../libts/semantic/deploy_spanner';
 import {googleDeploymentTargets, parseDeploymentSelection, ResolvedDeployment, resolveModelDeployments, unnamedDeployments} from '../libts/semantic/deployment_target';
 import {importSemanticModelYaml} from '../libts/semantic/import_model';
-import {ProfileSpec, SemanticModel} from '../libts/semantic/ir';
+import {isOssie03Version, ProfileSpec, SemanticModel} from '../libts/semantic/ir';
 import {provisionCustomTypes} from '../libts/semantic/kc_custom_types';
-import {entityWord, flavorOf, listed, LoadedModel, loadModels, loadSemanticModels, plural, SemanticModelError, withoutImportAdvice, writtenSource} from '../libts/semantic/loader';
+import {entityWord, flavorOf, listed, LoadedModel, loadModels, loadSemanticModels, modelUniqueKeyWarnings, plural, SemanticModelError, withoutImportAdvice, writtenSource} from '../libts/semantic/loader';
 import {SerializedFile, serializeModelFiles} from '../libts/semantic/osi_converter';
 import {catalogForm, updatedText} from '../libts/semantic/pull_update';
 import {storeMessage} from '../libts/semantic/parameters';
 import * as pullKc from '../libts/semantic/pull_kc';
-import {DeclaredProfile, DeclaredProfiles, declaredProfiles, DEFAULT_PROFILE, DialectLoad, importCommand, loadAlone, loadProfileFile, LocalCheckError, namedProfileErrors, profileDialect, profileErrorMessage, profileForDocument, profileSources, pruneUnavailable, sourcesDialect, transpilesSomething,} from '../libts/semantic/resolve_profiles';
+import {DeclaredProfile, DeclaredProfiles, declaredProfiles, DEFAULT_PROFILE, DialectLoad, filterReportedInlineNoTextWarnings, importCommand, loadAlone, loadProfileFile, LocalCheckError, MissingTextChecked, MissingTextRecord, missingTextRecord, namedProfileErrors, noTextItem, profileDeployed, profileDialect, profileErrorMessage, profileForDocument, profileSources, ProfileWarning, pruneUnavailable, sourcesDialect, transpilesSomething,} from '../libts/semantic/resolve_profiles';
 import {createSemanticRuntimes} from '../libts/semantic/runtime/runtime';
 import {profileTargets, storeLine} from '../libts/semantic/runtime/store';
 import {generateSkill, SkillPackage} from '../libts/semantic/skills';
@@ -40,7 +40,7 @@ import {dialectErrors, labeledFiles, SourceDialects, sourceDialects} from '../li
 import {sourceEntryErrors} from '../libts/semantic/source_entries';
 import {loadSqlEngine} from '../libts/semantic/sql_parser';
 import {CatalogModel, FileTarget, formatSemanticPullConflicts, SemanticSyncState} from '../libts/semantic/sync_state';
-import {DeploymentPlan, inlineBindingWarnings, localChecks, pruningLines, validateBigQueryActionStatements, validateBigQueryDataSources, validateSpannerActionStatements, validateSpannerGraph, withProfileFiles, yamlChangedStatementErrors} from '../libts/semantic/validate';
+import {DeploymentPlan, inlineBindingWarnings, localChecks, pruningLines, validateBigQueryActionStatements, validateBigQueryDataSources, validateInlineDialects, validateSpannerActionStatements, validateSpannerGraph, withProfileFiles, yamlChangedStatementErrors} from '../libts/semantic/validate';
 import {entryGroupCoordinates, Sources} from '../libts/source';
 import {SemanticModelSource} from '../libts/sources/semantic-model';
 
@@ -1177,6 +1177,12 @@ interface TwoPhaseScope {
   // The workspace's metadata file, whose display name and description push
   // writes to the context set. A check that writes nothing leaves it out.
   contextSet?: MetadataFile;
+  // When given, the checks collect here the warnings of each named profile,
+  // with the model and profile each belongs to, as LocalCheckScope does.
+  profileWarnings?: ProfileWarning[];
+  // When given, the checks write here what they report about missing text,
+  // as LocalCheckScope does.
+  missingText?: MissingTextRecord;
 }
 
 // Runs checkBeforeWrites and the checks that call a service, then publishes to
@@ -1351,8 +1357,6 @@ async function checkBeforeWrites(
   overviews?: Map<string, OverviewSidecar>;
 }|{errors: LocalCheckError[]}> {
   const {layout, source, docs, profileDocs, load} = scope;
-  const stop = (errors: LocalCheckError[]) => ({errors});
-  const fail = (...errors: string[]) => stop(errors.map(error => ({error})));
   // Prints each warning once.
   const printed = new Set<string>();
   const warn = (w: string) => {
@@ -1360,6 +1364,25 @@ async function checkBeforeWrites(
     printed.add(w);
     console.warn(`Warning: ${w}`);
   };
+  // The load's warnings, which print before any other message. A 0.3.0 model
+  // file's warning that a field has no text its table runs is left out when
+  // validateInlineDialects reports that field in this run, so when the load
+  // holds a 0.3.0 model they wait for localChecks' first warning, or for the
+  // checks to stop.
+  const missingText = scope.missingText ?? missingTextRecord();
+  let held: string[] = [];
+  const flush = () => {
+    for (const w of filterReportedInlineNoTextWarnings(
+             held, missingText.inline)) {
+      warn(w);
+    }
+    held = [];
+  };
+  const stop = (errors: LocalCheckError[]) => {
+    flush();
+    return {errors};
+  };
+  const fail = (...errors: string[]) => stop(errors.map(error => ({error})));
 
   let selected: string[]|undefined;
   try {
@@ -1376,7 +1399,8 @@ async function checkBeforeWrites(
   const loaded = loadSemanticModels(
       docs, {bindingOptional: true, ...load, fieldTextChecked: true});
   if (loaded.error) return fail(loaded.error);
-  for (const w of loaded.warnings) warn(w);
+  held = loaded.warnings;
+  if (!loaded.models.some(m => isOssie03Version(m.model.version))) flush();
   if (selected && !loaded.models.length) {
     return fail(
         `--deployment names ${selected.map(n => `'${n}'`).join(', ')}, but ` +
@@ -1429,8 +1453,17 @@ async function checkBeforeWrites(
 
   const declaredBy = declaredProfilesReader(profileDocs);
   const checked = await localChecks(
-      {docs, loaded, models, profileDocs, declaredBy, load}, warn,
+      {
+        docs, loaded, models, profileDocs, declaredBy, load,
+        profileWarnings: scope.profileWarnings,
+        missingText,
+      },
+      w => {
+        flush();
+        warn(w);
+      },
       noDeployment ? [] : selected);
+  flush();
   if ('errors' in checked) return checked;
   // A display name or description Knowledge Catalog refuses would fail the
   // push after the entries are written, so it stops the push here.
@@ -1680,13 +1713,19 @@ async function printStore(
           loadSemanticModels(docs, {bindingOptional: true, ...load});
       // Push refuses several models, or a deployment target in no accepted
       // form, before it checks the named profiles. The runtime refuses both.
-      if (models.length > 1 ||
-          models.some(m => 'error' in resolveModelDeployments(m.model))) {
-        return true;
+      if (models.length > 1) return true;
+      const deployedByDoc = new Map<string, ResolvedDeployment[]>();
+      for (const m of models) {
+        const resolved = resolveModelDeployments(m.model);
+        if ('error' in resolved) return true;
+        deployedByDoc.set(m.document, resolved.deployments);
       }
+      // validateInlineDialects does not run here, so no profile leaves a
+      // field to its report.
       refused = namedProfileErrors(
                     docs, new Map(models.map(m => [m.document, m.model])),
-                    profileDocs, declaredProfilesReader(profileDocs), [], load)
+                    profileDocs, declaredProfilesReader(profileDocs), [], load,
+                    deployedByDoc, undefined, missingTextRecord())
                     .map(e => e.error);
       return !refused.length;
     },
@@ -1835,20 +1874,40 @@ export async function profiles(options: ProfilesOptions = {}): Promise<number> {
   const inlineHeader =
       `  profile '${DEFAULT_PROFILE}': the model document's own inline ` +
       `bindings, as authored -- nothing merged.`;
-  // `model` is the model document `document` loaded on its own. Prints the
-  // report of its own bindings when `report` is set, pruned as push prunes a
-  // deployment that uses them, then the warnings push gives about them.
+  // The warnings push gives about the own bindings of `model`, the model
+  // document `document` loaded on its own, and the fields among them that
+  // have no text their table runs, as fieldLabel names them. For a 0.3.0
+  // model, they start with its load's warnings about unique keys that
+  // restate each other, as push prints them.
+  const inlineWarnings =
+      (model: SemanticModel, document: string, named: boolean) => {
+        const warnings = [
+          ...modelUniqueKeyWarnings(model).map(w => `[${document}] ${w}`),
+          ...inlineBindingWarnings(model, document, named),
+        ];
+        const items: string[] = [];
+        if (isOssie03Version(model.version) &&
+            !profileDeployed(model.deployments, DEFAULT_PROFILE)) {
+          validateInlineDialects(model, document, load, warnings, items);
+        }
+        return {warnings, items};
+      };
+  // Prints the report of the own bindings of `model`, a model document loaded
+  // on its own, when `report` is set, pruned as push prunes a deployment that
+  // uses them, then `warnings`, the warnings inlineWarnings gives about them.
   const printInline =
-      (model: SemanticModel, document: string, named: boolean,
-       report = true) => {
+      (model: SemanticModel, warnings: string[], report = true) => {
         if (report) printProfileReport(model, DEFAULT_PROFILE);
-        for (const w of inlineBindingWarnings(model, document, named)) {
+        for (const w of warnings) {
           console.warn(`  profile '${DEFAULT_PROFILE}': warning: ${w}`);
         }
       };
 
   // The errors of a plain push's local checks, each reported under the model
-  // and profile it belongs to.
+  // and profile it belongs to, the warnings push gives about each named
+  // profile, and what push's checks report about missing text.
+  const profileWarnings: ProfileWarning[] = [];
+  const missingText = missingTextRecord();
   const checked = await checkBeforeWrites(
       {}, {
         ctx,
@@ -1858,6 +1917,8 @@ export async function profiles(options: ProfilesOptions = {}): Promise<number> {
         profileDocs,
         load,
         contextSet: metadata.file,
+        profileWarnings,
+        missingText,
       },
       true);
   const pushErrors = 'errors' in checked ? checked.errors : [];
@@ -1918,13 +1979,16 @@ export async function profiles(options: ProfilesOptions = {}): Promise<number> {
     // listed.
     const declared =
         modelProfiles.filter(p => p.name.toLowerCase() !== DEFAULT_PROFILE);
+    const inline = ownModel ?
+        inlineWarnings(ownModel, doc.name, declared.length > 0) :
+        {warnings: [], items: []};
     // 'default' is the one profile name that is always right. Reported here
     // rather than falling into the typo check below, which would call a
     // universally valid name undeclared.
     if (only === DEFAULT_PROFILE) {
       if (!ownModel) continue;
       console.log(inlineHeader);
-      printInline(ownModel, doc.name, declared.length > 0);
+      printInline(ownModel, inline.warnings);
       printRejects('    ', pushErrorsOf(doc.name, DEFAULT_PROFILE));
       continue;
     }
@@ -1951,10 +2015,38 @@ export async function profiles(options: ProfilesOptions = {}): Promise<number> {
       console.log(
           `  no binding profiles; the model document is its own inline ` +
           `'default' binding.`);
-      printInline(ownModel, doc.name, declared.length > 0);
+      printInline(ownModel, inline.warnings);
       printRejects('    ', pushErrorsOf(doc.name, DEFAULT_PROFILE));
       continue;
     }
+    const ossie03 = !!ownModel && isOssie03Version(ownModel.version);
+    // The model file's fields this report says have no text their table runs:
+    // validateInlineDialects' errors, which push gives and this report prints
+    // when a deployment uses 'default', or else its warnings, which only a
+    // full report prints, under 'default'.
+    const modelReported: ReadonlySet<string> = !ossie03 ? new Set() :
+        profileDeployed(ownModel!.deployments, DEFAULT_PROFILE) ?
+        missingText.inline.get(doc.name) ?? new Set() :
+        new Set(only ? [] : inline.items);
+    // The fields a named profile leaves to the model file's report, as push's
+    // profile checks record them. When push stopped before those checks, they
+    // run here against modelReported, only to learn that; nothing they give
+    // prints.
+    let local: MissingTextRecord|undefined;
+    const deferredOf = (name: string, pushed?: MissingTextChecked) => {
+      if (pushed) return pushed.deferred;
+      if (!local) {
+        local = {
+          inline: new Map([[doc.name, new Set(modelReported)]]),
+          profiles: [],
+        };
+        namedProfileErrors(
+            [doc], new Map([[doc.name, ownModel!]]), profileDocs, declaredBy,
+            [], load, new Map([[doc.name, ownModel!.deployments ?? []]]),
+            undefined, local);
+      }
+      return local.profiles.find(c => c.profile === name)?.deferred ?? [];
+    };
     for (const declaredProfile of available) {
       const {name} = declaredProfile;
       const res = profileForDocument(doc, available, name, load);
@@ -1981,10 +2073,54 @@ export async function profiles(options: ProfilesOptions = {}): Promise<number> {
         model = res.model;
       }
       console.log(`  profile '${name}'`);
-      // The warnings print under the profile they belong to.
+      // Push prints the warnings its checks give about a 0.3.0 profile, such
+      // as an undeployed profile's missing text, whether or not the profile
+      // has errors of its own. A 0.2.0 profile's report is as it was.
+      if (ossie03) {
+        const own = profileWarnings.filter(
+            w => w.document === doc.name && w.profile === name);
+        for (const w of new Set(own.map(w => w.warning))) {
+          console.warn(`  profile '${name}': warning: ${w}`);
+        }
+      }
+      // The warnings print under the profile they belong to. For a 0.3.0
+      // model, the load's warning that a field or metric has no text its table
+      // runs is left out when this report prints the message that reports the
+      // item: the profile's own warning above, or the model file's for a field
+      // the profile binds as the model file does.
+      const pushed = missingText.profiles.find(
+          c => c.document === doc.name && c.profile === name);
+      const reported = (w: string) => {
+        const item = noTextItem(w);
+        return ossie03 && item !== undefined &&
+            (!!pushed?.items.includes(item) ||
+             (modelReported.has(item) &&
+              deferredOf(name, pushed).includes(item)));
+      };
+      // Push prints a warning of the model file's load once, and leaves out a
+      // profile's warning equal to it (see appliedProfileWarnings). So for a
+      // 0.3.0 model, a profile's warning that the full report prints under
+      // 'default', such as the model file's restated unique keys, is left
+      // out here.
+      const printedUnderDefault = (w: string) =>
+          ossie03 && !only && inline.warnings.includes(w);
       if (published?.kind === 'file') {
         for (const w of published.warnings) {
+          if (reported(w) || printedUnderDefault(w)) continue;
           console.warn(`  profile '${name}': warning: ${w}`);
+        }
+      } else if (ossie03 && errors.length) {
+        // Push prints none of the load's warnings for a profile with an error
+        // of its own, and reports a field the profile binds as the model file
+        // does in the model file's message. A report that does not print that
+        // message, one narrowed to the profile, prints the model file's load
+        // warning about the field here, as it would for the profile.
+        for (const w of alone.warnings) {
+          const item = noTextItem(w);
+          if (item !== undefined && !modelReported.has(item) &&
+              deferredOf(name, pushed).includes(item)) {
+            console.warn(`  profile '${name}': warning: ${w}`);
+          }
         }
       }
       if (model) {
@@ -2006,7 +2142,7 @@ export async function profiles(options: ProfilesOptions = {}): Promise<number> {
     if (!only && ownModel) {
       const errors = pushErrorsOf(doc.name, DEFAULT_PROFILE);
       if (errors.length) console.log(inlineHeader);
-      printInline(ownModel, doc.name, declared.length > 0, errors.length > 0);
+      printInline(ownModel, inline.warnings, errors.length > 0);
       printRejects('    ', errors);
     }
   }

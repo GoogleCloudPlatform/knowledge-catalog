@@ -17,6 +17,14 @@
 // in its length, apart from the parentheses of POSITION. The parser can read
 // those again for each IN that stands in them outside other parentheses and
 // CASE.
+//
+// Under the 0.3 flag, KCMD_OSSIE_0_3, the parser reads Apache Ossie 0.3.0's
+// `sql`, where one rule of the spec differs from the grammar: a name without
+// quotes follows ANSI SQL naming, so it may hold letters outside ASCII (see
+// regularNameEnd). Everything else reads as the grammar reads it, with or
+// without the flag.
+
+import {ossie03Enabled} from './ir';
 
 /** Where a part of a text is written, in code units, end exclusive. */
 export interface OssieSpan {
@@ -197,11 +205,13 @@ export interface OssieComment extends OssieSpan {
  * Where a text stops reading as an expression: the offset in code units, and
  * a message with the line and column from 1, what the grammar expects there
  * and what the text holds there, as `line 1, column 5: expected ')', found
- * the end of the text`.
+ * the end of the text`. `deep` is set when the text nests deeper than the
+ * parser reads (see MAX_DEPTH).
  */
 export interface OssieSyntaxError {
   readonly offset: number;
   readonly message: string;
+  readonly deep?: true;
 }
 
 /**
@@ -250,9 +260,12 @@ const THE_END = 'the end of the text';
 /**
  * The tokens of `text`, an OSSIE_SQL_2026 text, without its spaces, and its
  * comments, each in text order, or where a character starts no token. A block
- * comment with no end is a `/` and a `*`, as the grammar reads it.
+ * comment with no end is a `/` and a `*`, as the grammar reads it. With
+ * `unicodeNames`, which the 0.3 flag sets, a regular name follows ANSI SQL
+ * naming (see regularNameEnd), and a keyword is still a word of ASCII letters
+ * in any ASCII letter case.
  */
-export function tokenizeOssie(text: string):
+export function tokenizeOssie(text: string, unicodeNames = ossie03Enabled()):
     {tokens: OssieToken[]; comments: OssieComment[]}|{error: OssieSyntaxError} {
   const tokens: OssieToken[] = [];
   const comments: OssieComment[] = [];
@@ -320,9 +333,14 @@ export function tokenizeOssie(text: string):
       }
       push('number', i, end);
       i = end;
-    } else if (regularNameEnd(text, i) > i) {
-      const end = regularNameEnd(text, i);
-      const upper = text.slice(i, end).toUpperCase();
+    } else if (regularNameEnd(text, i, unicodeNames) > i) {
+      const end = regularNameEnd(text, i, unicodeNames);
+      const word = text.slice(i, end);
+      // A word with a letter outside ASCII is never a keyword, also when its
+      // upper case is one.
+      const upper = unicodeNames && /[^\x00-\x7f]/.test(word) ?
+          '' :
+          word.toUpperCase();
       if (KEYWORDS.has(upper)) push('keyword', i, end, upper);
       else push('name', i, end);
       i = end;
@@ -334,7 +352,11 @@ export function tokenizeOssie(text: string):
       push('symbol', i, i + 1);
       i++;
     } else {
-      return {error: syntaxError(text, i, 'a token', `'${c}'`)};
+      // With unicodeNames, the message shows the whole code point at `i`, so
+      // an emoji prints as itself.
+      const shown =
+          unicodeNames ? String.fromCodePoint(text.codePointAt(i)!) : c;
+      return {error: syntaxError(text, i, 'a token', `'${shown}'`)};
     }
   }
   return {tokens, comments};
@@ -343,14 +365,32 @@ export function tokenizeOssie(text: string):
 /**
  * The end of the regular identifier, [A-Za-z_][A-Za-z0-9_$]*, that starts at
  * offset `start` of `text`, or `start` when none starts there. Ossie reads
- * such a name without quotes, in any letter case.
+ * such a name without quotes, in any letter case. With `unicode`, the name
+ * follows ANSI SQL naming, as Apache Ossie 0.3.0's spec says names do
+ * (expression_language.md, "Namespacing and Identifier Resolution"): it
+ * starts with a Unicode letter or `_`, and goes on with letters, digits,
+ * combining marks, connector punctuation or the grammar's `$`.
  */
-function regularNameEnd(text: string, start: number): number {
+function regularNameEnd(text: string, start: number, unicode = false): number {
+  if (unicode) {
+    const at = (i: number) =>
+        i < text.length ? String.fromCodePoint(text.codePointAt(i)!) : '';
+    if (!NAME_START.test(at(start))) return start;
+    let end = start + at(start).length;
+    while (NAME_PART.test(at(end))) end += at(end).length;
+    return end;
+  }
   if (!/[A-Za-z_]/.test(text[start] ?? '')) return start;
   let end = start + 1;
   while (/[A-Za-z0-9_$]/.test(text[end] ?? '')) end++;
   return end;
 }
+
+// The characters that start a regular name under ANSI SQL naming, and those
+// that go on with it (see regularNameEnd).
+const NAME_START = /^[\p{Lu}\p{Ll}\p{Lt}\p{Lm}\p{Lo}\p{Nl}_]$/u;
+const NAME_PART =
+    /^[\p{Lu}\p{Ll}\p{Lt}\p{Lm}\p{Lo}\p{Nl}\p{Nd}\p{Mn}\p{Mc}\p{Pc}$]$/u;
 
 /** Token `t`, a name, a quoted name or a keyword, as a name a text writes. */
 function ossieIdentifier(t: OssieToken): OssieIdentifier {
@@ -365,24 +405,30 @@ function ossieIdentifier(t: OssieToken): OssieIdentifier {
 }
 
 // The most trees PARSES keeps, so a long import reads each text once without
-// holding every tree.
+// holding every tree. PARSES_UNICODE keeps the trees read with unicodeNames,
+// so a process that sets the 0.3 flag and clears it again, as tests do, reads
+// each text in the mode it asks for.
 const MAX_CACHED_PARSES = 65536;
 const PARSES = new Map<string, {tree: OssieNode}|{error: OssieSyntaxError}>();
+const PARSES_UNICODE =
+    new Map<string, {tree: OssieNode}|{error: OssieSyntaxError}>();
 
 /**
  * The tree of `text`, an OSSIE_SQL_2026 text, when the grammar reads all of
  * it as one expression, or else where it stops and what it expects there. A
- * text that holds no token is no expression.
+ * text that holds no token is no expression. `unicodeNames` is as
+ * tokenizeOssie takes it.
  */
-export function parseOssie(text: string):
+export function parseOssie(text: string, unicodeNames = ossie03Enabled()):
     {tree: OssieNode}|{error: OssieSyntaxError} {
-  const cached = PARSES.get(text);
+  const cache = unicodeNames ? PARSES_UNICODE : PARSES;
+  const cached = cache.get(text);
   if (cached) return cached;
-  const tokens = tokenizeOssie(text);
+  const tokens = tokenizeOssie(text, unicodeNames);
   const parsed = 'error' in tokens ? tokens :
                                      new OssieParser(text, tokens.tokens).parse();
-  if (PARSES.size >= MAX_CACHED_PARSES) PARSES.clear();
-  PARSES.set(text, parsed);
+  if (cache.size >= MAX_CACHED_PARSES) cache.clear();
+  cache.set(text, parsed);
   return parsed;
 }
 
@@ -552,7 +598,10 @@ function syntaxError(
 // The error for a text whose tree nests more than MAX_DEPTH levels deep, at
 // `offset`, where it gets that deep.
 function deepError(text: string, offset: number): OssieSyntaxError {
-  return syntaxError(text, offset, `at most ${MAX_DEPTH} levels of nesting`, 'a deeper expression');
+  return {
+    ...syntaxError(text, offset, `at most ${MAX_DEPTH} levels of nesting`, 'a deeper expression'),
+    deep: true,
+  };
 }
 
 // Thrown where the reading stops. The parser has recorded why.
