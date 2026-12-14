@@ -231,6 +231,8 @@ describe('0.3.0 expressions (sql and nonportable_dialects)', () => {
       [{nonportable_dialects: [{dialect: 'BIGQUERY', expression: 'o_id'}, {dialect: 'BIGQUERY', expression: 'o_id'}]}, "Duplicate dialect 'BIGQUERY'"],
       [{sql: ''}, 'is blank'], [{sql: '   '}, 'is blank'], [{sql: '-- comment only'}, 'is only a comment'],
       [bq('`ORDERS`.'), "is only the qualifier 'orders.'"],
+      [{sql: 'orders.'}, "'sql' of 'expression' is only the qualifier 'orders.'"],
+      [{sql: '"ORDERS".'}, "'sql' of 'expression' is only the qualifier 'orders.'"],
     ] as Array<[unknown, string]>) expect(() => loadModels(fieldWith(expr))).toThrow(expected);
     const oracle = () => loadModels(fieldWith({nonportable_dialects: [{dialect: 'ORACLE', expression: 'o_id'}]}));
     expect(oracle).toThrow(new RegExp(ALLOWED_DIALECTS_0_3.join('.*')));
@@ -260,6 +262,7 @@ describe('0.3.0 expressions (sql and nonportable_dialects)', () => {
       [() => loadModels(googleDoc({metrics: [{name: 'blank', expression: {sql: '   '}}]})), 'is blank'],
       [() => loadProfileFile(`name: prod\nentities:\n  - {name: orders, source: ${BQ_TABLE}, fields: [{name: f, expression: 42}]}\n`, 'prod'), "must be a mapping with 'sql', 'nonportable_dialects', or both"],
       [() => loadProfileFile(`name: prod\nentities:\n  - {name: orders, source: ${BQ_TABLE}, fields: [{name: f, expression: {}}]}\n`, 'prod'), "must set 'sql', 'nonportable_dialects', or both"],
+      [() => loadProfileFile(`name: prod\nentities:\n  - {name: orders, source: ${BQ_TABLE}, fields: [{name: f, expression: {sql: '"ORDERS".'}}]}\n`, 'prod'), "'sql' of 'expression' is only the qualifier 'orders.'"],
     ] as Array<[() => unknown, string]>) expect(fn).toThrow(msg);
   });
 
@@ -329,6 +332,20 @@ describe('0.3.0 expressions (sql and nonportable_dialects)', () => {
         {name: 'Child', extends: ['Base'], fields: [{name: 'id', expression: bq('o_id')}]},
       ], metrics: [],
     }), {bindingOptional: true})).toThrow(/Child/);
+    // A qualifier-only sql is refused where it is declared, and where inheritance leaves only the child's qualifier.
+    for (const [sql, expected] of [
+      ['"BASE".', "field 'Base.bad': 'sql' of 'expression' is only the qualifier 'Base.'"],
+      ['"BASE"."CHILD".', "entity 'Child' inherits field 'bad': read on 'Child', 'sql' of 'expression' is only the qualifier 'Child.'"],
+    ]) {
+      expect(() => loadModels(googleDoc({
+        entities: [
+          {name: 'Base', fields: [{name: 'bad', expression: {sql}}]},
+          {name: 'Child', extends: ['Base'], fields: [{name: 'id', expression: bq('o_id')}]},
+        ], metrics: [],
+      }), {bindingOptional: true})).toThrow(expected);
+    }
+    const inhProf = loadProfileFile(`name: prod\nentities:\n  - {name: Base, source: ${BQ_TABLE}, primary_key: [id], fields: [{name: a, expression: {sql: '"BASE"."CHILD".'}}]}\n  - {name: Child, source: ${BQ_TABLE}, primary_key: [id]}\n`, 'prod');
+    expect(() => applyProfile(inh, inhProf)).toThrow("entity 'Child' inherits field 'a': read on 'Child', 'sql' of 'expression' is only the qualifier 'Child.'");
 
     // BigQuery DDL and placementProblems match backticked 0.3.0 identifiers in any ASCII case.
     const bqModel = loadModels(googleDoc({

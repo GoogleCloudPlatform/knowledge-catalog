@@ -461,9 +461,10 @@ function noSqlProblem(
   if (ossie03 && e.dialects !== undefined) return undefined;
   const problems: string[] = [];
   if (ossie03 && e.sql !== undefined) {
-    // `sql` is OSSIE_SQL_2026 (# starts no comment) and no generator strips an
-    // entity qualifier from it, so `entity` is omitted.
-    const reason = noSqlReason(e.sql, OSSIE_SQL);
+    // `sql` is OSSIE_SQL_2026 (# starts no comment). Inheritance strips an
+    // ancestor's qualifier from it, a quoted one matched in upper case, so
+    // text that is only the entity's qualifier holds no SQL.
+    const reason = noSqlReason(e.sql, OSSIE_SQL, entity, 'upper');
     if (reason) problems.push(`'sql' of 'expression' ${reason}`);
   }
   const quotedMatch: QuotedMatch = ossie03 ? 'anyCase' : 'exact';
