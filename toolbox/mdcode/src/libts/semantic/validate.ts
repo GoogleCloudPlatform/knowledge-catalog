@@ -28,7 +28,7 @@ import {bindScalar, followedBy, storeCodeFor, storeMessage} from './parameters';
 import {DeclaredConcept, declaredConceptFields, declaredFieldNames, EntityFieldNames, InheritanceError, resolveInheritance} from './resolve_inheritance';
 import {appliedProfileWarnings, applyProfile, AvailabilityReport, columnBinding, DeclaredProfiles, DEFAULT_PROFILE, DialectLoad, importHint, inheritanceErrorOf, loadProfileFile, LocalCheckError, namedProfileErrors, ProfileFiles, pruneUnavailable, reservedProfileNameError, resolvedEntities, sourcesDialect, transpileAdvice, TranspileOutcomes, undeclaredProfileError} from './resolve_profiles';
 import {generateSpannerPropertyGraph} from './spanner';
-import {columnsForSource, isColumnName, measureAggregates, measureEntities, projectlessFunction, standInQualified, unusedName} from './sql_expr_utils';
+import {columnsForSource, entryQuotedMatch, isColumnName, measureAggregates, measureEntities, projectlessFunction, standInQualified, unusedName} from './sql_expr_utils';
 import {boundParameter, hashStartsComment, leadingDmlVerb, referencedParameters, SQL_CODE_DIALECTS} from './sql_identifiers';
 import {YAML_OPTIONS} from './yaml_options';
 import {movedOffset} from './yaml_update';
@@ -121,7 +121,7 @@ function nameAndDescriptionErrors(
   const at = `model '${model.name}' (${document})`;
   const errors: string[] = [];
   const check = (kind: NameKind, name: string) => {
-    const problem = nameProblem(kind, name);
+    const problem = nameProblem(kind, name, model.version);
     if (problem) errors.push(`${at}: ${problem}`);
   };
   const tooLong = (what: string, description: string|undefined) => {
@@ -343,14 +343,16 @@ function bigQueryMeasure(model: SemanticModel, metric: Metric):
     ReturnType<typeof measureAggregates>|undefined {
   const text = expressionForDialect(metric, 'BIGQUERY');
   if (text === undefined) return undefined;
+  const quotedMatch = entryQuotedMatch(model.version, 'BIGQUERY');
   const placed = measureEntities(
-      text, (model.entities ?? []).map(e => e.name), metric.entity);
+      text, (model.entities ?? []).map(e => e.name), metric.entity,
+      quotedMatch);
   if (placed.length !== 1 ||
       !graphNodeEntities(model).some(e => e.name === placed[0])) {
     return undefined;
   }
   // Read as the generator reads it (see bigquery.ts placeMetric).
-  const {text: written} = standInQualified(text, placed[0]);
+  const {text: written} = standInQualified(text, placed[0], quotedMatch);
   if (!columnsForSource(written, 'BIGQUERY')) return undefined;
   return measureAggregates(written, 'BIGQUERY');
 }

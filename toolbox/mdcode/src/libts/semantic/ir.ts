@@ -17,6 +17,26 @@ export type Flavor = 'ossie'|'google';
  */
 export const OSSIE_0_3_VERSION = '0.3.0.dev0';
 
+// Whether the 0.3 flag is on when KCMD_OSSIE_0_3 is neither '0' nor '1'.
+const OSSIE_0_3_DEFAULT = false;
+
+/**
+ * Whether the 0.3 flag is on. With it on, kcmd reads and writes the Apache
+ * Ossie 0.3.0 versions in place of the 0.2.0.dev0 ones. KCMD_OSSIE_0_3 set to
+ * '1' turns it on and set to '0' turns it off. Any other value, or none, gives
+ * OSSIE_0_3_DEFAULT. Read at each call.
+ */
+export function ossie03Enabled(): boolean {
+  const value = process.env.KCMD_OSSIE_0_3;
+  return value === '1' || value !== '0' && OSSIE_0_3_DEFAULT;
+}
+
+/** Whether `version` is one of the Apache Ossie 0.3.0 versions. */
+export function isOssie03Version(version: string|undefined): boolean {
+  return version === OSSIE_0_3_VERSION ||
+      version === `${OSSIE_0_3_VERSION}/google`;
+}
+
 /**
  * AI-first annotations, from the open format's `ai_context`.
  *
@@ -196,6 +216,13 @@ export type SqlDialect = (typeof ALLOWED_DIALECTS)[number];
 // The dialect Apache Ossie 0.3.0.dev0 writes its `sql` texts in.
 export const OSSIE_SQL: SqlDialect = 'OSSIE_SQL_2026';
 
+// Closed dialect list for 0.3.0 `nonportable_dialects`, without OSSIE_SQL_2026
+// (portable OSSIE_SQL_2026 text goes in top-level `sql`).
+export const ALLOWED_DIALECTS_0_3 = [
+  'ANSI_SQL', 'BIGQUERY', 'SPANNER', 'MYSQL',
+  'POSTGRES', 'ALLOYDB', 'SQLSERVER', 'SNOWFLAKE', 'DATABRICKS',
+] as const;
+
 export interface DialectExpression {
   dialect: SqlDialect;
   expression: string;
@@ -221,6 +248,7 @@ export interface DialectExpression {
  */
 export interface Field {
   name: string;
+  sql?: string;                    // portable OSSIE_SQL_2026 text (0.3.0)
   expression?: string;             // the BIGQUERY text, else the ANSI_SQL one
   importedExpression?: string;     // original vendor SQL, verbatim
   importedDialect?: string;        // dialect of `importedExpression` (e.g. 'SNOWFLAKE')
@@ -336,7 +364,7 @@ export function fieldBinding(
 // every property a field has; the check below fails to compile if a property
 // is added to Field without being placed in one list or the other.
 export const FIELD_BINDING_KEYS = [
-  'expression', 'dialects', 'stringForm', 'importedExpression',
+  'sql', 'expression', 'dialects', 'stringForm', 'importedExpression',
   'importedDialect',
 ] as const satisfies ReadonlyArray<keyof Field>;
 export const FIELD_DEFINITION_KEYS = [
@@ -360,8 +388,31 @@ void everyFieldKeyListed;
  * one engine's graph.
  */
 export function isFieldBound(
-    field: Pick<Field, 'expression'|'importedExpression'|'dialects'>): boolean {
-  return fieldBinding(field) !== undefined || (field.dialects?.length ?? 0) > 0;
+    field: Pick<Field, 'sql'|'expression'|'importedExpression'|'dialects'>):
+    boolean {
+  return field.sql !== undefined || fieldBinding(field) !== undefined ||
+      (field.dialects?.length ?? 0) > 0;
+}
+
+/**
+ * Whether two field bindings carry the same `sql`, picked texts, `stringForm`
+ * and dialect entries in order.
+ */
+export function sameBinding(
+    a: Pick<Field, (typeof FIELD_BINDING_KEYS)[number]>,
+    b: Pick<Field, (typeof FIELD_BINDING_KEYS)[number]>): boolean {
+  if (a.sql !== b.sql || a.expression !== b.expression ||
+      a.importedExpression !== b.importedExpression ||
+      a.importedDialect !== b.importedDialect ||
+      Boolean(a.stringForm) !== Boolean(b.stringForm)) {
+    return false;
+  }
+  const da = a.dialects ?? [];
+  const db = b.dialects ?? [];
+  return da.length === db.length &&
+      da.every(
+          (d, i) => d.dialect === db[i].dialect &&
+              d.expression === db[i].expression);
 }
 
 /**
@@ -501,6 +552,7 @@ export interface Association {
  */
 export interface Metric {
   name: string;
+  sql?: string;                 // portable OSSIE_SQL_2026 text (0.3.0)
   expression?: string;          // target/canonical aggregate; may reference
                                 // entity-qualified fields
   importedExpression?: string;  // original vendor SQL, verbatim
@@ -908,7 +960,7 @@ export interface ProfileEntityBinding {
   uniqueKeys?: string[][];
   fields?: Array<Pick<
       Field,
-      'name'|'expression'|'dialects'|'stringForm'|'importedExpression'|
+      'name'|'sql'|'expression'|'dialects'|'stringForm'|'importedExpression'|
       'importedDialect'>>;
   fieldsExclude?: string[]; // fields this profile deliberately leaves unbound
 }
