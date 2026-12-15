@@ -719,8 +719,29 @@ describe('0.3.0 deployment-scoped missing-text checks', () => {
        `metric 'm': 'sql' calls PERCENTILE_CONT with WITHIN GROUP over a window with ORDER BY, which an aggregate with WITHIN GROUP does not take; write its window without ORDER BY or a frame, as PERCENTILE_CONT(0.5) WITHIN GROUP (ORDER BY Customer.x) OVER ()`],
       [metric, 'PERCENTILE_DISC(0.5) WITHIN GROUP (ORDER BY Customer.x) OVER (ROWS UNBOUNDED PRECEDING)',
        `metric 'm': 'sql' calls PERCENTILE_DISC with WITHIN GROUP over a window with a frame, which an aggregate with WITHIN GROUP does not take; write its window without ORDER BY or a frame, as PERCENTILE_DISC(0.5) WITHIN GROUP (ORDER BY Customer.x) OVER ()`],
-      [metric, 'STDDEV(DISTINCT Customer.x)',
-       `metric 'm': ${notInOssie('calls STDDEV with DISTINCT; OSSIE_SQL_2026 writes STDDEV(expr)')}`],
+      ...['STDDEV', 'STDDEV_POP', 'STDDEV_SAMP', 'VARIANCE', 'VAR_POP', 'VAR_SAMP'].map(
+          (fn): [(sql: string) => Record<string, string>, string, string] => [
+            metric, `${fn}(DISTINCT Customer.x)`,
+            `metric 'm': ${notInOssie(`calls ${fn} with DISTINCT; OSSIE_SQL_2026 writes ${fn}(expr)`)}`,
+          ]),
+      [metric, 'MIN(DISTINCT Customer.x) OVER (ORDER BY Customer.key)',
+       `metric 'm': 'sql' calls MIN with DISTINCT over a window with ORDER BY, which an aggregate with DISTINCT does not take; write its window without ORDER BY or a frame, as MIN(DISTINCT Customer.x) OVER ()`],
+      [metric, 'MAX(DISTINCT Customer.x) OVER (PARTITION BY Customer.key ROWS UNBOUNDED PRECEDING)',
+       `metric 'm': 'sql' calls MAX with DISTINCT over a window with a frame, which an aggregate with DISTINCT does not take; write its window without ORDER BY or a frame, as MAX(DISTINCT Customer.x) OVER (PARTITION BY Customer.key)`],
+      [metric, 'MEDIAN(SUM(Customer.x)) OVER ()',
+       `metric 'm': 'sql' calls SUM inside MEDIAN, and MEDIAN cannot hold another aggregate; aggregate once, such as SUM(Customer.x)`],
+      [metric, 'APPROX_PERCENTILE(SUM(Customer.x), 0.5) OVER ()',
+       `metric 'm': 'sql' calls SUM inside APPROX_PERCENTILE, and APPROX_PERCENTILE cannot hold another aggregate; aggregate once, such as SUM(Customer.x)`],
+      [metric, 'PERCENTILE_CONT(0.5) WITHIN GROUP (ORDER BY SUM(Customer.x)) OVER ()',
+       `metric 'm': 'sql' calls SUM inside PERCENTILE_CONT, and an aggregate with WITHIN GROUP cannot hold another aggregate; aggregate once, such as SUM(Customer.x)`],
+      [metric, 'SUM(AGG(Customer.m) OVER ())',
+       `metric 'm': 'sql' calls AGG with OVER inside SUM, and an aggregate cannot hold a window function; write the window function outside the aggregate, such as AGG(Customer.m) OVER ()`],
+      [field, 'CAST(c_x AS TIME(03))',
+       `field 'Customer.x': ${notInOssie('casts to TIME(03), whose precision 3 is not 0, which SQL:2003 Core takes for TIME')}`],
+      [field, 'SUM(c_x) OVER (ORDER BY c_d RANGE BETWEEN c_n PRECEDING AND 1.0000000000000001 PRECEDING)',
+       `field 'Customer.x': 'sql' writes the window frame RANGE BETWEEN c_n PRECEDING AND 1.0000000000000001 PRECEDING, whose offset c_n is not an unsigned number literal; write an unsigned number literal, such as RANGE BETWEEN 1.0000000000000001 PRECEDING AND 1 PRECEDING`],
+      [field, 'DATE_TRUNC(1 /* c */ + 2, c_d)',
+       `field 'Customer.x': ${notInOssie('gives DATE_TRUNC the date part 1 + 2, which is not an OSSIE_SQL_2026 date part for DATE_TRUNC')}`],
       [metric, 'SUM(Customer.x) OVER (PARTITION BY AGG(LAG(Customer.x) OVER (ORDER BY Customer.key)))',
        `metric 'm': 'sql' calls LAG with OVER inside the window of SUM, and a window cannot hold a window function; write the window function outside the window, such as LAG(Customer.x) OVER (ORDER BY Customer.key)`],
       [metric, 'SUM(Customer.x) OVER (PARTITION BY AGG(Customer.x) OVER (ORDER BY Customer.key))',
@@ -835,6 +856,64 @@ describe('0.3.0 deployment-scoped missing-text checks', () => {
         scope);
     expect(pullProf).toEqual({error: `profile 'prod': entity 'Customer': field 'x': ${TIME3}`});
 
+    // Non-CAST refusals across profile-file, GOOGLE-block, inherited-field, and catalogForm (pull) paths.
+    for (const [sql, problem] of [
+      ['COALESCE(c_x, "")',
+       `'sql' writes the empty quoted name "", which SQL:2003 does not take; write at least one character between the quotes`],
+      ['1 "a\u202Eb"',
+       notOssie(`line 1, column 3: expected an operator or the end of the text, found '"a<U+202E>b"'`)],
+      ['SUM(SUM(c_x) OVER ()) OVER ()',
+       `'sql' calls SUM with OVER inside SUM, and an aggregate cannot hold a window function; write the window function outside the aggregate, such as SUM(c_x) OVER ()`],
+    ] as Array<[string, string]>) {
+      const expr = `{sql: ${JSON.stringify(sql)}}`;
+      writeScope(dir, {noModel: true, files: {
+        'commerce.yaml': modelYaml(`{${BQ_X}}`),
+        'commerce.profile.prod.yaml': profileYaml(expr),
+      }});
+      const pErr = `Error: [commerce.profile.prod.yaml] profile 'prod': entity 'Customer': field 'x': ${problem}`;
+      expect([sql, (await runPush({}, {validateOnly: true})).errors]).toEqual([sql, [pErr]]);
+      mock.restore();
+      expect([sql, (await runProfiles({})).errs]).toEqual([sql, ['    push rejects:', `      ${pErr.slice('Error: '.length)}`]]);
+      mock.restore();
+      const vBlock = JSON.stringify({
+        version: '0.3.0.dev0', name: 'commerce',
+        datasets: [{name: 'Customer', source: bqTable('customer'), primary_key: ['key'],
+          fields: [{name: 'key', expression: {sql: 'c_key'}}]}],
+        custom_extensions: [{vendor_name: 'GOOGLE', data: JSON.stringify({
+          profiles: [{name: 'prod', entities: [{name: 'Customer', source: bqTable('customer', 'prod'),
+            primary_key: ['key'], fields: [{name: 'key', expression: {sql}}]}]}],
+        })}],
+      });
+      const bProb = `model 'commerce': profile 'prod': entity 'Customer': field 'key': ${problem}`;
+      expect(() => googleBlockProfiles(vBlock)).toThrow(bProb);
+      writeScope(dir, {noModel: true, files: {'commerce.yaml': vBlock}});
+      expect([sql, (await runPush({}, {validateOnly: true})).errors]).toEqual([sql, [`${MODEL_LOAD} ${bProb}`]]);
+      mock.restore();
+      const bp = await runProfiles({});
+      expect([sql, bp.code, bp.errs]).toEqual([sql, 1, [`${MODEL_LOAD} ${bProb}`]]);
+      mock.restore();
+      for (const [yaml, who] of [
+        [inheritModel(expr), "field 'Base.score'"],
+        [inheritModel('', expr), "field 'Vip.score'"],
+      ]) {
+        expect(() => loadModels(yaml)).toThrow(`${who}: ${problem}`);
+        writeScope(dir, {noModel: true, files: {'commerce.yaml': yaml}});
+        expect([sql, who, (await runPush({}, {validateOnly: true})).errors]).toEqual([sql, who, [`${MODEL_LOAD} ${who}: ${problem}`]]);
+        mock.restore();
+      }
+      const badProf = inheritProfile(expr);
+      const inhErr = `profile 'prod': entity 'Vip': field 'score': ${problem}`;
+      expect(() => loadProfileFile(badProf, 'prod')).toThrow(inhErr);
+      expect(applyProfileFile(loadedBase, badProf, 'prod')).toEqual({error: inhErr});
+      expect(catalogForm(
+          {name: 'commerce', text: modelYaml(expr), path: 'commerce.yaml'} as any, () => [], scope))
+          .toEqual({error: `Model document 'commerce.yaml': Semantic model load error: field 'Customer.x': ${problem}`});
+      expect(catalogForm(
+          {name: 'commerce', text: modelYaml(`{${BQ_X}}`), path: 'commerce.yaml'} as any,
+          () => [{name: 'prod', text: profileYaml(expr), fileName: 'commerce.profile.prod.yaml'}], scope))
+          .toEqual({error: `profile 'prod': entity 'Customer': field 'x': ${problem}`});
+    }
+
     // kcmd import: JSON, flow-style YAML, vanilla 0.3.0.dev0, new refusals, and unanchored metric precedence.
     const jsonIn = JSON.stringify({
       version: '0.3.0.dev0/google', name: 'commerce',
@@ -867,6 +946,7 @@ describe('0.3.0 deployment-scoped missing-text checks', () => {
     }
     for (const [label, input, flavor] of [
       ['json-ok', jsonIn.replace('TIME(3)', 'TIME(0)'), 'google'],
+      ['flow-ok', flowIn.replace('TIME(3)', 'TIME(0)'), 'google'],
       ['vanilla-ok', vanillaIn.replace('TIME(3)', 'TIME(0)'), 'ossie'],
     ] as Array<[string, string, 'google'|'ossie']>) {
       const okImp = await importSemanticModelYaml(input, {flavor, strict: true});
@@ -877,6 +957,14 @@ describe('0.3.0 deployment-scoped missing-text checks', () => {
         {flavor: 'google', strict: true});
     expect(unanchored.ok).toBe(false);
     expect(unanchored.errors[0]).toContain('reaches no declared entity');
+    const badSiblingProfile = await importSemanticModelYaml(modelYaml(`{sql: c_x, ${BQ_X}}`), {
+      flavor: 'google', strict: true, fileName: 'commerce.yaml',
+      profileFiles: [{fileName: 'commerce.profile.prod.yaml', content: profileYaml("{sql: 'CAST(c_x AS TIME(3))'}")}],
+    });
+    expect(badSiblingProfile.ok).toBe(false);
+    expect(badSiblingProfile.errors).toEqual([
+      `[commerce.profile.prod.yaml] profile 'prod': entity 'Customer': field 'x': ${TIME3}`,
+    ]);
   }, 60000);
 
   test('catalog-only push refuses a profile file whose sql casts to a type the spec does not list', async () => {

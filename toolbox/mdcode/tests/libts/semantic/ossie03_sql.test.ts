@@ -13,7 +13,7 @@ import {ossieNodes, parseOssie, tokenizeOssie} from '../../../src/libts/semantic
 import * as ossieParser from '../../../src/libts/semantic/ossie_parser';
 import {ossieToBigQuery} from '../../../src/libts/semantic/ossie_translate';
 import {applyProfile, loadProfileFile, validateProfileCompleteness} from '../../../src/libts/semantic/resolve_profiles';
-import {changesInWords, loadSqlEngine, validateOssieSql, windowFunctionsWithoutRule} from '../../../src/libts/semantic/sql_parser';
+import {changesInWords, holdsOssieSqlError, loadSqlEngine, validateOssieSql, windowFunctionsWithoutRule} from '../../../src/libts/semantic/sql_parser';
 import {pinOssie03, withOssie03} from '../ossie03';
 
 pinOssie03('1');
@@ -185,6 +185,10 @@ describe('0.3.0 sql names follow the grammar', () => {
     expect(() => loadModels(modelWith([], [{name: 'm', expression: {sql: 'COUNT(orders."")'}}])))
         .toThrow(`metric 'm': ${EMPTY}`);
     expect(validateOssieSql('COALESCE(o_x, "y")', {isField: true})).toMatchObject({ok: true});
+    expect(validateOssieSql('""""', {isField: true})).toMatchObject({ok: true});
+    expect(parseOssie('""""')).toMatchObject({
+      tree: {kind: 'reference', parts: [{name: '"', quoted: true}]},
+    });
   });
 
   test('flag off: refuses a name outside ASCII with the message it gives with the flag on, as before', () => {
@@ -726,6 +730,10 @@ describe('0.3.0 sql takes the CAST type parameters SQL:2003 takes', () => {
            'takes for TIME')],
       ['TRY_CAST(x AS TIME(03))', notInOssie('casts to TIME(03), whose precision 3 is not 0, which SQL:2003 ' +
            'Core takes for TIME')],
+      ['CAST(x AS TIMESTAMP(03))', notInOssie('casts to TIMESTAMP(03), whose precision 3 is not 0 or 6, which ' +
+           'SQL:2003 Core takes for TIMESTAMP')],
+      ['TRY_CAST(x AS TIMESTAMP(03))', notInOssie('casts to TIMESTAMP(03), whose precision 3 is not 0 or 6, ' +
+           'which SQL:2003 Core takes for TIMESTAMP')],
     ]) {
       expect([sql, validateOssieSql(sql, {isField: true})]).toEqual([sql, {error}]);
     }
@@ -794,7 +802,8 @@ describe('0.3.0 sql syntax errors show an invisible character by its code point'
   test('formats unexpected parser tokens with shownPoint and slices by code points', () => {
     const unexpected = (found: string) =>
         notOssie(`line 1, column 3: expected an operator or the end of the text, found ${found}`);
-    // 41-code-point quoted tokens with a non-BMP emoji at code point index 36 (kept whole) and 37 (dropped).
+    // 40- and 41-code-point quoted tokens with a non-BMP emoji (41 UTF-16 code units at the 40 boundary).
+    const exact40Emoji = `"${'a'.repeat(34)}\u{1F600}bcd"`;
     const keepEmoji = `"${'a'.repeat(35)}\u{1F600}bcd"`;
     const dropEmoji = `"${'a'.repeat(36)}\u{1F600}cd"`;
     for (const [sql, found] of [
@@ -804,7 +813,13 @@ describe('0.3.0 sql syntax errors show an invisible character by its code point'
       ['1 "a\u2028b"', `'"a<U+2028>b"'`],
       ["1 'a\u202Eb'", `''a<U+202E>b''`],
       ['1 "\u0301"', `'"<U+0301>"'`],
+      ['1 "a\nb"', `'"a<U+000A>b"'`],
+      ['1 "a\rb"', `'"a<U+000D>b"'`],
+      ['1 "a\tb"', `'"a<U+0009>b"'`],
+      ['1 "a\u0000b"', `'"a<U+0000>b"'`],
+      ['1 "a\u{E0001}b"', `'"a<U+E0001>b"'`],
       ['1 "a b"', `'"a b"'`],
+      [`1 ${exact40Emoji}`, `'${exact40Emoji}'`],
       [`1 ${keepEmoji}`, `'"${'a'.repeat(35)}\u{1F600}...'`],
       [`1 ${dropEmoji}`, `'"${'a'.repeat(36)}...'`],
     ]) {
@@ -819,6 +834,12 @@ describe('0.3.0 sql syntax errors show an invisible character by its code point'
         ['1 "a\u2028b"', `'"a\u2028b"'`],
         ["1 'a\u202Eb'", `''a\u202Eb''`],
         ['1 "\u0301"', `'"\u0301"'`],
+        ['1 "a\nb"', `'"a\nb"'`],
+        ['1 "a\rb"', `'"a\rb"'`],
+        ['1 "a\tb"', `'"a\tb"'`],
+        ['1 "a\u0000b"', `'"a\u0000b"'`],
+        ['1 "a\u{E0001}b"', `'"a\u{E0001}b"'`],
+        [`1 ${exact40Emoji}`, `'${exact40Emoji.slice(0, 37)}...'`],
         [`1 ${keepEmoji}`, `'${keepEmoji.slice(0, 37)}...'`],
       ]) {
         expect([sql, parseOssie(sql)]).toEqual([sql, {
@@ -942,6 +963,17 @@ describe('0.3.0 sql windows take what SQL:2003 and SQL:2011 give their function'
            'literal of scale 0; write one, such as LAG(x, 1) OVER (ORDER BY d)'],
       ['DATE_TRUNC(1 /* c */ + 2, d)', notInOssie('gives DATE_TRUNC the date part 1 + 2, which is not an ' +
            'OSSIE_SQL_2026 date part for DATE_TRUNC')],
+      ['DATE_PART(1 /* c */ + 2, d)', notInOssie('gives DATE_PART the date part 1 + 2, which is not an ' +
+           'OSSIE_SQL_2026 date part for DATE_PART')],
+      ['DATEADD(1 /* c */ + 2, 1, d)', notInOssie('gives DATEADD the date part 1 + 2, which is not an ' +
+           'OSSIE_SQL_2026 date part for DATEADD')],
+      ['DATEDIFF(1 /* c */ + 2, a, b)', notInOssie('gives DATEDIFF the date part 1 + 2, which is not an ' +
+           'OSSIE_SQL_2026 date part for DATEDIFF')],
+      ['CAST(x AS DECIMAL(5 -- c\r, 10))', SCALE],
+      ['DATE_TRUNC(1 -- c\r+ 2, d)', notInOssie('gives DATE_TRUNC the date part 1 + 2, which is not an ' +
+           'OSSIE_SQL_2026 date part for DATE_TRUNC')],
+      ['CAST(x AS INT(/* c */ 1))', notInOssie('casts to INT(1), which is not an OSSIE_SQL_2026 type; ' +
+           'INT takes no parameters')],
     ]) {
       expect([sql, validateOssieSql(sql, {isField: true})]).toEqual([sql, {error}]);
     }
@@ -1130,7 +1162,8 @@ describe('0.3.0 sql windows take what SQL:2003 and SQL:2011 give their function'
     for (const sql of [
       'NTILE(4) OVER (ORDER BY d)', 'NTH_VALUE(x, 1) OVER (ORDER BY d)', 'LAG(x) OVER (ORDER BY d)',
       'LAG(x, 0) OVER (ORDER BY d)', 'LEAD(x, 2, o_default) OVER (ORDER BY d)',
-      'NTILE(+4) OVER (ORDER BY d)', 'NTILE(4.) OVER (ORDER BY d)', 'NTH_VALUE(x, +2) OVER (ORDER BY d)',
+      'NTILE(+4) OVER (ORDER BY d)', 'NTILE(+ 4) OVER (ORDER BY d)', 'NTILE(4.) OVER (ORDER BY d)',
+      'NTH_VALUE(x, +2) OVER (ORDER BY d)',
       'LAG(x, 1.) OVER (ORDER BY d)', 'LEAD(x, 0) OVER (ORDER BY d)', 'LEAD(x, 0.) OVER (ORDER BY d)',
     ]) {
       expect(validateOssieSql(sql, {isField: true})).toMatchObject({ok: true});
@@ -1242,6 +1275,14 @@ describe('0.3.0 sql frames are those SQL:2003 takes', () => {
       ['RANGE BETWEEN 1.0 PRECEDING AND c_n PRECEDING', 'RANGE BETWEEN 1.0 PRECEDING AND 1 PRECEDING'],
       ['RANGE BETWEEN c_n PRECEDING AND 1. PRECEDING', 'RANGE BETWEEN 1 PRECEDING AND 1. PRECEDING'],
       ['RANGE BETWEEN 0.0 PRECEDING AND c_n PRECEDING', 'RANGE BETWEEN 1 PRECEDING AND 0.0 PRECEDING'],
+      ['RANGE BETWEEN c_n PRECEDING AND 1e+99999999999999999999999999999 PRECEDING',
+       'RANGE BETWEEN 1e+99999999999999999999999999999 PRECEDING AND 1 PRECEDING'],
+      ['RANGE BETWEEN 1e-99999999999999999999999999999 PRECEDING AND c_n PRECEDING',
+       'RANGE BETWEEN 1 PRECEDING AND 1e-99999999999999999999999999999 PRECEDING'],
+      ['RANGE BETWEEN c_n FOLLOWING AND 1e-99999999999999999999999999999 FOLLOWING',
+       'RANGE BETWEEN 1e-99999999999999999999999999999 FOLLOWING AND 1 FOLLOWING'],
+      ['RANGE BETWEEN c_n PRECEDING AND .001000000000000000001e3 PRECEDING',
+       'RANGE BETWEEN .001000000000000000001e3 PRECEDING AND 1 PRECEDING'],
     ] as Array<[string, string]>).map(([w, adv]): [string, string] => [
       w, frame(w, 'whose offset c_n is not an unsigned number literal', 'write an unsigned number literal', adv),
     ]),
@@ -1608,7 +1649,9 @@ describe('0.3.0 sql aggregates hold no aggregate or window function', () => {
     };
     const rows: Array<[string, boolean]> = [
       ['CAST(o_x AS DECIMAL(10.5))', true], ['CAST(o_x AS VARCHAR(0))', true], ['CAST(o_x AS DECIMAL(5, 10))', true],
-      ['CAST(o_x AS TIME(3))', true],
+      ['CAST(o_x AS TIME(3))', true], ['CAST(o_x AS FLOAT(0))', true],
+      ['NTILE(0) OVER (ORDER BY o_d)', true],
+      ['SUM(o_x) OVER (ORDER BY o_a, o_b RANGE 1 PRECEDING)', true],
       ['RANK() OVER ()', true], ['ROW_NUMBER() OVER (ROWS CURRENT ROW)', true],
       ['SUM(o_x) OVER (ROWS o_n PRECEDING)', true], ['SUM(o_x) OVER (ORDER BY o_d RANGE o_n PRECEDING)', true],
       ['SUM(o_x) OVER (RANGE 1 PRECEDING)', true], ['LAG(o_x, o_n) OVER (ORDER BY o_d)', true],
@@ -1827,6 +1870,89 @@ describe('0.3.0 sql advice loads when a text has several problems', () => {
     } finally {
       spy.mockRestore();
     }
+    const rejectWhen = (pred: (text: string) => boolean, run: () => void) => {
+      const s = spyOn(ossieParser, 'parseOssie').mockImplementation((text, showPoints) =>
+          pred(text) ? {error: {offset: 0, message: 'rejected'}} : realParse(text, showPoints));
+      try {
+        run();
+      } finally {
+        s.mockRestore();
+      }
+    };
+    // formProblem's WORDS_ADVICE branch when fixedCall fails loading, and double fallback when frame probe fails too.
+    for (const [sql, dropFrameProbe, expected] of [
+      ['ROW_NUMBER() OVER (ORDER BY c_d ROWS 1 PRECEDING)', false,
+       `'sql' calls ROW_NUMBER with the window frame ROWS 1 PRECEDING, which ROW_NUMBER does not take; ` +
+           'write the call with no frame'],
+      ['COUNT(DISTINCT c_x) OVER (ORDER BY c_d)', false,
+       `'sql' calls COUNT with DISTINCT over a window with ORDER BY, which an aggregate with DISTINCT does ` +
+           'not take; write the call with no ORDER BY'],
+      ['LAG(c_x, -1) OVER (ORDER BY c_d ROWS 1 FOLLOWING)', false,
+       `'sql' calls LAG with the window frame ROWS 1 FOLLOWING, which LAG does not take; write the call ` +
+           'with the offset written as 1 and no frame'],
+      [sample, false,
+       `'sql' calls SUM with the window frame RANGE BETWEEN 1 FOLLOWING AND 1 PRECEDING and 2 ORDER BY keys, ` +
+           'where a RANGE frame with an offset takes one; write the call with only its first ORDER BY key ' +
+           'and the frame written as RANGE BETWEEN 1 PRECEDING AND 1 FOLLOWING'],
+      [sample, true,
+       `'sql' calls SUM with the window frame RANGE BETWEEN 1 FOLLOWING AND 1 PRECEDING and 2 ORDER BY keys, ` +
+           'where a RANGE frame with an offset takes one; write the call with only its first ORDER BY key ' +
+           'and a valid frame'],
+      ['NTH_VALUE(1, n) OVER (ORDER BY c_a, c_b RANGE c_n PRECEDING)', true,
+       `'sql' calls NTH_VALUE with the window frame RANGE c_n PRECEDING and 2 ORDER BY keys, where a RANGE ` +
+           'frame with an offset takes one; write the call with only its first ORDER BY key, the row number ' +
+           'written as 1 and a valid frame'],
+    ] as Array<[string, boolean, string]>) {
+      rejectWhen(t => t !== sql && (dropFrameProbe || !t.startsWith('SUM(1) OVER (ORDER BY 1 ')), () => {
+        const res = validateOssieSql(sql, {isField: true});
+        expect([sql, dropFrameProbe, res]).toEqual([sql, dropFrameProbe, {error: expected}]);
+        expect([sql, dropFrameProbe, 'error' in res && holdsOssieSqlError(res.error)])
+            .toEqual([sql, dropFrameProbe, true]);
+      });
+    }
+    // When loading returns undefined in castParameterProblem, heldProblem, or frameProblem, `, such as ...`
+    // is omitted and holdsOssieSqlError still matches the shortened refusal.
+    for (const [sql, isField, expected] of [
+      ['CAST(x AS DECIMAL(10.5))', true,
+       `'sql' casts to DECIMAL(10.5), whose precision 10.5 is not an unsigned integer; write each type ` +
+           'parameter as an unsigned integer'],
+      ['CAST(x AS VARCHAR(0))', true,
+       `'sql' casts to VARCHAR(0), whose length is 0; write a length of at least 1`],
+      ['CAST(x AS FLOAT(0))', true,
+       `'sql' casts to FLOAT(0), whose precision is 0; write a precision of at least 1`],
+      ['CAST(x AS DECIMAL(5, 10))', true,
+       `'sql' casts to DECIMAL(5, 10), whose scale 10 is larger than its precision 5; write a precision at ` +
+           'least as large as the scale'],
+      ['SUM(SUM(orders.amount))', false,
+       `'sql' calls SUM inside SUM, and an aggregate without OVER cannot hold another aggregate; aggregate once`],
+      ['SUM(ROW_NUMBER() OVER (ORDER BY orders.d))', false,
+       `'sql' calls ROW_NUMBER with OVER inside SUM, and an aggregate cannot hold a window function; write ` +
+           'the window function outside the aggregate'],
+      ['SUM(x) OVER (PARTITION BY ROW_NUMBER() OVER (ORDER BY d))', true,
+       `'sql' calls ROW_NUMBER with OVER inside the window of SUM, and a window cannot hold a window ` +
+           'function; write the window function outside the window'],
+      ['SUM(x) OVER (ORDER BY d ROWS o_n PRECEDING)', true,
+       `'sql' writes the window frame ROWS o_n PRECEDING, whose offset o_n is not an unsigned integer ` +
+           'literal of scale 0; write a whole number of rows'],
+      ['SUM(x) OVER (ORDER BY d RANGE o_n PRECEDING)', true,
+       `'sql' writes the window frame RANGE o_n PRECEDING, whose offset o_n is not an unsigned number ` +
+           'literal; write an unsigned number literal'],
+      ['SUM(x) OVER (ORDER BY d ROWS 1 FOLLOWING)', true,
+       `'sql' writes the window frame ROWS 1 FOLLOWING, whose bounds are in an order SQL:2003 does not ` +
+           'take, since a frame of one bound ends at the current row; write the earlier bound first'],
+      ['SUM(x) OVER (ORDER BY d ROWS BETWEEN UNBOUNDED FOLLOWING AND UNBOUNDED FOLLOWING)', true,
+       `'sql' writes the window frame ROWS BETWEEN UNBOUNDED FOLLOWING AND UNBOUNDED FOLLOWING, which ` +
+           'starts at UNBOUNDED FOLLOWING; a frame cannot start there, so start it earlier'],
+      ['SUM(x) OVER (ORDER BY d RANGE BETWEEN UNBOUNDED PRECEDING AND UNBOUNDED PRECEDING)', true,
+       `'sql' writes the window frame RANGE BETWEEN UNBOUNDED PRECEDING AND UNBOUNDED PRECEDING, which ends ` +
+           'at UNBOUNDED PRECEDING; a frame cannot end there, so end it later'],
+    ] as Array<[string, boolean, string]>) {
+      rejectWhen(t => t !== sql, () => {
+        const res = validateOssieSql(sql, {isField});
+        expect([sql, res]).toEqual([sql, {error: expected}]);
+        expect([sql, 'error' in res && holdsOssieSqlError(res.error)]).toEqual([sql, true]);
+      });
+    }
   });
 
   // A valid text pays nothing for advice: validateOssieSql builds no advice and checks no advised form for it, so
@@ -1847,6 +1973,8 @@ describe('0.3.0 sql advice loads when a text has several problems', () => {
         Array.from({length: 2000}, (_, i) => `SUM(c_v${i % 7}) OVER (PARTITION BY c_p ORDER BY c_d ROWS 1 PRECEDING)`)
             .join(' + '),
         "DATE_TRUNC('month', c_d_lazy_date_part)",
+        'CAST(c_x_lazy_cast AS DECIMAL(10, 2))',
+        'CAST(c_x_lazy_cast_comment AS DECIMAL(10 /* c */, 2))',
       ]) {
         parses.mockClear();
         tokenizes.mockClear();
