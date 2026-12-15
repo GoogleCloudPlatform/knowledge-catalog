@@ -13,7 +13,7 @@ import {ossieNodes, parseOssie, tokenizeOssie} from '../../../src/libts/semantic
 import * as ossieParser from '../../../src/libts/semantic/ossie_parser';
 import {ossieToBigQuery} from '../../../src/libts/semantic/ossie_translate';
 import {applyProfile, loadProfileFile, validateProfileCompleteness} from '../../../src/libts/semantic/resolve_profiles';
-import {changesInWords, loadSqlEngine, validateOssieSql} from '../../../src/libts/semantic/sql_parser';
+import {changesInWords, loadSqlEngine, validateOssieSql, windowFunctionsWithoutRule} from '../../../src/libts/semantic/sql_parser';
 import {pinOssie03, withOssie03} from '../ossie03';
 
 pinOssie03('1');
@@ -142,6 +142,28 @@ describe('0.3.0 sql names follow ANSI SQL naming', () => {
     }
     expect(() => loadModels(modelWith([{name: 'n', expression: {sql: `${NAME_129} + 1`}}])))
         .toThrow(`field 'orders.n': ${longName('b'.repeat(20))}`);
+  });
+
+  // SQL:2003 (5.2 SR 26): the upper case of a name without quotes is no reserved word. Every ASCII spelling of
+  // one is the key word, so only a name outside ASCII comes here, such as caſe, whose upper case is CASE. Its
+  // quoted upper case names the same declared name.
+  test('refuses a name without quotes whose upper case is a reserved word', () => {
+    const reserved = (written: string, upper: string) =>
+        `'sql' names '${written}', whose upper case ${upper} is a reserved word, which SQL:2003 does not take as a ` +
+        `name without quotes; write it quoted, as "${upper}"`;
+    for (const [sql, isField, error] of [
+      ['t.ca\u017Fe + 1', true, reserved('ca\u017Fe', 'CASE')],
+      ['\u0131s + 1', true, reserved('\u0131s', 'IS')],
+      ['COUNT(orders.a\u017F)', false, reserved('a\u017F', 'AS')],
+    ] as Array<[string, boolean, string]>) {
+      expect([sql, validateOssieSql(sql, {isField})]).toEqual([sql, {error}]);
+    }
+    for (const [sql, isField] of [['t."CASE" + 1', true], ['"IS" + 1', true], ['COUNT(orders."AS")', false],
+                                  ['ca\u017Fes + 1', true]] as Array<[string, boolean]>) {
+      expect([sql, validateOssieSql(sql, {isField})]).toMatchObject([sql, {ok: true}]);
+    }
+    expect(() => loadModels(modelWith([], [{name: 'm', expression: {sql: 'COUNT(orders.ca\u017Fe)'}}])))
+        .toThrow(`metric 'm': ${reserved('ca\u017Fe', 'CASE')}`);
   });
 
   // SQL:2003 (5.2 Format): a delimited identifier has at least one character between its quotes.
@@ -539,7 +561,7 @@ describe('0.3.0 sql writes calls, types and date parts as the spec writes them',
         error: notInOssie(`casts to ${written}, which is not an OSSIE_SQL_2026 type; ${type} takes ${takes}`),
       });
     }
-    for (const type of ['DECIMAL(10, 2)', 'NUMERIC(38)', 'VARCHAR(10)', 'FLOAT(10)', 'TIMESTAMP(6)', 'TIME(3)']) {
+    for (const type of ['DECIMAL(10, 2)', 'NUMERIC(38)', 'VARCHAR(10)', 'FLOAT(10)', 'TIMESTAMP(6)', 'TIME(0)']) {
       expect(validateOssieSql(`CAST(x AS ${type})`, {isField: true})).toMatchObject({ok: true});
     }
   });
@@ -625,6 +647,8 @@ describe('0.3.0 sql takes the CAST type parameters SQL:2003 takes', () => {
      'write each type parameter as an unsigned integer, such as NUMERIC(10, 2)'],
     ['TIMESTAMP(1.5)', 'whose precision 1.5 is not an unsigned integer',
      'write each type parameter as an unsigned integer, such as TIMESTAMP(6)'],
+    ['TIME(1.5)', 'whose precision 1.5 is not an unsigned integer',
+     'write each type parameter as an unsigned integer, such as TIME(0)'],
     ['VARCHAR(0)', 'whose length is 0', 'write a length of at least 1, such as VARCHAR(255)'],
     ['FLOAT(0)', 'whose precision is 0', 'write a precision of at least 1, such as FLOAT(53)'],
     ['DECIMAL(00, 0)', 'whose precision is 0', 'write a precision of at least 1, such as DECIMAL(10, 2)'],
@@ -649,6 +673,25 @@ describe('0.3.0 sql takes the CAST type parameters SQL:2003 takes', () => {
   test('takes a scale or a seconds precision of 0, and a scale equal to the precision', () => {
     for (const type of ['TIME(0)', 'TIMESTAMP(0)', 'DECIMAL(10, 0)', 'DECIMAL(5, 5)', 'VARCHAR(1)', 'NUMERIC(010, 02)']) {
       expect(validateOssieSql(`TRY_CAST(x AS ${type})`, {isField: true})).toMatchObject({ok: true});
+    }
+  });
+
+  // SQL:2003 Core takes TIME(0) and TIMESTAMP(0) or TIMESTAMP(6) only (6.1 CR 3, 4); any other precision needs
+  // optional feature F555, and the spec's base is SQL:2003 Core. OSSIE_SQL_2026 cannot say it, so the advice is
+  // engine-specific SQL.
+  test('takes the TIME and TIMESTAMP precisions SQL:2003 Core takes', () => {
+    for (const [sql, error] of [
+      ['CAST(x AS TIME(3))', notInOssie('casts to TIME(3), whose precision 3 is not 0, which SQL:2003 Core takes ' +
+           'for TIME')],
+      ['TRY_CAST(x AS TIMESTAMP(3))', notInOssie('casts to TIMESTAMP(3), whose precision 3 is not 0 or 6, which ' +
+           'SQL:2003 Core takes for TIMESTAMP')],
+      ['CAST(x AS TIMESTAMP(9))', notInOssie('casts to TIMESTAMP(9), whose precision 9 is not 0 or 6, which ' +
+           'SQL:2003 Core takes for TIMESTAMP')],
+    ]) {
+      expect([sql, validateOssieSql(sql, {isField: true})]).toEqual([sql, {error}]);
+    }
+    for (const type of ['TIME(0)', 'TIME(00)', 'TIMESTAMP(0)', 'TIMESTAMP(6)', 'TIMESTAMP(06)', 'TIME', 'TIMESTAMP']) {
+      expect([type, validateOssieSql(`CAST(x AS ${type})`, {isField: true})]).toMatchObject([type, {ok: true}]);
     }
   });
 
@@ -806,117 +849,113 @@ describe('0.3.0 sql windows take what SQL:2003 and SQL:2011 give their function'
         });
   });
 
-  // A text that reads no name has no sort key to show. The advice says what to sort by instead: a column of the
-  // field's table, or a field of the metric's entity. A form written so loads, also in a metric, where a
-  // placeholder name would not.
-  test('says what to sort by when the text reads no name, and a form written so loads', () => {
+  // Advice that adds ORDER BY says what to sort by in words, and names no entity, field or column the author did
+  // not write: a column of its table in a field, a field in a metric, whatever entity the metric names. A form
+  // written so loads, also in a metric, where a placeholder name would not.
+  test('says what to sort by in words, and a form written so loads', () => {
     const sortBy = (head: string, what: string) => `'sql' calls ${head}; write one that sorts by ${what}`;
     const RANK = 'RANK over a window with no ORDER BY, which RANK needs';
     const RANGE = 'COUNT with the window frame RANGE 1 PRECEDING and no ORDER BY, which a RANGE frame with an ' +
         'offset needs';
-    for (const [sql, opts, error, written] of [
-      ['RANK() OVER ()', {isField: true}, sortBy(RANK, 'a column of its table'), 'RANK() OVER (ORDER BY o_d)'],
-      ['NTILE(4) OVER (PARTITION BY 1)', {isField: true},
+    for (const [sql, isField, error, written] of [
+      ['RANK() OVER ()', true, sortBy(RANK, 'a column of its table'), 'RANK() OVER (ORDER BY o_d)'],
+      ['NTILE(4) OVER (PARTITION BY 1)', true,
        sortBy('NTILE over a window with no ORDER BY, which NTILE needs', 'a column of its table'),
        'NTILE(4) OVER (PARTITION BY 1 ORDER BY o_d)'],
-      ['RANK() OVER ()', {isField: false, anchor: 'orders'}, sortBy(RANK, `a field of 'orders'`),
-       'RANK() OVER (ORDER BY orders.d)'],
-      ['COUNT(*) OVER (RANGE 1 PRECEDING)', {isField: false, anchor: 'orders'}, sortBy(RANGE, `a field of 'orders'`),
+      ['RANK() OVER ()', false, sortBy(RANK, 'a field'), 'RANK() OVER (ORDER BY orders.d)'],
+      ['COUNT(*) OVER (RANGE 1 PRECEDING)', false, sortBy(RANGE, 'a field'),
        'COUNT(*) OVER (ORDER BY orders.d RANGE 1 PRECEDING)'],
-      ['COUNT(*) OVER (RANGE 1 PRECEDING)', {isField: true}, sortBy(RANGE, 'a column of its table'),
+      ['COUNT(*) OVER (RANGE 1 PRECEDING)', true, sortBy(RANGE, 'a column of its table'),
        'COUNT(*) OVER (ORDER BY o_d RANGE 1 PRECEDING)'],
-      // Names in AGG name metrics, so they give no sort key.
-      ['AGG(orders.m) - LAG(AGG(orders.m)) OVER ()', {isField: false},
+      ['AGG(orders.m) - LAG(AGG(orders.m)) OVER ()', false,
        sortBy('LAG over a window with no ORDER BY, which LAG needs', 'a field'),
        'AGG(orders.m) - LAG(AGG(orders.m)) OVER (ORDER BY orders.d)'],
       // The words name every other change the call needs too, so the form they describe loads.
-      ['RANK() OVER (ROWS UNBOUNDED PRECEDING)', {isField: false, anchor: 'orders'},
-       `${sortBy(RANK, `a field of 'orders'`)}, with no frame`, 'RANK() OVER (ORDER BY orders.d)'],
-      ['NTILE(4) OVER (ROWS 1 PRECEDING)', {isField: true},
+      ['RANK() OVER (ROWS UNBOUNDED PRECEDING)', false, `${sortBy(RANK, 'a field')}, with no frame`,
+       'RANK() OVER (ORDER BY orders.d)'],
+      ['NTILE(4) OVER (ROWS 1 PRECEDING)', true,
        `${sortBy('NTILE over a window with no ORDER BY, which NTILE needs', 'a column of its table')}, with no frame`,
        'NTILE(4) OVER (ORDER BY o_d)'],
-      ['LAG(1, -1) OVER ()', {isField: false, anchor: 'orders'},
-       `${sortBy('LAG over a window with no ORDER BY, which LAG needs', `a field of 'orders'`)}, with the offset ` +
-           'written as 1',
+      ['LAG(1, -1) OVER ()', false,
+       `${sortBy('LAG over a window with no ORDER BY, which LAG needs', 'a field')}, with the offset written as 1`,
        'LAG(1, 1) OVER (ORDER BY orders.d)'],
-      ['COUNT(*) OVER (RANGE 1 FOLLOWING)', {isField: false, anchor: 'orders'},
+      ['COUNT(*) OVER (RANGE 1 FOLLOWING)', false,
        `${sortBy('COUNT with the window frame RANGE 1 FOLLOWING and no ORDER BY, which a RANGE frame with an offset ' +
                  'needs',
-                 `a field of 'orders'`)}, with the frame written as RANGE BETWEEN CURRENT ROW AND 1 FOLLOWING`,
+                 'a field')}, with the frame written as RANGE BETWEEN CURRENT ROW AND 1 FOLLOWING`,
        'COUNT(*) OVER (ORDER BY orders.d RANGE BETWEEN CURRENT ROW AND 1 FOLLOWING)'],
-      // The only name is a frame offset, which is no sort key.
-      ['COUNT(*) OVER (RANGE c_n PRECEDING)', {isField: true},
+      ['COUNT(*) OVER (RANGE c_n PRECEDING)', true,
        `${sortBy('COUNT with the window frame RANGE c_n PRECEDING and no ORDER BY, which a RANGE frame with an ' +
                  'offset needs',
                  'a column of its table')}, with the frame written as RANGE 1 PRECEDING`,
        'COUNT(*) OVER (ORDER BY o_d RANGE 1 PRECEDING)'],
-      // A name in a literal argument slot is written as 1, so it is no sort key either.
-      ['NTILE(n) OVER ()', {isField: false, anchor: 'orders'},
-       `${sortBy('NTILE over a window with no ORDER BY, which NTILE needs', `a field of 'orders'`)}, with the number ` +
-           'of tiles written as 1',
+      ['NTILE(n) OVER ()', false,
+       `${sortBy('NTILE over a window with no ORDER BY, which NTILE needs', 'a field')}, with the number of tiles ` +
+           'written as 1',
        'NTILE(1) OVER (ORDER BY orders.d)'],
-      ['NTH_VALUE(1, n) OVER (RANGE 1 PRECEDING)', {isField: false, anchor: 'orders'},
+      ['NTH_VALUE(1, n) OVER (RANGE 1 PRECEDING)', false,
        `${sortBy('NTH_VALUE with the window frame RANGE 1 PRECEDING and no ORDER BY, which a RANGE frame with an ' +
                  'offset needs',
-                 `a field of 'orders'`)}, with the row number written as 1`,
+                 'a field')}, with the row number written as 1`,
        'NTH_VALUE(1, 1) OVER (ORDER BY orders.d RANGE 1 PRECEDING)'],
-      ['NTH_VALUE(1, -2) OVER (RANGE BETWEEN 1 FOLLOWING AND o_n PRECEDING)', {isField: true},
+      // Two other changes are joined with "and"; three would take commas and a final "and".
+      ['NTH_VALUE(1, -2) OVER (RANGE BETWEEN 1 FOLLOWING AND o_n PRECEDING)', true,
        `${sortBy('NTH_VALUE with the window frame RANGE BETWEEN 1 FOLLOWING AND o_n PRECEDING and no ORDER BY, ' +
                  'which a RANGE frame with an offset needs',
                  'a column of its table')}, with the row number written as 1 and the frame written as RANGE ` +
            'BETWEEN 1 PRECEDING AND 1 FOLLOWING',
        'NTH_VALUE(1, 1) OVER (ORDER BY o_d RANGE BETWEEN 1 PRECEDING AND 1 FOLLOWING)'],
-    ] as Array<[string, {isField: boolean; anchor?: string}, string, string]>) {
-      expect(validateOssieSql(sql, opts)).toEqual({error});
-      expect(validateOssieSql(written, opts)).toMatchObject({ok: true});
+    ] as Array<[string, boolean, string, string]>) {
+      expect(validateOssieSql(sql, {isField})).toEqual({error});
+      expect(validateOssieSql(written, {isField})).toMatchObject({ok: true});
     }
-    // On load, the metric's entity is the one it names.
-    const anchored = (sql: string) =>
+    // On load, in push's checks of a model built in memory, and for a vanilla metric whose GOOGLE block names its
+    // entity, the advice is the same: a field.
+    const named = (sql: string) =>
         modelWith([{name: 'd', expression: {sql: 'o_d'}}], [{name: 'm', entity: 'orders', expression: {sql}}]);
-    expect(() => loadModels(anchored('RANK() OVER ()'))).toThrow(`metric 'm': ${sortBy(RANK, `a field of 'orders'`)}`);
-    expect(expressionProblems(loadModels(anchored('RANK() OVER (ORDER BY orders.d)')).models[0], 'retail.yaml'))
-        .toEqual([]);
-    // A model built in memory skips the load, and push's checks give the same refusal.
-    const model = loadModels(anchored('RANK() OVER (ORDER BY orders.d)')).models[0];
+    expect(() => loadModels(named('RANK() OVER ()'))).toThrow(`metric 'm': ${sortBy(RANK, 'a field')}`);
+    const model = loadModels(named('RANK() OVER (ORDER BY orders.d)')).models[0];
     model.metrics = [{name: 'm', entity: 'orders', authoredEntity: 'orders', sql: 'RANK() OVER ()'}];
     expect(expressionProblems(model, 'retail.yaml').map(p => p.problem)).toEqual([
-      `metric 'm' in model 'retail' (retail.yaml): ${sortBy(RANK, `a field of 'orders'`)}.`,
+      `metric 'm' in model 'retail' (retail.yaml): ${sortBy(RANK, 'a field')}.`,
     ]);
-    // An empty entity names nothing, so the advice names no entity.
-    expect(() => loadModels(modelWith([], [{name: 'm', entity: '', expression: {sql: 'RANK() OVER ()'}}])))
-        .toThrow(`metric 'm': ${sortBy(RANK, 'a field')}`);
-    expect(validateOssieSql('RANK() OVER ()', {isField: false, anchor: ''})).toEqual({error: sortBy(RANK, 'a field')});
-    // A vanilla metric names its entity in a GOOGLE block; the load reads it there, as push's checks do.
-    const vanilla = (data: string) => JSON.stringify({
+    const vanilla = JSON.stringify({
       version: '0.3.0.dev0',
       name: 'retail',
       datasets: [{name: 'orders', source: BQ_TABLE, primary_key: ['id'], fields: [{name: 'id', expression: {sql: 'o_id'}}]}],
       metrics: [{
         name: 'm', expression: {sql: 'RANK() OVER ()'},
-        custom_extensions: [{vendor_name: 'GOOGLE', data}],
+        custom_extensions: [{vendor_name: 'GOOGLE', data: '{"entity": "orders"}'}],
       }],
     });
-    expect(() => loadModels(vanilla('{"entity": "orders"}'))).toThrow(`metric 'm': ${sortBy(RANK, `a field of 'orders'`)}`);
-    // An entity the model does not declare has no field to sort by, so the advice names none, and once the sql
-    // loads, the load says the entity names nothing.
-    const nope = (sql: string) => modelWith([], [{name: 'm', entity: 'Nope', expression: {sql}}]);
-    expect(() => loadModels(nope('RANK() OVER ()'))).toThrow(`metric 'm': ${sortBy(RANK, 'a field')}`);
-    expect(() => loadModels(nope('RANK() OVER (ORDER BY orders.id)')))
-        .toThrow(`metric 'm': 'entity' names 'Nope', which is not an entity in this model.`);
-    const undeclared = loadModels(modelWith([])).models[0];
-    undeclared.metrics = [{name: 'm', entity: 'Nope', authoredEntity: 'Nope', sql: 'RANK() OVER ()'}];
-    expect(expressionProblems(undeclared, 'retail.yaml').map(p => p.problem))
-        .toContain(`metric 'm' in model 'retail' (retail.yaml): ${sortBy(RANK, 'a field')}.`);
-    expect(() => loadModels(vanilla('{"entity": ""}'))).toThrow(`metric 'm': ${sortBy(RANK, 'a field')}`);
+    expect(() => loadModels(vanilla)).toThrow(`metric 'm': ${sortBy(RANK, 'a field')}`);
   });
 
-  // A name outside the call is no sort key, nor is one in a literal argument, which advice writes as 1.
-  test('takes no sort key from outside the call or from a literal argument', () => {
-    expect(validateOssieSql('RANK() OVER () + COUNT(*) OVER (ROWS o_n PRECEDING)', {isField: false, anchor: 'orders'}))
-        .toEqual({
-          error: `'sql' calls RANK over a window with no ORDER BY, which RANK needs; write one that sorts by a field ` +
-              `of 'orders'`,
-        });
+  // Each window function has its rule from SQL:2011 6.10, none by default, so one added to the spec's list later
+  // fails here until it has one.
+  test('has a window rule for every window function the spec lists', () => {
+    expect(windowFunctionsWithoutRule()).toEqual([]);
+  });
+
+  // AGG's forms, OVER included, come with b/591942009 (none of the spec's AGG forms has OVER), so no window rule
+  // applies to a window on AGG here. A window function in its window is still checked on its own.
+  test('applies no window rule to AGG', () => {
+    for (const sql of [
+      'AGG(orders.m) OVER (ROWS 1 FOLLOWING)', 'AGG(orders.m) OVER (RANGE 1 PRECEDING)',
+      'AGG(orders.m) OVER (PARTITION BY ROW_NUMBER() OVER ())',
+    ]) {
+      expect([sql, validateOssieSql(sql, {isField: false})]).toMatchObject([sql, {ok: true}]);
+    }
+    expect(validateOssieSql('AGG(orders.m) OVER (PARTITION BY RANK() OVER ())', {isField: false})).toEqual({
+      error: `'sql' calls RANK over a window with no ORDER BY, which RANK needs; write one that sorts by a field`,
+    });
+  });
+
+  // The words name no column or field, so no name elsewhere in the text, or in a literal argument, shows up.
+  test('names no column or field the call does not write', () => {
+    expect(validateOssieSql('RANK() OVER () + COUNT(*) OVER (ROWS o_n PRECEDING)', {isField: false})).toEqual({
+      error: `'sql' calls RANK over a window with no ORDER BY, which RANK needs; write one that sorts by a field`,
+    });
     expect(validateOssieSql('LAG(1, o_n) OVER ()', {isField: true})).toEqual({
       error: `'sql' calls LAG over a window with no ORDER BY, which LAG needs; write one that sorts by a column of ` +
           'its table, with the offset written as 1',
@@ -1488,7 +1527,7 @@ describe('0.3.0 sql advice loads when a text has several problems', () => {
   // The fallback to words, for a fixed call that would not load, is the safety net under the check of each advised
   // form. The order of checks gives a fixed call that loads for every text known (see the property test below),
   // so no text reaches it, and its words are checked here on calls built for it: each names every change the fixed
-  // call makes, and says in words what to sort by.
+  // call makes, joined with commas and a final "and" as advice shows them.
   test('the words fallback names every change the fixed call makes', () => {
     const call = (sql: string) => {
       const parsed = parseOssie(sql);
@@ -1497,21 +1536,18 @@ describe('0.3.0 sql advice loads when a text has several problems', () => {
       if (node?.kind !== 'functionCall') throw new Error(sql);
       return {node, name: node.name.name.toUpperCase()};
     };
-    for (const [sql, opts, changes] of [
-      ['LAG(c_x, -1) OVER (ROWS 1 FOLLOWING)', {isField: true},
-       ['ORDER BY a column of its table', 'the offset written as 1', 'no frame']],
-      ['COUNT(DISTINCT c_x) OVER (ORDER BY c_d ROWS o_n FOLLOWING)', {isField: true}, ['no ORDER BY', 'no frame']],
-      ['SUM(c_x) OVER (ORDER BY c_a, c_b RANGE BETWEEN 1 FOLLOWING AND 1 PRECEDING)', {isField: true},
+    for (const [sql, changes] of [
+      ['LAG(c_x, -1) OVER (ORDER BY c_d ROWS 1 FOLLOWING)', ['the offset written as 1', 'no frame']],
+      ['COUNT(DISTINCT c_x) OVER (ORDER BY c_d ROWS o_n FOLLOWING)', ['no ORDER BY', 'no frame']],
+      ['SUM(c_x) OVER (ORDER BY c_a, c_b RANGE BETWEEN 1 FOLLOWING AND 1 PRECEDING)',
        ['only its first ORDER BY key', 'the frame written as RANGE BETWEEN 1 PRECEDING AND 1 FOLLOWING']],
       // A frame the call takes none of is dropped, so its RANGE offset asks for no sort key.
-      ['ROW_NUMBER() OVER (RANGE 1 PRECEDING)', {isField: true}, ['no frame']],
-      ['RANK() OVER (PARTITION BY orders.region)', {isField: false, anchor: 'orders'},
-       [`ORDER BY a field of 'orders'`]],
-      ['NTH_VALUE(1, n) OVER (RANGE c_n PRECEDING)', {isField: true},
-       ['ORDER BY a column of its table', 'the row number written as 1', 'the frame written as RANGE 1 PRECEDING']],
-    ] as Array<[string, {isField: boolean; anchor?: string}, string[]]>) {
+      ['ROW_NUMBER() OVER (RANGE 1 PRECEDING)', ['no frame']],
+      ['NTH_VALUE(1, n) OVER (ORDER BY c_a, c_b RANGE c_n PRECEDING)',
+       ['only its first ORDER BY key', 'the row number written as 1', 'the frame written as RANGE 1 PRECEDING']],
+    ] as Array<[string, string[]]>) {
       const {node, name} = call(sql);
-      expect([sql, changesInWords(node, name, sql, opts)]).toEqual([sql, changes]);
+      expect([sql, changesInWords(node, name, sql)]).toEqual([sql, changes]);
     }
   });
 

@@ -555,8 +555,8 @@ describe('0.3.0 deployment-scoped missing-text checks', () => {
     const metric = (sql: string) => ({
       'commerce.yaml': withMetric(modelYaml(`{${BQ_X}}`), `{name: m, expression: {sql: ${JSON.stringify(sql)}}}`),
     });
-    // A metric anchored to Customer whose sql may read no name.
-    const anchored = (sql: string) => ({
+    // A metric that names its entity Customer, whose sql may read no name.
+    const named = (sql: string) => ({
       'commerce.yaml': withMetric(
           modelYaml(`{${BQ_X}}`), `{name: m, entity: Customer, expression: {sql: ${JSON.stringify(sql)}}}`),
     });
@@ -565,7 +565,7 @@ describe('0.3.0 deployment-scoped missing-text checks', () => {
        `field 'Customer.x': 'sql' casts to VARCHAR(0), whose length is 0; write a length of at least 1, such as ` +
            'VARCHAR(255)',
        'CAST(c_x AS VARCHAR(255))'],
-      // A partition key is no sort key, so the advice is in words, and the form written so pushes.
+      // Advice that adds ORDER BY says in words what to sort by, and the form written so pushes.
       [field, 'RANK() OVER (PARTITION BY c_y)',
        `field 'Customer.x': 'sql' calls RANK over a window with no ORDER BY, which RANK needs; write one that ` +
            'sorts by a column of its table',
@@ -575,7 +575,7 @@ describe('0.3.0 deployment-scoped missing-text checks', () => {
        `field 'Customer.x': 'sql' calls ROW_NUMBER with the window frame ROWS UNBOUNDED PRECEDING, which ` +
            'ROW_NUMBER does not take; write it without the frame, as ROW_NUMBER() OVER ()',
        'ROW_NUMBER() OVER ()'],
-      // Advice that adds ORDER BY says in words what to sort by: a field, in a metric.
+      // In a metric, it says a field.
       [metric, 'LAG(Customer.x) OVER (PARTITION BY Customer.key)',
        `metric 'm': 'sql' calls LAG over a window with no ORDER BY, which LAG needs; write one that sorts by ` +
            'a field',
@@ -606,14 +606,14 @@ describe('0.3.0 deployment-scoped missing-text checks', () => {
        `metric 'm': 'sql' calls SUM inside SUM, and an aggregate without OVER cannot hold another aggregate; ` +
            'aggregate once, such as SUM(Customer.x)',
        'SUM(Customer.x)'],
-      // A metric that reads no name gets advice in words, and the form written so pushes.
-      [anchored, 'RANK() OVER ()',
+      // A metric that names its entity and reads no name gets the same words: the advice names no entity.
+      [named, 'RANK() OVER ()',
        `metric 'm': 'sql' calls RANK over a window with no ORDER BY, which RANK needs; write one that sorts by a ` +
-           `field of 'Customer'`,
+           'field',
        'RANK() OVER (ORDER BY Customer.x)'],
-      [anchored, 'COUNT(*) OVER (RANGE 1 PRECEDING)',
+      [named, 'COUNT(*) OVER (RANGE 1 PRECEDING)',
        `metric 'm': 'sql' calls COUNT with the window frame RANGE 1 PRECEDING and no ORDER BY, which a RANGE ` +
-           `frame with an offset needs; write one that sorts by a field of 'Customer'`,
+           'frame with an offset needs; write one that sorts by a field',
        'COUNT(*) OVER (ORDER BY Customer.x RANGE 1 PRECEDING)'],
       [field, 'RANK() OVER ()',
        `field 'Customer.x': 'sql' calls RANK over a window with no ORDER BY, which RANK needs; write one that ` +

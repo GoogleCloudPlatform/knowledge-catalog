@@ -727,12 +727,8 @@ function metricNoSqlError(
   if (!readable.length) {
     return `${where} has no SQL in 'expression'; write the metric's SQL.`;
   }
-  // Advice names the metric's entity only when the model declares it, as on
-  // load.
-  const anchor = metric.authoredEntity ?? metric.entity;
   const problem = noSqlProblemOf(
-      metric, undefined, expressionFormFor(model.version), false,
-      (model.entities ?? []).some(e => e.name === anchor) ? anchor : undefined);
+      metric, undefined, expressionFormFor(model.version), false);
   if (!problem) return undefined;
   return holdsOssieSqlError(problem) ?
       `${where}: ${problem}.` :
