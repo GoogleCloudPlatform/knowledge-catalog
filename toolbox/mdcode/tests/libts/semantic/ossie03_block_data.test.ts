@@ -142,8 +142,8 @@ describe('block data the load refuses', () => {
 describe('numbers in block data', () => {
   // A number whose written value a double does not keep is refused, since
   // Knowledge Catalog stores doubles (decision 2026-12-13 ~08:08Z).
-  const NUMBER = (n: string, push: string, fix = 'quote it to keep its digits') =>
-      `${LOAD}${DATA} holds the number ${n} at 'v', which push writes as ${push}; ${fix}.`;
+  const NUMBER = (n: string, push: string) => `${LOAD}${DATA} holds the number ${n} at 'v', ` +
+      `which push writes as ${push}; write it as the string "${n}".`;
   test.each([
     ['12345678901234567890', '12345678901234567000'],
     ['9007199254740993', '9007199254740992'],
@@ -155,8 +155,8 @@ describe('numbers in block data', () => {
   });
 
   test('refuses a tagged number', () => {
-    expect(loaded(model('{v: !!int "12345678901234567890"}'))).toEqual({error: NUMBER(
-        '12345678901234567890', '12345678901234567000', 'quote it with no tag to keep its digits')});
+    expect(loaded(model('{v: !!int "12345678901234567890"}'))).toEqual(
+        {error: NUMBER('12345678901234567890', '12345678901234567000')});
   });
 
   // The decimal, `0x` and `0o` texts the YAML 1.2 core schema reads are
@@ -199,7 +199,7 @@ describe('kcmd profiles reads what the load checks', () => {
          'as text.'],
     ['as a number in its profiles', '', '{profiles: [{name: prod, x: 12345678901234567890}]}',
      "holds the number 12345678901234567890 at 'profiles[0].x', which push writes as " +
-         '12345678901234567000; quote it to keep its digits.'],
+         '12345678901234567000; write it as the string "12345678901234567890".'],
     ['as its shape', '', '[1]', 'is a list; it takes a mapping'],
   ])('a GOOGLE block with a problem %s', (_, pre, data, problem) => {
     const text = google(data, pre);
@@ -224,7 +224,7 @@ describe('kcmd import', () => {
     const r = await imported(model('{v: 12345678901234567890}', 'flow'));
     expect([r.errors, r.files]).toEqual([[
       `${LOAD}${DATA} holds the number 12345678901234567890 at 'v', which push writes as ` +
-          '12345678901234567000; quote it to keep its digits.'], []]);
+          '12345678901234567000; write it as the string "12345678901234567890".'], []]);
   });
 
   test('rewrites a flow file with an unquoted date as block YAML, keeping the text', async () => {

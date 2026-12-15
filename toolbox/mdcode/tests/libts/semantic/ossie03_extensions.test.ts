@@ -247,11 +247,7 @@ describe('0.3.0 nonportable_extensions load and round-trip', () => {
   // it, `m`, has another value than the number written.
   const pushed = (n: string) => JSON.stringify(Number(n.replace(/_/g, '')));
   const NUMBER = (n: string, at = 'num', m = pushed(n)) => `${DATA} holds the number ${n} at ` +
-      `'${at}', which push writes as ${m}; quote it to keep its digits.`;
-  // A number with a tag stays a number when quoted, so its advice drops the
-  // tag too.
-  const TAGGED = (n: string, m: string) => `${DATA} holds the number ${n} at 'num', which push ` +
-      `writes as ${m}; quote it with no tag to keep its digits.`;
+      `'${at}', which push writes as ${m}; write it as the string "${n}".`;
   // In a %YAML 1.1 file, `n` is a boolean.
   const yamlNum = (flow: string) => yaml11(flow.replace('{num:', '{v:'));
   test.each([
@@ -269,18 +265,24 @@ describe('0.3.0 nonportable_extensions load and round-trip', () => {
     ['hexadecimal past 2^53', written('model', '{num: 0x20000000000001}'),
      `model 'm': ${NUMBER('0x20000000000001')}`],
     ['quoted with !!int', written('model', '{num: !!int "12345678901234567890"}'),
-     `model 'm': ${TAGGED('12345678901234567890', '12345678901234567000')}`],
+     `model 'm': ${NUMBER('12345678901234567890', 'num', '12345678901234567000')}`],
     ['plain with !!float in a YAML 1.1 file',
      yamlNum('{num: !!float 0.1000000000000000055511151231257827}'),
-     `model 'm': ${TAGGED('0.1000000000000000055511151231257827', '0.1').replace("'num'", "'v'")}`],
+     `model 'm': ${NUMBER('0.1000000000000000055511151231257827', 'v', '0.1')}`],
   ])('refuses the number %s in block data', (_, text, message) => {
     expect(loadError(text)).toBe(LOAD_ERROR + message);
   });
 
-  test('a tagged number quoted with no tag, as the advice says, loads as text', () => {
-    expect(loadModels(written('model', '{num: "12345678901234567890"}')).models[0].customExtensions)
-        .toEqual([{vendorName: 'DBT', data: {num: '12345678901234567890'}}]);
-  });
+  // The advice shows the string to write, which loads as the text written
+  // whether or not the number had a tag.
+  test.each([['a plain number', '12345678901234567890'],
+             ['a tagged number', '!!int "12345678901234567890"']])(
+      '%s written as the string the advice shows loads as text', (_, number) => {
+        const error = loadError(written('model', `{num: ${number}}`))!;
+        const shown = /write it as the string ("[^"]*")\.$/.exec(error)![1];
+        expect(loadModels(written('model', `{num: ${shown}}`)).models[0].customExtensions)
+            .toEqual([{vendorName: 'DBT', data: {num: '12345678901234567890'}}]);
+      });
 
   test.each<[string, string, Level, unknown]>([
     ...['1e21', '1.5e300', '9007199254740992', '-9007199254740992', '1e20',
@@ -363,7 +365,7 @@ describe('0.3.0 nonportable_extensions load and round-trip', () => {
     expect(loadError(bigNumber)).toBe(
         `${LOAD_ERROR}model 'm': 'data' of entry 2 of 'nonportable_extensions' holds the number ` +
         "12345678901234567890 at 'profiles[0].x', which push writes as 12345678901234567000; " +
-        'quote it to keep its digits.');
+        'write it as the string "12345678901234567890".');
   });
 
   // Past a YAML error, kcmd profiles gives the YAML error. A block list written
@@ -572,8 +574,8 @@ describe('0.3.0 serialization, catalog emission, stored block reads, and import'
       JSON.stringify(model(GOOGLE, {model: {nonportable_extensions: [{vendor_name: 'DBT', data}]}})));
   test.each([
     ['a JSON number a double does not keep', flowFile({n: 'N'}, ['"N"', '12345678901234567890']),
-     "holds the number 12345678901234567890 at 'n', which push writes as 12345678901234567000; quote " +
-         'it to keep its digits.'],
+     "holds the number 12345678901234567890 at 'n', which push writes as 12345678901234567000; " +
+         'write it as the string "12345678901234567890".'],
   ])('import refuses %s and writes no file', async (_, text, problem) => {
     const imported = await importSemanticModelYaml(text, {strict: true, flavor: 'google'});
     expect([imported.errors, imported.files]).toEqual([

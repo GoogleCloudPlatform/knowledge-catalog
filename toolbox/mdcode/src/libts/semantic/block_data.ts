@@ -123,9 +123,8 @@ function numberProblem(
     problem: `holds the number ${n.source} at '${dataPathText(path)}', ${
         stored ? 'which kcmd reads as' : 'which push writes as'} ${
         JSON.stringify(v)}`,
-    // A number with a tag stays a number when quoted.
-    fix: n.tag ? 'quote it with no tag to keep its digits' :
-                 'quote it to keep its digits',
+    // The string form loads as the text written, with or without a tag.
+    fix: `write it as the string ${JSON.stringify(n.source)}`,
   };
 }
 
