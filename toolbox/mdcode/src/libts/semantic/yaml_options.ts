@@ -54,6 +54,11 @@ export const YAML_OPTIONS = {
   customTags: yaml11Timestamps,
 } as const;
 
+// YAML_OPTIONS as main has them, with no narrowing, for files that are not
+// semantic model or profile files, such as context-set files, which keep
+// main's reading and writing with the 0.3 flag on.
+export const BASE_YAML_OPTIONS = {resolveKnownTags: false, logLevel: 'error'} as const;
+
 // A string YAML11_TIMESTAMP matches, as a tag a writer's `compat` schema
 // holds (see yaml11Compat). Only its test is read.
 const YAML11_TIMESTAMP_COMPAT: yaml.ScalarTag = {

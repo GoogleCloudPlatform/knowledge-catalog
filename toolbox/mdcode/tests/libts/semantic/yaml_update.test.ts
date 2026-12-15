@@ -627,17 +627,38 @@ test.each([
   expect(updateText(text, document, value, links)).toBe(expected);
 });
 
-// With the 0.3 flag on, a changed string that YAML 1.1's timestamp type
-// matches is quoted, so kcmd reads the file back (see yaml11Compat).
-test('with the 0.3 flag on, a changed string YAML 1.1 reads as a timestamp is quoted', () =>
+// With the 0.3 flag on, a changed string in a semantic model file that YAML
+// 1.1's timestamp type matches, or the string =, is quoted, so kcmd reads the
+// file back (see yaml11Compat).
+test('with the 0.3 flag on, a semantic model file quotes a changed timestamp string and =', () =>
   withOssie03('1', () => {
-    const {document, text} = parseForUpdate('a: x\n');
+    const {document, text} = parseForUpdate('a: x\nb: y\n', {semantic: true});
     const value = plainCopy(document.toJS());
     const links = linkNodes(value, document.contents);
     value.a = '2024-01-01T10:00:00.';
+    value.b = '=';
 
-    expect(updateText(text, document, value, links)).toBe('a: "2024-01-01T10:00:00."\n');
+    expect(updateText(text, document, value, links, [], {semantic: true}))
+        .toBe('a: "2024-01-01T10:00:00."\nb: "="\n');
   }));
+
+// Any other file, such as a context-set file, is read and written as on main
+// with the 0.3 flag on: its rewrite and its changed parts are the same with
+// the flag on and off.
+test('a context-set file is rewritten and changed as on main with the 0.3 flag on', () => {
+  const run = (flag: string) => withOssie03(flag, () => {
+    const {document, text} = parseForUpdate(
+        '%YAML 1.1\n---\n{a: x, b: "=", c: "2024-01-01T10:00:00.", d: "2024-1-1"}\n');
+    const value = plainCopy(document.toJS());
+    const links = linkNodes(value, document.contents);
+    value.a = '=';
+    value.e = '2024-01-01T10:00:00.';
+    return [text, updateText(text, document, value, links)];
+  });
+  expect(run('1')).toEqual(run('0'));
+  expect(run('1')[1]).toBe(
+      '%YAML 1.2\n---\na: =\nb: =\nc: 2024-01-01T10:00:00.\nd: "2024-1-1"\ne: 2024-01-01T10:00:00.\n');
+});
 
 test('a key renamed in a flow mapping over several lines is written again in place', () => {
   const {document, text} = parseForUpdate('m: {datasets: [a],  # c\n  x: 1}\n');

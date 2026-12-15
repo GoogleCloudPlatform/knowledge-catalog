@@ -580,7 +580,7 @@ function rootModelText(text: string, document: yaml.Document.Parsed): {
   }
   // A text whose alias no longer finds its anchor does not read back.
   const edited = (t: string, value: unknown) => {
-    const d = parseForUpdate(t, {keepVersion: ossie03Enabled()}).document;
+    const d = parseForUpdate(t, {semantic: true}).document;
     try {
       return !d.errors.length && isDeepStrictEqual(d.toJS(), value) ?
           {text: t, document: d} :
@@ -1295,7 +1295,7 @@ function parseImportDocument(
   // the load reports the file, so import never stops on an exception.
   let first: ReturnType<typeof parseForUpdate>;
   try {
-    first = parseForUpdate(rawYaml, {keepVersion: ossie03Enabled()});
+    first = parseForUpdate(rawYaml, {semantic: true});
   } catch (err: any) {
     if (!ossie03Enabled()) throw err;
     return rawLoadError(rawYaml) ??
@@ -1330,7 +1330,7 @@ function parseImportDocument(
   // The root conversion edits the text, which a byte order mark would shift.
   if (rootVersion !== undefined && text.startsWith('\uFEFF')) {
     ({document, text} =
-         parseForUpdate(text.slice(1), {keepVersion: ossie03Enabled()}));
+         parseForUpdate(text.slice(1), {semantic: true}));
   }
   const written = isRecord(parsedDoc) ? parsedDoc.version : undefined;
   // The version import writes, when --flavor names it.
@@ -1346,7 +1346,7 @@ function parseImportDocument(
     ({document, text} = parseForUpdate(
          text.slice(0, schemaLine.index) +
              text.slice(schemaLine.index + schemaLine[0].length),
-         {keepVersion: ossie03Enabled()}));
+         {semantic: true}));
     parsedDoc = document.toJS();
   }
   // The datasets whose metrics go to the model, and the metrics they list,
@@ -2842,7 +2842,7 @@ function withDialects(
     {fileName, content}: SerializedFile, profile: ProfileSpec,
     doc: ImportDocument): string {
   const {document, text} =
-      parseForUpdate(content, {keepVersion: ossie03Enabled()});
+      parseForUpdate(content, {semantic: true});
   const root = plainCopy(documentValue(text, document)) as Record<string, any>;
   const links = linkNodes(root, document.contents);
   if (!syncProfile(root, profile)) return content;
@@ -3164,7 +3164,8 @@ function writeDocument(
                                      undefined;
     if (to && to in model && !(from in model)) pair.key.value = to;
   }
-  return updateText(doc.text, doc.document, root, doc.links);
+  return updateText(
+      doc.text, doc.document, root, doc.links, [], {semantic: true});
 }
 
 // Whether `kcmd import --transpile` gives a BigQuery text to the model file

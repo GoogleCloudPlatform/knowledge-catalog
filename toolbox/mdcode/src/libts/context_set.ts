@@ -30,7 +30,7 @@ import * as z from 'zod';
 
 import * as api from './gcp/api';
 import * as dataplex from './gcp/dataplex';
-import {documentValue, YAML_OPTIONS, yamlErrorMessage} from './semantic/yaml_options';
+import {BASE_YAML_OPTIONS, documentValue, yamlErrorMessage} from './semantic/yaml_options';
 import {linkNodes, parseForUpdate, updateText} from './semantic/yaml_update';
 import {sameScope} from './manifest';
 import {CatalogSource, ENTRY_GROUP_SCOPES, entryGroupCoordinates, EntryGroupCoordinates, Sources} from './source';
@@ -184,7 +184,7 @@ function strayFileError(
 // metadata file.
 function parseMetadata(name: string, text: string):
     {metadata: ContextSetMetadata}|{error: string} {
-  const document = yaml.parseDocument(text, YAML_OPTIONS);
+  const document = yaml.parseDocument(text, BASE_YAML_OPTIONS);
   let value: unknown;
   try {
     value = documentValue(text, document);
