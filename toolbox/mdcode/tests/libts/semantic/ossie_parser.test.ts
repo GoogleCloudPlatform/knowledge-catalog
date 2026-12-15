@@ -313,10 +313,11 @@ describe('parseOssie', () => {
     expect(refusal(text)).toBe(expected);
   });
 
-  // The 0.3 flag reads a name as the spec's ANSI SQL naming does, so the
-  // grammar's ASCII names hold with the flag off.
-  test('refuses a letter outside ASCII in a name with the 0.3 flag off', () => {
+  // A name follows the grammar's IDENTIFIER, so a letter outside ASCII is
+  // a syntax error with the 0.3 flag on and off.
+  test('refuses a letter outside ASCII in a name with the 0.3 flag on and off', () => {
     expect(withOssie03('0', () => refusal('é'))).toBe(`line 1, column 1: expected a token, found 'é'`);
+    expect(withOssie03('1', () => refusal('é'))).toBe(`line 1, column 1: expected a token, found 'é'`);
   });
 
   // The 0.3 flag shows a character outside the BMP whole where no token

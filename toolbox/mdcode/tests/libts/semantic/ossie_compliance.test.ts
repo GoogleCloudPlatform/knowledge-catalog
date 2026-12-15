@@ -65,14 +65,19 @@ describe("Ossie's compliance/expressions fixtures", () => {
 // differ, this document is authoritative"). Its line 88 says: "All
 // identifiers MUST be valid names and follow ANSI SQL naming, with the size
 // limitation of 128 characters for identifiers." The grammar reads ASCII
-// names of any length. So with the 0.3 flag, kcmd reads a name with letters
-// outside ASCII, which the grammar refuses, and refuses a name of more than
-// 128 characters, which the grammar reads.
+// names of any length without quotes, and any name in quotes. kcmd reads
+// names as the grammar does, with the 0.3 flag too, so a name with letters
+// outside ASCII is written quoted. It refuses a name of more than 128
+// characters, which the grammar reads.
 describe('spec exceptions to the grammar: names (expression_language.md:88)', () => {
-  test('reads names with letters outside ASCII with the flag, as the grammar does not', () => {
+  test('reads names as the grammar does, so a name with letters outside ASCII is quoted', () => {
     for (const sql of ['número + 1', 'café_total', 'SUM(precio_unitário)']) {
-      expect(validateOssieSql(sql, {isField: false})).toMatchObject({ok: true});
+      const checked = validateOssieSql(sql, {isField: false});
+      expect('error' in checked && checked.error).toStartWith(`'sql' is not OSSIE_SQL_2026 (line 1, column `);
       expect(withOssie03('0', () => parseOssie(sql))).toHaveProperty('error');
+    }
+    for (const sql of ['"número" + 1', '"café_total"', 'SUM("precio_unitário")']) {
+      expect(validateOssieSql(sql, {isField: false})).toMatchObject({ok: true});
     }
   });
 

@@ -90,10 +90,10 @@ describe('0.3.0 sql is read as Ossie\'s grammar reads it', () => {
     expect('ok' in validateOssieSql('NOT x = y', {isField: true})).toBe(true);
   });
 
-  test('reads a text the same way with the 0.3 flag on and off, apart from names', () => {
+  test('reads a text the same way with the 0.3 flag on and off', () => {
     for (const sql of [
       'FIRST_VALUE(x IGNORE NULLS) OVER (ORDER BY y)', 'x = NOT y', 'a * NOT b + c',
-      'SUM(x) OVER (ORDER BY y)', "first_name || ' ' || last_name",
+      'SUM(x) OVER (ORDER BY y)', "first_name || ' ' || last_name", 'n\u00FAmero + 1', 't."n\u00FAmero" + 1',
     ]) {
       expect(withOssie03('1', () => parseOssie(sql))).toEqual(withOssie03('0', () => parseOssie(sql)));
     }
@@ -111,27 +111,37 @@ describe('0.3.0 sql is read as Ossie\'s grammar reads it', () => {
   });
 });
 
-describe('0.3.0 sql names follow ANSI SQL naming', () => {
+// An unquoted name follows the grammar's IDENTIFIER, [A-Za-z_][A-Za-z_0-9$]* in any ASCII letter case
+// (OssieExpression.g4), with the 0.3 flag on as with it off. Each such name is an ANSI SQL name, as the spec asks.
+// A name outside ASCII is written quoted, so an unquoted one is a syntax error.
+describe('0.3.0 sql names follow the grammar', () => {
   const NAME_128 = 'a'.repeat(128);
   const NAME_129 = 'b'.repeat(129);
 
-  test('reads a name without quotes that holds letters outside ASCII', () => {
-    for (const sql of ['número + 1', 'café_total', 'a٣', 'SUM(número) OVER ()', 'orders.número', '"número"']) {
-      expect(validateOssieSql(sql, {isField: true})).toMatchObject({ok: true});
+  test('refuses a name without quotes that holds a character outside ASCII, as a syntax error', () => {
+    for (const [sql, found] of [
+      ['t.n\u00FAmero + 1', `line 1, column 4: expected a token, found '\u00FA'`],
+      ['\u017Fku + 1', `line 1, column 1: expected a token, found '\u017F'`],
+      ['t.ca\u017Fe + 1', `line 1, column 5: expected a token, found '\u017F'`],
+      ['a\u00B7b', `line 1, column 2: expected a token, found '\u00B7'`],
+      ['caf\u00E9_total', `line 1, column 4: expected a token, found '\u00E9'`],
+      ['a\u0663', `line 1, column 2: expected a token, found '\u0663'`],
+      ['\u0131n IN (x)', `line 1, column 1: expected a token, found '\u0131'`],
+      ['x \u20AC 1', `line 1, column 3: expected a token, found '\u20AC'`],
+    ]) {
+      expect([sql, validateOssieSql(sql, {isField: true})]).toEqual([sql, {error: notOssie(found)}]);
     }
-    expect(parseOssie('número + 1')).toMatchObject({
-      tree: {kind: 'additive', left: {kind: 'reference', parts: [{name: 'número', quoted: false}]}},
-    });
+    expect(() => loadModels(modelWith([], [{name: 'm', expression: {sql: 'COUNT(orders.ca\u017Fe)'}}])))
+        .toThrow(`metric 'm': ${notOssie(`line 1, column 16: expected a token, found '\u017F'`)}`);
   });
 
-  test('refuses a character that starts no name, and never reads a non-ASCII word as a keyword', () => {
-    expect(validateOssieSql('٣a', {isField: true})).toEqual({error: notOssie(`line 1, column 1: expected a token, found '٣'`)});
-    expect(validateOssieSql('x € 1', {isField: true})).toEqual({error: notOssie(`line 1, column 3: expected a token, found '€'`)});
-    // The upper case of `ın` (dotless i) is IN, but it is a name.
-    const read = tokenizeOssie('ın IN (x)');
-    expect('tokens' in read && read.tokens.map(t => `${t.type}:${t.value}`)).toEqual([
-      'name:ın', 'keyword:IN', 'symbol:(', 'name:x', 'symbol:)',
-    ]);
+  test('takes a quoted name that holds characters outside ASCII', () => {
+    for (const sql of ['t."n\u00FAmero" + 1', '"caf\u00E9_total"', 'SUM("n\u00FAmero") OVER ()', 't."ca\u017Fe" + 1']) {
+      expect([sql, validateOssieSql(sql, {isField: true})]).toMatchObject([sql, {ok: true}]);
+    }
+    expect(parseOssie('t."n\u00FAmero"')).toMatchObject({
+      tree: {kind: 'reference', parts: [{name: 't', quoted: false}, {name: 'n\u00FAmero', quoted: true}]},
+    });
   });
 
   test('takes a name of 128 characters and refuses one of 129, quoted or not', () => {
@@ -142,28 +152,6 @@ describe('0.3.0 sql names follow ANSI SQL naming', () => {
     }
     expect(() => loadModels(modelWith([{name: 'n', expression: {sql: `${NAME_129} + 1`}}])))
         .toThrow(`field 'orders.n': ${longName('b'.repeat(20))}`);
-  });
-
-  // SQL:2003 (5.2 SR 26): the upper case of a name without quotes is no reserved word. Every ASCII spelling of
-  // one is the key word, so only a name outside ASCII comes here, such as caſe, whose upper case is CASE. Its
-  // quoted upper case names the same declared name.
-  test('refuses a name without quotes whose upper case is a reserved word', () => {
-    const reserved = (written: string, upper: string) =>
-        `'sql' names '${written}', whose upper case ${upper} is a reserved word, which SQL:2003 does not take as a ` +
-        `name without quotes; write it quoted, as "${upper}"`;
-    for (const [sql, isField, error] of [
-      ['t.ca\u017Fe + 1', true, reserved('ca\u017Fe', 'CASE')],
-      ['\u0131s + 1', true, reserved('\u0131s', 'IS')],
-      ['COUNT(orders.a\u017F)', false, reserved('a\u017F', 'AS')],
-    ] as Array<[string, boolean, string]>) {
-      expect([sql, validateOssieSql(sql, {isField})]).toEqual([sql, {error}]);
-    }
-    for (const [sql, isField] of [['t."CASE" + 1', true], ['"IS" + 1', true], ['COUNT(orders."AS")', false],
-                                  ['ca\u017Fes + 1', true]] as Array<[string, boolean]>) {
-      expect([sql, validateOssieSql(sql, {isField})]).toMatchObject([sql, {ok: true}]);
-    }
-    expect(() => loadModels(modelWith([], [{name: 'm', expression: {sql: 'COUNT(orders.ca\u017Fe)'}}])))
-        .toThrow(`metric 'm': ${reserved('ca\u017Fe', 'CASE')}`);
   });
 
   // SQL:2003 (5.2 Format): a delimited identifier has at least one character between its quotes.
@@ -186,15 +174,16 @@ describe('0.3.0 sql names follow ANSI SQL naming', () => {
     expect(validateOssieSql('COALESCE(o_x, "y")', {isField: true})).toMatchObject({ok: true});
   });
 
-  test('flag off: a name with letters outside ASCII is refused as before', () => {
+  test('flag off: refuses a name outside ASCII with the message it gives with the flag on, as before', () => {
     withOssie03('0', () => {
-      expect(parseOssie('número + 1')).toEqual({
-        error: {offset: 1, message: `line 1, column 2: expected a token, found 'ú'`},
+      expect(parseOssie('n\u00FAmero + 1')).toEqual({
+        error: {offset: 1, message: `line 1, column 2: expected a token, found '\u00FA'`},
       });
-      expect('error' in tokenizeOssie('café_total')).toBe(true);
+      expect('error' in tokenizeOssie('caf\u00E9_total')).toBe(true);
     });
-    // Each mode keeps its own trees.
-    expect('tree' in parseOssie('número + 1')).toBe(true);
+    for (const sql of ['t.n\u00FAmero + 1', '\u017Fku + 1', 't.ca\u017Fe + 1', 'a\u00B7b', 't."n\u00FAmero"']) {
+      expect([sql, withOssie03('0', () => parseOssie(sql))]).toEqual([sql, parseOssie(sql)]);
+    }
   });
 });
 
@@ -356,15 +345,16 @@ describe('0.3.0 sql calls only the functions, types and date parts the spec list
     ['position()',
      `'sql' calls position as a function, which is not an OSSIE_SQL_2026 form; write POSITION(substr IN str), ` +
      `or CHARINDEX(substr, str)`],
-    // Names match the spec's lists in ASCII letter case only, as keywords do.
-    ['ſum(x)', notInOssie(`calls ſum, which is not an OSSIE_SQL_2026 function`)],
-    ['ıf(a, 1, 2)', notInOssie(`calls ıf, which is not an OSSIE_SQL_2026 function`)],
-    ['ﬁrst_value(x) OVER ()', notInOssie(`calls ﬁrst_value, which is not an OSSIE_SQL_2026 function`)],
-    ['CAST(x AS ſtring)', notInOssie(`casts to ſtring, which is not an OSSIE_SQL_2026 type`)],
-    ["DATE_TRUNC('ſecond', d)",
-     notInOssie(`gives DATE_TRUNC the date part 'ſecond', which is not an OSSIE_SQL_2026 date part for DATE_TRUNC`)],
-    ['EXTRACT(ſecond FROM d)',
-     notInOssie(`gives EXTRACT the date part ſecond, which is not an OSSIE_SQL_2026 date part for EXTRACT`)],
+    // Names match the spec's lists in ASCII letter case only, as keywords do. A name without quotes is ASCII, as
+    // the grammar reads it, so one spelled with \u017F or \u0131 is a syntax error, and a string is no name.
+    ['\u017Fum(x)', notOssie(`line 1, column 1: expected a token, found '\u017F'`)],
+    ['\u0131f(a, 1, 2)', notOssie(`line 1, column 1: expected a token, found '\u0131'`)],
+    ['\uFB01rst_value(x) OVER ()', notOssie(`line 1, column 1: expected a token, found '\uFB01'`)],
+    ['CAST(x AS \u017Ftring)', notOssie(`line 1, column 11: expected a token, found '\u017F'`)],
+    ["DATE_TRUNC('\u017Fecond', d)",
+     notInOssie(`gives DATE_TRUNC the date part '\u017Fecond', which is not an OSSIE_SQL_2026 date part for ` +
+                `DATE_TRUNC`)],
+    ['EXTRACT(\u017Fecond FROM d)', notOssie(`line 1, column 9: expected a token, found '\u017F'`)],
   ];
   for (const [sql, error] of refusals) {
     test(`refuses ${sql} in a metric and a field`, () => {
@@ -732,10 +722,11 @@ describe('0.3.0 sql takes the CAST type parameters SQL:2003 takes', () => {
   });
 });
 
-// An unquoted name takes the characters #733 takes (see '0.3.0 sql names follow ANSI SQL naming'), so U+00B7 or
-// a format character in one is a syntax error, as on main. The parser's message shows a character that prints as
-// nothing by its code point. A quoted name may hold any character, as on main.
-describe('0.3.0 sql names take no U+00B7 or format character without quotes', () => {
+// An unquoted name takes only the grammar's characters (see '0.3.0 sql names follow the grammar'), so U+00B7, a
+// format character, a separator or a combining mark in one is a syntax error. With the 0.3 flag, the parser's
+// message shows one that prints as nothing, looks like a space or joins the quote before it by its code point. A
+// quoted name may hold any character, as on main.
+describe('0.3.0 sql syntax errors show an invisible character by its code point', () => {
   test('gives the syntax error, showing a character that prints as nothing by its code point', () => {
     for (const [sql, found] of [
       ['a\u200Bb + 1', `line 1, column 2: expected a token, found '<U+200B>'`],
@@ -871,14 +862,14 @@ describe('0.3.0 sql windows take what SQL:2003 and SQL:2011 give their function'
 
   // No name the text reads is shown as a sort key: one would load there, but it may be a partition key, by which
   // every row of a partition is a peer, a name the text aggregates, by which an engine that groups the rows cannot
-  // sort, or one that has nothing to do with the order meant. The same name spelled another way (Unicode case,
-  // quotes, spaces around the period) is none of these either.
+  // sort, or one that has nothing to do with the order meant. The same name spelled another way (quotes, spaces
+  // around the period) is none of these either.
   test('says in words what to sort by, and shows no sort key', () => {
     for (const sql of [
       'LAG(orders.amount) OVER (PARTITION BY orders.id)', 'orders.amount - LAG(orders.amount, 1) OVER ()',
       'LAG(SUM(orders.amount)) OVER ()', 'LAG(SUM(orders.amount)) OVER (PARTITION BY orders.region)',
       'LAG(orders.amount) OVER (PARTITION BY orders.amount)', 'LAG(orders.amount) OVER () + SUM(orders.amount)',
-      'LAG(orders.\u017Fku) OVER (PARTITION BY orders.sku)', 'LAG(orders."SKU") OVER () + SUM(orders.sku)',
+      'LAG(orders."SKU") OVER () + SUM(orders.sku)',
       'LAG(orders . amount) OVER (PARTITION BY orders.amount)', 'LAG(orders.x) OVER () + SUM(orders.x) OVER ()',
     ]) {
       expect([sql, validateOssieSql(sql, {isField: false})]).toEqual([sql, {
@@ -1697,43 +1688,6 @@ describe('0.3.0 sql advice loads when a text has several problems', () => {
     // The generator reaches many refusals, and most show a form.
     expect(checked).toBeGreaterThan(2000);
     expect(shown).toBeGreaterThan(1500);
-  });
-});
-
-// SQL:2003 (5.2) compares regular identifiers by their upper case, so an
-// unquoted name in a sql reference names the field or entity with the same
-// Unicode upper case, and `ſku` names `sku`. A quoted name still names only
-// the upper case of a declared name.
-describe('0.3.0 sql references fold unquoted names by Unicode upper case', () => {
-  const model = (metricSql: string) => loadModels(JSON.stringify({
-    version: '0.3.0.dev0/google',
-    name: 'retail',
-    entities: [{
-      name: 'orders', source: BQ_TABLE, primary_key: ['id'],
-      fields: [{name: 'id', expression: {sql: 'o_id'}}, {name: 'sku', expression: {sql: 'o_sku'}}],
-    }],
-    metrics: [{name: 'm', expression: {sql: metricSql}}],
-  })).models[0];
-
-  test('push\'s checks read ſku as field sku and orderſ as entity orders', () => {
-    for (const sql of ['COUNT(orders.ſku)', 'COUNT(orderſ.sku)', 'COUNT(ORDERS.SKU)', 'COUNT(orders."SKU")']) {
-      expect([sql, expressionProblems(model(sql), 'retail.yaml')]).toEqual([sql, []]);
-    }
-    // A quoted name is compared as written: "ſku" is no field, and the advice names the spellings that are.
-    expect(expressionProblems(model('COUNT(orders."ſku")'), 'retail.yaml').map(p => p.problem)).toEqual([
-      `metric 'm' in model 'retail' (retail.yaml): 'orders."ſku"' uses quoted field name 'ſku'; in Ossie SQL, a ` +
-      `quoted name matches field 'sku' only in upper case, so write sku or "SKU".`,
-    ]);
-  });
-
-  test('profile completeness reads ſku as the field a profile excludes', () => {
-    const profile = loadProfileFile(
-        `name: prod\nentities:\n  - name: orders\n    source: ${BQ_TABLE}\n    primary_key: [id]\n` +
-        `    fields:\n      - {name: id, expression: {sql: p_id}}\n    fields_exclude: [sku]\n`, 'prod');
-    // An undeployed profile only warns about its sql-only items, which leaves the one error.
-    expect(validateProfileCompleteness(model('COUNT(orders.ſku)'), profile, [], {refusesMissingText: false})).toEqual([
-      `profile 'prod': metric 'm' reaches 'orders.sku', which this profile excludes; add 'm' to 'metrics_exclude'`,
-    ]);
   });
 });
 

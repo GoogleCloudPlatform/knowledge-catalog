@@ -1124,8 +1124,7 @@ const PART_FORMS: ReadonlyMap<string, 'string'|'name'> = new Map([
 ]);
 
 // How validateOssieSql's problems start: one the parser cannot read, one with
-// a name OSSIE_SQL_2026 does not take (longer than it takes, or a reserved
-// word), and one a rule of the spec refuses.
+// a name longer than OSSIE_SQL_2026 takes, and one a rule of the spec refuses.
 const NOT_OSSIE_SQL = `'sql' is not ${OSSIE_SQL} (`;
 const LONG_NAME = `'sql' names '`;
 // The end of the problem of an empty quoted name, `""`: SQL:2003 (5.2
@@ -2050,8 +2049,7 @@ export interface OssieSqlOptions {
  * - kcmd's Ossie parser decides the syntax, reading what Ossie's grammar
  *   reads. A text it cannot read is refused with where the reading stops and
  *   what the grammar expects there.
- * - A name, quoted or not, may spell at most 128 characters, and the upper
- *   case of a name without quotes is no reserved word (SQL:2003 5.2 SR 26).
+ * - A name, quoted or not, may spell at most 128 characters.
  * - In text order, a call may not have a quoted name. Under SQL:2003 a
  *   quoted name is a delimited identifier, never a built-in function, and
  *   the spec calls comparing quoted and unquoted names DB specific, so no
@@ -2121,22 +2119,6 @@ export function validateOssieSql(
       error: `${LONG_NAME}${long.slice(0, 20).join('')}...', which is ` +
           `longer than ${MAX_OSSIE_NAME} characters; ${OSSIE_SQL} names ` +
           `take at most ${MAX_OSSIE_NAME}`,
-    };
-  }
-  // SQL:2003 (5.2 SR 26): the upper case of a name without quotes is no
-  // reserved word. The tokenizer reads every ASCII spelling of one as the key
-  // word, so only a name outside ASCII, such as `caſe`, whose upper case is
-  // CASE, comes here. Its quoted upper case names the same declared name.
-  const reserved = ossieNodes(parsed.tree)
-                       .flatMap(n => n.kind === 'reference' ? n.parts : [])
-                       .find(p => !p.quoted &&
-                                 OSSIE_RESERVED.has(p.name.toUpperCase()));
-  if (reserved) {
-    const upper = reserved.name.toUpperCase();
-    return {
-      error: `${LONG_NAME}${reserved.written}', whose upper case ${
-          upper} is a reserved word, which SQL:2003 does not take as a name ` +
-          `without quotes; write it quoted, as "${upper}"`,
     };
   }
   const nodes = ossieNodes(parsed.tree);

@@ -671,27 +671,20 @@ describe('0.3.0 deployment-scoped missing-text checks', () => {
     expect([p.code, p.errs]).toEqual([1, ['push rejects:', `  ${refusal.slice('Error: '.length)}`]]);
   });
 
-  // b/597063655: an unquoted name in a sql reference names the entity or field with the same Unicode upper case.
-  test('push and kcmd profiles read an unquoted sql qualifier by its Unicode upper case', async () => {
+  // b/597063655: an unquoted name follows the grammar's IDENTIFIER, so one outside ASCII is a syntax error, and
+  // the name is written quoted.
+  test('push and kcmd profiles refuse an unquoted sql name outside ASCII as a syntax error', async () => {
     writeScope(dir, {noModel: true, files: {
       'commerce.yaml': withMetric(
           modelYaml(`{sql: c_x, ${BQ_X}}`), `{name: m, expression: {sql: 'COUNT(cuſtomer.x)'}}`),
     }});
+    const refusal = `${MODEL_LOAD} metric 'm': 'sql' is not OSSIE_SQL_2026 (line 1, column 9: expected a token, ` +
+        `found 'ſ'); write engine-specific SQL in a 'nonportable_dialects' entry, such as BIGQUERY`;
     const push = await runPush({}, {validateOnly: true});
-    expect(push.code).toBe(0);
-    expect(push.errors).toEqual([]);
+    expect([push.code, push.errors]).toEqual([1, [refusal]]);
     mock.restore();
     const p = await runProfiles({});
-    expect(p.code).toBe(0);
-    expect(p.errs).toEqual([]);
-    // First-party import runs push's checks, so it takes the metric too.
-    const imp = await importSemanticModelYaml(
-        withMetric(modelYaml(`{sql: c_x, ${BQ_X}}`),
-                   "{name: m, expression: {sql: 'COUNT(cuſtomer.x)', nonportable_dialects: " +
-                   "[{dialect: BIGQUERY, expression: 'COUNT(Customer.x)'}]}}"),
-        {flavor: 'google', strict: true});
-    expect(imp.errors).toEqual([]);
-    expect(imp.ok).toBe(true);
+    expect([p.code, p.errs]).toEqual([1, ['push rejects:', `  ${refusal.slice('Error: '.length)}`]]);
   });
 
   test('catalog-only push refuses a profile file whose sql casts to a type the spec does not list', async () => {
