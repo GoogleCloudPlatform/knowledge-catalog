@@ -173,9 +173,12 @@ class Reader {
   // The nodes being built, so an alias inside the value it names is refused.
   private readonly open = new Set<unknown>();
 
+  // `stored` marks data pull reads from Knowledge Catalog, which another
+  // writer may have stored, so a message about a number says what kcmd reads
+  // it as rather than what push writes.
   constructor(
       private readonly document: yaml.Document,
-      private readonly text: string) {}
+      private readonly text: string, private readonly stored = false) {}
 
   // The YAML version that reads the document.
   private get version(): string {
@@ -312,8 +315,9 @@ class Reader {
     const written = writtenText(n, this.text) || String(n.source);
     return {
       problem: `holds the number ${
-          n.tag ? `${this.tagText(n.tag)} ${written}` : written} at '${
-          at}', which push writes as ${JSON.stringify(v)}`,
+          n.tag ? `${this.tagText(n.tag)} ${written}` : written} at '${at}', ${
+          this.stored ? 'which kcmd reads as' : 'which push writes as'} ${
+          JSON.stringify(v)}`,
       fix: n.tag ? 'quote it with no tag to keep its digits' :
                    'quote it to keep its digits',
     };
@@ -450,12 +454,12 @@ function typeWords(v: unknown): string {
 /**
  * The JSON value of `node`, a node of `document` parsed from `text`, at
  * `path` under the data of an extension block of a 0.3.0 model, or its first
- * problem.
+ * problem. `stored` marks data pull reads from Knowledge Catalog.
  */
 export function blockDataValue(
     document: yaml.Document, text: string, node: unknown,
-    path: PropertyKey[] = []): BlockDataRead {
-  return new Reader(document, text).value(node, path);
+    path: PropertyKey[] = [], stored = false): BlockDataRead {
+  return new Reader(document, text, stored).value(node, path);
 }
 
 /**

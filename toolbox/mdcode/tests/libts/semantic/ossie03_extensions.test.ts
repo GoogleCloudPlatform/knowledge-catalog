@@ -600,12 +600,6 @@ describe('0.3.0 serialization, catalog emission, stored block reads, and import'
   });
 
   test.each([
-    ['missing data', GOOGLE, {vendorName: 'DBT'}, undefined,
-     ["model 'm': the data of its 'DBT' extension block is not a mapping that a " +
-         `'0.3.0.dev0/google' document holds, so the block is not serialized, ${REMOVES}`]],
-    ['empty vendor name', GOOGLE, {vendorName: '', data: {}}, undefined,
-     ["model 'm': its extension block with an empty vendor name is not serialized, since a " +
-         `'0.3.0.dev0/google' document needs one, ${REMOVES}`]],
     ['lowercase google in Google flavor', GOOGLE, {vendorName: 'google', data: {}}, undefined,
      ["model 'm': 1 GOOGLE nonportable_extensions block(s) have no representation under " +
          `'0.3.0.dev0/google' and are not serialized, ${REMOVES}`]],
@@ -638,13 +632,16 @@ describe('0.3.0 serialization, catalog emission, stored block reads, and import'
           "'0.3.0.dev0/google' and are not serialized");
   });
 
-  // Pull reads a stored 0.3.0 record's JSON text back into the mapping, and
-  // leaves out, with a warning, a record whose data is not JSON text of an
-  // object or holds a value the 0.3.0 load refuses. The numbers are checked
-  // against the text, where JSON reads a bare carriage return as a space.
-  const LEFT_OUT = (vendor: string, problem: string) =>
-      `model 'm': the stored data of its '${vendor}' extension block ${problem}, so pull ` +
-      `leaves the block out, ${REMOVES}`;
+  // Pull reads a stored 0.3.0 record's JSON text back into the mapping. A
+  // record whose data is not JSON text of an object or holds a value the
+  // 0.3.0 load refuses stops the read, so pull writes nothing for the model
+  // (spec.md:755: consumers preserve data they do not understand). The
+  // numbers are checked against the text, where JSON reads a bare carriage
+  // return as a space.
+  const STOPS = (what: string) =>
+      `model 'm': ${what}, so pull wrote nothing for model 'm'. Fix or remove the block in ` +
+      'Knowledge Catalog, then pull again.';
+  const STORED = (problem: string) => STOPS(`the stored data of its 'DBT' extension block ${problem}`);
   // What pull reads from a 0.3.0 model whose one stored record is `record`.
   const pulledFrom = (record: Record<string, unknown>) => {
     const {entries} = generateCatalogResources(
@@ -654,40 +651,53 @@ describe('0.3.0 serialization, catalog emission, stored block reads, and import'
         [record];
     return modelsFromCatalogResources(entries);
   };
-  test.each<[string, unknown, CustomExtension[], string[]]>([
-    ['JSON text of an object', '{"a": 1}', [{vendorName: 'DBT', data: {a: 1}}], []],
-    ['text that is not JSON', 'not json', [], [LEFT_OUT('DBT', 'is not JSON text of an object')]],
-    ['JSON text of a list', '[1]', [], [LEFT_OUT('DBT', 'is not JSON text of an object')]],
-    ['a mapping', {a: 1}, [], [LEFT_OUT('DBT', 'is not JSON text of an object')]],
-    ['a non-finite JSON number', '{"a": 1e999}', [],
-     [LEFT_OUT('DBT', "holds a number that is not finite at 'a', which JSON cannot hold")]],
-    ['a JSON number a double does not keep', '{"a": [12345678901234567890]}', [],
-     [LEFT_OUT('DBT', "holds the number 12345678901234567890 at 'a[0]', which push writes as " +
-                          '12345678901234567000')]],
-    ['a JSON number a double keeps', '{"a": 1e21}', [{vendorName: 'DBT', data: {a: 1e21}}], []],
-    ['a JSON number before a bare carriage return', '{"a": 12345678901234567890\r}', [],
-     [LEFT_OUT('DBT', "holds the number 12345678901234567890 at 'a', which push writes as " +
-                          '12345678901234567000')]],
-    ['a JSON number after a bare carriage return', '{"b": 1,\r"a": [12345678901234567890]}', [],
-     [LEFT_OUT('DBT', "holds the number 12345678901234567890 at 'a[0]', which push writes as " +
-                          '12345678901234567000')]],
+  test.each<[string, unknown, CustomExtension[]|string]>([
+    ['JSON text of an object', '{"a": 1}', [{vendorName: 'DBT', data: {a: 1}}]],
+    ['text that is not JSON', 'not json', STORED('is not JSON text of an object')],
+    ['JSON text of a list', '[1]', STORED('is not JSON text of an object')],
+    ['a mapping', {a: 1}, STORED('is not JSON text of an object')],
+    ['a non-finite JSON number', '{"a": 1e999}',
+     STORED("holds a number that is not finite at 'a', which JSON cannot hold")],
+    ['a JSON number a double does not keep', '{"a": [12345678901234567890]}',
+     STORED("holds the number 12345678901234567890 at 'a[0]', which kcmd reads as " +
+            '12345678901234567000')],
+    ['a JSON number a double keeps', '{"a": 1e21}', [{vendorName: 'DBT', data: {a: 1e21}}]],
+    ['a JSON number before a bare carriage return', '{"a": 12345678901234567890\r}',
+     STORED("holds the number 12345678901234567890 at 'a', which kcmd reads as " +
+            '12345678901234567000')],
+    ['a JSON number after a bare carriage return', '{"b": 1,\r"a": [12345678901234567890]}',
+     STORED("holds the number 12345678901234567890 at 'a[0]', which kcmd reads as " +
+            '12345678901234567000')],
     ['a JSON key set twice across a bare carriage return',
-     '{"a": 0.1000000000000000055511151231257827,\r"a": 0.1}', [{vendorName: 'DBT', data: {a: 0.1}}],
-     []],
-    ['a __proto__ key', '{"__proto__": 1}', [],
-     [LEFT_OUT('DBT', "has a '__proto__' key, which kcmd does not take")]],
-  ])('pull reads stored data that is %s', (_, data, blocks, warnings) => {
+     '{"a": 0.1000000000000000055511151231257827,\r"a": 0.1}', [{vendorName: 'DBT', data: {a: 0.1}}]],
+    ['a __proto__ key', '{"__proto__": 1}', STORED("has a '__proto__' key, which kcmd does not take")],
+  ])('pull reads stored data that is %s', (_, data, blocks) => {
+    if (typeof blocks === 'string') {
+      expect(() => pulledFrom({vendorName: 'DBT', data})).toThrow(new Error(blocks));
+      return;
+    }
     const read = pulledFrom({vendorName: 'DBT', data});
-    expect(read.models[0].customExtensions ?? []).toEqual(blocks);
-    expect(read.warnings).toEqual(warnings);
+    expect(read.models[0].customExtensions).toEqual(blocks);
+    expect(read.warnings).toEqual([]);
   });
 
   // Dataplex gives no vendorName for an empty one.
-  test('pull names a stored record with no vendor name as one with an empty vendor name', () => {
-    expect(pulledFrom({data: 'not json'}).warnings).toEqual([
-      `model 'm': the stored data of its extension block with an empty vendor name is not JSON ` +
-          `text of an object, so pull leaves the block out, ${REMOVES}`,
-    ]);
+  test('pull stops on a stored record with no vendor name', () => {
+    for (const record of [{data: '{}'}, {vendorName: '', data: '{}'}]) {
+      expect(() => pulledFrom(record)).toThrow(new Error(STOPS(
+          "its stored extension block has an empty vendor name, which a '0.3.0.dev0' document " +
+          'does not take')));
+    }
+  });
+
+  // A 0.3.0 write leaves out every GOOGLE record, whatever its data, so pull
+  // reads one as stored and the write warns that it leaves it out.
+  test('pull keeps a stored GOOGLE record as stored, which the write leaves out', () => {
+    const read = pulledFrom({vendorName: 'google', data: 'not json'});
+    expect(read.models[0].customExtensions).toEqual([{vendorName: 'google', data: 'not json'}]);
+    expect(serializeModelFiles(read.models[0], {logical: true}).warnings).toContain(
+        "model 'm': 1 GOOGLE nonportable_extensions block(s) are not serialized under " +
+        `'0.3.0.dev0', ${REMOVES}; its GOOGLE block is written from its own fields`);
   });
 
   test('catalog emitter filters GOOGLE case-insensitively only for 0.3.0', () => {

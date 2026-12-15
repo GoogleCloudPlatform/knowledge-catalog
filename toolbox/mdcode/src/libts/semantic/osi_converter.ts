@@ -49,7 +49,7 @@ import * as yaml from 'yaml';
 import {stringifyString} from 'yaml/util';
 
 import {Action, ActionParameter, AffectedConcept, AiContext, ALLOWED_DIALECTS, ALLOWED_DIALECTS_0_3, Constraint, CustomExtension, Entity, Executor, Field, isOssie03Version, Metric, ProfileSpec, Relationship, SemanticModel, SqlDialect} from './ir';
-import {entityWord, extensionsKey, FLAVOR_PLACEMENT, flavorOf, FormatVersion, isGoogleVendor, isRecord, writtenSource, writtenVersion} from './loader';
+import {entityWord, extensionsKey, FLAVOR_PLACEMENT, flavorOf, FormatVersion, isGoogleVendor, writtenSource, writtenVersion} from './loader';
 import {yaml11Compat} from './yaml_options';
 import {nameProblem} from './names';
 import {declaredConceptFields} from './resolve_inheritance';
@@ -988,43 +988,19 @@ interface GoogleBlockPayload {
 // An extension block as a document writes it.
 type ExtensionDoc = {vendor_name: string; data: CustomExtension['data']};
 
-// The end of the warning about a stored extension block that pull or a 0.3.0
-// write leaves out. Push writes each object's extension blocks as one aspect
-// and removes the aspect's blocks the model no longer has (see
-// entryAspectKeys), so a push from the file pull writes removes the block.
-// Pull may keep a changed local file instead, which still holds the block.
-export const PULLED_FILE_PUSH_REMOVES =
-    'and a push from the pulled file removes it from Knowledge Catalog';
-
-// The data of the extension block `ext` in a 0.3.0 write, which `where`
-// names: a mapping as it is. The load and pull's read of stored JSON text
-// give only JSON mappings, read by block_data.ts, so only data of another
-// form, such as a 0.2.0 block's JSON text, is left out, with a warning.
-function blockData(
-    ext: CustomExtension, where: string, version: FormatVersion,
-    warnings: string[]): Record<string, unknown>|undefined {
-  const data = ext.data;
-  if (isRecord(data)) return data;
-  warnings.push(
-      `${where}: the data of its '${ext.vendorName}' extension block is not ` +
-      `a mapping that a '${version}' document holds, so the block is not ` +
-      `serialized, ${PULLED_FILE_PUSH_REMOVES}`);
-  return undefined;
-}
-
 // Serializes the extension blocks of one IR element in a write of `version`,
-// which the document lists under extensionsKey's key. A 0.3.0 write gives
-// each block's data as blockData gives it. It reads a GOOGLE vendor name in
-// any letter case, as the load does, and leaves out a block with an empty
-// vendor name, which its load refuses, with a warning. A 0.2.0.dev0 write
-// keeps each block as the IR holds it and matches GOOGLE exactly. In the
-// Ossie flavor, third-party extensions are emitted, followed by a synthesized
-// GOOGLE block when `blockPayload` carries any keys. Any raw GOOGLE block on
-// the IR is dropped with a warning so it cannot collide with the synthesized
-// block or write keys the loader rejects. In the Google flavor, third-party
-// extensions are written out unchanged without warning, while `GOOGLE` blocks
-// are skipped with a warning. No Google-flavor construct has 'block'
-// placement, so `blockPayload` is empty there.
+// which the document lists under extensionsKey's key, each with its data as
+// the IR holds it: a mapping in a 0.3.0 model (the load and pull's read give
+// no other) and a string in a 0.2.0.dev0 model. A 0.3.0 write reads a GOOGLE
+// vendor name in any letter case, as the load does, and a 0.2.0.dev0 write
+// matches GOOGLE exactly. In the Ossie flavor, third-party extensions are
+// emitted, followed by a synthesized GOOGLE block when `blockPayload` carries
+// any keys. Any raw GOOGLE block on the IR is dropped with a warning so it
+// cannot collide with the synthesized block or write keys the loader rejects.
+// In the Google flavor, third-party extensions are written out unchanged
+// without warning, while `GOOGLE` blocks are skipped with a warning. No
+// Google-flavor construct has 'block' placement, so `blockPayload` is empty
+// there.
 function customExtensionsDoc(
     exts: CustomExtension[]|undefined, where: string, version: FormatVersion,
     warnings: string[], isField = false,
@@ -1042,21 +1018,14 @@ function customExtensionsDoc(
   for (const e of exts ?? []) {
     if (isGoogle(e.vendorName)) {
       droppedGoogle += 1;
-    } else if (v03 && !e.vendorName) {
-      warnings.push(
-          `${where}: its extension block with an empty vendor name is not ` +
-          `serialized, since a '${version}' document needs one, ` +
-          PULLED_FILE_PUSH_REMOVES);
-    } else if (!v03) {
-      kept.push({vendor_name: e.vendorName, data: e.data});
     } else {
-      const data = blockData(e, where, version, warnings);
-      if (data !== undefined) kept.push({vendor_name: e.vendorName, data});
+      kept.push({vendor_name: e.vendorName, data: e.data});
     }
   }
   if (droppedGoogle > 0) {
-    // A 0.3.0 write says, as for any block it leaves out, what a push from
-    // the pulled file does with them.
+    // A 0.3.0 write says what a push from the pulled file does with them:
+    // push writes each object's extension blocks as one aspect and removes
+    // the blocks the model no longer has (see entryAspectKeys).
     const removes = v03 ? `, and a push from the pulled file removes ${
                               droppedGoogle > 1 ? 'them' : 'it'} from ` +
             'Knowledge Catalog' :

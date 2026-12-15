@@ -39,8 +39,8 @@ import {Action, AiContext, Constraint, CustomExtension, DATA_TYPES, DataType, En
 import {isActionEntry, readAction} from './kc_actions';
 import {isConstraintEntry, readConstraint} from './kc_constraints';
 import {entryIdOf} from './kc_ids';
-import {DEFAULT_DIALECT, entityWord, isOlderStoredVersion, isRecord, isStoredVersion, readFieldExpression, sourceToDataSource} from './loader';
-import {compact, nonEmpty, PULLED_FILE_PUSH_REMOVES} from './osi_converter';
+import {DEFAULT_DIALECT, entityWord, isGoogleVendor, isOlderStoredVersion, isRecord, isStoredVersion, readFieldExpression, sourceToDataSource} from './loader';
+import {compact, nonEmpty} from './osi_converter';
 import {YAML_OPTIONS} from './yaml_options';
 
 export interface ReadResult {
@@ -144,8 +144,7 @@ export function modelsFromCatalogResources(entries: Entry[]): ReadResult {
     overviewSidecars([anchor, ...entities, ...metrics, ...relationships])
         .forEach((sidecar, id) => overviews.set(id, sidecar));
     const model = readModelV2(
-        anchor, modelNameOf(anchor), entities, metrics, relationships,
-        warnings);
+        anchor, modelNameOf(anchor), entities, metrics, relationships);
     readActionsAndConstraints(
         model, sortedByName(children(actionEntries)),
         sortedByName(children(constraintEntries)), warnings);
@@ -248,14 +247,14 @@ function readActionsAndConstraints(
 
 // Rebuilds a model from the second-generation types: its model entry and the
 // entity, metric and relationship entries under it, each kind sorted by name.
-// A stored extension block the model cannot hold adds a warning to
-// `warnings` (see storedBlocks).
+// Throws for a stored extension block a 0.3.0 model cannot hold (see
+// storedBlocks).
 function readModelV2(
     anchor: Entry, name: string, entityEntries: Entry[], metricEntries: Entry[],
-    relationshipEntries: Entry[], warnings: string[]): SemanticModel {
+    relationshipEntries: Entry[]): SemanticModel {
   const data = aspectData(anchor, 'semantic-model');
   const version = storedSpecVersion(anchor) as SemanticModel['version'];
-  const read: BlockRead = {version, warnings};
+  const read: BlockRead = {model: name, version};
   // The named profiles in stored order, which the readers below fill in.
   const profiles = new Map<string, ProfileSpec>(
       stringList(asArray(data.profiles).map(p => p?.name))
@@ -438,10 +437,10 @@ function readRelationshipV2(
 
 
 // What the readers below need to read an object's stored extension blocks:
-// the model's stored version, and the warnings of the read.
+// the model's name and stored version.
 interface BlockRead {
+  model: string;
   version: SemanticModel['version'];
-  warnings: string[];
 }
 
 
@@ -449,7 +448,7 @@ interface BlockRead {
 // aspects on `entry` at `path`, which is `Schema.<field>` for a field and
 // empty otherwise. `synonyms` come from the object's own aspect. A part with
 // nothing in it is undefined, and custom members are sorted by name. `where`
-// names the object in a warning about its extension blocks (see
+// names the object in an error about its extension blocks (see
 // storedBlocks).
 function objectPropertiesV2(
     entry: Entry, path: string, synonyms: unknown,
@@ -484,25 +483,32 @@ function objectPropertiesV2(
 // `records`, the records of its semantic-extensions aspect. A 0.2.0.dev0
 // model keeps each record's data as stored. A 0.3.0 model's record holds its
 // data as JSON text (see extensionsAspectData), which is read back into the
-// mapping. A 0.3.0 record whose data storedBlockData does not read is left
-// out, with a warning naming the object, the vendor and why. A record with
-// no vendor name, which Dataplex gives for an empty one, is named as one with
-// an empty vendor name.
+// mapping. A GOOGLE record keeps its data as stored, since a 0.3.0 write
+// leaves every GOOGLE record out (see customExtensionsDoc). Any other record
+// a 0.3.0 document cannot hold throws, naming the object, the vendor and why:
+// one with an empty vendor name, which Dataplex gives as none, or whose data
+// storedBlockData does not read. spec.md:755 says consumers must preserve
+// extension data they do not understand, so pull writes nothing for the model
+// rather than leave the record out, which a push from the pulled file would
+// then remove from Knowledge Catalog.
 function storedBlocks(
     records: any[], where: string, read: BlockRead): CustomExtension[] {
   const blocks: CustomExtension[] =
       records.map(x => ({vendorName: x?.vendorName, data: x?.data}));
   if (!isOssie03Version(read.version)) return blocks;
-  return blocks.flatMap(block => {
-    const stored = storedBlockData(block.data);
-    if ('data' in stored) return [{...block, data: stored.data}];
-    const named = block.vendorName ?
-        `its '${block.vendorName}' extension block` :
-        'its extension block with an empty vendor name';
-    read.warnings.push(
-        `${where}: the stored data of ${named} ${stored.problem}, so pull ` +
-        `leaves the block out, ${PULLED_FILE_PUSH_REMOVES}`);
-    return [];
+  return blocks.map(block => {
+    if (isGoogleVendor(block.vendorName)) return block;
+    const stored = block.vendorName ? storedBlockData(block.data) : undefined;
+    if (stored && 'data' in stored) return {...block, data: stored.data};
+    const why = stored ? `the stored data of its '${
+                             block.vendorName}' extension block ${
+                             stored.problem}` :
+                         `its stored extension block has an empty vendor ` +
+            `name, which a '${read.version}' document does not take`;
+    throw new Error(
+        `${where}: ${why}, so pull wrote nothing for model '${
+            read.model}'. Fix or remove the block in Knowledge Catalog, ` +
+        'then pull again.');
   });
 }
 
@@ -510,8 +516,8 @@ function storedBlocks(
 // The mapping that `text`, the stored data of an extension block of a 0.3.0
 // model, holds as JSON text, or what keeps it from giving one: data that is
 // not JSON text of an object, or an object holding a value the load refuses,
-// such as a number whose JSON text push writes with another value. The text
-// is read as YAML (see jsonTextData) by the reader every 0.3.0 block goes
+// such as a number kcmd reads with another value than its text. The text is
+// read as YAML (see jsonTextData) by the reader every 0.3.0 block goes
 // through (see block_data.ts). JSON text that YAML does not read as
 // JSON.parse does is not taken, since its numbers cannot be checked.
 function storedBlockData(text: unknown):
@@ -525,8 +531,8 @@ function storedBlockData(text: unknown):
   if (!isRecord(data)) return {problem: 'is not JSON text of an object'};
   const written = jsonTextData(text as string, data);
   if (!written) return {problem: 'is JSON text whose numbers kcmd cannot check'};
-  const read =
-      blockDataValue(written.document, written.text, written.document.contents);
+  const read = blockDataValue(
+      written.document, written.text, written.document.contents, [], true);
   return 'value' in read ? {data: read.value as Record<string, unknown>} :
                            {problem: read.problem};
 }

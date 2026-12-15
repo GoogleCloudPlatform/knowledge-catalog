@@ -650,7 +650,7 @@ entities:
 `;
   test('with the 0.3 flag on, a 0.3.0 model\'s blocks pull back as mappings ' +
            'in order and pushed again give what their push gave, and a record ' +
-           'that is not JSON text of an object is left out with a warning',
+           'that is not JSON text of an object stops the pull',
        () => withOssie03('1', async () => {
          const {entries, pulled} = await roundTrip(V03, {});
          const {customExtensions} = loadModels(V03).models[0];
@@ -663,14 +663,10 @@ entities:
          entries[0].aspects![KEY('semantic-extensions')]
              .data!.customExtensions[1].data = 'not json';
          stubClient(entries, entries);
-         const read = await pullKnowledgeCatalog(cat, OPTS);
-         expect(read.models[0].customExtensions)
-             .toEqual([customExtensions![0]]);
-         expect(read.warnings).toEqual([
-           "model 'store': the stored data of its 'DBT' extension block is not " +
-               'JSON text of an object, so pull leaves the block out, and a ' +
-               'push from the pulled file removes it from Knowledge Catalog',
-         ]);
+         await expect(pullKnowledgeCatalog(cat, OPTS)).rejects.toThrow(new Error(
+             "model 'store': the stored data of its 'DBT' extension block is not " +
+             "JSON text of an object, so pull wrote nothing for model 'store'. " +
+             'Fix or remove the block in Knowledge Catalog, then pull again.'));
        }));
 
   test('a third-party table\'s entry name pulls back exactly as written, and ' +

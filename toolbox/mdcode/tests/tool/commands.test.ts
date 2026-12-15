@@ -1966,7 +1966,7 @@ semantic_model:
   }
 
   // With the 0.3 flag on, pull writes stored extension blocks as 0.3.0
-  // mapping blocks and drops blocks a 0.3.0 file cannot hold.
+  // mapping blocks, and stops on a stored block a 0.3.0 file cannot hold.
   const withBlocks = (...blocks: string[]) => VANILLA.replace(
       '    ai_context: Answer in dollars.\n',
       `    ai_context: Answer in dollars.\n    custom_extensions:\n${
@@ -1993,23 +1993,29 @@ semantic_model:
          expect(blocks()).toEqual([{vendorName: 'DBT', data: '{"a":1}'}]);
        });
 
-  test('with the 0.3 flag on, drops unserializable stored blocks and a push from the pulled ' +
-           'file removes them',
-       async () => {
-         const blocks = await pushed03({'commerce.yaml': withBlocks(
-             "{vendor_name: LOOKER, data: 'not json'}", "{vendor_name: '', data: '{}'}")});
-         expect(blocks()).toHaveLength(2);
-         expect(await withOssie03('1', () => pull({}))).toBe(0);
-         const removes = 'and a push from the pulled file removes it from Knowledge Catalog';
-         expect(messages(console.warn)).toContain(
-             "model 'commerce': the stored data of its 'LOOKER' extension block is not JSON " +
-             `text of an object, so pull leaves the block out, ${removes}`);
-         expect(messages(console.warn)).toContain(
-             "model 'commerce': its extension block with an empty vendor name is not " +
-             `serialized, since a '0.3.0.dev0' document needs one, ${removes}`);
-         expect(await withOssie03('1', () => push({deployment: false}))).toBe(0);
-         expect(blocks()).toBeUndefined();
-       });
+  // A stored block pull cannot write into a 0.3.0 file stops the pull, which
+  // writes nothing, so no push from a pulled file removes the block
+  // (spec.md:755: consumers preserve data they do not understand).
+  for (const [block, why] of [
+    ["{vendor_name: LOOKER, data: 'not json'}",
+     "the stored data of its 'LOOKER' extension block is not JSON text of an object"],
+    ["{vendor_name: '', data: '{}'}",
+     "its stored extension block has an empty vendor name, which a '0.3.0.dev0' document " +
+         'does not take'],
+  ]) {
+    test(`with the 0.3 flag on, stops on a stored block it cannot write: ${block}`,
+         async () => {
+           const blocks = await pushed03({'commerce.yaml': withBlocks(block)});
+           const before = localFiles();
+           for (const dryRun of [false, true]) {
+             await expect(withOssie03('1', () => pull({dryRun}))).rejects.toThrow(new Error(
+                 `model 'commerce': ${why}, so pull wrote nothing for model 'commerce'. Fix ` +
+                 'or remove the block in Knowledge Catalog, then pull again.'));
+           }
+           expect(localFiles()).toEqual(before);
+           expect(blocks()).toHaveLength(1);
+         });
+  }
 
   // Pull and push stop and write nothing on a model the catalog holds in a
   // version this kcmd does not support, and so do their dry runs. Push stops
