@@ -12,7 +12,7 @@ import {readFileSync} from 'node:fs';
 
 import {OSSIE_SQL} from './ir';
 import {upperAscii} from './names';
-import {OSSIE_RESERVED, OssieFrameBound, OssieIdentifier, OssieNode, ossieNodes, ossieReferences, ossieSoleReference, ossieTree, OssieWindow, parseOssie, tokenizeOssie} from './ossie_parser';
+import {OSSIE_RESERVED, OssieFrameBound, OssieIdentifier, OssieNode, ossieNodes, ossieReferences, ossieSoleReference, ossieTree, OssieWindow, ossieWindowValues, parseOssie, tokenizeOssie} from './ossie_parser';
 
 // The subset of the @polyglot-sql/sdk `/manual` surface kcmd uses. Declared
 // locally because the package's `/manual` subpath does not re-export its named
@@ -945,27 +945,32 @@ const OSSIE_FUNCTIONS: ReadonlyMap<string, OssieFunction> = functionTable([
   ...ofKind('scalar', 'EXISTS_IN(...)'),
 ], new Map([['LAG', 1], ['LEAD', 1]]));
 
-// The aggregates that take DISTINCT: the general set functions of SQL:2003
-// (10.9) that the spec lists, and STDDEV and VARIANCE, its names for
-// STDDEV_SAMP and VAR_SAMP. The spec: "SUM / COUNT aggregation functions
-// support `DISTINCT`".
+// The aggregates that take DISTINCT: the SQL:2003 (10.9) general set functions
+// the spec lists that allow a set quantifier. The spec also writes
+// "SUM / COUNT aggregation functions support `DISTINCT`".
 const DISTINCT_AGGREGATES: ReadonlySet<string> = new Set([
-  'SUM', 'COUNT', 'AVG', 'MIN', 'MAX', 'STDDEV', 'STDDEV_POP', 'STDDEV_SAMP',
-  'VARIANCE', 'VAR_POP', 'VAR_SAMP',
+  'SUM', 'COUNT', 'AVG', 'MIN', 'MAX',
+]);
+
+// The SQL:2003 general set functions (10.9 Format) that forbid DISTINCT and
+// ALL (10.9 SR 2), plus STDDEV and VARIANCE, the spec's names for STDDEV_SAMP
+// and VAR_SAMP (expression_language.md:191-198).
+const STAT_AGGREGATES: ReadonlySet<string> = new Set([
+  'STDDEV', 'STDDEV_POP', 'STDDEV_SAMP', 'VARIANCE', 'VAR_POP', 'VAR_SAMP',
 ]);
 
 // The aggregates the spec writes only with WITHIN GROUP and one sort key.
 const WITHIN_GROUP_AGGREGATES: ReadonlySet<string> =
     new Set(['PERCENTILE_CONT', 'PERCENTILE_DISC']);
 
-// The aggregates the spec lists that SQL:2003 does not have, each read as
-// the SQL:2003 aggregate the spec's own text makes it. MEDIAN is the "Median
-// value (50th percentile)", and APPROX_PERCENTILE an "Approximate
-// percentile", whose example is the "Approximate median", so both are read
-// as PERCENTILE_CONT. APPROX_COUNT_DISTINCT is an "Approximate distinct
-// count", "much faster than COUNT(DISTINCT)", so it is read as
-// COUNT(DISTINCT). Each takes a window, and holds another aggregate, as the
-// aggregate it is read as does.
+// kcmd's recorded design for the three aggregates the spec lists that SQL:2003
+// omits, rather than a literal SQL:2011 requirement. Each maps to the SQL:2003
+// aggregate matching the spec's definitions (expression_language.md:204,
+// 216-223). MEDIAN is "Median value (50th percentile)" and APPROX_PERCENTILE
+// is "Approximate percentile" with an "Approximate median" example, so both
+// map to PERCENTILE_CONT. APPROX_COUNT_DISTINCT is "Approximate distinct count"
+// ("much faster than COUNT(DISTINCT)"), so it maps to COUNT(DISTINCT). Window
+// and aggregate nesting checks treat each one like its target aggregate.
 const READ_AS: ReadonlyMap<string, 'PERCENTILE_CONT'|'COUNT(DISTINCT)'> =
     new Map([
       ['MEDIAN', 'PERCENTILE_CONT'], ['APPROX_PERCENTILE', 'PERCENTILE_CONT'],
@@ -1005,16 +1010,19 @@ const WINDOW_RULES: ReadonlyMap<string, WindowRule> = new Map([
 
 // The window functions the spec lists that have no row in WINDOW_RULES, and
 // the aggregates it lists that are not SQL:2003's and that READ_AS does not
-// read as one. SQL:2003's are the general set functions that take DISTINCT
-// (10.9), with STDDEV and VARIANCE, the spec's names for STDDEV_SAMP and
-// VAR_SAMP, and PERCENTILE_CONT and PERCENTILE_DISC. A test checks there are
-// none, so each takes a window by a rule of SQL:2011 rather than by none.
+// read as one. SQL:2003's are the five general set functions in
+// DISTINCT_AGGREGATES, the statistical general set functions in
+// STAT_AGGREGATES (which forbid DISTINCT under ISO/IEC 9075-2:2011 10.9 SR 2,
+// plus STDDEV and VARIANCE, the spec's names for STDDEV_SAMP and VAR_SAMP),
+// and PERCENTILE_CONT and PERCENTILE_DISC. A test checks there are none, so
+// each takes a window by a rule of SQL:2011 rather than by none.
 export function windowFunctionsWithoutRule(): string[] {
   return [...OSSIE_FUNCTIONS]
       .filter(
           ([name, fn]) => fn.kind === 'window' ?
               !WINDOW_RULES.has(name) :
               fn.kind === 'aggregate' && !DISTINCT_AGGREGATES.has(name) &&
+                  !STAT_AGGREGATES.has(name) &&
                   !WITHIN_GROUP_AGGREGATES.has(name) && !READ_AS.has(name))
       .map(([name]) => name);
 }
@@ -1176,7 +1184,8 @@ const WINDOW_IN_WINDOW_ADVICE =
 // advice (see frameProblem).
 const ROWS_OFFSET_ADVICE =
     `an unsigned integer literal of scale 0; write a whole number of rows`;
-const RANGE_OFFSET_ADVICE = `an unsigned number; write an unsigned number`;
+const RANGE_OFFSET_ADVICE =
+    `an unsigned number literal; write an unsigned number literal`;
 // The advice for a window frame SQL:2003 does not take (see frameProblem).
 const BOUND_ORDER_ADVICE = `; write the earlier bound first`;
 const FRAME_START_ADVICE = `; a frame cannot start there, so start it earlier`;
@@ -1228,19 +1237,20 @@ function metricReservedMessage(isField?: boolean): string {
       'aggregation as a metric instead';
 }
 
-// The date part `node` gives a form that takes one: the form, the part as
-// written in `text`, where it starts, how it is written (a string, a name of
-// one part without quotes, a quoted name, or any other expression), and the
-// name or string it spells in ASCII upper case. It is EXTRACT's part, whose
-// slot the grammar reads as a name, or the first argument of a call of
-// DATE_PART, DATE_TRUNC, DATEDIFF or DATEADD. Undefined for any other node.
+// The date part `node` gives a form that takes one: the form, a lazy reader
+// for the part text without comments (called only for a refusal), where it
+// starts, how it is written (a string, a name of one part without quotes, a
+// quoted name, or any other expression), and the name or string it spells in
+// ASCII upper case. It is EXTRACT's part, whose slot the grammar reads as a
+// name, or the first argument of a call of DATE_PART, DATE_TRUNC, DATEDIFF or
+// DATEADD. Undefined for any other node.
 function datePartOf(node: OssieNode, text: string): {
-  form: string; written: string; at: number;
+  form: string; written: () => string; at: number;
   shape: 'string'|'name'|'quoted'|'other'; part?: string;
 }|undefined {
   if (node.kind === 'extract') {
     return {
-      form: 'EXTRACT', written: node.field.written, at: node.field.start,
+      form: 'EXTRACT', written: () => node.field.written, at: node.field.start,
       shape: node.field.quoted ? 'quoted' : 'name',
       part: upperAscii(node.field.name),
     };
@@ -1249,7 +1259,10 @@ function datePartOf(node: OssieNode, text: string): {
   const form = upperAscii(node.name.name);
   const [first] = node.args;
   if (!PART_FORMS.has(form) || !first) return undefined;
-  const at = {form, written: text.slice(first.start, first.end), at: first.start};
+  const at = {
+    form, written: () => adviceText(text.slice(first.start, first.end)),
+    at: first.start,
+  };
   if (first.kind === 'literal' && first.type === 'string') {
     return {...at, shape: 'string', part: upperAscii(first.value)};
   }
@@ -1318,13 +1331,14 @@ function castParameterProblem(
       return `'sql' casts to ${written()}, whose ${name} ${value} is not an ` +
           `unsigned integer${CAST_INTEGER_ADVICE}${such(example)}`;
     }
-    if (least === 1 && BigInt(value) === 0n) {
+    const parsed = BigInt(value);
+    if (least === 1 && parsed === 0n) {
       return `'sql' casts to ${written()}, whose ${name}${
           castZeroAdvice(name)}${such(example)}`;
     }
-    if (core && !core.includes(BigInt(value))) {
+    if (core && !core.includes(parsed)) {
       return notInOssieSql(
-          `casts to ${written()}, whose ${name} ${value} is not ${
+          `casts to ${written()}, whose ${name} ${parsed} is not ${
               core.join(' or ')}, which SQL:2003 Core takes for ${type}`);
     }
   }
@@ -1484,24 +1498,24 @@ function vocabularyProblem(
   if (part.shape === 'quoted' && part.form === 'EXTRACT') {
     return {
       at: part.at,
-      problem: `'sql' gives EXTRACT the quoted name ${part.written} as its ` +
-          `date part${QUOTED_EXTRACT_ADVICE}, such as ${
+      problem: `'sql' gives EXTRACT the quoted name ${part.written()} as ` +
+          `its date part${QUOTED_EXTRACT_ADVICE}, such as ${
               EXTRACT_PARTS.has(part.part!) ? part.part : 'YEAR'}`,
     };
   }
   if (part.shape === 'quoted') {
     return {
       at: part.at,
-      problem: `'sql' gives ${part.form} the quoted name ${part.written} as ` +
-          `its date part, which reads as a column${
+      problem: `'sql' gives ${part.form} the quoted name ${part.written()} ` +
+          `as its date part, which reads as a column${
               partAdvice(part.form, part.part)}`,
     };
   }
   if (part.shape !== 'other' && part.shape !== wanted) {
     return {
       at: part.at,
-      problem: `'sql' gives ${part.form} the date part ${part.written} as a ${
-          part.shape}${partAdvice(part.form, part.part)}`,
+      problem: `'sql' gives ${part.form} the date part ${part.written()} ` +
+          `as a ${part.shape}${partAdvice(part.form, part.part)}`,
     };
   }
   const listed = OSSIE_DATE_PARTS.get(part.form);
@@ -1509,8 +1523,8 @@ function vocabularyProblem(
     return {
       at: part.at,
       problem: notInOssieSql(
-          `gives ${part.form} the date part ${part.written}, which is not an ` +
-          `${OSSIE_SQL} date part for ${part.form}`),
+          `gives ${part.form} the date part ${part.written()}, which is not ` +
+          `an ${OSSIE_SQL} date part for ${part.form}`),
     };
   }
   return undefined;
@@ -1583,6 +1597,29 @@ function offsetTaken(
           (unit === 'RANGE' || scaleZeroValue(bound.expr) !== undefined);
 }
 
+// Whether `frame` is a RANGE frame with at least one offset bound.
+function hasRangeOffset(frame: OssieFrame|undefined): frame is OssieFrame {
+  return frame?.unit === 'RANGE' &&
+      [frame.from, frame.to].some(b => b?.kind === 'offset');
+}
+
+// Compares `literal`, an unsigned numeric literal token from tokenizeOssie,
+// against 1 using its significant digits and base-10 exponent. This avoids
+// floating-point rounding and exponent expansion. Returns -1 when less than 1,
+// 0 when equal to 1, and 1 when greater than 1.
+function compareUnsignedToOne(literal: string): -1|0|1 {
+  const [mantissa, expPart] = literal.split(/[eE]/);
+  const [whole, frac = ''] = mantissa.split('.');
+  const digits = whole + frac;
+  const first = digits.search(/[1-9]/);
+  if (first === -1) return -1;
+  const exp = expPart ? BigInt(expPart) : 0n;
+  const scale = exp + BigInt(whole.length - 1 - first);
+  if (scale !== 0n) return scale < 0n ? -1 : 1;
+  if (digits[first] !== '1') return 1;
+  return /[1-9]/.test(digits.slice(first + 1)) ? 1 : 0;
+}
+
 // The bounds of `frame`: its first, its last (the current row for a frame of
 // one bound, SQL:2003 7.11 SR 9), the current row as a bound, and whether
 // the first lies after the last.
@@ -1595,6 +1632,14 @@ function frameBounds(frame: OssieFrame): {
   const {from} = frame;
   const to = frame.to ?? current;
   return {from, to, current, backward: boundPlace(from) > boundPlace(to)};
+}
+
+// Whether `frame` fails any frameProblem check, without formatting a message.
+function hasFrameProblem(frame: OssieFrame): boolean {
+  const {from, to, backward} = frameBounds(frame);
+  return !offsetTaken(from, frame.unit) ||
+      !!frame.to && !offsetTaken(frame.to, frame.unit) || backward ||
+      boundPlace(from) === 4 || boundPlace(to) === 0;
 }
 
 // `frame`, read from `text`, as SQL:2003 (7.11) takes it: each offset it
@@ -1615,16 +1660,17 @@ function frameTaken(frame: OssieFrame, text: string): string {
   let [start, end] = backward ? [to, from] : [from, to];
   if (boundPlace(start) === 4) start = current;
   if (boundPlace(end) === 0) end = current;
-  // The value of an offset bound as written here: a literal it takes, or 1.
-  const value = (b: Extract<OssieFrameBound, {kind: 'offset'}>) =>
+  // At least one bound is replaced with 1 (order 0); compare the kept literal
+  // directly against 1 so exact decimals near 1 never round to 1.
+  const cmp = (b: Extract<OssieFrameBound, {kind: 'offset'}>): -1|0|1 =>
       offsetTaken(b, frame.unit) ?
-      Number(text.slice(b.expr.start, b.expr.end)) :
-      1;
+      compareUnsignedToOne(text.slice(b.expr.start, b.expr.end)) :
+      0;
   if (start.kind === 'offset' && end.kind === 'offset' &&
       start.direction === end.direction &&
       !(offsetTaken(start, frame.unit) && offsetTaken(end, frame.unit)) &&
-      (start.direction === 'PRECEDING' ? value(start) < value(end) :
-                                         value(start) > value(end))) {
+      (start.direction === 'PRECEDING' ? cmp(start) < cmp(end) :
+                                         cmp(start) > cmp(end))) {
     [start, end] = [end, start];
   }
   return frame.to || backward ?
@@ -1645,7 +1691,7 @@ function frameTaken(frame: OssieFrame, text: string): string {
 // frame as frameTaken writes it. Undefined for a frame SQL:2003 takes.
 function frameProblem(
     frame: OssieFrame, text: string,
-    formOf: (frame: string) => string | undefined = f => f): string|undefined {
+    formOf: (frame: string) => string | undefined): string|undefined {
   const rows = frame.unit === 'ROWS';
   const {from, to, backward} = frameBounds(frame);
   // Built only for a refusal, so a frame with no problem pays nothing.
@@ -1712,7 +1758,10 @@ function andList(items: readonly string[]): string {
 // advice whose form loads, so this is the guarantee on top. A check of an
 // advised text does not check its own advice again, so this runs at most
 // one level deep, and only for a refusal: every caller builds its advice
-// inside a refusal branch. Undefined when the form does not load.
+// inside a refusal branch. This guarantee covers validateOssieSql loadability
+// only: a whole-call rewrite that drops an unanchored metric's only entity
+// reference still loads and will ask for an entity anchor at push. Undefined
+// when the form does not load.
 function loading(
     form: string|undefined, standing: string|undefined,
     opts: OssieSqlOptions): string|undefined {
@@ -1730,17 +1779,21 @@ function suchAs(form: string|undefined): string {
 // The changes fixedCall makes to `node`, a call of `name` read from `text`,
 // apart from its sort key, in words, for advice that cannot show the call:
 // its literal argument written as 1, its frame left out, or its frame
-// written as frameTaken writes it.
+// written as frameTaken writes it once loading verifies it (falling back to
+// `a valid frame` if loading returns undefined).
 function fixesInWords(
-    node: OssieCall, name: string, text: string): string[] {
+    node: OssieCall, name: string, text: string,
+    opts: OssieSqlOptions): string[] {
   const {frame} = node.over!;
   const rule = WINDOW_RULES.get(name);
   const bad = badArgument(node, name);
   const fixes = bad ? [`the ${bad.role} written as 1`] : [];
   if (frame && (unorderedOnly(node, name) || (rule && !rule.framed))) {
     fixes.push('no frame');
-  } else if (frame && frameProblem(frame, text)) {
-    fixes.push(`the frame written as ${frameTaken(frame, text)}`);
+  } else if (frame && hasFrameProblem(frame)) {
+    const fixed = frameTaken(frame, text);
+    const checked = loading(fixed, `SUM(1) OVER (ORDER BY 1 ${fixed})`, opts);
+    fixes.push(checked ? `the frame written as ${checked}` : 'a valid frame');
   }
   return fixes;
 }
@@ -1755,19 +1808,19 @@ function fixesInWords(
 // The order of checks gives a fixed call that loads for every text known, so
 // no known text reaches them, and the function is exported for a test.
 export function changesInWords(
-    node: OssieCall, name: string, text: string): string[] {
+    node: OssieCall, name: string, text: string,
+    opts: OssieSqlOptions = {}): string[] {
   const over = node.over!;
   const rule = WINDOW_RULES.get(name);
   const frame = unorderedOnly(node, name) || (rule && !rule.framed) ?
       undefined :
       over.frame;
-  const offset = frame?.unit === 'RANGE' &&
-      [frame.from, frame.to].some(b => b?.kind === 'offset');
+  const offset = hasRangeOffset(frame);
   const order = unorderedOnly(node, name) ?
       (over.orderBy.length ? ['no ORDER BY'] : []) :
       offset && over.orderBy.length > 1 ? ['only its first ORDER BY key'] :
                                           [];
-  return [...order, ...fixesInWords(node, name, text)];
+  return [...order, ...fixesInWords(node, name, text, opts)];
 }
 
 // Whether `node`, a call of `name`, the function the spec lists in upper
@@ -1821,8 +1874,7 @@ function fixedCall(
   const rule = WINDOW_RULES.get(name);
   const unordered = unorderedOnly(node, name);
   const frame = unordered || (rule && !rule.framed) ? undefined : over.frame;
-  const offset = frame?.unit === 'RANGE' &&
-      [frame.from, frame.to].some(b => b?.kind === 'offset');
+  const offset = hasRangeOffset(frame);
   let key: string;
   if (unordered) {
     key = '';
@@ -1862,10 +1914,10 @@ function fixedCall(
 // 6.9's rules bind only an aggregate without OVER, and an aggregate with
 // OVER is a window function over the rows the aggregates inside it give, so
 // SUM(SUM(x)) OVER () and SUM(x) FILTER (WHERE SUM(y) > 0) OVER () are
-// taken. AGG and what it holds are left to AGG's own rules (b/591942009),
-// apart from a window function anywhere in another call's window, AGG
-// with OVER included and whatever stands between: 7.11 SR 7 refuses it in
-// that window whatever AGG's rules are.
+// taken. Bare AGG and non-windowed aggregates inside AGG are left to AGG's
+// own rules (b/591942009). AGG with OVER and window functions inside AGG are
+// still refused inside another call's window (7.11 SR 7) and inside an
+// aggregate's arguments, WITHIN GROUP, or FILTER (10.9 SR 5 a, 6, 9 b).
 // The advice shows the call held, which has no problem of its own, since
 // validateOssieSql checks a call after the calls inside it. Undefined when
 // it holds none.
@@ -1892,22 +1944,16 @@ function heldProblem(
     ...node.args, ...(node.withinGroup ?? []).map(s => s.expr),
     ...node.filter ? [node.filter] : [],
   ];
-  const frame = node.over?.frame;
-  const inWindow = node.over ?
-      [
-        ...node.over.partitionBy, ...node.over.orderBy.map(s => s.expr),
-        ...[frame?.from, frame?.to].flatMap(
-            b => b?.kind === 'offset' ? [b.expr] : []),
-      ] :
-      [];
+  const inWindow = ossieWindowValues(node.over);
   const windowed = new Set(inWindow.flatMap(n => ossieNodes(n)));
-  const skipped = new Set<OssieNode>();
+  // Marks nodes inside AGG in `held` so non-windowed aggregate nesting stays
+  // with b/591942009 while window functions remain refused.
+  const inAgg = new Set<OssieNode>();
   for (const inner of [...held, ...inWindow].flatMap(n => ossieNodes(n))) {
-    if (inner.kind !== 'functionCall' || skipped.has(inner)) continue;
+    if (inner.kind !== 'functionCall') continue;
     const kind = OSSIE_FUNCTIONS.get(upperAscii(inner.name.name))?.kind;
     if (kind === 'agg' && !windowed.has(inner)) {
-      for (const n of ossieNodes(inner)) skipped.add(n);
-      continue;
+      for (const n of ossieNodes(inner)) inAgg.add(n);
     }
     // Built only for a refusal, so a text with no problem pays nothing.
     const call = () => suchAs(loading(
@@ -1923,7 +1969,8 @@ function heldProblem(
           node.name.written}, and an aggregate cannot hold a window ` +
           `function${WINDOW_OUTSIDE_ADVICE}${call()}`;
     }
-    if (kind === 'aggregate' && (!node.over || inverse.has(inner))) {
+    if (kind === 'aggregate' && !inAgg.has(inner) &&
+        (!node.over || inverse.has(inner))) {
       return `'sql' calls ${inner.name.written} inside ${node.name.written}, ` +
           `and ${
                  !node.over ? 'an aggregate without OVER' :
@@ -1966,14 +2013,15 @@ function formProblem(
   // would not load gives the changes in words.
   const advice = (lead: string) => {
     const fixed = fixedCall(node, name, text);
-    if (!fixed) return sortByAdvice(opts, fixesInWords(node, name, text));
+    if (!fixed) return sortByAdvice(opts, fixesInWords(node, name, text, opts));
     return loading(fixed, undefined, opts) ?
         `${lead}${fixed}` :
-        `${WORDS_ADVICE}${andList(changesInWords(node, name, text))}`;
+        `${WORDS_ADVICE}${andList(changesInWords(node, name, text, opts))}`;
   };
   if (rule?.ordered && !ordered) {
     return `'sql' calls ${written} over a window with no ORDER BY, which ${
-        written} needs${sortByAdvice(opts, fixesInWords(node, name, text))}`;
+        written} needs${
+        sortByAdvice(opts, fixesInWords(node, name, text, opts))}`;
   }
   if (rule && !rule.framed && frame) {
     return `'sql' calls ${written} with the window frame ${
@@ -1992,8 +2040,7 @@ function formProblem(
                what ? `an aggregate with ${what}` : written} does not take${
                advice(UNORDERED_WINDOW_ADVICE)}`;
   }
-  if (frame?.unit === 'RANGE' && over.orderBy.length !== 1 &&
-      [frame.from, frame.to].some(b => b?.kind === 'offset')) {
+  if (hasRangeOffset(frame) && over.orderBy.length !== 1) {
     const keys = ordered ?
         `${over.orderBy.length} ORDER BY keys, where a RANGE frame with an ` +
             `offset takes one` :
@@ -2060,11 +2107,13 @@ export interface OssieSqlOptions {
  *   calls inside it and in text order beside others (the order calls end
  *   in), is checked:
  *   - first for a call it holds where SQL:2011 takes none (see heldProblem):
- *     an aggregate holds no window function, one without OVER holds no other
- *     aggregate, PERCENTILE_CONT, PERCENTILE_DISC, MEDIAN and
- *     APPROX_PERCENTILE hold none in their arguments or WITHIN GROUP (6.9,
- *     10.9), and a window's PARTITION BY and ORDER BY hold no window
- *     function (7.11). AGG keeps its own rules;
+ *     an aggregate holds no window function in its arguments, WITHIN GROUP or
+ *     FILTER, one without OVER holds no other aggregate, PERCENTILE_CONT,
+ *     PERCENTILE_DISC, MEDIAN and APPROX_PERCENTILE hold none in their
+ *     arguments or WITHIN GROUP (6.9, 10.9), and a window's PARTITION BY,
+ *     ORDER BY and frame offsets hold no window function (7.11). AGG with
+ *     OVER and window functions inside AGG are refused in both places, while
+ *     bare AGG and non-windowed aggregates inside AGG keep their own rules;
  *   - then for its form (see formProblem): RANK, DENSE_RANK, NTILE, LAG and
  *     LEAD need ORDER BY, and they, PERCENT_RANK, CUME_DIST and ROW_NUMBER
  *     take no frame (SQL:2011 6.10); an aggregate with DISTINCT or WITHIN

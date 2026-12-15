@@ -10,6 +10,9 @@ import * as path from 'node:path';
 
 import {ApiContext} from '../../../src/libts/gcp/context';
 import {importSemanticModelYaml} from '../../../src/libts/semantic/import_model';
+import {googleBlockProfiles, loadModels} from '../../../src/libts/semantic/loader';
+import {catalogForm} from '../../../src/libts/semantic/pull_update';
+import {applyProfile, applyProfileFile, loadProfileFile, validateProfileCompleteness} from '../../../src/libts/semantic/resolve_profiles';
 import {sourceDialects} from '../../../src/libts/semantic/source_dialect';
 import {profiles} from '../../../src/tool/commands';
 import {pinOssie03, withOssie03} from '../../libts/ossie03';
@@ -687,6 +690,194 @@ describe('0.3.0 deployment-scoped missing-text checks', () => {
     const p = await runProfiles({});
     expect([p.code, p.errs]).toEqual([1, ['push rejects:', `  ${refusal.slice('Error: '.length)}`]]);
   });
+
+  // b/597063655: cross-path coverage across push, kcmd profiles, profile files, GOOGLE-block profiles,
+  // inherited fields, catalogForm (pull), and first-party import (JSON, flow YAML, vanilla 0.3.0.dev0).
+  test('push, kcmd profiles, profiles, inheritance, pull and import enforce the remaining 0.3.0 sql rules', async () => {
+    const field = (sql: string) => ({'commerce.yaml': modelYaml(`{sql: ${JSON.stringify(sql)}}`)});
+    const metric = (sql: string) => ({
+      'commerce.yaml': withMetric(modelYaml(`{${BQ_X}}`), `{name: m, expression: {sql: ${JSON.stringify(sql)}}}`),
+    });
+    const refused: Array<[(sql: string) => Record<string, string>, string, string]> = [
+      [field, 'CAST(c_x AS TIME(3))',
+       `field 'Customer.x': ${notInOssie('casts to TIME(3), whose precision 3 is not 0, which SQL:2003 Core takes for TIME')}`],
+      [field, 'CAST(c_x AS TIMESTAMP(3))',
+       `field 'Customer.x': ${notInOssie('casts to TIMESTAMP(3), whose precision 3 is not 0 or 6, which SQL:2003 Core takes for TIMESTAMP')}`],
+      [field, 'CAST(c_x AS DECIMAL(5, 10))',
+       `field 'Customer.x': 'sql' casts to DECIMAL(5, 10), whose scale 10 is larger than its precision 5; write a precision at least as large as the scale, such as DECIMAL(10, 10)`],
+      [field, 'TRY_CAST(c_x AS VARCHAR(0))',
+       `field 'Customer.x': 'sql' casts to VARCHAR(0), whose length is 0; write a length of at least 1, such as VARCHAR(255)`],
+      [field, 'COALESCE(c_x, "")',
+       `field 'Customer.x': 'sql' writes the empty quoted name "", which SQL:2003 does not take; write at least one character between the quotes`],
+      [metric, 'MEDIAN(Customer.x) OVER (ORDER BY Customer.key)',
+       `metric 'm': 'sql' calls MEDIAN over a window with ORDER BY, which MEDIAN does not take; write its window without ORDER BY or a frame, as MEDIAN(Customer.x) OVER ()`],
+      [metric, 'APPROX_PERCENTILE(Customer.x, 0.5) OVER (ORDER BY Customer.key)',
+       `metric 'm': 'sql' calls APPROX_PERCENTILE over a window with ORDER BY, which APPROX_PERCENTILE does not take; write its window without ORDER BY or a frame, as APPROX_PERCENTILE(Customer.x, 0.5) OVER ()`],
+      [metric, 'APPROX_COUNT_DISTINCT(Customer.x) OVER (ORDER BY Customer.key)',
+       `metric 'm': 'sql' calls APPROX_COUNT_DISTINCT over a window with ORDER BY, which APPROX_COUNT_DISTINCT does not take; write its window without ORDER BY or a frame, as APPROX_COUNT_DISTINCT(Customer.x) OVER ()`],
+      [metric, 'PERCENTILE_CONT(0.5) WITHIN GROUP (ORDER BY Customer.x) OVER (ORDER BY Customer.key)',
+       `metric 'm': 'sql' calls PERCENTILE_CONT with WITHIN GROUP over a window with ORDER BY, which an aggregate with WITHIN GROUP does not take; write its window without ORDER BY or a frame, as PERCENTILE_CONT(0.5) WITHIN GROUP (ORDER BY Customer.x) OVER ()`],
+      [metric, 'PERCENTILE_DISC(0.5) WITHIN GROUP (ORDER BY Customer.x) OVER (ROWS UNBOUNDED PRECEDING)',
+       `metric 'm': 'sql' calls PERCENTILE_DISC with WITHIN GROUP over a window with a frame, which an aggregate with WITHIN GROUP does not take; write its window without ORDER BY or a frame, as PERCENTILE_DISC(0.5) WITHIN GROUP (ORDER BY Customer.x) OVER ()`],
+      [metric, 'STDDEV(DISTINCT Customer.x)',
+       `metric 'm': ${notInOssie('calls STDDEV with DISTINCT; OSSIE_SQL_2026 writes STDDEV(expr)')}`],
+      [metric, 'SUM(Customer.x) OVER (PARTITION BY AGG(LAG(Customer.x) OVER (ORDER BY Customer.key)))',
+       `metric 'm': 'sql' calls LAG with OVER inside the window of SUM, and a window cannot hold a window function; write the window function outside the window, such as LAG(Customer.x) OVER (ORDER BY Customer.key)`],
+      [metric, 'SUM(Customer.x) OVER (PARTITION BY AGG(Customer.x) OVER (ORDER BY Customer.key))',
+       `metric 'm': 'sql' calls AGG with OVER inside the window of SUM, and a window cannot hold a window function; write the window function outside the window, such as AGG(Customer.x) OVER (ORDER BY Customer.key)`],
+      [metric, 'SUM(AGG(LAG(Customer.x) OVER (ORDER BY Customer.key)))',
+       `metric 'm': 'sql' calls LAG with OVER inside SUM, and an aggregate cannot hold a window function; write the window function outside the aggregate, such as LAG(Customer.x) OVER (ORDER BY Customer.key)`],
+      [field, 'SUM(c_x) OVER (ORDER BY c_d ROWS BETWEEN CURRENT ROW AND 0 PRECEDING)',
+       `field 'Customer.x': 'sql' writes the window frame ROWS BETWEEN CURRENT ROW AND 0 PRECEDING, whose bounds are in an order SQL:2003 does not take; write the earlier bound first, such as ROWS BETWEEN 0 PRECEDING AND CURRENT ROW`],
+      [field, 'SUM(c_x) OVER (ORDER BY c_d ROWS 0 FOLLOWING)',
+       `field 'Customer.x': 'sql' writes the window frame ROWS 0 FOLLOWING, whose bounds are in an order SQL:2003 does not take, since a frame of one bound ends at the current row; write the earlier bound first, such as ROWS BETWEEN CURRENT ROW AND 0 FOLLOWING`],
+      [field, 'c_x\u00A0+ 1', `field 'Customer.x': ${notOssie("line 1, column 4: expected a token, found '<U+00A0>'")}`],
+      [field, 'c_x\u200B + 1', `field 'Customer.x': ${notOssie("line 1, column 4: expected a token, found '<U+200B>'")}`],
+      [field, 'c_x\u2028+ 1', `field 'Customer.x': ${notOssie("line 1, column 4: expected a token, found '<U+2028>'")}`],
+      [field, 'c_x + \u0301c_y', `field 'Customer.x': ${notOssie("line 1, column 7: expected a token, found '<U+0301>'")}`],
+      [field, '1 "a\u202Eb"', `field 'Customer.x': ${notOssie(`line 1, column 3: expected an operator or the end of the text, found '"a<U+202E>b"'`)}`],
+    ];
+    for (const [files, sql, problem] of refused) {
+      writeScope(dir, {noModel: true, files: files(sql)});
+      const refusal = `${MODEL_LOAD} ${problem}`;
+      const push = await runPush({}, {validateOnly: true});
+      expect([sql, push.code, push.errors]).toEqual([sql, 1, [refusal]]);
+      mock.restore();
+      const p = await runProfiles({});
+      expect([sql, p.code, p.errs]).toEqual([sql, 1, ['push rejects:', `  ${refusal.slice('Error: '.length)}`]]);
+      mock.restore();
+    }
+    for (const sql of [
+      'SUM(c_x) OVER (ORDER BY c_d ROWS 1. PRECEDING)', 'NTILE(+4) OVER (ORDER BY c_d)',
+      'PERCENT_RANK() OVER ()', 'CUME_DIST() OVER ()',
+    ]) {
+      writeScope(dir, {noModel: true, files: field(sql)});
+      const push = await runPush({}, {validateOnly: true});
+      expect([sql, push.code, push.errors]).toEqual([sql, 0, []]);
+      mock.restore();
+      const p = await runProfiles({});
+      expect([sql, p.code, p.errs]).toEqual([sql, 0, []]);
+      mock.restore();
+    }
+
+    const TIME3 = notInOssie('casts to TIME(3), whose precision 3 is not 0, which SQL:2003 Core takes for TIME');
+    // Profile file refusal via push and kcmd profiles.
+    writeScope(dir, {noModel: true, files: {
+      'commerce.yaml': modelYaml(`{${BQ_X}}`),
+      'commerce.profile.prod.yaml': profileYaml("{sql: 'CAST(c_x AS TIME(3))'}"),
+    }});
+    const profErr = `Error: [commerce.profile.prod.yaml] profile 'prod': entity 'Customer': field 'x': ${TIME3}`;
+    expect((await runPush({}, {validateOnly: true})).errors).toEqual([profErr]);
+    mock.restore();
+    expect((await runProfiles({})).errs).toEqual(['    push rejects:', `      ${profErr.slice('Error: '.length)}`]);
+    mock.restore();
+
+    // Vanilla GOOGLE-block profile refusal via push, kcmd profiles, and googleBlockProfiles.
+    const vanillaBlock = JSON.stringify({
+      version: '0.3.0.dev0', name: 'commerce',
+      datasets: [{name: 'Customer', source: bqTable('customer'), primary_key: ['key'],
+        fields: [{name: 'key', expression: {sql: 'c_key'}}]}],
+      custom_extensions: [{vendor_name: 'GOOGLE', data: JSON.stringify({
+        profiles: [{name: 'prod', entities: [{name: 'Customer', source: bqTable('customer', 'prod'),
+          primary_key: ['key'], fields: [{name: 'key', expression: {sql: 'CAST(c_key AS TIME(3))'}}]}]}],
+      })}],
+    });
+    const blockProblem = `model 'commerce': profile 'prod': entity 'Customer': field 'key': ${TIME3}`;
+    expect(() => googleBlockProfiles(vanillaBlock)).toThrow(blockProblem);
+    writeScope(dir, {noModel: true, files: {'commerce.yaml': vanillaBlock}});
+    expect((await runPush({}, {validateOnly: true})).errors).toEqual([`${MODEL_LOAD} ${blockProblem}`]);
+    mock.restore();
+    const blockP = await runProfiles({});
+    expect([blockP.code, blockP.errs]).toEqual([1, [`${MODEL_LOAD} ${blockProblem}`]]);
+    mock.restore();
+
+    // Inherited fields: abstract base, subtype rebinding, and profile binding an inherited field.
+    const inheritModel = (baseExpr: string, subExpr?: string) =>
+        `version: "0.3.0.dev0/google"\nname: commerce\nentities:\n` +
+        `  - name: Base\n    abstract: true\n    fields:\n      - {name: score${baseExpr ? `, expression: ${baseExpr}` : ''}}\n` +
+        `  - name: Vip\n    extends: [Base]\n    source: ${bqTable('vip')}\n    primary_key: [key]\n    fields:\n` +
+        `      - ${KEY_FIELD}\n${subExpr ? `      - {name: score, expression: ${subExpr}}\n` : ''}`;
+    const inheritProfile = (expr: string) =>
+        `name: prod\nentities:\n  - name: Vip\n    source: ${bqTable('vip', 'prod')}\n    primary_key: [key]\n` +
+        `    fields:\n      - ${KEY_FIELD}\n      - {name: score, expression: ${expr}}\n`;
+    for (const [yaml, who] of [
+      [inheritModel("{sql: 'CAST(c_s AS TIME(3))'}"), "field 'Base.score'"],
+      [inheritModel('', "{sql: 'CAST(c_s AS TIME(3))'}"), "field 'Vip.score'"],
+    ]) {
+      expect(() => loadModels(yaml)).toThrow(`${who}: ${TIME3}`);
+      writeScope(dir, {noModel: true, files: {'commerce.yaml': yaml}});
+      expect((await runPush({}, {validateOnly: true})).errors).toEqual([`${MODEL_LOAD} ${who}: ${TIME3}`]);
+      mock.restore();
+    }
+    const baseOk = inheritModel('', `{${BQ_X}}`);
+    const badInheritProf = inheritProfile("{sql: 'CAST(c_s AS TIME(3))'}");
+    const okInheritProf = inheritProfile("{sql: 'CAST(c_s AS TIME(0))', nonportable_dialects: [{dialect: BIGQUERY, expression: c_s}]}");
+    const inheritProfErr = `profile 'prod': entity 'Vip': field 'score': ${TIME3}`;
+    expect(() => loadProfileFile(badInheritProf, 'prod')).toThrow(inheritProfErr);
+    const loadedBase = loadModels(baseOk).models[0];
+    expect(applyProfileFile(loadedBase, badInheritProf, 'prod')).toEqual({error: inheritProfErr});
+    const loadedProf = loadProfileFile(okInheritProf, 'prod');
+    expect(() => applyProfile(loadedBase, loadedProf)).not.toThrow();
+    expect(validateProfileCompleteness(loadedBase, loadedProf)).toEqual([]);
+    writeScope(dir, {noModel: true, files: {'commerce.yaml': baseOk, 'commerce.profile.prod.yaml': badInheritProf}});
+    expect((await runPush({}, {validateOnly: true})).errors).toEqual([`Error: [commerce.profile.prod.yaml] ${inheritProfErr}`]);
+    mock.restore();
+
+    // pull (catalogForm) refuses invalid 0.3.0 sql in a model file and in a profile file.
+    const scope = {project: 'p', location: 'us', entryGroup: 'commerce_eg'};
+    const pullModel = catalogForm(
+        {name: 'commerce', text: modelYaml("{sql: 'CAST(c_x AS TIME(3))'}"), path: 'commerce.yaml'} as any,
+        () => [], scope);
+    expect(pullModel).toEqual({error: `Model document 'commerce.yaml': Semantic model load error: field 'Customer.x': ${TIME3}`});
+    const pullProf = catalogForm(
+        {name: 'commerce', text: modelYaml(`{${BQ_X}}`), path: 'commerce.yaml'} as any,
+        () => [{name: 'prod', text: profileYaml("{sql: 'CAST(c_x AS TIME(3))'}"), fileName: 'commerce.profile.prod.yaml'}],
+        scope);
+    expect(pullProf).toEqual({error: `profile 'prod': entity 'Customer': field 'x': ${TIME3}`});
+
+    // kcmd import: JSON, flow-style YAML, vanilla 0.3.0.dev0, new refusals, and unanchored metric precedence.
+    const jsonIn = JSON.stringify({
+      version: '0.3.0.dev0/google', name: 'commerce',
+      entities: [{name: 'Customer', source: bqTable('customer'), primary_key: ['key'],
+        fields: [{name: 'key', expression: {sql: 'c_key'}}, {name: 'x', expression: {sql: 'CAST(c_x AS TIME(3))'}}]}],
+    });
+    const flowIn = `{version: "0.3.0.dev0/google", name: commerce, entities: [{name: Customer, ` +
+        `source: "${bqTable('customer')}", primary_key: [key], fields: [{name: key, expression: {sql: c_key}}, ` +
+        `{name: x, expression: {sql: "CAST(c_x AS TIME(3))"}}]}]}`;
+    const vanillaIn = JSON.stringify({
+      version: '0.3.0.dev0', name: 'commerce',
+      datasets: [{name: 'Customer', source: bqTable('customer'), primary_key: ['key'],
+        fields: [{name: 'key', expression: {sql: 'c_key'}}, {name: 'x', expression: {sql: 'CAST(c_x AS TIME(3))'}}]}],
+    });
+    for (const [label, input, flavor, expected] of [
+      ['json', jsonIn, 'google', `Semantic model load error: field 'Customer.x': ${TIME3}`],
+      ['flow', flowIn, 'google', `Semantic model load error: field 'Customer.x': ${TIME3}`],
+      ['vanilla', vanillaIn, 'ossie', `Semantic model load error: field 'Customer.x': ${TIME3}`],
+      ['empty-name', modelYaml('{sql: \'COALESCE(c_x, "")\'}'), 'google',
+       `Semantic model load error: field 'Customer.x': 'sql' writes the empty quoted name "", which SQL:2003 does not take; write at least one character between the quotes`],
+      ['non-ascii', modelYaml('{sql: c_n\u00FAmero}'), 'google',
+       `Semantic model load error: field 'Customer.x': ${notOssie("line 1, column 4: expected a token, found 'ú'")}`],
+      ['invisible', modelYaml('{sql: "c_x\\u202E"}'), 'google',
+       `Semantic model load error: field 'Customer.x': ${notOssie("line 1, column 4: expected a token, found '<U+202E>'")}`],
+      ['unexpected-bidi', modelYaml('{sql: "1 \\"a\\u202Eb\\""}'), 'google',
+       `Semantic model load error: field 'Customer.x': ${notOssie(`line 1, column 3: expected an operator or the end of the text, found '"a<U+202E>b"'`)}`],
+    ] as Array<[string, string, 'google'|'ossie', string]>) {
+      const imp = await importSemanticModelYaml(input, {flavor, strict: true});
+      expect([label, imp.ok, imp.errors]).toEqual([label, false, [expected]]);
+    }
+    for (const [label, input, flavor] of [
+      ['json-ok', jsonIn.replace('TIME(3)', 'TIME(0)'), 'google'],
+      ['vanilla-ok', vanillaIn.replace('TIME(3)', 'TIME(0)'), 'ossie'],
+    ] as Array<[string, string, 'google'|'ossie']>) {
+      const okImp = await importSemanticModelYaml(input, {flavor, strict: true});
+      expect([label, okImp.ok, okImp.errors]).toEqual([label, true, []]);
+    }
+    const unanchored = await importSemanticModelYaml(
+        withMetric(modelYaml(`{${BQ_X}}`), `{name: m, expression: {sql: 'RANK() OVER ()'}}`),
+        {flavor: 'google', strict: true});
+    expect(unanchored.ok).toBe(false);
+    expect(unanchored.errors[0]).toContain('reaches no declared entity');
+  }, 60000);
 
   test('catalog-only push refuses a profile file whose sql casts to a type the spec does not list', async () => {
     writeScope(dir, {noModel: true, files: {

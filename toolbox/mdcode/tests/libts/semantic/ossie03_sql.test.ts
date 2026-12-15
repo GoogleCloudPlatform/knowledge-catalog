@@ -112,8 +112,10 @@ describe('0.3.0 sql is read as Ossie\'s grammar reads it', () => {
 });
 
 // An unquoted name follows the grammar's IDENTIFIER, [A-Za-z_][A-Za-z_0-9$]* in any ASCII letter case
-// (OssieExpression.g4), with the 0.3 flag on as with it off. Each such name is an ANSI SQL name, as the spec asks.
-// A name outside ASCII is written quoted, so an unquoted one is a syntax error.
+// (OssieExpression.g4), with the 0.3 flag on as with it off. Quoted names and unquoted names of ASCII
+// letters, digits and `_` starting with a letter follow ANSI SQL (SQL:2003 5.2 SR 1, 2). Leading `_` and
+// `$` are Ossie's grammar extension. A name outside ASCII is written quoted, so an unquoted one is a
+// syntax error.
 describe('0.3.0 sql names follow the grammar', () => {
   const NAME_128 = 'a'.repeat(128);
   const NAME_129 = 'b'.repeat(129);
@@ -165,10 +167,21 @@ describe('0.3.0 sql names follow the grammar', () => {
       expect([sql, validateOssieSql(sql, {isField})]).toEqual([sql, {error: EMPTY}]);
     }
     // Where a call name, CAST type or date part stands, #733's refusal of a quoted name comes first.
-    expect(validateOssieSql('CAST(o_x AS "")', {isField: true})).toEqual({
-      error: `'sql' casts to "", which is not an OSSIE_SQL_2026 type; write engine-specific SQL in a ` +
-          `'nonportable_dialects' entry, such as BIGQUERY`,
-    });
+    for (const [sql, error] of [
+      ['CAST(o_x AS "")',
+       `'sql' casts to "", which is not an OSSIE_SQL_2026 type; write engine-specific SQL in a ` +
+           `'nonportable_dialects' entry, such as BIGQUERY`],
+      ['""(x)',
+       `'sql' calls "", which is not an OSSIE_SQL_2026 function; write engine-specific SQL in a ` +
+           `'nonportable_dialects' entry, such as BIGQUERY`],
+      ['EXTRACT("" FROM d)',
+       `'sql' gives EXTRACT the quoted name "" as its date part; write the part without quotes, such as YEAR`],
+      ['DATE_TRUNC("", d)',
+       `'sql' gives DATE_TRUNC the quoted name "" as its date part, which reads as a column; write the part ` +
+           `as a string, such as 'month'`],
+    ]) {
+      expect([sql, validateOssieSql(sql, {isField: true})]).toEqual([sql, {error}]);
+    }
     expect(() => loadModels(modelWith([], [{name: 'm', expression: {sql: 'COUNT(orders."")'}}])))
         .toThrow(`metric 'm': ${EMPTY}`);
     expect(validateOssieSql('COALESCE(o_x, "y")', {isField: true})).toMatchObject({ok: true});
@@ -463,11 +476,18 @@ describe('0.3.0 sql writes calls, types and date parts as the spec writes them',
     // `*` only in COUNT(*).
     ['UPPER(*)', true, shape('UPPER', 'with *', 'UPPER(str)')],
     ['SUM(*)', false, shape('SUM', 'with *', 'SUM(expr)')],
-    // DISTINCT only on the aggregates that take it.
+    // DISTINCT only on SUM, COUNT, AVG, MIN and MAX (ISO/IEC 9075-2:2011 10.9 SR 2 forbids DISTINCT on
+    // STDDEV_POP, STDDEV_SAMP, VAR_POP and VAR_SAMP, plus aliases STDDEV and VARIANCE).
     ['UPPER(DISTINCT x)', true, shape('UPPER', 'with DISTINCT', 'UPPER(str)')],
     ['MEDIAN(DISTINCT x)', false, shape('MEDIAN', 'with DISTINCT', 'MEDIAN(expr)')],
     ['COUNT(DISTINCT a, b)', false,
      shape('COUNT', 'with 2 arguments', 'COUNT(expr), COUNT(*) or COUNT(DISTINCT expr)')],
+    ...['STDDEV', 'STDDEV_POP', 'STDDEV_SAMP', 'VARIANCE', 'VAR_POP', 'VAR_SAMP'].flatMap(
+        (fn): Array<[string, boolean, string]> => [
+          [`${fn}(DISTINCT x)`, false, shape(fn, 'with DISTINCT', `${fn}(expr)`)],
+          [`${fn}(DISTINCT x) OVER ()`, true, shape(fn, 'with DISTINCT', `${fn}(expr)`)],
+          [`${fn}(DISTINCT x) OVER (ORDER BY d)`, true, shape(fn, 'with DISTINCT', `${fn}(expr)`)],
+        ]),
     // WITHIN GROUP only on, and always on, PERCENTILE_CONT and PERCENTILE_DISC, with one sort key.
     ['PERCENTILE_CONT(0.5)', false,
      shape('PERCENTILE_CONT', 'without WITHIN GROUP', 'PERCENTILE_CONT(p) WITHIN GROUP (ORDER BY expr)')],
@@ -494,7 +514,8 @@ describe('0.3.0 sql writes calls, types and date parts as the spec writes them',
 
   test('takes the calls the spec writes', () => {
     for (const sql of [
-      'COUNT(*)', 'COUNT(DISTINCT x)', 'SUM(DISTINCT x)', 'AVG(DISTINCT x) OVER ()', 'STDDEV(DISTINCT x)',
+      'COUNT(*)', 'COUNT(DISTINCT x)', 'SUM(DISTINCT x)', 'AVG(DISTINCT x) OVER ()', 'MIN(DISTINCT x)',
+      'MAX(DISTINCT x)', 'STDDEV(x)', 'STDDEV_POP(x)', 'VAR_POP(x)', 'VAR_SAMP(x)',
       'COUNT(*) FILTER (WHERE y > 0)', 'MEDIAN(x) FILTER (WHERE y > 0)', 'SUM(x) OVER (ORDER BY d)',
       'PERCENTILE_CONT(0.5) WITHIN GROUP (ORDER BY x DESC)', "TO_DATE(s, 'YYYY')", 'TO_DATE(s)',
       'CONCAT(a, b, c, d)', 'GREATEST(a, b)', 'LAG(x, 1, NULL) OVER (ORDER BY d)', 'LAG(x) OVER (ORDER BY d)',
@@ -649,19 +670,41 @@ describe('0.3.0 sql takes the CAST type parameters SQL:2003 takes', () => {
      'write a precision at least as large as the scale, such as DECIMAL(40, 40)'],
     ['NUMERIC(05, 010)', 'whose scale 10 is larger than its precision 5',
      'write a precision at least as large as the scale, such as NUMERIC(10, 10)'],
+    ['VARCHAR(10.5)', 'whose length 10.5 is not an unsigned integer',
+     'write each type parameter as an unsigned integer, such as VARCHAR(255)'],
+    ['VARCHAR(1e2)', 'whose length 1e2 is not an unsigned integer',
+     'write each type parameter as an unsigned integer, such as VARCHAR(255)'],
+    ['NUMERIC(0)', 'whose precision is 0', 'write a precision of at least 1, such as NUMERIC(10, 2)'],
+    ['DECIMAL(0)', 'whose precision is 0', 'write a precision of at least 1, such as DECIMAL(10, 2)'],
+    ['DECIMAL(0, 5)', 'whose precision is 0', 'write a precision of at least 1, such as DECIMAL(10, 2)'],
+    ['DECIMAL(10.0)', 'whose precision 10.0 is not an unsigned integer',
+     'write each type parameter as an unsigned integer, such as DECIMAL(10, 2)'],
+    ['DECIMAL(10.)', 'whose precision 10. is not an unsigned integer',
+     'write each type parameter as an unsigned integer, such as DECIMAL(10, 2)'],
+    ['DECIMAL(.5)', 'whose precision .5 is not an unsigned integer',
+     'write each type parameter as an unsigned integer, such as DECIMAL(10, 2)'],
+    ['DECIMAL(12345678901234567890123456789, 12345678901234567890123456790)',
+     'whose scale 12345678901234567890123456790 is larger than its precision 12345678901234567890123456789',
+     'write a precision at least as large as the scale, such as ' +
+         'DECIMAL(12345678901234567890123456790, 12345678901234567890123456790)'],
   ];
   for (const [written, why, advice] of castRows) {
     test(`refuses CAST(x AS ${written}) and loads the advised type`, () => {
-      expect(validateOssieSql(`CAST(x AS ${written})`, {isField: true})).toEqual({
-        error: `'sql' casts to ${written}, ${why}; ${advice}`,
-      });
+      for (const kw of ['CAST', 'TRY_CAST']) {
+        expect(validateOssieSql(`${kw}(x AS ${written})`, {isField: true})).toEqual({
+          error: `'sql' casts to ${written}, ${why}; ${advice}`,
+        });
+      }
       const advised = advice.split('such as ')[1];
       expect(validateOssieSql(`CAST(x AS ${advised})`, {isField: true})).toMatchObject({ok: true});
     });
   }
 
   test('takes a scale or a seconds precision of 0, and a scale equal to the precision', () => {
-    for (const type of ['TIME(0)', 'TIMESTAMP(0)', 'DECIMAL(10, 0)', 'DECIMAL(5, 5)', 'VARCHAR(1)', 'NUMERIC(010, 02)']) {
+    for (const type of [
+      'TIME(0)', 'TIMESTAMP(0)', 'DECIMAL(10, 0)', 'DECIMAL(5, 5)', 'VARCHAR(1)', 'NUMERIC(010, 02)',
+      'DECIMAL(12345678901234567890123456789, 12345678901234567890123456789)',
+    ]) {
       expect(validateOssieSql(`TRY_CAST(x AS ${type})`, {isField: true})).toMatchObject({ok: true});
     }
   });
@@ -677,6 +720,12 @@ describe('0.3.0 sql takes the CAST type parameters SQL:2003 takes', () => {
            'SQL:2003 Core takes for TIMESTAMP')],
       ['CAST(x AS TIMESTAMP(9))', notInOssie('casts to TIMESTAMP(9), whose precision 9 is not 0 or 6, which ' +
            'SQL:2003 Core takes for TIMESTAMP')],
+      ['CAST(x AS TIME(6))', notInOssie('casts to TIME(6), whose precision 6 is not 0, which SQL:2003 Core ' +
+           'takes for TIME')],
+      ['CAST(x AS TIME(03))', notInOssie('casts to TIME(03), whose precision 3 is not 0, which SQL:2003 Core ' +
+           'takes for TIME')],
+      ['TRY_CAST(x AS TIME(03))', notInOssie('casts to TIME(03), whose precision 3 is not 0, which SQL:2003 ' +
+           'Core takes for TIME')],
     ]) {
       expect([sql, validateOssieSql(sql, {isField: true})]).toEqual([sql, {error}]);
     }
@@ -722,11 +771,61 @@ describe('0.3.0 sql syntax errors show an invisible character by its code point'
       ['x\u2028+ 1', `line 1, column 2: expected a token, found '<U+2028>'`],
       ['x +\u3000y', `line 1, column 4: expected a token, found '<U+3000>'`],
       ['x + \u0301y', `line 1, column 5: expected a token, found '<U+0301>'`],
+      ['a\u0000b', `line 1, column 2: expected a token, found '<U+0000>'`],
+      ['a\u000Bb', `line 1, column 2: expected a token, found '<U+000B>'`],
+      ['a\u000Cb', `line 1, column 2: expected a token, found '<U+000C>'`],
+      ['a\u001Fb', `line 1, column 2: expected a token, found '<U+001F>'`],
+      ['a\u007Fb', `line 1, column 2: expected a token, found '<U+007F>'`],
+      ['a\u0085b', `line 1, column 2: expected a token, found '<U+0085>'`],
+      ['a\uD800b', `line 1, column 2: expected a token, found '<U+D800>'`],
+      ['a\uE000b', `line 1, column 2: expected a token, found '<U+E000>'`],
+      ['a\u0378b', `line 1, column 2: expected a token, found '<U+0378>'`],
+      ['a\u2029b', `line 1, column 2: expected a token, found '<U+2029>'`],
+      ['a\u3164b', `line 1, column 2: expected a token, found '<U+3164>'`],
+      ['a\uFE0Fb', `line 1, column 2: expected a token, found '<U+FE0F>'`],
+      ['a\u{E0001}b', `line 1, column 2: expected a token, found '<U+E0001>'`],
     ]) {
       expect([sql, validateOssieSql(sql, {isField: true})]).toEqual([sql, {error: notOssie(found)}]);
     }
     expect(() => loadModels(modelWith([{name: 'f', expression: {sql: 'o_x\u202E + 1'}}])))
         .toThrow(`field 'orders.f': ${notOssie(`line 1, column 4: expected a token, found '<U+202E>'`)}`);
+  });
+
+  test('formats unexpected parser tokens with shownPoint and slices by code points', () => {
+    const unexpected = (found: string) =>
+        notOssie(`line 1, column 3: expected an operator or the end of the text, found ${found}`);
+    // 41-code-point quoted tokens with a non-BMP emoji at code point index 36 (kept whole) and 37 (dropped).
+    const keepEmoji = `"${'a'.repeat(35)}\u{1F600}bcd"`;
+    const dropEmoji = `"${'a'.repeat(36)}\u{1F600}cd"`;
+    for (const [sql, found] of [
+      ['1 "a\u202Eb"', `'"a<U+202E>b"'`],
+      ['1 "a\u00A0b"', `'"a<U+00A0>b"'`],
+      ['1 "a\u200Bb"', `'"a<U+200B>b"'`],
+      ['1 "a\u2028b"', `'"a<U+2028>b"'`],
+      ["1 'a\u202Eb'", `''a<U+202E>b''`],
+      ['1 "\u0301"', `'"<U+0301>"'`],
+      ['1 "a b"', `'"a b"'`],
+      [`1 ${keepEmoji}`, `'"${'a'.repeat(35)}\u{1F600}...'`],
+      [`1 ${dropEmoji}`, `'"${'a'.repeat(36)}...'`],
+    ]) {
+      expect([sql, validateOssieSql(sql, {isField: true})]).toEqual([sql, {error: unexpected(found)}]);
+    }
+    // Flag off leaves unexpected token output and UTF-16 slicing unchanged.
+    withOssie03('0', () => {
+      for (const [sql, found] of [
+        ['1 "a\u202Eb"', `'"a\u202Eb"'`],
+        ['1 "a\u00A0b"', `'"a\u00A0b"'`],
+        ['1 "a\u200Bb"', `'"a\u200Bb"'`],
+        ['1 "a\u2028b"', `'"a\u2028b"'`],
+        ["1 'a\u202Eb'", `''a\u202Eb''`],
+        ['1 "\u0301"', `'"\u0301"'`],
+        [`1 ${keepEmoji}`, `'${keepEmoji.slice(0, 37)}...'`],
+      ]) {
+        expect([sql, parseOssie(sql)]).toEqual([sql, {
+          error: {offset: 2, message: `line 1, column 3: expected an operator or the end of the text, found ${found}`},
+        }]);
+      }
+    });
   });
 
   test('takes a quoted name that holds one, as before', () => {
@@ -818,6 +917,11 @@ describe('0.3.0 sql windows take what SQL:2003 and SQL:2011 give their function'
       if (advised) expect(validateOssieSql(advised, {isField: true})).toMatchObject({ok: true});
     });
   }
+  test('refuses NTILE(--1) as a line-comment syntax error', () => {
+    expect(validateOssieSql('NTILE(--1) OVER (ORDER BY d)', {isField: true})).toEqual({
+      error: notOssie(`line 1, column 29: expected '*', 'DISTINCT' or an expression, found the end of the text`),
+    });
+  });
 
   // A message quotes a CAST type, a frame and an argument without their comments, as advice does, and leaves no
   // space where a comment stood after ( or before ) or a comma.
@@ -836,6 +940,8 @@ describe('0.3.0 sql windows take what SQL:2003 and SQL:2011 give their function'
            'COUNT(DISTINCT x) OVER ()'],
       ['LAG(x, - -- c\n 1) OVER (ORDER BY d)', `'sql' calls LAG with the offset - 1, which is not an unsigned integer ` +
            'literal of scale 0; write one, such as LAG(x, 1) OVER (ORDER BY d)'],
+      ['DATE_TRUNC(1 /* c */ + 2, d)', notInOssie('gives DATE_TRUNC the date part 1 + 2, which is not an ' +
+           'OSSIE_SQL_2026 date part for DATE_TRUNC')],
     ]) {
       expect([sql, validateOssieSql(sql, {isField: true})]).toEqual([sql, {error}]);
     }
@@ -912,6 +1018,11 @@ describe('0.3.0 sql windows take what SQL:2003 and SQL:2011 give their function'
                  'offset needs',
                  'a field')}, with the row number written as 1`,
        'NTH_VALUE(1, 1) OVER (ORDER BY orders.d RANGE 1 PRECEDING)'],
+      ['NTH_VALUE(x, 1) OVER (RANGE 1 FOLLOWING)', true,
+       `${sortBy('NTH_VALUE with the window frame RANGE 1 FOLLOWING and no ORDER BY, which a RANGE frame with an ' +
+                 'offset needs',
+                 'a column of its table')}, with the frame written as RANGE BETWEEN CURRENT ROW AND 1 FOLLOWING`,
+       'NTH_VALUE(x, 1) OVER (ORDER BY o_d RANGE BETWEEN CURRENT ROW AND 1 FOLLOWING)'],
       // Two other changes are joined with "and"; three would take commas and a final "and".
       ['NTH_VALUE(1, -2) OVER (RANGE BETWEEN 1 FOLLOWING AND o_n PRECEDING)', true,
        `${sortBy('NTH_VALUE with the window frame RANGE BETWEEN 1 FOLLOWING AND o_n PRECEDING and no ORDER BY, ' +
@@ -1000,6 +1111,18 @@ describe('0.3.0 sql windows take what SQL:2003 and SQL:2011 give their function'
       ['LAG(x, +1) OVER (ORDER BY d)', argument('LAG', 'offset', '+1', false, 'LAG(x, 1) OVER (ORDER BY d)')],
       ['LEAD(x, 1.5, 0) OVER (ORDER BY d)', argument('LEAD', 'offset', '1.5', false, 'LEAD(x, 1, 0) OVER (ORDER BY d)')],
       ['LEAD(x, (1)) -- c\n OVER (ORDER BY d)', argument('LEAD', 'offset', '(1)', false, 'LEAD(x, 1) OVER (ORDER BY d)')],
+      ['NTILE(+0) OVER (ORDER BY d)', argument('NTILE', 'number of tiles', '+0', true, 'NTILE(1) OVER (ORDER BY d)')],
+      ['NTILE(-0) OVER (ORDER BY d)', argument('NTILE', 'number of tiles', '-0', true, 'NTILE(1) OVER (ORDER BY d)')],
+      ['NTILE(- -1) OVER (ORDER BY d)', argument('NTILE', 'number of tiles', '- -1', true, 'NTILE(1) OVER (ORDER BY d)')],
+      ['NTILE(++1) OVER (ORDER BY d)', argument('NTILE', 'number of tiles', '++1', true, 'NTILE(1) OVER (ORDER BY d)')],
+      ['NTILE(1e0) OVER (ORDER BY d)', argument('NTILE', 'number of tiles', '1e0', true, 'NTILE(1) OVER (ORDER BY d)')],
+      ['NTILE(NULL) OVER (ORDER BY d)', argument('NTILE', 'number of tiles', 'NULL', true, 'NTILE(1) OVER (ORDER BY d)')],
+      ['NTH_VALUE(x, -1) OVER (ORDER BY d)', argument('NTH_VALUE', 'row number', '-1', true, 'NTH_VALUE(x, 1) OVER (ORDER BY d)')],
+      ['LAG(x, 0.0) OVER (ORDER BY d)', argument('LAG', 'offset', '0.0', false, 'LAG(x, 1) OVER (ORDER BY d)')],
+      ['LAG(x, 1e0) OVER (ORDER BY d)', argument('LAG', 'offset', '1e0', false, 'LAG(x, 1) OVER (ORDER BY d)')],
+      ['LAG(x, NULL) OVER (ORDER BY d)', argument('LAG', 'offset', 'NULL', false, 'LAG(x, 1) OVER (ORDER BY d)')],
+      ['LEAD(x, -1) OVER (ORDER BY d)', argument('LEAD', 'offset', '-1', false, 'LEAD(x, 1) OVER (ORDER BY d)')],
+      ['LEAD(x, +1) OVER (ORDER BY d)', argument('LEAD', 'offset', '+1', false, 'LEAD(x, 1) OVER (ORDER BY d)')],
     ] as Array<[string, string]>) {
       expect(validateOssieSql(sql, {isField: true})).toEqual({error});
       expect(validateOssieSql(error.split('such as ')[1], {isField: true})).toMatchObject({ok: true});
@@ -1008,7 +1131,7 @@ describe('0.3.0 sql windows take what SQL:2003 and SQL:2011 give their function'
       'NTILE(4) OVER (ORDER BY d)', 'NTH_VALUE(x, 1) OVER (ORDER BY d)', 'LAG(x) OVER (ORDER BY d)',
       'LAG(x, 0) OVER (ORDER BY d)', 'LEAD(x, 2, o_default) OVER (ORDER BY d)',
       'NTILE(+4) OVER (ORDER BY d)', 'NTILE(4.) OVER (ORDER BY d)', 'NTH_VALUE(x, +2) OVER (ORDER BY d)',
-      'LAG(x, 1.) OVER (ORDER BY d)', 'LEAD(x, 0.) OVER (ORDER BY d)',
+      'LAG(x, 1.) OVER (ORDER BY d)', 'LEAD(x, 0) OVER (ORDER BY d)', 'LEAD(x, 0.) OVER (ORDER BY d)',
     ]) {
       expect(validateOssieSql(sql, {isField: true})).toMatchObject({ok: true});
     }
@@ -1084,8 +1207,8 @@ describe('0.3.0 sql frames are those SQL:2003 takes', () => {
      frame('ROWS +1 PRECEDING', 'whose offset +1 is not an unsigned integer literal of scale 0', 'write a whole number of rows',
            'ROWS 1 PRECEDING')],
     ["RANGE BETWEEN '7' PRECEDING AND CURRENT ROW",
-     frame("RANGE BETWEEN '7' PRECEDING AND CURRENT ROW", "whose offset '7' is not an unsigned number",
-           'write an unsigned number', 'RANGE BETWEEN 1 PRECEDING AND CURRENT ROW')],
+     frame("RANGE BETWEEN '7' PRECEDING AND CURRENT ROW", "whose offset '7' is not an unsigned number literal",
+           'write an unsigned number literal', 'RANGE BETWEEN 1 PRECEDING AND CURRENT ROW')],
     // An offset written as 1 and another of the same direction are put so that the advised frame holds rows.
     ['ROWS BETWEEN c_n PRECEDING AND 2 PRECEDING',
      frame('ROWS BETWEEN c_n PRECEDING AND 2 PRECEDING',
@@ -1094,9 +1217,55 @@ describe('0.3.0 sql frames are those SQL:2003 takes', () => {
     ['ROWS BETWEEN 3 FOLLOWING AND -1 FOLLOWING',
      frame('ROWS BETWEEN 3 FOLLOWING AND -1 FOLLOWING', 'whose offset -1 is not an unsigned integer literal of scale 0',
            'write a whole number of rows', 'ROWS BETWEEN 1 FOLLOWING AND 3 FOLLOWING')],
+    ['ROWS BETWEEN c_n FOLLOWING AND 0 FOLLOWING',
+     frame('ROWS BETWEEN c_n FOLLOWING AND 0 FOLLOWING',
+           'whose offset c_n is not an unsigned integer literal of scale 0',
+           'write a whole number of rows', 'ROWS BETWEEN 0 FOLLOWING AND 1 FOLLOWING')],
     ['RANGE BETWEEN 0.5 PRECEDING AND c_n PRECEDING',
-     frame('RANGE BETWEEN 0.5 PRECEDING AND c_n PRECEDING', 'whose offset c_n is not an unsigned number',
-           'write an unsigned number', 'RANGE BETWEEN 1 PRECEDING AND 0.5 PRECEDING')],
+     frame('RANGE BETWEEN 0.5 PRECEDING AND c_n PRECEDING', 'whose offset c_n is not an unsigned number literal',
+           'write an unsigned number literal', 'RANGE BETWEEN 1 PRECEDING AND 0.5 PRECEDING')],
+    // Exact comparison against 1 avoids IEEE-754 rounding near 1 and handles scientific notation.
+    ...([
+      ['RANGE BETWEEN c_n PRECEDING AND 1.0000000000000001 PRECEDING',
+       'RANGE BETWEEN 1.0000000000000001 PRECEDING AND 1 PRECEDING'],
+      ['RANGE BETWEEN 0.99999999999999999 PRECEDING AND c_n PRECEDING',
+       'RANGE BETWEEN 1 PRECEDING AND 0.99999999999999999 PRECEDING'],
+      ['RANGE BETWEEN 1.0000000000000001 FOLLOWING AND c_n FOLLOWING',
+       'RANGE BETWEEN 1 FOLLOWING AND 1.0000000000000001 FOLLOWING'],
+      ['RANGE BETWEEN c_n FOLLOWING AND 0.99999999999999999 FOLLOWING',
+       'RANGE BETWEEN 0.99999999999999999 FOLLOWING AND 1 FOLLOWING'],
+      ['RANGE BETWEEN c_n PRECEDING AND 1e0 PRECEDING', 'RANGE BETWEEN 1 PRECEDING AND 1e0 PRECEDING'],
+      ['RANGE BETWEEN c_n FOLLOWING AND 0e999999 FOLLOWING', 'RANGE BETWEEN 0e999999 FOLLOWING AND 1 FOLLOWING'],
+      ['RANGE BETWEEN c_n PRECEDING AND 1e999999 PRECEDING', 'RANGE BETWEEN 1e999999 PRECEDING AND 1 PRECEDING'],
+      ['RANGE BETWEEN 0.1e1 PRECEDING AND c_n PRECEDING', 'RANGE BETWEEN 0.1e1 PRECEDING AND 1 PRECEDING'],
+      ['RANGE BETWEEN 10e-1 FOLLOWING AND c_n FOLLOWING', 'RANGE BETWEEN 10e-1 FOLLOWING AND 1 FOLLOWING'],
+      ['RANGE BETWEEN 1.0 PRECEDING AND c_n PRECEDING', 'RANGE BETWEEN 1.0 PRECEDING AND 1 PRECEDING'],
+      ['RANGE BETWEEN c_n PRECEDING AND 1. PRECEDING', 'RANGE BETWEEN 1 PRECEDING AND 1. PRECEDING'],
+      ['RANGE BETWEEN 0.0 PRECEDING AND c_n PRECEDING', 'RANGE BETWEEN 1 PRECEDING AND 0.0 PRECEDING'],
+    ] as Array<[string, string]>).map(([w, adv]): [string, string] => [
+      w, frame(w, 'whose offset c_n is not an unsigned number literal', 'write an unsigned number literal', adv),
+    ]),
+    ['ROWS 0.0 PRECEDING',
+     frame('ROWS 0.0 PRECEDING', 'whose offset 0.0 is not an unsigned integer literal of scale 0',
+           'write a whole number of rows', 'ROWS 1 PRECEDING')],
+    ['ROWS 1e2 PRECEDING',
+     frame('ROWS 1e2 PRECEDING', 'whose offset 1e2 is not an unsigned integer literal of scale 0',
+           'write a whole number of rows', 'ROWS 1 PRECEDING')],
+    ['ROWS NULL PRECEDING',
+     frame('ROWS NULL PRECEDING', 'whose offset NULL is not an unsigned integer literal of scale 0',
+           'write a whole number of rows', 'ROWS 1 PRECEDING')],
+    ['RANGE NULL PRECEDING',
+     frame('RANGE NULL PRECEDING', 'whose offset NULL is not an unsigned number literal',
+           'write an unsigned number literal', 'RANGE 1 PRECEDING')],
+    ['RANGE TRUE PRECEDING',
+     frame('RANGE TRUE PRECEDING', 'whose offset TRUE is not an unsigned number literal',
+           'write an unsigned number literal', 'RANGE 1 PRECEDING')],
+    ['ROWS BETWEEN UNBOUNDED FOLLOWING AND UNBOUNDED PRECEDING',
+     frame('ROWS BETWEEN UNBOUNDED FOLLOWING AND UNBOUNDED PRECEDING', ORDER,
+           'write the earlier bound first', 'ROWS BETWEEN UNBOUNDED PRECEDING AND UNBOUNDED FOLLOWING')],
+    ['ROWS BETWEEN UNBOUNDED FOLLOWING AND 1 FOLLOWING',
+     frame('ROWS BETWEEN UNBOUNDED FOLLOWING AND 1 FOLLOWING', ORDER,
+           'write the earlier bound first', 'ROWS BETWEEN 1 FOLLOWING AND UNBOUNDED FOLLOWING')],
     ['ROWS BETWEEN c_n PRECEDING AND 0 PRECEDING',
      frame('ROWS BETWEEN c_n PRECEDING AND 0 PRECEDING',
            'whose offset c_n is not an unsigned integer literal of scale 0',
@@ -1148,9 +1317,12 @@ describe('0.3.0 sql frames are those SQL:2003 takes', () => {
   });
 
   test('refuses a frame SQL:2003 does not take on FIRST_VALUE, LAST_VALUE and NTH_VALUE too', () => {
-    expect(validateOssieSql('NTH_VALUE(x, 2) OVER (ORDER BY d ROWS BETWEEN CURRENT ROW AND 1 PRECEDING)', {isField: true}))
-        .toEqual({error: frame('ROWS BETWEEN CURRENT ROW AND 1 PRECEDING', ORDER,
-                               'write the earlier bound first', 'ROWS BETWEEN 1 PRECEDING AND CURRENT ROW')});
+    const expected = frame('ROWS BETWEEN CURRENT ROW AND 1 PRECEDING', ORDER,
+                           'write the earlier bound first', 'ROWS BETWEEN 1 PRECEDING AND CURRENT ROW');
+    for (const call of ['FIRST_VALUE(x)', 'LAST_VALUE(x)', 'NTH_VALUE(x, 2)']) {
+      expect(validateOssieSql(`${call} OVER (ORDER BY d ROWS BETWEEN CURRENT ROW AND 1 PRECEDING)`, {isField: true}))
+          .toEqual({error: expected});
+    }
   });
 
   test('takes the spec\'s four frames and every other frame SQL:2003 takes', () => {
@@ -1162,7 +1334,7 @@ describe('0.3.0 sql frames are those SQL:2003 takes', () => {
       'ROWS BETWEEN 1 FOLLOWING AND 3 FOLLOWING', 'RANGE BETWEEN 1.5 PRECEDING AND 2 FOLLOWING',
       'ROWS BETWEEN 0 PRECEDING AND 0 FOLLOWING',
       // A ROWS offset such as 1. has scale 0 (SQL:2011 5.3 SR 22, 7.11 SR 11 b).
-      'ROWS 1. PRECEDING', 'ROWS BETWEEN 1. PRECEDING AND 2. FOLLOWING',
+      'ROWS 0. PRECEDING', 'ROWS 1. PRECEDING', 'ROWS BETWEEN 1. PRECEDING AND 2. FOLLOWING', 'RANGE 1e2 PRECEDING',
       // Two offsets of one direction may come in any order: SQL:2003 takes the empty frame.
       'ROWS BETWEEN 1 PRECEDING AND 2 PRECEDING', 'ROWS BETWEEN 3 FOLLOWING AND 1 FOLLOWING',
     ]) {
@@ -1195,6 +1367,10 @@ describe('0.3.0 sql windows take what SQL:2011 gives DISTINCT, WITHIN GROUP and 
     // DISTINCT comes before the RANGE sort key rule, and its advice drops the frame too.
     ['COUNT(DISTINCT x) OVER (RANGE 1 PRECEDING)', true,
      unordered('COUNT', 'DISTINCT', 'a frame', 'COUNT(DISTINCT x) OVER ()')],
+    ['MIN(DISTINCT x) OVER (ORDER BY d)', true,
+     unordered('MIN', 'DISTINCT', 'ORDER BY', 'MIN(DISTINCT x) OVER ()')],
+    ['MAX(DISTINCT x) OVER (PARTITION BY p ROWS UNBOUNDED PRECEDING)', true,
+     unordered('MAX', 'DISTINCT', 'a frame', 'MAX(DISTINCT x) OVER (PARTITION BY p)')],
     ['PERCENTILE_CONT(0.5) WITHIN GROUP (ORDER BY x) OVER (ORDER BY d)', true,
      unordered('PERCENTILE_CONT', 'WITHIN GROUP', 'ORDER BY', 'PERCENTILE_CONT(0.5) WITHIN GROUP (ORDER BY x) OVER ()')],
     ['PERCENTILE_DISC(0.5) WITHIN GROUP (ORDER BY x) OVER (PARTITION BY p ROWS UNBOUNDED PRECEDING)', true,
@@ -1254,6 +1430,7 @@ describe('0.3.0 sql windows take what SQL:2011 gives DISTINCT, WITHIN GROUP and 
   test('takes DISTINCT, WITHIN GROUP, MEDIAN and the approximate aggregates over a window with no ORDER BY or frame, and window functions it allows', () => {
     for (const [sql, isField] of [
       ['COUNT(DISTINCT x) OVER (PARTITION BY p)', true], ['SUM(DISTINCT x) OVER ()', true],
+      ['MIN(DISTINCT x) OVER ()', true], ['MAX(DISTINCT x) OVER (PARTITION BY p)', true],
       ['PERCENTILE_CONT(0.5) WITHIN GROUP (ORDER BY x) OVER (PARTITION BY p)', true],
       ['PERCENTILE_DISC(0.5) WITHIN GROUP (ORDER BY x) OVER ()', true], ['MEDIAN(x) OVER (PARTITION BY p)', true],
       ['APPROX_COUNT_DISTINCT(x) OVER (PARTITION BY k)', true], ['APPROX_PERCENTILE(x, 0.95) OVER ()', true],
@@ -1297,6 +1474,15 @@ describe('0.3.0 sql aggregates hold no aggregate or window function', () => {
     ['SUM(SUM(x) OVER (PARTITION BY y)) OVER ()', true, windowInside('SUM', 'SUM', 'SUM(x) OVER (PARTITION BY y)')],
     ['COUNT(*) FILTER (WHERE LAG(x) OVER (ORDER BY d) > 0) OVER ()', true,
      windowInside('LAG', 'COUNT', 'LAG(x) OVER (ORDER BY d)')],
+    // SQL:2011 10.9 SR 5 a, 6, 9 b: window functions inside AGG or AGG with OVER are refused inside aggregates.
+    ['SUM(AGG(LAG(orders.m) OVER (ORDER BY orders.d)))', false,
+     windowInside('LAG', 'SUM', 'LAG(orders.m) OVER (ORDER BY orders.d)')],
+    ['SUM(AGG(orders.m) OVER (ORDER BY orders.d))', false,
+     windowInside('AGG', 'SUM', 'AGG(orders.m) OVER (ORDER BY orders.d)')],
+    ['SUM(orders.x) FILTER (WHERE AGG(LAG(orders.m) OVER (ORDER BY orders.d)) > 0)', false,
+     windowInside('LAG', 'SUM', 'LAG(orders.m) OVER (ORDER BY orders.d)')],
+    ['PERCENTILE_CONT(0.5) WITHIN GROUP (ORDER BY AGG(LAG(orders.m) OVER (ORDER BY orders.d)))', false,
+     windowInside('LAG', 'PERCENTILE_CONT', 'LAG(orders.m) OVER (ORDER BY orders.d)')],
     // SQL:2011 (10.9 SR 9 b): PERCENTILE_CONT and PERCENTILE_DISC hold no aggregate in their argument or
     // WITHIN GROUP, with OVER too, and this comes before the rule on their window, whose advice would show it.
     ['PERCENTILE_CONT(0.5) WITHIN GROUP (ORDER BY SUM(orders.amount)) OVER ()', false,
@@ -1333,11 +1519,15 @@ describe('0.3.0 sql aggregates hold no aggregate or window function', () => {
     for (const sql of [
       'SUM(SUM(orders.amount)) OVER ()', 'RANK() OVER (ORDER BY SUM(orders.amount) DESC)',
       'LAG(SUM(orders.amount), 1) OVER (ORDER BY orders.d)', 'SUM(orders.amount) OVER (ORDER BY MAX(orders.d))',
-      'SUM(orders.amount) / NULLIF(SUM(orders.n), 0)', 'SUM(AGG(orders.rev))',
+      'SUM(orders.amount) / NULLIF(SUM(orders.n), 0)', 'SUM(AGG(orders.rev))', 'SUM(AGG(orders.m))',
+      'SUM(AGG(SUM(orders.rev)))',
       // 6.9 SR 5 binds only an aggregate without OVER, and FILTER is outside PERCENTILE_CONT (10.9 Format).
       'SUM(orders.amount) FILTER (WHERE SUM(orders.n) > 0) OVER ()',
       'PERCENTILE_CONT(0.5) WITHIN GROUP (ORDER BY orders.x) FILTER (WHERE SUM(orders.n) > 0) OVER ()',
       'MEDIAN(orders.x) FILTER (WHERE SUM(orders.n) > 0) OVER (PARTITION BY orders.id)',
+      'APPROX_PERCENTILE(orders.x, 0.5) FILTER (WHERE SUM(orders.y) > 0) OVER ()',
+      'PERCENTILE_DISC(0.5) WITHIN GROUP (ORDER BY orders.x) FILTER (WHERE SUM(orders.y) > 0) OVER ()',
+      'APPROX_COUNT_DISTINCT(orders.x) FILTER (WHERE SUM(orders.y) > 0) OVER ()',
       // APPROX_COUNT_DISTINCT holds an aggregate as COUNT(DISTINCT) does, and so with OVER.
       'APPROX_COUNT_DISTINCT(SUM(orders.amount)) OVER ()', 'COUNT(DISTINCT SUM(orders.amount)) OVER ()',
     ]) {
@@ -1619,6 +1809,24 @@ describe('0.3.0 sql advice loads when a text has several problems', () => {
       const {node, name} = call(sql);
       expect([sql, changesInWords(node, name, sql)]).toEqual([sql, changes]);
     }
+    const realParse = ossieParser.parseOssie;
+    const sample = 'SUM(c_x) OVER (ORDER BY c_a, c_b RANGE BETWEEN 1 FOLLOWING AND 1 PRECEDING)';
+    const {node, name} = call(sample);
+    const spy = spyOn(ossieParser, 'parseOssie').mockImplementation((text, showPoints) =>
+        text.startsWith('SUM(1) OVER (ORDER BY 1 ') ? {error: {offset: 0, message: 'rejected'}} :
+                                                     realParse(text, showPoints));
+    try {
+      expect(changesInWords(node, name, sample)).toEqual(['only its first ORDER BY key', 'a valid frame']);
+      expect(changesInWords(node, name, sample, {checkingAdvice: true})).toEqual([
+        'only its first ORDER BY key', 'the frame written as RANGE BETWEEN 1 PRECEDING AND 1 FOLLOWING',
+      ]);
+      expect(validateOssieSql('NTH_VALUE(x, 1) OVER (RANGE 1 FOLLOWING)', {isField: true})).toEqual({
+        error: `'sql' calls NTH_VALUE with the window frame RANGE 1 FOLLOWING and no ORDER BY, which a ` +
+            'RANGE frame with an offset needs; write one that sorts by a column of its table, with a valid frame',
+      });
+    } finally {
+      spy.mockRestore();
+    }
   });
 
   // A valid text pays nothing for advice: validateOssieSql builds no advice and checks no advised form for it, so
@@ -1638,6 +1846,7 @@ describe('0.3.0 sql advice loads when a text has several problems', () => {
         `${'FIRST_VALUE('.repeat(60)}c_w${') OVER (ORDER BY c_d ROWS UNBOUNDED PRECEDING)'.repeat(60)}`,
         Array.from({length: 2000}, (_, i) => `SUM(c_v${i % 7}) OVER (PARTITION BY c_p ORDER BY c_d ROWS 1 PRECEDING)`)
             .join(' + '),
+        "DATE_TRUNC('month', c_d_lazy_date_part)",
       ]) {
         parses.mockClear();
         tokenizes.mockClear();

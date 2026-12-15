@@ -19,8 +19,8 @@
 // CASE.
 //
 // A text reads the same with the 0.3 flag, KCMD_OSSIE_0_3, and without it.
-// Under the flag, the error for a character where no token starts shows that
-// character as shownPoint writes it.
+// Under the flag, a syntax error shows each displayed code point as shownPoint
+// writes it.
 
 import {ossie03Enabled} from './ir';
 
@@ -391,8 +391,9 @@ const PARSES_POINTS =
 /**
  * The tree of `text`, an OSSIE_SQL_2026 text, when the grammar reads all of
  * it as one expression, or else where it stops and what it expects there. A
- * text that holds no token is no expression. `showPoints` is as
- * tokenizeOssie takes it.
+ * text that holds no token is no expression. `showPoints` is as tokenizeOssie
+ * takes it, and also formats each displayed code point of an unexpected token
+ * with shownPoint.
  */
 export function parseOssie(text: string, showPoints = ossie03Enabled()):
     {tree: OssieNode}|{error: OssieSyntaxError} {
@@ -400,8 +401,9 @@ export function parseOssie(text: string, showPoints = ossie03Enabled()):
   const cached = cache.get(text);
   if (cached) return cached;
   const tokens = tokenizeOssie(text, showPoints);
-  const parsed = 'error' in tokens ? tokens :
-                                     new OssieParser(text, tokens.tokens).parse();
+  const parsed = 'error' in tokens ?
+      tokens :
+      new OssieParser(text, tokens.tokens, showPoints).parse();
   if (cache.size >= MAX_CACHED_PARSES) cache.clear();
   cache.set(text, parsed);
   return parsed;
@@ -448,7 +450,7 @@ export function ossieDatePart(node: OssieNode): OssieNode|undefined {
  * The values of the window `over`, in the order the text writes them: each
  * expression of PARTITION BY and ORDER BY, and each offset of its frame.
  */
-function ossieWindowValues(over: OssieWindow|undefined): OssieNode[] {
+export function ossieWindowValues(over: OssieWindow|undefined): OssieNode[] {
   if (!over) return [];
   const bounds = [over.frame?.from, over.frame?.to].flatMap(
       b => b?.kind === 'offset' ? [b.expr] : []);
@@ -555,13 +557,14 @@ function alternatives(items: readonly string[]): string {
   return `${items.slice(0, -1).join(', ')} or ${items[items.length - 1]}`;
 }
 
-// `point`, one code point a text holds where no token starts, as a syntax
-// error shows it: as itself, or by its code point, as in `<U+200B>`, when it
-// prints as nothing, looks like a space or breaks the line, or joins the
-// quote before it. That is a control, format, private-use or unassigned
-// character, another default ignorable code point, such as a variation
-// selector, a separator other than the space, such as U+00A0, U+2028 or
-// U+3000, or a combining mark.
+// `point`, any code point a syntax error displays (where no token starts, or
+// inside an unexpected token), shown as itself or by its code point. It writes
+// `<U+200B>` when a code point prints as nothing, looks like a space, breaks
+// the line, or joins the quote before it. That covers control, format,
+// surrogate, private-use, and unassigned characters, other default ignorable
+// code points such as variation selectors, separators other than the ASCII
+// space (kept readable inside quoted tokens), such as U+00A0, U+2028, or
+// U+3000, and combining marks.
 function shownPoint(point: string): string {
   if (point === ' ' ||
       !/^[\p{C}\p{Default_Ignorable_Code_Point}\p{Z}\p{M}]$/u.test(point)) {
@@ -628,7 +631,8 @@ class OssieParser {
   private expected: string[] = [];
 
   constructor(
-      private readonly text: string, private readonly tokens: OssieToken[]) {
+      private readonly text: string, private readonly tokens: OssieToken[],
+      private readonly showPoints = false) {
     this.limit = tokens.length;
   }
 
@@ -647,9 +651,18 @@ class OssieParser {
       if (isStackOverflow(e)) return {error: deepError(this.text, this.peek()?.start ?? this.text.length)};
       if (!(e instanceof Stop)) throw e;
       const t = this.tokens[this.furthest];
-      const found = !t ? THE_END :
-          t.written.length > 40 ? `'${t.written.slice(0, 37)}...'` :
-                                  `'${t.written}'`;
+      let found: string;
+      if (!t) {
+        found = THE_END;
+      } else if (this.showPoints) {
+        const pts = [...t.written];
+        const shown =
+            (pts.length > 40 ? pts.slice(0, 37) : pts).map(shownPoint).join('');
+        found = pts.length > 40 ? `'${shown}...'` : `'${shown}'`;
+      } else {
+        found = t.written.length > 40 ? `'${t.written.slice(0, 37)}...'` :
+                                        `'${t.written}'`;
+      }
       return {
         error: syntaxError(
             this.text, t?.start ?? this.text.length,
