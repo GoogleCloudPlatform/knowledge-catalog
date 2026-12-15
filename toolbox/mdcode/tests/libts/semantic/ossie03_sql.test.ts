@@ -633,6 +633,31 @@ describe('0.3.0 sql takes the CAST type parameters SQL:2003 takes', () => {
   });
 });
 
+// SQL:2003 (5.2): a regular identifier goes on with identifier extend
+// characters, which are U+00B7 and the classes Mn, Mc, Nd, Pc and Cf.
+describe('0.3.0 sql names take SQL:2003 identifier extend characters', () => {
+  test('reads U+00B7 and a format character after the first character of a name', () => {
+    for (const name of ['a·b', 'a\u200Db', 'x\u00ADy', 'número·total', 'a\u{E0041}b']) {
+      expect(parseOssie(`${name} + 1`)).toMatchObject({
+        tree: {kind: 'additive', left: {kind: 'reference', parts: [{name, quoted: false}]}},
+      });
+      expect(validateOssieSql(`${name} + 1`, {isField: true})).toMatchObject({ok: true});
+    }
+  });
+
+  test('refuses them where a name starts, as before', () => {
+    expect(validateOssieSql('·a', {isField: true})).toEqual({error: notOssie(`line 1, column 1: expected a token, found '·'`)});
+    expect(validateOssieSql('\u200Da', {isField: true}))
+        .toEqual({error: notOssie(`line 1, column 1: expected a token, found '\u200D'`)});
+  });
+
+  test('flag off: refuses U+00B7 in a name as before', () => {
+    withOssie03('0', () => {
+      expect(parseOssie('a·b')).toEqual({error: {offset: 1, message: `line 1, column 2: expected a token, found '·'`}});
+    });
+  });
+});
+
 // SQL:2003 (6.10) gives RANK, DENSE_RANK, PERCENT_RANK and CUME_DIST ORDER BY
 // and no frame, and ROW_NUMBER no frame. SQL:2011 (6.10), which the spec's
 // "consistently with window functions in ANSI SQL" points to for the
@@ -882,6 +907,43 @@ describe('0.3.0 sql aggregates hold no aggregate or window function', () => {
       });
       expect(models[0].entities[0].fields[0].dialects).toEqual([{dialect: 'OSSIE_SQL_2026', expression: sql}]);
     });
+  });
+});
+
+// SQL:2003 (5.2) compares regular identifiers by their upper case, so an
+// unquoted name in a sql reference names the field or entity with the same
+// Unicode upper case, and `ſku` names `sku`. A quoted name still names only
+// the upper case of a declared name.
+describe('0.3.0 sql references fold unquoted names by Unicode upper case', () => {
+  const model = (metricSql: string) => loadModels(JSON.stringify({
+    version: '0.3.0.dev0/google',
+    name: 'retail',
+    entities: [{
+      name: 'orders', source: BQ_TABLE, primary_key: ['id'],
+      fields: [{name: 'id', expression: {sql: 'o_id'}}, {name: 'sku', expression: {sql: 'o_sku'}}],
+    }],
+    metrics: [{name: 'm', expression: {sql: metricSql}}],
+  })).models[0];
+
+  test('push\'s checks read ſku as field sku and orderſ as entity orders', () => {
+    for (const sql of ['COUNT(orders.ſku)', 'COUNT(orderſ.sku)', 'COUNT(ORDERS.SKU)', 'COUNT(orders."SKU")']) {
+      expect([sql, expressionProblems(model(sql), 'retail.yaml')]).toEqual([sql, []]);
+    }
+    // A quoted name is compared as written: "ſku" is no field, and the advice names the spellings that are.
+    expect(expressionProblems(model('COUNT(orders."ſku")'), 'retail.yaml').map(p => p.problem)).toEqual([
+      `metric 'm' in model 'retail' (retail.yaml): 'orders."ſku"' uses quoted field name 'ſku'; in Ossie SQL, a ` +
+      `quoted name matches field 'sku' only in upper case, so write sku or "SKU".`,
+    ]);
+  });
+
+  test('profile completeness reads ſku as the field a profile excludes', () => {
+    const profile = loadProfileFile(
+        `name: prod\nentities:\n  - name: orders\n    source: ${BQ_TABLE}\n    primary_key: [id]\n` +
+        `    fields:\n      - {name: id, expression: {sql: p_id}}\n    fields_exclude: [sku]\n`, 'prod');
+    // An undeployed profile only warns about its sql-only items, which leaves the one error.
+    expect(validateProfileCompleteness(model('COUNT(orders.ſku)'), profile, [], {refusesMissingText: false})).toEqual([
+      `profile 'prod': metric 'm' reaches 'orders.sku', which this profile excludes; add 'm' to 'metrics_exclude'`,
+    ]);
   });
 });
 

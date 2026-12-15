@@ -81,6 +81,20 @@ describe('declaredName', () => {
             .toEqual(['key', undefined]);
       });
 
+  // In a 0.3.0 sql ('upper'), a bare name matches by its Unicode upper case, as SQL:2003 (5.2) compares
+  // regular identifiers, and a quoted one only the upper case of a declared name. The other modes keep the
+  // ASCII fold.
+  test.each([['a list', ['sku', 'key', 'ss']], ['a lookup', new NameLookup(['a', 'sku', 'key', 'ss'])]])(
+      'in %s, a bare name in a 0.3.0 sql matches by Unicode upper case', (_, names) => {
+        expect(['sku', 'SKU', 'ſku', 'ß', '\u212Aey'].map(w => declaredName(w, false, names, 'upper')))
+            .toEqual(['sku', 'sku', 'sku', 'ss', undefined]);
+        expect(['SKU', 'sku', 'ſku'].map(w => declaredName(w, true, names, 'upper')))
+            .toEqual(['sku', undefined, undefined]);
+        for (const mode of ['exact', 'anyCase'] as const) {
+          expect(['ſku', 'ß'].map(w => declaredName(w, false, names, mode))).toEqual([undefined, undefined]);
+        }
+      });
+
   test('a list renamed in place is read as it is now, and of two names equal ignoring case the first matches', () => {
     const names = ['a', 'b', 'c', 'd', 'e'];
     expect(declaredName('E', false, names)).toBe('e');

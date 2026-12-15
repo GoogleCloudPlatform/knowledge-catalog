@@ -131,6 +131,7 @@ export function upperAscii(text: string): string {
  * How a quoted identifier matches a declared name:
  * - `'exact'`: matches only the declared spelling (0.2.0dev).
  * - `'upper'`: matches only the ASCII upper-case spelling (0.3.0 `sql`).
+ *   There a name without quotes matches by its Unicode upper case.
  * - `'anyCase'`: matches in any ASCII letter case (0.3.0 dialect entries).
  */
 export type QuotedMatch = 'exact'|'upper'|'anyCase';
@@ -145,17 +146,23 @@ export class NameLookup implements Iterable<string> {
   // Each name by its spelling in ASCII lower case. Of two names equal ignoring
   // case, the first is kept.
   readonly byLower: ReadonlyMap<string, string>;
+  // Each name by its spelling in Unicode upper case, the first kept likewise.
+  readonly byUpper: ReadonlyMap<string, string>;
 
   constructor(names: Iterable<string>) {
     const exact = new Set<string>();
     const byLower = new Map<string, string>();
+    const byUpper = new Map<string, string>();
     for (const name of names) {
       exact.add(name);
       const lower = lowerAscii(name);
       if (!byLower.has(lower)) byLower.set(lower, name);
+      const upper = name.toUpperCase();
+      if (!byUpper.has(upper)) byUpper.set(upper, name);
     }
     this.exact = exact;
     this.byLower = byLower;
+    this.byUpper = byUpper;
   }
 
   // Whether `name` is one of the names, in its own case.
@@ -181,13 +188,24 @@ export type DeclaredNames = NameLookup|ReadonlyArray<string>;
 // The name in `declared` that `written` names, or undefined when it names
 // none. `written` is a name as an expression writes it, such as `ORDERS` in
 // `ORDERS.amount`. A name without quotes names a declared name in any ASCII
-// letter case, as Apache Ossie 0.3.0.dev0 reads it. A quoted name names only
-// the declared name it spells. A model's entity names are unique ignoring
-// case, and so are the field names of one entity, so at most one name matches.
+// letter case. In a 0.3.0 `sql` ('upper'), it names the declared name with
+// the same Unicode upper case, as SQL:2003 (5.2) compares regular
+// identifiers by their upper case, so `ſku` names `sku`. A quoted name names
+// only the declared name it spells, as `quotedMatch` reads it. A model's
+// entity names are unique ignoring case, and so are the field names of one
+// entity, and each is ASCII, so at most one name matches.
 export function declaredName(
     written: string, quoted: boolean|undefined,
     declared: DeclaredNames,
     quotedMatch: QuotedMatch = 'exact'): string|undefined {
+  if (!quoted && quotedMatch === 'upper') {
+    const upper = written.toUpperCase();
+    if (declared instanceof NameLookup) {
+      return declared.has(written) ? written : declared.byUpper.get(upper);
+    }
+    if (declared.includes(written)) return written;
+    return declared.find(name => name.toUpperCase() === upper);
+  }
   if (!quoted || quotedMatch === 'anyCase') {
     if (declared instanceof NameLookup) {
       return declared.has(written) ? written :
@@ -236,7 +254,7 @@ function caseMiss(
       declaredName(written, true, declared, quotedMatch) !== undefined) {
     return undefined;
   }
-  const name = declaredName(written, false, declared);
+  const name = declaredName(written, false, declared, quotedMatch);
   if (!name) return undefined;
   if (quotedMatch === 'upper') {
     // The bare spelling reads the name in any letter case, unless Ossie

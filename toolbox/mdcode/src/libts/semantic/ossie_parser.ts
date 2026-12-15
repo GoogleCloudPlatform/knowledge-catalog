@@ -369,7 +369,9 @@ export function tokenizeOssie(text: string, unicodeNames = ossie03Enabled()):
  * follows ANSI SQL naming, as Apache Ossie 0.3.0's spec says names do
  * (expression_language.md, "Namespacing and Identifier Resolution"): it
  * starts with a Unicode letter or `_`, and goes on with letters, digits,
- * combining marks, connector punctuation or the grammar's `$`.
+ * combining marks, connector punctuation, U+00B7 MIDDLE DOT, format
+ * characters or the grammar's `$`. SQL:2003 (5.2) gives the letters as its
+ * identifier start, and the others as its identifier extend.
  */
 function regularNameEnd(text: string, start: number, unicode = false): number {
   if (unicode) {
@@ -390,7 +392,7 @@ function regularNameEnd(text: string, start: number, unicode = false): number {
 // that go on with it (see regularNameEnd).
 const NAME_START = /^[\p{Lu}\p{Ll}\p{Lt}\p{Lm}\p{Lo}\p{Nl}_]$/u;
 const NAME_PART =
-    /^[\p{Lu}\p{Ll}\p{Lt}\p{Lm}\p{Lo}\p{Nl}\p{Nd}\p{Mn}\p{Mc}\p{Pc}$]$/u;
+    /^[\p{Lu}\p{Ll}\p{Lt}\p{Lm}\p{Lo}\p{Nl}\p{Nd}\p{Mn}\p{Mc}\p{Pc}\p{Cf}\u00B7$]$/u;
 
 /** Token `t`, a name, a quoted name or a keyword, as a name a text writes. */
 function ossieIdentifier(t: OssieToken): OssieIdentifier {
