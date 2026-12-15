@@ -123,7 +123,7 @@ describe('block data the load refuses', () => {
     ['a key with a dot', '{"b.c": {x: .inf}}', `kcmd reads as Infinity at '["b.c"].x'`],
   ])('a number that is not finite: %s', (_, data, where) => {
     expect(loaded(model(data))).toEqual({error:
-        `${LOAD}${DATA} holds a number ${where}, ${NOT_JSON}; quote it with no tag to keep it as text.`});
+        `${LOAD}${DATA} holds a number ${where}, ${NOT_JSON}; quote it to keep it as text.`});
   });
 
   test.each([['nested', '{a: {__proto__: 1}}', " in 'a'"], ['top-level', '{__proto__: 1}', '']])(
@@ -195,8 +195,8 @@ describe('kcmd profiles reads what the load checks', () => {
     ['in its profiles', V11, '{profiles: [{name: prod, entities: [{name: orders, source: 2024-01-01}]}]}',
      `holds a value JSON cannot hold at 'profiles[0].entities[0].source'; ${AS_JSON}.`],
     ['outside its profiles', '', '{deployments: .inf, profiles: [{name: prod}]}',
-     `holds a number kcmd reads as Infinity at 'deployments', ${NOT_JSON}; quote it with no tag ` +
-         'to keep it as text.'],
+     `holds a number kcmd reads as Infinity at 'deployments', ${NOT_JSON}; quote it to keep it ` +
+         'as text.'],
     ['as a number in its profiles', '', '{profiles: [{name: prod, x: 12345678901234567890}]}',
      "holds the number 12345678901234567890 at 'profiles[0].x', which push writes as " +
          '12345678901234567000; quote it to keep its digits.'],

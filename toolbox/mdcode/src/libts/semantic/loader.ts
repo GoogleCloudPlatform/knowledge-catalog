@@ -759,8 +759,9 @@ const customExtensionSchema = z.object({
 
 // An extension block of a 0.3.0 model, listed under `nonportable_extensions`,
 // with a `vendor_name` that is not empty, as Apache Ossie's schema requires.
-// Its `data` is checked before the schema runs (see blockDataError), which
-// refuses data that is not a JSON mapping, so the schema takes it as it is.
+// Its `data` is checked after the schema runs and before the conversion (see
+// blockDataError), which refuses data that is not a JSON mapping, so the
+// schema takes it as it is.
 const nonportableExtensionSchema =
     z.object({
        vendor_name: z.string().min(1),
@@ -1806,7 +1807,7 @@ interface GoogleBlockValues {
 // already refuses to give a key twice. Each key is validated as the Google
 // flavor validates its native key, apart from `profiles`, whose entries are
 // read as profile files are. A block that is read is not kept, so an object
-// keeps its third-party blocks. A 0.3.0 block's data was checked before the
+// keeps its third-party blocks. A 0.3.0 block's data was checked after the
 // schema ran (see blockDataError), so it is JSON. Throws, naming the object,
 // on JSON text that is not a JSON object or that sets a key twice, a key the
 // level does not take, `abstract` included, a key two blocks both set, a
@@ -2576,8 +2577,8 @@ export function fromDocument(
   }
 
   // Block data comes after the rest of the schema and before the conversion,
-  // so a GOOGLE block's advice is only given for JSON data. It is the value
-  // the library read, before the copy above.
+  // so a GOOGLE block's advice is only given for JSON data. The check reads
+  // `doc`, the value the library read.
   if (ossie03) {
     const blockError = blockDataError(
         doc, entityWord(opts.messageFlavor ?? version), document);

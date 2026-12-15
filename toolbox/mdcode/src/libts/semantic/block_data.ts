@@ -75,7 +75,7 @@ function valueProblem(v: unknown, path: PropertyKey[]): BlockDataProblem|
     return Number.isFinite(v) ? undefined : {
       problem: `holds a number kcmd reads as ${v} at '${at}', which JSON ` +
           `cannot hold`,
-      fix: 'quote it with no tag to keep it as text',
+      fix: 'quote it to keep it as text',
     };
   }
   if (Array.isArray(v)) {

@@ -131,12 +131,12 @@ describe('0.3.0 nonportable_extensions load and round-trip', () => {
      "metric 'n': 'vendor_name' of entry 1 of 'nonportable_extensions' is empty; it takes a " +
          'non-empty string'],
     ['.nan', model(VANILLA, {field: {nonportable_extensions: [{vendor_name: 'DBT', data: {a: [1, NaN]}}]}}),
-     `field 'orders.id': ${DATA} holds a number kcmd reads as NaN at 'a[1]', which JSON cannot hold; quote it with no tag to keep it as text.`],
+     `field 'orders.id': ${DATA} holds a number kcmd reads as NaN at 'a[1]', which JSON cannot hold; quote it to keep it as text.`],
     ['.inf on the model', written('model', '{a: .inf}'),
-     `model 'm': ${DATA} holds a number kcmd reads as Infinity at 'a', which JSON cannot hold; quote it with no tag to keep it as text.`],
+     `model 'm': ${DATA} holds a number kcmd reads as Infinity at 'a', which JSON cannot hold; quote it to keep it as text.`],
     ['-.inf in a list on a vanilla dataset', written('entity', '{a: [-.inf]}', VANILLA),
-     `dataset 'orders': ${DATA} holds a number kcmd reads as -Infinity at 'a[0]', which JSON cannot hold; quote it with no tag to keep it as text.`],
-    ['bracketed path segments', written('model', '{"": {"b.c": {x: .inf}}}'), `model 'm': ${DATA} holds a number kcmd reads as Infinity at '[""]["b.c"].x', which JSON cannot hold; quote it with no tag to keep it as text.`],
+     `dataset 'orders': ${DATA} holds a number kcmd reads as -Infinity at 'a[0]', which JSON cannot hold; quote it to keep it as text.`],
+    ['bracketed path segments', written('model', '{"": {"b.c": {x: .inf}}}'), `model 'm': ${DATA} holds a number kcmd reads as Infinity at '[""]["b.c"].x', which JSON cannot hold; quote it to keep it as text.`],
     ...['data', 'nonportable_extensions'].map(name => [
       `YAML 1.1 date data on dataset named ${name}`,
       yaml11('2001-12-14', '', 'entity').replaceAll('orders', name),
@@ -171,7 +171,7 @@ describe('0.3.0 nonportable_extensions load and round-trip', () => {
      "the document: unknown key 'note'; it takes 'version', 'name', 'description', 'ai_context', 'datasets', 'relationships', 'metrics', 'nonportable_extensions', 'deployments', 'actions' and 'constraints'"],
     ['GOOGLE block in mixed case in Google flavor', written('model', '{a: 1}').replace('vendor_name: DBT', 'vendor_name: Google'), "model 'm': a 'GOOGLE' nonportable_extensions block is not accepted in a '0.3.0.dev0/google' document; remove it."],
     // Its data is checked before the advice, so advice is only given for JSON data.
-    ['GOOGLE block with a number that is not finite in Google flavor', written('model', '{a: .inf}').replace('vendor_name: DBT', 'vendor_name: Google'), `model 'm': ${DATA} holds a number kcmd reads as Infinity at 'a', which JSON cannot hold; quote it with no tag to keep it as text.`],
+    ['GOOGLE block with a number that is not finite in Google flavor', written('model', '{a: .inf}').replace('vendor_name: DBT', 'vendor_name: Google'), `model 'm': ${DATA} holds a number kcmd reads as Infinity at 'a', which JSON cannot hold; quote it to keep it as text.`],
     // The advice to write a Google-flavor GOOGLE block as native keys comes
     // only when it holds nothing but keys the Google flavor writes natively at
     // its level, and not for abstract: true on an entity with a source, which
