@@ -301,6 +301,18 @@ describe('0.3.0 nonportable_extensions load and round-trip', () => {
        DBT, {vendor_name: 'GOOGLE', data: {x: 1}}]}}),
      "model 'm': the 'GOOGLE' block at entry 1 of 'nonportable_extensions' is not accepted in a '0.3.0.dev0/google' document. Everything it would carry is a native key in this flavor; write it as one.\n" +
          "model 'm': the 'GOOGLE' block at entry 3 of 'nonportable_extensions' is not accepted in a '0.3.0.dev0/google' document; remove it."],
+    // A model's GOOGLE block that holds profiles is told to write each in a
+    // profile file, as a native 'profiles' key is, so the bindings are kept. A
+    // block with more keys keeps them, and the next load gives their advice.
+    ['GOOGLE block of profiles in Google flavor',
+     model(GOOGLE, {model: google({profiles: [
+       {name: 'prod', entities: [{name: 'orders', source: table('prod_orders')}]}]})}),
+     "model 'm': a 'GOOGLE' nonportable_extensions block is not accepted in a '0.3.0.dev0/google' document; write each binding profile in its own sidecar file 'm.profile.<name>.yaml', and remove it."],
+    ['GOOGLE block of profiles and deployments in Google flavor',
+     model(GOOGLE, {model: google({
+       profiles: [{name: 'prod', entities: [{name: 'orders', source: table('prod_orders')}]}],
+       deployments: [{name: 'g', target: table('t').replace('tables', 'propertyGraphs')}]})}),
+     "model 'm': a 'GOOGLE' nonportable_extensions block is not accepted in a '0.3.0.dev0/google' document; write each binding profile in its own sidecar file 'm.profile.<name>.yaml', and remove 'profiles' from it."],
     ['GOOGLE block with a key no level takes in Google flavor', model(GOOGLE, {entity: google({extends: ['customers'], x: 1})}),
      "entity 'orders': a 'GOOGLE' nonportable_extensions block is not accepted in a '0.3.0.dev0/google' document; remove it."],
     ['GOOGLE block with a key native at another level in Google flavor', model(GOOGLE, {relationship: google({entity: 'orders'})}),

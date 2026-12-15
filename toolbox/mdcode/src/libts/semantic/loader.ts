@@ -1908,20 +1908,18 @@ function normalizeModelSugars(m: any, version: FormatVersion): void {
   // (`<model>.profile.<name>.yaml`); in vanilla they live in a GOOGLE block on
   // the model. Neither flavor takes a native `profiles:` key on the model.
   if (m.profiles !== undefined) {
-    const modelFile = typeof m.name === 'string' ? m.name : '<model>';
     if (placement.model.profiles === 'file') {
       throw new SemanticModelError(
           `Semantic model load error: ${label}: inline 'profiles' are not ` +
-          `supported in a '${version}' document; write each binding ` +
-          `profile in its own sidecar file ` +
-          `'${modelFile}.profile.<name>.yaml'.`);
+          `supported in a '${version}' document; ` +
+          `${profileFileAdvice(m.name)}.`);
     }
     throw new SemanticModelError(
         `Semantic model load error: ${label}: 'profiles' is not in the ` +
         `open format ('${version}'); list 'profiles' in a ` +
         `${googleBlockName(version)} on the model, or set ` +
-        `version: '${googleVersionOf(version)}' and write each binding ` +
-        `profile in its own sidecar file '${modelFile}.profile.<name>.yaml'.`);
+        `version: '${googleVersionOf(version)}' and ` +
+        `${profileFileAdvice(m.name)}.`);
   }
 
   // `entities` is a native alias for `datasets`, accepted only under the
@@ -1944,6 +1942,14 @@ function normalizeModelSugars(m: any, version: FormatVersion): void {
   }
 }
 
+// The advice for the binding profiles of the model named `name` in the Google
+// flavor, which keeps each in its own `<model>.profile.<name>.yaml` file.
+function profileFileAdvice(name: unknown): string {
+  const modelFile = typeof name === 'string' ? name : '<model>';
+  return `write each binding profile in its own sidecar file ` +
+      `'${modelFile}.profile.<name>.yaml'`;
+}
+
 // The levels an extension block may sit on.
 type ExtensionLevel = 'model'|'dataset'|'field'|'relationship'|'metric';
 
@@ -1960,8 +1966,10 @@ export function hasGoogleBlock(
 }
 
 // The keys of the object a GOOGLE block sits on that carriesNativeKeysOnly
-// reads. Import passes a document no schema has checked, so each is unknown.
+// and googleBlockAdvice read. Import passes a document no schema has checked,
+// so each is unknown.
 interface BlockOwnerDoc {
+  name?: unknown;
   source?: unknown;
   primary_key?: unknown;
   unique_keys?: unknown;
@@ -2006,17 +2014,35 @@ export function carriesNativeKeysOnly(
 const WRITE_NATIVE_KEYS = 'Everything it would carry is a native key in ' +
     'this flavor; write it as one.';
 
+// The advice for a GOOGLE block with data `data` on `owner` at `level` that a
+// 0.3.0 Google-flavor document refuses, following the words that refuse it:
+// to write it as native keys when carriesNativeKeysOnly says so. A model's
+// block that holds `profiles` is told to write each in a profile file (see
+// profileFileAdvice), so its bindings are kept, and then to remove the block,
+// or only `profiles` when the block holds more, whose advice the next load
+// gives. Any other block is told to remove it.
+function googleBlockAdvice(
+    data: unknown, level: BlockLevel, owner: BlockOwnerDoc): string {
+  if (carriesNativeKeysOnly(data, level, owner)) {
+    return `. ${WRITE_NATIVE_KEYS}`;
+  }
+  if (level === 'model' && isRecord(data) && Object.hasOwn(data, 'profiles')) {
+    return `; ${profileFileAdvice(owner.name)}, and remove ` +
+        (Object.keys(data).length === 1 ? 'it.' : `'profiles' from it.`);
+  }
+  return '; remove it.';
+}
+
 // Rejects a GOOGLE extension block where the flavor gives it no meaning. In
 // the Google flavor that is everywhere: each thing a vanilla GOOGLE block
 // carries is a native key there or goes in a profile file. In vanilla it is
 // only a field, the one level the format defines no GOOGLE payload for.
 // Third-party blocks are accepted at every level in both flavors. A 0.3.0
 // Google-flavor model, whose block data is a mapping, gets one line for each
-// GOOGLE block on the object: the advice to write it as native keys when
-// carriesNativeKeysOnly says so for `owner`, the object, and to remove it
-// otherwise. With more than one such block, each line names the block's
-// entry; `indices` gives each block's 0-based position in the object's full
-// block list when `exts` was filtered.
+// GOOGLE block on the object, with googleBlockAdvice's advice for `owner`, the
+// object. With more than one such block, each line names the block's entry;
+// `indices` gives each block's 0-based position in the object's full block
+// list when `exts` was filtered.
 function rejectGoogleBlock(
     exts: CustomExtensionDoc[]|undefined, version: FormatVersion,
     level: ExtensionLevel, ctx: string, indices?: readonly number[],
@@ -2038,9 +2064,7 @@ function rejectGoogleBlock(
           `a '${GOOGLE_VENDOR}' ${key} block` :
           `the '${GOOGLE_VENDOR}' block at entry ${at + 1} of '${key}'`;
       return `${ctx}: ${block} is not accepted in a '${version}' document` +
-          (carriesNativeKeysOnly(e.data, level as BlockLevel, owner) ?
-               `. ${WRITE_NATIVE_KEYS}` :
-               '; remove it.');
+          googleBlockAdvice(e.data, level as BlockLevel, owner);
     });
     throw new SemanticModelError(
         `Semantic model load error: ${lines.join('\n')}`);
@@ -3512,7 +3536,8 @@ function convertModel(
   rejectInvalidName('model', m.name);
 
   const block = readGoogleBlocks(
-      m[extensionsKey(version)], version, 'model', `model '${m.name}'`);
+      m[extensionsKey(version)], version, 'model', `model '${m.name}'`,
+      undefined, m);
   // A dataset's GOOGLE blocks are read before the bindings are checked, so a
   // dataset that declares `abstract` in one is told that vanilla has no
   // abstract dataset, even when it names no `source`.
