@@ -69,27 +69,9 @@ scenarios('0.3.0 block data the load refuses', [
               .replace('DATE', '2024-01-01')}`,
     },
     code: 1,
-    errors: [LOAD("model 'commerce': 'data' of entry 1 of 'nonportable_extensions' holds a date at " +
-                  "'d', which JSON cannot hold; quote it with no tag to keep it as text.")],
+    errors: [LOAD("model 'commerce': 'data' of entry 1 of 'nonportable_extensions' holds a value " +
+                  "JSON cannot hold at 'd'; write it as a JSON value, such as a quoted string.")],
     nothingWritten: true,
-  },
-  {
-    // The load checks block data before it copies the document, which
-    // cannot copy a merge key read as a value, so push stops on its message.
-    name: 'a %YAML 1.1 merge key read as a value stops push and kcmd profiles with its message',
-    noModel: true,
-    files: {
-      'commerce.yaml': `%YAML 1.1\n---\n${
-          model({model: {nonportable_extensions: [{vendor_name: 'DBT', data: {s: 'MERGE'}}]}})
-              .replace('MERGE', '!!merge "<<"')}`,
-    },
-    code: 1,
-    errors: [LOAD("model 'commerce': 'data' of entry 1 of 'nonportable_extensions' holds a merge " +
-                  "key at 's', which JSON cannot hold; quote it with no tag to keep it as text.")],
-    nothingWritten: true,
-    report: {code: 1, rejects: {'': [LOAD("model 'commerce': 'data' of entry 1 of " +
-        "'nonportable_extensions' holds a merge key at 's', which JSON cannot hold; quote it with " +
-        'no tag to keep it as text.').slice(7)]}},
   },
   {
     name: "a %YAML 1.1 !!set as a Google-flavor GOOGLE block's data is refused before any advice",
@@ -100,8 +82,8 @@ scenarios('0.3.0 block data the load refuses', [
               .replace('SET', '!!set {deployments: null}')}`,
     },
     code: 1,
-    errors: [LOAD("model 'commerce': 'data' of entry 1 of 'nonportable_extensions' is a set; it " +
-                  'takes a mapping')],
+    errors: [LOAD("model 'commerce': 'data' of entry 1 of 'nonportable_extensions' is a value " +
+                  'JSON cannot hold; it takes a mapping')],
     nothingWritten: true,
   },
   {

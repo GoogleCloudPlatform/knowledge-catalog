@@ -1,21 +1,22 @@
 // The checks kcmd makes on the data of an extension block of a 0.3.0 model,
 // `nonportable_extensions[].data`. The data is the value kcmd's YAML library
-// reads for `data`, as it reads the rest of the file (Fei, 2026-10-05 and
-// 2026-12-15). kcmd checks four things and nothing else:
+// reads for `data`, as it reads the rest of the file. kcmd checks four things
+// and nothing else:
 //
 // 1. `data` is a mapping (spec.md:762, :768).
-// 2. Every value under it is a JSON value (spec.md:770, :776, :1059). A date,
-//    binary data, a set, an ordered mapping, a merge key read as a value and
-//    a number that is not finite are refused.
-// 3. A number keeps the value it is written with as a double, since
-//    Knowledge Catalog stores doubles (decision 2026-12-13 ~08:08Z).
+// 2. Every value under it is a JSON value (spec.md:770, :776, :1059).
+// 3. A number written under `data` keeps the value it is written with as a
+//    double, since Knowledge Catalog stores doubles (decision 2026-12-13
+//    ~08:08Z).
 // 4. No key is `__proto__` (decisions 2026-10-05 and 2026-12-11 ~01:10Z).
+//
+// The spec uses no YAML directive, tag, anchor, alias or merge key, and says
+// to quote defensively (spec.md:778-788). Those features are the library's
+// reading, as on main (Fei, 2026-10-05 and 2026-12-15).
 //
 // The load, `kcmd profiles`, import and pull all check block data here.
 
 import * as yaml from 'yaml';
-
-import {isMergeKey, resolved} from './yaml_options';
 
 // A problem with the data of a block, as a message writes it after "'data' of
 // entry N of 'nonportable_extensions' ": what is wrong (`problem`) and how to
@@ -56,36 +57,11 @@ function dataPathText(path: readonly PropertyKey[]): string {
   }, '');
 }
 
-const AS_TEXT = 'quote it with no tag to keep it as text';
-
 // Whether `v` is a mapping as JSON holds one, and not an object of another
 // kind such as a date or a set.
 function isPlainObject(v: unknown): v is Record<string, unknown> {
   return typeof v === 'object' && v !== null && !Array.isArray(v) &&
       [Object.prototype, null].includes(Object.getPrototypeOf(v));
-}
-
-// How a message names a value that is not a JSON value, and how to rewrite
-// it so that it loads. The library gives a Date, a Uint8Array, a Set or a Map
-// only for the dates, `!!binary`, `!!set` and `!!omap` of a `%YAML 1.1`
-// document, and a Symbol for its `!!merge "<<"` value.
-function kindOf(v: unknown): {words: string; fix: string} {
-  if (v instanceof Date) return {words: 'a date', fix: AS_TEXT};
-  if (v instanceof Uint8Array) return {words: 'binary data', fix: AS_TEXT};
-  if (v instanceof Set) {
-    return {
-      words: 'a set',
-      fix: 'remove the tag to write it as a plain mapping',
-    };
-  }
-  if (v instanceof Map) {
-    return {
-      words: 'an ordered mapping',
-      fix: 'remove the tag to write it as a plain list',
-    };
-  }
-  if (typeof v === 'symbol') return {words: 'a merge key', fix: AS_TEXT};
-  return {words: 'a value of another kind', fix: AS_TEXT};
 }
 
 // Rules 2 and 4 on `v`, at `path` under the data.
@@ -99,7 +75,7 @@ function valueProblem(v: unknown, path: PropertyKey[]): BlockDataProblem|
     return Number.isFinite(v) ? undefined : {
       problem: `holds a number kcmd reads as ${v} at '${at}', which JSON ` +
           `cannot hold`,
-      fix: AS_TEXT,
+      fix: 'quote it with no tag to keep it as text',
     };
   }
   if (Array.isArray(v)) {
@@ -123,8 +99,10 @@ function valueProblem(v: unknown, path: PropertyKey[]): BlockDataProblem|
     }
     return undefined;
   }
-  const {words, fix} = kindOf(v);
-  return {problem: `holds ${words} at '${at}', which JSON cannot hold`, fix};
+  return {
+    problem: `holds a value JSON cannot hold at '${at}'`,
+    fix: 'write it as a JSON value, such as a quoted string',
+  };
 }
 
 // Rule 3 on `n`, a scalar at `path` under the data. `stored` marks data pull
@@ -137,7 +115,7 @@ function numberProblem(
       typeof n.source !== 'string') {
     return undefined;
   }
-  const written = writtenValue(n.source, n.format);
+  const written = writtenValue(n.source);
   if (written === undefined || written === decimalValue(String(v))) {
     return undefined;
   }
@@ -151,92 +129,66 @@ function numberProblem(
   };
 }
 
-// Rule 3 on the nodes under `node`, the node of the data in `document`: the
-// first number whose written text has another value than its double. An alias
-// is read as the node it names, and the mappings a merge key merges as part
-// of the mapping that merges them, so a merged number is checked even when an
-// own key replaces it. Each node is read once.
-function inexactNumber(
-    document: yaml.Document, node: unknown, stored: boolean):
+// Rule 3 on the nodes written under `n`, at `path` under the data: the first
+// number whose written text has another value than its double. A key is
+// named by its written text. Of a key set twice, as JSON text may set one,
+// only the last value is read. An alias is not followed, and a merge key is
+// a pair like any other (see the YAML features above).
+function inexactNumber(n: unknown, path: PropertyKey[], stored: boolean):
     BlockDataProblem|undefined {
-  const seen = new Set<unknown>();
-  const visit = (n: unknown, path: PropertyKey[]): BlockDataProblem|
-      undefined => {
-    n = resolved(document, n);
-    if (seen.has(n)) return undefined;
-    seen.add(n);
-    if (yaml.isScalar(n)) return numberProblem(n, path, stored);
-    // Each node under `n`, with its path.
-    const children: Array<[unknown, PropertyKey[]]> = [];
-    if (yaml.isSeq(n)) {
-      n.items.forEach((item, i) => children.push([item, [...path, i]]));
-    } else if (yaml.isMap(n) || yaml.isPair(n)) {
-      const pairs = yaml.isPair(n) ? [n] : n.items;
-      // The name of each own key, none for a merge key, and the last pair
-      // that sets it. Of a key set twice, as JSON text may set one, the last
-      // value is the one read.
-      const names = pairs.map(({key}) => {
-        if (isMergeKey(document, key)) return undefined;
-        const k = resolved(document, key);
-        return yaml.isScalar(k) ? String(k.value ?? '') : String(k);
-      });
-      const last = new Map(names.map((name, i) => [name, i]));
-      pairs.forEach(({value}, i) => {
-        const name = names[i];
-        if (name === undefined) {
-          const merged = resolved(document, value);
-          for (const source of yaml.isSeq(merged) ? merged.items : [merged]) {
-            children.push([source, path]);
-          }
-        } else if (last.get(name) === i) {
-          children.push([value, [...path, name]]);
-        }
-      });
-    }
-    for (const [child, at] of children) {
-      const problem = visit(child, at);
+  if (yaml.isScalar(n)) return numberProblem(n, path, stored);
+  if (yaml.isSeq(n)) {
+    for (const [i, item] of n.items.entries()) {
+      const problem = inexactNumber(item, [...path, i], stored);
       if (problem) return problem;
     }
     return undefined;
-  };
-  return visit(node, []);
+  }
+  if (!yaml.isMap(n) && !yaml.isPair(n)) return undefined;
+  const pairs = yaml.isPair(n) ? [n] : n.items;
+  const names = pairs.map(
+      ({key}) => yaml.isScalar(key) ? String(key.source ?? key.value) :
+                                      String(key));
+  const last = new Map(names.map((name, i) => [name, i]));
+  for (const [i, {value}] of pairs.entries()) {
+    if (last.get(names[i]) !== i) continue;
+    const problem = inexactNumber(value, [...path, names[i]], stored);
+    if (problem) return problem;
+  }
+  return undefined;
 }
 
 /**
  * The first problem with the data of an extension block of a 0.3.0 model, or
  * undefined. `data` is the value kcmd's YAML library reads for it and
- * `present` whether the block sets `data`. `node` is the node of the data in
- * `document`, the YAML document the value was read from, whose number texts
- * rule 3 reads. `stored` marks data pull reads from Knowledge Catalog, so a
- * message about a number says what kcmd reads it as rather than what push
- * writes.
+ * `present` whether the block sets `data`. `node` is the node `data` is
+ * written as in the block, whose number texts rule 3 reads, or undefined.
+ * `stored` marks data pull reads from Knowledge Catalog, so a message about a
+ * number says what kcmd reads it as rather than what push writes.
  */
 export function blockDataProblem(
-    data: unknown, present: boolean, document: yaml.Document, node: unknown,
+    data: unknown, present: boolean, node: unknown,
     stored = false): BlockDataProblem|undefined {
   if (!present || !isPlainObject(data)) {
     const words = !present ? 'missing' :
         data === null || Array.isArray(data) ||
             ['string', 'number', 'boolean'].includes(typeof data) ?
                              described(data) :
-                             kindOf(data).words;
+                             'a value JSON cannot hold';
     return {problem: `is ${words}`, fix: 'it takes a mapping', shape: true};
   }
-  return valueProblem(data, []) ?? inexactNumber(document, node, stored);
+  return valueProblem(data, []) ?? inexactNumber(node, [], stored);
 }
 
-// The value `source`, the text of a number scalar read with a tag of
-// `format`, is written with, as decimalValue gives it. Only the forms the
-// YAML 1.2 core schema reads are decoded: decimal, `0x` and `0o`. A form only
-// a `%YAML 1.1` document reads as a number (`010` as octal, `0b`, `_` between
-// digits, base 60) keeps the number the library reads, as on main (Fei,
-// 2026-10-05). Undefined for such a form.
-function writtenValue(source: string, format: string|undefined):
-    string|undefined {
+// The value `source`, the text of a number scalar, is written with, as
+// decimalValue gives it, when it is in a form the YAML 1.2 core schema reads
+// as a number: decimal, `0x` or `0o`. Undefined for any other text, whose
+// number is the library's reading.
+function writtenValue(source: string): string|undefined {
   if (/^(?:0x[0-9a-fA-F]+|0o[0-7]+)$/.test(source)) {
     return decimal(false, BigInt(source).toString(), 0);
   }
-  return format === 'OCT' ? undefined : decimalValue(source);
+  return decimalValue(source);
 }
 
 // The value of `text`, a decimal number with an optional sign, fraction and

@@ -136,34 +136,25 @@ describe('0.3.0 nonportable_extensions load and round-trip', () => {
      `model 'm': ${DATA} holds a number kcmd reads as Infinity at 'a', which JSON cannot hold; quote it with no tag to keep it as text.`],
     ['-.inf in a list on a vanilla dataset', written('entity', '{a: [-.inf]}', VANILLA),
      `dataset 'orders': ${DATA} holds a number kcmd reads as -Infinity at 'a[0]', which JSON cannot hold; quote it with no tag to keep it as text.`],
-    ['YAML 1.1 !!merge value', yaml11('{x: !!merge "<<"}'),
-     `model 'm': ${DATA} holds a merge key at 'x', which JSON cannot hold; quote it with no tag to keep it as text.`],
-    ['YAML 1.1 __proto__ beside !!merge in ai_context', yaml11('{__proto__: 1}', 'sym: !!merge "<<"'), `model 'm': ${DATA} has a '__proto__' key, which kcmd does not take; rename it.`],
     ['bracketed path segments', written('model', '{"": {"b.c": {x: .inf}}}'), `model 'm': ${DATA} holds a number kcmd reads as Infinity at '[""]["b.c"].x', which JSON cannot hold; quote it with no tag to keep it as text.`],
     ...['data', 'nonportable_extensions'].map(name => [
       `YAML 1.1 date data on dataset named ${name}`,
       yaml11('2001-12-14', '', 'entity').replaceAll('orders', name),
-      `dataset '${name}': ${DATA} is a date; it takes a mapping`]),
+      `dataset '${name}': ${DATA} is a value JSON cannot hold; it takes a mapping`]),
     ['YAML 1.1 date data on metric named data',
      yaml11('2001-12-14', '', 'metric').replace('- name: "n"', '- name: data'),
-     `metric 'data': ${DATA} is a date; it takes a mapping`],
+     `metric 'data': ${DATA} is a value JSON cannot hold; it takes a mapping`],
     ['custom_extensions on entity named custom_extensions',
      model(GOOGLE, {entity: {custom_extensions: []}}),
      `entity 'custom_extensions': ${RENAME}`, ['orders', 'custom_extensions']],
-    ...[['a date', '{d: 2001-12-14}', 'd', 'quote it with no tag to keep it as text'],
-        ['a !!timestamp date', '{d: !!timestamp 2001-12-14}', 'd',
-         'quote it with no tag to keep it as text'],
-        ['binary data', '{b: !!binary aGVsbG8=}', 'b', 'quote it with no tag to keep it as text'],
-        ['an ordered mapping', '{o: !!omap [{a: 1}]}', 'o',
-         'remove the tag to write it as a plain list'],
-        ['a set', '{s: !!set {a: null}}', 's', 'remove the tag to write it as a plain mapping']]
-        .map(([kind, flow, at, fix]) => [
+    ...[['a date', '{d: 2001-12-14}', 'd'], ['a !!timestamp date', '{d: !!timestamp 2001-12-14}', 'd'],
+        ['binary data', '{b: !!binary aGVsbG8=}', 'b'], ['an ordered mapping', '{o: !!omap [{a: 1}]}', 'o'],
+        ['a set', '{s: !!set {a: null}}', 's']]
+        .map(([kind, flow, at]) => [
           `YAML 1.1 ${kind} value`, yaml11(flow),
-          `model 'm': ${DATA} holds ${kind.replace('a !!timestamp date', 'a date')} ` +
-              `at '${at}', which JSON cannot hold; ${fix}.`]),
+          `model 'm': ${DATA} holds a value JSON cannot hold at '${at}'; write it as a JSON value, such as a quoted string.`]),
     ['YAML 1.1 timestamp in a list on a field', yaml11('{a: [x, 2024-01-01T00:00:00Z]}', '', 'field'),
-     `field 'orders.id': ${DATA} holds a date at 'a[1]', which JSON cannot hold; quote it with no ` +
-         'tag to keep it as text.'],
+     `field 'orders.id': ${DATA} holds a value JSON cannot hold at 'a[1]'; write it as a JSON value, such as a quoted string.`],
     // A vanilla GOOGLE block's own reading errors on a dataset say "dataset" (#722).
     ['unknown key in a vanilla GOOGLE block on a dataset',
      model(VANILLA, {entity: google({nope: 1})}),
@@ -172,12 +163,12 @@ describe('0.3.0 nonportable_extensions load and round-trip', () => {
     ['YAML 1.1 date in a vanilla GOOGLE block',
      yaml11('{description: 2024-01-01}', '', 'relationship')
          .replace('vendor_name: DBT', 'vendor_name: GOOGLE'),
-     `relationship 'to_customers': ${DATA} holds a date at 'description', which JSON cannot hold; ` +
-         'quote it with no tag to keep it as text.'],
+     `relationship 'to_customers': ${DATA} holds a value JSON cannot hold at 'description'; ` +
+         'write it as a JSON value, such as a quoted string.'],
     ['data as a list', written('model', '[{a: 1}]'), `model 'm': ${DATA} is a list; it takes a mapping`],
-    // Block data is checked before the schema, so its problem comes first.
-    ['a block problem before an unknown key', written('model', '{a: .inf}').replace('m\n', 'm\nnote: x\n'),
-     `model 'm': ${DATA} holds a number kcmd reads as Infinity at 'a', which JSON cannot hold; quote it with no tag to keep it as text.`],
+    // Block data is checked after the rest of the schema.
+    ['a schema problem before a block problem', written('model', '{a: .inf}').replace('m\n', 'm\nnote: x\n'),
+     "the document: unknown key 'note'; it takes 'version', 'name', 'description', 'ai_context', 'datasets', 'relationships', 'metrics', 'nonportable_extensions', 'deployments', 'actions' and 'constraints'"],
     ['GOOGLE block in mixed case in Google flavor', written('model', '{a: 1}').replace('vendor_name: DBT', 'vendor_name: Google'), "model 'm': a 'GOOGLE' nonportable_extensions block is not accepted in a '0.3.0.dev0/google' document; remove it."],
     // Its data is checked before the advice, so advice is only given for JSON data.
     ['GOOGLE block with a number that is not finite in Google flavor', written('model', '{a: .inf}').replace('vendor_name: DBT', 'vendor_name: Google'), `model 'm': ${DATA} holds a number kcmd reads as Infinity at 'a', which JSON cannot hold; quote it with no tag to keep it as text.`],
@@ -301,12 +292,12 @@ describe('0.3.0 nonportable_extensions load and round-trip', () => {
      1e20],
     ['YAML 1.1 forms', yaml11('{num: [007, 0b101, 1_000, 1:30, 190:20:30.15, 0x1_F, 1_0.5e3]}'),
      'model', [7, 5, 1000, 90, 685230.15, 31, 10500]],
-    // A form only a %YAML 1.1 document reads as a number keeps the number the
-    // library reads, as on main (Fei, 2026-10-05).
+    // A text the YAML 1.2 core schema does not read as a number keeps the
+    // number the library reads (Fei, 2026-10-05 and 2026-12-15).
     ['YAML 1.1 forms past 2^53',
      yaml11(`{num: [0b1${'0'.repeat(52)}1, 1_0000_0000_0000_0001, ` +
-            '1:00:00.1000000000000000055511151231257827, 010]}'),
-     'model', [9007199254740992, 10000000000000000, 3600.1, 8]],
+            '1:00:00.1000000000000000055511151231257827]}'),
+     'model', [9007199254740992, 10000000000000000, 3600.1]],
   ])('keeps the number %s in block data', (_, text, level, value) => {
     const data = blocksOf(loadModels(text).models[0])[LEVELS.indexOf(level)]?.[0].data as
         {num: unknown};
@@ -329,18 +320,9 @@ describe('0.3.0 nonportable_extensions load and round-trip', () => {
     expect(loadModels(file.content).models[0]).toEqual(loaded);
   });
 
-  test('quoted keys, and merge shadowing in a %YAML 1.1 file, load as the library reads them', () => {
+  test('quoted keys load as the library reads them', () => {
     expect(loadModels(written('model', '{"1": a, "true": b}')).models[0].customExtensions)
         .toEqual([{vendorName: 'DBT', data: {1: 'a', true: 'b'}}]);
-    for (const [text, data] of [
-      [yaml11('{<<: [], x: {<<: [], b: 2}}'), {x: {b: 2}}],
-      [yaml11('{<<: *base, x: {ok: b}}', 'base: &base {x: {1: a}, z: 2}'), {x: {ok: 'b'}, z: 2}],
-      [yaml11('{x: {1: a}, *kx : {ok: 1}}', 'kx: &kx x'), {x: {ok: 1}}],
-      [yaml11('{<<: [*first, *second]}',
-              'first: &first {x: {ok: b}}, second: &second {x: {1: a}, z: 2}'), {x: {ok: 'b'}, z: 2}],
-    ] as const) {
-      expect(loadModels(text).models[0].customExtensions).toEqual([{vendorName: 'DBT', data}]);
-    }
   });
 
   // The library merges a plain << and a !!merge "<<" in a %YAML 1.1 file.
@@ -365,15 +347,15 @@ describe('0.3.0 nonportable_extensions load and round-trip', () => {
         'data: {a: 1}\n', 'data: {a: 1}\n  - {vendor_name: GOOGLE, data: 2001-12-14}\n');
     expect(googleBlockProfiles(date)).toEqual([]);
     expect(loadError(date)).toBe(`${LOAD_ERROR}model 'm': 'data' of entry 2 of ` +
-        "'nonportable_extensions' is a date; it takes a mapping");
+        "'nonportable_extensions' is a value JSON cannot hold; it takes a mapping");
     const badProfile = yaml11('{a: 1}').replace(
         'data: {a: 1}\n',
         'data: {a: 1}\n  - {vendor_name: GOOGLE, data: {}}\n' +
             '  - {vendor_name: GOOGLE, data: {profiles: [{name: prod, x: 2001-12-14}]}}\n');
     expect(googleBlockProfiles(badProfile)).toEqual([]);
     expect(loadError(badProfile)).toBe(
-        `${LOAD_ERROR}model 'm': 'data' of entry 3 of 'nonportable_extensions' holds a date at ` +
-        "'profiles[0].x', which JSON cannot hold; quote it with no tag to keep it as text.");
+        `${LOAD_ERROR}model 'm': 'data' of entry 3 of 'nonportable_extensions' holds a value ` +
+        "JSON cannot hold at 'profiles[0].x'; write it as a JSON value, such as a quoted string.");
     const bigNumber = yaml11('{a: 1}').replace(
         'data: {a: 1}\n',
         'data: {a: 1}\n  - {vendor_name: GOOGLE, data: {profiles: [{name: prod, x: 12345678901234567890}]}}\n');
@@ -576,8 +558,8 @@ describe('0.3.0 serialization, catalog emission, stored block reads, and import'
         .replace('- name: n\n', '- name: "n"\n');
     const imported = await importSemanticModelYaml(text, {strict: true, flavor: 'ossie'});
     expect([imported.errors, imported.files]).toEqual([[
-      `${LOAD_ERROR}model 'm': 'data' of entry 1 of 'nonportable_extensions' holds a date at 'd', ` +
-          'which JSON cannot hold; quote it with no tag to keep it as text.',
+      `${LOAD_ERROR}model 'm': 'data' of entry 1 of 'nonportable_extensions' holds a value ` +
+          "JSON cannot hold at 'd'; write it as a JSON value, such as a quoted string.",
     ], []]);
   });
 

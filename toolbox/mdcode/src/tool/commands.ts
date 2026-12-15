@@ -25,7 +25,7 @@ import * as kc from '../libts/semantic/deploy_knowledge_catalog';
 import * as deploySpannerLeg from '../libts/semantic/deploy_spanner';
 import {googleDeploymentTargets, parseDeploymentSelection, ResolvedDeployment, resolveModelDeployments, unnamedDeployments} from '../libts/semantic/deployment_target';
 import {importSemanticModelYaml} from '../libts/semantic/import_model';
-import {isOssie03Version, ossie03Enabled, ProfileSpec, SemanticModel} from '../libts/semantic/ir';
+import {isOssie03Version, ProfileSpec, SemanticModel} from '../libts/semantic/ir';
 import {provisionCustomTypes} from '../libts/semantic/kc_custom_types';
 import {entityWord, flavorOf, listed, LoadedModel, loadModels, loadSemanticModels, modelUniqueKeyWarnings, plural, SemanticModelError, withoutImportAdvice, writtenSource} from '../libts/semantic/loader';
 import {SerializedFile, serializeModelFiles} from '../libts/semantic/osi_converter';
@@ -41,7 +41,6 @@ import {sourceEntryErrors} from '../libts/semantic/source_entries';
 import {loadSqlEngine} from '../libts/semantic/sql_parser';
 import {CatalogModel, FileTarget, formatSemanticPullConflicts, SemanticSyncState} from '../libts/semantic/sync_state';
 import {DeploymentPlan, inlineBindingWarnings, localChecks, pruningLines, validateBigQueryActionStatements, validateBigQueryDataSources, validateInlineDialects, validateSpannerActionStatements, validateSpannerGraph, withProfileFiles, yamlChangedStatementErrors} from '../libts/semantic/validate';
-import {isUnwritableValueError} from '../libts/semantic/yaml_options';
 import {entryGroupCoordinates, Sources} from '../libts/source';
 import {SemanticModelSource} from '../libts/sources/semantic-model';
 
@@ -2968,23 +2967,8 @@ function updatedFiles(
     // When a GOOGLE block's `data` that keeps its layout would not read as
     // the catalog's content, the file is changed with that `data` as the
     // catalog holds it.
-    let contents: Set<string>;
-    try {
-      contents = new Set([true, false].map(
-          jsonLayout => updatedText(text, base, file.content, jsonLayout)));
-    } catch (err) {
-      // The rewrite of a JSON or flow-mapping file as block YAML cannot write
-      // a value the yaml library has no YAML 1.2 tag for, such as a date or a
-      // merge key in a `%YAML 1.1` file. With the 0.3 flag on, pull writes
-      // the file from the catalog and gives the library's words.
-      if (!ossie03Enabled() || !isUnwritableValueError(err)) throw err;
-      console.warn(
-          `Warning: pull cannot change only the values that differ in ` +
-          `${localPath} (${err.message}), so it writes the file from the ` +
-          'catalog.');
-      return file;
-    }
-    for (const content of contents) {
+    for (const content of new Set([true, false].map(
+             jsonLayout => updatedText(text, base, file.content, jsonLayout)))) {
       const changed = read(content);
       if (changed instanceof Map &&
           changed.get(file.fileName) === file.content) {

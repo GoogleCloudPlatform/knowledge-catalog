@@ -533,8 +533,7 @@ function storedBlockData(text: unknown):
   if (!document) {
     return {problem: 'is JSON text whose numbers kcmd cannot check'};
   }
-  const problem =
-      blockDataProblem(data, true, document, document.contents, true);
+  const problem = blockDataProblem(data, true, document.contents, true);
   return problem ? {problem: problem.problem} : {data};
 }
 

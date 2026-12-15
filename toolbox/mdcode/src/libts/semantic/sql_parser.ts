@@ -244,30 +244,6 @@ export function sqlColumns(expression: string, dialect: string): SqlColumn[]|
   return withWritten(columns, expression, dialect);
 }
 
-// Every reference `expression` reads in `OSSIE_SQL_2026`, split into 1- or
-// 2-part columns (`columns`) and 3+-part paths as written (`long`), or
-// undefined when the Ossie parser cannot read `expression`. Unlike sqlColumns,
-// this keeps 3+-part paths separate so 0.3.0 checks can refuse them instead of
-// truncating them to two parts.
-export function ossieColumns(expression: string):
-    {columns: SqlColumn[]; long: string[]}|undefined {
-  if (!expression.trim()) return {columns: [], long: []};
-  const tree = ossieTree(expression);
-  if (!tree) return undefined;
-  const columns: SqlColumn[] = [];
-  const long: string[] = [];
-  for (const parts of ossieReferences(tree)) {
-    if (parts.length > 2) {
-      long.push(parts.map(p => p.written ?? p.name).join('.'));
-    } else if (parts.length === 2) {
-      columns.push(columnOf(parts[0], parts[1]));
-    } else if (parts.length === 1) {
-      columns.push(columnOf(undefined, parts[0]));
-    }
-  }
-  return {columns, long};
-}
-
 // The column `expression` is, read in `dialect`, when it is one column and
 // nothing else, perhaps in parentheses: `orders.amount`, `` (`order`) `` or
 // `amount`, but not a struct path such as `orders.address.city` or any other

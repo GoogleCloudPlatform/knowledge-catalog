@@ -21,7 +21,7 @@ import {DEFAULT_PROFILE, fieldsOnTables, importCommand, importHint, noTextFor, p
 import {columnsForSource, entitiesReached, entryQuotedMatch, withoutQualifier} from './sql_expr_utils';
 import {holdsNoSql, holdsOssieSqlError, validateOssieSql, withoutComments} from './sql_parser';
 import {doubleQuotedNames, hasDoubleQuotedColumn} from './transpile';
-import {documentValue, mappingPairs, parseLeniently, resolved, YAML_OPTIONS, yamlErrorMessage} from './yaml_options';
+import {documentValue, parseLeniently, YAML_OPTIONS, yamlErrorMessage} from './yaml_options';
 
 export interface LoadOptions {
   dialect?: string;  // preferred expression dialect; default 'BIGQUERY'
@@ -2088,21 +2088,17 @@ function blockProfilesOf(
   const indices: number[] = [];
   // The node of each block of a 0.3.0 model. The load rejects a block list
   // written as one mapping, and reports it. The mapping is read as one block.
-  const list = root ?
-      resolved(
-          document,
-          nodeAt(document, resolved(document, document.contents),
-                 'nonportable_extensions')) :
-      undefined;
-  const blockNodes = yaml.isMap(list) ? [list] : nodeItems(document, list);
+  const list = root ? nodeAt(document.contents, 'nonportable_extensions') :
+                      undefined;
+  const blockNodes = yaml.isMap(list) ? [list] : yaml.isSeq(list) ? list.items :
+                                                                    [];
   asList(m[extensionsKey(version)]).forEach((e, i) => {
     if (!isRecord(e) || !isGoogleVendor(e.vendor_name)) return;
     if (root) {
       // A block whose data the load's check refuses (see blockDataError)
       // gives no profiles, so the load reports it and stops only this model.
       if (blockDataProblem(
-              e.data, Object.hasOwn(e, 'data'), document,
-              nodeAt(document, blockNodes[i], 'data'))) {
+              e.data, Object.hasOwn(e, 'data'), nodeAt(blockNodes[i], 'data'))) {
         if (unreadable) throw unreadable;
         return;
       }
@@ -2440,51 +2436,46 @@ export function loadModels(text: string, opts: LoadOptions = {}): LoadResult {
   return fromDocument(doc, opts, parsed);
 }
 
-// The node of the value of the string key `key` in the mapping `n` of
-// `document`, as the document's value reads it (see mappingPairs). Undefined
-// when `n` is not a mapping or has no such key.
-function nodeAt(document: yaml.Document, n: unknown, key: string): unknown {
-  return mappingPairs(document, n)
-      .find(p => yaml.isScalar(p.key) && p.key.value === key)
-      ?.value;
+// The node of the value of the string key `key` in the mapping `n`: the last
+// of its own pairs with that key, as the library reads a key set twice.
+// Undefined when `n` is not a mapping or has no such pair. An alias or a merge
+// key is not followed (see block_data.ts).
+function nodeAt(n: unknown, key: string): unknown {
+  const pairs = yaml.isMap(n) ? n.items : [];
+  for (let i = pairs.length - 1; i >= 0; i--) {
+    const k = pairs[i].key;
+    if (yaml.isScalar(k) && k.value === key) return pairs[i].value;
+  }
+  return undefined;
 }
 
-// The items of the list `n` of `document`, each read through an alias (see
-// resolved). Empty when `n` is not a list.
-function nodeItems(document: yaml.Document, n: unknown): unknown[] {
-  n = resolved(document, n);
-  return yaml.isSeq(n) ? n.items.map(item => resolved(document, item)) : [];
-}
-
-// The node at `path`, keys and list positions, in `document`, as the
-// document's value reads it (see nodeAt). Undefined when there is none.
+// The node at `path`, keys and list positions, in `document` (see nodeAt).
+// Undefined when there is none.
 function nodeAtPath(
     document: yaml.Document, path: readonly PropertyKey[]): unknown {
-  return path.reduce<unknown>((n, seg) => {
-    if (typeof seg !== 'number') return nodeAt(document, n, String(seg));
-    const list = resolved(document, n);
-    return yaml.isSeq(list) ? list.items[seg] : undefined;
-  }, resolved(document, document.contents));
+  return path.reduce<unknown>(
+      (n, seg) => typeof seg !== 'number' ? nodeAt(n, String(seg)) :
+          yaml.isSeq(n)                   ? n.items[seg] :
+                                            undefined,
+      document.contents);
 }
 
 // An extension block of a 0.3.0 model, as extensionBlocks gives it: what a
 // message calls its owner, its 0-based entry in the owner's list, the block,
 // and the path of its `data` in the document's value.
-export interface ExtensionBlock {
+interface ExtensionBlock {
   label: string;
   index: number;
   block: Record<string, unknown>;
   path: PropertyKey[];
 }
 
-/**
- * The extension blocks of the 0.3.0 model `doc`, the value of a document with
- * its model at the root: the model's, then each entity's and each of its
- * fields', then each relationship's, then each metric's, each in list order.
- * A list or a block that is not of its type is the schema's to report and is
- * left out. `word` is what a message calls an entity.
- */
-export function extensionBlocks(doc: unknown, word: string): ExtensionBlock[] {
+// The extension blocks of the 0.3.0 model `doc`, the value of a document with
+// its model at the root: the model's, then each entity's and each of its
+// fields', then each relationship's, then each metric's, each in list order.
+// A list or a block that is not of its type is the schema's to report and is
+// left out. `word` is what a message calls an entity.
+function extensionBlocks(doc: unknown, word: string): ExtensionBlock[] {
   if (!isRecord(doc)) return [];
   // The mappings in the list `v`, each with its position.
   const records = (v: unknown) => (Array.isArray(v) ? [...v.entries()] : [])
@@ -2540,8 +2531,7 @@ export function blockDataError(
           'extension blocks');
     }
     const problem = blockDataProblem(
-        block.data, Object.hasOwn(block, 'data'), document,
-        nodeAtPath(document, path));
+        block.data, Object.hasOwn(block, 'data'), nodeAtPath(document, path));
     if (problem) {
       return `Semantic model load error: ${label}: 'data' of entry ${
           index + 1} of 'nonportable_extensions' ${problemText(problem)}`;
@@ -2573,18 +2563,9 @@ export function fromDocument(
     throw new SemanticModelError(`Semantic model load error: ${proto}`);
   }
 
-  const ossie03 = isOssie03Version(version);
-  // A 0.3.0 model's block data is checked before normalizeDocumentSugars
-  // copies the document, since the copy cannot hold some values that are not
-  // JSON values, such as the Symbol a merge key read as a value gives. So a
-  // block problem comes before a schema problem (kcmd design, 2026-12-15).
-  if (ossie03) {
-    const blockError = blockDataError(
-        doc, entityWord(opts.messageFlavor ?? version), document);
-    if (blockError) throw new SemanticModelError(blockError);
-  }
   const normalized = normalizeDocumentSugars(doc, version);
   const schema = makeDocumentSchema(opts.bindingOptional ?? false, version);
+  const ossie03 = isOssie03Version(version);
   const result = schema.safeParse(normalized);
   if (!result.success) {
     throw new SemanticModelError(`Semantic model load error: ${
@@ -2592,6 +2573,15 @@ export function fromDocument(
           schema, doc: normalized, authored: doc, extended, ossie03,
           subject: 'the document', words: opts.messageFlavor,
         })}${advice ? `\n${advice}` : ''}`);
+  }
+
+  // Block data comes after the rest of the schema and before the conversion,
+  // so a GOOGLE block's advice is only given for JSON data. It is the value
+  // the library read, before the copy above.
+  if (ossie03) {
+    const blockError = blockDataError(
+        doc, entityWord(opts.messageFlavor ?? version), document);
+    if (blockError) throw new SemanticModelError(blockError);
   }
 
   const warnings: string[] = [];

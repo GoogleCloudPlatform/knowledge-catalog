@@ -8,7 +8,7 @@ import {checkProfileFileName, ProfileFileError, profileNameError, profileParseEr
 import {checkCatalogAspects} from './deploy_knowledge_catalog';
 import {deploymentTargetError, targetProblem} from './deployment_target';
 import {ALLOWED_DIALECTS, isFieldBound, isOssie03Version, normalizeDataType, OSSIE_0_3_VERSION, ossie03Enabled, OSSIE_SQL, ProfileSpec, SemanticModel, SqlDialect} from './ir';
-import {article, bareNameParts, bareNameSegments, blockDataError, ConstructPlacement, dialectLookupKey, dottedPartProblem, entitiesWord, entityWord, extensionBlocks, extensionsKey, fillForm, FLAVOR_PLACEMENT, flavorOf, FormatVersion, fromDocument, GOOGLE_VENDOR, googleVersionOf, hasGoogleBlock, hasUnquotedWhitespace, isAcceptedSource, isGoogleCloudForm, isGoogleVendor, isImportVersion, isRecord, keepsBlockProfiles, loadModels, metricTableEntities, modelAiContexts, NO_SPACE, noSqlReason, oldSourceForm, parseSource, rootModelVersion, SemanticModelError, TABLE_FORMS, THIRD_PARTY_SOURCE, writtenVersion} from './loader';
+import {article, bareNameParts, bareNameSegments, blockDataError, ConstructPlacement, dialectLookupKey, dottedPartProblem, entitiesWord, entityWord, extensionsKey, fillForm, FLAVOR_PLACEMENT, flavorOf, FormatVersion, fromDocument, GOOGLE_VENDOR, googleVersionOf, hasGoogleBlock, hasUnquotedWhitespace, isAcceptedSource, isGoogleCloudForm, isGoogleVendor, isImportVersion, isRecord, keepsBlockProfiles, loadModels, metricTableEntities, modelAiContexts, NO_SPACE, noSqlReason, oldSourceForm, parseSource, rootModelVersion, SemanticModelError, TABLE_FORMS, THIRD_PARTY_SOURCE, writtenVersion} from './loader';
 import {lowerAscii, MAX_ENTRY_DESCRIPTION, NameKind, nameProblem} from './names';
 import {SerializedFile} from './osi_converter';
 import {sentence} from './parameters';
@@ -20,7 +20,7 @@ import {columnReferences, columnsForSource, entitiesReached, entryQuotedMatch, i
 import {loadSqlEngine, soleColumn} from './sql_parser';
 import {hasDoubleQuotedColumn, transpileModel} from './transpile';
 import {localChecks, pruningLines, withProfileFiles, yamlChangedStatementErrors} from './validate';
-import {documentValue, isUnwritableValueError, YAML_OPTIONS, yamlErrorMessage} from './yaml_options';
+import {documentValue, YAML_OPTIONS, yamlErrorMessage} from './yaml_options';
 import {linkNodes, movedItems, nodeJson, parseForUpdate, spliced, updateText, wrappedRoot} from './yaml_update';
 
 /** Options controlling how a semantic model YAML document is imported. */
@@ -1272,52 +1272,6 @@ function rawBlockDataError(raw: string): string|undefined {
   return problem === undefined ? undefined : rawLoadError(raw) ?? problem;
 }
 
-// Import's error for a JSON or flow-mapping file it cannot rewrite as block
-// YAML, for `why`. A file in block style is not rewritten.
-function cannotRewrite(why: string): string {
-  return `kcmd import cannot rewrite this file as block YAML (${why}); ` +
-      `write it in block style.`;
-}
-
-/**
- * Import's error when the data of an extension block from a vendor other
- * than GOOGLE reads differently in `out`, the model file import writes, than
- * in `raw`, the 0.3.0 file it read, or undefined. spec.md:755 says consumers
- * preserve data they do not understand. The rewrite of a JSON or flow-mapping
- * file as block YAML can change such data with no error, as it does a tagged
- * merge key in a `%YAML 1.1` file, which it writes as a plain key. A GOOGLE
- * block's data is kcmd's own, which import may change. `word` is what a
- * message calls an entity.
- */
-function changedBlockData(raw: string, out: string, word: string):
-    string|undefined {
-  // The blocks other than GOOGLE ones in `text`, each with what is compared:
-  // the path of its object, its vendor and its data.
-  const blocks = (text: string) => {
-    let value: unknown;
-    try {
-      value = documentValue(text);
-    } catch {
-      return undefined;
-    }
-    return extensionBlocks(value, word)
-        .filter(b => !isGoogleVendor(b.block.vendor_name))
-        .map(b => ({
-          ...b,
-          kept: [b.path.slice(0, -3), b.block.vendor_name, b.block.data],
-        }));
-  };
-  const before = blocks(raw);
-  const after = blocks(out);
-  if (!before || !after) return undefined;
-  const changed =
-      before.find((b, i) => !isDeepStrictEqual(b.kept, after[i]?.kept)) ??
-      after[before.length];
-  return changed && cannotRewrite(
-      `its rewrite changes the data of entry ${changed.index + 1} of ` +
-      `'nonportable_extensions' on ${changed.label}`);
-}
-
 // The load's error for `raw`, or undefined when it loads.
 function rawLoadError(raw: string): string|undefined {
   try {
@@ -1341,19 +1295,8 @@ function rawLoadError(raw: string): string|undefined {
 function parseImportDocument(
     rawYaml: string, opts: ImportSemanticModelOptions): ImportDocument|string {
   // 1. Parse raw YAML with strict YAML 1.2 options (`YAML_OPTIONS`) so syntax
-  // errors and duplicate keys are caught immediately. The rewrite of a JSON
-  // or flow-mapping file as block YAML cannot write a value the yaml library
-  // has no YAML 1.2 tag for, such as a date or a merge key in a `%YAML 1.1`
-  // file. With the 0.3 flag on, import then gives the load's error for the
-  // file, or the library's own.
-  let rewritten: ReturnType<typeof parseForUpdate>;
-  try {
-    rewritten = parseForUpdate(rawYaml);
-  } catch (err) {
-    if (!ossie03Enabled() || !isUnwritableValueError(err)) throw err;
-    return rawLoadError(rawYaml) ?? cannotRewrite(err.message);
-  }
-  let {document, text} = rewritten;
+  // errors and duplicate keys are caught immediately.
+  let {document, text} = parseForUpdate(rawYaml);
   // A model file is YAML, so a JSON file is written as YAML.
   const fromJson = text !== rawYaml;
   let parsedDoc: any;
@@ -3511,12 +3454,6 @@ export async function importSemanticModelYaml(
                 input.fileName, yamlErrorMessage(problem, f.content)) :
             `the import writes '${f.fileName}', which does not parse: ${
                 yamlErrorMessage(problem, f.content)}`);
-  }
-  if (files.length > 0 && doc.errors.length === 0 &&
-      isOssie03Version(doc.inputVersion)) {
-    const changed = changedBlockData(
-        rawYaml, files[0].content, entityWord(doc.inputVersion));
-    if (changed) doc.errors.push(changed);
   }
   if (files.length > 0 && doc.errors.length === 0) {
     await validateOutputDocument(files, doc, opts, load);

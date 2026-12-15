@@ -12,7 +12,7 @@ import {fromDocument, loadModels} from '../../../src/libts/semantic/loader';
 import {parseOssie, tokenizeOssie} from '../../../src/libts/semantic/ossie_parser';
 import {ossieToBigQuery} from '../../../src/libts/semantic/ossie_translate';
 import {applyProfile, loadProfileFile, validateProfileCompleteness} from '../../../src/libts/semantic/resolve_profiles';
-import {loadSqlEngine, ossieColumns, validateOssieSql} from '../../../src/libts/semantic/sql_parser';
+import {loadSqlEngine, validateOssieSql} from '../../../src/libts/semantic/sql_parser';
 import {pinOssie03, withOssie03} from '../ossie03';
 
 pinOssie03('1');
@@ -919,21 +919,6 @@ describe('0.3.0 validateOssieSql and loader integration', () => {
     expect(profileWarnings).toEqual([]);
     expect(() => applyProfile(base, inMemory))
         .toThrow(`profile 'prod': entity 'orders': field 'sub': ${SAFE_CAST_AT_13}`);
-  });
-});
-
-describe('ossieColumns', () => {
-  test('separates 1- and 2-part references from 3+-part paths and skips date parts', () => {
-    expect(ossieColumns('   ')).toEqual({columns: [], long: []});
-    expect(ossieColumns('x +')).toBeUndefined();
-    const res = ossieColumns('SUM("ORDER".amount) + orders.address.city + EXTRACT(YEAR FROM d) + a."B".c.d');
-    expect(res).toEqual({
-      columns: [
-        {qualifier: 'ORDER', name: 'amount', quotedQualifier: true, written: '"ORDER".amount'},
-        {name: 'd'},
-      ],
-      long: ['orders.address.city', 'a."B".c.d'],
-    });
   });
 });
 

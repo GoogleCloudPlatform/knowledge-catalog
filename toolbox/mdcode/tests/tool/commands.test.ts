@@ -5,7 +5,6 @@ import {afterEach, beforeEach, describe, expect, mock, Mock, spyOn, test} from '
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
-import * as YAML from 'yaml';
 
 import {BigQueryClient} from '../../src/libts/gcp/bigquery';
 import {ApiContext} from '../../src/libts/gcp/context';
@@ -2017,28 +2016,6 @@ semantic_model:
            expect(blocks()).toHaveLength(1);
          });
   }
-
-  // The rewrite of a local flow-mapping file as block YAML cannot write a merge
-  // key of a %YAML 1.1 file. With the 0.3 flag on, pull writes the file from
-  // the catalog and gives the library's words.
-  test('with the 0.3 flag on, writes from the catalog a %YAML 1.1 flow file it cannot rewrite',
-       async () => {
-         await pushed03({'commerce.yaml': withBlocks(`{vendor_name: DBT, data: '{"a": 1}'}`)});
-         expect(await withOssie03('1', () => pull({}))).toBe(0);
-         const catalog = fs.readFileSync(local('commerce.yaml'), 'utf8');
-         fs.rmSync(path.join(dir, '.kcmd'), {recursive: true, force: true});
-         const edited = {...YAML.parse(catalog), description: 'Changed.'};
-         fs.writeFileSync(local('commerce.yaml'), `%YAML 1.1\n---\n${
-             JSON.stringify(edited).replace('"data":{"a":1}', '"data":{<<: {"a":1}}')}\n`);
-         (console.warn as Mock<any>).mockClear();
-
-         expect(await withOssie03('1', () => pull({}))).toBe(0);
-         expect(fs.readFileSync(local('commerce.yaml'), 'utf8')).toBe(catalog);
-         expect(messages(console.warn as Mock<any>)).toContain(
-             `Warning: pull cannot change only the values that differ in ${
-                 shown('commerce.yaml')} (Tag not resolved for Symbol value), so it writes ` +
-             'the file from the catalog.');
-       });
 
   // Pull and push stop and write nothing on a model the catalog holds in a
   // version this kcmd does not support, and so do their dry runs. Push stops
