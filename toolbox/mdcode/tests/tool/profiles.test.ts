@@ -1489,16 +1489,34 @@ semantic_model:
       });
     });
 
+    // Profile b renames purchase's key column while keeping the same key shape.
+    test('and still pushes when they are complete', async () => {
+      writeScope({
+        'commerce.yaml': commerce({targets: 1}),
+        'commerce.profile.a.yaml': profileFile('a'),
+        'commerce.profile.b.yaml':
+            profileFile('b').replace('[p_id]', '[p_key]'),
+      });
+      expect(await pushResult()).toEqual({code: 0, errors: []});
+    });
+
     // Profile b states a key of two columns for purchase, whose key in the
     // model file has one.
-    test('and still pushes when they are complete', async () => {
+    test('and refuses a profile whose key shape differs from the model file', async () => {
       writeScope({
         'commerce.yaml': commerce({targets: 1}),
         'commerce.profile.a.yaml': profileFile('a'),
         'commerce.profile.b.yaml':
             profileFile('b').replace('[p_id]', '[p_id, p_line]'),
       });
-      expect(await pushResult()).toEqual({code: 0, errors: []});
+      expect(await pushResult()).toEqual({
+        code: 1,
+        errors: [
+          "[commerce.profile.b.yaml] profile 'b': entity 'purchase' " +
+              'primary_key states 2 columns where the model file states 1; ' +
+              "a profile's keys keep the model file's key shape, so state 1",
+        ],
+      });
     });
 
     // An empty unique key counts as none, so a profile need not state unique

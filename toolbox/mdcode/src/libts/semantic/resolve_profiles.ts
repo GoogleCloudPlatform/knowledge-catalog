@@ -2129,8 +2129,9 @@ export function validateProfileCompleteness(
     }
   }
 
-  // The profile's own keys, where the model file states keys: those name
-  // columns of the model file's table. profileStructureErrors refuses a
+  // The profile's own keys, where the model file states keys: the model
+  // file's keys name columns of its own table, and in 0.2.0dev the profile's
+  // keys keep the model file's key shape. profileStructureErrors refuses a
   // 0.3.0 list the profile states with no key in it, so that list is not
   // reported again here.
   const statedIn03 = (list: unknown[]|undefined) =>
@@ -2139,12 +2140,14 @@ export function validateProfileCompleteness(
     const pe = bindingOf.get(e.name);
     if (!pe || e.abstract) continue;
     const missing: string[] = [];
+    const modelUniqueKeys = nonEmptyKeys(e.uniqueKeys);
+    const profileUniqueKeys = indexedNonEmptyKeys(pe.uniqueKeys);
     if (e.keys.length && !pe.primaryKey?.length &&
         !statedIn03(pe.primaryKey)) {
       missing.push('primary_key');
     }
-    if (nonEmptyKeys(e.uniqueKeys).length &&
-        !nonEmptyKeys(pe.uniqueKeys).length && !statedIn03(pe.uniqueKeys)) {
+    if (modelUniqueKeys.length && !profileUniqueKeys.length &&
+        !statedIn03(pe.uniqueKeys)) {
       missing.push('unique_keys');
     }
     if (missing.length) {
@@ -2152,6 +2155,11 @@ export function validateProfileCompleteness(
           `${at}: ${word} '${e.name}' has no ${missing.join(' or ')} in this ` +
           `profile; the model file's keys are columns of its own table, so ` +
           `state this profile's keys`);
+    }
+    if (!isOssie03Version(baseModel.version)) {
+      errors.push(...keyShapeErrors(
+          `${at}: ${word} '${e.name}'`, e.keys, pe.primaryKey ?? [],
+          modelUniqueKeys, profileUniqueKeys));
     }
   }
 
@@ -2813,6 +2821,55 @@ function refusedWhenUnread(
 export function statesKey(
     primaryKey: string[]|undefined, uniqueKeys: string[][]|undefined): boolean {
   return !!primaryKey?.length || nonEmptyKeys(uniqueKeys).length > 0;
+}
+
+// Errors where a named profile's stated keys differ in size from the model
+// file's: primary_key column count, unique_keys count, and each unique key's
+// column count in order. Missing keys are reported separately.
+function keyShapeErrors(
+    where: string, modelPrimaryKey: readonly string[],
+    profilePrimaryKey: readonly string[],
+    modelUniqueKeys: ReadonlyArray<readonly string[]>,
+    profileUniqueKeys:
+        ReadonlyArray<{columns: readonly string[]; index: number}>): string[] {
+  const errors: string[] = [];
+  const keep = "a profile's keys keep the model file's key shape";
+  const count = (n: number, noun: string) => `${n} ${noun}${n === 1 ? '' : 's'}`;
+  if (modelPrimaryKey.length && profilePrimaryKey.length &&
+      profilePrimaryKey.length !== modelPrimaryKey.length) {
+    errors.push(
+        `${where} primary_key states ` +
+        `${count(profilePrimaryKey.length, 'column')} where the model file ` +
+        `states ${modelPrimaryKey.length}; ${keep}, so state ` +
+        `${modelPrimaryKey.length}`);
+  }
+  if (!modelUniqueKeys.length || !profileUniqueKeys.length) return errors;
+  if (profileUniqueKeys.length !== modelUniqueKeys.length) {
+    errors.push(
+        `${where} states ${count(profileUniqueKeys.length, 'unique key')} ` +
+        `where the model file states ${modelUniqueKeys.length}; ${keep}, so ` +
+        `state ${modelUniqueKeys.length}`);
+    return errors;
+  }
+  for (let i = 0; i < modelUniqueKeys.length; i++) {
+    const {columns, index} = profileUniqueKeys[i];
+    if (columns.length !== modelUniqueKeys[i].length) {
+      errors.push(
+          `${where} unique_keys entry ${index + 1} states ` +
+          `${count(columns.length, 'column')} where the model file states ` +
+          `${modelUniqueKeys[i].length}; ${keep}, so state ` +
+          `${modelUniqueKeys[i].length}`);
+    }
+  }
+  return errors;
+}
+
+// Non-empty unique keys paired with their original index in `keys`.
+function indexedNonEmptyKeys(keys: ReadonlyArray<readonly string[]>|undefined):
+    Array<{columns: readonly string[]; index: number}> {
+  return (keys ?? [])
+      .map((columns, index) => ({columns, index}))
+      .filter(k => k.columns.length > 0);
 }
 
 // The unique keys in `keys` that hold a column. An empty unique key counts as

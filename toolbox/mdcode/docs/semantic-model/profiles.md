@@ -189,7 +189,7 @@ leaves declaration alone.
 | an entity's `source` (its store URI) | which entities, fields, relationships, metrics, or actions exist, and what each means |
 | a field's column or computation (its `expression`), for a field the entity declares or inherits | a field's `label`, `description`, `dimension`, `datatype` |
 | whether a field is bound at all under this profile (`fields_exclude`) | the graph shape (`from`/`to`) and the cardinality a relationship's join columns imply |
-| an entity's key columns (`primary_key`, `unique_keys`), which a named profile must state itself where the model file states them, and a profile a BigQuery or Spanner deployment uses must give every concrete leaf entity a `primary_key` | |
+| an entity's key columns (`primary_key`, `unique_keys`), which a named profile must state itself, keeping the model file's key shape, where the model file states them, and a profile a BigQuery or Spanner deployment uses must give every concrete leaf entity a `primary_key` | |
 | a relationship's join columns (`from_columns`, `to_columns`), which every named profile must state itself, and which on a BigQuery deployment must join on exactly the target's `primary_key` columns | |
 | an action's `executor` (how the write is performed) | an action's `parameters`, `guards`, and `affects` — what it takes, what gates it, what it changes |
 | whether metrics are excluded (`metrics_exclude`) | any `metric` definition; any `ai_context` / synonyms; `deployments` and deployment targets |
@@ -579,7 +579,9 @@ and profile. The two bindings answer different parts of the same model:
   unique key or a superset of the primary key is rejected there.
 - A named profile states its own `primary_key` for an entity whose primary key
   the model file states, and its own `unique_keys` for one whose unique keys it
-  states. Key shapes may differ between profiles.
+  states, keeping the model file's key shape (the same number of columns in
+  `primary_key`, the same number of `unique_keys`, and the same number of
+  columns in each unique key, in order).
 - An entity or field named only in the logical model keeps its declaration and
   any inline column binding; a profile element whose `name` is not in the
   logical model is rejected.
@@ -652,8 +654,9 @@ writes nothing.
   the model file, each profile file and each `GOOGLE` block profile. The push
   fails when any binding of a relationship has `to_columns` that cover no key of
   the target. Where the model file states a primary key or unique keys for an
-  entity, the push also fails when a named profile does not state its own.
-  Profiles are not compared with each other. A BigQuery or Spanner deployment
+  entity, the push also fails when a named profile does not state its own or
+  does not keep the model file's key shape. Profiles are not compared with each
+  other. A BigQuery or Spanner deployment
   also fails when the binding it uses leaves a concrete leaf entity without a
   `primary_key`, and a BigQuery deployment fails when it joins a relationship
   on `to_columns` that do not name exactly the target's `primary_key` columns.

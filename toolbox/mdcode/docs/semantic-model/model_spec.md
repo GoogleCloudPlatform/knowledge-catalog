@@ -769,7 +769,9 @@ profile](#73-binding-profiles), so one logical model deploys to several stores,
 in each store's own table and column names, and performs its writes by whatever
 mechanism each store has. A named profile states every relationship's join
 columns itself, and its own keys for each entity whose keys the model file
-states ([§7.3](#73-binding-profiles)). Key shapes may differ between profiles.
+states ([§7.3](#73-binding-profiles)), keeping the model file's key shape (the
+same number of columns in `primary_key`, the same number of `unique_keys`, and
+the same number of columns in each unique key, in order).
 In every binding, a relationship's join columns cover a key of its target.
 
 ### 7.1. Table sources
@@ -852,7 +854,10 @@ definition. A profile:
   a reference that no entity name qualifies. An action the profile does not
   mention keeps the model's executor, and `executor: null` withdraws it.
 - MUST state `primary_key` for an entity whose primary key the model file
-  states, and `unique_keys` for one whose unique keys it states.
+  states, and `unique_keys` for one whose unique keys it states, keeping the
+  model file's key shape (the same number of columns in `primary_key`, the same
+  number of `unique_keys`, and the same number of columns in each unique key, in
+  order).
 - MAY give a field any expression the logical model could: a column, a
   computation, or the `dialects` form.
 
