@@ -685,34 +685,15 @@ describe('0.3.0 sql takes the CAST type parameters SQL:2003 takes', () => {
     }
   });
 
-  // SQL:2003 Core (5.3 CR 2, 3): without F555 a TIME literal has no seconds fraction, and a TIMESTAMP literal's has
-  // at most 6 digits, as a cast takes TIME(0) and TIMESTAMP(0) or TIMESTAMP(6) only. The fraction is read only after
-  // the period in the seconds value, where 5.3 writes it, so a string of another shape loads as before, and so does
-  // a TIMESTAMP_NTZ literal, whose type SQL:2003 does not have.
-  test('takes the seconds fractions SQL:2003 Core takes in a TIME or TIMESTAMP literal', () => {
-    const fraction = (written: string, digits: string, most: string, type: string) =>
-        notInOssie(`writes ${written}, whose seconds fraction has ${digits}, where SQL:2003 Core takes ${most} in a ` +
-                   `${type} literal`);
-    for (const [sql, error] of [
-      ["TIME '10:30:00.123'", fraction("TIME '10:30:00.123'", '3 digits', 'none', 'TIME')],
-      ["o_t < time '10:30:00.5+05:00'", fraction("time '10:30:00.5+05:00'", '1 digit', 'none', 'TIME')],
-      ["TIMESTAMP '2024-01-01 10:00:00.1234567'",
-       fraction("TIMESTAMP '2024-01-01 10:00:00.1234567'", '7 digits', 'at most 6', 'TIMESTAMP')],
-      ["DATEDIFF(day, TIMESTAMP /* c */ '2024-01-01 10:00:00.000000000-08:00', o_t)",
-       fraction("TIMESTAMP '2024-01-01 10:00:00.000000000-08:00'", '9 digits', 'at most 6', 'TIMESTAMP')],
-    ]) {
-      expect([sql, validateOssieSql(sql, {isField: true})]).toEqual([sql, {error}]);
-    }
+  // The contents of DATE, TIME and TIMESTAMP typed literals have their own work item, b/597353004,
+  // so a typed literal loads as on main, seconds fraction and all, while a cast to TIME(3) is refused.
+  test('takes a typed literal as on main', () => {
     for (const sql of [
-      "TIME '10:30:00'", "TIME '10:30:00.'", "TIME '10:30:00+05:00'", "TIMESTAMP '2024-01-01 10:00:00.123456'",
-      "TIMESTAMP '2024-01-01 10:00:00'", "TIMESTAMP '2024-01-01 10:00:00.5-08:00'",
-      "TIMESTAMP_NTZ '2024-01-15 10:30:00.1234567'", "TIMESTAMP '2024-01-01T10:00:00.1234567'",
-      "TIME '10:30:00,123'", "TIME 'noon'", "DATE '2024-01-15'",
+      "TIME '10:30:00.123'", "o_t < time '10:30:00.5+05:00'", "TIMESTAMP '2024-01-01 10:00:00.1234567'",
+      "TIMESTAMP_NTZ '2024-01-15 10:30:00.1234567'", "TIME 'noon'", "DATE '2024-01-15'",
     ]) {
       expect([sql, validateOssieSql(sql, {isField: true})]).toMatchObject([sql, {ok: true}]);
     }
-    expect(() => loadModels(modelWith([{name: 't', expression: {sql: "o_t < TIME '10:30:00.123'"}}])))
-        .toThrow(`field 'orders.t': ${fraction("TIME '10:30:00.123'", '3 digits', 'none', 'TIME')}`);
   });
 
   test('refuses on load, with its place in the model', () => {
@@ -1426,7 +1407,7 @@ describe('0.3.0 sql aggregates hold no aggregate or window function', () => {
   });
 
   // Each refusal is the whole load message: the load adds no advice of its own (see holdsOssieSqlError).
-  test('each refusal of a CAST parameter, typed literal, window, frame or nesting is the whole load message', () => {
+  test('each refusal of a CAST parameter, window, frame or nesting is the whole load message', () => {
     const thrown = (read: () => unknown) => {
       try {
         read();
@@ -1437,8 +1418,7 @@ describe('0.3.0 sql aggregates hold no aggregate or window function', () => {
     };
     const rows: Array<[string, boolean]> = [
       ['CAST(o_x AS DECIMAL(10.5))', true], ['CAST(o_x AS VARCHAR(0))', true], ['CAST(o_x AS DECIMAL(5, 10))', true],
-      ['CAST(o_x AS TIME(3))', true], ["o_t < TIME '10:30:00.123'", true],
-      ["MAX(orders.id) > TIMESTAMP '2024-01-01 10:00:00.1234567'", false],
+      ['CAST(o_x AS TIME(3))', true],
       ['RANK() OVER ()', true], ['ROW_NUMBER() OVER (ROWS CURRENT ROW)', true],
       ['SUM(o_x) OVER (ROWS o_n PRECEDING)', true], ['SUM(o_x) OVER (ORDER BY o_d RANGE o_n PRECEDING)', true],
       ['SUM(o_x) OVER (RANGE 1 PRECEDING)', true], ['LAG(o_x, o_n) OVER (ORDER BY o_d)', true],

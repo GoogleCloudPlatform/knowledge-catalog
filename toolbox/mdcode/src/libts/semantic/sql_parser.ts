@@ -1090,15 +1090,6 @@ const OSSIE_CAST_TYPES: ReadonlyMap<string, CastType> = new Map([
   ['TIME', {parameters: TIME_PARAMETERS, example: 'TIME(0)'}],
 ]);
 
-// The string of a TIME and of a TIMESTAMP literal as SQL:2003 (5.3 Format)
-// writes it, each value as digits. A time value is hours, minutes and
-// seconds, then a period and the seconds fraction, which the group holds,
-// then a time zone. A TIMESTAMP's has a date and one space before it.
-const TIME_VALUE =
-    String.raw`[0-9]+:[0-9]+:[0-9]+(?:\.([0-9]*))?(?:[+-][0-9]+:[0-9]+)?`;
-const TIME_STRING = new RegExp(`^${TIME_VALUE}$`);
-const TIMESTAMP_STRING = new RegExp(`^[0-9]+-[0-9]+-[0-9]+ ${TIME_VALUE}$`);
-
 // The date parts the spec lists for each form that takes one, in upper case:
 // one list for EXTRACT and DATE_PART, one for DATE_TRUNC, and DATE_TRUNC's for
 // DATEDIFF ("`part` is one of the parts of `DATE_TRUNC`"). The spec lists no
@@ -1346,32 +1337,6 @@ function castParameterProblem(
       undefined;
 }
 
-// Why `node`, a typed literal read from `text`, has a seconds fraction
-// SQL:2003 Core does not take. Without optional feature F555, a TIME literal
-// has no seconds fraction, and a TIMESTAMP literal's has at most 6 digits
-// (5.3 CR 2, 3), as a cast takes only TIME(0) and TIMESTAMP(0) or
-// TIMESTAMP(6) (see CastParameter). The fraction is read only where 5.3's
-// format puts it, after the period in the seconds value, so a literal whose
-// string has another shape is taken, as kcmd checks no other contents of a
-// literal. TIMESTAMP_NTZ is not a SQL:2003 type, so its literal is taken as
-// written, as its cast is. OSSIE_SQL_2026 cannot say such a literal, so the
-// advice is to write engine-specific SQL. Undefined for any other literal.
-function secondsFractionProblem(
-    node: Extract<OssieNode, {kind: 'typedLiteral'}>,
-    text: string): string|undefined {
-  const shape = node.type === 'TIME' ? TIME_STRING :
-      node.type === 'TIMESTAMP'      ? TIMESTAMP_STRING :
-                                       undefined;
-  const digits = shape?.exec(node.value)?.[1]?.length ?? 0;
-  const most = node.type === 'TIME' ? 0 : 6;
-  if (digits <= most) return undefined;
-  return notInOssieSql(
-      `writes ${adviceText(text.slice(node.start, node.end))}, whose seconds ` +
-      `fraction has ${digits} digit${digits === 1 ? '' : 's'}, where ` +
-      `SQL:2003 Core takes ${most ? `at most ${most}` : 'none'} in a ${
-          node.type} literal`);
-}
-
 // Why `node`, a call of `fn`, the function the spec lists as `name`, is not a
 // call the spec writes, as what the call has: a `*` other than COUNT(*), a
 // number of arguments its forms do not take, DISTINCT on a function that
@@ -1410,13 +1375,11 @@ function shapeProblem(
 // call of a function the spec does not list, a call of one it lists in a
 // shape the spec does not write (see shapeProblem), a cast to a quoted type,
 // to a type the spec does not list, with more parameters than its type
-// takes or with values SQL:2003 does not take (see castParameterProblem), a
-// TIME or TIMESTAMP literal with a seconds fraction SQL:2003 Core does not
-// take (see secondsFractionProblem), or a date part that is quoted, not
-// written as its form takes it, or not one the spec lists for its form.
-// Names match the spec's lists in ASCII letter case only, as keywords do.
-// `at` is where the name of the function or type, the literal, or the part
-// starts. Undefined when it writes none of them.
+// takes or with values SQL:2003 does not take (see castParameterProblem), or
+// a date part that is quoted, not written as its form takes it, or
+// not one the spec lists for its form. Names match the spec's lists in ASCII
+// letter case only, as keywords do. `at` is where the name of the function or
+// type, or the part, starts. Undefined when it writes none of them.
 function vocabularyProblem(
     node: OssieNode, text: string, opts: OssieSqlOptions):
     {at: number; problem: string}|undefined {
@@ -1512,10 +1475,6 @@ function vocabularyProblem(
     const valued =
         castParameterProblem(type, cast, written, node.type.params, opts);
     if (valued) return {at: node.type.start, problem: valued};
-  }
-  if (node.kind === 'typedLiteral') {
-    const fraction = secondsFractionProblem(node, text);
-    if (fraction) return {at: node.start, problem: fraction};
   }
   const part = datePartOf(node, text);
   if (!part) return undefined;
@@ -2089,9 +2048,7 @@ export interface OssieSqlOptions {
  *   PERCENTILE_DISC only and always, FILTER only on an aggregate, and OVER
  *   only on an aggregate or a window function. CAST and TRY_CAST cast only
  *   to a type the spec lists, written without quotes, with no more
- *   parameters than it takes, each a value SQL:2003 takes. A TIME literal
- *   has no seconds fraction, and a TIMESTAMP literal's has at most 6 digits,
- *   as SQL:2003 Core says. EXTRACT,
+ *   parameters than it takes, each a value SQL:2003 takes. EXTRACT,
  *   DATE_PART, DATE_TRUNC, DATEDIFF and DATEADD take their part as the spec
  *   writes it: a string for DATE_TRUNC and DATE_PART, a name without quotes
  *   for the others, and one the spec lists where it lists them.
