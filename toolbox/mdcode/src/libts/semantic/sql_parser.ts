@@ -1121,7 +1121,8 @@ const QUOTED_EXTRACT_ADVICE = `; write the part without quotes`;
 const CAST_INTEGER_ADVICE =
     `; write each type parameter as an unsigned integer`;
 const CAST_LEAST_ADVICE = ` of at least 1`;
-const CAST_SCALE_ADVICE = `; write a scale no larger than the precision`;
+const CAST_SCALE_ADVICE =
+    `; write a precision at least as large as the scale`;
 // The advice for a window its function does not take, and for a window
 // function's argument SQL:2011 does not take (see formProblem).
 const ORDER_ADVICE = `; write one, such as `;
@@ -1260,8 +1261,9 @@ function formsOf(shape: OssieShape): string {
 // SQL:2003 (6.1) takes, in the order written: a parameter that is not an
 // unsigned integer, a length or a precision of a number that is 0, or a
 // scale larger than the precision. The advice shows `cast`'s example, or,
-// for a scale larger than the precision, the two values the other way
-// round. Undefined when SQL:2003 takes them all.
+// for a scale larger than the precision, the precision raised to the scale,
+// which keeps the scale and so the digits after the point the author wrote.
+// Undefined when SQL:2003 takes them all.
 function castParameterProblem(
     type: string, cast: CastType, written: string, params: readonly string[],
     opts: OssieSqlOptions): string|undefined {
@@ -1285,7 +1287,7 @@ function castParameterProblem(
   return scale > precision ?
       `'sql' casts to ${written}, whose scale ${scale} is larger than its ` +
           `precision ${precision}${CAST_SCALE_ADVICE}${
-              such(`${type}(${scale}, ${precision})`)}` :
+              such(`${type}(${scale}, ${scale})`)}` :
       undefined;
 }
 

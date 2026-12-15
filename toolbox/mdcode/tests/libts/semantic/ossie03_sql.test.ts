@@ -628,10 +628,13 @@ describe('0.3.0 sql takes the CAST type parameters SQL:2003 takes', () => {
     ['VARCHAR(0)', 'whose length is 0', 'write a length of at least 1, such as VARCHAR(255)'],
     ['FLOAT(0)', 'whose precision is 0', 'write a precision of at least 1, such as FLOAT(53)'],
     ['DECIMAL(00, 0)', 'whose precision is 0', 'write a precision of at least 1, such as DECIMAL(10, 2)'],
+    // The advice raises the precision to the scale, so the digits after the point stay as written.
     ['DECIMAL(5, 10)', 'whose scale 10 is larger than its precision 5',
-     'write a scale no larger than the precision, such as DECIMAL(10, 5)'],
+     'write a precision at least as large as the scale, such as DECIMAL(10, 10)'],
+    ['DECIMAL(5, 40)', 'whose scale 40 is larger than its precision 5',
+     'write a precision at least as large as the scale, such as DECIMAL(40, 40)'],
     ['NUMERIC(05, 010)', 'whose scale 10 is larger than its precision 5',
-     'write a scale no larger than the precision, such as NUMERIC(10, 5)'],
+     'write a precision at least as large as the scale, such as NUMERIC(10, 10)'],
   ];
   for (const [written, why, advice] of castRows) {
     test(`refuses CAST(x AS ${written}) and loads the advised type`, () => {
@@ -693,7 +696,7 @@ describe('0.3.0 sql names take SQL:2003 identifier extend characters', () => {
           `engine-specific SQL in a 'nonportable_dialects' entry, such as BIGQUERY`],
       // A message quotes a CAST type, a frame and an argument without their comments, as advice does.
       [`CAST(x AS DECIMAL(5, /* ${Z} */ 10))`, true, `'sql' casts to DECIMAL(5, 10), whose scale 10 ` +
-          'is larger than its precision 5; write a scale no larger than the precision, such as DECIMAL(10, 5)'],
+          'is larger than its precision 5; write a precision at least as large as the scale, such as DECIMAL(10, 10)'],
       ['SUM(x) OVER (ORDER BY d ROWS 1 -- c\n FOLLOWING)', true, `'sql' writes the window frame ROWS 1 FOLLOWING, ` +
           'which starts after it ends at the current row; write the earlier bound first, such as ROWS BETWEEN ' +
           'CURRENT ROW AND 1 FOLLOWING'],
@@ -1366,7 +1369,7 @@ describe('0.3.0 sql aggregates hold no aggregate or window function', () => {
     });
     expect(() => loadModels(vanilla)).toThrow(
         `model 'retail': profile 'prod': entity 'orders': field 'id': 'sql' casts to DECIMAL(5, 10), whose scale 10 ` +
-        'is larger than its precision 5; write a scale no larger than the precision, such as DECIMAL(10, 5)');
+        'is larger than its precision 5; write a precision at least as large as the scale, such as DECIMAL(10, 10)');
   });
 
   // Each refusal is the whole load message: the load adds no advice of its own (see holdsOssieSqlError).
