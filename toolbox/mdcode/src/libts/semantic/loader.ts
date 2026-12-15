@@ -497,7 +497,7 @@ function noSqlProblem(
 
 // Why a 0.3.0 expression's non-blank `sql` is refused, as validateOssieSql
 // gives it, or undefined when the load takes it. `anchor` is the entity a
-// metric names, which advice to sort by a field names.
+// metric names, which advice to sort by a field names when it is not empty.
 function ossieSqlError(
     raw: ExpressionDoc|undefined, isField: boolean,
     anchor?: string): string|undefined {
@@ -1310,9 +1310,14 @@ function buildDocumentSchema(bindingOptional: boolean, version: FormatVersion) {
                       `metric's SQL`,
                 });
               } else if (ossie03) {
+                // The entity the metric names: natively in the Google
+                // flavor, in a GOOGLE block in vanilla 0.3.0.
+                const anchor = placement.metric.entity === 'native' ?
+                    mt.entity :
+                    googleBlockEntity(mt.custom_extensions);
                 const sqlErr = ossieSqlError(
                     mt.expression, false,
-                    typeof mt.entity === 'string' ? mt.entity : undefined);
+                    typeof anchor === 'string' ? anchor : undefined);
                 if (sqlErr) {
                   ctx.addIssue({
                     code: z.ZodIssueCode.custom,
@@ -1802,6 +1807,29 @@ interface GoogleBlockValues {
   extends?: string[];
   description?: string;
   entity?: string;
+}
+
+// The `entity` a metric's GOOGLE custom_extensions block names, the anchor of
+// a vanilla 0.3.0 metric, read before convertMetric reads the blocks so that
+// the load's check of the metric's `sql` names it as push's checks do (see
+// noSqlProblemOf). readGoogleBlocks reports a block it cannot read, so one is
+// skipped here. Undefined when no block names a non-empty entity.
+function googleBlockEntity(exts: unknown): string|undefined {
+  for (const e of Array.isArray(exts) ? exts : []) {
+    if (!isRecord(e) || !isGoogleVendor(e.vendor_name) ||
+        typeof e.data !== 'string') {
+      continue;
+    }
+    try {
+      const data: unknown = JSON.parse(e.data);
+      if (isRecord(data) && typeof data.entity === 'string' && data.entity) {
+        return data.entity;
+      }
+    } catch {
+      // Not JSON: readGoogleBlocks reports it.
+    }
+  }
+  return undefined;
 }
 
 // Reads the GOOGLE blocks among `exts`, the extension blocks of the object

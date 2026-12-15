@@ -969,8 +969,8 @@ interface WindowRule {
 // every other. SR 8 lets FIRST_VALUE, LAST_VALUE and NTH_VALUE have a frame
 // and no ORDER BY. Any other window function, one added to OSSIE_FUNCTIONS
 // later included, gets STRICT_WINDOW until it has a rule here. An aggregate
-// takes any window, apart from what windowProblem says of DISTINCT and
-// WITHIN GROUP.
+// takes any window, apart from what unorderedOnly says of DISTINCT, WITHIN
+// GROUP and MEDIAN.
 const STRICT_WINDOW: WindowRule = {ordered: true, framed: false};
 const WINDOW_RULES: ReadonlyMap<string, WindowRule> = new Map([
   ['ROW_NUMBER', {ordered: false, framed: false}],
@@ -1099,9 +1099,8 @@ const CAST_INTEGER_ADVICE =
 const CAST_LEAST_ADVICE = ` of at least 1, such as `;
 const CAST_SCALE_ADVICE =
     `; write a scale no larger than the precision, such as `;
-// The advice for a window its function does not take (see windowProblem),
-// and for a window function's argument SQL:2011 does not take (see
-// argumentProblem).
+// The advice for a window its function does not take, and for a window
+// function's argument SQL:2011 does not take (see formProblem).
 const ORDER_ADVICE = `; write one, such as `;
 const FRAME_ADVICE = `; write it without the frame, as `;
 const SORT_KEY_ADVICE = `; write one sort key, such as `;
@@ -1109,11 +1108,10 @@ const SORT_KEY_ADVICE = `; write one sort key, such as `;
 // sortByAdvice).
 const SORT_BY_ADVICE = `; write one that sorts by `;
 // The advice for DISTINCT or WITHIN GROUP on an aggregate, or MEDIAN, whose
-// window has ORDER BY or a frame (see windowProblem).
+// window has ORDER BY or a frame (see formProblem).
 const UNORDERED_WINDOW_ADVICE =
     `; write its window without ORDER BY or a frame, as `;
-// The advice for a window function inside a window (see
-// windowInWindowProblem).
+// The advice for a window function inside a window (see heldProblem).
 const WINDOW_IN_WINDOW_ADVICE =
     `; write the window function outside the window, such as `;
 // The advice for a window frame SQL:2003 does not take (see frameProblem).
@@ -1124,7 +1122,7 @@ const FRAME_START_ADVICE =
     `; a frame cannot start there, so start it earlier, such as `;
 const FRAME_END_ADVICE = `; a frame cannot end there, so end it later, such as `;
 // The advice for an aggregate that holds another aggregate or a window
-// function (see nestingProblem).
+// function (see heldProblem).
 const AGGREGATE_ONCE_ADVICE = `; aggregate once, such as `;
 const WINDOW_OUTSIDE_ADVICE =
     `; write the window function outside the aggregate, such as `;
@@ -1580,19 +1578,21 @@ function frameProblem(frame: OssieFrame, text: string): string|undefined {
 // window's PARTITION BY, or else the first inside it, as the text writes it.
 // Such a name is one the text already reads where it stands, so the advised
 // form loads: a column in a field, an `entity.field` in a metric. Names
-// inside AGG are left out, as they name metrics, and so are names in the
-// window's frame, whose offsets the advice writes as numbers. Undefined for
-// a text that reads no other name (see sortByAdvice).
+// inside AGG are left out, as they name metrics, and so are names in any
+// window frame of the text, whose offsets advice writes as numbers.
+// Undefined for a text that reads no other name (see sortByAdvice).
 function sortKeyExample(
     tree: OssieNode, over: OssieWindow, text: string): string|undefined {
   const within = (name: readonly OssieIdentifier[], part?: OssieSpan) =>
       !!part && name[0].start >= part.start && name[0].end <= part.end;
+  const frames = ossieNodes(tree).flatMap(
+      n => n.kind === 'functionCall' && n.over?.frame ? [n.over.frame] : []);
   const names =
       ossieReferences(
           tree,
           call => call.kind === 'functionCall' &&
               OSSIE_FUNCTIONS.get(upperAscii(call.name.name))?.kind === 'agg')
-          .filter(n => !within(n, over.frame));
+          .filter(n => !frames.some(f => within(n, f)));
   const name = names.find(n => !over.partitionBy.some(e => within(n, e))) ??
       names[0];
   return name &&
@@ -1603,114 +1603,229 @@ function sortKeyExample(
 // sortKeyExample to give. It says in words what to sort by, since no name
 // that loads there is known: in a field's `sql` (`isField`), a column of its
 // table; in a metric, a field of `anchor`, the entity the metric names, which
-// a metric reads as `entity.field`.
-function sortByAdvice(opts: OssieSqlOptions): string {
-  return `${SORT_BY_ADVICE}${
-      opts.isField              ? 'a column of its table' :
-      opts.anchor !== undefined ? `a field of '${shownName(opts.anchor)}'` :
-                                  'a field'}`;
+// a metric reads as `entity.field`. An empty anchor names nothing. `fixes`
+// are the other changes the call needs (see fixesInWords), so the form the
+// words describe loads.
+function sortByAdvice(
+    opts: OssieSqlOptions, fixes: readonly string[] = []): string {
+  const what = opts.isField ? 'a column of its table' :
+      opts.anchor           ? `a field of '${shownName(opts.anchor)}'` :
+                              'a field';
+  return `${SORT_BY_ADVICE}${what}${
+      fixes.length ? `, with ${fixes.join(' and ')}` : ''}`;
 }
 
-// The first problem `node`, a call read from `text`, has of its own, as the
-// window, argument and nesting checks give it. Advice that shows a call held
-// in another shows that call alone, so the held call's own problem comes
-// first, and the advice loads.
-function ownProblem(
-    node: OssieCall, text: string, tree: OssieNode,
-    opts: OssieSqlOptions): string|undefined {
-  const name = upperAscii(node.name.name);
-  return windowProblem(node, name, text, tree, opts) ??
-      argumentProblem(node, name, text) ??
-      nestingProblem(node, name, text, tree, opts);
+// The changes fixedCall makes to `node`, a call of `name` read from `text`,
+// apart from its sort key, in words, for advice that cannot show the call:
+// its literal argument written as 1, its frame left out, or its frame
+// written as frameTaken writes it.
+function fixesInWords(
+    node: OssieCall, name: string, text: string): string[] {
+  const {frame} = node.over!;
+  const rule = OSSIE_FUNCTIONS.get(name)?.kind === 'window' ?
+      WINDOW_RULES.get(name) ?? STRICT_WINDOW :
+      undefined;
+  const bad = badArgument(node, name);
+  const fixes = bad ? [`the ${bad.role} written as 1`] : [];
+  if (frame && (unorderedOnly(node, name) || (rule && !rule.framed))) {
+    fixes.push('no frame');
+  } else if (frame && frameProblem(frame, text)) {
+    fixes.push(`the frame written as ${frameTaken(frame, text)}`);
+  }
+  return fixes;
 }
 
-// Why `over`, the window of `node`, read from `text`, holds a window function
-// in its PARTITION BY or ORDER BY, which SQL:2011 refuses: "A <window clause>
-// shall not contain a <window function> without an intervening <query
-// expression>" (7.11 SR 7), and an in-line window is part of the window
-// clause (6.10 SR 11 f). An aggregate there is taken (6.9 SR 7). AGG and what
-// it holds keep their own rules (b/591942009). The advice is the window
-// function alone, after its own problem (see ownProblem). Undefined when the
-// window holds none.
-function windowInWindowProblem(
-    node: OssieCall, over: OssieWindow, text: string, tree: OssieNode,
-    opts: OssieSqlOptions): string|undefined {
-  const held = [...over.partitionBy, ...over.orderBy.map(s => s.expr)]
-                   .flatMap(n => ossieNodes(n));
+// Whether `node`, a call of `name`, the function the spec lists in upper
+// case, may take neither ORDER BY nor a frame in its window: an aggregate
+// with DISTINCT or WITHIN GROUP (SQL:2011 6.10 SR 13), or MEDIAN, which the
+// spec calls the 50th percentile, so it takes a window as PERCENTILE_CONT
+// does.
+function unorderedOnly(node: OssieCall, name: string): boolean {
+  return !!node.distinct || !!node.withinGroup || name === 'MEDIAN';
+}
+
+// The argument LITERAL_ARGUMENTS gives for `node`, a call of `name`, when it
+// is not one SQL:2011 (6.10) takes: a literal of scale 0, signed only where
+// LITERAL_ARGUMENTS says, and of at least 1 for NTILE and NTH_VALUE, which
+// kcmd refuses before SQL:2011's General Rules raise an exception on every
+// row (GR 1 a, 1 d). Undefined for any other call, or one SQL:2011 takes.
+function badArgument(node: OssieCall, name: string):
+    {arg: OssieNode; at: number; role: string; least: 0|1; signed: boolean}|
+    undefined {
+  const rule = LITERAL_ARGUMENTS.get(name);
+  const arg = rule && node.args[rule.at];
+  if (!rule || !arg || !node.over) return undefined;
+  const value = scaleZeroValue(arg, rule.signed);
+  return value !== undefined && value >= BigInt(rule.least) ? undefined :
+                                                              {arg, ...rule};
+}
+
+// `node`, a call of `name`, the function the spec lists in upper case, read
+// from `text` in `tree`, as advice writes it once every problem of its own
+// form is fixed (see formProblem): a literal argument SQL:2011 does not take
+// written as 1; its window with PARTITION BY as written, ORDER BY added where
+// its rule needs one (the key sortKeyExample gives), cut to its first key
+// where a RANGE frame with an offset needs one key, or dropped where the call
+// takes none; and its frame dropped where the call takes none, or else as
+// frameTaken writes it. Parts are written without comments. Undefined when a
+// sort key is needed and the text reads no name to give one.
+function fixedCall(
+    node: OssieCall, name: string, text: string, tree: OssieNode):
+    string|undefined {
+  const over = node.over!;
+  const span = (items: ReadonlyArray<{start: number; end: number}>) =>
+      adviceText(text.slice(items[0].start, items[items.length - 1].end));
+  const bad = badArgument(node, name);
+  const call = bad ?
+      `${node.name.written}(${
+          node.args
+              .map((a, i) => i === bad.at ?
+                       '1' :
+                       adviceText(text.slice(a.start, a.end)))
+              .join(', ')})` :
+      adviceText(text.slice(node.start, over.start));
+  const rule = OSSIE_FUNCTIONS.get(name)?.kind === 'window' ?
+      WINDOW_RULES.get(name) ?? STRICT_WINDOW :
+      undefined;
+  const unordered = unorderedOnly(node, name);
+  const frame = unordered || (rule && !rule.framed) ? undefined : over.frame;
+  const offset = frame?.unit === 'RANGE' &&
+      [frame.from, frame.to].some(b => b?.kind === 'offset');
+  let key: string|undefined;
+  if (unordered) {
+    key = '';
+  } else if (over.orderBy.length && !(offset && over.orderBy.length > 1)) {
+    key = span(over.orderBy);
+  } else if (over.orderBy.length) {
+    key = span(over.orderBy.slice(0, 1));
+  } else if (rule?.ordered || offset) {
+    key = sortKeyExample(tree, over, text);
+    if (key === undefined) return undefined;
+  } else {
+    key = '';
+  }
+  const clauses = [
+    over.partitionBy.length ? `PARTITION BY ${span(over.partitionBy)}` : '',
+    key ? `ORDER BY ${key}` : '',
+    frame ? frameTaken(frame, text) : '',
+  ];
+  return `${call} OVER (${clauses.filter(c => c).join(' ')})`;
+}
+
+// Why `node`, a call read from `text` in `tree`, holds a call where SQL:2011
+// takes none, in text order:
+// - a window function in its arguments, WITHIN GROUP or FILTER, when it is an
+//   aggregate (10.9 SR 5 a, 6, 9 b);
+// - another aggregate there, when it is an aggregate without OVER (6.9 SR 1,
+//   5);
+// - another aggregate in the argument or WITHIN GROUP of PERCENTILE_CONT,
+//   PERCENTILE_DISC or MEDIAN, with OVER too (10.9 SR 9 b). Their FILTER is
+//   outside the inverse distribution function (10.9 Format), so it is not
+//   counted. MEDIAN, the spec's 50th percentile, is read as PERCENTILE_CONT;
+// - a window function in its window's PARTITION BY or ORDER BY: "A <window
+//   clause> shall not contain a <window function> without an intervening
+//   <query expression>" (7.11 SR 7), and an in-line window is part of the
+//   window clause (6.10 SR 11 f). An aggregate there is taken (6.9 SR 7).
+// 6.9's rules bind only an aggregate without OVER, and an aggregate with
+// OVER is a window function over the rows the aggregates inside it give, so
+// SUM(SUM(x)) OVER () and SUM(x) FILTER (WHERE SUM(y) > 0) OVER () are
+// taken. AGG and what it holds are left to AGG's own rules (b/591942009).
+// The advice shows the call held, which has no problem of its own, since
+// validateOssieSql checks a call after the calls inside it. Undefined when
+// it holds none.
+function heldProblem(
+    node: OssieCall, name: string, text: string): string|undefined {
+  const aggregate = OSSIE_FUNCTIONS.get(name)?.kind === 'aggregate';
+  const median = name === 'MEDIAN';
+  const inverse = new Set(
+      node.withinGroup || median ?
+          [...node.args, ...(node.withinGroup ?? []).map(s => s.expr)]
+              .flatMap(n => ossieNodes(n)) :
+          []);
+  const held = !aggregate ? [] : [
+    ...node.args, ...(node.withinGroup ?? []).map(s => s.expr),
+    ...node.filter ? [node.filter] : [],
+  ];
+  const inWindow = node.over ?
+      [...node.over.partitionBy, ...node.over.orderBy.map(s => s.expr)] :
+      [];
+  const windowed = new Set(inWindow.flatMap(n => ossieNodes(n)));
   const skipped = new Set<OssieNode>();
-  for (const inner of held) {
+  for (const inner of [...held, ...inWindow].flatMap(n => ossieNodes(n))) {
     if (inner.kind !== 'functionCall' || skipped.has(inner)) continue;
-    if (OSSIE_FUNCTIONS.get(upperAscii(inner.name.name))?.kind === 'agg') {
+    const kind = OSSIE_FUNCTIONS.get(upperAscii(inner.name.name))?.kind;
+    if (kind === 'agg') {
       for (const n of ossieNodes(inner)) skipped.add(n);
       continue;
     }
+    const call = adviceText(text.slice(inner.start, inner.end));
+    if (windowed.has(inner)) {
+      if (!inner.over) continue;
+      return `'sql' calls ${inner.name.written} with OVER inside the window ` +
+          `of ${node.name.written}, and a window cannot hold a window ` +
+          `function${WINDOW_IN_WINDOW_ADVICE}${call}`;
+    }
     if (inner.over) {
-      return ownProblem(inner, text, tree, opts) ??
-          `'sql' calls ${inner.name.written} with OVER inside the window of ${
-              node.name.written}, and a window cannot hold a window function${
-              WINDOW_IN_WINDOW_ADVICE}${
-              adviceText(text.slice(inner.start, inner.end))}`;
+      return `'sql' calls ${inner.name.written} with OVER inside ${
+          node.name.written}, and an aggregate cannot hold a window ` +
+          `function${WINDOW_OUTSIDE_ADVICE}${call}`;
+    }
+    if (kind === 'aggregate' && (!node.over || inverse.has(inner))) {
+      return `'sql' calls ${inner.name.written} inside ${node.name.written}, ` +
+          `and ${
+                 !node.over ? 'an aggregate without OVER' :
+                     median ? node.name.written :
+                              'an aggregate with WITHIN GROUP'} cannot hold ` +
+          `another aggregate${AGGREGATE_ONCE_ADVICE}${call}`;
     }
   }
   return undefined;
 }
 
-// Why the window of `node`, a call of `name`, the function the spec lists
-// in upper case, in `tree`, read from `text`, is not one SQL:2003 or
-// SQL:2011 takes for it, in this order:
-// - a window function in its PARTITION BY or ORDER BY (see
-//   windowInWindowProblem);
+// Why the form of `node`, a call of `name`, the function the spec lists in
+// upper case, in `tree`, read from `text`, is not one SQL:2003 or SQL:2011
+// takes, in this order:
 // - no ORDER BY where its window rule asks for one, or a frame where the
 //   rule takes none (SQL:2011 6.10 SR 7, 8);
-// - ORDER BY or a frame for an aggregate with DISTINCT or WITHIN GROUP
-//   (6.10 SR 13), or for MEDIAN, which the spec calls the 50th percentile,
-//   so it takes a window as PERCENTILE_CONT does;
-// - a RANGE frame with an offset and other than one sort key (SQL:2003
-//   7.11 SR 11 a);
+// - ORDER BY or a frame where unorderedOnly says it takes neither (6.10
+//   SR 13);
+// - a RANGE frame with an offset and other than one sort key (SQL:2003 7.11
+//   SR 11 a);
+// - a literal argument SQL:2011 does not take (see badArgument);
 // - a frame SQL:2003 does not take (see frameProblem).
-// The advice shows the call with the window it takes, as written apart from
-// that and without comments. Where ORDER BY is missing, it adds the sort key
-// sortKeyExample gives, or says what to sort by (see sortByAdvice). A call
-// that holds what nestingProblem refuses gets that refusal before the one for
-// DISTINCT or WITHIN GROUP, whose advice would repeat it. Undefined for a
-// call with no window, or one it takes.
-function windowProblem(
+// The message names the first, and the advice shows the call with every one
+// of them fixed (see fixedCall), so it loads. Where ORDER BY is missing and
+// the text reads no name, the advice says what to sort by (see
+// sortByAdvice). A frame problem, whose advice shows the frame alone, comes
+// last, so it is the call's only problem when it is given. Undefined for a
+// call it takes.
+function formProblem(
     node: OssieCall, name: string, text: string, tree: OssieNode,
-    opts: OssieSqlOptions = {}): string|undefined {
+    opts: OssieSqlOptions): string|undefined {
   const {over} = node;
   if (!over) return undefined;
-  const nested = windowInWindowProblem(node, over, text, tree, opts);
-  if (nested) return nested;
   const rule = OSSIE_FUNCTIONS.get(name)?.kind === 'window' ?
       WINDOW_RULES.get(name) ?? STRICT_WINDOW :
       undefined;
-  const span = (items: ReadonlyArray<{start: number; end: number}>) =>
-      adviceText(text.slice(items[0].start, items[items.length - 1].end));
-  const partition =
-      over.partitionBy.length ? `PARTITION BY ${span(over.partitionBy)}` : '';
-  const call = adviceText(text.slice(node.start, over.start));
-  const advised = (...clauses: string[]) =>
-      `${call} OVER (${[partition, ...clauses].filter(p => p).join(' ')})`;
   const written = node.name.written;
   const {frame} = over;
   const ordered = over.orderBy.length > 0;
+  const fixed = fixedCall(node, name, text, tree);
+  // Only advice that adds a sort key can find none, so the others always
+  // show the fixed call.
+  const advice = (lead: string) => fixed ?
+      `${lead}${fixed}` :
+      sortByAdvice(opts, fixesInWords(node, name, text));
   if (rule?.ordered && !ordered) {
-    const key = sortKeyExample(tree, over, text);
     return `'sql' calls ${written} over a window with no ORDER BY, which ${
-        written} needs${
-        key ? `${ORDER_ADVICE}${advised(`ORDER BY ${key}`)}` :
-              sortByAdvice(opts)}`;
+        written} needs${advice(ORDER_ADVICE)}`;
   }
   if (rule && !rule.framed && frame) {
     return `'sql' calls ${written} with the window frame ${
         shownName(text.slice(frame.start, frame.end))}, which ${
-        written} does not take${FRAME_ADVICE}${
-        advised(ordered ? `ORDER BY ${span(over.orderBy)}` : '')}`;
+        written} does not take${advice(FRAME_ADVICE)}`;
   }
-  if ((node.distinct || node.withinGroup || name === 'MEDIAN') &&
-      (ordered || frame)) {
-    const held = nestingProblem(node, name, text, tree, opts);
-    if (held) return held;
+  if (unorderedOnly(node, name) && (ordered || frame)) {
     const what = node.distinct ? 'DISTINCT' :
         node.withinGroup       ? 'WITHIN GROUP' :
                                  undefined;
@@ -1720,7 +1835,7 @@ function windowProblem(
     return `'sql' calls ${written}${what ? ` with ${what}` : ''} over a ` +
         `window with ${has}, which ${
                what ? `an aggregate with ${what}` : written} does not take${
-               UNORDERED_WINDOW_ADVICE}${advised()}`;
+               advice(UNORDERED_WINDOW_ADVICE)}`;
   }
   if (frame?.unit === 'RANGE' && over.orderBy.length !== 1 &&
       [frame.from, frame.to].some(b => b?.kind === 'offset')) {
@@ -1728,97 +1843,18 @@ function windowProblem(
         `${over.orderBy.length} ORDER BY keys, where a RANGE frame with an ` +
             `offset takes one` :
         `no ORDER BY, which a RANGE frame with an offset needs`;
-    const key = ordered ? span(over.orderBy.slice(0, 1)) :
-                          sortKeyExample(tree, over, text);
     return `'sql' calls ${written} with the window frame ${
         shownName(text.slice(frame.start, frame.end))} and ${keys}${
-        key ? `${SORT_KEY_ADVICE}${
-                  advised(`ORDER BY ${key}`, frameTaken(frame, text))}` :
-              sortByAdvice(opts)}`;
+        advice(SORT_KEY_ADVICE)}`;
+  }
+  const bad = badArgument(node, name);
+  if (bad) {
+    return `'sql' calls ${written} with the ${bad.role} ${
+        shownName(adviceText(text.slice(bad.arg.start, bad.arg.end)))}, ` +
+        `which is not an ${bad.signed ? '' : 'unsigned '}integer${
+               bad.least ? ' of at least 1' : ''}${advice(ORDER_ADVICE)}`;
   }
   return frame && frameProblem(frame, text);
-}
-
-// Why the argument LITERAL_ARGUMENTS gives for `node`, a call of `name`, the
-// function the spec lists in upper case, read from `text`, is not one
-// SQL:2011 (6.10) takes: a literal of scale 0, signed only where
-// LITERAL_ARGUMENTS says, and of at least 1 for NTILE and NTH_VALUE, which
-// kcmd refuses before SQL:2011's General Rules raise an exception on every
-// row (GR 1 a, 1 d). The advice shows the call with that argument written as
-// 1, and its window as written, without comments. Undefined for any other
-// call, or one SQL:2011 takes.
-function argumentProblem(
-    node: OssieCall, name: string, text: string): string|undefined {
-  const rule = LITERAL_ARGUMENTS.get(name);
-  const arg = rule && node.args[rule.at];
-  if (!rule || !arg || !node.over) return undefined;
-  const value = scaleZeroValue(arg, rule.signed);
-  if (value !== undefined && value >= BigInt(rule.least)) return undefined;
-  const args = node.args.map(
-      (a, i) => i === rule.at ? '1' : adviceText(text.slice(a.start, a.end)));
-  const written = shownName(adviceText(text.slice(arg.start, arg.end)));
-  return `'sql' calls ${node.name.written} with the ${rule.role} ${
-      written}, which is not an ${
-      rule.signed ? '' : 'unsigned '}integer${
-      rule.least ? ' of at least 1' : ''}${ORDER_ADVICE}${
-      node.name.written}(${args.join(', ')}) ${
-      adviceText(text.slice(node.over.start, node.over.end))}`;
-}
-
-// Why `node`, a call of `name`, the function the spec lists in upper case,
-// read from `text`, holds what an aggregate may not, as SQL:2011 says:
-// - a window function in its arguments, WITHIN GROUP or FILTER (10.9 SR 5 a,
-//   6, 9 b);
-// - another aggregate there, when it has no OVER (6.9 SR 1, 5);
-// - another aggregate in the argument or WITHIN GROUP of PERCENTILE_CONT or
-//   PERCENTILE_DISC, with OVER too (10.9 SR 9 b). Their FILTER is outside
-//   the inverse distribution function (10.9 Format), so it is not counted.
-//   MEDIAN, which the spec calls the 50th percentile, is read as
-//   PERCENTILE_CONT, so its argument holds no aggregate either.
-// 6.9's rules bind only an aggregate without OVER, and an aggregate with
-// OVER is a window function over the rows the aggregates inside it give, so
-// SUM(SUM(x)) OVER () and SUM(x) FILTER (WHERE SUM(y) > 0) OVER () are
-// taken. The first such call in text order counts. AGG and what it holds are
-// left to AGG's own rules (b/591942009). The advice shows the call held,
-// after that call's own problem (see ownProblem). Undefined for any other
-// call.
-function nestingProblem(
-    node: OssieCall, name: string, text: string, tree: OssieNode,
-    opts: OssieSqlOptions = {}): string|undefined {
-  if (OSSIE_FUNCTIONS.get(name)?.kind !== 'aggregate') return undefined;
-  const median = name === 'MEDIAN';
-  const inverse = new Set(
-      node.withinGroup || median ?
-          [...node.args, ...(node.withinGroup ?? []).map(s => s.expr)]
-              .flatMap(n => ossieNodes(n)) :
-          []);
-  const held = [
-    ...node.args, ...(node.withinGroup ?? []).map(s => s.expr),
-    ...node.filter ? [node.filter] : [],
-  ].flatMap(n => ossieNodes(n));
-  const skipped = new Set<OssieNode>();
-  for (const inner of held) {
-    if (inner.kind !== 'functionCall' || skipped.has(inner)) continue;
-    const kind = OSSIE_FUNCTIONS.get(upperAscii(inner.name.name))?.kind;
-    if (kind === 'agg') {
-      for (const n of ossieNodes(inner)) skipped.add(n);
-      continue;
-    }
-    const call = adviceText(text.slice(inner.start, inner.end));
-    const refused = inner.over ?
-        `'sql' calls ${inner.name.written} with OVER inside ${
-            node.name.written}, and an aggregate cannot hold a window ` +
-            `function${WINDOW_OUTSIDE_ADVICE}${call}` :
-        kind === 'aggregate' && (!node.over || inverse.has(inner)) ?
-        `'sql' calls ${inner.name.written} inside ${node.name.written}, and ${
-            !node.over ? 'an aggregate without OVER' :
-                median ? node.name.written :
-                         'an aggregate with WITHIN GROUP'} cannot hold ` +
-            `another aggregate${AGGREGATE_ONCE_ADVICE}${call}` :
-        undefined;
-    if (refused) return ownProblem(inner, text, tree, opts) ?? refused;
-  }
-  return undefined;
 }
 
 // What validateOssieSql knows of where a 0.3.0 `sql` stands: whether it is a
@@ -1852,24 +1888,26 @@ export interface OssieSqlOptions {
  *   These names match the spec's lists in ASCII letter case only.
  * - In text order, a window function needs OVER, and a field's `sql`
  *   (`isField`) calls neither AGG nor an aggregate without OVER.
- * - In text order, a window is one its function takes (see windowProblem):
- *   its PARTITION BY and ORDER BY hold no window function (SQL:2011 7.11);
- *   RANK, DENSE_RANK, NTILE, LAG and LEAD need ORDER BY, and they,
- *   PERCENT_RANK, CUME_DIST and ROW_NUMBER take no frame (SQL:2011 6.10); an
- *   aggregate with DISTINCT or WITHIN GROUP, and MEDIAN, take neither ORDER
- *   BY nor a frame (6.10). A frame is one SQL:2003 (7.11) takes: its offsets
- *   are unsigned numbers, of scale 0 for ROWS, its bounds are in order, and a
- *   RANGE frame with an offset has one sort key.
- * - In text order, NTILE's number of tiles, NTH_VALUE's row number and LAG
- *   and LEAD's offset are literals of scale 0, at least 1 for NTILE and
- *   NTH_VALUE, and unsigned for LAG and LEAD (SQL:2011, 6.10).
- * - In text order, an aggregate holds no window function, one without OVER
- *   holds no other aggregate, and PERCENTILE_CONT, PERCENTILE_DISC and
- *   MEDIAN hold none in their argument or WITHIN GROUP (SQL:2011, 6.9 and
- *   10.9). AGG keeps its own rules.
- * So a text gets one problem, the first of these it has, except that a
- * refusal whose advice would show a call held in another gives that call's
- * own problem first, so that every advice loads. Each problem names the
+ * - Then each call, after the calls inside it and in text order beside
+ *   others (the order calls end in), is checked:
+ *   - first for a call it holds where SQL:2011 takes none (see heldProblem):
+ *     an aggregate holds no window function, one without OVER holds no other
+ *     aggregate, PERCENTILE_CONT, PERCENTILE_DISC and MEDIAN hold none in
+ *     their argument or WITHIN GROUP (6.9, 10.9), and a window's PARTITION
+ *     BY and ORDER BY hold no window function (7.11). AGG keeps its own
+ *     rules;
+ *   - then for its form (see formProblem): RANK, DENSE_RANK, NTILE, LAG and
+ *     LEAD need ORDER BY, and they, PERCENT_RANK, CUME_DIST and ROW_NUMBER
+ *     take no frame (SQL:2011 6.10); an aggregate with DISTINCT or WITHIN
+ *     GROUP, and MEDIAN, take neither ORDER BY nor a frame (6.10); NTILE's
+ *     number of tiles, NTH_VALUE's row number and LAG and LEAD's offset are
+ *     literals of scale 0, at least 1 for NTILE and NTH_VALUE, and unsigned
+ *     for LAG and LEAD (6.10); and a frame is one SQL:2003 (7.11) takes: its
+ *     offsets are unsigned numbers, of scale 0 for ROWS, its bounds are in
+ *     order, and a RANGE frame with an offset has one sort key.
+ * So a text gets one problem, the first of these it has. Advice that shows a
+ * call shows one whose inner calls have no problem, with every problem of
+ * its own form fixed, so every advised form loads. Each problem names the
  * `sql`, and one that OSSIE_SQL_2026 cannot say ends with the advice to
  * write engine-specific SQL in a `nonportable_dialects` entry, as the spec
  * says (see holdsOssieSqlError).
@@ -1879,7 +1917,8 @@ export function validateOssieSql(
   const parsed = parseOssie(text);
   if ('error' in parsed) {
     // A text nested deeper than the parser reads is refused with the
-    // parser's message alone.
+    // parser's message alone. The parser's message is the one the flag-off
+    // path gives too, so it shows a format character as written.
     if (parsed.error.deep) {
       return {error: `${SQL_PROBLEM}${parsed.error.message}`};
     }
@@ -1910,12 +1949,13 @@ export function validateOssieSql(
         upperAscii(node.name.name), !!node.over, opts.isField);
     if (problem) return {error: `${SQL_PROBLEM}${problem}`};
   }
-  for (const check of [windowProblem, argumentProblem, nestingProblem]) {
-    for (const node of calls) {
-      const problem =
-          check(node, upperAscii(node.name.name), text, parsed.tree, opts);
-      if (problem) return {error: problem};
-    }
+  // A call ends after the calls inside it, so in the order calls end, each
+  // comes after the calls inside it, and calls side by side in text order.
+  for (const node of [...calls].sort((a, b) => a.end - b.end)) {
+    const name = upperAscii(node.name.name);
+    const problem = heldProblem(node, name, text) ??
+        formProblem(node, name, text, parsed.tree, opts);
+    if (problem) return {error: problem};
   }
   return {ok: true, tree: parsed.tree};
 }

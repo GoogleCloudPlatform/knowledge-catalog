@@ -834,6 +834,33 @@ describe('0.3.0 sql windows take what SQL:2003 and SQL:2011 give their function'
       ['AGG(orders.m) - LAG(AGG(orders.m)) OVER ()', {isField: false},
        sortBy('LAG over a window with no ORDER BY, which LAG needs', 'a field'),
        'AGG(orders.m) - LAG(AGG(orders.m)) OVER (ORDER BY orders.d)'],
+      // The words name every other change the call needs too, so the form they describe loads.
+      ['RANK() OVER (ROWS UNBOUNDED PRECEDING)', {isField: false, anchor: 'orders'},
+       `${sortBy(RANK, `a field of 'orders'`)}, with no frame`, 'RANK() OVER (ORDER BY orders.d)'],
+      ['NTILE(4) OVER (ROWS 1 PRECEDING)', {isField: true},
+       `${sortBy('NTILE over a window with no ORDER BY, which NTILE needs', 'a column of its table')}, with no frame`,
+       'NTILE(4) OVER (ORDER BY o_d)'],
+      ['LAG(1, -1) OVER ()', {isField: false, anchor: 'orders'},
+       `${sortBy('LAG over a window with no ORDER BY, which LAG needs', `a field of 'orders'`)}, with the offset ` +
+           'written as 1',
+       'LAG(1, 1) OVER (ORDER BY orders.d)'],
+      ['COUNT(*) OVER (RANGE 1 FOLLOWING)', {isField: false, anchor: 'orders'},
+       `${sortBy('COUNT with the window frame RANGE 1 FOLLOWING and no ORDER BY, which a RANGE frame with an offset ' +
+                 'needs',
+                 `a field of 'orders'`)}, with the frame written as RANGE BETWEEN CURRENT ROW AND 1 FOLLOWING`,
+       'COUNT(*) OVER (ORDER BY orders.d RANGE BETWEEN CURRENT ROW AND 1 FOLLOWING)'],
+      // The only name is a frame offset, which is no sort key.
+      ['COUNT(*) OVER (RANGE c_n PRECEDING)', {isField: true},
+       `${sortBy('COUNT with the window frame RANGE c_n PRECEDING and no ORDER BY, which a RANGE frame with an ' +
+                 'offset needs',
+                 'a column of its table')}, with the frame written as RANGE 1 PRECEDING`,
+       'COUNT(*) OVER (ORDER BY o_d RANGE 1 PRECEDING)'],
+      ['NTH_VALUE(1, -2) OVER (RANGE BETWEEN 1 FOLLOWING AND o_n PRECEDING)', {isField: true},
+       `${sortBy('NTH_VALUE with the window frame RANGE BETWEEN 1 FOLLOWING AND o_n PRECEDING and no ORDER BY, ' +
+                 'which a RANGE frame with an offset needs',
+                 'a column of its table')}, with the row number written as 1 and the frame written as RANGE ` +
+           'BETWEEN 1 PRECEDING AND 1 FOLLOWING',
+       'NTH_VALUE(1, 1) OVER (ORDER BY o_d RANGE BETWEEN 1 PRECEDING AND 1 FOLLOWING)'],
     ] as Array<[string, {isField: boolean; anchor?: string}, string, string]>) {
       expect(validateOssieSql(sql, opts)).toEqual({error});
       expect(validateOssieSql(written, opts)).toMatchObject({ok: true});
@@ -850,6 +877,35 @@ describe('0.3.0 sql windows take what SQL:2003 and SQL:2011 give their function'
     expect(expressionProblems(model, 'retail.yaml').map(p => p.problem)).toEqual([
       `metric 'm' in model 'retail' (retail.yaml): ${sortBy(RANK, `a field of 'orders'`)}.`,
     ]);
+    // An empty entity names nothing, so the advice names no entity.
+    expect(() => loadModels(modelWith([], [{name: 'm', entity: '', expression: {sql: 'RANK() OVER ()'}}])))
+        .toThrow(`metric 'm': ${sortBy(RANK, 'a field')}`);
+    expect(validateOssieSql('RANK() OVER ()', {isField: false, anchor: ''})).toEqual({error: sortBy(RANK, 'a field')});
+    // A vanilla metric names its entity in a GOOGLE block; the load reads it there, as push's checks do.
+    const vanilla = (data: string) => JSON.stringify({
+      version: '0.3.0.dev0',
+      name: 'retail',
+      datasets: [{name: 'orders', source: BQ_TABLE, primary_key: ['id'], fields: [{name: 'id', expression: {sql: 'o_id'}}]}],
+      metrics: [{
+        name: 'm', expression: {sql: 'RANK() OVER ()'},
+        custom_extensions: [{vendor_name: 'GOOGLE', data}],
+      }],
+    });
+    expect(() => loadModels(vanilla('{"entity": "orders"}'))).toThrow(`metric 'm': ${sortBy(RANK, `a field of 'orders'`)}`);
+    expect(() => loadModels(vanilla('{"entity": ""}'))).toThrow(`metric 'm': ${sortBy(RANK, 'a field')}`);
+  });
+
+  // Names in any window frame are offsets, which advice writes as numbers, so none is a sort key.
+  test('takes no sort key from the frame of another window', () => {
+    expect(validateOssieSql('RANK() OVER () + COUNT(*) OVER (ROWS o_n PRECEDING)', {isField: false, anchor: 'orders'}))
+        .toEqual({
+          error: `'sql' calls RANK over a window with no ORDER BY, which RANK needs; write one that sorts by a field ` +
+              `of 'orders'`,
+        });
+    expect(validateOssieSql('RANK() OVER () + SUM(x) OVER (ROWS o_n PRECEDING)', {isField: true})).toEqual({
+      error: `'sql' calls RANK over a window with no ORDER BY, which RANK needs; write one, such as ` +
+          'RANK() OVER (ORDER BY x)',
+    });
   });
 
   // SQL:2011 (6.10 Format, SR 7 i, 7 j, 8 a): NTILE's number of tiles and NTH_VALUE's row number are literals of
@@ -1051,11 +1107,14 @@ describe('0.3.0 sql windows take what SQL:2011 gives DISTINCT, WITHIN GROUP and 
     ['SUM(x) OVER (ORDER BY LAG(d) OVER (ORDER BY d) DESC)', true,
      inWindow('LAG', 'SUM', 'LAG(d) OVER (ORDER BY d)')],
     // A window function in a window comes before the rules of the window's own function, whose advice would
-    // repeat it, and inside an aggregate there too.
+    // repeat it.
     ['RANK() OVER (PARTITION BY ROW_NUMBER() OVER (ORDER BY d))', true,
      inWindow('ROW_NUMBER', 'RANK', 'ROW_NUMBER() OVER (ORDER BY d)')],
+    // A call is checked after the calls inside it, so the aggregate that holds the window function in the window
+    // gives the refusal.
     ['RANK() OVER (ORDER BY SUM(ROW_NUMBER() OVER (ORDER BY orders.d)))', false,
-     inWindow('ROW_NUMBER', 'RANK', 'ROW_NUMBER() OVER (ORDER BY orders.d)')],
+     `'sql' calls ROW_NUMBER with OVER inside SUM, and an aggregate cannot hold a window function; write the ` +
+         'window function outside the aggregate, such as ROW_NUMBER() OVER (ORDER BY orders.d)'],
     // The window function's own problem comes first, so the advice that shows it loads.
     ['SUM(x) OVER (ORDER BY LAG(d) OVER () RANGE 1 PRECEDING)', true,
      `'sql' calls LAG over a window with no ORDER BY, which LAG needs; write one, such as LAG(d) OVER (ORDER BY x)`],
@@ -1084,6 +1143,9 @@ describe('0.3.0 sql windows take what SQL:2011 gives DISTINCT, WITHIN GROUP and 
       ['LAG(ROW_NUMBER() OVER (ORDER BY d)) OVER (ORDER BY d)', true],
       ['FIRST_VALUE(RANK() OVER (ORDER BY d)) OVER (PARTITION BY p)', true],
       ['NTH_VALUE(SUM(x) OVER (), 1) OVER (ORDER BY d)', true],
+      // AGG and what it holds keep their own rules (b/591942009), in a window too.
+      ['RANK() OVER (ORDER BY AGG(orders.m))', false],
+      ['SUM(orders.x) OVER (PARTITION BY AGG(LAG(orders.m) OVER (ORDER BY orders.d)))', false],
     ] as Array<[string, boolean]>) {
       expect([sql, validateOssieSql(sql, {isField})]).toMatchObject([sql, {ok: true}]);
     }
@@ -1162,11 +1224,16 @@ describe('0.3.0 sql aggregates hold no aggregate or window function', () => {
   });
 
   // One refusal: CAST values in text order with the vocabulary, then window and frame rules, then nesting.
-  test('gives CAST values before window rules, and window rules before nesting', () => {
+  // One refusal: CAST values in text order with the vocabulary first. Then each call after the calls inside it,
+  // and calls side by side in text order.
+  test('gives CAST values first, then the first call whose inner calls have no problem', () => {
     expect(validateOssieSql('RANK() OVER () + CAST(x AS VARCHAR(0))', {isField: true})).toEqual({
       error: `'sql' casts to VARCHAR(0), whose length is 0; write a length of at least 1, such as VARCHAR(255)`,
     });
     expect(validateOssieSql('SUM(SUM(orders.amount)) + RANK() OVER ()', {isField: false})).toEqual({
+      error: inside('SUM', 'SUM', 'SUM(orders.amount)'),
+    });
+    expect(validateOssieSql('RANK() OVER () + SUM(SUM(orders.amount))', {isField: false})).toEqual({
       error: `'sql' calls RANK over a window with no ORDER BY, which RANK needs; write one, such as ` +
           'RANK() OVER (ORDER BY orders.amount)',
     });
@@ -1273,6 +1340,110 @@ describe('0.3.0 sql aggregates hold no aggregate or window function', () => {
       });
       expect(models[0].entities[0].fields[0].dialects).toEqual([{dialect: 'OSSIE_SQL_2026', expression: sql}]);
     });
+  });
+});
+
+// A text with several problems gets one refusal whose advised form loads: a
+// call is checked after the calls inside it, a call it holds where it may not
+// comes before its own form, and the advice for its form fixes every problem
+// of that form at once. A frame's advice, which shows the frame alone, is
+// given only when the frame is the call's one problem.
+describe('0.3.0 sql advice loads when a text has several problems', () => {
+  // The advised form: the text after the last "such as " or ", as ", with a frame put in place of the text's.
+  const advisedForm = (sql: string, error: string) => {
+    const advised = /(?:such as |, as )(.+)$/.exec(error)?.[1];
+    if (!advised || !/^(ROWS|RANGE) /.test(advised)) return advised;
+    const frame = /(ROWS|RANGE) [^)]*\)$/.exec(sql)!;
+    return `${sql.slice(0, frame.index)}${advised})`;
+  };
+  const NOT_HELD = `an aggregate without OVER cannot hold another aggregate; aggregate once, such as`;
+  const rows: Array<[string, boolean, string]> = [
+    // One call with a window problem and an argument SQL:2011 does not take: the advice fixes both.
+    ['LAG(c_x, -1) OVER (PARTITION BY c_y)', true,
+     `'sql' calls LAG over a window with no ORDER BY, which LAG needs; write one, such as ` +
+         'LAG(c_x, 1) OVER (PARTITION BY c_y ORDER BY c_x)'],
+    ['NTILE(0) OVER (ORDER BY c_d ROWS 1 PRECEDING)', true,
+     `'sql' calls NTILE with the window frame ROWS 1 PRECEDING, which NTILE does not take; write it without the ` +
+         'frame, as NTILE(1) OVER (ORDER BY c_d)'],
+    ['NTH_VALUE(x, o_n) OVER (ORDER BY a, b RANGE 1 PRECEDING)', true,
+     `'sql' calls NTH_VALUE with the window frame RANGE 1 PRECEDING and 2 ORDER BY keys, where a RANGE frame with ` +
+         'an offset takes one; write one sort key, such as NTH_VALUE(x, 1) OVER (ORDER BY a RANGE 1 PRECEDING)'],
+    // An argument and a frame on one call: the argument comes first, and its advice fixes the frame too.
+    ['NTH_VALUE(x, 0) OVER (ORDER BY d ROWS 1 FOLLOWING)', true,
+     `'sql' calls NTH_VALUE with the row number 0, which is not an integer of at least 1; write one, such as ` +
+         'NTH_VALUE(x, 1) OVER (ORDER BY d ROWS BETWEEN CURRENT ROW AND 1 FOLLOWING)'],
+    ['LAG(x, -1) OVER (ROWS 1 FOLLOWING)', true,
+     `'sql' calls LAG over a window with no ORDER BY, which LAG needs; write one, such as LAG(x, 1) OVER (ORDER BY x)`],
+    ['COUNT(DISTINCT x) OVER (ORDER BY d ROWS o_n FOLLOWING)', true,
+     `'sql' calls COUNT with DISTINCT over a window with ORDER BY and a frame, which an aggregate with DISTINCT ` +
+         'does not take; write its window without ORDER BY or a frame, as COUNT(DISTINCT x) OVER ()'],
+    // A call that holds a window function gives that refusal before the one for its own window.
+    ['SUM(SUM(Customer.x) OVER ()) OVER (RANGE 1 PRECEDING)', false,
+     `'sql' calls SUM with OVER inside SUM, and an aggregate cannot hold a window function; write the window ` +
+         'function outside the aggregate, such as SUM(Customer.x) OVER ()'],
+    // The calls inside a call come first, however deep.
+    ['COUNT(DISTINCT SUM(SUM(Customer.x))) OVER (ORDER BY Customer.x)', false,
+     `'sql' calls SUM inside SUM, and ${NOT_HELD} SUM(Customer.x)`],
+    ['SUM(LAG(SUM(SUM(Customer.x))) OVER (ORDER BY Customer.x))', false,
+     `'sql' calls SUM inside SUM, and ${NOT_HELD} SUM(Customer.x)`],
+    ['LAG(SUM(SUM(Customer.x)), -1) OVER (ORDER BY Customer.x)', false,
+     `'sql' calls SUM inside SUM, and ${NOT_HELD} SUM(Customer.x)`],
+    ['MEDIAN(Customer.x) FILTER (WHERE SUM(SUM(Customer.y)) > 0) OVER (ORDER BY Customer.x)', false,
+     `'sql' calls SUM inside SUM, and ${NOT_HELD} SUM(Customer.y)`],
+    ['LAG(LAG(c_x, -1) OVER (ORDER BY c_d), -1) OVER (ORDER BY c_d)', true,
+     `'sql' calls LAG with the offset -1, which is not an unsigned integer; write one, such as ` +
+         'LAG(c_x, 1) OVER (ORDER BY c_d)'],
+    ['SUM(c_x) OVER (PARTITION BY LAG(RANK() OVER ()) OVER (ORDER BY c_d))', true,
+     `'sql' calls RANK over a window with no ORDER BY, which RANK needs; write one, such as ` +
+         'RANK() OVER (ORDER BY c_x)'],
+    ['SUM(ROW_NUMBER() OVER (ROWS 1 PRECEDING)) OVER (RANGE 1 PRECEDING)', false,
+     `'sql' calls ROW_NUMBER with the window frame ROWS 1 PRECEDING, which ROW_NUMBER does not take; write it ` +
+         'without the frame, as ROW_NUMBER() OVER ()'],
+  ];
+  for (const [sql, isField, error] of rows) {
+    test(`refuses ${sql} once, and the advised form loads`, () => {
+      expect(validateOssieSql(sql, {isField})).toEqual({error});
+      expect(validateOssieSql(advisedForm(sql, error)!, {isField})).toMatchObject({ok: true});
+    });
+  }
+
+  // More texts with several problems: the review's 36 and others. Each advice that shows a form shows one that
+  // loads.
+  test('every advised form loads', () => {
+    for (const [sql, isField] of [
+      ['LAG(x, o_n) OVER ()', true], ['LEAD(x, 1.5) OVER (ORDER BY d ROWS 1 PRECEDING)', true],
+      ['NTILE(0) OVER (PARTITION BY p)', true], ['NTH_VALUE(x, 0) OVER (RANGE 1 PRECEDING)', true],
+      ['LAG(RANK() OVER ()) OVER (PARTITION BY p)', true], ['LAG(SUM(SUM(orders.x))) OVER (PARTITION BY orders.p)', false],
+      ['SUM(orders.x) FILTER (WHERE ROW_NUMBER() OVER (ORDER BY orders.d) > 0) OVER (RANGE 1 PRECEDING)', false],
+      ['RANK() OVER (PARTITION BY SUM(SUM(orders.x)))', false],
+      ['ROW_NUMBER() OVER (ORDER BY SUM(SUM(orders.x)) ROWS 1 PRECEDING)', false],
+      ['PERCENTILE_CONT(0.5) WITHIN GROUP (ORDER BY orders.x) FILTER (WHERE SUM(SUM(orders.y)) > 0) ' +
+           'OVER (ORDER BY orders.d)', false],
+      ['COUNT(DISTINCT orders.x) OVER (PARTITION BY SUM(SUM(orders.y)) ORDER BY orders.d)', false],
+      ['SUM(SUM(SUM(orders.x))) OVER (RANGE 1 PRECEDING)', false],
+      ['SUM(orders.x) OVER (ORDER BY SUM(SUM(orders.a)), orders.b RANGE 1 PRECEDING)', false],
+      ['FIRST_VALUE(RANK() OVER (ORDER BY d)) OVER (RANGE 1 PRECEDING)', true],
+      ['LAG(orders.x, -1, SUM(SUM(orders.y))) OVER (ORDER BY orders.d)', false],
+      ['NTILE(0) OVER (ORDER BY SUM(SUM(orders.x)))', false], ['SUM(LAG(RANK() OVER ()) OVER (ORDER BY orders.d))', false],
+      ['SUM(SUM(SUM(SUM(orders.x))) OVER ())', false],
+      ['RANK() OVER (ORDER BY LAG(SUM(SUM(orders.x))) OVER (ORDER BY orders.d))', false],
+      ['RANK() OVER (ORDER BY SUM(SUM(SUM(orders.x))) OVER ())', false],
+      ['SUM(SUM(orders.x) OVER (ORDER BY SUM(SUM(orders.y))))', false],
+      ['RANK() OVER (PARTITION BY orders/* c */.id)', false],
+      ['SUM(orders.x) OVER (ORDER BY orders.a /* c */ DESC, orders.b RANGE 1 PRECEDING)', false],
+      ['SUM(orders.x) OVER (ORDER BY orders.a -- c\n DESC, orders.b RANGE 1 PRECEDING)', false],
+      ['NTH_VALUE(x, -2) OVER (RANGE BETWEEN 1 FOLLOWING AND o_n PRECEDING)', true],
+      ['MEDIAN(SUM(orders.x)) OVER (ORDER BY orders.d)', false],
+      ['PERCENTILE_CONT(0.5) WITHIN GROUP (ORDER BY SUM(orders.x)) OVER (ORDER BY orders.d ROWS 1 PRECEDING)', false],
+      ['ROW_NUMBER() OVER (ORDER BY RANK() OVER (ORDER BY d ROWS 1 PRECEDING) ROWS 1 PRECEDING)', true],
+      ['NTILE(o_n) OVER (ORDER BY d RANGE BETWEEN CURRENT ROW AND 1 PRECEDING)', true],
+    ] as Array<[string, boolean]>) {
+      const checked = validateOssieSql(sql, {isField});
+      const error = 'error' in checked ? checked.error : '';
+      const advised = advisedForm(sql, error);
+      expect([sql, error.length > 0, advised && validateOssieSql(advised, {isField})])
+          .toMatchObject([sql, true, {ok: true}]);
+    }
   });
 });
 
