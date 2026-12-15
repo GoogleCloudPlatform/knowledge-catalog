@@ -728,7 +728,8 @@ function metricNoSqlError(
     return `${where} has no SQL in 'expression'; write the metric's SQL.`;
   }
   const problem = noSqlProblemOf(
-      metric, undefined, expressionFormFor(model.version), false);
+      metric, undefined, expressionFormFor(model.version), false,
+      metric.authoredEntity ?? metric.entity);
   if (!problem) return undefined;
   return holdsOssieSqlError(problem) ?
       `${where}: ${problem}.` :

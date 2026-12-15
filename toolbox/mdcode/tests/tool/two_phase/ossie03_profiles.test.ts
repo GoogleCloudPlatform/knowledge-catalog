@@ -554,6 +554,11 @@ describe('0.3.0 deployment-scoped missing-text checks', () => {
     const metric = (sql: string) => ({
       'commerce.yaml': withMetric(modelYaml(`{${BQ_X}}`), `{name: m, expression: {sql: ${JSON.stringify(sql)}}}`),
     });
+    // A metric anchored to Customer whose sql may read no name.
+    const anchored = (sql: string) => ({
+      'commerce.yaml': withMetric(
+          modelYaml(`{${BQ_X}}`), `{name: m, entity: Customer, expression: {sql: ${JSON.stringify(sql)}}}`),
+    });
     const rows: Array<[(sql: string) => Record<string, string>, string, string, string]> = [
       [field, 'CAST(c_x AS VARCHAR(0))',
        `field 'Customer.x': 'sql' casts to VARCHAR(0), whose length is 0; write a length of at least 1, such as ` +
@@ -590,6 +595,29 @@ describe('0.3.0 deployment-scoped missing-text checks', () => {
        `metric 'm': 'sql' calls SUM inside SUM, and an aggregate without OVER cannot hold another aggregate; ` +
            'aggregate once, such as SUM(Customer.x)',
        'SUM(Customer.x)'],
+      // A metric that reads no name gets advice in words, and the form written so pushes.
+      [anchored, 'RANK() OVER ()',
+       `metric 'm': 'sql' calls RANK over a window with no ORDER BY, which RANK needs; write one that sorts by a ` +
+           `field of 'Customer'`,
+       'RANK() OVER (ORDER BY Customer.x)'],
+      [anchored, 'COUNT(*) OVER (RANGE 1 PRECEDING)',
+       `metric 'm': 'sql' calls COUNT with the window frame RANGE 1 PRECEDING and no ORDER BY, which a RANGE ` +
+           `frame with an offset needs; write one that sorts by a field of 'Customer'`,
+       'COUNT(*) OVER (ORDER BY Customer.x RANGE 1 PRECEDING)'],
+      [field, 'RANK() OVER ()',
+       `field 'Customer.x': 'sql' calls RANK over a window with no ORDER BY, which RANK needs; write one that ` +
+           'sorts by a column of its table',
+       'RANK() OVER (ORDER BY c_x)'],
+      // SQL:2011 6.10 SR 13 and 7.11 SR 7.
+      [metric, 'COUNT(DISTINCT Customer.x) OVER (PARTITION BY Customer.key ORDER BY Customer.x)',
+       `metric 'm': 'sql' calls COUNT with DISTINCT over a window with ORDER BY, which an aggregate with ` +
+           'DISTINCT does not take; write its window without ORDER BY or a frame, as COUNT(DISTINCT Customer.x) ' +
+           'OVER (PARTITION BY Customer.key)',
+       'COUNT(DISTINCT Customer.x) OVER (PARTITION BY Customer.key)'],
+      [field, 'SUM(c_x) OVER (PARTITION BY ROW_NUMBER() OVER (ORDER BY c_d))',
+       `field 'Customer.x': 'sql' calls ROW_NUMBER with OVER inside the window of SUM, and a window cannot hold ` +
+           'a window function; write the window function outside the window, such as ROW_NUMBER() OVER (ORDER BY c_d)',
+       'ROW_NUMBER() OVER (ORDER BY c_d)'],
     ];
     for (const [files, sql, problem, advised] of rows) {
       writeScope(dir, {noModel: true, files: files(sql)});
@@ -611,7 +639,7 @@ describe('0.3.0 deployment-scoped missing-text checks', () => {
     expect(imp.ok).toBe(false);
     expect(imp.errors).toEqual([
       `Semantic model load error: field 'Customer.x': 'sql' calls NTILE over a window with no ORDER BY, which NTILE ` +
-      'needs; write one, such as NTILE(4) OVER (ORDER BY order_expr)',
+      'needs; write one that sorts by a column of its table',
     ]);
   });
 

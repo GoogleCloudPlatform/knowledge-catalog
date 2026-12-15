@@ -496,14 +496,16 @@ function noSqlProblem(
 }
 
 // Why a 0.3.0 expression's non-blank `sql` is refused, as validateOssieSql
-// gives it, or undefined when the load takes it.
+// gives it, or undefined when the load takes it. `anchor` is the entity a
+// metric names, which advice to sort by a field names.
 function ossieSqlError(
-    raw: ExpressionDoc|undefined, isField: boolean): string|undefined {
+    raw: ExpressionDoc|undefined, isField: boolean,
+    anchor?: string): string|undefined {
   if (!raw || typeof raw === 'string') return undefined;
   const e = raw as Expression03ObjectDoc;
   if (e.dialects !== undefined || e.sql === undefined) return undefined;
   if (noSqlReason(e.sql, OSSIE_SQL) !== undefined) return undefined;
-  const checked = validateOssieSql(e.sql, {isField});
+  const checked = validateOssieSql(e.sql, {isField, anchor});
   return 'error' in checked ? checked.error : undefined;
 }
 
@@ -598,18 +600,20 @@ export function expressionDocOf(
 // serializeModel writes both. Either text can be outside the dialect list when
 // the field or metric was built in memory. The problem names each text that
 // holds no SQL. `entity` is the entity a field belongs to, and is absent for a
-// metric.
+// metric, whose `anchor` is the entity it names.
 export function noSqlProblemOf(
     x: Pick<
         Field,
         'sql'|'expression'|'dialects'|'stringForm'|'importedExpression'|
         'importedDialect'>,
     entity?: string, form: ExpressionForm = '0.2',
-    isField?: boolean): string|undefined {
+    isField?: boolean, anchor?: string): string|undefined {
   const ossie03 = form === '0.3';
   const doc = expressionDocOf(x, form);
   const problems = [noSqlProblem(doc, entity, ossie03)];
-  if (ossie03) problems.push(ossieSqlError(doc, isField ?? entity !== undefined));
+  if (ossie03) {
+    problems.push(ossieSqlError(doc, isField ?? entity !== undefined, anchor));
+  }
   const texts = [
     ['expression', x.expression, 'BIGQUERY'],
     ['importedExpression', x.importedExpression, x.importedDialect ?? 'BIGQUERY'],
@@ -1306,7 +1310,9 @@ function buildDocumentSchema(bindingOptional: boolean, version: FormatVersion) {
                       `metric's SQL`,
                 });
               } else if (ossie03) {
-                const sqlErr = ossieSqlError(mt.expression, false);
+                const sqlErr = ossieSqlError(
+                    mt.expression, false,
+                    typeof mt.entity === 'string' ? mt.entity : undefined);
                 if (sqlErr) {
                   ctx.addIssue({
                     code: z.ZodIssueCode.custom,
