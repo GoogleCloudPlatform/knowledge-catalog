@@ -4,15 +4,16 @@
 // every load path) and 0.3.0 key uniqueness / non-empty rules on model files
 // and profiles.
 
-import {beforeAll, describe, expect, test} from 'bun:test';
+import {beforeAll, describe, expect, spyOn, test} from 'bun:test';
 
 import {expressionProblems} from '../../../src/libts/semantic/expression_checks';
 import {ProfileSpec} from '../../../src/libts/semantic/ir';
 import {fromDocument, loadModels} from '../../../src/libts/semantic/loader';
 import {ossieNodes, parseOssie, tokenizeOssie} from '../../../src/libts/semantic/ossie_parser';
+import * as ossieParser from '../../../src/libts/semantic/ossie_parser';
 import {ossieToBigQuery} from '../../../src/libts/semantic/ossie_translate';
 import {applyProfile, loadProfileFile, validateProfileCompleteness} from '../../../src/libts/semantic/resolve_profiles';
-import {loadSqlEngine, validateOssieSql} from '../../../src/libts/semantic/sql_parser';
+import {changesInWords, loadSqlEngine, validateOssieSql} from '../../../src/libts/semantic/sql_parser';
 import {pinOssie03, withOssie03} from '../ossie03';
 
 pinOssie03('1');
@@ -690,8 +691,12 @@ describe('0.3.0 sql names take SQL:2003 identifier extend characters', () => {
           `engine-specific SQL in a 'nonportable_dialects' entry, such as BIGQUERY`],
       [`CAST(x AS VARCHAR\u00AD)`, true, `'sql' casts to VARCHAR<U+00AD>, which is not an OSSIE_SQL_2026 type; write ` +
           `engine-specific SQL in a 'nonportable_dialects' entry, such as BIGQUERY`],
-      [`CAST(x AS DECIMAL(5, /* ${Z} */ 10))`, true, `'sql' casts to DECIMAL(5, /* <U+200B> */ 10), whose scale 10 ` +
+      // A message quotes a CAST type, a frame and an argument without their comments, as advice does.
+      [`CAST(x AS DECIMAL(5, /* ${Z} */ 10))`, true, `'sql' casts to DECIMAL(5, 10), whose scale 10 ` +
           'is larger than its precision 5; write a scale no larger than the precision, such as DECIMAL(10, 5)'],
+      ['SUM(x) OVER (ORDER BY d ROWS 1 -- c\n FOLLOWING)', true, `'sql' writes the window frame ROWS 1 FOLLOWING, ` +
+          'which starts after it ends at the current row; write the earlier bound first, such as ROWS BETWEEN ' +
+          'CURRENT ROW AND 1 FOLLOWING'],
       [`DATEDIFF(mo${Z}nth, a, b)`, true, `'sql' gives DATEDIFF the date part mo<U+200B>nth, which is not an ` +
           `OSSIE_SQL_2026 date part for DATEDIFF; write engine-specific SQL in a 'nonportable_dialects' entry, such ` +
           `as BIGQUERY`],
@@ -703,8 +708,8 @@ describe('0.3.0 sql names take SQL:2003 identifier extend characters', () => {
       [`${'a'.repeat(19)}${Z}${'b'.repeat(120)}`, true,
        `'sql' names '${'a'.repeat(19)}<U+200B>...', which is longer than 128 characters; OSSIE_SQL_2026 names take ` +
            'at most 128'],
-      [`RANK() OVER (PARTITION BY a${Z})`, true, `'sql' calls RANK over a window with no ORDER BY, which RANK ` +
-          `needs; write one, such as RANK() OVER (PARTITION BY a${Z} ORDER BY a${Z})`],
+      [`LAG(a${Z}) OVER ()`, true, `'sql' calls LAG over a window with no ORDER BY, which LAG needs; write one, ` +
+          `such as LAG(a${Z}) OVER (ORDER BY a${Z})`],
     ] as Array<[string, boolean, string]>) {
       expect(validateOssieSql(sql, {isField})).toEqual({error});
     }
@@ -751,6 +756,33 @@ describe('0.3.0 sql names take SQL:2003 identifier extend characters', () => {
         ]);
   });
 
+  // A kcmd limit: a bidirectional control can make a name read as something it is not (Trojan Source,
+  // CVE-2021-42574), and U+FEFF is a byte order mark. UAX #31 leaves them out of identifiers, and no engine kcmd
+  // deploys to takes them in a name without quotes. Other format characters stay allowed, and a quoted name
+  // may hold any.
+  test('refuses a bidirectional control or U+FEFF in a name without quotes', () => {
+    const unsafe = (name: string, character: string) =>
+        `'sql' names '${name}', which holds ${character}, an invisible character kcmd does not take in a name; ` +
+        'write the name without it';
+    for (const [sql, isField, error] of [
+      // The rows of the cold review: a name ending in U+FEFF no longer loses it in advice, as it is refused.
+      ['RANK() OVER (PARTITION BY c_y\uFEFF)', true, unsafe('c_y<U+FEFF>', '<U+FEFF>')],
+      ['LAG(orders.x\uFEFF) OVER ()', false, unsafe('x<U+FEFF>', '<U+FEFF>')],
+      ['RANK() OVER (PARTITION BY orders.x\uFEFF)', false, unsafe('x<U+FEFF>', '<U+FEFF>')],
+      ['c_x\u202E + 1', true, unsafe('c_x<U+202E>', '<U+202E>')],
+      ['SUM(orders.amount\u202A)', false, unsafe('amount<U+202A>', '<U+202A>')],
+      ['c_x\u2066 + c_y\u2069', true, unsafe('c_x<U+2066>', '<U+2066>')],
+      ['SU\u2067M(c_x) OVER ()', true, unsafe('SU<U+2067>M', '<U+2067>')],
+    ] as Array<[string, boolean, string]>) {
+      expect([sql, validateOssieSql(sql, {isField})]).toEqual([sql, {error}]);
+    }
+    for (const sql of ['c_x\u200B + 1', 'c_x\u00AD + 1', '"c_y\uFEFF" + 1', '"c\u202Ex" + 1']) {
+      expect([sql, validateOssieSql(sql, {isField: true})]).toMatchObject([sql, {ok: true}]);
+    }
+    expect(() => loadModels(modelWith([{name: 'f', expression: {sql: 'c_x\u202E + 1'}}])))
+        .toThrow(`field 'orders.f': ${unsafe('c_x<U+202E>', '<U+202E>')}`);
+  });
+
   test('flag off: a 0.2.0 message shows a format character in a quoted name as before', () => {
     withOssie03('0', () => {
       const {models} = fromDocument({
@@ -785,15 +817,19 @@ describe('0.3.0 sql windows take what SQL:2003 and SQL:2011 give their function'
   const framed = (name: string, frame: string, advised: string) =>
       `'sql' calls ${name} with the window frame ${frame}, which ${name} does not take; write it without the ` +
       `frame, as ${advised}`;
+  const sortWords = (name: string) =>
+      `'sql' calls ${name} over a window with no ORDER BY, which ${name} needs; write one that sorts by a column ` +
+      'of its table';
   const windowRows: Array<[string, string]> = [
-    ['RANK() OVER (PARTITION BY a)', noOrder('RANK', 'RANK() OVER (PARTITION BY a ORDER BY a)')],
-    // The sort key the advice adds is the first name the text reads outside PARTITION BY, else the first in it.
-    ['dense_rank() OVER (PARTITION BY a, b)', noOrder('dense_rank', 'dense_rank() OVER (PARTITION BY a, b ORDER BY a)')],
-    ['NTILE(4) OVER (PARTITION BY a)', noOrder('NTILE', 'NTILE(4) OVER (PARTITION BY a ORDER BY a)')],
+    // The sort key the advice shows is the first name the call's own arguments read. A key of PARTITION BY is
+    // none, since every row of a partition is a peer by it, so a call with no such name gets advice in words.
+    ['RANK() OVER (PARTITION BY a)', sortWords('RANK')],
+    ['dense_rank() OVER (PARTITION BY a, b)', sortWords('dense_rank')],
+    ['NTILE(4) OVER (PARTITION BY a)', sortWords('NTILE')],
     ['LAG(x, 1) OVER (PARTITION BY a)', noOrder('LAG', 'LAG(x, 1) OVER (PARTITION BY a ORDER BY x)')],
     ['amount - LEAD(amount) OVER ()', noOrder('LEAD', 'LEAD(amount) OVER (ORDER BY amount)')],
     // A line comment before OVER or in PARTITION BY stays out of the advice, which would end inside it.
-    ['RANK() -- c\n OVER (PARTITION BY c_y)', noOrder('RANK', 'RANK() OVER (PARTITION BY c_y ORDER BY c_y)')],
+    ['LAG(x) -- c\n OVER (PARTITION BY c_y)', noOrder('LAG', 'LAG(x) OVER (PARTITION BY c_y ORDER BY x)')],
     ['LAG(x) OVER (PARTITION BY a -- c\n)', noOrder('LAG', 'LAG(x) OVER (PARTITION BY a ORDER BY x)')],
     ['ROW_NUMBER() -- c\n OVER (ROWS UNBOUNDED PRECEDING)',
      framed('ROW_NUMBER', 'ROWS UNBOUNDED PRECEDING', 'ROW_NUMBER() OVER ()')],
@@ -815,22 +851,34 @@ describe('0.3.0 sql windows take what SQL:2003 and SQL:2011 give their function'
     test(`refuses ${sql} and loads the advised form`, () => {
       expect(validateOssieSql(sql, {isField: true})).toEqual({error});
       const advised = error.split(/such as |, as /)[1];
-      expect(validateOssieSql(advised, {isField: true})).toMatchObject({ok: true});
+      if (advised) expect(validateOssieSql(advised, {isField: true})).toMatchObject({ok: true});
     });
   }
 
-  // In a metric, the sort key is an entity.field the text already reads, so the advised form loads there too.
-  test('advises a sort key a metric reads', () => {
+  // In a metric, the sort key is an entity.field the call's own arguments read, so the advised form loads there
+  // too. A name an aggregate aggregates (an engine that groups the rows refuses to sort them by it), a key of
+  // the window's PARTITION BY, and a name outside the call give advice in words instead.
+  test('advises a sort key from the call\'s own arguments, and words otherwise', () => {
     for (const [sql, advised] of [
-      ['RANK() OVER (PARTITION BY orders.id)', 'RANK() OVER (PARTITION BY orders.id ORDER BY orders.id)'],
-      ['LAG(SUM(orders.amount)) OVER ()', 'LAG(SUM(orders.amount)) OVER (ORDER BY orders.amount)'],
-      ['SUM(orders.amount) - LAG(SUM(orders.amount)) OVER (PARTITION BY orders.id)',
-       'LAG(SUM(orders.amount)) OVER (PARTITION BY orders.id ORDER BY orders.amount)'],
+      ['LAG(orders.amount) OVER (PARTITION BY orders.id)',
+       'LAG(orders.amount) OVER (PARTITION BY orders.id ORDER BY orders.amount)'],
+      ['orders.amount - LAG(orders.amount, 1) OVER ()', 'LAG(orders.amount, 1) OVER (ORDER BY orders.amount)'],
     ]) {
-      const name = sql.includes('RANK') ? 'RANK' : 'LAG';
-      expect(validateOssieSql(sql, {isField: false})).toEqual({error: noOrder(name, advised)});
+      expect(validateOssieSql(sql, {isField: false})).toEqual({error: noOrder('LAG', advised)});
       expect(validateOssieSql(advised, {isField: false})).toMatchObject({ok: true});
     }
+    for (const sql of [
+      'LAG(SUM(orders.amount)) OVER ()', 'LAG(SUM(orders.amount)) OVER (PARTITION BY orders.region)',
+      'LAG(orders.amount) OVER (PARTITION BY orders.amount)', 'LAG(orders.amount) OVER () + SUM(orders.amount)',
+    ]) {
+      expect([sql, validateOssieSql(sql, {isField: false})]).toEqual([sql, {
+        error: `'sql' calls LAG over a window with no ORDER BY, which LAG needs; write one that sorts by a field`,
+      }]);
+    }
+    expect(validateOssieSql('RANK() OVER (PARTITION BY orders.region) + 0 * orders.amount', {isField: false}))
+        .toEqual({
+          error: `'sql' calls RANK over a window with no ORDER BY, which RANK needs; write one that sorts by a field`,
+        });
   });
 
   // A text that reads no name has no sort key to show. The advice says what to sort by instead: a column of the
@@ -937,16 +985,16 @@ describe('0.3.0 sql windows take what SQL:2003 and SQL:2011 give their function'
     expect(() => loadModels(vanilla('{"entity": ""}'))).toThrow(`metric 'm': ${sortBy(RANK, 'a field')}`);
   });
 
-  // Names in any window frame are offsets, which advice writes as numbers, so none is a sort key.
-  test('takes no sort key from the frame of another window', () => {
+  // A name outside the call is no sort key, nor is one in a literal argument, which advice writes as 1.
+  test('takes no sort key from outside the call or from a literal argument', () => {
     expect(validateOssieSql('RANK() OVER () + COUNT(*) OVER (ROWS o_n PRECEDING)', {isField: false, anchor: 'orders'}))
         .toEqual({
           error: `'sql' calls RANK over a window with no ORDER BY, which RANK needs; write one that sorts by a field ` +
               `of 'orders'`,
         });
-    expect(validateOssieSql('RANK() OVER () + SUM(x) OVER (ROWS o_n PRECEDING)', {isField: true})).toEqual({
-      error: `'sql' calls RANK over a window with no ORDER BY, which RANK needs; write one, such as ` +
-          'RANK() OVER (ORDER BY x)',
+    expect(validateOssieSql('LAG(1, o_n) OVER ()', {isField: true})).toEqual({
+      error: `'sql' calls LAG over a window with no ORDER BY, which LAG needs; write one that sorts by a column of ` +
+          'its table, with the offset written as 1',
     });
   });
 
@@ -1071,16 +1119,19 @@ describe('0.3.0 sql frames are those SQL:2003 takes', () => {
     const NONE = 'no ORDER BY, which a RANGE frame with an offset needs';
     for (const [sql, error] of [
       ['SUM(x) OVER (RANGE 1 PRECEDING)', keys('SUM', 'RANGE 1 PRECEDING', NONE, 'SUM(x) OVER (ORDER BY x RANGE 1 PRECEDING)')],
+      // COUNT(*) reads no name of its own, so the advice says what to sort by, and the frame change, in words.
       ['COUNT(*) FILTER (WHERE y > 0) OVER (PARTITION BY p RANGE BETWEEN CURRENT ROW AND o_n PRECEDING)',
-       keys('COUNT', 'RANGE BETWEEN CURRENT ROW AND o_n PRECEDING', NONE,
-            'COUNT(*) FILTER (WHERE y > 0) OVER (PARTITION BY p ORDER BY y RANGE BETWEEN 1 PRECEDING AND CURRENT ROW)')],
+       `'sql' calls COUNT with the window frame RANGE BETWEEN CURRENT ROW AND o_n PRECEDING and ${NONE}; write ` +
+           'one that sorts by a column of its table, with the frame written as RANGE BETWEEN 1 PRECEDING AND ' +
+           'CURRENT ROW'],
       ['SUM(x) OVER (ORDER BY a DESC, b RANGE BETWEEN 1 PRECEDING AND 1 FOLLOWING)',
        keys('SUM', 'RANGE BETWEEN 1 PRECEDING AND 1 FOLLOWING',
             '2 ORDER BY keys, where a RANGE frame with an offset takes one',
             'SUM(x) OVER (ORDER BY a DESC RANGE BETWEEN 1 PRECEDING AND 1 FOLLOWING)')],
     ] as Array<[string, string]>) {
       expect(validateOssieSql(sql, {isField: true})).toEqual({error});
-      expect(validateOssieSql(error.split('such as ')[1], {isField: true})).toMatchObject({ok: true});
+      const advised = error.split('such as ')[1];
+      if (advised) expect(validateOssieSql(advised, {isField: true})).toMatchObject({ok: true});
     }
     for (const sql of [
       'SUM(x) OVER (RANGE BETWEEN UNBOUNDED PRECEDING AND UNBOUNDED FOLLOWING)',
@@ -1159,16 +1210,18 @@ describe('0.3.0 sql windows take what SQL:2011 gives DISTINCT, WITHIN GROUP and 
          'window function outside the aggregate, such as ROW_NUMBER() OVER (ORDER BY orders.d)'],
     // The window function's own problem comes first, so the advice that shows it loads.
     ['SUM(x) OVER (ORDER BY LAG(d) OVER () RANGE 1 PRECEDING)', true,
-     `'sql' calls LAG over a window with no ORDER BY, which LAG needs; write one, such as LAG(d) OVER (ORDER BY x)`],
+     `'sql' calls LAG over a window with no ORDER BY, which LAG needs; write one, such as LAG(d) OVER (ORDER BY d)`],
     // A window function inside the call with DISTINCT gives its own problem first, so the advice that shows it loads.
     ['COUNT(DISTINCT RANK() OVER ()) OVER (ORDER BY orders.d)', false,
-     `'sql' calls RANK over a window with no ORDER BY, which RANK needs; write one, such as ` +
-         'RANK() OVER (ORDER BY orders.d)'],
+     `'sql' calls RANK over a window with no ORDER BY, which RANK needs; write one that sorts by a field`],
   ];
   for (const [sql, isField, error] of rows) {
     test(`refuses ${sql} and loads the advised form`, () => {
       expect(validateOssieSql(sql, {isField})).toEqual({error});
-      expect(validateOssieSql(error.split(/such as |, as /)[1], {isField})).toMatchObject({ok: true});
+      const form = error.split(/such as |, as /)[1];
+      if (form !== undefined) {
+        expect(validateOssieSql(form, {isField})).toMatchObject({ok: true});
+      }
     });
   }
 
@@ -1275,8 +1328,7 @@ describe('0.3.0 sql aggregates hold no aggregate or window function', () => {
       error: inside('SUM', 'SUM', 'SUM(orders.amount)'),
     });
     expect(validateOssieSql('RANK() OVER () + SUM(SUM(orders.amount))', {isField: false})).toEqual({
-      error: `'sql' calls RANK over a window with no ORDER BY, which RANK needs; write one, such as ` +
-          'RANK() OVER (ORDER BY orders.amount)',
+      error: `'sql' calls RANK over a window with no ORDER BY, which RANK needs; write one that sorts by a field`,
     });
   });
 
@@ -1290,9 +1342,9 @@ describe('0.3.0 sql aggregates hold no aggregate or window function', () => {
   test('refuses on load, with its place in the model', () => {
     expect(() => loadModels(modelWith([], [{name: 'm', expression: {sql: 'SUM(SUM(orders.id))'}}])))
         .toThrow(`metric 'm': ${inside('SUM', 'SUM', 'SUM(orders.id)')}`);
-    expect(() => loadModels(modelWith([{name: 'r', expression: {sql: 'RANK() OVER (PARTITION BY o_a)'}}])))
-        .toThrow(`field 'orders.r': 'sql' calls RANK over a window with no ORDER BY, which RANK needs; write one, ` +
-                 'such as RANK() OVER (PARTITION BY o_a ORDER BY o_a)');
+    expect(() => loadModels(modelWith([{name: 'r', expression: {sql: 'LAG(o_x) OVER (PARTITION BY o_a)'}}])))
+        .toThrow(`field 'orders.r': 'sql' calls LAG over a window with no ORDER BY, which LAG needs; write one, ` +
+                 'such as LAG(o_x) OVER (PARTITION BY o_a ORDER BY o_x)');
   });
 
   test('refuses in a profile file and in a GOOGLE-block profile, with its place in the model', () => {
@@ -1340,6 +1392,7 @@ describe('0.3.0 sql aggregates hold no aggregate or window function', () => {
       ['SUM(o_x) OVER (PARTITION BY ROW_NUMBER() OVER (ORDER BY o_d))', true],
       ['PERCENTILE_CONT(0.5) WITHIN GROUP (ORDER BY SUM(orders.id)) OVER ()', false],
       ['RANK() OVER ()', false], ['COUNT(*) OVER (RANGE 1 PRECEDING)', true], ['COALESCE(o_x, "")', true],
+      ['o_x\u202E + 1', true],
     ];
     for (const [sql, isField] of rows) {
       const checked = validateOssieSql(sql, {isField});
@@ -1435,15 +1488,14 @@ describe('0.3.0 sql advice loads when a text has several problems', () => {
      `'sql' calls LAG with the offset -1, which is not an unsigned integer literal of scale 0; write one, such as ` +
          'LAG(c_x, 1) OVER (ORDER BY c_d)'],
     ['SUM(c_x) OVER (PARTITION BY LAG(RANK() OVER ()) OVER (ORDER BY c_d))', true,
-     `'sql' calls RANK over a window with no ORDER BY, which RANK needs; write one, such as ` +
-         'RANK() OVER (ORDER BY c_x)'],
+     `'sql' calls RANK over a window with no ORDER BY, which RANK needs; write one that sorts by a column of its ` +
+         'table'],
     // A name in a literal argument slot of any call with OVER is written as 1, so it is never the sort key.
     ['NTILE(n) OVER (PARTITION BY Customer.y)', false,
-     `'sql' calls NTILE over a window with no ORDER BY, which NTILE needs; write one, such as ` +
-         'NTILE(1) OVER (PARTITION BY Customer.y ORDER BY Customer.y)'],
+     `'sql' calls NTILE over a window with no ORDER BY, which NTILE needs; write one that sorts by a field, with ` +
+         'the number of tiles written as 1'],
     ['RANK() OVER () + NTILE(n) OVER (ORDER BY Customer.x)', false,
-     `'sql' calls RANK over a window with no ORDER BY, which RANK needs; write one, such as ` +
-         'RANK() OVER (ORDER BY Customer.x)'],
+     `'sql' calls RANK over a window with no ORDER BY, which RANK needs; write one that sorts by a field`],
     ['LAG(1, off, Customer.x) OVER ()', false,
      `'sql' calls LAG over a window with no ORDER BY, which LAG needs; write one, such as ` +
          'LAG(1, 1, Customer.x) OVER (ORDER BY Customer.x)'],
@@ -1454,7 +1506,8 @@ describe('0.3.0 sql advice loads when a text has several problems', () => {
   for (const [sql, isField, error] of rows) {
     test(`refuses ${sql} once, and the advised form loads`, () => {
       expect(validateOssieSql(sql, {isField})).toEqual({error});
-      expect(validateOssieSql(advisedForm(sql, error)!, {isField})).toMatchObject({ok: true});
+      const advised = advisedForm(sql, error);
+      if (advised) expect(validateOssieSql(advised, {isField})).toMatchObject({ok: true});
     });
   }
 
@@ -1492,8 +1545,60 @@ describe('0.3.0 sql advice loads when a text has several problems', () => {
       const checked = validateOssieSql(sql, {isField});
       const error = 'error' in checked ? checked.error : '';
       const advised = advisedForm(sql, error);
-      expect([sql, error.length > 0, advised && validateOssieSql(advised, {isField})])
-          .toMatchObject([sql, true, {ok: true}]);
+      expect([sql, error.length > 0, advised === undefined || 'ok' in validateOssieSql(advised, {isField})])
+          .toEqual([sql, true, true]);
+    }
+  });
+
+  // The fallback to words, for a fixed call that would not load, is reached by no known text (see the property
+  // test below), so its words are checked here on calls built for it: each names every change fixedCall makes.
+  test('the words fallback names every change the fixed call makes', () => {
+    const call = (sql: string) => {
+      const parsed = parseOssie(sql);
+      if (!('tree' in parsed)) throw new Error(sql);
+      const node = ossieNodes(parsed.tree).find(n => n.kind === 'functionCall' && n.over);
+      if (node?.kind !== 'functionCall') throw new Error(sql);
+      return {node, name: node.name.name.toUpperCase(), tree: parsed.tree};
+    };
+    for (const [sql, opts, changes] of [
+      ['LAG(c_x, -1) OVER (ROWS 1 FOLLOWING)', {isField: true},
+       ['ORDER BY c_x', 'the offset written as 1', 'no frame']],
+      ['COUNT(DISTINCT c_x) OVER (ORDER BY c_d ROWS o_n FOLLOWING)', {isField: true}, ['no ORDER BY', 'no frame']],
+      ['SUM(c_x) OVER (ORDER BY c_a, c_b RANGE BETWEEN 1 FOLLOWING AND 1 PRECEDING)', {isField: true},
+       ['only its first ORDER BY key', 'the frame written as RANGE BETWEEN 1 PRECEDING AND 1 FOLLOWING']],
+      // A frame the call takes none of is dropped, so its RANGE offset asks for no sort key.
+      ['ROW_NUMBER() OVER (RANGE 1 PRECEDING)', {isField: true}, ['no frame']],
+      ['RANK() OVER (PARTITION BY orders.region)', {isField: false, anchor: 'orders'},
+       [`ORDER BY a field of 'orders'`]],
+      ['NTH_VALUE(1, n) OVER (RANGE c_n PRECEDING)', {isField: true},
+       ['ORDER BY a column of its table', 'the row number written as 1', 'the frame written as RANGE 1 PRECEDING']],
+    ] as Array<[string, {isField: boolean; anchor?: string}, string[]]>) {
+      const {node, name, tree} = call(sql);
+      expect([sql, changesInWords(node, name, sql, tree, opts)]).toEqual([sql, changes]);
+    }
+  });
+
+  // A valid text pays nothing for advice: validateOssieSql builds no advice and checks no advised form for it, so
+  // it reads the text once, also when the text nests deep or runs wide. Before advice was built only on refusal,
+  // these texts were read 201, 101, 201, 61 and 2001 times. Each text is new, so no tree comes from the parser's
+  // cache.
+  test('a valid text pays nothing for advice, however deep or wide it is', () => {
+    const parses = spyOn(ossieParser, 'parseOssie');
+    try {
+      for (const sql of [
+        `SUM(${'ABS('.repeat(200)}c_x${')'.repeat(200)}) OVER ()`,
+        `SUM(CASE ${Array.from({length: 100}, (_, i) => `WHEN c_${i} > 0 THEN ABS(c_y${i})`).join(' ')} END) OVER ()`,
+        `RANK() OVER (ORDER BY ${'ABS('.repeat(200)}c_z${')'.repeat(200)})`,
+        `${'FIRST_VALUE('.repeat(60)}c_w${') OVER (ORDER BY c_d ROWS UNBOUNDED PRECEDING)'.repeat(60)}`,
+        Array.from({length: 2000}, (_, i) => `SUM(c_v${i % 7}) OVER (PARTITION BY c_p ORDER BY c_d ROWS 1 PRECEDING)`)
+            .join(' + '),
+      ]) {
+        parses.mockClear();
+        expect(validateOssieSql(sql, {isField: true})).toMatchObject({ok: true});
+        expect([sql.slice(0, 40), parses.mock.calls.length]).toEqual([sql.slice(0, 40), 1]);
+      }
+    } finally {
+      parses.mockRestore();
     }
   });
 

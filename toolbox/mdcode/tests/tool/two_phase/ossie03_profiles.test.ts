@@ -564,20 +564,25 @@ describe('0.3.0 deployment-scoped missing-text checks', () => {
        `field 'Customer.x': 'sql' casts to VARCHAR(0), whose length is 0; write a length of at least 1, such as ` +
            'VARCHAR(255)',
        'CAST(c_x AS VARCHAR(255))'],
+      // A partition key is no sort key, so the advice is in words, and the form written so pushes.
       [field, 'RANK() OVER (PARTITION BY c_y)',
-       `field 'Customer.x': 'sql' calls RANK over a window with no ORDER BY, which RANK needs; write one, such as ` +
-           'RANK() OVER (PARTITION BY c_y ORDER BY c_y)',
-       'RANK() OVER (PARTITION BY c_y ORDER BY c_y)'],
+       `field 'Customer.x': 'sql' calls RANK over a window with no ORDER BY, which RANK needs; write one that ` +
+           'sorts by a column of its table',
+       'RANK() OVER (PARTITION BY c_y ORDER BY c_x)'],
       // A line comment before OVER stays out of the advice.
       [field, 'ROW_NUMBER() -- c\n OVER (ROWS UNBOUNDED PRECEDING)',
        `field 'Customer.x': 'sql' calls ROW_NUMBER with the window frame ROWS UNBOUNDED PRECEDING, which ` +
            'ROW_NUMBER does not take; write it without the frame, as ROW_NUMBER() OVER ()',
        'ROW_NUMBER() OVER ()'],
-      // In a metric, the advised sort key is an entity.field the metric reads.
+      // In a metric, the advised sort key is an entity.field from the call's own arguments.
+      [metric, 'LAG(Customer.x) OVER (PARTITION BY Customer.key)',
+       `metric 'm': 'sql' calls LAG over a window with no ORDER BY, which LAG needs; write one, such as ` +
+           'LAG(Customer.x) OVER (PARTITION BY Customer.key ORDER BY Customer.x)',
+       'LAG(Customer.x) OVER (PARTITION BY Customer.key ORDER BY Customer.x)'],
       [metric, 'RANK() OVER (PARTITION BY Customer.x)',
-       `metric 'm': 'sql' calls RANK over a window with no ORDER BY, which RANK needs; write one, such as ` +
-           'RANK() OVER (PARTITION BY Customer.x ORDER BY Customer.x)',
-       'RANK() OVER (PARTITION BY Customer.x ORDER BY Customer.x)'],
+       `metric 'm': 'sql' calls RANK over a window with no ORDER BY, which RANK needs; write one that sorts by ` +
+           'a field',
+       'RANK() OVER (PARTITION BY Customer.x ORDER BY Customer.key)'],
       [metric, 'SUM(Customer.x) OVER (RANGE 1 PRECEDING)',
        `metric 'm': 'sql' calls SUM with the window frame RANGE 1 PRECEDING and no ORDER BY, which a RANGE frame ` +
            'with an offset needs; write one sort key, such as SUM(Customer.x) OVER (ORDER BY Customer.x RANGE 1 ' +
