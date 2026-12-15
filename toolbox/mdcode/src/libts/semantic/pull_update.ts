@@ -90,8 +90,7 @@ export function catalogForm(
  */
 export function updatedText(
     local: string, base: string, pulled: string, jsonLayout = true): string {
-  const {document, text} =
-      parseForUpdate(local, {semantic: true});
+  const {document, text} = parseForUpdate(local);
   // A plain copy, so that an alias and its anchor are two values.
   const value = plainCopy(documentValue(text, document));
   const links = linkNodes(value, document.contents);
@@ -99,7 +98,7 @@ export function updatedText(
   const made: Array<[number, number, string]> = [];
   const changed = updateText(
       text, document, merged(value, parse(base), parse(pulled), jsonLayout),
-      links, made, {semantic: true});
+      links, made);
   // A statement written where a comment comes to end it is double-quoted on
   // one line, since push refuses it plain.
   const edits = cutStatements(changed, text, made).map(({range, value}) =>

@@ -34,7 +34,7 @@ import * as yaml from 'yaml';
 import type {Aspect, Entry} from '../gcp/dataplex';
 import type {OverviewSidecar} from '../layouts/semantic-model';
 
-import {blockDataValue} from './block_data';
+import {blockDataProblem} from './block_data';
 import {Action, AiContext, Constraint, CustomExtension, DATA_TYPES, DataType, Entity, Field, FIELD_BINDING_KEYS, isOssie03Version, Metric, ProfileSpec, Relationship, SemanticModel} from './ir';
 import {isActionEntry, readAction} from './kc_actions';
 import {isConstraintEntry, readConstraint} from './kc_constraints';
@@ -516,10 +516,10 @@ function storedBlocks(
 // The mapping that `text`, the stored data of an extension block of a 0.3.0
 // model, holds as JSON text, or what keeps it from giving one: data that is
 // not JSON text of an object, or an object holding a value the load refuses,
-// such as a number kcmd reads with another value than its text. The text is
-// read as YAML (see jsonTextData) by the reader every 0.3.0 block goes
-// through (see block_data.ts). JSON text that YAML does not read as
-// JSON.parse does is not taken, since its numbers cannot be checked.
+// such as a number kcmd reads with another value than its text (see
+// block_data.ts). The numbers are checked against the text read as YAML
+// (see jsonTextData). JSON text that YAML does not read as JSON.parse does
+// is not taken, since its numbers cannot be checked.
 function storedBlockData(text: unknown):
     {data: Record<string, unknown>}|{problem: string} {
   let data: unknown;
@@ -529,34 +529,31 @@ function storedBlockData(text: unknown):
     // Not JSON, which is reported below.
   }
   if (!isRecord(data)) return {problem: 'is not JSON text of an object'};
-  const written = jsonTextData(text as string, data);
-  if (!written) return {problem: 'is JSON text whose numbers kcmd cannot check'};
-  const read = blockDataValue(
-      written.document, written.text, written.document.contents, [], true);
-  return 'value' in read ? {data: read.value as Record<string, unknown>} :
-                           {problem: read.problem};
+  const document = jsonTextData(text as string, data);
+  if (!document) {
+    return {problem: 'is JSON text whose numbers kcmd cannot check'};
+  }
+  const problem =
+      blockDataProblem(data, true, document, document.contents, true);
+  return problem ? {problem: problem.problem} : {data};
 }
 
 
 // `text`, JSON text that holds the data of an extension block, read as YAML
 // so its numbers can be checked against their text (see block_data.ts). JSON is
 // YAML, apart from a bare carriage return, which JSON reads as a space and
-// YAML does not; it is read as a line break, which keeps every offset, since
+// YAML does not; it is read as a line break, which changes no string, since
 // JSON allows no raw control character inside a string. A key set twice keeps
 // its last value, as JSON.parse keeps it. Undefined when YAML does not read
 // `text` as `parsed`, the value JSON.parse gives it. No such JSON text is
 // known: tabs, carriage returns, escapes, raw control characters, long keys
 // and repeated keys all read the same, so this is a guard.
-function jsonTextData(text: string, parsed: unknown):
-    {document: yaml.Document; text: string}|undefined {
-  const lines = text.replace(/\r/g, '\n');
-  const document =
-      yaml.parseDocument(lines, {...YAML_OPTIONS, uniqueKeys: false});
-  if (document.errors.length ||
-      !isDeepStrictEqual(document.toJS(), parsed)) {
-    return undefined;
-  }
-  return {document, text: lines};
+function jsonTextData(text: string, parsed: unknown): yaml.Document|undefined {
+  const document = yaml.parseDocument(
+      text.replace(/\r/g, '\n'), {...YAML_OPTIONS, uniqueKeys: false});
+  return document.errors.length || !isDeepStrictEqual(document.toJS(), parsed) ?
+      undefined :
+      document;
 }
 
 

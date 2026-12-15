@@ -1,97 +1,13 @@
 import * as yaml from 'yaml';
 
-import {ossie03Enabled} from './ir';
-
-// YAML 1.1's timestamp type (yaml.org/type/timestamp.html): the plain scalars
-// YAML 1.1 reads as a date or a timestamp. A date alone has a two-digit month
-// and day, as in 2001-12-14. With a time, the month, day and hour take one or
-// two digits and the minute and second take two. A fraction of any number of
-// digits, none included, may follow, and then a time zone, after spaces or
-// none, as in the type's example 2001-12-14 21:59:43.10 -5. The yaml
-// package's own test differs: it takes a one-digit month or day in a date
-// alone and a one-digit minute or second, as in 2024-1-1, needs a digit after
-// the point, and takes a zone hour up to 29 only.
-export const YAML11_TIMESTAMP = new RegExp(
-    '^(?:[0-9]{4}-[0-9]{2}-[0-9]{2}' +
-    '|[0-9]{4}-[0-9]{1,2}-[0-9]{1,2}' +
-    '(?:[Tt]|[ \\t]+)[0-9]{1,2}:[0-9]{2}:[0-9]{2}(?:\\.[0-9]*)?' +
-    '(?:[ \\t]*(?:Z|[-+][0-9]{1,2}(?::[0-9]{2})?))?)$');
-
-const TIMESTAMP_TAG = 'tag:yaml.org,2002:timestamp';
-
-// The tags of a schema the yaml package reads a document with. With the 0.3
-// flag on, the YAML 1.1 timestamp type reads a plain scalar as a date only
-// when YAML11_TIMESTAMP matches it too, so a document with a %YAML 1.1
-// directive reads 2024-1-1 as the string YAML 1.1 reads. A scalar only
-// YAML11_TIMESTAMP matches, such as 2024-01-01T10:00:00., stays a string, as
-// with the flag off. The reader of 0.3.0 extension block data refuses it with
-// or without the directive (see block_data.ts), and the document's own read
-// and that reader then agree on every scalar they accept. With the flag off,
-// the tags are the package's, as on main.
-function yaml11Timestamps(tags: yaml.Tags): yaml.Tags {
-  if (!ossie03Enabled()) return tags;
-  return tags.map(t => {
-    if (typeof t === 'string' || t.tag !== TIMESTAMP_TAG) return t;
-    // The package resolves the text with its own test, which matches it too.
-    const scalar = t as yaml.ScalarTag;
-    if (!scalar.test) return t;
-    const both = `(?=${YAML11_TIMESTAMP.source})${scalar.test.source}`;
-    return {...scalar, test: new RegExp(both)};
-  });
-}
-
 // How kcmd parses a model or profile document. `resolveKnownTags: false` keeps
 // YAML-only tags (`!!timestamp`, `!!binary`) as the text written instead of
 // turning them into Date or Uint8Array, and reads `!!set` as a mapping with
 // null values, so custom `ai_context` members with no JSON counterpart stay
-// text. `logLevel: 'error'` keeps unresolved-tag warnings off stderr.
-// `customTags` narrows the YAML 1.1 timestamp type with the 0.3 flag on (see
-// yaml11Timestamps). The loader, the profile reader and the layout all parse
-// with these, so a value means the same thing to each.
-export const YAML_OPTIONS = {
-  resolveKnownTags: false,
-  logLevel: 'error',
-  customTags: yaml11Timestamps,
-} as const;
-
-// YAML_OPTIONS as main has them, with no narrowing, for files that are not
-// semantic model or profile files, such as context-set files, which keep
-// main's reading and writing with the 0.3 flag on.
-export const BASE_YAML_OPTIONS = {resolveKnownTags: false, logLevel: 'error'} as const;
-
-// A string YAML11_TIMESTAMP matches, as a tag a writer's `compat` schema
-// holds (see yaml11Compat). Only its test is read.
-const YAML11_TIMESTAMP_COMPAT: yaml.ScalarTag = {
-  default: true,
-  tag: TIMESTAMP_TAG,
-  test: YAML11_TIMESTAMP,
-  resolve: (text: string) => text,
-};
-
-// The string `=`, which YAML 1.1's type repository reads as its value key,
-// as a tag a writer's `compat` schema holds. Only its test is read.
-const YAML11_VALUE_COMPAT: yaml.ScalarTag = {
-  default: true,
-  tag: 'tag:yaml.org,2002:value',
-  test: /^=$/,
-  resolve: (text: string) => text,
-};
-
-// The `compat` schema a writer quotes strings for: each string a YAML 1.1
-// reader would read as another type, such as `yes`, `2001-12-14` or `<<`, is
-// quoted. With the 0.3 flag on, so is each string YAML11_TIMESTAMP matches,
-// such as 2024-01-01T10:00:00., which the yaml package's own YAML 1.1 test
-// misses, and the string `=`, so kcmd reads its own 0.3.0 files back (see
-// block_data.ts) and so does a YAML 1.1 reader. With the flag off, it is the
-// package's 'yaml-1.1', as on main.
-export function yaml11Compat(): string|yaml.Tags {
-  return ossie03Enabled() ?
-      [
-        ...new yaml.Schema({schema: 'yaml-1.1'}).tags, YAML11_TIMESTAMP_COMPAT,
-        YAML11_VALUE_COMPAT,
-      ] :
-      'yaml-1.1';
-}
+// text. `logLevel: 'error'` keeps unresolved-tag warnings off stderr. The
+// loader, the profile reader and the layout all parse with these, so a value
+// means the same thing to each.
+export const YAML_OPTIONS = {resolveKnownTags: false, logLevel: 'error'} as const;
 
 // Parses `text` with YAML_OPTIONS and keeps what parses when the text has a
 // YAML error, such as a bad indent. A key set twice is not an error here, and
@@ -148,6 +64,14 @@ export function documentValue(
   return doc.toJS();
 }
 
+// Whether `err` is the yaml library's error for a value its schema has no tag
+// to write, such as the Date or the merge key a `%YAML 1.1` document's dates
+// and merges read as, which a YAML 1.2 rewrite meets.
+export function isUnwritableValueError(err: unknown): err is Error {
+  return err instanceof Error &&
+      err.message.startsWith('Tag not resolved for ');
+}
+
 // A pair of a mapping in a document, as documentPairs gives it: its key node,
 // its value node and the path of keys and list positions to its mapping.
 export interface DocumentPair {
@@ -185,9 +109,9 @@ export function resolved(doc: yaml.Document, n: unknown): unknown {
   return targets.get(n);
 }
 
-// Whether unresolved `key` is a merge key `<<` in `doc`, matching yaml v2's
-// addPairToJSMap (Symbol('<<') or YAML 1.1 plain scalar '<<' when merge is a
-// default tag, never an alias).
+// Whether unresolved `key` is a merge key `<<` in `doc`, as the yaml package's
+// addPairToJSMap knows one: a Symbol('<<') or a plain scalar '<<', when the
+// document's schema has the merge tag as a default tag, and never an alias.
 export function isMergeKey(doc: yaml.Document, key: unknown): boolean {
   if (!yaml.isScalar(key)) return false;
   const merges =
@@ -198,16 +122,17 @@ export function isMergeKey(doc: yaml.Document, key: unknown): boolean {
           'default' in t && Boolean(t.default));
 }
 
-// The key and value nodes of each pair of the mapping (or single-entry YAML
-// 1.1 `!!pairs` Pair) `n` in `doc`, as YAML 1.1 builds the mapping's value.
-// Its own pairs come first, in document order. Of two own pairs with one key,
-// as when an alias key repeats a key, the last one is kept, at the place of
-// the first. Then come the pairs of each mapping its merge key merges, in the
-// order they apply, each only when no earlier pair has its key. Keys compare
-// by value and type, so a merged `1` stays beside an own "1". The merge key is
-// known from its unresolved key node, whatever it merges, and is not a pair
-// itself. An alias, as a key or a value, reads as the node its anchor names
-// (see resolved). Empty when `n` is neither a mapping nor a Pair.
+// The key and value nodes of each pair of the mapping `n` in `doc`, or of the
+// one Pair `n`, as a `!!pairs` list holds, as the yaml package builds the
+// mapping's value. Its own pairs come first, in document order. Of two own
+// pairs with one key, as when an alias key repeats a key, the last one is
+// kept, at the place of the first. Then come the pairs of each mapping its
+// merge key merges, in the order they apply, each only when no earlier pair
+// has its key. Keys compare by value and type, so a merged `1` stays beside an
+// own "1". The merge key is known from its unresolved key node, whatever it
+// merges, and is not a pair itself. An alias, as a key or a value, reads as
+// the node its anchor names (see resolved). Empty when `n` is neither a
+// mapping nor a Pair.
 export function mappingPairs(doc: yaml.Document, n: unknown):
     Array<{key: unknown; value: unknown}> {
   n = resolved(doc, n);
@@ -247,9 +172,7 @@ export function mappingPairs(doc: yaml.Document, n: unknown):
 // mappingPairs gives a mapping's pairs, each before the pairs below it. A pair
 // a merge key merges sits on the path of the mapping that merges it. `doc`
 // must be one documentValue reads, so no alias is inside the value its anchor
-// names. Nothing in this file's own PR calls it: it is here for the walks of
-// b/591942221 and the PRs built on it, which read every pair of a 0.3.0
-// document.
+// names. It is for the checks that read every pair of a 0.3.0 document.
 export function* documentPairs(
     doc: yaml.Document, start: unknown = doc.contents):
     Generator<DocumentPair> {

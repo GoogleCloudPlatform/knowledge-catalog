@@ -5,55 +5,26 @@
 
 import * as yaml from 'yaml';
 
-import {ossie03Enabled} from './ir';
 import {isGoogleVendor, isRecord} from './loader';
-import {BASE_YAML_OPTIONS, yaml11Compat, YAML_OPTIONS} from './yaml_options';
-
-// How an update reads and writes YAML. A semantic model or profile file is read
-// with YAML_OPTIONS, and its changed parts quote, with the 0.3 flag on, each
-// string YAML 1.1's timestamp type matches and `=` (see yaml11Compat). Any
-// other file, such as a context-set file, is read and written as on main.
-interface Dialect {
-  options: typeof YAML_OPTIONS|typeof BASE_YAML_OPTIONS;
-  compat: string|yaml.Tags;
-}
-function dialect(semantic = false): Dialect {
-  return semantic ? {options: YAML_OPTIONS, compat: yaml11Compat()} :
-                    {options: BASE_YAML_OPTIONS, compat: 'yaml-1.1'};
-}
+import {YAML_OPTIONS} from './yaml_options';
 
 /**
  * Parses `text` for `updateText`. A JSON file, which is one flow mapping, is
- * first rewritten as block YAML, which the returned `text` holds. `raw` is the
- * parse of `text` itself when the text is not rewritten, and undefined when it
- * is, since the rewrite changes that parse. `semantic` marks a semantic model
- * or profile file, which kcmd's import and pull read (see dialect). With the
- * 0.3 flag on, its rewrite is written in the document's own YAML version, so
- * a `%YAML 1.1` document keeps its directive and each value its parse built,
- * such as a date or a merge key, can be written back. Every other file gets
- * main's YAML 1.2 rewrite.
+ * first rewritten as block YAML, which the returned `text` holds.
  */
-export function parseForUpdate(text: string, opts: {semantic?: boolean} = {}):
-    {document: yaml.Document.Parsed, text: string, raw?: yaml.Document.Parsed} {
-  const {options, compat} = dialect(opts.semantic);
+export function parseForUpdate(text: string):
+    {document: yaml.Document.Parsed, text: string} {
   const parse = (t: string) =>
-      yaml.parseDocument(t, {...options, keepSourceTokens: true});
+      yaml.parseDocument(t, {...YAML_OPTIONS, keepSourceTokens: true});
   const document = parse(text);
   const root = document.contents;
   if (document.errors.length > 0 || !yaml.isMap(root) || !root.flow) {
-    return {document, text, raw: document};
+    return {document, text};
   }
-  const version = opts.semantic && ossie03Enabled() &&
-          document.directives?.yaml?.version === '1.1' ?
-      '1.1' :
-      '1.2';
   // An empty list or mapping stays `[]` or `{}`. A blank line before a
   // collection's first item is dropped, since it would print as a line of
   // spaces or a `- ` alone on its line. A string a YAML 1.1 reader takes for
-  // another type, such as `yes`, is quoted, as in every changed part. YAML
-  // 1.1's schema writes the string << as its merge key, so in a YAML 1.1
-  // rewrite that string is written with its !!str tag, which keeps it a
-  // string.
+  // another type, such as `yes`, is quoted, as in every changed part.
   yaml.visit(document, {
     Collection: (_, n) => {
       n.flow = n.items.length === 0;
@@ -61,15 +32,9 @@ export function parseForUpdate(text: string, opts: {semantic?: boolean} = {}):
       const owner = yaml.isPair(first) ? first.key : first;
       if (yaml.isNode(owner)) owner.spaceBefore = false;
     },
-    Scalar: (_, n) => {
-      delete n.type;
-      if (version === '1.1' && n.value === '<<') {
-        n.tag = 'tag:yaml.org,2002:str';
-        n.type = yaml.Scalar.QUOTE_DOUBLE;
-      }
-    },
+    Scalar: (_, n) => void delete n.type,
   });
-  document.setSchema(version, {...options, compat});
+  document.setSchema('1.2', {...YAML_OPTIONS, compat: 'yaml-1.1'});
   const yamlText = document.toString({lineWidth: 0});
   return {document: parse(yamlText), text: yamlText};
 }
@@ -131,12 +96,10 @@ function aliasNodes(doc: yaml.Document):
 export function updateText(
     text: string, doc: yaml.Document, value: unknown,
     links: ReadonlyMap<object, yaml.Node>,
-    edits: Array<[number, number, string]> = [],
-    opts: {semantic?: boolean} = {}): string {
+    edits: Array<[number, number, string]> = []): string {
   const u: Update = {
     text,
     doc,
-    dialect: dialect(opts.semantic),
     links,
     ...pairsIndexed(doc),
     held: new Map(),
@@ -257,7 +220,7 @@ function misreadAliases(
   if (!kept.length) return [];
   // The node each alias of `out` names, by the offset of the alias.
   const outNamed = new Map(
-      [...aliasNodes(yaml.parseDocument(out, u.dialect.options))].map(
+      [...aliasNodes(yaml.parseDocument(out, YAML_OPTIONS))].map(
           ([alias, node]) => [alias.range![0], node]));
   // An alias whose anchor changed or went is already written out. So the node
   // each kept alias names keeps its text, and starts where its start in
@@ -289,8 +252,6 @@ export function movedOffset(
 interface Update {
   text: string;
   doc: yaml.Document;
-  /** How the run reads and writes YAML (see dialect). */
-  dialect: Dialect;
   links: ReadonlyMap<object, yaml.Node>;
   /** The pairs of `doc` by their value node, each with its mapping. */
   byValue: ReadonlyMap<unknown, ReadonlyArray<[yaml.Pair, unknown]>>;
@@ -754,7 +715,7 @@ function setScalar(
       readsInBlock(
           (u.directives ? `${u.directives}\n---\n` : '') +
               `${' '.repeat(slot.col)}_: ${tag[0].source} ${s}`,
-          value, u.dialect, CORE_TAGS.has(node.tag ?? ''));
+          value, CORE_TAGS.has(node.tag ?? ''));
   const {start, cuts} =
       propsOut(u.text, tag.length && !typed ? tag : [], from, slot);
   s = (start < from ? '' : lead) + s;
@@ -1002,10 +963,10 @@ function movedText(
   const moved = own ? ['', ...lines] :
                       [lines[0] && ' ' + lines[0], ...lines.slice(1)];
   const reads = col === undefined ?
-      moved.length === 1 && readsInFlow(moved[0].trim(), value, u.dialect) :
+      moved.length === 1 && readsInFlow(moved[0].trim(), value) :
       readsInBlock(
           [' '.repeat(col) + '_:' + moved[0], ...moved.slice(1)].join('\n'),
-          value, u.dialect);
+          value);
   if (!reads) return undefined;
   u.used.add(p);
   return moved;
@@ -1024,10 +985,10 @@ function flowValue(u: Update, key: string, value: unknown): string {
  * An empty text does not count, so that the key gets a value written after
  * its `:` instead of nothing.
  */
-function readsInFlow(text: string, value: unknown, d: Dialect): boolean {
+function readsInFlow(text: string, value: unknown): boolean {
   try {
     return text !== '' &&
-        canonical(yaml.parse(`{_: ${text}}`, d.options)) ===
+        canonical(yaml.parse(`{_: ${text}}`, YAML_OPTIONS)) ===
         canonical({_: value});
   } catch {
     return false;
@@ -1039,13 +1000,12 @@ function readsInFlow(text: string, value: unknown, d: Dialect): boolean {
  * An alias in it must have its anchor in it. With `clean`, a text the parser
  * warns about does not read as `value`.
  */
-function readsInBlock(
-    text: string, value: unknown, d: Dialect, clean = false): boolean {
+function readsInBlock(text: string, value: unknown, clean = false): boolean {
   try {
-    const read = yaml.parse(text, d.options);
+    const read = yaml.parse(text, YAML_OPTIONS);
     return isRecord(read) &&
         canonical(Object.values(read)[0]) === canonical(value) &&
-        !(clean && yaml.parseDocument(text, d.options).warnings.length);
+        !(clean && yaml.parseDocument(text, YAML_OPTIONS).warnings.length);
   } catch {
     return false;
   }
@@ -1284,8 +1244,8 @@ function scalarText(
       new yaml.Scalar(value),
       {type: lines || special ? 'QUOTE_DOUBLE' : type});
   const text = yaml.stringify(flow ? [node] : {_: node}, {
-    ...u.dialect.options,
-    compat: u.dialect.compat,
+    ...YAML_OPTIONS,
+    compat: 'yaml-1.1',
     indent: u.step,
     lineWidth: 0,
     doubleQuotedMinMultiLineLength: flow || oneLine ? Infinity : undefined,
@@ -1304,7 +1264,7 @@ function scalarText(
   // back as other text, as with a line of one space, so that text goes on one
   // line.
   if (!flow && !oneLine && /^_: "/.test(text) &&
-      text.trimEnd().includes('\n') && !readsInBlock(text, value, u.dialect)) {
+      text.trimEnd().includes('\n') && !readsInBlock(text, value)) {
     return scalarText(u, value, col, flow, 'QUOTE_DOUBLE', true);
   }
   // A block scalar's indentation indicator, which yaml writes as 2, is the

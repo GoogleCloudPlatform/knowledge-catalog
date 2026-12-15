@@ -12,7 +12,7 @@
 import * as yaml from 'yaml';
 import * as z from 'zod';
 
-import {BlockDataRead, blockData, blockDataKey, blockDataValue, dataPathText, described, problemText} from './block_data';
+import {blockDataProblem, described, problemText} from './block_data';
 import {deploymentTargetKey} from './deployment_target';
 import {Action, ActionParameter, AffectedConcept, AiContext, ALLOWED_DIALECTS, ALLOWED_DIALECTS_0_3, CONCEPT_OPERATIONS, Constraint, CONSTRAINT_SEVERITIES, CustomExtension, DATA_TYPES, DataType, DialectExpression, Entity, Executor, Field, Flavor, isFieldBound, isOssie03Version, Metric, normalizeDataType, OSSIE_0_3_VERSION, ossie03Enabled, OSSIE_SQL, ProfileSpec, Relationship, SemanticModel, SqlDialect, VIOLATION_EFFECTS,} from './ir';
 import {lowerAscii, NameKind, nameProblem, QuotedMatch} from './names';
@@ -759,9 +759,8 @@ const customExtensionSchema = z.object({
 
 // An extension block of a 0.3.0 model, listed under `nonportable_extensions`,
 // with a `vendor_name` that is not empty, as Apache Ossie's schema requires.
-// Its `data` is read from the YAML nodes before the schema runs (see
-// readBlocks and block_data.ts), which refuses data that is not a JSON
-// mapping, so the schema takes it as it is.
+// Its `data` is checked before the schema runs (see blockDataError), which
+// refuses data that is not a JSON mapping, so the schema takes it as it is.
 const nonportableExtensionSchema =
     z.object({
        vendor_name: z.string().min(1),
@@ -797,13 +796,6 @@ function extensionsKeysOf(version: FormatVersion) {
         custom_extensions: renamedExtensionsKey,
       } :
       {custom_extensions: z.array(customExtensionSchema).optional()};
-}
-
-// Whether `v` is a plain mapping, as JSON holds one, and not an object of
-// another kind such as a date or a set.
-function isPlainRecord(v: unknown): v is Record<string, unknown> {
-  return isRecord(v) &&
-      [Object.prototype, null].includes(Object.getPrototypeOf(v));
 }
 
 // The extension keys of the superset shapes below, for TYPE inference only:
@@ -1502,9 +1494,9 @@ function aiContextOrUndefined(ai: AiContextDoc|undefined): AiContext|undefined {
 
 // Keeps vendor extension blocks on the IR (`vendor_name` -> `vendorName`;
 // `data` a vendor-serialized string in a 0.2.0.dev0 model, or in a 0.3.0
-// model the JSON mapping read from its YAML nodes, see readBlocks). A 0.2.0
-// round trip keeps the text; a 0.3.0 round trip keeps every value, with
-// index-like keys first and -0 read back as 0 (see ir.ts).
+// model the JSON mapping blockDataError checks). A 0.2.0 round trip keeps the
+// text; a 0.3.0 round trip keeps every value, with index-like keys first and
+// -0 read back as 0 (see ir.ts).
 function toCustomExtensions(exts: CustomExtensionDoc[]|undefined):
     CustomExtension[]|undefined {
   if (!exts || !exts.length) return undefined;
@@ -1527,35 +1519,6 @@ function composeDescription(...parts: (string|undefined)[]): string|undefined {
 // The vendor tag for Google-specific extension blocks.
 export const GOOGLE_VENDOR = 'GOOGLE';
 
-// A copy of `v` for a 0.3.0 document that structuredClone cannot copy, because
-// YAML 1.1 parsed a value as a Symbol. Plain objects and arrays are copied, and
-// each own key, `__proto__` included, is kept through defineProperty. Any other
-// object, such as a Symbol's holder, is shared with `v`. The load refuses the
-// Symbol once the models are converted (see symbolValueProblem).
-function cloneWithSymbols(
-    v: unknown, seen = new Map<object, unknown>()): unknown {
-  if (typeof v !== 'object' || v === null) return v;
-  if (seen.has(v)) return seen.get(v);
-  if (Array.isArray(v)) {
-    const out: unknown[] = [];
-    seen.set(v, out);
-    for (const item of v) out.push(cloneWithSymbols(item, seen));
-    return out;
-  }
-  if (!isPlainRecord(v)) return v;
-  const out: Record<string, unknown> = Object.create(Object.getPrototypeOf(v));
-  seen.set(v, out);
-  for (const [k, val] of Object.entries(v)) {
-    Object.defineProperty(out, k, {
-      value: cloneWithSymbols(val, seen),
-      enumerable: true,
-      writable: true,
-      configurable: true,
-    });
-  }
-  return out;
-}
-
 // Rewrites the author-friendly sugar forms into the canonical wire shape the
 // schema validates, and rejects deprecated or flavor-mismatched model keys up
 // front with actionable messages: the removed `deployment_target:` key,
@@ -1566,13 +1529,7 @@ function cloneWithSymbols(
 function normalizeDocumentSugars(
     doc: unknown, version: FormatVersion): unknown {
   if (!doc || typeof doc !== 'object') return doc;
-  let cloned: any;
-  try {
-    cloned = structuredClone(doc);
-  } catch (err) {
-    if (!isOssie03Version(version)) throw err;
-    cloned = cloneWithSymbols(doc);
-  }
+  const cloned = structuredClone(doc) as any;
   if (isOssie03Version(version)) {
     if ('semantic_model' in cloned) {
       throw new SemanticModelError(
@@ -1849,12 +1806,12 @@ interface GoogleBlockValues {
 // already refuses to give a key twice. Each key is validated as the Google
 // flavor validates its native key, apart from `profiles`, whose entries are
 // read as profile files are. A block that is read is not kept, so an object
-// keeps its third-party blocks. A 0.3.0 block's data was read from its YAML
-// nodes before the conversion (see readBlocks), so it is JSON. Throws, naming
-// the object, on JSON text that is not a JSON object or that sets a key twice, a key the level does not take, `abstract` included, a key two
-// blocks both set, a value the Google flavor rejects, and a model's
-// `deploymentTargets`, which `deployments` replaces. `owner` is the object,
-// for rejectGoogleBlock.
+// keeps its third-party blocks. A 0.3.0 block's data was checked before the
+// schema ran (see blockDataError), so it is JSON. Throws, naming the object,
+// on JSON text that is not a JSON object or that sets a key twice, a key the
+// level does not take, `abstract` included, a key two blocks both set, a
+// value the Google flavor rejects, and a model's `deploymentTargets`, which
+// `deployments` replaces. `owner` is the object, for rejectGoogleBlock.
 function readGoogleBlocks(
     exts: CustomExtensionDoc[]|undefined, version: FormatVersion,
     level: BlockLevel, ctx: string, indices?: readonly number[],
@@ -2024,8 +1981,7 @@ function asList(v: unknown): unknown[] {
 // block that lists only them. 'none' means the block lists no profiles.
 // 'unread' means it has neither data nor profiles beside `vendor_name`, its
 // data is not of a form read, or its profiles have no JSON form, as with a
-// recursive alias. A 0.3.0 model's are read from the YAML nodes (see
-// nodeProfiles).
+// recursive alias. A 0.3.0 model's are read in blockProfilesOf.
 function listedProfiles(e: Record<string, unknown>):
     {data: CustomExtension['data']}|'none'|'unread' {
   if (e.data == null && e.profiles === undefined) return 'unread';
@@ -2059,14 +2015,16 @@ function listedProfiles(e: Record<string, unknown>):
  * A profile's field binding that is not blank needs the SQL parser, so call
  * `loadSqlEngine()` first. Without it, this throws the parser's plain Error.
  *
- * In a 0.3.0 document, a GOOGLE block's profiles are read only from data
- * written as a mapping, as the load reads them. In a 0.2.0.dev0 document, a
- * GOOGLE block whose shape the load rejects is read too, and the load reports
- * its shape. Its profiles may be in data written as a JSON string or as a
- * YAML mapping, or listed beside `vendor_name` with no data. Throws
- * SemanticModelError on profiles a load rejects, on data that sets `profiles`
- * twice or a key twice inside them, and on data that is not a JSON object in
- * a block whose shape the load accepts.
+ * In a 0.3.0 document, a GOOGLE block's profiles are read from the value the
+ * load reads, once the load's check of the block's data passes (see
+ * blockDataError). A block whose data that check refuses gives no profiles,
+ * and the load reports it. In a 0.2.0.dev0 document, a GOOGLE block whose
+ * shape the load rejects is read too, and the load reports its shape. Its
+ * profiles may be in data written as a JSON string or as a YAML mapping, or
+ * listed beside `vendor_name` with no data. Throws SemanticModelError on
+ * profiles a load rejects. In a 0.2.0.dev0 document it also throws on data
+ * that sets `profiles` twice or a key twice inside them, and on data that is
+ * not a JSON object in a block whose shape the load accepts.
  *
  * Text that is not valid YAML is read as far as it parses. A document whose
  * root keys are all strings, and that sets `version` once, to a string that
@@ -2097,7 +2055,7 @@ export function googleBlockProfiles(text: string): ProfileSpec[] {
   } catch (err: any) {
     return googleBlockProfilesPastYamlError(text, yamlErrorMessage(err, text));
   }
-  return blockProfilesOf(doc, {document: parsed, text});
+  return blockProfilesOf(doc, parsed);
 }
 
 // Whether the model in a document of version `version` keeps its profiles in
@@ -2109,12 +2067,12 @@ export function keepsBlockProfiles(version: unknown): version is FormatVersion {
 }
 
 // The profiles in the GOOGLE blocks of the model in the parsed document `doc`,
-// read as googleBlockProfiles reads text that parses. `source` is the YAML
-// document `doc` was parsed from and its text: a 0.3.0 model's profiles are
-// read from its nodes (see nodeProfiles). When `unreadable` is set, a GOOGLE
-// block whose profiles cannot be read throws it.
+// read as googleBlockProfiles reads text that parses. `document` is the YAML
+// document `doc` was parsed from, whose number texts the check of a 0.3.0
+// block's data reads. When `unreadable` is set, a GOOGLE block whose profiles
+// cannot be read throws it.
 function blockProfilesOf(
-    doc: unknown, source: {document: yaml.Document; text: string},
+    doc: unknown, document: yaml.Document,
     unreadable?: SemanticModelError): ProfileSpec[] {
   if (!isRecord(doc)) return [];
   const {version} = doc;
@@ -2130,7 +2088,6 @@ function blockProfilesOf(
   const indices: number[] = [];
   // The node of each block of a 0.3.0 model. The load rejects a block list
   // written as one mapping, and reports it. The mapping is read as one block.
-  const {document, text} = source;
   const list = root ?
       resolved(
           document,
@@ -2141,15 +2098,17 @@ function blockProfilesOf(
   asList(m[extensionsKey(version)]).forEach((e, i) => {
     if (!isRecord(e) || !isGoogleVendor(e.vendor_name)) return;
     if (root) {
-      const read = nodeProfiles(document, text, blockNodes[i]);
-      if (read === 'unread' && unreadable) throw unreadable;
-      if (typeof read === 'string') return;
-      if (!('value' in read)) {
-        throw new SemanticModelError(
-            `Semantic model load error: ${label}: 'data' of entry ${
-                i + 1} of 'nonportable_extensions' ${problemText(read)}`);
+      // A block whose data the load's check refuses (see blockDataError)
+      // gives no profiles, so the load reports it and stops only this model.
+      if (blockDataProblem(
+              e.data, Object.hasOwn(e, 'data'), document,
+              nodeAt(document, blockNodes[i], 'data'))) {
+        if (unreadable) throw unreadable;
+        return;
       }
-      blocks.push({vendor_name: GOOGLE_VENDOR, data: {profiles: read.value}});
+      const {profiles} = e.data as Record<string, unknown>;
+      if (profiles === undefined) return;
+      blocks.push({vendor_name: GOOGLE_VENDOR, data: {profiles}});
       indices.push(i);
       return;
     }
@@ -2178,41 +2137,14 @@ function blockProfilesOf(
       [];
 }
 
-// The profiles of the GOOGLE block `block`, a node of `document` parsed from
-// `text`, in a 0.3.0 model: the JSON value of its `profiles` (see
-// block_data.ts), or the first problem in it. Only `profiles` is read, as the
-// load would read it: a problem elsewhere in the block's data is the load's
-// to report. 'unread' means the block's data is not a mapping the load
-// accepts, which the load reports. 'none' means it holds no `profiles`, or
-// none under a key the load accepts.
-function nodeProfiles(document: yaml.Document, text: string, block: unknown):
-    BlockDataRead|'unread'|'none' {
-  const keys = stringKeyNodes(document, block);
-  const data = blockData(document, text, keys.has('data'), keys.get('data'));
-  if (!('value' in data) && data.shape) return 'unread';
-  const node = resolved(document, keys.get('data'));
-  let profiles: unknown;
-  let found = false;
-  for (const {key, value} of mappingPairs(document, node)) {
-    const read = blockDataKey(document, text, key);
-    if ('key' in read && read.key === 'profiles') {
-      profiles = value;
-      found = true;
-    }
-  }
-  return found ? blockDataValue(document, text, profiles, ['profiles']) :
-                 'none';
-}
-
 // The profiles the model in a vanilla document carries in its GOOGLE blocks,
 // when its text is not valid YAML. `parseError` is the error a load reports
 // for the text. A document whose version is read past the error as another
 // version gives none (see versionPastYamlError). Otherwise the profiles are
 // read as in text that parses, when that reading is unambiguous (see
 // blocksReadOneWay). When it is not, when a GOOGLE block cannot be read, or
-// when a load rejects its profiles, throws the load's error for the text. The
-// profiles are checked with the text they are read from, as in text that
-// parses, so an unquoted date in one is refused here too.
+// when a load rejects its profiles, throws the load's error for the text. A
+// 0.3.0 block's data is checked as in text that parses.
 function googleBlockProfilesPastYamlError(
     text: string, parseError: string): ProfileSpec[] {
   const yamlError = new SemanticModelError(
@@ -2238,7 +2170,7 @@ function googleBlockProfilesPastYamlError(
     throw yamlError;
   }
   try {
-    return blockProfilesOf(doc, {document: lenient, text}, yamlError);
+    return blockProfilesOf(doc, lenient, yamlError);
   } catch (err) {
     if (err instanceof SemanticModelError) throw yamlError;
     throw err;
@@ -2505,44 +2437,16 @@ export function loadModels(text: string, opts: LoadOptions = {}): LoadResult {
         `Semantic model load error: could not parse input: ${
             yamlErrorMessage(err, text)}`);
   }
-  return fromDocument(doc, opts, {document: parsed, text});
-}
-
-// Whether `doc`, the value of a document with its model at the root, lists
-// extension blocks on the model or on any of its entities, fields,
-// relationships or metrics. It reads the value, in which aliases and merge
-// keys are already applied, so it walks no YAML.
-function holdsBlocks(doc: Record<string, unknown>): boolean {
-  const list = (v: unknown): unknown[] => Array.isArray(v) ? v : [];
-  const entities = list(doc.datasets ?? doc.entities);
-  const fields = entities.flatMap(e => isRecord(e) ? list(e.fields) : []);
-  return [
-    doc, ...entities, ...fields, ...list(doc.relationships),
-    ...list(doc.metrics),
-  ].some(o => isRecord(o) && Object.hasOwn(o, 'nonportable_extensions'));
+  return fromDocument(doc, opts, parsed);
 }
 
 // The node of the value of the string key `key` in the mapping `n` of
 // `document`, as the document's value reads it (see mappingPairs). Undefined
 // when `n` is not a mapping or has no such key.
 function nodeAt(document: yaml.Document, n: unknown, key: string): unknown {
-  return stringKeyNodes(document, n).get(key);
-}
-
-// The node of the value of each string key of the mapping `n` of `document`,
-// as the document's value reads it (see mappingPairs), by key. Empty when `n`
-// is not a mapping. A caller that reads many keys of one mapping reads this
-// once, since mappingPairs reads every pair of the mapping each time.
-function stringKeyNodes(
-    document: yaml.Document, n: unknown): Map<string, unknown> {
-  const nodes = new Map<string, unknown>();
-  for (const {key, value} of mappingPairs(document, n)) {
-    if (yaml.isScalar(key) && typeof key.value === 'string' &&
-        !nodes.has(key.value)) {
-      nodes.set(key.value, value);
-    }
-  }
-  return nodes;
+  return mappingPairs(document, n)
+      .find(p => yaml.isScalar(p.key) && p.key.value === key)
+      ?.value;
 }
 
 // The items of the list `n` of `document`, each read through an alias (see
@@ -2552,166 +2456,98 @@ function nodeItems(document: yaml.Document, n: unknown): unknown[] {
   return yaml.isSeq(n) ? n.items.map(item => resolved(document, item)) : [];
 }
 
-// An object that lists extension blocks, as blockOwners gives it.
-interface BlockOwner {
+// The node at `path`, keys and list positions, in `document`, as the
+// document's value reads it (see nodeAt). Undefined when there is none.
+function nodeAtPath(
+    document: yaml.Document, path: readonly PropertyKey[]): unknown {
+  return path.reduce<unknown>((n, seg) => {
+    if (typeof seg !== 'number') return nodeAt(document, n, String(seg));
+    const list = resolved(document, n);
+    return yaml.isSeq(list) ? list.items[seg] : undefined;
+  }, resolved(document, document.contents));
+}
+
+// An extension block of a 0.3.0 model, as extensionBlocks gives it: what a
+// message calls its owner, its 0-based entry in the owner's list, the block,
+// and the path of its `data` in the document's value.
+export interface ExtensionBlock {
   label: string;
-  node: unknown;
-  place: Array<string|number>;
+  index: number;
+  block: Record<string, unknown>;
+  path: PropertyKey[];
 }
 
-// The objects that list extension blocks in the model at the root of the
-// 0.3.0 document `document`: the model, each entity and each of its fields,
-// each relationship and each metric, in that order. Each comes with its node,
-// what a message calls it (`word` is what a message calls an entity), and its
-// place in the model as the schema reads it, where the entities are under
-// `datasets`.
-function blockOwners(document: yaml.Document, word: string): BlockOwner[] {
-  const name = (n: unknown) => {
-    const v = nodeAt(document, n, 'name');
-    return yaml.isScalar(v) ? String(v.value) : '';
-  };
-  const model = resolved(document, document.contents);
-  const owners: BlockOwner[] =
-      [{label: `model '${name(model)}'`, node: model, place: []}];
-  const datasets = nodeAt(document, model, 'datasets') ??
-      nodeAt(document, model, 'entities');
-  for (const [i, ds] of nodeItems(document, datasets).entries()) {
-    const dsName = name(ds);
-    owners.push(
-        {label: `${word} '${dsName}'`, node: ds, place: ['datasets', i]});
-    for (const [j, f] of nodeItems(document, nodeAt(document, ds, 'fields'))
-             .entries()) {
-      owners.push({
-        label: `field '${dsName}.${name(f)}'`,
-        node: f,
-        place: ['datasets', i, 'fields', j],
-      });
+/**
+ * The extension blocks of the 0.3.0 model `doc`, the value of a document with
+ * its model at the root: the model's, then each entity's and each of its
+ * fields', then each relationship's, then each metric's, each in list order.
+ * A list or a block that is not of its type is the schema's to report and is
+ * left out. `word` is what a message calls an entity.
+ */
+export function extensionBlocks(doc: unknown, word: string): ExtensionBlock[] {
+  if (!isRecord(doc)) return [];
+  // The mappings in the list `v`, each with its position.
+  const records = (v: unknown) => (Array.isArray(v) ? [...v.entries()] : [])
+      .filter((e): e is [number, Record<string, unknown>] => isRecord(e[1]));
+  const name = (o: Record<string, unknown>) => String(o.name ?? '');
+  const owners: Array<[string, Record<string, unknown>, PropertyKey[]]> =
+      [[`model '${name(doc)}'`, doc, []]];
+  const entities = Array.isArray(doc.datasets) ? 'datasets' : 'entities';
+  for (const [i, ds] of records(doc[entities])) {
+    owners.push([`${word} '${name(ds)}'`, ds, [entities, i]]);
+    for (const [j, f] of records(ds.fields)) {
+      owners.push([
+        `field '${name(ds)}.${name(f)}'`, f, [entities, i, 'fields', j],
+      ]);
     }
   }
-  for (const [list, noun] of [['relationships', 'relationship'],
-                              ['metrics', 'metric']]) {
-    for (const [i, n] of nodeItems(document, nodeAt(document, model, list))
-             .entries()) {
-      owners.push({label: `${noun} '${name(n)}'`, node: n, place: [list, i]});
+  for (const [key, noun] of [['relationships', 'relationship'],
+                             ['metrics', 'metric']]) {
+    for (const [i, o] of records(doc[key])) {
+      owners.push([`${noun} '${name(o)}'`, o, [key, i]]);
     }
   }
-  return owners;
-}
-
-// The data of each extension block of the 0.3.0 model at the root of
-// `document`, parsed from `text`, as block_data.ts reads it: in owner order
-// (see blockOwners) and, on each owner, in list order. Each comes with its
-// owner, its 0-based entry and the JSON mapping of its data or the first
-// problem with it. A list item that is not a mapping is the schema's to
-// report and is left out. `word` is what a message calls an entity.
-function readBlocks(document: yaml.Document, text: string, word: string):
-    Array<BlockOwner&{index: number; read: BlockDataRead}> {
-  const blocks: Array<BlockOwner&{index: number; read: BlockDataRead}> = [];
-  for (const owner of blockOwners(document, word)) {
-    const list = nodeAt(document, owner.node, 'nonportable_extensions');
-    for (const [index, block] of nodeItems(document, list).entries()) {
-      if (!yaml.isMap(block)) continue;
-      const keys = stringKeyNodes(document, block);
+  const blocks: ExtensionBlock[] = [];
+  for (const [label, owner, at] of owners) {
+    for (const [index, block] of records(owner.nonportable_extensions)) {
       blocks.push({
-        ...owner,
+        label,
         index,
-        read: blockData(document, text, keys.has('data'), keys.get('data')),
+        block,
+        path: [...at, 'nonportable_extensions', index, 'data'],
       });
     }
   }
   return blocks;
 }
 
-// The message for the first problem `blocks` (see readBlocks) hold, or
-// undefined when they hold none.
-function blockProblem(
-    blocks: ReturnType<typeof readBlocks>): string|undefined {
-  for (const {label, index, read} of blocks) {
-    if (!('value' in read)) {
+/**
+ * The load's message for the first extension block of the 0.3.0 model `doc`,
+ * the value of a document with its model at the root, whose data
+ * block_data.ts refuses, or undefined when there is none. `document` is the
+ * YAML document `doc` was read from, whose number texts the check reads. A
+ * model that holds blocks needs it: leaving it out is a programming error,
+ * which throws a plain Error. `word` is what a message calls an entity.
+ * Import checks the file as written with it, before it rewrites the file
+ * (see rawBlockDataError in import_model.ts).
+ */
+export function blockDataError(
+    doc: unknown, word: string, document?: yaml.Document): string|undefined {
+  for (const {label, index, block, path} of extensionBlocks(doc, word)) {
+    if (!document) {
+      throw new Error(
+          'fromDocument needs the YAML source of a 0.3.0 model that holds ' +
+          'extension blocks');
+    }
+    const problem = blockDataProblem(
+        block.data, Object.hasOwn(block, 'data'), document,
+        nodeAtPath(document, path));
+    if (problem) {
       return `Semantic model load error: ${label}: 'data' of entry ${
-          index + 1} of 'nonportable_extensions' ${problemText(read)}`;
+          index + 1} of 'nonportable_extensions' ${problemText(problem)}`;
     }
   }
   return undefined;
-}
-
-/**
- * The load's message for the first extension block of the 0.3.0 model in
- * `document`, parsed from `text`, whose data block_data.ts refuses, or
- * undefined when there is none or the document holds no 0.3.0 model. Import
- * reads block data with it from the file as written, before it rewrites the
- * file (see rawBlockDataError in import_model.ts).
- */
-export function blockDataError(
-    document: yaml.Document, text: string): string|undefined {
-  const version =
-      nodeAt(document, resolved(document, document.contents), 'version');
-  if (!yaml.isScalar(version) || typeof version.value !== 'string' ||
-      !isOssie03Version(version.value)) {
-    return undefined;
-  }
-  return blockProblem(readBlocks(
-      document, text, entityWord(version.value as FormatVersion)));
-}
-
-// The first value in `doc`, the document of a 0.3.0 model, that YAML 1.1 read
-// as a Symbol, such as a custom ai_context member tagged `!!merge`, as a
-// problem naming its object. Undefined when there is none. Such a value has no
-// JSON form, so the model could not be written or pushed. `word` is what the
-// message calls an entity. A value under an object's `ai_context` is named as
-// a member of it, and any other by its path under its object, as
-// dataPathText writes it.
-function symbolValueProblem(doc: unknown, word: string): string|undefined {
-  // The keys and list positions from `v` to the first Symbol under it.
-  const seen = new Set<object>();
-  const find = (v: unknown, path: PropertyKey[]): PropertyKey[]|undefined => {
-    if (typeof v === 'symbol') return path;
-    if (typeof v !== 'object' || v === null || seen.has(v)) return undefined;
-    seen.add(v);
-    // A YAML 1.1 ordered mapping reads as a Map and a set as a Set, whose keys
-    // (a Set's members) may hold a Symbol too. Such a key is named by the path
-    // of its Map or Set.
-    if (v instanceof Map || v instanceof Set) {
-      for (const key of v.keys()) {
-        if (find(key, path)) return path;
-      }
-    }
-    const entries = Array.isArray(v) ? [...v.entries()] :
-        v instanceof Map ? [...v.entries()].map(([k, x]) => [String(k), x]) :
-        v instanceof Set ? [] :
-                           Object.entries(v);
-    for (const [k, x] of entries) {
-      const found = find(x, [...path, k]);
-      if (found) return found;
-    }
-    return undefined;
-  };
-  const path = find(doc, []);
-  if (!path) return undefined;
-  // The name of the object at `keys` in `doc`.
-  const name = (keys: PropertyKey[]) =>
-      String(keys.reduce<any>((o, k) => o?.[k as any], doc)?.name ?? '');
-  const [list, i, sub, j] = path;
-  let owner = `model '${name([])}'`;
-  let rest = path;
-  if ((list === 'datasets' || list === 'entities') && typeof i === 'number') {
-    [owner, rest] = sub === 'fields' && typeof j === 'number' ?
-        [`field '${name([list, i])}.${name([list, i, sub, j])}'`,
-         path.slice(4)] :
-        [`${word} '${name([list, i])}'`, path.slice(2)];
-  } else if (
-      ['relationships', 'metrics', 'actions', 'constraints'].includes(
-          String(list)) &&
-      typeof i === 'number') {
-    // The noun is the list's name less its final s.
-    [owner, rest] =
-        [`${String(list).slice(0, -1)} '${name([list, i])}'`, path.slice(2)];
-  }
-  const where = rest[0] === 'ai_context' && rest.length > 1 ?
-      `ai_context member '${dataPathText(rest.slice(1))}'` :
-      `'${dataPathText(rest)}'`;
-  return `${owner}: ${where} holds a YAML 1.1 value with no JSON form; ` +
-      `write it as a plain value.`;
 }
 
 /**
@@ -2719,14 +2555,12 @@ function symbolValueProblem(doc: unknown, word: string): string|undefined {
  * on a structurally invalid document; softer, lossy conversions are reported in
  * `warnings` rather than thrown.
  *
- * `source` is the YAML document `doc` was parsed from and its text. A 0.3.0
- * model's extension block data is read from those nodes (see readBlocks and
- * block_data.ts), so a 0.3.0 document that holds blocks needs it: leaving it
- * out is a programming error, which throws a plain Error.
+ * `document` is the YAML document `doc` was parsed from, whose number texts
+ * the check of a 0.3.0 model's block data reads (see blockDataError).
  */
 export function fromDocument(
     doc: unknown, opts: LoadOptions = {},
-    source?: {document: yaml.Document; text: string}): LoadResult {
+    document?: yaml.Document): LoadResult {
   // With the 0.3 flag off, only `kcmd import` reads a model at the document
   // root, so the load error says to run it on a file rootModelVersion finds,
   // which import converts.
@@ -2740,30 +2574,16 @@ export function fromDocument(
   }
 
   const ossie03 = isOssie03Version(version);
-  // A 0.3.0 model's block data, read from its YAML nodes before anything
-  // copies or converts it. Each accepted mapping takes the place of the
-  // value the document's read gave, so the schema and the conversion see
-  // JSON data only. A problem is reported once the schema accepts the rest of
-  // the document.
-  let blocks: ReturnType<typeof readBlocks> = [];
-  if (ossie03 && isRecord(doc) && holdsBlocks(doc)) {
-    if (!source) {
-      throw new Error(
-          'fromDocument needs the YAML source of a 0.3.0 model that holds ' +
-          'extension blocks');
-    }
-    blocks = readBlocks(
-        source.document, source.text, entityWord(opts.messageFlavor ?? version));
+  // A 0.3.0 model's block data is checked before normalizeDocumentSugars
+  // copies the document, since the copy cannot hold some values that are not
+  // JSON values, such as the Symbol a merge key read as a value gives. So a
+  // block problem comes before a schema problem (kcmd design, 2026-12-15).
+  if (ossie03) {
+    const blockError = blockDataError(
+        doc, entityWord(opts.messageFlavor ?? version), document);
+    if (blockError) throw new SemanticModelError(blockError);
   }
   const normalized = normalizeDocumentSugars(doc, version);
-  for (const {place, index, read} of blocks) {
-    if (!('value' in read)) continue;
-    const owner = place.reduce<any>((o, k) => o?.[k], normalized);
-    const list = isRecord(owner) ? owner.nonportable_extensions : undefined;
-    if (Array.isArray(list) && isRecord(list[index])) {
-      list[index].data = read.value;
-    }
-  }
   const schema = makeDocumentSchema(opts.bindingOptional ?? false, version);
   const result = schema.safeParse(normalized);
   if (!result.success) {
@@ -2774,25 +2594,12 @@ export function fromDocument(
         })}${advice ? `\n${advice}` : ''}`);
   }
 
-  // Block data comes after the rest of the schema and before the
-  // conversion, so a GOOGLE block's advice is only ever given for JSON data.
-  const blockError = blockProblem(blocks);
-  if (blockError) throw new SemanticModelError(blockError);
-
   const warnings: string[] = [];
   const rawModels = ossie03 ? [result.data as ModelDoc] :
                               (result.data as DocumentDoc).semantic_model;
-  const models = rawModels.map(m => convertModel(m, version, opts, warnings));
-  // Checked once the models are converted, so a value of a key with a schema
-  // gets its own message first. A 0.2.0.dev0 load refuses such a value
-  // earlier, when normalizeDocumentSugars copies the document.
-  if (ossie03) {
-    const problem =
-        symbolValueProblem(doc, entityWord(opts.messageFlavor ?? version));
-    if (problem) {
-      throw new SemanticModelError(`Semantic model load error: ${problem}`);
-    }
-  }
+
+  const models = rawModels.map(
+      m => convertModel(m, version, opts, warnings));
   return {models, warnings: [...new Set(warnings)]};
 }
 

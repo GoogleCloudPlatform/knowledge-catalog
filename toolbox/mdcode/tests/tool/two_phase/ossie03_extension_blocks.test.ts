@@ -57,60 +57,45 @@ const LOAD = (problem: string) =>
         `error: ${problem}`);
 const BLOCK = 'GOOGLE nonportable_extensions block';
 
-scenarios('0.3.0 YAML 1.1 value with no JSON form', [{
-  name: 'a !!merge value in a custom ai_context member stops push before it writes',
-  noModel: true,
-  files: {
-    'commerce.yaml': `%YAML 1.1\n---\n${
-        model({model: {ai_context: {instructions: 'x', custom: {s: 'MERGE', t: 'kept'}}}})
-            .replace('MERGE', '!!merge "<<"')}`,
-  },
-  code: 1,
-  errors: [LOAD("model 'commerce': ai_context member 'custom.s' holds a YAML 1.1 value with no " +
-                'JSON form; write it as a plain value.')],
-  nothingWritten: true,
-}]);
-
-scenarios('0.3.0 date in block data', [{
-  name: 'an unquoted date with no %YAML 1.1 directive stops push before it writes',
-  noModel: true,
-  files: {
-    'commerce.yaml':
-        model({model: {nonportable_extensions: [{vendor_name: 'DBT', data: {d: 'DATE'}}]}})
-            .replace('DATE', '2024-01-01'),
-  },
-  code: 1,
-  errors: [LOAD("model 'commerce': 'data' of entry 1 of 'nonportable_extensions' holds a date at " +
-                "'d', which JSON cannot hold; quote it with no tag to keep it as text.")],
-  nothingWritten: true,
-}]);
-
-// Block data is read from its YAML nodes by one reader, with and without a
-// %YAML 1.1 directive, before any GOOGLE-block advice (see block_data.ts).
-scenarios('0.3.0 block data read from its nodes', [
+// A 0.3.0 model's block data is the value the YAML library reads for it, and
+// the load checks it before any GOOGLE-block advice (see block_data.ts).
+scenarios('0.3.0 block data the load refuses', [
   {
-    name: 'a local tag in block data stops push before it writes',
+    name: 'a %YAML 1.1 date stops push before it writes',
     noModel: true,
     files: {
-      'commerce.yaml':
-          model({model: {nonportable_extensions: [{vendor_name: 'DBT', data: {s: 'TAGGED'}}]}})
-              .replace('TAGGED', '!foo bar'),
+      'commerce.yaml': `%YAML 1.1\n---\n${
+          model({model: {nonportable_extensions: [{vendor_name: 'DBT', data: {d: 'DATE'}}]}})
+              .replace('DATE', '2024-01-01')}`,
     },
     code: 1,
-    errors: [LOAD("model 'commerce': 'data' of entry 1 of 'nonportable_extensions' holds a value " +
-                  "tagged !foo at 's', which JSON cannot hold; quote it with no tag to keep it as " +
-                  'text.')],
+    errors: [LOAD("model 'commerce': 'data' of entry 1 of 'nonportable_extensions' holds a date at " +
+                  "'d', which JSON cannot hold; quote it with no tag to keep it as text.")],
     nothingWritten: true,
-    report: {code: 1, rejects: {'': [LOAD("model 'commerce': 'data' of entry 1 of " +
-        "'nonportable_extensions' holds a value tagged !foo at 's', which JSON cannot hold; quote " +
-        'it with no tag to keep it as text.').slice(7)]}},
   },
-  ...[false, true].map(v11 => ({
-    name: `a !!set as a Google-flavor GOOGLE block's data${v11 ? ' with %YAML 1.1' : ''} is ` +
-        'refused before any advice',
+  {
+    // The load checks block data before it copies the document, which
+    // cannot copy a merge key read as a value, so push stops on its message.
+    name: 'a %YAML 1.1 merge key read as a value stops push and kcmd profiles with its message',
     noModel: true,
     files: {
-      'commerce.yaml': `${v11 ? '%YAML 1.1\n---\n' : ''}${
+      'commerce.yaml': `%YAML 1.1\n---\n${
+          model({model: {nonportable_extensions: [{vendor_name: 'DBT', data: {s: 'MERGE'}}]}})
+              .replace('MERGE', '!!merge "<<"')}`,
+    },
+    code: 1,
+    errors: [LOAD("model 'commerce': 'data' of entry 1 of 'nonportable_extensions' holds a merge " +
+                  "key at 's', which JSON cannot hold; quote it with no tag to keep it as text.")],
+    nothingWritten: true,
+    report: {code: 1, rejects: {'': [LOAD("model 'commerce': 'data' of entry 1 of " +
+        "'nonportable_extensions' holds a merge key at 's', which JSON cannot hold; quote it with " +
+        'no tag to keep it as text.').slice(7)]}},
+  },
+  {
+    name: "a %YAML 1.1 !!set as a Google-flavor GOOGLE block's data is refused before any advice",
+    noModel: true,
+    files: {
+      'commerce.yaml': `%YAML 1.1\n---\n${
           model({model: {nonportable_extensions: [{vendor_name: 'GOOGLE', data: 'SET'}]}}, GOOGLE)
               .replace('SET', '!!set {deployments: null}')}`,
     },
@@ -118,7 +103,7 @@ scenarios('0.3.0 block data read from its nodes', [
     errors: [LOAD("model 'commerce': 'data' of entry 1 of 'nonportable_extensions' is a set; it " +
                   'takes a mapping')],
     nothingWritten: true,
-  })),
+  },
   {
     name: 'a %YAML 1.1 flow-root file merging block data from ai_context passes',
     noModel: true,
@@ -132,6 +117,25 @@ scenarios('0.3.0 block data read from its nodes', [
     flags: {validateOnly: true},
     code: 0,
     check: r => expect(r.published.customExtensions).toEqual([{vendorName: 'DBT', data: {k: 1, z: 2}}]),
+  },
+  {
+    // A GOOGLE block whose data the load refuses gives kcmd profiles no
+    // profiles, so the report goes on to the next model.
+    name: "a refused vanilla GOOGLE block stops only its own model's profile report",
+    noModel: true,
+    files: {
+      'bad.yaml': `%YAML 1.1\n---\n${
+          model({model: {nonportable_extensions: google({profiles: [{name: 'prod', x: 'DATE'}]})}})
+              .replace('name: commerce', 'name: bad').replace('DATE', '2024-01-01')}`,
+      'good.yaml': model({model: {nonportable_extensions: google({profiles: [{name: 'prod'}]})}})
+                       .replace('name: commerce', 'name: good'),
+    },
+    code: 1,
+    report: {code: 1, check: lines => {
+      expect(lines).toContain("Model 'good' (commerce_eg):");
+      expect(lines.slice(lines.indexOf("Model 'good' (commerce_eg):")))
+          .toContainEqual(expect.stringMatching(/^  profile 'prod'/));
+    }},
   },
 ]);
 

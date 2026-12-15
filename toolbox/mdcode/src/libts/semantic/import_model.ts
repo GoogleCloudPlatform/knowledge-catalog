@@ -20,7 +20,7 @@ import {columnReferences, columnsForSource, entitiesReached, entryQuotedMatch, i
 import {loadSqlEngine, soleColumn} from './sql_parser';
 import {hasDoubleQuotedColumn, transpileModel} from './transpile';
 import {localChecks, pruningLines, withProfileFiles, yamlChangedStatementErrors} from './validate';
-import {documentValue, yaml11Compat, YAML_OPTIONS, yamlErrorMessage} from './yaml_options';
+import {documentValue, isUnwritableValueError, YAML_OPTIONS, yamlErrorMessage} from './yaml_options';
 import {linkNodes, movedItems, nodeJson, parseForUpdate, spliced, updateText, wrappedRoot} from './yaml_update';
 
 /** Options controlling how a semantic model YAML document is imported. */
@@ -580,7 +580,7 @@ function rootModelText(text: string, document: yaml.Document.Parsed): {
   }
   // A text whose alias no longer finds its anchor does not read back.
   const edited = (t: string, value: unknown) => {
-    const d = parseForUpdate(t, {semantic: true}).document;
+    const d = parseForUpdate(t).document;
     try {
       return !d.errors.length && isDeepStrictEqual(d.toJS(), value) ?
           {text: t, document: d} :
@@ -1251,19 +1251,32 @@ function adaptAiContext(ai: Record<string, unknown>): void {
 
 /**
  * The load's error for `raw`, the text of a 0.3.0 file, when the data of one
- * of its extension blocks, read from `document`, the parse of `raw`, is not a
- * JSON value the load accepts (see block_data.ts). Import reads block data
- * from the file as written, before any rewrite, since its rewrite of a JSON
- * or flow-mapping file would write a number as its double and quote a date.
- * The error is the load's for `raw`, so import refuses the file as push
- * refuses it, with push's message. Undefined when every block's data is
- * accepted.
+ * of its extension blocks is refused (see blockDataError). Import checks
+ * block data in the file as written, since its rewrite of a JSON or
+ * flow-mapping file writes each number as its double. The error is the
+ * load's for `raw`, so import refuses the file as push refuses it, with
+ * push's message. Undefined when every block's data is accepted.
  */
-function rawBlockDataError(raw: string, document?: yaml.Document):
-    string|undefined {
-  const problem =
-      blockDataError(document ?? yaml.parseDocument(raw, YAML_OPTIONS), raw);
+function rawBlockDataError(raw: string): string|undefined {
+  const document = yaml.parseDocument(raw, YAML_OPTIONS);
+  let value: unknown;
+  try {
+    value = documentValue(raw, document);
+  } catch {
+    return rawLoadError(raw);
+  }
+  const version = isRecord(value) ? value.version : undefined;
+  const problem = typeof version === 'string' && isOssie03Version(version) ?
+      blockDataError(value, entityWord(version as FormatVersion), document) :
+      undefined;
   return problem === undefined ? undefined : rawLoadError(raw) ?? problem;
+}
+
+// Import's error for a JSON or flow-mapping file it cannot rewrite as block
+// YAML, for `why`. A file in block style is not rewritten.
+function cannotRewrite(why: string): string {
+  return `kcmd import cannot rewrite this file as block YAML (${why}); ` +
+      `write it in block style.`;
 }
 
 // The load's error for `raw`, or undefined when it loads.
@@ -1289,34 +1302,27 @@ function rawLoadError(raw: string): string|undefined {
 function parseImportDocument(
     rawYaml: string, opts: ImportSemanticModelOptions): ImportDocument|string {
   // 1. Parse raw YAML with strict YAML 1.2 options (`YAML_OPTIONS`) so syntax
-  // errors and duplicate keys are caught immediately.
-  // With the 0.3 flag on, the rewrite of a JSON or flow-mapping file keeps
-  // the file's YAML version, and a rewrite that still throws is reported as
-  // the load reports the file, so import never stops on an exception.
-  let first: ReturnType<typeof parseForUpdate>;
+  // errors and duplicate keys are caught immediately. The rewrite of a JSON
+  // or flow-mapping file as block YAML cannot write a value the yaml library
+  // has no YAML 1.2 tag for, such as a date or a merge key in a `%YAML 1.1`
+  // file. With the 0.3 flag on, import then gives the load's error for the
+  // file, or the library's own.
+  let rewritten: ReturnType<typeof parseForUpdate>;
   try {
-    first = parseForUpdate(rawYaml, {semantic: true});
-  } catch (err: any) {
-    if (!ossie03Enabled()) throw err;
-    return rawLoadError(rawYaml) ??
-        `Semantic model load error: could not parse input: ${
-            String(err?.message ?? err)}`;
+    rewritten = parseForUpdate(rawYaml);
+  } catch (err) {
+    if (!ossie03Enabled() || !isUnwritableValueError(err)) throw err;
+    return rawLoadError(rawYaml) ?? cannotRewrite(err.message);
   }
-  let {document, text} = first;
+  let {document, text} = rewritten;
   // A model file is YAML, so a JSON file is written as YAML.
   const fromJson = text !== rawYaml;
   let parsedDoc: any;
   try {
     parsedDoc = documentValue(text, document);
   } catch (err: any) {
-    // A rewrite the YAML library reads back with an error, as it does a key
-    // tagged !!merge that its YAML 1.1 schema writes as a merge key, is
-    // reported as the load reports the file as written.
-    const raw =
-        ossie03Enabled() && fromJson ? rawLoadError(rawYaml) : undefined;
-    return raw ??
-        `Semantic model load error: could not parse input: ${
-            yamlErrorMessage(err, text)}`;
+    return `Semantic model load error: could not parse input: ${
+        yamlErrorMessage(err, text)}`;
   }
 
   // 1b. In third-party mode only, import converts an Ossie file with its model
@@ -1329,8 +1335,7 @@ function parseImportDocument(
   const rootVersion = rootModelVersion(parsedDoc);
   // The root conversion edits the text, which a byte order mark would shift.
   if (rootVersion !== undefined && text.startsWith('\uFEFF')) {
-    ({document, text} =
-         parseForUpdate(text.slice(1), {semantic: true}));
+    ({document, text} = parseForUpdate(text.slice(1)));
   }
   const written = isRecord(parsedDoc) ? parsedDoc.version : undefined;
   // The version import writes, when --flavor names it.
@@ -1345,8 +1350,7 @@ function parseImportDocument(
   if (schemaLine) {
     ({document, text} = parseForUpdate(
          text.slice(0, schemaLine.index) +
-             text.slice(schemaLine.index + schemaLine[0].length),
-         {semantic: true}));
+         text.slice(schemaLine.index + schemaLine[0].length)));
     parsedDoc = document.toJS();
   }
   // The datasets whose metrics go to the model, and the metrics they list,
@@ -1409,9 +1413,10 @@ function parseImportDocument(
       return `kcmd import does not support '--transpile' for '${
           parsedDoc.version}' files yet.`;
     }
-    // Block data is read from the file as written, whatever its form, so
-    // import refuses what push refuses before it rewrites or writes anything.
-    const blockError = rawBlockDataError(rawYaml, first.raw);
+    // Block data is checked in the file as written, since its rewrite as
+    // block YAML writes each number as its double. So import refuses what
+    // push refuses, and writes nothing.
+    const blockError = rawBlockDataError(rawYaml);
     if (blockError !== undefined) return blockError;
   }
   // Import names the file it writes after the model.
@@ -2679,7 +2684,7 @@ function moveConstructs(
             fileName: `${doc.model.name}.profile.${p.name}.yaml`,
             content: yaml.stringify(p, {
               aliasDuplicateObjects: false,
-              compat: yaml11Compat(),
+              compat: 'yaml-1.1',
               lineWidth: 0,
             }),
           }));
@@ -2841,8 +2846,7 @@ function syncProfile(
 function withDialects(
     {fileName, content}: SerializedFile, profile: ProfileSpec,
     doc: ImportDocument): string {
-  const {document, text} =
-      parseForUpdate(content, {semantic: true});
+  const {document, text} = parseForUpdate(content);
   const root = plainCopy(documentValue(text, document)) as Record<string, any>;
   const links = linkNodes(root, document.contents);
   if (!syncProfile(root, profile)) return content;
@@ -3164,8 +3168,7 @@ function writeDocument(
                                      undefined;
     if (to && to in model && !(from in model)) pair.key.value = to;
   }
-  return updateText(
-      doc.text, doc.document, root, doc.links, [], {semantic: true});
+  return updateText(doc.text, doc.document, root, doc.links);
 }
 
 // Whether `kcmd import --transpile` gives a BigQuery text to the model file
