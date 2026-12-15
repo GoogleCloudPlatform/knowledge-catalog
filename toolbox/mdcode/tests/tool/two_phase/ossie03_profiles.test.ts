@@ -757,6 +757,12 @@ describe('0.3.0 deployment-scoped missing-text checks', () => {
       [field, 'c_x\u2028+ 1', `field 'Customer.x': ${notOssie("line 1, column 4: expected a token, found '<U+2028>'")}`],
       [field, 'c_x + \u0301c_y', `field 'Customer.x': ${notOssie("line 1, column 7: expected a token, found '<U+0301>'")}`],
       [field, '1 "a\u202Eb"', `field 'Customer.x': ${notOssie(`line 1, column 3: expected an operator or the end of the text, found '"a<U+202E>b"'`)}`],
+      [field, "DATE '2024-13-01'",
+       `field 'Customer.x': 'sql' writes DATE '2024-13-01', whose month 13 is outside 01 to 12; write a valid DATE literal in the Gregorian calendar, such as DATE '2024-01-15'`],
+      [field, "TIME '10:30:00.123'",
+       `field 'Customer.x': ${notInOssie("writes TIME '10:30:00.123', which has fractional seconds that SQL:2003 Core does not take for TIME")}`],
+      [field, "TIMESTAMP_NTZ '2024-01-15 10:30:00+05:00'",
+       `field 'Customer.x': ${notInOssie("writes TIMESTAMP_NTZ '2024-01-15 10:30:00+05:00', which has a time zone offset that TIMESTAMP_NTZ does not take")}`],
     ];
     for (const [files, sql, problem] of refused) {
       writeScope(dir, {noModel: true, files: files(sql)});
@@ -864,6 +870,8 @@ describe('0.3.0 deployment-scoped missing-text checks', () => {
        notOssie(`line 1, column 3: expected an operator or the end of the text, found '"a<U+202E>b"'`)],
       ['SUM(SUM(c_x) OVER ()) OVER ()',
        `'sql' calls SUM with OVER inside SUM, and an aggregate cannot hold a window function; write the window function outside the aggregate, such as SUM(c_x) OVER ()`],
+      ["DATE '2024-02-30'",
+       `'sql' writes DATE '2024-02-30', whose day 30 is outside 01 to 29 for 2024-02; write a valid DATE literal in the Gregorian calendar, such as DATE '2024-01-15'`],
     ] as Array<[string, string]>) {
       const expr = `{sql: ${JSON.stringify(sql)}}`;
       writeScope(dir, {noModel: true, files: {
@@ -940,6 +948,12 @@ describe('0.3.0 deployment-scoped missing-text checks', () => {
        `Semantic model load error: field 'Customer.x': ${notOssie("line 1, column 4: expected a token, found '<U+202E>'")}`],
       ['unexpected-bidi', modelYaml('{sql: "1 \\"a\\u202Eb\\""}'), 'google',
        `Semantic model load error: field 'Customer.x': ${notOssie(`line 1, column 3: expected an operator or the end of the text, found '"a<U+202E>b"'`)}`],
+      ['typed-literal-json', jsonIn.replace('CAST(c_x AS TIME(3))', "DATE '2024-02-30'"), 'google',
+       `Semantic model load error: field 'Customer.x': 'sql' writes DATE '2024-02-30', whose day 30 is outside 01 to 29 for 2024-02; write a valid DATE literal in the Gregorian calendar, such as DATE '2024-01-15'`],
+      ['typed-literal-flow', flowIn.replace('CAST(c_x AS TIME(3))', "TIMESTAMP '2024-01-15T10:30:00'"), 'google',
+       `Semantic model load error: field 'Customer.x': 'sql' writes TIMESTAMP '2024-01-15T10:30:00', whose value does not match YYYY-MM-DD HH:MM:SS; write a valid TIMESTAMP literal as YYYY-MM-DD HH:MM:SS, such as TIMESTAMP '2024-01-15 10:30:00'`],
+      ['typed-literal-tz', vanillaIn.replace('CAST(c_x AS TIME(3))', "TIME '10:30:00+15:00'"), 'ossie',
+       `Semantic model load error: field 'Customer.x': 'sql' writes TIME '10:30:00+15:00', whose time zone offset +15:00 is outside -14:00 to +14:00; write a valid TIME literal, such as TIME '10:30:00'`],
     ] as Array<[string, string, 'google'|'ossie', string]>) {
       const imp = await importSemanticModelYaml(input, {flavor, strict: true});
       expect([label, imp.ok, imp.errors]).toEqual([label, false, [expected]]);
