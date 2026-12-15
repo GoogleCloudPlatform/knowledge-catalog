@@ -373,6 +373,10 @@ describe('0.3.0 nonportable_extensions load and round-trip', () => {
   // keep the value written.
   const NUMBER = (n: string, at = 'num') => `${DATA} holds the number ${n} at '${at}', which ` +
       'kcmd cannot store exactly; quote it to keep its digits.';
+  // A number with a tag stays a number when quoted, so its advice drops the
+  // tag too.
+  const TAGGED = (n: string) => `${DATA} holds the number ${n} at 'num', which kcmd cannot ` +
+      'store exactly; quote it with no tag to keep its digits.';
   test.each([
     ...['12345678901234567890', '9007199254740993', '123456789012345678',
         '0.1000000000000000055511151231257827', '3.14159265358979323846', '1234567890123456.7',
@@ -393,8 +397,17 @@ describe('0.3.0 nonportable_extensions load and round-trip', () => {
      `model 'm': ${NUMBER('1_0000_0000_0000_0001')}`],
     ['YAML 1.1 base 60', yaml11('{num: 1:00:00.1000000000000000055511151231257827}'),
      `model 'm': ${NUMBER('1:00:00.1000000000000000055511151231257827')}`],
+    ['quoted with !!int', written('model', '{num: !!int "12345678901234567890"}'),
+     `model 'm': ${TAGGED('"12345678901234567890"')}`],
+    ['plain with !!float in a YAML 1.1 file', yaml11('{num: !!float 0.1000000000000000055511151231257827}'),
+     `model 'm': ${TAGGED('0.1000000000000000055511151231257827')}`],
   ])('refuses the number %s in block data', (_, text, message) => {
     expect(loadError(text)).toBe(LOAD_ERROR + message);
+  });
+
+  test('a tagged number quoted with no tag, as the advice says, loads as text', () => {
+    expect(loadModels(written('model', '{num: "12345678901234567890"}')).models[0].customExtensions)
+        .toEqual([{vendorName: 'DBT', data: {num: '12345678901234567890'}}]);
   });
 
   test.each<[string, string, Level, unknown]>([

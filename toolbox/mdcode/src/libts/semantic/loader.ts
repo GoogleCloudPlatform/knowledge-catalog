@@ -993,10 +993,11 @@ function decimal(negative: boolean, digits: string, exponent: number): string {
 // The text of `node`, the YAML number scalar `value` is read from in
 // `written`, when the value it writes is not the value of `value`, the double
 // kcmd stores, as the shortest text that reads as `value` (String(value))
-// writes it. Text written over lines reads on one line. Undefined when the
-// values are the same, and when `node` is not the scalar of `value`.
-function unstoredNumber(
-    written: WrittenData, node: unknown, value: number): string|undefined {
+// writes it, and whether the scalar has a tag, such as !!int. Text written
+// over lines reads on one line. Undefined when the values are the same, and
+// when `node` is not the scalar of `value`.
+function unstoredNumber(written: WrittenData, node: unknown, value: number):
+    {text: string; tagged: boolean}|undefined {
   const scalar = resolved(written.document, node);
   if (!yaml.isScalar(scalar) || !Object.is(scalar.value, value) ||
       typeof scalar.source !== 'string') {
@@ -1007,9 +1008,10 @@ function unstoredNumber(
     return undefined;
   }
   const range = scalar.range;
-  return range ?
+  const text = range ?
       written.text.slice(range[0], range[1]).trim().replace(/\s*\n\s*/g, ' ') :
       scalar.source;
+  return {text, tagged: scalar.tag !== undefined};
 }
 
 // What kcmd refuses in the data of an extension block of a 0.3.0 model, one
@@ -1048,16 +1050,15 @@ export function extensionDataProblems(
         fix: 'quote it with no tag to keep it as text',
       });
     } else if (typeof value === 'number') {
-      const text = written && unstoredNumber(written, node, value);
-      if (text !== undefined) {
-        // A number written with a YAML 1.1 tag, such as
-        // !!int "12345678901234567890", gets the same advice. kcmd treats
-        // YAML 1.1 tags in its files as a low-priority edge case
-        // (b/570200480), so the message keeps one wording.
+      const number = written && unstoredNumber(written, node, value);
+      if (number !== undefined) {
+        // A number with a tag, such as !!int "12345678901234567890", stays a
+        // number when it is quoted, so its advice drops the tag too.
         problems.push({
-          problem: `holds the number ${text} at '${at}', which kcmd cannot ` +
-              `store exactly`,
-          fix: 'quote it to keep its digits',
+          problem: `holds the number ${number.text} at '${at}', which kcmd ` +
+              `cannot store exactly`,
+          fix: number.tagged ? 'quote it with no tag to keep its digits' :
+                               'quote it to keep its digits',
         });
       }
     } else if (Array.isArray(value)) {
