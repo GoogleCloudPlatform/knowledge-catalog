@@ -298,6 +298,11 @@ describe('0.3.0 nonportable_extensions load and round-trip', () => {
     ['GOOGLE block of abstract: true on an entity with a source in Google flavor',
      model(GOOGLE, {entity: google({abstract: true})}),
      "entity 'orders': a 'GOOGLE' nonportable_extensions block is not accepted in a '0.3.0.dev0/google' document; remove it."],
+    // With native keys beside it, only 'abstract' is to be removed, so the
+    // next load tells the block to write the rest natively.
+    ['GOOGLE block of abstract: true and extends on an entity with a source in Google flavor',
+     model(GOOGLE, {entity: google({abstract: true, extends: ['customers']})}),
+     "entity 'orders': a 'GOOGLE' nonportable_extensions block is not accepted in a '0.3.0.dev0/google' document; remove 'abstract' from it."],
     ['GOOGLE blocks of native keys and of another key in Google flavor',
      model(GOOGLE, {model: {nonportable_extensions: [
        {vendor_name: 'GOOGLE', data: {deployments: [

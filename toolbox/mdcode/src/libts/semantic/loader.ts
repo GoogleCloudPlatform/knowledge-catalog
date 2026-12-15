@@ -2027,7 +2027,10 @@ const WRITE_NATIVE_KEYS = 'Everything it would carry is a native key in ' +
 // block that holds `profiles` is told to write each in a profile file (see
 // profileFileAdvice), so its bindings are kept, and then to remove the block,
 // or only `profiles` when the block holds more, whose advice the next load
-// gives. Any other block is told to remove it.
+// gives. An entity's block that holds `abstract: true` beside native keys,
+// whose abstract write carriesNativeKeysOnly refuses, is told to remove only
+// `abstract`, so the next load tells it to write the rest natively. Any other
+// block is told to remove it.
 function googleBlockAdvice(
     data: unknown, level: BlockLevel, owner: BlockOwnerDoc): string {
   if (carriesNativeKeysOnly(data, level, owner)) {
@@ -2036,6 +2039,12 @@ function googleBlockAdvice(
   if (level === 'model' && isRecord(data) && Object.hasOwn(data, 'profiles')) {
     return `; ${profileFileAdvice(owner.name)}, and remove ` +
         (Object.keys(data).length === 1 ? 'it.' : `'profiles' from it.`);
+  }
+  if (level === 'dataset' && isRecord(data) && data.abstract === true) {
+    const {abstract: _, ...rest} = data;
+    if (carriesNativeKeysOnly(rest, level, owner)) {
+      return `; remove 'abstract' from it.`;
+    }
   }
   return '; remove it.';
 }
