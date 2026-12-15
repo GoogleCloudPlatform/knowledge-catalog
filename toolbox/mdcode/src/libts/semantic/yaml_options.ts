@@ -24,8 +24,9 @@ const TIMESTAMP_TAG = 'tag:yaml.org,2002:timestamp';
 // when YAML11_TIMESTAMP matches it too, so a document with a %YAML 1.1
 // directive reads 2024-1-1 as the string YAML 1.1 reads. A scalar only
 // YAML11_TIMESTAMP matches, such as 2024-01-01T10:00:00., stays a string, as
-// with the flag off. The 0.3.0 check of extension block data refuses it with
-// or without the directive (see yaml11Kind in loader.ts). With the flag off,
+// with the flag off. The reader of 0.3.0 extension block data refuses it with
+// or without the directive (see block_data.ts), and the document's own read
+// and that reader then agree on every scalar they accept. With the flag off,
 // the tags are the package's, as on main.
 function yaml11Timestamps(tags: yaml.Tags): yaml.Tags {
   if (!ossie03Enabled()) return tags;
@@ -62,15 +63,28 @@ const YAML11_TIMESTAMP_COMPAT: yaml.ScalarTag = {
   resolve: (text: string) => text,
 };
 
+// The string `=`, which YAML 1.1's type repository reads as its value key,
+// as a tag a writer's `compat` schema holds. Only its test is read.
+const YAML11_VALUE_COMPAT: yaml.ScalarTag = {
+  default: true,
+  tag: 'tag:yaml.org,2002:value',
+  test: /^=$/,
+  resolve: (text: string) => text,
+};
+
 // The `compat` schema a writer quotes strings for: each string a YAML 1.1
-// reader would read as another type, such as `yes` or `2001-12-14`, is
+// reader would read as another type, such as `yes`, `2001-12-14` or `<<`, is
 // quoted. With the 0.3 flag on, so is each string YAML11_TIMESTAMP matches,
 // such as 2024-01-01T10:00:00., which the yaml package's own YAML 1.1 test
-// misses, so kcmd reads its own 0.3.0 files back. With the flag off, it is
-// the package's 'yaml-1.1', as on main.
+// misses, and the string `=`, so kcmd reads its own 0.3.0 files back (see
+// block_data.ts) and so does a YAML 1.1 reader. With the flag off, it is the
+// package's 'yaml-1.1', as on main.
 export function yaml11Compat(): string|yaml.Tags {
   return ossie03Enabled() ?
-      [...new yaml.Schema({schema: 'yaml-1.1'}).tags, YAML11_TIMESTAMP_COMPAT] :
+      [
+        ...new yaml.Schema({schema: 'yaml-1.1'}).tags, YAML11_TIMESTAMP_COMPAT,
+        YAML11_VALUE_COMPAT,
+      ] :
       'yaml-1.1';
 }
 
@@ -169,7 +183,7 @@ export function resolved(doc: yaml.Document, n: unknown): unknown {
 // Whether unresolved `key` is a merge key `<<` in `doc`, matching yaml v2's
 // addPairToJSMap (Symbol('<<') or YAML 1.1 plain scalar '<<' when merge is a
 // default tag, never an alias).
-function isMergeKey(doc: yaml.Document, key: unknown): boolean {
+export function isMergeKey(doc: yaml.Document, key: unknown): boolean {
   if (!yaml.isScalar(key)) return false;
   const merges =
       (typeof key.value === 'symbol' && key.value.description === '<<') ||
@@ -228,7 +242,9 @@ export function mappingPairs(doc: yaml.Document, n: unknown):
 // mappingPairs gives a mapping's pairs, each before the pairs below it. A pair
 // a merge key merges sits on the path of the mapping that merges it. `doc`
 // must be one documentValue reads, so no alias is inside the value its anchor
-// names.
+// names. Nothing in this file's own PR calls it: it is here for the walks of
+// b/591942221 and the PRs built on it, which read every pair of a 0.3.0
+// document.
 export function* documentPairs(
     doc: yaml.Document, start: unknown = doc.contents):
     Generator<DocumentPair> {

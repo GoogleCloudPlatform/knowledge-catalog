@@ -49,7 +49,7 @@ import * as yaml from 'yaml';
 import {stringifyString} from 'yaml/util';
 
 import {Action, ActionParameter, AffectedConcept, AiContext, ALLOWED_DIALECTS, ALLOWED_DIALECTS_0_3, Constraint, CustomExtension, Entity, Executor, Field, isOssie03Version, Metric, ProfileSpec, Relationship, SemanticModel, SqlDialect} from './ir';
-import {entityWord, extensionDataProblems, extensionsKey, FLAVOR_PLACEMENT, flavorOf, FormatVersion, isGoogleVendor, isRecord, writtenSource, writtenVersion} from './loader';
+import {entityWord, extensionsKey, FLAVOR_PLACEMENT, flavorOf, FormatVersion, isGoogleVendor, isRecord, writtenSource, writtenVersion} from './loader';
 import {yaml11Compat} from './yaml_options';
 import {nameProblem} from './names';
 import {declaredConceptFields} from './resolve_inheritance';
@@ -997,22 +997,18 @@ export const PULLED_FILE_PUSH_REMOVES =
     'and a push from the pulled file removes it from Knowledge Catalog';
 
 // The data of the extension block `ext` in a 0.3.0 write, which `where`
-// names: a mapping as it is. Undefined, with a warning, for data the 0.3.0
-// load does not read back: no data, data of another form, or a mapping
-// holding a value extensionDataProblems refuses, which the warning names. The
-// load and pull's read of stored JSON text (see storedBlockData) give only
-// mappings they checked.
+// names: a mapping as it is. The load and pull's read of stored JSON text
+// give only JSON mappings, read by block_data.ts, so only data of another
+// form, such as a 0.2.0 block's JSON text, is left out, with a warning.
 function blockData(
     ext: CustomExtension, where: string, version: FormatVersion,
     warnings: string[]): Record<string, unknown>|undefined {
   const data = ext.data;
-  const what = !isRecord(data) ?
-      `is not a mapping that a '${version}' document holds` :
-      extensionDataProblems(data)[0]?.problem;
-  if (what === undefined) return data as Record<string, unknown>;
+  if (isRecord(data)) return data;
   warnings.push(
-      `${where}: the data of its '${ext.vendorName}' extension block ${what}, ` +
-      `so the block is not serialized, ${PULLED_FILE_PUSH_REMOVES}`);
+      `${where}: the data of its '${ext.vendorName}' extension block is not ` +
+      `a mapping that a '${version}' document holds, so the block is not ` +
+      `serialized, ${PULLED_FILE_PUSH_REMOVES}`);
   return undefined;
 }
 

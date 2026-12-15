@@ -25,7 +25,7 @@ import * as kc from '../libts/semantic/deploy_knowledge_catalog';
 import * as deploySpannerLeg from '../libts/semantic/deploy_spanner';
 import {googleDeploymentTargets, parseDeploymentSelection, ResolvedDeployment, resolveModelDeployments, unnamedDeployments} from '../libts/semantic/deployment_target';
 import {importSemanticModelYaml} from '../libts/semantic/import_model';
-import {isOssie03Version, ProfileSpec, SemanticModel} from '../libts/semantic/ir';
+import {isOssie03Version, ossie03Enabled, ProfileSpec, SemanticModel} from '../libts/semantic/ir';
 import {provisionCustomTypes} from '../libts/semantic/kc_custom_types';
 import {entityWord, flavorOf, listed, LoadedModel, loadModels, loadSemanticModels, modelUniqueKeyWarnings, plural, SemanticModelError, withoutImportAdvice, writtenSource} from '../libts/semantic/loader';
 import {SerializedFile, serializeModelFiles} from '../libts/semantic/osi_converter';
@@ -2967,8 +2967,18 @@ function updatedFiles(
     // When a GOOGLE block's `data` that keeps its layout would not read as
     // the catalog's content, the file is changed with that `data` as the
     // catalog holds it.
-    for (const content of new Set([true, false].map(
-             jsonLayout => updatedText(text, base, file.content, jsonLayout)))) {
+    // With the 0.3 flag on, a local file pull cannot change in place, such
+    // as one its YAML library cannot write back, is written from the catalog
+    // with the warning below instead of stopping pull.
+    let contents: Set<string>;
+    try {
+      contents = new Set([true, false].map(
+          jsonLayout => updatedText(text, base, file.content, jsonLayout)));
+    } catch (err) {
+      if (!ossie03Enabled()) throw err;
+      contents = new Set();
+    }
+    for (const content of contents) {
       const changed = read(content);
       if (changed instanceof Map &&
           changed.get(file.fileName) === file.content) {

@@ -10,21 +10,33 @@ import {yaml11Compat, YAML_OPTIONS} from './yaml_options';
 
 /**
  * Parses `text` for `updateText`. A JSON file, which is one flow mapping, is
- * first rewritten as block YAML, which the returned `text` holds.
+ * first rewritten as block YAML, which the returned `text` holds. `raw` is the
+ * parse of `text` itself when the text is not rewritten, and undefined when it
+ * is, since the rewrite changes that parse. With `keepVersion`, the rewrite is
+ * written in the document's own YAML version, so a `%YAML 1.1` document keeps
+ * its directive and each value its parse built, such as a date or a merge key,
+ * can be written back. kcmd's import and pull pass it with the 0.3 flag on;
+ * every other caller gets the YAML 1.2 rewrite, as on main.
  */
-export function parseForUpdate(text: string):
-    {document: yaml.Document.Parsed, text: string} {
+export function parseForUpdate(text: string, opts: {keepVersion?: boolean} = {}):
+    {document: yaml.Document.Parsed, text: string, raw?: yaml.Document.Parsed} {
   const parse = (t: string) =>
       yaml.parseDocument(t, {...YAML_OPTIONS, keepSourceTokens: true});
   const document = parse(text);
   const root = document.contents;
   if (document.errors.length > 0 || !yaml.isMap(root) || !root.flow) {
-    return {document, text};
+    return {document, text, raw: document};
   }
+  const version =
+      opts.keepVersion && document.directives?.yaml?.version === '1.1' ? '1.1' :
+                                                                        '1.2';
   // An empty list or mapping stays `[]` or `{}`. A blank line before a
   // collection's first item is dropped, since it would print as a line of
   // spaces or a `- ` alone on its line. A string a YAML 1.1 reader takes for
-  // another type, such as `yes`, is quoted, as in every changed part.
+  // another type, such as `yes`, is quoted, as in every changed part. YAML
+  // 1.1's schema writes the string << as its merge key, so in a YAML 1.1
+  // rewrite that string is written with its !!str tag, which keeps it a
+  // string.
   yaml.visit(document, {
     Collection: (_, n) => {
       n.flow = n.items.length === 0;
@@ -32,9 +44,15 @@ export function parseForUpdate(text: string):
       const owner = yaml.isPair(first) ? first.key : first;
       if (yaml.isNode(owner)) owner.spaceBefore = false;
     },
-    Scalar: (_, n) => void delete n.type,
+    Scalar: (_, n) => {
+      delete n.type;
+      if (version === '1.1' && n.value === '<<') {
+        n.tag = 'tag:yaml.org,2002:str';
+        n.type = yaml.Scalar.QUOTE_DOUBLE;
+      }
+    },
   });
-  document.setSchema('1.2', {...YAML_OPTIONS, compat: yaml11Compat()});
+  document.setSchema(version, {...YAML_OPTIONS, compat: yaml11Compat()});
   const yamlText = document.toString({lineWidth: 0});
   return {document: parse(yamlText), text: yamlText};
 }

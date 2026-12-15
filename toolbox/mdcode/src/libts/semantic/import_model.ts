@@ -8,7 +8,7 @@ import {checkProfileFileName, ProfileFileError, profileNameError, profileParseEr
 import {checkCatalogAspects} from './deploy_knowledge_catalog';
 import {deploymentTargetError, targetProblem} from './deployment_target';
 import {ALLOWED_DIALECTS, isFieldBound, isOssie03Version, normalizeDataType, OSSIE_0_3_VERSION, ossie03Enabled, OSSIE_SQL, ProfileSpec, SemanticModel, SqlDialect} from './ir';
-import {article, bareNameParts, bareNameSegments, ConstructPlacement, dialectLookupKey, dottedPartProblem, entitiesWord, entityWord, extensionsKey, fillForm, FLAVOR_PLACEMENT, flavorOf, FormatVersion, fromDocument, GOOGLE_VENDOR, googleVersionOf, hasGoogleBlock, hasUnquotedWhitespace, isAcceptedSource, isGoogleCloudForm, isGoogleVendor, isImportVersion, isRecord, keepsBlockProfiles, loadModels, metricTableEntities, modelAiContexts, NO_SPACE, noSqlReason, oldSourceForm, parseSource, rootModelVersion, SemanticModelError, TABLE_FORMS, THIRD_PARTY_SOURCE, writtenVersion} from './loader';
+import {article, bareNameParts, bareNameSegments, blockDataError, ConstructPlacement, dialectLookupKey, dottedPartProblem, entitiesWord, entityWord, extensionsKey, fillForm, FLAVOR_PLACEMENT, flavorOf, FormatVersion, fromDocument, GOOGLE_VENDOR, googleVersionOf, hasGoogleBlock, hasUnquotedWhitespace, isAcceptedSource, isGoogleCloudForm, isGoogleVendor, isImportVersion, isRecord, keepsBlockProfiles, loadModels, metricTableEntities, modelAiContexts, NO_SPACE, noSqlReason, oldSourceForm, parseSource, rootModelVersion, SemanticModelError, TABLE_FORMS, THIRD_PARTY_SOURCE, writtenVersion} from './loader';
 import {lowerAscii, MAX_ENTRY_DESCRIPTION, NameKind, nameProblem} from './names';
 import {SerializedFile} from './osi_converter';
 import {sentence} from './parameters';
@@ -580,7 +580,7 @@ function rootModelText(text: string, document: yaml.Document.Parsed): {
   }
   // A text whose alias no longer finds its anchor does not read back.
   const edited = (t: string, value: unknown) => {
-    const d = parseForUpdate(t).document;
+    const d = parseForUpdate(t, {keepVersion: ossie03Enabled()}).document;
     try {
       return !d.errors.length && isDeepStrictEqual(d.toJS(), value) ?
           {text: t, document: d} :
@@ -1250,24 +1250,31 @@ function adaptAiContext(ai: Record<string, unknown>): void {
 }
 
 /**
- * The load's error for `raw`, the text of a 0.3.0 file, when `rewritten`, the
- * block YAML parseForUpdate rewrites it as, does not give the same error.
- * Undefined when `raw` loads, and when the rewrite keeps its error, which the
- * import reports in its turn.
+ * The load's error for `raw`, the text of a 0.3.0 file, when the data of one
+ * of its extension blocks, read from `document`, the parse of `raw`, is not a
+ * JSON value the load accepts (see block_data.ts). Import reads block data
+ * from the file as written, before any rewrite, since its rewrite of a JSON
+ * or flow-mapping file would write a number as its double and quote a date.
+ * The error is the load's for `raw`, so import refuses the file as push
+ * refuses it, with push's message. Undefined when every block's data is
+ * accepted.
  */
-function rewriteLoadError(raw: string, rewritten: string): string|undefined {
-  const loadError = (text: string) => {
-    try {
-      loadModels(text, {bindingOptional: true, warnUnacceptedSource: true});
-      return undefined;
-    } catch (err) {
-      if (!(err instanceof SemanticModelError)) throw err;
-      return err.message;
-    }
-  };
-  const error = loadError(raw);
-  return error !== undefined && error !== loadError(rewritten) ? error :
-                                                                 undefined;
+function rawBlockDataError(raw: string, document?: yaml.Document):
+    string|undefined {
+  const problem =
+      blockDataError(document ?? yaml.parseDocument(raw, YAML_OPTIONS), raw);
+  return problem === undefined ? undefined : rawLoadError(raw) ?? problem;
+}
+
+// The load's error for `raw`, or undefined when it loads.
+function rawLoadError(raw: string): string|undefined {
+  try {
+    loadModels(raw, {bindingOptional: true, warnUnacceptedSource: true});
+    return undefined;
+  } catch (err) {
+    if (!(err instanceof SemanticModelError)) throw err;
+    return err.message;
+  }
 }
 
 /**
@@ -1283,16 +1290,33 @@ function parseImportDocument(
     rawYaml: string, opts: ImportSemanticModelOptions): ImportDocument|string {
   // 1. Parse raw YAML with strict YAML 1.2 options (`YAML_OPTIONS`) so syntax
   // errors and duplicate keys are caught immediately.
-  let {document, text} = parseForUpdate(rawYaml);
+  // With the 0.3 flag on, the rewrite of a JSON or flow-mapping file keeps
+  // the file's YAML version, and a rewrite that still throws is reported as
+  // the load reports the file, so import never stops on an exception.
+  let first: ReturnType<typeof parseForUpdate>;
+  try {
+    first = parseForUpdate(rawYaml, {keepVersion: ossie03Enabled()});
+  } catch (err: any) {
+    if (!ossie03Enabled()) throw err;
+    return rawLoadError(rawYaml) ??
+        `Semantic model load error: could not parse input: ${
+            String(err?.message ?? err)}`;
+  }
+  let {document, text} = first;
   // A model file is YAML, so a JSON file is written as YAML.
   const fromJson = text !== rawYaml;
-  const rewritten = text;
   let parsedDoc: any;
   try {
     parsedDoc = documentValue(text, document);
   } catch (err: any) {
-    return `Semantic model load error: could not parse input: ${
-        yamlErrorMessage(err, text)}`;
+    // A rewrite the YAML library reads back with an error, as it does a key
+    // tagged !!merge that its YAML 1.1 schema writes as a merge key, is
+    // reported as the load reports the file as written.
+    const raw =
+        ossie03Enabled() && fromJson ? rawLoadError(rawYaml) : undefined;
+    return raw ??
+        `Semantic model load error: could not parse input: ${
+            yamlErrorMessage(err, text)}`;
   }
 
   // 1b. In third-party mode only, import converts an Ossie file with its model
@@ -1305,7 +1329,8 @@ function parseImportDocument(
   const rootVersion = rootModelVersion(parsedDoc);
   // The root conversion edits the text, which a byte order mark would shift.
   if (rootVersion !== undefined && text.startsWith('\uFEFF')) {
-    ({document, text} = parseForUpdate(text.slice(1)));
+    ({document, text} =
+         parseForUpdate(text.slice(1), {keepVersion: ossie03Enabled()}));
   }
   const written = isRecord(parsedDoc) ? parsedDoc.version : undefined;
   // The version import writes, when --flavor names it.
@@ -1320,7 +1345,8 @@ function parseImportDocument(
   if (schemaLine) {
     ({document, text} = parseForUpdate(
          text.slice(0, schemaLine.index) +
-         text.slice(schemaLine.index + schemaLine[0].length)));
+             text.slice(schemaLine.index + schemaLine[0].length),
+         {keepVersion: ossie03Enabled()}));
     parsedDoc = document.toJS();
   }
   // The datasets whose metrics go to the model, and the metrics they list,
@@ -1383,14 +1409,10 @@ function parseImportDocument(
       return `kcmd import does not support '--transpile' for '${
           parsedDoc.version}' files yet.`;
     }
-    // The rewrite of a JSON or flow-mapping file above writes each number as
-    // the double it reads and quotes each string a YAML 1.1 reader reads as
-    // another type. So a value the load refuses as written, such as a number
-    // a double does not keep or an unquoted date, would load after it. Import
-    // refuses such a file as push refuses it, and writes nothing.
-    const rewriteError =
-        fromJson ? rewriteLoadError(rawYaml, rewritten) : undefined;
-    if (rewriteError !== undefined) return rewriteError;
+    // Block data is read from the file as written, whatever its form, so
+    // import refuses what push refuses before it rewrites or writes anything.
+    const blockError = rawBlockDataError(rawYaml, first.raw);
+    if (blockError !== undefined) return blockError;
   }
   // Import names the file it writes after the model.
   const modelName = (is03 ? parsedDoc : parsedDoc.semantic_model[0]).name;
@@ -2819,7 +2841,8 @@ function syncProfile(
 function withDialects(
     {fileName, content}: SerializedFile, profile: ProfileSpec,
     doc: ImportDocument): string {
-  const {document, text} = parseForUpdate(content);
+  const {document, text} =
+      parseForUpdate(content, {keepVersion: ossie03Enabled()});
   const root = plainCopy(documentValue(text, document)) as Record<string, any>;
   const links = linkNodes(root, document.contents);
   if (!syncProfile(root, profile)) return content;

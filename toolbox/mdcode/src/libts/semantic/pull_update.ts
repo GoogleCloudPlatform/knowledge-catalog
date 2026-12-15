@@ -16,7 +16,7 @@
 import {isDeepStrictEqual} from 'node:util';
 import * as yaml from 'yaml';
 
-import {SemanticModel} from './ir';
+import {ossie03Enabled, SemanticModel} from './ir';
 import {modelsFromCatalogResources} from './kc_converter';
 import {generateCatalogResources} from './knowledge_catalog';
 import {isGoogleVendor, isRecord, loadSemanticModels, ModelDocument, SemanticModelError} from './loader';
@@ -90,7 +90,8 @@ export function catalogForm(
  */
 export function updatedText(
     local: string, base: string, pulled: string, jsonLayout = true): string {
-  const {document, text} = parseForUpdate(local);
+  const {document, text} =
+      parseForUpdate(local, {keepVersion: ossie03Enabled()});
   // A plain copy, so that an alias and its anchor are two values.
   const value = plainCopy(documentValue(text, document));
   const links = linkNodes(value, document.contents);
