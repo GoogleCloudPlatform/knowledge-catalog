@@ -1138,11 +1138,6 @@ const SQL_PROBLEM = `'sql' of 'expression': `;
 const NONPORTABLE_ADVICE =
     `; write engine-specific SQL in a 'nonportable_dialects' entry, such as ` +
     `BIGQUERY`;
-// The advice that ends the syntax error at a letter outside ASCII: the
-// grammar reads a name that holds one only in double quotes.
-const QUOTED_NAME_ADVICE =
-    `; write a name with a letter outside ASCII in double quotes, or ` +
-    `engine-specific SQL in a 'nonportable_dialects' entry, such as BIGQUERY`;
 // The advice for a call of POSITION, which the spec writes with IN, and whose
 // comma form it names CHARINDEX.
 const POSITION_ADVICE =
@@ -1900,17 +1895,18 @@ function fixedCall(
 //   (MEDIAN and APPROX_PERCENTILE), with OVER too (10.9 SR 9 b). Their
 //   FILTER is outside the inverse distribution function (10.9 Format), so it
 //   is not counted;
-// - a window function in its window's PARTITION BY or ORDER BY: "A <window
-//   clause> shall not contain a <window function> without an intervening
-//   <query expression>" (7.11 SR 7), and an in-line window is part of the
-//   window clause (6.10 SR 11 f). An aggregate there is taken (6.9 SR 7).
+// - a window function anywhere in its window's PARTITION BY, ORDER BY or
+//   frame: "A <window clause> shall not contain a <window function>
+//   without an intervening <query expression>" (7.11 SR 7), and an in-line
+//   window is part of the window clause (6.10 SR 11 f). An aggregate there
+//   is taken (6.9 SR 7).
 // 6.9's rules bind only an aggregate without OVER, and an aggregate with
 // OVER is a window function over the rows the aggregates inside it give, so
 // SUM(SUM(x)) OVER () and SUM(x) FILTER (WHERE SUM(y) > 0) OVER () are
 // taken. AGG and what it holds are left to AGG's own rules (b/591942009),
-// apart from an AGG with OVER in another call's window: it is a window
-// function in that window, which 7.11 SR 7 refuses whatever AGG's rules
-// are.
+// apart from a window function anywhere in another call's window, AGG
+// with OVER included and whatever stands between: 7.11 SR 7 refuses it in
+// that window whatever AGG's rules are.
 // The advice shows the call held, which has no problem of its own, since
 // validateOssieSql checks a call after the calls inside it. Undefined when
 // it holds none.
@@ -1937,15 +1933,20 @@ function heldProblem(
     ...node.args, ...(node.withinGroup ?? []).map(s => s.expr),
     ...node.filter ? [node.filter] : [],
   ];
+  const frame = node.over?.frame;
   const inWindow = node.over ?
-      [...node.over.partitionBy, ...node.over.orderBy.map(s => s.expr)] :
+      [
+        ...node.over.partitionBy, ...node.over.orderBy.map(s => s.expr),
+        ...[frame?.from, frame?.to].flatMap(
+            b => b?.kind === 'offset' ? [b.expr] : []),
+      ] :
       [];
   const windowed = new Set(inWindow.flatMap(n => ossieNodes(n)));
   const skipped = new Set<OssieNode>();
   for (const inner of [...held, ...inWindow].flatMap(n => ossieNodes(n))) {
     if (inner.kind !== 'functionCall' || skipped.has(inner)) continue;
     const kind = OSSIE_FUNCTIONS.get(upperAscii(inner.name.name))?.kind;
-    if (kind === 'agg' && !(windowed.has(inner) && inner.over)) {
+    if (kind === 'agg' && !windowed.has(inner)) {
       for (const n of ossieNodes(inner)) skipped.add(n);
       continue;
     }
@@ -2134,15 +2135,11 @@ export function validateOssieSql(
     if (parsed.error.deep) {
       return {error: `${SQL_PROBLEM}${parsed.error.message}`};
     }
-    // A letter outside ASCII starts no token, since the grammar reads a
-    // name without quotes in ASCII only, so the advice also says to quote
-    // the name.
-    const found = text.codePointAt(parsed.error.offset);
-    const letter = found !== undefined &&
-        /^(?![\x00-\x7f])\p{L}$/u.test(String.fromCodePoint(found));
+    // The advice does not say to quote a name at a letter outside ASCII:
+    // the parser cannot tell there a name from a call name, CAST type or
+    // date part, where a quoted name is refused.
     return {
-      error: `${NOT_OSSIE_SQL}${parsed.error.message})${
-          letter ? QUOTED_NAME_ADVICE : NONPORTABLE_ADVICE}`,
+      error: `${NOT_OSSIE_SQL}${parsed.error.message})${NONPORTABLE_ADVICE}`,
     };
   }
   const long = ossieNames(parsed.tree)
@@ -2194,7 +2191,7 @@ export function holdsOssieSqlError(problem: string): boolean {
   return [
     NONPORTABLE_ADVICE, POSITION_ADVICE, PART_ADVICE, QUOTED_CALL_ADVICE,
     QUOTED_TYPE_ADVICE, QUOTED_EXTRACT_ADVICE, LONG_NAME, EMPTY_NAME_ADVICE,
-    SQL_PROBLEM, QUOTED_NAME_ADVICE,
+    SQL_PROBLEM,
     CAST_INTEGER_ADVICE, castZeroAdvice('length'), castZeroAdvice('precision'),
     CAST_SCALE_ADVICE, ...ARGUMENT_ENDS,
     FRAME_ADVICE, SORT_KEY_ADVICE, ROWS_OFFSET_ADVICE, RANGE_OFFSET_ADVICE,

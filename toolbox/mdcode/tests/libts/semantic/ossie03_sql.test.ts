@@ -48,12 +48,6 @@ const longName = (start: string) =>
     `'sql' names '${start}...', which is longer than 128 characters; ` +
     `OSSIE_SQL_2026 names take at most 128`;
 
-// The refusal of a 0.3.0 `sql` that stops at a letter outside ASCII, where
-// `position` says: such a name is written in double quotes.
-const quotedName = (position: string) =>
-    `'sql' is not OSSIE_SQL_2026 (${position}); write a name with a letter outside ASCII in double quotes, or ` +
-    `engine-specific SQL in a 'nonportable_dialects' entry, such as BIGQUERY`;
-
 const SAFE_CAST_AT_13 = notOssie(`line 1, column 13: expected an operator, ',' or ')', found 'AS'`);
 
 describe('0.3.0 sql is read as Ossie\'s grammar reads it', () => {
@@ -124,10 +118,7 @@ describe('0.3.0 sql names follow the grammar', () => {
   const NAME_128 = 'a'.repeat(128);
   const NAME_129 = 'b'.repeat(129);
 
-  // At a letter outside ASCII the advice also says to quote the name, since the grammar reads such a name only in
-  // double quotes; at any other character it is the nonportable advice alone.
   test('refuses a name without quotes that holds a character outside ASCII, as a syntax error', () => {
-    const letters = new Set(['\u00FA', '\u017F', '\u00E9', '\u0131']);
     for (const [sql, found] of [
       ['t.n\u00FAmero + 1', `line 1, column 4: expected a token, found '\u00FA'`],
       ['\u017Fku + 1', `line 1, column 1: expected a token, found '\u017F'`],
@@ -138,16 +129,10 @@ describe('0.3.0 sql names follow the grammar', () => {
       ['\u0131n IN (x)', `line 1, column 1: expected a token, found '\u0131'`],
       ['x \u20AC 1', `line 1, column 3: expected a token, found '\u20AC'`],
     ]) {
-      const letter = letters.has(/found '(.+)'$/.exec(found)![1]);
-      expect([sql, validateOssieSql(sql, {isField: true})])
-          .toEqual([sql, {error: letter ? quotedName(found) : notOssie(found)}]);
+      expect([sql, validateOssieSql(sql, {isField: true})]).toEqual([sql, {error: notOssie(found)}]);
     }
     expect(() => loadModels(modelWith([], [{name: 'm', expression: {sql: 'COUNT(orders.ca\u017Fe)'}}])))
-        .toThrow(`metric 'm': ${quotedName(`line 1, column 16: expected a token, found '\u017F'`)}`);
-    // The quoted form loads, for a column name too.
-    expect(() => loadModels(modelWith([{name: 'n', expression: {sql: 'o_n\u00FAmero + 1'}}])))
-        .toThrow(`field 'orders.n': ${quotedName(`line 1, column 4: expected a token, found '\u00FA'`)}`);
-    expect(loadModels(modelWith([{name: 'n', expression: {sql: '"o_n\u00FAmero" + 1'}}])).models).toHaveLength(1);
+        .toThrow(`metric 'm': ${notOssie(`line 1, column 16: expected a token, found '\u017F'`)}`);
   });
 
   test('takes a quoted name that holds characters outside ASCII', () => {
@@ -362,14 +347,14 @@ describe('0.3.0 sql calls only the functions, types and date parts the spec list
      `or CHARINDEX(substr, str)`],
     // Names match the spec's lists in ASCII letter case only, as keywords do. A name without quotes is ASCII, as
     // the grammar reads it, so one spelled with \u017F or \u0131 is a syntax error, and a string is no name.
-    ['\u017Fum(x)', quotedName(`line 1, column 1: expected a token, found '\u017F'`)],
-    ['\u0131f(a, 1, 2)', quotedName(`line 1, column 1: expected a token, found '\u0131'`)],
-    ['\uFB01rst_value(x) OVER ()', quotedName(`line 1, column 1: expected a token, found '\uFB01'`)],
-    ['CAST(x AS \u017Ftring)', quotedName(`line 1, column 11: expected a token, found '\u017F'`)],
+    ['\u017Fum(x)', notOssie(`line 1, column 1: expected a token, found '\u017F'`)],
+    ['\u0131f(a, 1, 2)', notOssie(`line 1, column 1: expected a token, found '\u0131'`)],
+    ['\uFB01rst_value(x) OVER ()', notOssie(`line 1, column 1: expected a token, found '\uFB01'`)],
+    ['CAST(x AS \u017Ftring)', notOssie(`line 1, column 11: expected a token, found '\u017F'`)],
     ["DATE_TRUNC('\u017Fecond', d)",
      notInOssie(`gives DATE_TRUNC the date part '\u017Fecond', which is not an OSSIE_SQL_2026 date part for ` +
                 `DATE_TRUNC`)],
-    ['EXTRACT(\u017Fecond FROM d)', quotedName(`line 1, column 9: expected a token, found '\u017F'`)],
+    ['EXTRACT(\u017Fecond FROM d)', notOssie(`line 1, column 9: expected a token, found '\u017F'`)],
   ];
   for (const [sql, error] of refusals) {
     test(`refuses ${sql} in a metric and a field`, () => {
@@ -1259,10 +1244,15 @@ describe('0.3.0 sql windows take what SQL:2011 gives DISTINCT, WITHIN GROUP and 
     ['SUM(x) OVER (ORDER BY LAG(d, -1) OVER (ORDER BY d) RANGE 1 PRECEDING)', true,
      `'sql' calls LAG with the offset -1, which is not an unsigned integer literal of scale 0; write one, such as ` +
          'LAG(d, 1) OVER (ORDER BY d)'],
-    // An AGG with OVER in another call's window is a window function in that window, whatever AGG's own rules are.
+    // A window function anywhere in another call's window is refused there, whatever stands between: an AGG
+    // with OVER, a window function inside an AGG, or one in a frame offset.
     ['SUM(orders.x) OVER (PARTITION BY AGG(orders.m) OVER (ORDER BY orders.d))', false,
      inWindow('AGG', 'SUM', 'AGG(orders.m) OVER (ORDER BY orders.d)')],
     ['RANK() OVER (ORDER BY AGG(orders.m) OVER ())', false, inWindow('AGG', 'RANK', 'AGG(orders.m) OVER ()')],
+    ['SUM(orders.x) OVER (PARTITION BY AGG(LAG(orders.m) OVER (ORDER BY orders.d)))', false,
+     inWindow('LAG', 'SUM', 'LAG(orders.m) OVER (ORDER BY orders.d)')],
+    ['SUM(x) OVER (ORDER BY d ROWS ROW_NUMBER() OVER () PRECEDING)', true,
+     inWindow('ROW_NUMBER', 'SUM', 'ROW_NUMBER() OVER ()')],
     // A window function inside the call with DISTINCT gives its own problem first, so the advice that shows it loads.
     ['COUNT(DISTINCT RANK() OVER ()) OVER (ORDER BY orders.d)', false,
      `'sql' calls RANK over a window with no ORDER BY, which RANK needs; write one that sorts by a field`],
@@ -1292,9 +1282,8 @@ describe('0.3.0 sql windows take what SQL:2011 gives DISTINCT, WITHIN GROUP and 
       ['LAG(ROW_NUMBER() OVER (ORDER BY d)) OVER (ORDER BY d)', true],
       ['FIRST_VALUE(RANK() OVER (ORDER BY d)) OVER (PARTITION BY p)', true],
       ['NTH_VALUE(SUM(x) OVER (), 1) OVER (ORDER BY d)', true],
-      // AGG and what it holds keep their own rules (b/591942009), in a window too.
+      // An AGG without OVER in a window that holds no window function loads.
       ['RANK() OVER (ORDER BY AGG(orders.m))', false],
-      ['SUM(orders.x) OVER (PARTITION BY AGG(LAG(orders.m) OVER (ORDER BY orders.d)))', false],
     ] as Array<[string, boolean]>) {
       expect([sql, validateOssieSql(sql, {isField})]).toMatchObject([sql, {ok: true}]);
     }

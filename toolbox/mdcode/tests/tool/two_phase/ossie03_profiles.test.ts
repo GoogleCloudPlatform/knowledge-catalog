@@ -680,8 +680,7 @@ describe('0.3.0 deployment-scoped missing-text checks', () => {
           modelYaml(`{sql: c_x, ${BQ_X}}`), `{name: m, expression: {sql: 'COUNT(cuſtomer.x)'}}`),
     }});
     const refusal = `${MODEL_LOAD} metric 'm': 'sql' is not OSSIE_SQL_2026 (line 1, column 9: expected a token, ` +
-        `found 'ſ'); write a name with a letter outside ASCII in double quotes, or engine-specific SQL in a ` +
-        `'nonportable_dialects' entry, such as BIGQUERY`;
+        `found 'ſ'); write engine-specific SQL in a 'nonportable_dialects' entry, such as BIGQUERY`;
     const push = await runPush({}, {validateOnly: true});
     expect([push.code, push.errors]).toEqual([1, [refusal]]);
     mock.restore();
