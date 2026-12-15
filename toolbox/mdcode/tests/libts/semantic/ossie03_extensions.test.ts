@@ -212,6 +212,18 @@ describe('0.3.0 nonportable_extensions load and round-trip', () => {
     // A key with no place is named, so the native keys beside it are kept.
     ['GOOGLE block with a key no level takes in Google flavor', model(GOOGLE, {entity: google({extends: ['customers'], x: 1})}),
      "entity 'orders': a 'GOOGLE' nonportable_extensions block is not accepted in a '0.3.0.dev0/google' document; remove 'x' from it."],
+    // A key with a line break is named on one line, so each GOOGLE block on
+    // an object keeps one line.
+    ['GOOGLE blocks with a key holding a line break in Google flavor',
+     model(GOOGLE, {model: {nonportable_extensions: [
+       {vendor_name: 'GOOGLE', data: {deployments: [], 'a\nb': 1}},
+       {vendor_name: 'GOOGLE', data: {'c\u2028d': 1}}]}}),
+     "model 'm': the 'GOOGLE' block at entry 1 of 'nonportable_extensions' is not accepted in a '0.3.0.dev0/google' document; remove \"a\\nb\" from it.\n" +
+         "model 'm': the 'GOOGLE' block at entry 2 of 'nonportable_extensions' is not accepted in a '0.3.0.dev0/google' document; remove it."],
+    ['unknown key holding a line break in a vanilla GOOGLE block',
+     model(VANILLA, {entity: google({'a\nb': 1})}),
+     "dataset 'orders': \"a\\nb\" is not a key a GOOGLE nonportable_extensions block takes on a " +
+         "dataset; it takes 'extends'."],
     ['GOOGLE block with only keys no level takes in Google flavor', model(GOOGLE, {entity: google({x: 1, y: 2})}),
      "entity 'orders': a 'GOOGLE' nonportable_extensions block is not accepted in a '0.3.0.dev0/google' document; remove it."],
     ['GOOGLE block with a key native at another level in Google flavor', model(GOOGLE, {relationship: google({entity: 'orders'})}),

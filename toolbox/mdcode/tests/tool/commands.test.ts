@@ -2034,6 +2034,51 @@ semantic_model:
     expect(blocks()).toHaveLength(2);
   });
 
+  // A local 0.3.0 file whose extension block another writer changed in the
+  // catalog takes the new data in place: pull's update changes only that
+  // value and keeps the rest of the file, its comments included.
+  test('with the 0.3 flag on, pull changes a local block whose stored data changed', () =>
+       withOssie03('1', async () => {
+         fs.writeFileSync(
+             path.join(dir, 'catalog.yaml'),
+             'scope: semantic-model.test-project.us.commerce_eg\n');
+         fs.mkdirSync(path.dirname(local('commerce.yaml')), {recursive: true});
+         const text = `# Hand-written 0.3.0 model.
+version: "0.3.0.dev0"
+name: commerce
+nonportable_extensions:
+  - vendor_name: DBT
+    data:
+      owner: crm   # who owns it
+      tags: [a, b]
+datasets:
+  - name: Customer
+    source: ${TABLES}/customer
+    primary_key: [key]
+    nonportable_extensions:
+      - {vendor_name: HEX, data: {k: 1}}
+    fields:
+      - name: key
+        expression: {sql: c_key, nonportable_dialects: [{dialect: BIGQUERY, expression: c_key}]}
+`;
+         fs.writeFileSync(local('commerce.yaml'), text);
+         const catalog = fakeCatalog();
+         expect(await push({deployment: false})).toBe(0);
+         fs.rmSync(path.join(dir, '.kcmd'), {recursive: true, force: true});
+         const record = (id: string) => Object.entries(
+             [...catalog.entries.values()].find(e => entryIdOf(e.name) === id)!.aspects!)
+             .find(([k]) => k.endsWith('semantic-extensions'))![1].data!.customExtensions[0];
+         record('commerce').data = '{"owner":"sales","tags":["a","b"]}';
+         record('commerce/entities/Customer').data = '{"k":2}';
+         (console.warn as Mock<any>).mockClear();
+
+         expect(await pull({})).toBe(0);
+         expect(fs.readFileSync(local('commerce.yaml'), 'utf8')).toBe(text
+             .replace('owner: crm   # who owns it', 'owner: sales   # who owns it')
+             .replace('{vendor_name: HEX, data: {k: 1}}', '{vendor_name: HEX, data: {k: 2}}'));
+         expect(messages(console.warn as Mock<any>)).not.toContain('pull cannot change only');
+       }));
+
   // Push reads the catalog as pull does to check it for changes since the last
   // sync, so a stored block pull cannot write stops the push too. The error
   // names no command.

@@ -12,7 +12,7 @@
 import * as yaml from 'yaml';
 import * as z from 'zod';
 
-import {blockDataProblem, described, problemText} from './block_data';
+import {blockDataProblem, described, keyText, problemText} from './block_data';
 import {deploymentTargetKey} from './deployment_target';
 import {Action, ActionParameter, AffectedConcept, AiContext, ALLOWED_DIALECTS, ALLOWED_DIALECTS_0_3, CONCEPT_OPERATIONS, Constraint, CONSTRAINT_SEVERITIES, CustomExtension, DATA_TYPES, DataType, DialectExpression, Entity, Executor, Field, Flavor, isFieldBound, isOssie03Version, Metric, normalizeDataType, OSSIE_0_3_VERSION, ossie03Enabled, OSSIE_SQL, ProfileSpec, Relationship, SemanticModel, SqlDialect, VIOLATION_EFFECTS,} from './ir';
 import {lowerAscii, NameKind, nameProblem, QuotedMatch} from './names';
@@ -1723,9 +1723,10 @@ function googleBlockAdvice(
   const profiles = level === 'model' && keys.includes('profiles');
   const goes = keys.filter(k => !native.includes(k));
   const lead = profiles ? `; ${profileFileAdvice(owner.name)}, and` : ';';
+  // A key is named by keyText, so each block's line stays one line.
   return native.length === 0 ?
       `${lead} remove it.` :
-      `${lead} remove ${listed(goes.map(k => `'${k}'`))} from it.`;
+      `${lead} remove ${listed(goes.map(keyText))} from it.`;
 }
 
 // Rejects a GOOGLE extension block where the flavor gives it no meaning. In
@@ -1865,8 +1866,11 @@ function readGoogleBlocks(
       const allowed = Object.keys(levelPlacement)
                           .filter(k => levelPlacement[k] === 'block');
       if (!allowed.includes(key)) {
+        // A 0.3.0 block's key is named by keyText, so the message stays one
+        // line. A 0.2.0.dev0 block's message is main's.
         throw error(
-            `'${key}' is not a key a ${block} takes on a ${level}; it takes ` +
+            `${isOssie03Version(version) ? keyText(key) : `'${key}'`} is not ` +
+            `a key a ${block} takes on a ${level}; it takes ` +
             `${allowed.map(k => `'${k}'`).join(' and ')}.`);
       }
       if (Object.hasOwn(values, key)) {
