@@ -170,6 +170,10 @@ describe('0.3.0 nonportable_extensions load and round-trip', () => {
      `model 'm': ${KEY('2024-01-01', 'a date')}`],
     ['!!binary key', written('model', '{!!binary aGVsbG8=: a}'),
      `model 'm': ${KEY('aGVsbG8=', 'binary data')}`],
+    // YAML 1.1 reads no key tagged !!omap or !!set as a string, so it is
+    // refused, as a value with either tag is.
+    ['!!omap key', written('model', '{!!omap foo: a}'), `model 'm': ${KEY('foo', 'an ordered mapping')}`],
+    ['YAML 1.1 !!set key', yaml11('{x: {!!set bar: a}}'), `model 'm': ${KEY('bar', 'a set', " in 'x'")}`],
     ['YAML 1.1 !!pairs nested non-string key', yaml11('{p: !!pairs [{a: {1: a, "1": b}}]}'), `model 'm': ${KEY('1', 'a number', " in 'p[0].a'")}`],
     ['YAML 1.1 !!str << merge key', yaml11('{!!str <<: *base, "1": b}', 'base: &base {1: a}'), `model 'm': ${KEY('1', 'a number')}`],
     ['YAML 1.1 aliased merge key', yaml11('{*m : {x: {1: a, "1": b}}, x: {ok: 1}}', 'b: &b {ok: 1}, d: {&m << : *b}'), `model 'm': ${KEY('<<', 'a YAML 1.1 value with no JSON form')}`],
@@ -481,6 +485,18 @@ describe('0.3.0 nonportable_extensions load and round-trip', () => {
     ] as const) {
       expect(loadModels(text).models[0].customExtensions).toEqual([{vendorName: 'DBT', data}]);
     }
+  });
+
+  // A key tagged !!merge is left to the merge rule: a %YAML 1.1 file merges
+  // it, and with no directive it is the key <<, as YAML 1.2, which has no
+  // merge key, reads a plain << too.
+  test('a !!merge key merges in a YAML 1.1 file and is the key << with no directive', () => {
+    const blocks = (text: string) => loadModels(text).models[0].customExtensions;
+    expect(blocks(written('model', '{!!merge "<<": {a: 1}}', VANILLA)))
+        .toEqual([{vendorName: 'DBT', data: {'<<': {a: 1}}}]);
+    expect(blocks(written('model', '{<<: {a: 1}}', VANILLA)))
+        .toEqual([{vendorName: 'DBT', data: {'<<': {a: 1}}}]);
+    expect(blocks(yaml11('{!!merge "<<": {a: 1}}'))).toEqual([{vendorName: 'DBT', data: {a: 1}}]);
   });
 
   test('googleBlockProfiles skips non-mapping GOOGLE data and matches loadModels entry index', () => {

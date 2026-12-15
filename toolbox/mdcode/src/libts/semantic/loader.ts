@@ -875,7 +875,10 @@ function nonJsonKindOf(value: unknown): NonJsonKind {
                                   'other';
 }
 
-// The NonJsonKind each YAML 1.1 tag gives its node.
+// The NonJsonKind each YAML 1.1 tag gives its node. `!!pairs` is not here:
+// kcmd's YAML library reads it as a list of one-entry mappings, which JSON
+// holds as written, and their keys are checked as any mapping's are (see
+// mappingPairs).
 const YAML11_TAG_KINDS: Readonly<Record<string, NonJsonKind>> = {
   'tag:yaml.org,2002:timestamp': 'date',
   'tag:yaml.org,2002:binary': 'binary',
@@ -1047,6 +1050,10 @@ export function extensionDataProblems(
     } else if (typeof value === 'number') {
       const text = written && unstoredNumber(written, node, value);
       if (text !== undefined) {
+        // A number written with a YAML 1.1 tag, such as
+        // !!int "12345678901234567890", gets the same advice. kcmd treats
+        // YAML 1.1 tags in its files as a low-priority edge case
+        // (b/570200480), so the message keeps one wording.
         problems.push({
           problem: `holds the number ${text} at '${at}', which kcmd cannot ` +
               `store exactly`,
@@ -2895,9 +2902,13 @@ function noteWrittenData(
 // `true` or `null` as a number, a boolean or null, and the document's value
 // turns it into a string, so two keys can become one and a value is lost.
 // spec.md says the keys under `data` are strings. A key YAML 1.1 reads as a
-// date or binary data is not one either, whichever YAML version the document
-// declares (see yaml11Kind). Each mapping's pairs are read as YAML 1.1 builds
-// its value (see mappingPairs). `word` is what the message calls an entity.
+// date, binary data, an ordered mapping or a set is not one either, whichever
+// YAML version the document declares (see yaml11Kind), as a value of those
+// kinds is refused. A key tagged !!merge is left to the merge rule (see
+// mappingPairs): in a %YAML 1.1 document it merges, as YAML 1.1 reads it, and
+// with no directive it is the string <<, as YAML 1.2, which has no merge key,
+// reads a plain << too. Each mapping's pairs are read as YAML 1.1 builds its
+// value (see mappingPairs). `word` is what the message calls an entity.
 function nonStringBlockKey(
     document: yaml.Document, text: string, word: string): string|undefined {
   // Explicit `?` block-mapping keys in yaml v2 can report a range that starts
@@ -2921,10 +2932,11 @@ function nonStringBlockKey(
   const problem = (data: unknown): string|undefined => {
     if (data === undefined) return undefined;
     for (const {key, path} of documentPairs(document, data)) {
-      // YAML 1.1 reads a string key such as 2024-01-01 as a date.
+      // YAML 1.1 reads a string key such as 2024-01-01 as a date. 'other' is
+      // the kind of a !!merge tag, left to the merge rule.
       const kind = yaml11Kind(document, key);
       const string = yaml.isScalar(key) && typeof key.value === 'string';
-      if (string && kind !== 'date' && kind !== 'binary') continue;
+      if (string && (kind === undefined || kind === 'other')) continue;
       const at = dataPathText(path);
       const span = nodeSpan(key);
       // A key written over lines reads on one line.
