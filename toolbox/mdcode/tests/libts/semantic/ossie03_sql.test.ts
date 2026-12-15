@@ -473,7 +473,8 @@ describe('0.3.0 sql writes calls, types and date parts as the spec writes them',
 
   // Each refusal shows the forms the spec writes; each passes as written,
   // with `...` dropped and a window for OVER (...). The spec's placeholder
-  // `from` is a keyword, so it gets another name.
+  // `from` is a keyword, so it gets another name, and a window function's
+  // `n` and `offset` stand for literal integers (SQL:2011 6.10).
   test('every form a refusal shows passes', () => {
     const names = [
       'SUM', 'COUNT', 'AVG', 'MIN', 'MAX', 'STDDEV', 'STDDEV_POP', 'STDDEV_SAMP', 'VARIANCE', 'VAR_POP',
@@ -498,7 +499,8 @@ describe('0.3.0 sql writes calls, types and date parts as the spec writes them',
       expect(forms.length).toBeGreaterThan(0);
       for (const form of forms) {
         const sql = form.replace(', ...', '').replace('OVER (...)', 'OVER (ORDER BY d)')
-                        .replace(/\bfrom\b/, 'from_str');
+                        .replace(/\bfrom\b/, 'from_str')
+                        .replace(/\b(n|offset)\b(?=.* OVER )/, '1');
         expect([name, validateOssieSql(sql, {isField: false})]).toMatchObject([name, {ok: true}]);
       }
     }
@@ -712,6 +714,36 @@ describe('0.3.0 sql windows take what SQL:2003 and SQL:2011 give their function'
       const name = sql.includes('RANK') ? 'RANK' : 'LAG';
       expect(validateOssieSql(sql, {isField: false})).toEqual({error: noOrder(name, advised)});
       expect(validateOssieSql(advised, {isField: false})).toMatchObject({ok: true});
+    }
+  });
+
+  // SQL:2011 (6.10): NTILE's number of tiles and NTH_VALUE's row number are literal integers, and SQL:2011
+  // raises an error for one below 1; LAG and LEAD's offset is an exact numeric literal, with no sign.
+  test('refuses an NTILE, NTH_VALUE, LAG or LEAD argument SQL:2011 does not take, and loads the advised form', () => {
+    const argument = (name: string, role: string, written: string, least: boolean, advised: string) =>
+        `'sql' calls ${name} with the ${role} ${written}, which is not an unsigned integer${
+            least ? ' of at least 1' : ''}; write one, such as ${advised}`;
+    for (const [sql, error] of [
+      ['NTILE(o_x) OVER (ORDER BY d)', argument('NTILE', 'number of tiles', 'o_x', true, 'NTILE(1) OVER (ORDER BY d)')],
+      ['ntile(0) OVER (ORDER BY d)', argument('ntile', 'number of tiles', '0', true, 'ntile(1) OVER (ORDER BY d)')],
+      ['NTILE(2.5) OVER (PARTITION BY p ORDER BY d)',
+       argument('NTILE', 'number of tiles', '2.5', true, 'NTILE(1) OVER (PARTITION BY p ORDER BY d)')],
+      ['NTH_VALUE(x, o_n) OVER (ORDER BY d ROWS UNBOUNDED PRECEDING)',
+       argument('NTH_VALUE', 'row number', 'o_n', true, 'NTH_VALUE(x, 1) OVER (ORDER BY d ROWS UNBOUNDED PRECEDING)')],
+      ['NTH_VALUE(x, 0) OVER (ORDER BY d)', argument('NTH_VALUE', 'row number', '0', true, 'NTH_VALUE(x, 1) OVER (ORDER BY d)')],
+      ['LAG(x, o_n) OVER (ORDER BY d)', argument('LAG', 'offset', 'o_n', false, 'LAG(x, 1) OVER (ORDER BY d)')],
+      ['LAG(x, -1) OVER (ORDER BY d)', argument('LAG', 'offset', '-1', false, 'LAG(x, 1) OVER (ORDER BY d)')],
+      ['LEAD(x, 1.5, 0) OVER (ORDER BY d)', argument('LEAD', 'offset', '1.5', false, 'LEAD(x, 1, 0) OVER (ORDER BY d)')],
+      ['LEAD(x, (1)) -- c\n OVER (ORDER BY d)', argument('LEAD', 'offset', '(1)', false, 'LEAD(x, 1) OVER (ORDER BY d)')],
+    ] as Array<[string, string]>) {
+      expect(validateOssieSql(sql, {isField: true})).toEqual({error});
+      expect(validateOssieSql(error.split('such as ')[1], {isField: true})).toMatchObject({ok: true});
+    }
+    for (const sql of [
+      'NTILE(4) OVER (ORDER BY d)', 'NTH_VALUE(x, 1) OVER (ORDER BY d)', 'LAG(x) OVER (ORDER BY d)',
+      'LAG(x, 0) OVER (ORDER BY d)', 'LEAD(x, 2, o_default) OVER (ORDER BY d)',
+    ]) {
+      expect(validateOssieSql(sql, {isField: true})).toMatchObject({ok: true});
     }
   });
 
@@ -946,7 +978,7 @@ describe('0.3.0 sql aggregates hold no aggregate or window function', () => {
       ['CAST(o_x AS DECIMAL(10.5))', true], ['CAST(o_x AS VARCHAR(0))', true], ['CAST(o_x AS DECIMAL(5, 10))', true],
       ['RANK() OVER ()', true], ['ROW_NUMBER() OVER (ROWS CURRENT ROW)', true],
       ['SUM(o_x) OVER (ROWS o_n PRECEDING)', true], ['SUM(o_x) OVER (ORDER BY o_d RANGE o_n PRECEDING)', true],
-      ['SUM(o_x) OVER (RANGE 1 PRECEDING)', true],
+      ['SUM(o_x) OVER (RANGE 1 PRECEDING)', true], ['LAG(o_x, o_n) OVER (ORDER BY o_d)', true],
       ['SUM(o_x) OVER (ROWS 1 FOLLOWING)', true],
       ['SUM(o_x) OVER (ROWS BETWEEN UNBOUNDED FOLLOWING AND UNBOUNDED FOLLOWING)', true],
       ['SUM(o_x) OVER (ROWS BETWEEN UNBOUNDED PRECEDING AND UNBOUNDED PRECEDING)', true],

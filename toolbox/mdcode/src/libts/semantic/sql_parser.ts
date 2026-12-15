@@ -978,6 +978,22 @@ const WINDOW_RULES: ReadonlyMap<string, WindowRule> = new Map([
   ['NTH_VALUE', {ordered: false, framed: true}],
 ]);
 
+// The argument of each window function that SQL:2011 (6.10) gives as a
+// literal integer, as the spec's `NTILE(n)`, `NTH_VALUE(expr, n)` and
+// `LAG(expr, offset, default)` write it: where it stands, what a message
+// calls it, and the least value it takes. NTILE's number of tiles and
+// NTH_VALUE's row number are a literal (or a parameter, which Ossie has
+// not), and SQL:2011 raises an error for one below 1 on every row; LAG and
+// LEAD's offset is an exact numeric literal, so it has no sign, and 0 reads
+// the current row.
+const LITERAL_ARGUMENTS:
+    ReadonlyMap<string, {at: number; role: string; least: 0|1}> = new Map([
+      ['NTILE', {at: 0, role: 'number of tiles', least: 1}],
+      ['NTH_VALUE', {at: 1, role: 'row number', least: 1}],
+      ['LAG', {at: 1, role: 'offset', least: 0}],
+      ['LEAD', {at: 1, role: 'offset', least: 0}],
+    ]);
+
 // A parameter of a CAST type, as SQL:2003 (6.1) names it, and the least
 // value it takes. Each is an unsigned integer. A length and the precision of
 // a number are at least 1, while a scale and the fractional seconds
@@ -1076,7 +1092,9 @@ const CAST_INTEGER_ADVICE =
 const CAST_LEAST_ADVICE = ` of at least 1, such as `;
 const CAST_SCALE_ADVICE =
     `; write a scale no larger than the precision, such as `;
-// The advice for a window its function does not take (see windowProblem).
+// The advice for a window its function does not take (see windowProblem),
+// and for a window function's argument SQL:2011 does not take (see
+// argumentProblem).
 const ORDER_ADVICE = `; write one, such as `;
 const FRAME_ADVICE = `; write it without the frame, as `;
 const SORT_KEY_ADVICE = `; write one sort key, such as `;
@@ -1595,6 +1613,30 @@ function windowProblem(
   return frame && frameProblem(frame, text);
 }
 
+// Why the argument LITERAL_ARGUMENTS gives for `node`, a call of `name`, the
+// function the spec lists in upper case, read from `text`, is not one
+// SQL:2011 (6.10) takes: an unsigned integer written as a literal, of at
+// least 1 for NTILE and NTH_VALUE. The advice shows the call with that
+// argument written as 1, and its window as written, without comments.
+// Undefined for any other call, or one SQL:2011 takes.
+function argumentProblem(
+    node: OssieCall, name: string, text: string): string|undefined {
+  const rule = LITERAL_ARGUMENTS.get(name);
+  const arg = rule && node.args[rule.at];
+  if (!rule || !arg || !node.over) return undefined;
+  if (arg.kind === 'literal' && arg.type === 'number' &&
+      /^[0-9]+$/.test(arg.text) && BigInt(arg.text) >= BigInt(rule.least)) {
+    return undefined;
+  }
+  const args = node.args.map(
+      (a, i) => i === rule.at ? '1' : adviceText(text.slice(a.start, a.end)));
+  return `'sql' calls ${node.name.written} with the ${rule.role} ${
+      adviceText(text.slice(arg.start, arg.end))}, which is not an unsigned ` +
+      `integer${rule.least ? ' of at least 1' : ''}${ORDER_ADVICE}${
+          node.name.written}(${args.join(', ')}) ${
+          adviceText(text.slice(node.over.start, node.over.end))}`;
+}
+
 // Why `node`, a call of `name`, the function the spec lists in upper case,
 // read from `text`, holds what an aggregate may not, as SQL:2003 (10.9)
 // says: a window function, or, when the aggregate has no OVER, another
@@ -1663,6 +1705,9 @@ function nestingProblem(
  *   SQL:2003 (7.11) takes: its offsets are unsigned numbers, whole for ROWS,
  *   its bounds are in order, and a RANGE frame with an offset has one sort
  *   key.
+ * - In text order, NTILE's number of tiles, NTH_VALUE's row number and LAG
+ *   and LEAD's offset are unsigned integers written as literals, at least 1
+ *   for NTILE and NTH_VALUE (SQL:2011, 6.10).
  * - In text order, an aggregate holds no window function, and one without
  *   OVER holds no other aggregate (SQL:2003, 10.9). AGG keeps its own rules.
  * So a text gets one problem, the first of these it has. Each problem names
@@ -1705,7 +1750,7 @@ export function validateOssieSql(
         upperAscii(node.name.name), !!node.over, opts.isField);
     if (problem) return {error: `${SQL_PROBLEM}${problem}`};
   }
-  for (const check of [windowProblem, nestingProblem]) {
+  for (const check of [windowProblem, argumentProblem, nestingProblem]) {
     for (const node of calls) {
       const problem =
           check(node, upperAscii(node.name.name), text, parsed.tree);
