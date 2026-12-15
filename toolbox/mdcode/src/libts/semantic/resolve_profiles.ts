@@ -30,7 +30,7 @@
 import {queryProblem, selfReferences} from './expression_checks';
 import {Action, coversKey, Entity, expressionForDialect, Field, FIELD_BINDING_KEYS, isFieldBound, isOssie03Version, Metric, OSSIE_SQL, ProfileEntityBinding, ProfileRelationshipBinding, ProfileSpec, Relationship, sameBinding, SemanticModel, SqlDialect} from './ir';
 import {cloudSqlTableOf, COMMA_ADVICE, databaseOf, DEFAULT_DIALECT, DIALECT_OF_ENTRY_TYPE, DIALECT_OF_FQN_PREFIX, dialectLookupKey, entitiesWord, entityAndMetricWarnings, entityWord, expressionDocOf, ExpressionForm, expressionFormFor, flavorOf, FormatVersion, googleBlockProfiles, inferMetricEntities, inheritedNoSqlProblems, joinLengthMessage, listed, LoadOptions, loadSemanticModels, ModelDocument, modelDocumentError, modelFileKeysAt, noSqlProblemOf, noSqlReason, parseExecutor, parseFieldBinding, parseFieldExpression, parseSource, readFieldExpression, rejectDuplicateKeyEntries, SemanticModelError, spannerDatabaseOf, thirdPartyEntryOf, writtenSource} from './loader';
-import {DeclaredNames, declaredName, fieldCaseErrors, qualifierCaseError, QuotedMatch} from './names';
+import {DeclaredNames, declaredName, fieldCaseErrors, qualifierCaseError, QuotedMatch, shownName} from './names';
 import {ancestorsOf, declaredConceptFields, declaredFieldNames, EntityFieldNames, InheritanceError, resolveInheritance} from './resolve_inheritance';
 import {columnReferences, columnsForSource, columnsWithoutDialect, entitiesReached, entryQuotedMatch, fieldsReadOn, holdsSubquery, isColumnName, selfReferenceMessage} from './sql_expr_utils';
 import {SqlColumn} from './sql_parser';
@@ -2087,7 +2087,8 @@ export function validateProfileCompleteness(
               fieldCaseErrors(where, columns, pe.name, ref, known, quotedMatch);
           errors.push(
               ...(cased.length ? cased : [
-                   `${where} reads '${pe.name}.${ref}', which is not a ` +
+                   `${where} reads '${pe.name}.${
+                       shownName(ref, quotedMatch)}', which is not a ` +
                    `field of '${pe.name}'`
                  ]));
         }
@@ -2735,12 +2736,13 @@ export function boundDeclaration(
   return owner ? {owner, field: bindingOn(owner)!} : undefined;
 }
 
-// The first column `entityName`'s binding of `field` reads, as written, and
-// the entity that declares it (see boundDeclaration), or undefined when that
-// entity is abstract. A column is a reference no entity name qualifies, read
-// in the texts a database of `dialect` runs (see textsFor). With no dialect
-// known, an ANSI_SQL text gives only the columns BigQuery reads in it too
-// (see columnsForSource).
+// The first column `entityName`'s binding of `field` reads, as a message
+// shows it (as written, with a format character of a 0.3.0 `sql` by its code
+// point, see shownName), and the entity that declares it (see
+// boundDeclaration), or undefined when that entity is abstract. A column is a
+// reference no entity name qualifies, read in the texts a database of
+// `dialect` runs (see textsFor). With no dialect known, an ANSI_SQL text
+// gives only the columns BigQuery reads in it too (see columnsForSource).
 export function columnBinding(
     model: SemanticModel, entityName: string, field: string,
     dialect?: string|null): {owner: string; column: string}|undefined {
@@ -2757,7 +2759,8 @@ export function columnBinding(
     if (c) {
       return {
         owner: bound.owner,
-        column: c.qualifier ? `${c.qualifier}.${c.name}` : c.name,
+        column: shownName(
+            c.qualifier ? `${c.qualifier}.${c.name}` : c.name, quotedMatch),
       };
     }
   }

@@ -658,6 +658,99 @@ describe('0.3.0 sql names take SQL:2003 identifier extend characters', () => {
       expect(parseOssie('a·b')).toEqual({error: {offset: 1, message: `line 1, column 2: expected a token, found '·'`}});
     });
   });
+
+  // A format character shows nothing, so a message that quotes a name of a 0.3.0 sql shows it by code point.
+  // Advice keeps it as written, so a form copied from it loads.
+  test('a message shows a format character in a name by its code point', () => {
+    const Z = '\u200B';
+    for (const [sql, isField, error] of [
+      [`SU${Z}M(x) OVER ()`, true, `'sql' calls SU<U+200B>M, which is not an OSSIE_SQL_2026 function; write ` +
+          `engine-specific SQL in a 'nonportable_dialects' entry, such as BIGQUERY`],
+      [`"sum${Z}"(x)`, true, `'sql' calls "sum<U+200B>", which is not an OSSIE_SQL_2026 function; write ` +
+          `engine-specific SQL in a 'nonportable_dialects' entry, such as BIGQUERY`],
+      [`CAST(x AS VARCHAR\u00AD)`, true, `'sql' casts to VARCHAR<U+00AD>, which is not an OSSIE_SQL_2026 type; write ` +
+          `engine-specific SQL in a 'nonportable_dialects' entry, such as BIGQUERY`],
+      [`DATEDIFF(mo${Z}nth, a, b)`, true, `'sql' gives DATEDIFF the date part mo<U+200B>nth, which is not an ` +
+          `OSSIE_SQL_2026 date part for DATEDIFF; write engine-specific SQL in a 'nonportable_dialects' entry, such ` +
+          `as BIGQUERY`],
+      [`SUM(x) OVER (ORDER BY d ROWS o${Z} PRECEDING)`, true, `'sql' writes the window frame ROWS o<U+200B> ` +
+          `PRECEDING, whose offset o<U+200B> is not an unsigned integer; write a whole number of rows, such as ` +
+          `ROWS 1 PRECEDING`],
+      [`NTILE(n\u{E0041}) OVER (ORDER BY d)`, true, `'sql' calls NTILE with the number of tiles n<U+E0041>, which ` +
+          `is not an integer of at least 1; write one, such as NTILE(1) OVER (ORDER BY d)`],
+      [`${'a'.repeat(19)}${Z}${'b'.repeat(120)}`, true,
+       `'sql' names '${'a'.repeat(19)}<U+200B>...', which is longer than 128 characters; OSSIE_SQL_2026 names take ` +
+           'at most 128'],
+      [`RANK() OVER (PARTITION BY a${Z})`, true, `'sql' calls RANK over a window with no ORDER BY, which RANK ` +
+          `needs; write one, such as RANK() OVER (PARTITION BY a${Z} ORDER BY a${Z})`],
+    ] as Array<[string, boolean, string]>) {
+      expect(validateOssieSql(sql, {isField})).toEqual({error});
+    }
+    // Push's checks, profile completeness and a field's binding quote the name read from the sql the same way.
+    const read = (fields: object[], metrics: object[] = []) =>
+        loadModels(modelWith([{name: 'x', expression: {sql: 'o_x'}}, ...fields], metrics)).models[0];
+    expect(expressionProblems(read([], [{name: 'm', expression: {sql: `COUNT(orders.x${Z})`}}]), 'retail.yaml')
+               .map(p => p.problem))
+        .toEqual([
+          `metric 'm' in model 'retail' (retail.yaml): expression references 'orders.x<U+200B>', but entity ` +
+          `'orders' has no field 'x<U+200B>'; metric expressions must reference declared fields, not physical columns.`,
+        ]);
+    expect(expressionProblems(read([], [{name: 'm', expression: {sql: `COUNT(x${Z})`}}]), 'retail.yaml')
+               .map(p => p.problem))
+        .toEqual([
+          `metric 'm' in model 'retail' (retail.yaml): 'x<U+200B>' must be written as 'entity.field'; a metric ` +
+          'reads fields, never columns.',
+        ]);
+    expect(expressionProblems(read([], [{name: 'm', expression: {sql: `COUNT(orde${Z}rs.x)`}}]), 'retail.yaml')
+               .map(p => p.problem))
+        .toEqual([
+          `metric 'm' in model 'retail' (retail.yaml): 'orde<U+200B>rs.x' has qualifier 'orde<U+200B>rs', which is ` +
+          `not a declared entity in model 'retail'; write 'entity.field' starting with a declared entity.`,
+        ]);
+    expect(expressionProblems(read([{name: 'f', expression: {sql: `orders.x${Z}`}}]), 'retail.yaml')
+               .map(p => p.problem))
+        .toEqual([
+          `field 'orders.f' in model 'retail' (retail.yaml) references 'orders.x<U+200B>', which is not a declared ` +
+          `or inherited field of 'orders'.`,
+        ]);
+    const profile = (fields: string) => loadProfileFile(
+        `name: prod\nentities:\n  - name: orders\n    source: ${BQ_TABLE}\n    primary_key: [id]\n    fields:\n` +
+        `      - {name: id, expression: {sql: p_id}}\n${fields}`, 'prod');
+    expect(validateProfileCompleteness(
+               read([]), profile(`      - {name: x, expression: {sql: "orders.y${Z}"}}\n`), [],
+               {refusesMissingText: false}))
+        .toEqual([`profile 'prod': field 'orders.x' reads 'orders.y<U+200B>', which is not a field of 'orders'`]);
+    expect(validateProfileCompleteness(
+               read([{name: 'z', expression: {sql: `o${Z}z`}}]),
+               profile(`      - {name: x, expression: {sql: p_x}}\n`), [], {refusesMissingText: false}))
+        .toEqual([
+          `profile 'prod': field 'orders.z' reads column 'o<U+200B>z' through its model file expression; bind it ` +
+          `in 'fields' for this profile, or leave it out in 'fields_exclude'`,
+        ]);
+  });
+
+  test('flag off: a 0.2.0 message shows a format character in a quoted name as before', () => {
+    withOssie03('0', () => {
+      const {models} = fromDocument({
+        version: '0.2.0.dev0',
+        semantic_model: [{
+          name: 'm',
+          datasets: [{
+            name: 'd', source: BQ_TABLE, primary_key: ['id'],
+            fields: [{name: 'id', expression: {dialects: [{dialect: 'OSSIE_SQL_2026', expression: 'id'}]}}],
+          }],
+          metrics: [{
+            name: 'n',
+            expression: {dialects: [{dialect: 'OSSIE_SQL_2026', expression: 'COUNT(d."x\u200B")'}]},
+          }],
+        }],
+      });
+      expect(expressionProblems(models[0], 'm.yaml').map(p => p.problem)).toEqual([
+        `metric 'n' in model 'm' (m.yaml): expression references 'd.x\u200B', but dataset 'd' has no field ` +
+        `'x\u200B'; metric expressions must reference declared fields, not physical columns.`,
+      ]);
+    });
+  });
 });
 
 // SQL:2011 (6.10 SR 7, 8) gives RANK, DENSE_RANK, NTILE, LAG and LEAD ORDER BY

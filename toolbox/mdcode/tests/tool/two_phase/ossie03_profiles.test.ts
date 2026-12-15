@@ -643,6 +643,23 @@ describe('0.3.0 deployment-scoped missing-text checks', () => {
     ]);
   });
 
+  // b/597063655: a format character shows nothing, so the message shows it by its code point.
+  test('push and kcmd profiles show a format character in a sql name by its code point', async () => {
+    // YAML reads \u200B in a double-quoted scalar as U+200B ZERO WIDTH SPACE.
+    writeScope(dir, {noModel: true, files: {
+      'commerce.yaml': withMetric(
+          modelYaml(`{sql: c_x, ${BQ_X}}`), `{name: m, expression: {sql: "COUNT(Customer.x\\u200B)"}}`),
+    }});
+    const problem = `metric 'm' in model 'commerce' (commerce): expression references 'Customer.x<U+200B>', but ` +
+        `entity 'Customer' has no field 'x<U+200B>'; metric expressions must reference declared fields, not physical ` +
+        'columns.';
+    const push = await runPush({}, {validateOnly: true});
+    expect([push.code, push.errors]).toEqual([1, [`Error: ${problem}`]]);
+    mock.restore();
+    const p = await runProfiles({});
+    expect([p.code, p.errs]).toEqual([1, ['  push rejects:', `    ${problem}`]]);
+  });
+
   // b/597063655: an unquoted name in a sql reference names the entity or field with the same Unicode upper case.
   test('push and kcmd profiles read an unquoted sql qualifier by its Unicode upper case', async () => {
     writeScope(dir, {noModel: true, files: {

@@ -127,6 +127,23 @@ export function upperAscii(text: string): string {
   return text.replace(/[a-z]/g, c => c.toUpperCase());
 }
 
+// `name`, as a message about a 0.3.0 `sql` (`quotedMatch` 'upper') quotes
+// it: each format character, Unicode category Cf, is written as its code
+// point, as in `x<U+200B>`. Such a character shows nothing, and a 0.3.0 name
+// may hold one after its first character (SQL:2003 5.2), so a reader sees
+// where it stands. Cf holds U+00AD SOFT HYPHEN, U+200B ZERO WIDTH SPACE,
+// U+FEFF and the bidirectional controls. Under any other matching, `name`
+// is given as it is, so messages of 0.2.0 and of dialect entries stay as
+// they were.
+export function shownName(
+    name: string, quotedMatch: QuotedMatch = 'upper'): string {
+  if (quotedMatch !== 'upper') return name;
+  return name.replace(
+      /\p{Cf}/gu,
+      c => `<U+${
+          c.codePointAt(0)!.toString(16).toUpperCase().padStart(4, '0')}>`);
+}
+
 /**
  * How a quoted identifier matches a declared name:
  * - `'exact'`: matches only the declared spelling (0.2.0dev).
@@ -262,9 +279,10 @@ function caseMiss(
     const quoted = `"${upperAscii(name)}"`;
     const spellings = OSSIE_RESERVED.has(upperAscii(name)) ?
         quoted : `${name} or ${quoted}`;
-    return `'${referenceAsWritten({...col, qualifier: q})}' uses quoted ${
-        role} '${written}'; in Ossie SQL, a quoted name matches ${kind} '${
-        name}' only in upper case, so write ${spellings}`;
+    return `'${shownName(referenceAsWritten({...col, qualifier: q}))}' uses ` +
+        `quoted ${role} '${shownName(written)}'; in Ossie SQL, a quoted ` +
+        `name matches ${kind} '${name}' only in upper case, so write ${
+            spellings}`;
   }
   return `'${referenceAsWritten({...col, qualifier: q})}' uses ${role} '${
       written}', which differs in case from ${kind} '${name}'`;

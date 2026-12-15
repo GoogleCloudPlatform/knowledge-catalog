@@ -11,7 +11,7 @@
 import {readFileSync} from 'node:fs';
 
 import {OSSIE_SQL} from './ir';
-import {upperAscii} from './names';
+import {shownName, upperAscii} from './names';
 import {OSSIE_RESERVED, OssieFrameBound, OssieIdentifier, OssieNode, ossieNodes, ossieReferences, ossieSoleReference, OssieSpan, ossieTree, OssieWindow, parseOssie, tokenizeOssie} from './ossie_parser';
 
 // The subset of the @polyglot-sql/sdk `/manual` surface kcmd uses. Declared
@@ -1322,11 +1322,11 @@ function vocabularyProblem(node: OssieNode, text: string, isField?: boolean):
       return {
         at: node.name.start,
         problem: OSSIE_FUNCTIONS.has(upperAscii(node.name.name)) ?
-            `'sql' calls the quoted name ${node.name.written}, which is not ` +
-                `an ${OSSIE_SQL} function${QUOTED_CALL_ADVICE}` :
+            `'sql' calls the quoted name ${shownName(node.name.written)}, ` +
+                `which is not an ${OSSIE_SQL} function${QUOTED_CALL_ADVICE}` :
             notInOssieSql(
-                `calls ${node.name.written}, which is not an ${OSSIE_SQL} ` +
-                `function`),
+                `calls ${shownName(node.name.written)}, which is not an ${
+                    OSSIE_SQL} function`),
       };
     }
     const name = upperAscii(node.name.name);
@@ -1351,8 +1351,8 @@ function vocabularyProblem(node: OssieNode, text: string, isField?: boolean):
       return {
         at: node.name.start,
         problem: notInOssieSql(
-            `calls ${node.name.written}, which is not an ${OSSIE_SQL} ` +
-            `function`),
+            `calls ${shownName(node.name.written)}, which is not an ${
+                OSSIE_SQL} function`),
       };
     }
     const shaped = shapeProblem(node, name, fn);
@@ -1370,9 +1370,10 @@ function vocabularyProblem(node: OssieNode, text: string, isField?: boolean):
         at: node.type.start,
         problem: cast === undefined ?
             notInOssieSql(
-                `casts to ${node.type.name.written}, which is not an ` +
-                `${OSSIE_SQL} type`) :
-            `'sql' casts to the quoted name ${node.type.name.written}, ` +
+                `casts to ${shownName(node.type.name.written)}, which is ` +
+                `not an ${OSSIE_SQL} type`) :
+            `'sql' casts to the quoted name ${
+                shownName(node.type.name.written)}, ` +
                 `which is not an ${OSSIE_SQL} type${QUOTED_TYPE_ADVICE}`,
       };
     }
@@ -1380,7 +1381,7 @@ function vocabularyProblem(node: OssieNode, text: string, isField?: boolean):
       return {
         at: node.type.start,
         problem: notInOssieSql(
-            `casts to ${node.type.name.written}, which is not an ` +
+            `casts to ${shownName(node.type.name.written)}, which is not an ` +
             `${OSSIE_SQL} type`),
       };
     }
@@ -1406,7 +1407,8 @@ function vocabularyProblem(node: OssieNode, text: string, isField?: boolean):
   if (part.shape === 'quoted' && part.form === 'EXTRACT') {
     return {
       at: part.at,
-      problem: `'sql' gives EXTRACT the quoted name ${part.written} as its ` +
+      problem: `'sql' gives EXTRACT the quoted name ${
+                   shownName(part.written)} as its ` +
           `date part${QUOTED_EXTRACT_ADVICE}, such as ${
               EXTRACT_PARTS.has(part.part!) ? part.part : 'YEAR'}`,
     };
@@ -1414,7 +1416,8 @@ function vocabularyProblem(node: OssieNode, text: string, isField?: boolean):
   if (part.shape === 'quoted') {
     return {
       at: part.at,
-      problem: `'sql' gives ${part.form} the quoted name ${part.written} as ` +
+      problem: `'sql' gives ${part.form} the quoted name ${
+                   shownName(part.written)} as ` +
           `its date part, which reads as a column${
               partAdvice(part.form, part.part)}`,
     };
@@ -1422,7 +1425,8 @@ function vocabularyProblem(node: OssieNode, text: string, isField?: boolean):
   if (part.shape !== 'other' && part.shape !== wanted) {
     return {
       at: part.at,
-      problem: `'sql' gives ${part.form} the date part ${part.written} as a ${
+      problem: `'sql' gives ${part.form} the date part ${
+                   shownName(part.written)} as a ${
           part.shape}${partAdvice(part.form, part.part)}`,
     };
   }
@@ -1431,7 +1435,8 @@ function vocabularyProblem(node: OssieNode, text: string, isField?: boolean):
     return {
       at: part.at,
       problem: notInOssieSql(
-          `gives ${part.form} the date part ${part.written}, which is not an ` +
+          `gives ${part.form} the date part ${
+              shownName(part.written)}, which is not an ` +
           `${OSSIE_SQL} date part for ${part.form}`),
     };
   }
@@ -1475,7 +1480,9 @@ type OssieFrame = NonNullable<OssieWindow['frame']>;
 
 // `part`, a part of a 0.3.0 `sql` that starts at a token, as advice shows
 // it: without its comments and the spaces around it, so that a line comment
-// in it cannot hide what the advice writes after it.
+// in it cannot hide what the advice writes after it. Format characters stay
+// as written, so a form copied from the advice loads; the part of a message
+// that says what the text writes shows them by code point (see shownName).
 function adviceText(part: string): string {
   return withoutComments(part, OSSIE_SQL).trim();
 }
@@ -1544,13 +1551,13 @@ function frameProblem(frame: OssieFrame, text: string): string|undefined {
   const backward = boundPlace(from) > boundPlace(to);
   const example = frameTaken(frame, text);
   const written = `'sql' writes the window frame ${
-      text.slice(frame.start, frame.end)}`;
+      shownName(text.slice(frame.start, frame.end))}`;
   const offset =
       [frame.from, frame.to].find(b => b && !offsetTaken(b, frame.unit));
   if (offset?.kind === 'offset') {
     return `${written}, whose offset ${
-        text.slice(offset.expr.start, offset.expr.end)} is not an unsigned ${
-        rows ? 'integer' : 'number'}${
+        shownName(text.slice(offset.expr.start, offset.expr.end))} is not ` +
+        `an unsigned ${rows ? 'integer' : 'number'}${
         rows ? ROWS_OFFSET_ADVICE : RANGE_OFFSET_ADVICE}${example}`;
   }
   if (backward) {
@@ -1600,7 +1607,7 @@ function sortKeyExample(
 function sortByAdvice(opts: OssieSqlOptions): string {
   return `${SORT_BY_ADVICE}${
       opts.isField              ? 'a column of its table' :
-      opts.anchor !== undefined ? `a field of '${opts.anchor}'` :
+      opts.anchor !== undefined ? `a field of '${shownName(opts.anchor)}'` :
                                   'a field'}`;
 }
 
@@ -1696,7 +1703,7 @@ function windowProblem(
   }
   if (rule && !rule.framed && frame) {
     return `'sql' calls ${written} with the window frame ${
-        text.slice(frame.start, frame.end)}, which ${
+        shownName(text.slice(frame.start, frame.end))}, which ${
         written} does not take${FRAME_ADVICE}${
         advised(ordered ? `ORDER BY ${span(over.orderBy)}` : '')}`;
   }
@@ -1723,7 +1730,7 @@ function windowProblem(
     const key = ordered ? span(over.orderBy.slice(0, 1)) :
                           sortKeyExample(tree, over, text);
     return `'sql' calls ${written} with the window frame ${
-        text.slice(frame.start, frame.end)} and ${keys}${
+        shownName(text.slice(frame.start, frame.end))} and ${keys}${
         key ? `${SORT_KEY_ADVICE}${
                   advised(`ORDER BY ${key}`, frameTaken(frame, text))}` :
               sortByAdvice(opts)}`;
@@ -1748,8 +1755,9 @@ function argumentProblem(
   if (value !== undefined && value >= BigInt(rule.least)) return undefined;
   const args = node.args.map(
       (a, i) => i === rule.at ? '1' : adviceText(text.slice(a.start, a.end)));
+  const written = shownName(adviceText(text.slice(arg.start, arg.end)));
   return `'sql' calls ${node.name.written} with the ${rule.role} ${
-      adviceText(text.slice(arg.start, arg.end))}, which is not an ${
+      written}, which is not an ${
       rule.signed ? '' : 'unsigned '}integer${
       rule.least ? ' of at least 1' : ''}${ORDER_ADVICE}${
       node.name.written}(${args.join(', ')}) ${
@@ -1879,7 +1887,8 @@ export function validateOssieSql(
                    .find(chars => chars.length > MAX_OSSIE_NAME);
   if (long) {
     return {
-      error: `${LONG_NAME}${long.slice(0, 20).join('')}...', which is ` +
+      error: `${LONG_NAME}${
+          shownName(long.slice(0, 20).join(''))}...', which is ` +
           `longer than ${MAX_OSSIE_NAME} characters; ${OSSIE_SQL} names ` +
           `take at most ${MAX_OSSIE_NAME}`,
     };
