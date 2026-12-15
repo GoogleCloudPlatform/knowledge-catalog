@@ -547,6 +547,53 @@ describe('0.3.0 deployment-scoped missing-text checks', () => {
     }
   });
 
+  // b/597063655: each rule's one refusal on push and kcmd profiles, and the advised form, which pushes.
+  test('push and kcmd profiles refuse a CAST parameter, window, frame or nesting SQL:2003 does not take', async () => {
+    const field = (sql: string) => ({'commerce.yaml': modelYaml(`{sql: '${sql}'}`)});
+    const metric = (sql: string) =>
+        ({'commerce.yaml': withMetric(modelYaml(`{${BQ_X}}`), `{name: m, expression: {sql: '${sql}'}}`)});
+    const rows: Array<[(sql: string) => Record<string, string>, string, string, string]> = [
+      [field, 'CAST(c_x AS VARCHAR(0))',
+       `field 'Customer.x': 'sql' casts to VARCHAR(0), whose length is 0; write a length of at least 1, such as ` +
+           'VARCHAR(255)',
+       'CAST(c_x AS VARCHAR(255))'],
+      [field, 'RANK() OVER (PARTITION BY c_y)',
+       `field 'Customer.x': 'sql' calls RANK over a window with no ORDER BY, which RANK needs; write one, such as ` +
+           'RANK() OVER (PARTITION BY c_y ORDER BY order_expr)',
+       'RANK() OVER (PARTITION BY c_y ORDER BY order_expr)'],
+      [field, 'SUM(c_x) OVER (ORDER BY c_d ROWS BETWEEN CURRENT ROW AND 1 PRECEDING)',
+       `field 'Customer.x': 'sql' writes the window frame ROWS BETWEEN CURRENT ROW AND 1 PRECEDING, which starts ` +
+           'after it ends; write the earlier bound first, such as ROWS BETWEEN 1 PRECEDING AND CURRENT ROW',
+       'SUM(c_x) OVER (ORDER BY c_d ROWS BETWEEN 1 PRECEDING AND CURRENT ROW)'],
+      [metric, 'SUM(SUM(Customer.x))',
+       `metric 'm': 'sql' calls SUM inside SUM, and an aggregate without OVER cannot hold another aggregate; ` +
+           'aggregate once, such as SUM(Customer.x)',
+       'SUM(Customer.x)'],
+    ];
+    for (const [files, sql, problem, advised] of rows) {
+      writeScope(dir, {noModel: true, files: files(sql)});
+      const refusal = `${MODEL_LOAD} ${problem}`;
+      const push = await runPush({}, {validateOnly: true});
+      expect([sql, push.code, push.errors]).toEqual([sql, 1, [refusal]]);
+      mock.restore();
+      const p = await runProfiles({});
+      expect([sql, p.code, p.errs]).toEqual([sql, 1, ['push rejects:', `  ${refusal.slice('Error: '.length)}`]]);
+      mock.restore();
+      writeScope(dir, {noModel: true, files: files(advised)});
+      const fixed = await runPush({}, {validateOnly: true});
+      expect([advised, fixed.code, fixed.errors]).toEqual([advised, 0, []]);
+      mock.restore();
+    }
+    // First-party import gives the load's refusal too.
+    const imp = await importSemanticModelYaml(
+        modelYaml(`{sql: 'NTILE(4) OVER ()', ${BQ_X}}`), {flavor: 'google', strict: true});
+    expect(imp.ok).toBe(false);
+    expect(imp.errors).toEqual([
+      `Semantic model load error: field 'Customer.x': 'sql' calls NTILE over a window with no ORDER BY, which NTILE ` +
+      'needs; write one, such as NTILE(4) OVER (ORDER BY order_expr)',
+    ]);
+  });
+
   test('catalog-only push refuses a profile file whose sql casts to a type the spec does not list', async () => {
     writeScope(dir, {noModel: true, files: {
       'commerce.yaml': modelYaml(`{${BQ_X}}`),

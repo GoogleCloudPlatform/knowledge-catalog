@@ -12,7 +12,7 @@ import {readFileSync} from 'node:fs';
 
 import {OSSIE_SQL} from './ir';
 import {upperAscii} from './names';
-import {OSSIE_RESERVED, OssieIdentifier, OssieNode, ossieNodes, ossieReferences, ossieSoleReference, ossieTree, parseOssie, tokenizeOssie} from './ossie_parser';
+import {OSSIE_RESERVED, OssieFrameBound, OssieIdentifier, OssieNode, ossieNodes, ossieReferences, ossieSoleReference, ossieTree, OssieWindow, parseOssie, tokenizeOssie} from './ossie_parser';
 
 // The subset of the @polyglot-sql/sdk `/manual` surface kcmd uses. Declared
 // locally because the package's `/manual` subpath does not re-export its named
@@ -953,15 +953,66 @@ const DISTINCT_AGGREGATES: ReadonlySet<string> = new Set([
 const WITHIN_GROUP_AGGREGATES: ReadonlySet<string> =
     new Set(['PERCENTILE_CONT', 'PERCENTILE_DISC']);
 
+// What the window of each window function the spec lists must have: ORDER
+// BY (`ordered`), and whether it may have a frame (`framed`). The spec says
+// window functions "should act consistently with window functions in ANSI
+// SQL". SQL:2003 (6.10) gives RANK, DENSE_RANK, PERCENT_RANK and CUME_DIST
+// ORDER BY and no frame, and ROW_NUMBER no frame. NTILE, LAG, LEAD,
+// FIRST_VALUE, LAST_VALUE and NTH_VALUE came with SQL:2011, whose 6.10 gives
+// NTILE, LAG and LEAD ORDER BY and no frame, and lets FIRST_VALUE,
+// LAST_VALUE and NTH_VALUE have a frame and no ORDER BY. An aggregate takes
+// any window.
+const WINDOW_RULES: ReadonlyMap<string, {ordered: boolean; framed: boolean}> =
+    new Map([
+      ['ROW_NUMBER', {ordered: false, framed: false}],
+      ...['RANK', 'DENSE_RANK', 'PERCENT_RANK', 'CUME_DIST', 'NTILE', 'LAG',
+          'LEAD'].map(name => [name, {ordered: true, framed: false}]),
+      ...['FIRST_VALUE', 'LAST_VALUE', 'NTH_VALUE'].map(
+          name => [name, {ordered: false, framed: true}]),
+    ] as Array<[string, {ordered: boolean; framed: boolean}]>);
+
+// A parameter of a CAST type, as SQL:2003 (6.1) names it, and the least
+// value it takes. Each is an unsigned integer. A length and the precision of
+// a number are at least 1, while a scale and the fractional seconds
+// precision of TIME and TIMESTAMP may be 0.
+interface CastParameter {
+  readonly name: 'length'|'precision'|'scale';
+  readonly least: 0|1;
+}
+
+// The parameters a CAST type takes, in order, and a cast to it that loads,
+// for a type that takes any.
+interface CastType {
+  readonly parameters: readonly CastParameter[];
+  readonly example?: string;
+}
+
+const LENGTH_PARAMETERS: readonly CastParameter[] =
+    [{name: 'length', least: 1}];
+const NUMBER_PARAMETERS: readonly CastParameter[] =
+    [{name: 'precision', least: 1}, {name: 'scale', least: 0}];
+const FLOAT_PARAMETERS: readonly CastParameter[] =
+    [{name: 'precision', least: 1}];
+const SECONDS_PARAMETERS: readonly CastParameter[] =
+    [{name: 'precision', least: 0}];
+
 // The target types of CAST and TRY_CAST the spec lists, in upper case, each
-// with the most parameters it takes. The spec writes DECIMAL(p, s); SQL:2003
-// (6.1) gives NUMERIC and DECIMAL a precision and a scale, VARCHAR a length,
-// and FLOAT, TIME and TIMESTAMP a precision, and the others none. STRING and
+// with the parameters it takes. The spec writes DECIMAL(p, s); SQL:2003 (6.1)
+// gives NUMERIC and DECIMAL a precision and a scale, VARCHAR a length, and
+// FLOAT, TIME and TIMESTAMP a precision, and the others none. STRING and
 // TIMESTAMP_NTZ are not SQL:2003 types, and the spec writes them bare.
-const OSSIE_CAST_TYPES: ReadonlyMap<string, number> = new Map([
-  ['VARCHAR', 1], ['STRING', 0], ['INTEGER', 0], ['INT', 0], ['BIGINT', 0],
-  ['DECIMAL', 2], ['NUMERIC', 2], ['FLOAT', 1], ['DOUBLE', 0], ['BOOLEAN', 0],
-  ['DATE', 0], ['TIMESTAMP', 1], ['TIMESTAMP_NTZ', 0], ['TIME', 1],
+const OSSIE_CAST_TYPES: ReadonlyMap<string, CastType> = new Map([
+  ['VARCHAR', {parameters: LENGTH_PARAMETERS, example: 'VARCHAR(255)'}],
+  ['STRING', {parameters: []}], ['INTEGER', {parameters: []}],
+  ['INT', {parameters: []}], ['BIGINT', {parameters: []}],
+  ['DECIMAL', {parameters: NUMBER_PARAMETERS, example: 'DECIMAL(10, 2)'}],
+  ['NUMERIC', {parameters: NUMBER_PARAMETERS, example: 'NUMERIC(10, 2)'}],
+  ['FLOAT', {parameters: FLOAT_PARAMETERS, example: 'FLOAT(53)'}],
+  ['DOUBLE', {parameters: []}], ['BOOLEAN', {parameters: []}],
+  ['DATE', {parameters: []}],
+  ['TIMESTAMP', {parameters: SECONDS_PARAMETERS, example: 'TIMESTAMP(6)'}],
+  ['TIMESTAMP_NTZ', {parameters: []}],
+  ['TIME', {parameters: SECONDS_PARAMETERS, example: 'TIME(3)'}],
 ]);
 
 // The date parts the spec lists for each form that takes one, in upper case:
@@ -1011,6 +1062,28 @@ const PART_ADVICE = `; write the part as a `;
 const QUOTED_CALL_ADVICE = `; write the function name without quotes`;
 const QUOTED_TYPE_ADVICE = `; write the type name without quotes`;
 const QUOTED_EXTRACT_ADVICE = `; write the part without quotes`;
+// The advice for a CAST type parameter SQL:2003 does not take (see
+// castParameterProblem).
+const CAST_INTEGER_ADVICE =
+    `; write each type parameter as an unsigned integer, such as `;
+const CAST_LEAST_ADVICE = ` of at least 1, such as `;
+const CAST_SCALE_ADVICE =
+    `; write a scale no larger than the precision, such as `;
+// The advice for a window its function does not take (see windowProblem).
+const ORDER_ADVICE = `; write one, such as `;
+const FRAME_ADVICE = `; write it without the frame, as `;
+// The advice for a window frame SQL:2003 does not take (see frameProblem).
+const ROWS_OFFSET_ADVICE = `; write a whole number of rows, such as `;
+const RANGE_OFFSET_ADVICE = `; write an unsigned number, such as `;
+const BOUND_ORDER_ADVICE = `; write the earlier bound first, such as `;
+const FRAME_START_ADVICE =
+    `; a frame cannot start there, so start it earlier, such as `;
+const FRAME_END_ADVICE = `; a frame cannot end there, so end it later, such as `;
+// The advice for an aggregate that holds another aggregate or a window
+// function (see nestingProblem).
+const AGGREGATE_ONCE_ADVICE = `; aggregate once, such as `;
+const WINDOW_OUTSIDE_ADVICE =
+    `; write the window function outside the aggregate, such as `;
 
 // The problem of a `sql` that writes what OSSIE_SQL_2026 does not have, as
 // `what` says, with the advice to write it in a dialect entry.
@@ -1115,6 +1188,37 @@ function formsOf(shape: OssieShape): string {
       `${forms.slice(0, -1).join(', ')} or ${forms[forms.length - 1]}`;
 }
 
+// Why `params`, the parameters of a cast to `type`, a type the spec lists
+// that takes them as `cast` says, written as `written`, are not values
+// SQL:2003 (6.1) takes, in the order written: a parameter that is not an
+// unsigned integer, a length or a precision of a number that is 0, or a
+// scale larger than the precision. The advice shows `cast`'s example, or,
+// for a scale larger than the precision, the two values the other way
+// round. Undefined when SQL:2003 takes them all.
+function castParameterProblem(
+    type: string, cast: CastType, written: string,
+    params: readonly string[]): string|undefined {
+  const example = cast.example ?? type;
+  for (const [i, value] of params.entries()) {
+    const {name, least} = cast.parameters[i];
+    if (!/^[0-9]+$/.test(value)) {
+      return `'sql' casts to ${written}, whose ${name} ${value} is not an ` +
+          `unsigned integer${CAST_INTEGER_ADVICE}${example}`;
+    }
+    if (least === 1 && BigInt(value) === 0n) {
+      return `'sql' casts to ${written}, whose ${name} is 0; write a ${name}${
+          CAST_LEAST_ADVICE}${example}`;
+    }
+  }
+  if (params.length < 2) return undefined;
+  const [precision, scale] = params.map(p => BigInt(p));
+  return scale > precision ?
+      `'sql' casts to ${written}, whose scale ${scale} is larger than its ` +
+          `precision ${precision}${CAST_SCALE_ADVICE}${type}(${scale}, ${
+              precision})` :
+      undefined;
+}
+
 // Why `node`, a call of `fn`, the function the spec lists as `name`, is not a
 // call the spec writes, as what the call has: a `*` other than COUNT(*), a
 // number of arguments its forms do not take, DISTINCT on a function that
@@ -1152,8 +1256,9 @@ function shapeProblem(
 // where: a call whose name is quoted, a call of METRIC, a call of POSITION, a
 // call of a function the spec does not list, a call of one it lists in a
 // shape the spec does not write (see shapeProblem), a cast to a quoted type,
-// to a type the spec does not list or with more parameters than its type
-// takes, or a date part that is quoted, not written as its form takes it, or
+// to a type the spec does not list, with more parameters than its type
+// takes or with values SQL:2003 does not take (see castParameterProblem), or
+// a date part that is quoted, not written as its form takes it, or
 // not one the spec lists for its form. Names match the spec's lists in ASCII
 // letter case only, as keywords do. `at` is where the name of the function or
 // type, or the part, starts. Undefined when it writes none of them.
@@ -1211,7 +1316,7 @@ function vocabularyProblem(node: OssieNode, text: string, isField?: boolean):
   }
   if (node.kind === 'cast') {
     const type = upperAscii(node.type.name.name);
-    const most = OSSIE_CAST_TYPES.get(type);
+    const cast = OSSIE_CAST_TYPES.get(type);
     const written = text.slice(node.type.start, node.type.end);
     // A quoted type is a delimited identifier, as a quoted function name is
     // (see above), so it names no type the spec lists. Dropping its quotes
@@ -1219,7 +1324,7 @@ function vocabularyProblem(node: OssieNode, text: string, isField?: boolean):
     if (node.type.name.quoted) {
       return {
         at: node.type.start,
-        problem: most === undefined ?
+        problem: cast === undefined ?
             notInOssieSql(
                 `casts to ${node.type.name.written}, which is not an ` +
                 `${OSSIE_SQL} type`) :
@@ -1227,7 +1332,7 @@ function vocabularyProblem(node: OssieNode, text: string, isField?: boolean):
                 `which is not an ${OSSIE_SQL} type${QUOTED_TYPE_ADVICE}`,
       };
     }
-    if (most === undefined) {
+    if (cast === undefined) {
       return {
         at: node.type.start,
         problem: notInOssieSql(
@@ -1235,8 +1340,9 @@ function vocabularyProblem(node: OssieNode, text: string, isField?: boolean):
             `${OSSIE_SQL} type`),
       };
     }
-    if (node.type.params.length > most) {
-      const takes = ['no parameters', 'at most one parameter'][most];
+    if (node.type.params.length > cast.parameters.length) {
+      const takes =
+          ['no parameters', 'at most one parameter'][cast.parameters.length];
       return {
         at: node.type.start,
         problem: notInOssieSql(
@@ -1244,6 +1350,9 @@ function vocabularyProblem(node: OssieNode, text: string, isField?: boolean):
             `takes ${takes}`),
       };
     }
+    const valued =
+        castParameterProblem(type, cast, written, node.type.params);
+    if (valued) return {at: node.type.start, problem: valued};
   }
   const part = datePartOf(node, text);
   if (!part) return undefined;
@@ -1307,6 +1416,144 @@ function placementProblem(
   return undefined;
 }
 
+type OssieCall = Extract<OssieNode, {kind: 'functionCall'}>;
+
+// Where `bound` lies in a partition, from its first row to its last:
+// UNBOUNDED PRECEDING, n PRECEDING, CURRENT ROW, n FOLLOWING, UNBOUNDED
+// FOLLOWING.
+function boundPlace(bound: OssieFrameBound): number {
+  if (bound.kind === 'currentRow') return 2;
+  const preceding = bound.direction === 'PRECEDING';
+  return bound.kind === 'unbounded' ? (preceding ? 0 : 4) : (preceding ? 1 : 3);
+}
+
+// Why `frame`, read from `text`, is not a window frame SQL:2003 (7.11)
+// takes: an offset that is not an unsigned number written as a literal, or,
+// for ROWS, not an unsigned integer; or bounds out of order, as in a frame
+// that starts after it ends, starts at UNBOUNDED FOLLOWING or ends at
+// UNBOUNDED PRECEDING. A frame of one bound ends at the current row, so its
+// bound is never FOLLOWING. Two offsets of one direction may come in any
+// order, which SQL:2003 takes as an empty frame. The spec's four frames are
+// examples, so every other frame is taken. The advice shows the frame with
+// each such offset written as 1 and its bounds in order. Undefined for a
+// frame SQL:2003 takes.
+function frameProblem(
+    frame: NonNullable<OssieWindow['frame']>, text: string): string|undefined {
+  const rows = frame.unit === 'ROWS';
+  const takes = (b: OssieFrameBound) => b.kind !== 'offset' ||
+      b.expr.kind === 'literal' && b.expr.type === 'number' &&
+          (!rows || /^[0-9]+$/.test(b.expr.text));
+  const shown = (b: OssieFrameBound) => b.kind === 'unbounded' ?
+      `UNBOUNDED ${b.direction}` :
+      b.kind === 'currentRow' ?
+      'CURRENT ROW' :
+      `${takes(b) ? text.slice(b.expr.start, b.expr.end) : '1'} ${b.direction}`;
+  const current: OssieFrameBound =
+      {kind: 'currentRow', start: frame.end, end: frame.end};
+  const {from} = frame;
+  const to = frame.to ?? current;
+  const backward = boundPlace(from) > boundPlace(to);
+  let [start, end] = backward ? [to, from] : [from, to];
+  if (boundPlace(start) === 4) start = current;
+  if (boundPlace(end) === 0) end = current;
+  const example = frame.to || backward ?
+      `${frame.unit} BETWEEN ${shown(start)} AND ${shown(end)}` :
+      `${frame.unit} ${shown(from)}`;
+  const written = `'sql' writes the window frame ${
+      text.slice(frame.start, frame.end)}`;
+  const offset = [frame.from, frame.to].find(b => b && !takes(b));
+  if (offset?.kind === 'offset') {
+    return `${written}, whose offset ${
+        text.slice(offset.expr.start, offset.expr.end)} is not an unsigned ${
+        rows ? 'integer' : 'number'}${
+        rows ? ROWS_OFFSET_ADVICE : RANGE_OFFSET_ADVICE}${example}`;
+  }
+  if (backward) {
+    return `${written}, which starts after it ends${
+        frame.to ? '' : ' at the current row'}${BOUND_ORDER_ADVICE}${example}`;
+  }
+  if (boundPlace(from) === 4) {
+    return `${written}, which starts at UNBOUNDED FOLLOWING${
+        FRAME_START_ADVICE}${example}`;
+  }
+  if (boundPlace(to) === 0) {
+    return `${written}, which ends at UNBOUNDED PRECEDING${FRAME_END_ADVICE}${
+        example}`;
+  }
+  return undefined;
+}
+
+// Why the window of `node`, a call of `name`, the function the spec lists
+// in upper case, read from `text`, is not one SQL:2003 or SQL:2011 takes for
+// it: no ORDER BY where WINDOW_RULES asks for one, a frame where they take
+// none, or a frame SQL:2003 does not take (see frameProblem). The advice
+// shows the call with the window it takes, as written apart from that,
+// with `order_expr`, the spec's name for a sort key, where ORDER BY is
+// missing. Undefined for a call with no window, or one it takes.
+function windowProblem(
+    node: OssieCall, name: string, text: string): string|undefined {
+  const {over} = node;
+  if (!over) return undefined;
+  const rule = WINDOW_RULES.get(name);
+  const span = (items: ReadonlyArray<{start: number; end: number}>) =>
+      text.slice(items[0].start, items[items.length - 1].end);
+  const partition =
+      over.partitionBy.length ? `PARTITION BY ${span(over.partitionBy)}` : '';
+  const call = text.slice(node.start, over.start).trimEnd();
+  const advised = (order: string) =>
+      `${call} OVER (${[partition, order].filter(p => p).join(' ')})`;
+  const written = node.name.written;
+  if (rule?.ordered && !over.orderBy.length) {
+    return `'sql' calls ${written} over a window with no ORDER BY, which ${
+        written} needs${ORDER_ADVICE}${advised('ORDER BY order_expr')}`;
+  }
+  if (rule && !rule.framed && over.frame) {
+    return `'sql' calls ${written} with the window frame ${
+        text.slice(over.frame.start, over.frame.end)}, which ${
+        written} does not take${FRAME_ADVICE}${
+        advised(over.orderBy.length ? `ORDER BY ${span(over.orderBy)}` : '')}`;
+  }
+  return over.frame && frameProblem(over.frame, text);
+}
+
+// Why `node`, a call of `name`, the function the spec lists in upper case,
+// read from `text`, holds what an aggregate may not, as SQL:2003 (10.9)
+// says: a window function, or, when the aggregate has no OVER, another
+// aggregate, in its arguments, WITHIN GROUP or FILTER. The first such call
+// in text order counts. An aggregate with OVER is a window function over
+// the rows the aggregates inside it give, so SUM(SUM(x)) OVER () is taken.
+// AGG and what it holds are left to AGG's own rules (b/591942009). The
+// advice shows the call held. Undefined for any other call.
+function nestingProblem(
+    node: OssieCall, name: string, text: string): string|undefined {
+  if (OSSIE_FUNCTIONS.get(name)?.kind !== 'aggregate') return undefined;
+  const held = [
+    ...node.args, ...(node.withinGroup ?? []).map(s => s.expr),
+    ...node.filter ? [node.filter] : [],
+  ].flatMap(n => ossieNodes(n));
+  const skipped = new Set<OssieNode>();
+  for (const inner of held) {
+    if (inner.kind !== 'functionCall' || skipped.has(inner)) continue;
+    const kind = OSSIE_FUNCTIONS.get(upperAscii(inner.name.name))?.kind;
+    if (kind === 'agg') {
+      for (const n of ossieNodes(inner)) skipped.add(n);
+      continue;
+    }
+    const call = text.slice(inner.start, inner.end);
+    if (inner.over) {
+      return `'sql' calls ${inner.name.written} with OVER inside ${
+          node.name.written}, and an aggregate cannot hold a window function${
+          WINDOW_OUTSIDE_ADVICE}${call}`;
+    }
+    if (kind === 'aggregate' && !node.over) {
+      return `'sql' calls ${inner.name.written} inside ${
+          node.name.written}, and an aggregate without OVER cannot hold ` +
+          `another aggregate${AGGREGATE_ONCE_ADVICE}${call}`;
+    }
+  }
+  return undefined;
+}
+
 /**
  * Validates `text`, a non-blank 0.3.0 `sql`, as OSSIE_SQL_2026, in this order:
  * - kcmd's Ossie parser decides the syntax, reading what Ossie's grammar
@@ -1324,13 +1571,20 @@ function placementProblem(
  *   PERCENTILE_DISC only and always, FILTER only on an aggregate, and OVER
  *   only on an aggregate or a window function. CAST and TRY_CAST cast only
  *   to a type the spec lists, written without quotes, with no more
- *   parameters than it takes. EXTRACT, DATE_PART, DATE_TRUNC, DATEDIFF and
- *   DATEADD take their part as the spec writes it: a string for DATE_TRUNC
- *   and DATE_PART, a name without quotes for the others, and one the spec
- *   lists where it lists them.
+ *   parameters than it takes, each a value SQL:2003 takes. EXTRACT,
+ *   DATE_PART, DATE_TRUNC, DATEDIFF and DATEADD take their part as the spec
+ *   writes it: a string for DATE_TRUNC and DATE_PART, a name without quotes
+ *   for the others, and one the spec lists where it lists them.
  *   These names match the spec's lists in ASCII letter case only.
  * - In text order, a window function needs OVER, and a field's `sql`
  *   (`isField`) calls neither AGG nor an aggregate without OVER.
+ * - In text order, a window is one its function takes: RANK, DENSE_RANK,
+ *   PERCENT_RANK, CUME_DIST, NTILE, LAG and LEAD need ORDER BY, and they and
+ *   ROW_NUMBER take no frame (SQL:2003 and SQL:2011, 6.10). A frame is one
+ *   SQL:2003 (7.11) takes: its offsets are unsigned numbers, whole for ROWS,
+ *   and its bounds are in order.
+ * - In text order, an aggregate holds no window function, and one without
+ *   OVER holds no other aggregate (SQL:2003, 10.9). AGG keeps its own rules.
  * So a text gets one problem, the first of these it has. Each problem names
  * the `sql`, and one that OSSIE_SQL_2026 cannot say ends with the advice to
  * write engine-specific SQL in a `nonportable_dialects` entry, as the spec
@@ -1365,11 +1619,17 @@ export function validateOssieSql(
           .sort((a, b) => a.at - b.at);
   if (first) return {error: first.problem};
   // A call comes before the calls inside it, so these are in text order too.
-  for (const node of nodes) {
-    if (node.kind !== 'functionCall') continue;
+  const calls = nodes.filter((n): n is OssieCall => n.kind === 'functionCall');
+  for (const node of calls) {
     const problem = placementProblem(
         upperAscii(node.name.name), !!node.over, opts.isField);
     if (problem) return {error: `${SQL_PROBLEM}${problem}`};
+  }
+  for (const check of [windowProblem, nestingProblem]) {
+    for (const node of calls) {
+      const problem = check(node, upperAscii(node.name.name), text);
+      if (problem) return {error: problem};
+    }
   }
   return {ok: true, tree: parsed.tree};
 }
@@ -1382,5 +1642,9 @@ export function holdsOssieSqlError(problem: string): boolean {
   return [
     NONPORTABLE_ADVICE, POSITION_ADVICE, PART_ADVICE, QUOTED_CALL_ADVICE,
     QUOTED_TYPE_ADVICE, QUOTED_EXTRACT_ADVICE, LONG_NAME, SQL_PROBLEM,
+    CAST_INTEGER_ADVICE, CAST_LEAST_ADVICE, CAST_SCALE_ADVICE, ORDER_ADVICE,
+    FRAME_ADVICE, ROWS_OFFSET_ADVICE, RANGE_OFFSET_ADVICE, BOUND_ORDER_ADVICE,
+    FRAME_START_ADVICE, FRAME_END_ADVICE, AGGREGATE_ONCE_ADVICE,
+    WINDOW_OUTSIDE_ADVICE,
   ].some(part => problem.includes(part));
 }
