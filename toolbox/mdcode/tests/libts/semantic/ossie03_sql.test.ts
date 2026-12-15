@@ -742,14 +742,25 @@ describe('0.3.0 sql takes the CAST type parameters SQL:2003 takes', () => {
     }
   });
 
-  // The contents of DATE, TIME and TIMESTAMP typed literals have their own work item, b/597353004,
-  // so a typed literal loads as on main, seconds fraction and all, while a cast to TIME(3) is refused.
-  test('takes a typed literal as on main', () => {
-    for (const sql of [
-      "TIME '10:30:00.123'", "o_t < time '10:30:00.5+05:00'", "TIMESTAMP '2024-01-01 10:00:00.1234567'",
-      "TIMESTAMP_NTZ '2024-01-15 10:30:00.1234567'", "TIME 'noon'", "DATE '2024-01-15'",
+  // Checked under b/597353004 alongside CAST precisions (full matrix in the describe block below).
+  test('takes valid DATE typed literals and refuses invalid TIME and TIMESTAMP typed literals', () => {
+    expect(validateOssieSql("DATE '2024-01-15'", {isField: true})).toMatchObject({ok: true});
+    for (const [sql, error] of [
+      ["TIME '10:30:00.123'",
+       notInOssie("writes TIME '10:30:00.123', which has fractional seconds that SQL:2003 Core does not take for TIME")],
+      ["o_t < time '10:30:00.5+05:00'",
+       notInOssie("writes time '10:30:00.5+05:00', which has fractional seconds that SQL:2003 Core does not take for TIME")],
+      ["TIMESTAMP '2024-01-01 10:00:00.1234567'",
+       notInOssie("writes TIMESTAMP '2024-01-01 10:00:00.1234567', which has 7 fractional second digits, and " +
+                  'SQL:2003 Core takes at most 6 for TIMESTAMP')],
+      ["TIMESTAMP_NTZ '2024-01-15 10:30:00.1234567'",
+       notInOssie("writes TIMESTAMP_NTZ '2024-01-15 10:30:00.1234567', which has 7 fractional second digits, and " +
+                  'OSSIE_SQL_2026 takes at most 6 for TIMESTAMP_NTZ')],
+      ["TIME 'noon'",
+       `'sql' writes TIME 'noon', whose value does not match HH:MM:SS; write a valid TIME literal as HH:MM:SS, ` +
+           "such as TIME '10:30:00'"],
     ]) {
-      expect([sql, validateOssieSql(sql, {isField: true})]).toMatchObject([sql, {ok: true}]);
+      expect([sql, validateOssieSql(sql, {isField: true})]).toEqual([sql, {error}]);
     }
   });
 
@@ -757,6 +768,212 @@ describe('0.3.0 sql takes the CAST type parameters SQL:2003 takes', () => {
     expect(() => loadModels(modelWith([], [{name: 'm', expression: {sql: 'SUM(CAST(orders.id AS VARCHAR(0)))'}}])))
         .toThrow(`metric 'm': 'sql' casts to VARCHAR(0), whose length is 0; write a length of at least 1, ` +
                  'such as VARCHAR(255)');
+  });
+});
+
+// SQL:2003 Core (5.3 Format, SR 26, 31, 32, 35, CR 2, 3, 7; 6.1 Table 9) and
+// expression_language.md:423-431, 772-775 govern typed literal values.
+describe('0.3.0 sql takes the typed literal values SQL:2003 Core takes', () => {
+  const validRows = [
+    "DATE '2024-01-15'",
+    "TIME '10:30:00'",
+    "TIMESTAMP '2024-01-15 10:30:00'",
+    "TIMESTAMP_NTZ '2024-01-15 10:30:00'",
+    "DATE '0001-01-01'",
+    "DATE '9999-12-31'",
+    "DATE '2024-02-29'",
+    "DATE '2000-02-29'",
+    "DATE '0004-02-29'",
+    "DATE '2024-01-31'",
+    "DATE '2024-04-30'",
+    "TIME '00:00:00'",
+    "TIME '23:59:59'",
+    "TIME '23:59:60'",
+    "TIME '23:59:61'",
+    "TIME '10:30:00.'",
+    "TIMESTAMP '2024-01-15 10:30:00.'",
+    "TIMESTAMP_NTZ '2024-01-15 10:30:00.'",
+    "TIMESTAMP '2024-01-15 10:30:00.1'",
+    "TIMESTAMP '2024-01-15 10:30:00.123456'",
+    "TIMESTAMP_NTZ '2024-01-15 10:30:00.1'",
+    "TIMESTAMP_NTZ '2024-01-15 10:30:00.123456'",
+    "TIMESTAMP '2024-12-31 23:59:60.123456'",
+    "TIMESTAMP '2024-12-31 23:59:61.999999'",
+    "date '2024-01-15'",
+    "Time '10:30:00'",
+    "timestamp '2024-01-15 10:30:00'",
+    "Timestamp_Ntz '2024-01-15 10:30:00'",
+    "DATE /* c */ '2024-01-15'",
+    "TIME -- c\n'10:30:00'",
+  ];
+  for (const sql of validRows) {
+    test(`takes ${sql}`, () => {
+      for (const isField of [true, false]) {
+        expect(validateOssieSql(sql, {isField})).toMatchObject({ok: true});
+      }
+    });
+  }
+
+  const badDateFmt = (written: string) =>
+      `'sql' writes ${written}, whose value does not match YYYY-MM-DD; write a valid DATE literal as YYYY-MM-DD, ` +
+      "such as DATE '2024-01-15'";
+  const badTimeFmt = (written: string) =>
+      `'sql' writes ${written}, whose value does not match HH:MM:SS; write a valid TIME literal as HH:MM:SS, ` +
+      "such as TIME '10:30:00'";
+  const badTsFmt = (type: 'TIMESTAMP'|'TIMESTAMP_NTZ', written: string) =>
+      `'sql' writes ${written}, whose value does not match YYYY-MM-DD HH:MM:SS; write a valid ${type} literal as ` +
+      `YYYY-MM-DD HH:MM:SS, such as ${type} '2024-01-15 10:30:00'`;
+  const badDateRange = (type: 'DATE'|'TIMESTAMP'|'TIMESTAMP_NTZ', written: string, why: string) =>
+      `'sql' writes ${written}, ${why}; write a valid ${type} literal in the Gregorian calendar, such as ` +
+      (type === 'DATE' ? "DATE '2024-01-15'" : `${type} '2024-01-15 10:30:00'`);
+  const badTimeRange = (type: 'TIME'|'TIMESTAMP'|'TIMESTAMP_NTZ', written: string, why: string) =>
+      `'sql' writes ${written}, ${why}; write a valid ${type} literal with hour 00 to 23, minute 00 to 59, and ` +
+      `second 00 to 61, such as ${type === 'TIME' ? "TIME '10:30:00'" : `${type} '2024-01-15 10:30:00'`}`;
+  const badTzRange = (type: 'TIME'|'TIMESTAMP'|'TIMESTAMP_NTZ', written: string, why: string) =>
+      `'sql' writes ${written}, ${why}; write a valid ${type} literal, such as ` +
+      (type === 'TIME' ? "TIME '10:30:00'" : `${type} '2024-01-15 10:30:00'`);
+
+  const refusalRows: Array<[string, string]> = [
+    // Date ranges (6.1 Table 9, 5.3 SR 32).
+    ["DATE '0000-01-01'", badDateRange('DATE', "DATE '0000-01-01'", 'whose year 0000 is outside 0001 to 9999')],
+    ["DATE '1900-02-29'", badDateRange('DATE', "DATE '1900-02-29'", 'whose day 29 is outside 01 to 28 for 1900-02')],
+    ["DATE '2023-02-29'", badDateRange('DATE', "DATE '2023-02-29'", 'whose day 29 is outside 01 to 28 for 2023-02')],
+    ["DATE '2024-02-30'", badDateRange('DATE', "DATE '2024-02-30'", 'whose day 30 is outside 01 to 29 for 2024-02')],
+    ["DATE '2024-04-31'", badDateRange('DATE', "DATE '2024-04-31'", 'whose day 31 is outside 01 to 30 for 2024-04')],
+    ["DATE '2024-00-10'", badDateRange('DATE', "DATE '2024-00-10'", 'whose month 00 is outside 01 to 12')],
+    ["DATE '2024-13-01'", badDateRange('DATE', "DATE '2024-13-01'", 'whose month 13 is outside 01 to 12')],
+    ["DATE '2024-01-00'", badDateRange('DATE', "DATE '2024-01-00'", 'whose day 00 is outside 01 to 31 for 2024-01')],
+    ["TIMESTAMP_NTZ '2024-02-30 10:30:00'",
+     badDateRange('TIMESTAMP_NTZ', "TIMESTAMP_NTZ '2024-02-30 10:30:00'", 'whose day 30 is outside 01 to 29 for 2024-02')],
+    // Digit counts and format (5.3 Format, SR 31).
+    ["DATE '2024-1-5'", badDateFmt("DATE '2024-1-5'")],
+    ["DATE '02024-01-05'", badDateFmt("DATE '02024-01-05'")],
+    ["DATE ' 2024-01-05'", badDateFmt("DATE ' 2024-01-05'")],
+    ["DATE '2024-01-05 '", badDateFmt("DATE '2024-01-05 '")],
+    ["DATE '2024''01-01'", badDateFmt("DATE '2024''01-01'")],
+    ["DATE ''", badDateFmt("DATE ''")],
+    ["DATE '\u0662\u0660\u0662\u0664-01-15'", badDateFmt("DATE '\u0662\u0660\u0662\u0664-01-15'")],
+    ["TIME '10:30'", badTimeFmt("TIME '10:30'")],
+    ["TIME '9:30:00'", badTimeFmt("TIME '9:30:00'")],
+    ["TIME '10:30:00Z'", badTimeFmt("TIME '10:30:00Z'")],
+    ["TIME '10:30:00+5:00'", badTimeFmt("TIME '10:30:00+5:00'")],
+    ["TIME ' 10:30:00'", badTimeFmt("TIME ' 10:30:00'")],
+    ["TIME '10:30:00 '", badTimeFmt("TIME '10:30:00 '")],
+    ["TIMESTAMP '2024-01-15T10:30:00'", badTsFmt('TIMESTAMP', "TIMESTAMP '2024-01-15T10:30:00'")],
+    ["TIMESTAMP '2024-01-15  10:30:00'", badTsFmt('TIMESTAMP', "TIMESTAMP '2024-01-15  10:30:00'")],
+    ["TIMESTAMP '2024-01-15\t10:30:00'", badTsFmt('TIMESTAMP', "TIMESTAMP '2024-01-15\t10:30:00'")],
+    ["TIMESTAMP '2024-01-15 10:30:00Z'", badTsFmt('TIMESTAMP', "TIMESTAMP '2024-01-15 10:30:00Z'")],
+    ["TIMESTAMP_NTZ '2024-01-15T10:30:00'", badTsFmt('TIMESTAMP_NTZ', "TIMESTAMP_NTZ '2024-01-15T10:30:00'")],
+    // Time ranges (6.1 Table 9, 5.3 SR 32).
+    ["TIME '24:00:00'", badTimeRange('TIME', "TIME '24:00:00'", 'whose hour 24 is outside 00 to 23')],
+    ["TIME '10:60:00'", badTimeRange('TIME', "TIME '10:60:00'", 'whose minute 60 is outside 00 to 59')],
+    ["TIME '10:30:62'", badTimeRange('TIME', "TIME '10:30:62'", 'whose second 62 is outside 00 to 61')],
+    ["TIMESTAMP '2024-01-15 24:00:00'",
+     badTimeRange('TIMESTAMP', "TIMESTAMP '2024-01-15 24:00:00'", 'whose hour 24 is outside 00 to 23')],
+    ["TIMESTAMP_NTZ '2024-01-15 10:60:00'",
+     badTimeRange('TIMESTAMP_NTZ', "TIMESTAMP_NTZ '2024-01-15 10:60:00'", 'whose minute 60 is outside 00 to 59')],
+    // Fractional seconds (5.3 CR 2 and CR 3, feature F555).
+    ["TIME '10:30:00.0'",
+     notInOssie("writes TIME '10:30:00.0', which has fractional seconds that SQL:2003 Core does not take for TIME")],
+    ["TIME '10:30:00.123'",
+     notInOssie("writes TIME '10:30:00.123', which has fractional seconds that SQL:2003 Core does not take for TIME")],
+    ["TIMESTAMP '2024-01-15 10:30:00.1234567'",
+     notInOssie("writes TIMESTAMP '2024-01-15 10:30:00.1234567', which has 7 fractional second digits, and " +
+                'SQL:2003 Core takes at most 6 for TIMESTAMP')],
+    ["TIMESTAMP_NTZ '2024-01-15 10:30:00.0000000'",
+     notInOssie("writes TIMESTAMP_NTZ '2024-01-15 10:30:00.0000000', which has 7 fractional second digits, and " +
+                'OSSIE_SQL_2026 takes at most 6 for TIMESTAMP_NTZ')],
+    // Valid-range time zone offsets (5.3 CR 7, feature F411; expression_language.md:430, 774).
+    ...['+00:00', '-00:00', '+14:00', '-14:00'].flatMap((tz): Array<[string, string]> => [
+      [`TIME '10:30:00${tz}'`,
+       notInOssie(`writes TIME '10:30:00${tz}', which has a time zone offset that SQL:2003 Core does not take`)],
+      [`TIMESTAMP '2024-01-15 10:30:00${tz}'`,
+       notInOssie(`writes TIMESTAMP '2024-01-15 10:30:00${tz}', which has a time zone offset that SQL:2003 Core does not take`)],
+      [`TIMESTAMP_NTZ '2024-01-15 10:30:00${tz}'`,
+       notInOssie(`writes TIMESTAMP_NTZ '2024-01-15 10:30:00${tz}', which has a time zone offset that TIMESTAMP_NTZ does not take`)],
+    ]),
+    ["TIME '10:30:00.+05:00'",
+     notInOssie("writes TIME '10:30:00.+05:00', which has a time zone offset that SQL:2003 Core does not take")],
+    // Out-of-range time zone offsets refuse as range errors before F555/F411 (5.3 SR 35).
+    ["TIME '10:30:00+14:01'",
+     badTzRange('TIME', "TIME '10:30:00+14:01'", 'whose time zone offset +14:01 is outside -14:00 to +14:00')],
+    ["TIME '10:30:00-14:01'",
+     badTzRange('TIME', "TIME '10:30:00-14:01'", 'whose time zone offset -14:01 is outside -14:00 to +14:00')],
+    ["TIME '10:30:00+15:00'",
+     badTzRange('TIME', "TIME '10:30:00+15:00'", 'whose time zone offset +15:00 is outside -14:00 to +14:00')],
+    ["TIME '10:30:00+10:60'",
+     badTzRange('TIME', "TIME '10:30:00+10:60'", 'whose time zone offset +10:60 has minute 60 outside 00 to 59')],
+    ["TIME '10:30:00+25:60'",
+     badTzRange('TIME', "TIME '10:30:00+25:60'", 'whose time zone offset +25:60 has minute 60 outside 00 to 59')],
+    ["TIME '10:30:00.5+15:00'",
+     badTzRange('TIME', "TIME '10:30:00.5+15:00'", 'whose time zone offset +15:00 is outside -14:00 to +14:00')],
+    ["TIMESTAMP '2024-01-15 10:30:00+14:01'",
+     badTzRange('TIMESTAMP', "TIMESTAMP '2024-01-15 10:30:00+14:01'",
+                'whose time zone offset +14:01 is outside -14:00 to +14:00')],
+    ["TIMESTAMP_NTZ '2024-01-15 10:30:00-14:01'",
+     badTzRange('TIMESTAMP_NTZ', "TIMESTAMP_NTZ '2024-01-15 10:30:00-14:01'",
+                'whose time zone offset -14:01 is outside -14:00 to +14:00')],
+    ["TIMESTAMP '2024-01-15 10:30:00.1234567+15:00'",
+     badTzRange('TIMESTAMP', "TIMESTAMP '2024-01-15 10:30:00.1234567+15:00'",
+                'whose time zone offset +15:00 is outside -14:00 to +14:00')],
+    // Date and time range checks run before F411 and F555.
+    ["TIME '99:30:00+05:00'",
+     badTimeRange('TIME', "TIME '99:30:00+05:00'", 'whose hour 99 is outside 00 to 23')],
+    ["TIMESTAMP '2024-02-30 10:30:00+05:00'",
+     badDateRange('TIMESTAMP', "TIMESTAMP '2024-02-30 10:30:00+05:00'", 'whose day 30 is outside 01 to 29 for 2024-02')],
+    // Comments inside refused literals are stripped; written keyword case is preserved.
+    ["DATE /* c */ '2024-13-01'",
+     badDateRange('DATE', "DATE '2024-13-01'", 'whose month 13 is outside 01 to 12')],
+    ["DATE -- c\n'2024-13-01'",
+     badDateRange('DATE', "DATE '2024-13-01'", 'whose month 13 is outside 01 to 12')],
+    ["date '2024-13-01'",
+     badDateRange('DATE', "date '2024-13-01'", 'whose month 13 is outside 01 to 12')],
+  ];
+  for (const [sql, error] of refusalRows) {
+    test(`refuses ${JSON.stringify(sql)} and loads any advised form`, () => {
+      expect(validateOssieSql(sql, {isField: true})).toEqual({error});
+      expect(holdsOssieSqlError(error)).toBe(true);
+      if (!error.includes('nonportable_dialects')) {
+        const advised = error.split('such as ')[1];
+        expect(advised).toBeDefined();
+        expect(validateOssieSql(advised, {isField: true})).toMatchObject({ok: true});
+      }
+    });
+  }
+
+  test('reports typed literals in text order with CAST and vocabulary, and before empty quoted names', () => {
+    expect(validateOssieSql("CAST(DATE '2024-13-01' AS INT64)", {isField: true})).toEqual({
+      error: badDateRange('DATE', "DATE '2024-13-01'", 'whose month 13 is outside 01 to 12'),
+    });
+    expect(validateOssieSql("CAST(x AS INT64) = DATE '2024-13-01'", {isField: true})).toEqual({
+      error: notInOssie('casts to INT64, which is not an OSSIE_SQL_2026 type'),
+    });
+    expect(validateOssieSql("COALESCE(DATE '2024-13-01', SAFE_DIVIDE(a, b))", {isField: true})).toEqual({
+      error: badDateRange('DATE', "DATE '2024-13-01'", 'whose month 13 is outside 01 to 12'),
+    });
+    expect(validateOssieSql("SAFE_DIVIDE(DATE '2024-13-01', 1)", {isField: true})).toEqual({
+      error: notInOssie('calls SAFE_DIVIDE, which is not an OSSIE_SQL_2026 function'),
+    });
+    expect(validateOssieSql('"" = DATE \'2024-13-01\'', {isField: true})).toEqual({
+      error: badDateRange('DATE', "DATE '2024-13-01'", 'whose month 13 is outside 01 to 12'),
+    });
+  });
+
+  test('flag off: a 0.2.0 OSSIE_SQL_2026 entry keeps typed literal strings unchecked', () => {
+    withOssie03('0', () => {
+      const sql = "DATE '2024-13-01' + TIME '10:30:00.123+15:00' + TIMESTAMP '2024-01-15T10:30:00'";
+      const {models} = fromDocument({
+        version: '0.2.0.dev0',
+        semantic_model: [{
+          name: 'm',
+          datasets: [{
+            name: 'd', source: BQ_TABLE, primary_key: ['id'],
+            fields: [{name: 'f', expression: {dialects: [{dialect: 'OSSIE_SQL_2026', expression: sql}]}}],
+          }],
+        }],
+      });
+      expect(models[0].entities[0].fields[0].dialects).toEqual([{dialect: 'OSSIE_SQL_2026', expression: sql}]);
+    });
   });
 });
 
@@ -1666,6 +1883,14 @@ describe('0.3.0 sql aggregates hold no aggregate or window function', () => {
       ['PERCENTILE_CONT(0.5) WITHIN GROUP (ORDER BY SUM(orders.id)) OVER ()', false],
       ['RANK() OVER ()', false], ['COUNT(*) OVER (RANGE 1 PRECEDING)', true], ['COALESCE(o_x, "")', true],
       ['o_x\u202E + 1', true],
+      ["DATE '2024-1-5'", true], ["DATE '2024-13-01'", true], ["TIME '24:00:00'", true],
+      ["TIME '10:30:00+15:00'", true], ["TIME '10:30:00.123'", true],
+      ["TIMESTAMP '2024-01-15T10:30:00'", true], ["TIMESTAMP '2024-01-15 10:30:00.1234567'", true],
+      ["TIMESTAMP_NTZ '2024-01-15 10:30:00+05:00'", true],
+      ["COUNT(orders.id) FILTER (WHERE DATE '2024-02-30' = orders.id)", false],
+      ["COUNT(orders.id) FILTER (WHERE TIME '10:30:00+14:01' = orders.id)", false],
+      ["COUNT(orders.id) FILTER (WHERE TIMESTAMP '2024-01-15T10:30:00' = orders.id)", false],
+      ["COUNT(orders.id) FILTER (WHERE TIMESTAMP_NTZ '2024-01-15 24:00:00' = orders.id)", false],
     ];
     for (const [sql, isField] of rows) {
       const checked = validateOssieSql(sql, {isField});
@@ -1910,8 +2135,9 @@ describe('0.3.0 sql advice loads when a text has several problems', () => {
             .toEqual([sql, dropFrameProbe, true]);
       });
     }
-    // When loading returns undefined in castParameterProblem, heldProblem, or frameProblem, `, such as ...`
-    // is omitted and holdsOssieSqlError still matches the shortened refusal.
+    // When loading returns undefined in castParameterProblem, heldProblem, frameProblem, or
+    // typedLiteralProblem, `, such as ...` is omitted and holdsOssieSqlError still matches the
+    // shortened refusal.
     for (const [sql, isField, expected] of [
       ['CAST(x AS DECIMAL(10.5))', true,
        `'sql' casts to DECIMAL(10.5), whose precision 10.5 is not an unsigned integer; write each type ` +
@@ -1946,6 +2172,28 @@ describe('0.3.0 sql advice loads when a text has several problems', () => {
       ['SUM(x) OVER (ORDER BY d RANGE BETWEEN UNBOUNDED PRECEDING AND UNBOUNDED PRECEDING)', true,
        `'sql' writes the window frame RANGE BETWEEN UNBOUNDED PRECEDING AND UNBOUNDED PRECEDING, which ends ` +
            'at UNBOUNDED PRECEDING; a frame cannot end there, so end it later'],
+      ["DATE '2024-1-5'", true,
+       `'sql' writes DATE '2024-1-5', whose value does not match YYYY-MM-DD; write a valid DATE literal as YYYY-MM-DD`],
+      ["DATE '2024-13-01'", true,
+       `'sql' writes DATE '2024-13-01', whose month 13 is outside 01 to 12; write a valid DATE literal in the ` +
+           'Gregorian calendar'],
+      ["TIME '10:30'", true,
+       `'sql' writes TIME '10:30', whose value does not match HH:MM:SS; write a valid TIME literal as HH:MM:SS`],
+      ["TIME '24:00:00'", true,
+       `'sql' writes TIME '24:00:00', whose hour 24 is outside 00 to 23; write a valid TIME literal with hour 00 ` +
+           'to 23, minute 00 to 59, and second 00 to 61'],
+      ["TIME '10:30:00+15:00'", true,
+       `'sql' writes TIME '10:30:00+15:00', whose time zone offset +15:00 is outside -14:00 to +14:00; write a ` +
+           'valid TIME literal'],
+      ["TIMESTAMP '2024-01-15T10:30:00'", true,
+       `'sql' writes TIMESTAMP '2024-01-15T10:30:00', whose value does not match YYYY-MM-DD HH:MM:SS; write a ` +
+           'valid TIMESTAMP literal as YYYY-MM-DD HH:MM:SS'],
+      ["TIMESTAMP '2024-01-15 10:30:00+10:60'", true,
+       `'sql' writes TIMESTAMP '2024-01-15 10:30:00+10:60', whose time zone offset +10:60 has minute 60 outside ` +
+           '00 to 59; write a valid TIMESTAMP literal'],
+      ["TIMESTAMP_NTZ '2024-02-30 10:30:00'", true,
+       `'sql' writes TIMESTAMP_NTZ '2024-02-30 10:30:00', whose day 30 is outside 01 to 29 for 2024-02; write a ` +
+           'valid TIMESTAMP_NTZ literal in the Gregorian calendar'],
     ] as Array<[string, boolean, string]>) {
       rejectWhen(t => t !== sql, () => {
         const res = validateOssieSql(sql, {isField});
@@ -1975,6 +2223,11 @@ describe('0.3.0 sql advice loads when a text has several problems', () => {
         "DATE_TRUNC('month', c_d_lazy_date_part)",
         'CAST(c_x_lazy_cast AS DECIMAL(10, 2))',
         'CAST(c_x_lazy_cast_comment AS DECIMAL(10 /* c */, 2))',
+        "DATE '2024-07-04'",
+        "DATE /* lazy */ '2024-07-05'",
+        "TIME '11:22:33.'",
+        "TIMESTAMP '2024-07-04 11:22:33.654321'",
+        "TIMESTAMP_NTZ '2024-07-04 11:22:33.654321'",
       ]) {
         parses.mockClear();
         tokenizes.mockClear();

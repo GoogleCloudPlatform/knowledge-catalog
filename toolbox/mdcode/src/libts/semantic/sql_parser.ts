@@ -1161,6 +1161,12 @@ const CAST_SCALE_ADVICE =
 function castZeroAdvice(name: string): string {
   return ` is 0; write a ${name} of at least 1`;
 }
+// The advice prefix for a typed literal whose value fails format or range
+// checks (see typedLiteralProblem), kept per type for holdsOssieSqlError.
+type OssieTypedLiteral = Extract<OssieNode, {kind: 'typedLiteral'}>;
+function typedLiteralAdvice(type: OssieTypedLiteral['type']): string {
+  return `; write a valid ${type} literal`;
+}
 // The advice for a window function's argument SQL:2011 does not take (see
 // formProblem), and the ends of its problem with that advice, which only it
 // has, for holdsOssieSqlError.
@@ -1351,6 +1357,140 @@ function castParameterProblem(
       undefined;
 }
 
+const TYPED_LITERAL_INFO: Readonly<
+    Record<OssieTypedLiteral['type'], {format: string; example: string}>> = {
+  DATE: {format: 'YYYY-MM-DD', example: "DATE '2024-01-15'"},
+  TIME: {format: 'HH:MM:SS', example: "TIME '10:30:00'"},
+  TIMESTAMP: {
+    format: 'YYYY-MM-DD HH:MM:SS',
+    example: "TIMESTAMP '2024-01-15 10:30:00'",
+  },
+  TIMESTAMP_NTZ: {
+    format: 'YYYY-MM-DD HH:MM:SS',
+    example: "TIMESTAMP_NTZ '2024-01-15 10:30:00'",
+  },
+};
+
+const DATE_LITERAL_RE = /^([0-9]{4})-([0-9]{2})-([0-9]{2})$/;
+const TIME_LITERAL_RE =
+    /^([0-9]{2}):([0-9]{2}):([0-9]{2})(?:\.([0-9]*))?(?:([+-])([0-9]{2}):([0-9]{2}))?$/;
+const TIMESTAMP_LITERAL_RE =
+    /^([0-9]{4})-([0-9]{2})-([0-9]{2}) ([0-9]{2}):([0-9]{2}):([0-9]{2})(?:\.([0-9]*))?(?:([+-])([0-9]{2}):([0-9]{2}))?$/;
+
+// Why a matched 4-2-2 Gregorian date is outside SQL:2003 Core (ISO/IEC
+// 9075-2:2011 6.1 Table 9 and 5.3 SR 32), or undefined when valid.
+function dateRangeProblem(
+    yStr: string, mStr: string, dStr: string): string|undefined {
+  const year = Number(yStr);
+  const month = Number(mStr);
+  const day = Number(dStr);
+  if (year < 1) return `whose year ${yStr} is outside 0001 to 9999`;
+  if (month < 1 || month > 12) return `whose month ${mStr} is outside 01 to 12`;
+  const leap = (year % 4 === 0 && year % 100 !== 0) || year % 400 === 0;
+  const maxDay =
+      [0, 31, leap ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31][month];
+  if (day < 1 || day > maxDay) {
+    return `whose day ${dStr} is outside 01 to ${maxDay} for ${yStr}-${mStr}`;
+  }
+  return undefined;
+}
+
+// Why a matched 2:2:2 time is outside ISO/IEC 9075-2:2011 6.1 Table 9 and
+// 5.3 SR 32, or undefined when valid.
+function timeRangeProblem(
+    hStr: string, mStr: string, sStr: string): string|undefined {
+  if (Number(hStr) > 23) return `whose hour ${hStr} is outside 00 to 23`;
+  if (Number(mStr) > 59) return `whose minute ${mStr} is outside 00 to 59`;
+  if (Number(sStr) > 61) return `whose second ${sStr} is outside 00 to 61`;
+  return undefined;
+}
+
+// Why a matched 2:2 time zone interval is outside ISO/IEC 9075-2:2011 5.3
+// SR 35 and 6.1 Table 9, or undefined when valid.
+function timeZoneRangeProblem(
+    sign: string, hStr: string, mStr: string): string|undefined {
+  const hour = Number(hStr);
+  const minute = Number(mStr);
+  if (minute > 59) {
+    return `whose time zone offset ${sign}${hStr}:${mStr} has minute ${
+        mStr} outside 00 to 59`;
+  }
+  if (hour > 14 || (hour === 14 && minute > 0)) {
+    return `whose time zone offset ${sign}${hStr}:${
+        mStr} is outside -14:00 to +14:00`;
+  }
+  return undefined;
+}
+
+// Why `node`, a DATE, TIME, TIMESTAMP or TIMESTAMP_NTZ typed literal read from
+// `text`, is refused under SQL:2003 Core (ISO/IEC 9075-2:2011 5.3 Format,
+// SR 26, 27, 31, 32, 35, CR 2, 3, 7; 6.1 Table 9) and Ossie's
+// expression_language.md, or undefined when valid. Range checks run before
+// fraction and time zone refusals so out-of-range values are not advised into
+// nonportable_dialects. The literal slice, comment stripping and example load
+// check run only on refusal.
+function typedLiteralProblem(
+    node: OssieTypedLiteral, text: string,
+    opts: OssieSqlOptions): string|undefined {
+  const {type, value} = node;
+  const {format, example} = TYPED_LITERAL_INFO[type];
+  const written = () => adviceText(text.slice(node.start, node.end));
+  const invalid = (why: string, tail = '') =>
+      `'sql' writes ${written()}, ${why}${typedLiteralAdvice(type)}${tail}${
+          suchAs(loading(example, undefined, opts))}`;
+
+  if (type === 'DATE') {
+    const match = DATE_LITERAL_RE.exec(value);
+    if (!match) {
+      return invalid(`whose value does not match ${format}`, ` as ${format}`);
+    }
+    const dateErr = dateRangeProblem(match[1], match[2], match[3]);
+    return dateErr && invalid(dateErr, ' in the Gregorian calendar');
+  }
+
+  const isTime = type === 'TIME';
+  const match = (isTime ? TIME_LITERAL_RE : TIMESTAMP_LITERAL_RE).exec(value);
+  if (!match) {
+    return invalid(`whose value does not match ${format}`, ` as ${format}`);
+  }
+  if (!isTime) {
+    const dateErr = dateRangeProblem(match[1], match[2], match[3]);
+    if (dateErr) return invalid(dateErr, ' in the Gregorian calendar');
+  }
+  const off = isTime ? 1 : 4;
+  const timeErr = timeRangeProblem(match[off], match[off + 1], match[off + 2]);
+  if (timeErr) {
+    return invalid(
+        timeErr, ' with hour 00 to 23, minute 00 to 59, and second 00 to 61');
+  }
+  const frac = match[off + 3];
+  const tzSign = match[off + 4];
+  if (tzSign !== undefined) {
+    const tzErr = timeZoneRangeProblem(tzSign, match[off + 5], match[off + 6]);
+    if (tzErr) return invalid(tzErr);
+  }
+  if (isTime && frac !== undefined && frac.length > 0) {
+    return notInOssieSql(
+        `writes ${written()}, which has fractional seconds that SQL:2003 ` +
+        `Core does not take for TIME`);
+  }
+  if (!isTime && frac !== undefined && frac.length > 6) {
+    const takes = type === 'TIMESTAMP_NTZ' ?
+        `${OSSIE_SQL} takes at most 6 for TIMESTAMP_NTZ` :
+        'SQL:2003 Core takes at most 6 for TIMESTAMP';
+    return notInOssieSql(
+        `writes ${written()}, which has ${frac.length} fractional second ` +
+        `digits, and ${takes}`);
+  }
+  if (tzSign !== undefined) {
+    const owner = type === 'TIMESTAMP_NTZ' ? 'TIMESTAMP_NTZ' : 'SQL:2003 Core';
+    return notInOssieSql(
+        `writes ${written()}, which has a time zone offset that ${
+            owner} does not take`);
+  }
+  return undefined;
+}
+
 // Why `node`, a call of `fn`, the function the spec lists as `name`, is not a
 // call the spec writes, as what the call has: a `*` other than COUNT(*), a
 // number of arguments its forms do not take, DISTINCT on a function that
@@ -1389,11 +1529,13 @@ function shapeProblem(
 // call of a function the spec does not list, a call of one it lists in a
 // shape the spec does not write (see shapeProblem), a cast to a quoted type,
 // to a type the spec does not list, with more parameters than its type
-// takes or with values SQL:2003 does not take (see castParameterProblem), or
-// a date part that is quoted, not written as its form takes it, or
-// not one the spec lists for its form. Names match the spec's lists in ASCII
-// letter case only, as keywords do. `at` is where the name of the function or
-// type, or the part, starts. Undefined when it writes none of them.
+// takes or with values SQL:2003 does not take (see castParameterProblem), a
+// typed literal whose string fails SQL:2003 Core or spec rules (see
+// typedLiteralProblem), or a date part that is quoted, not written as its form
+// takes it, or not one the spec lists for its form. Names match the spec's
+// lists in ASCII letter case only, as keywords do. `at` is where the name of
+// the function or type, the typed literal, or the part starts. Undefined when
+// it writes none of them.
 function vocabularyProblem(
     node: OssieNode, text: string, opts: OssieSqlOptions):
     {at: number; problem: string}|undefined {
@@ -1491,6 +1633,10 @@ function vocabularyProblem(
     const valued =
         castParameterProblem(type, cast, written, node.type.params, opts);
     if (valued) return {at: node.type.start, problem: valued};
+  }
+  if (node.kind === 'typedLiteral') {
+    const problem = typedLiteralProblem(node, text, opts);
+    return problem ? {at: node.start, problem} : undefined;
   }
   const part = datePartOf(node, text);
   if (!part) return undefined;
@@ -2096,7 +2242,10 @@ export interface OssieSqlOptions {
  *   PERCENTILE_DISC only and always, FILTER only on an aggregate, and OVER
  *   only on an aggregate or a window function. CAST and TRY_CAST cast only
  *   to a type the spec lists, written without quotes, with no more
- *   parameters than it takes, each a value SQL:2003 takes. EXTRACT,
+ *   parameters than it takes, each a value SQL:2003 takes. DATE, TIME,
+ *   TIMESTAMP and TIMESTAMP_NTZ typed literals follow SQL:2003 Core format,
+ *   Gregorian and time ranges, fractional second limits and the absence of
+ *   time zone offsets. EXTRACT,
  *   DATE_PART, DATE_TRUNC, DATEDIFF and DATEADD take their part as the spec
  *   writes it: a string for DATE_TRUNC and DATE_PART, a name without quotes
  *   for the others, and one the spec lists where it lists them.
@@ -2200,7 +2349,10 @@ export function holdsOssieSqlError(problem: string): boolean {
     QUOTED_TYPE_ADVICE, QUOTED_EXTRACT_ADVICE, LONG_NAME, EMPTY_NAME_ADVICE,
     SQL_PROBLEM,
     CAST_INTEGER_ADVICE, castZeroAdvice('length'), castZeroAdvice('precision'),
-    CAST_SCALE_ADVICE, ...ARGUMENT_ENDS,
+    CAST_SCALE_ADVICE,
+    typedLiteralAdvice('DATE'), typedLiteralAdvice('TIME'),
+    typedLiteralAdvice('TIMESTAMP'), typedLiteralAdvice('TIMESTAMP_NTZ'),
+    ...ARGUMENT_ENDS,
     FRAME_ADVICE, SORT_KEY_ADVICE, ROWS_OFFSET_ADVICE, RANGE_OFFSET_ADVICE,
     BOUND_ORDER_ADVICE,
     FRAME_START_ADVICE, FRAME_END_ADVICE, AGGREGATE_ONCE_ADVICE,
