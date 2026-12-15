@@ -1250,6 +1250,27 @@ function adaptAiContext(ai: Record<string, unknown>): void {
 }
 
 /**
+ * The load's error for `raw`, the text of a 0.3.0 file, when `rewritten`, the
+ * block YAML parseForUpdate rewrites it as, does not give the same error.
+ * Undefined when `raw` loads, and when the rewrite keeps its error, which the
+ * import reports in its turn.
+ */
+function rewriteLoadError(raw: string, rewritten: string): string|undefined {
+  const loadError = (text: string) => {
+    try {
+      loadModels(text, {bindingOptional: true, warnUnacceptedSource: true});
+      return undefined;
+    } catch (err) {
+      if (!(err instanceof SemanticModelError)) throw err;
+      return err.message;
+    }
+  };
+  const error = loadError(raw);
+  return error !== undefined && error !== loadError(rewritten) ? error :
+                                                                 undefined;
+}
+
+/**
  * Phase 1 (Parse): Parses raw YAML, wraps an Ossie model held at the document
  * root in `semantic_model`, verifies the top-level document envelope,
  * validates `opts.sourcePrefix` when present, refuses a document with a
@@ -1265,6 +1286,7 @@ function parseImportDocument(
   let {document, text} = parseForUpdate(rawYaml);
   // A model file is YAML, so a JSON file is written as YAML.
   const fromJson = text !== rawYaml;
+  const rewritten = text;
   let parsedDoc: any;
   try {
     parsedDoc = documentValue(text, document);
@@ -1361,6 +1383,14 @@ function parseImportDocument(
       return `kcmd import does not support '--transpile' for '${
           parsedDoc.version}' files yet.`;
     }
+    // The rewrite of a JSON or flow-mapping file above writes each number as
+    // the double it reads and quotes each string a YAML 1.1 reader reads as
+    // another type. So a value the load refuses as written, such as a number
+    // a double does not keep or an unquoted date, would load after it. Import
+    // refuses such a file as push refuses it, and writes nothing.
+    const rewriteError =
+        fromJson ? rewriteLoadError(rawYaml, rewritten) : undefined;
+    if (rewriteError !== undefined) return rewriteError;
   }
   // Import names the file it writes after the model.
   const modelName = (is03 ? parsedDoc : parsedDoc.semantic_model[0]).name;

@@ -715,6 +715,35 @@ describe('0.3.0 serialization, catalog emission, stored block reads, and import'
     ], []]);
   });
 
+  // Import rewrites a JSON or flow-mapping file as block YAML, which writes
+  // each number as its double and quotes a date. It refuses what the load
+  // refuses in the file as written, as push does, and writes no file. The
+  // file the advice gives imports.
+  const flowFile = (data: object, ...swaps: Array<[string, string]>) => swaps.reduce(
+      (text, [from, to]) => text.replace(from, to),
+      JSON.stringify(model(GOOGLE, {model: {nonportable_extensions: [{vendor_name: 'DBT', data}]}})));
+  test.each([
+    ['a JSON number a double does not keep', flowFile({n: 'N'}, ['"N"', '12345678901234567890']),
+     "holds the number 12345678901234567890 at 'n', which kcmd cannot store exactly; quote it to keep " +
+         'its digits.'],
+    ['an unquoted date in a flow mapping', flowFile({d: 'D'}, ['"D"', '2024-01-01']),
+     "holds a date at 'd', which JSON cannot hold; quote it with no tag to keep it as text."],
+    ['an unquoted date key in a flow mapping', flowFile({K: 'a'}, ['"K":', '2024-01-01: ']),
+     'has the key 2024-01-01, which YAML reads as a date; write the key as a quoted string with no tag.'],
+  ])('import refuses %s and writes no file', async (_, text, problem) => {
+    const imported = await importSemanticModelYaml(text, {strict: true, flavor: 'google'});
+    expect([imported.errors, imported.files]).toEqual([
+      [`${LOAD_ERROR}model 'm': 'data' of entry 1 of 'nonportable_extensions' ${problem}`], []]);
+  });
+
+  test('import writes a JSON file whose number is quoted as the advice says', async () => {
+    const imported = await importSemanticModelYaml(
+        flowFile({n: '12345678901234567890', d: '2024-01-01'}), {strict: true, flavor: 'google'});
+    expect(imported.errors).toEqual([]);
+    expect(yaml.parse(imported.files[0].content).nonportable_extensions)
+        .toEqual([{vendor_name: 'DBT', data: {n: '12345678901234567890', d: '2024-01-01'}}]);
+  });
+
   test.each([
     ['0', '0.2.0.dev0 mapping GOOGLE data', yaml.stringify({
       version: '0.2.0.dev0', semantic_model: [{
