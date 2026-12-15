@@ -549,9 +549,11 @@ describe('0.3.0 deployment-scoped missing-text checks', () => {
 
   // b/597063655: each rule's one refusal on push and kcmd profiles, and the advised form, which pushes.
   test('push and kcmd profiles refuse a CAST parameter, window, frame or nesting SQL:2003 does not take', async () => {
-    const field = (sql: string) => ({'commerce.yaml': modelYaml(`{sql: '${sql}'}`)});
-    const metric = (sql: string) =>
-        ({'commerce.yaml': withMetric(modelYaml(`{${BQ_X}}`), `{name: m, expression: {sql: '${sql}'}}`)});
+    // Each `sql` is written as a JSON string, which YAML reads as a double-quoted scalar, so a line break stays one.
+    const field = (sql: string) => ({'commerce.yaml': modelYaml(`{sql: ${JSON.stringify(sql)}}`)});
+    const metric = (sql: string) => ({
+      'commerce.yaml': withMetric(modelYaml(`{${BQ_X}}`), `{name: m, expression: {sql: ${JSON.stringify(sql)}}}`),
+    });
     const rows: Array<[(sql: string) => Record<string, string>, string, string, string]> = [
       [field, 'CAST(c_x AS VARCHAR(0))',
        `field 'Customer.x': 'sql' casts to VARCHAR(0), whose length is 0; write a length of at least 1, such as ` +
@@ -559,8 +561,23 @@ describe('0.3.0 deployment-scoped missing-text checks', () => {
        'CAST(c_x AS VARCHAR(255))'],
       [field, 'RANK() OVER (PARTITION BY c_y)',
        `field 'Customer.x': 'sql' calls RANK over a window with no ORDER BY, which RANK needs; write one, such as ` +
-           'RANK() OVER (PARTITION BY c_y ORDER BY order_expr)',
-       'RANK() OVER (PARTITION BY c_y ORDER BY order_expr)'],
+           'RANK() OVER (PARTITION BY c_y ORDER BY c_y)',
+       'RANK() OVER (PARTITION BY c_y ORDER BY c_y)'],
+      // A line comment before OVER stays out of the advice.
+      [field, 'ROW_NUMBER() -- c\n OVER (ROWS UNBOUNDED PRECEDING)',
+       `field 'Customer.x': 'sql' calls ROW_NUMBER with the window frame ROWS UNBOUNDED PRECEDING, which ` +
+           'ROW_NUMBER does not take; write it without the frame, as ROW_NUMBER() OVER ()',
+       'ROW_NUMBER() OVER ()'],
+      // In a metric, the advised sort key is an entity.field the metric reads.
+      [metric, 'RANK() OVER (PARTITION BY Customer.x)',
+       `metric 'm': 'sql' calls RANK over a window with no ORDER BY, which RANK needs; write one, such as ` +
+           'RANK() OVER (PARTITION BY Customer.x ORDER BY Customer.x)',
+       'RANK() OVER (PARTITION BY Customer.x ORDER BY Customer.x)'],
+      [metric, 'SUM(Customer.x) OVER (RANGE 1 PRECEDING)',
+       `metric 'm': 'sql' calls SUM with the window frame RANGE 1 PRECEDING and no ORDER BY, which a RANGE frame ` +
+           'with an offset needs; write one sort key, such as SUM(Customer.x) OVER (ORDER BY Customer.x RANGE 1 ' +
+           'PRECEDING)',
+       'SUM(Customer.x) OVER (ORDER BY Customer.x RANGE 1 PRECEDING)'],
       [field, 'SUM(c_x) OVER (ORDER BY c_d ROWS BETWEEN CURRENT ROW AND 1 PRECEDING)',
        `field 'Customer.x': 'sql' writes the window frame ROWS BETWEEN CURRENT ROW AND 1 PRECEDING, which starts ` +
            'after it ends; write the earlier bound first, such as ROWS BETWEEN 1 PRECEDING AND CURRENT ROW',

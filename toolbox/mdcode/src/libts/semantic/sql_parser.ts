@@ -12,7 +12,7 @@ import {readFileSync} from 'node:fs';
 
 import {OSSIE_SQL} from './ir';
 import {upperAscii} from './names';
-import {OSSIE_RESERVED, OssieFrameBound, OssieIdentifier, OssieNode, ossieNodes, ossieReferences, ossieSoleReference, ossieTree, OssieWindow, parseOssie, tokenizeOssie} from './ossie_parser';
+import {OSSIE_RESERVED, OssieFrameBound, OssieIdentifier, OssieNode, ossieNodes, ossieReferences, ossieSoleReference, OssieSpan, ossieTree, OssieWindow, parseOssie, tokenizeOssie} from './ossie_parser';
 
 // The subset of the @polyglot-sql/sdk `/manual` surface kcmd uses. Declared
 // locally because the package's `/manual` subpath does not re-export its named
@@ -953,23 +953,30 @@ const DISTINCT_AGGREGATES: ReadonlySet<string> = new Set([
 const WITHIN_GROUP_AGGREGATES: ReadonlySet<string> =
     new Set(['PERCENTILE_CONT', 'PERCENTILE_DISC']);
 
-// What the window of each window function the spec lists must have: ORDER
-// BY (`ordered`), and whether it may have a frame (`framed`). The spec says
-// window functions "should act consistently with window functions in ANSI
-// SQL". SQL:2003 (6.10) gives RANK, DENSE_RANK, PERCENT_RANK and CUME_DIST
-// ORDER BY and no frame, and ROW_NUMBER no frame. NTILE, LAG, LEAD,
-// FIRST_VALUE, LAST_VALUE and NTH_VALUE came with SQL:2011, whose 6.10 gives
-// NTILE, LAG and LEAD ORDER BY and no frame, and lets FIRST_VALUE,
-// LAST_VALUE and NTH_VALUE have a frame and no ORDER BY. An aggregate takes
-// any window.
-const WINDOW_RULES: ReadonlyMap<string, {ordered: boolean; framed: boolean}> =
-    new Map([
-      ['ROW_NUMBER', {ordered: false, framed: false}],
-      ...['RANK', 'DENSE_RANK', 'PERCENT_RANK', 'CUME_DIST', 'NTILE', 'LAG',
-          'LEAD'].map(name => [name, {ordered: true, framed: false}]),
-      ...['FIRST_VALUE', 'LAST_VALUE', 'NTH_VALUE'].map(
-          name => [name, {ordered: false, framed: true}]),
-    ] as Array<[string, {ordered: boolean; framed: boolean}]>);
+// What the window of a window function must have: ORDER BY (`ordered`),
+// and whether it may have a frame (`framed`).
+interface WindowRule {
+  readonly ordered: boolean;
+  readonly framed: boolean;
+}
+
+// The rule of each window function the spec lists whose window is not
+// STRICT_WINDOW. The spec says window functions "should act consistently
+// with window functions in ANSI SQL". SQL:2003 (6.10) gives RANK,
+// DENSE_RANK, PERCENT_RANK and CUME_DIST ORDER BY and no frame, and
+// ROW_NUMBER no frame. NTILE, LAG, LEAD, FIRST_VALUE, LAST_VALUE and
+// NTH_VALUE came with SQL:2011, whose 6.10 gives NTILE, LAG and LEAD ORDER BY
+// and no frame, and lets FIRST_VALUE, LAST_VALUE and NTH_VALUE have a frame
+// and no ORDER BY. Any other window function, one added to OSSIE_FUNCTIONS
+// later included, gets STRICT_WINDOW until it has a rule here. An aggregate
+// takes any window.
+const STRICT_WINDOW: WindowRule = {ordered: true, framed: false};
+const WINDOW_RULES: ReadonlyMap<string, WindowRule> = new Map([
+  ['ROW_NUMBER', {ordered: false, framed: false}],
+  ['FIRST_VALUE', {ordered: false, framed: true}],
+  ['LAST_VALUE', {ordered: false, framed: true}],
+  ['NTH_VALUE', {ordered: false, framed: true}],
+]);
 
 // A parameter of a CAST type, as SQL:2003 (6.1) names it, and the least
 // value it takes. Each is an unsigned integer. A length and the precision of
@@ -1072,6 +1079,7 @@ const CAST_SCALE_ADVICE =
 // The advice for a window its function does not take (see windowProblem).
 const ORDER_ADVICE = `; write one, such as `;
 const FRAME_ADVICE = `; write it without the frame, as `;
+const SORT_KEY_ADVICE = `; write one sort key, such as `;
 // The advice for a window frame SQL:2003 does not take (see frameProblem).
 const ROWS_OFFSET_ADVICE = `; write a whole number of rows, such as `;
 const RANGE_OFFSET_ADVICE = `; write an unsigned number, such as `;
@@ -1427,27 +1435,36 @@ function boundPlace(bound: OssieFrameBound): number {
   return bound.kind === 'unbounded' ? (preceding ? 0 : 4) : (preceding ? 1 : 3);
 }
 
-// Why `frame`, read from `text`, is not a window frame SQL:2003 (7.11)
-// takes: an offset that is not an unsigned number written as a literal, or,
-// for ROWS, not an unsigned integer; or bounds out of order, as in a frame
-// that starts after it ends, starts at UNBOUNDED FOLLOWING or ends at
-// UNBOUNDED PRECEDING. A frame of one bound ends at the current row, so its
-// bound is never FOLLOWING. Two offsets of one direction may come in any
-// order, which SQL:2003 takes as an empty frame. The spec's four frames are
-// examples, so every other frame is taken. The advice shows the frame with
-// each such offset written as 1 and its bounds in order. Undefined for a
-// frame SQL:2003 takes.
-function frameProblem(
-    frame: NonNullable<OssieWindow['frame']>, text: string): string|undefined {
-  const rows = frame.unit === 'ROWS';
-  const takes = (b: OssieFrameBound) => b.kind !== 'offset' ||
-      b.expr.kind === 'literal' && b.expr.type === 'number' &&
-          (!rows || /^[0-9]+$/.test(b.expr.text));
+type OssieFrame = NonNullable<OssieWindow['frame']>;
+
+// `part`, a part of a 0.3.0 `sql` that starts at a token, as advice shows
+// it: without its comments and the spaces around it, so that a line comment
+// in it cannot hide what the advice writes after it.
+function adviceText(part: string): string {
+  return withoutComments(part, OSSIE_SQL).trim();
+}
+
+// Whether `bound`, a bound of a frame of `unit`, has an offset SQL:2003
+// (7.11) takes: an unsigned number written as a literal, an integer for
+// ROWS. A bound with no offset passes.
+function offsetTaken(
+    bound: OssieFrameBound, unit: OssieFrame['unit']): boolean {
+  return bound.kind !== 'offset' ||
+      bound.expr.kind === 'literal' && bound.expr.type === 'number' &&
+          (unit === 'RANGE' || /^[0-9]+$/.test(bound.expr.text));
+}
+
+// `frame`, read from `text`, as SQL:2003 (7.11) takes it: each offset it
+// does not take written as 1, and its bounds in order. A frame of one bound
+// that is FOLLOWING is written with BETWEEN, from the current row. A frame
+// SQL:2003 takes is written as it is, apart from case and spaces.
+function frameTaken(frame: OssieFrame, text: string): string {
   const shown = (b: OssieFrameBound) => b.kind === 'unbounded' ?
       `UNBOUNDED ${b.direction}` :
       b.kind === 'currentRow' ?
       'CURRENT ROW' :
-      `${takes(b) ? text.slice(b.expr.start, b.expr.end) : '1'} ${b.direction}`;
+      `${offsetTaken(b, frame.unit) ? text.slice(b.expr.start, b.expr.end) :
+                                      '1'} ${b.direction}`;
   const current: OssieFrameBound =
       {kind: 'currentRow', start: frame.end, end: frame.end};
   const {from} = frame;
@@ -1456,12 +1473,30 @@ function frameProblem(
   let [start, end] = backward ? [to, from] : [from, to];
   if (boundPlace(start) === 4) start = current;
   if (boundPlace(end) === 0) end = current;
-  const example = frame.to || backward ?
+  return frame.to || backward ?
       `${frame.unit} BETWEEN ${shown(start)} AND ${shown(end)}` :
       `${frame.unit} ${shown(from)}`;
+}
+
+// Why `frame`, read from `text`, is not a window frame SQL:2003 (7.11)
+// takes: an offset that is not an unsigned number written as a literal, or,
+// for ROWS, not an unsigned integer; or bounds out of order, as in a frame
+// that starts after it ends, starts at UNBOUNDED FOLLOWING or ends at
+// UNBOUNDED PRECEDING. A frame of one bound ends at the current row, so its
+// bound is never FOLLOWING. Two offsets of one direction may come in any
+// order, which SQL:2003 takes as an empty frame. The spec's four frames are
+// examples, so every other frame is taken. The advice shows the frame as
+// frameTaken writes it. Undefined for a frame SQL:2003 takes.
+function frameProblem(frame: OssieFrame, text: string): string|undefined {
+  const rows = frame.unit === 'ROWS';
+  const {from} = frame;
+  const to = frame.to ?? {kind: 'currentRow', start: frame.end, end: frame.end};
+  const backward = boundPlace(from) > boundPlace(to);
+  const example = frameTaken(frame, text);
   const written = `'sql' writes the window frame ${
       text.slice(frame.start, frame.end)}`;
-  const offset = [frame.from, frame.to].find(b => b && !takes(b));
+  const offset =
+      [frame.from, frame.to].find(b => b && !offsetTaken(b, frame.unit));
   if (offset?.kind === 'offset') {
     return `${written}, whose offset ${
         text.slice(offset.expr.start, offset.expr.end)} is not an unsigned ${
@@ -1483,37 +1518,81 @@ function frameProblem(
   return undefined;
 }
 
+// A sort key for advice that adds ORDER BY to `over`, the window of a call
+// in `tree`, read from `text`: the first name the text reads outside that
+// window's PARTITION BY, or else the first inside it, as the text writes it.
+// Such a name is one the text already reads where it stands, so the advised
+// form loads: a column in a field, an `entity.field` in a metric. Names
+// inside AGG are left out, as they name metrics, and so are names in the
+// window's frame, whose offsets the advice writes as numbers. A text that
+// reads no other name gets `order_expr`, the spec's name for a sort key.
+function sortKeyExample(
+    tree: OssieNode, over: OssieWindow, text: string): string {
+  const within = (name: readonly OssieIdentifier[], part?: OssieSpan) =>
+      !!part && name[0].start >= part.start && name[0].end <= part.end;
+  const names =
+      ossieReferences(
+          tree,
+          call => call.kind === 'functionCall' &&
+              OSSIE_FUNCTIONS.get(upperAscii(call.name.name))?.kind === 'agg')
+          .filter(n => !within(n, over.frame));
+  const name = names.find(n => !over.partitionBy.some(e => within(n, e))) ??
+      names[0];
+  return name ?
+      adviceText(text.slice(name[0].start, name[name.length - 1].end)) :
+      'order_expr';
+}
+
 // Why the window of `node`, a call of `name`, the function the spec lists
-// in upper case, read from `text`, is not one SQL:2003 or SQL:2011 takes for
-// it: no ORDER BY where WINDOW_RULES asks for one, a frame where they take
-// none, or a frame SQL:2003 does not take (see frameProblem). The advice
-// shows the call with the window it takes, as written apart from that,
-// with `order_expr`, the spec's name for a sort key, where ORDER BY is
-// missing. Undefined for a call with no window, or one it takes.
+// in upper case, in `tree`, read from `text`, is not one SQL:2003 or
+// SQL:2011 takes for it: no ORDER BY where its window rule asks for one, a
+// frame where the rule takes none, a RANGE frame with an offset and other
+// than one sort key (SQL:2003 7.11), or a frame SQL:2003 does not take (see
+// frameProblem). The advice shows the call with the window it takes, as
+// written apart from that and without comments, with the sort key
+// sortKeyExample gives where ORDER BY is missing. Undefined for a call with
+// no window, or one it takes.
 function windowProblem(
-    node: OssieCall, name: string, text: string): string|undefined {
+    node: OssieCall, name: string, text: string,
+    tree: OssieNode): string|undefined {
   const {over} = node;
   if (!over) return undefined;
-  const rule = WINDOW_RULES.get(name);
+  const rule = OSSIE_FUNCTIONS.get(name)?.kind === 'window' ?
+      WINDOW_RULES.get(name) ?? STRICT_WINDOW :
+      undefined;
   const span = (items: ReadonlyArray<{start: number; end: number}>) =>
-      text.slice(items[0].start, items[items.length - 1].end);
+      adviceText(text.slice(items[0].start, items[items.length - 1].end));
   const partition =
       over.partitionBy.length ? `PARTITION BY ${span(over.partitionBy)}` : '';
-  const call = text.slice(node.start, over.start).trimEnd();
-  const advised = (order: string) =>
-      `${call} OVER (${[partition, order].filter(p => p).join(' ')})`;
+  const call = adviceText(text.slice(node.start, over.start));
+  const advised = (...clauses: string[]) =>
+      `${call} OVER (${[partition, ...clauses].filter(p => p).join(' ')})`;
   const written = node.name.written;
+  const {frame} = over;
   if (rule?.ordered && !over.orderBy.length) {
     return `'sql' calls ${written} over a window with no ORDER BY, which ${
-        written} needs${ORDER_ADVICE}${advised('ORDER BY order_expr')}`;
+        written} needs${ORDER_ADVICE}${
+        advised(`ORDER BY ${sortKeyExample(tree, over, text)}`)}`;
   }
-  if (rule && !rule.framed && over.frame) {
+  if (rule && !rule.framed && frame) {
     return `'sql' calls ${written} with the window frame ${
-        text.slice(over.frame.start, over.frame.end)}, which ${
+        text.slice(frame.start, frame.end)}, which ${
         written} does not take${FRAME_ADVICE}${
         advised(over.orderBy.length ? `ORDER BY ${span(over.orderBy)}` : '')}`;
   }
-  return over.frame && frameProblem(over.frame, text);
+  if (frame?.unit === 'RANGE' && over.orderBy.length !== 1 &&
+      [frame.from, frame.to].some(b => b?.kind === 'offset')) {
+    const keys = over.orderBy.length ?
+        `${over.orderBy.length} ORDER BY keys, where a RANGE frame with an ` +
+            `offset takes one` :
+        `no ORDER BY, which a RANGE frame with an offset needs`;
+    const key = over.orderBy.length ? span(over.orderBy.slice(0, 1)) :
+                                      sortKeyExample(tree, over, text);
+    return `'sql' calls ${written} with the window frame ${
+        text.slice(frame.start, frame.end)} and ${keys}${SORT_KEY_ADVICE}${
+        advised(`ORDER BY ${key}`, frameTaken(frame, text))}`;
+  }
+  return frame && frameProblem(frame, text);
 }
 
 // Why `node`, a call of `name`, the function the spec lists in upper case,
@@ -1539,7 +1618,7 @@ function nestingProblem(
       for (const n of ossieNodes(inner)) skipped.add(n);
       continue;
     }
-    const call = text.slice(inner.start, inner.end);
+    const call = adviceText(text.slice(inner.start, inner.end));
     if (inner.over) {
       return `'sql' calls ${inner.name.written} with OVER inside ${
           node.name.written}, and an aggregate cannot hold a window function${
@@ -1582,7 +1661,8 @@ function nestingProblem(
  *   PERCENT_RANK, CUME_DIST, NTILE, LAG and LEAD need ORDER BY, and they and
  *   ROW_NUMBER take no frame (SQL:2003 and SQL:2011, 6.10). A frame is one
  *   SQL:2003 (7.11) takes: its offsets are unsigned numbers, whole for ROWS,
- *   and its bounds are in order.
+ *   its bounds are in order, and a RANGE frame with an offset has one sort
+ *   key.
  * - In text order, an aggregate holds no window function, and one without
  *   OVER holds no other aggregate (SQL:2003, 10.9). AGG keeps its own rules.
  * So a text gets one problem, the first of these it has. Each problem names
@@ -1627,7 +1707,8 @@ export function validateOssieSql(
   }
   for (const check of [windowProblem, nestingProblem]) {
     for (const node of calls) {
-      const problem = check(node, upperAscii(node.name.name), text);
+      const problem =
+          check(node, upperAscii(node.name.name), text, parsed.tree);
       if (problem) return {error: problem};
     }
   }
@@ -1643,7 +1724,8 @@ export function holdsOssieSqlError(problem: string): boolean {
     NONPORTABLE_ADVICE, POSITION_ADVICE, PART_ADVICE, QUOTED_CALL_ADVICE,
     QUOTED_TYPE_ADVICE, QUOTED_EXTRACT_ADVICE, LONG_NAME, SQL_PROBLEM,
     CAST_INTEGER_ADVICE, CAST_LEAST_ADVICE, CAST_SCALE_ADVICE, ORDER_ADVICE,
-    FRAME_ADVICE, ROWS_OFFSET_ADVICE, RANGE_OFFSET_ADVICE, BOUND_ORDER_ADVICE,
+    FRAME_ADVICE, SORT_KEY_ADVICE, ROWS_OFFSET_ADVICE, RANGE_OFFSET_ADVICE,
+    BOUND_ORDER_ADVICE,
     FRAME_START_ADVICE, FRAME_END_ADVICE, AGGREGATE_ONCE_ADVICE,
     WINDOW_OUTSIDE_ADVICE,
   ].some(part => problem.includes(part));

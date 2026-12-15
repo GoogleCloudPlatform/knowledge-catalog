@@ -671,13 +671,19 @@ describe('0.3.0 sql windows take what SQL:2003 and SQL:2011 give their function'
       `frame, as ${advised}`;
   const windowRows: Array<[string, string]> = [
     ['RANK() OVER ()', noOrder('RANK', 'RANK() OVER (ORDER BY order_expr)')],
-    ['dense_rank() OVER (PARTITION BY a, b)',
-     noOrder('dense_rank', 'dense_rank() OVER (PARTITION BY a, b ORDER BY order_expr)')],
+    // The sort key the advice adds is the first name the text reads outside PARTITION BY, else the first in it,
+    // and `order_expr`, the spec's name for one, when the text reads no name.
+    ['dense_rank() OVER (PARTITION BY a, b)', noOrder('dense_rank', 'dense_rank() OVER (PARTITION BY a, b ORDER BY a)')],
     ['PERCENT_RANK() OVER ()', noOrder('PERCENT_RANK', 'PERCENT_RANK() OVER (ORDER BY order_expr)')],
-    ['CUME_DIST() OVER (PARTITION BY a)', noOrder('CUME_DIST', 'CUME_DIST() OVER (PARTITION BY a ORDER BY order_expr)')],
+    ['CUME_DIST() OVER (PARTITION BY a)', noOrder('CUME_DIST', 'CUME_DIST() OVER (PARTITION BY a ORDER BY a)')],
     ['NTILE(4) OVER ()', noOrder('NTILE', 'NTILE(4) OVER (ORDER BY order_expr)')],
-    ['LAG(x, 1) OVER (PARTITION BY a)', noOrder('LAG', 'LAG(x, 1) OVER (PARTITION BY a ORDER BY order_expr)')],
-    ['LEAD(x) OVER ()', noOrder('LEAD', 'LEAD(x) OVER (ORDER BY order_expr)')],
+    ['LAG(x, 1) OVER (PARTITION BY a)', noOrder('LAG', 'LAG(x, 1) OVER (PARTITION BY a ORDER BY x)')],
+    ['amount - LEAD(amount) OVER ()', noOrder('LEAD', 'LEAD(amount) OVER (ORDER BY amount)')],
+    // A line comment before OVER or in PARTITION BY stays out of the advice, which would end inside it.
+    ['RANK() -- c\n OVER (PARTITION BY c_y)', noOrder('RANK', 'RANK() OVER (PARTITION BY c_y ORDER BY c_y)')],
+    ['LAG(x) OVER (PARTITION BY a -- c\n)', noOrder('LAG', 'LAG(x) OVER (PARTITION BY a ORDER BY x)')],
+    ['ROW_NUMBER() -- c\n OVER (ROWS UNBOUNDED PRECEDING)',
+     framed('ROW_NUMBER', 'ROWS UNBOUNDED PRECEDING', 'ROW_NUMBER() OVER ()')],
     ['ROW_NUMBER() OVER (ORDER BY d ROWS BETWEEN 1 PRECEDING AND CURRENT ROW)',
      framed('ROW_NUMBER', 'ROWS BETWEEN 1 PRECEDING AND CURRENT ROW', 'ROW_NUMBER() OVER (ORDER BY d)')],
     ['ROW_NUMBER() OVER (ROWS UNBOUNDED PRECEDING)',
@@ -694,6 +700,20 @@ describe('0.3.0 sql windows take what SQL:2003 and SQL:2011 give their function'
       expect(validateOssieSql(advised, {isField: true})).toMatchObject({ok: true});
     });
   }
+
+  // In a metric, the sort key is an entity.field the text already reads, so the advised form loads there too.
+  test('advises a sort key a metric reads', () => {
+    for (const [sql, advised] of [
+      ['RANK() OVER (PARTITION BY orders.id)', 'RANK() OVER (PARTITION BY orders.id ORDER BY orders.id)'],
+      ['LAG(SUM(orders.amount)) OVER ()', 'LAG(SUM(orders.amount)) OVER (ORDER BY orders.amount)'],
+      ['SUM(orders.amount) - LAG(SUM(orders.amount)) OVER (PARTITION BY orders.id)',
+       'LAG(SUM(orders.amount)) OVER (PARTITION BY orders.id ORDER BY orders.amount)'],
+    ]) {
+      const name = sql.includes('RANK') ? 'RANK' : 'LAG';
+      expect(validateOssieSql(sql, {isField: false})).toEqual({error: noOrder(name, advised)});
+      expect(validateOssieSql(advised, {isField: false})).toMatchObject({ok: true});
+    }
+  });
 
   test('takes ROW_NUMBER without ORDER BY, and a frame on FIRST_VALUE, LAST_VALUE and NTH_VALUE', () => {
     for (const sql of [
@@ -767,6 +787,40 @@ describe('0.3.0 sql frames are those SQL:2003 takes', () => {
     });
   }
 
+  // SQL:2003 (7.11): a RANGE frame with an offset sorts by exactly one key. The advice keeps the first key, or
+  // adds one as the window advice does, and writes the frame as SQL:2003 takes it.
+  test('refuses a RANGE frame with an offset and other than one sort key, and loads the advised form', () => {
+    const keys = (sql: string, frame: string, which: string, advised: string) =>
+        `'sql' calls ${sql} with the window frame ${frame} and ${which}; write one sort key, such as ${advised}`;
+    const NONE = 'no ORDER BY, which a RANGE frame with an offset needs';
+    for (const [sql, error] of [
+      ['SUM(x) OVER (RANGE 1 PRECEDING)', keys('SUM', 'RANGE 1 PRECEDING', NONE, 'SUM(x) OVER (ORDER BY x RANGE 1 PRECEDING)')],
+      ['COUNT(*) FILTER (WHERE y > 0) OVER (PARTITION BY p RANGE BETWEEN CURRENT ROW AND o_n PRECEDING)',
+       keys('COUNT', 'RANGE BETWEEN CURRENT ROW AND o_n PRECEDING', NONE,
+            'COUNT(*) FILTER (WHERE y > 0) OVER (PARTITION BY p ORDER BY y RANGE BETWEEN 1 PRECEDING AND CURRENT ROW)')],
+      ['SUM(x) OVER (ORDER BY a DESC, b RANGE BETWEEN 1 PRECEDING AND 1 FOLLOWING)',
+       keys('SUM', 'RANGE BETWEEN 1 PRECEDING AND 1 FOLLOWING',
+            '2 ORDER BY keys, where a RANGE frame with an offset takes one',
+            'SUM(x) OVER (ORDER BY a DESC RANGE BETWEEN 1 PRECEDING AND 1 FOLLOWING)')],
+    ] as Array<[string, string]>) {
+      expect(validateOssieSql(sql, {isField: true})).toEqual({error});
+      expect(validateOssieSql(error.split('such as ')[1], {isField: true})).toMatchObject({ok: true});
+    }
+    for (const sql of [
+      'SUM(x) OVER (RANGE BETWEEN UNBOUNDED PRECEDING AND UNBOUNDED FOLLOWING)',
+      'SUM(x) OVER (ORDER BY a, b RANGE UNBOUNDED PRECEDING)', 'SUM(x) OVER (ROWS 2 PRECEDING)',
+      'SUM(x) OVER (ORDER BY a ROWS BETWEEN 1 PRECEDING AND CURRENT ROW)',
+    ]) {
+      expect(validateOssieSql(sql, {isField: true})).toMatchObject({ok: true});
+    }
+  });
+
+  test('refuses a frame SQL:2003 does not take on FIRST_VALUE, LAST_VALUE and NTH_VALUE too', () => {
+    expect(validateOssieSql('NTH_VALUE(x, 2) OVER (ORDER BY d ROWS BETWEEN CURRENT ROW AND 1 PRECEDING)', {isField: true}))
+        .toEqual({error: frame('ROWS BETWEEN CURRENT ROW AND 1 PRECEDING', 'which starts after it ends',
+                               'write the earlier bound first', 'ROWS BETWEEN 1 PRECEDING AND CURRENT ROW')});
+  });
+
   test('takes the spec\'s four frames and every other frame SQL:2003 takes', () => {
     for (const written of [
       'ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW', 'ROWS BETWEEN 3 PRECEDING AND CURRENT ROW',
@@ -824,6 +878,23 @@ describe('0.3.0 sql aggregates hold no aggregate or window function', () => {
     }
   });
 
+  test('a line comment before OVER stays out of the advice', () => {
+    expect(validateOssieSql('SUM(ROW_NUMBER() -- c\n OVER (ORDER BY orders.d))', {isField: false})).toEqual({
+      error: windowInside('ROW_NUMBER', 'SUM', 'ROW_NUMBER() OVER (ORDER BY orders.d)'),
+    });
+  });
+
+  // One refusal: CAST values in text order with the vocabulary, then window and frame rules, then nesting.
+  test('gives CAST values before window rules, and window rules before nesting', () => {
+    expect(validateOssieSql('RANK() OVER () + CAST(x AS VARCHAR(0))', {isField: true})).toEqual({
+      error: `'sql' casts to VARCHAR(0), whose length is 0; write a length of at least 1, such as VARCHAR(255)`,
+    });
+    expect(validateOssieSql('SUM(SUM(orders.amount)) + RANK() OVER ()', {isField: false})).toEqual({
+      error: `'sql' calls RANK over a window with no ORDER BY, which RANK needs; write one, such as ` +
+          'RANK() OVER (ORDER BY orders.amount)',
+    });
+  });
+
   test('a field gives an aggregate without OVER its own refusal first', () => {
     expect(validateOssieSql('SUM(SUM(x))', {isField: true})).toEqual({
       error: `'sql' of 'expression': a field expression must be scalar and cannot call aggregate function SUM ` +
@@ -836,7 +907,7 @@ describe('0.3.0 sql aggregates hold no aggregate or window function', () => {
         .toThrow(`metric 'm': ${inside('SUM', 'SUM', 'SUM(orders.id)')}`);
     expect(() => loadModels(modelWith([{name: 'r', expression: {sql: 'RANK() OVER (PARTITION BY o_a)'}}])))
         .toThrow(`field 'orders.r': 'sql' calls RANK over a window with no ORDER BY, which RANK needs; write one, ` +
-                 'such as RANK() OVER (PARTITION BY o_a ORDER BY order_expr)');
+                 'such as RANK() OVER (PARTITION BY o_a ORDER BY o_a)');
   });
 
   test('refuses in a profile file and in a GOOGLE-block profile, with its place in the model', () => {
@@ -874,7 +945,8 @@ describe('0.3.0 sql aggregates hold no aggregate or window function', () => {
     const rows: Array<[string, boolean]> = [
       ['CAST(o_x AS DECIMAL(10.5))', true], ['CAST(o_x AS VARCHAR(0))', true], ['CAST(o_x AS DECIMAL(5, 10))', true],
       ['RANK() OVER ()', true], ['ROW_NUMBER() OVER (ROWS CURRENT ROW)', true],
-      ['SUM(o_x) OVER (ROWS o_n PRECEDING)', true], ['SUM(o_x) OVER (RANGE o_n PRECEDING)', true],
+      ['SUM(o_x) OVER (ROWS o_n PRECEDING)', true], ['SUM(o_x) OVER (ORDER BY o_d RANGE o_n PRECEDING)', true],
+      ['SUM(o_x) OVER (RANGE 1 PRECEDING)', true],
       ['SUM(o_x) OVER (ROWS 1 FOLLOWING)', true],
       ['SUM(o_x) OVER (ROWS BETWEEN UNBOUNDED FOLLOWING AND UNBOUNDED FOLLOWING)', true],
       ['SUM(o_x) OVER (ROWS BETWEEN UNBOUNDED PRECEDING AND UNBOUNDED PRECEDING)', true],
