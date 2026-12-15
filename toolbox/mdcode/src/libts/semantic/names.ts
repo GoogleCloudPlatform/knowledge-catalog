@@ -128,18 +128,19 @@ export function upperAscii(text: string): string {
 }
 
 // `name`, as a message about a 0.3.0 `sql` (`quotedMatch` 'upper') quotes
-// it: each format character, Unicode category Cf, is written as its code
-// point, as in `x<U+200B>`. Such a character shows nothing, and a 0.3.0 name
-// may hold one after its first character (SQL:2003 5.2), so a reader sees
-// where it stands. Cf holds U+00AD SOFT HYPHEN, U+200B ZERO WIDTH SPACE,
-// U+FEFF and the bidirectional controls. Under any other matching, `name`
-// is given as it is, so messages of 0.2.0 and of dialect entries stay as
-// they were.
+// it: each format character, Unicode category Cf, and each other default
+// ignorable code point is written as its code point, as in `x<U+200B>`. Such
+// a character shows nothing, and a 0.3.0 name may hold one (SQL:2003 5.2), so
+// a reader sees where it stands. Cf holds U+00AD SOFT HYPHEN, U+200B ZERO
+// WIDTH SPACE, U+FEFF and the bidirectional controls; the default ignorable
+// code points add variation selectors, U+034F and fillers such as U+3164.
+// Under any other matching, `name` is given as it is, so messages of 0.2.0
+// and of dialect entries stay as they were.
 export function shownName(
     name: string, quotedMatch: QuotedMatch = 'upper'): string {
   if (quotedMatch !== 'upper') return name;
   return name.replace(
-      /\p{Cf}/gu,
+      /[\p{Cf}\p{Default_Ignorable_Code_Point}]/gu,
       c => `<U+${
           c.codePointAt(0)!.toString(16).toUpperCase().padStart(4, '0')}>`);
 }

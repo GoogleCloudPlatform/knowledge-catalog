@@ -12,7 +12,7 @@ import {readFileSync} from 'node:fs';
 
 import {OSSIE_SQL} from './ir';
 import {shownName, upperAscii} from './names';
-import {OSSIE_RESERVED, OssieFrameBound, OssieIdentifier, OssieNode, ossieNodes, ossieReferences, ossieSoleReference, OssieSpan, ossieTree, OssieWindow, parseOssie, tokenizeOssie} from './ossie_parser';
+import {OSSIE_RESERVED, OssieFrameBound, OssieIdentifier, OssieNode, ossieNodes, ossieReferences, ossieSoleReference, ossieTree, OssieWindow, parseOssie, tokenizeOssie} from './ossie_parser';
 
 // The subset of the @polyglot-sql/sdk `/manual` surface kcmd uses. Declared
 // locally because the package's `/manual` subpath does not re-export its named
@@ -772,12 +772,15 @@ export function holdsNoSql(expression: string, dialect: string): boolean {
 // `expression` with its comments removed, as the engine reads them in
 // `dialect`. Comments between two tokens become one space, or nothing when
 // either token is a `.`, so `orders/* c */.amount` reads `orders.amount`.
+// With `tight`, they also become nothing after `(` and before `)` or `,`,
+// so `DECIMAL(5 -- c` and a line break before `, 10)` read `DECIMAL(5, 10)`.
 // Comments before the first token or after the last are dropped. The rest of
 // the text stays as written. Returns `expression` itself when it has no
 // comment, holds nothing but comments, or the engine cannot read it. Throws
 // when the engine is not loaded, except for an OSSIE_SQL_2026 text, which the
 // Ossie parser reads.
-export function withoutComments(expression: string, dialect: string): string {
+export function withoutComments(
+    expression: string, dialect: string, tight = false): string {
   const tokens = sqlTokens(expression, dialect);
   if (!tokens?.some(t => t.comments.length || t.trailing_comments.length)) {
     return expression;
@@ -791,8 +794,10 @@ export function withoutComments(expression: string, dialect: string): string {
     const between = chars.slice(end, t.span.start).join('');
     const text = chars.slice(t.span.start, t.span.end).join('');
     if (out) {
+      const joined = previous === '.' || text === '.' ||
+          tight && (previous === '(' || text === ')' || text === ',');
       if (between.trim() === '') out += between;
-      else if (previous !== '.' && text !== '.') out += ' ';
+      else if (!joined) out += ' ';
     }
     out += text;
     previous = text;
@@ -1083,15 +1088,21 @@ const PART_FORMS: ReadonlyMap<string, 'string'|'name'> = new Map([
 // a name longer than OSSIE_SQL_2026 takes, and one a rule of the spec refuses.
 const NOT_OSSIE_SQL = `'sql' is not ${OSSIE_SQL} (`;
 const LONG_NAME = `'sql' names '`;
+// The bidirectional controls, Unicode's Bidi_Control: U+061C, U+200E,
+// U+200F, U+202A to U+202E and U+2066 to U+2069. They change how the text
+// around them displays, so a text can read as something it is not (Trojan
+// Source, CVE-2021-42574). kcmd prints none of them as written: a message
+// shows each by its code point (see shownName), and advice whose form would
+// hold one says what to change in words instead (see loading).
+const BIDI_CONTROL = /\p{Bidi_Control}/u;
 // The format characters kcmd does not take in a name without quotes, and the
 // advice for one. SQL (5.2 SR 2) lists format characters (Cf) as identifier
-// extend characters, and kcmd takes the others. But the
-// bidirectional controls U+202A to U+202E and U+2066 to U+2069 change how the
-// text around them displays, so a name can read as something it is not
-// (Trojan Source, CVE-2021-42574), and U+FEFF is a byte order mark. Unicode
-// UAX #31 leaves them out of identifiers, and no engine kcmd deploys to takes
-// them in a name without quotes. This is a kcmd limit, not the spec's.
-const UNSAFE_NAME_CHARACTER = /[\u202A-\u202E\u2066-\u2069\uFEFF]/u;
+// extend characters, and kcmd takes the others. But a bidirectional control
+// can make a name read as something it is not, and U+FEFF is a byte order
+// mark. Unicode UAX #31 leaves them out of identifiers, and no engine kcmd
+// deploys to takes them in a name without quotes. This is a kcmd limit, not
+// the spec's.
+const UNSAFE_NAME_CHARACTER = /[\p{Bidi_Control}\uFEFF]/u;
 const UNSAFE_NAME_ADVICE = `; write the name without it`;
 // The end of the problem of an empty quoted name, `""`: SQL:2003 (5.2
 // Format) writes a delimited identifier with at least one character between
@@ -1120,7 +1131,7 @@ const QUOTED_EXTRACT_ADVICE = `; write the part without quotes`;
 // castParameterProblem).
 const CAST_INTEGER_ADVICE =
     `; write each type parameter as an unsigned integer`;
-const CAST_LEAST_ADVICE = ` of at least 1`;
+const CAST_ZERO_ADVICE = ` is 0; write a `;
 const CAST_SCALE_ADVICE =
     `; write a precision at least as large as the scale`;
 // The advice for a window its function does not take, and for a window
@@ -1278,8 +1289,8 @@ function castParameterProblem(
           `unsigned integer${CAST_INTEGER_ADVICE}${such(example)}`;
     }
     if (least === 1 && BigInt(value) === 0n) {
-      return `'sql' casts to ${written}, whose ${name} is 0; write a ${name}${
-          CAST_LEAST_ADVICE}${such(example)}`;
+      return `'sql' casts to ${written}, whose ${name}${CAST_ZERO_ADVICE}${
+          name} of at least 1${such(example)}`;
     }
   }
   if (params.length < 2) return undefined;
@@ -1391,9 +1402,10 @@ function vocabularyProblem(
   if (node.kind === 'cast') {
     const type = upperAscii(node.type.name.name);
     const cast = OSSIE_CAST_TYPES.get(type);
-    // A comment in the type's parentheses may hold a format character.
-    const written =
-        shownName(adviceText(text.slice(node.type.start, node.type.end)));
+    // The type as messages quote it, without comments. It is read only once
+    // the type is a listed name without quotes, and its parameters are
+    // numbers, so what is left is ASCII.
+    const written = adviceText(text.slice(node.type.start, node.type.end));
     // A quoted type is a delimited identifier, as a quoted function name is
     // (see above), so it names no type the spec lists. Dropping its quotes
     // is the advice only when that gives a listed type.
@@ -1512,14 +1524,15 @@ type OssieFrame = NonNullable<OssieWindow['frame']>;
 
 // `part`, a part of a 0.3.0 `sql` that starts at a token, as advice shows
 // it: without its comments and the spaces around it, so that a line comment
-// in it cannot hide what the advice writes after it. Format characters stay
+// in it cannot hide what the advice writes after it, and with no space where
+// a comment stood after `(` or before `)` or `,`. Format characters stay
 // as written, so a form copied from the advice loads; the part of a message
 // that says what the text writes shows them by code point (see shownName).
 function adviceText(part: string): string {
   // Only the whitespace the tokenizer skips is trimmed, so a name that ends
   // in a format character, such as U+FEFF, which JavaScript's trim() takes
   // for a space, keeps it.
-  return withoutComments(part, OSSIE_SQL)
+  return withoutComments(part, OSSIE_SQL, true)
       .replace(/^[ \t\r\n]+|[ \t\r\n]+$/g, '');
 }
 
@@ -1623,58 +1636,16 @@ function frameProblem(
   return undefined;
 }
 
-// A sort key for advice that adds ORDER BY to the window of `node`, a call
-// in `tree` read from `text`: the first name `node`'s own arguments read, as
-// the text writes it, when it is one that sorts the rows the call sees. So a
-// name is left out when an aggregate call other than `node` aggregates it
-// (in its arguments, WITHIN GROUP or FILTER), here or elsewhere in the text,
-// since an engine that groups the rows refuses to sort them by a name it
-// aggregates; when it is a key of the
-// window's PARTITION BY, by which every row of a partition is a peer; and
-// when it stands in the argument LITERAL_ARGUMENTS gives for `node`, such as
-// `n` in NTILE(n), which advice writes as 1. A call inside `node` with a
-// frame or a literal argument SQL takes no name in was refused before `node`
-// is checked. Names inside AGG are left out, as they name metrics. Undefined
-// when no name is left; the advice then says in words what to sort by (see
-// sortByAdvice).
-function sortKeyExample(
-    node: OssieCall, tree: OssieNode, text: string): string|undefined {
-  const over = node.over!;
-  const within = (name: readonly OssieIdentifier[], part?: OssieSpan) =>
-      !!part && name[0].start >= part.start && name[0].end <= part.end;
-  const kindOf = (n: OssieNode) => n.kind === 'functionCall' ?
-      OSSIE_FUNCTIONS.get(upperAscii(n.name.name))?.kind :
-      undefined;
-  const isAgg = (n: OssieNode) => kindOf(n) === 'agg';
-  const spelled = (name: readonly OssieIdentifier[]) => upperAscii(
-      adviceText(text.slice(name[0].start, name[name.length - 1].end)));
-  const literal = LITERAL_ARGUMENTS.get(upperAscii(node.name.name));
-  const numbered = literal && node.args[literal.at];
-  const aggregated = new Set(ossieNodes(tree).flatMap(
-      n => n !== node && n.kind === 'functionCall' &&
-              kindOf(n) === 'aggregate' ?
-          [
-            ...n.args, ...(n.withinGroup ?? []).map(s => s.expr),
-            ...n.filter ? [n.filter] : [],
-          ].flatMap(part => ossieReferences(part, isAgg).map(spelled)) :
-          []));
-  const partition = new Set(
-      over.partitionBy.flatMap(e => ossieReferences(e, isAgg).map(spelled)));
-  const name = node.args.flatMap(a => ossieReferences(a, isAgg))
-                   .find(n => !within(n, numbered) &&
-                             !aggregated.has(spelled(n)) &&
-                             !partition.has(spelled(n)));
-  return name &&
-      adviceText(text.slice(name[0].start, name[name.length - 1].end));
-}
-
-// The advice that adds ORDER BY to a window when the text reads no name for
-// sortKeyExample to give. It says in words what to sort by, since no name
-// that loads there is known: in a field's `sql` (`isField`), a column of its
-// table; in a metric, a field of `anchor`, the entity the metric names, which
-// a metric reads as `entity.field`. An empty anchor names nothing. `fixes`
-// are the other changes the call needs (see fixesInWords), so the form the
-// words describe loads.
+// The advice that adds ORDER BY to a window. It says in words what to sort
+// by, and shows no sort key: a name the text reads would load there, but it
+// may be a partition key, by which every row of a partition is a peer, a name
+// the text aggregates, by which an engine that groups the rows cannot sort,
+// or a name that has nothing to do with the order the author means. So it
+// says, in a field's `sql` (`isField`), a column of its table; in a metric, a
+// field of `anchor`, the entity the metric names, which a metric reads as
+// `entity.field`. An empty anchor names nothing. `fixes` are the other
+// changes the call needs (see fixesInWords), so the form the words describe
+// loads.
 function sortByAdvice(
     opts: OssieSqlOptions, fixes: readonly string[] = []): string {
   return `${SORT_BY_ADVICE}${sortTarget(opts)}${
@@ -1695,12 +1666,15 @@ function sortTarget(opts: OssieSqlOptions): string {
 // to change in words. The ordering of checks already gives advice whose form
 // loads, so this is the guarantee on top. A check of an advised text does not
 // check its own advice again, so this runs at most one level deep, and only
-// for a refusal: every caller builds its advice inside a refusal branch.
-// Undefined when the form does not load.
+// for a refusal: every caller builds its advice inside a refusal branch. A
+// form that would hold a bidirectional control is not shown either, so kcmd
+// prints none as written (see BIDI_CONTROL). Undefined when the form does not
+// load or holds one.
 function loading(
     form: string|undefined, standing: string|undefined,
     opts: OssieSqlOptions): string|undefined {
-  if (form === undefined || opts.checkingAdvice) return form;
+  if (form === undefined || BIDI_CONTROL.test(form)) return undefined;
+  if (opts.checkingAdvice) return form;
   const checked =
       validateOssieSql(standing ?? form, {...opts, checkingAdvice: true});
   return 'ok' in checked ? form : undefined;
@@ -1729,14 +1703,16 @@ function fixesInWords(
   return fixes;
 }
 
-// Every change fixedCall makes to `node`, a call of `name` in `tree` read
-// from `text`, in words, for advice whose fixed call would not load (see
-// formProblem): its ORDER BY added, dropped or cut to its first key, and the
-// changes fixesInWords names. A frame the call takes none of is dropped, as
-// fixedCall drops it, so its offset asks for no sort key. No known text
-// reaches this fallback, so it is exported for a test of its own.
+// Every change the fixed call makes to `node`, a call of `name` read from
+// `text`, in words, for advice that shows no form (see formProblem): its
+// ORDER BY added (saying what to sort by, see sortTarget), dropped or cut to
+// its first key, and the changes fixesInWords names. A frame the call takes
+// none of is dropped, as fixedCall drops it, so its offset asks for no sort
+// key. It is the safety net under loading: the order of checks gives a fixed
+// call that loads in every case known, and no known text reaches it, so it
+// is exported for a test of its own.
 export function changesInWords(
-    node: OssieCall, name: string, text: string, tree: OssieNode,
+    node: OssieCall, name: string, text: string,
     opts: OssieSqlOptions = {}): string[] {
   const over = node.over!;
   const rule = windowRuleOf(name);
@@ -1748,7 +1724,7 @@ export function changesInWords(
       [frame.from, frame.to].some(b => b?.kind === 'offset');
   const order = unorderedOnly(node, name) ? (ordered ? ['no ORDER BY'] : []) :
       !ordered && (rule?.ordered || offset) ?
-      [`ORDER BY ${sortKeyExample(node, tree, text) ?? sortTarget(opts)}`] :
+      [`ORDER BY ${sortTarget(opts)}`] :
       offset && over.orderBy.length > 1 ? ['only its first ORDER BY key'] :
                                           [];
   return [...order, ...fixesInWords(node, name, text)];
@@ -1780,17 +1756,16 @@ function badArgument(node: OssieCall, name: string):
 }
 
 // `node`, a call of `name`, the function the spec lists in upper case, read
-// from `text` in `tree`, as advice writes it once every problem of its own
-// form is fixed (see formProblem): a literal argument SQL:2011 does not take
-// written as 1; its window with PARTITION BY as written, ORDER BY added where
-// its rule needs one (the key sortKeyExample gives), cut to its first key
-// where a RANGE frame with an offset needs one key, or dropped where the call
-// takes none; and its frame dropped where the call takes none, or else as
-// frameTaken writes it. Parts are written without comments. Undefined when a
-// sort key is needed and the text reads no name to give one.
+// from `text`, as advice writes it once every problem of its own form is
+// fixed (see formProblem): a literal argument SQL:2011 does not take written
+// as 1; its window with PARTITION BY as written, ORDER BY cut to its first
+// key where a RANGE frame with an offset needs one key, or dropped where the
+// call takes none; and its frame dropped where the call takes none, or else
+// as frameTaken writes it. Parts are written without comments. Undefined when
+// the window needs a sort key it does not have, which advice says in words
+// (see sortByAdvice).
 function fixedCall(
-    node: OssieCall, name: string, text: string, tree: OssieNode):
-    string|undefined {
+    node: OssieCall, name: string, text: string): string|undefined {
   const over = node.over!;
   const span = (items: ReadonlyArray<{start: number; end: number}>) =>
       adviceText(text.slice(items[0].start, items[items.length - 1].end));
@@ -1808,7 +1783,7 @@ function fixedCall(
   const frame = unordered || (rule && !rule.framed) ? undefined : over.frame;
   const offset = frame?.unit === 'RANGE' &&
       [frame.from, frame.to].some(b => b?.kind === 'offset');
-  let key: string|undefined;
+  let key: string;
   if (unordered) {
     key = '';
   } else if (over.orderBy.length && !(offset && over.orderBy.length > 1)) {
@@ -1816,8 +1791,7 @@ function fixedCall(
   } else if (over.orderBy.length) {
     key = span(over.orderBy.slice(0, 1));
   } else if (rule?.ordered || offset) {
-    key = sortKeyExample(node, tree, text);
-    if (key === undefined) return undefined;
+    return undefined;
   } else {
     key = '';
   }
@@ -1910,8 +1884,8 @@ function heldProblem(
 }
 
 // Why the form of `node`, a call of `name`, the function the spec lists in
-// upper case, in `tree`, read from `text`, is not one SQL:2003 or SQL:2011
-// takes, in this order:
+// upper case, read from `text`, is not one SQL:2003 or SQL:2011 takes, in
+// this order:
 // - no ORDER BY where its window rule asks for one, or a frame where the
 //   rule takes none (SQL:2011 6.10 SR 7, 8);
 // - ORDER BY or a frame where unorderedOnly says it takes neither (6.10
@@ -1921,13 +1895,13 @@ function heldProblem(
 // - a literal argument SQL:2011 does not take (see badArgument);
 // - a frame SQL:2003 does not take (see frameProblem).
 // The message names the first, and the advice shows the call with every one
-// of them fixed (see fixedCall), so it loads. Where ORDER BY is missing and
-// the text reads no name, the advice says what to sort by (see
+// of them fixed (see fixedCall), so it loads. Where ORDER BY is missing, the
+// advice says in words what to sort by and what else to change (see
 // sortByAdvice). A frame problem, whose advice shows the frame alone, comes
 // last, so it is the call's only problem when it is given. Undefined for a
 // call it takes.
 function formProblem(
-    node: OssieCall, name: string, text: string, tree: OssieNode,
+    node: OssieCall, name: string, text: string,
     opts: OssieSqlOptions): string|undefined {
   const {over} = node;
   if (!over) return undefined;
@@ -1935,16 +1909,16 @@ function formProblem(
   const written = node.name.written;
   const {frame} = over;
   const ordered = over.orderBy.length > 0;
-  // The fixed call is built only for a call with a problem. With no sort key
-  // to add, the advice says what to sort by in words; a fixed call that would
-  // not load gives the changes in words.
+  // The fixed call is built only for a call with a problem. Where a sort key
+  // is missing, the advice says what to sort by in words; a fixed call that
+  // would not load gives the changes in words.
   const advice = (lead: string) => {
-    const fixed = fixedCall(node, name, text, tree);
+    const fixed = fixedCall(node, name, text);
     if (!fixed) return sortByAdvice(opts, fixesInWords(node, name, text));
     return loading(fixed, undefined, opts) ?
         `${lead}${fixed}` :
         `${WORDS_ADVICE}${
-            changesInWords(node, name, text, tree, opts).join(' and ')}`;
+            changesInWords(node, name, text, opts).join(' and ')}`;
   };
   if (rule?.ordered && !ordered) {
     return `'sql' calls ${written} over a window with no ORDER BY, which ${
@@ -2001,8 +1975,9 @@ export interface OssieSqlOptions {
   readonly isField?: boolean;
   readonly anchor?: string;
   // Set by validateOssieSql itself when it checks an advised form (see
-  // loading), so that check builds no checked advice of its own. Callers
-  // leave it unset.
+  // loading), so that check builds no checked advice of its own. A test sets
+  // it to see the advice the order of checks gives without that check.
+  // Other callers leave it unset.
   readonly checkingAdvice?: boolean;
 }
 
@@ -2052,7 +2027,8 @@ export interface OssieSqlOptions {
  *     order, and a RANGE frame with an offset has one sort key.
  * So a text gets one problem, the first of these it has. Advice that shows a
  * call shows one whose inner calls have no problem, with every problem of
- * its own form fixed, so every advised form loads. Each problem names the
+ * its own form fixed, so every advised form loads. Advice that adds a sort
+ * key says in words what to sort by. Each problem names the
  * `sql`, and one that OSSIE_SQL_2026 cannot say ends with the advice to
  * write engine-specific SQL in a `nonportable_dialects` entry, as the spec
  * says (see holdsOssieSqlError).
@@ -2062,14 +2038,14 @@ export function validateOssieSql(
   const parsed = parseOssie(text);
   if ('error' in parsed) {
     // A text nested deeper than the parser reads is refused with the
-    // parser's message alone. The parser's message is the one the flag-off
-    // path gives too, so it shows a format character as written.
-    if (parsed.error.deep) {
-      return {error: `${SQL_PROBLEM}${parsed.error.message}`};
-    }
-    return {
-      error: `${NOT_OSSIE_SQL}${parsed.error.message})${NONPORTABLE_ADVICE}`,
-    };
+    // parser's message alone. The message shows a format character by its
+    // code point, as the other problems do, so a bidirectional control it
+    // quotes does not reorder the line. validateOssieSql reads only a 0.3.0
+    // `sql`, and with the flag off a 0.3.0 document is refused at its
+    // version, so this changes no flag-off output.
+    const message = shownName(parsed.error.message);
+    if (parsed.error.deep) return {error: `${SQL_PROBLEM}${message}`};
+    return {error: `${NOT_OSSIE_SQL}${message})${NONPORTABLE_ADVICE}`};
   }
   const long = ossieNames(parsed.tree)
                    .map(n => [...n.name])
@@ -2114,7 +2090,7 @@ export function validateOssieSql(
   for (const node of [...calls].sort((a, b) => a.end - b.end)) {
     const name = upperAscii(node.name.name);
     const problem = heldProblem(node, name, text, opts) ??
-        formProblem(node, name, text, parsed.tree, opts);
+        formProblem(node, name, text, opts);
     if (problem) return {error: problem};
   }
   return {ok: true, tree: parsed.tree};
@@ -2130,7 +2106,7 @@ export function holdsOssieSqlError(problem: string): boolean {
     QUOTED_TYPE_ADVICE, QUOTED_EXTRACT_ADVICE, LONG_NAME, EMPTY_NAME_ADVICE,
     UNSAFE_NAME_ADVICE,
     SQL_PROBLEM,
-    CAST_INTEGER_ADVICE, CAST_LEAST_ADVICE, CAST_SCALE_ADVICE, ORDER_ADVICE,
+    CAST_INTEGER_ADVICE, CAST_ZERO_ADVICE, CAST_SCALE_ADVICE, ORDER_ADVICE,
     FRAME_ADVICE, SORT_KEY_ADVICE, ROWS_OFFSET_ADVICE, RANGE_OFFSET_ADVICE,
     BOUND_ORDER_ADVICE,
     FRAME_START_ADVICE, FRAME_END_ADVICE, AGGREGATE_ONCE_ADVICE,

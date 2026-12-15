@@ -547,7 +547,8 @@ describe('0.3.0 deployment-scoped missing-text checks', () => {
     }
   });
 
-  // b/597063655: each rule's one refusal on push and kcmd profiles, and the advised form, which pushes.
+  // b/597063655: each rule's one refusal on push and kcmd profiles, and the advised form, or the form the advice
+  // describes in words, which pushes.
   test('push and kcmd profiles refuse a CAST parameter, window, frame or nesting SQL:2003 does not take', async () => {
     // Each `sql` is written as a JSON string, which YAML reads as a double-quoted scalar, so a line break stays one.
     const field = (sql: string) => ({'commerce.yaml': modelYaml(`{sql: ${JSON.stringify(sql)}}`)});
@@ -574,10 +575,10 @@ describe('0.3.0 deployment-scoped missing-text checks', () => {
        `field 'Customer.x': 'sql' calls ROW_NUMBER with the window frame ROWS UNBOUNDED PRECEDING, which ` +
            'ROW_NUMBER does not take; write it without the frame, as ROW_NUMBER() OVER ()',
        'ROW_NUMBER() OVER ()'],
-      // In a metric, the advised sort key is an entity.field from the call's own arguments.
+      // Advice that adds ORDER BY says in words what to sort by: a field, in a metric.
       [metric, 'LAG(Customer.x) OVER (PARTITION BY Customer.key)',
-       `metric 'm': 'sql' calls LAG over a window with no ORDER BY, which LAG needs; write one, such as ` +
-           'LAG(Customer.x) OVER (PARTITION BY Customer.key ORDER BY Customer.x)',
+       `metric 'm': 'sql' calls LAG over a window with no ORDER BY, which LAG needs; write one that sorts by ` +
+           'a field',
        'LAG(Customer.x) OVER (PARTITION BY Customer.key ORDER BY Customer.x)'],
       [metric, 'RANK() OVER (PARTITION BY Customer.x)',
        `metric 'm': 'sql' calls RANK over a window with no ORDER BY, which RANK needs; write one that sorts by ` +
@@ -585,8 +586,13 @@ describe('0.3.0 deployment-scoped missing-text checks', () => {
        'RANK() OVER (PARTITION BY Customer.x ORDER BY Customer.key)'],
       [metric, 'SUM(Customer.x) OVER (RANGE 1 PRECEDING)',
        `metric 'm': 'sql' calls SUM with the window frame RANGE 1 PRECEDING and no ORDER BY, which a RANGE frame ` +
-           'with an offset needs; write one sort key, such as SUM(Customer.x) OVER (ORDER BY Customer.x RANGE 1 ' +
-           'PRECEDING)',
+           'with an offset needs; write one that sorts by a field',
+       'SUM(Customer.x) OVER (ORDER BY Customer.x RANGE 1 PRECEDING)'],
+      // With one sort key too many, the advice keeps the first and shows the form.
+      [metric, 'SUM(Customer.x) OVER (ORDER BY Customer.x, Customer.key RANGE 1 PRECEDING)',
+       `metric 'm': 'sql' calls SUM with the window frame RANGE 1 PRECEDING and 2 ORDER BY keys, where a RANGE ` +
+           'frame with an offset takes one; write one sort key, such as SUM(Customer.x) OVER (ORDER BY Customer.x ' +
+           'RANGE 1 PRECEDING)',
        'SUM(Customer.x) OVER (ORDER BY Customer.x RANGE 1 PRECEDING)'],
       [metric, 'LAG(SUM(Customer.x), -1) OVER (ORDER BY Customer.x)',
        `metric 'm': 'sql' calls LAG with the offset -1, which is not an unsigned integer literal of scale 0; write ` +
