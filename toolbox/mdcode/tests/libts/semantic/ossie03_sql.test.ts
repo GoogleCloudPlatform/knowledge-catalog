@@ -903,6 +903,8 @@ describe('0.3.0 sql takes the typed literal values SQL:2003 Core takes', () => {
      badTzRange('TIME', "TIME '10:30:00+15:00'", 'whose time zone offset +15:00 is outside -14:00 to +14:00')],
     ["TIME '10:30:00+10:60'",
      badTzRange('TIME', "TIME '10:30:00+10:60'", 'whose time zone offset +10:60 has minute 60 outside 00 to 59')],
+    ["TIME '10:30:00+25:60'",
+     badTzRange('TIME', "TIME '10:30:00+25:60'", 'whose time zone offset +25:60 has minute 60 outside 00 to 59')],
     ["TIME '10:30:00.5+15:00'",
      badTzRange('TIME', "TIME '10:30:00.5+15:00'", 'whose time zone offset +15:00 is outside -14:00 to +14:00')],
     ["TIMESTAMP '2024-01-15 10:30:00+14:01'",
