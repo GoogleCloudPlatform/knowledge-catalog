@@ -2425,6 +2425,17 @@ function blockProfilesOf(
   const blocks: CustomExtensionDoc[] = [];
   const indices: number[] = [];
   const noted: object[] = [];
+  // The node of each block, for the notes. A block list written as one
+  // mapping is read as one block, below, so its node is that mapping.
+  let blockNodes: unknown[] = [];
+  if (root && source) {
+    const {document} = source;
+    const list = resolved(
+        document,
+        nodeAt(document, resolved(document, document.contents),
+               'nonportable_extensions'));
+    blockNodes = yaml.isMap(list) ? [list] : nodeItems(document, list);
+  }
   try {
     // The load rejects a block list written as one mapping, and reports it.
     // The mapping is read as one block.
@@ -2443,10 +2454,6 @@ function blockProfilesOf(
             listed.data;
         if (root && source && isRecord(data)) {
           const {document, text} = source;
-          const blockNodes = nodeItems(
-              document,
-              nodeAt(document, resolved(document, document.contents),
-                     'nonportable_extensions'));
           const node = nodeAt(document, blockNodes[i], 'data');
           WRITTEN_DATA.set(data, {node, document, text});
           noted.push(data);
@@ -2476,7 +2483,9 @@ function blockProfilesOf(
 // version gives none (see versionPastYamlError). Otherwise the profiles are
 // read as in text that parses, when that reading is unambiguous (see
 // blocksReadOneWay). When it is not, when a GOOGLE block cannot be read, or
-// when a load rejects its profiles, throws the load's error for the text.
+// when a load rejects its profiles, throws the load's error for the text. The
+// profiles are checked with the text they are read from, as in text that
+// parses, so an unquoted date in one is refused here too.
 function googleBlockProfilesPastYamlError(
     text: string, parseError: string): ProfileSpec[] {
   const yamlError = new SemanticModelError(
@@ -2491,16 +2500,18 @@ function googleBlockProfilesPastYamlError(
       !blocksReadOneWay(parsed, errors, version as FormatVersion)) {
     throw yamlError;
   }
+  let lenient: yaml.Document.Parsed;
   let doc: unknown;
   try {
-    doc = parseLeniently(text).toJS();
+    lenient = parseLeniently(text);
+    doc = lenient.toJS();
   } catch {
     // More aliases than a load expands, or a merge key whose value is not a
     // mapping.
     throw yamlError;
   }
   try {
-    return blockProfilesOf(doc, yamlError);
+    return blockProfilesOf(doc, yamlError, {document: lenient, text});
   } catch (err) {
     if (err instanceof SemanticModelError) throw yamlError;
     throw err;

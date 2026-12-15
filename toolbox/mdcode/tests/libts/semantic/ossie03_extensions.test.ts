@@ -529,6 +529,37 @@ describe('0.3.0 nonportable_extensions load and round-trip', () => {
     expect(() => googleBlockProfiles(bigNumber)).toThrow(number);
     expect(loadError(bigNumber)).toBe(number);
   });
+
+  // Past a YAML error, and in a block list written as one mapping, which the
+  // load refuses but kcmd profiles reads as one block, block profiles are
+  // checked with their text, as in text that parses.
+  const thrown = (text: string) => {
+    try {
+      return googleBlockProfiles(text);
+    } catch (err: any) {
+      return err.message;
+    }
+  };
+  const PROFILE = '{vendor_name: GOOGLE, data: {profiles: [{name: prod, x: 2001-12-14}]}}';
+  test('googleBlockProfiles checks profiles with their text past a YAML error', () => {
+    const listed = written('model', '{a: 1}', VANILLA)
+                       .replace('data: {a: 1}\n', `data: {a: 1}\n  - ${PROFILE}\n`);
+    const twice = listed.replace('name: m\n', 'name: m\ndescription: a\ndescription: b\n');
+    expect(thrown(twice)).toBe(
+        `${LOAD_ERROR}could not parse input: Map keys must be unique at line 4, column 1:\n\n` +
+        'description: a\ndescription: b\n^\n');
+    expect(thrown(twice)).toBe(loadError(twice));
+  });
+
+  test('googleBlockProfiles checks profiles with their text in a one-mapping block list', () => {
+    const one = yaml.stringify(model(VANILLA, {model: {nonportable_extensions: 'ONE'}}))
+                    .replace('nonportable_extensions: ONE', `nonportable_extensions: ${PROFILE}`);
+    expect(thrown(one)).toBe(
+        `${LOAD_ERROR}model 'm': 'data' of entry 1 of 'nonportable_extensions' holds a date at ` +
+        "'profiles[0].x', which JSON cannot hold; quote it with no tag to keep it as text.");
+    expect(loadError(one)).toBe(
+        `${LOAD_ERROR}model 'm': 'nonportable_extensions' is a mapping; it takes a list`);
+  });
 });
 
 describe('0.3.0 serialization, catalog emission, stored block reads, and import', () => {
