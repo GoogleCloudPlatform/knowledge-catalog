@@ -341,8 +341,8 @@ describe('0.3.0 deployment-scoped missing-text checks', () => {
       ],
     }]};
     writeScope(dir, {noModel: true, files: {'commerce.yaml':
-      `version: "0.3.0.dev0"\nname: commerce\ncustom_extensions:\n  - vendor_name: GOOGLE\n` +
-      `    data: '${JSON.stringify({profiles: [block]})}'\ndatasets:\n  - name: Customer\n` +
+      `version: "0.3.0.dev0"\nname: commerce\nnonportable_extensions:\n  - vendor_name: GOOGLE\n` +
+      `    data: ${JSON.stringify({profiles: [block]})}\ndatasets:\n  - name: Customer\n` +
       `    source: ${bqTable('customer')}\n    primary_key: [key]\n    fields:\n      - ${KEY_FIELD}\n` +
       `      - {name: x, expression: {sql: c_x}}\n`,
     }});

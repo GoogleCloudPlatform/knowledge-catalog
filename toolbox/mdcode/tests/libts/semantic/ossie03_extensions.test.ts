@@ -1,0 +1,597 @@
+// Tests for 0.3.0 `nonportable_extensions` loading, vanilla GOOGLE mapping
+// blocks, block data checks, serialization, catalog emission, pull's read of
+// stored blocks, and import integration under KCMD_OSSIE_0_3=1.
+
+import {beforeAll, describe, expect, test} from 'bun:test';
+import * as yaml from 'yaml';
+
+import {importSemanticModelYaml} from '../../../src/libts/semantic/import_model';
+import {CustomExtension, SemanticModel} from '../../../src/libts/semantic/ir';
+import {modelsFromCatalogResources} from '../../../src/libts/semantic/kc_converter';
+import {generateCatalogResources} from '../../../src/libts/semantic/knowledge_catalog';
+import {googleBlockProfiles, loadModels} from '../../../src/libts/semantic/loader';
+import {serializeModelFiles} from '../../../src/libts/semantic/osi_converter';
+import {loadSqlEngine} from '../../../src/libts/semantic/sql_parser';
+import {pinOssie03, withOssie03} from '../ossie03';
+
+pinOssie03('1');
+beforeAll(loadSqlEngine);
+
+const GOOGLE = '0.3.0.dev0/google';
+const VANILLA = '0.3.0.dev0';
+const table = (t: string) => `bigquery.googleapis.com/projects/p/datasets/d/tables/${t}`;
+const LOAD_ERROR = 'Semantic model load error: ';
+const DBT = {vendor_name: 'DBT', data: {model: 'orders', tags: ['a', {b: 1}], n: null}};
+const google = (data: object) => ({nonportable_extensions: [{vendor_name: 'GOOGLE', data}]});
+
+type Level = 'model'|'entity'|'field'|'relationship'|'metric';
+const LEVELS: Level[] = ['model', 'entity', 'field', 'relationship', 'metric'];
+const both = (text: string) =>
+    ({sql: text, nonportable_dialects: [{dialect: 'BIGQUERY', expression: text}]});
+
+function model(version: string, at: Partial<Record<Level, object>> = {}): any {
+  const field = (name: string, more = {}) => ({name, expression: both(name), ...more});
+  return {
+    version, name: 'm', ...at.model,
+    datasets: [
+      {name: 'orders', source: table('orders'), primary_key: ['id'], ...at.entity,
+       fields: [field('id', at.field), field('customer_id')]},
+      {name: 'customers', source: table('customers'), primary_key: ['id'], fields: [field('id')]},
+    ],
+    relationships: [{name: 'to_customers', from: 'orders', to: 'customers',
+                     from_columns: ['customer_id'], to_columns: ['id'], ...at.relationship}],
+    metrics: [{name: 'n', expression: both('COUNT(orders.id)'), ...at.metric}],
+  };
+}
+
+const everywhere = (...blocks: object[]) =>
+    Object.fromEntries(LEVELS.map(l => [l, {nonportable_extensions: blocks}]));
+const blocksOf = (m: SemanticModel) =>
+    [m, m.entities[0], m.entities[0].fields[0], m.relationships[0], m.metrics[0]]
+        .map(o => o.customExtensions);
+const loadError = (text: string, opts: {bindingOptional?: boolean} = {}): string|undefined => {
+  try {
+    loadModels(text, opts);
+    return undefined;
+  } catch (err: any) {
+    return err.message;
+  }
+};
+
+describe('0.3.0 nonportable_extensions load and round-trip', () => {
+  test.each([['Google', GOOGLE], ['vanilla', VANILLA]])(
+      '%s model keeps block mapping data across all five levels and round-trips',
+      (_, version) => {
+        const [loaded] = loadModels(JSON.stringify(model(version, everywhere(DBT)))).models;
+        const kept: CustomExtension[] = [{vendorName: 'DBT', data: DBT.data}];
+        expect(blocksOf(loaded)).toEqual(LEVELS.map(() => kept));
+        const [file] = serializeModelFiles(loaded).files;
+        expect(yaml.parse(file.content).nonportable_extensions).toEqual([DBT]);
+        expect(loadModels(file.content).models[0]).toEqual(loaded);
+      });
+
+  test('vanilla GOOGLE blocks carry deployments, extends, entity anchor and relationship description as mappings', async () => {
+    const graph = 'bigquery.googleapis.com/projects/p/datasets/d/propertyGraphs/g';
+    const vanilla = model(VANILLA, {
+      model: google({deployments: [{name: 'g', target: graph}]}),
+      entity: google({extends: ['customers']}),
+      metric: {expression: both('COUNT(*)'), ...google({entity: 'orders'})},
+    });
+    vanilla.datasets.reverse();
+    vanilla.relationships = [];
+
+    const [loaded] = loadModels(JSON.stringify(vanilla)).models;
+    expect(loaded).toMatchObject({
+      deployments: [{name: 'g', target: graph}],
+      entities: [{name: 'customers'}, {name: 'orders', extends: ['customers']}],
+      metrics: [{name: 'n', authoredEntity: 'orders', entity: 'orders'}],
+    });
+    const [file] = serializeModelFiles(loaded).files;
+    const written = yaml.parse(file.content);
+    expect(written.nonportable_extensions).toEqual(vanilla.nonportable_extensions);
+    expect(written.datasets[1].nonportable_extensions)
+        .toEqual(google({extends: ['customers']}).nonportable_extensions);
+    expect(written.metrics[0].nonportable_extensions)
+        .toEqual(google({entity: 'orders'}).nonportable_extensions);
+    expect(loadModels(file.content).models[0]).toEqual(loaded);
+    const imported = await importSemanticModelYaml(file.content, {strict: true});
+    expect([imported.errors, imported.files]).toEqual([[], [file]]);
+
+    const [withRel] = loadModels(JSON.stringify(
+        model(VANILLA, {relationship: google({description: 'who ordered'})}))).models;
+    expect(withRel.relationships[0].description).toBe('who ordered');
+    expect(yaml.parse(serializeModelFiles(withRel).files[0].content).relationships[0])
+        .toMatchObject(google({description: 'who ordered'}));
+  });
+
+  const RENAME = "'custom_extensions' is named 'nonportable_extensions' in a 0.3.0 model; " +
+      'rename it, and write the data of each block as a mapping.';
+  const DATA = "'data' of entry 1 of 'nonportable_extensions'";
+  const written = (at: Level, flow: string, version = GOOGLE) => yaml.stringify(
+      model(version, {[at]: {nonportable_extensions: [{vendor_name: 'DBT', data: 'DATA'}]}}))
+      .replace('data: DATA', `data: ${flow}`);
+  const yaml11 = (flow: string, members = '', at: Level = 'model', version = VANILLA) =>
+      `%YAML 1.1\n---\n${
+          written(at, flow, version)
+              .replace('name: m\n', `name: m\nai_context: {instructions: x${
+                  members && `, ${members}`}}\n`)
+              .replace('- name: n\n', '- name: "n"\n')}`;
+
+  test.each([
+    ['custom_extensions on a field', model(VANILLA, {field: {custom_extensions: [DBT]}}),
+     `field 'orders.id': ${RENAME}`],
+    ['data as JSON text', model(GOOGLE, {model: {nonportable_extensions: [
+      {vendor_name: 'DBT', data: '{"model": "orders"}'}]}}),
+     `model 'm': ${DATA} is '{"model": "orders"}'; it takes a mapping`],
+    ['missing data', model(GOOGLE, {model: {nonportable_extensions: [{vendor_name: 'DBT'}]}}),
+     `model 'm': ${DATA} is missing; it takes a mapping`],
+    ['null data', model(GOOGLE, {model: {nonportable_extensions: [{vendor_name: 'DBT', data: null}]}}),
+     `model 'm': ${DATA} is empty; it takes a mapping`],
+    ['empty vendor_name', model(GOOGLE, {metric: {nonportable_extensions: [{vendor_name: '', data: {}}]}}),
+     "metric 'n': 'vendor_name' of entry 1 of 'nonportable_extensions' is empty; it takes a " +
+         'non-empty string'],
+    ['.nan', model(VANILLA, {field: {nonportable_extensions: [{vendor_name: 'DBT', data: {a: [1, NaN]}}]}}),
+     `field 'orders.id': ${DATA} holds a number kcmd reads as NaN at 'a[1]', which JSON cannot hold; quote it to keep it as text.`],
+    ['.inf on the model', written('model', '{a: .inf}'),
+     `model 'm': ${DATA} holds a number kcmd reads as Infinity at 'a', which JSON cannot hold; quote it to keep it as text.`],
+    ['-.inf in a list on a vanilla dataset', written('entity', '{a: [-.inf]}', VANILLA),
+     `dataset 'orders': ${DATA} holds a number kcmd reads as -Infinity at 'a[0]', which JSON cannot hold; quote it to keep it as text.`],
+    ['bracketed path segments', written('model', '{"": {"b.c": {x: .inf}}}'), `model 'm': ${DATA} holds a number kcmd reads as Infinity at '[""]["b.c"].x', which JSON cannot hold; quote it to keep it as text.`],
+    ...['data', 'nonportable_extensions'].map(name => [
+      `YAML 1.1 date data on dataset named ${name}`,
+      yaml11('2001-12-14', '', 'entity').replaceAll('orders', name),
+      `dataset '${name}': ${DATA} is a value JSON cannot hold; it takes a mapping`]),
+    ['YAML 1.1 date data on metric named data',
+     yaml11('2001-12-14', '', 'metric').replace('- name: "n"', '- name: data'),
+     `metric 'data': ${DATA} is a value JSON cannot hold; it takes a mapping`],
+    ['custom_extensions on entity named custom_extensions',
+     model(GOOGLE, {entity: {custom_extensions: []}}),
+     `entity 'custom_extensions': ${RENAME}`, ['orders', 'custom_extensions']],
+    ...[['a date', '{d: 2001-12-14}', 'd'], ['a !!timestamp date', '{d: !!timestamp 2001-12-14}', 'd'],
+        ['binary data', '{b: !!binary aGVsbG8=}', 'b'], ['an ordered mapping', '{o: !!omap [{a: 1}]}', 'o'],
+        ['a set', '{s: !!set {a: null}}', 's']]
+        .map(([kind, flow, at]) => [
+          `YAML 1.1 ${kind} value`, yaml11(flow),
+          `model 'm': ${DATA} holds a value JSON cannot hold at '${at}'; write it as a JSON value, such as a quoted string.`]),
+    ['YAML 1.1 timestamp in a list on a field', yaml11('{a: [x, 2024-01-01T00:00:00Z]}', '', 'field'),
+     `field 'orders.id': ${DATA} holds a value JSON cannot hold at 'a[1]'; write it as a JSON value, such as a quoted string.`],
+    // A vanilla GOOGLE block's own reading errors on a dataset say "dataset" (#722).
+    ['unknown key in a vanilla GOOGLE block on a dataset',
+     model(VANILLA, {entity: google({nope: 1})}),
+     "dataset 'orders': 'nope' is not a key a GOOGLE nonportable_extensions block takes on a " +
+         "dataset; it takes 'extends'."],
+    ['YAML 1.1 date in a vanilla GOOGLE block',
+     yaml11('{description: 2024-01-01}', '', 'relationship')
+         .replace('vendor_name: DBT', 'vendor_name: GOOGLE'),
+     `relationship 'to_customers': ${DATA} holds a value JSON cannot hold at 'description'; ` +
+         'write it as a JSON value, such as a quoted string.'],
+    ['data as a list', written('model', '[{a: 1}]'), `model 'm': ${DATA} is a list; it takes a mapping`],
+    // Block data is checked after the rest of the schema.
+    ['a schema problem before a block problem', written('model', '{a: .inf}').replace('m\n', 'm\nnote: x\n'),
+     "the document: unknown key 'note'; it takes 'version', 'name', 'description', 'ai_context', 'datasets', 'relationships', 'metrics', 'nonportable_extensions', 'deployments', 'actions' and 'constraints'"],
+    ['GOOGLE block in mixed case in Google flavor', written('model', '{a: 1}').replace('vendor_name: DBT', 'vendor_name: Google'), "model 'm': a 'GOOGLE' nonportable_extensions block is not accepted in a '0.3.0.dev0/google' document; remove it."],
+    // Its data is checked before the advice, so advice is only given for JSON data.
+    ['GOOGLE block with a number that is not finite in Google flavor', written('model', '{a: .inf}').replace('vendor_name: DBT', 'vendor_name: Google'), `model 'm': ${DATA} holds a number kcmd reads as Infinity at 'a', which JSON cannot hold; quote it to keep it as text.`],
+    // The advice to write a Google-flavor GOOGLE block as native keys comes
+    // only when it holds nothing but keys the Google flavor writes natively at
+    // its level, and not for abstract: true on an entity with a source, which
+    // the load refuses. Each GOOGLE block on an object gets its own line.
+    ['GOOGLE block of native keys in Google flavor',
+     model(GOOGLE, {model: google({deployments: [
+       {name: 'g', target: table('t').replace('tables', 'propertyGraphs')}]})}),
+     "model 'm': a 'GOOGLE' nonportable_extensions block is not accepted in a '0.3.0.dev0/google' document. Everything it would carry is a native key in this flavor; write it as one."],
+    ['GOOGLE block of abstract: false in Google flavor', model(GOOGLE, {entity: google({abstract: false})}),
+     "entity 'orders': a 'GOOGLE' nonportable_extensions block is not accepted in a '0.3.0.dev0/google' document. Everything it would carry is a native key in this flavor; write it as one."],
+    ['GOOGLE block of abstract: true on an entity with a source in Google flavor',
+     model(GOOGLE, {entity: google({abstract: true})}),
+     "entity 'orders': a 'GOOGLE' nonportable_extensions block is not accepted in a '0.3.0.dev0/google' document; remove it."],
+    // With native keys beside it, only 'abstract' is to be removed, so the
+    // next load tells the block to write the rest natively.
+    ['GOOGLE block of abstract: true and extends on an entity with a source in Google flavor',
+     model(GOOGLE, {entity: google({abstract: true, extends: ['customers']})}),
+     "entity 'orders': a 'GOOGLE' nonportable_extensions block is not accepted in a '0.3.0.dev0/google' document; remove 'abstract' from it."],
+    ['GOOGLE blocks of native keys and of another key in Google flavor',
+     model(GOOGLE, {model: {nonportable_extensions: [
+       {vendor_name: 'GOOGLE', data: {deployments: [
+         {name: 'g', target: table('t').replace('tables', 'propertyGraphs')}]}},
+       DBT, {vendor_name: 'GOOGLE', data: {x: 1}}]}}),
+     "model 'm': the 'GOOGLE' block at entry 1 of 'nonportable_extensions' is not accepted in a '0.3.0.dev0/google' document. Everything it would carry is a native key in this flavor; write it as one.\n" +
+         "model 'm': the 'GOOGLE' block at entry 3 of 'nonportable_extensions' is not accepted in a '0.3.0.dev0/google' document; remove it."],
+    // A model's GOOGLE block that holds profiles is told to write each in a
+    // profile file, as a native 'profiles' key is, so the bindings are kept. A
+    // block with more keys keeps them, and the next load gives their advice.
+    ['GOOGLE block of profiles in Google flavor',
+     model(GOOGLE, {model: google({profiles: [
+       {name: 'prod', entities: [{name: 'orders', source: table('prod_orders')}]}]})}),
+     "model 'm': a 'GOOGLE' nonportable_extensions block is not accepted in a '0.3.0.dev0/google' document; write each binding profile in its own sidecar file 'm.profile.<name>.yaml', and remove it."],
+    ['GOOGLE block of profiles and deployments in Google flavor',
+     model(GOOGLE, {model: google({
+       profiles: [{name: 'prod', entities: [{name: 'orders', source: table('prod_orders')}]}],
+       deployments: [{name: 'g', target: table('t').replace('tables', 'propertyGraphs')}]})}),
+     "model 'm': a 'GOOGLE' nonportable_extensions block is not accepted in a '0.3.0.dev0/google' document; write each binding profile in its own sidecar file 'm.profile.<name>.yaml', and remove 'profiles' from it."],
+    // A key with no place is named, so the native keys beside it are kept.
+    ['GOOGLE block with a key no level takes in Google flavor', model(GOOGLE, {entity: google({extends: ['customers'], x: 1})}),
+     "entity 'orders': a 'GOOGLE' nonportable_extensions block is not accepted in a '0.3.0.dev0/google' document; remove 'x' from it."],
+    // A key with a line break is named on one line, so each GOOGLE block on
+    // an object keeps one line.
+    ['GOOGLE blocks with a key holding a line break in Google flavor',
+     model(GOOGLE, {model: {nonportable_extensions: [
+       {vendor_name: 'GOOGLE', data: {deployments: [], 'a\nb': 1}},
+       {vendor_name: 'GOOGLE', data: {'c\u2028d': 1}}]}}),
+     "model 'm': the 'GOOGLE' block at entry 1 of 'nonportable_extensions' is not accepted in a '0.3.0.dev0/google' document; remove \"a\\nb\" from it.\n" +
+         "model 'm': the 'GOOGLE' block at entry 2 of 'nonportable_extensions' is not accepted in a '0.3.0.dev0/google' document; remove it."],
+    ['unknown key holding a line break in a vanilla GOOGLE block',
+     model(VANILLA, {entity: google({'a\nb': 1})}),
+     "dataset 'orders': \"a\\nb\" is not a key a GOOGLE nonportable_extensions block takes on a " +
+         "dataset; it takes 'extends'."],
+    ['GOOGLE block with only keys no level takes in Google flavor', model(GOOGLE, {entity: google({x: 1, y: 2})}),
+     "entity 'orders': a 'GOOGLE' nonportable_extensions block is not accepted in a '0.3.0.dev0/google' document; remove it."],
+    ['GOOGLE block with a key native at another level in Google flavor', model(GOOGLE, {relationship: google({entity: 'orders'})}),
+     "relationship 'to_customers': a 'GOOGLE' nonportable_extensions block is not accepted in a '0.3.0.dev0/google' document; remove it."],
+    ['empty GOOGLE block in Google flavor', model(GOOGLE, {metric: google({})}),
+     "metric 'n': a 'GOOGLE' nonportable_extensions block is not accepted in a '0.3.0.dev0/google' document; remove it."],
+    ['nested __proto__ key', model(VANILLA, {model: google(JSON.parse('{"a": {"__proto__": {}}}'))}), `model 'm': ${DATA} has a '__proto__' key in 'a', which kcmd does not take; rename it.`],
+    ['deploymentTargets in vanilla block', model(VANILLA, {model: google({deploymentTargets: []})}), "model 'm': 'deploymentTargets' is no longer supported; use 'deployments' inside the GOOGLE nonportable_extensions block instead, for example deployments: [{name: default, target: <target>}]."],
+    ['plain relationship description in vanilla', model(VANILLA, {relationship: {description: 'd'}}), "relationship 'to_customers': a '0.3.0.dev0' document cannot carry a plain 'description' on a relationship, since Ossie's Relationship has no such key. The description is still available; carry it in a GOOGLE block on the relationship:\n  nonportable_extensions:\n    - vendor_name: GOOGLE\n      data:\n        description: \"...\"\nor set the document version to '" + GOOGLE + "'."],
+  ])('refuses %s', (_, doc, message, [from, to] = ['', '']) => {
+    const text = typeof doc === 'string' ? doc : yaml.stringify(doc).replaceAll(from, to);
+    expect(loadError(text)).toBe(LOAD_ERROR + message);
+  });
+
+  // A GOOGLE block holding abstract: true is told to be removed, too, when its
+  // entity names another part of a table: a primary_key, unique_keys or a
+  // field with an expression, which push refuses on an abstract entity. `base`
+  // names none until the row adds one. The load does not require its source,
+  // as import, kcmd profiles and a catalog-only push load.
+  test.each([
+    ['a primary_key', {primary_key: ['id']}],
+    ['unique_keys', {unique_keys: [['id']]}],
+    ['a field with an expression', {fields: [{name: 'id', expression: both('id')}]}],
+  ])('refuses GOOGLE block of abstract: true on an entity with %s in Google flavor', (_, part) => {
+    const doc = model(GOOGLE);
+    doc.datasets.push({name: 'base', fields: [{name: 'id'}], ...part, ...google({abstract: true})});
+    expect(loadError(JSON.stringify(doc), {bindingOptional: true})).toBe(
+        LOAD_ERROR + "entity 'base': a 'GOOGLE' nonportable_extensions block is not accepted " +
+        "in a '0.3.0.dev0/google' document; remove it.");
+  });
+
+  // A number in block data is refused only when the JSON text push writes for
+  // it, `m`, has another value than the number written.
+  const pushed = (n: string) => JSON.stringify(Number(n.replace(/_/g, '')));
+  const NUMBER = (n: string, at = 'num', m = pushed(n)) => `${DATA} holds the number ${n} at ` +
+      `'${at}', which push writes as ${m}; write it as the string "${n}".`;
+  // In a %YAML 1.1 file, `n` is a boolean.
+  const yamlNum = (flow: string) => yaml11(flow.replace('{num:', '{v:'));
+  test.each([
+    ...['12345678901234567890', '9007199254740993', '123456789012345678',
+        '0.1000000000000000055511151231257827', '3.14159265358979323846', '1234567890123456.7',
+        '3e-324', '1e-400'].map(n => [n, written('model', `{num: ${n}}`), `model 'm': ${NUMBER(n)}`]),
+    ['integer past 2^53 on a metric', written('metric', '{id: 9007199254740993}'),
+     `metric 'n': ${NUMBER('9007199254740993', 'id')}`],
+    ['in a list on a field', written('field', '{a: [1, 12345678901234567890]}'),
+     `field 'orders.id': ${NUMBER('12345678901234567890', 'a[1]')}`],
+    ['in a vanilla GOOGLE block',
+     written('relationship', '{description: 12345678901234567890}', VANILLA)
+         .replace('vendor_name: DBT', 'vendor_name: GOOGLE'),
+     `relationship 'to_customers': ${NUMBER('12345678901234567890', 'description')}`],
+    ['hexadecimal past 2^53', written('model', '{num: 0x20000000000001}'),
+     `model 'm': ${NUMBER('0x20000000000001')}`],
+    ['quoted with !!int', written('model', '{num: !!int "12345678901234567890"}'),
+     `model 'm': ${NUMBER('12345678901234567890', 'num', '12345678901234567000')}`],
+    ['plain with !!float in a YAML 1.1 file',
+     yamlNum('{num: !!float 0.1000000000000000055511151231257827}'),
+     `model 'm': ${NUMBER('0.1000000000000000055511151231257827', 'v', '0.1')}`],
+  ])('refuses the number %s in block data', (_, text, message) => {
+    expect(loadError(text)).toBe(LOAD_ERROR + message);
+  });
+
+  // The advice shows the string to write, which loads as the text written
+  // whether or not the number had a tag.
+  test.each([['a plain number', '12345678901234567890'],
+             ['a tagged number', '!!int "12345678901234567890"']])(
+      '%s written as the string the advice shows loads as text', (_, number) => {
+        const error = loadError(written('model', `{num: ${number}}`))!;
+        const shown = /write it as the string ("[^"]*")\.$/.exec(error)![1];
+        expect(loadModels(written('model', `{num: ${shown}}`)).models[0].customExtensions)
+            .toEqual([{vendorName: 'DBT', data: {num: '12345678901234567890'}}]);
+      });
+
+  test.each<[string, string, Level, unknown]>([
+    ...['1e21', '1.5e300', '9007199254740992', '-9007199254740992', '1e20',
+        '1.7976931348623157e308', '0.1', '0.30000000000000004', '1.10', '1e2', '.5', '+1', '007',
+        '0x1F', '0o17', '4503599627370495.5', '5e-324', '-0']
+        .map((n): [string, string, Level, unknown] =>
+            [n, written('model', `{num: ${n}}`), 'model', Number(n)]),
+    ['float 1.0e+20 on a relationship', written('relationship', '{num: 1.0e+20}'), 'relationship',
+     1e20],
+    ['YAML 1.1 forms', yaml11('{num: [007, 0b101, 1_000, 1:30, 190:20:30.15, 0x1_F, 1_0.5e3]}'),
+     'model', [7, 5, 1000, 90, 685230.15, 31, 10500]],
+    // A text the YAML 1.2 core schema does not read as a number keeps the
+    // number the library reads (Fei, 2026-10-05 and 2026-12-15).
+    ['YAML 1.1 forms past 2^53',
+     yaml11(`{num: [0b1${'0'.repeat(52)}1, 1_0000_0000_0000_0001, ` +
+            '1:00:00.1000000000000000055511151231257827]}'),
+     'model', [9007199254740992, 10000000000000000, 3600.1]],
+  ])('keeps the number %s in block data', (_, text, level, value) => {
+    const data = blocksOf(loadModels(text).models[0])[LEVELS.indexOf(level)]?.[0].data as
+        {num: unknown};
+    expect(data).toEqual({num: value});
+    // toEqual does not tell -0 from 0.
+    expect(Object.is(data.num, value) || typeof value === 'object').toBe(true);
+  });
+
+  test('keeps dates written as strings and the spellings spec.md lets a loader read either way', () => {
+    const text = written('model', "{q: '2024-01-01', s: \"2024-01-01T00:00:00Z\", t: !!str 2024-01-01, " +
+                                      "u: ! 2024-01-01, v: 2024-01, w: 2024-01-01x, '2024-01-02': a, " +
+                                      'y: yes, n: NO, o: 010, e: 1e3}', VANILLA);
+    const [loaded] = loadModels(text).models;
+    expect(loaded.customExtensions).toEqual([{vendorName: 'DBT', data: {
+      q: '2024-01-01', s: '2024-01-01T00:00:00Z', t: '2024-01-01', u: '2024-01-01', v: '2024-01',
+      w: '2024-01-01x', '2024-01-02': 'a', y: 'yes', n: 'NO', o: 10, e: 1000,
+    }}]);
+    // kcmd writes each such string quoted, so its own file reads back.
+    const [file] = serializeModelFiles(loaded).files;
+    expect(loadModels(file.content).models[0]).toEqual(loaded);
+  });
+
+  test('quoted keys load as the library reads them', () => {
+    expect(loadModels(written('model', '{"1": a, "true": b}')).models[0].customExtensions)
+        .toEqual([{vendorName: 'DBT', data: {1: 'a', true: 'b'}}]);
+  });
+
+  // The library merges a plain << and a !!merge "<<" in a %YAML 1.1 file.
+  // With no directive, << is an ordinary key, with or without the tag.
+  test('a merge key merges in a YAML 1.1 file; with no directive << is a key', () => {
+    const blocks = (text: string) => loadModels(text).models[0].customExtensions;
+    expect(blocks(written('model', '{!!merge "<<": {a: 1}}', VANILLA)))
+        .toEqual([{vendorName: 'DBT', data: {'<<': {a: 1}}}]);
+    expect(blocks(written('model', '{<<: {a: 1}}', VANILLA)))
+        .toEqual([{vendorName: 'DBT', data: {'<<': {a: 1}}}]);
+    expect(blocks(yaml11('{!!merge "<<": {a: 1}}'))).toEqual([{vendorName: 'DBT', data: {a: 1}}]);
+    expect(blocks(yaml11('{<<: {a: 1}}'))).toEqual([{vendorName: 'DBT', data: {a: 1}}]);
+  });
+
+  // A GOOGLE block whose data the load refuses gives kcmd profiles no
+  // profiles, so the load's error, which names the block's entry, stops only
+  // that model.
+  test('googleBlockProfiles skips GOOGLE data the load refuses, whose entry the load names', () => {
+    expect(googleBlockProfiles(yaml.stringify(model(VANILLA, {model: {nonportable_extensions: [
+      {vendor_name: 'GOOGLE', data: '{"profiles": [{"name": "prod"}]}'}]}})))).toEqual([]);
+    const date = yaml11('{a: 1}').replace(
+        'data: {a: 1}\n', 'data: {a: 1}\n  - {vendor_name: GOOGLE, data: 2001-12-14}\n');
+    expect(googleBlockProfiles(date)).toEqual([]);
+    expect(loadError(date)).toBe(`${LOAD_ERROR}model 'm': 'data' of entry 2 of ` +
+        "'nonportable_extensions' is a value JSON cannot hold; it takes a mapping");
+    const badProfile = yaml11('{a: 1}').replace(
+        'data: {a: 1}\n',
+        'data: {a: 1}\n  - {vendor_name: GOOGLE, data: {}}\n' +
+            '  - {vendor_name: GOOGLE, data: {profiles: [{name: prod, x: 2001-12-14}]}}\n');
+    expect(googleBlockProfiles(badProfile)).toEqual([]);
+    expect(loadError(badProfile)).toBe(
+        `${LOAD_ERROR}model 'm': 'data' of entry 3 of 'nonportable_extensions' holds a value ` +
+        "JSON cannot hold at 'profiles[0].x'; write it as a JSON value, such as a quoted string.");
+    const bigNumber = yaml11('{a: 1}').replace(
+        'data: {a: 1}\n',
+        'data: {a: 1}\n  - {vendor_name: GOOGLE, data: {profiles: [{name: prod, x: 12345678901234567890}]}}\n');
+    expect(googleBlockProfiles(bigNumber)).toEqual([]);
+    expect(loadError(bigNumber)).toBe(
+        `${LOAD_ERROR}model 'm': 'data' of entry 2 of 'nonportable_extensions' holds the number ` +
+        "12345678901234567890 at 'profiles[0].x', which push writes as 12345678901234567000; " +
+        'write it as the string "12345678901234567890".');
+  });
+
+  // Past a YAML error, kcmd profiles gives the YAML error. A block list written
+  // as one mapping, which the load refuses but kcmd profiles reads as one
+  // block, has its block data checked as the load checks a block's.
+  const thrown = (text: string) => {
+    try {
+      return googleBlockProfiles(text);
+    } catch (err: any) {
+      return err.message;
+    }
+  };
+  const PROFILE = '{vendor_name: GOOGLE, data: {profiles: [{name: prod, x: .inf}]}}';
+  test('googleBlockProfiles gives the YAML error past a YAML error', () => {
+    const listed = written('model', '{a: 1}', VANILLA)
+                       .replace('data: {a: 1}\n', `data: {a: 1}\n  - ${PROFILE}\n`);
+    const twice = listed.replace('name: m\n', 'name: m\ndescription: a\ndescription: b\n');
+    expect(thrown(twice)).toBe(
+        `${LOAD_ERROR}could not parse input: Map keys must be unique at line 4, column 1:\n\n` +
+        'description: a\ndescription: b\n^\n');
+    expect(thrown(twice)).toBe(loadError(twice));
+  });
+
+  test('googleBlockProfiles checks block data in a one-mapping block list', () => {
+    const one = (block: string) =>
+        yaml.stringify(model(VANILLA, {model: {nonportable_extensions: 'ONE'}}))
+            .replace('nonportable_extensions: ONE', `nonportable_extensions: ${block}`);
+    expect(thrown(one(PROFILE))).toEqual([]);
+    expect(thrown(one(PROFILE.replace(', x: .inf', ''))).map((p: any) => p.name))
+        .toEqual(['prod']);
+    expect(loadError(one(PROFILE))).toBe(
+        `${LOAD_ERROR}model 'm': 'nonportable_extensions' is a mapping; it takes a list`);
+  });
+});
+
+describe('0.3.0 serialization, catalog emission, stored block reads, and import', () => {
+  const OLD = '0.2.0.dev0/google';
+  const stored = (version: string, more: Partial<SemanticModel>): SemanticModel => ({
+    name: 'm', version: version as SemanticModel['version'], relationships: [], metrics: [],
+    entities: [{name: 'orders', dataSource: '', keys: [], fields: []}], ...more,
+  });
+
+  test('serializer keeps a 0.2.0.dev0 JSON string and an empty vendor unchanged', () => {
+    const out = serializeModelFiles(
+        stored(OLD, {customExtensions: [{vendorName: '', data: '{"a": 1}'}]}), {logical: true});
+    expect(yaml.parse(out.files[0].content).semantic_model[0].custom_extensions)
+        .toEqual([{vendor_name: '', data: '{"a": 1}'}]);
+    expect(out.warnings.filter(w => w.startsWith("model 'm':"))).toEqual([]);
+  });
+
+  // Pull reads a stored 0.3.0 record's JSON text back into the mapping. A
+  // record whose data is not JSON text of an object or holds a value the
+  // 0.3.0 load refuses stops the read, so pull writes nothing for the model
+  // (spec.md:755: consumers preserve data they do not understand). The
+  // numbers are checked against the text, where JSON reads a bare carriage
+  // return as a space.
+  const STOPS = (what: string) => `model 'm': ${what}; fix or remove the block in Knowledge Catalog`;
+  const STORED = (problem: string) => STOPS(`the stored data of its 'DBT' extension block ${problem}`);
+  // What pull reads from a 0.3.0 model whose one stored record is `record`.
+  const pulledFrom = (...records: Array<Record<string, unknown>>) => {
+    const {entries} = generateCatalogResources(
+        stored(VANILLA, {customExtensions: [{vendorName: 'DBT', data: {}}]}),
+        {project: 'p', location: 'us', entryGroup: 'eg'});
+    entries[0].aspects!['dataplex-types.global.semantic-extensions'].data!.customExtensions =
+        records;
+    return modelsFromCatalogResources(entries);
+  };
+  test.each<[string, unknown, CustomExtension[]|string]>([
+    ['JSON text of an object', '{"a": 1}', [{vendorName: 'DBT', data: {a: 1}}]],
+    ['text that is not JSON', 'not json', STORED('is not JSON text of an object')],
+    ['JSON text of a list', '[1]', STORED('is not JSON text of an object')],
+    ['a mapping', {a: 1}, STORED('is not JSON text of an object')],
+    ['a non-finite JSON number', '{"a": 1e999}',
+     STORED("holds a number kcmd reads as Infinity at 'a', which JSON cannot hold")],
+    ['a JSON number a double does not keep', '{"a": [12345678901234567890]}',
+     STORED("holds the number 12345678901234567890 at 'a[0]', which pull writes as " +
+            '12345678901234567000')],
+    ['a JSON number a double keeps', '{"a": 1e21}', [{vendorName: 'DBT', data: {a: 1e21}}]],
+    ['a JSON number before a bare carriage return', '{"a": 12345678901234567890\r}',
+     STORED("holds the number 12345678901234567890 at 'a', which pull writes as " +
+            '12345678901234567000')],
+    ['a JSON number after a bare carriage return', '{"b": 1,\r"a": [12345678901234567890]}',
+     STORED("holds the number 12345678901234567890 at 'a[0]', which pull writes as " +
+            '12345678901234567000')],
+    // JSON leaves the meaning of a key set twice open, so pull keeps no value
+    // in place of another (spec.md:755).
+    ['a JSON key set twice across a bare carriage return',
+     '{"a": 0.1000000000000000055511151231257827,\r"a": 0.1}', STORED("sets the key 'a' twice")],
+    ['a JSON key set twice inside a value, once escaped', '{"x": {"a": 1, "\\u0061": 2}}',
+     STORED("sets the key 'a' twice")],
+    ['a JSON key with a line break set twice', '{"a\\nb": 1, "a\\nb": 2}',
+     STORED('sets the key "a\\nb" twice')],
+    ['a __proto__ key', '{"__proto__": 1}', STORED("has a '__proto__' key, which kcmd does not take")],
+  ])('pull reads stored data that is %s', (_, data, blocks) => {
+    if (typeof blocks === 'string') {
+      expect(() => pulledFrom({vendorName: 'DBT', data})).toThrow(new Error(blocks));
+      return;
+    }
+    const read = pulledFrom({vendorName: 'DBT', data});
+    expect(read.models[0].customExtensions).toEqual(blocks);
+    expect(read.warnings).toEqual([]);
+  });
+
+  // Dataplex gives no vendorName for an empty one.
+  test('pull stops on a stored record with no vendor name', () => {
+    for (const record of [{data: '{}'}, {vendorName: '', data: '{}'}]) {
+      expect(() => pulledFrom(record)).toThrow(new Error(STOPS(
+          "its stored extension block has an empty vendor name, which a '0.3.0.dev0' document " +
+          'does not take')));
+    }
+  });
+
+  // With more than one record on the object, the stop names the record's
+  // entry, as the load names a block's entry.
+  test('pull names the entry of the record it stops on', () => {
+    expect(() => pulledFrom({vendorName: 'DBT', data: '{}'}, {vendorName: 'DBT', data: 'not json'}))
+        .toThrow(new Error(STOPS("the stored data of its 'DBT' extension block at entry 2 of " +
+                                 "'nonportable_extensions' is not JSON text of an object")));
+  });
+
+  // kcmd's 0.3.0 push stores no GOOGLE record, so another writer stored one,
+  // and pull stops on it as on any record it cannot write (spec.md:755).
+  test('pull stops on a stored GOOGLE record', () => {
+    for (const [vendorName, data] of [['GOOGLE', '{"unknown": 1}'], ['google', 'not json']]) {
+      expect(() => pulledFrom({vendorName, data})).toThrow(new Error(STOPS(
+          `its stored extension block has the vendor name '${vendorName}', which kcmd keeps ` +
+          'for its own blocks')));
+    }
+  });
+
+  test.each<[string, string, string[]]>([
+    // Import runs push's check that Knowledge Catalog can store each aspect,
+    // which a vendor block passes.
+    ['no error for a DBT block on each level',
+     JSON.stringify(model(VANILLA, everywhere(DBT))), []],
+    ['relationship description advice',
+     JSON.stringify(model(VANILLA, {relationship: {description: 'who ordered'}})),
+     ["relationship 'to_customers': move 'description' into a GOOGLE nonportable_extensions " +
+          "block for '0.3.0.dev0'."]],
+    ['unanchored metric advice',
+     JSON.stringify(model(VANILLA, {metric: {expression: both('COUNT(*)')}})),
+     ["metric 'n': its expression reaches no declared dataset; set 'entity' in a GOOGLE " +
+          "nonportable_extensions block on the metric (or use version '0.3.0.dev0/google' and " +
+          "set 'entity' on the metric), or scope its expression to one dataset."]],
+    ['bad names inside GOOGLE block',
+     JSON.stringify(model(VANILLA, {model: google({
+       deployments: [{name: 'bad name!', target: table('t').replace('tables', 'propertyGraphs')}],
+     })})).replaceAll('"orders"', '"Cust omer"'),
+     ["model 'm': Deployment name 'bad name!' is not valid; names must match " +
+          '^[A-Za-z][A-Za-z0-9_-]*$: a letter, then letters, digits, underscores or hyphens.',
+      "Dataset name 'Cust omer' is not valid; names must match ^[A-Za-z][A-Za-z0-9_]*$: a " +
+          'letter, then letters, digits or underscores.']],
+    ['long description inside GOOGLE block',
+     JSON.stringify(model(VANILLA, {relationship: google({description: 'x'.repeat(2001)})})),
+     ["relationship 'to_customers': 'description' has 2001 characters; shorten it to 2000 or " +
+          'fewer.']],
+  ])('import reports %s', async (_, text, errors) => {
+    expect((await importSemanticModelYaml(text, {strict: true, flavor: 'ossie'})).errors)
+        .toEqual(errors);
+  });
+
+  test('import refuses a %YAML 1.1 date in block data and writes no file', async () => {
+    const text = `%YAML 1.1\n---\n${yaml.stringify(model(VANILLA, {model: {nonportable_extensions: [
+      {vendor_name: 'DBT', data: 'DATA'}]}}))}`.replace('data: DATA', 'data: {d: 2024-01-01}')
+        .replace('- name: n\n', '- name: "n"\n');
+    const imported = await importSemanticModelYaml(text, {strict: true, flavor: 'ossie'});
+    expect([imported.errors, imported.files]).toEqual([[
+      `${LOAD_ERROR}model 'm': 'data' of entry 1 of 'nonportable_extensions' holds a value ` +
+          "JSON cannot hold at 'd'; write it as a JSON value, such as a quoted string.",
+    ], []]);
+  });
+
+  // Import rewrites a JSON or flow-mapping file as block YAML, which writes
+  // each number as its double. It refuses what the load refuses in the file
+  // as written, as push does, and writes no file. The file the advice gives
+  // imports.
+  const flowFile = (data: object, ...swaps: Array<[string, string]>) => swaps.reduce(
+      (text, [from, to]) => text.replace(from, to),
+      JSON.stringify(model(GOOGLE, {model: {nonportable_extensions: [{vendor_name: 'DBT', data}]}})));
+  test.each([
+    ['a JSON number a double does not keep', flowFile({n: 'N'}, ['"N"', '12345678901234567890']),
+     "holds the number 12345678901234567890 at 'n', which push writes as 12345678901234567000; " +
+         'write it as the string "12345678901234567890".'],
+  ])('import refuses %s and writes no file', async (_, text, problem) => {
+    const imported = await importSemanticModelYaml(text, {strict: true, flavor: 'google'});
+    expect([imported.errors, imported.files]).toEqual([
+      [`${LOAD_ERROR}model 'm': 'data' of entry 1 of 'nonportable_extensions' ${problem}`], []]);
+  });
+
+  test('import writes a JSON file whose number is quoted as the advice says', async () => {
+    const imported = await importSemanticModelYaml(
+        flowFile({n: '12345678901234567890', d: '2024-01-01'}), {strict: true, flavor: 'google'});
+    expect(imported.errors).toEqual([]);
+    expect(yaml.parse(imported.files[0].content).nonportable_extensions)
+        .toEqual([{vendor_name: 'DBT', data: {n: '12345678901234567890', d: '2024-01-01'}}]);
+  });
+
+  test.each([
+    ['0', '0.2.0.dev0 mapping GOOGLE data', yaml.stringify({
+      version: '0.2.0.dev0', semantic_model: [{
+        name: 'm',
+        custom_extensions: [{vendor_name: 'GOOGLE', data: {deployments: [{name: 'bad name!'}]}}],
+        datasets: [{name: 'orders', source: table('orders'), primary_key: ['id'], fields: [
+          {name: 'id', expression: {dialects: [{dialect: 'BIGQUERY', expression: 'o_id'}]}}]}],
+      }],
+    }), "model 'm': 'data' of entry 1 of 'custom_extensions' is a mapping; it takes a string"],
+    ['1', '0.3.0 JSON-string GOOGLE data', yaml.stringify(model(VANILLA, {model: {
+      nonportable_extensions: [{vendor_name: 'GOOGLE', data: '{"deployments": [{"name": "bad name!"}]}'}],
+    }})),
+     "model 'm': 'data' of entry 1 of 'nonportable_extensions' is '{\"deployments\": [{\"name\": " +
+         "\"bad name!\"}]}'; it takes a mapping"],
+  ])('flag %s: import delegates %s to loader error', (flag, _, text, error) =>
+      withOssie03(flag, async () => {
+        expect((await importSemanticModelYaml(text, {strict: true, flavor: 'ossie'})).errors)
+            .toEqual([LOAD_ERROR + error]);
+      }));
+});

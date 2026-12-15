@@ -632,6 +632,87 @@ semantic_model:
   test('a vanilla model pulled and pushed again gives what its push gave',
        () => roundTrip(VANILLA, {}));
 
+  // A 0.3.0 model stores each third-party block's data as JSON text, which
+  // pull reads back into the mapping, on the model, an entity, a field, a
+  // relationship and a metric. Its fields have no expression and its metric
+  // only a BigQuery text, since push stores no 0.3.0 `sql` until b/591942260.
+  const V03 = `version: "0.3.0.dev0/google"
+name: store
+nonportable_extensions:
+  - {vendor_name: DBT, data: {owner: crm, tags: [a, {b: 1}], n: null}}
+  - {vendor_name: DBT, data: {z: 1.5}}
+entities:
+  - name: customers
+    source: ${TABLE('customers')}
+    primary_key: [id]
+    nonportable_extensions: [{vendor_name: DBT, data: {grain: customer}}]
+    fields:
+      - name: id
+        nonportable_extensions: [{vendor_name: HEX, data: {k: [1, 2]}}]
+  - name: orders
+    source: ${TABLE('orders')}
+    primary_key: [id]
+    fields:
+      - name: id
+      - name: customer_id
+relationships:
+  - name: placed_by
+    from: orders
+    to: customers
+    from_columns: [customer_id]
+    to_columns: [id]
+    nonportable_extensions: [{vendor_name: DBT, data: {cardinality: many_to_one}}]
+metrics:
+  - name: order_count
+    expression: {nonportable_dialects: [{dialect: BIGQUERY, expression: "COUNT(orders.id)"}]}
+    nonportable_extensions: [{vendor_name: DBT, data: {format: "0,0", n: 2}}]
+`;
+  test('with the 0.3 flag on, a 0.3.0 model\'s blocks pull back as mappings ' +
+           'in order at every level and pushed again give what their push gave, ' +
+           'and a record that is not JSON text of an object stops the pull',
+       () => withOssie03('1', async () => {
+         const {entries, pulled} = await roundTrip(V03, {});
+         const [model] = loadModels(V03).models;
+         const blocks = (m: SemanticModel) => [
+           m.customExtensions, m.entities[0].customExtensions,
+           m.entities[0].fields[0].customExtensions,
+           m.relationships[0].customExtensions, m.metrics[0].customExtensions,
+         ];
+         expect(blocks(pulled.models[0])).toEqual(blocks(model));
+         expect(blocks(pulled.models[0])).toEqual([
+           [{vendorName: 'DBT', data: {owner: 'crm', tags: ['a', {b: 1}], n: null}},
+            {vendorName: 'DBT', data: {z: 1.5}}],
+           [{vendorName: 'DBT', data: {grain: 'customer'}}],
+           [{vendorName: 'HEX', data: {k: [1, 2]}}],
+           [{vendorName: 'DBT', data: {cardinality: 'many_to_one'}}],
+           [{vendorName: 'DBT', data: {format: '0,0', n: 2}}],
+         ]);
+         expect(pulled.warnings).toEqual([]);
+
+         mock.restore();
+         entries[0].aspects![KEY('semantic-extensions')]
+             .data!.customExtensions[1].data = 'not json';
+         stubClient(entries, entries);
+         await expect(pullKnowledgeCatalog(cat, OPTS)).rejects.toThrow(new Error(
+             "model 'store': the stored data of its 'DBT' extension block at entry 2 " +
+             "of 'nonportable_extensions' is not JSON text of an object; fix or remove " +
+             'the block in Knowledge Catalog'));
+
+         // A record pull cannot write on a relationship stops the pull too.
+         mock.restore();
+         entries[0].aspects![KEY('semantic-extensions')]
+             .data!.customExtensions[1].data = '{"z": 1.5}';
+         const relationship =
+             entries.find(e => e.name.endsWith('/store/relationships/placed_by'))!;
+         relationship.aspects![KEY('semantic-extensions')]
+             .data!.customExtensions[0].data = '{"n": 12345678901234567890}';
+         stubClient(entries, entries);
+         await expect(pullKnowledgeCatalog(cat, OPTS)).rejects.toThrow(new Error(
+             "relationship 'placed_by': the stored data of its 'DBT' extension block " +
+             "holds the number 12345678901234567890 at 'n', which pull writes as " +
+             '12345678901234567000; fix or remove the block in Knowledge Catalog'));
+       }));
+
   test('a third-party table\'s entry name pulls back exactly as written, and ' +
            'pushed again gives what its push gave',
        async () => {

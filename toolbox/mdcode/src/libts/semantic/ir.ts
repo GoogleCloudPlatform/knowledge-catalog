@@ -64,16 +64,18 @@ export interface AiContext {
 
 /**
  * A vendor-scoped extension block, carried verbatim from the open format's
- * `custom_extensions` (e.g. Apache Ossie's `OSICustomExtension`).
+ * `custom_extensions` in a 0.2.0.dev0 model and `nonportable_extensions` in a
+ * 0.3.0 model.
  *
- * `data` is opaque to the IR — a vendor-serialized payload (typically a JSON
- * string) — and is preserved unparsed so nothing is lost and a 1P round-trip
- * stays lossless. Typed views over specific vendors are derived by the
- * consumers that need them, from this same source.
+ * `data` is opaque to the IR and preserved as written: a vendor-serialized
+ * string, typically JSON text, in a 0.2.0.dev0 model, and a mapping in a 0.3.0
+ * model. A 0.3.0 round trip through Knowledge Catalog keeps every value, with
+ * keys that look like array indexes first and -0 read back as 0. Consumers
+ * that need typed views over specific vendors derive them from this field.
  */
 export interface CustomExtension {
   vendorName: string;
-  data: string;
+  data: string|Record<string, unknown>;
 }
 
 /**
@@ -82,7 +84,7 @@ export interface CustomExtension {
  *
  * The IR is primarily semantics. The loader reads a model's named
  * `deployments:` list onto `deployments` (from `deployments:` in the Google
- * flavor or from the model-level GOOGLE `custom_extensions` block in vanilla).
+ * flavor or from the model-level GOOGLE extension block in vanilla).
  */
 export interface SemanticModel {
   name: string;

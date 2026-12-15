@@ -1965,6 +1965,158 @@ semantic_model:
          });
   }
 
+  // With the 0.3 flag on, pull writes stored extension blocks as 0.3.0
+  // mapping blocks, and stops on a stored block a 0.3.0 file cannot hold.
+  const withBlocks = (...blocks: string[]) => VANILLA.replace(
+      '    ai_context: Answer in dollars.\n',
+      `    ai_context: Answer in dollars.\n    custom_extensions:\n${
+          blocks.map(b => `      - ${b}\n`).join('')}`);
+  const pushed03 = async (files: Record<string, string>) => {
+    const {entries} = await pushed(files);
+    const aspect = (type: string) => Object.values(
+        [...entries.values()].find(e => entryIdOf(e.name) === 'commerce')!.aspects!)
+        .find(a => a.aspectType!.endsWith(`/${type}`));
+    aspect('semantic-model')!.data!.specVersion = '0.3.0.dev0';
+    return () => aspect('semantic-extensions')?.data?.customExtensions;
+  };
+  test('with the 0.3 flag on, writes a stored vendor block as a mapping, and push stores it ' +
+           'back as JSON text',
+       async () => {
+         const blocks = await pushed03(
+             {'commerce.yaml': withBlocks(`{vendor_name: DBT, data: '{"a": 1}'}`)});
+         expect(await withOssie03('1', () => pull({}))).toBe(0);
+         const text = fs.readFileSync(local('commerce.yaml'), 'utf8');
+         expect(text).toContain(
+             'nonportable_extensions:\n  - vendor_name: DBT\n    data:\n      a: 1\n');
+         expect(messages(console.warn)).not.toContain('push refuses');
+         expect(await withOssie03('1', () => push({deployment: false}))).toBe(0);
+         expect(blocks()).toEqual([{vendorName: 'DBT', data: '{"a":1}'}]);
+       });
+
+  // A stored block pull cannot write into a 0.3.0 file stops the pull, which
+  // writes nothing, so no push from a pulled file removes the block
+  // (spec.md:755: consumers preserve data they do not understand).
+  for (const [block, why] of [
+    ["{vendor_name: LOOKER, data: 'not json'}",
+     "the stored data of its 'LOOKER' extension block is not JSON text of an object"],
+    ["{vendor_name: '', data: '{}'}",
+     "its stored extension block has an empty vendor name, which a '0.3.0.dev0' document " +
+         'does not take'],
+  ]) {
+    test(`with the 0.3 flag on, stops on a stored block it cannot write: ${block}`,
+         async () => {
+           const blocks = await pushed03({'commerce.yaml': withBlocks(block)});
+           const before = localFiles();
+           for (const dryRun of [false, true]) {
+             await expect(withOssie03('1', () => pull({dryRun}))).rejects.toThrow(new Error(
+                 `model 'commerce': ${why}; fix or remove the block in Knowledge Catalog`));
+           }
+           expect(localFiles()).toEqual(before);
+           expect(blocks()).toHaveLength(1);
+         });
+  }
+
+  // kcmd's 0.3.0 push stores no GOOGLE record, so a stored one is another
+  // writer's data, and pull stops on it too.
+  test('with the 0.3 flag on, stops on a stored GOOGLE record', async () => {
+    const blocks = await pushed03(
+        {'commerce.yaml': withBlocks(`{vendor_name: DBT, data: '{"a": 1}'}`)});
+    blocks().splice(0, 1, {vendorName: 'GOOGLE', data: '{"unknown": 1}'},
+                    {vendorName: 'google', data: 'not json'});
+    const before = localFiles();
+    for (const dryRun of [false, true]) {
+      await expect(withOssie03('1', () => pull({dryRun}))).rejects.toThrow(new Error(
+          "model 'commerce': its stored extension block at entry 1 of 'nonportable_extensions' " +
+          "has the vendor name 'GOOGLE', which kcmd keeps for its own blocks; fix or remove " +
+          'the block in Knowledge Catalog'));
+    }
+    expect(localFiles()).toEqual(before);
+    expect(blocks()).toHaveLength(2);
+  });
+
+  // A local 0.3.0 file whose extension block another writer changed in the
+  // catalog takes the new data in place: pull's update changes only that
+  // value and keeps the rest of the file, its comments included.
+  test('with the 0.3 flag on, pull changes a local block whose stored data changed', () =>
+       withOssie03('1', async () => {
+         fs.writeFileSync(
+             path.join(dir, 'catalog.yaml'),
+             'scope: semantic-model.test-project.us.commerce_eg\n');
+         fs.mkdirSync(path.dirname(local('commerce.yaml')), {recursive: true});
+         const text = `# Hand-written 0.3.0 model.
+version: "0.3.0.dev0"
+name: commerce
+nonportable_extensions:
+  - vendor_name: DBT
+    data:
+      owner: crm   # who owns it
+      tags: [a, b]
+datasets:
+  - name: Customer
+    source: ${TABLES}/customer
+    primary_key: [key]
+    nonportable_extensions:
+      - {vendor_name: HEX, data: {k: 1}}
+    fields:
+      - name: key
+        expression: {sql: c_key, nonportable_dialects: [{dialect: BIGQUERY, expression: c_key}]}
+`;
+         fs.writeFileSync(local('commerce.yaml'), text);
+         const catalog = fakeCatalog();
+         expect(await push({deployment: false})).toBe(0);
+         fs.rmSync(path.join(dir, '.kcmd'), {recursive: true, force: true});
+         const record = (id: string) => Object.entries(
+             [...catalog.entries.values()].find(e => entryIdOf(e.name) === id)!.aspects!)
+             .find(([k]) => k.endsWith('semantic-extensions'))![1].data!.customExtensions[0];
+         record('commerce').data = '{"owner":"sales","tags":["a","b"]}';
+         record('commerce/entities/Customer').data = '{"k":2}';
+         (console.warn as Mock<any>).mockClear();
+
+         expect(await pull({})).toBe(0);
+         expect(fs.readFileSync(local('commerce.yaml'), 'utf8')).toBe(text
+             .replace('owner: crm   # who owns it', 'owner: sales   # who owns it')
+             .replace('{vendor_name: HEX, data: {k: 1}}', '{vendor_name: HEX, data: {k: 2}}'));
+         expect(messages(console.warn as Mock<any>)).not.toContain('pull cannot change only');
+       }));
+
+  // Push reads the catalog as pull does to check it for changes since the last
+  // sync, so a stored block pull cannot write stops the push too. The error
+  // names no command.
+  test('with the 0.3 flag on, a push stops on a stored block pull cannot write', () =>
+       withOssie03('1', async () => {
+         fs.writeFileSync(
+             path.join(dir, 'catalog.yaml'),
+             'scope: semantic-model.test-project.us.commerce_eg\n');
+         fs.mkdirSync(path.dirname(local('commerce.yaml')), {recursive: true});
+         fs.writeFileSync(local('commerce.yaml'), `version: "0.3.0.dev0"
+name: commerce
+nonportable_extensions:
+  - {vendor_name: DBT, data: {owner: crm}}
+datasets:
+  - name: Customer
+    source: ${TABLES}/customer
+    primary_key: [key]
+    fields:
+      - name: key
+        expression: {sql: c_key, nonportable_dialects: [{dialect: BIGQUERY, expression: c_key}]}
+`);
+         const catalog = fakeCatalog();
+         expect(await push({deployment: false})).toBe(0);
+         const model =
+             [...catalog.entries.values()].find(e => entryIdOf(e.name) === 'commerce')!;
+         Object.entries(model.aspects!)
+             .find(([k]) => k.endsWith('semantic-extensions'))![1]
+             .data!.customExtensions = [{vendorName: 'LOOKER', data: 'not json'}];
+         (console.error as Mock<any>).mockClear();
+
+         expect(await push({deployment: false})).toBe(1);
+         expect(messages(console.error as Mock<any>)).toContain(
+             "could not read semantic model 'commerce' to check it for changes since the " +
+             "last sync: model 'commerce': the stored data of its 'LOOKER' extension block " +
+             'is not JSON text of an object; fix or remove the block in Knowledge Catalog. ' +
+             'Nothing was pushed.');
+       }));
+
   // Pull and push stop and write nothing on a model the catalog holds in a
   // version this kcmd does not support, and so do their dry runs. Push stops
   // before the line that starts the publish. With --skip-source-check, a

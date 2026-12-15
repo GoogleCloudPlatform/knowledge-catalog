@@ -359,11 +359,11 @@ describe('0.3.0 sql calls only the functions, types and date parts the spec list
       version: '0.3.0.dev0',
       name: 'retail',
       datasets: [{name: 'orders', source: BQ_TABLE, primary_key: ['id'], fields: [{name: 'id', expression: {sql: 'o_id'}}]}],
-      custom_extensions: [{vendor_name: 'GOOGLE', data: JSON.stringify({
+      nonportable_extensions: [{vendor_name: 'GOOGLE', data: {
         profiles: [{name: 'prod', entities: [{
           name: 'orders', source: BQ_TABLE, fields: [{name: 'id', expression: {sql: "EXTRACT(ISOWEEK FROM d)"}}],
         }]}],
-      })}],
+      }}],
     });
     expect(() => loadModels(vanilla)).toThrow(
         `model 'retail': profile 'prod': entity 'orders': field 'id': ${
@@ -891,11 +891,11 @@ describe('0.3.0 validateOssieSql and loader integration', () => {
       version: '0.3.0.dev0',
       name: 'retail',
       datasets: [{name: 'orders', source: BQ_TABLE, primary_key: ['id'], fields: [{name: 'id', expression: {sql: 'o_id'}}]}],
-      custom_extensions: [{vendor_name: 'GOOGLE', data: JSON.stringify({
+      nonportable_extensions: [{vendor_name: 'GOOGLE', data: {
         profiles: [{name: 'prod', entities: [{
           name: 'orders', source: BQ_TABLE, fields: [{name: 'id', expression: {sql: 'SAFE_CAST(x AS INT64)'}}],
         }]}],
-      })}],
+      }}],
     });
     expect(() => loadModels(vanilla))
         .toThrow(`model 'retail': profile 'prod': entity 'orders': field 'id': ${SAFE_CAST_AT_13}`);
@@ -939,11 +939,11 @@ describe('0.3.0 key uniqueness and non-empty rules', () => {
       primary_key: ['id'],
       fields: [{name: 'id', expression: {sql: 'o_id'}}],
     }],
-    custom_extensions: [{
+    nonportable_extensions: [{
       vendor_name: 'GOOGLE',
-      data: JSON.stringify({
+      data: {
         profiles: [{name: 'prod', entities: [{name: 'orders', source: BQ_TABLE, ...patch}]}],
-      }),
+      },
     }],
   });
   const profileFile = (keys: string) =>

@@ -283,6 +283,41 @@ describe('deployKnowledgeCatalog: happy path', () => {
       {...held, labels: {owner: 'data-team', ...FINISHED}}, ['entry_source']
     ]]);
   });
+
+  test('with the 0.3 flag on, writes each third-party block of a 0.3.0 ' +
+           'model with its data as JSON text',
+       async () => {
+         const {create} = stubClient();
+         const loaded = withOssie03('1', () => models([{
+           name: 'sales.yaml',
+           text: `version: "0.3.0.dev0"
+name: sales
+datasets:
+  - name: orders
+    source: bigquery.googleapis.com/projects/p/datasets/d/tables/orders
+    primary_key: [id]
+    fields:
+      - name: id
+        expression: {sql: id}
+        nonportable_extensions:
+          - {vendor_name: DBT, data: {model: orders}}
+          - {vendor_name: DBT, data: {tags: [a]}}
+`,
+         }]));
+         const result = await withOssie03(
+             '1', () => deployKnowledgeCatalog(loaded, CTX, OPTS));
+
+         expect(result.success).toBe(true);
+         const orders = create.mock.calls.find(c => c[3] === 'sales/entities/orders')![4]!;
+         expect(orders.aspects![
+             'dataplex-types.global.semantic-extensions@Schema.id'].data)
+             .toEqual({
+               customExtensions: [
+                 {vendorName: 'DBT', data: '{"model":"orders"}'},
+                 {vendorName: 'DBT', data: '{"tags":["a"]}'},
+               ],
+             });
+       });
 });
 
 

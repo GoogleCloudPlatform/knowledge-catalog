@@ -1,7 +1,7 @@
 // Push's checks of the SQL of each field and metric.
 
 import {Entity, expressionForDialect, Field, isOssie03Version, Metric, OSSIE_SQL, SemanticModel} from './ir';
-import {entitiesWord, entityWord, expressionFormFor, flavorOf, googleVersionOf, inheritedNoSqlProblems, messageVersion, noSqlProblemOf, noSqlReason, writtenSource} from './loader';
+import {entitiesWord, entityWord, expressionFormFor, extensionsKey, flavorOf, googleVersionOf, inheritedNoSqlProblems, messageVersion, noSqlProblemOf, noSqlReason, writtenSource} from './loader';
 import {declaredName, fieldCaseErrors, NameLookup, qualifierCaseError, QuotedMatch} from './names';
 import {declaredConceptFields, declaredFieldNames, EntityFieldNames, resolveInheritance} from './resolve_inheritance';
 import {boundDeclaration, DialectLoad, expressionSources, fieldsOnTables, firstEntityPerDatabase, noTextFor, possibleDialects, sourcesDialect, textsFor, textsOrSql} from './resolve_profiles';
@@ -389,8 +389,8 @@ export function expressionProblems(
          !authored && reached.length > 1)) {
       const version = messageVersion(model);
       const fixHint = version !== undefined && flavorOf(version) === 'ossie' ?
-          `set 'entity' in a GOOGLE custom_extensions block on the metric ` +
-          `(or use version '${googleVersionOf(version)}' and set ` +
+          `set 'entity' in a GOOGLE ${extensionsKey(version)} block on the ` +
+          `metric (or use version '${googleVersionOf(version)}' and set ` +
           `'entity' on the metric) or scope its expression to one ${word}.` :
           `set 'entity' on the metric or scope its expression to one ${word}.`;
       errors.push({item, problem:
@@ -843,7 +843,8 @@ export function placementProblems(
               word}'s node table, so scope its expression to one ${word}.`});
     } else if (placed.length === 0) {
       const anchor = flavorOf(messageVersion(model)) === 'ossie' ?
-          `'entity' in a GOOGLE custom_extensions block on the metric` :
+          `'entity' in a GOOGLE ${
+              extensionsKey(messageVersion(model))} block on the metric` :
           `top-level 'entity'`;
       problems.push({item, problem:
           `${prefix} targets a BigQuery graph but does not resolve to a ` +

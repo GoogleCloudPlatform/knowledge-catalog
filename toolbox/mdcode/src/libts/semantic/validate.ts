@@ -22,7 +22,7 @@ import {alloyDbTargets, ResolvedDeployment, resolveModelDeployments, SpannerGrap
 import {expressionProblems, ifResolvable, inlineDialectProblems, placementProblems, resolvableFieldNames} from './expression_checks';
 import {GraphElement} from './graph_ddl';
 import {Action, ActionParameter, Constraint, coversKey, DATA_TYPES, Entity, Executor, expressionForDialect, Field, FIELD_DEFINITION_KEYS, isFieldBound, isOssie03Version, matchesKey, Metric, ProfileSpec, SemanticModel, SQL_EXECUTOR_VERBS} from './ir';
-import {databaseOf, entitiesWord, entityWord, HALF_BOUND_JOIN_PROBLEM, joinLengthProblem, listed, LoadedModel, plural, SemanticModelError, undefinedEndpointProblem} from './loader';
+import {databaseOf, entitiesWord, entityWord, extensionsKey, HALF_BOUND_JOIN_PROBLEM, joinLengthProblem, listed, LoadedModel, plural, SemanticModelError, undefinedEndpointProblem} from './loader';
 import {MAX_BIGQUERY_DESCRIPTION, MAX_BIGQUERY_EXTENSION_VALUE, MAX_BIGQUERY_SYNONYM_COUNT, MAX_BIGQUERY_SYNONYM_LENGTH, MAX_ENTRY_DESCRIPTION, NameKind, nameProblem} from './names';
 import {bindScalar, followedBy, storeCodeFor, storeMessage} from './parameters';
 import {DeclaredConcept, declaredConceptFields, declaredFieldNames, EntityFieldNames, InheritanceError, resolveInheritance} from './resolve_inheritance';
@@ -1766,12 +1766,16 @@ function inheritanceFailure(model: SemanticModel):
 }
 
 // The authored name of each property that defines a field rather than binds
-// it, for messages.
-const AUTHORED_NAME: Partial<Record<keyof Field, string>> = {
-  type: 'datatype',
-  aiContext: 'ai_context',
-  customExtensions: 'custom_extensions',
-};
+// it, for messages about a model of `version`.
+function authoredName(key: keyof Field, version: SemanticModel['version']):
+    string {
+  const names: Partial<Record<keyof Field, string>> = {
+    type: 'datatype',
+    aiContext: 'ai_context',
+    customExtensions: extensionsKey(version),
+  };
+  return names[key] ?? key;
+}
 
 /**
  * Returns one message per broken inheritance or concrete-leaf rule, or an
@@ -1840,7 +1844,7 @@ function inheritanceRuleErrors(
         if (!inherited.has(field.name)) continue;
         const defined =
             FIELD_DEFINITION_KEYS.filter(k => field[k] !== undefined)
-                .map(k => `'${AUTHORED_NAME[k] ?? k}'`);
+                .map(k => `'${authoredName(k, model.version)}'`);
         if (defined.length) {
           errors.push(
               `${where(entity.name)}: field '${field.name}' is inherited, so ` +

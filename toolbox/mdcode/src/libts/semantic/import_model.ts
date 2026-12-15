@@ -8,7 +8,7 @@ import {checkProfileFileName, ProfileFileError, profileNameError, profileParseEr
 import {checkCatalogAspects} from './deploy_knowledge_catalog';
 import {deploymentTargetError, targetProblem} from './deployment_target';
 import {ALLOWED_DIALECTS, isFieldBound, isOssie03Version, normalizeDataType, OSSIE_0_3_VERSION, ossie03Enabled, OSSIE_SQL, ProfileSpec, SemanticModel, SqlDialect} from './ir';
-import {article, bareNameParts, bareNameSegments, ConstructPlacement, dialectLookupKey, dottedPartProblem, entitiesWord, entityWord, fillForm, FLAVOR_PLACEMENT, flavorOf, FormatVersion, fromDocument, GOOGLE_VENDOR, googleVersionOf, hasGoogleBlock, hasUnquotedWhitespace, isAcceptedSource, isGoogleCloudForm, isGoogleVendor, isImportVersion, isRecord, keepsBlockProfiles, loadModels, metricTableEntities, modelAiContexts, NO_SPACE, noSqlReason, oldSourceForm, parseSource, rootModelVersion, SemanticModelError, TABLE_FORMS, THIRD_PARTY_SOURCE, writtenVersion} from './loader';
+import {article, bareNameParts, bareNameSegments, blockDataError, ConstructPlacement, dialectLookupKey, dottedPartProblem, entitiesWord, entityWord, extensionsKey, fillForm, FLAVOR_PLACEMENT, flavorOf, FormatVersion, fromDocument, GOOGLE_VENDOR, googleVersionOf, hasGoogleBlock, hasUnquotedWhitespace, isAcceptedSource, isGoogleCloudForm, isGoogleVendor, isImportVersion, isRecord, keepsBlockProfiles, loadModels, metricTableEntities, modelAiContexts, NO_SPACE, noSqlReason, oldSourceForm, parseSource, rootModelVersion, SemanticModelError, TABLE_FORMS, THIRD_PARTY_SOURCE, writtenVersion} from './loader';
 import {lowerAscii, MAX_ENTRY_DESCRIPTION, NameKind, nameProblem} from './names';
 import {SerializedFile} from './osi_converter';
 import {sentence} from './parameters';
@@ -419,14 +419,13 @@ function asRecords(v: unknown): Record<string, any>[] {
 }
 
 /**
- * Returns true if any node in `doc` carries a `GOOGLE` `custom_extensions`
- * block.
+ * Returns true if any node in `doc` carries a `GOOGLE` extension block.
  */
 function documentHasGoogleBlock(doc: Record<string, any>): boolean {
-  const models = isRecord(doc) && typeof doc.version === 'string' &&
-          isOssie03Version(doc.version) ?
-      [doc] :
-      asRecords(doc.semantic_model);
+  const ossie03 = isRecord(doc) && typeof doc.version === 'string' &&
+      isOssie03Version(doc.version);
+  const models = ossie03 ? [doc] : asRecords(doc.semantic_model);
+  const key = extensionsKey(doc.version);
   for (const m of models) {
     const nodes = [
       m,
@@ -437,7 +436,7 @@ function documentHasGoogleBlock(doc: Record<string, any>): boolean {
       ...asRecords(m.datasets).flatMap(ds => asRecords(ds.fields)),
       ...asRecords(m.entities).flatMap(ds => asRecords(ds.fields)),
     ];
-    if (nodes.some(n => hasGoogleBlock(asRecords(n.custom_extensions)))) {
+    if (nodes.some(n => hasGoogleBlock(asRecords(n[key])))) {
       return true;
     }
   }
@@ -1185,7 +1184,9 @@ function convertRootModel(
   // Each moved metric is anchored on its dataset, after its extension blocks
   // are converted.
   for (const {metric, dataset} of moved) {
-    if (!unanchored.has(metric)) putGoogleBlock(metric, {entity: dataset});
+    if (!unanchored.has(metric)) {
+      putGoogleBlock(metric, {entity: dataset}, doc.inputVersion);
+    }
   }
 
   convertTextNames(doc, moved);
@@ -1246,6 +1247,40 @@ function adaptAiContext(ai: Record<string, unknown>): void {
     delete ai[k];
   }
   ai.custom = custom;
+}
+
+/**
+ * The load's error for `raw`, the text of a 0.3.0 file, when the data of one
+ * of its extension blocks is refused (see blockDataError). Import checks
+ * block data in the file as written, since its rewrite of a JSON or
+ * flow-mapping file writes each number as its double. The error is the
+ * load's for `raw`, so import refuses the file as push refuses it, with
+ * push's message. Undefined when every block's data is accepted.
+ */
+function rawBlockDataError(raw: string): string|undefined {
+  const document = yaml.parseDocument(raw, YAML_OPTIONS);
+  let value: unknown;
+  try {
+    value = documentValue(raw, document);
+  } catch {
+    return rawLoadError(raw);
+  }
+  const version = isRecord(value) ? value.version : undefined;
+  const problem = typeof version === 'string' && isOssie03Version(version) ?
+      blockDataError(value, entityWord(version as FormatVersion), document) :
+      undefined;
+  return problem === undefined ? undefined : rawLoadError(raw) ?? problem;
+}
+
+// The load's error for `raw`, or undefined when it loads.
+function rawLoadError(raw: string): string|undefined {
+  try {
+    loadModels(raw, {bindingOptional: true, warnUnacceptedSource: true});
+    return undefined;
+  } catch (err) {
+    if (!(err instanceof SemanticModelError)) throw err;
+    return err.message;
+  }
 }
 
 /**
@@ -1360,6 +1395,11 @@ function parseImportDocument(
       return `kcmd import does not support '--transpile' for '${
           parsedDoc.version}' files yet.`;
     }
+    // Block data is checked in the file as written, since its rewrite as
+    // block YAML writes each number as its double. So import refuses what
+    // push refuses, and writes nothing.
+    const blockError = rawBlockDataError(rawYaml);
+    if (blockError !== undefined) return blockError;
   }
   // Import names the file it writes after the model.
   const modelName = (is03 ? parsedDoc : parsedDoc.semantic_model[0]).name;
@@ -1412,7 +1452,8 @@ function parseImportDocument(
   // `GOOGLE` block, or a Google-flavor model converting to vanilla.
   const strict = !!opts.strict;
   if (!strict && documentHasGoogleBlock(parsedDoc as Record<string, any>)) {
-    return `Document contains a '${GOOGLE_VENDOR}' custom_extensions block ` +
+    return `Document contains a '${GOOGLE_VENDOR}' ${
+        extensionsKey((parsedDoc as Record<string, any>).version)} block ` +
         `(written for kcmd); use '--input first-party' to convert a ` +
         `first-party model.`;
   }
@@ -1491,14 +1532,23 @@ function parseProfileName(fileName: string): string {
 }
 
 /**
- * Extracts and parses all valid JSON object payloads from `GOOGLE`
- * `custom_extensions` blocks on `exts`, leaving malformed JSON to be reported
- * by `fromDocument`.
+ * Returns the data of each `GOOGLE` block among `exts`, the extension blocks
+ * of an object in a model of `version` (see extensionsKey), in the form that
+ * version takes: a mapping in a 0.3.0 model, and the parsed JSON object from
+ * string data in a 0.2.0.dev0 model. Data of any other form, malformed JSON
+ * included, is left for `fromDocument` to report.
  */
-function parseGoogleBlocks(exts: unknown): Array<Record<string, unknown>> {
+function parseGoogleBlocks(
+    exts: unknown, version: FormatVersion): Array<Record<string, unknown>> {
   const blocks: Array<Record<string, unknown>> = [];
+  const mapping = isOssie03Version(version);
   for (const b of asRecords(exts)) {
-    if (!isGoogleVendor(b.vendor_name) || typeof b.data !== 'string') continue;
+    if (!isGoogleVendor(b.vendor_name)) continue;
+    if (mapping) {
+      if (isRecord(b.data)) blocks.push(b.data);
+      continue;
+    }
+    if (typeof b.data !== 'string') continue;
     try {
       const parsed: unknown = JSON.parse(b.data);
       if (isRecord(parsed)) blocks.push(parsed);
@@ -1560,7 +1610,8 @@ function validateInputDocument(doc: ImportDocument): void {
   const modelScope = typeof doc.model.name === 'string' ?
       `model '${doc.model.name}'` :
       'model';
-  const googleBlocks = parseGoogleBlocks(doc.model.custom_extensions);
+  const googleBlocks = parseGoogleBlocks(
+      doc.model[extensionsKey(doc.inputVersion)], doc.inputVersion);
   validateObjectNames(doc, googleBlocks, modelScope);
 }
 
@@ -1914,8 +1965,12 @@ function relabelVendorDialects(
 function metricEntities(
     mt: Record<string, any>, doc: ImportDocument): Array<Record<string, any>> {
   const anchor =
-      [mt.entity, ...parseGoogleBlocks(mt.custom_extensions).map(b => b.entity)]
-          .find((a): a is string => typeof a === 'string');
+      [
+        mt.entity,
+        ...parseGoogleBlocks(
+               mt[extensionsKey(doc.inputVersion)], doc.inputVersion)
+            .map(b => b.entity),
+      ].find((a): a is string => typeof a === 'string');
   const rawDialects = isOssie03Version(doc.inputVersion) ?
       mt.expression?.nonportable_dialects :
       mt.expression?.dialects;
@@ -1956,9 +2011,9 @@ function unanchoredMetricProblem(
     impliedDialect?: string|null, translatesLater = false,
     version?: FormatVersion): string|undefined {
   // 1. Skip metrics that already declare an `entity` anchor natively or inside
-  // a `GOOGLE` `custom_extensions` block.
+  // a `GOOGLE` extension block.
   if (mt.entity !== undefined ||
-      hasGoogleBlock(asRecords(mt.custom_extensions))) {
+      hasGoogleBlock(asRecords(mt[extensionsKey(version)]))) {
     return undefined;
   }
 
@@ -2228,9 +2283,9 @@ function keepsMetric(
   if (problem) {
     const vanilla = flavorOf(version) === 'ossie';
     const anchor = vanilla ?
-        `'entity' in a ${GOOGLE_VENDOR} custom_extensions block on the ` +
-            `metric (or use version '${googleVersionOf(version)}' and set ` +
-            `'entity' on the metric)` :
+        `'entity' in a ${GOOGLE_VENDOR} ${extensionsKey(version)} block on ` +
+            `the metric (or use version '${googleVersionOf(version)}' and ` +
+            `set 'entity' on the metric)` :
         `'entity' on the metric`;
     const how =
         vanilla ? `with ${anchor}` : `with an 'entity' anchor`;
@@ -2379,7 +2434,9 @@ async function repairDocument(
   for (const r of doc.relationships) {
     const rLabel = `relationship '${r.name}'`;
     truncateDescription(r, rLabel, doc);
-    for (const b of parseGoogleBlocks(r.custom_extensions)) {
+    const blocks =
+        parseGoogleBlocks(r[extensionsKey(doc.inputVersion)], doc.inputVersion);
+    for (const b of blocks) {
       truncateDescription(b, rLabel, doc);
     }
   }
@@ -2421,12 +2478,13 @@ function adaptToGoogleVersion(doc: ImportDocument): void {
 }
 
 /**
- * Adapts `doc` to the vanilla (`0.2.0.dev0`) version: converts a Google file's
- * version, entity list and custom `ai_context` members, wraps short-form
- * string expressions into a single-entry `ANSI_SQL` dialect list, and moves
- * plain relationship `description`s into a `GOOGLE` `custom_extensions` block.
- * The vanilla flavor rejects the last two forms, so in a vanilla file each of
- * those changes is a repair and goes through `doc.repair`.
+ * Adapts `doc` to the vanilla (`0.2.0.dev0` or `0.3.0.dev0`) version: converts
+ * a Google file's version, entity list and custom `ai_context` members, wraps
+ * short-form string expressions into a single-entry `ANSI_SQL` dialect list
+ * (0.2.0.dev0 only), and moves plain relationship `description`s into a
+ * `GOOGLE` extension block. The vanilla flavor rejects the last two forms, so
+ * in a vanilla file each of those changes is a repair and goes through
+ * `doc.repair`.
  */
 function adaptToOssieVersion(doc: ImportDocument): void {
   // 0. A Google file takes the vanilla version and entity list, and each
@@ -2479,23 +2537,23 @@ function adaptToOssieVersion(doc: ImportDocument): void {
   for (const mt of doc.metrics) wrapShortForm(mt, `metric '${mt.name}'`);
 
   // 2. Relocate any top-level `description` on a relationship into a `GOOGLE`
-  // `custom_extensions` block. The vanilla `0.2.0.dev0` schema does not allow
-  // `description` directly on a relationship, but `kcmd` reads and preserves
-  // relationship descriptions from a `{vendor_name: 'GOOGLE', data: ...}`
-  // extension entry (`FLAVOR_PLACEMENT.ossie.relationship`).
+  // extension block. The vanilla schema does not allow `description` directly
+  // on a relationship, but `kcmd` reads and preserves relationship
+  // descriptions from a `{vendor_name: 'GOOGLE', data: ...}` extension entry
+  // (`FLAVOR_PLACEMENT.ossie.relationship`).
   // A conversion from Google has moved them already (`moveConstructs`).
   for (const r of doc.relationships) {
     if (typeof r.description !== 'string') continue;
-    putGoogleBlock(r, {description: r.description});
+    putGoogleBlock(r, {description: r.description}, doc.targetVersion);
     delete r.description;
     doc.modified = true;
     // In strict mode nothing is written, so the author edits the input.
     doc.repair(
         `relationship '${r.name}': moved 'description' into a ` +
-            `${GOOGLE_VENDOR} custom_extensions block for ` +
+            `${GOOGLE_VENDOR} ${extensionsKey(doc.targetVersion)} block for ` +
             `'${doc.targetVersion}'.`,
         `relationship '${r.name}': move 'description' into a ` +
-            `${GOOGLE_VENDOR} custom_extensions block for ` +
+            `${GOOGLE_VENDOR} ${extensionsKey(doc.inputVersion)} block for ` +
             `'${doc.inputVersion}'.`);
   }
 }
@@ -2525,18 +2583,21 @@ function setAfter(
 }
 
 /**
- * Removes the `GOOGLE` blocks from `obj.custom_extensions`, and the list when
- * no block is left in it, and returns the values the blocks carry.
+ * Removes the `GOOGLE` blocks from `obj`'s extension block list, and the list
+ * when no block is left in it, and returns the values the blocks carry, read
+ * as a model of `version` writes them (see parseGoogleBlocks).
  */
-function takeGoogleBlocks(obj: Record<string, any>): Record<string, unknown> {
-  const values = Object.assign({}, ...parseGoogleBlocks(obj.custom_extensions));
-  if (!hasGoogleBlock(asRecords(obj.custom_extensions))) return values;
-  const kept = obj.custom_extensions.filter(
+function takeGoogleBlocks(
+    obj: Record<string, any>, version: FormatVersion): Record<string, unknown> {
+  const key = extensionsKey(version);
+  const values = Object.assign({}, ...parseGoogleBlocks(obj[key], version));
+  if (!hasGoogleBlock(asRecords(obj[key]))) return values;
+  const kept = obj[key].filter(
       (b: unknown) => !isRecord(b) || !isGoogleVendor(b.vendor_name));
   if (kept.length) {
-    obj.custom_extensions = kept;
+    obj[key] = kept;
   } else {
-    delete obj.custom_extensions;
+    delete obj[key];
   }
   return values;
 }
@@ -2548,13 +2609,18 @@ function isEmpty(value: unknown): boolean {
        Object.keys(value).length === 0);
 }
 
-/** Appends a `GOOGLE` block that carries `values` to `obj.custom_extensions`. */
+/** Appends a `GOOGLE` block that carries `values` to `obj`'s extension blocks. */
 function putGoogleBlock(
-    obj: Record<string, any>, values: Record<string, unknown>): void {
+    obj: Record<string, any>, values: Record<string, unknown>,
+    version: FormatVersion): void {
   if (Object.keys(values).length === 0) return;
-  obj.custom_extensions = [
-    ...(Array.isArray(obj.custom_extensions) ? obj.custom_extensions : []),
-    {vendor_name: GOOGLE_VENDOR, data: JSON.stringify(values)},
+  const key = extensionsKey(version);
+  obj[key] = [
+    ...(Array.isArray(obj[key]) ? obj[key] : []),
+    {
+      vendor_name: GOOGLE_VENDOR,
+      data: isOssie03Version(version) ? values : JSON.stringify(values),
+    },
   ];
 }
 
@@ -2580,7 +2646,7 @@ function moveConstructs(
         Record<string, ConstructPlacement>;
     const was = placement(doc.inputVersion);
     for (const obj of objects) {
-      const block = takeGoogleBlocks(obj);
+      const block = takeGoogleBlocks(obj, doc.inputVersion);
       const moved: Record<string, unknown> = {};
       for (const [key, place] of Object.entries(placement(doc.targetVersion))) {
         // A key the input's flavor has no place for stays as written.
@@ -2608,7 +2674,7 @@ function moveConstructs(
           moved[key] = value;
         }
       }
-      putGoogleBlock(obj, moved);
+      putGoogleBlock(obj, moved, doc.targetVersion);
     }
   }
   return files;
@@ -2629,6 +2695,11 @@ async function transpileDocument(
     inputFiles = profileFiles): Promise<SerializedFile[]> {
   let preLoaded: ReturnType<typeof fromDocument>;
   try {
+    // fromDocument needs the YAML document of a 0.3.0 model with extension
+    // blocks. Import's in-memory edits can move what its document holds, so
+    // when b/591942968 enables this path for a 0.3.0 file, it must re-parse
+    // the edited root and pass that document. Until then the internal error
+    // stops it loudly.
     preLoaded = fromDocument(doc.root, {
       bindingOptional: true,
       warnUnacceptedSource: true,
@@ -2679,7 +2750,7 @@ async function transpileDocument(
     // A profile in a GOOGLE block is JSON text, so a block whose profiles
     // gained an entry is written back as JSON in the block's own layout.
     for (const block of asRecords(doc.model.custom_extensions)) {
-      const data = parseGoogleBlocks([block])[0];
+      const data = parseGoogleBlocks([block], doc.inputVersion)[0];
       let changed = false;
       for (const p of asRecords(data?.profiles)) {
         changed = syncProfile(p, profile(p.name)) || changed;
@@ -2936,6 +3007,11 @@ function validateOssieConversion(
  */
 function loadSemanticModel(doc: ImportDocument): SemanticModel|undefined {
   try {
+    // fromDocument needs the YAML document of a 0.3.0 model with extension
+    // blocks. Import's in-memory edits can move what its document holds, so
+    // when b/591942968 enables this path for a 0.3.0 file, it must re-parse
+    // the edited root and pass that document. Until then the internal error
+    // stops it loudly.
     const loaded = fromDocument(doc.root, {
       bindingOptional: true,
       warnUnacceptedSource: true,

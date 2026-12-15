@@ -46,7 +46,7 @@
 import type {Aspect, Entry, EntryLink} from '../gcp/dataplex';
 import type {OverviewSidecar} from '../layouts/semantic-model';
 
-import {AiContext, CustomExtension, DataType, DeploymentSpec, Entity, Field, Metric, ProfileSpec, Relationship, SemanticModel} from './ir';
+import {AiContext, CustomExtension, DataType, DeploymentSpec, Entity, Field, isOssie03Version, Metric, ProfileSpec, Relationship, SemanticModel} from './ir';
 import {actionEntries} from './kc_actions';
 import {constraintEntries} from './kc_constraints';
 import {Namer, ownedEntryIdPrefixes, semanticLinkId} from './kc_ids';
@@ -127,7 +127,7 @@ export function generateCatalogResources(
     entrySource: source(model.name, model.description),
     aspects: aspectMap(names, {
       'semantic-model': modelAspectData(model),
-      ...objectAspects(model),
+      ...objectAspects(model, model.version),
     }),
   }];
 
@@ -258,7 +258,7 @@ function relationshipResources(
       entrySource: source(rel.name, rel.description),
       aspects: aspectMap(names, {
         'semantic-relationship': relationshipAspectData(model, rel),
-        ...objectAspects(rel),
+        ...objectAspects(rel, model.version),
       }),
     });
     const from = rel.source.entity;
@@ -407,11 +407,12 @@ function lacksKeys(model: SemanticModel, entity: Entity): boolean {
 // aspects, `at` is `@Schema.<field>`, and each key ends in it.
 function objectAspects(
     object: {aiContext?: AiContext; customExtensions?: CustomExtension[]},
-    at = ''): Record<string, any> {
+    version?: SemanticModel['version'], at = ''): Record<string, any> {
   const examples = object.aiContext?.examples ?? [];
   return compact({
     [`guidelines${at}`]: guidelinesAspectData(object.aiContext),
-    [`semantic-extensions${at}`]: extensionsAspectData(object.customExtensions),
+    [`semantic-extensions${at}`]:
+        extensionsAspectData(object.customExtensions, version),
     [`overview${at}`]: examples.length ?
         {examples: examples.map(content => ({content}))} :
         undefined,
@@ -432,10 +433,19 @@ function guidelinesAspectData(ai: AiContext|undefined): Record<string, any>|
 }
 
 // semantic-extensions: every extension block from a vendor other than GOOGLE,
-// as written and in order. Undefined when there is none.
-function extensionsAspectData(extensions: CustomExtension[]|undefined):
-    Record<string, any>|undefined {
-  const blocks = (extensions ?? []).filter(x => x.vendorName !== 'GOOGLE');
+// one record per block, in order. Undefined when there is none. A 0.2.0.dev0
+// model keeps each block as written. A 0.3.0 model writes each block's data,
+// a mapping, as JSON.stringify's text, as a 0.2.0.dev0 block's data is text:
+// keys that look like array indexes first, then the others in the mapping's
+// order (see ir.ts). Pull reads it back (see storedBlocks).
+function extensionsAspectData(
+    extensions: CustomExtension[]|undefined,
+    version?: SemanticModel['version']): Record<string, any>|undefined {
+  const blocks = (extensions ?? [])
+                     .filter(x => x.vendorName !== 'GOOGLE')
+                     .map(x => isOssie03Version(version) ?
+                              {...x, data: JSON.stringify(x.data)} :
+                              x);
   return blocks.length ? {customExtensions: blocks} : undefined;
 }
 
@@ -466,9 +476,10 @@ function entityAspects(
   return compact({
     'semantic-entity': entityAspectData(model, entity),
     'schema': schemaAspectData(fields),
-    ...objectAspects(entity),
+    ...objectAspects(entity, model.version),
     ...Object.assign(
-        {}, ...fields.map(f => objectAspects(f, `@Schema.${f.name}`))),
+        {}, ...fields.map(
+                f => objectAspects(f, model.version, `@Schema.${f.name}`))),
     'sql-expressions': fieldExpressionsData(model, entity),
   });
 }
@@ -562,7 +573,7 @@ function metricAspects(
   const expressions = expressionRecords(metric);
   return compact({
     'semantic-metric': metricAspectData(model, metric),
-    ...objectAspects(metric),
+    ...objectAspects(metric, model.version),
     'sql-expressions': expressions.length ? {expressions} : undefined,
   });
 }

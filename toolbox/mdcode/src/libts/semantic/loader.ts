@@ -12,6 +12,7 @@
 import * as yaml from 'yaml';
 import * as z from 'zod';
 
+import {blockDataProblem, described, keyText, problemText} from './block_data';
 import {deploymentTargetKey} from './deployment_target';
 import {Action, ActionParameter, AffectedConcept, AiContext, ALLOWED_DIALECTS, ALLOWED_DIALECTS_0_3, CONCEPT_OPERATIONS, Constraint, CONSTRAINT_SEVERITIES, CustomExtension, DATA_TYPES, DataType, DialectExpression, Entity, Executor, Field, Flavor, isFieldBound, isOssie03Version, Metric, normalizeDataType, OSSIE_0_3_VERSION, ossie03Enabled, OSSIE_SQL, ProfileSpec, Relationship, SemanticModel, SqlDialect, VIOLATION_EFFECTS,} from './ir';
 import {lowerAscii, NameKind, nameProblem, QuotedMatch} from './names';
@@ -146,7 +147,7 @@ export function withoutImportAdvice(error: string): string {
 // a GOOGLE block on the model, or under `deployments:` after a switch to the
 // Google flavor.
 function deploymentsVersionHint(version: FormatVersion): string {
-  return `list 'deployments' in a GOOGLE custom_extensions block on the ` +
+  return `list 'deployments' in a ${googleBlockName(version)} on the ` +
       `model, or set version: '${googleVersionOf(version)}' and use ` +
       `'deployments:'`;
 }
@@ -163,6 +164,24 @@ const OSSIE_0_3_VERSIONS: readonly FormatVersion[] =
     [OSSIE_0_3_VERSION, `${OSSIE_0_3_VERSION}/google`];
 
 export {ossie03Enabled};
+
+// The key that lists an object's extension blocks in a model of `version`:
+// `nonportable_extensions` in a 0.3.0 model, whose blocks write `data` as a
+// mapping, and `custom_extensions` in a 0.2.0.dev0 model, whose blocks write
+// `data` as JSON text. A model with no version takes the key of the version
+// kcmd writes.
+export function extensionsKey(version?: FormatVersion):
+    'nonportable_extensions'|'custom_extensions' {
+  return isOssie03Version(version ?? writtenVersion('google')) ?
+      'nonportable_extensions' :
+      'custom_extensions';
+}
+
+// What a message calls a GOOGLE block in a model of `version`, such as "GOOGLE
+// nonportable_extensions block".
+function googleBlockName(version: FormatVersion): string {
+  return `${GOOGLE_VENDOR} ${extensionsKey(version)} block`;
+}
 
 // The vanilla and the Google-flavor version that kcmd reads and writes in the
 // current state of the 0.3 flag, in that order.
@@ -252,7 +271,7 @@ export function article(noun: string): 'a'|'an' {
  * The location of an IR construct in documents of a given flavor:
  * - `'native'`: a direct key on the YAML object (`deployments:`, `extends:`)
  * - `'file'`: a `<model>.profile.<name>.yaml` sidecar file (`profiles`)
- * - `'block'`: a `GOOGLE` `custom_extensions` block on the owning YAML object
+ * - `'block'`: a `GOOGLE` extension block on the owning YAML object
  * - `'none'`: unsupported in this flavor (rejected on load, warned and omitted
  *   on write)
  */
@@ -738,6 +757,56 @@ const customExtensionSchema = z.object({
   data: z.string(),
 }).strict();
 
+// An extension block of a 0.3.0 model, listed under `nonportable_extensions`,
+// with a `vendor_name` that is not empty, as Apache Ossie's schema requires.
+// Its `data` is checked after the schema runs and before the conversion (see
+// blockDataError), which refuses data that is not a JSON mapping, so the
+// schema takes it as it is.
+const nonportableExtensionSchema =
+    z.object({
+       vendor_name: z.string().min(1),
+       data: z.unknown().optional(),
+     }).strict();
+
+// The `nonportable_extensions` of an object of a 0.3.0 model.
+const nonportableExtensionsSchema = z.array(nonportableExtensionSchema);
+
+// The `custom_extensions` key of an object of a 0.3.0 model, accepted only to
+// refuse it with its own message.
+const renamedExtensionsKey =
+    unlisted(z.unknown()
+                 .superRefine((_, ctx) => ctx.addIssue({
+                                code: 'custom',
+                                message: `'custom_extensions' is named ` +
+                                    `'nonportable_extensions' in a 0.3.0 ` +
+                                    `model; rename it, and write the data ` +
+                                    `of each block as a mapping.`,
+                              }))
+                 .optional());
+
+// The key an object of a model of `version` lists its extension blocks under
+// (see extensionsKey). Both flavors take it at the five levels the format
+// defines it on: model, dataset, field, relationship and metric. Flavor rules
+// check which vendor blocks are legal where. Actions and constraints have no
+// extension block encoding and do not take it. A 0.3.0 model refuses
+// `custom_extensions`.
+function extensionsKeysOf(version: FormatVersion) {
+  return isOssie03Version(version) ?
+      {
+        nonportable_extensions: nonportableExtensionsSchema.optional(),
+        custom_extensions: renamedExtensionsKey,
+      } :
+      {custom_extensions: z.array(customExtensionSchema).optional()};
+}
+
+// The extension keys of the superset shapes below, for TYPE inference only:
+// a 0.2.0.dev0 model lists its blocks under `custom_extensions` and a 0.3.0
+// model under `nonportable_extensions` (see extensionsKey).
+const extensionsSuperset = {
+  custom_extensions: z.custom<CustomExtensionDoc[]>().optional(),
+  nonportable_extensions: z.custom<CustomExtensionDoc[]>().optional(),
+};
+
 // A field's dimension metadata; only the time flag is read today.
 const dimensionSchema = z.object({
   is_time: z.boolean().optional(),
@@ -762,7 +831,7 @@ const fieldBase = z.object({
   label: z.string().optional(),
   dimension: dimensionSchema.optional(),
   ai_context: aiContextSchema.optional(),
-  custom_extensions: z.array(customExtensionSchema).optional(),
+  ...extensionsSuperset,
 });
 
 
@@ -788,7 +857,7 @@ const datasetBase = z.object({
   description: z.string().optional(),
   ai_context: aiContextSchema.optional(),
   fields: z.array(fieldBase).optional(),
-  custom_extensions: z.array(customExtensionSchema).optional(),
+  ...extensionsSuperset,
 });
 
 const relationshipSchema = z.object({
@@ -808,8 +877,7 @@ const relationshipSchema = z.object({
                               to_columns: z.array(z.string()).min(1).optional(),
                               description: z.string().optional(),
                               ai_context: aiContextSchema.optional(),
-                              custom_extensions:
-                                  z.array(customExtensionSchema).optional(),
+                              ...extensionsSuperset,
                             }).superRefine((r, ctx) => {
   if ((r.from_columns === undefined) !== (r.to_columns === undefined)) {
     ctx.addIssue({
@@ -830,7 +898,7 @@ const metricSchema = z.object({
   datatype: z.string().optional(),
   description: z.string().optional(),
   ai_context: aiContextSchema.optional(),
-  custom_extensions: z.array(customExtensionSchema).optional(),
+  ...extensionsSuperset,
 });
 
 // An action executor: exactly one kind. The open format expresses it as an
@@ -996,7 +1064,7 @@ const modelBase = z.object({
   name: z.string(),
   description: z.string().optional(),
   ai_context: aiContextSchema.optional(),
-  custom_extensions: z.array(customExtensionSchema).optional(),
+  ...extensionsSuperset,
   datasets: z.array(datasetBase).min(1),
   relationships: z.array(relationshipSchema).optional(),
   metrics: z.array(metricSchema).optional(),
@@ -1007,13 +1075,6 @@ const modelBase = z.object({
   constraints: z.array(constraintSchema).optional(),
 });
 
-
-// The vendor-scoped `custom_extensions` field, accepted in BOTH flavors at the
-// five levels the format defines it on: model, dataset, field, relationship and
-// metric. Which vendor blocks are legal where is a flavor rule, checked
-// separately. Actions and constraints are extended-profile constructs with no
-// `custom_extensions` encoding, so they do not take it.
-const customExtensionsKey = {custom_extensions: z.array(customExtensionSchema).optional()};
 
 // Builds the document schema for one (bindingOptional, version) combination.
 // Every object is `.strict()`, so an unknown key is a hard error rather than
@@ -1036,6 +1097,7 @@ function buildDocumentSchema(bindingOptional: boolean, version: FormatVersion) {
   const extended = flavorOf(version) === 'google';
   const ossie03 = isOssie03Version(version);
   const placement = FLAVOR_PLACEMENT[flavorOf(version)];
+  const extensions = extensionsKeysOf(version);
   // The five data levels take this flavor's ai_context; actions and
   // constraints are Google-only and keep the Google form.
   const aiContext = aiContextSchemaFor(extended);
@@ -1051,7 +1113,7 @@ function buildDocumentSchema(bindingOptional: boolean, version: FormatVersion) {
          label: z.string().optional(),
          dimension: dimensionSchema.optional(),
          ai_context: aiContext.optional(),
-         ...customExtensionsKey,
+         ...extensions,
        }).strict();
 
   const dataset =
@@ -1066,7 +1128,7 @@ function buildDocumentSchema(bindingOptional: boolean, version: FormatVersion) {
          description: z.string().optional(),
          ai_context: aiContext.optional(),
          fields: z.array(field).optional(),
-         ...customExtensionsKey,
+         ...extensions,
          // Inheritance (`extends`, `abstract`) is a native extension in the
          // extended profile only. Vanilla still declares both keys so the
          // refinement below can reject each with a message that names the
@@ -1087,7 +1149,7 @@ function buildDocumentSchema(bindingOptional: boolean, version: FormatVersion) {
                 path: ['extends'],
                 message: `dataset '${ds.name}': 'extends' is a ` +
                     `'${googleVersionOf(version)}' extension. Set 'extends' ` +
-                    `in a ${GOOGLE_VENDOR} custom_extensions block on the ` +
+                    `in a ${googleBlockName(version)} on the ` +
                     `dataset, or set the document version to ` +
                     `'${googleVersionOf(version)}'.`,
               });
@@ -1195,7 +1257,7 @@ function buildDocumentSchema(bindingOptional: boolean, version: FormatVersion) {
              z.string().optional() :
              unlisted(z.unknown().optional()),
          ai_context: aiContext.optional(),
-         ...customExtensionsKey,
+         ...extensions,
        })
           .strict()
           .superRefine((r, ctx) => {
@@ -1216,7 +1278,7 @@ function buildDocumentSchema(bindingOptional: boolean, version: FormatVersion) {
          datatype: z.string().optional(),
          description: z.string().optional(),
          ai_context: aiContext.optional(),
-         ...customExtensionsKey,
+         ...extensions,
          // An authored anchor is a native extension: extended profile only.
          // Vanilla still declares the key so the refinement below can reject it
          // with a message that names the fix, not a bare "unrecognized key".
@@ -1265,7 +1327,7 @@ function buildDocumentSchema(bindingOptional: boolean, version: FormatVersion) {
                   `'${googleVersionOf(version)}' extension. A '${version}' ` +
                   `metric takes its dataset from the fields it reads, as in ` +
                   `'COUNT(orders.id)'. To anchor it explicitly, set 'entity' ` +
-                  `in a ${GOOGLE_VENDOR} custom_extensions block on the ` +
+                  `in a ${googleBlockName(version)} on the ` +
                   `metric, or set the document version to ` +
                   `'${googleVersionOf(version)}'.`,
             });
@@ -1327,7 +1389,7 @@ function buildDocumentSchema(bindingOptional: boolean, version: FormatVersion) {
     datasets: z.array(dataset).min(1),
     relationships: z.array(relationship).optional(),
     metrics: z.array(metric).optional(),
-    ...customExtensionsKey,
+    ...extensions,
     // Native extension keys: extended profile only. `actions`
     // and `constraints` are among them because vanilla Ossie has
     // neither construct and no `custom_extensions` encoding for
@@ -1390,7 +1452,9 @@ type ConstraintDoc = z.infer<typeof constraintSchema>;
 type ParameterDoc = z.infer<typeof parameterSchema>;
 type AffectedConceptDoc = z.infer<typeof affectedConceptSchema>;
 type ExecutorDoc = z.infer<typeof executorSchema>;
-type CustomExtensionDoc = z.infer<typeof customExtensionSchema>;
+// An extension block as the convert functions see it: `data` is JSON text in a
+// 0.2.0.dev0 model and a mapping in a 0.3.0 model.
+type CustomExtensionDoc = {vendor_name: string; data: CustomExtension['data']};
 // The whole document, as the convert functions see it: `version` plus the
 // superset model shape (every version's keys, each optional -- modelBase is the
 // superset). Each of the four strict schemas validates to a subset of this, so
@@ -1429,9 +1493,11 @@ function aiContextOrUndefined(ai: AiContextDoc|undefined): AiContext|undefined {
       undefined;
 }
 
-// Preserves vendor `custom_extensions` verbatim on the IR (`vendor_name` ->
-// `vendorName`; `data` kept as the opaque, vendor-serialized string) so nothing
-// is lost and a 1P round-trip stays lossless.
+// Keeps vendor extension blocks on the IR (`vendor_name` -> `vendorName`;
+// `data` a vendor-serialized string in a 0.2.0.dev0 model, or in a 0.3.0
+// model the JSON mapping blockDataError checks). A 0.2.0 round trip keeps the
+// text; a 0.3.0 round trip keeps every value, with index-like keys first and
+// -0 read back as 0 (see ir.ts).
 function toCustomExtensions(exts: CustomExtensionDoc[]|undefined):
     CustomExtension[]|undefined {
   if (!exts || !exts.length) return undefined;
@@ -1524,24 +1590,21 @@ function normalizeModelSugars(m: any, version: FormatVersion): void {
   }
 
   // In the Google flavor, binding profiles live in sidecar files
-  // (`<model>.profile.<name>.yaml`); in vanilla they live in a GOOGLE
-  // custom_extensions block on the model. Neither flavor takes a native
-  // `profiles:` key on the model.
+  // (`<model>.profile.<name>.yaml`); in vanilla they live in a GOOGLE block on
+  // the model. Neither flavor takes a native `profiles:` key on the model.
   if (m.profiles !== undefined) {
-    const modelFile = typeof m.name === 'string' ? m.name : '<model>';
     if (placement.model.profiles === 'file') {
       throw new SemanticModelError(
           `Semantic model load error: ${label}: inline 'profiles' are not ` +
-          `supported in a '${version}' document; write each binding ` +
-          `profile in its own sidecar file ` +
-          `'${modelFile}.profile.<name>.yaml'.`);
+          `supported in a '${version}' document; ` +
+          `${profileFileAdvice(m.name)}.`);
     }
     throw new SemanticModelError(
         `Semantic model load error: ${label}: 'profiles' is not in the ` +
         `open format ('${version}'); list 'profiles' in a ` +
-        `${GOOGLE_VENDOR} custom_extensions block on the model, or set ` +
-        `version: '${googleVersionOf(version)}' and write each binding ` +
-        `profile in its own sidecar file '${modelFile}.profile.<name>.yaml'.`);
+        `${googleBlockName(version)} on the model, or set ` +
+        `version: '${googleVersionOf(version)}' and ` +
+        `${profileFileAdvice(m.name)}.`);
   }
 
   // `entities` is a native alias for `datasets`, accepted only under the
@@ -1564,7 +1627,15 @@ function normalizeModelSugars(m: any, version: FormatVersion): void {
   }
 }
 
-// The levels a `custom_extensions` block may sit on.
+// The advice for the binding profiles of the model named `name` in the Google
+// flavor, which keeps each in its own `<model>.profile.<name>.yaml` file.
+function profileFileAdvice(name: unknown): string {
+  const modelFile = typeof name === 'string' ? name : '<model>';
+  return `write each binding profile in its own sidecar file ` +
+      `'${modelFile}.profile.<name>.yaml'`;
+}
+
+// The levels an extension block may sit on.
 type ExtensionLevel = 'model'|'dataset'|'field'|'relationship'|'metric';
 
 // True when `vendorName` names the GOOGLE vendor, in any letter case.
@@ -1579,33 +1650,128 @@ export function hasGoogleBlock(
   return !!exts?.some(e => isGoogleVendor(e.vendor_name));
 }
 
-// Rejects a GOOGLE `custom_extensions` block where the flavor gives it no
-// meaning. In the Google flavor that is everywhere: each thing a GOOGLE block
-// would carry is a native key there. In vanilla it is only a field, the one
-// level the format defines no GOOGLE payload for. Third-party blocks are
-// accepted at every level in both flavors.
+// The keys of the object a GOOGLE block sits on that carriesNativeKeysOnly
+// and googleBlockAdvice read.
+interface BlockOwnerDoc {
+  name?: unknown;
+  source?: unknown;
+  primary_key?: unknown;
+  unique_keys?: unknown;
+  fields?: unknown;
+}
+
+// Whether the dataset document `ds` names part of a table: a `source`, a
+// `primary_key` or `unique_keys`, or a field with an `expression`. An abstract
+// entity has no table, so it can have none of them: the load refuses a
+// `source` on one, and validate.ts inheritanceRuleErrors refuses the others.
+// Once the 0.3.0 schema has checked `ds`, a key list it names is not empty and
+// a field with an `expression` is bound, so this reads what those rules read.
+function namesTablePart(ds: BlockOwnerDoc): boolean {
+  return ds.source !== undefined || ds.primary_key !== undefined ||
+      ds.unique_keys !== undefined ||
+      (Array.isArray(ds.fields) &&
+       ds.fields.some(f => isRecord(f) && f.expression !== undefined));
+}
+
+// Whether a Google-flavor file can write all that `data`, the data of one
+// GOOGLE block on `owner` at `level`, carries as native keys there: `data` is
+// a mapping with at least one key, and the Google flavor writes each of its
+// keys natively at that level (see FLAVOR_PLACEMENT), such as `deployments`,
+// `actions` and `constraints` on a model and `extends` and `abstract` on an
+// entity. It cannot write `abstract: true` on an entity that names part of a
+// table (see namesTablePart). Only `owner` is read: a relationship or metric
+// on the entity, or a profile file that binds it, is refused later, in a
+// message that names the entity.
+function carriesNativeKeysOnly(
+    data: unknown, level: BlockLevel, owner: BlockOwnerDoc): boolean {
+  if (!isRecord(data)) return false;
+  const google =
+      FLAVOR_PLACEMENT.google[level] as Record<string, ConstructPlacement>;
+  const keys = Object.keys(data);
+  return keys.length > 0 &&
+      keys.every(k => Object.hasOwn(google, k) && google[k] === 'native') &&
+      !(data.abstract === true && namesTablePart(owner));
+}
+
+// The advice for a GOOGLE block the Google flavor refuses, when it can write
+// all the block carries as native keys.
+const WRITE_NATIVE_KEYS = 'Everything it would carry is a native key in ' +
+    'this flavor; write it as one.';
+
+// The advice for a GOOGLE block with data `data` on `owner` at `level` that a
+// 0.3.0 Google-flavor document refuses, following the words that refuse it.
+// The block's keys fall in three sets: the keys the Google flavor writes
+// natively at that level (carriesNativeKeysOnly; `abstract: true` counts only
+// on an entity that names no part of a table), a model's `profiles`, which
+// go in profile files, and every other key, which has no place. A block of
+// native keys only is told to write them natively. One that holds
+// `profiles` is told first to write each binding profile in its own profile
+// file (see profileFileAdvice), so its bindings are kept. Then the block is
+// told to go when it holds no native key, and otherwise to lose only its
+// `profiles` and the keys with no place, which it names, so the next load
+// tells it to write the rest natively and no native key is lost.
+function googleBlockAdvice(
+    data: unknown, level: BlockLevel, owner: BlockOwnerDoc): string {
+  // The advice says where each key goes. A value the native key refuses is
+  // reported by the next load, as the block's own check would report it.
+  if (carriesNativeKeysOnly(data, level, owner)) {
+    return `. ${WRITE_NATIVE_KEYS}`;
+  }
+  if (!isRecord(data)) return '; remove it.';
+  const keys = Object.keys(data);
+  const native = keys.filter(k => carriesNativeKeysOnly({[k]: data[k]}, level, owner));
+  const profiles = level === 'model' && keys.includes('profiles');
+  const goes = keys.filter(k => !native.includes(k));
+  const lead = profiles ? `; ${profileFileAdvice(owner.name)}, and` : ';';
+  // A key is named by keyText, so each block's line stays one line.
+  return native.length === 0 ?
+      `${lead} remove it.` :
+      `${lead} remove ${listed(goes.map(keyText))} from it.`;
+}
+
+// Rejects a GOOGLE extension block where the flavor gives it no meaning. In
+// the Google flavor that is everywhere: each thing a vanilla GOOGLE block
+// carries is a native key there or goes in a profile file. In vanilla it is
+// only a field, the one level the format defines no GOOGLE payload for.
+// Third-party blocks are accepted at every level in both flavors. A 0.3.0
+// Google-flavor model, whose block data is a mapping, gets one line for each
+// GOOGLE block on the object, with googleBlockAdvice's advice for `owner`, the
+// object. With more than one such block, each line names the block's entry.
 function rejectGoogleBlock(
     exts: CustomExtensionDoc[]|undefined, version: FormatVersion,
-    level: ExtensionLevel, ctx: string): void {
+    level: ExtensionLevel, ctx: string, owner: BlockOwnerDoc = {}): void {
   if (!hasGoogleBlock(exts)) return;
   const google = flavorOf(version) === 'google';
+  const key = extensionsKey(version);
   if (google && level === 'field') {
     throw new SemanticModelError(
         `Semantic model load error: ${ctx}: a '${GOOGLE_VENDOR}' ` +
-        `custom_extensions block is not accepted on a field; the format ` +
+        `${key} block is not accepted on a field; the format ` +
         `defines no field-level ${GOOGLE_VENDOR} extension.`);
+  }
+  if (google && isOssie03Version(version)) {
+    const blocks = exts!.map((e, at) => ({e, at}))
+                       .filter(({e}) => isGoogleVendor(e.vendor_name));
+    const lines = blocks.map(({e, at}) => {
+      const block = blocks.length === 1 ?
+          `a '${GOOGLE_VENDOR}' ${key} block` :
+          `the '${GOOGLE_VENDOR}' block at entry ${at + 1} of '${key}'`;
+      return `${ctx}: ${block} is not accepted in a '${version}' document` +
+          googleBlockAdvice(e.data, level as BlockLevel, owner);
+    });
+    throw new SemanticModelError(
+        `Semantic model load error: ${lines.join('\n')}`);
   }
   if (google) {
     throw new SemanticModelError(
         `Semantic model load error: ${ctx}: a '${GOOGLE_VENDOR}' ` +
-        `custom_extensions block is not accepted in a '${version}' ` +
-        `document. Everything it would carry is a native key in this ` +
-        `flavor; write it as one.`);
+        `${key} block is not accepted in a '${version}' document. ` +
+        WRITE_NATIVE_KEYS);
   }
   if (level === 'field') {
     throw new SemanticModelError(
         `Semantic model load error: ${ctx}: a '${version}' document ` +
-        `cannot carry a '${GOOGLE_VENDOR}' custom_extensions block on a ` +
+        `cannot carry a '${GOOGLE_VENDOR}' ${key} block on a ` +
         `field; the format defines a ${GOOGLE_VENDOR} payload only on a ` +
         `model, dataset, relationship or metric.`);
   }
@@ -1632,25 +1798,28 @@ interface GoogleBlockValues {
   entity?: string;
 }
 
-// Reads the GOOGLE blocks among `exts`, the `custom_extensions` of the object
+// Reads the GOOGLE blocks among `exts`, the extension blocks of the object
 // `ctx` at `level`, and returns the values they carry and the blocks the object
 // keeps. Only a vanilla document gives a GOOGLE block meaning, and
-// rejectGoogleBlock rejects one in the Google flavor. Each key is validated as
-// the Google flavor validates its native key, apart from `profiles`, whose
-// entries are read as profile files are. A block that is read is not kept, so
-// an object keeps its third-party blocks. Throws, naming the object, on data
-// that is not a JSON object, a key one block sets twice, a key the level does
-// not take, `abstract` included, a key two blocks both set, a value the Google
-// flavor rejects, and a model's `deploymentTargets`, which `deployments`
-// replaces.
+// rejectGoogleBlock rejects one in the Google flavor. A 0.2.0.dev0 block
+// writes its data as JSON text, and a 0.3.0 block as a mapping, which YAML
+// already refuses to give a key twice. Each key is validated as the Google
+// flavor validates its native key, apart from `profiles`, whose entries are
+// read as profile files are. A block that is read is not kept, so an object
+// keeps its third-party blocks. A 0.3.0 block's data was checked after the
+// schema ran (see blockDataError), so it is JSON. Throws, naming the object,
+// on JSON text that is not a JSON object or that sets a key twice, a key the
+// level does not take, `abstract` included, a key two blocks both set, a
+// value the Google flavor rejects, and a model's `deploymentTargets`, which
+// `deployments` replaces. `owner` is the object, for rejectGoogleBlock.
 function readGoogleBlocks(
     exts: CustomExtensionDoc[]|undefined, version: FormatVersion,
-    level: BlockLevel, ctx: string):
+    level: BlockLevel, ctx: string, owner?: BlockOwnerDoc):
     {values: GoogleBlockValues; kept?: CustomExtension[]} {
-  rejectGoogleBlock(exts, version, level, ctx);
+  rejectGoogleBlock(exts, version, level, ctx, owner);
   const error = (problem: string) =>
       new SemanticModelError(`Semantic model load error: ${ctx}: ${problem}`);
-  const block = `${GOOGLE_VENDOR} custom_extensions block`;
+  const block = googleBlockName(version);
   const levelPlacement = FLAVOR_PLACEMENT[flavorOf(version)][level] as
       Record<string, ConstructPlacement>;
   const values: Record<string, unknown> = {};
@@ -1660,27 +1829,32 @@ function readGoogleBlocks(
       kept.push({vendorName: e.vendor_name, data: e.data});
       continue;
     }
-    let data: unknown;
-    try {
-      data = JSON.parse(e.data);
-    } catch {
-      // Reported below, as data that is not an object is.
+    let data: unknown = e.data;
+    if (typeof e.data === 'string') {
+      try {
+        data = JSON.parse(e.data);
+      } catch {
+        // Reported below, as data that is not an object is.
+      }
+      if (!isRecord(data)) {
+        throw error(`the 'data' of a ${block} must be a JSON object.`);
+      }
+      // JSON.parse keeps the last of a repeated key. The YAML a native key is
+      // read from rejects a repeated key, so a block does too.
+      if (setsAKeyTwice(e.data)) {
+        throw error(
+            `the 'data' of a ${block} sets a key twice; set each key once.`);
+      }
     }
-    if (!isRecord(data)) {
-      throw error(`the 'data' of a ${block} must be a JSON object.`);
-    }
-    // JSON.parse keeps the last of a repeated key. The YAML a native key is
-    // read from rejects a repeated key, so a block does too.
-    if (setsAKeyTwice(e.data)) {
-      throw error(
-          `the 'data' of a ${block} sets a key twice; set each key once.`);
-    }
-    for (const [key, value] of Object.entries(data)) {
+    for (const [key, value] of Object.entries(data as object)) {
       if (level === 'model' && key === 'deploymentTargets') {
         throw error(
             `'${key}' is no longer supported; use 'deployments' inside the ` +
-            `${block} instead, for example ` +
-            `{"deployments": [{"name": "default", "target": "<target>"}]}.`);
+            `${block} instead, for example ${
+                typeof e.data === 'string' ?
+                    `{"deployments": [{"name": "default", "target": ` +
+                        `"<target>"}]}` :
+                    `deployments: [{name: default, target: <target>}]`}.`);
       }
       if (level === 'dataset' && key === 'abstract') {
         throw error(
@@ -1692,8 +1866,11 @@ function readGoogleBlocks(
       const allowed = Object.keys(levelPlacement)
                           .filter(k => levelPlacement[k] === 'block');
       if (!allowed.includes(key)) {
+        // A 0.3.0 block's key is named by keyText, so the message stays one
+        // line. A 0.2.0.dev0 block's message is main's.
         throw error(
-            `'${key}' is not a key a ${block} takes on a ${level}; it takes ` +
+            `${isOssie03Version(version) ? keyText(key) : `'${key}'`} is not ` +
+            `a key a ${block} takes on a ${level}; it takes ` +
             `${allowed.map(k => `'${k}'`).join(' and ')}.`);
       }
       if (Object.hasOwn(values, key)) {
@@ -1727,7 +1904,7 @@ function readGoogleBlocks(
 function readBlockProfiles(
     value: unknown, error: (problem: string) => SemanticModelError,
     ctx: string, version: FormatVersion): ProfileSpec[] {
-  const block = `${GOOGLE_VENDOR} custom_extensions block`;
+  const block = googleBlockName(version);
   if (!Array.isArray(value)) {
     throw error(`'profiles' in a ${block} must be a list.`);
   }
@@ -1805,7 +1982,8 @@ function asList(v: unknown): unknown[] {
 // `json` is them as the data of a block that lists only them. 'none' when the
 // block lists no profiles. 'unread' when it has neither data nor profiles
 // beside `vendor_name`, when its data is not a JSON object, or when its
-// profiles have no JSON form, as with a recursive alias.
+// profiles have no JSON form, as with a recursive alias. Only a 0.2.0.dev0
+// model's blocks are read here (see blockProfilesOf).
 function listedProfiles(e: Record<string, unknown>): {json: string}|'none'|
     'unread' {
   if (e.data == null && e.profiles === undefined) return 'unread';
@@ -1839,12 +2017,16 @@ function listedProfiles(e: Record<string, unknown>): {json: string}|'none'|
  * A profile's field binding that is not blank needs the SQL parser, so call
  * `loadSqlEngine()` first. Without it, this throws the parser's plain Error.
  *
- * A GOOGLE block whose shape the load rejects is read too, and the load
- * reports its shape. Its profiles may be in data written as a JSON string or
- * as a YAML mapping, or listed beside `vendor_name` with no data. Throws
- * SemanticModelError on profiles a load rejects, on data that sets `profiles`
- * twice or a key twice inside them, and on data that is not a JSON object in
- * a block whose shape the load accepts.
+ * In a 0.3.0 document, a GOOGLE block's profiles are read from the value the
+ * load reads, once the load's check of the block's data passes (see
+ * blockDataError). A block whose data that check refuses gives no profiles,
+ * and the load reports it. In a 0.2.0.dev0 document, a GOOGLE block whose
+ * shape the load rejects is read too, and the load reports its shape. Its
+ * profiles may be in data written as a JSON string or as a YAML mapping, or
+ * listed beside `vendor_name` with no data. Throws SemanticModelError on
+ * profiles a load rejects. In a 0.2.0.dev0 document it also throws on data
+ * that sets `profiles` twice or a key twice inside them, and on data that is
+ * not a JSON object in a block whose shape the load accepts.
  *
  * Text that is not valid YAML is read as far as it parses. A document whose
  * root keys are all strings, and that sets `version` once, to a string that
@@ -1856,24 +2038,26 @@ function listedProfiles(e: Record<string, unknown>): {json: string}|'none'|
  * inside the value its anchor names, since any other error, such as a bad
  * indent, can move the blocks, cut them short or change the version. The
  * document sets `version` once, to one keepsBlockProfiles accepts, and (in
- * 0.2.0dev) `semantic_model` at most once. Its model sets `custom_extensions` at most
- * once, and each block that is a mapping sets `vendor_name` once, to a string.
- * A GOOGLE block sets `data` and `profiles` at most once each, and holds no
- * alias. Every key of a mapping on that path is a string, so not an alias or a
- * merge key, and no value on it is an alias. No key is set twice inside
- * `custom_extensions`. When any of these fails, when a GOOGLE block cannot be
- * read, or when a load rejects its profiles, it throws the error a load reports
- * for the text. So does a vanilla model whose text has more aliases than a load
- * expands, or a merge key whose value is not a mapping.
+ * 0.2.0dev) `semantic_model` at most once. Its model sets its extension blocks
+ * (see extensionsKey) at most once, and each block that is a mapping sets
+ * `vendor_name` once, to a string. A GOOGLE block sets `data` and `profiles`
+ * at most once each, and holds no alias. Every key of a mapping on that path
+ * is a string, so not an alias or a merge key, and no value on it is an alias.
+ * No key is set twice inside the extension blocks. When any of these fails,
+ * when a GOOGLE block cannot be read, or when a load rejects its profiles, it
+ * throws the error a load reports for the text. So does a vanilla model whose
+ * text has more aliases than a load expands, or a merge key whose value is not
+ * a mapping.
  */
 export function googleBlockProfiles(text: string): ProfileSpec[] {
+  const parsed = yaml.parseDocument(text, YAML_OPTIONS);
   let doc: unknown;
   try {
-    doc = documentValue(text);
+    doc = documentValue(text, parsed);
   } catch (err: any) {
     return googleBlockProfilesPastYamlError(text, yamlErrorMessage(err, text));
   }
-  return blockProfilesOf(doc);
+  return blockProfilesOf(doc, parsed);
 }
 
 // Whether the model in a document of version `version` keeps its profiles in
@@ -1885,38 +2069,61 @@ export function keepsBlockProfiles(version: unknown): version is FormatVersion {
 }
 
 // The profiles in the GOOGLE blocks of the model in the parsed document `doc`,
-// read as googleBlockProfiles reads text that parses. When `unreadable` is
-// set, a GOOGLE block whose profiles cannot be read throws it.
+// read as googleBlockProfiles reads text that parses. `document` is the YAML
+// document `doc` was parsed from, whose number texts the check of a 0.3.0
+// block's data reads. When `unreadable` is set, a GOOGLE block whose profiles
+// cannot be read throws it.
 function blockProfilesOf(
-    doc: unknown, unreadable?: SemanticModelError): ProfileSpec[] {
+    doc: unknown, document: yaml.Document,
+    unreadable?: SemanticModelError): ProfileSpec[] {
   if (!isRecord(doc)) return [];
   const {version} = doc;
   if (!keepsBlockProfiles(version)) return [];
+  // keepsBlockProfiles admits only a version the load accepts, so a 0.3.0
+  // version holds its model at the root.
+  const root = isOssie03Version(version);
   // The load rejects a `semantic_model` written as one mapping, and reports it.
-  const m = isOssie03Version(version) ? doc : asList(doc.semantic_model)[0];
+  const m = root ? doc : asList(doc.semantic_model)[0];
   if (!isRecord(m)) return [];
+  const label = typeof m.name === 'string' ? `model '${m.name}'` : 'model';
   const blocks: CustomExtensionDoc[] = [];
-  // The load rejects a `custom_extensions` written as one mapping, and reports
-  // it. The mapping is read as one block.
-  for (const e of asList(m.custom_extensions)) {
-    if (!isRecord(e) || !isGoogleVendor(e.vendor_name)) continue;
-    const ext = customExtensionSchema.safeParse(e);
+  // The node of each block of a 0.3.0 model. The load rejects a block list
+  // written as one mapping, and reports it. The mapping is read as one block.
+  const list = root ? nodeAt(document.contents, 'nonportable_extensions') :
+                      undefined;
+  const blockNodes = yaml.isMap(list) ? [list] : yaml.isSeq(list) ? list.items :
+                                                                    [];
+  asList(m[extensionsKey(version)]).forEach((e, i) => {
+    if (!isRecord(e) || !isGoogleVendor(e.vendor_name)) return;
+    if (root) {
+      // A block whose data the load's check refuses (see blockDataError)
+      // gives no profiles, so the load reports it and stops only this model.
+      if (blockDataProblem(
+              e.data, Object.hasOwn(e, 'data'), nodeAt(blockNodes[i], 'data'))) {
+        if (unreadable) throw unreadable;
+        return;
+      }
+      const {profiles} = e.data as Record<string, unknown>;
+      if (profiles === undefined) return;
+      blocks.push({vendor_name: GOOGLE_VENDOR, data: {profiles}});
+      return;
+    }
     const listed = listedProfiles(e);
     if (listed === 'unread' && unreadable) throw unreadable;
     if (typeof listed === 'object') {
-      // Data that sets `profiles` twice, or a key twice inside them, is
+      // JSON text that sets `profiles` twice, or a key twice inside them, is
       // rejected as for any block.
       const data =
           typeof e.data === 'string' && setsAProfilesKeyTwice(e.data) ?
           e.data :
           listed.json;
       blocks.push({vendor_name: GOOGLE_VENDOR, data});
-    } else if (listed === 'unread' && ext.success) {
-      // Data that is not a JSON object, rejected as for any block.
-      blocks.push(ext.data);
+    } else if (listed === 'unread') {
+      // JSON text that is not a JSON object, rejected as for any block.
+      const ext = customExtensionSchema.safeParse(e);
+      if (ext.success) blocks.push(ext.data as CustomExtensionDoc);
     }
-  }
-  const label = typeof m.name === 'string' ? `model '${m.name}'` : 'model';
+  });
   return readGoogleBlocks(blocks, version, 'model', label)
              .values.profiles ??
       [];
@@ -1928,7 +2135,8 @@ function blockProfilesOf(
 // version gives none (see versionPastYamlError). Otherwise the profiles are
 // read as in text that parses, when that reading is unambiguous (see
 // blocksReadOneWay). When it is not, when a GOOGLE block cannot be read, or
-// when a load rejects its profiles, throws the load's error for the text.
+// when a load rejects its profiles, throws the load's error for the text. A
+// 0.3.0 block's data is checked as in text that parses.
 function googleBlockProfilesPastYamlError(
     text: string, parseError: string): ProfileSpec[] {
   const yamlError = new SemanticModelError(
@@ -1939,19 +2147,22 @@ function googleBlockProfilesPastYamlError(
   const errors = yaml.parseDocument(text, YAML_OPTIONS).errors;
   const version = versionPastYamlError(parsed, errors);
   if (version !== undefined && !keepsBlockProfiles(version)) return [];
-  if (version === undefined || !blocksReadOneWay(parsed, errors, version)) {
+  if (version === undefined ||
+      !blocksReadOneWay(parsed, errors, version as FormatVersion)) {
     throw yamlError;
   }
+  let lenient: yaml.Document.Parsed;
   let doc: unknown;
   try {
-    doc = parseLeniently(text).toJS();
+    lenient = parseLeniently(text);
+    doc = lenient.toJS();
   } catch {
     // More aliases than a load expands, or a merge key whose value is not a
     // mapping.
     throw yamlError;
   }
   try {
-    return blockProfilesOf(doc, yamlError);
+    return blockProfilesOf(doc, lenient, yamlError);
   } catch (err) {
     if (err instanceof SemanticModelError) throw yamlError;
     throw err;
@@ -2009,19 +2220,20 @@ function versionPastYamlError(
   return version.value;
 }
 
-// Whether a text that is not valid YAML gives one reading of its model's GOOGLE
-// blocks. `parsed` is the text parsed with keys set twice allowed, and `errors`
-// are the errors of the strict parse, each a key set twice. In 0.2.0dev the
-// document sets `semantic_model` at most once; in 0.3.0 the model sits at the
-// root. Its model sets `custom_extensions` at most once, and each block that is a mapping sets `vendor_name` once, to a
-// string. A GOOGLE block sets `data` and `profiles` at most once each, and
-// holds no alias, since an alias may name an anchor set on a key set twice.
-// Every key of a mapping on that path is a string, so not an alias or a merge
-// key, and no value on it is an alias. No key is set twice inside
-// `custom_extensions`.
+// Whether a text of version `version` that is not valid YAML gives one reading
+// of its model's GOOGLE blocks. `parsed` is the text parsed with keys set
+// twice allowed, and `errors` are the errors of the strict parse, each a key
+// set twice. In 0.2.0dev the document sets `semantic_model` at most once; in
+// 0.3.0 the model sits at the root. Its model sets its extension blocks key
+// (see extensionsKey) at most once, and each block that is a mapping sets
+// `vendor_name` once, to a string. A GOOGLE block sets `data` and `profiles`
+// at most once each, and holds no alias, since an alias may name an anchor set
+// on a key set twice. Every key of a mapping on that path is a string, so not
+// an alias or a merge key, and no value on it is an alias. No key is set twice
+// inside the extension blocks.
 function blocksReadOneWay(
     parsed: yaml.Document.Parsed, errors: yaml.YAMLError[],
-    version?: string): boolean {
+    version: FormatVersion): boolean {
   let model: unknown;
   if (isOssie03Version(version)) {
     model = parsed.contents;
@@ -2031,7 +2243,7 @@ function blocksReadOneWay(
     model = yaml.isSeq(models) ? models.items[0] : models;
     if (yaml.isAlias(model)) return false;
   }
-  const exts = onlyValue(model, 'custom_extensions');
+  const exts = onlyValue(model, extensionsKey(version));
   if (exts === null) return false;
   if (!yaml.isNode(exts)) return true;
   const [start, , end] = exts.range ?? [0, 0, 0];
@@ -2082,9 +2294,11 @@ function rejectVanillaRelationshipDescription(
       `relationship, since Ossie's Relationship has no such key. The ` +
       `description is still available; carry it in a ${GOOGLE_VENDOR} ` +
       `block on the relationship:\n` +
-      `  custom_extensions:\n` +
+      `  ${extensionsKey(version)}:\n` +
       `    - vendor_name: ${GOOGLE_VENDOR}\n` +
-      `      data: '{"description": "..."}'\n` +
+      (isOssie03Version(version) ?
+           `      data:\n        description: "..."\n` :
+           `      data: '{"description": "..."}'\n`) +
       `or set the document version to '${googleVersionOf(version)}'.`);
 }
 
@@ -2206,23 +2420,133 @@ function protoMemberError(
  * OSSIE_SQL_2026 text without it.
  */
 export function loadModels(text: string, opts: LoadOptions = {}): LoadResult {
+  const parsed = yaml.parseDocument(text, YAML_OPTIONS);
   let doc: unknown;
   try {
-    doc = documentValue(text);
+    doc = documentValue(text, parsed);
   } catch (err: any) {
     throw new SemanticModelError(
         `Semantic model load error: could not parse input: ${
             yamlErrorMessage(err, text)}`);
   }
-  return fromDocument(doc, opts);
+  return fromDocument(doc, opts, parsed);
+}
+
+// The node of the value of the string key `key` in the mapping `n`: the last
+// of its own pairs with that key, as the library reads a key set twice.
+// Undefined when `n` is not a mapping or has no such pair. An alias or a merge
+// key is not followed (see block_data.ts).
+function nodeAt(n: unknown, key: string): unknown {
+  const pairs = yaml.isMap(n) ? n.items : [];
+  for (let i = pairs.length - 1; i >= 0; i--) {
+    const k = pairs[i].key;
+    if (yaml.isScalar(k) && k.value === key) return pairs[i].value;
+  }
+  return undefined;
+}
+
+// The node at `path`, keys and list positions, in `document` (see nodeAt).
+// Undefined when there is none.
+function nodeAtPath(
+    document: yaml.Document, path: readonly PropertyKey[]): unknown {
+  return path.reduce<unknown>(
+      (n, seg) => typeof seg !== 'number' ? nodeAt(n, String(seg)) :
+          yaml.isSeq(n)                   ? n.items[seg] :
+                                            undefined,
+      document.contents);
+}
+
+// An extension block of a 0.3.0 model, as extensionBlocks gives it: what a
+// message calls its owner, its 0-based entry in the owner's list, the block,
+// and the path of its `data` in the document's value.
+interface ExtensionBlock {
+  label: string;
+  index: number;
+  block: Record<string, unknown>;
+  path: PropertyKey[];
+}
+
+// The extension blocks of the 0.3.0 model `doc`, the value of a document with
+// its model at the root: the model's, then each entity's and each of its
+// fields', then each relationship's, then each metric's, each in list order.
+// A list or a block that is not of its type is the schema's to report and is
+// left out. `word` is what a message calls an entity.
+function extensionBlocks(doc: unknown, word: string): ExtensionBlock[] {
+  if (!isRecord(doc)) return [];
+  // The mappings in the list `v`, each with its position.
+  const records = (v: unknown) => (Array.isArray(v) ? [...v.entries()] : [])
+      .filter((e): e is [number, Record<string, unknown>] => isRecord(e[1]));
+  const name = (o: Record<string, unknown>) => String(o.name ?? '');
+  const owners: Array<[string, Record<string, unknown>, PropertyKey[]]> =
+      [[`model '${name(doc)}'`, doc, []]];
+  const entities = Array.isArray(doc.datasets) ? 'datasets' : 'entities';
+  for (const [i, ds] of records(doc[entities])) {
+    owners.push([`${word} '${name(ds)}'`, ds, [entities, i]]);
+    for (const [j, f] of records(ds.fields)) {
+      owners.push([
+        `field '${name(ds)}.${name(f)}'`, f, [entities, i, 'fields', j],
+      ]);
+    }
+  }
+  for (const [key, noun] of [['relationships', 'relationship'],
+                             ['metrics', 'metric']]) {
+    for (const [i, o] of records(doc[key])) {
+      owners.push([`${noun} '${name(o)}'`, o, [key, i]]);
+    }
+  }
+  const blocks: ExtensionBlock[] = [];
+  for (const [label, owner, at] of owners) {
+    for (const [index, block] of records(owner.nonportable_extensions)) {
+      blocks.push({
+        label,
+        index,
+        block,
+        path: [...at, 'nonportable_extensions', index, 'data'],
+      });
+    }
+  }
+  return blocks;
+}
+
+/**
+ * The load's message for the first extension block of the 0.3.0 model `doc`,
+ * the value of a document with its model at the root, whose data
+ * block_data.ts refuses, or undefined when there is none. `document` is the
+ * YAML document `doc` was read from, whose number texts the check reads. A
+ * model that holds blocks needs it: leaving it out is a programming error,
+ * which throws a plain Error. `word` is what a message calls an entity.
+ * Import checks the file as written with it, before it rewrites the file
+ * (see rawBlockDataError in import_model.ts).
+ */
+export function blockDataError(
+    doc: unknown, word: string, document?: yaml.Document): string|undefined {
+  for (const {label, index, block, path} of extensionBlocks(doc, word)) {
+    if (!document) {
+      throw new Error(
+          'fromDocument needs the YAML source of a 0.3.0 model that holds ' +
+          'extension blocks');
+    }
+    const problem = blockDataProblem(
+        block.data, Object.hasOwn(block, 'data'), nodeAtPath(document, path));
+    if (problem) {
+      return `Semantic model load error: ${label}: 'data' of entry ${
+          index + 1} of 'nonportable_extensions' ${problemText(problem)}`;
+    }
+  }
+  return undefined;
 }
 
 /**
  * Converts an already-parsed document object into the Semantic Model IR. Throws
  * on a structurally invalid document; softer, lossy conversions are reported in
  * `warnings` rather than thrown.
+ *
+ * `document` is the YAML document `doc` was parsed from, whose number texts
+ * the check of a 0.3.0 model's block data reads (see blockDataError).
  */
-export function fromDocument(doc: unknown, opts: LoadOptions = {}): LoadResult {
+export function fromDocument(
+    doc: unknown, opts: LoadOptions = {},
+    document?: yaml.Document): LoadResult {
   // With the 0.3 flag off, only `kcmd import` reads a model at the document
   // root, so the load error says to run it on a file rootModelVersion finds,
   // which import converts.
@@ -2245,6 +2569,15 @@ export function fromDocument(doc: unknown, opts: LoadOptions = {}): LoadResult {
           schema, doc: normalized, authored: doc, extended, ossie03,
           subject: 'the document', words: opts.messageFlavor,
         })}${advice ? `\n${advice}` : ''}`);
+  }
+
+  // Block data comes after the rest of the schema and before the conversion,
+  // so a GOOGLE block's advice is only given for JSON data. The check reads
+  // `doc`, the value the library read.
+  if (ossie03) {
+    const blockError = blockDataError(
+        doc, entityWord(opts.messageFlavor ?? version), document);
+    if (blockError) throw new SemanticModelError(blockError);
   }
 
   const warnings: string[] = [];
@@ -2478,7 +2811,7 @@ export function inferMetricEntities(
   }
   if (metric.authoredEntity === undefined && !referenced.length) {
     const entityHint = version !== undefined && flavorOf(version) === 'ossie' ?
-        `set 'entity' in a ${GOOGLE_VENDOR} custom_extensions block on the ` +
+        `set 'entity' in a ${googleBlockName(version)} on the ` +
             `metric, or use version '${googleVersionOf(version)}' and set ` +
             `'entity' on the metric` :
         `set 'entity' on the metric`;
@@ -2707,13 +3040,14 @@ function convertModel(
   rejectInvalidName('model', m.name);
 
   const block = readGoogleBlocks(
-      m.custom_extensions, version, 'model', `model '${m.name}'`);
+      m[extensionsKey(version)], version, 'model', `model '${m.name}'`, m);
   // A dataset's GOOGLE blocks are read before the bindings are checked, so a
   // dataset that declares `abstract` in one is told that vanilla has no
   // abstract dataset, even when it names no `source`.
   const datasetBlocks = m.datasets.map(
       ds => readGoogleBlocks(
-          ds.custom_extensions, version, 'dataset', `${word} '${ds.name}'`));
+          ds[extensionsKey(version)], version, 'dataset',
+          `${word} '${ds.name}'`, ds));
   if (flavorOf(version) === 'ossie') {
     requireVanillaBindings(m, version);
   }
@@ -3103,8 +3437,9 @@ function convertField(
   if (description) field.description = description;
   const ai = aiContextOrUndefined(f.ai_context);
   if (ai) field.aiContext = ai;
-  rejectGoogleBlock(f.custom_extensions, version, 'field', ctx);
-  const ce = toCustomExtensions(f.custom_extensions);
+  const exts = f[extensionsKey(version)];
+  rejectGoogleBlock(exts, version, 'field', ctx);
+  const ce = toCustomExtensions(exts);
   if (ce) field.customExtensions = ce;
   return field;
 }
@@ -3146,7 +3481,7 @@ function convertRelationship(
     destination: {entity: r.to, columns: toColumns},
   };
   const block =
-      readGoogleBlocks(r.custom_extensions, version, 'relationship', ctx);
+      readGoogleBlocks(r[extensionsKey(version)], version, 'relationship', ctx);
   const description =
       composeDescription(r.description ?? block.values.description);
   if (description) relationship.description = description;
@@ -3165,7 +3500,8 @@ function convertMetric(
   rejectInvalidName('metric', mt.name, undefined, version);
   const ctx = `metric '${mt.name}'`;
   const entityNames = entities.map(e => e.name);
-  const block = readGoogleBlocks(mt.custom_extensions, version, 'metric', ctx);
+  const block =
+      readGoogleBlocks(mt[extensionsKey(version)], version, 'metric', ctx);
   const ossie03 = isOssie03Version(version);
   // The anchor the author wrote, natively or in a vanilla GOOGLE block.
   const authored = mt.entity ?? block.values.entity;
@@ -3574,16 +3910,6 @@ const EXPECTED: Record<string, string> = {
   object: 'a mapping',
   record: 'a mapping',
 };
-
-// A value as a message describes it.
-function described(value: unknown): string {
-  if (value === undefined) return 'missing';
-  if (value === null) return 'empty';
-  if (Array.isArray(value)) return 'a list';
-  if (typeof value === 'object') return 'a mapping';
-  if (typeof value !== 'string') return String(value);
-  return value.includes('\n') ? 'a string' : `'${value}'`;
-}
 
 // The keys the object at `path` in `schema` takes, apart from unlisted keys.
 function keysAt(schema: z.ZodType, path: readonly PropertyKey[]): string[] {

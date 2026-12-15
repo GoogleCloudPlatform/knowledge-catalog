@@ -16,7 +16,7 @@ import {semanticLinkId} from '../../../src/libts/semantic/kc_ids';
 import {generateCatalogResources, KcGenerateOptions} from '../../../src/libts/semantic/knowledge_catalog';
 import {loadModels} from '../../../src/libts/semantic/loader';
 import {applyProfileFile, loadProfileFile} from '../../../src/libts/semantic/resolve_profiles';
-import {pinOssie03} from '../ossie03';
+import {pinOssie03, withOssie03} from '../ossie03';
 
 pinOssie03('0');
 
@@ -304,6 +304,38 @@ ${ENTITY_YAML('orders')}
          expect(data(model, 'sales', 'semantic-extensions')).toBeUndefined();
          expect(metric(model, 'revenue', 'semantic-extensions'))
              .toBeUndefined();
+       });
+
+  test('a 0.3.0 model stores each third-party block as one record, in ' +
+           'order, with its data as JSON text, and leaves its GOOGLE block out',
+       () => {
+         const model = withOssie03('1', () => load(`version: "0.3.0.dev0"
+name: sales
+datasets:
+  - name: orders
+    source: ${TABLE('orders')}
+    primary_key: [id]
+    fields:
+      - name: id
+        expression: {sql: id}
+        nonportable_extensions:
+          - {vendor_name: DBT, data: {tests: [unique]}}
+metrics:
+  - name: revenue
+    expression: {sql: COUNT(orders.id)}
+    nonportable_extensions:
+      - {vendor_name: DBT, data: {model: orders, tags: [a, {b: 1}], n: null}}
+      - {vendor_name: GOOGLE, data: {entity: orders}}
+      - {vendor_name: DBT, data: {z: 1.5, a: 'x "y"'}}
+`));
+         expect(metric(model, 'revenue', 'semantic-extensions')).toEqual({
+           customExtensions: [
+             {vendorName: 'DBT', data: '{"model":"orders","tags":["a",{"b":1}],"n":null}'},
+             {vendorName: 'DBT', data: '{"z":1.5,"a":"x \\"y\\""}'},
+           ],
+         });
+         expect(data(model, 'sales/entities/orders', 'semantic-extensions@Schema.id'))
+             .toEqual({customExtensions: [{vendorName: 'DBT', data: '{"tests":["unique"]}'}]});
        });
 
   test('the model aspect holds the version, synonyms, named profiles and ' +

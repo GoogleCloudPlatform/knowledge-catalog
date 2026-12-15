@@ -2491,9 +2491,9 @@ ${extra}    custom_extensions:
 `;
     const text03 = (extra: string) => `version: "0.3.0.dev0"
 name: m
-${extra.replace(/^    /gm, '')}custom_extensions:
+${extra.replace(/^    /gm, '')}nonportable_extensions:
   - vendor_name: GOOGLE
-    data: '${JSON.stringify({ profiles: [PROD] })}'
+    data: ${JSON.stringify({ profiles: [PROD] })}
 `;
     for (const [extra, problem] of [
       ['    description: a\n    description: b\n', 'Map keys must be unique'],
@@ -2519,7 +2519,7 @@ ${extra.replace(/^    /gm, '')}custom_extensions:
         primary_key: ['id'],
         fields: [{ name: 'id', expression: { sql: 'id' } }],
       }],
-      custom_extensions: [google({ profiles: [PROD] })],
+      nonportable_extensions: [{ vendor_name: 'GOOGLE', data: { profiles: [PROD] } }],
     });
     const { profiles } = loadModels(text).models[0];
     expect(profiles).toHaveLength(1);

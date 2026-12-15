@@ -30,14 +30,16 @@
 // What the loader DOES keep on the IR round-trips here: names, descriptions,
 // `ai_context` (instructions / synonyms / examples / custom properties), keys
 // and unique keys, data sources, field datatypes (omitting `Opaque`) / labels /
-// dimension flags, expressions, relationship join columns, and
-// `custom_extensions`. Output follows the flavor of `model.version` through
+// dimension flags, expressions, relationship join columns, and extension
+// blocks. Output follows the flavor of `model.version` through
 // `FLAVOR_PLACEMENT`. A model with no version takes the Google flavor. The
 // Google flavor writes native extension keys and one
 // `<model>.profile.<name>.yaml` sidecar file per profile. The Ossie flavor
 // writes strict Ossie keys, encodes `profiles`, `deployments`, `extends`,
 // relationship `description`, and metric `authoredEntity` in `GOOGLE`
-// `custom_extensions` blocks, and writes no profile files.
+// extension blocks, and writes no profile files. A 0.3.0 model lists its
+// extension blocks under `nonportable_extensions`, each with its `data` as a
+// mapping, and a 0.2.0.dev0 model under `custom_extensions`, with JSON text.
 //
 // An `association` (junction-table) relationship has no open-format syntax (the
 // loader cannot produce one), so only its direct foreign-key view (from/to +
@@ -47,7 +49,7 @@ import * as yaml from 'yaml';
 import {stringifyString} from 'yaml/util';
 
 import {Action, ActionParameter, AffectedConcept, AiContext, ALLOWED_DIALECTS, ALLOWED_DIALECTS_0_3, Constraint, CustomExtension, Entity, Executor, Field, isOssie03Version, Metric, ProfileSpec, Relationship, SemanticModel, SqlDialect} from './ir';
-import {entityWord, FLAVOR_PLACEMENT, flavorOf, FormatVersion, writtenSource, writtenVersion} from './loader';
+import {entityWord, extensionsKey, FLAVOR_PLACEMENT, flavorOf, FormatVersion, writtenSource, writtenVersion} from './loader';
 import {nameProblem} from './names';
 import {declaredConceptFields} from './resolve_inheritance';
 import {DEFAULT_PROFILE} from './resolve_profiles';
@@ -99,7 +101,7 @@ export interface SerializeOptions {
  * `<model.name>.profile.<profile.name>.yaml`, except that a reserved
  * (`default`), invalid, or case-insensitively repeated name is skipped with a
  * warning. In the Ossie flavor, valid profiles are written into the model's
- * `GOOGLE` `custom_extensions` block and no profile files are emitted.
+ * `GOOGLE` extension block and no profile files are emitted.
  */
 export function serializeModelFiles(
     model: SemanticModel, opts: SerializeOptions = {}): SerializeFilesResult {
@@ -477,7 +479,7 @@ function modelDoc(
     constraints: placement.model.constraints === 'native' ?
         nonEmpty((model.constraints ?? []).map(c => constraintDoc(c))) :
         undefined,
-    custom_extensions: customExtensionsDoc(
+    [extensionsKey(version)]: customExtensionsDoc(
         model.customExtensions, `model '${model.name}'`, version, warnings,
         /* isField= */ false, blockPayload),
   });
@@ -558,7 +560,7 @@ function datasetDoc(
                              f, warnings,
                              logical || (isGoogleFlavor && !!entity.abstract),
                              version))),
-    custom_extensions: customExtensionsDoc(
+    [extensionsKey(version)]: customExtensionsDoc(
         entity.customExtensions, label, version, warnings,
         /* isField= */ false, blockPayload),
   });
@@ -600,7 +602,7 @@ function fieldDoc(
     dimension: dimensionDoc(field),
     description: field.description,
     ai_context: aiContextDoc(field.aiContext, isGoogleFlavor),
-    custom_extensions: customExtensionsDoc(
+    [extensionsKey(version)]: customExtensionsDoc(
         field.customExtensions, `field '${field.name}'`, version, warnings,
         /* isField= */ true),
   });
@@ -631,7 +633,7 @@ function metricDoc(metric: Metric, warnings: string[], version: FormatVersion):
     datatype: datatypeDoc(metric.type),
     description: metric.description,
     ai_context: aiContextDoc(metric.aiContext, isGoogleFlavor),
-    custom_extensions: customExtensionsDoc(
+    [extensionsKey(version)]: customExtensionsDoc(
         metric.customExtensions, `metric '${metric.name}'`, version, warnings,
         /* isField= */ false, blockPayload),
   });
@@ -841,7 +843,7 @@ function relationshipDoc(
     description: placement.relationship.description === 'native' ? description :
                                                                    undefined,
     ai_context: aiContextDoc(rel.aiContext, isGoogleFlavor),
-    custom_extensions: customExtensionsDoc(
+    [extensionsKey(version)]: customExtensionsDoc(
         rel.customExtensions, `relationship '${rel.name}'`, version, warnings,
         /* isField= */ false, blockPayload),
   });
@@ -969,7 +971,7 @@ function aiContextDoc(ai: AiContext|undefined, isGoogleFlavor: boolean):
   return isGoogleFlavor ? {...base, custom} : {...custom, ...base};
 }
 
-// The serialized payload of a synthesized `GOOGLE` `custom_extensions` block
+// The serialized payload of a synthesized `GOOGLE` extension block
 // (the serializer counterpart to `GoogleBlockValues` in `loader.ts`, covering
 // the `'block'`-placed constructs of
 // `FLAVOR_PLACEMENT.ossie`).
@@ -981,21 +983,28 @@ interface GoogleBlockPayload {
   entity?: string;
 }
 
-// Serializes `custom_extensions` for one IR element in a write of `version`.
-// In the Ossie flavor, third-party extensions are emitted, followed by a
-// synthesized GOOGLE block when `blockPayload` carries any keys. Any raw
-// GOOGLE block on the IR is dropped with a warning so it cannot collide with
-// the synthesized block or write keys the loader rejects. In the Google
-// flavor, third-party extensions are written out unchanged without warning,
-// while `GOOGLE` blocks are skipped with a warning.
+// An extension block as a document writes it.
+type ExtensionDoc = {vendor_name: string; data: CustomExtension['data']};
+
+// Serializes the extension blocks of one IR element in a write of `version`,
+// which the document lists under extensionsKey's key. Every block this writes
+// keeps its data as the IR holds it: a mapping in a 0.3.0 model and JSON text
+// in a 0.2.0.dev0 model. In the Ossie flavor, third-party extensions are
+// emitted, followed by a synthesized GOOGLE block when `blockPayload` carries
+// any keys. Any raw GOOGLE block on the IR is dropped with a warning so it
+// cannot collide with the synthesized block or write keys the loader rejects.
+// In the Google flavor, third-party extensions are written out unchanged
+// without warning, while `GOOGLE` blocks are skipped with a warning. A 0.3.0
+// model's IR holds no GOOGLE block: the load reads each one, and pull stops on
+// a stored one (see storedBlocks in kc_converter.ts).
 function customExtensionsDoc(
     exts: CustomExtension[]|undefined, where: string, version: FormatVersion,
     warnings: string[], isField = false, blockPayload?: GoogleBlockPayload):
-    Array<{vendor_name: string; data: string}>|undefined {
+    ExtensionDoc[]|undefined {
   const payload: GoogleBlockPayload = blockPayload ? {...blockPayload} : {};
   if (!exts?.length && Object.keys(payload).length === 0) return undefined;
   if (flavorOf(version) === 'ossie') {
-    const kept: Array<{vendor_name: string; data: string}> = [];
+    const kept: ExtensionDoc[] = [];
     let droppedGoogle = 0;
     for (const e of exts ?? []) {
       if (e.vendorName !== GOOGLE_VENDOR) {
@@ -1017,14 +1026,15 @@ function customExtensionsDoc(
     if (Object.keys(payload).length > 0) {
       kept.push({
         vendor_name: GOOGLE_VENDOR,
-        data: JSON.stringify(payload),
+        data: isOssie03Version(version) ? {...payload} :
+                                          JSON.stringify(payload),
       });
     }
     return nonEmpty(kept);
   }
   // No Google-flavor construct has 'block' placement, so `blockPayload` is
   // empty here.
-  const kept: Array<{vendor_name: string; data: string}> = [];
+  const kept: ExtensionDoc[] = [];
   let droppedGoogle = 0;
   for (const ext of exts ?? []) {
     if (ext.vendorName !== GOOGLE_VENDOR) {
