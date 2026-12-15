@@ -9,7 +9,7 @@ import {beforeAll, describe, expect, test} from 'bun:test';
 import {expressionProblems} from '../../../src/libts/semantic/expression_checks';
 import {ProfileSpec} from '../../../src/libts/semantic/ir';
 import {fromDocument, loadModels} from '../../../src/libts/semantic/loader';
-import {parseOssie, tokenizeOssie} from '../../../src/libts/semantic/ossie_parser';
+import {ossieNodes, parseOssie, tokenizeOssie} from '../../../src/libts/semantic/ossie_parser';
 import {ossieToBigQuery} from '../../../src/libts/semantic/ossie_translate';
 import {applyProfile, loadProfileFile, validateProfileCompleteness} from '../../../src/libts/semantic/resolve_profiles';
 import {loadSqlEngine, validateOssieSql} from '../../../src/libts/semantic/sql_parser';
@@ -1475,6 +1475,60 @@ describe('0.3.0 sql advice loads when a text has several problems', () => {
       expect([sql, error.length > 0, advised && validateOssieSql(advised, {isField})])
           .toMatchObject([sql, true, {ok: true}]);
     }
+  });
+
+  // Property: over many generated texts with one or more problems, every form a refusal shows loads where it
+  // stands. A whole call is checked on its own; a frame is put in place of its call's frame. validateOssieSql
+  // checks each advised form so before showing it, so this holds by construction.
+  test('every form shown for generated texts with several problems loads where it stands', () => {
+    const heads = (n: (s: string) => string) => [
+      'RANK()', 'NTILE(0)', 'NTILE(n)', 'NTILE(2)', `LAG(${n('x')}, -1)`, `LAG(${n('x')})`, `LEAD(${n('x')}, o_n)`,
+      `NTH_VALUE(${n('x')}, 0)`, `FIRST_VALUE(${n('x')})`, 'CUME_DIST()', 'ROW_NUMBER()', `SUM(${n('x')})`,
+      `COUNT(DISTINCT ${n('x')})`, `MEDIAN(${n('x')})`, `PERCENTILE_CONT(0.5) WITHIN GROUP (ORDER BY ${n('x')})`,
+    ];
+    const windows = (n: (s: string) => string) => [
+      '()', `(PARTITION BY ${n('p')})`, `(ORDER BY ${n('d')})`, '(ROWS 1 PRECEDING)', `(ORDER BY ${n('d')} ROWS 1 FOLLOWING)`,
+      '(RANGE 1 PRECEDING)', `(ORDER BY ${n('a')}, ${n('b')} RANGE 1 PRECEDING)`,
+      `(ORDER BY ${n('d')} ROWS BETWEEN CURRENT ROW AND o_n PRECEDING)`, '(PARTITION BY ROW_NUMBER() OVER ())',
+    ];
+    const outers = ['LAG(%s)', 'FIRST_VALUE(%s)', 'SUM(%s)'];
+    let shown = 0;
+    let checked = 0;
+    for (const [isField, n] of [[true, (s: string) => `c_${s}`], [false, (s: string) => `orders.${s}`]] as const) {
+      const calls = heads(n).flatMap(h => windows(n).map(w => `${h} OVER ${w}`));
+      const texts = [
+        ...calls,
+        ...calls.flatMap(c => outers.flatMap(o => windows(n).slice(0, 6).map(w => `${o.replace('%s', c)} OVER ${w}`))),
+        ...calls.slice(0, 40).map((c, i) => `${c} + ${calls[(i * 7 + 3) % calls.length]}`),
+      ];
+      for (const sql of texts) {
+        const checkedSql = validateOssieSql(sql, {isField});
+        if (!('error' in checkedSql)) continue;
+        checked++;
+        const form = /(?:such as |, as )(.+)$/.exec(checkedSql.error)?.[1];
+        if (!form) continue;
+        shown++;
+        let standing = form;
+        if (/^(ROWS|RANGE) /.test(form)) {
+          // Put the frame in place of the frame the message names, in the call that holds it: the first such
+          // call in the order calls end, as validateOssieSql checks them.
+          const written = /the window frame (.+?)(?:, (?:whose|which)| and )/.exec(checkedSql.error)![1];
+          const parsed = parseOssie(sql);
+          const call = 'tree' in parsed ? ossieNodes(parsed.tree)
+              .filter(c => c.kind === 'functionCall' && c.over?.frame &&
+                  sql.slice(c.over.frame.start, c.over.frame.end) === written)
+              .sort((a, b) => a.end - b.end)[0] : undefined;
+          const frame = call?.kind === 'functionCall' ? call.over!.frame! : undefined;
+          standing = call && frame ?
+              `${sql.slice(call.start, frame.start)}${form}${sql.slice(frame.end, call.end)}` : form;
+        }
+        expect([sql, checkedSql.error, validateOssieSql(standing, {isField})])
+            .toMatchObject([sql, checkedSql.error, {ok: true}]);
+      }
+    }
+    // The generator reaches many refusals, and most show a form.
+    expect(checked).toBeGreaterThan(2000);
+    expect(shown).toBeGreaterThan(1500);
   });
 });
 

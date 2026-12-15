@@ -1104,10 +1104,9 @@ const QUOTED_EXTRACT_ADVICE = `; write the part without quotes`;
 // The advice for a CAST type parameter SQL:2003 does not take (see
 // castParameterProblem).
 const CAST_INTEGER_ADVICE =
-    `; write each type parameter as an unsigned integer, such as `;
-const CAST_LEAST_ADVICE = ` of at least 1, such as `;
-const CAST_SCALE_ADVICE =
-    `; write a scale no larger than the precision, such as `;
+    `; write each type parameter as an unsigned integer`;
+const CAST_LEAST_ADVICE = ` of at least 1`;
+const CAST_SCALE_ADVICE = `; write a scale no larger than the precision`;
 // The advice for a window its function does not take, and for a window
 // function's argument SQL:2011 does not take (see formProblem).
 const ORDER_ADVICE = `; write one, such as `;
@@ -1122,19 +1121,21 @@ const UNORDERED_WINDOW_ADVICE =
     `; write its window without ORDER BY or a frame, as `;
 // The advice for a window function inside a window (see heldProblem).
 const WINDOW_IN_WINDOW_ADVICE =
-    `; write the window function outside the window, such as `;
+    `; write the window function outside the window`;
 // The advice for a window frame SQL:2003 does not take (see frameProblem).
-const ROWS_OFFSET_ADVICE = `; write a whole number of rows, such as `;
-const RANGE_OFFSET_ADVICE = `; write an unsigned number, such as `;
-const BOUND_ORDER_ADVICE = `; write the earlier bound first, such as `;
-const FRAME_START_ADVICE =
-    `; a frame cannot start there, so start it earlier, such as `;
-const FRAME_END_ADVICE = `; a frame cannot end there, so end it later, such as `;
+const ROWS_OFFSET_ADVICE = `; write a whole number of rows`;
+const RANGE_OFFSET_ADVICE = `; write an unsigned number`;
+const BOUND_ORDER_ADVICE = `; write the earlier bound first`;
+const FRAME_START_ADVICE = `; a frame cannot start there, so start it earlier`;
+const FRAME_END_ADVICE = `; a frame cannot end there, so end it later`;
 // The advice for an aggregate that holds another aggregate or a window
 // function (see heldProblem).
-const AGGREGATE_ONCE_ADVICE = `; aggregate once, such as `;
+const AGGREGATE_ONCE_ADVICE = `; aggregate once`;
 const WINDOW_OUTSIDE_ADVICE =
-    `; write the window function outside the aggregate, such as `;
+    `; write the window function outside the aggregate`;
+// The advice in words for a call whose fixed form would not load (see
+// formProblem), which says what to change.
+const WORDS_ADVICE = `; write the call with `;
 
 // The problem of a `sql` that writes what OSSIE_SQL_2026 does not have, as
 // `what` says, with the advice to write it in a dialect entry.
@@ -1247,26 +1248,29 @@ function formsOf(shape: OssieShape): string {
 // for a scale larger than the precision, the two values the other way
 // round. Undefined when SQL:2003 takes them all.
 function castParameterProblem(
-    type: string, cast: CastType, written: string,
-    params: readonly string[]): string|undefined {
+    type: string, cast: CastType, written: string, params: readonly string[],
+    isField?: boolean): string|undefined {
+  // The advised type, where it loads in a cast (see loading).
+  const such = (shown: string) =>
+      suchAs(loading(shown, `CAST(NULL AS ${shown})`, {isField}));
   const example = cast.example ?? type;
   for (const [i, value] of params.entries()) {
     const {name, least} = cast.parameters[i];
     if (!/^[0-9]+$/.test(value)) {
       return `'sql' casts to ${written}, whose ${name} ${value} is not an ` +
-          `unsigned integer${CAST_INTEGER_ADVICE}${example}`;
+          `unsigned integer${CAST_INTEGER_ADVICE}${such(example)}`;
     }
     if (least === 1 && BigInt(value) === 0n) {
       return `'sql' casts to ${written}, whose ${name} is 0; write a ${name}${
-          CAST_LEAST_ADVICE}${example}`;
+          CAST_LEAST_ADVICE}${such(example)}`;
     }
   }
   if (params.length < 2) return undefined;
   const [precision, scale] = params.map(p => BigInt(p));
   return scale > precision ?
       `'sql' casts to ${written}, whose scale ${scale} is larger than its ` +
-          `precision ${precision}${CAST_SCALE_ADVICE}${type}(${scale}, ${
-              precision})` :
+          `precision ${precision}${CAST_SCALE_ADVICE}${
+              such(`${type}(${scale}, ${precision})`)}` :
       undefined;
 }
 
@@ -1404,7 +1408,7 @@ function vocabularyProblem(node: OssieNode, text: string, isField?: boolean):
       };
     }
     const valued =
-        castParameterProblem(type, cast, written, node.type.params);
+        castParameterProblem(type, cast, written, node.type.params, isField);
     if (valued) return {at: node.type.start, problem: valued};
   }
   const part = datePartOf(node, text);
@@ -1562,10 +1566,12 @@ function frameTaken(frame: OssieFrame, text: string): string {
 // order, which SQL:2003 takes as an empty frame. The spec's four frames are
 // examples, so every other frame is taken. The advice shows the frame as
 // frameTaken writes it. Undefined for a frame SQL:2003 takes.
-function frameProblem(frame: OssieFrame, text: string): string|undefined {
+function frameProblem(
+    frame: OssieFrame, text: string,
+    formOf: (frame: string) => string | undefined = f => f): string|undefined {
   const rows = frame.unit === 'ROWS';
   const {from, to, backward} = frameBounds(frame);
-  const example = frameTaken(frame, text);
+  const example = suchAs(formOf(frameTaken(frame, text)));
   const written = `'sql' writes the window frame ${
       shownName(text.slice(frame.start, frame.end))}`;
   const offset =
@@ -1632,11 +1638,43 @@ function sortKeyExample(
 // words describe loads.
 function sortByAdvice(
     opts: OssieSqlOptions, fixes: readonly string[] = []): string {
-  const what = opts.isField ? 'a column of its table' :
-      opts.anchor           ? `a field of '${shownName(opts.anchor)}'` :
-                              'a field';
-  return `${SORT_BY_ADVICE}${what}${
+  return `${SORT_BY_ADVICE}${sortTarget(opts)}${
       fixes.length ? `, with ${fixes.join(' and ')}` : ''}`;
+}
+
+// What advice in words says to sort by (see sortByAdvice).
+function sortTarget(opts: OssieSqlOptions): string {
+  return opts.isField ? 'a column of its table' :
+      opts.anchor     ? `a field of '${shownName(opts.anchor)}'` :
+                        'a field';
+}
+
+// Whether validateOssieSql is checking an advised form (see loading).
+let checkingAdvice = false;
+
+// `form`, a form advice would show, when validateOssieSql takes `standing`
+// with `opts`: the text the form makes where it stands, which is the form
+// itself when it is a whole call (undefined `standing`). So every form advice
+// shows loads by construction; for one that would not, the advice says what
+// to change in words. The ordering of checks already gives advice whose form
+// loads, so this is the guarantee on top. A check of an advised text does not
+// check its own advice again, so this runs at most one level deep, and only
+// for a text that has a problem. Undefined when the form does not load.
+function loading(
+    form: string|undefined, standing: string|undefined,
+    opts: OssieSqlOptions): string|undefined {
+  if (form === undefined || checkingAdvice) return form;
+  checkingAdvice = true;
+  try {
+    return 'ok' in validateOssieSql(standing ?? form, opts) ? form : undefined;
+  } finally {
+    checkingAdvice = false;
+  }
+}
+
+// The end of advice that shows `form`, or nothing when there is none.
+function suchAs(form: string|undefined): string {
+  return form === undefined ? '' : `, such as ${form}`;
 }
 
 // The changes fixedCall makes to `node`, a call of `name` read from `text`,
@@ -1649,14 +1687,32 @@ function fixesInWords(
   const rule = windowRuleOf(name);
   const bad = badArgument(node, name);
   const fixes = bad ? [`the ${bad.role} written as 1`] : [];
-  // A call that unorderedOnly names needs no sort key, so fixedCall shows it
-  // and this is never asked for it.
-  if (frame && rule && !rule.framed) {
+  if (frame && (unorderedOnly(node, name) || (rule && !rule.framed))) {
     fixes.push('no frame');
   } else if (frame && frameProblem(frame, text)) {
     fixes.push(`the frame written as ${frameTaken(frame, text)}`);
   }
   return fixes;
+}
+
+// Every change fixedCall makes to `node`, a call of `name` in `tree` read
+// from `text`, in words, for advice whose fixed call would not load (see
+// formProblem): its ORDER BY added, dropped or cut to its first key, and the
+// changes fixesInWords names.
+function changesInWords(
+    node: OssieCall, name: string, text: string, tree: OssieNode,
+    opts: OssieSqlOptions): string[] {
+  const over = node.over!;
+  const rule = windowRuleOf(name);
+  const ordered = over.orderBy.length > 0;
+  const offset = over.frame?.unit === 'RANGE' &&
+      [over.frame.from, over.frame.to].some(b => b?.kind === 'offset');
+  const order = unorderedOnly(node, name) ? (ordered ? ['no ORDER BY'] : []) :
+      !ordered && (rule?.ordered || offset) ?
+      [`ORDER BY ${sortKeyExample(tree, over, text) ?? sortTarget(opts)}`] :
+      offset && over.orderBy.length > 1 ? ['only its first ORDER BY key'] :
+                                          [];
+  return [...order, ...fixesInWords(node, name, text)];
 }
 
 // Whether `node`, a call of `name`, the function the spec lists in upper
@@ -1756,7 +1812,8 @@ function fixedCall(
 // validateOssieSql checks a call after the calls inside it. Undefined when
 // it holds none.
 function heldProblem(
-    node: OssieCall, name: string, text: string): string|undefined {
+    node: OssieCall, name: string, text: string,
+    opts: OssieSqlOptions): string|undefined {
   const aggregate = OSSIE_FUNCTIONS.get(name)?.kind === 'aggregate';
   const median = name === 'MEDIAN';
   const inverse = new Set(
@@ -1787,7 +1844,8 @@ function heldProblem(
       for (const n of ossieNodes(inner)) skipped.add(n);
       continue;
     }
-    const call = adviceText(text.slice(inner.start, inner.end));
+    const call = suchAs(loading(
+        adviceText(text.slice(inner.start, inner.end)), undefined, opts));
     if (windowed.has(inner)) {
       if (!inner.over) continue;
       return `'sql' calls ${inner.name.written} with OVER inside the window ` +
@@ -1841,8 +1899,11 @@ function formProblem(
   // adds a sort key can find none, so the others always show the fixed call.
   const advice = (lead: string) => {
     const fixed = fixedCall(node, name, text, tree);
-    return fixed ? `${lead}${fixed}` :
-                   sortByAdvice(opts, fixesInWords(node, name, text));
+    if (!fixed) return sortByAdvice(opts, fixesInWords(node, name, text));
+    return loading(fixed, undefined, opts) ?
+        `${lead}${fixed}` :
+        `${WORDS_ADVICE}${
+            changesInWords(node, name, text, tree, opts).join(' and ')}`;
   };
   if (rule?.ordered && !ordered) {
     return `'sql' calls ${written} over a window with no ORDER BY, which ${
@@ -1883,7 +1944,14 @@ function formProblem(
         `of scale 0${bad.least ? ' and at least 1' : ''}${
                advice(ORDER_ADVICE)}`;
   }
-  return frame && frameProblem(frame, text);
+  return frame &&
+      frameProblem(
+          frame, text,
+          f => loading(
+              f,
+              `${text.slice(node.start, frame.start)}${f}${
+                  text.slice(frame.end, node.end)}`,
+              opts));
 }
 
 // What validateOssieSql knows of where a 0.3.0 `sql` stands: whether it is a
@@ -1982,7 +2050,7 @@ export function validateOssieSql(
   // comes after the calls inside it, and calls side by side in text order.
   for (const node of [...calls].sort((a, b) => a.end - b.end)) {
     const name = upperAscii(node.name.name);
-    const problem = heldProblem(node, name, text) ??
+    const problem = heldProblem(node, name, text, opts) ??
         formProblem(node, name, text, parsed.tree, opts);
     if (problem) return {error: problem};
   }
@@ -2002,6 +2070,6 @@ export function holdsOssieSqlError(problem: string): boolean {
     BOUND_ORDER_ADVICE,
     FRAME_START_ADVICE, FRAME_END_ADVICE, AGGREGATE_ONCE_ADVICE,
     WINDOW_OUTSIDE_ADVICE, SORT_BY_ADVICE, UNORDERED_WINDOW_ADVICE,
-    WINDOW_IN_WINDOW_ADVICE,
+    WINDOW_IN_WINDOW_ADVICE, WORDS_ADVICE,
   ].some(part => problem.includes(part));
 }
