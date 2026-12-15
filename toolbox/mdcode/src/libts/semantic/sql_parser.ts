@@ -2167,6 +2167,9 @@ export function holdsOssieSqlError(problem: string): boolean {
     BOUND_ORDER_ADVICE,
     FRAME_START_ADVICE, FRAME_END_ADVICE, AGGREGATE_ONCE_ADVICE,
     WINDOW_OUTSIDE_ADVICE, SORT_BY_ADVICE, UNORDERED_WINDOW_ADVICE,
-    WINDOW_IN_WINDOW_ADVICE, WORDS_ADVICE,
+    WINDOW_IN_WINDOW_ADVICE,
+    // WORDS_ADVICE stays as it is: no other kcmd message holds `; write the
+    // call with `, and the text before it varies.
+    WORDS_ADVICE,
   ].some(part => problem.includes(part));
 }
