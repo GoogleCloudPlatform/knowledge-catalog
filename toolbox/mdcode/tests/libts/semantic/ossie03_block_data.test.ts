@@ -225,6 +225,20 @@ describe('kcmd import', () => {
     expect(loaded(r.files[0].content)).toEqual({data: {d: '2024-01-01'}});
   });
 
+  // The rewrite of a %YAML 1.1 flow file writes a tagged merge key as a plain
+  // key, which changes the block's data, so import refuses it (spec.md:755).
+  // The same file in block style is not rewritten and imports.
+  test.each([['!!str <<'], ['! <<']])('refuses a %%YAML 1.1 flow file whose %s rewrite changes block data',
+                                       async key => {
+    const r = await imported(V11 + model(`{${key}: {a: 1}, b: 2}`, 'flow'));
+    expect([r.errors, r.files]).toEqual([[
+      "kcmd import cannot rewrite this file as block YAML (its rewrite changes the data of " +
+          "entry 1 of 'nonportable_extensions' on model 'm'); write it in block style."], []]);
+    const block = await imported(V11 + model(`{${key}: {a: 1}, b: 2}`));
+    expect(block.errors).toEqual([]);
+    expect(loaded(block.files[0].content)).toEqual({data: {a: 1, b: 2}});
+  });
+
   // The library cannot write a merge key or a date of a %YAML 1.1 file in the
   // YAML 1.2 rewrite, and import gives its words.
   test.each([['a merge in block data', '{<<: {a: 1}, b: 2}', '', 'Symbol'],
