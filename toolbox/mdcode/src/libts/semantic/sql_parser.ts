@@ -1478,7 +1478,9 @@ function vocabularyProblem(
     }
     if (node.type.params.length > cast.parameters.length) {
       const takes =
-          ['no parameters', 'at most one parameter'][cast.parameters.length];
+          ['no parameters', 'at most one parameter', 'at most two parameters']
+              [cast.parameters.length] ??
+          `at most ${cast.parameters.length} parameters`;
       return {
         at: node.type.start,
         problem: notInOssieSql(
@@ -1763,9 +1765,9 @@ function andList(items: readonly string[]): string {
 // reference still loads and will ask for an entity anchor at push. Undefined
 // when the form does not load.
 function loading(
-    form: string|undefined, standing: string|undefined,
+    form: string, standing: string|undefined,
     opts: OssieSqlOptions): string|undefined {
-  if (form === undefined || opts.checkingAdvice) return form;
+  if (opts.checkingAdvice) return form;
   const checked =
       validateOssieSql(standing ?? form, {...opts, checkingAdvice: true});
   return 'ok' in checked ? form : undefined;
@@ -1782,13 +1784,13 @@ function suchAs(form: string|undefined): string {
 // written as frameTaken writes it once loading verifies it (falling back to
 // `a valid frame` if loading returns undefined).
 function fixesInWords(
-    node: OssieCall, name: string, text: string,
-    opts: OssieSqlOptions): string[] {
+    node: OssieCall, name: string, text: string, opts: OssieSqlOptions,
+    rule = WINDOW_RULES.get(name),
+    unordered = unorderedOnly(node, name)): string[] {
   const {frame} = node.over!;
-  const rule = WINDOW_RULES.get(name);
   const bad = badArgument(node, name);
   const fixes = bad ? [`the ${bad.role} written as 1`] : [];
-  if (frame && (unorderedOnly(node, name) || (rule && !rule.framed))) {
+  if (frame && (unordered || (rule && !rule.framed))) {
     fixes.push('no frame');
   } else if (frame && hasFrameProblem(frame)) {
     const fixed = frameTaken(frame, text);
@@ -1812,15 +1814,14 @@ export function changesInWords(
     opts: OssieSqlOptions = {}): string[] {
   const over = node.over!;
   const rule = WINDOW_RULES.get(name);
-  const frame = unorderedOnly(node, name) || (rule && !rule.framed) ?
-      undefined :
-      over.frame;
+  const unordered = unorderedOnly(node, name);
+  const frame = unordered || (rule && !rule.framed) ? undefined : over.frame;
   const offset = hasRangeOffset(frame);
-  const order = unorderedOnly(node, name) ?
+  const order = unordered ?
       (over.orderBy.length ? ['no ORDER BY'] : []) :
       offset && over.orderBy.length > 1 ? ['only its first ORDER BY key'] :
                                           [];
-  return [...order, ...fixesInWords(node, name, text, opts)];
+  return [...order, ...fixesInWords(node, name, text, opts, rule, unordered)];
 }
 
 // Whether `node`, a call of `name`, the function the spec lists in upper
