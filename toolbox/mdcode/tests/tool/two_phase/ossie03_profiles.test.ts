@@ -798,10 +798,10 @@ describe('0.3.0 deployment-scoped missing-text checks', () => {
       version: '0.3.0.dev0', name: 'commerce',
       datasets: [{name: 'Customer', source: bqTable('customer'), primary_key: ['key'],
         fields: [{name: 'key', expression: {sql: 'c_key'}}]}],
-      custom_extensions: [{vendor_name: 'GOOGLE', data: JSON.stringify({
+      nonportable_extensions: [{vendor_name: 'GOOGLE', data: {
         profiles: [{name: 'prod', entities: [{name: 'Customer', source: bqTable('customer', 'prod'),
           primary_key: ['key'], fields: [{name: 'key', expression: {sql: 'CAST(c_key AS TIME(3))'}}]}]}],
-      })}],
+      }}],
     });
     const blockProblem = `model 'commerce': profile 'prod': entity 'Customer': field 'key': ${TIME3}`;
     expect(() => googleBlockProfiles(vanillaBlock)).toThrow(blockProblem);
@@ -879,10 +879,10 @@ describe('0.3.0 deployment-scoped missing-text checks', () => {
         version: '0.3.0.dev0', name: 'commerce',
         datasets: [{name: 'Customer', source: bqTable('customer'), primary_key: ['key'],
           fields: [{name: 'key', expression: {sql: 'c_key'}}]}],
-        custom_extensions: [{vendor_name: 'GOOGLE', data: JSON.stringify({
+        nonportable_extensions: [{vendor_name: 'GOOGLE', data: {
           profiles: [{name: 'prod', entities: [{name: 'Customer', source: bqTable('customer', 'prod'),
             primary_key: ['key'], fields: [{name: 'key', expression: {sql}}]}]}],
-        })}],
+        }}],
       });
       const bProb = `model 'commerce': profile 'prod': entity 'Customer': field 'key': ${problem}`;
       expect(() => googleBlockProfiles(vBlock)).toThrow(bProb);

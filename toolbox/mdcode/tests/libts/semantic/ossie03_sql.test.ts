@@ -1082,7 +1082,7 @@ describe('0.3.0 sql windows take what SQL:2003 and SQL:2011 give their function'
       datasets: [{name: 'orders', source: BQ_TABLE, primary_key: ['id'], fields: [{name: 'id', expression: {sql: 'o_id'}}]}],
       metrics: [{
         name: 'm', expression: {sql: 'RANK() OVER ()'},
-        custom_extensions: [{vendor_name: 'GOOGLE', data: '{"entity": "orders"}'}],
+        nonportable_extensions: [{vendor_name: 'GOOGLE', data: {entity: 'orders'}}],
       }],
     });
     expect(() => loadModels(vanilla)).toThrow(`metric 'm': ${sortBy(RANK, 'a field')}`);
@@ -1626,11 +1626,11 @@ describe('0.3.0 sql aggregates hold no aggregate or window function', () => {
       version: '0.3.0.dev0',
       name: 'retail',
       datasets: [{name: 'orders', source: BQ_TABLE, primary_key: ['id'], fields: [{name: 'id', expression: {sql: 'o_id'}}]}],
-      custom_extensions: [{vendor_name: 'GOOGLE', data: JSON.stringify({
+      nonportable_extensions: [{vendor_name: 'GOOGLE', data: {
         profiles: [{name: 'prod', entities: [{
           name: 'orders', source: BQ_TABLE, fields: [{name: 'id', expression: {sql: 'CAST(p_x AS DECIMAL(5, 10))'}}],
         }]}],
-      })}],
+      }}],
     });
     expect(() => loadModels(vanilla)).toThrow(
         `model 'retail': profile 'prod': entity 'orders': field 'id': 'sql' casts to DECIMAL(5, 10), whose scale 10 ` +
