@@ -1124,6 +1124,13 @@ describe('0.3.0 sql aggregates hold no aggregate or window function', () => {
      ordered('AVG', 'PERCENTILE_DISC', 'AVG(orders.p)')],
     ['PERCENTILE_CONT(0.5) WITHIN GROUP (ORDER BY SUM(orders.amount)) OVER (ORDER BY orders.d)', false,
      ordered('SUM', 'PERCENTILE_CONT', 'SUM(orders.amount)')],
+    // MEDIAN, the spec's 50th percentile, is read as PERCENTILE_CONT here too.
+    ['MEDIAN(SUM(orders.amount)) OVER ()', false,
+     `'sql' calls SUM inside MEDIAN, and MEDIAN cannot hold another aggregate; aggregate once, such as ` +
+         'SUM(orders.amount)'],
+    ['median(AVG(orders.p)) OVER (ORDER BY orders.d)', false,
+     `'sql' calls AVG inside median, and median cannot hold another aggregate; aggregate once, such as ` +
+         'AVG(orders.p)'],
     // The held call's own problem comes first, so the advice that shows it loads.
     ['SUM(SUM(MAX(orders.amount)))', false, inside('MAX', 'SUM', 'MAX(orders.amount)')],
   ];
@@ -1142,6 +1149,7 @@ describe('0.3.0 sql aggregates hold no aggregate or window function', () => {
       // 6.9 SR 5 binds only an aggregate without OVER, and FILTER is outside PERCENTILE_CONT (10.9 Format).
       'SUM(orders.amount) FILTER (WHERE SUM(orders.n) > 0) OVER ()',
       'PERCENTILE_CONT(0.5) WITHIN GROUP (ORDER BY orders.x) FILTER (WHERE SUM(orders.n) > 0) OVER ()',
+      'MEDIAN(orders.x) FILTER (WHERE SUM(orders.n) > 0) OVER (PARTITION BY orders.id)',
     ]) {
       expect(validateOssieSql(sql, {isField: false})).toMatchObject({ok: true});
     }

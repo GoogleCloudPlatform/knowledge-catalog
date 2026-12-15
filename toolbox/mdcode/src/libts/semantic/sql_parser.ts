@@ -1711,8 +1711,9 @@ function windowProblem(
       (ordered || frame)) {
     const held = nestingProblem(node, name, text, tree, opts);
     if (held) return held;
-    const what = node.distinct ? 'DISTINCT' : node.withinGroup ? 'WITHIN GROUP' :
-                                                                 undefined;
+    const what = node.distinct ? 'DISTINCT' :
+        node.withinGroup       ? 'WITHIN GROUP' :
+                                 undefined;
     const has = ordered && frame ? 'ORDER BY and a frame' :
         ordered                  ? 'ORDER BY' :
                                    'a frame';
@@ -1772,6 +1773,8 @@ function argumentProblem(
 // - another aggregate in the argument or WITHIN GROUP of PERCENTILE_CONT or
 //   PERCENTILE_DISC, with OVER too (10.9 SR 9 b). Their FILTER is outside
 //   the inverse distribution function (10.9 Format), so it is not counted.
+//   MEDIAN, which the spec calls the 50th percentile, is read as
+//   PERCENTILE_CONT, so its argument holds no aggregate either.
 // 6.9's rules bind only an aggregate without OVER, and an aggregate with
 // OVER is a window function over the rows the aggregates inside it give, so
 // SUM(SUM(x)) OVER () and SUM(x) FILTER (WHERE SUM(y) > 0) OVER () are
@@ -1783,10 +1786,11 @@ function nestingProblem(
     node: OssieCall, name: string, text: string, tree: OssieNode,
     opts: OssieSqlOptions = {}): string|undefined {
   if (OSSIE_FUNCTIONS.get(name)?.kind !== 'aggregate') return undefined;
+  const median = name === 'MEDIAN';
   const inverse = new Set(
-      node.withinGroup ?
-          [...node.args, ...node.withinGroup.map(s => s.expr)].flatMap(
-              n => ossieNodes(n)) :
+      node.withinGroup || median ?
+          [...node.args, ...(node.withinGroup ?? []).map(s => s.expr)]
+              .flatMap(n => ossieNodes(n)) :
           []);
   const held = [
     ...node.args, ...(node.withinGroup ?? []).map(s => s.expr),
@@ -1806,9 +1810,10 @@ function nestingProblem(
             node.name.written}, and an aggregate cannot hold a window ` +
             `function${WINDOW_OUTSIDE_ADVICE}${call}` :
         kind === 'aggregate' && (!node.over || inverse.has(inner)) ?
-        `'sql' calls ${inner.name.written} inside ${
-            node.name.written}, and an aggregate ${
-            node.over ? 'with WITHIN GROUP' : 'without OVER'} cannot hold ` +
+        `'sql' calls ${inner.name.written} inside ${node.name.written}, and ${
+            !node.over ? 'an aggregate without OVER' :
+                median ? node.name.written :
+                         'an aggregate with WITHIN GROUP'} cannot hold ` +
             `another aggregate${AGGREGATE_ONCE_ADVICE}${call}` :
         undefined;
     if (refused) return ownProblem(inner, text, tree, opts) ?? refused;
@@ -1859,9 +1864,9 @@ export interface OssieSqlOptions {
  *   and LEAD's offset are literals of scale 0, at least 1 for NTILE and
  *   NTH_VALUE, and unsigned for LAG and LEAD (SQL:2011, 6.10).
  * - In text order, an aggregate holds no window function, one without OVER
- *   holds no other aggregate, and PERCENTILE_CONT and PERCENTILE_DISC hold
- *   none in their argument or WITHIN GROUP (SQL:2011, 6.9 and 10.9). AGG
- *   keeps its own rules.
+ *   holds no other aggregate, and PERCENTILE_CONT, PERCENTILE_DISC and
+ *   MEDIAN hold none in their argument or WITHIN GROUP (SQL:2011, 6.9 and
+ *   10.9). AGG keeps its own rules.
  * So a text gets one problem, the first of these it has, except that a
  * refusal whose advice would show a call held in another gives that call's
  * own problem first, so that every advice loads. Each problem names the
