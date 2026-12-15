@@ -1713,6 +1713,8 @@ const WRITE_NATIVE_KEYS = 'Everything it would carry is a native key in ' +
 // tells it to write the rest natively and no native key is lost.
 function googleBlockAdvice(
     data: unknown, level: BlockLevel, owner: BlockOwnerDoc): string {
+  // The advice says where each key goes. A value the native key refuses is
+  // reported by the next load, as the block's own check would report it.
   if (carriesNativeKeysOnly(data, level, owner)) {
     return `. ${WRITE_NATIVE_KEYS}`;
   }
@@ -1734,13 +1736,10 @@ function googleBlockAdvice(
 // Third-party blocks are accepted at every level in both flavors. A 0.3.0
 // Google-flavor model, whose block data is a mapping, gets one line for each
 // GOOGLE block on the object, with googleBlockAdvice's advice for `owner`, the
-// object. With more than one such block, each line names the block's entry;
-// `indices` gives each block's 0-based position in the object's full block
-// list when `exts` was filtered.
+// object. With more than one such block, each line names the block's entry.
 function rejectGoogleBlock(
     exts: CustomExtensionDoc[]|undefined, version: FormatVersion,
-    level: ExtensionLevel, ctx: string, indices?: readonly number[],
-    owner: BlockOwnerDoc = {}): void {
+    level: ExtensionLevel, ctx: string, owner: BlockOwnerDoc = {}): void {
   if (!hasGoogleBlock(exts)) return;
   const google = flavorOf(version) === 'google';
   const key = extensionsKey(version);
@@ -1751,7 +1750,7 @@ function rejectGoogleBlock(
         `defines no field-level ${GOOGLE_VENDOR} extension.`);
   }
   if (google && isOssie03Version(version)) {
-    const blocks = exts!.map((e, i) => ({e, at: indices?.[i] ?? i}))
+    const blocks = exts!.map((e, at) => ({e, at}))
                        .filter(({e}) => isGoogleVendor(e.vendor_name));
     const lines = blocks.map(({e, at}) => {
       const block = blocks.length === 1 ?
@@ -1815,10 +1814,9 @@ interface GoogleBlockValues {
 // `deployments` replaces. `owner` is the object, for rejectGoogleBlock.
 function readGoogleBlocks(
     exts: CustomExtensionDoc[]|undefined, version: FormatVersion,
-    level: BlockLevel, ctx: string, indices?: readonly number[],
-    owner?: BlockOwnerDoc):
+    level: BlockLevel, ctx: string, owner?: BlockOwnerDoc):
     {values: GoogleBlockValues; kept?: CustomExtension[]} {
-  rejectGoogleBlock(exts, version, level, ctx, indices, owner);
+  rejectGoogleBlock(exts, version, level, ctx, owner);
   const error = (problem: string) =>
       new SemanticModelError(`Semantic model load error: ${ctx}: ${problem}`);
   const block = googleBlockName(version);
@@ -2086,7 +2084,6 @@ function blockProfilesOf(
   if (!isRecord(m)) return [];
   const label = typeof m.name === 'string' ? `model '${m.name}'` : 'model';
   const blocks: CustomExtensionDoc[] = [];
-  const indices: number[] = [];
   // The node of each block of a 0.3.0 model. The load rejects a block list
   // written as one mapping, and reports it. The mapping is read as one block.
   const list = root ? nodeAt(document.contents, 'nonportable_extensions') :
@@ -2106,7 +2103,6 @@ function blockProfilesOf(
       const {profiles} = e.data as Record<string, unknown>;
       if (profiles === undefined) return;
       blocks.push({vendor_name: GOOGLE_VENDOR, data: {profiles}});
-      indices.push(i);
       return;
     }
     const listed = listedProfiles(e);
@@ -2119,17 +2115,13 @@ function blockProfilesOf(
           e.data :
           listed.data;
       blocks.push({vendor_name: GOOGLE_VENDOR, data});
-      indices.push(i);
     } else if (listed === 'unread') {
       // JSON text that is not a JSON object, rejected as for any block.
       const ext = customExtensionSchema.safeParse(e);
-      if (ext.success) {
-        blocks.push(ext.data as CustomExtensionDoc);
-        indices.push(i);
-      }
+      if (ext.success) blocks.push(ext.data as CustomExtensionDoc);
     }
   });
-  return readGoogleBlocks(blocks, version, 'model', label, indices)
+  return readGoogleBlocks(blocks, version, 'model', label)
              .values.profiles ??
       [];
 }
@@ -3045,15 +3037,14 @@ function convertModel(
   rejectInvalidName('model', m.name);
 
   const block = readGoogleBlocks(
-      m[extensionsKey(version)], version, 'model', `model '${m.name}'`,
-      undefined, m);
+      m[extensionsKey(version)], version, 'model', `model '${m.name}'`, m);
   // A dataset's GOOGLE blocks are read before the bindings are checked, so a
   // dataset that declares `abstract` in one is told that vanilla has no
   // abstract dataset, even when it names no `source`.
   const datasetBlocks = m.datasets.map(
       ds => readGoogleBlocks(
           ds[extensionsKey(version)], version, 'dataset',
-          `${word} '${ds.name}'`, undefined, ds));
+          `${word} '${ds.name}'`, ds));
   if (flavorOf(version) === 'ossie') {
     requireVanillaBindings(m, version);
   }

@@ -436,8 +436,9 @@ function guidelinesAspectData(ai: AiContext|undefined): Record<string, any>|
 // one record per block, in order. Undefined when there is none. A 0.2.0.dev0
 // model matches GOOGLE exactly and keeps each block as written. A 0.3.0 model
 // matches GOOGLE ignoring letter case and writes each block's data, a
-// mapping, as JSON text with its keys in the mapping's order, as a 0.2.0.dev0
-// block's data is text; pull reads it back (see storedBlocks).
+// mapping, as JSON.stringify's text, as a 0.2.0.dev0 block's data is text:
+// keys that look like array indexes first, then the others in the mapping's
+// order (see ir.ts). Pull reads it back (see storedBlocks).
 function extensionsAspectData(
     extensions: CustomExtension[]|undefined,
     version?: SemanticModel['version']): Record<string, any>|undefined {

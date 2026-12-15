@@ -2009,13 +2009,67 @@ semantic_model:
            const before = localFiles();
            for (const dryRun of [false, true]) {
              await expect(withOssie03('1', () => pull({dryRun}))).rejects.toThrow(new Error(
-                 `model 'commerce': ${why}, so pull wrote nothing for model 'commerce'. Fix ` +
-                 'or remove the block in Knowledge Catalog, then pull again.'));
+                 `model 'commerce': ${why}; fix or remove the block in Knowledge Catalog`));
            }
            expect(localFiles()).toEqual(before);
            expect(blocks()).toHaveLength(1);
          });
   }
+
+  // kcmd's 0.3.0 push stores no GOOGLE record, so a stored one is another
+  // writer's data, and pull stops on it too.
+  test('with the 0.3 flag on, stops on a stored GOOGLE record', async () => {
+    const blocks = await pushed03(
+        {'commerce.yaml': withBlocks(`{vendor_name: DBT, data: '{"a": 1}'}`)});
+    blocks().splice(0, 1, {vendorName: 'GOOGLE', data: '{"unknown": 1}'},
+                    {vendorName: 'google', data: 'not json'});
+    const before = localFiles();
+    for (const dryRun of [false, true]) {
+      await expect(withOssie03('1', () => pull({dryRun}))).rejects.toThrow(new Error(
+          "model 'commerce': its stored extension block has the vendor name 'GOOGLE', which " +
+          'kcmd keeps for its own blocks; fix or remove the block in Knowledge Catalog'));
+    }
+    expect(localFiles()).toEqual(before);
+    expect(blocks()).toHaveLength(2);
+  });
+
+  // Push reads the catalog as pull does to check it for changes since the last
+  // sync, so a stored block pull cannot write stops the push too. The error
+  // names no command.
+  test('with the 0.3 flag on, a push stops on a stored block pull cannot write', () =>
+       withOssie03('1', async () => {
+         fs.writeFileSync(
+             path.join(dir, 'catalog.yaml'),
+             'scope: semantic-model.test-project.us.commerce_eg\n');
+         fs.mkdirSync(path.dirname(local('commerce.yaml')), {recursive: true});
+         fs.writeFileSync(local('commerce.yaml'), `version: "0.3.0.dev0"
+name: commerce
+nonportable_extensions:
+  - {vendor_name: DBT, data: {owner: crm}}
+datasets:
+  - name: Customer
+    source: ${TABLES}/customer
+    primary_key: [key]
+    fields:
+      - name: key
+        expression: {sql: c_key, nonportable_dialects: [{dialect: BIGQUERY, expression: c_key}]}
+`);
+         const catalog = fakeCatalog();
+         expect(await push({deployment: false})).toBe(0);
+         const model =
+             [...catalog.entries.values()].find(e => entryIdOf(e.name) === 'commerce')!;
+         Object.entries(model.aspects!)
+             .find(([k]) => k.endsWith('semantic-extensions'))![1]
+             .data!.customExtensions = [{vendorName: 'LOOKER', data: 'not json'}];
+         (console.error as Mock<any>).mockClear();
+
+         expect(await push({deployment: false})).toBe(1);
+         expect(messages(console.error as Mock<any>)).toContain(
+             "could not read semantic model 'commerce' to check it for changes since the " +
+             "last sync: model 'commerce': the stored data of its 'LOOKER' extension block " +
+             'is not JSON text of an object; fix or remove the block in Knowledge Catalog. ' +
+             'Nothing was pushed.');
+       }));
 
   // Pull and push stop and write nothing on a model the catalog holds in a
   // version this kcmd does not support, and so do their dry runs. Push stops

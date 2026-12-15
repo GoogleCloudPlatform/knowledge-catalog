@@ -49,7 +49,7 @@ import * as yaml from 'yaml';
 import {stringifyString} from 'yaml/util';
 
 import {Action, ActionParameter, AffectedConcept, AiContext, ALLOWED_DIALECTS, ALLOWED_DIALECTS_0_3, Constraint, CustomExtension, Entity, Executor, Field, isOssie03Version, Metric, ProfileSpec, Relationship, SemanticModel, SqlDialect} from './ir';
-import {entityWord, extensionsKey, FLAVOR_PLACEMENT, flavorOf, FormatVersion, isGoogleVendor, writtenSource, writtenVersion} from './loader';
+import {entityWord, extensionsKey, FLAVOR_PLACEMENT, flavorOf, FormatVersion, writtenSource, writtenVersion} from './loader';
 import {nameProblem} from './names';
 import {declaredConceptFields} from './resolve_inheritance';
 import {DEFAULT_PROFILE} from './resolve_profiles';
@@ -988,65 +988,66 @@ interface GoogleBlockPayload {
 type ExtensionDoc = {vendor_name: string; data: CustomExtension['data']};
 
 // Serializes the extension blocks of one IR element in a write of `version`,
-// which the document lists under extensionsKey's key, each with its data as
-// the IR holds it: a mapping in a 0.3.0 model (the load and pull's read give
-// no other) and a string in a 0.2.0.dev0 model. A 0.3.0 write reads a GOOGLE
-// vendor name in any letter case, as the load does, and a 0.2.0.dev0 write
-// matches GOOGLE exactly. In the Ossie flavor, third-party extensions are
+// which the document lists under extensionsKey's key. Every block this writes
+// keeps its data as the IR holds it: a mapping in a 0.3.0 model and JSON text
+// in a 0.2.0.dev0 model. In the Ossie flavor, third-party extensions are
 // emitted, followed by a synthesized GOOGLE block when `blockPayload` carries
 // any keys. Any raw GOOGLE block on the IR is dropped with a warning so it
 // cannot collide with the synthesized block or write keys the loader rejects.
 // In the Google flavor, third-party extensions are written out unchanged
-// without warning, while `GOOGLE` blocks are skipped with a warning. No
-// Google-flavor construct has 'block' placement, so `blockPayload` is empty
-// there.
+// without warning, while `GOOGLE` blocks are skipped with a warning. A 0.3.0
+// model's IR holds no GOOGLE block: the load reads each one, and pull stops on
+// a stored one (see storedBlocks in kc_converter.ts).
 function customExtensionsDoc(
     exts: CustomExtension[]|undefined, where: string, version: FormatVersion,
-    warnings: string[], isField = false,
-    blockPayload?: GoogleBlockPayload): ExtensionDoc[]|undefined {
+    warnings: string[], isField = false, blockPayload?: GoogleBlockPayload):
+    ExtensionDoc[]|undefined {
   const payload: GoogleBlockPayload = blockPayload ? {...blockPayload} : {};
   if (!exts?.length && Object.keys(payload).length === 0) return undefined;
-  const v03 = isOssie03Version(version);
-  const isGoogle = (name: string) =>
-      v03 ? isGoogleVendor(name) : name === GOOGLE_VENDOR;
-  // What the warnings call this write's GOOGLE blocks.
-  const googleBlocks = v03 ? `GOOGLE ${extensionsKey(version)} block(s)` :
-                             'GOOGLE custom_extension(s)';
+  if (flavorOf(version) === 'ossie') {
+    const kept: ExtensionDoc[] = [];
+    let droppedGoogle = 0;
+    for (const e of exts ?? []) {
+      if (e.vendorName !== GOOGLE_VENDOR) {
+        kept.push({vendor_name: e.vendorName, data: e.data});
+        continue;
+      }
+      droppedGoogle += 1;
+    }
+    if (droppedGoogle > 0) {
+      warnings.push(
+          isField ?
+              `${where}: ${droppedGoogle} GOOGLE custom_extension(s) have no ` +
+                  `representation on a field under '${version}' and ` +
+                  `are not serialized` :
+              `${where}: ${droppedGoogle} GOOGLE custom_extension(s) are not ` +
+                  `serialized under '${version}'; its GOOGLE block is ` +
+                  `written from its own fields`);
+    }
+    if (Object.keys(payload).length > 0) {
+      kept.push({
+        vendor_name: GOOGLE_VENDOR,
+        data: isOssie03Version(version) ? {...payload} :
+                                          JSON.stringify(payload),
+      });
+    }
+    return nonEmpty(kept);
+  }
+  // No Google-flavor construct has 'block' placement, so `blockPayload` is
+  // empty here.
   const kept: ExtensionDoc[] = [];
   let droppedGoogle = 0;
-  for (const e of exts ?? []) {
-    if (isGoogle(e.vendorName)) {
-      droppedGoogle += 1;
-    } else {
-      kept.push({vendor_name: e.vendorName, data: e.data});
+  for (const ext of exts ?? []) {
+    if (ext.vendorName !== GOOGLE_VENDOR) {
+      kept.push({vendor_name: ext.vendorName, data: ext.data});
+      continue;
     }
+    droppedGoogle += 1;
   }
   if (droppedGoogle > 0) {
-    // A 0.3.0 write says what a push from the pulled file does with them:
-    // push writes each object's extension blocks as one aspect and removes
-    // the blocks the model no longer has (see entryAspectKeys).
-    const removes = v03 ? `, and a push from the pulled file removes ${
-                              droppedGoogle > 1 ? 'them' : 'it'} from ` +
-            'Knowledge Catalog' :
-                          '';
     warnings.push(
-        flavorOf(version) === 'google' ?
-            `${where}: ${droppedGoogle} ${googleBlocks} have no ` +
-                `representation under '${version}' and are not ` +
-                `serialized${removes}` :
-            isField ?
-            `${where}: ${droppedGoogle} ${googleBlocks} have no ` +
-                `representation on a field under '${version}' and are not ` +
-                `serialized${removes}` :
-            `${where}: ${droppedGoogle} ${googleBlocks} are not serialized ` +
-                `under '${version}'${removes}; its GOOGLE block is written ` +
-                `from its own fields`);
-  }
-  if (Object.keys(payload).length > 0) {
-    kept.push({
-      vendor_name: GOOGLE_VENDOR,
-      data: v03 ? {...payload} : JSON.stringify(payload),
-    });
+        `${where}: ${droppedGoogle} GOOGLE custom_extension(s) have no ` +
+        `representation under '${version}' and are not serialized`);
   }
   return nonEmpty(kept);
 }

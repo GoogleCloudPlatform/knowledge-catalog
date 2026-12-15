@@ -425,7 +425,7 @@ function documentHasGoogleBlock(doc: Record<string, any>): boolean {
   const ossie03 = isRecord(doc) && typeof doc.version === 'string' &&
       isOssie03Version(doc.version);
   const models = ossie03 ? [doc] : asRecords(doc.semantic_model);
-  const key = ossie03 ? 'nonportable_extensions' : 'custom_extensions';
+  const key = extensionsKey(doc.version);
   for (const m of models) {
     const nodes = [
       m,
@@ -2699,7 +2699,7 @@ async function transpileDocument(
       bindingOptional: true,
       warnUnacceptedSource: true,
       messageFlavor: messageFlavor(doc),
-    });
+    }, doc.document);
   } catch (err) {
     if (!(err instanceof SemanticModelError)) throw err;
     return profileFiles;
@@ -3009,7 +3009,7 @@ function loadSemanticModel(doc: ImportDocument): SemanticModel|undefined {
       bindingOptional: true,
       warnUnacceptedSource: true,
       messageFlavor: messageFlavor(doc),
-    });
+    }, doc.document);
     return loaded.models[0];
   } catch (err) {
     if (!(err instanceof SemanticModelError)) throw err;

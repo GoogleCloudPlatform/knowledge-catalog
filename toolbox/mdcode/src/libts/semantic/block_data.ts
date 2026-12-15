@@ -5,9 +5,10 @@
 //
 // 1. `data` is a mapping (spec.md:762, :768).
 // 2. Every value under it is a JSON value (spec.md:770, :776, :1059).
-// 3. A number written under `data` keeps the value it is written with as a
-//    double, since Knowledge Catalog stores doubles (decision 2026-12-13
-//    ~08:08Z).
+// 3. A number value written under `data` is refused when the text push
+//    writes for it has another value than the text written, so the data
+//    keeps its meaning (spec.md:755; decision 2026-12-13 ~08:08Z). Keys are
+//    the library's reading.
 // 4. No key is `__proto__` (decisions 2026-10-05 and 2026-12-11 ~01:10Z).
 //
 // The spec uses no YAML directive, tag, anchor, alias or merge key, and says
@@ -105,8 +106,10 @@ function valueProblem(v: unknown, path: PropertyKey[]): BlockDataProblem|
   };
 }
 
-// Rule 3 on `n`, a scalar at `path` under the data. `stored` marks data pull
-// reads from Knowledge Catalog, which another writer may have stored.
+// Rule 3 on `n`, a scalar at `path` under the data: compares the value its
+// text is written with and the value of the text push writes for its number,
+// JSON.stringify's. `stored` marks data pull reads from Knowledge Catalog,
+// which pull then writes into a file.
 function numberProblem(
     n: yaml.Scalar, path: PropertyKey[], stored: boolean): BlockDataProblem|
     undefined {
@@ -121,18 +124,18 @@ function numberProblem(
   }
   return {
     problem: `holds the number ${n.source} at '${dataPathText(path)}', ${
-        stored ? 'which kcmd reads as' : 'which push writes as'} ${
+        stored ? 'which pull writes as' : 'which push writes as'} ${
         JSON.stringify(v)}`,
     // The string form loads as the text written, with or without a tag.
     fix: `write it as the string ${JSON.stringify(n.source)}`,
   };
 }
 
-// Rule 3 on the nodes written under `n`, at `path` under the data: the first
-// number whose written text has another value than its double. A key is
-// named by its written text. Of a key set twice, as JSON text may set one,
-// only the last value is read. An alias is not followed, and a merge key is
-// a pair like any other (see the YAML features above).
+// Rule 3 on the values written under `n`, at `path` under the data: the
+// first number refused (see numberProblem). A key is named by its written
+// text and is not checked. Of a key set twice, as JSON text may set one, only
+// the last value is read. An alias is not followed, and a merge key is a pair
+// like any other (see the YAML features above).
 function inexactNumber(n: unknown, path: PropertyKey[], stored: boolean):
     BlockDataProblem|undefined {
   if (yaml.isScalar(n)) return numberProblem(n, path, stored);
@@ -161,9 +164,9 @@ function inexactNumber(n: unknown, path: PropertyKey[], stored: boolean):
  * The first problem with the data of an extension block of a 0.3.0 model, or
  * undefined. `data` is the value kcmd's YAML library reads for it and
  * `present` whether the block sets `data`. `node` is the node `data` is
- * written as in the block, whose number texts rule 3 reads, or undefined.
+ * written as in the block, whose number values rule 3 reads, or undefined.
  * `stored` marks data pull reads from Knowledge Catalog, so a message about a
- * number says what kcmd reads it as rather than what push writes.
+ * number says what pull writes rather than what push writes.
  */
 export function blockDataProblem(
     data: unknown, present: boolean, node: unknown,

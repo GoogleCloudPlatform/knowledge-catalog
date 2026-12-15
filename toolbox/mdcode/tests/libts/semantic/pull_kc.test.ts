@@ -665,8 +665,7 @@ entities:
          stubClient(entries, entries);
          await expect(pullKnowledgeCatalog(cat, OPTS)).rejects.toThrow(new Error(
              "model 'store': the stored data of its 'DBT' extension block is not " +
-             "JSON text of an object, so pull wrote nothing for model 'store'. " +
-             'Fix or remove the block in Knowledge Catalog, then pull again.'));
+             'JSON text of an object; fix or remove the block in Knowledge Catalog'));
        }));
 
   test('a third-party table\'s entry name pulls back exactly as written, and ' +

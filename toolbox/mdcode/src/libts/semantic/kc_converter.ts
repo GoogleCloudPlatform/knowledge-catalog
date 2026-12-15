@@ -254,7 +254,7 @@ function readModelV2(
     relationshipEntries: Entry[]): SemanticModel {
   const data = aspectData(anchor, 'semantic-model');
   const version = storedSpecVersion(anchor) as SemanticModel['version'];
-  const read: BlockRead = {model: name, version};
+  const read: BlockRead = {version};
   // The named profiles in stored order, which the readers below fill in.
   const profiles = new Map<string, ProfileSpec>(
       stringList(asArray(data.profiles).map(p => p?.name))
@@ -437,9 +437,8 @@ function readRelationshipV2(
 
 
 // What the readers below need to read an object's stored extension blocks:
-// the model's name and stored version.
+// the model's stored version.
 interface BlockRead {
-  model: string;
   version: SemanticModel['version'];
 }
 
@@ -483,32 +482,39 @@ function objectPropertiesV2(
 // `records`, the records of its semantic-extensions aspect. A 0.2.0.dev0
 // model keeps each record's data as stored. A 0.3.0 model's record holds its
 // data as JSON text (see extensionsAspectData), which is read back into the
-// mapping. A GOOGLE record keeps its data as stored, since a 0.3.0 write
-// leaves every GOOGLE record out (see customExtensionsDoc). Any other record
-// a 0.3.0 document cannot hold throws, naming the object, the vendor and why:
-// one with an empty vendor name, which Dataplex gives as none, or whose data
-// storedBlockData does not read. spec.md:755 says consumers must preserve
-// extension data they do not understand, so pull writes nothing for the model
-// rather than leave the record out, which a push from the pulled file would
-// then remove from Knowledge Catalog.
+// mapping. A 0.3.0 record a pulled file cannot hold throws, naming the
+// object, the vendor and why: one with an empty vendor name, which Dataplex
+// gives as none; a GOOGLE record, which kcmd's 0.3.0 push never stores, so
+// another writer stored it; and one whose data storedBlockData does not read.
+// spec.md:755 says consumers must preserve extension data they do not
+// understand, so the read stops rather than leave the record out, which a
+// push from the pulled file would then remove from Knowledge Catalog. The
+// error names no command and ends with no full stop, since push reads the
+// catalog this way too, to check it for changes since the last sync.
 function storedBlocks(
     records: any[], where: string, read: BlockRead): CustomExtension[] {
   const blocks: CustomExtension[] =
       records.map(x => ({vendorName: x?.vendorName, data: x?.data}));
   if (!isOssie03Version(read.version)) return blocks;
+  const stop = (why: string) => new Error(
+      `${where}: ${why}; fix or remove the block in Knowledge Catalog`);
   return blocks.map(block => {
-    if (isGoogleVendor(block.vendorName)) return block;
-    const stored = block.vendorName ? storedBlockData(block.data) : undefined;
-    if (stored && 'data' in stored) return {...block, data: stored.data};
-    const why = stored ? `the stored data of its '${
-                             block.vendorName}' extension block ${
-                             stored.problem}` :
-                         `its stored extension block has an empty vendor ` +
-            `name, which a '${read.version}' document does not take`;
-    throw new Error(
-        `${where}: ${why}, so pull wrote nothing for model '${
-            read.model}'. Fix or remove the block in Knowledge Catalog, ` +
-        'then pull again.');
+    if (!block.vendorName) {
+      throw stop(
+          `its stored extension block has an empty vendor name, which a '${
+              read.version}' document does not take`);
+    }
+    if (isGoogleVendor(block.vendorName)) {
+      throw stop(
+          `its stored extension block has the vendor name '${
+              block.vendorName}', which kcmd keeps for its own blocks`);
+    }
+    const stored = storedBlockData(block.data);
+    if ('problem' in stored) {
+      throw stop(`the stored data of its '${block.vendorName}' extension ` +
+                 `block ${stored.problem}`);
+    }
+    return {...block, data: stored.data};
   });
 }
 
@@ -516,7 +522,7 @@ function storedBlocks(
 // The mapping that `text`, the stored data of an extension block of a 0.3.0
 // model, holds as JSON text, or what keeps it from giving one: data that is
 // not JSON text of an object, or an object holding a value the load refuses,
-// such as a number kcmd reads with another value than its text (see
+// such as a number pull would write with another value than its text (see
 // block_data.ts). The numbers are checked against the text read as YAML
 // (see jsonTextData). JSON text that YAML does not read as JSON.parse does
 // is not taken, since its numbers cannot be checked.

@@ -66,16 +66,18 @@ describe('block data is what the YAML library reads', () => {
         }});
   });
 
-  // spec.md:788's example of a date, written with no directive, is the
-  // string written (decision 2026-12-13 ~08:08Z).
+  // The date spec.md:788 gives as an example, written with no directive, is
+  // the string written, as the library reads it (kcmd's YAML rule, Fei,
+  // 2026-10-05 and 2026-12-15).
   test("the spec's unquoted dates load as text", () => {
     expect(loaded(model('\n      released: 2024-01-01\n      stamped: 2024-01-01T00:00:00Z')))
         .toEqual({data: {released: '2024-01-01', stamped: '2024-01-01T00:00:00Z'}});
   });
 
   // A block reached through a merge key gets rules 1, 2 and 4 on the
-  // library's value. Rule 3 reads only the numbers written under a block's own
-  // `data`, so it does not apply there, and it does not follow an alias.
+  // library's value. Rule 3 reads only the number values written under a
+  // block's own `data`, so it does not apply there, and it does not follow an
+  // alias.
   test('a %YAML 1.1 merged block loads, and rule 2 refuses a date in it', () => {
     const merged = (data: string) => V11 + model('{}').replace('    data: {}\n', '').replace(
         'nonportable_extensions:\n  - vendor_name: DBT\n',
@@ -140,8 +142,8 @@ describe('block data the load refuses', () => {
 });
 
 describe('numbers in block data', () => {
-  // A number whose written value a double does not keep is refused, since
-  // Knowledge Catalog stores doubles (decision 2026-12-13 ~08:08Z).
+  // A number is refused when the text push writes for it has another value
+  // than the text written (spec.md:755; decision 2026-12-13 ~08:08Z).
   const NUMBER = (n: string, push: string) => `${LOAD}${DATA} holds the number ${n} at 'v', ` +
       `which push writes as ${push}; write it as the string "${n}".`;
   test.each([

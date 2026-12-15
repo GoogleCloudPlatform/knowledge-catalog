@@ -340,9 +340,9 @@ describe('0.3.0 nonportable_extensions load and round-trip', () => {
   });
 
   // A GOOGLE block whose data the load refuses gives kcmd profiles no
-  // profiles, so the load's error stops only that model. Entries keep the
-  // load's numbers.
-  test('googleBlockProfiles skips GOOGLE data the load refuses and matches loadModels entry index', () => {
+  // profiles, so the load's error, which names the block's entry, stops only
+  // that model.
+  test('googleBlockProfiles skips GOOGLE data the load refuses, whose entry the load names', () => {
     expect(googleBlockProfiles(yaml.stringify(model(VANILLA, {model: {nonportable_extensions: [
       {vendor_name: 'GOOGLE', data: '{"profiles": [{"name": "prod"}]}'}]}})))).toEqual([]);
     const date = yaml11('{a: 1}').replace(
@@ -402,7 +402,6 @@ describe('0.3.0 nonportable_extensions load and round-trip', () => {
 });
 
 describe('0.3.0 serialization, catalog emission, stored block reads, and import', () => {
-  const REMOVES = 'and a push from the pulled file removes it from Knowledge Catalog';
   const OLD = '0.2.0.dev0/google';
   const stored = (version: string, more: Partial<SemanticModel>): SemanticModel => ({
     name: 'm', version: version as SemanticModel['version'], relationships: [], metrics: [],
@@ -410,12 +409,6 @@ describe('0.3.0 serialization, catalog emission, stored block reads, and import'
   });
 
   test.each([
-    ['lowercase google in Google flavor', GOOGLE, {vendorName: 'google', data: {}}, undefined,
-     ["model 'm': 1 GOOGLE nonportable_extensions block(s) have no representation under " +
-         `'0.3.0.dev0/google' and are not serialized, ${REMOVES}`]],
-    ['mixed-case Google in vanilla', VANILLA, {vendorName: 'Google', data: {}}, undefined,
-     ["model 'm': 1 GOOGLE nonportable_extensions block(s) are not serialized under " +
-         `'0.3.0.dev0', ${REMOVES}; its GOOGLE block is written from its own fields`]],
     ['0.2.0.dev0 keeps JSON string and empty vendor unchanged', OLD,
      {vendorName: '', data: '{"a": 1}'}, [{vendor_name: '', data: '{"a": 1}'}], []],
   ] as const)('serializer handles %s', (_, version, block, blocks, warnings) => {
@@ -427,14 +420,7 @@ describe('0.3.0 serialization, catalog emission, stored block reads, and import'
     expect(out.warnings.filter(w => w.startsWith("model 'm':"))).toEqual([...warnings]);
   });
 
-  test('serializer warns for vanilla field GOOGLE blocks and action blocks', () => {
-    expect(serializeModelFiles(stored(VANILLA, {entities: [{
-      name: 'orders', dataSource: '', keys: [], fields: [{name: 'id', sql: 'o_id', customExtensions: [
-        {vendorName: 'GOOGLE', data: {}}, {vendorName: 'google', data: {}}]}]}]}), {logical: true})
-        .warnings).toContain(
-            "field 'id': 2 GOOGLE nonportable_extensions block(s) have no representation on a " +
-            "field under '0.3.0.dev0' and are not serialized, and a push from the pulled file " +
-            'removes them from Knowledge Catalog');
+  test('serializer warns for action blocks', () => {
     expect(serializeModelFiles(stored(GOOGLE, {actions: [
       {name: 'a', parameters: [], customExtensions: [{vendorName: 'DBT', data: {}}]}]}),
       {logical: true}).warnings).toContain(
@@ -448,9 +434,7 @@ describe('0.3.0 serialization, catalog emission, stored block reads, and import'
   // (spec.md:755: consumers preserve data they do not understand). The
   // numbers are checked against the text, where JSON reads a bare carriage
   // return as a space.
-  const STOPS = (what: string) =>
-      `model 'm': ${what}, so pull wrote nothing for model 'm'. Fix or remove the block in ` +
-      'Knowledge Catalog, then pull again.';
+  const STOPS = (what: string) => `model 'm': ${what}; fix or remove the block in Knowledge Catalog`;
   const STORED = (problem: string) => STOPS(`the stored data of its 'DBT' extension block ${problem}`);
   // What pull reads from a 0.3.0 model whose one stored record is `record`.
   const pulledFrom = (record: Record<string, unknown>) => {
@@ -469,14 +453,14 @@ describe('0.3.0 serialization, catalog emission, stored block reads, and import'
     ['a non-finite JSON number', '{"a": 1e999}',
      STORED("holds a number kcmd reads as Infinity at 'a', which JSON cannot hold")],
     ['a JSON number a double does not keep', '{"a": [12345678901234567890]}',
-     STORED("holds the number 12345678901234567890 at 'a[0]', which kcmd reads as " +
+     STORED("holds the number 12345678901234567890 at 'a[0]', which pull writes as " +
             '12345678901234567000')],
     ['a JSON number a double keeps', '{"a": 1e21}', [{vendorName: 'DBT', data: {a: 1e21}}]],
     ['a JSON number before a bare carriage return', '{"a": 12345678901234567890\r}',
-     STORED("holds the number 12345678901234567890 at 'a', which kcmd reads as " +
+     STORED("holds the number 12345678901234567890 at 'a', which pull writes as " +
             '12345678901234567000')],
     ['a JSON number after a bare carriage return', '{"b": 1,\r"a": [12345678901234567890]}',
-     STORED("holds the number 12345678901234567890 at 'a[0]', which kcmd reads as " +
+     STORED("holds the number 12345678901234567890 at 'a[0]', which pull writes as " +
             '12345678901234567000')],
     ['a JSON key set twice across a bare carriage return',
      '{"a": 0.1000000000000000055511151231257827,\r"a": 0.1}', [{vendorName: 'DBT', data: {a: 0.1}}]],
@@ -500,14 +484,14 @@ describe('0.3.0 serialization, catalog emission, stored block reads, and import'
     }
   });
 
-  // A 0.3.0 write leaves out every GOOGLE record, whatever its data, so pull
-  // reads one as stored and the write warns that it leaves it out.
-  test('pull keeps a stored GOOGLE record as stored, which the write leaves out', () => {
-    const read = pulledFrom({vendorName: 'google', data: 'not json'});
-    expect(read.models[0].customExtensions).toEqual([{vendorName: 'google', data: 'not json'}]);
-    expect(serializeModelFiles(read.models[0], {logical: true}).warnings).toContain(
-        "model 'm': 1 GOOGLE nonportable_extensions block(s) are not serialized under " +
-        `'0.3.0.dev0', ${REMOVES}; its GOOGLE block is written from its own fields`);
+  // kcmd's 0.3.0 push stores no GOOGLE record, so another writer stored one,
+  // and pull stops on it as on any record it cannot write (spec.md:755).
+  test('pull stops on a stored GOOGLE record', () => {
+    for (const [vendorName, data] of [['GOOGLE', '{"unknown": 1}'], ['google', 'not json']]) {
+      expect(() => pulledFrom({vendorName, data})).toThrow(new Error(STOPS(
+          `its stored extension block has the vendor name '${vendorName}', which kcmd keeps ` +
+          'for its own blocks')));
+    }
   });
 
   test('catalog emitter filters GOOGLE case-insensitively only for 0.3.0', () => {
