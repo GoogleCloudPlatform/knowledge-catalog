@@ -48,6 +48,12 @@ const longName = (start: string) =>
     `'sql' names '${start}...', which is longer than 128 characters; ` +
     `OSSIE_SQL_2026 names take at most 128`;
 
+// The refusal of a 0.3.0 `sql` that stops at a letter outside ASCII, where
+// `position` says: such a name is written in double quotes.
+const quotedName = (position: string) =>
+    `'sql' is not OSSIE_SQL_2026 (${position}); write a name with a letter outside ASCII in double quotes, or ` +
+    `engine-specific SQL in a 'nonportable_dialects' entry, such as BIGQUERY`;
+
 const SAFE_CAST_AT_13 = notOssie(`line 1, column 13: expected an operator, ',' or ')', found 'AS'`);
 
 describe('0.3.0 sql is read as Ossie\'s grammar reads it', () => {
@@ -118,7 +124,10 @@ describe('0.3.0 sql names follow the grammar', () => {
   const NAME_128 = 'a'.repeat(128);
   const NAME_129 = 'b'.repeat(129);
 
+  // At a letter outside ASCII the advice also says to quote the name, since the grammar reads such a name only in
+  // double quotes; at any other character it is the nonportable advice alone.
   test('refuses a name without quotes that holds a character outside ASCII, as a syntax error', () => {
+    const letters = new Set(['\u00FA', '\u017F', '\u00E9', '\u0131']);
     for (const [sql, found] of [
       ['t.n\u00FAmero + 1', `line 1, column 4: expected a token, found '\u00FA'`],
       ['\u017Fku + 1', `line 1, column 1: expected a token, found '\u017F'`],
@@ -129,10 +138,16 @@ describe('0.3.0 sql names follow the grammar', () => {
       ['\u0131n IN (x)', `line 1, column 1: expected a token, found '\u0131'`],
       ['x \u20AC 1', `line 1, column 3: expected a token, found '\u20AC'`],
     ]) {
-      expect([sql, validateOssieSql(sql, {isField: true})]).toEqual([sql, {error: notOssie(found)}]);
+      const letter = letters.has(/found '(.+)'$/.exec(found)![1]);
+      expect([sql, validateOssieSql(sql, {isField: true})])
+          .toEqual([sql, {error: letter ? quotedName(found) : notOssie(found)}]);
     }
     expect(() => loadModels(modelWith([], [{name: 'm', expression: {sql: 'COUNT(orders.ca\u017Fe)'}}])))
-        .toThrow(`metric 'm': ${notOssie(`line 1, column 16: expected a token, found '\u017F'`)}`);
+        .toThrow(`metric 'm': ${quotedName(`line 1, column 16: expected a token, found '\u017F'`)}`);
+    // The quoted form loads, for a column name too.
+    expect(() => loadModels(modelWith([{name: 'n', expression: {sql: 'o_n\u00FAmero + 1'}}])))
+        .toThrow(`field 'orders.n': ${quotedName(`line 1, column 4: expected a token, found '\u00FA'`)}`);
+    expect(loadModels(modelWith([{name: 'n', expression: {sql: '"o_n\u00FAmero" + 1'}}])).models).toHaveLength(1);
   });
 
   test('takes a quoted name that holds characters outside ASCII', () => {
@@ -164,7 +179,7 @@ describe('0.3.0 sql names follow the grammar', () => {
     ] as Array<[string, boolean]>) {
       expect([sql, validateOssieSql(sql, {isField})]).toEqual([sql, {error: EMPTY}]);
     }
-    // Where a call name, CAST type or EXTRACT part stands, #733's refusal of a quoted name comes first.
+    // Where a call name, CAST type or date part stands, #733's refusal of a quoted name comes first.
     expect(validateOssieSql('CAST(o_x AS "")', {isField: true})).toEqual({
       error: `'sql' casts to "", which is not an OSSIE_SQL_2026 type; write engine-specific SQL in a ` +
           `'nonportable_dialects' entry, such as BIGQUERY`,
@@ -347,14 +362,14 @@ describe('0.3.0 sql calls only the functions, types and date parts the spec list
      `or CHARINDEX(substr, str)`],
     // Names match the spec's lists in ASCII letter case only, as keywords do. A name without quotes is ASCII, as
     // the grammar reads it, so one spelled with \u017F or \u0131 is a syntax error, and a string is no name.
-    ['\u017Fum(x)', notOssie(`line 1, column 1: expected a token, found '\u017F'`)],
-    ['\u0131f(a, 1, 2)', notOssie(`line 1, column 1: expected a token, found '\u0131'`)],
-    ['\uFB01rst_value(x) OVER ()', notOssie(`line 1, column 1: expected a token, found '\uFB01'`)],
-    ['CAST(x AS \u017Ftring)', notOssie(`line 1, column 11: expected a token, found '\u017F'`)],
+    ['\u017Fum(x)', quotedName(`line 1, column 1: expected a token, found '\u017F'`)],
+    ['\u0131f(a, 1, 2)', quotedName(`line 1, column 1: expected a token, found '\u0131'`)],
+    ['\uFB01rst_value(x) OVER ()', quotedName(`line 1, column 1: expected a token, found '\uFB01'`)],
+    ['CAST(x AS \u017Ftring)', quotedName(`line 1, column 11: expected a token, found '\u017F'`)],
     ["DATE_TRUNC('\u017Fecond', d)",
      notInOssie(`gives DATE_TRUNC the date part '\u017Fecond', which is not an OSSIE_SQL_2026 date part for ` +
                 `DATE_TRUNC`)],
-    ['EXTRACT(\u017Fecond FROM d)', notOssie(`line 1, column 9: expected a token, found '\u017F'`)],
+    ['EXTRACT(\u017Fecond FROM d)', quotedName(`line 1, column 9: expected a token, found '\u017F'`)],
   ];
   for (const [sql, error] of refusals) {
     test(`refuses ${sql} in a metric and a field`, () => {
@@ -847,9 +862,9 @@ describe('0.3.0 sql windows take what SQL:2003 and SQL:2011 give their function'
       ['CAST(x AS DECIMAL(5, /* c */ 10))', SCALE],
       ['CAST(x AS DECIMAL(5 -- c\n, 10))', SCALE],
       ['CAST(x AS DECIMAL(/* c */ 5, 10))', SCALE],
-      ['SUM(x) OVER (ORDER BY d ROWS 1 -- c\n FOLLOWING)', `'sql' writes the window frame ROWS 1 FOLLOWING, which ` +
-           'starts after it ends at the current row; write the earlier bound first, such as ROWS BETWEEN CURRENT ROW ' +
-           'AND 1 FOLLOWING'],
+      ['SUM(x) OVER (ORDER BY d ROWS 1 -- c\n FOLLOWING)', `'sql' writes the window frame ROWS 1 FOLLOWING, whose ` +
+           'bounds are in an order SQL:2003 does not take, since a frame of one bound ends at the current row; ' +
+           'write the earlier bound first, such as ROWS BETWEEN CURRENT ROW AND 1 FOLLOWING'],
       ['COUNT(DISTINCT x -- c\n) OVER (ORDER BY d)', `'sql' calls COUNT with DISTINCT over a window with ORDER BY, ` +
            'which an aggregate with DISTINCT does not take; write its window without ORDER BY or a frame, as ' +
            'COUNT(DISTINCT x) OVER ()'],
@@ -1053,27 +1068,36 @@ describe('0.3.0 sql windows take what SQL:2003 and SQL:2011 give their function'
 describe('0.3.0 sql frames are those SQL:2003 takes', () => {
   const frame = (written: string, why: string, advice: string, advised: string) =>
       `'sql' writes the window frame ${written}, ${why}; ${advice}, such as ${advised}`;
+  const ORDER = 'whose bounds are in an order SQL:2003 does not take';
+  const ALONE = `${ORDER}, since a frame of one bound ends at the current row`;
   const frameRows: Array<[string, string]> = [
     ['ROWS BETWEEN UNBOUNDED FOLLOWING AND CURRENT ROW',
-     frame('ROWS BETWEEN UNBOUNDED FOLLOWING AND CURRENT ROW', 'which starts after it ends',
+     frame('ROWS BETWEEN UNBOUNDED FOLLOWING AND CURRENT ROW', ORDER,
            'write the earlier bound first', 'ROWS BETWEEN CURRENT ROW AND UNBOUNDED FOLLOWING')],
     ['ROWS BETWEEN CURRENT ROW AND 1 PRECEDING',
-     frame('ROWS BETWEEN CURRENT ROW AND 1 PRECEDING', 'which starts after it ends',
+     frame('ROWS BETWEEN CURRENT ROW AND 1 PRECEDING', ORDER,
            'write the earlier bound first', 'ROWS BETWEEN 1 PRECEDING AND CURRENT ROW')],
     ['RANGE BETWEEN 2 FOLLOWING AND 1 PRECEDING',
-     frame('RANGE BETWEEN 2 FOLLOWING AND 1 PRECEDING', 'which starts after it ends',
+     frame('RANGE BETWEEN 2 FOLLOWING AND 1 PRECEDING', ORDER,
            'write the earlier bound first', 'RANGE BETWEEN 1 PRECEDING AND 2 FOLLOWING')],
     ['ROWS BETWEEN 1 FOLLOWING AND CURRENT ROW',
-     frame('ROWS BETWEEN 1 FOLLOWING AND CURRENT ROW', 'which starts after it ends',
+     frame('ROWS BETWEEN 1 FOLLOWING AND CURRENT ROW', ORDER,
            'write the earlier bound first', 'ROWS BETWEEN CURRENT ROW AND 1 FOLLOWING')],
     ['ROWS BETWEEN CURRENT ROW AND UNBOUNDED PRECEDING',
-     frame('ROWS BETWEEN CURRENT ROW AND UNBOUNDED PRECEDING', 'which starts after it ends',
+     frame('ROWS BETWEEN CURRENT ROW AND UNBOUNDED PRECEDING', ORDER,
            'write the earlier bound first', 'ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW')],
     ['ROWS 1 FOLLOWING',
-     frame('ROWS 1 FOLLOWING', 'which starts after it ends at the current row',
+     frame('ROWS 1 FOLLOWING', ALONE,
            'write the earlier bound first', 'ROWS BETWEEN CURRENT ROW AND 1 FOLLOWING')],
+    // SR 8 refuses these by the kind of their bounds, although each holds the current row only.
+    ['ROWS BETWEEN CURRENT ROW AND 0 PRECEDING',
+     frame('ROWS BETWEEN CURRENT ROW AND 0 PRECEDING', ORDER,
+           'write the earlier bound first', 'ROWS BETWEEN 0 PRECEDING AND CURRENT ROW')],
+    ['ROWS 0 FOLLOWING',
+     frame('ROWS 0 FOLLOWING', ALONE,
+           'write the earlier bound first', 'ROWS BETWEEN CURRENT ROW AND 0 FOLLOWING')],
     ['rows unbounded following',
-     frame('rows unbounded following', 'which starts after it ends at the current row',
+     frame('rows unbounded following', ALONE,
            'write the earlier bound first', 'ROWS BETWEEN CURRENT ROW AND UNBOUNDED FOLLOWING')],
     ['ROWS BETWEEN UNBOUNDED FOLLOWING AND UNBOUNDED FOLLOWING',
      frame('ROWS BETWEEN UNBOUNDED FOLLOWING AND UNBOUNDED FOLLOWING', 'which starts at UNBOUNDED FOLLOWING',
@@ -1096,6 +1120,21 @@ describe('0.3.0 sql frames are those SQL:2003 takes', () => {
     ["RANGE BETWEEN '7' PRECEDING AND CURRENT ROW",
      frame("RANGE BETWEEN '7' PRECEDING AND CURRENT ROW", "whose offset '7' is not an unsigned number",
            'write an unsigned number', 'RANGE BETWEEN 1 PRECEDING AND CURRENT ROW')],
+    // An offset written as 1 and another of the same direction are put so that the advised frame holds rows.
+    ['ROWS BETWEEN c_n PRECEDING AND 2 PRECEDING',
+     frame('ROWS BETWEEN c_n PRECEDING AND 2 PRECEDING',
+           'whose offset c_n is not an unsigned integer literal of scale 0',
+           'write a whole number of rows', 'ROWS BETWEEN 2 PRECEDING AND 1 PRECEDING')],
+    ['ROWS BETWEEN 3 FOLLOWING AND -1 FOLLOWING',
+     frame('ROWS BETWEEN 3 FOLLOWING AND -1 FOLLOWING', 'whose offset -1 is not an unsigned integer literal of scale 0',
+           'write a whole number of rows', 'ROWS BETWEEN 1 FOLLOWING AND 3 FOLLOWING')],
+    ['RANGE BETWEEN 0.5 PRECEDING AND c_n PRECEDING',
+     frame('RANGE BETWEEN 0.5 PRECEDING AND c_n PRECEDING', 'whose offset c_n is not an unsigned number',
+           'write an unsigned number', 'RANGE BETWEEN 1 PRECEDING AND 0.5 PRECEDING')],
+    ['ROWS BETWEEN c_n PRECEDING AND 0 PRECEDING',
+     frame('ROWS BETWEEN c_n PRECEDING AND 0 PRECEDING',
+           'whose offset c_n is not an unsigned integer literal of scale 0',
+           'write a whole number of rows', 'ROWS BETWEEN 1 PRECEDING AND 0 PRECEDING')],
     // An offset that is not a literal comes first, and the advice puts the bounds in order too.
     ['ROWS BETWEEN CURRENT ROW AND o.n PRECEDING',
      frame('ROWS BETWEEN CURRENT ROW AND o.n PRECEDING', 'whose offset o.n is not an unsigned integer literal of scale 0',
@@ -1144,7 +1183,7 @@ describe('0.3.0 sql frames are those SQL:2003 takes', () => {
 
   test('refuses a frame SQL:2003 does not take on FIRST_VALUE, LAST_VALUE and NTH_VALUE too', () => {
     expect(validateOssieSql('NTH_VALUE(x, 2) OVER (ORDER BY d ROWS BETWEEN CURRENT ROW AND 1 PRECEDING)', {isField: true}))
-        .toEqual({error: frame('ROWS BETWEEN CURRENT ROW AND 1 PRECEDING', 'which starts after it ends',
+        .toEqual({error: frame('ROWS BETWEEN CURRENT ROW AND 1 PRECEDING', ORDER,
                                'write the earlier bound first', 'ROWS BETWEEN 1 PRECEDING AND CURRENT ROW')});
   });
 
@@ -1220,6 +1259,10 @@ describe('0.3.0 sql windows take what SQL:2011 gives DISTINCT, WITHIN GROUP and 
     ['SUM(x) OVER (ORDER BY LAG(d, -1) OVER (ORDER BY d) RANGE 1 PRECEDING)', true,
      `'sql' calls LAG with the offset -1, which is not an unsigned integer literal of scale 0; write one, such as ` +
          'LAG(d, 1) OVER (ORDER BY d)'],
+    // An AGG with OVER in another call's window is a window function in that window, whatever AGG's own rules are.
+    ['SUM(orders.x) OVER (PARTITION BY AGG(orders.m) OVER (ORDER BY orders.d))', false,
+     inWindow('AGG', 'SUM', 'AGG(orders.m) OVER (ORDER BY orders.d)')],
+    ['RANK() OVER (ORDER BY AGG(orders.m) OVER ())', false, inWindow('AGG', 'RANK', 'AGG(orders.m) OVER ()')],
     // A window function inside the call with DISTINCT gives its own problem first, so the advice that shows it loads.
     ['COUNT(DISTINCT RANK() OVER ()) OVER (ORDER BY orders.d)', false,
      `'sql' calls RANK over a window with no ORDER BY, which RANK needs; write one that sorts by a field`],
@@ -1371,8 +1414,9 @@ describe('0.3.0 sql aggregates hold no aggregate or window function', () => {
   });
 
   test('refuses in a profile file and in a GOOGLE-block profile, with its place in the model', () => {
-    const frame = `'sql' writes the window frame ROWS 1 FOLLOWING, which starts after it ends at the current row; ` +
-        'write the earlier bound first, such as ROWS BETWEEN CURRENT ROW AND 1 FOLLOWING';
+    const frame = `'sql' writes the window frame ROWS 1 FOLLOWING, whose bounds are in an order SQL:2003 does not ` +
+        'take, since a frame of one bound ends at the current row; write the earlier bound first, such as ' +
+        'ROWS BETWEEN CURRENT ROW AND 1 FOLLOWING';
     expect(() => loadProfileFile(
         `name: prod\nentities:\n  - name: orders\n    source: ${BQ_TABLE}\n    primary_key: [id]\n` +
         `    fields:\n      - {name: id, expression: {sql: "SUM(p_x) OVER (ROWS 1 FOLLOWING)"}}\n`, 'prod'))
@@ -1583,8 +1627,8 @@ describe('0.3.0 sql advice loads when a text has several problems', () => {
 
   // The fallback to words, for a fixed call that would not load, is the safety net under the check of each advised
   // form. The order of checks gives a fixed call that loads for every text known (see the property test below),
-  // so no text reaches it, and its words are checked here on calls built for it: each names every change the fixed
-  // call makes, joined with commas and a final "and" as advice shows them.
+  // so no text reaches it, and its words are checked here on calls built for it. changesInWords returns the list of
+  // every change the fixed call makes, which advice joins with commas and a final "and" (andList).
   test('the words fallback names every change the fixed call makes', () => {
     const call = (sql: string) => {
       const parsed = parseOssie(sql);
@@ -1614,6 +1658,9 @@ describe('0.3.0 sql advice loads when a text has several problems', () => {
   // cache.
   test('a valid text pays nothing for advice, however deep or wide it is', () => {
     const parses = spyOn(ossieParser, 'parseOssie');
+    // Advice and the text a message quotes are read without comments through the tokenizer, so a valid text
+    // tokenizes no more than its one parse does.
+    const tokenizes = spyOn(ossieParser, 'tokenizeOssie');
     try {
       for (const sql of [
         `SUM(${'ABS('.repeat(200)}c_x${')'.repeat(200)}) OVER ()`,
@@ -1624,11 +1671,14 @@ describe('0.3.0 sql advice loads when a text has several problems', () => {
             .join(' + '),
       ]) {
         parses.mockClear();
+        tokenizes.mockClear();
         expect(validateOssieSql(sql, {isField: true})).toMatchObject({ok: true});
         expect([sql.slice(0, 40), parses.mock.calls.length]).toEqual([sql.slice(0, 40), 1]);
+        expect([sql.slice(0, 40), tokenizes.mock.calls.length <= 1]).toEqual([sql.slice(0, 40), true]);
       }
     } finally {
       parses.mockRestore();
+      tokenizes.mockRestore();
     }
   });
 

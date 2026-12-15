@@ -599,8 +599,9 @@ describe('0.3.0 deployment-scoped missing-text checks', () => {
            'one, such as LAG(SUM(Customer.x), 1) OVER (ORDER BY Customer.x)',
        'LAG(SUM(Customer.x), 1) OVER (ORDER BY Customer.x)'],
       [field, 'SUM(c_x) OVER (ORDER BY c_d ROWS BETWEEN CURRENT ROW AND 1 PRECEDING)',
-       `field 'Customer.x': 'sql' writes the window frame ROWS BETWEEN CURRENT ROW AND 1 PRECEDING, which starts ` +
-           'after it ends; write the earlier bound first, such as ROWS BETWEEN 1 PRECEDING AND CURRENT ROW',
+       `field 'Customer.x': 'sql' writes the window frame ROWS BETWEEN CURRENT ROW AND 1 PRECEDING, whose bounds ` +
+           'are in an order SQL:2003 does not take; write the earlier bound first, such as ROWS BETWEEN 1 PRECEDING ' +
+           'AND CURRENT ROW',
        'SUM(c_x) OVER (ORDER BY c_d ROWS BETWEEN 1 PRECEDING AND CURRENT ROW)'],
       [metric, 'SUM(SUM(Customer.x))',
        `metric 'm': 'sql' calls SUM inside SUM, and an aggregate without OVER cannot hold another aggregate; ` +
@@ -679,7 +680,8 @@ describe('0.3.0 deployment-scoped missing-text checks', () => {
           modelYaml(`{sql: c_x, ${BQ_X}}`), `{name: m, expression: {sql: 'COUNT(cuſtomer.x)'}}`),
     }});
     const refusal = `${MODEL_LOAD} metric 'm': 'sql' is not OSSIE_SQL_2026 (line 1, column 9: expected a token, ` +
-        `found 'ſ'); write engine-specific SQL in a 'nonportable_dialects' entry, such as BIGQUERY`;
+        `found 'ſ'); write a name with a letter outside ASCII in double quotes, or engine-specific SQL in a ` +
+        `'nonportable_dialects' entry, such as BIGQUERY`;
     const push = await runPush({}, {validateOnly: true});
     expect([push.code, push.errors]).toEqual([1, [refusal]]);
     mock.restore();

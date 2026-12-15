@@ -1004,10 +1004,11 @@ const WINDOW_RULES: ReadonlyMap<string, WindowRule> = new Map([
 ]);
 
 // The window functions the spec lists that have no row in WINDOW_RULES, and
-// the aggregates it lists that are not SQL:2003's (10.9: the general set
-// functions that take DISTINCT, PERCENTILE_CONT and PERCENTILE_DISC) and
-// that READ_AS does not read as one. A test checks there are none, so each
-// takes a window by a rule of SQL:2011 rather than by none.
+// the aggregates it lists that are not SQL:2003's and that READ_AS does not
+// read as one. SQL:2003's are the general set functions that take DISTINCT
+// (10.9), with STDDEV and VARIANCE, the spec's names for STDDEV_SAMP and
+// VAR_SAMP, and PERCENTILE_CONT and PERCENTILE_DISC. A test checks there are
+// none, so each takes a window by a rule of SQL:2011 rather than by none.
 export function windowFunctionsWithoutRule(): string[] {
   return [...OSSIE_FUNCTIONS]
       .filter(
@@ -1137,6 +1138,11 @@ const SQL_PROBLEM = `'sql' of 'expression': `;
 const NONPORTABLE_ADVICE =
     `; write engine-specific SQL in a 'nonportable_dialects' entry, such as ` +
     `BIGQUERY`;
+// The advice that ends the syntax error at a letter outside ASCII: the
+// grammar reads a name that holds one only in double quotes.
+const QUOTED_NAME_ADVICE =
+    `; write a name with a letter outside ASCII in double quotes, or ` +
+    `engine-specific SQL in a 'nonportable_dialects' entry, such as BIGQUERY`;
 // The advice for a call of POSITION, which the spec writes with IN, and whose
 // comma form it names CHARINDEX.
 const POSITION_ADVICE =
@@ -1158,7 +1164,7 @@ const CAST_SCALE_ADVICE =
     `; write a precision at least as large as the scale`;
 // The end of the problem of a CAST length or precision of 0, with its
 // advice (see castParameterProblem).
-function castZeroAdvice(name: 'length'|'precision'): string {
+function castZeroAdvice(name: string): string {
   return ` is 0; write a ${name} of at least 1`;
 }
 // The advice for a window function's argument SQL:2011 does not take (see
@@ -1326,7 +1332,7 @@ function castParameterProblem(
       return `'sql' casts to ${written()}, whose ${name} ${value} is not an ` +
           `unsigned integer${CAST_INTEGER_ADVICE}${such(example)}`;
     }
-    if (least === 1 && name !== 'scale' && BigInt(value) === 0n) {
+    if (least === 1 && BigInt(value) === 0n) {
       return `'sql' casts to ${written()}, whose ${name}${
           castZeroAdvice(name)}${such(example)}`;
     }
@@ -1638,9 +1644,12 @@ function frameBounds(frame: OssieFrame): {
 }
 
 // `frame`, read from `text`, as SQL:2003 (7.11) takes it: each offset it
-// does not take written as 1, and its bounds in order. A frame of one bound
-// that is FOLLOWING is written with BETWEEN, from the current row. A frame
-// SQL:2003 takes is written as it is, apart from case and spaces.
+// does not take written as 1, and its bounds in order. When an offset is
+// written as 1 and the other bound is an offset of the same direction, the
+// two are put so that the frame holds rows, as in ROWS BETWEEN 2 PRECEDING
+// AND 1 PRECEDING. A frame of one bound that is FOLLOWING is written with
+// BETWEEN, from the current row. A frame SQL:2003 takes is written as it
+// is, apart from case and spaces.
 function frameTaken(frame: OssieFrame, text: string): string {
   const shown = (b: OssieFrameBound) => b.kind === 'unbounded' ?
       `UNBOUNDED ${b.direction}` :
@@ -1652,6 +1661,18 @@ function frameTaken(frame: OssieFrame, text: string): string {
   let [start, end] = backward ? [to, from] : [from, to];
   if (boundPlace(start) === 4) start = current;
   if (boundPlace(end) === 0) end = current;
+  // The value of an offset bound as written here: a literal it takes, or 1.
+  const value = (b: Extract<OssieFrameBound, {kind: 'offset'}>) =>
+      offsetTaken(b, frame.unit) ?
+      Number(text.slice(b.expr.start, b.expr.end)) :
+      1;
+  if (start.kind === 'offset' && end.kind === 'offset' &&
+      start.direction === end.direction &&
+      !(offsetTaken(start, frame.unit) && offsetTaken(end, frame.unit)) &&
+      (start.direction === 'PRECEDING' ? value(start) < value(end) :
+                                         value(start) > value(end))) {
+    [start, end] = [end, start];
+  }
   return frame.to || backward ?
       `${frame.unit} BETWEEN ${shown(start)} AND ${shown(end)}` :
       `${frame.unit} ${shown(from)}`;
@@ -1659,15 +1680,15 @@ function frameTaken(frame: OssieFrame, text: string): string {
 
 // Why `frame`, read from `text`, is not a window frame SQL:2003 (7.11)
 // takes: an offset that is not an unsigned number written as a literal, or,
-// for ROWS, not one of scale 0; or bounds out of order, as in a frame
-// that starts after it ends, starts at UNBOUNDED FOLLOWING or ends at
-// UNBOUNDED PRECEDING. A frame of one bound ends at the current row, so its
-// bound is never FOLLOWING. SR 8 orders bounds by kind only, so two offsets
-// of one direction may come in either order. In the reversed order, as in
-// ROWS BETWEEN 1 PRECEDING AND 2 PRECEDING, the frame is empty, and
-// SQL:2003 takes it. The spec's four frames are examples, so every other
-// frame is taken. The advice shows the frame as frameTaken writes it.
-// Undefined for a frame SQL:2003 takes.
+// for ROWS, not one of scale 0; or bounds in an order SR 8 does not take,
+// by their kind, as in CURRENT ROW AND 0 PRECEDING, or a frame that starts
+// at UNBOUNDED FOLLOWING or ends at UNBOUNDED PRECEDING. A frame of one
+// bound ends at the current row, so its bound is never FOLLOWING. SR 8
+// orders bounds by kind only, so two offsets of one direction may come in
+// either order. In the reversed order, as in ROWS BETWEEN 1 PRECEDING AND 2
+// PRECEDING, the frame is empty, and SQL:2003 takes it. The spec's four
+// frames are examples, so every other frame is taken. The advice shows the
+// frame as frameTaken writes it. Undefined for a frame SQL:2003 takes.
 function frameProblem(
     frame: OssieFrame, text: string,
     formOf: (frame: string) => string | undefined = f => f): string|undefined {
@@ -1675,27 +1696,28 @@ function frameProblem(
   const {from, to, backward} = frameBounds(frame);
   // Built only for a refusal, so a frame with no problem pays nothing.
   const example = () => suchAs(formOf(frameTaken(frame, text)));
-  const written = `'sql' writes the window frame ${
+  const written = () => `'sql' writes the window frame ${
       adviceText(text.slice(frame.start, frame.end))}`;
   const offset =
       [frame.from, frame.to].find(b => b && !offsetTaken(b, frame.unit));
   if (offset?.kind === 'offset') {
     const value = adviceText(text.slice(offset.expr.start, offset.expr.end));
-    return `${written}, whose offset ${value} is not ${
+    return `${written()}, whose offset ${value} is not ${
         rows ? ROWS_OFFSET_ADVICE : RANGE_OFFSET_ADVICE}${example()}`;
   }
   if (backward) {
-    return `${written}, which starts after it ends${
-        frame.to ? '' : ' at the current row'}${BOUND_ORDER_ADVICE}${
-        example()}`;
+    const alone =
+        frame.to ? '' : ', since a frame of one bound ends at the current row';
+    return `${written()}, whose bounds are in an order SQL:2003 does not ` +
+        `take${alone}${BOUND_ORDER_ADVICE}${example()}`;
   }
   if (boundPlace(from) === 4) {
-    return `${written}, which starts at UNBOUNDED FOLLOWING${
+    return `${written()}, which starts at UNBOUNDED FOLLOWING${
         FRAME_START_ADVICE}${example()}`;
   }
   if (boundPlace(to) === 0) {
-    return `${written}, which ends at UNBOUNDED PRECEDING${FRAME_END_ADVICE}${
-        example()}`;
+    return `${written()}, which ends at UNBOUNDED PRECEDING${
+        FRAME_END_ADVICE}${example()}`;
   }
   return undefined;
 }
@@ -1885,7 +1907,10 @@ function fixedCall(
 // 6.9's rules bind only an aggregate without OVER, and an aggregate with
 // OVER is a window function over the rows the aggregates inside it give, so
 // SUM(SUM(x)) OVER () and SUM(x) FILTER (WHERE SUM(y) > 0) OVER () are
-// taken. AGG and what it holds are left to AGG's own rules (b/591942009).
+// taken. AGG and what it holds are left to AGG's own rules (b/591942009),
+// apart from an AGG with OVER in another call's window: it is a window
+// function in that window, which 7.11 SR 7 refuses whatever AGG's rules
+// are.
 // The advice shows the call held, which has no problem of its own, since
 // validateOssieSql checks a call after the calls inside it. Undefined when
 // it holds none.
@@ -1900,12 +1925,14 @@ function heldProblem(
               .flatMap(n => ossieNodes(n)) :
           []);
   // Only an aggregate's arguments are checked. A window function in a value
-  // argument of LAG, LEAD, FIRST_VALUE, LAST_VALUE or NTH_VALUE loads:
-  // SQL:2011 6.10 refuses only an outer reference or a query expression there
-  // (SR 5), and no Conformance Rule of 6.10 (CR 1 to 9) names it. Feature
-  // T619 (6.11, CR 1) covers only the forms ROW_NUMBER(<row marker>) and
-  // VALUE_OF(... AT ...) in an aggregate's argument, which Ossie's grammar
-  // does not have.
+  // argument of LAG, LEAD, FIRST_VALUE, LAST_VALUE or NTH_VALUE loads.
+  // SQL:2011 6.10 SR 4 asks only that a window function be contained in a
+  // select list or an order by clause, and SR 5 refuses only an outer
+  // reference or a query expression in it. No rule in 6.10, 7.11 or 10.9
+  // refuses a window function in these arguments; 10.9's rules bind
+  // aggregates. Feature T619, "Nested window functions", covers 6.11's
+  // <nested window function>, the forms ROW_NUMBER(<row marker>) and
+  // VALUE_OF(... AT ...), which is another construct.
   const held = !aggregate ? [] : [
     ...node.args, ...(node.withinGroup ?? []).map(s => s.expr),
     ...node.filter ? [node.filter] : [],
@@ -1918,7 +1945,7 @@ function heldProblem(
   for (const inner of [...held, ...inWindow].flatMap(n => ossieNodes(n))) {
     if (inner.kind !== 'functionCall' || skipped.has(inner)) continue;
     const kind = OSSIE_FUNCTIONS.get(upperAscii(inner.name.name))?.kind;
-    if (kind === 'agg') {
+    if (kind === 'agg' && !(windowed.has(inner) && inner.over)) {
       for (const n of ossieNodes(inner)) skipped.add(n);
       continue;
     }
@@ -2107,8 +2134,15 @@ export function validateOssieSql(
     if (parsed.error.deep) {
       return {error: `${SQL_PROBLEM}${parsed.error.message}`};
     }
+    // A letter outside ASCII starts no token, since the grammar reads a
+    // name without quotes in ASCII only, so the advice also says to quote
+    // the name.
+    const found = text.codePointAt(parsed.error.offset);
+    const letter = found !== undefined &&
+        /^(?![\x00-\x7f])\p{L}$/u.test(String.fromCodePoint(found));
     return {
-      error: `${NOT_OSSIE_SQL}${parsed.error.message})${NONPORTABLE_ADVICE}`,
+      error: `${NOT_OSSIE_SQL}${parsed.error.message})${
+          letter ? QUOTED_NAME_ADVICE : NONPORTABLE_ADVICE}`,
     };
   }
   const long = ossieNames(parsed.tree)
@@ -2160,7 +2194,7 @@ export function holdsOssieSqlError(problem: string): boolean {
   return [
     NONPORTABLE_ADVICE, POSITION_ADVICE, PART_ADVICE, QUOTED_CALL_ADVICE,
     QUOTED_TYPE_ADVICE, QUOTED_EXTRACT_ADVICE, LONG_NAME, EMPTY_NAME_ADVICE,
-    SQL_PROBLEM,
+    SQL_PROBLEM, QUOTED_NAME_ADVICE,
     CAST_INTEGER_ADVICE, castZeroAdvice('length'), castZeroAdvice('precision'),
     CAST_SCALE_ADVICE, ...ARGUMENT_ENDS,
     FRAME_ADVICE, SORT_KEY_ADVICE, ROWS_OFFSET_ADVICE, RANGE_OFFSET_ADVICE,
