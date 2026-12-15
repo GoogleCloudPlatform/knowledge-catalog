@@ -2,7 +2,7 @@
 
 import {describe, expect, test} from 'bun:test';
 
-import {declaredName, MAX_ENTRY_DESCRIPTION, NameKind, NameLookup, nameProblem, qualifierCaseError, shownName} from '../../../src/libts/semantic/names';
+import {declaredName, MAX_ENTRY_DESCRIPTION, NameKind, NameLookup, nameProblem, qualifierCaseError} from '../../../src/libts/semantic/names';
 
 const KINDS: NameKind[] =
     ['model', 'profile', 'deployment', 'entity', 'metric', 'relationship', 'field'];
@@ -113,21 +113,5 @@ describe('qualifierCaseError', () => {
                'w', {qualifier: 'Orders', name: 'a', quotedQualifier: true}, ['orders']))
         .toBe("w: 'Orders.a' uses qualifier 'Orders', which differs in case from " +
               "entity 'orders'.");
-  });
-});
-
-// A format character (Unicode Cf) or another default ignorable code point shows nothing, so a message about a
-// 0.3.0 sql ('upper') shows each by its code point. Messages of 0.2.0 and of dialect entries keep the name as it
-// is.
-describe('shownName', () => {
-  test('writes each format character of a 0.3.0 sql name as its code point, and nothing else', () => {
-    expect(['x\u200B', 'a\u00ADb', '\uFEFFy\u202E', 'n\u{E0041}', 'número·total', 'plain'].map(n => shownName(n)))
-        .toEqual(['x<U+200B>', 'a<U+00AD>b', '<U+FEFF>y<U+202E>', 'n<U+E0041>', 'número·total', 'plain']);
-    for (const mode of ['exact', 'anyCase'] as const) expect(shownName('x\u200B', mode)).toBe('x\u200B');
-  });
-
-  test('writes the other default ignorable code points as their code points too', () => {
-    expect(['\u3164', 'a\uFE0Fb', 'a\u034Fb', 'x\u061C', 'ß', 'ſku'].map(n => shownName(n)))
-        .toEqual(['<U+3164>', 'a<U+FE0F>b', 'a<U+034F>b', 'x<U+061C>', 'ß', 'ſku']);
   });
 });

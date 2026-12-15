@@ -654,21 +654,21 @@ describe('0.3.0 deployment-scoped missing-text checks', () => {
     ]);
   });
 
-  // b/597063655: a format character shows nothing, so the message shows it by its code point.
-  test('push and kcmd profiles show a format character in a sql name by its code point', async () => {
-    // YAML reads \u200B in a double-quoted scalar as U+200B ZERO WIDTH SPACE.
+  // b/597063655: an unquoted name takes no format character, so one is a syntax error, and the message shows it
+  // by its code point.
+  test('push and kcmd profiles refuse a bidirectional control in a sql name as a syntax error', async () => {
+    // YAML reads \u202E in a double-quoted scalar as U+202E RIGHT-TO-LEFT OVERRIDE.
     writeScope(dir, {noModel: true, files: {
       'commerce.yaml': withMetric(
-          modelYaml(`{sql: c_x, ${BQ_X}}`), `{name: m, expression: {sql: "COUNT(Customer.x\\u200B)"}}`),
+          modelYaml(`{sql: c_x, ${BQ_X}}`), `{name: m, expression: {sql: "COUNT(Customer.x\\u202E)"}}`),
     }});
-    const problem = `metric 'm' in model 'commerce' (commerce): expression references 'Customer.x<U+200B>', but ` +
-        `entity 'Customer' has no field 'x<U+200B>'; metric expressions must reference declared fields, not physical ` +
-        'columns.';
+    const refusal = `${MODEL_LOAD} metric 'm': 'sql' is not OSSIE_SQL_2026 (line 1, column 17: expected a token, ` +
+        `found '<U+202E>'); write engine-specific SQL in a 'nonportable_dialects' entry, such as BIGQUERY`;
     const push = await runPush({}, {validateOnly: true});
-    expect([push.code, push.errors]).toEqual([1, [`Error: ${problem}`]]);
+    expect([push.code, push.errors]).toEqual([1, [refusal]]);
     mock.restore();
     const p = await runProfiles({});
-    expect([p.code, p.errs]).toEqual([1, ['  push rejects:', `    ${problem}`]]);
+    expect([p.code, p.errs]).toEqual([1, ['push rejects:', `  ${refusal.slice('Error: '.length)}`]]);
   });
 
   // b/597063655: an unquoted name in a sql reference names the entity or field with the same Unicode upper case.

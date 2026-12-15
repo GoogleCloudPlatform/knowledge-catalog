@@ -2,7 +2,7 @@
 
 import {Entity, expressionForDialect, Field, isOssie03Version, Metric, OSSIE_SQL, SemanticModel} from './ir';
 import {entitiesWord, entityWord, expressionFormFor, extensionsKey, flavorOf, googleVersionOf, inheritedNoSqlProblems, messageVersion, noSqlProblemOf, noSqlReason, writtenSource} from './loader';
-import {declaredName, fieldCaseErrors, NameLookup, qualifierCaseError, QuotedMatch, shownName} from './names';
+import {declaredName, fieldCaseErrors, NameLookup, qualifierCaseError, QuotedMatch} from './names';
 import {declaredConceptFields, declaredFieldNames, EntityFieldNames, resolveInheritance} from './resolve_inheritance';
 import {boundDeclaration, DialectLoad, expressionSources, fieldsOnTables, firstEntityPerDatabase, noTextFor, possibleDialects, sourcesDialect, textsFor, textsOrSql} from './resolve_profiles';
 import {columnsForSource, columnsWithoutDialect, entitiesReached, entryQuotedMatch, fieldsNamed, fieldsReadOn, holdsSubquery, measureEntities, selfReferenceMessage} from './sql_expr_utils';
@@ -225,8 +225,7 @@ export function expressionProblems(
         const otherFields = fieldsByEntity.get(other)?.names;
         const firstRef = entryColumns
             .flatMap(({columns, quotedMatch}) =>
-                fieldsReadOn(columns, other, otherFields, quotedMatch)
-                    .map(ref => shownName(ref, quotedMatch)))[0];
+                fieldsReadOn(columns, other, otherFields, quotedMatch))[0];
         if (firstRef !== undefined) {
           errors.push({item, problem:
               `field '${entity.name}.${field.name}' in model '${
@@ -270,9 +269,8 @@ export function expressionProblems(
                     e.quotedMatch)))];
             errors.push(
                 ...(cased.length ? cased : [
-                     `${where} references '${entity.name}.${
-                         shownName(ref, quotedMatch)}', which is not a ` +
-                     `declared or inherited field of '${entity.name}'.`
+                     `${where} references '${entity.name}.${ref}', which is ` +
+                     `not a declared or inherited field of '${entity.name}'.`
                    ]).map(problem => ({item, problem})));
           }
         }
@@ -456,12 +454,11 @@ export function expressionProblems(
                 e => fieldCaseErrors(
                     where, e.columns, entityName, ref, knownFields,
                     e.quotedMatch)))];
-            const shown = shownName(ref, quotedMatch);
             errors.push(
                 ...(cased.length ? cased : [
                      `${where}: expression references '${entityName}.${
-                         shown}', but ${word} '${entityName}' has no field '${
-                         shown}'; metric expressions must reference declared ` +
+                         ref}', but ${word} '${entityName}' has no field '${
+                         ref}'; metric expressions must reference declared ` +
                      `fields, not physical columns.`
                    ]).map(problem => ({item, problem})));
           }
@@ -481,10 +478,9 @@ export function expressionProblems(
            (!fieldsByEntity.has(anchor ?? '') && col.qualifier === anchor))) {
         continue;
       }
-      const token = shownName(
-          col.qualifier !== undefined ? `${col.qualifier}.${col.name}` :
-                                        col.name,
-          quotedMatch);
+      const token = col.qualifier !== undefined ?
+          `${col.qualifier}.${col.name}` :
+          col.name;
       const where =
           `metric '${metric.name}' in model '${model.name}' (${document})`;
       const problem = col.qualifier === undefined ?
@@ -493,8 +489,7 @@ export function expressionProblems(
                `${where}: '${token}' must be written as '${word}.field'; ` +
                    `a metric reads fields, never columns.`) :
           qualifierCaseError(where, col, entityLookup, word, quotedMatch) ??
-              `${where}: '${token}' has qualifier '${
-                  shownName(col.qualifier, quotedMatch)}', which ` +
+              `${where}: '${token}' has qualifier '${col.qualifier}', which ` +
                   `is not a declared ${word} in model '${model.name}'; ` +
                   `write '${word}.field' starting with a declared ${word}.`;
       if (problem !== undefined && !said.has(problem)) {

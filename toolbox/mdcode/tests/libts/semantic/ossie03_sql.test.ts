@@ -659,175 +659,38 @@ describe('0.3.0 sql takes the CAST type parameters SQL:2003 takes', () => {
   });
 });
 
-// SQL:2003 (5.2): a regular identifier goes on with identifier extend
-// characters, which are U+00B7 and the classes Mn, Mc, Nd, Pc and Cf.
-describe('0.3.0 sql names take SQL:2003 identifier extend characters', () => {
-  test('reads U+00B7 and a format character after the first character of a name', () => {
-    for (const name of ['a·b', 'a\u200Db', 'x\u00ADy', 'número·total', 'a\u{E0041}b']) {
-      expect(parseOssie(`${name} + 1`)).toMatchObject({
-        tree: {kind: 'additive', left: {kind: 'reference', parts: [{name, quoted: false}]}},
-      });
-      expect(validateOssieSql(`${name} + 1`, {isField: true})).toMatchObject({ok: true});
-    }
-  });
-
-  // The syntax message shows a format character by its code point, as the other problems do, so a bidirectional
-  // control it quotes does not reorder the line.
-  test('refuses them where a name starts, showing a format character by its code point', () => {
-    expect(validateOssieSql('·a', {isField: true})).toEqual({error: notOssie(`line 1, column 1: expected a token, found '·'`)});
+// An unquoted name takes the characters #733 takes (see '0.3.0 sql names follow ANSI SQL naming'), so U+00B7 or
+// a format character in one is a syntax error, as on main. The parser's message shows a character that prints as
+// nothing by its code point. A quoted name may hold any character, as on main.
+describe('0.3.0 sql names take no U+00B7 or format character without quotes', () => {
+  test('gives the syntax error, showing a character that prints as nothing by its code point', () => {
     for (const [sql, found] of [
-      ['\u200Da', `line 1, column 1: expected a token, found '<U+200D>'`],
+      ['a\u200Bb + 1', `line 1, column 2: expected a token, found '<U+200B>'`],
+      ['c_x\u202E + 1', `line 1, column 4: expected a token, found '<U+202E>'`],
       ['\u202Ex', `line 1, column 1: expected a token, found '<U+202E>'`],
       ['x + \u202E1', `line 1, column 5: expected a token, found '<U+202E>'`],
+      ['c_y\uFEFF', `line 1, column 4: expected a token, found '<U+FEFF>'`],
+      ['a·b', `line 1, column 2: expected a token, found '·'`],
     ]) {
       expect([sql, validateOssieSql(sql, {isField: true})]).toEqual([sql, {error: notOssie(found)}]);
     }
+    expect(() => loadModels(modelWith([{name: 'f', expression: {sql: 'o_x\u202E + 1'}}])))
+        .toThrow(`field 'orders.f': ${notOssie(`line 1, column 4: expected a token, found '<U+202E>'`)}`);
   });
 
-  test('flag off: refuses U+00B7 in a name as before', () => {
-    withOssie03('0', () => {
-      expect(parseOssie('a·b')).toEqual({error: {offset: 1, message: `line 1, column 2: expected a token, found '·'`}});
-    });
-  });
-
-  // A format character shows nothing, so a message that quotes a name of a 0.3.0 sql shows it by code point.
-  // Advice keeps it as written, so a form copied from it loads.
-  test('a message shows a format character in a name by its code point', () => {
-    const Z = '\u200B';
-    for (const [sql, isField, error] of [
-      [`SU${Z}M(x) OVER ()`, true, `'sql' calls SU<U+200B>M, which is not an OSSIE_SQL_2026 function; write ` +
-          `engine-specific SQL in a 'nonportable_dialects' entry, such as BIGQUERY`],
-      [`"sum${Z}"(x)`, true, `'sql' calls "sum<U+200B>", which is not an OSSIE_SQL_2026 function; write ` +
-          `engine-specific SQL in a 'nonportable_dialects' entry, such as BIGQUERY`],
-      [`CAST(x AS VARCHAR\u00AD)`, true, `'sql' casts to VARCHAR<U+00AD>, which is not an OSSIE_SQL_2026 type; write ` +
-          `engine-specific SQL in a 'nonportable_dialects' entry, such as BIGQUERY`],
-      // A message quotes a CAST type, a frame and an argument without their comments, as advice does.
-      [`CAST(x AS DECIMAL(5, /* ${Z} */ 10))`, true, `'sql' casts to DECIMAL(5, 10), whose scale 10 ` +
-          'is larger than its precision 5; write a precision at least as large as the scale, such as DECIMAL(10, 10)'],
-      ['SUM(x) OVER (ORDER BY d ROWS 1 -- c\n FOLLOWING)', true, `'sql' writes the window frame ROWS 1 FOLLOWING, ` +
-          'which starts after it ends at the current row; write the earlier bound first, such as ROWS BETWEEN ' +
-          'CURRENT ROW AND 1 FOLLOWING'],
-      [`DATEDIFF(mo${Z}nth, a, b)`, true, `'sql' gives DATEDIFF the date part mo<U+200B>nth, which is not an ` +
-          `OSSIE_SQL_2026 date part for DATEDIFF; write engine-specific SQL in a 'nonportable_dialects' entry, such ` +
-          `as BIGQUERY`],
-      [`SUM(x) OVER (ORDER BY d ROWS o${Z} PRECEDING)`, true, `'sql' writes the window frame ROWS o<U+200B> ` +
-          `PRECEDING, whose offset o<U+200B> is not an unsigned integer literal of scale 0; write a whole number of rows, such as ` +
-          `ROWS 1 PRECEDING`],
-      [`NTILE(n\u{E0041}) OVER (ORDER BY d)`, true, `'sql' calls NTILE with the number of tiles n<U+E0041>, which ` +
-          `is not an integer literal of scale 0 and at least 1; write one, such as NTILE(1) OVER (ORDER BY d)`],
-      [`${'a'.repeat(19)}${Z}${'b'.repeat(120)}`, true,
-       `'sql' names '${'a'.repeat(19)}<U+200B>...', which is longer than 128 characters; OSSIE_SQL_2026 names take ` +
-           'at most 128'],
-      // A default ignorable code point that is not Cf, here the Hangul filler, which is a letter, too.
-      ['\u3164(x)', true, `'sql' calls <U+3164>, which is not an OSSIE_SQL_2026 function; write engine-specific ` +
-           `SQL in a 'nonportable_dialects' entry, such as BIGQUERY`],
-      // Where a comment stood after ( or before ) or a comma, the message and the advice leave no space.
-      ['CAST(x AS DECIMAL(5 -- c\n, 10))', true, `'sql' casts to DECIMAL(5, 10), whose scale 10 is larger than its ` +
-           'precision 5; write a precision at least as large as the scale, such as DECIMAL(10, 10)'],
-      ['CAST(x AS DECIMAL(/* c */ 5, 10))', true, `'sql' casts to DECIMAL(5, 10), whose scale 10 is larger than its ` +
-           'precision 5; write a precision at least as large as the scale, such as DECIMAL(10, 10)'],
-      ['COUNT(DISTINCT x -- c\n) OVER (ORDER BY d)', true, `'sql' calls COUNT with DISTINCT over a window with ` +
-           'ORDER BY, which an aggregate with DISTINCT does not take; write its window without ORDER BY or a ' +
-           'frame, as COUNT(DISTINCT x) OVER ()'],
-      [`LAG(a${Z}, -1) OVER (ORDER BY d)`, true, `'sql' calls LAG with the offset -1, which is not an unsigned ` +
-          `integer literal of scale 0; write one, such as LAG(a${Z}, 1) OVER (ORDER BY d)`],
-    ] as Array<[string, boolean, string]>) {
-      expect(validateOssieSql(sql, {isField})).toEqual({error});
-    }
-    // Push's checks, profile completeness and a field's binding quote the name read from the sql the same way.
-    const read = (fields: object[], metrics: object[] = []) =>
-        loadModels(modelWith([{name: 'x', expression: {sql: 'o_x'}}, ...fields], metrics)).models[0];
-    expect(expressionProblems(read([], [{name: 'm', expression: {sql: `COUNT(orders.x${Z})`}}]), 'retail.yaml')
-               .map(p => p.problem))
-        .toEqual([
-          `metric 'm' in model 'retail' (retail.yaml): expression references 'orders.x<U+200B>', but entity ` +
-          `'orders' has no field 'x<U+200B>'; metric expressions must reference declared fields, not physical columns.`,
-        ]);
-    expect(expressionProblems(read([], [{name: 'm', expression: {sql: `COUNT(x${Z})`}}]), 'retail.yaml')
-               .map(p => p.problem))
-        .toEqual([
-          `metric 'm' in model 'retail' (retail.yaml): 'x<U+200B>' must be written as 'entity.field'; a metric ` +
-          'reads fields, never columns.',
-        ]);
-    expect(expressionProblems(read([], [{name: 'm', expression: {sql: `COUNT(orde${Z}rs.x)`}}]), 'retail.yaml')
-               .map(p => p.problem))
-        .toEqual([
-          `metric 'm' in model 'retail' (retail.yaml): 'orde<U+200B>rs.x' has qualifier 'orde<U+200B>rs', which is ` +
-          `not a declared entity in model 'retail'; write 'entity.field' starting with a declared entity.`,
-        ]);
-    expect(expressionProblems(read([{name: 'f', expression: {sql: `orders.x${Z}`}}]), 'retail.yaml')
-               .map(p => p.problem))
-        .toEqual([
-          `field 'orders.f' in model 'retail' (retail.yaml) references 'orders.x<U+200B>', which is not a declared ` +
-          `or inherited field of 'orders'.`,
-        ]);
-    const profile = (fields: string) => loadProfileFile(
-        `name: prod\nentities:\n  - name: orders\n    source: ${BQ_TABLE}\n    primary_key: [id]\n    fields:\n` +
-        `      - {name: id, expression: {sql: p_id}}\n${fields}`, 'prod');
-    expect(validateProfileCompleteness(
-               read([]), profile(`      - {name: x, expression: {sql: "orders.y${Z}"}}\n`), [],
-               {refusesMissingText: false}))
-        .toEqual([`profile 'prod': field 'orders.x' reads 'orders.y<U+200B>', which is not a field of 'orders'`]);
-    expect(validateProfileCompleteness(
-               read([{name: 'z', expression: {sql: `o${Z}z`}}]),
-               profile(`      - {name: x, expression: {sql: p_x}}\n`), [], {refusesMissingText: false}))
-        .toEqual([
-          `profile 'prod': field 'orders.z' reads column 'o<U+200B>z' through its model file expression; bind it ` +
-          `in 'fields' for this profile, or leave it out in 'fields_exclude'`,
-        ]);
-  });
-
-  // A kcmd limit: a bidirectional control can make a name read as something it is not (Trojan Source,
-  // CVE-2021-42574), and U+FEFF is a byte order mark. UAX #31 leaves them out of identifiers, and no engine kcmd
-  // deploys to takes them in a name without quotes. Other format characters stay allowed, and a quoted name
-  // may hold any.
-  test('refuses a bidirectional control or U+FEFF in a name without quotes', () => {
-    const unsafe = (name: string, character: string) =>
-        `'sql' names '${name}', which holds ${character}, an invisible character kcmd does not take in a name; ` +
-        'write the name without it';
-    for (const [sql, isField, error] of [
-      // A name that ends in U+FEFF is refused, so no advice can drop it.
-      ['RANK() OVER (PARTITION BY c_y\uFEFF)', true, unsafe('c_y<U+FEFF>', '<U+FEFF>')],
-      ['LAG(orders.x\uFEFF) OVER ()', false, unsafe('x<U+FEFF>', '<U+FEFF>')],
-      ['RANK() OVER (PARTITION BY orders.x\uFEFF)', false, unsafe('x<U+FEFF>', '<U+FEFF>')],
-      ['c_x\u202E + 1', true, unsafe('c_x<U+202E>', '<U+202E>')],
-      ['SUM(orders.amount\u202A)', false, unsafe('amount<U+202A>', '<U+202A>')],
-      ['c_x\u2066 + c_y\u2069', true, unsafe('c_x<U+2066>', '<U+2066>')],
-      ['SU\u2067M(c_x) OVER ()', true, unsafe('SU<U+2067>M', '<U+2067>')],
-      // Every Bidi_Control character: also U+061C ARABIC LETTER MARK and the marks U+200E and U+200F.
-      ['c_x\u061C + 1', true, unsafe('c_x<U+061C>', '<U+061C>')],
-      ['c_x\u200E + 1', true, unsafe('c_x<U+200E>', '<U+200E>')],
-      ['SUM(orders.amount\u200F)', false, unsafe('amount<U+200F>', '<U+200F>')],
-    ] as Array<[string, boolean, string]>) {
-      expect([sql, validateOssieSql(sql, {isField})]).toEqual([sql, {error}]);
-    }
-    for (const sql of ['c_x\u200B + 1', 'c_x\u00AD + 1', '"c_y\uFEFF" + 1', '"c\u202Ex" + 1', '"c\u200Fx" + 1']) {
+  test('takes a quoted name that holds one, as before', () => {
+    for (const sql of ['"a\u200Bb" + 1', '"c\u202Ex" + 1', '"c_y\uFEFF" + 1', '"a·b" + 1']) {
       expect([sql, validateOssieSql(sql, {isField: true})]).toMatchObject([sql, {ok: true}]);
     }
-    expect(() => loadModels(modelWith([{name: 'f', expression: {sql: 'c_x\u202E + 1'}}])))
-        .toThrow(`field 'orders.f': ${unsafe('c_x<U+202E>', '<U+202E>')}`);
   });
 
-  // kcmd prints no bidirectional control as written. A quoted name or a string may hold one, so advice whose form
-  // would hold one says what to change in words instead, and the message shows nothing of it raw.
-  test('gives advice in words where its form would hold a bidirectional control', () => {
-    const R = '\u202E';
-    const OFFSET = `'sql' calls LAG with the offset -1, which is not an unsigned integer literal of scale 0; write ` +
-        'the call with the offset written as 1';
-    for (const [sql, error] of [
-      [`LAG("a${R}b", -1) OVER ()`, `'sql' calls LAG over a window with no ORDER BY, which LAG needs; write one ` +
-           'that sorts by a column of its table, with the offset written as 1'],
-      [`LAG("a${R}b", -1) OVER (ORDER BY d)`, OFFSET],
-      [`LAG('a${R}b', -1) OVER (ORDER BY d)`, OFFSET],
-      [`LAG(x, -1) OVER (ORDER BY "\u2067d")`, OFFSET],
-      [`COUNT(DISTINCT "a${R}b") OVER (ORDER BY d)`, `'sql' calls COUNT with DISTINCT over a window with ORDER BY, ` +
-           'which an aggregate with DISTINCT does not take; write the call with no ORDER BY'],
-      [`SUM(ROW_NUMBER() OVER (ORDER BY "a${R}b")) OVER ()`, `'sql' calls ROW_NUMBER with OVER inside SUM, and an ` +
-           'aggregate cannot hold a window function; write the window function outside the aggregate'],
-    ]) {
-      expect([sql, validateOssieSql(sql, {isField: true})]).toEqual([sql, {error}]);
-      expect([sql, /\p{Bidi_Control}/u.test(error)]).toEqual([sql, false]);
-    }
+  test('flag off: refuses U+00B7 and a format character in a name as before', () => {
+    withOssie03('0', () => {
+      expect(parseOssie('a·b')).toEqual({error: {offset: 1, message: `line 1, column 2: expected a token, found '·'`}});
+      expect(parseOssie('c_x\u202E')).toEqual({
+        error: {offset: 3, message: `line 1, column 4: expected a token, found '\u202E'`},
+      });
+    });
   });
 
   test('flag off: a 0.2.0 message shows a format character in a quoted name as before', () => {
@@ -898,6 +761,28 @@ describe('0.3.0 sql windows take what SQL:2003 and SQL:2011 give their function'
       if (advised) expect(validateOssieSql(advised, {isField: true})).toMatchObject({ok: true});
     });
   }
+
+  // A message quotes a CAST type, a frame and an argument without their comments, as advice does, and leaves no
+  // space where a comment stood after ( or before ) or a comma.
+  test('messages and advice quote the text without its comments', () => {
+    const SCALE = `'sql' casts to DECIMAL(5, 10), whose scale 10 is larger than its precision 5; write a precision at ` +
+        'least as large as the scale, such as DECIMAL(10, 10)';
+    for (const [sql, error] of [
+      ['CAST(x AS DECIMAL(5, /* c */ 10))', SCALE],
+      ['CAST(x AS DECIMAL(5 -- c\n, 10))', SCALE],
+      ['CAST(x AS DECIMAL(/* c */ 5, 10))', SCALE],
+      ['SUM(x) OVER (ORDER BY d ROWS 1 -- c\n FOLLOWING)', `'sql' writes the window frame ROWS 1 FOLLOWING, which ` +
+           'starts after it ends at the current row; write the earlier bound first, such as ROWS BETWEEN CURRENT ROW ' +
+           'AND 1 FOLLOWING'],
+      ['COUNT(DISTINCT x -- c\n) OVER (ORDER BY d)', `'sql' calls COUNT with DISTINCT over a window with ORDER BY, ` +
+           'which an aggregate with DISTINCT does not take; write its window without ORDER BY or a frame, as ' +
+           'COUNT(DISTINCT x) OVER ()'],
+      ['LAG(x, - -- c\n 1) OVER (ORDER BY d)', `'sql' calls LAG with the offset - 1, which is not an unsigned integer ` +
+           'literal of scale 0; write one, such as LAG(x, 1) OVER (ORDER BY d)'],
+    ]) {
+      expect([sql, validateOssieSql(sql, {isField: true})]).toEqual([sql, {error}]);
+    }
+  });
 
   // No name the text reads is shown as a sort key: one would load there, but it may be a partition key, by which
   // every row of a partition is a peer, a name the text aggregates, by which an engine that groups the rows cannot

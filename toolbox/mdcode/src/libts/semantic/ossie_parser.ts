@@ -353,9 +353,10 @@ export function tokenizeOssie(text: string, unicodeNames = ossie03Enabled()):
       i++;
     } else {
       // With unicodeNames, the message shows the whole code point at `i`, so
-      // an emoji prints as itself.
-      const shown =
-          unicodeNames ? String.fromCodePoint(text.codePointAt(i)!) : c;
+      // an emoji prints as itself (see shownPoint).
+      const shown = unicodeNames ?
+          shownPoint(String.fromCodePoint(text.codePointAt(i)!)) :
+          c;
       return {error: syntaxError(text, i, 'a token', `'${shown}'`)};
     }
   }
@@ -369,9 +370,7 @@ export function tokenizeOssie(text: string, unicodeNames = ossie03Enabled()):
  * follows ANSI SQL naming, as Apache Ossie 0.3.0's spec says names do
  * (expression_language.md, "Namespacing and Identifier Resolution"): it
  * starts with a Unicode letter or `_`, and goes on with letters, digits,
- * combining marks, connector punctuation, U+00B7 MIDDLE DOT, format
- * characters or the grammar's `$`. SQL:2003 (5.2) gives the letters as its
- * identifier start, and the others as its identifier extend.
+ * combining marks, connector punctuation or the grammar's `$`.
  */
 function regularNameEnd(text: string, start: number, unicode = false): number {
   if (unicode) {
@@ -392,7 +391,7 @@ function regularNameEnd(text: string, start: number, unicode = false): number {
 // that go on with it (see regularNameEnd).
 const NAME_START = /^[\p{Lu}\p{Ll}\p{Lt}\p{Lm}\p{Lo}\p{Nl}_]$/u;
 const NAME_PART =
-    /^[\p{Lu}\p{Ll}\p{Lt}\p{Lm}\p{Lo}\p{Nl}\p{Nd}\p{Mn}\p{Mc}\p{Pc}\p{Cf}\u00B7$]$/u;
+    /^[\p{Lu}\p{Ll}\p{Lt}\p{Lm}\p{Lo}\p{Nl}\p{Nd}\p{Mn}\p{Mc}\p{Pc}$]$/u;
 
 /** Token `t`, a name, a quoted name or a keyword, as a name a text writes. */
 function ossieIdentifier(t: OssieToken): OssieIdentifier {
@@ -580,6 +579,19 @@ export function ossieSoleReference(tree: OssieNode|null|undefined):
 function alternatives(items: readonly string[]): string {
   if (items.length < 2) return items[0] ?? '';
   return `${items.slice(0, -1).join(', ')} or ${items[items.length - 1]}`;
+}
+
+// `point`, one code point a text holds where no token starts, as a syntax
+// error shows it: as itself, or by its code point, as in `<U+200B>`, when it
+// prints as nothing. That is a control, format, private-use or unassigned
+// character, or another default ignorable code point, such as a variation
+// selector.
+function shownPoint(point: string): string {
+  if (!/^[\p{C}\p{Default_Ignorable_Code_Point}]$/u.test(point)) {
+    return point;
+  }
+  const hex = point.codePointAt(0)!.toString(16).toUpperCase();
+  return `<U+${hex.padStart(4, '0')}>`;
 }
 
 // The error for a text that stops reading at `offset`, where the grammar

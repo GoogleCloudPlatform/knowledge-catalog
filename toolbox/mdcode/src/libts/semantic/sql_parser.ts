@@ -11,7 +11,7 @@
 import {readFileSync} from 'node:fs';
 
 import {OSSIE_SQL} from './ir';
-import {shownName, upperAscii} from './names';
+import {upperAscii} from './names';
 import {OSSIE_RESERVED, OssieFrameBound, OssieIdentifier, OssieNode, ossieNodes, ossieReferences, ossieSoleReference, ossieTree, OssieWindow, parseOssie, tokenizeOssie} from './ossie_parser';
 
 // The subset of the @polyglot-sql/sdk `/manual` surface kcmd uses. Declared
@@ -1088,22 +1088,6 @@ const PART_FORMS: ReadonlyMap<string, 'string'|'name'> = new Map([
 // a name longer than OSSIE_SQL_2026 takes, and one a rule of the spec refuses.
 const NOT_OSSIE_SQL = `'sql' is not ${OSSIE_SQL} (`;
 const LONG_NAME = `'sql' names '`;
-// The bidirectional controls, Unicode's Bidi_Control: U+061C, U+200E,
-// U+200F, U+202A to U+202E and U+2066 to U+2069. They change how the text
-// around them displays, so a text can read as something it is not (Trojan
-// Source, CVE-2021-42574). kcmd prints none of them as written: a message
-// shows each by its code point (see shownName), and advice whose form would
-// hold one says what to change in words instead (see loading).
-const BIDI_CONTROL = /\p{Bidi_Control}/u;
-// The format characters kcmd does not take in a name without quotes, and the
-// advice for one. SQL (5.2 SR 2) lists format characters (Cf) as identifier
-// extend characters, and kcmd takes the others. But a bidirectional control
-// can make a name read as something it is not, and U+FEFF is a byte order
-// mark. Unicode UAX #31 leaves them out of identifiers, and no engine kcmd
-// deploys to takes them in a name without quotes. This is a kcmd limit, not
-// the spec's.
-const UNSAFE_NAME_CHARACTER = /[\p{Bidi_Control}\uFEFF]/u;
-const UNSAFE_NAME_ADVICE = `; write the name without it`;
 // The end of the problem of an empty quoted name, `""`: SQL:2003 (5.2
 // Format) writes a delimited identifier with at least one character between
 // its quotes.
@@ -1363,10 +1347,10 @@ function vocabularyProblem(
       return {
         at: node.name.start,
         problem: OSSIE_FUNCTIONS.has(upperAscii(node.name.name)) ?
-            `'sql' calls the quoted name ${shownName(node.name.written)}, ` +
+            `'sql' calls the quoted name ${node.name.written}, ` +
                 `which is not an ${OSSIE_SQL} function${QUOTED_CALL_ADVICE}` :
             notInOssieSql(
-                `calls ${shownName(node.name.written)}, which is not an ${
+                `calls ${node.name.written}, which is not an ${
                     OSSIE_SQL} function`),
       };
     }
@@ -1392,7 +1376,7 @@ function vocabularyProblem(
       return {
         at: node.name.start,
         problem: notInOssieSql(
-            `calls ${shownName(node.name.written)}, which is not an ${
+            `calls ${node.name.written}, which is not an ${
                 OSSIE_SQL} function`),
       };
     }
@@ -1414,10 +1398,10 @@ function vocabularyProblem(
         at: node.type.start,
         problem: cast === undefined ?
             notInOssieSql(
-                `casts to ${shownName(node.type.name.written)}, which is ` +
+                `casts to ${node.type.name.written}, which is ` +
                 `not an ${OSSIE_SQL} type`) :
             `'sql' casts to the quoted name ${
-                shownName(node.type.name.written)}, ` +
+                node.type.name.written}, ` +
                 `which is not an ${OSSIE_SQL} type${QUOTED_TYPE_ADVICE}`,
       };
     }
@@ -1425,7 +1409,7 @@ function vocabularyProblem(
       return {
         at: node.type.start,
         problem: notInOssieSql(
-            `casts to ${shownName(node.type.name.written)}, which is not an ` +
+            `casts to ${node.type.name.written}, which is not an ` +
             `${OSSIE_SQL} type`),
       };
     }
@@ -1452,7 +1436,7 @@ function vocabularyProblem(
     return {
       at: part.at,
       problem: `'sql' gives EXTRACT the quoted name ${
-                   shownName(part.written)} as its ` +
+                   part.written} as its ` +
           `date part${QUOTED_EXTRACT_ADVICE}, such as ${
               EXTRACT_PARTS.has(part.part!) ? part.part : 'YEAR'}`,
     };
@@ -1461,7 +1445,7 @@ function vocabularyProblem(
     return {
       at: part.at,
       problem: `'sql' gives ${part.form} the quoted name ${
-                   shownName(part.written)} as ` +
+                   part.written} as ` +
           `its date part, which reads as a column${
               partAdvice(part.form, part.part)}`,
     };
@@ -1470,7 +1454,7 @@ function vocabularyProblem(
     return {
       at: part.at,
       problem: `'sql' gives ${part.form} the date part ${
-                   shownName(part.written)} as a ${
+                   part.written} as a ${
           part.shape}${partAdvice(part.form, part.part)}`,
     };
   }
@@ -1480,7 +1464,7 @@ function vocabularyProblem(
       at: part.at,
       problem: notInOssieSql(
           `gives ${part.form} the date part ${
-              shownName(part.written)}, which is not an ` +
+              part.written}, which is not an ` +
           `${OSSIE_SQL} date part for ${part.form}`),
     };
   }
@@ -1522,18 +1506,12 @@ function boundPlace(bound: OssieFrameBound): number {
 
 type OssieFrame = NonNullable<OssieWindow['frame']>;
 
-// `part`, a part of a 0.3.0 `sql` that starts at a token, as advice shows
-// it: without its comments and the spaces around it, so that a line comment
-// in it cannot hide what the advice writes after it, and with no space where
-// a comment stood after `(` or before `)` or `,`. Format characters stay
-// as written, so a form copied from the advice loads; the part of a message
-// that says what the text writes shows them by code point (see shownName).
+// `part`, a part of a 0.3.0 `sql` that starts at a token, as advice and
+// messages show it: without its comments and the spaces around it, so that a
+// line comment in it cannot hide what the advice writes after it, and with
+// no space where a comment stood after `(` or before `)` or `,`.
 function adviceText(part: string): string {
-  // Only the whitespace the tokenizer skips is trimmed, so a name that ends
-  // in a format character, such as U+FEFF, which JavaScript's trim() takes
-  // for a space, keeps it.
-  return withoutComments(part, OSSIE_SQL, true)
-      .replace(/^[ \t\r\n]+|[ \t\r\n]+$/g, '');
+  return withoutComments(part, OSSIE_SQL, true).trim();
 }
 
 // The value of `node` when it is a number literal of scale 0, which SQL:2011
@@ -1611,12 +1589,12 @@ function frameProblem(
   // Built only for a refusal, so a frame with no problem pays nothing.
   const example = () => suchAs(formOf(frameTaken(frame, text)));
   const written = `'sql' writes the window frame ${
-      shownName(adviceText(text.slice(frame.start, frame.end)))}`;
+      adviceText(text.slice(frame.start, frame.end))}`;
   const offset =
       [frame.from, frame.to].find(b => b && !offsetTaken(b, frame.unit));
   if (offset?.kind === 'offset') {
     const value = adviceText(text.slice(offset.expr.start, offset.expr.end));
-    return `${written}, whose offset ${shownName(value)} is not ` +
+    return `${written}, whose offset ${value} is not ` +
         `an unsigned ${rows ? 'integer literal of scale 0' : 'number'}${
         rows ? ROWS_OFFSET_ADVICE : RANGE_OFFSET_ADVICE}${example()}`;
   }
@@ -1655,7 +1633,7 @@ function sortByAdvice(
 // What advice in words says to sort by (see sortByAdvice).
 function sortTarget(opts: OssieSqlOptions): string {
   return opts.isField ? 'a column of its table' :
-      opts.anchor     ? `a field of '${shownName(opts.anchor)}'` :
+      opts.anchor     ? `a field of '${opts.anchor}'` :
                         'a field';
 }
 
@@ -1666,15 +1644,12 @@ function sortTarget(opts: OssieSqlOptions): string {
 // to change in words. The ordering of checks already gives advice whose form
 // loads, so this is the guarantee on top. A check of an advised text does not
 // check its own advice again, so this runs at most one level deep, and only
-// for a refusal: every caller builds its advice inside a refusal branch. A
-// form that would hold a bidirectional control is not shown either, so kcmd
-// prints none as written (see BIDI_CONTROL). Undefined when the form does not
-// load or holds one.
+// for a refusal: every caller builds its advice inside a refusal branch.
+// Undefined when the form does not load.
 function loading(
     form: string|undefined, standing: string|undefined,
     opts: OssieSqlOptions): string|undefined {
-  if (form === undefined || BIDI_CONTROL.test(form)) return undefined;
-  if (opts.checkingAdvice) return form;
+  if (form === undefined || opts.checkingAdvice) return form;
   const checked =
       validateOssieSql(standing ?? form, {...opts, checkingAdvice: true});
   return 'ok' in checked ? form : undefined;
@@ -1926,7 +1901,7 @@ function formProblem(
   }
   if (rule && !rule.framed && frame) {
     return `'sql' calls ${written} with the window frame ${
-        shownName(adviceText(text.slice(frame.start, frame.end)))}, which ${
+        adviceText(text.slice(frame.start, frame.end))}, which ${
         written} does not take${advice(FRAME_ADVICE)}`;
   }
   if (unorderedOnly(node, name) && (ordered || frame)) {
@@ -1948,13 +1923,13 @@ function formProblem(
             `offset takes one` :
         `no ORDER BY, which a RANGE frame with an offset needs`;
     return `'sql' calls ${written} with the window frame ${
-        shownName(adviceText(text.slice(frame.start, frame.end)))} and ${keys}${
+        adviceText(text.slice(frame.start, frame.end))} and ${keys}${
         advice(SORT_KEY_ADVICE)}`;
   }
   const bad = badArgument(node, name);
   if (bad) {
     return `'sql' calls ${written} with the ${bad.role} ${
-        shownName(adviceText(text.slice(bad.arg.start, bad.arg.end)))}, ` +
+        adviceText(text.slice(bad.arg.start, bad.arg.end))}, ` +
         `which is not an ${bad.signed ? '' : 'unsigned '}integer literal ` +
         `of scale 0${bad.least ? ' and at least 1' : ''}${
                advice(ORDER_ADVICE)}`;
@@ -1986,9 +1961,7 @@ export interface OssieSqlOptions {
  * - kcmd's Ossie parser decides the syntax, reading what Ossie's grammar
  *   reads. A text it cannot read is refused with where the reading stops and
  *   what the grammar expects there.
- * - A name, quoted or not, may spell at most 128 characters, and a name
- *   without quotes holds no bidirectional control or U+FEFF (a kcmd limit,
- *   see UNSAFE_NAME_CHARACTER).
+ * - A name, quoted or not, may spell at most 128 characters.
  * - In text order, a call may not have a quoted name. Under SQL:2003 a
  *   quoted name is a delimited identifier, never a built-in function, and
  *   the spec calls comparing quoted and unquoted names DB specific, so no
@@ -2038,34 +2011,22 @@ export function validateOssieSql(
   const parsed = parseOssie(text);
   if ('error' in parsed) {
     // A text nested deeper than the parser reads is refused with the
-    // parser's message alone. The message shows a format character by its
-    // code point, as the other problems do, so a bidirectional control it
-    // quotes does not reorder the line. validateOssieSql reads only a 0.3.0
-    // `sql`, and with the flag off a 0.3.0 document is refused at its
-    // version, so this changes no flag-off output.
-    const message = shownName(parsed.error.message);
-    if (parsed.error.deep) return {error: `${SQL_PROBLEM}${message}`};
-    return {error: `${NOT_OSSIE_SQL}${message})${NONPORTABLE_ADVICE}`};
+    // parser's message alone.
+    if (parsed.error.deep) {
+      return {error: `${SQL_PROBLEM}${parsed.error.message}`};
+    }
+    return {
+      error: `${NOT_OSSIE_SQL}${parsed.error.message})${NONPORTABLE_ADVICE}`,
+    };
   }
   const long = ossieNames(parsed.tree)
                    .map(n => [...n.name])
                    .find(chars => chars.length > MAX_OSSIE_NAME);
   if (long) {
     return {
-      error: `${LONG_NAME}${
-          shownName(long.slice(0, 20).join(''))}...', which is ` +
+      error: `${LONG_NAME}${long.slice(0, 20).join('')}...', which is ` +
           `longer than ${MAX_OSSIE_NAME} characters; ${OSSIE_SQL} names ` +
           `take at most ${MAX_OSSIE_NAME}`,
-    };
-  }
-  const unsafe = ossieNames(parsed.tree).find(
-      n => !n.quoted && UNSAFE_NAME_CHARACTER.test(n.name));
-  if (unsafe) {
-    const [character] = UNSAFE_NAME_CHARACTER.exec(unsafe.name)!;
-    return {
-      error: `'sql' names '${shownName(unsafe.name)}', which holds ${
-          shownName(character)}, an invisible character kcmd does not take ` +
-          `in a name${UNSAFE_NAME_ADVICE}`,
     };
   }
   const nodes = ossieNodes(parsed.tree);
@@ -2104,7 +2065,6 @@ export function holdsOssieSqlError(problem: string): boolean {
   return [
     NONPORTABLE_ADVICE, POSITION_ADVICE, PART_ADVICE, QUOTED_CALL_ADVICE,
     QUOTED_TYPE_ADVICE, QUOTED_EXTRACT_ADVICE, LONG_NAME, EMPTY_NAME_ADVICE,
-    UNSAFE_NAME_ADVICE,
     SQL_PROBLEM,
     CAST_INTEGER_ADVICE, CAST_ZERO_ADVICE, CAST_SCALE_ADVICE, ORDER_ADVICE,
     FRAME_ADVICE, SORT_KEY_ADVICE, ROWS_OFFSET_ADVICE, RANGE_OFFSET_ADVICE,
