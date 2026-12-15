@@ -584,8 +584,8 @@ describe('0.3.0 deployment-scoped missing-text checks', () => {
            'PRECEDING)',
        'SUM(Customer.x) OVER (ORDER BY Customer.x RANGE 1 PRECEDING)'],
       [metric, 'LAG(SUM(Customer.x), -1) OVER (ORDER BY Customer.x)',
-       `metric 'm': 'sql' calls LAG with the offset -1, which is not an unsigned integer; write one, such as ` +
-           'LAG(SUM(Customer.x), 1) OVER (ORDER BY Customer.x)',
+       `metric 'm': 'sql' calls LAG with the offset -1, which is not an unsigned integer literal of scale 0; write ` +
+           'one, such as LAG(SUM(Customer.x), 1) OVER (ORDER BY Customer.x)',
        'LAG(SUM(Customer.x), 1) OVER (ORDER BY Customer.x)'],
       [field, 'SUM(c_x) OVER (ORDER BY c_d ROWS BETWEEN CURRENT ROW AND 1 PRECEDING)',
        `field 'Customer.x': 'sql' writes the window frame ROWS BETWEEN CURRENT ROW AND 1 PRECEDING, which starts ` +

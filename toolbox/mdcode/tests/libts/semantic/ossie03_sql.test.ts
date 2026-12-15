@@ -670,14 +670,16 @@ describe('0.3.0 sql names take SQL:2003 identifier extend characters', () => {
           `engine-specific SQL in a 'nonportable_dialects' entry, such as BIGQUERY`],
       [`CAST(x AS VARCHAR\u00AD)`, true, `'sql' casts to VARCHAR<U+00AD>, which is not an OSSIE_SQL_2026 type; write ` +
           `engine-specific SQL in a 'nonportable_dialects' entry, such as BIGQUERY`],
+      [`CAST(x AS DECIMAL(5, /* ${Z} */ 10))`, true, `'sql' casts to DECIMAL(5, /* <U+200B> */ 10), whose scale 10 ` +
+          'is larger than its precision 5; write a scale no larger than the precision, such as DECIMAL(10, 5)'],
       [`DATEDIFF(mo${Z}nth, a, b)`, true, `'sql' gives DATEDIFF the date part mo<U+200B>nth, which is not an ` +
           `OSSIE_SQL_2026 date part for DATEDIFF; write engine-specific SQL in a 'nonportable_dialects' entry, such ` +
           `as BIGQUERY`],
       [`SUM(x) OVER (ORDER BY d ROWS o${Z} PRECEDING)`, true, `'sql' writes the window frame ROWS o<U+200B> ` +
-          `PRECEDING, whose offset o<U+200B> is not an unsigned integer; write a whole number of rows, such as ` +
+          `PRECEDING, whose offset o<U+200B> is not an unsigned integer literal of scale 0; write a whole number of rows, such as ` +
           `ROWS 1 PRECEDING`],
       [`NTILE(n\u{E0041}) OVER (ORDER BY d)`, true, `'sql' calls NTILE with the number of tiles n<U+E0041>, which ` +
-          `is not an integer of at least 1; write one, such as NTILE(1) OVER (ORDER BY d)`],
+          `is not an integer literal of scale 0 and at least 1; write one, such as NTILE(1) OVER (ORDER BY d)`],
       [`${'a'.repeat(19)}${Z}${'b'.repeat(120)}`, true,
        `'sql' names '${'a'.repeat(19)}<U+200B>...', which is longer than 128 characters; OSSIE_SQL_2026 names take ` +
            'at most 128'],
@@ -855,6 +857,16 @@ describe('0.3.0 sql windows take what SQL:2003 and SQL:2011 give their function'
                  'offset needs',
                  'a column of its table')}, with the frame written as RANGE 1 PRECEDING`,
        'COUNT(*) OVER (ORDER BY o_d RANGE 1 PRECEDING)'],
+      // A name in a literal argument slot is written as 1, so it is no sort key either.
+      ['NTILE(n) OVER ()', {isField: false, anchor: 'orders'},
+       `${sortBy('NTILE over a window with no ORDER BY, which NTILE needs', `a field of 'orders'`)}, with the number ` +
+           'of tiles written as 1',
+       'NTILE(1) OVER (ORDER BY orders.d)'],
+      ['NTH_VALUE(1, n) OVER (RANGE 1 PRECEDING)', {isField: false, anchor: 'orders'},
+       `${sortBy('NTH_VALUE with the window frame RANGE 1 PRECEDING and no ORDER BY, which a RANGE frame with an ' +
+                 'offset needs',
+                 `a field of 'orders'`)}, with the row number written as 1`,
+       'NTH_VALUE(1, 1) OVER (ORDER BY orders.d RANGE 1 PRECEDING)'],
       ['NTH_VALUE(1, -2) OVER (RANGE BETWEEN 1 FOLLOWING AND o_n PRECEDING)', {isField: true},
        `${sortBy('NTH_VALUE with the window frame RANGE BETWEEN 1 FOLLOWING AND o_n PRECEDING and no ORDER BY, ' +
                  'which a RANGE frame with an offset needs',
@@ -892,6 +904,16 @@ describe('0.3.0 sql windows take what SQL:2003 and SQL:2011 give their function'
       }],
     });
     expect(() => loadModels(vanilla('{"entity": "orders"}'))).toThrow(`metric 'm': ${sortBy(RANK, `a field of 'orders'`)}`);
+    // An entity the model does not declare has no field to sort by, so the advice names none, and once the sql
+    // loads, the load says the entity names nothing.
+    const nope = (sql: string) => modelWith([], [{name: 'm', entity: 'Nope', expression: {sql}}]);
+    expect(() => loadModels(nope('RANK() OVER ()'))).toThrow(`metric 'm': ${sortBy(RANK, 'a field')}`);
+    expect(() => loadModels(nope('RANK() OVER (ORDER BY orders.id)')))
+        .toThrow(`metric 'm': 'entity' names 'Nope', which is not an entity in this model.`);
+    const undeclared = loadModels(modelWith([])).models[0];
+    undeclared.metrics = [{name: 'm', entity: 'Nope', authoredEntity: 'Nope', sql: 'RANK() OVER ()'}];
+    expect(expressionProblems(undeclared, 'retail.yaml').map(p => p.problem))
+        .toContain(`metric 'm' in model 'retail' (retail.yaml): ${sortBy(RANK, 'a field')}.`);
     expect(() => loadModels(vanilla('{"entity": ""}'))).toThrow(`metric 'm': ${sortBy(RANK, 'a field')}`);
   });
 
@@ -914,8 +936,8 @@ describe('0.3.0 sql windows take what SQL:2003 and SQL:2011 give their function'
   // A literal such as 4. has scale 0 (5.3 SR 22).
   test('refuses an NTILE, NTH_VALUE, LAG or LEAD argument SQL:2011 does not take, and loads the advised form', () => {
     const argument = (name: string, role: string, written: string, least: boolean, advised: string) =>
-        `'sql' calls ${name} with the ${role} ${written}, which is not an ${least ? '' : 'unsigned '}integer${
-            least ? ' of at least 1' : ''}; write one, such as ${advised}`;
+        `'sql' calls ${name} with the ${role} ${written}, which is not an ${least ? '' : 'unsigned '}integer literal of ${
+            least ? 'scale 0 and at least 1' : 'scale 0'}; write one, such as ${advised}`;
     for (const [sql, error] of [
       ['NTILE(o_x) OVER (ORDER BY d)', argument('NTILE', 'number of tiles', 'o_x', true, 'NTILE(1) OVER (ORDER BY d)')],
       ['ntile(0) OVER (ORDER BY d)', argument('ntile', 'number of tiles', '0', true, 'ntile(1) OVER (ORDER BY d)')],
@@ -994,23 +1016,23 @@ describe('0.3.0 sql frames are those SQL:2003 takes', () => {
      frame('RANGE BETWEEN UNBOUNDED PRECEDING AND UNBOUNDED PRECEDING', 'which ends at UNBOUNDED PRECEDING',
            'a frame cannot end there, so end it later', 'RANGE BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW')],
     ['ROWS BETWEEN o_n PRECEDING AND CURRENT ROW',
-     frame('ROWS BETWEEN o_n PRECEDING AND CURRENT ROW', 'whose offset o_n is not an unsigned integer',
+     frame('ROWS BETWEEN o_n PRECEDING AND CURRENT ROW', 'whose offset o_n is not an unsigned integer literal of scale 0',
            'write a whole number of rows', 'ROWS BETWEEN 1 PRECEDING AND CURRENT ROW')],
     ['ROWS BETWEEN 1 PRECEDING AND 1.5 FOLLOWING',
-     frame('ROWS BETWEEN 1 PRECEDING AND 1.5 FOLLOWING', 'whose offset 1.5 is not an unsigned integer',
+     frame('ROWS BETWEEN 1 PRECEDING AND 1.5 FOLLOWING', 'whose offset 1.5 is not an unsigned integer literal of scale 0',
            'write a whole number of rows', 'ROWS BETWEEN 1 PRECEDING AND 1 FOLLOWING')],
     ['ROWS -1 PRECEDING',
-     frame('ROWS -1 PRECEDING', 'whose offset -1 is not an unsigned integer', 'write a whole number of rows',
+     frame('ROWS -1 PRECEDING', 'whose offset -1 is not an unsigned integer literal of scale 0', 'write a whole number of rows',
            'ROWS 1 PRECEDING')],
     ['ROWS +1 PRECEDING',
-     frame('ROWS +1 PRECEDING', 'whose offset +1 is not an unsigned integer', 'write a whole number of rows',
+     frame('ROWS +1 PRECEDING', 'whose offset +1 is not an unsigned integer literal of scale 0', 'write a whole number of rows',
            'ROWS 1 PRECEDING')],
     ["RANGE BETWEEN '7' PRECEDING AND CURRENT ROW",
      frame("RANGE BETWEEN '7' PRECEDING AND CURRENT ROW", "whose offset '7' is not an unsigned number",
            'write an unsigned number', 'RANGE BETWEEN 1 PRECEDING AND CURRENT ROW')],
     // An offset that is not a literal comes first, and the advice puts the bounds in order too.
     ['ROWS BETWEEN CURRENT ROW AND o.n PRECEDING',
-     frame('ROWS BETWEEN CURRENT ROW AND o.n PRECEDING', 'whose offset o.n is not an unsigned integer',
+     frame('ROWS BETWEEN CURRENT ROW AND o.n PRECEDING', 'whose offset o.n is not an unsigned integer literal of scale 0',
            'write a whole number of rows', 'ROWS BETWEEN 1 PRECEDING AND CURRENT ROW')],
   ];
   for (const [written, error] of frameRows) {
@@ -1223,7 +1245,6 @@ describe('0.3.0 sql aggregates hold no aggregate or window function', () => {
     });
   });
 
-  // One refusal: CAST values in text order with the vocabulary, then window and frame rules, then nesting.
   // One refusal: CAST values in text order with the vocabulary first. Then each call after the calls inside it,
   // and calls side by side in text order.
   test('gives CAST values first, then the first call whose inner calls have no problem', () => {
@@ -1370,8 +1391,8 @@ describe('0.3.0 sql advice loads when a text has several problems', () => {
          'an offset takes one; write one sort key, such as NTH_VALUE(x, 1) OVER (ORDER BY a RANGE 1 PRECEDING)'],
     // An argument and a frame on one call: the argument comes first, and its advice fixes the frame too.
     ['NTH_VALUE(x, 0) OVER (ORDER BY d ROWS 1 FOLLOWING)', true,
-     `'sql' calls NTH_VALUE with the row number 0, which is not an integer of at least 1; write one, such as ` +
-         'NTH_VALUE(x, 1) OVER (ORDER BY d ROWS BETWEEN CURRENT ROW AND 1 FOLLOWING)'],
+     `'sql' calls NTH_VALUE with the row number 0, which is not an integer literal of scale 0 and at least 1; write ` +
+         'one, such as NTH_VALUE(x, 1) OVER (ORDER BY d ROWS BETWEEN CURRENT ROW AND 1 FOLLOWING)'],
     ['LAG(x, -1) OVER (ROWS 1 FOLLOWING)', true,
      `'sql' calls LAG over a window with no ORDER BY, which LAG needs; write one, such as LAG(x, 1) OVER (ORDER BY x)`],
     ['COUNT(DISTINCT x) OVER (ORDER BY d ROWS o_n FOLLOWING)', true,
@@ -1391,11 +1412,21 @@ describe('0.3.0 sql advice loads when a text has several problems', () => {
     ['MEDIAN(Customer.x) FILTER (WHERE SUM(SUM(Customer.y)) > 0) OVER (ORDER BY Customer.x)', false,
      `'sql' calls SUM inside SUM, and ${NOT_HELD} SUM(Customer.y)`],
     ['LAG(LAG(c_x, -1) OVER (ORDER BY c_d), -1) OVER (ORDER BY c_d)', true,
-     `'sql' calls LAG with the offset -1, which is not an unsigned integer; write one, such as ` +
+     `'sql' calls LAG with the offset -1, which is not an unsigned integer literal of scale 0; write one, such as ` +
          'LAG(c_x, 1) OVER (ORDER BY c_d)'],
     ['SUM(c_x) OVER (PARTITION BY LAG(RANK() OVER ()) OVER (ORDER BY c_d))', true,
      `'sql' calls RANK over a window with no ORDER BY, which RANK needs; write one, such as ` +
          'RANK() OVER (ORDER BY c_x)'],
+    // A name in a literal argument slot of any call with OVER is written as 1, so it is never the sort key.
+    ['NTILE(n) OVER (PARTITION BY Customer.y)', false,
+     `'sql' calls NTILE over a window with no ORDER BY, which NTILE needs; write one, such as ` +
+         'NTILE(1) OVER (PARTITION BY Customer.y ORDER BY Customer.y)'],
+    ['RANK() OVER () + NTILE(n) OVER (ORDER BY Customer.x)', false,
+     `'sql' calls RANK over a window with no ORDER BY, which RANK needs; write one, such as ` +
+         'RANK() OVER (ORDER BY Customer.x)'],
+    ['LAG(1, off, Customer.x) OVER ()', false,
+     `'sql' calls LAG over a window with no ORDER BY, which LAG needs; write one, such as ` +
+         'LAG(1, 1, Customer.x) OVER (ORDER BY Customer.x)'],
     ['SUM(ROW_NUMBER() OVER (ROWS 1 PRECEDING)) OVER (RANGE 1 PRECEDING)', false,
      `'sql' calls ROW_NUMBER with the window frame ROWS 1 PRECEDING, which ROW_NUMBER does not take; write it ` +
          'without the frame, as ROW_NUMBER() OVER ()'],
@@ -1407,7 +1438,7 @@ describe('0.3.0 sql advice loads when a text has several problems', () => {
     });
   }
 
-  // More texts with several problems: the review's 36 and others. Each advice that shows a form shows one that
+  // More texts with several problems, from both reviews and others. Each advice that shows a form shows one that
   // loads.
   test('every advised form loads', () => {
     for (const [sql, isField] of [

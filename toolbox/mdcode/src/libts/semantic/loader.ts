@@ -1311,13 +1311,19 @@ function buildDocumentSchema(bindingOptional: boolean, version: FormatVersion) {
                 });
               } else if (ossie03) {
                 // The entity the metric names: natively in the Google
-                // flavor, in a GOOGLE block in vanilla 0.3.0.
+                // flavor, in a GOOGLE block in vanilla 0.3.0. Advice names
+                // it only when the document declares it; otherwise
+                // convertMetric's own message says the anchor names no
+                // entity, once the `sql` loads.
                 const anchor = placement.metric.entity === 'native' ?
                     mt.entity :
                     googleBlockEntity(mt.custom_extensions);
                 const sqlErr = ossieSqlError(
                     mt.expression, false,
-                    typeof anchor === 'string' ? anchor : undefined);
+                    typeof anchor === 'string' &&
+                            parsedDatasetNames?.has(anchor) ?
+                        anchor :
+                        undefined);
                 if (sqlErr) {
                   ctx.addIssue({
                     code: z.ZodIssueCode.custom,
@@ -1807,6 +1813,26 @@ interface GoogleBlockValues {
   extends?: string[];
   description?: string;
   entity?: string;
+}
+
+// The dataset (entity) names of the document fromDocument is reading, while
+// its schema parse runs. The parse is synchronous, and a schema refinement
+// sees only its own object, so this is how the check of a metric's `sql`
+// learns whether the metric's anchor names a declared entity. Undefined
+// outside that parse.
+let parsedDatasetNames: ReadonlySet<string>|undefined;
+
+// The names of the datasets (entities) `doc`, a document as the schema reads
+// it, declares: at its root (0.3.0) or in its first model (0.2.0).
+function declaredDatasetNames(doc: unknown): ReadonlySet<string> {
+  const model = isRecord(doc) && Array.isArray(doc.semantic_model) ?
+      doc.semantic_model[0] :
+      doc;
+  const datasets =
+      isRecord(model) && Array.isArray(model.datasets) ? model.datasets : [];
+  return new Set(datasets.flatMap(
+      (d: unknown) =>
+          isRecord(d) && typeof d.name === 'string' ? [d.name] : []));
 }
 
 // The `entity` a metric's GOOGLE custom_extensions block names, the anchor of
@@ -2596,7 +2622,14 @@ export function fromDocument(
   const normalized = normalizeDocumentSugars(doc, version);
   const schema = makeDocumentSchema(opts.bindingOptional ?? false, version);
   const ossie03 = isOssie03Version(version);
-  const result = schema.safeParse(normalized);
+  const outer = parsedDatasetNames;
+  parsedDatasetNames = declaredDatasetNames(normalized);
+  let result: ReturnType<typeof schema.safeParse>;
+  try {
+    result = schema.safeParse(normalized);
+  } finally {
+    parsedDatasetNames = outer;
+  }
   if (!result.success) {
     throw new SemanticModelError(`Semantic model load error: ${
         schemaProblems(result.error.issues, {

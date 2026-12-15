@@ -981,6 +981,15 @@ const WINDOW_RULES: ReadonlyMap<string, WindowRule> = new Map([
   ['NTH_VALUE', {ordered: false, framed: true}],
 ]);
 
+// The window rule of `name`, a function the spec lists, in upper case: its
+// rule in WINDOW_RULES, or STRICT_WINDOW for a window function with none.
+// Undefined for a function that is no window function, such as an aggregate.
+function windowRuleOf(name: string): WindowRule|undefined {
+  return OSSIE_FUNCTIONS.get(name)?.kind === 'window' ?
+      WINDOW_RULES.get(name) ?? STRICT_WINDOW :
+      undefined;
+}
+
 // The argument of each window function that SQL:2011 (6.10) gives as a
 // literal of scale 0, as the spec's `NTILE(n)`, `NTH_VALUE(expr, n)` and
 // `LAG(expr, offset, default)` write it: where it stands, what a message
@@ -1359,7 +1368,8 @@ function vocabularyProblem(node: OssieNode, text: string, isField?: boolean):
   if (node.kind === 'cast') {
     const type = upperAscii(node.type.name.name);
     const cast = OSSIE_CAST_TYPES.get(type);
-    const written = text.slice(node.type.start, node.type.end);
+    // A comment in the type's parentheses may hold a format character.
+    const written = shownName(text.slice(node.type.start, node.type.end));
     // A quoted type is a delimited identifier, as a quoted function name is
     // (see above), so it names no type the spec lists. Dropping its quotes
     // is the advice only when that gives a listed type.
@@ -1509,6 +1519,20 @@ function offsetTaken(
           (unit === 'RANGE' || scaleZeroValue(bound.expr) !== undefined);
 }
 
+// The bounds of `frame`: its first, its last (the current row for a frame of
+// one bound, SQL:2003 7.11 SR 9), the current row as a bound, and whether
+// the first lies after the last.
+function frameBounds(frame: OssieFrame): {
+  from: OssieFrameBound; to: OssieFrameBound; current: OssieFrameBound;
+  backward: boolean;
+} {
+  const current: OssieFrameBound =
+      {kind: 'currentRow', start: frame.end, end: frame.end};
+  const {from} = frame;
+  const to = frame.to ?? current;
+  return {from, to, current, backward: boundPlace(from) > boundPlace(to)};
+}
+
 // `frame`, read from `text`, as SQL:2003 (7.11) takes it: each offset it
 // does not take written as 1, and its bounds in order. A frame of one bound
 // that is FOLLOWING is written with BETWEEN, from the current row. A frame
@@ -1520,11 +1544,7 @@ function frameTaken(frame: OssieFrame, text: string): string {
       'CURRENT ROW' :
       `${offsetTaken(b, frame.unit) ? text.slice(b.expr.start, b.expr.end) :
                                       '1'} ${b.direction}`;
-  const current: OssieFrameBound =
-      {kind: 'currentRow', start: frame.end, end: frame.end};
-  const {from} = frame;
-  const to = frame.to ?? current;
-  const backward = boundPlace(from) > boundPlace(to);
+  const {from, to, current, backward} = frameBounds(frame);
   let [start, end] = backward ? [to, from] : [from, to];
   if (boundPlace(start) === 4) start = current;
   if (boundPlace(end) === 0) end = current;
@@ -1535,7 +1555,7 @@ function frameTaken(frame: OssieFrame, text: string): string {
 
 // Why `frame`, read from `text`, is not a window frame SQL:2003 (7.11)
 // takes: an offset that is not an unsigned number written as a literal, or,
-// for ROWS, not an unsigned integer; or bounds out of order, as in a frame
+// for ROWS, not one of scale 0; or bounds out of order, as in a frame
 // that starts after it ends, starts at UNBOUNDED FOLLOWING or ends at
 // UNBOUNDED PRECEDING. A frame of one bound ends at the current row, so its
 // bound is never FOLLOWING. Two offsets of one direction may come in any
@@ -1544,9 +1564,7 @@ function frameTaken(frame: OssieFrame, text: string): string {
 // frameTaken writes it. Undefined for a frame SQL:2003 takes.
 function frameProblem(frame: OssieFrame, text: string): string|undefined {
   const rows = frame.unit === 'ROWS';
-  const {from} = frame;
-  const to = frame.to ?? {kind: 'currentRow', start: frame.end, end: frame.end};
-  const backward = boundPlace(from) > boundPlace(to);
+  const {from, to, backward} = frameBounds(frame);
   const example = frameTaken(frame, text);
   const written = `'sql' writes the window frame ${
       shownName(text.slice(frame.start, frame.end))}`;
@@ -1555,7 +1573,7 @@ function frameProblem(frame: OssieFrame, text: string): string|undefined {
   if (offset?.kind === 'offset') {
     return `${written}, whose offset ${
         shownName(text.slice(offset.expr.start, offset.expr.end))} is not ` +
-        `an unsigned ${rows ? 'integer' : 'number'}${
+        `an unsigned ${rows ? 'integer literal of scale 0' : 'number'}${
         rows ? ROWS_OFFSET_ADVICE : RANGE_OFFSET_ADVICE}${example}`;
   }
   if (backward) {
@@ -1578,21 +1596,27 @@ function frameProblem(frame: OssieFrame, text: string): string|undefined {
 // window's PARTITION BY, or else the first inside it, as the text writes it.
 // Such a name is one the text already reads where it stands, so the advised
 // form loads: a column in a field, an `entity.field` in a metric. Names
-// inside AGG are left out, as they name metrics, and so are names in any
-// window frame of the text, whose offsets advice writes as numbers.
-// Undefined for a text that reads no other name (see sortByAdvice).
+// inside AGG are left out, as they name metrics, and so are names in the
+// parts of the text that advice writes as numbers: any window frame, and the
+// argument LITERAL_ARGUMENTS gives for any call with OVER, such as `n` in
+// NTILE(n). Undefined for a text that reads no name outside those (see
+// sortByAdvice).
 function sortKeyExample(
     tree: OssieNode, over: OssieWindow, text: string): string|undefined {
   const within = (name: readonly OssieIdentifier[], part?: OssieSpan) =>
       !!part && name[0].start >= part.start && name[0].end <= part.end;
-  const frames = ossieNodes(tree).flatMap(
-      n => n.kind === 'functionCall' && n.over?.frame ? [n.over.frame] : []);
+  const numbered = ossieNodes(tree).flatMap(n => {
+    if (n.kind !== 'functionCall' || !n.over) return [];
+    const rule = LITERAL_ARGUMENTS.get(upperAscii(n.name.name));
+    const arg = rule && n.args[rule.at];
+    return [...n.over.frame ? [n.over.frame] : [], ...arg ? [arg] : []];
+  });
   const names =
       ossieReferences(
           tree,
           call => call.kind === 'functionCall' &&
               OSSIE_FUNCTIONS.get(upperAscii(call.name.name))?.kind === 'agg')
-          .filter(n => !frames.some(f => within(n, f)));
+          .filter(n => !numbered.some(part => within(n, part)));
   const name = names.find(n => !over.partitionBy.some(e => within(n, e))) ??
       names[0];
   return name &&
@@ -1622,12 +1646,12 @@ function sortByAdvice(
 function fixesInWords(
     node: OssieCall, name: string, text: string): string[] {
   const {frame} = node.over!;
-  const rule = OSSIE_FUNCTIONS.get(name)?.kind === 'window' ?
-      WINDOW_RULES.get(name) ?? STRICT_WINDOW :
-      undefined;
+  const rule = windowRuleOf(name);
   const bad = badArgument(node, name);
   const fixes = bad ? [`the ${bad.role} written as 1`] : [];
-  if (frame && (unorderedOnly(node, name) || (rule && !rule.framed))) {
+  // A call that unorderedOnly names needs no sort key, so fixedCall shows it
+  // and this is never asked for it.
+  if (frame && rule && !rule.framed) {
     fixes.push('no frame');
   } else if (frame && frameProblem(frame, text)) {
     fixes.push(`the frame written as ${frameTaken(frame, text)}`);
@@ -1684,9 +1708,7 @@ function fixedCall(
                        adviceText(text.slice(a.start, a.end)))
               .join(', ')})` :
       adviceText(text.slice(node.start, over.start));
-  const rule = OSSIE_FUNCTIONS.get(name)?.kind === 'window' ?
-      WINDOW_RULES.get(name) ?? STRICT_WINDOW :
-      undefined;
+  const rule = windowRuleOf(name);
   const unordered = unorderedOnly(node, name);
   const frame = unordered || (rule && !rule.framed) ? undefined : over.frame;
   const offset = frame?.unit === 'RANGE' &&
@@ -1742,6 +1764,13 @@ function heldProblem(
           [...node.args, ...(node.withinGroup ?? []).map(s => s.expr)]
               .flatMap(n => ossieNodes(n)) :
           []);
+  // Only an aggregate's arguments are checked. A window function in a value
+  // argument of LAG, LEAD, FIRST_VALUE, LAST_VALUE or NTH_VALUE loads:
+  // SQL:2011 6.10 refuses only an outer reference or a query expression there
+  // (SR 5), and no Conformance Rule of 6.10 (CR 1 to 9) names it. Feature
+  // T619 (6.11, CR 1) covers only the forms ROW_NUMBER(<row marker>) and
+  // VALUE_OF(... AT ...) in an aggregate's argument, which Ossie's grammar
+  // does not have.
   const held = !aggregate ? [] : [
     ...node.args, ...(node.withinGroup ?? []).map(s => s.expr),
     ...node.filter ? [node.filter] : [],
@@ -1804,18 +1833,17 @@ function formProblem(
     opts: OssieSqlOptions): string|undefined {
   const {over} = node;
   if (!over) return undefined;
-  const rule = OSSIE_FUNCTIONS.get(name)?.kind === 'window' ?
-      WINDOW_RULES.get(name) ?? STRICT_WINDOW :
-      undefined;
+  const rule = windowRuleOf(name);
   const written = node.name.written;
   const {frame} = over;
   const ordered = over.orderBy.length > 0;
-  const fixed = fixedCall(node, name, text, tree);
-  // Only advice that adds a sort key can find none, so the others always
-  // show the fixed call.
-  const advice = (lead: string) => fixed ?
-      `${lead}${fixed}` :
-      sortByAdvice(opts, fixesInWords(node, name, text));
+  // The fixed call is built only for a call with a problem. Only advice that
+  // adds a sort key can find none, so the others always show the fixed call.
+  const advice = (lead: string) => {
+    const fixed = fixedCall(node, name, text, tree);
+    return fixed ? `${lead}${fixed}` :
+                   sortByAdvice(opts, fixesInWords(node, name, text));
+  };
   if (rule?.ordered && !ordered) {
     return `'sql' calls ${written} over a window with no ORDER BY, which ${
         written} needs${advice(ORDER_ADVICE)}`;
@@ -1851,8 +1879,9 @@ function formProblem(
   if (bad) {
     return `'sql' calls ${written} with the ${bad.role} ${
         shownName(adviceText(text.slice(bad.arg.start, bad.arg.end)))}, ` +
-        `which is not an ${bad.signed ? '' : 'unsigned '}integer${
-               bad.least ? ' of at least 1' : ''}${advice(ORDER_ADVICE)}`;
+        `which is not an ${bad.signed ? '' : 'unsigned '}integer literal ` +
+        `of scale 0${bad.least ? ' and at least 1' : ''}${
+               advice(ORDER_ADVICE)}`;
   }
   return frame && frameProblem(frame, text);
 }
