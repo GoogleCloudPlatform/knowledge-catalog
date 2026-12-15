@@ -583,11 +583,14 @@ function alternatives(items: readonly string[]): string {
 
 // `point`, one code point a text holds where no token starts, as a syntax
 // error shows it: as itself, or by its code point, as in `<U+200B>`, when it
-// prints as nothing. That is a control, format, private-use or unassigned
-// character, or another default ignorable code point, such as a variation
-// selector.
+// prints as nothing, looks like a space or breaks the line, or joins the
+// quote before it. That is a control, format, private-use or unassigned
+// character, another default ignorable code point, such as a variation
+// selector, a separator other than the space, such as U+00A0, U+2028 or
+// U+3000, or a combining mark.
 function shownPoint(point: string): string {
-  if (!/^[\p{C}\p{Default_Ignorable_Code_Point}]$/u.test(point)) {
+  if (point === ' ' ||
+      !/^[\p{C}\p{Default_Ignorable_Code_Point}\p{Z}\p{M}]$/u.test(point)) {
     return point;
   }
   const hex = point.codePointAt(0)!.toString(16).toUpperCase();

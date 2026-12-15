@@ -958,6 +958,20 @@ const DISTINCT_AGGREGATES: ReadonlySet<string> = new Set([
 const WITHIN_GROUP_AGGREGATES: ReadonlySet<string> =
     new Set(['PERCENTILE_CONT', 'PERCENTILE_DISC']);
 
+// The aggregates the spec lists that SQL:2003 does not have, each read as
+// the SQL:2003 aggregate the spec's own text makes it. MEDIAN is the "Median
+// value (50th percentile)", and APPROX_PERCENTILE an "Approximate
+// percentile", whose example is the "Approximate median", so both are read
+// as PERCENTILE_CONT. APPROX_COUNT_DISTINCT is an "Approximate distinct
+// count", "much faster than COUNT(DISTINCT)", so it is read as
+// COUNT(DISTINCT). Each takes a window, and holds another aggregate, as the
+// aggregate it is read as does.
+const READ_AS: ReadonlyMap<string, 'PERCENTILE_CONT'|'COUNT(DISTINCT)'> =
+    new Map([
+      ['MEDIAN', 'PERCENTILE_CONT'], ['APPROX_PERCENTILE', 'PERCENTILE_CONT'],
+      ['APPROX_COUNT_DISTINCT', 'COUNT(DISTINCT)'],
+    ]);
+
 // What the window of a window function must have: ORDER BY (`ordered`),
 // and whether it may have a frame (`framed`).
 interface WindowRule {
@@ -974,7 +988,7 @@ interface WindowRule {
 // LAST_VALUE and NTH_VALUE have a frame and no ORDER BY. Every window
 // function has a row, so none gets a rule by default (a test checks this).
 // An aggregate takes any window, apart from what unorderedOnly says of
-// DISTINCT, WITHIN GROUP and MEDIAN.
+// DISTINCT, WITHIN GROUP and the aggregates READ_AS reads.
 const WINDOW_RULES: ReadonlyMap<string, WindowRule> = new Map([
   ['RANK', {ordered: true, framed: false}],
   ['DENSE_RANK', {ordered: true, framed: false}],
@@ -989,24 +1003,26 @@ const WINDOW_RULES: ReadonlyMap<string, WindowRule> = new Map([
   ['NTH_VALUE', {ordered: false, framed: true}],
 ]);
 
-// The window rule of `name`, a function the spec lists, in upper case.
-// Undefined for a function that is no window function, such as an aggregate.
-function windowRuleOf(name: string): WindowRule|undefined {
-  return WINDOW_RULES.get(name);
-}
-
-// The window functions the spec lists that have no row in WINDOW_RULES, for
-// a test that every one has its rule from SQL:2011 rather than none.
+// The window functions the spec lists that have no row in WINDOW_RULES, and
+// the aggregates it lists that are not SQL:2003's (10.9: the general set
+// functions that take DISTINCT, PERCENTILE_CONT and PERCENTILE_DISC) and
+// that READ_AS does not read as one. A test checks there are none, so each
+// takes a window by a rule of SQL:2011 rather than by none.
 export function windowFunctionsWithoutRule(): string[] {
   return [...OSSIE_FUNCTIONS]
-      .filter(([name, fn]) => fn.kind === 'window' && !WINDOW_RULES.has(name))
+      .filter(
+          ([name, fn]) => fn.kind === 'window' ?
+              !WINDOW_RULES.has(name) :
+              fn.kind === 'aggregate' && !DISTINCT_AGGREGATES.has(name) &&
+                  !WITHIN_GROUP_AGGREGATES.has(name) && !READ_AS.has(name))
       .map(([name]) => name);
 }
 
 // The argument of each window function that SQL:2011 (6.10) gives as a
-// literal of scale 0, as the spec's `NTILE(n)`, `NTH_VALUE(expr, n)` and
-// `LAG(expr, offset, default)` write it: where it stands, what a message
-// calls it, the least value it takes, and whether it may have a sign.
+// literal of scale 0: where the spec writes `n` and `offset`, as in
+// `NTILE(n)`, `NTH_VALUE(expr, n)` and `LAG(expr, offset, default)`,
+// SQL:2011 takes a literal. Each has where it stands, what a message calls
+// it, the least value it takes, and whether it may have a sign.
 // NTILE's number of tiles and NTH_VALUE's row number are a literal (or a
 // parameter, which Ossie has not), so a signed one such as +4 is taken
 // (Format, SR 7 i, 8 a). SQL:2011's General Rules (6.10 GR 1 a, 1 d) raise
@@ -1073,6 +1089,15 @@ const OSSIE_CAST_TYPES: ReadonlyMap<string, CastType> = new Map([
   ['TIME', {parameters: TIME_PARAMETERS, example: 'TIME(0)'}],
 ]);
 
+// The string of a TIME and of a TIMESTAMP literal as SQL:2003 (5.3 Format)
+// writes it, each value as digits. A time value is hours, minutes and
+// seconds, then a period and the seconds fraction, which the group holds,
+// then a time zone. A TIMESTAMP's has a date and one space before it.
+const TIME_VALUE =
+    String.raw`[0-9]+:[0-9]+:[0-9]+(?:\.([0-9]*))?(?:[+-][0-9]+:[0-9]+)?`;
+const TIME_STRING = new RegExp(`^${TIME_VALUE}$`);
+const TIMESTAMP_STRING = new RegExp(`^[0-9]+-[0-9]+-[0-9]+ ${TIME_VALUE}$`);
+
 // The date parts the spec lists for each form that takes one, in upper case:
 // one list for EXTRACT and DATE_PART, one for DATE_TRUNC, and DATE_TRUNC's for
 // DATEDIFF ("`part` is one of the parts of `DATE_TRUNC`"). The spec lists no
@@ -1130,33 +1155,45 @@ const QUOTED_EXTRACT_ADVICE = `; write the part without quotes`;
 // castParameterProblem).
 const CAST_INTEGER_ADVICE =
     `; write each type parameter as an unsigned integer`;
-const CAST_ZERO_ADVICE = ` is 0; write a `;
 const CAST_SCALE_ADVICE =
     `; write a precision at least as large as the scale`;
-// The advice for a window function's argument SQL:2011 does not take, and
-// for a window its function does not take (see formProblem).
+// The end of the problem of a CAST length or precision of 0, with its
+// advice (see castParameterProblem).
+function castZeroAdvice(name: 'length'|'precision'): string {
+  return ` is 0; write a ${name} of at least 1`;
+}
+// The advice for a window function's argument SQL:2011 does not take (see
+// formProblem), and the ends of its problem with that advice, which only it
+// has, for holdsOssieSqlError.
 const ARGUMENT_ADVICE = `; write one, such as `;
+const ARGUMENT_ENDS =
+    [` of scale 0${ARGUMENT_ADVICE}`, ` and at least 1${ARGUMENT_ADVICE}`];
+// The advice for a window its function does not take (see formProblem).
 const FRAME_ADVICE = `; write it without the frame, as `;
 const SORT_KEY_ADVICE = `; write one sort key, such as `;
 // The advice that adds ORDER BY, which says in words what to sort by (see
 // sortByAdvice).
 const SORT_BY_ADVICE = `; write one that sorts by `;
-// The advice for DISTINCT or WITHIN GROUP on an aggregate, or MEDIAN, whose
-// window has ORDER BY or a frame (see formProblem).
+// The advice for DISTINCT or WITHIN GROUP on an aggregate, or an aggregate
+// READ_AS reads, whose window has ORDER BY or a frame (see formProblem).
 const UNORDERED_WINDOW_ADVICE =
     `; write its window without ORDER BY or a frame, as `;
 // The advice for a window function inside a window (see heldProblem).
 const WINDOW_IN_WINDOW_ADVICE =
     `; write the window function outside the window`;
+// The end of the problem of a frame offset SQL:2003 does not take, with its
+// advice (see frameProblem).
+const ROWS_OFFSET_ADVICE =
+    `an unsigned integer literal of scale 0; write a whole number of rows`;
+const RANGE_OFFSET_ADVICE = `an unsigned number; write an unsigned number`;
 // The advice for a window frame SQL:2003 does not take (see frameProblem).
-const ROWS_OFFSET_ADVICE = `; write a whole number of rows`;
-const RANGE_OFFSET_ADVICE = `; write an unsigned number`;
 const BOUND_ORDER_ADVICE = `; write the earlier bound first`;
 const FRAME_START_ADVICE = `; a frame cannot start there, so start it earlier`;
 const FRAME_END_ADVICE = `; a frame cannot end there, so end it later`;
-// The advice for an aggregate that holds another aggregate or a window
-// function (see heldProblem).
-const AGGREGATE_ONCE_ADVICE = `; aggregate once`;
+// The end of the problem of an aggregate that holds another aggregate, with
+// its advice, and the advice for one that holds a window function (see
+// heldProblem).
+const AGGREGATE_ONCE_ADVICE = ` cannot hold another aggregate; aggregate once`;
 const WINDOW_OUTSIDE_ADVICE =
     `; write the window function outside the aggregate`;
 // The advice in words for a call whose fixed form would not load (see
@@ -1290,9 +1327,9 @@ function castParameterProblem(
       return `'sql' casts to ${written()}, whose ${name} ${value} is not an ` +
           `unsigned integer${CAST_INTEGER_ADVICE}${such(example)}`;
     }
-    if (least === 1 && BigInt(value) === 0n) {
-      return `'sql' casts to ${written()}, whose ${name}${CAST_ZERO_ADVICE}${
-          name} of at least 1${such(example)}`;
+    if (least === 1 && name !== 'scale' && BigInt(value) === 0n) {
+      return `'sql' casts to ${written()}, whose ${name}${
+          castZeroAdvice(name)}${such(example)}`;
     }
     if (core && !core.includes(BigInt(value))) {
       return notInOssieSql(
@@ -1307,6 +1344,32 @@ function castParameterProblem(
           `precision ${precision}${CAST_SCALE_ADVICE}${
               such(`${type}(${scale}, ${scale})`)}` :
       undefined;
+}
+
+// Why `node`, a typed literal read from `text`, has a seconds fraction
+// SQL:2003 Core does not take. Without optional feature F555, a TIME literal
+// has no seconds fraction, and a TIMESTAMP literal's has at most 6 digits
+// (5.3 CR 2, 3), as a cast takes only TIME(0) and TIMESTAMP(0) or
+// TIMESTAMP(6) (see CastParameter). The fraction is read only where 5.3's
+// format puts it, after the period in the seconds value, so a literal whose
+// string has another shape is taken, as kcmd checks no other contents of a
+// literal. TIMESTAMP_NTZ is not a SQL:2003 type, so its literal is taken as
+// written, as its cast is. OSSIE_SQL_2026 cannot say such a literal, so the
+// advice is to write engine-specific SQL. Undefined for any other literal.
+function secondsFractionProblem(
+    node: Extract<OssieNode, {kind: 'typedLiteral'}>,
+    text: string): string|undefined {
+  const shape = node.type === 'TIME' ? TIME_STRING :
+      node.type === 'TIMESTAMP'      ? TIMESTAMP_STRING :
+                                       undefined;
+  const digits = shape?.exec(node.value)?.[1]?.length ?? 0;
+  const most = node.type === 'TIME' ? 0 : 6;
+  if (digits <= most) return undefined;
+  return notInOssieSql(
+      `writes ${adviceText(text.slice(node.start, node.end))}, whose seconds ` +
+      `fraction has ${digits} digit${digits === 1 ? '' : 's'}, where ` +
+      `SQL:2003 Core takes ${most ? `at most ${most}` : 'none'} in a ${
+          node.type} literal`);
 }
 
 // Why `node`, a call of `fn`, the function the spec lists as `name`, is not a
@@ -1347,11 +1410,13 @@ function shapeProblem(
 // call of a function the spec does not list, a call of one it lists in a
 // shape the spec does not write (see shapeProblem), a cast to a quoted type,
 // to a type the spec does not list, with more parameters than its type
-// takes or with values SQL:2003 does not take (see castParameterProblem), or
-// a date part that is quoted, not written as its form takes it, or
-// not one the spec lists for its form. Names match the spec's lists in ASCII
-// letter case only, as keywords do. `at` is where the name of the function or
-// type, or the part, starts. Undefined when it writes none of them.
+// takes or with values SQL:2003 does not take (see castParameterProblem), a
+// TIME or TIMESTAMP literal with a seconds fraction SQL:2003 Core does not
+// take (see secondsFractionProblem), or a date part that is quoted, not
+// written as its form takes it, or not one the spec lists for its form.
+// Names match the spec's lists in ASCII letter case only, as keywords do.
+// `at` is where the name of the function or type, the literal, or the part
+// starts. Undefined when it writes none of them.
 function vocabularyProblem(
     node: OssieNode, text: string, opts: OssieSqlOptions):
     {at: number; problem: string}|undefined {
@@ -1447,6 +1512,10 @@ function vocabularyProblem(
     const valued =
         castParameterProblem(type, cast, written, node.type.params, opts);
     if (valued) return {at: node.type.start, problem: valued};
+  }
+  if (node.kind === 'typedLiteral') {
+    const fraction = secondsFractionProblem(node, text);
+    if (fraction) return {at: node.start, problem: fraction};
   }
   const part = datePartOf(node, text);
   if (!part) return undefined;
@@ -1594,10 +1663,12 @@ function frameTaken(frame: OssieFrame, text: string): string {
 // for ROWS, not one of scale 0; or bounds out of order, as in a frame
 // that starts after it ends, starts at UNBOUNDED FOLLOWING or ends at
 // UNBOUNDED PRECEDING. A frame of one bound ends at the current row, so its
-// bound is never FOLLOWING. Two offsets of one direction may come in any
-// order, which SQL:2003 takes as an empty frame. The spec's four frames are
-// examples, so every other frame is taken. The advice shows the frame as
-// frameTaken writes it. Undefined for a frame SQL:2003 takes.
+// bound is never FOLLOWING. SR 8 orders bounds by kind only, so two offsets
+// of one direction may come in either order. In the reversed order, as in
+// ROWS BETWEEN 1 PRECEDING AND 2 PRECEDING, the frame is empty, and
+// SQL:2003 takes it. The spec's four frames are examples, so every other
+// frame is taken. The advice shows the frame as frameTaken writes it.
+// Undefined for a frame SQL:2003 takes.
 function frameProblem(
     frame: OssieFrame, text: string,
     formOf: (frame: string) => string | undefined = f => f): string|undefined {
@@ -1611,8 +1682,7 @@ function frameProblem(
       [frame.from, frame.to].find(b => b && !offsetTaken(b, frame.unit));
   if (offset?.kind === 'offset') {
     const value = adviceText(text.slice(offset.expr.start, offset.expr.end));
-    return `${written}, whose offset ${value} is not ` +
-        `an unsigned ${rows ? 'integer literal of scale 0' : 'number'}${
+    return `${written}, whose offset ${value} is not ${
         rows ? ROWS_OFFSET_ADVICE : RANGE_OFFSET_ADVICE}${example()}`;
   }
   if (backward) {
@@ -1659,14 +1729,15 @@ function andList(items: readonly string[]): string {
 }
 
 // `form`, a form advice would show, when validateOssieSql takes `standing`
-// with `opts`: the text the form makes where it stands, which is the form
-// itself when it is a whole call (undefined `standing`). So every form advice
-// shows loads by construction; for one that would not, the advice says what
-// to change in words. The ordering of checks already gives advice whose form
-// loads, so this is the guarantee on top. A check of an advised text does not
-// check its own advice again, so this runs at most one level deep, and only
-// for a refusal: every caller builds its advice inside a refusal branch.
-// Undefined when the form does not load.
+// with `opts`: the text the form makes in its call, as a frame does, or in a
+// cast, as a type does, and the form itself when it is a whole call
+// (undefined `standing`), which is checked as a call on its own. So every
+// form advice shows loads by construction; for one that would not, the
+// advice says what to change in words. The ordering of checks already gives
+// advice whose form loads, so this is the guarantee on top. A check of an
+// advised text does not check its own advice again, so this runs at most
+// one level deep, and only for a refusal: every caller builds its advice
+// inside a refusal branch. Undefined when the form does not load.
 function loading(
     form: string|undefined, standing: string|undefined,
     opts: OssieSqlOptions): string|undefined {
@@ -1688,7 +1759,7 @@ function suchAs(form: string|undefined): string {
 function fixesInWords(
     node: OssieCall, name: string, text: string): string[] {
   const {frame} = node.over!;
-  const rule = windowRuleOf(name);
+  const rule = WINDOW_RULES.get(name);
   const bad = badArgument(node, name);
   const fixes = bad ? [`the ${bad.role} written as 1`] : [];
   if (frame && (unorderedOnly(node, name) || (rule && !rule.framed))) {
@@ -1704,13 +1775,14 @@ function fixesInWords(
 // its ORDER BY dropped or cut to its first key, and the changes fixesInWords
 // names. fixedCall adds no ORDER BY (a call that needs one gets sortByAdvice
 // instead), and drops a frame the call takes none of, so its offset asks for
-// no sort key. It is the safety net under loading: the order of checks gives
-// a fixed call that loads for every text known, so no known text reaches it,
-// and it is exported for a test of its own.
+// no sort key. kcmd checks every advised form before it shows it (see
+// loading), and these words are what the advice says when that check fails.
+// The order of checks gives a fixed call that loads for every text known, so
+// no known text reaches them, and the function is exported for a test.
 export function changesInWords(
     node: OssieCall, name: string, text: string): string[] {
   const over = node.over!;
-  const rule = windowRuleOf(name);
+  const rule = WINDOW_RULES.get(name);
   const frame = unorderedOnly(node, name) || (rule && !rule.framed) ?
       undefined :
       over.frame;
@@ -1725,11 +1797,11 @@ export function changesInWords(
 
 // Whether `node`, a call of `name`, the function the spec lists in upper
 // case, may take neither ORDER BY nor a frame in its window: an aggregate
-// with DISTINCT or WITHIN GROUP (SQL:2011 6.10 SR 13), or MEDIAN, which the
-// spec calls the 50th percentile, so it takes a window as PERCENTILE_CONT
-// does.
+// with DISTINCT or WITHIN GROUP (SQL:2011 6.10 SR 13), or one READ_AS reads
+// as PERCENTILE_CONT or COUNT(DISTINCT), which takes a window as that
+// aggregate does.
 function unorderedOnly(node: OssieCall, name: string): boolean {
-  return !!node.distinct || !!node.withinGroup || name === 'MEDIAN';
+  return !!node.distinct || !!node.withinGroup || READ_AS.has(name);
 }
 
 // The argument LITERAL_ARGUMENTS gives for `node`, a call of `name`, when it
@@ -1771,7 +1843,7 @@ function fixedCall(
                        adviceText(text.slice(a.start, a.end)))
               .join(', ')})` :
       adviceText(text.slice(node.start, over.start));
-  const rule = windowRuleOf(name);
+  const rule = WINDOW_RULES.get(name);
   const unordered = unorderedOnly(node, name);
   const frame = unordered || (rule && !rule.framed) ? undefined : over.frame;
   const offset = frame?.unit === 'RANGE' &&
@@ -1802,10 +1874,11 @@ function fixedCall(
 //   aggregate (10.9 SR 5 a, 6, 9 b);
 // - another aggregate there, when it is an aggregate without OVER (6.9 SR 1,
 //   5);
-// - another aggregate in the argument or WITHIN GROUP of PERCENTILE_CONT,
-//   PERCENTILE_DISC or MEDIAN, with OVER too (10.9 SR 9 b). Their FILTER is
-//   outside the inverse distribution function (10.9 Format), so it is not
-//   counted. MEDIAN, the spec's 50th percentile, is read as PERCENTILE_CONT;
+// - another aggregate in the arguments or WITHIN GROUP of PERCENTILE_CONT,
+//   PERCENTILE_DISC, or an aggregate READ_AS reads as PERCENTILE_CONT
+//   (MEDIAN and APPROX_PERCENTILE), with OVER too (10.9 SR 9 b). Their
+//   FILTER is outside the inverse distribution function (10.9 Format), so it
+//   is not counted;
 // - a window function in its window's PARTITION BY or ORDER BY: "A <window
 //   clause> shall not contain a <window function> without an intervening
 //   <query expression>" (7.11 SR 7), and an in-line window is part of the
@@ -1821,9 +1894,9 @@ function heldProblem(
     node: OssieCall, name: string, text: string,
     opts: OssieSqlOptions): string|undefined {
   const aggregate = OSSIE_FUNCTIONS.get(name)?.kind === 'aggregate';
-  const median = name === 'MEDIAN';
+  const percentile = READ_AS.get(name) === 'PERCENTILE_CONT';
   const inverse = new Set(
-      node.withinGroup || median ?
+      node.withinGroup || percentile ?
           [...node.args, ...(node.withinGroup ?? []).map(s => s.expr)]
               .flatMap(n => ossieNodes(n)) :
           []);
@@ -1868,9 +1941,9 @@ function heldProblem(
       return `'sql' calls ${inner.name.written} inside ${node.name.written}, ` +
           `and ${
                  !node.over ? 'an aggregate without OVER' :
-                     median ? node.name.written :
-                              'an aggregate with WITHIN GROUP'} cannot hold ` +
-          `another aggregate${AGGREGATE_ONCE_ADVICE}${call()}`;
+                 percentile ? node.name.written :
+                              'an aggregate with WITHIN GROUP'}${
+                 AGGREGATE_ONCE_ADVICE}${call()}`;
     }
   }
   return undefined;
@@ -1898,7 +1971,7 @@ function formProblem(
     opts: OssieSqlOptions): string|undefined {
   const {over} = node;
   if (!over) return undefined;
-  const rule = windowRuleOf(name);
+  const rule = WINDOW_RULES.get(name);
   const written = node.name.written;
   const {frame} = over;
   const ordered = over.orderBy.length > 0;
@@ -1990,7 +2063,9 @@ export interface OssieSqlOptions {
  *   PERCENTILE_DISC only and always, FILTER only on an aggregate, and OVER
  *   only on an aggregate or a window function. CAST and TRY_CAST cast only
  *   to a type the spec lists, written without quotes, with no more
- *   parameters than it takes, each a value SQL:2003 takes. EXTRACT,
+ *   parameters than it takes, each a value SQL:2003 takes. A TIME literal
+ *   has no seconds fraction, and a TIMESTAMP literal's has at most 6 digits,
+ *   as SQL:2003 Core says. EXTRACT,
  *   DATE_PART, DATE_TRUNC, DATEDIFF and DATEADD take their part as the spec
  *   writes it: a string for DATE_TRUNC and DATE_PART, a name without quotes
  *   for the others, and one the spec lists where it lists them.
@@ -2003,17 +2078,18 @@ export interface OssieSqlOptions {
  *   in), is checked:
  *   - first for a call it holds where SQL:2011 takes none (see heldProblem):
  *     an aggregate holds no window function, one without OVER holds no other
- *     aggregate, PERCENTILE_CONT, PERCENTILE_DISC and MEDIAN hold none in
- *     their argument or WITHIN GROUP (6.9, 10.9), and a window's PARTITION
- *     BY and ORDER BY hold no window function (7.11). AGG keeps its own
- *     rules;
+ *     aggregate, PERCENTILE_CONT, PERCENTILE_DISC, MEDIAN and
+ *     APPROX_PERCENTILE hold none in their arguments or WITHIN GROUP (6.9,
+ *     10.9), and a window's PARTITION BY and ORDER BY hold no window
+ *     function (7.11). AGG keeps its own rules;
  *   - then for its form (see formProblem): RANK, DENSE_RANK, NTILE, LAG and
  *     LEAD need ORDER BY, and they, PERCENT_RANK, CUME_DIST and ROW_NUMBER
  *     take no frame (SQL:2011 6.10); an aggregate with DISTINCT or WITHIN
- *     GROUP, and MEDIAN, take neither ORDER BY nor a frame (6.10); NTILE's
- *     number of tiles, NTH_VALUE's row number and LAG and LEAD's offset are
- *     literals of scale 0, at least 1 for NTILE and NTH_VALUE, and unsigned
- *     for LAG and LEAD (6.10); and a frame is one SQL:2003 (7.11) takes: its
+ *     GROUP, MEDIAN, APPROX_PERCENTILE and APPROX_COUNT_DISTINCT take
+ *     neither ORDER BY nor a frame (6.10); NTILE's number of tiles,
+ *     NTH_VALUE's row number and LAG and LEAD's offset are literals of
+ *     scale 0, at least 1 for NTILE and NTH_VALUE, and unsigned for LAG and
+ *     LEAD (6.10); and a frame is one SQL:2003 (7.11) takes: its
  *     offsets are unsigned numbers, of scale 0 for ROWS, its bounds are in
  *     order, and a RANGE frame with an offset has one sort key.
  * So a text gets one problem, the first of these it has. Advice that shows a
@@ -2103,7 +2179,8 @@ export function holdsOssieSqlError(problem: string): boolean {
     NONPORTABLE_ADVICE, POSITION_ADVICE, PART_ADVICE, QUOTED_CALL_ADVICE,
     QUOTED_TYPE_ADVICE, QUOTED_EXTRACT_ADVICE, LONG_NAME, EMPTY_NAME_ADVICE,
     SQL_PROBLEM,
-    CAST_INTEGER_ADVICE, CAST_ZERO_ADVICE, CAST_SCALE_ADVICE, ARGUMENT_ADVICE,
+    CAST_INTEGER_ADVICE, castZeroAdvice('length'), castZeroAdvice('precision'),
+    CAST_SCALE_ADVICE, ...ARGUMENT_ENDS,
     FRAME_ADVICE, SORT_KEY_ADVICE, ROWS_OFFSET_ADVICE, RANGE_OFFSET_ADVICE,
     BOUND_ORDER_ADVICE,
     FRAME_START_ADVICE, FRAME_END_ADVICE, AGGREGATE_ONCE_ADVICE,

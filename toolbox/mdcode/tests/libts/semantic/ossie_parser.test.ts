@@ -308,7 +308,6 @@ describe('parseOssie', () => {
     ['a.b(c)', `line 1, column 4: expected an operator or the end of the text, found '('`],
     ['x NOT y', `line 1, column 3: expected an operator or the end of the text, found 'NOT'`],
     ['a = b = c', `line 1, column 7: expected an operator or the end of the text, found '='`],
-    ['a\u00a0+ b', `line 1, column 2: expected a token, found '\u00a0'`],
     ['a /* open', `line 1, column 4: expected an expression, found '*'`],
   ])('refuses %p: %s', (text, expected) => {
     expect(refusal(text)).toBe(expected);
@@ -325,6 +324,13 @@ describe('parseOssie', () => {
   test('shows an emoji where no token starts as itself with the 0.3 flag', () => {
     expect(withOssie03('1', () => refusal('x 😀 y'))).toBe(`line 1, column 3: expected a token, found '😀'`);
     expect(withOssie03('0', () => refusal('x 😀 y'))).toBe(`line 1, column 3: expected a token, found '\ud83d'`);
+  });
+
+  // The 0.3 flag shows a separator other than the space where no token starts by its code point, since it looks
+  // like a space. The flag-off message is unchanged.
+  test('shows U+00A0 where no token starts by its code point with the 0.3 flag', () => {
+    expect(withOssie03('1', () => refusal('a\u00a0+ b'))).toBe(`line 1, column 2: expected a token, found '<U+00A0>'`);
+    expect(withOssie03('0', () => refusal('a\u00a0+ b'))).toBe(`line 1, column 2: expected a token, found '\u00a0'`);
   });
 
   // The message, after its line and column, for a text that nests more than

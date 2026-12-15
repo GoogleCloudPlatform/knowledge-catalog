@@ -695,6 +695,36 @@ describe('0.3.0 sql takes the CAST type parameters SQL:2003 takes', () => {
     }
   });
 
+  // SQL:2003 Core (5.3 CR 2, 3): without F555 a TIME literal has no seconds fraction, and a TIMESTAMP literal's has
+  // at most 6 digits, as a cast takes TIME(0) and TIMESTAMP(0) or TIMESTAMP(6) only. The fraction is read only after
+  // the period in the seconds value, where 5.3 writes it, so a string of another shape loads as before, and so does
+  // a TIMESTAMP_NTZ literal, whose type SQL:2003 does not have.
+  test('takes the seconds fractions SQL:2003 Core takes in a TIME or TIMESTAMP literal', () => {
+    const fraction = (written: string, digits: string, most: string, type: string) =>
+        notInOssie(`writes ${written}, whose seconds fraction has ${digits}, where SQL:2003 Core takes ${most} in a ` +
+                   `${type} literal`);
+    for (const [sql, error] of [
+      ["TIME '10:30:00.123'", fraction("TIME '10:30:00.123'", '3 digits', 'none', 'TIME')],
+      ["o_t < time '10:30:00.5+05:00'", fraction("time '10:30:00.5+05:00'", '1 digit', 'none', 'TIME')],
+      ["TIMESTAMP '2024-01-01 10:00:00.1234567'",
+       fraction("TIMESTAMP '2024-01-01 10:00:00.1234567'", '7 digits', 'at most 6', 'TIMESTAMP')],
+      ["DATEDIFF(day, TIMESTAMP /* c */ '2024-01-01 10:00:00.000000000-08:00', o_t)",
+       fraction("TIMESTAMP '2024-01-01 10:00:00.000000000-08:00'", '9 digits', 'at most 6', 'TIMESTAMP')],
+    ]) {
+      expect([sql, validateOssieSql(sql, {isField: true})]).toEqual([sql, {error}]);
+    }
+    for (const sql of [
+      "TIME '10:30:00'", "TIME '10:30:00.'", "TIME '10:30:00+05:00'", "TIMESTAMP '2024-01-01 10:00:00.123456'",
+      "TIMESTAMP '2024-01-01 10:00:00'", "TIMESTAMP '2024-01-01 10:00:00.5-08:00'",
+      "TIMESTAMP_NTZ '2024-01-15 10:30:00.1234567'", "TIMESTAMP '2024-01-01T10:00:00.1234567'",
+      "TIME '10:30:00,123'", "TIME 'noon'", "DATE '2024-01-15'",
+    ]) {
+      expect([sql, validateOssieSql(sql, {isField: true})]).toMatchObject([sql, {ok: true}]);
+    }
+    expect(() => loadModels(modelWith([{name: 't', expression: {sql: "o_t < TIME '10:30:00.123'"}}])))
+        .toThrow(`field 'orders.t': ${fraction("TIME '10:30:00.123'", '3 digits', 'none', 'TIME')}`);
+  });
+
   test('refuses on load, with its place in the model', () => {
     expect(() => loadModels(modelWith([], [{name: 'm', expression: {sql: 'SUM(CAST(orders.id AS VARCHAR(0)))'}}])))
         .toThrow(`metric 'm': 'sql' casts to VARCHAR(0), whose length is 0; write a length of at least 1, ` +
@@ -714,6 +744,12 @@ describe('0.3.0 sql names take no U+00B7 or format character without quotes', ()
       ['x + \u202E1', `line 1, column 5: expected a token, found '<U+202E>'`],
       ['c_y\uFEFF', `line 1, column 4: expected a token, found '<U+FEFF>'`],
       ['a·b', `line 1, column 2: expected a token, found '·'`],
+      // A separator other than the space looks like a space or breaks the line, and a combining mark joins the
+      // quote before it, so each is shown by its code point too.
+      ['a\u00A0+ b', `line 1, column 2: expected a token, found '<U+00A0>'`],
+      ['x\u2028+ 1', `line 1, column 2: expected a token, found '<U+2028>'`],
+      ['x +\u3000y', `line 1, column 4: expected a token, found '<U+3000>'`],
+      ['x + \u0301y', `line 1, column 5: expected a token, found '<U+0301>'`],
     ]) {
       expect([sql, validateOssieSql(sql, {isField: true})]).toEqual([sql, {error: notOssie(found)}]);
     }
@@ -733,6 +769,12 @@ describe('0.3.0 sql names take no U+00B7 or format character without quotes', ()
       expect(parseOssie('c_x\u202E')).toEqual({
         error: {offset: 3, message: `line 1, column 4: expected a token, found '\u202E'`},
       });
+      for (const [sql, at, found] of [
+        ['a\u00A0+ b', 'column 2', '\u00A0'], ['x\u2028+ 1', 'column 2', '\u2028'], ['x + \u0301y', 'column 5', '\u0301'],
+      ]) {
+        expect([sql, parseOssie(sql)])
+            .toMatchObject([sql, {error: {message: `line 1, ${at}: expected a token, found '${found}'`}}]);
+      }
     });
   });
 
@@ -931,9 +973,10 @@ describe('0.3.0 sql windows take what SQL:2003 and SQL:2011 give their function'
     expect(() => loadModels(vanilla)).toThrow(`metric 'm': ${sortBy(RANK, 'a field')}`);
   });
 
-  // Each window function has its rule from SQL:2011 6.10, none by default, so one added to the spec's list later
+  // Each window function has its rule from SQL:2011 6.10, none by default, and each aggregate is SQL:2003's or
+  // read as one, as APPROX_PERCENTILE is read as PERCENTILE_CONT. So a function added to the spec's list later
   // fails here until it has one.
-  test('has a window rule for every window function the spec lists', () => {
+  test('has a window rule for every window function and aggregate the spec lists', () => {
     expect(windowFunctionsWithoutRule()).toEqual([]);
   });
 
@@ -1134,8 +1177,10 @@ describe('0.3.0 sql frames are those SQL:2003 takes', () => {
 
 // SQL:2011 (6.10 SR 13): when the window has ORDER BY or a frame, an aggregate
 // over it has no DISTINCT and no WITHIN GROUP. MEDIAN, which the spec calls
-// the 50th percentile, takes a window as PERCENTILE_CONT does. SQL:2011
-// (7.11 SR 7, with 6.10 SR 11 f): a window holds no window function.
+// the 50th percentile, and APPROX_PERCENTILE, its approximate percentile,
+// take a window as PERCENTILE_CONT does, and APPROX_COUNT_DISTINCT, its
+// approximate distinct count, as COUNT(DISTINCT) does. SQL:2011 (7.11 SR 7,
+// with 6.10 SR 11 f): a window holds no window function.
 describe('0.3.0 sql windows take what SQL:2011 gives DISTINCT, WITHIN GROUP and the window itself', () => {
   const unordered = (call: string, what: string, has: string, advised: string) =>
       `'sql' calls ${call}${what ? ` with ${what}` : ''} over a window with ${has}, which ${
@@ -1160,6 +1205,12 @@ describe('0.3.0 sql windows take what SQL:2011 gives DISTINCT, WITHIN GROUP and 
      unordered('PERCENTILE_DISC', 'WITHIN GROUP', 'a frame',
                'PERCENTILE_DISC(0.5) WITHIN GROUP (ORDER BY x) OVER (PARTITION BY p)')],
     ['MEDIAN(x) OVER (ORDER BY d)', true, unordered('MEDIAN', '', 'ORDER BY', 'MEDIAN(x) OVER ()')],
+    ['APPROX_PERCENTILE(x, 0.5) OVER (ORDER BY d)', true,
+     unordered('APPROX_PERCENTILE', '', 'ORDER BY', 'APPROX_PERCENTILE(x, 0.5) OVER ()')],
+    ['APPROX_COUNT_DISTINCT(x) OVER (ORDER BY d ROWS UNBOUNDED PRECEDING)', true,
+     unordered('APPROX_COUNT_DISTINCT', '', 'ORDER BY and a frame', 'APPROX_COUNT_DISTINCT(x) OVER ()')],
+    ['approx_count_distinct(x) OVER (PARTITION BY p RANGE 1 PRECEDING)', true,
+     unordered('approx_count_distinct', '', 'a frame', 'approx_count_distinct(x) OVER (PARTITION BY p)')],
     ['SUM(x) OVER (PARTITION BY ROW_NUMBER() OVER (ORDER BY d))', true,
      inWindow('ROW_NUMBER', 'SUM', 'ROW_NUMBER() OVER (ORDER BY d)')],
     ['RANK() OVER (ORDER BY SUM(x) OVER ())', true, inWindow('SUM', 'RANK', 'SUM(x) OVER ()')],
@@ -1195,11 +1246,13 @@ describe('0.3.0 sql windows take what SQL:2011 gives DISTINCT, WITHIN GROUP and 
   // With PARTITION BY only, or OVER (), the window has no ordering clause and no frame. An aggregate in a
   // window is taken (6.9 SR 7), and so is a window function in a value argument of LAG, LEAD, FIRST_VALUE,
   // LAST_VALUE and NTH_VALUE, since no rule refuses it.
-  test('takes DISTINCT, WITHIN GROUP and MEDIAN over a window with no ORDER BY or frame, and window functions it allows', () => {
+  test('takes DISTINCT, WITHIN GROUP, MEDIAN and the approximate aggregates over a window with no ORDER BY or frame, and window functions it allows', () => {
     for (const [sql, isField] of [
       ['COUNT(DISTINCT x) OVER (PARTITION BY p)', true], ['SUM(DISTINCT x) OVER ()', true],
       ['PERCENTILE_CONT(0.5) WITHIN GROUP (ORDER BY x) OVER (PARTITION BY p)', true],
       ['PERCENTILE_DISC(0.5) WITHIN GROUP (ORDER BY x) OVER ()', true], ['MEDIAN(x) OVER (PARTITION BY p)', true],
+      ['APPROX_COUNT_DISTINCT(x) OVER (PARTITION BY k)', true], ['APPROX_PERCENTILE(x, 0.95) OVER ()', true],
+      ['APPROX_PERCENTILE(x, 0.5) OVER (PARTITION BY k)', true],
       ['RANK() OVER (ORDER BY SUM(orders.amount))', false],
       ['SUM(orders.amount) OVER (PARTITION BY orders.id ORDER BY MAX(orders.d))', false],
       ['LAG(ROW_NUMBER() OVER (ORDER BY d)) OVER (ORDER BY d)', true],
@@ -1255,6 +1308,13 @@ describe('0.3.0 sql aggregates hold no aggregate or window function', () => {
     ['median(AVG(orders.p)) OVER (ORDER BY orders.d)', false,
      `'sql' calls AVG inside median, and median cannot hold another aggregate; aggregate once, such as ` +
          'AVG(orders.p)'],
+    // APPROX_PERCENTILE, the spec's approximate percentile, is read as PERCENTILE_CONT too, in both arguments.
+    ['APPROX_PERCENTILE(SUM(orders.amount), 0.5) OVER ()', false,
+     `'sql' calls SUM inside APPROX_PERCENTILE, and APPROX_PERCENTILE cannot hold another aggregate; aggregate ` +
+         'once, such as SUM(orders.amount)'],
+    ['APPROX_PERCENTILE(orders.x, MAX(orders.p)) OVER (PARTITION BY orders.id)', false,
+     `'sql' calls MAX inside APPROX_PERCENTILE, and APPROX_PERCENTILE cannot hold another aggregate; aggregate ` +
+         'once, such as MAX(orders.p)'],
     // The held call's own problem comes first, so the advice that shows it loads.
     ['SUM(SUM(MAX(orders.amount)))', false, inside('MAX', 'SUM', 'MAX(orders.amount)')],
   ];
@@ -1274,6 +1334,8 @@ describe('0.3.0 sql aggregates hold no aggregate or window function', () => {
       'SUM(orders.amount) FILTER (WHERE SUM(orders.n) > 0) OVER ()',
       'PERCENTILE_CONT(0.5) WITHIN GROUP (ORDER BY orders.x) FILTER (WHERE SUM(orders.n) > 0) OVER ()',
       'MEDIAN(orders.x) FILTER (WHERE SUM(orders.n) > 0) OVER (PARTITION BY orders.id)',
+      // APPROX_COUNT_DISTINCT holds an aggregate as COUNT(DISTINCT) does, and so with OVER.
+      'APPROX_COUNT_DISTINCT(SUM(orders.amount)) OVER ()', 'COUNT(DISTINCT SUM(orders.amount)) OVER ()',
     ]) {
       expect(validateOssieSql(sql, {isField: false})).toMatchObject({ok: true});
     }
@@ -1340,7 +1402,7 @@ describe('0.3.0 sql aggregates hold no aggregate or window function', () => {
   });
 
   // Each refusal is the whole load message: the load adds no advice of its own (see holdsOssieSqlError).
-  test('each refusal of a CAST parameter, window, frame or nesting is the whole load message', () => {
+  test('each refusal of a CAST parameter, typed literal, window, frame or nesting is the whole load message', () => {
     const thrown = (read: () => unknown) => {
       try {
         read();
@@ -1351,6 +1413,8 @@ describe('0.3.0 sql aggregates hold no aggregate or window function', () => {
     };
     const rows: Array<[string, boolean]> = [
       ['CAST(o_x AS DECIMAL(10.5))', true], ['CAST(o_x AS VARCHAR(0))', true], ['CAST(o_x AS DECIMAL(5, 10))', true],
+      ['CAST(o_x AS TIME(3))', true], ["o_t < TIME '10:30:00.123'", true],
+      ["MAX(orders.id) > TIMESTAMP '2024-01-01 10:00:00.1234567'", false],
       ['RANK() OVER ()', true], ['ROW_NUMBER() OVER (ROWS CURRENT ROW)', true],
       ['SUM(o_x) OVER (ROWS o_n PRECEDING)', true], ['SUM(o_x) OVER (ORDER BY o_d RANGE o_n PRECEDING)', true],
       ['SUM(o_x) OVER (RANGE 1 PRECEDING)', true], ['LAG(o_x, o_n) OVER (ORDER BY o_d)', true],
@@ -1359,6 +1423,8 @@ describe('0.3.0 sql aggregates hold no aggregate or window function', () => {
       ['SUM(o_x) OVER (ROWS BETWEEN UNBOUNDED PRECEDING AND UNBOUNDED PRECEDING)', true],
       ['SUM(SUM(o_x) OVER ()) OVER ()', true], ['SUM(SUM(orders.id))', false],
       ['COUNT(DISTINCT o_x) OVER (ORDER BY o_d)', true], ['MEDIAN(o_x) OVER (ROWS 1 PRECEDING)', true],
+      ['APPROX_PERCENTILE(o_x, 0.5) OVER (ORDER BY o_d)', true],
+      ['APPROX_PERCENTILE(SUM(orders.id), 0.5) OVER ()', false],
       ['SUM(o_x) OVER (PARTITION BY ROW_NUMBER() OVER (ORDER BY o_d))', true],
       ['PERCENTILE_CONT(0.5) WITHIN GROUP (ORDER BY SUM(orders.id)) OVER ()', false],
       ['RANK() OVER ()', false], ['COUNT(*) OVER (RANGE 1 PRECEDING)', true], ['COALESCE(o_x, "")', true],
@@ -1575,16 +1641,17 @@ describe('0.3.0 sql advice loads when a text has several problems', () => {
     }
   });
 
-  // Property: over many generated texts with one or more problems, every form a refusal shows loads where it
-  // stands. A whole call is checked on its own; a frame is put in place of its call's frame. validateOssieSql
-  // checks each advised form so before showing it, so this holds by construction. So each text is also checked
-  // with that check left out (checkingAdvice, which only a test sets): the order of checks alone must give the
-  // same message, so the forms it gives load without the check.
-  test('every form shown for generated texts with several problems loads where it stands', () => {
+  // Property: over many generated texts with one or more problems, every form a refusal shows loads as a call on
+  // its own, or, for a frame, in its call. validateOssieSql checks each advised form so before showing it, so
+  // this holds by construction. So each text is also checked with that check left out (checkingAdvice, which
+  // only a test sets): the order of checks alone must give the same message, so the forms it gives load without
+  // the check.
+  test('every form shown for generated texts with several problems loads as a call on its own, or a frame in its call', () => {
     const heads = (n: (s: string) => string) => [
       'RANK()', 'NTILE(0)', 'NTILE(n)', 'NTILE(2)', `LAG(${n('x')}, -1)`, `LAG(${n('x')})`, `LEAD(${n('x')}, o_n)`,
       `NTH_VALUE(${n('x')}, 0)`, `FIRST_VALUE(${n('x')})`, 'CUME_DIST()', 'ROW_NUMBER()', `SUM(${n('x')})`,
       `COUNT(DISTINCT ${n('x')})`, `MEDIAN(${n('x')})`, `PERCENTILE_CONT(0.5) WITHIN GROUP (ORDER BY ${n('x')})`,
+      `APPROX_PERCENTILE(${n('x')}, 0.5)`, `APPROX_COUNT_DISTINCT(${n('x')})`,
     ];
     const windows = (n: (s: string) => string) => [
       '()', `(PARTITION BY ${n('p')})`, `(ORDER BY ${n('d')})`, '(ROWS 1 PRECEDING)', `(ORDER BY ${n('d')} ROWS 1 FOLLOWING)`,
