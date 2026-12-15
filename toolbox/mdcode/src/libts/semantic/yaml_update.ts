@@ -6,7 +6,7 @@
 import * as yaml from 'yaml';
 
 import {isGoogleVendor, isRecord} from './loader';
-import {YAML_OPTIONS} from './yaml_options';
+import {yaml11Compat, YAML_OPTIONS} from './yaml_options';
 
 /**
  * Parses `text` for `updateText`. A JSON file, which is one flow mapping, is
@@ -34,7 +34,7 @@ export function parseForUpdate(text: string):
     },
     Scalar: (_, n) => void delete n.type,
   });
-  document.setSchema('1.2', {...YAML_OPTIONS, compat: 'yaml-1.1'});
+  document.setSchema('1.2', {...YAML_OPTIONS, compat: yaml11Compat()});
   const yamlText = document.toString({lineWidth: 0});
   return {document: parse(yamlText), text: yamlText};
 }
@@ -1245,7 +1245,7 @@ function scalarText(
       {type: lines || special ? 'QUOTE_DOUBLE' : type});
   const text = yaml.stringify(flow ? [node] : {_: node}, {
     ...YAML_OPTIONS,
-    compat: 'yaml-1.1',
+    compat: yaml11Compat(),
     indent: u.step,
     lineWidth: 0,
     doubleQuotedMinMultiLineLength: flow || oneLine ? Infinity : undefined,

@@ -20,7 +20,7 @@ import {DEFAULT_PROFILE, fieldsOnTables, importCommand, importHint, noTextFor, p
 import {columnsForSource, entitiesReached, entryQuotedMatch, withoutQualifier} from './sql_expr_utils';
 import {holdsNoSql, holdsOssieSqlError, validateOssieSql, withoutComments} from './sql_parser';
 import {doubleQuotedNames, hasDoubleQuotedColumn} from './transpile';
-import {documentPairs, documentValue, mappingPairs, parseLeniently, resolved, YAML_OPTIONS, yamlErrorMessage} from './yaml_options';
+import {documentPairs, documentValue, mappingPairs, parseLeniently, resolved, YAML11_TIMESTAMP, YAML_OPTIONS, yamlErrorMessage} from './yaml_options';
 
 export interface LoadOptions {
   dialect?: string;  // preferred expression dialect; default 'BIGQUERY'
@@ -875,13 +875,6 @@ function nonJsonKindOf(value: unknown): NonJsonKind {
                                   'other';
 }
 
-// The YAML 1.1 timestamp type of the yaml package, which a document with a
-// %YAML 1.1 directive reads with. Its pattern matches each plain scalar YAML
-// 1.1 reads as a date or a timestamp, such as 2024-01-01 and
-// 2024-01-01T00:00:00Z (yaml.org/type/timestamp.html).
-const YAML11_TIMESTAMP = new yaml.Schema({schema: 'yaml-1.1'}).tags.find(
-    t => t.tag === 'tag:yaml.org,2002:timestamp') as yaml.ScalarTag;
-
 // The NonJsonKind each YAML 1.1 tag gives its node.
 const YAML11_TAG_KINDS: Readonly<Record<string, NonJsonKind>> = {
   'tag:yaml.org,2002:timestamp': 'date',
@@ -893,18 +886,19 @@ const YAML11_TAG_KINDS: Readonly<Record<string, NonJsonKind>> = {
 
 // The NonJsonKind YAML 1.1 reads `node`, a node of `document`, as, whichever
 // YAML version the document declares. A plain scalar with no tag that YAML
-// 1.1 reads as a date or a timestamp is a date, as spec.md's table of what a
-// loader may produce says of 2024-01-01. A node tagged !!timestamp, !!binary,
-// !!omap, !!set or !!merge is of the kind its tag names. A document with no
-// %YAML 1.1 directive reads each of these as a string, a list or a mapping.
-// Undefined for any other node.
+// 1.1's timestamp type matches (YAML11_TIMESTAMP) is a date, as spec.md's
+// table of what a loader may produce says of 2024-01-01. A node tagged
+// !!timestamp, !!binary, !!omap, !!set or !!merge is of the kind its tag
+// names. A document with no %YAML 1.1 directive reads each of these as a
+// string, a list or a mapping. A one-digit form such as 2024-1-1 is a string
+// in YAML 1.1 and YAML 1.2, so it is not a date. Undefined for any other node.
 function yaml11Kind(document: yaml.Document, node: unknown):
     NonJsonKind|undefined {
   const n = resolved(document, node);
   if (!yaml.isNode(n)) return undefined;
   if (n.tag) return YAML11_TAG_KINDS[n.tag];
   return yaml.isScalar(n) && n.type === yaml.Scalar.PLAIN &&
-          typeof n.value === 'string' && YAML11_TIMESTAMP.test!.test(n.value) ?
+          typeof n.value === 'string' && YAML11_TIMESTAMP.test(n.value) ?
       'date' :
       undefined;
 }
@@ -3006,9 +3000,11 @@ function symbolValueProblem(doc: unknown, word: string): string|undefined {
  * `warnings` rather than thrown.
  *
  * `source` is the YAML document `doc` was parsed from and its text, when
- * there is one. A 0.3.0 load then refuses a number in the data of an extension
- * block whose written value the double it reads does not keep (see
- * extensionDataProblems).
+ * there is one. A 0.3.0 load then refuses, in the data of an extension block,
+ * a number whose written value the double it reads does not keep, and a value
+ * YAML 1.1 reads as a kind JSON does not have that the document's own read
+ * gave as a JSON value, such as an unquoted 2024-01-01 with no %YAML 1.1
+ * directive (see extensionDataProblems).
  */
 export function fromDocument(
     doc: unknown, opts: LoadOptions = {},

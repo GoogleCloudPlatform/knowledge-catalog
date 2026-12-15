@@ -536,7 +536,9 @@ function storedBlockData(text: unknown):
 // YAML does not; it is read as a line break, which keeps every offset, since
 // JSON allows no raw control character inside a string. A key set twice keeps
 // its last value, as JSON.parse keeps it. Undefined when YAML does not read
-// `text` as `parsed`, the value JSON.parse gives it.
+// `text` as `parsed`, the value JSON.parse gives it. No such JSON text is
+// known: tabs, carriage returns, escapes, raw control characters, long keys
+// and repeated keys all read the same, so this is a guard.
 function jsonTextData(text: string, parsed: unknown): WrittenData|undefined {
   const lines = text.replace(/\r/g, '\n');
   const document =

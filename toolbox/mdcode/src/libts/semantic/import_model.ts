@@ -20,7 +20,7 @@ import {columnReferences, columnsForSource, entitiesReached, entryQuotedMatch, i
 import {loadSqlEngine, soleColumn} from './sql_parser';
 import {hasDoubleQuotedColumn, transpileModel} from './transpile';
 import {localChecks, pruningLines, withProfileFiles, yamlChangedStatementErrors} from './validate';
-import {documentValue, YAML_OPTIONS, yamlErrorMessage} from './yaml_options';
+import {documentValue, yaml11Compat, YAML_OPTIONS, yamlErrorMessage} from './yaml_options';
 import {linkNodes, movedItems, nodeJson, parseForUpdate, spliced, updateText, wrappedRoot} from './yaml_update';
 
 /** Options controlling how a semantic model YAML document is imported. */
@@ -2627,7 +2627,7 @@ function moveConstructs(
             fileName: `${doc.model.name}.profile.${p.name}.yaml`,
             content: yaml.stringify(p, {
               aliasDuplicateObjects: false,
-              compat: 'yaml-1.1',
+              compat: yaml11Compat(),
               lineWidth: 0,
             }),
           }));

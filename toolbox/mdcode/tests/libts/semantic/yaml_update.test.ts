@@ -5,6 +5,7 @@ import * as yaml from 'yaml';
 
 import {plainCopy} from '../../../src/libts/semantic/resolve_profiles';
 import {linkNodes, movedOffset, parseForUpdate, updateText} from '../../../src/libts/semantic/yaml_update';
+import {withOssie03} from '../ossie03';
 
 // Each row changes a plain copy of `input`. The nodes kept from the input keep
 // their quoting and flow style, and the text must still read back as the new
@@ -625,6 +626,18 @@ test.each([
 
   expect(updateText(text, document, value, links)).toBe(expected);
 });
+
+// With the 0.3 flag on, a changed string that YAML 1.1's timestamp type
+// matches is quoted, so kcmd reads the file back (see yaml11Compat).
+test('with the 0.3 flag on, a changed string YAML 1.1 reads as a timestamp is quoted', () =>
+  withOssie03('1', () => {
+    const {document, text} = parseForUpdate('a: x\n');
+    const value = plainCopy(document.toJS());
+    const links = linkNodes(value, document.contents);
+    value.a = '2024-01-01T10:00:00.';
+
+    expect(updateText(text, document, value, links)).toBe('a: "2024-01-01T10:00:00."\n');
+  }));
 
 test('a key renamed in a flow mapping over several lines is written again in place', () => {
   const {document, text} = parseForUpdate('m: {datasets: [a],  # c\n  x: 1}\n');

@@ -429,6 +429,34 @@ describe('0.3.0 nonportable_extensions load and round-trip', () => {
     expect(loadModels(file.content).models[0]).toEqual(loaded);
   });
 
+  // YAML 1.1's timestamp type decides what is a date, not the yaml package's
+  // wider test. A one-digit date, minute or second is a string in YAML 1.1
+  // and YAML 1.2. An empty fraction, a zone hour past 29 and spaces before the
+  // zone are a timestamp. Each reads the same with or without the directive.
+  test.each([['no directive', (flow: string) => written('model', flow, VANILLA)],
+             ['a %YAML 1.1 directive', (flow: string) => yaml11(flow)]])(
+      "reads dates by YAML 1.1's timestamp type with %s", (_, text) => {
+        const [loaded] = loadModels(text(
+            "{p: 2024-1-1, r: 2024-01-01T10:5:3, 2024-1-2: k, f: '2024-01-01T10:00:00.', " +
+            "z: '2024-01-01 10:00:00 +35'}")).models;
+        expect(loaded.customExtensions).toEqual([{vendorName: 'DBT', data: {
+          p: '2024-1-1', r: '2024-01-01T10:5:3', '2024-1-2': 'k', f: '2024-01-01T10:00:00.',
+          z: '2024-01-01 10:00:00 +35',
+        }}]);
+        // kcmd quotes each string YAML 1.1 reads as a timestamp, so its own
+        // file reads back.
+        const [file] = serializeModelFiles(loaded).files;
+        expect(file.content).toContain('"2024-01-01T10:00:00."');
+        expect(loadModels(file.content).models[0]).toEqual(loaded);
+        for (const [flow, at] of [['{d: 2024-01-01T10:00:00.}', 'd'],
+                                  ['{z: 2024-01-01 10:00:00 +35}', 'z'],
+                                  ['{s: 2001-12-14 21:59:43.10 -5}', 's']]) {
+          expect(loadError(text(flow))).toBe(
+              `${LOAD_ERROR}model 'm': ${DATA} holds a date at '${at}', which JSON cannot hold; ` +
+              'quote it with no tag to keep it as text.');
+        }
+      });
+
   test('quoted numeric/boolean keys and YAML 1.1 merge shadowing load cleanly', () => {
     expect(loadModels(written('model', '{"1": a, "true": b}')).models[0].customExtensions)
         .toEqual([{vendorName: 'DBT', data: {1: 'a', true: 'b'}}]);

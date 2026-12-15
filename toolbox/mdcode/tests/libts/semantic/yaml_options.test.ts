@@ -3,7 +3,20 @@
 import {expect, test} from 'bun:test';
 import * as yaml from 'yaml';
 
-import {YAML_OPTIONS, yamlErrorMessage} from '../../../src/libts/semantic/yaml_options';
+import {yaml11Compat, YAML_OPTIONS, yamlErrorMessage} from '../../../src/libts/semantic/yaml_options';
+import {withOssie03} from '../ossie03';
+
+// With the 0.3 flag on, a %YAML 1.1 document reads a plain scalar as a date
+// only when YAML 1.1's timestamp type matches it, and a writer quotes each
+// string that type matches. With the flag off, both are the yaml package's,
+// as on main.
+test.each([['0', 'a date', true, '2024-01-01T10:00:00.\n'],
+           ['1', 'a string', false, '"2024-01-01T10:00:00."\n']])(
+    'with the 0.3 flag %s, 2024-1-1 under %%YAML 1.1 reads as %s', (flag, _, date, written) =>
+        withOssie03(flag, () => {
+          expect(yaml.parse('%YAML 1.1\n---\n2024-1-1\n', YAML_OPTIONS) instanceof Date).toBe(date);
+          expect(yaml.stringify('2024-01-01T10:00:00.', {compat: yaml11Compat()})).toBe(written);
+        }));
 
 // The text above the YAML text may end inside a line. The position and the
 // hint for an unquoted `*` both read that line in the file.

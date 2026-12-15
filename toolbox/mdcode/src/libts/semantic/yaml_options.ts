@@ -1,13 +1,78 @@
 import * as yaml from 'yaml';
 
+import {ossie03Enabled} from './ir';
+
+// YAML 1.1's timestamp type (yaml.org/type/timestamp.html): the plain scalars
+// YAML 1.1 reads as a date or a timestamp. A date alone has a two-digit month
+// and day, as in 2001-12-14. With a time, the month, day and hour take one or
+// two digits and the minute and second take two. A fraction of any number of
+// digits, none included, may follow, and then a time zone, after spaces or
+// none, as in the type's example 2001-12-14 21:59:43.10 -5. The yaml
+// package's own test differs: it takes a one-digit month or day in a date
+// alone and a one-digit minute or second, as in 2024-1-1, needs a digit after
+// the point, and takes a zone hour up to 29 only.
+export const YAML11_TIMESTAMP = new RegExp(
+    '^(?:[0-9]{4}-[0-9]{2}-[0-9]{2}' +
+    '|[0-9]{4}-[0-9]{1,2}-[0-9]{1,2}' +
+    '(?:[Tt]|[ \\t]+)[0-9]{1,2}:[0-9]{2}:[0-9]{2}(?:\\.[0-9]*)?' +
+    '(?:[ \\t]*(?:Z|[-+][0-9]{1,2}(?::[0-9]{2})?))?)$');
+
+const TIMESTAMP_TAG = 'tag:yaml.org,2002:timestamp';
+
+// The tags of a schema the yaml package reads a document with. With the 0.3
+// flag on, the YAML 1.1 timestamp type reads a plain scalar as a date only
+// when YAML11_TIMESTAMP matches it too, so a document with a %YAML 1.1
+// directive reads 2024-1-1 as the string YAML 1.1 reads. A scalar only
+// YAML11_TIMESTAMP matches, such as 2024-01-01T10:00:00., stays a string, as
+// with the flag off. The 0.3.0 check of extension block data refuses it with
+// or without the directive (see yaml11Kind in loader.ts). With the flag off,
+// the tags are the package's, as on main.
+function yaml11Timestamps(tags: yaml.Tags): yaml.Tags {
+  if (!ossie03Enabled()) return tags;
+  return tags.map(t => {
+    if (typeof t === 'string' || t.tag !== TIMESTAMP_TAG) return t;
+    // The package resolves the text with its own test, which matches it too.
+    const scalar = t as yaml.ScalarTag;
+    if (!scalar.test) return t;
+    const both = `(?=${YAML11_TIMESTAMP.source})${scalar.test.source}`;
+    return {...scalar, test: new RegExp(both)};
+  });
+}
+
 // How kcmd parses a model or profile document. `resolveKnownTags: false` keeps
 // YAML-only tags (`!!timestamp`, `!!binary`) as the text written instead of
 // turning them into Date or Uint8Array, and reads `!!set` as a mapping with
 // null values, so custom `ai_context` members with no JSON counterpart stay
-// text. `logLevel: 'error'` keeps unresolved-tag warnings off stderr. The
-// loader, the profile reader and the layout all parse with these, so a value
-// means the same thing to each.
-export const YAML_OPTIONS = {resolveKnownTags: false, logLevel: 'error'} as const;
+// text. `logLevel: 'error'` keeps unresolved-tag warnings off stderr.
+// `customTags` narrows the YAML 1.1 timestamp type with the 0.3 flag on (see
+// yaml11Timestamps). The loader, the profile reader and the layout all parse
+// with these, so a value means the same thing to each.
+export const YAML_OPTIONS = {
+  resolveKnownTags: false,
+  logLevel: 'error',
+  customTags: yaml11Timestamps,
+} as const;
+
+// A string YAML11_TIMESTAMP matches, as a tag a writer's `compat` schema
+// holds (see yaml11Compat). Only its test is read.
+const YAML11_TIMESTAMP_COMPAT: yaml.ScalarTag = {
+  default: true,
+  tag: TIMESTAMP_TAG,
+  test: YAML11_TIMESTAMP,
+  resolve: (text: string) => text,
+};
+
+// The `compat` schema a writer quotes strings for: each string a YAML 1.1
+// reader would read as another type, such as `yes` or `2001-12-14`, is
+// quoted. With the 0.3 flag on, so is each string YAML11_TIMESTAMP matches,
+// such as 2024-01-01T10:00:00., which the yaml package's own YAML 1.1 test
+// misses, so kcmd reads its own 0.3.0 files back. With the flag off, it is
+// the package's 'yaml-1.1', as on main.
+export function yaml11Compat(): string|yaml.Tags {
+  return ossie03Enabled() ?
+      [...new yaml.Schema({schema: 'yaml-1.1'}).tags, YAML11_TIMESTAMP_COMPAT] :
+      'yaml-1.1';
+}
 
 // Parses `text` with YAML_OPTIONS and keeps what parses when the text has a
 // YAML error, such as a bad indent. A key set twice is not an error here, and

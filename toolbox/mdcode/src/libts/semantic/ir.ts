@@ -67,10 +67,11 @@ export interface AiContext {
  * `custom_extensions` in a 0.2.0.dev0 model and `nonportable_extensions` in a
  * 0.3.0 model.
  *
- * `data` is opaque to the IR and preserved as written for lossless round-trips:
- * a vendor-serialized string, typically JSON text, in a 0.2.0.dev0 model, and
- * a mapping in a 0.3.0 model. Consumers that need typed views over specific
- * vendors derive them from this field.
+ * `data` is opaque to the IR and preserved as written: a vendor-serialized
+ * string, typically JSON text, in a 0.2.0.dev0 model, and a mapping in a 0.3.0
+ * model. A 0.3.0 round trip through Knowledge Catalog keeps every value, with
+ * keys that look like array indexes first and -0 read back as 0. Consumers
+ * that need typed views over specific vendors derive them from this field.
  */
 export interface CustomExtension {
   vendorName: string;

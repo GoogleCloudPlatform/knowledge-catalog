@@ -50,6 +50,7 @@ import {stringifyString} from 'yaml/util';
 
 import {Action, ActionParameter, AffectedConcept, AiContext, ALLOWED_DIALECTS, ALLOWED_DIALECTS_0_3, Constraint, CustomExtension, Entity, Executor, Field, isOssie03Version, Metric, ProfileSpec, Relationship, SemanticModel, SqlDialect} from './ir';
 import {entityWord, extensionDataProblems, extensionsKey, FLAVOR_PLACEMENT, flavorOf, FormatVersion, isGoogleVendor, isRecord, writtenSource, writtenVersion} from './loader';
+import {yaml11Compat} from './yaml_options';
 import {nameProblem} from './names';
 import {declaredConceptFields} from './resolve_inheritance';
 import {DEFAULT_PROFILE} from './resolve_profiles';
@@ -218,7 +219,7 @@ export function serializeModel(
 // array that two keys share (an entity's key reused as a relationship's
 // `to_columns`, say) out in full at each key, rather than as an `&a1` anchor
 // and `*a1` alias, so editing one binding never silently edits another.
-// `compat: 'yaml-1.1'` quotes strings that a YAML 1.1 parser (PyYAML,
+// `compat: yaml11Compat()` quotes strings that a YAML 1.1 parser (PyYAML,
 // ruamel's 1.1 mode) would read as booleans or dates (`'yes'`, `'on'`,
 // `'2001-12-14'`), so arbitrary values in extension blocks or `ai_context`
 // round-trip across tools.
@@ -226,7 +227,7 @@ function render(doc: Record<string, any>, opts: SerializeOptions): string {
   if (opts.compactFlow) return renderCompact(doc);
   const document = new yaml.Document(doc, {
     aliasDuplicateObjects: false,
-    compat: 'yaml-1.1',
+    compat: yaml11Compat(),
     customTags: [ONE_LINE_STRING],
   });
   yaml.visit(document, {
@@ -307,7 +308,7 @@ function scalarWidth(node: unknown): number {
 
 function renderCompact(document: Record<string, any>): string {
   const doc = new yaml.Document(
-      document, {aliasDuplicateObjects: false, compat: 'yaml-1.1'});
+      document, {aliasDuplicateObjects: false, compat: yaml11Compat()});
   yaml.visit(doc, {
     Seq(_, node) {
       if (!node.items.every(item => yaml.isScalar(item))) return;
