@@ -1651,8 +1651,7 @@ export function hasGoogleBlock(
 }
 
 // The keys of the object a GOOGLE block sits on that carriesNativeKeysOnly
-// and googleBlockAdvice read. A caller such as import may pass a document no
-// schema has checked, so each is unknown.
+// and googleBlockAdvice read.
 interface BlockOwnerDoc {
   name?: unknown;
   source?: unknown;
@@ -1683,7 +1682,7 @@ function namesTablePart(ds: BlockOwnerDoc): boolean {
 // table (see namesTablePart). Only `owner` is read: a relationship or metric
 // on the entity, or a profile file that binds it, is refused later, in a
 // message that names the entity.
-export function carriesNativeKeysOnly(
+function carriesNativeKeysOnly(
     data: unknown, level: BlockLevel, owner: BlockOwnerDoc): boolean {
   if (!isRecord(data)) return false;
   const google =

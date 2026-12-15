@@ -456,6 +456,8 @@ describe('0.3.0 serialization, catalog emission, stored block reads, and import'
      '{"a": 0.1000000000000000055511151231257827,\r"a": 0.1}', STORED("sets the key 'a' twice")],
     ['a JSON key set twice inside a value, once escaped', '{"x": {"a": 1, "\\u0061": 2}}',
      STORED("sets the key 'a' twice")],
+    ['a JSON key with a line break set twice', '{"a\\nb": 1, "a\\nb": 2}',
+     STORED('sets the key "a\\nb" twice')],
     ['a __proto__ key', '{"__proto__": 1}', STORED("has a '__proto__' key, which kcmd does not take")],
   ])('pull reads stored data that is %s', (_, data, blocks) => {
     if (typeof blocks === 'string') {

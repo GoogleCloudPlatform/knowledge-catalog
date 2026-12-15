@@ -9,7 +9,8 @@
 //    writes for it has another value than the text written, so the data
 //    keeps its meaning (spec.md:755; decision 2026-12-13 ~08:08Z). Keys are
 //    the library's reading.
-// 4. No key is `__proto__` (decisions 2026-10-05 and 2026-12-11 ~01:10Z).
+// 4. No key is `__proto__`, since JavaScript and zod would drop the key
+//    silently (Fei, 2026-10-05, confirmed 2026-12-15).
 //
 // The spec uses no YAML directive, tag, anchor, alias or merge key, and says
 // to quote defensively (spec.md:778-788). Those features are the library's
@@ -44,17 +45,38 @@ export function described(value: unknown): string {
   return value.includes('\n') ? 'a string' : `'${value}'`;
 }
 
+// A control character, U+2028 or U+2029, each of which a message writes as an
+// escape so that it stays on one line.
+const CONTROL = /[\p{Cc}\u2028\u2029]/u;
+
+// `key` in double quotes as JSON writes it, with each CONTROL character
+// written as an escape.
+function jsonKey(key: string): string {
+  return JSON.stringify(key).replace(
+      new RegExp(CONTROL.source, 'gu'),
+      c => `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`);
+}
+
+/**
+ * `key` as a message names it: in single quotes, or in double quotes as JSON
+ * writes it when it holds a CONTROL character, so the message stays on one
+ * line.
+ */
+export function keyText(key: string): string {
+  return CONTROL.test(key) ? jsonKey(key) : `'${key}'`;
+}
+
 // Where `path`, keys and list positions, points in the data of a block, as
 // messages write it: keys joined by dots and positions in brackets, as in
-// a.b[0]. A key that is empty or holds a dot, a bracket, a quote or a control
-// character is written in brackets as JSON writes it, as in a[""], a["it's"]
-// or a["x\ny"], so the path stays on one line.
+// a.b[0]. A key that is empty or holds a dot, a bracket, a quote or a CONTROL
+// character is written in brackets as jsonKey writes it, as in a[""],
+// a["it's"] or a["x\ny"], so the path stays on one line.
 function dataPathText(path: readonly PropertyKey[]): string {
   return path.reduce<string>((text, seg) => {
     const key = String(seg);
     return typeof seg === 'number'        ? `${text}[${seg}]` :
-        key === '' || /[.[\]'"\x00-\x1f\x7f]/.test(key) ?
-                                             `${text}[${JSON.stringify(key)}]` :
+        key === '' || /[.[\]'"]/.test(key) || CONTROL.test(key) ?
+                                             `${text}[${jsonKey(key)}]` :
         text                               ? `${text}.${key}` :
                                              key;
   }, '');

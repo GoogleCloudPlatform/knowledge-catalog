@@ -124,6 +124,8 @@ describe('block data the load refuses', () => {
     ['a finite literal past the largest double', '{a: 1e400}', "kcmd reads as Infinity at 'a'"],
     ['a key with a dot', '{"b.c": {x: .inf}}', `kcmd reads as Infinity at '["b.c"].x'`],
     ['a key with a line break', '{"a\\nb": .inf}', `kcmd reads as Infinity at '["a\\nb"]'`],
+    ['a key with U+2028', '{"a\\Lb": .inf}', `kcmd reads as Infinity at '["a\\u2028b"]'`],
+    ['a key with U+0085', '{"a\\Nb": .inf}', `kcmd reads as Infinity at '["a\\u0085b"]'`],
   ])('a number that is not finite: %s', (_, data, where) => {
     expect(loaded(model(data))).toEqual({error:
         `${LOAD}${DATA} holds a number ${where}, ${NOT_JSON}; quote it to keep it as text.`});

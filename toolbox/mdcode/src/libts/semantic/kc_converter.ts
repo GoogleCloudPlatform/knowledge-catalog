@@ -34,7 +34,7 @@ import * as yaml from 'yaml';
 import type {Aspect, Entry} from '../gcp/dataplex';
 import type {OverviewSidecar} from '../layouts/semantic-model';
 
-import {blockDataProblem} from './block_data';
+import {blockDataProblem, keyText} from './block_data';
 import {Action, AiContext, Constraint, CustomExtension, DATA_TYPES, DataType, Entity, Field, FIELD_BINDING_KEYS, isOssie03Version, Metric, ProfileSpec, Relationship, SemanticModel} from './ir';
 import {isActionEntry, readAction} from './kc_actions';
 import {isConstraintEntry, readConstraint} from './kc_constraints';
@@ -552,8 +552,8 @@ function storedBlockData(text: unknown):
 // return, which JSON reads as a space and YAML does not; it is read as a line
 // break, which changes no string, since JSON allows no raw control character
 // inside a string. JSON text that sets a key twice is refused, naming the
-// key: RFC 8259 leaves which value counts open, and pull keeps no value in
-// place of another (spec.md:755). YAML that does not read `text` as
+// key (see keyText): RFC 8259 leaves which value counts open, and pull keeps
+// no value in place of another (spec.md:755). YAML that does not read `text` as
 // `parsed`, the value JSON.parse gives it, is refused too. No such JSON text
 // is known, so that is a guard.
 function jsonTextData(text: string, parsed: unknown):
@@ -564,7 +564,7 @@ function jsonTextData(text: string, parsed: unknown):
   if (twice) {
     const key = /^"(?:[^"\\]|\\.)*"/.exec(lines.slice(twice.pos[0]))?.[0];
     return {
-      problem: key ? `sets the key '${JSON.parse(key)}' twice` :
+      problem: key ? `sets the key ${keyText(JSON.parse(key))} twice` :
                      'sets a key twice',
     };
   }
