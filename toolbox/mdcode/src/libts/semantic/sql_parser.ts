@@ -1083,6 +1083,11 @@ const PART_FORMS: ReadonlyMap<string, 'string'|'name'> = new Map([
 // a name longer than OSSIE_SQL_2026 takes, and one a rule of the spec refuses.
 const NOT_OSSIE_SQL = `'sql' is not ${OSSIE_SQL} (`;
 const LONG_NAME = `'sql' names '`;
+// The end of the problem of an empty quoted name, `""`: SQL:2003 (5.2
+// Format) writes a delimited identifier with at least one character between
+// its quotes.
+const EMPTY_NAME_ADVICE = `, which SQL:2003 does not take; write at least ` +
+    `one character between the quotes`;
 const SQL_PROBLEM = `'sql' of 'expression': `;
 // The advice that ends each problem that OSSIE_SQL_2026 cannot say.
 const NONPORTABLE_ADVICE =
@@ -1983,6 +1988,7 @@ export interface OssieSqlOptions {
  *   writes it: a string for DATE_TRUNC and DATE_PART, a name without quotes
  *   for the others, and one the spec lists where it lists them.
  *   These names match the spec's lists in ASCII letter case only.
+ * - A quoted name holds at least one character (SQL:2003 5.2).
  * - In text order, a window function needs OVER, and a field's `sql`
  *   (`isField`) calls neither AGG nor an aggregate without OVER.
  * - Then each call, after the calls inside it and in text order beside
@@ -2039,6 +2045,11 @@ export function validateOssieSql(
       nodes.flatMap(node => vocabularyProblem(node, text, opts.isField) ?? [])
           .sort((a, b) => a.at - b.at);
   if (first) return {error: first.problem};
+  // An empty quoted name where a call name, CAST type or EXTRACT part stands
+  // is refused above, as #733 refuses any quoted one there.
+  if (ossieNames(parsed.tree).some(n => n.quoted && n.name === '')) {
+    return {error: `'sql' writes the empty quoted name ""${EMPTY_NAME_ADVICE}`};
+  }
   // A call comes before the calls inside it, so these are in text order too.
   const calls = nodes.filter((n): n is OssieCall => n.kind === 'functionCall');
   for (const node of calls) {
@@ -2064,7 +2075,8 @@ export function validateOssieSql(
 export function holdsOssieSqlError(problem: string): boolean {
   return [
     NONPORTABLE_ADVICE, POSITION_ADVICE, PART_ADVICE, QUOTED_CALL_ADVICE,
-    QUOTED_TYPE_ADVICE, QUOTED_EXTRACT_ADVICE, LONG_NAME, SQL_PROBLEM,
+    QUOTED_TYPE_ADVICE, QUOTED_EXTRACT_ADVICE, LONG_NAME, EMPTY_NAME_ADVICE,
+    SQL_PROBLEM,
     CAST_INTEGER_ADVICE, CAST_LEAST_ADVICE, CAST_SCALE_ADVICE, ORDER_ADVICE,
     FRAME_ADVICE, SORT_KEY_ADVICE, ROWS_OFFSET_ADVICE, RANGE_OFFSET_ADVICE,
     BOUND_ORDER_ADVICE,

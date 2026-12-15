@@ -143,6 +143,26 @@ describe('0.3.0 sql names follow ANSI SQL naming', () => {
         .toThrow(`field 'orders.n': ${longName('b'.repeat(20))}`);
   });
 
+  // SQL:2003 (5.2 Format): a delimited identifier has at least one character between its quotes.
+  test('refuses an empty quoted name wherever it stands', () => {
+    const EMPTY = `'sql' writes the empty quoted name "", which SQL:2003 does not take; write at least one character ` +
+        'between the quotes';
+    for (const [sql, isField] of [
+      ['RANK() OVER (PARTITION BY "" ORDER BY o_d)', true], ['COALESCE(o_x, "")', true], ['COUNT(orders."")', false],
+      ['"".x + 1', true],
+    ] as Array<[string, boolean]>) {
+      expect([sql, validateOssieSql(sql, {isField})]).toEqual([sql, {error: EMPTY}]);
+    }
+    // Where a call name, CAST type or EXTRACT part stands, #733's refusal of a quoted name comes first.
+    expect(validateOssieSql('CAST(o_x AS "")', {isField: true})).toEqual({
+      error: `'sql' casts to "", which is not an OSSIE_SQL_2026 type; write engine-specific SQL in a ` +
+          `'nonportable_dialects' entry, such as BIGQUERY`,
+    });
+    expect(() => loadModels(modelWith([], [{name: 'm', expression: {sql: 'COUNT(orders."")'}}])))
+        .toThrow(`metric 'm': ${EMPTY}`);
+    expect(validateOssieSql('COALESCE(o_x, "y")', {isField: true})).toMatchObject({ok: true});
+  });
+
   test('flag off: a name with letters outside ASCII is refused as before', () => {
     withOssie03('0', () => {
       expect(parseOssie('número + 1')).toEqual({
@@ -1319,7 +1339,7 @@ describe('0.3.0 sql aggregates hold no aggregate or window function', () => {
       ['COUNT(DISTINCT o_x) OVER (ORDER BY o_d)', true], ['MEDIAN(o_x) OVER (ROWS 1 PRECEDING)', true],
       ['SUM(o_x) OVER (PARTITION BY ROW_NUMBER() OVER (ORDER BY o_d))', true],
       ['PERCENTILE_CONT(0.5) WITHIN GROUP (ORDER BY SUM(orders.id)) OVER ()', false],
-      ['RANK() OVER ()', false], ['COUNT(*) OVER (RANGE 1 PRECEDING)', true],
+      ['RANK() OVER ()', false], ['COUNT(*) OVER (RANGE 1 PRECEDING)', true], ['COALESCE(o_x, "")', true],
     ];
     for (const [sql, isField] of rows) {
       const checked = validateOssieSql(sql, {isField});

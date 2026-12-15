@@ -1312,23 +1312,28 @@ function buildDocumentSchema(bindingOptional: boolean, version: FormatVersion) {
               } else if (ossie03) {
                 // The entity the metric names: natively in the Google
                 // flavor, in a GOOGLE block in vanilla 0.3.0. Advice names
-                // it only when the document declares it; otherwise
-                // convertMetric's own message says the anchor names no
-                // entity, once the `sql` loads.
+                // it only when the model declares it, which this refinement,
+                // seeing only the metric, cannot tell. So it gives the
+                // refusal both ways, and schemaProblem, which sees the whole
+                // document, picks (see customMessage). For an entity the
+                // model does not declare, convertMetric's own message says
+                // so once the `sql` loads.
                 const anchor = placement.metric.entity === 'native' ?
                     mt.entity :
                     googleBlockEntity(mt.custom_extensions);
-                const sqlErr = ossieSqlError(
-                    mt.expression, false,
-                    typeof anchor === 'string' &&
-                            parsedDatasetNames?.has(anchor) ?
-                        anchor :
-                        undefined);
+                const sqlErr = ossieSqlError(mt.expression, false);
+                const anchored = sqlErr && typeof anchor === 'string' ?
+                    ossieSqlError(mt.expression, false, anchor) :
+                    undefined;
+                const params = anchored && anchored !== sqlErr ?
+                    {anchor, anchored: `metric '${mt.name}': ${anchored}`} :
+                    undefined;
                 if (sqlErr) {
                   ctx.addIssue({
                     code: z.ZodIssueCode.custom,
                     path: ['expression'],
                     message: `metric '${mt.name}': ${sqlErr}`,
+                    ...params ? {params} : {},
                   });
                 }
               }
@@ -1814,13 +1819,6 @@ interface GoogleBlockValues {
   description?: string;
   entity?: string;
 }
-
-// The dataset (entity) names of the document fromDocument is reading, while
-// its schema parse runs. The parse is synchronous, and a schema refinement
-// sees only its own object, so this is how the check of a metric's `sql`
-// learns whether the metric's anchor names a declared entity. Undefined
-// outside that parse.
-let parsedDatasetNames: ReadonlySet<string>|undefined;
 
 // The names of the datasets (entities) `doc`, a document as the schema reads
 // it, declares: at its root (0.3.0) or in its first model (0.2.0).
@@ -2622,14 +2620,7 @@ export function fromDocument(
   const normalized = normalizeDocumentSugars(doc, version);
   const schema = makeDocumentSchema(opts.bindingOptional ?? false, version);
   const ossie03 = isOssie03Version(version);
-  const outer = parsedDatasetNames;
-  parsedDatasetNames = declaredDatasetNames(normalized);
-  let result: ReturnType<typeof schema.safeParse>;
-  try {
-    result = schema.safeParse(normalized);
-  } finally {
-    parsedDatasetNames = outer;
-  }
+  const result = schema.safeParse(normalized);
   if (!result.success) {
     throw new SemanticModelError(`Semantic model load error: ${
         schemaProblems(result.error.issues, {
@@ -4105,6 +4096,20 @@ function schemaProblems(
 export const COMMA_ADVICE = 'A comma ends an entry of a flow mapping, so if ' +
     'the comma belongs to the text, quote the text.';
 
+// The message of `issue`, a custom issue. The refusal of a metric's `sql`
+// comes in two readings when the metric names an entity: one that names it
+// and one that does not (see the metric schema). The first is taken only when
+// `input`'s document declares that entity, which only the whole document
+// tells.
+function customMessage(issue: SchemaIssue, input: SchemaInput): string {
+  const params = issue.code === 'custom' ? issue.params : undefined;
+  return typeof params?.anchored === 'string' &&
+          typeof params.anchor === 'string' &&
+          declaredDatasetNames(input.doc).has(params.anchor) ?
+      params.anchored :
+      issue.message;
+}
+
 function schemaProblem(issue: SchemaIssue, input: SchemaInput): string {
   if (issue.code === 'invalid_union') {
     // When only one alternative takes the value's type, report its problems.
@@ -4153,7 +4158,8 @@ function schemaProblem(issue: SchemaIssue, input: SchemaInput): string {
         return `${at} is empty; it takes a non-empty string`;
       }
       break;
-    case 'custom':
+    case 'custom': {
+      const message = customMessage(issue, input);
       // A rule on a named object starts its message with `<kind> '<name>'`.
       // For 0.3.0 require the kind prefix so a dataset or metric named
       // `dialects` or `sql` still keeps its subject prefix, while avoiding a
@@ -4163,12 +4169,13 @@ function schemaProblem(issue: SchemaIssue, input: SchemaInput): string {
             ['model', 'entity', 'dataset', 'field', 'relationship', 'metric',
              'action', 'constraint', 'parameter', 'deployment']
                 .some(
-                    k => issue.message.startsWith(`${k} '${name}':`) ||
-                        issue.message.startsWith(`${k} '${name}' `)) :
-            issue.message.includes(`'${name}'`);
-        if (alreadyNamed) return issue.message;
+                    k => message.startsWith(`${k} '${name}':`) ||
+                        message.startsWith(`${k} '${name}' `)) :
+            message.includes(`'${name}'`);
+        if (alreadyNamed) return message;
       }
-      return `${subject}: ${issue.message}`;
+      return `${subject}: ${message}`;
+    }
   }
   return `${at}: ${issue.message}`;
 }
