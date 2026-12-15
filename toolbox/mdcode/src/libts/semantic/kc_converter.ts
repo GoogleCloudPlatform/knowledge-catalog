@@ -486,6 +486,8 @@ function objectPropertiesV2(
 // object, the vendor and why: one with an empty vendor name, which Dataplex
 // gives as none; a GOOGLE record, which kcmd's 0.3.0 push never stores, so
 // another writer stored it; and one whose data storedBlockData does not read.
+// When the object holds more than one record, the error names the record's
+// entry, as the load names a block's entry.
 // spec.md:755 says consumers must preserve extension data they do not
 // understand, so the read stops rather than leave the record out, which a
 // push from the pulled file would then remove from Knowledge Catalog. The
@@ -498,21 +500,23 @@ function storedBlocks(
   if (!isOssie03Version(read.version)) return blocks;
   const stop = (why: string) => new Error(
       `${where}: ${why}; fix or remove the block in Knowledge Catalog`);
-  return blocks.map(block => {
+  return blocks.map((block, i) => {
+    const at = blocks.length > 1 ?
+        ` at entry ${i + 1} of 'nonportable_extensions'` :
+        '';
     if (!block.vendorName) {
-      throw stop(
-          `its stored extension block has an empty vendor name, which a '${
-              read.version}' document does not take`);
+      throw stop(`its stored extension block${at} has an empty vendor ` +
+                 `name, which a '${read.version}' document does not take`);
     }
     if (isGoogleVendor(block.vendorName)) {
       throw stop(
-          `its stored extension block has the vendor name '${
+          `its stored extension block${at} has the vendor name '${
               block.vendorName}', which kcmd keeps for its own blocks`);
     }
     const stored = storedBlockData(block.data);
     if ('problem' in stored) {
       throw stop(`the stored data of its '${block.vendorName}' extension ` +
-                 `block ${stored.problem}`);
+                 `block${at} ${stored.problem}`);
     }
     return {...block, data: stored.data};
   });
@@ -521,11 +525,10 @@ function storedBlocks(
 
 // The mapping that `text`, the stored data of an extension block of a 0.3.0
 // model, holds as JSON text, or what keeps it from giving one: data that is
-// not JSON text of an object, or an object holding a value the load refuses,
-// such as a number pull would write with another value than its text (see
-// block_data.ts). The numbers are checked against the text read as YAML
-// (see jsonTextData). JSON text that YAML does not read as JSON.parse does
-// is not taken, since its numbers cannot be checked.
+// not JSON text of an object, JSON text that sets a key twice, or an object
+// holding a value the load refuses, such as a number pull would write with
+// another value than its text (see block_data.ts). The numbers are checked
+// against the text read as YAML (see jsonTextData).
 function storedBlockData(text: unknown):
     {data: Record<string, unknown>}|{problem: string} {
   let data: unknown;
@@ -535,30 +538,39 @@ function storedBlockData(text: unknown):
     // Not JSON, which is reported below.
   }
   if (!isRecord(data)) return {problem: 'is not JSON text of an object'};
-  const document = jsonTextData(text as string, data);
-  if (!document) {
-    return {problem: 'is JSON text whose numbers kcmd cannot check'};
-  }
-  const problem = blockDataProblem(data, true, document.contents, true);
+  const written = jsonTextData(text as string, data);
+  if ('problem' in written) return written;
+  const problem =
+      blockDataProblem(data, true, written.document.contents, true);
   return problem ? {problem: problem.problem} : {data};
 }
 
 
 // `text`, JSON text that holds the data of an extension block, read as YAML
-// so its numbers can be checked against their text (see block_data.ts). JSON is
-// YAML, apart from a bare carriage return, which JSON reads as a space and
-// YAML does not; it is read as a line break, which changes no string, since
-// JSON allows no raw control character inside a string. A key set twice keeps
-// its last value, as JSON.parse keeps it. Undefined when YAML does not read
-// `text` as `parsed`, the value JSON.parse gives it. No such JSON text is
-// known: tabs, carriage returns, escapes, raw control characters, long keys
-// and repeated keys all read the same, so this is a guard.
-function jsonTextData(text: string, parsed: unknown): yaml.Document|undefined {
-  const document = yaml.parseDocument(
-      text.replace(/\r/g, '\n'), {...YAML_OPTIONS, uniqueKeys: false});
+// so its numbers can be checked against their text (see block_data.ts), or
+// what keeps it from being read. JSON is YAML, apart from a bare carriage
+// return, which JSON reads as a space and YAML does not; it is read as a line
+// break, which changes no string, since JSON allows no raw control character
+// inside a string. JSON text that sets a key twice is refused, naming the
+// key: RFC 8259 leaves which value counts open, and pull keeps no value in
+// place of another (spec.md:755). YAML that does not read `text` as
+// `parsed`, the value JSON.parse gives it, is refused too. No such JSON text
+// is known, so that is a guard.
+function jsonTextData(text: string, parsed: unknown):
+    {document: yaml.Document}|{problem: string} {
+  const lines = text.replace(/\r/g, '\n');
+  const document = yaml.parseDocument(lines, YAML_OPTIONS);
+  const twice = document.errors.find(err => err.code === 'DUPLICATE_KEY');
+  if (twice) {
+    const key = /^"(?:[^"\\]|\\.)*"/.exec(lines.slice(twice.pos[0]))?.[0];
+    return {
+      problem: key ? `sets the key '${JSON.parse(key)}' twice` :
+                     'sets a key twice',
+    };
+  }
   return document.errors.length || !isDeepStrictEqual(document.toJS(), parsed) ?
-      undefined :
-      document;
+      {problem: 'is JSON text whose numbers kcmd cannot check'} :
+      {document};
 }
 
 

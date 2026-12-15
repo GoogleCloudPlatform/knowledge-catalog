@@ -408,24 +408,12 @@ describe('0.3.0 serialization, catalog emission, stored block reads, and import'
     entities: [{name: 'orders', dataSource: '', keys: [], fields: []}], ...more,
   });
 
-  test.each([
-    ['0.2.0.dev0 keeps JSON string and empty vendor unchanged', OLD,
-     {vendorName: '', data: '{"a": 1}'}, [{vendor_name: '', data: '{"a": 1}'}], []],
-  ] as const)('serializer handles %s', (_, version, block, blocks, warnings) => {
+  test('serializer keeps a 0.2.0.dev0 JSON string and an empty vendor unchanged', () => {
     const out = serializeModelFiles(
-        stored(version, {customExtensions: [block as CustomExtension]}), {logical: true});
-    const doc = yaml.parse(out.files[0].content);
-    expect(version === OLD ? doc.semantic_model[0].custom_extensions : doc.nonportable_extensions)
-        .toEqual(blocks);
-    expect(out.warnings.filter(w => w.startsWith("model 'm':"))).toEqual([...warnings]);
-  });
-
-  test('serializer warns for action blocks', () => {
-    expect(serializeModelFiles(stored(GOOGLE, {actions: [
-      {name: 'a', parameters: [], customExtensions: [{vendorName: 'DBT', data: {}}]}]}),
-      {logical: true}).warnings).toContain(
-          "action 'a': 1 nonportable_extensions block(s) have no representation under " +
-          "'0.3.0.dev0/google' and are not serialized");
+        stored(OLD, {customExtensions: [{vendorName: '', data: '{"a": 1}'}]}), {logical: true});
+    expect(yaml.parse(out.files[0].content).semantic_model[0].custom_extensions)
+        .toEqual([{vendor_name: '', data: '{"a": 1}'}]);
+    expect(out.warnings.filter(w => w.startsWith("model 'm':"))).toEqual([]);
   });
 
   // Pull reads a stored 0.3.0 record's JSON text back into the mapping. A
@@ -437,12 +425,12 @@ describe('0.3.0 serialization, catalog emission, stored block reads, and import'
   const STOPS = (what: string) => `model 'm': ${what}; fix or remove the block in Knowledge Catalog`;
   const STORED = (problem: string) => STOPS(`the stored data of its 'DBT' extension block ${problem}`);
   // What pull reads from a 0.3.0 model whose one stored record is `record`.
-  const pulledFrom = (record: Record<string, unknown>) => {
+  const pulledFrom = (...records: Array<Record<string, unknown>>) => {
     const {entries} = generateCatalogResources(
         stored(VANILLA, {customExtensions: [{vendorName: 'DBT', data: {}}]}),
         {project: 'p', location: 'us', entryGroup: 'eg'});
     entries[0].aspects!['dataplex-types.global.semantic-extensions'].data!.customExtensions =
-        [record];
+        records;
     return modelsFromCatalogResources(entries);
   };
   test.each<[string, unknown, CustomExtension[]|string]>([
@@ -462,8 +450,12 @@ describe('0.3.0 serialization, catalog emission, stored block reads, and import'
     ['a JSON number after a bare carriage return', '{"b": 1,\r"a": [12345678901234567890]}',
      STORED("holds the number 12345678901234567890 at 'a[0]', which pull writes as " +
             '12345678901234567000')],
+    // JSON leaves the meaning of a key set twice open, so pull keeps no value
+    // in place of another (spec.md:755).
     ['a JSON key set twice across a bare carriage return',
-     '{"a": 0.1000000000000000055511151231257827,\r"a": 0.1}', [{vendorName: 'DBT', data: {a: 0.1}}]],
+     '{"a": 0.1000000000000000055511151231257827,\r"a": 0.1}', STORED("sets the key 'a' twice")],
+    ['a JSON key set twice inside a value, once escaped', '{"x": {"a": 1, "\\u0061": 2}}',
+     STORED("sets the key 'a' twice")],
     ['a __proto__ key', '{"__proto__": 1}', STORED("has a '__proto__' key, which kcmd does not take")],
   ])('pull reads stored data that is %s', (_, data, blocks) => {
     if (typeof blocks === 'string') {
@@ -484,6 +476,14 @@ describe('0.3.0 serialization, catalog emission, stored block reads, and import'
     }
   });
 
+  // With more than one record on the object, the stop names the record's
+  // entry, as the load names a block's entry.
+  test('pull names the entry of the record it stops on', () => {
+    expect(() => pulledFrom({vendorName: 'DBT', data: '{}'}, {vendorName: 'DBT', data: 'not json'}))
+        .toThrow(new Error(STOPS("the stored data of its 'DBT' extension block at entry 2 of " +
+                                 "'nonportable_extensions' is not JSON text of an object")));
+  });
+
   // kcmd's 0.3.0 push stores no GOOGLE record, so another writer stored one,
   // and pull stops on it as on any record it cannot write (spec.md:755).
   test('pull stops on a stored GOOGLE record', () => {
@@ -492,19 +492,6 @@ describe('0.3.0 serialization, catalog emission, stored block reads, and import'
           `its stored extension block has the vendor name '${vendorName}', which kcmd keeps ` +
           'for its own blocks')));
     }
-  });
-
-  test('catalog emitter filters GOOGLE case-insensitively only for 0.3.0', () => {
-    const kcOpts = {project: 'p', location: 'us', entryGroup: 'eg'};
-    const extKey = 'dataplex-types.global.semantic-extensions';
-    const v03 = generateCatalogResources(
-        stored(GOOGLE, {customExtensions: [{vendorName: 'google', data: {}}]}), kcOpts);
-    expect(v03.entries[0].aspects?.[extKey]).toBeUndefined();
-    const v02 = generateCatalogResources(
-        stored(OLD, {customExtensions: [{vendorName: 'google', data: '{}'}]}), kcOpts);
-    expect(v02.entries[0].aspects?.[extKey]?.data).toEqual({
-      customExtensions: [{vendorName: 'google', data: '{}'}],
-    });
   });
 
   test.each<[string, string, string[]]>([

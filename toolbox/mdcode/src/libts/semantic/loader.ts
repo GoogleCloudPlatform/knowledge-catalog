@@ -1974,15 +1974,15 @@ function asList(v: unknown): unknown[] {
   return Array.isArray(v) ? v : v === undefined || v === null ? [] : [v];
 }
 
-// The profiles the GOOGLE block `e` of a 0.2.0.dev0 model lists. They may be
-// in data written as a JSON string or as a YAML mapping, or beside
-// `vendor_name` with no data. `data` holds them as JSON text, the data of a
-// block that lists only them. 'none' means the block lists no profiles.
-// 'unread' means it has neither data nor profiles beside `vendor_name`, its
-// data is not of a form read, or its profiles have no JSON form, as with a
-// recursive alias. A 0.3.0 model's are read in blockProfilesOf.
-function listedProfiles(e: Record<string, unknown>):
-    {data: CustomExtension['data']}|'none'|'unread' {
+// The profiles the GOOGLE block `e` lists, whatever its shape: in data written
+// as a JSON string or as a YAML mapping, or beside `vendor_name` with no data.
+// `json` is them as the data of a block that lists only them. 'none' when the
+// block lists no profiles. 'unread' when it has neither data nor profiles
+// beside `vendor_name`, when its data is not a JSON object, or when its
+// profiles have no JSON form, as with a recursive alias. Only a 0.2.0.dev0
+// model's blocks are read here (see blockProfilesOf).
+function listedProfiles(e: Record<string, unknown>): {json: string}|'none'|
+    'unread' {
   if (e.data == null && e.profiles === undefined) return 'unread';
   let data: unknown = e.data == null ? {profiles: e.profiles} : e.data;
   if (typeof data === 'string') {
@@ -1995,7 +1995,7 @@ function listedProfiles(e: Record<string, unknown>):
   if (!isRecord(data)) return 'unread';
   if (data.profiles === undefined) return 'none';
   try {
-    return {data: JSON.stringify({profiles: data.profiles})};
+    return {json: JSON.stringify({profiles: data.profiles})};
   } catch {
     return 'unread';
   }
@@ -2113,7 +2113,7 @@ function blockProfilesOf(
       const data =
           typeof e.data === 'string' && setsAProfilesKeyTwice(e.data) ?
           e.data :
-          listed.data;
+          listed.json;
       blocks.push({vendor_name: GOOGLE_VENDOR, data});
     } else if (listed === 'unread') {
       // JSON text that is not a JSON object, rejected as for any block.

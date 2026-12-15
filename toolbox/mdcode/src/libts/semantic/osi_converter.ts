@@ -676,11 +676,10 @@ function actionDoc(
     version: FormatVersion): Record<string, any> {
   if (action.customExtensions?.length) {
     warnings.push(
-        `action '${action.name}': ${action.customExtensions.length} ${
-            isOssie03Version(version) ?
-                `${extensionsKey(version)} block(s)` :
-                'custom_extension(s)'} have no representation under ` +
-        `'${version}' and are not serialized`);
+        `action '${action.name}': ${
+            action.customExtensions
+                .length} custom_extension(s) have no representation ` +
+        `under '${version}' and are not serialized`);
   }
   return compact({
     name: action.name,

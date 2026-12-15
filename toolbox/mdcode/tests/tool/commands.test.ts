@@ -2026,8 +2026,9 @@ semantic_model:
     const before = localFiles();
     for (const dryRun of [false, true]) {
       await expect(withOssie03('1', () => pull({dryRun}))).rejects.toThrow(new Error(
-          "model 'commerce': its stored extension block has the vendor name 'GOOGLE', which " +
-          'kcmd keeps for its own blocks; fix or remove the block in Knowledge Catalog'));
+          "model 'commerce': its stored extension block at entry 1 of 'nonportable_extensions' " +
+          "has the vendor name 'GOOGLE', which kcmd keeps for its own blocks; fix or remove " +
+          'the block in Knowledge Catalog'));
     }
     expect(localFiles()).toEqual(before);
     expect(blocks()).toHaveLength(2);

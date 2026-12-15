@@ -50,7 +50,7 @@ import {AiContext, CustomExtension, DataType, DeploymentSpec, Entity, Field, isO
 import {actionEntries} from './kc_actions';
 import {constraintEntries} from './kc_constraints';
 import {Namer, ownedEntryIdPrefixes, semanticLinkId} from './kc_ids';
-import {entityWord, isGoogleVendor, writtenVersion} from './loader';
+import {entityWord, writtenVersion} from './loader';
 import {nonEmpty} from './osi_converter';
 import {declaredFieldNames, EntityFieldNames} from './resolve_inheritance';
 import {DEFAULT_PROFILE, statesKey} from './resolve_profiles';
@@ -434,19 +434,18 @@ function guidelinesAspectData(ai: AiContext|undefined): Record<string, any>|
 
 // semantic-extensions: every extension block from a vendor other than GOOGLE,
 // one record per block, in order. Undefined when there is none. A 0.2.0.dev0
-// model matches GOOGLE exactly and keeps each block as written. A 0.3.0 model
-// matches GOOGLE ignoring letter case and writes each block's data, a
-// mapping, as JSON.stringify's text, as a 0.2.0.dev0 block's data is text:
+// model keeps each block as written. A 0.3.0 model writes each block's data,
+// a mapping, as JSON.stringify's text, as a 0.2.0.dev0 block's data is text:
 // keys that look like array indexes first, then the others in the mapping's
 // order (see ir.ts). Pull reads it back (see storedBlocks).
 function extensionsAspectData(
     extensions: CustomExtension[]|undefined,
     version?: SemanticModel['version']): Record<string, any>|undefined {
-  const blocks = isOssie03Version(version) ?
-      (extensions ?? [])
-          .filter(x => !isGoogleVendor(x.vendorName))
-          .map(x => ({vendorName: x.vendorName, data: JSON.stringify(x.data)})) :
-      (extensions ?? []).filter(x => x.vendorName !== 'GOOGLE');
+  const blocks = (extensions ?? [])
+                     .filter(x => x.vendorName !== 'GOOGLE')
+                     .map(x => isOssie03Version(version) ?
+                              {...x, data: JSON.stringify(x.data)} :
+                              x);
   return blocks.length ? {customExtensions: blocks} : undefined;
 }
 

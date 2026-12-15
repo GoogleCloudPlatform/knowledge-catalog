@@ -46,13 +46,15 @@ export function described(value: unknown): string {
 
 // Where `path`, keys and list positions, points in the data of a block, as
 // messages write it: keys joined by dots and positions in brackets, as in
-// a.b[0]. A key that is empty or holds a dot, a bracket or a quote is written
-// in brackets and double quotes, as in a[""] or a["it's"].
+// a.b[0]. A key that is empty or holds a dot, a bracket, a quote or a control
+// character is written in brackets as JSON writes it, as in a[""], a["it's"]
+// or a["x\ny"], so the path stays on one line.
 function dataPathText(path: readonly PropertyKey[]): string {
   return path.reduce<string>((text, seg) => {
     const key = String(seg);
     return typeof seg === 'number'        ? `${text}[${seg}]` :
-        key === '' || /[.[\]'"]/.test(key) ? `${text}[${JSON.stringify(key)}]` :
+        key === '' || /[.[\]'"\x00-\x1f\x7f]/.test(key) ?
+                                             `${text}[${JSON.stringify(key)}]` :
         text                               ? `${text}.${key}` :
                                              key;
   }, '');
@@ -133,9 +135,8 @@ function numberProblem(
 
 // Rule 3 on the values written under `n`, at `path` under the data: the
 // first number refused (see numberProblem). A key is named by its written
-// text and is not checked. Of a key set twice, as JSON text may set one, only
-// the last value is read. An alias is not followed, and a merge key is a pair
-// like any other (see the YAML features above).
+// text and is not checked. An alias is not followed, and a merge key is a
+// pair like any other (see the YAML features above).
 function inexactNumber(n: unknown, path: PropertyKey[], stored: boolean):
     BlockDataProblem|undefined {
   if (yaml.isScalar(n)) return numberProblem(n, path, stored);
@@ -147,14 +148,10 @@ function inexactNumber(n: unknown, path: PropertyKey[], stored: boolean):
     return undefined;
   }
   if (!yaml.isMap(n) && !yaml.isPair(n)) return undefined;
-  const pairs = yaml.isPair(n) ? [n] : n.items;
-  const names = pairs.map(
-      ({key}) => yaml.isScalar(key) ? String(key.source ?? key.value) :
-                                      String(key));
-  const last = new Map(names.map((name, i) => [name, i]));
-  for (const [i, {value}] of pairs.entries()) {
-    if (last.get(names[i]) !== i) continue;
-    const problem = inexactNumber(value, [...path, names[i]], stored);
+  for (const {key, value} of yaml.isPair(n) ? [n] : n.items) {
+    const name =
+        yaml.isScalar(key) ? String(key.source ?? key.value) : String(key);
+    const problem = inexactNumber(value, [...path, name], stored);
     if (problem) return problem;
   }
   return undefined;

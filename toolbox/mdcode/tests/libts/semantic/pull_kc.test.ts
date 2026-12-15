@@ -664,8 +664,9 @@ entities:
              .data!.customExtensions[1].data = 'not json';
          stubClient(entries, entries);
          await expect(pullKnowledgeCatalog(cat, OPTS)).rejects.toThrow(new Error(
-             "model 'store': the stored data of its 'DBT' extension block is not " +
-             'JSON text of an object; fix or remove the block in Knowledge Catalog'));
+             "model 'store': the stored data of its 'DBT' extension block at entry 2 " +
+             "of 'nonportable_extensions' is not JSON text of an object; fix or remove " +
+             'the block in Knowledge Catalog'));
        }));
 
   test('a third-party table\'s entry name pulls back exactly as written, and ' +

@@ -123,6 +123,7 @@ describe('block data the load refuses', () => {
     ['.nan', '{a: .nan}', "kcmd reads as NaN at 'a'"],
     ['a finite literal past the largest double', '{a: 1e400}', "kcmd reads as Infinity at 'a'"],
     ['a key with a dot', '{"b.c": {x: .inf}}', `kcmd reads as Infinity at '["b.c"].x'`],
+    ['a key with a line break', '{"a\\nb": .inf}', `kcmd reads as Infinity at '["a\\nb"]'`],
   ])('a number that is not finite: %s', (_, data, where) => {
     expect(loaded(model(data))).toEqual({error:
         `${LOAD}${DATA} holds a number ${where}, ${NOT_JSON}; quote it to keep it as text.`});

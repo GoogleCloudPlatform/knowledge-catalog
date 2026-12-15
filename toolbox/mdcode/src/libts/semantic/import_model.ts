@@ -2747,19 +2747,16 @@ async function transpileDocument(
       syncNode(
           mt, transpiled.model.metrics.find(x => x.name === mt.name)?.dialects);
     }
-    // A 0.2.0.dev0 GOOGLE block holds JSON text, so a block whose profiles
-    // gained an entry is written back as JSON in the block's own layout. A
-    // 0.3.0 block already holds a mapping mutated in place by syncProfile.
-    for (const block of asRecords(doc.model[extensionsKey(doc.inputVersion)])) {
+    // A profile in a GOOGLE block is JSON text, so a block whose profiles
+    // gained an entry is written back as JSON in the block's own layout.
+    for (const block of asRecords(doc.model.custom_extensions)) {
       const data = parseGoogleBlocks([block], doc.inputVersion)[0];
       let changed = false;
       for (const p of asRecords(data?.profiles)) {
         changed = syncProfile(p, profile(p.name)) || changed;
       }
       if (changed) {
-        if (typeof block.data === 'string') {
-          block.data = updatedData(block.data, data) ?? JSON.stringify(data);
-        }
+        block.data = updatedData(block.data, data) ?? JSON.stringify(data);
         doc.modified = true;
       }
     }
