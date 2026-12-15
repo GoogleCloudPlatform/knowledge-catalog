@@ -85,6 +85,56 @@ scenarios('0.3.0 date in block data', [{
   nothingWritten: true,
 }]);
 
+// Block data is read from its YAML nodes by one reader, with and without a
+// %YAML 1.1 directive, before any GOOGLE-block advice (see block_data.ts).
+scenarios('0.3.0 block data read from its nodes', [
+  {
+    name: 'a local tag in block data stops push before it writes',
+    noModel: true,
+    files: {
+      'commerce.yaml':
+          model({model: {nonportable_extensions: [{vendor_name: 'DBT', data: {s: 'TAGGED'}}]}})
+              .replace('TAGGED', '!foo bar'),
+    },
+    code: 1,
+    errors: [LOAD("model 'commerce': 'data' of entry 1 of 'nonportable_extensions' holds a value " +
+                  "tagged !foo at 's', which JSON cannot hold; quote it with no tag to keep it as " +
+                  'text.')],
+    nothingWritten: true,
+    report: {code: 1, rejects: {'': [LOAD("model 'commerce': 'data' of entry 1 of " +
+        "'nonportable_extensions' holds a value tagged !foo at 's', which JSON cannot hold; quote " +
+        'it with no tag to keep it as text.').slice(7)]}},
+  },
+  ...[false, true].map(v11 => ({
+    name: `a !!set as a Google-flavor GOOGLE block's data${v11 ? ' with %YAML 1.1' : ''} is ` +
+        'refused before any advice',
+    noModel: true,
+    files: {
+      'commerce.yaml': `${v11 ? '%YAML 1.1\n---\n' : ''}${
+          model({model: {nonportable_extensions: [{vendor_name: 'GOOGLE', data: 'SET'}]}}, GOOGLE)
+              .replace('SET', '!!set {deployments: null}')}`,
+    },
+    code: 1,
+    errors: [LOAD("model 'commerce': 'data' of entry 1 of 'nonportable_extensions' is a set; it " +
+                  'takes a mapping')],
+    nothingWritten: true,
+  })),
+  {
+    name: 'a %YAML 1.1 flow-root file merging block data from ai_context passes',
+    noModel: true,
+    files: {
+      'commerce.yaml': `%YAML 1.1\n---\n{version: "${GOOGLE}", name: commerce, ai_context: ` +
+          '{instructions: x, custom: {base: &base {k: 1}}}, nonportable_extensions: ' +
+          '[{vendor_name: DBT, data: {<<: *base, z: 2}}], entities: [{name: Customer, source: ' +
+          `"${bqTable('customer')}", primary_key: [key], fields: [{name: key, expression: ` +
+          '{nonportable_dialects: [{dialect: BIGQUERY, expression: c_key}]}}]}]}\n',
+    },
+    flags: {validateOnly: true},
+    code: 0,
+    check: r => expect(r.published.customExtensions).toEqual([{vendorName: 'DBT', data: {k: 1, z: 2}}]),
+  },
+]);
+
 scenarios('0.3.0 messages naming nonportable_extensions', [
   ['deployments in vanilla', model({model: {deployments: []}}),
    LOAD(`model 'commerce': 'deployments' is not in the open format ('${VANILLA}'); list ` +
