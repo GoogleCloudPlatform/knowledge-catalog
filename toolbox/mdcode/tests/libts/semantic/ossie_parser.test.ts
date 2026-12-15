@@ -308,16 +308,16 @@ describe('parseOssie', () => {
     ['a.b(c)', `line 1, column 4: expected an operator or the end of the text, found '('`],
     ['x NOT y', `line 1, column 3: expected an operator or the end of the text, found 'NOT'`],
     ['a = b = c', `line 1, column 7: expected an operator or the end of the text, found '='`],
-    ['a\u00a0+ b', `line 1, column 2: expected a token, found '\u00a0'`],
     ['a /* open', `line 1, column 4: expected an expression, found '*'`],
   ])('refuses %p: %s', (text, expected) => {
     expect(refusal(text)).toBe(expected);
   });
 
-  // The 0.3 flag reads a name as the spec's ANSI SQL naming does, so the
-  // grammar's ASCII names hold with the flag off.
-  test('refuses a letter outside ASCII in a name with the 0.3 flag off', () => {
+  // A name follows the grammar's IDENTIFIER, so a letter outside ASCII is
+  // a syntax error with the 0.3 flag on and off.
+  test('refuses a letter outside ASCII in a name with the 0.3 flag on and off', () => {
     expect(withOssie03('0', () => refusal('é'))).toBe(`line 1, column 1: expected a token, found 'é'`);
+    expect(withOssie03('1', () => refusal('é'))).toBe(`line 1, column 1: expected a token, found 'é'`);
   });
 
   // The 0.3 flag shows a character outside the BMP whole where no token
@@ -325,6 +325,13 @@ describe('parseOssie', () => {
   test('shows an emoji where no token starts as itself with the 0.3 flag', () => {
     expect(withOssie03('1', () => refusal('x 😀 y'))).toBe(`line 1, column 3: expected a token, found '😀'`);
     expect(withOssie03('0', () => refusal('x 😀 y'))).toBe(`line 1, column 3: expected a token, found '\ud83d'`);
+  });
+
+  // The 0.3 flag shows a separator other than the space where no token starts by its code point, since it looks
+  // like a space. The flag-off message is unchanged.
+  test('shows U+00A0 where no token starts by its code point with the 0.3 flag', () => {
+    expect(withOssie03('1', () => refusal('a\u00a0+ b'))).toBe(`line 1, column 2: expected a token, found '<U+00A0>'`);
+    expect(withOssie03('0', () => refusal('a\u00a0+ b'))).toBe(`line 1, column 2: expected a token, found '\u00a0'`);
   });
 
   // The message, after its line and column, for a text that nests more than
