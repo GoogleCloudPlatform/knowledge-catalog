@@ -2695,11 +2695,16 @@ async function transpileDocument(
     inputFiles = profileFiles): Promise<SerializedFile[]> {
   let preLoaded: ReturnType<typeof fromDocument>;
   try {
+    // fromDocument needs the YAML document of a 0.3.0 model with extension
+    // blocks. Import's in-memory edits can move what its document holds, so
+    // when b/591942968 enables this path for a 0.3.0 file, it must re-parse
+    // the edited root and pass that document. Until then the internal error
+    // stops it loudly.
     preLoaded = fromDocument(doc.root, {
       bindingOptional: true,
       warnUnacceptedSource: true,
       messageFlavor: messageFlavor(doc),
-    }, doc.document);
+    });
   } catch (err) {
     if (!(err instanceof SemanticModelError)) throw err;
     return profileFiles;
@@ -3005,11 +3010,16 @@ function validateOssieConversion(
  */
 function loadSemanticModel(doc: ImportDocument): SemanticModel|undefined {
   try {
+    // fromDocument needs the YAML document of a 0.3.0 model with extension
+    // blocks. Import's in-memory edits can move what its document holds, so
+    // when b/591942968 enables this path for a 0.3.0 file, it must re-parse
+    // the edited root and pass that document. Until then the internal error
+    // stops it loudly.
     const loaded = fromDocument(doc.root, {
       bindingOptional: true,
       warnUnacceptedSource: true,
       messageFlavor: messageFlavor(doc),
-    }, doc.document);
+    });
     return loaded.models[0];
   } catch (err) {
     if (!(err instanceof SemanticModelError)) throw err;
