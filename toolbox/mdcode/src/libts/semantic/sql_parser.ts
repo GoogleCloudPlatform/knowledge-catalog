@@ -1377,8 +1377,8 @@ const TIME_LITERAL_RE =
 const TIMESTAMP_LITERAL_RE =
     /^([0-9]{4})-([0-9]{2})-([0-9]{2}) ([0-9]{2}):([0-9]{2}):([0-9]{2})(?:\.([0-9]*))?(?:([+-])([0-9]{2}):([0-9]{2}))?$/;
 
-// Why a matched 4-2-2 Gregorian date is outside SQL:2003 6.1 Table 9 and 5.3
-// SR 32, or undefined when valid.
+// Why a matched 4-2-2 Gregorian date is outside SQL:2003 Core (ISO/IEC
+// 9075-2:2011 6.1 Table 9 and 5.3 SR 32), or undefined when valid.
 function dateRangeProblem(
     yStr: string, mStr: string, dStr: string): string|undefined {
   const year = Number(yStr);
@@ -1395,8 +1395,8 @@ function dateRangeProblem(
   return undefined;
 }
 
-// Why a matched 2:2:2 time is outside SQL:2003 6.1 Table 9 and 5.3 SR 32, or
-// undefined when valid.
+// Why a matched 2:2:2 time is outside ISO/IEC 9075-2:2011 6.1 Table 9 and
+// 5.3 SR 32, or undefined when valid.
 function timeRangeProblem(
     hStr: string, mStr: string, sStr: string): string|undefined {
   if (Number(hStr) > 23) return `whose hour ${hStr} is outside 00 to 23`;
@@ -1405,8 +1405,8 @@ function timeRangeProblem(
   return undefined;
 }
 
-// Why a matched 2:2 time zone interval is outside SQL:2003 5.3 SR 35 and 6.1
-// Table 9, or undefined when valid.
+// Why a matched 2:2 time zone interval is outside ISO/IEC 9075-2:2011 5.3
+// SR 35 and 6.1 Table 9, or undefined when valid.
 function timeZoneRangeProblem(
     sign: string, hStr: string, mStr: string): string|undefined {
   const hour = Number(hStr);
@@ -1423,11 +1423,12 @@ function timeZoneRangeProblem(
 }
 
 // Why `node`, a DATE, TIME, TIMESTAMP or TIMESTAMP_NTZ typed literal read from
-// `text`, is refused under SQL:2003 Core (5.3 Format, SR 26, 31, 32, 35,
-// CR 2, 3, 7; 6.1 Table 9) and Ossie's expression_language.md, or undefined
-// when valid. Range checks run before fraction and time zone refusals so
-// out-of-range values are not advised into nonportable_dialects. The literal
-// slice, comment stripping and example load check run only on refusal.
+// `text`, is refused under SQL:2003 Core (ISO/IEC 9075-2:2011 5.3 Format,
+// SR 26, 27, 31, 32, 35, CR 2, 3, 7; 6.1 Table 9) and Ossie's
+// expression_language.md, or undefined when valid. Range checks run before
+// fraction and time zone refusals so out-of-range values are not advised into
+// nonportable_dialects. The literal slice, comment stripping and example load
+// check run only on refusal.
 function typedLiteralProblem(
     node: OssieTypedLiteral, text: string,
     opts: OssieSqlOptions): string|undefined {

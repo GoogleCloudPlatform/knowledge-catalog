@@ -2133,8 +2133,9 @@ describe('0.3.0 sql advice loads when a text has several problems', () => {
             .toEqual([sql, dropFrameProbe, true]);
       });
     }
-    // When loading returns undefined in castParameterProblem, heldProblem, or frameProblem, `, such as ...`
-    // is omitted and holdsOssieSqlError still matches the shortened refusal.
+    // When loading returns undefined in castParameterProblem, heldProblem, frameProblem, or
+    // typedLiteralProblem, `, such as ...` is omitted and holdsOssieSqlError still matches the
+    // shortened refusal.
     for (const [sql, isField, expected] of [
       ['CAST(x AS DECIMAL(10.5))', true,
        `'sql' casts to DECIMAL(10.5), whose precision 10.5 is not an unsigned integer; write each type ` +
