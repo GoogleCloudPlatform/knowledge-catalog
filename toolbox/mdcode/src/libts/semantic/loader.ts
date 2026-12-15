@@ -1742,31 +1742,31 @@ const WRITE_NATIVE_KEYS = 'Everything it would carry is a native key in ' +
     'this flavor; write it as one.';
 
 // The advice for a GOOGLE block with data `data` on `owner` at `level` that a
-// 0.3.0 Google-flavor document refuses, following the words that refuse it:
-// to write it as native keys when carriesNativeKeysOnly says so. A model's
-// block that holds `profiles` is told to write each in a profile file (see
-// profileFileAdvice), so its bindings are kept, and then to remove the block,
-// or only `profiles` when the block holds more, whose advice the next load
-// gives. An entity's block that holds `abstract: true` beside native keys,
-// whose abstract write carriesNativeKeysOnly refuses, is told to remove only
-// `abstract`, so the next load tells it to write the rest natively. Any other
-// block is told to remove it.
+// 0.3.0 Google-flavor document refuses, following the words that refuse it.
+// The block's keys fall in three sets: the keys the Google flavor writes
+// natively at that level (carriesNativeKeysOnly; `abstract: true` counts only
+// on an entity that names no part of a table), a model's `profiles`, which
+// go in profile files, and every other key, which has no place. A block of
+// native keys only is told to write them natively. One that holds
+// `profiles` is told first to write each binding profile in its own profile
+// file (see profileFileAdvice), so its bindings are kept. Then the block is
+// told to go when it holds no native key, and otherwise to lose only its
+// `profiles` and the keys with no place, which it names, so the next load
+// tells it to write the rest natively and no native key is lost.
 function googleBlockAdvice(
     data: unknown, level: BlockLevel, owner: BlockOwnerDoc): string {
   if (carriesNativeKeysOnly(data, level, owner)) {
     return `. ${WRITE_NATIVE_KEYS}`;
   }
-  if (level === 'model' && isRecord(data) && Object.hasOwn(data, 'profiles')) {
-    return `; ${profileFileAdvice(owner.name)}, and remove ` +
-        (Object.keys(data).length === 1 ? 'it.' : `'profiles' from it.`);
-  }
-  if (level === 'dataset' && isRecord(data) && data.abstract === true) {
-    const {abstract: _, ...rest} = data;
-    if (carriesNativeKeysOnly(rest, level, owner)) {
-      return `; remove 'abstract' from it.`;
-    }
-  }
-  return '; remove it.';
+  if (!isRecord(data)) return '; remove it.';
+  const keys = Object.keys(data);
+  const native = keys.filter(k => carriesNativeKeysOnly({[k]: data[k]}, level, owner));
+  const profiles = level === 'model' && keys.includes('profiles');
+  const goes = keys.filter(k => !native.includes(k));
+  const lead = profiles ? `; ${profileFileAdvice(owner.name)}, and` : ';';
+  return native.length === 0 ?
+      `${lead} remove it.` :
+      `${lead} remove ${listed(goes.map(k => `'${k}'`))} from it.`;
 }
 
 // Rejects a GOOGLE extension block where the flavor gives it no meaning. In

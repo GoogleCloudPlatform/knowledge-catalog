@@ -328,7 +328,10 @@ describe('0.3.0 nonportable_extensions load and round-trip', () => {
        profiles: [{name: 'prod', entities: [{name: 'orders', source: table('prod_orders')}]}],
        deployments: [{name: 'g', target: table('t').replace('tables', 'propertyGraphs')}]})}),
      "model 'm': a 'GOOGLE' nonportable_extensions block is not accepted in a '0.3.0.dev0/google' document; write each binding profile in its own sidecar file 'm.profile.<name>.yaml', and remove 'profiles' from it."],
+    // A key with no place is named, so the native keys beside it are kept.
     ['GOOGLE block with a key no level takes in Google flavor', model(GOOGLE, {entity: google({extends: ['customers'], x: 1})}),
+     "entity 'orders': a 'GOOGLE' nonportable_extensions block is not accepted in a '0.3.0.dev0/google' document; remove 'x' from it."],
+    ['GOOGLE block with only keys no level takes in Google flavor', model(GOOGLE, {entity: google({x: 1, y: 2})}),
      "entity 'orders': a 'GOOGLE' nonportable_extensions block is not accepted in a '0.3.0.dev0/google' document; remove it."],
     ['GOOGLE block with a key native at another level in Google flavor', model(GOOGLE, {relationship: google({entity: 'orders'})}),
      "relationship 'to_customers': a 'GOOGLE' nonportable_extensions block is not accepted in a '0.3.0.dev0/google' document; remove it."],
