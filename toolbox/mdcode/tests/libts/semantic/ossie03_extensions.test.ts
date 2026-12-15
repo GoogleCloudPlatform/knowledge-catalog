@@ -161,11 +161,21 @@ describe('0.3.0 nonportable_extensions load and round-trip', () => {
     ['empty key', written('model', '{? : a}'), `model 'm': ${DATA} has an empty key, which YAML reads as null; write the key as a quoted string with no tag.`],
     ['key inside aliased mapping', custom(written('model', '{a: *k}'), 'k: &k {3: c}'), `model 'm': ${KEY('3', 'a number', " in 'a'")}`],
     ['merged key beside quoted key', yaml11('{<<: *base, "1": b}', 'base: &base {1: a}'), `model 'm': ${KEY('1', 'a number')}`],
-    ['YAML 1.1 date key', yaml11('{2001-12-14: a}'), `model 'm': ${KEY('2001-12-14', 'a value other than a string')}`],
+    ['YAML 1.1 date key', yaml11('{2001-12-14: a}'), `model 'm': ${KEY('2001-12-14', 'a date')}`],
+    // spec.md's table says an unquoted 2024-01-01 is a date, so it is refused
+    // with no %YAML 1.1 directive too.
+    ['unquoted date key', written('metric', '{x: {2024-01-01: a}}', VANILLA),
+     `metric 'n': ${KEY('2024-01-01', 'a date', " in 'x'")}`],
+    ['!!timestamp key', written('model', '{!!timestamp 2024-01-01: a}'),
+     `model 'm': ${KEY('2024-01-01', 'a date')}`],
+    ['!!binary key', written('model', '{!!binary aGVsbG8=: a}'),
+     `model 'm': ${KEY('aGVsbG8=', 'binary data')}`],
     ['YAML 1.1 !!pairs nested non-string key', yaml11('{p: !!pairs [{a: {1: a, "1": b}}]}'), `model 'm': ${KEY('1', 'a number', " in 'p[0].a'")}`],
     ['YAML 1.1 !!str << merge key', yaml11('{!!str <<: *base, "1": b}', 'base: &base {1: a}'), `model 'm': ${KEY('1', 'a number')}`],
-    ['YAML 1.1 aliased merge key', yaml11('{*m : {x: {1: a, "1": b}}, x: {ok: 1}}', 'b: &b {ok: 1}, d: {&m << : *b}'), `model 'm': ${KEY('<<', 'a value other than a string')}`],
-    ['YAML 1.1 !!merge value', yaml11('{x: !!merge "<<"}'), `model 'm': ${DATA} holds a value of a kind JSON does not have at 'x', which JSON cannot hold; write it as a JSON value with no tag.`],
+    ['YAML 1.1 aliased merge key', yaml11('{*m : {x: {1: a, "1": b}}, x: {ok: 1}}', 'b: &b {ok: 1}, d: {&m << : *b}'), `model 'm': ${KEY('<<', 'a YAML 1.1 value with no JSON form')}`],
+    ...[['YAML 1.1 !!merge value', yaml11('{x: !!merge "<<"}')],
+        ['!!merge value with no %YAML 1.1 directive', written('model', '{x: !!merge "<<"}', VANILLA)]]
+        .map(([name, text]) => [name, text, `model 'm': ${DATA} holds a YAML 1.1 value with no JSON form at 'x'; write it as a plain value.`]),
     ['YAML 1.1 __proto__ beside !!merge in ai_context', yaml11('{__proto__: 1}', 'sym: !!merge "<<"'), `model 'm': ${DATA} has a '__proto__' key, which kcmd does not take; rename it.`],
     ['YAML 1.1 !!merge in a vanilla custom member', yaml11('{}', 'custom: {s: !!merge "<<", t: kept}'),
      `model 'm': ai_context member 'custom.s' ${NO_JSON}`],
@@ -226,14 +236,41 @@ describe('0.3.0 nonportable_extensions load and round-trip', () => {
     ['custom_extensions on entity named custom_extensions',
      model(GOOGLE, {entity: {custom_extensions: []}}),
      `entity 'custom_extensions': ${RENAME}`, ['orders', 'custom_extensions']],
+    // Each is refused with and without a %YAML 1.1 directive, with one message.
     ...[['a date', '{d: 2001-12-14}', 'd', 'quote it with no tag to keep it as text'],
+        ['a !!timestamp date', '{d: !!timestamp 2001-12-14}', 'd',
+         'quote it with no tag to keep it as text'],
         ['binary data', '{b: !!binary aGVsbG8=}', 'b', 'quote it with no tag to keep it as text'],
         ['an ordered mapping', '{o: !!omap [{a: 1}]}', 'o',
          'remove the tag to write it as a plain list'],
         ['a set', '{s: !!set {a: null}}', 's', 'remove the tag to write it as a plain mapping']]
-        .map(([kind, flow, at, fix]) => [`YAML 1.1 ${kind} value`, yaml11(flow),
-                                         `model 'm': ${DATA} holds ${kind} at '${at}', which ` +
-                                             `JSON cannot hold; ${fix}.`]),
+        .flatMap(([kind, flow, at, fix]) => [[`YAML 1.1 ${kind} value`, yaml11(flow)],
+                                             [`${kind} value with no %YAML 1.1 directive`,
+                                              written('model', flow, VANILLA)]]
+                     .map(([name, text]) => [
+                       name, text, `model 'm': ${DATA} holds ${kind.replace('a !!timestamp date', 'a date')} ` +
+                           `at '${at}', which JSON cannot hold; ${fix}.`])),
+    ['unquoted timestamp in a list on a field', written('field', '{a: [x, 2024-01-01T00:00:00Z]}'),
+     `field 'orders.id': ${DATA} holds a date at 'a[1]', which JSON cannot hold; quote it with no ` +
+         'tag to keep it as text.'],
+    ["the spec's rejected dates",
+     written('model', '\n      released: 2024-01-01\n      stamped: 2024-01-01T00:00:00Z', VANILLA)
+         .replace('vendor_name: DBT', 'vendor_name: DB_VENDOR'),
+     `model 'm': ${DATA} holds a date at 'released', which JSON cannot hold; quote it with no tag ` +
+         'to keep it as text.'],
+    ['aliased unquoted date', custom(written('model', '{a: *k}'), 'k: &k 2024-01-01'),
+     `model 'm': ${DATA} holds a date at 'a', which JSON cannot hold; quote it with no tag to keep ` +
+         'it as text.'],
+    // A vanilla GOOGLE block's own reading errors on a dataset say "dataset" (#722).
+    ['unknown key in a vanilla GOOGLE block on a dataset',
+     model(VANILLA, {entity: google({nope: 1})}),
+     "dataset 'orders': 'nope' is not a key a GOOGLE nonportable_extensions block takes on a " +
+         "dataset; it takes 'extends'."],
+    ['unquoted date in a vanilla GOOGLE block',
+     written('relationship', '{description: 2024-01-01}', VANILLA)
+         .replace('vendor_name: DBT', 'vendor_name: GOOGLE'),
+     `relationship 'to_customers': ${DATA} holds a date at 'description', which JSON cannot hold; ` +
+         'quote it with no tag to keep it as text.'],
     ['key in merged blocks', `%YAML 1.1\n---\n${
          custom(written('model', '{}'), 'base: &base {nonportable_extensions: ' +
                                         '[{vendor_name: DBT, data: {1: a, "1": b}}]}')
@@ -378,6 +415,20 @@ describe('0.3.0 nonportable_extensions load and round-trip', () => {
         expect(check(20000)).toBeLessThan(25 * check(2000) + 200);
       });
 
+  test('keeps dates written as strings and the spellings spec.md lets a loader read either way', () => {
+    const text = written('model', "{q: '2024-01-01', s: \"2024-01-01T00:00:00Z\", t: !!str 2024-01-01, " +
+                                      "u: ! 2024-01-01, v: 2024-01, w: 2024-01-01x, '2024-01-02': a, " +
+                                      'y: yes, n: NO, o: 010, e: 1e3}', VANILLA);
+    const [loaded] = loadModels(text).models;
+    expect(loaded.customExtensions).toEqual([{vendorName: 'DBT', data: {
+      q: '2024-01-01', s: '2024-01-01T00:00:00Z', t: '2024-01-01', u: '2024-01-01', v: '2024-01',
+      w: '2024-01-01x', '2024-01-02': 'a', y: 'yes', n: 'NO', o: 10, e: 1000,
+    }}]);
+    // kcmd writes each such string quoted, so its own file reads back.
+    const [file] = serializeModelFiles(loaded).files;
+    expect(loadModels(file.content).models[0]).toEqual(loaded);
+  });
+
   test('quoted numeric/boolean keys and YAML 1.1 merge shadowing load cleanly', () => {
     expect(loadModels(written('model', '{"1": a, "true": b}')).models[0].customExtensions)
         .toEqual([{vendorName: 'DBT', data: {1: 'a', true: 'b'}}]);
@@ -409,6 +460,10 @@ describe('0.3.0 nonportable_extensions load and round-trip', () => {
         'it as text.';
     expect(() => googleBlockProfiles(badProfile)).toThrow(expected);
     expect(loadError(badProfile)).toBe(expected);
+    // The same with no %YAML 1.1 directive.
+    const plain = badProfile.replace('%YAML 1.1\n---\n', '');
+    expect(() => googleBlockProfiles(plain)).toThrow(expected);
+    expect(loadError(plain)).toBe(expected);
     const bigNumber = yaml11('{a: 1}').replace(
         'data: {a: 1}\n',
         'data: {a: 1}\n  - {vendor_name: GOOGLE, data: {profiles: [{name: prod, x: 12345678901234567890}]}}\n');
@@ -561,6 +616,16 @@ describe('0.3.0 serialization, catalog emission, stored block reads, and import'
   ])('import reports %s', async (_, text, errors) => {
     expect((await importSemanticModelYaml(text, {strict: true, flavor: 'ossie'})).errors)
         .toEqual(errors);
+  });
+
+  test('import refuses an unquoted date in block data and writes no file', async () => {
+    const text = yaml.stringify(model(VANILLA, {model: {nonportable_extensions: [
+      {vendor_name: 'DBT', data: 'DATA'}]}})).replace('data: DATA', 'data: {d: 2024-01-01}');
+    const imported = await importSemanticModelYaml(text, {strict: true, flavor: 'ossie'});
+    expect([imported.errors, imported.files]).toEqual([[
+      `${LOAD_ERROR}model 'm': 'data' of entry 1 of 'nonportable_extensions' holds a date at 'd', ` +
+          'which JSON cannot hold; quote it with no tag to keep it as text.',
+    ], []]);
   });
 
   test.each([

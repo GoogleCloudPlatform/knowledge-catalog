@@ -71,6 +71,20 @@ scenarios('0.3.0 YAML 1.1 value with no JSON form', [{
   nothingWritten: true,
 }]);
 
+scenarios('0.3.0 date in block data', [{
+  name: 'an unquoted date with no %YAML 1.1 directive stops push before it writes',
+  noModel: true,
+  files: {
+    'commerce.yaml':
+        model({model: {nonportable_extensions: [{vendor_name: 'DBT', data: {d: 'DATE'}}]}})
+            .replace('DATE', '2024-01-01'),
+  },
+  code: 1,
+  errors: [LOAD("model 'commerce': 'data' of entry 1 of 'nonportable_extensions' holds a date at " +
+                "'d', which JSON cannot hold; quote it with no tag to keep it as text.")],
+  nothingWritten: true,
+}]);
+
 scenarios('0.3.0 messages naming nonportable_extensions', [
   ['deployments in vanilla', model({model: {deployments: []}}),
    LOAD(`model 'commerce': 'deployments' is not in the open format ('${VANILLA}'); list ` +

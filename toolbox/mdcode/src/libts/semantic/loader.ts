@@ -789,7 +789,7 @@ const nonportableExtensionsSchema =
           code: 'custom',
           path: [i, 'data'],
           message: `'data' of entry ${i + 1} of 'nonportable_extensions' is ` +
-              `${nonJsonKind(data)}; it takes a mapping`,
+              `${NON_JSON[nonJsonKindOf(data)].kind}; it takes a mapping`,
         });
       });
     });
@@ -843,24 +843,83 @@ function isPlainRecord(v: unknown): v is Record<string, unknown> {
       [Object.prototype, null].includes(Object.getPrototypeOf(v));
 }
 
-// What a message calls `value`, an object that is not a plain mapping or a
-// list, such as the date, binary data, ordered mapping or set a YAML 1.1
-// document reads. The final branch covers any kind a later yaml release adds.
-function nonJsonKind(value: unknown): string {
-  return value instanceof Date  ? 'a date' :
-      ArrayBuffer.isView(value) ? 'binary data' :
-      value instanceof Map      ? 'an ordered mapping' :
-      value instanceof Set      ? 'a set' :
-                                  'a value of a kind JSON does not have';
+// A kind of value YAML 1.1 reads that JSON does not have: a date or a
+// timestamp, binary data, an ordered mapping, a set, or another value with no
+// JSON form, such as the Symbol of a `!!merge` tag.
+type NonJsonKind = 'date'|'binary'|'omap'|'set'|'other';
+
+// What a message calls a value of each NonJsonKind, and how to rewrite it so
+// JSON can hold it. 'other' uses the words of symbolValueProblem.
+const NON_JSON: Record<NonJsonKind, {kind: string; fix: string}> = {
+  date: {kind: 'a date', fix: 'quote it with no tag to keep it as text'},
+  binary: {kind: 'binary data', fix: 'quote it with no tag to keep it as text'},
+  omap: {
+    kind: 'an ordered mapping',
+    fix: 'remove the tag to write it as a plain list',
+  },
+  set: {kind: 'a set', fix: 'remove the tag to write it as a plain mapping'},
+  other: {
+    kind: 'a YAML 1.1 value with no JSON form',
+    fix: 'write it as a plain value',
+  },
+};
+
+// The NonJsonKind of `value`, a value YAML 1.1 reads that is not a JSON
+// value, such as a date, binary data, an ordered mapping, a set or a Symbol.
+// 'other' also covers any kind a later yaml release adds.
+function nonJsonKindOf(value: unknown): NonJsonKind {
+  return value instanceof Date  ? 'date' :
+      ArrayBuffer.isView(value) ? 'binary' :
+      value instanceof Map      ? 'omap' :
+      value instanceof Set      ? 'set' :
+                                  'other';
 }
 
-// How to rewrite a non-JSON YAML 1.1 value so JSON can hold it.
-function nonJsonFix(value: unknown): string {
-  return value instanceof Date || ArrayBuffer.isView(value) ?
-      'quote it with no tag to keep it as text' :
-      value instanceof Map ? 'remove the tag to write it as a plain list' :
-      value instanceof Set ? 'remove the tag to write it as a plain mapping' :
-                             'write it as a JSON value with no tag';
+// The YAML 1.1 timestamp type of the yaml package, which a document with a
+// %YAML 1.1 directive reads with. Its pattern matches each plain scalar YAML
+// 1.1 reads as a date or a timestamp, such as 2024-01-01 and
+// 2024-01-01T00:00:00Z (yaml.org/type/timestamp.html).
+const YAML11_TIMESTAMP = new yaml.Schema({schema: 'yaml-1.1'}).tags.find(
+    t => t.tag === 'tag:yaml.org,2002:timestamp') as yaml.ScalarTag;
+
+// The NonJsonKind each YAML 1.1 tag gives its node.
+const YAML11_TAG_KINDS: Readonly<Record<string, NonJsonKind>> = {
+  'tag:yaml.org,2002:timestamp': 'date',
+  'tag:yaml.org,2002:binary': 'binary',
+  'tag:yaml.org,2002:omap': 'omap',
+  'tag:yaml.org,2002:set': 'set',
+  'tag:yaml.org,2002:merge': 'other',
+};
+
+// The NonJsonKind YAML 1.1 reads `node`, a node of `document`, as, whichever
+// YAML version the document declares. A plain scalar with no tag that YAML
+// 1.1 reads as a date or a timestamp is a date, as spec.md's table of what a
+// loader may produce says of 2024-01-01. A node tagged !!timestamp, !!binary,
+// !!omap, !!set or !!merge is of the kind its tag names. A document with no
+// %YAML 1.1 directive reads each of these as a string, a list or a mapping.
+// Undefined for any other node.
+function yaml11Kind(document: yaml.Document, node: unknown):
+    NonJsonKind|undefined {
+  const n = resolved(document, node);
+  if (!yaml.isNode(n)) return undefined;
+  if (n.tag) return YAML11_TAG_KINDS[n.tag];
+  return yaml.isScalar(n) && n.type === yaml.Scalar.PLAIN &&
+          typeof n.value === 'string' && YAML11_TIMESTAMP.test!.test(n.value) ?
+      'date' :
+      undefined;
+}
+
+// What extensionDataProblems says of a value of `kind` at `at`, a path as
+// dataPathText writes it, and how to fix it.
+function nonJsonProblem(
+    kind: NonJsonKind, at: string): {problem: string; fix: string} {
+  const {kind: words, fix} = NON_JSON[kind];
+  const where = at ? ` at '${at}'` : '';
+  return {
+    problem: kind === 'other' ? `holds ${words}${where}` :
+                                `holds ${words}${where}, which JSON cannot hold`,
+    fix,
+  };
 }
 
 // The data of an extension block as written in a YAML document: its node in
@@ -961,12 +1020,14 @@ function unstoredNumber(
 // (`problem`), and how to fix it (`fix`). A value must be a string, a finite
 // number, true, false, null, a list or a plain mapping. kcmd refuses
 // non-finite numbers (such as YAML `.inf` and `.nan`), `__proto__` keys at
-// any depth, and non-JSON YAML 1.1 kinds (see nonJsonKind). With `written`,
-// the data as written, it also refuses a number whose written value is not
-// the value of the double kcmd stores (see unstoredNumber), such as
-// 12345678901234567890 or 0.1000000000000000055511151231257827. Data with no
-// text keeps each double as it is. nonStringBlockKey refuses a key that is not
-// a string.
+// any depth, and non-JSON YAML 1.1 kinds (see NonJsonKind). With `written`,
+// the data as written, it also refuses a value YAML 1.1 reads as a non-JSON
+// kind when the document's own read gave a JSON value, such as an unquoted
+// 2024-01-01 with no %YAML 1.1 directive (see yaml11Kind), and a number whose
+// written value is not the value of the double kcmd stores (see
+// unstoredNumber), such as 12345678901234567890 or
+// 0.1000000000000000055511151231257827. Data with no text keeps each double
+// as it is. nonStringBlockKey refuses a key that is not a string.
 export function extensionDataProblems(
     data: Record<string, unknown>, written?: WrittenData):
     Array<{problem: string; fix: string}> {
@@ -974,6 +1035,11 @@ export function extensionDataProblems(
   // `node` is the node `value` is read from in `written`, when known.
   const walk = (value: unknown, path: PropertyKey[], node: unknown) => {
     const at = dataPathText(path);
+    const kind = written && yaml11Kind(written.document, node);
+    if (kind) {
+      problems.push(nonJsonProblem(kind, at));
+      return;
+    }
     if (value === null || typeof value === 'string' ||
         typeof value === 'boolean') {
       return;
@@ -1013,11 +1079,7 @@ export function extensionDataProblems(
         walk(v, [...path, k], nodes?.get(k));
       }
     } else {
-      problems.push({
-        problem: `holds ${nonJsonKind(value)}${at ? ` at '${at}'` : ''}, ` +
-            `which JSON cannot hold`,
-        fix: nonJsonFix(value),
-      });
+      problems.push(nonJsonProblem(nonJsonKindOf(value), at));
     }
   };
   walk(data, [], written?.node);
@@ -2814,9 +2876,10 @@ function noteWrittenData(
 // its object. Undefined when there is none. YAML reads a key such as `1`,
 // `true` or `null` as a number, a boolean or null, and the document's value
 // turns it into a string, so two keys can become one and a value is lost.
-// Ossie's validator refuses such a key. Each mapping's pairs are read as YAML
-// 1.1 builds its value (see mappingPairs). `word` is what the message calls
-// an entity.
+// spec.md says the keys under `data` are strings. A key YAML 1.1 reads as a
+// date or binary data is not one either, whichever YAML version the document
+// declares (see yaml11Kind). Each mapping's pairs are read as YAML 1.1 builds
+// its value (see mappingPairs). `word` is what the message calls an entity.
 function nonStringBlockKey(
     document: yaml.Document, text: string, word: string): string|undefined {
   // Explicit `?` block-mapping keys in yaml v2 can report a range that starts
@@ -2840,7 +2903,10 @@ function nonStringBlockKey(
   const problem = (data: unknown): string|undefined => {
     if (data === undefined) return undefined;
     for (const {key, path} of documentPairs(document, data)) {
-      if (yaml.isScalar(key) && typeof key.value === 'string') continue;
+      // YAML 1.1 reads a string key such as 2024-01-01 as a date.
+      const kind = yaml11Kind(document, key);
+      const string = yaml.isScalar(key) && typeof key.value === 'string';
+      if (string && kind !== 'date' && kind !== 'binary') continue;
       const at = dataPathText(path);
       const span = nodeSpan(key);
       // A key written over lines reads on one line.
@@ -2853,7 +2919,7 @@ function nonStringBlockKey(
           value === null              ? 'null' :
           typeof value === 'number'   ? 'a number' :
           typeof value === 'boolean'  ? 'a boolean' :
-                                        'a value other than a string';
+          NON_JSON[string && kind ? kind : nonJsonKindOf(value)].kind;
       return `has ${written ? `the key ${written}` : 'an empty key'}${
           at ? ` in '${at}'` : ''}, which YAML reads as ${read}; write the ` +
           `key as a quoted string with no tag`;
