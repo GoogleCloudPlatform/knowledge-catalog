@@ -1257,7 +1257,7 @@ describe('CatalogSync OKF query context round-trip (template, facet, value-searc
         '      sourceDialect: POSTGRESQL',
         '      userManaged: true',
         '      parameters:',
-        '        - name: country',
+        '        - name: "$1"',
         '          type: STRING',
         '          dataType: VARCHAR',
         '          sampleValues: [Germany]',
@@ -1285,7 +1285,7 @@ describe('CatalogSync OKF query context round-trip (template, facet, value-searc
         '      sourceDialect: POSTGRESQL',
         '      userManaged: true',
         '      parameters:',
-        '        - name: status',
+        '        - name: "$1"',
         '          type: STRING',
         '          dataType: VARCHAR',
         '          sampleValues: [shipped]',
@@ -1395,7 +1395,7 @@ describe('CatalogSync OKF query context round-trip (template, facet, value-searc
       qt?.aspects?.['dataplex-types.global.query-template']?.data?.['parameters'],
     ).toEqual([
       {
-        name: 'country',
+        name: '$1',
         type: 'STRING',
         dataType: 'VARCHAR',
         sampleValues: ['Germany'],
@@ -1410,7 +1410,7 @@ describe('CatalogSync OKF query context round-trip (template, facet, value-searc
       qf?.aspects?.['dataplex-types.global.query-facet']?.data?.['parameters'],
     ).toEqual([
       {
-        name: 'status',
+        name: '$1',
         type: 'STRING',
         dataType: 'VARCHAR',
         sampleValues: ['shipped'],

@@ -56,8 +56,8 @@ describe('validateQueryContextEntries', () => {
           '//cloudsql.googleapis.com/projects/p/locations/us-central1/instances/i/databases/d/schemas/public/tables/orders',
         ],
         parameters: [
-          {name: 'country', type: 'STRING', dataType: 'VARCHAR', sampleValues: ['Germany']},
-          {name: 'status', type: 'STRING', sampleValues: ['shipped']},
+          {name: '$1', type: 'STRING', dataType: 'VARCHAR', sampleValues: ['Germany']},
+          {name: '2', type: 'STRING', sampleValues: ['shipped']},
         ],
       }),
       qt('bq-tpl', {
@@ -67,7 +67,7 @@ describe('validateQueryContextEntries', () => {
         sourceType: 'BIGQUERY',
         sources: ['//bigquery.googleapis.com/projects/p/datasets/d/tables/orders'],
         parameters: [
-          {name: 'countries', type: 'STRING', dataType: 'ARRAY<STRING>', sampleValues: ['["US", "CA"]']},
+          {name: '@Countries', type: 'STRING', dataType: 'ARRAY<STRING>', sampleValues: ['["US", "CA"]']},
           {name: 'min_amt', type: 'NUMBER', dataType: 'INT64', sampleValues: ['100']},
         ],
       }),
@@ -88,7 +88,7 @@ describe('validateQueryContextEntries', () => {
         intent: 'Find orders from $1',
         sourceType: 'FIRESTORE',
         sources: ['//firestore.googleapis.com/projects/p/databases/(default)/collectionGroups/orders'],
-        parameters: [{name: 'country', type: 'STRING', sampleValues: ['Germany']}],
+        parameters: [{name: '$1', type: 'STRING', sampleValues: ['Germany']}],
       }),
       qf('pg-facet', {
         querySnippet: "orders.meta ?| array['vip'] AND orders.status = $1",
@@ -98,7 +98,7 @@ describe('validateQueryContextEntries', () => {
         sources: [
           '//alloydb.googleapis.com/projects/p/locations/us-central1/clusters/c/databases/d/schemas/public/tables/orders',
         ],
-        parameters: [{name: 'status', type: 'STRING', sampleValues: ['shipped']}],
+        parameters: [{name: '$1', type: 'STRING', sampleValues: ['shipped']}],
       }),
       vs('pg-vs', {
         query: "SELECT DISTINCT country FROM customers WHERE country ILIKE '%' || $value || '%'",
@@ -277,5 +277,74 @@ describe('validateQueryContextEntries', () => {
     ]);
     expect(issues.some((i) => i.entryId.endsWith('/t2') && i.message.includes('duplicate query-template'))).toBe(true);
     expect(issues.some((i) => i.entryId.endsWith('/v2') && i.message.includes('duplicate value-search'))).toBe(true);
+  });
+
+  test('normalizes @param names case-insensitively and enforces $N parameter name parity and uniqueness (QueryData sqlbind parity)', () => {
+    // 1. Named @param: accepts both "@city" and "city" (and case-insensitive "@Created_Date"), rejects duplicates ["city", "@city"].
+    const namedOk = validateQueryContextEntries([
+      qt('named-at', {
+        query: 'SELECT * FROM orders WHERE city = @city AND created_date >= @created_date',
+        nlQuery: 'Orders in Paris since Jan 2025',
+        intent: 'Orders in @city since @created_date',
+        sourceType: 'BIGQUERY',
+        parameters: [
+          {name: '@city', type: 'STRING', sampleValues: ['Paris']},
+          {name: 'Created_Date', type: 'DATETIME', sampleValues: ['2025-01-01']},
+        ],
+      }),
+    ]);
+    expect(namedOk).toEqual([]);
+
+    const namedDup = validateQueryContextEntries([
+      qt('named-dup', {
+        query: 'SELECT * FROM orders WHERE city = @city AND region = @region',
+        nlQuery: 'Orders in Paris EMEA',
+        intent: 'Orders in @city @region',
+        sourceType: 'BIGQUERY',
+        parameters: [
+          {name: 'city', type: 'STRING', sampleValues: ['Paris']},
+          {name: '@city', type: 'STRING', sampleValues: ['Lyon']},
+        ],
+      }),
+    ]);
+    expect(namedDup.some((i) => i.message.includes('duplicate parameter name'))).toBe(true);
+    expect(namedDup.some((i) => i.message.includes('do not match declared parameter names'))).toBe(true);
+
+    // 2. Numbered $N: accepts "$1" and "1", rejects non-numeric "country", rejects duplicate ["$1", "1"], rejects wrong number "$2".
+    const numBadName = validateQueryContextEntries([
+      qt('num-bad-name', {
+        query: 'SELECT COUNT(*) FROM orders WHERE country = $1',
+        nlQuery: 'Orders from Germany',
+        intent: 'Orders from $1',
+        sourceType: 'ALLOYDB',
+        parameters: [{name: 'country', type: 'STRING', sampleValues: ['Germany']}],
+      }),
+    ]);
+    expect(numBadName.some((i) => i.message.includes('must match a numbered placeholder'))).toBe(true);
+
+    const numDup = validateQueryContextEntries([
+      qt('num-dup', {
+        query: 'SELECT COUNT(*) FROM orders WHERE country = $1 AND status = $2',
+        nlQuery: 'Shipped orders from Germany',
+        intent: 'Orders from $1 with status $2',
+        sourceType: 'ALLOYDB',
+        parameters: [
+          {name: '$1', type: 'STRING', sampleValues: ['Germany']},
+          {name: '1', type: 'STRING', sampleValues: ['shipped']},
+        ],
+      }),
+    ]);
+    expect(numDup.some((i) => i.message.includes('duplicate numbered parameter name'))).toBe(true);
+    expect(numDup.some((i) => i.message.includes('numbered placeholders ($1, $2) do not match'))).toBe(true);
+
+    const numWrongIdx = validateQueryContextEntries([
+      qf('num-wrong-idx', {
+        querySnippet: 'orders.status = $1',
+        intent: 'Orders with status $1',
+        sourceType: 'ALLOYDB',
+        parameters: [{name: '$2', type: 'STRING', sampleValues: ['shipped']}],
+      }),
+    ]);
+    expect(numWrongIdx.some((i) => i.message.includes('numbered placeholders ($1) do not match declared parameter names ($2)'))).toBe(true);
   });
 });

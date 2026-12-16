@@ -553,6 +553,10 @@ function validateParametersAndPlaceholders(
   }
 
   // Cross-field SQL <-> intent parity (Crema L447-496 + b/595062819 Layer 3)
+  const sqlNamedLower = new Set([...sqlPh.named].map((n) => n.toLowerCase()));
+  const intentNamedLower = new Set(
+    [...intentPh.named].map((n) => n.toLowerCase()),
+  );
   let parityOk = true;
   if (sqlPh.numbered.size > 0) {
     parityOk =
@@ -561,7 +565,7 @@ function validateParametersAndPlaceholders(
       intentPh.qmarks === 0;
   } else if (sqlPh.named.size > 0) {
     parityOk =
-      setsEqual(sqlPh.named, intentPh.named) &&
+      setsEqual(sqlNamedLower, intentNamedLower) &&
       intentPh.numbered.size === 0 &&
       intentPh.qmarks === 0;
   } else if (sqlPh.qmarks > 0) {
@@ -628,13 +632,19 @@ function validateParametersAndPlaceholders(
     });
   }
 
-  const declaredNames = new Set<string>();
+  const isSingleNamed = usedStyles.length === 1 && sqlPh.named.size > 0;
+  const isSingleNumbered = usedStyles.length === 1 && sqlPh.numbered.size > 0;
+  const declaredNamed = new Set<string>();
+  const declaredNumbers = new Set<number>();
+  let missingNameCount = 0;
+  let invalidNumberedNameCount = 0;
   params.forEach((rawParam, idx) => {
     const p =
       rawParam && typeof rawParam === 'object' && !Array.isArray(rawParam)
         ? (rawParam as Record<string, unknown>)
         : undefined;
     if (!p) {
+      missingNameCount++;
       issues.push({
         entryId,
         kind,
@@ -645,14 +655,48 @@ function validateParametersAndPlaceholders(
     }
     const name = nonBlank(p['name']);
     if (!name) {
+      missingNameCount++;
       issues.push({
         entryId,
         kind,
         field: `parameters[${idx}].name`,
         message: 'parameter name is required',
       });
-    } else {
-      declaredNames.add(name);
+    } else if (isSingleNamed) {
+      const normalized = name.trim().replace(/^@/, '').toLowerCase();
+      if (declaredNamed.has(normalized)) {
+        issues.push({
+          entryId,
+          kind,
+          field: `parameters[${idx}].name`,
+          message: `duplicate parameter name '${name}' (normalizes to '${normalized}')`,
+        });
+      } else {
+        declaredNamed.add(normalized);
+      }
+    } else if (isSingleNumbered) {
+      const rawNum = name.trim().replace(/^\$/, '');
+      if (!/^[1-9]\d*$/.test(rawNum)) {
+        invalidNumberedNameCount++;
+        issues.push({
+          entryId,
+          kind,
+          field: `parameters[${idx}].name`,
+          message: `parameter name '${name}' must match a numbered placeholder (e.g. '$1' or '1') for $N placeholders`,
+        });
+      } else {
+        const num = Number(rawNum);
+        if (declaredNumbers.has(num)) {
+          issues.push({
+            entryId,
+            kind,
+            field: `parameters[${idx}].name`,
+            message: `duplicate numbered parameter name '${name}' (matches $${num})`,
+          });
+        } else {
+          declaredNumbers.add(num);
+        }
+      }
     }
     const pType = nonBlank(p['type']);
     if (!pType || !VALID_QUERY_TEMPLATE_PARAM_TYPES.has(pType)) {
@@ -698,13 +742,27 @@ function validateParametersAndPlaceholders(
     }
   });
 
-  if (sqlPh.named.size > 0 && declaredNames.size === params.length) {
-    if (!setsEqual(sqlPh.named, declaredNames)) {
+  if (isSingleNamed && missingNameCount === 0) {
+    if (!setsEqual(sqlNamedLower, declaredNamed)) {
       issues.push({
         entryId,
         kind,
         field: 'parameters',
-        message: `named placeholders (${[...sqlPh.named].sort().join(', ')}) do not match declared parameter names (${[...declaredNames].sort().join(', ')})`,
+        message: `named placeholders (${[...sqlNamedLower].sort().join(', ')}) do not match declared parameter names (${[...declaredNamed].sort().join(', ')})`,
+      });
+    }
+  }
+  if (
+    isSingleNumbered &&
+    missingNameCount === 0 &&
+    invalidNumberedNameCount === 0
+  ) {
+    if (!setsEqual(sqlPh.numbered, declaredNumbers)) {
+      issues.push({
+        entryId,
+        kind,
+        field: 'parameters',
+        message: `numbered placeholders (${[...sqlPh.numbered].sort((a, b) => a - b).map((n) => `$${n}`).join(', ')}) do not match declared parameter names (${[...declaredNumbers].sort((a, b) => a - b).map((n) => `$${n}`).join(', ')})`,
       });
     }
   }
