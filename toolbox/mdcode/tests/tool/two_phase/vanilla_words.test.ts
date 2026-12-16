@@ -412,6 +412,35 @@ const CASES: Case[] = [
     differs: [PROFILE_FILE],
   },
   {
+    name: "a profile's key shapes",
+    model: {
+      datasets: [
+        {...CUSTOMER, unique_keys: [['c_name'], ['c_tier']]},
+        PURCHASE,
+      ],
+      google: {profiles: [
+        profile('wide_pk',
+                {...PROD('customer'), primary_key: ['c_id', 'c_name'],
+                 unique_keys: [['c_name'], ['c_tier']], fields: CUSTOMER.fields},
+                {...PROD('purchase'), fields: PURCHASE.fields}),
+        profile('short_uk',
+                {...PROD('customer'), unique_keys: [['c_name']], fields: CUSTOMER.fields},
+                {...PROD('purchase'), fields: PURCHASE.fields}),
+        profile('wide_uk',
+                {...PROD('customer'), unique_keys: [['c_name', 'c_tier'], ['c_tier']],
+                 fields: CUSTOMER.fields},
+                {...PROD('purchase'), fields: PURCHASE.fields}),
+      ]},
+    },
+    fired: [
+      "entity 'customer' primary_key states 2 columns where the model file states 1",
+      "entity 'customer' states 1 unique key where the model file states 2",
+      "entity 'customer' unique_keys entry 1 states 2 columns where the model file states 1",
+    ],
+    commands: ['push'],
+    differs: [PROFILE_FILE],
+  },
+  {
     // kcmd has no engine for a third-party table, so skills-generate refuses
     // profile sf, which binds purchase to one.
     name: 'a profile that binds a third-party table',

@@ -1513,22 +1513,185 @@ describe('profile completeness: sources, keys, relationships and inheritance', (
     expect(() => validateProfileCompleteness(m, base())).not.toThrow();
   });
 
-  test('where the model file states keys, a profile states its own, of any shape', () => {
-    const m = irModel();
-    m.entities[0].uniqueKeys = [['email']];
-    const customer = (keys: Partial<ProfileEntityBinding>) =>
-        validateProfileCompleteness(m, base({
-          entities: [{...base().entities[0], ...keys}, base().entities[1]],
-        }));
-    expect(customer({primaryKey: ['a', 'b'], uniqueKeys: [['c', 'd'], ['e']]}))
-        .toEqual([]);
-    expect(customer({})).toEqual([noKeys('unique_keys')]);
-    expect(customer({primaryKey: [], uniqueKeys: []}))
-        .toEqual([noKeys('primary_key or unique_keys')]);
-    expect(customer({uniqueKeys: [[]]})).toEqual([noKeys('unique_keys')]);
-    // An empty unique key counts as none.
-    m.entities[0].uniqueKeys = [[]];
-    expect(customer({})).toEqual([]);
+  describe('where the model file states keys, a profile states its own of the same shape', () => {
+    const keep = "a profile's keys keep the model file's key shape";
+    const validateCustomerKeys = (
+        profileKeys: Partial<ProfileEntityBinding>,
+        modelKeys: {
+          keys?: string[];
+          uniqueKeys?: string[][];
+          version?: SemanticModel['version'];
+        } = {}) => {
+      const m = irModel();
+      if (modelKeys.version !== undefined) m.version = modelKeys.version;
+      if (modelKeys.keys !== undefined) m.entities[0].keys = modelKeys.keys;
+      m.entities[0].uniqueKeys = modelKeys.uniqueKeys ?? [['email'], ['phone']];
+      return validateProfileCompleteness(m, base({
+        entities: [{...base().entities[0], ...profileKeys}, base().entities[1]],
+      }));
+    };
+
+    test('passes when the profile keeps the same key shape with renamed columns', () => {
+      const errors = validateCustomerKeys(
+          {primaryKey: ['p_key'], uniqueKeys: [['p_email'], ['p_phone']]});
+
+      expect(errors).toEqual([]);
+    });
+
+    test.each<[string, Partial<ProfileEntityBinding>, string]>([
+      ['omitted unique_keys', {}, 'unique_keys'],
+      ['empty primary_key and unique_keys', {primaryKey: [], uniqueKeys: []},
+       'primary_key or unique_keys'],
+      ['empty inner unique_keys entry', {uniqueKeys: [[]]}, 'unique_keys'],
+    ])('reports missing keys without duplicating a shape error for %s',
+       (_case, profileKeys, missing) => {
+      const errors = validateCustomerKeys(profileKeys);
+
+      expect(errors).toEqual([noKeys(missing)]);
+    });
+
+    test('reports primary_key with too many columns', () => {
+      const errors = validateCustomerKeys({
+        primaryKey: ['p_key', 'p_email'],
+        uniqueKeys: [['p_email'], ['p_phone']],
+      });
+
+      expect(errors).toEqual([
+        `profile 'prod': entity 'Customer' primary_key states 2 columns where ` +
+        `the model file states 1; ${keep}, so state 1`,
+      ]);
+    });
+
+    test('reports too few unique keys, including trailing empty inner entries', () => {
+      const expected = [
+        `profile 'prod': entity 'Customer' states 1 unique key where the ` +
+        `model file states 2; ${keep}, so state 2`,
+      ];
+
+      expect(validateCustomerKeys({uniqueKeys: [['p_email']]})).toEqual(expected);
+      expect(validateCustomerKeys({uniqueKeys: [['p_email'], []]})).toEqual(expected);
+    });
+
+    test('reports too many unique keys', () => {
+      const errors = validateCustomerKeys(
+          {uniqueKeys: [['p_email'], ['p_phone'], ['p_key']]});
+
+      expect(errors).toEqual([
+        `profile 'prod': entity 'Customer' states 3 unique keys where the ` +
+        `model file states 2; ${keep}, so state 2`,
+      ]);
+    });
+
+    test('reports wrong column counts inside individual unique keys', () => {
+      const singleMismatch = validateCustomerKeys(
+          {uniqueKeys: [['p_email', 'p_phone'], ['p_phone']]});
+      const bothMismatch = validateCustomerKeys(
+          {uniqueKeys: [['p_email', 'p_phone'], ['p_phone', 'p_key']]});
+
+      expect(singleMismatch).toEqual([
+        `profile 'prod': entity 'Customer' unique_keys entry 1 states 2 columns ` +
+        `where the model file states 1; ${keep}, so state 1`,
+      ]);
+      expect(bothMismatch).toEqual([
+        `profile 'prod': entity 'Customer' unique_keys entry 1 states 2 columns ` +
+        `where the model file states 1; ${keep}, so state 1`,
+        `profile 'prod': entity 'Customer' unique_keys entry 2 states 2 columns ` +
+        `where the model file states 1; ${keep}, so state 1`,
+      ]);
+    });
+
+    test('reports the authored index when an empty unique key precedes a mismatch', () => {
+      const errors = validateCustomerKeys(
+          {uniqueKeys: [[], ['p_email', 'p_phone']]},
+          {uniqueKeys: [['email']]});
+
+      expect(errors).toEqual([
+        `profile 'prod': entity 'Customer' unique_keys entry 2 states 2 columns ` +
+        `where the model file states 1; ${keep}, so state 1`,
+      ]);
+    });
+
+    test('reports combined missing primary_key and key-shape mismatches', () => {
+      const missingPk =
+          validateCustomerKeys({primaryKey: [], uniqueKeys: [['p_email']]});
+      const bothShapeMismatch = validateCustomerKeys(
+          {primaryKey: ['p_key', 'p_email'], uniqueKeys: [['p_email']]});
+
+      expect(missingPk).toEqual([
+        noKeys('primary_key'),
+        `profile 'prod': entity 'Customer' states 1 unique key where the ` +
+        `model file states 2; ${keep}, so state 2`,
+      ]);
+      expect(bothShapeMismatch).toEqual([
+        `profile 'prod': entity 'Customer' primary_key states 2 columns where ` +
+        `the model file states 1; ${keep}, so state 1`,
+        `profile 'prod': entity 'Customer' states 1 unique key where the ` +
+        `model file states 2; ${keep}, so state 2`,
+      ]);
+    });
+
+    test('validates heterogeneous multi-column keys positionally and uses singular "1 column"', () => {
+      const modelKeys = {
+        keys: ['c_tenant', 'c_key'],
+        uniqueKeys: [['c_email', 'c_region'], ['c_phone']],
+      };
+
+      const matching = validateCustomerKeys(
+          {
+            primaryKey: ['p_tenant', 'p_key'],
+            uniqueKeys: [['p_email', 'p_region'], ['p_phone']],
+          },
+          modelKeys);
+      const reordered = validateCustomerKeys(
+          {
+            primaryKey: ['p_tenant', 'p_key'],
+            uniqueKeys: [['p_phone'], ['p_email', 'p_region']],
+          },
+          modelKeys);
+      const shrunk = validateCustomerKeys(
+          {primaryKey: ['p_key'], uniqueKeys: [['p_email'], ['p_phone']]},
+          modelKeys);
+
+      expect(matching).toEqual([]);
+      expect(reordered).toEqual([
+        `profile 'prod': entity 'Customer' unique_keys entry 1 states 1 column ` +
+        `where the model file states 2; ${keep}, so state 2`,
+        `profile 'prod': entity 'Customer' unique_keys entry 2 states 2 columns ` +
+        `where the model file states 1; ${keep}, so state 1`,
+      ]);
+      expect(shrunk).toEqual([
+        `profile 'prod': entity 'Customer' primary_key states 1 column where ` +
+        `the model file states 2; ${keep}, so state 2`,
+        `profile 'prod': entity 'Customer' unique_keys entry 1 states 1 column ` +
+        `where the model file states 2; ${keep}, so state 2`,
+      ]);
+    });
+
+    test('treats an empty model unique key as none', () => {
+      const errors = validateCustomerKeys({}, {uniqueKeys: [[]]});
+
+      expect(errors).toEqual([]);
+    });
+
+    test('allows any profile key shape when the model file states no keys', () => {
+      const errors = validateCustomerKeys(
+          {primaryKey: ['p_a', 'p_b'], uniqueKeys: [['p_email', 'p_region']]},
+          {keys: [], uniqueKeys: []});
+
+      expect(errors).toEqual([]);
+    });
+
+    test.each<SemanticModel['version']>([
+      '0.3.0.dev0/google',
+      '0.3.0.dev0',
+    ])('skips key-shape checks for %s models', version => {
+      expect(validateCustomerKeys(
+          {primaryKey: ['p_key', 'p_email'], uniqueKeys: [['p_email']]},
+          {version})).toEqual([]);
+      expect(validateCustomerKeys(
+          {uniqueKeys: [['p_email', 'p_phone'], ['p_phone']]},
+          {version})).toEqual([]);
+    });
   });
 
   test('association relationships are not checked for join columns', () => {
