@@ -503,7 +503,7 @@ describe('leaves, descriptions, constraints, profiles, deployments, Spanner, and
           'a deployment needs every field its metrics read bound.',
     ]);
     const alloyNamed = loadProfileFile(
-        `name: ad_p\nentities:\n  - name: orders\n    source: ${ALLOY_TABLE('orders')}\n    primary_key: [o_id]\n` +
+        `name: ad_p\nentities:\n  - name: orders\n    source: ${ALLOY_TABLE('orders')}\n    primary_key: [id]\n` +
         `    fields:\n      - name: id\n        expression: {nonportable_dialects: [{dialect: ALLOYDB, expression: o_id}]}\n` +
         `      - name: amount\n        expression: {nonportable_dialects: [{dialect: ALLOYDB, expression: o_amt}]}\n`, 'ad_p');
     const wantAlloy = [

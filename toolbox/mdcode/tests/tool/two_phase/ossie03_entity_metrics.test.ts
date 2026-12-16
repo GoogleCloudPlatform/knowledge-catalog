@@ -89,7 +89,7 @@ describe('0.3.0 entity-scoped metrics CLI wiring', () => {
     const profRes = await runProfiles({
       'commerce.yaml': YAML.stringify({
         version: GOOGLE, name: 'commerce',
-        entities: [{name: 'orders', fields: [{name: 'id'}, {name: 'amount'}],
+        entities: [{name: 'orders', primary_key: ['id'], fields: [{name: 'id'}, {name: 'amount'}],
           metrics: [{name: 'src_rev', expression: {sql: 'AGG(source.total_rev)'}}]}],
       }),
       'commerce.profile.bq_un.yaml': YAML.stringify({name: 'bq_un', entities: [profileEntity(bqTable('orders'), BQ)]}),
