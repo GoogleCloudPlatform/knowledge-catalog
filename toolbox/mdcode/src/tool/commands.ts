@@ -90,6 +90,9 @@ export interface PushOptions {
   // `--dry-run`, the README's name for the same thing, as `pull` names it.
   // push() folds it into validateOnly before anything reads either.
   dryRun?: boolean;
+  // `--no-certify`, which cac gives as false; skips automatically attaching
+  // certification (CERTIFIED) to pushed query-context entries.
+  certify?: boolean;
   // Delete Knowledge Catalog models already in the entry group that this push
   // does not include (a removed or renamed model). Without it, an unrecognized
   // model in the group fails the push. Semantic-model KC push only.
@@ -976,6 +979,7 @@ export async function push(options: PushOptions): Promise<number> {
     const result = await sync.push({
       force: options.force,
       validateOnly: options.validateOnly,
+      ...(options.certify === false ? {certify: false} : {}),
       ...(propagationTimeoutMs !== undefined ? {propagationTimeoutMs} : {}),
     });
     if (!result.success) {
@@ -1034,6 +1038,7 @@ export async function push(options: PushOptions): Promise<number> {
         const result = await sync.push({
           force: options.force,
           validateOnly: options.validateOnly,
+          ...(options.certify === false ? {certify: false} : {}),
           ...(propagationTimeoutMs !== undefined ? {propagationTimeoutMs} : {}),
         });
         if (!result.success) {
@@ -1069,7 +1074,10 @@ export async function push(options: PushOptions): Promise<number> {
       if (splitWorkspace) {
         const checked =
             await new kcmd.CatalogSync(new dataplex.CatalogClient(ctx), snapshot)
-                .checkPush({validateOnly: options.validateOnly});
+                .checkPush({
+                  validateOnly: options.validateOnly,
+                  ...(options.certify === false ? {certify: false} : {}),
+                });
         if (!checked.success) {
           if (checked.details) console.error(`Error: ${checked.details}`);
           return 1;

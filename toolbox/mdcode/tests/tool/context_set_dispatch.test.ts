@@ -618,6 +618,52 @@ A customer with at least one order in the past 90 days.
             `Warning: could not update context set overview on '${GROUP}/entries/cs_entry'`);
         expect(warnings.join('\n')).toContain('404 (Entry not found)');
       });
+
+  test(
+      'push forwards --no-certify (certify: false) to both OKF and context-set sync pushes',
+      async () => {
+        writeContextSetManifest();
+        const egDir = path.join(dir, 'catalog', 'EntryGroups', 'cs');
+        fs.mkdirSync(egDir, {recursive: true});
+        fs.writeFileSync(path.join(egDir, 'commerce.yaml'), MODEL_YAML);
+        fs.mkdirSync(path.join(dir, 'bundle'), {recursive: true});
+        fs.writeFileSync(
+            path.join(dir, 'bundle', 'index.md'),
+            '---\nokf_version: "0.3"\n---\n# Commerce\n');
+        spyOn(kc, 'preflightKnowledgeCatalog').mockResolvedValue({
+          result: {
+            success: true,
+            created: 0,
+            updated: 0,
+            unchangedEntries: 0,
+            deleted: 0,
+            linked: 0,
+            unchangedLinks: 0,
+            unlinked: 0,
+            warnings: [],
+            plan: [],
+          },
+        } as any);
+        const checkSpy = spyOn(CatalogSync.prototype, 'checkPush')
+            .mockResolvedValue({success: true});
+        const pushSpy = spyOn(CatalogSync.prototype, 'push')
+            .mockResolvedValue({success: true});
+
+        expect(await push({certify: false, validateOnly: true})).toBe(0);
+        expect(checkSpy).toHaveBeenCalledWith(
+            expect.objectContaining({certify: false}));
+        expect(pushSpy).toHaveBeenCalledWith(
+            expect.objectContaining({certify: false}));
+
+        // Standalone OKF workspace also forwards certify: false.
+        pushSpy.mockClear();
+        fs.writeFileSync(
+            path.join(dir, 'catalog.yaml'),
+            'scope: entryGroup.proj.us.cs\nlayout: okf\n');
+        expect(await push({certify: false, validateOnly: true})).toBe(0);
+        expect(pushSpy).toHaveBeenCalledWith(
+            expect.objectContaining({certify: false}));
+      });
 });
 
 describe('kcmd profiles --print-store in a context-set workspace', () => {

@@ -1532,3 +1532,310 @@ describe('CatalogSync OKF query context round-trip (template, facet, value-searc
     expect(vChange?.createEntryRequest?.entry.parentEntry).toBeUndefined();
   });
 });
+
+describe('CatalogSync OKF query context certification (Option A)', () => {
+  function queryContextWorkspace(): string {
+    const ws = makeTempDir('okf-qc-cert-');
+    fs.writeFileSync(
+      path.join(ws, 'catalog.yaml'),
+      'scope: entryGroup.dst-project.us.dst\nlayout: okf\n',
+      'utf8',
+    );
+    const root = path.join(ws, 'bundle');
+    fs.mkdirSync(path.join(root, 'queries/templates'), {recursive: true});
+    fs.mkdirSync(path.join(root, 'queries/facets'), {recursive: true});
+    fs.mkdirSync(path.join(root, 'queries/value-searches'), {recursive: true});
+    fs.writeFileSync(
+      path.join(root, 'index.md'),
+      '---\nokf_version: "0.3"\n---\n# Root\n',
+      'utf8',
+    );
+    fs.writeFileSync(
+      path.join(root, 'queries/templates/t1.md'),
+      [
+        '---',
+        'type: query-template',
+        'description: Count orders',
+        'extra:',
+        '  aspects:',
+        '    dataplex-types.global.query-template:',
+        '      query: SELECT COUNT(*) FROM orders',
+        '      nlQuery: How many orders?',
+        '      intent: Count orders',
+        '      sourceType: BIGQUERY',
+        '---',
+        '',
+      ].join('\n'),
+      'utf8',
+    );
+    fs.writeFileSync(
+      path.join(root, 'queries/facets/f1.md'),
+      [
+        '---',
+        'type: query-facet',
+        'description: Active orders',
+        'extra:',
+        '  aspects:',
+        '    dataplex-types.global.query-facet:',
+        '      querySnippet: orders.active = TRUE',
+        '      intent: Active orders',
+        '      sourceType: BIGQUERY',
+        '---',
+        '',
+      ].join('\n'),
+      'utf8',
+    );
+    fs.writeFileSync(
+      path.join(root, 'queries/value-searches/v1.md'),
+      [
+        '---',
+        'type: value-search',
+        'description: Match status',
+        'extra:',
+        '  aspects:',
+        '    dataplex-types.global.value-search:',
+        '      query: SELECT DISTINCT status FROM orders WHERE status = $value',
+        '      targets: [orders.status]',
+        '      conceptType: Order Status',
+        '      sourceType: BIGQUERY',
+        '---',
+        '',
+      ].join('\n'),
+      'utf8',
+    );
+    return ws;
+  }
+
+  test('attaches CERTIFIED to query-context entries by default, omits contacts, leaves documents untouched, and re-pushes idempotently', async () => {
+    const ws = queryContextWorkspace();
+    const store = new Map<string, Entry>();
+    spyOn(CatalogClient.prototype, 'getEntryGroup').mockResolvedValue({
+      status: 200,
+      result: {name: GROUP},
+    } as any);
+    spyOn(CatalogClient.prototype, 'listEntries').mockImplementation(
+      async function* () {
+        for (const entry of store.values()) {
+          yield structuredClone(entry);
+        }
+      },
+    );
+    spyOn(CatalogClient.prototype, 'lookupEntry').mockImplementation(
+      async (_p, _l, name: string) => {
+        const hit = store.get(name);
+        return hit ? ({status: 200, result: structuredClone(hit)} as any) : ({status: 404} as any);
+      },
+    );
+    const batchSpy = spyOn(CatalogClient.prototype, 'batchChangeMetadata').mockImplementation(
+      async (_p, _l, _g, changes: MetadataChange[]) => {
+        for (const ch of changes) {
+          if (ch.createEntryRequest) {
+            store.set(
+              ch.createEntryRequest.entry.name,
+              structuredClone(ch.createEntryRequest.entry),
+            );
+          } else if (ch.updateEntryRequest) {
+            store.set(
+              ch.updateEntryRequest.entry.name,
+              structuredClone(ch.updateEntryRequest.entry),
+            );
+          }
+        }
+        return okOperation() as any;
+      },
+    );
+    spyOn(console, 'log').mockImplementation(() => {});
+
+    const res = await new CatalogSync(
+      new CatalogClient(CTX),
+      await CatalogSnapshot.fromPath(ws, CTX),
+    ).push();
+    expect(res.success).toBe(true);
+    expect(store.size).toBe(4);
+
+    for (const id of [
+      'queries/templates/t1',
+      'queries/facets/f1',
+      'queries/value-searches/v1',
+    ]) {
+      const entry = store.get(`${GROUP}/entries/${id}`);
+      expect(
+        entry?.aspects?.['dataplex-types.global.certification']?.data,
+      ).toEqual({status: 'CERTIFIED'});
+      expect(entry?.aspects?.['dataplex-types.global.contacts']).toBeUndefined();
+    }
+    const agents = store.get(`${GROUP}/entries/agents`);
+    expect(
+      agents?.aspects?.['dataplex-types.global.certification'],
+    ).toBeUndefined();
+
+    // Immediate re-push from the same workspace is a no-op (0 changes).
+    batchSpy.mockClear();
+    const res2 = await new CatalogSync(
+      new CatalogClient(CTX),
+      await CatalogSnapshot.fromPath(ws, CTX),
+    ).push();
+    expect(res2.success).toBe(true);
+    expect(batchSpy).not.toHaveBeenCalled();
+  });
+
+  test('certify: false (--no-certify) omits certification aspect on all query-context entries', async () => {
+    const ws = queryContextWorkspace();
+    const sent: MetadataChange[] = [];
+    spyOn(CatalogClient.prototype, 'batchChangeMetadata').mockImplementation(
+      async (_p, _l, _g, changes: MetadataChange[]) => {
+        sent.push(...changes);
+        return okOperation() as any;
+      },
+    );
+    spyOn(console, 'log').mockImplementation(() => {});
+
+    const res = await runPush(ws, [], {certify: false});
+    expect(res.success).toBe(true);
+    for (const ch of sent) {
+      expect(
+        ch.createEntryRequest?.entry.aspects?.['dataplex-types.global.certification'],
+      ).toBeUndefined();
+    }
+  });
+
+  test('preserves explicit DRAFT certification and derives nonprod certification namespace from entryType', async () => {
+    const ws = makeTempDir('okf-qc-cert-explicit-');
+    fs.writeFileSync(
+      path.join(ws, 'catalog.yaml'),
+      'scope: entryGroup.dst-project.us.dst\nlayout: okf\n',
+      'utf8',
+    );
+    const root = path.join(ws, 'bundle');
+    fs.mkdirSync(path.join(root, 'queries/templates'), {recursive: true});
+    fs.writeFileSync(
+      path.join(root, 'index.md'),
+      '---\nokf_version: "0.3"\n---\n# Root\n',
+      'utf8',
+    );
+    fs.writeFileSync(
+      path.join(root, 'queries/templates/draft.md'),
+      [
+        '---',
+        'type: query-template',
+        'description: Draft query',
+        'extra:',
+        '  aspects:',
+        '    dataplex-types.global.query-template:',
+        '      query: SELECT 1',
+        '      nlQuery: One',
+        '      intent: One',
+        '      sourceType: BIGQUERY',
+        '    dataplex-types.global.certification:',
+        '      status: DRAFT',
+        '---',
+        '',
+      ].join('\n'),
+      'utf8',
+    );
+    fs.writeFileSync(
+      path.join(root, 'queries/templates/autopush.md'),
+      [
+        '---',
+        'type: query-template',
+        'description: Autopush query',
+        'extra:',
+        '  type: projects/dataplex-autopush-types/locations/global/entryTypes/query-template',
+        '  aspects:',
+        '    dataplex-autopush-types.global.query-template:',
+        '      query: SELECT 2',
+        '      nlQuery: Two',
+        '      intent: Two',
+        '      sourceType: BIGQUERY',
+        '---',
+        '',
+      ].join('\n'),
+      'utf8',
+    );
+
+    const sent: MetadataChange[] = [];
+    spyOn(CatalogClient.prototype, 'batchChangeMetadata').mockImplementation(
+      async (_p, _l, _g, changes: MetadataChange[]) => {
+        sent.push(...changes);
+        return okOperation() as any;
+      },
+    );
+    spyOn(console, 'log').mockImplementation(() => {});
+
+    const res = await runPush(ws, []);
+    expect(res.success).toBe(true);
+
+    const draft = sent.find(
+      (c) => c.createEntryRequest?.entryId === 'queries/templates/draft',
+    )?.createEntryRequest?.entry;
+    expect(
+      draft?.aspects?.['dataplex-types.global.certification']?.data,
+    ).toEqual({status: 'DRAFT'});
+
+    const autopush = sent.find(
+      (c) => c.createEntryRequest?.entryId === 'queries/templates/autopush',
+    )?.createEntryRequest?.entry;
+    expect(
+      autopush?.aspects?.['dataplex-autopush-types.global.certification']?.data,
+    ).toEqual({status: 'CERTIFIED'});
+  });
+
+  test('surfaces actionable --no-certify guidance on 403 / code 7 useCertificationAspect failures (batch, top-level 403, and Entries fallback)', async () => {
+    spyOn(console, 'log').mockImplementation(() => {});
+    spyOn(console, 'error').mockImplementation(() => {});
+
+    // 1. Batch pollOperation per-entry gRPC code 7 failure.
+    spyOn(CatalogClient.prototype, 'batchChangeMetadata').mockResolvedValue({
+      status: 200,
+      result: {
+        name: 'op/cert-deny',
+        done: true,
+        metadata: {
+          failedRequests: {
+            '1': {
+              code: 7,
+              message:
+                "Permission 'dataplex.entryGroups.useCertificationAspect' denied on resource",
+            },
+          },
+        },
+      },
+    } as any);
+    const batchRes = await runPush(queryContextWorkspace(), []);
+    expect(batchRes.success).toBe(false);
+    expect(batchRes.details).toContain('dataplex.entryGroups.useCertificationAspect');
+    expect(batchRes.details).toContain('kcmd push --no-certify');
+
+    // 2. Top-level batchChangeMetadata HTTP 403 failure.
+    mock.restore();
+    spyOn(console, 'log').mockImplementation(() => {});
+    spyOn(console, 'error').mockImplementation(() => {});
+    spyOn(CatalogClient.prototype, 'batchChangeMetadata').mockResolvedValue({
+      status: 403,
+      message:
+        "Permission 'dataplex.entryGroups.useCertificationAspect' denied on resource",
+    } as any);
+    const top403Res = await runPush(queryContextWorkspace(), []);
+    expect(top403Res.success).toBe(false);
+    expect(top403Res.details).toContain('dataplex.entryGroups.useCertificationAspect');
+    expect(top403Res.details).toContain('kcmd push --no-certify');
+
+    // 3. Entries API fallback HTTP 403 failure.
+    mock.restore();
+    spyOn(console, 'log').mockImplementation(() => {});
+    spyOn(console, 'error').mockImplementation(() => {});
+    spyOn(CatalogClient.prototype, 'batchChangeMetadata').mockResolvedValue({
+      status: 501,
+      body: JSON.stringify({error: {code: 501, status: 'UNIMPLEMENTED'}}),
+    } as any);
+    spyOn(CatalogClient.prototype, 'createEntry').mockResolvedValue({
+      status: 403,
+      message:
+        "Permission 'dataplex.entryGroups.useCertificationAspect' denied by IAM Deny policy",
+    } as any);
+    const fallbackRes = await runPush(queryContextWorkspace(), []);
+    expect(fallbackRes.success).toBe(false);
+    expect(fallbackRes.details).toContain('dataplex.entryGroups.useCertificationAspect');
+    expect(fallbackRes.details).toContain('kcmd push --no-certify');
+  });
+});

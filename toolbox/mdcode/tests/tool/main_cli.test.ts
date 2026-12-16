@@ -74,6 +74,7 @@ describe('kcmd: --help and --version', () => {
     expect(code).toBe(0);
     expect(usageBlocks(out)).toBe(1);
     expect(out).toContain('kcmd push');
+    expect(out).toContain('--no-certify');
     // A negated flag shows no default, and --dry-run says what it reads.
     expect(out).not.toContain('(default: true)');
     expect(out).toContain(
