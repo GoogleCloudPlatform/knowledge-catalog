@@ -138,6 +138,9 @@ pushCmd
             'Run every check and show what would change, without applying anything')
     .option('--validate-only', 'Same as --dry-run')
     .option(
+        '--no-certify',
+        'Skip automatically setting certification (CERTIFIED) on pushed query-context entries')
+    .option(
         '--propagation-timeout <seconds>',
         'Seconds to wait for IAM permissions to propagate on a newly created OKF context set (default: 120; 0 disables waiting)');
 if (ENABLE_SEMANTIC) {

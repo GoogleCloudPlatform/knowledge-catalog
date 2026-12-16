@@ -6,6 +6,7 @@ import {EXTRA_KEY, KEY_ORDER, RESIDUE_KEY} from './concept';
 export const RESIDUE_VERSION = 1;
 
 export const OVERVIEW_ASPECT_KEY = 'dataplex-types.global.overview';
+export const CERTIFICATION_ASPECT_KEY = 'dataplex-types.global.certification';
 export const DOCUMENT_ASPECT_KEY = 'dataplex-types.global.document';
 export const QUERY_TEMPLATE_ASPECT_KEY =
   'dataplex-types.global.query-template';
@@ -26,6 +27,28 @@ export function isQueryContextEntryType(entryType?: string): boolean {
     entryType?.endsWith('/entryTypes/query-template') ||
       entryType?.endsWith('/entryTypes/query-facet') ||
       entryType?.endsWith('/entryTypes/value-search'),
+  );
+}
+
+/**
+ * Derives the certification aspect key matching `entryType`'s system-type
+ * project (e.g. `dataplex-types.global.certification` on prod,
+ * `dataplex-autopush-types.global.certification` on autopush).
+ */
+export function certificationAspectKey(entryType?: string): string {
+  const match = entryType?.match(
+    /^projects\/([^/]+)\/locations\/global\/entryTypes\//,
+  );
+  return match ? `${match[1]}.global.certification` : CERTIFICATION_ASPECT_KEY;
+}
+
+/** True when `aspects` already carries a certification aspect key. */
+export function hasCertificationAspect(
+  aspects?: Record<string, dataplex.Aspect>,
+): boolean {
+  if (!aspects) return false;
+  return Object.keys(aspects).some(
+    (key) => key === CERTIFICATION_ASPECT_KEY || key.endsWith('.global.certification'),
   );
 }
 

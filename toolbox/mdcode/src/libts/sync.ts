@@ -7,7 +7,11 @@ import * as gcp from './gcp';
 import { CatalogLayout } from './layout';
 import { BUNDLE_DIR, OkfLayout } from './layouts/okf';
 import { SplitLayout } from './layouts/split';
-import { isQueryContextEntryType } from './okf/catalog_residue';
+import {
+  certificationAspectKey,
+  hasCertificationAspect,
+  isQueryContextEntryType,
+} from './okf/catalog_residue';
 import { conceptToFileContent } from './okf/concept';
 import {
   entryLinkId,
@@ -76,6 +80,12 @@ type OkfPushMode = 'check' | 'dry-run' | 'apply';
 export interface PushSyncOptions {
   force?: boolean;
   validateOnly?: boolean;
+  /**
+   * Automatically attach `certification: { status: 'CERTIFIED' }` to pushed
+   * query-context entries that do not already declare a certification aspect
+   * (default: true; set false via `--no-certify`).
+   */
+  certify?: boolean;
   /**
    * Maximum milliseconds to wait for Dataplex link IAM permissions on a newly
    * created EntryGroup (default: 120_000; 0 disables waiting).
@@ -323,10 +333,50 @@ function changeLabel(change: gcp.MetadataChange | undefined): string {
   return '<unknown>';
 }
 
+const CERTIFICATION_PERMISSION_HINT =
+  'Certification requires the `dataplex.entryGroups.useCertificationAspect` permission ' +
+  '(some organizations restrict this via an IAM Deny policy). ' +
+  'Re-run with `kcmd push --no-certify` to publish without certification, ' +
+  'or ask a steward to certify the entries.';
+
+function isCertificationPermissionError(
+  statusOrCode: number | undefined,
+  message?: string,
+  body?: string,
+): boolean {
+  if (statusOrCode !== 403 && statusOrCode !== 7) return false;
+  const text = `${message ?? ''}\n${body ?? ''}`;
+  return /useCertificationAspect|certification/i.test(text);
+}
+
+/**
+ * Applies Option A default certification on push: attaches
+ * `<system-types>.global.certification: { status: 'CERTIFIED' }` to query
+ * context entries (`query-template`, `query-facet`, `value-search`) that do
+ * not already declare a certification aspect, while leaving `contacts` omitted
+ * and non-query-context entries untouched.
+ */
+function applyDefaultQueryContextCertification(
+  entries: readonly gcp.Entry[],
+  certify: boolean,
+): void {
+  if (!certify) return;
+  for (const entry of entries) {
+    if (!isQueryContextEntryType(entry.entryType)) continue;
+    if (hasCertificationAspect(entry.aspects)) continue;
+    const certKey = certificationAspectKey(entry.entryType);
+    entry.aspects = {
+      ...(entry.aspects ?? {}),
+      [certKey]: { data: { status: 'CERTIFIED' } },
+    };
+  }
+}
+
 interface ApplyChunkResult {
   failed: number;
   failedNames: Set<string>;
   writtenEntries: Map<string, gcp.Entry>;
+  certificationDenied: boolean;
 }
 
 function changeEntryName(
@@ -374,6 +424,11 @@ async function applyChunk(
       failed: changes.length,
       failedNames: allChangeEntryNames(changes),
       writtenEntries: new Map(),
+      certificationDenied: isCertificationPermissionError(
+        res.status,
+        res.message,
+        res.body,
+      ),
     };
   }
 
@@ -384,22 +439,29 @@ async function applyChunk(
       failed: changes.length,
       failedNames: allChangeEntryNames(changes),
       writtenEntries: new Map(),
+      certificationDenied: /useCertificationAspect|certification/i.test(polled.error) &&
+        /403|PERMISSION_DENIED/i.test(polled.error),
     };
   }
 
   const failures = polled.operation?.metadata?.failedRequests ?? {};
   const failedNames = new Set<string>();
+  let certificationDenied = false;
   for (const [index, status] of Object.entries(failures)) {
     const change = changes[Number(index)];
     const id = changeLabel(change);
     const name = changeEntryName(change);
     if (name) failedNames.add(name);
+    if (isCertificationPermissionError(status.code, status.message)) {
+      certificationDenied = true;
+    }
     console.error(`  ${id}: ${status.message ?? status.code}`);
   }
   return {
     failed: Object.keys(failures).length,
     failedNames,
     writtenEntries: new Map(),
+    certificationDenied,
   };
 }
 
@@ -410,6 +472,7 @@ async function applyViaEntries(
   changes: gcp.MetadataChange[],
 ): Promise<ApplyChunkResult> {
   let failed = 0;
+  let certificationDenied = false;
   const failedNames = new Set<string>();
   const writtenEntries = new Map<string, gcp.Entry>();
   for (const change of changes) {
@@ -419,7 +482,7 @@ async function applyViaEntries(
     const createLink = change.createEntryLinkRequest;
     const updateLink = change.updateEntryLinkRequest;
     const deleteLink = change.deleteEntryLinkRequest;
-    let res: { status: number; message?: string; result?: any };
+    let res: { status: number; message?: string; body?: string; result?: any };
     if (create) {
       // Unlike the batch, entries.create rejects a body carrying `name`.
       const { name, ...body } = create.entry;
@@ -477,12 +540,15 @@ async function applyViaEntries(
     }
     if (res.status !== 200) {
       console.error(`  ${changeLabel(change)}: HTTP ${res.status} ${res.message ?? ''}`);
+      if (isCertificationPermissionError(res.status, res.message, res.body)) {
+        certificationDenied = true;
+      }
       failed++;
       const name = changeEntryName(change);
       if (name) failedNames.add(name);
     }
   }
-  return { failed, failedNames, writtenEntries };
+  return { failed, failedNames, writtenEntries, certificationDenied };
 }
 
 async function fetchEntryLinks(
@@ -1099,7 +1165,7 @@ export class CatalogSync {
   // Layouts other than OKF have no such checks and pass. `validateOnly` words
   // a refusal as a dry run's.
   async checkPush(
-    options: Pick<PushSyncOptions, 'validateOnly'> = {},
+    options: Pick<PushSyncOptions, 'validateOnly' | 'certify'> = {},
   ): Promise<SyncResult> {
     const okfLayout = okfLayoutOf(this._snapshot.layout);
     if (!okfLayout) return { success: true };
@@ -1542,6 +1608,7 @@ export class CatalogSync {
       const digest = fileDigest(layout.entryFilePath(name));
       if (digest) localDigestByEntryName.set(entry.name, digest);
     }
+    applyDefaultQueryContextCertification(entries, options.certify !== false);
     const { hasLinksConfig, links: declaredLinks } = layout.readLinks();
 
     const existing = new Map<string, gcp.Entry>();
@@ -1803,6 +1870,7 @@ export class CatalogSync {
     }
 
     let failed = 0;
+    let certificationDenied = false;
     const failedNames = new Set<string>();
     const writtenEntries = new Map<string, gcp.Entry>();
     for (let i = 0; i < changes.length; i += BATCH_MAX_CHANGES) {
@@ -1812,6 +1880,7 @@ export class CatalogSync {
         changes.slice(i, i + BATCH_MAX_CHANGES),
       );
       failed += chunkRes.failed;
+      if (chunkRes.certificationDenied) certificationDenied = true;
       for (const name of chunkRes.failedNames) failedNames.add(name);
       for (const [name, written] of chunkRes.writtenEntries) {
         writtenEntries.set(name, written);
@@ -1955,8 +2024,12 @@ export class CatalogSync {
     if (linkFailed) {
       console.error(`${linkFailed} entry link change(s) failed.`);
     }
+    const detailsParts: string[] = [];
+    if (certificationDenied) detailsParts.push(CERTIFICATION_PERMISSION_HINT);
+    if (linkDetails) detailsParts.push(linkDetails);
+    const details = detailsParts.length ? detailsParts.join('\n') : undefined;
     return failed || linkFailed
-      ? { success: false, ...(linkDetails ? { details: linkDetails } : {}) }
+      ? { success: false, ...(details ? { details } : {}) }
       : { success: true };
   }
 
