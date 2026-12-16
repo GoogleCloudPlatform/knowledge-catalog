@@ -235,7 +235,7 @@ describe('0.3.0 model validateColumnsAndRelationships and relationshipKeyErrors'
       expect(errs).toContain(expected);
     }
 
-    // Inherited fields and ASCII case-insensitive entries pass cleanly.
+    // Inherited fields (both redeclared and exclusively inherited) and ASCII case-insensitive entries pass cleanly.
     const inherited = loadOne(googleDoc({
       entities: [
         {name: 'base', abstract: true, fields: [{name: 'id'}, {name: 'cid'}]},
@@ -247,6 +247,17 @@ describe('0.3.0 model validateColumnsAndRelationships and relationshipKeyErrors'
       relationships: [{name: 'r', from: 'orders', to: 'customers', from_columns: ['CID'], to_columns: ['ID']}],
     }));
     expect(validatePushRequirements([{document: 'retail.yaml', model: inherited}])).toEqual([]);
+
+    // Exclusively inherited key and join fields (absent from child's own fields) pass cleanly.
+    const exclusivelyInherited = loadOne(googleDoc({
+      entities: [
+        {name: 'base', source: BQ_ORDERS, primary_key: ['id'], fields: [bqField('id'), bqField('cid')]},
+        {name: 'orders', extends: ['base'], source: BQ_ORDERS, primary_key: ['ID'], fields: []},
+        {name: 'customers', extends: ['base'], source: BQ_CUSTOMERS, primary_key: ['ID'], fields: []},
+      ],
+      relationships: [{name: 'r', from: 'orders', to: 'customers', from_columns: ['CID'], to_columns: ['ID']}],
+    }));
+    expect(validatePushRequirements([{document: 'retail.yaml', model: exclusivelyInherited}])).toEqual([]);
   });
 
   test('vanilla quoted upper-case matches, lower-case gives upper-case advice, malformed/non-ASCII refused', () => {
@@ -431,12 +442,28 @@ describe('0.3.0 profile inheritance, keyShapeProblems, load refusals, joins, exc
     const badShape = baseProfile({
       entities: [
         {...baseProfile().entities[0], primaryKey: ['id', 'note'], fieldsExclude: ['id']},
-        {...baseProfile().entities[1], primaryKey: ['email', 'name']},
+        {...baseProfile().entities[1], uniqueKeys: [['alt_id'], ['email']]},
       ],
-      relationships: [{name: 'orders_to_customers', fromColumns: ['customer_id', 'note'], toColumns: ['email', 'name']}],
+      relationships: [{name: 'orders_to_customers', fromColumns: ['customer_id'], toColumns: ['alt_id']}],
     });
     expect(validateProfileConsistency(model, [badShape])).toEqual([]);
     expect(validateProfileCompleteness(model, badShape).some(e => e.includes("excludes field 'id'"))).toBe(false);
+
+    // Empty profile key lists also skip consistency rather than falling back to the model file's keys.
+    for (const emptyKeyPatch of [
+      {primaryKey: [] as string[]},
+      {uniqueKeys: [] as string[][]},
+      {uniqueKeys: [[]] as string[][]},
+    ]) {
+      const emptyKeysProfile = baseProfile({
+        entities: [
+          baseProfile().entities[0],
+          {...baseProfile().entities[1], ...emptyKeyPatch},
+        ],
+        relationships: [{name: 'orders_to_customers', fromColumns: ['customer_id'], toColumns: ['alt_id']}],
+      });
+      expect(validateProfileConsistency(model, [emptyKeysProfile])).toEqual([]);
+    }
 
     const unjoinedModel = loadOne(googleDoc({
       relationships: [{name: 'orders_to_customers', from: 'orders', to: 'customers'}],

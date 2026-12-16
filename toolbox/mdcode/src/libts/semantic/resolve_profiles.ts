@@ -2774,11 +2774,13 @@ export function validateProfileConsistency(
       const pr = p.relationships.find(x => x.name === r.name);
       const pe = p.entities.find(e => e.name === target.name);
       if (is03) {
-        if (isHalfBoundProfileJoin(pr) ||
-            (pe && keyShapeProblems(target, pe).length > 0)) {
+        const stated = statedProfileKeys(target, pe);
+        const invalidKeys = pe !== undefined &&
+            ((pe.primaryKey !== undefined && stated.primaryKey === undefined) ||
+             (pe.uniqueKeys !== undefined && stated.uniqueKeys === undefined));
+        if (isHalfBoundProfileJoin(pr) || invalidKeys) {
           continue;
         }
-        const stated = statedProfileKeys(target, pe);
         if (!hasStatedProfileJoin(pr) &&
             stated.primaryKey === undefined && stated.uniqueKeys === undefined) {
           continue;
