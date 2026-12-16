@@ -275,7 +275,7 @@ describe('entity-scoped metric sql reference, source, AGG, and opaque dialect ru
     const inherited = checkExprs(doc({
       entities: [
         {name: 'base', abstract: true, fields: [{name: 'base_amt'}]},
-        ent('orders', {extends: ['base'], fields: [fld('id'), fld('base_amt', 'b_amt')], metrics: [met('rev', 'SUM(base_amt)')]}),
+        ent('orders', {extends: ['base'], fields: [fld('id')], metrics: [met('rev', 'SUM(base_amt)')]}),
       ],
     }));
     expect(inherited.errors).toEqual([]);
@@ -312,7 +312,9 @@ describe('entity-scoped metric sql reference, source, AGG, and opaque dialect ru
       expect(withSql(sql, sibling, customers).errors.join('\n'), label).toContain(want);
     }
 
-    expect(withSql('AGG(AGG(source.m))').errors).toHaveLength(1);
+    const nestedAgg = withSql('AGG(AGG(amount))');
+    expect(nestedAgg.errors).toHaveLength(1);
+    expect(nestedAgg.errors[0]).toContain("'AGG(AGG(amount))' is not valid");
     expect(withSql('AGG(amount) + AGG(amount)').errors).toHaveLength(1);
     expect(withSql('COUNT(order_id)', [met('AMOUNT', 'SUM(amount)')]).errors.join('\n'))
         .toContain("Metric 'orders.AMOUNT' in model 'commerce' (commerce.yaml) collides with field 'amount' on entity 'orders'");
@@ -327,7 +329,7 @@ describe('entity-scoped metric sql reference, source, AGG, and opaque dialect ru
     const shadowed = (sql: string, inherited = false) => checkExprs(doc({
       entities: inherited ? [
         {name: 'base', abstract: true, fields: [{name: 'Source'}]},
-        ent('orders', {extends: ['base'], fields: [fld('id'), fld('Source', 'src_col')], metrics: [met('rev', sql)]}),
+        ent('orders', {extends: ['base'], fields: [fld('id')], metrics: [met('rev', sql)]}),
       ] : [ent('orders', {fields: [fld('id'), fld('source', 'src_col')], metrics: [met('rev', sql)]})],
     }));
     expect([shadowed('SUM(source)').errors, shadowed('SUM(source)', true).errors]).toEqual([[], []]);
@@ -540,14 +542,15 @@ describe('leaves, descriptions, constraints, profiles, deployments, Spanner, and
         `name: no_agg\nmetrics_exclude:\n  - orders.rev\nentities:\n  - name: orders\n    source: ${BQ_TABLE('orders')}\n`, 'no_agg')];
     expect(validateDeployments(exclBq, 'commerce.yaml', {})).toEqual([]);
 
-    for (const extra of [
-      {fields: [fld('id', 'id', bq('id')), fld('source', 'src', bq('src'))]},
-      {extends: ['missing_parent'], fields: [fld('id', 'id', bq('id'))]},
+    for (const entities of [
+      [ent('orders', {fields: [fld('id', 'id', bq('id')), fld('source', 'src', bq('src'))], metrics: [met('rev', 'AGG(source.m)')]})],
+      [
+        ent('base', {fields: [fld('id', 'id', bq('id')), fld('Source', 'src', bq('src'))]}),
+        ent('orders', {extends: ['base'], fields: [fld('id', 'id', bq('id'))], metrics: [met('rev', 'AGG(source.m)')]}),
+      ],
+      [ent('orders', {extends: ['missing_parent'], fields: [fld('id', 'id', bq('id'))], metrics: [met('rev', 'AGG(source.m)')]})],
     ]) {
-      const m = loadOne(doc({
-        deployments: [{name: 'bq1', target: BQ_GRAPH('g1')}],
-        entities: [ent('orders', {...extra, metrics: [met('rev', 'AGG(source.m)')]})],
-      }));
+      const m = loadOne(doc({deployments: [{name: 'bq1', target: BQ_GRAPH('g1')}], entities}));
       expect(validateDeployments(m, 'commerce.yaml', {})).toEqual([]);
     }
 
