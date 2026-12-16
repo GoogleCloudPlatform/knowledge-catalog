@@ -9,7 +9,7 @@ import {applyProfile, applyProfileFile} from '../../../src/libts/semantic/resolv
 import {isColumnName} from '../../../src/libts/semantic/sql_expr_utils';
 import {inlineBindingWarnings, validateBigQueryActionStatements, validateBigQueryDataSources, validateDeployments, validateExpressionReferences, validateInheritedColumns, validateInlineDialects, validatePushRequirements, validateSpannerActionStatements} from '../../../src/libts/semantic/validate';
 import {BigQueryClientMock, mockSchema, SpannerClientMock} from '../mocks';
-import {pinOssie03} from '../ossie03';
+import {pinOssie03, withOssie03} from '../ossie03';
 
 pinOssie03('0');
 
@@ -751,6 +751,28 @@ describe('inheritance rules', () => {
       });
       expect(errors.join('\n')).toContain(
           "field 'name' is inherited, so it may only be rebound to a column");
+    }
+
+    const redecl = (extra: Partial<Field>, version?: SemanticModel['version']) =>
+        check({
+          ...(version ? {version} : {}),
+          entities: [
+            customer,
+            ent('vip', {extends: ['customer'], fields: [{name: 'name', expression: 'c_name', ...extra}]}),
+          ],
+        });
+    expect(redecl({label: 'VIP'})).toEqual([
+      "entity 'vip' in model 'm' (doc): field 'name' is inherited, so it may " +
+          "only be rebound to a column; remove 'label', which an ancestor defines.",
+    ]);
+    for (const [extra, authored] of [
+      [{displayName: 'Full Name'}, 'display_name'],
+      [{extendedMetadata: {hidden: true}}, 'extended_metadata'],
+    ] as const) {
+      const want = [`entity 'vip' in model 'm' (doc): field 'name' is inherited, so ` +
+          `remove '${authored}'; a subtype may only rebind an inherited field.`];
+      withOssie03('1', () => expect(redecl(extra)).toEqual(want));
+      expect(redecl(extra, '0.3.0.dev0/google')).toEqual(want);
     }
   });
 

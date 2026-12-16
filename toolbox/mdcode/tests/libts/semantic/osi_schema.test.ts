@@ -650,17 +650,17 @@ const profileModel = fromDocument({
 // Why push rejects the profile file `doc` when applying it to profileModel, or
 // undefined. The layout checks the profile name with nameProblem and
 // reserves 'default'.
-function profileErrors(doc: any): string|undefined {
+function profileErrors(doc: any, model = profileModel): string|undefined {
   const name = String(doc?.name);
   const nameError = nameProblem('profile', name) ??
     reservedProfileNameError('profile', [{ name }]);
   if (nameError) return nameError;
   try {
     const spec = loadProfileFile(yaml.stringify(doc), name);
-    const errors = validateProfileCompleteness(profileModel, spec);
+    const errors = validateProfileCompleteness(model, spec);
     if (!errors.length) {
       errors.push(...validatePushRequirements(
-        [{ document: 'doc', model: applyProfile(profileModel, spec) }]));
+        [{ document: 'doc', model: applyProfile(model, spec) }]));
     }
     return errors.length ? errors.join('\n') : undefined;
   } catch (err) {
@@ -990,39 +990,92 @@ const GOOGLE_0_3_MODEL_CASES: Case[] = [
     `${kind} name of ${n} characters`, retail(m => { rename(m, nameOf(n)); }),
     kind === 'model' ? n <= 500 : n <= 128])),
 
-  // Cardinality, display_name and extended_metadata.
+  // Cardinality (schema-only until cardinality loads).
   ['cardinality manyToOne', retail(m => { m.relationships[0].cardinality = 'manyToOne'; }), false],
-  ['display_name on an entity', retail(m => { PARTS.entity(m).display_name = 'Orders'; }), false],
-  ...parts('field', 'model metric', 'entity-scoped metric').map(([kind, partOf]): Case => [
-    `a number as display_name on the ${kind}`, retail(m => { partOf(m).display_name = 5; }), false]),
-  ['an unknown extended_metadata value', retail(m => {
-    amount(m).extended_metadata = { default_aggregation: 'total' };
-  }), false],
-  ['desired_direction on the field', retail(m => {
-    amount(m).extended_metadata = { desired_direction: 'neutral' };
-  }), false],
-  ...parts('model metric', 'entity-scoped metric').map(([kind, partOf]): Case => [
-    `default_aggregation on the ${kind}`,
-    retail(m => { partOf(m).extended_metadata = { default_aggregation: 'sum' }; }), false]),
 ];
 
 describeSchemaOnly('the 0.3.0.dev0/google schema on model documents', validateGoogle03,
   GOOGLE_0_3_MODEL_CASES);
 
+// The retail fixture without `cardinality` (not loaded yet) and with BIGQUERY
+// dialect entries beside `sql`, for 0.3.0 schema and loader agreement cases.
+const addBq = (expr: any) => {
+  if (expr?.sql) expr.nonportable_dialects = [{ dialect: 'BIGQUERY', expression: expr.sql }];
+};
+function retail03(edit?: (m: any) => void): any {
+  return retail(m => {
+    delete m.relationships[0].cardinality;
+    for (const e of m.entities) {
+      for (const f of e.fields ?? []) addBq(f.expression);
+      for (const mt of e.metrics ?? []) addBq(mt.expression);
+    }
+    for (const mt of m.metrics ?? []) addBq(mt.expression);
+    edit?.(m);
+  });
+}
+
+describeAgreement('the 0.3.0.dev0/google schema and the loader agree on display_name and extended_metadata',
+  validateGoogle03, doc => withOssie03('1', () => loaderErrors(doc)), [
+    ['display_name and extended_metadata on field, model metric and entity-scoped metric', retail03(m => {
+      amount(m).display_name = 'Sales Amount';
+      amount(m).extended_metadata = {
+        group_labels: ['Revenue'], hidden: false,
+        default_aggregation: 'sum', default_time_granularity: 'month',
+      };
+      for (const [, partOf] of parts('model metric', 'entity-scoped metric')) {
+        partOf(m).display_name = 'Total';
+        partOf(m).extended_metadata = {
+          group_labels: ['KPIs'], hidden: true, desired_direction: 'higher_is_better',
+        };
+      }
+    }), true],
+    ['display_name on an entity', retail03(m => { PARTS.entity(m).display_name = 'Orders'; }), false],
+    ...parts('field', 'model metric', 'entity-scoped metric').map(([kind, partOf]): Case => [
+      `a number as display_name on the ${kind}`, retail03(m => { partOf(m).display_name = 5; }), false]),
+    ['an unknown extended_metadata value', retail03(m => {
+      amount(m).extended_metadata = { default_aggregation: 'total' };
+    }), false],
+    ['desired_direction on the field', retail03(m => {
+      amount(m).extended_metadata = { desired_direction: 'neutral' };
+    }), false],
+    ...parts('model metric', 'entity-scoped metric').flatMap(([kind, partOf]): Case[] => [
+      [`default_aggregation on the ${kind}`,
+        retail03(m => { partOf(m).extended_metadata = { default_aggregation: 'sum' }; }), false],
+      [`default_time_granularity on the ${kind}`,
+        retail03(m => { partOf(m).extended_metadata = { default_time_granularity: 'day' }; }), false],
+    ]),
+  ]);
+
 // The retail fixture's profile file, edited by `edit`.
-function retailProfile(edit: (p: any) => void): any {
+function retailProfile(edit?: (p: any) => void): any {
   const p = readFixture('ossie03/retail.profile.prod.yaml');
-  edit(p);
+  edit?.(p);
   return p;
 }
+function retailProfile03(edit?: (p: any) => void): any {
+  return retailProfile(p => {
+    for (const e of p.entities) for (const f of e.fields ?? []) addBq(f.expression);
+    edit?.(p);
+  });
+}
+
+const retailModel03 = withOssie03('1', () =>
+  fromDocument(retail03(), { bindingOptional: true }).models[0]);
+
+describeAgreement('the 0.3.0.dev0/google schema and the loader agree on profile field display_name and extended_metadata',
+  profileDocumentOf(validateGoogle03), doc => withOssie03('1', () => profileErrors(doc, retailModel03)), [
+    ['the retail profile file', retailProfile03(), true],
+    ['display_name on a field', retailProfile03(p => { p.entities[0].fields[0].display_name = 'Id'; }), false],
+    ['extended_metadata on a field', retailProfile03(p => {
+      p.entities[0].fields[0].extended_metadata = { hidden: true };
+    }), false],
+  ]);
 
 describeSchemaOnly('the 0.3.0.dev0/google schema on profile files',
   profileDocumentOf(validateGoogle03), [
     ['a bare-string field expression', retailProfile(p => {
       p.entities[0].fields[0].expression = 'o_id';
     }), false],
-    ['display_name on a field', retailProfile(p => { p.entities[0].fields[0].display_name = 'Id'; }),
-      false],
     // A key list a profile states names at least one field; a profile that
     // leaves it out takes the model file's.
     ['an empty primary_key', retailProfile(p => { p.entities[0].primary_key = []; }), false],

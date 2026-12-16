@@ -251,6 +251,37 @@ export interface DialectExpression {
  * `importedExpression` is present, `expression` awaits a transpile pass (see
  * ./transpile) that fills it from the imported form.
  */
+export const FIELD_DEFAULT_AGGREGATIONS = [
+  'sum', 'avg', 'min', 'max', 'count', 'count_distinct',
+  'median', 'stddev', 'variance', 'none',
+] as const;
+export type FieldDefaultAggregation =
+    (typeof FIELD_DEFAULT_AGGREGATIONS)[number];
+
+export const FIELD_DEFAULT_TIME_GRANULARITIES = [
+  'day', 'week', 'month', 'quarter', 'year', 'auto',
+] as const;
+export type FieldDefaultTimeGranularity =
+    (typeof FIELD_DEFAULT_TIME_GRANULARITIES)[number];
+
+export const METRIC_DESIRED_DIRECTIONS = [
+  'higher_is_better', 'lower_is_better', 'neutral',
+] as const;
+export type MetricDesiredDirection = (typeof METRIC_DESIRED_DIRECTIONS)[number];
+
+export interface FieldExtendedMetadata {
+  group_labels?: string[];
+  hidden?: boolean;
+  default_aggregation?: FieldDefaultAggregation;
+  default_time_granularity?: FieldDefaultTimeGranularity;
+}
+
+export interface MetricExtendedMetadata {
+  group_labels?: string[];
+  hidden?: boolean;
+  desired_direction?: MetricDesiredDirection;
+}
+
 export interface Field {
   name: string;
   sql?: string;                    // portable OSSIE_SQL_2026 text (0.3.0)
@@ -268,10 +299,12 @@ export interface Field {
   // of an entity's `abstract` (a whole class with no table).
   dimension?: Dimension;           // dimension metadata (e.g. temporal role)
 
-  label?: string;                  // human display label (distinct from name/description)
+  label?: string;                  // categorization label
+  displayName?: string;            // display name shown to users (0.3.0)
   description?: string;
   type?: DataType;                 // logical datatype (the open format's `datatype`)
   aiContext?: AiContext;
+  extendedMetadata?: FieldExtendedMetadata;
   customExtensions?: CustomExtension[];
 }
 
@@ -373,7 +406,8 @@ export const FIELD_BINDING_KEYS = [
   'importedDialect',
 ] as const satisfies ReadonlyArray<keyof Field>;
 export const FIELD_DEFINITION_KEYS = [
-  'type', 'label', 'dimension', 'description', 'aiContext', 'customExtensions',
+  'type', 'label', 'displayName', 'dimension', 'description', 'aiContext',
+  'extendedMetadata', 'customExtensions',
 ] as const satisfies ReadonlyArray<keyof Field>;
 type UnlistedFieldKey = Exclude<
     keyof Field,
@@ -609,9 +643,11 @@ export interface Metric {
   entity?: string;
   authoredEntity?: string;          // an anchor the author wrote, vs one inferred
   description?: string;
+  displayName?: string;            // display name shown to users (0.3.0)
   type?: DataType;  // logical datatype of the result (the open format's
                     // `datatype`)
   aiContext?: AiContext;
+  extendedMetadata?: MetricExtendedMetadata;
   customExtensions?: CustomExtension[];
 }
 
