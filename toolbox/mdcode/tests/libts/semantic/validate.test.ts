@@ -757,8 +757,12 @@ describe('inheritance rules', () => {
         check({
           ...(version ? {version} : {}),
           entities: [
-            customer,
-            ent('vip', {extends: ['customer'], fields: [{name: 'name', expression: 'c_name', ...extra}]}),
+            version ? {...customer, keys: ['name']} : customer,
+            ent('vip', {
+              ...(version ? {keys: ['name']} : {}),
+              extends: ['customer'],
+              fields: [{name: 'name', expression: 'c_name', ...extra}],
+            }),
           ],
         });
     expect(redecl({label: 'VIP'})).toEqual([
