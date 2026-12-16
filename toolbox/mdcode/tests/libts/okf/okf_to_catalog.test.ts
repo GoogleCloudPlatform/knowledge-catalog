@@ -1221,3 +1221,314 @@ describe('CatalogSync OKF new-EntryGroup link propagation and manifest defaults'
     expect(fs.readFileSync(stdPath, 'utf8')).toContain('snapshot:');
   });
 });
+
+describe('CatalogSync OKF query context round-trip (template, facet, value-search)', () => {
+  test('round-trips query-template (with dataType), query-facet, and value-search across dry-run, push, pull, and idempotent re-push', async () => {
+    const ws1 = makeTempDir('okf-qc-ws1-');
+    const ws2 = makeTempDir('okf-qc-ws2-');
+    const manifestYaml = 'scope: entryGroup.dst-project.us.dst\nlayout: okf\n';
+    fs.writeFileSync(path.join(ws1, 'catalog.yaml'), manifestYaml, 'utf8');
+    fs.writeFileSync(path.join(ws2, 'catalog.yaml'), manifestYaml, 'utf8');
+
+    const root1 = path.join(ws1, 'bundle');
+    fs.mkdirSync(path.join(root1, 'queries/templates'), {recursive: true});
+    fs.mkdirSync(path.join(root1, 'queries/facets'), {recursive: true});
+    fs.mkdirSync(path.join(root1, 'queries/value-searches'), {recursive: true});
+    fs.writeFileSync(
+      path.join(root1, 'index.md'),
+      '---\nokf_version: "0.3"\n---\n# Root\n',
+      'utf8',
+    );
+    fs.writeFileSync(
+      path.join(root1, 'queries/templates/orders-by-country.md'),
+      [
+        '---',
+        'type: Query Template',
+        'title: Orders by country',
+        'description: Count orders placed by customers in a given country',
+        'status: draft',
+        'extra:',
+        '  aspects:',
+        '    dataplex-types.global.query-template:',
+        '      nlQuery: How many orders came from Germany?',
+        '      intent: Count orders from $1',
+        '      query: SELECT COUNT(*) FROM orders WHERE country = $1',
+        '      sourceType: CLOUD_SQL',
+        '      sourceDialect: POSTGRESQL',
+        '      userManaged: true',
+        '      parameters:',
+        '        - name: country',
+        '          type: STRING',
+        '          dataType: VARCHAR',
+        '          sampleValues: [Germany]',
+        '          targets: [orders.country]',
+        '---',
+        '',
+      ].join('\n'),
+      'utf8',
+    );
+    fs.writeFileSync(
+      path.join(root1, 'queries/facets/orders-with-status.md'),
+      [
+        '---',
+        'type: Query Facet',
+        'title: Orders with status',
+        'description: Filter orders by status',
+        'status: draft',
+        'extra:',
+        '  aspects:',
+        '    dataplex-types.global.query-facet:',
+        '      querySnippet: orders.status = $1',
+        '      intent: Orders whose status is $1',
+        '      exampleIntent: Orders whose status is shipped',
+        '      sourceType: CLOUD_SQL',
+        '      sourceDialect: POSTGRESQL',
+        '      userManaged: true',
+        '      parameters:',
+        '        - name: status',
+        '          type: STRING',
+        '          dataType: VARCHAR',
+        '          sampleValues: [shipped]',
+        '          targets: [orders.status]',
+        '---',
+        '',
+      ].join('\n'),
+      'utf8',
+    );
+    fs.writeFileSync(
+      path.join(root1, 'queries/value-searches/customer-country.md'),
+      [
+        '---',
+        'type: Value Search',
+        'title: Customer country',
+        'description: Match country names in customers.country',
+        'status: draft',
+        'extra:',
+        '  aspects:',
+        '    dataplex-types.global.value-search:',
+        '      query: SELECT DISTINCT country FROM customers WHERE country = $value',
+        '      targets: [customers.country]',
+        '      conceptType: Country',
+        '      synonyms: [nation]',
+        '      sourceType: CLOUD_SQL',
+        '      sourceDialect: POSTGRESQL',
+        '      userManaged: true',
+        '---',
+        '',
+      ].join('\n'),
+      'utf8',
+    );
+
+    const store = new Map<string, Entry>();
+    spyOn(CatalogClient.prototype, 'getEntryGroup').mockImplementation(
+      async () => ({status: 200, result: {name: GROUP}}) as any,
+    );
+    spyOn(CatalogClient.prototype, 'listEntries').mockImplementation(
+      async function* () {
+        for (const entry of store.values()) {
+          const {aspects: _a, ...stub} = entry;
+          yield stub;
+        }
+      } as any,
+    );
+    spyOn(CatalogClient.prototype, 'lookupEntry').mockImplementation(
+      async (_p, _l, name: string) => {
+        const found = store.get(name);
+        return found
+          ? ({status: 200, result: structuredClone(found)} as any)
+          : ({status: 404} as any);
+      },
+    );
+    spyOn(CatalogClient.prototype, 'lookupEntryLinks').mockImplementation(
+      async () => ({status: 200, result: []}) as any,
+    );
+    const batchSpy = spyOn(
+      CatalogClient.prototype,
+      'batchChangeMetadata',
+    ).mockImplementation(
+      async (_p, _l, _g, changes: MetadataChange[]) => {
+        for (const ch of changes) {
+          if (ch.createEntryRequest) {
+            store.set(
+              ch.createEntryRequest.entry.name,
+              structuredClone(ch.createEntryRequest.entry),
+            );
+          } else if (ch.updateEntryRequest) {
+            store.set(
+              ch.updateEntryRequest.entry.name,
+              structuredClone(ch.updateEntryRequest.entry),
+            );
+          } else if (ch.deleteEntryRequest) {
+            store.delete(ch.deleteEntryRequest.name);
+          }
+        }
+        return okOperation() as any;
+      },
+    );
+    spyOn(console, 'log').mockImplementation(() => {});
+
+    // 1. Dry-run writes nothing.
+    const snap1 = await CatalogSnapshot.fromPath(ws1, CTX);
+    const dryRes = await new CatalogSync(new CatalogClient(CTX), snap1).push({
+      validateOnly: true,
+    });
+    expect(dryRes.success).toBe(true);
+    expect(store.size).toBe(0);
+
+    // 2. Push creates all 4 entries with correct 1P entryTypes and preserved dataType.
+    const pushRes = await new CatalogSync(
+      new CatalogClient(CTX),
+      await CatalogSnapshot.fromPath(ws1, CTX),
+    ).push();
+    expect(pushRes.success).toBe(true);
+    expect(store.size).toBe(4);
+
+    const qt = store.get(`${GROUP}/entries/queries/templates/orders-by-country`);
+    const qf = store.get(`${GROUP}/entries/queries/facets/orders-with-status`);
+    const vs = store.get(
+      `${GROUP}/entries/queries/value-searches/customer-country`,
+    );
+    expect(qt?.entryType).toBe(
+      'projects/dataplex-types/locations/global/entryTypes/query-template',
+    );
+    expect(
+      qt?.aspects?.['dataplex-types.global.query-template']?.data?.['parameters'],
+    ).toEqual([
+      {
+        name: 'country',
+        type: 'STRING',
+        dataType: 'VARCHAR',
+        sampleValues: ['Germany'],
+        targets: ['orders.country'],
+      },
+    ]);
+    expect(qf?.entryType).toBe(
+      'projects/dataplex-types/locations/global/entryTypes/query-facet',
+    );
+    expect(qf?.parentEntry).toBeUndefined();
+    expect(
+      qf?.aspects?.['dataplex-types.global.query-facet']?.data?.['parameters'],
+    ).toEqual([
+      {
+        name: 'status',
+        type: 'STRING',
+        dataType: 'VARCHAR',
+        sampleValues: ['shipped'],
+        targets: ['orders.status'],
+      },
+    ]);
+    expect(vs?.entryType).toBe(
+      'projects/dataplex-types/locations/global/entryTypes/value-search',
+    );
+    expect(vs?.parentEntry).toBeUndefined();
+
+    // 3. Pull into a fresh workspace ws2 preserves dataType and all 3 types.
+    const pullRes = await new CatalogSync(
+      new CatalogClient(CTX),
+      await CatalogSnapshot.fromPath(ws2, CTX),
+    ).pull({dryRun: false});
+    expect(pullRes.success).toBe(true);
+    expect(
+      fs.readFileSync(
+        path.join(ws2, 'bundle/queries/templates/orders-by-country.md'),
+        'utf8',
+      ),
+    ).toContain('dataType: VARCHAR');
+    expect(
+      fs.readFileSync(
+        path.join(ws2, 'bundle/queries/facets/orders-with-status.md'),
+        'utf8',
+      ),
+    ).toContain('entryTypes/query-facet');
+    expect(
+      fs.readFileSync(
+        path.join(ws2, 'bundle/queries/value-searches/customer-country.md'),
+        'utf8',
+      ),
+    ).toContain('entryTypes/value-search');
+
+    // 4. Re-push from ws2 is a no-op (0 changes).
+    batchSpy.mockClear();
+    const rePushRes = await new CatalogSync(
+      new CatalogClient(CTX),
+      await CatalogSnapshot.fromPath(ws2, CTX),
+    ).push();
+    expect(rePushRes.success).toBe(true);
+    expect(batchSpy).not.toHaveBeenCalled();
+  });
+
+  test('resolveMissingParents does not attach agents as parentEntry to query-facet or value-search', async () => {
+    const ws = makeTempDir('okf-qc-parent-');
+    fs.writeFileSync(
+      path.join(ws, 'catalog.yaml'),
+      'scope: entryGroup.dst-project.us.dst\nlayout: okf\n',
+      'utf8',
+    );
+    const root = path.join(ws, 'bundle');
+    fs.mkdirSync(path.join(root, 'queries/facets'), {recursive: true});
+    fs.mkdirSync(path.join(root, 'queries/value-searches'), {recursive: true});
+    fs.writeFileSync(
+      path.join(root, 'index.md'),
+      '---\nokf_version: "0.3"\n---\n# Root\n',
+      'utf8',
+    );
+    fs.writeFileSync(
+      path.join(root, 'queries/facets/f.md'),
+      [
+        '---',
+        'type: query-facet',
+        'extra:',
+        '  type: projects/dataplex-types/locations/global/entryTypes/query-facet',
+        '  resource:',
+        `    parent: ${GROUP}/entries/queries/facets`,
+        '  aspects:',
+        '    dataplex-types.global.query-facet:',
+        '      querySnippet: orders.active = TRUE',
+        '      intent: Active orders',
+        '      sourceType: CLOUD_SQL',
+        '---',
+        '',
+      ].join('\n'),
+      'utf8',
+    );
+    fs.writeFileSync(
+      path.join(root, 'queries/value-searches/v.md'),
+      [
+        '---',
+        'type: value-search',
+        'extra:',
+        '  type: projects/dataplex-types/locations/global/entryTypes/value-search',
+        '  resource:',
+        `    parent: ${GROUP}/entries/queries/value-searches`,
+        '  aspects:',
+        '    dataplex-types.global.value-search:',
+        '      query: SELECT $value',
+        '      targets: [orders.status]',
+        '      sourceType: CLOUD_SQL',
+        '---',
+        '',
+      ].join('\n'),
+      'utf8',
+    );
+
+    const sent: MetadataChange[] = [];
+    spyOn(CatalogClient.prototype, 'batchChangeMetadata').mockImplementation(
+      async (_p, _l, _g, changes: MetadataChange[]) => {
+        sent.push(...changes);
+        return okOperation() as any;
+      },
+    );
+    spyOn(console, 'log').mockImplementation(() => {});
+
+    const res = await runPush(ws, []);
+    expect(res.success).toBe(true);
+    const fChange = sent.find(
+      (c) => c.createEntryRequest?.entryId === 'queries/facets/f',
+    );
+    const vChange = sent.find(
+      (c) => c.createEntryRequest?.entryId === 'queries/value-searches/v',
+    );
+    expect(fChange?.createEntryRequest?.entry.parentEntry).toBeUndefined();
+    expect(vChange?.createEntryRequest?.entry.parentEntry).toBeUndefined();
+  });
+});
