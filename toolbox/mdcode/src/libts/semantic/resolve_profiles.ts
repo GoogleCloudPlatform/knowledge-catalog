@@ -29,9 +29,9 @@
 //     join fields.
 
 import {graphDeploymentProfiles} from './deployment_target';
-import {queryProblem, selfReferences} from './expression_checks';
-import {Action, allMetrics, checkedJoinSides, coversKey, Entity, expressionForDialect, Field, FIELD_BINDING_KEYS, hasUsableKey, isFieldBound, isOssie03Version, Metric, OSSIE_SQL, ProfileEntityBinding, ProfileRelationshipBinding, ProfileSpec, Relationship, sameBinding, SemanticModel, SqlDialect} from './ir';
-import {article, cloudSqlTableOf, COMMA_ADVICE, databaseOf, DEFAULT_DIALECT, DIALECT_OF_ENTRY_TYPE, DIALECT_OF_FQN_PREFIX, dialectLookupKey, entitiesWord, entityAndMetricWarnings, entityWord, expressionDocOf, ExpressionForm, expressionFormFor, flavorOf, FormatVersion, googleBlockProfiles, inferMetricEntities, inheritedNoSqlProblems, joinKeyLoadWarnings, joinLengthMessage, listed, LoadOptions, loadSemanticModels, ModelDocument, modelDocumentError, modelFileKeysAt, noSqlProblemOf, noSqlReason, parseExecutor, parseFieldBinding, parseFieldExpression, parseSource, plural, readFieldExpression, rejectInvalidGoogleKeyEntries, SemanticModelError, skipBigQueryAggWarning, spannerDatabaseOf, thirdPartyEntryOf, validate03KeyEntries, writtenSource} from './loader';
+import {ossie03FieldProblems, queryProblem, selfReferences} from './expression_checks';
+import {Action, allMetrics, checkedJoinSides, coversKey, Entity, expressionDialectFor, expressionForDialect, Field, FIELD_BINDING_KEYS, hasUsableKey, isFieldBound, isOssie03Version, Metric, OSSIE_SQL, ProfileEntityBinding, ProfileRelationshipBinding, ProfileSpec, Relationship, sameBinding, SemanticModel, SqlDialect} from './ir';
+import {article, cloudSqlTableOf, COMMA_ADVICE, databaseOf, DEFAULT_DIALECT, DIALECT_OF_ENTRY_TYPE, DIALECT_OF_FQN_PREFIX, dialectLookupKey, entitiesWord, entityAndMetricWarnings, entityWord, expressionDocOf, ExpressionForm, expressionFormFor, flavorOf, FormatVersion, googleBlockProfiles, inferMetricEntities, inheritedNoSqlProblems, joinKeyLoadWarnings, joinLengthMessage, listed, LoadOptions, loadSemanticModels, ModelDocument, modelDocumentError, modelFileKeysAt, noSqlReason, parseExecutor, parseFieldBinding, parseFieldExpression, parseSource, plural, readFieldExpression, rejectInvalidGoogleKeyEntries, SemanticModelError, skipBigQueryAggWarning, spannerDatabaseOf, thirdPartyEntryOf, validate03KeyEntries, writtenSource} from './loader';
 import {DeclaredNames, declaredName, fieldCaseErrors, isRegularOssieIdentifier, lowerAscii, qualifierCaseError, QuotedMatch, unquoteOssieIdentifier, upperQuotedSpellings} from './names';
 import {ancestorsOf, declaredConceptFields, declaredFieldNames, EntityFieldNames, InheritanceError, resolveInheritance} from './resolve_inheritance';
 import {columnReferences, columnsForSource, columnsWithoutDialect, entitiesReached, entryQuotedMatch, fieldsReadOn, holdsSubquery, isColumnName, selfReferenceMessage} from './sql_expr_utils';
@@ -305,13 +305,19 @@ export function pruneUnavailable(
     // A text with no SQL has nothing to read.
     const sources = textsOrSql(mt, dialect)
                         .filter(s => noSqlReason(s.text, s.dialect) === undefined);
+    const ossie03 = isOssie03Version(clone.version);
     let unread = 0;
     for (const {text, dialect: textDialect} of sources) {
-      const read = columnReferences(text, textDialect);
+      const read = ossie03 && textDialect === OSSIE_SQL ?
+          ossieColumns(text)?.columns :
+          columnReferences(text, textDialect);
       if (read) {
+        const matchDialect = textDialect === OSSIE_SQL ?
+            OSSIE_SQL :
+            expressionDialectFor(mt, textDialect as SqlDialect);
         entryColumns.push({
           columns: read,
-          quotedMatch: entryQuotedMatch(clone.version, textDialect),
+          quotedMatch: entryQuotedMatch(clone.version, matchDialect),
         });
       } else {
         unread++;
@@ -626,13 +632,11 @@ function applyProfileSpec(
     if (!(err instanceof InheritanceError)) throw err;
   }
   const inherited =
-      concepts &&
+      !isOssie03Version(applied.model.version) && concepts ?
       inheritedNoSqlProblems(
-          applied.model.entities, concepts,
-          isOssie03Version(applied.model.version) ?
-              (f, entity) => noSqlProblemOf(f, entity, '0.3', true) :
-              undefined,
-          entityWord(applied.model))[0];
+          applied.model.entities, concepts, undefined,
+          entityWord(applied.model))[0] :
+      undefined;
   if (inherited) return {error: `profile '${profile.name}': ${inherited}`};
   return {
     model: applied.model,
@@ -2301,17 +2305,12 @@ export function validateProfileCompleteness(
   // SQL is reported where the profile writes it and left unapplied above.
   // Applied here, it is also reported on an entity where its expression, read
   // as a document writes it, has a further problem.
-  if (!profiledError) {
+  if (!profiledError && !is03) {
     const asWritten =
         applyBindings(baseModel, profile, {noSqlAsWritten: true}).model;
     const checked = inheritanceErrorOf(asWritten) ? profiled : asWritten;
-    const inherited =
-        inheritedNoSqlProblems(
-            checked.entities, declaredConceptFields(checked),
-            isOssie03Version(baseModel.version) ?
-                (f, entity) => noSqlProblemOf(f, entity, '0.3', true) :
-                undefined,
-            word);
+    const inherited = inheritedNoSqlProblems(
+        checked.entities, declaredConceptFields(checked), undefined, word);
     errors.push(...inherited.map(p => `${at}: ${p}`));
   }
   const seenOf = fieldsByEntity(profiled);
@@ -2347,24 +2346,44 @@ export function validateProfileCompleteness(
 
 
   // The expressions of each entity the profile may bind.
+  const readProfileEntry = (text: string, written: string) => ({
+    columns: written === 'ANSI_SQL' && dialect === null ?
+        columnsWithoutDialect(text, candidates)?.columns :
+        columnsForSource(text, written, dialect ?? undefined),
+  });
   for (const pe of profile.entities) {
     const e = byName.get(pe.name);
     if (!e || e.abstract) continue;
     const known = fieldNamesOf.get(pe.name)!.names;
-    // A profile field's expression may be anything the model file's could be:
-    // its own table's columns and its own entity's fields, never another
-    // entity's fields, with each quoted qualifier and field name in its
-    // declared case.
-    // A name after a dot is a struct path segment, such as `customer` in
-    // `details.customer.id`, and reads no entity.
-    // These rules check every text the profile wrote, since each must be a
-    // valid field expression wherever it runs; the dependency rules below read
-    // only the text the profile's dialect evaluates. An ANSI_SQL text is read
-    // as the profile's own SQL. When no lookup read its dialect, it is read
-    // with `readWithoutDialect` as columnsWithoutDialect reads it in the
-    // dialects the profile's tables may have, and not at all without.
     const others = entities.map(x => x.name).filter(n => n !== pe.name);
     for (const pf of pe.fields ?? []) {
+      if (is03) {
+        ossie03FieldProblems({
+          field: pf,
+          where: `${at}: field '${pe.name}.${pf.name}'`,
+          word,
+          sourcesRead: dialect,
+          candidates,
+          read: readProfileEntry,
+          skipAnsiWithoutDialect: !opts.readWithoutDialect,
+          onUnread: () => unreadable.add(fieldLabel(pe.name, pf.name)),
+          period: false,
+          errors,
+        });
+        continue;
+      }
+      // A profile field's expression may be anything the model file's could
+      // be: its own table's columns and its own entity's fields, never another
+      // entity's fields, with each quoted qualifier and field name in its
+      // declared case.
+      // A name after a dot is a struct path segment, such as `customer` in
+      // `details.customer.id`, and reads no entity.
+      // These rules check every text the profile wrote, since each must be a
+      // valid field expression wherever it runs; the dependency rules below
+      // read only the text the profile's dialect evaluates. An ANSI_SQL text
+      // is read as the profile's own SQL. When no lookup read its dialect, it
+      // is read with `readWithoutDialect` as columnsWithoutDialect reads it in
+      // the dialects the profile's tables may have, and not at all without.
       // A text with no SQL is reported above, and has nothing to read. A text
       // that holds a query is reported here, and its columns are not read. An
       // ANSI_SQL text whose dialect no lookup read holds a query only when it
@@ -2392,11 +2411,7 @@ export function validateProfileCompleteness(
             columnReferences(
                 text, written === 'ANSI_SQL' && dialect ? dialect : written);
         if (!columns) {
-          // A 0.3.0 `sql` kcmd cannot read is refused above, as applyBindings
-          // reads it, so it gets that one message.
-          if (!refusedWhenUnread(baseModel, written)) {
-            unreadable.add(fieldLabel(pe.name, pf.name));
-          }
+          unreadable.add(fieldLabel(pe.name, pf.name));
           continue;
         }
         const quotedMatch = entryQuotedMatch(baseModel.version, written);
@@ -2439,20 +2454,22 @@ export function validateProfileCompleteness(
   // database runs, as push reads a model file's fields (see selfReferences).
   // A cycle the caller reports in the model file, through the same texts, is
   // left out, and each other cycle is reported once.
-  const cycleKey =
-      ({entity, cycle, texts}: ReturnType<typeof selfReferences>[0]) =>
-          JSON.stringify({entity, cycle, texts});
-  const callerReports = new Set(
-      opts.ownSqlOnly ?
-          selfReferences(baseModel, opts.ownSqlOnly.dialect).map(cycleKey) :
-          []);
-  const cycles = new Set(
-      selfReferences(profiled, dialect)
-          .filter(c => !callerReports.has(cycleKey(c)))
-          .map(c => `${at}: ${
-                   selfReferenceMessage(
-                       c.entity, c.cycle, '', c.dialect, word)}`));
-  errors.push(...cycles);
+  if (!is03) {
+    const cycleKey =
+        ({entity, cycle, texts}: ReturnType<typeof selfReferences>[0]) =>
+            JSON.stringify({entity, cycle, texts});
+    const callerReports = new Set(
+        opts.ownSqlOnly ?
+            selfReferences(baseModel, opts.ownSqlOnly.dialect).map(cycleKey) :
+            []);
+    const cycles = new Set(
+        selfReferences(profiled, dialect)
+            .filter(c => !callerReports.has(cycleKey(c)))
+            .map(c => `${at}: ${
+                     selfReferenceMessage(
+                         c.entity, c.cycle, '', c.dialect, word)}`));
+    errors.push(...cycles);
+  }
 
   // Key entries are physical column names in 0.2.0dev and declared/inherited
   // field names in 0.3.0.
@@ -2742,19 +2759,15 @@ export function validateProfileCompleteness(
   }
   for (const [field, reached] of dangling) {
     const [entity, name] = field.split('.');
-    const isKeyOrJoin = Boolean(keyJoinRoles?.get(entity)?.has(name));
     // A field the entity's binding lists in 'fields' cannot be in
-    // 'fields_exclude' too; a 0.3.0 key or join field cannot be excluded.
+    // 'fields_exclude' too.
     const bound =
         bindingOf.get(entity)?.fields?.some(f => f.name === name) ?? false;
-    const fix = isKeyOrJoin ?
-        'rebind it' :
-        `${bound ? 'move' : 'add'} '${name}' ${
-            bound ? "from 'fields' " : ''}to the 'fields_exclude' of ${word} ` +
-        `'${entity}', or rebind it`;
     errors.push(
         `${at}: field '${field}' depends on '${reached}', which this ` +
-        `profile excludes; ${fix}`);
+        `profile excludes; ${bound ? 'move' : 'add'} '${name}' ${
+            bound ? "from 'fields' " : ''}to the 'fields_exclude' of ${word} ` +
+        `'${entity}', or rebind it`);
   }
   const why = (target: string) => excluded.has(target) ?
       'which this profile excludes' :
@@ -2796,9 +2809,14 @@ export function validateProfileCompleteness(
       for (const text of textsOrSql(m as Field, dialect)) {
         // A text with no SQL has nothing to read.
         if (noSqlReason(text.text, text.dialect) !== undefined) continue;
-        const columns = columnReferences(text.text, text.dialect);
+        const columns = is03 && text.dialect === OSSIE_SQL ?
+            ossieColumns(text.text)?.columns :
+            columnReferences(text.text, text.dialect);
         if (columns) {
-          const quotedMatch = entryQuotedMatch(baseModel.version, text.dialect);
+          const matchDialect = text.dialect === OSSIE_SQL ?
+              OSSIE_SQL :
+              expressionDialectFor(m, text.dialect as SqlDialect);
+          const quotedMatch = entryQuotedMatch(baseModel.version, matchDialect);
           read.push({
             quotedMatch,
             columns: columns.map(
@@ -3213,22 +3231,25 @@ export function boundDeclaration(
 // The first column `entityName`'s binding of `field` reads, as written, and
 // the entity that declares it (see boundDeclaration), or undefined when that
 // entity is abstract. A column is a reference no entity name qualifies, read
-// in the texts a database of `dialect` runs (see textsFor). With no dialect
-// known, an ANSI_SQL text gives only the columns BigQuery reads in it too
-// (see columnsForSource).
+// in the texts a database of `dialect` runs (see textsOrSql). For a 0.3.0
+// model, whose field expressions read only their own table's columns, it
+// returns the first column as written, qualified or not, without quotes; a
+// struct path such as `orders.address.city` gives its first two parts,
+// `orders.address`. With no dialect known, an ANSI_SQL text gives only the
+// columns BigQuery reads in it too (see columnsForSource).
 export function columnBinding(
     model: SemanticModel, entityName: string, field: string,
     dialect?: string|null): {owner: string; column: string}|undefined {
   const byName = new Map((model.entities ?? []).map(e => [e.name, e]));
   const bound = boundDeclaration(model, entityName, field);
   if (!bound || byName.get(bound.owner)?.abstract) return undefined;
+  const ossie03 = isOssie03Version(model.version);
   for (const {text, dialect: read} of textsOrSql(bound.field, dialect)) {
-    const quotedMatch = entryQuotedMatch(model.version, read);
     const c = columnsForSource(text, read, dialect)
-                  ?.find(c => c.qualifier === undefined ||
+                  ?.find(c => ossie03 || c.qualifier === undefined ||
                              declaredName(
                                  c.qualifier, c.quotedQualifier,
-                                 [...byName.keys()], quotedMatch) === undefined);
+                                 [...byName.keys()], 'exact') === undefined);
     if (c) {
       return {
         owner: bound.owner,
@@ -3249,17 +3270,16 @@ function fieldDependencies(
     fields: DeclaredNames, unreadable: Set<string>, dialect?: string|null,
     onUnread?: (what: string, owner: Field,
                 text: {text: string; dialect: string}) => void): string[] {
+  // In 0.3.0, field expressions read backing-table columns and never depend on
+  // sibling fields.
+  if (isOssie03Version(model.version)) return [];
   const bound = boundDeclaration(model, entityName, field);
   if (!bound) return [];
   const name = bound.owner;
   const deps = new Set<string>();
-  for (const text of textsOrSql(bound.field, dialect)) {
+  for (const text of textsFor(bound.field, dialect)) {
     // A text with no SQL has nothing to read.
-    const quotedMatch = entryQuotedMatch(model.version, text.dialect);
-    if (noSqlReason(
-            text.text, text.dialect,
-            text.dialect === OSSIE_SQL ? undefined : name, quotedMatch) !==
-        undefined) {
+    if (noSqlReason(text.text, text.dialect, name, 'exact') !== undefined) {
       continue;
     }
     const columns = columnReferences(text.text, text.dialect);
@@ -3268,19 +3288,11 @@ function fieldDependencies(
       onUnread?.(fieldLabel(name, field), bound.field, text);
       continue;
     }
-    for (const dep of fieldsReadOn(columns, name, fields, quotedMatch)) {
+    for (const dep of fieldsReadOn(columns, name, fields, 'exact')) {
       deps.add(dep);
     }
   }
   return [...deps];
-}
-
-// Whether a text in `dialect` that kcmd cannot read is a 0.3.0 `sql`, which
-// validateOssieSql refuses, so a check that gives that refusal gives no
-// warning beside it.
-function refusedWhenUnread(
-    model: Pick<SemanticModel, 'version'>, dialect: string): boolean {
-  return dialect === OSSIE_SQL && isOssie03Version(model.version);
 }
 
 // Whether a primary key and unique keys state a key. An empty unique key

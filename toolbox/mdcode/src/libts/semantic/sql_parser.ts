@@ -317,27 +317,36 @@ export function aggSourceCalls(item: {sql?: string}): string[] {
       .map(c => c.written);
 }
 
-// References read by an OSSIE_SQL_2026 `expression`, split into 1-/2-part
-// `columns` and 3+-part `long` paths, or undefined when unreadable. With
-// `skipAgg`, arguments of AGG calls are omitted.
+// Every reference `expression` reads in `OSSIE_SQL_2026`, split into 1- or
+// 2-part columns (`columns`), 3+-part paths as written (`long`), and every
+// qualified path of two or more parts in left-to-right order (`qualified`), or
+// undefined when the Ossie parser cannot read `expression`. Unlike sqlColumns,
+// this keeps 3+-part paths separate so 0.3.0 checks can refuse them instead of
+// truncating them to two parts. With `skipAgg`, arguments of AGG calls are
+// omitted.
 export function ossieColumns(expression: string, skipAgg = false):
-    {columns: SqlColumn[]; long: string[]}|undefined {
-  if (!expression.trim()) return {columns: [], long: []};
+    {columns: SqlColumn[]; long: string[]; qualified: string[]}|undefined {
+  if (!expression.trim()) return {columns: [], long: [], qualified: []};
   const tree = ossieTree(expression);
   if (!tree) return undefined;
   const columns: SqlColumn[] = [];
   const long: string[] = [];
+  const qualified: string[] = [];
   for (const parts of ossieReferences(
            tree, skipAgg ? isOssieAggCall : undefined)) {
     if (parts.length > 2) {
-      long.push(parts.map(p => p.written ?? p.name).join('.'));
+      const path = parts.map(p => p.written ?? p.name).join('.');
+      long.push(path);
+      qualified.push(path);
     } else if (parts.length === 2) {
       columns.push(columnOf(parts[0], parts[1]));
+      qualified.push(`${parts[0].written ?? parts[0].name}.${
+          parts[1].written ?? parts[1].name}`);
     } else if (parts.length === 1) {
       columns.push(columnOf(undefined, parts[0]));
     }
   }
-  return {columns, long};
+  return {columns, long, qualified};
 }
 
 // The column `expression` is, read in `dialect`, when it is one column and

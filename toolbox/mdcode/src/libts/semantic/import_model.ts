@@ -17,7 +17,7 @@ import {declaredProfiles, DialectLoad, filterReportedInlineNoTextWarnings, loadP
 import {dialectErrors, SourceDialects, sourcesToLookUp, tableFqnParts} from './source_dialect';
 import {OssieNode, ossieNodes, ossieReferences, ossieTree} from './ossie_parser';
 import {columnReferences, columnsForSource, entitiesReached, entryQuotedMatch, isColumnName, requalified, withoutQualifier} from './sql_expr_utils';
-import {loadSqlEngine, soleColumn} from './sql_parser';
+import {loadSqlEngine, ossieColumns, soleColumn} from './sql_parser';
 import {hasDoubleQuotedColumn, transpileModel} from './transpile';
 import {localChecks, pruningLines, withProfileFiles, yamlChangedStatementErrors} from './validate';
 import {documentValue, YAML_OPTIONS, yamlErrorMessage} from './yaml_options';
@@ -2049,14 +2049,27 @@ function unanchoredMetricProblem(
           s => s.dialect === 'ANSI_SQL' && hasDoubleQuotedColumn(s.text))) {
     return undefined;
   }
-  const parsed = sources.map(s => ({
-    cols: columnsForSource(s.text, s.dialect, impliedDialect),
-    mode: entryQuotedMatch(version, s.dialect),
-  }));
+  const parsed = sources.map(s => {
+    if (ossie03 && s.dialect === OSSIE_SQL) {
+      const res = ossieColumns(s.text);
+      return {
+        cols: res?.columns,
+        long: res?.long ?? [],
+        mode: entryQuotedMatch(version, s.dialect),
+      };
+    }
+    return {
+      cols: columnsForSource(s.text, s.dialect, impliedDialect),
+      long: [] as string[],
+      mode: entryQuotedMatch(version, s.dialect),
+    };
+  });
   const allColumns = parsed.flatMap(p => p.cols ?? []);
 
-  // 3. Flag the unanchored metric if its parsed expressions reference zero
-  // columns (e.g. `COUNT(*)`) or span multiple declared entities.
+  // 3. Flag the unanchored metric when its parsed expressions reference zero
+  // columns (for example, `COUNT(*)`) or span multiple declared entities. Skip
+  // the zero-column flag when 0.3.0 `sql` holds a 3+-part path so push checks
+  // report that path error directly.
   const reached: string[] = [];
   for (const p of parsed) {
     if (!p.cols) continue;
@@ -2064,7 +2077,8 @@ function unanchoredMetricProblem(
       if (!reached.includes(e)) reached.push(e);
     }
   }
-  if (parsed.every(p => p.cols !== undefined) && allColumns.length === 0) {
+  if (parsed.every(p => p.cols !== undefined) && allColumns.length === 0 &&
+      !parsed.some(p => p.long.length > 0)) {
     return `reaches no declared ${entityWord(version)}`;
   }
   if (reached.length > 1) {

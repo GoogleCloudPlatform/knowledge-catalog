@@ -702,7 +702,7 @@ describe('0.3.0 recovery advice consistency', () => {
         .toContain("remove 'expression', since an abstract entity has no table.");
   });
 
-  test('dangling key and join field dependency on excluded sibling advises rebinding without fields_exclude', () => {
+  test('0.3.0 fields do not create dangling sibling-field dependencies on excluded fields', () => {
     const depModel = loadOne(googleDoc({
       entities: [
         {name: 'orders', source: BQ_ORDERS, primary_key: ['id'],
@@ -725,13 +725,7 @@ describe('0.3.0 recovery advice consistency', () => {
       ],
       relationships: [],
     });
-    for (const field of ['orders.id', 'orders.customer_id']) {
-      const err = errs.find(e => e.includes(`field '${field}' depends on 'orders.note'`));
-      expect(err?.endsWith('; rebind it')).toBe(true);
-      expect(err).not.toContain('fields_exclude');
-    }
-    expect(errs.find(e => e.includes("field 'orders.extra' depends on 'orders.note'")))
-        .toContain("to the 'fields_exclude'");
+    expect(errs.some(e => e.includes('depends on'))).toBe(false);
   });
 });
 

@@ -23,7 +23,7 @@
 import {generateGraphDdl, GenerateResult, GraphEngine, loneColumn, MetricPlacementInput, nodeKey, physicalColumn, PlacedMetrics, quoteExpressionIdentifier} from './graph_ddl';
 import {AiContext, Entity, expressionForDialect, Field, isTimeDimension, Metric, SemanticModel,} from './ir';
 import {entitiesWord, listed} from './loader';
-import {declaredName} from './names';
+import {declaredName, QuotedMatch} from './names';
 import {resolveKeyOrJoinField} from './resolve_profiles';
 import {columnReferences, measureAggregates, measureEntities, replacedAggregates, requalified, sqlWithoutComments, standInQualified, withoutQualifier} from './sql_expr_utils';
 import {isSimpleIdentifier, quoteColumnIfReserved, quoteIfReserved} from './sql_identifiers';
@@ -246,7 +246,8 @@ function placeMetric(
   // provides one (an authored `entity` in `0.2.0.dev0/google`, an entity
   // inferred from another dialect entry, or hand-built IR), so it can still be
   // placed rather than dropped as "references no entity".
-  const quotedMatch = input.quotedMatch ?? 'exact';
+  const quotedMatch =
+      input.quotedMatchFor?.(metric) ?? input.quotedMatch ?? 'exact';
   const referenced = measureEntities(
       expression, [...entityByName.keys()], metric.entity, quotedMatch);
 
@@ -371,7 +372,7 @@ function placeMetric(
       // A field the node table leaves out declares no property, so neither a
       // measure over it nor a property derived from SQL that names it can
       // read it.
-      read = readOperand(entity, operand, input);
+      read = readOperand(entity, operand, input, quotedMatch);
     }
     if ('skip' in read) {
       warnings.push(
@@ -446,13 +447,12 @@ function readFieldOperand(
 }
 
 function readOperand(
-    entity: Entity, operand: string,
-    input: MetricPlacementInput): OperandRead {
+    entity: Entity, operand: string, input: MetricPlacementInput,
+    quotedMatch: QuotedMatch = input.quotedMatch ?? 'exact'): OperandRead {
   // Checked before any column: a field is read through its own SQL, which may
   // name another column, while a column of the same name may hold something
   // else. The SQL parser reads the entity's qualifier renamed, as placeMetric
   // does, since it cannot read one it reserves, as in `Date.days`.
-  const quotedMatch = input.quotedMatch ?? 'exact';
   const {text, stand} = standInQualified(operand, entity.name, quotedMatch);
   const column = soleColumn(text, 'BIGQUERY');
   const own = column !== undefined &&
@@ -466,7 +466,7 @@ function readOperand(
   const field =
       name === undefined ? undefined : entity.fields.find(f => f.name === name);
   if (field) return readFieldOperand(entity, field, input);
-  const read = input.localSql(entity, operand);
+  const read = input.localSql(entity, operand, quotedMatch);
   return 'sql' in read ?
       {sql: read.sql, column: own ? column.name : undefined} :
       {skip: `reads ${read.reads}`};

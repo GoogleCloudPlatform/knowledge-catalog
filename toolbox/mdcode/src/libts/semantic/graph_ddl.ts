@@ -23,12 +23,12 @@
 // ./bigquery supplies the BigQuery engine, and ./spanner the Spanner engine.
 //
 
-import {AiContext, Association, Entity, Field, isFieldBound, isOssie03Version, Metric, referencedSide, Relationship, SemanticModel, SqlDialect,} from './ir';
+import {AiContext, Association, Entity, expressionDialectFor, Field, isFieldBound, isOssie03Version, Metric, referencedSide, Relationship, SemanticModel, SqlDialect,} from './ir';
 import {entityWord, flavorOf} from './loader';
 import {NameLookup, QuotedMatch} from './names';
 import {declaredFieldNames, resolveInheritance} from './resolve_inheritance';
 import {resolveKeyOrJoinField} from './resolve_profiles';
-import {fieldsNamed, isColumnName, selfReferenceMessage, withSiblingsSpliced} from './sql_expr_utils';
+import {entryQuotedMatch, fieldsNamed, isColumnName, selfReferenceMessage, withSiblingsSpliced} from './sql_expr_utils';
 import {backtick, isReservedKeyword, isSimpleIdentifier, quoteColumnIfReserved, quoteIdentifier, quoteIfReserved} from './sql_identifiers';
 import {sqlExpressionTree} from './sql_parser';
 
@@ -86,7 +86,8 @@ export interface MetricPlacementInput {
   // in a field expression (see fieldSql), and other columns lose the
   // `<entity>.` qualifier. When a field it names has no SQL, `reads` is as for
   // renderedFieldSql.
-  localSql(entity: Entity, sql: string): {sql: string}|{reads: string};
+  localSql(entity: Entity, sql: string, quotedMatch?: QuotedMatch):
+      {sql: string}|{reads: string};
   // The names of `entity`'s fields, read into a lookup once for the
   // generation.
   fieldNames(entity: Entity): NameLookup;
@@ -99,6 +100,9 @@ export interface MetricPlacementInput {
   vanilla?: boolean;
   // Entity-scoped metrics declared on entities of the model (0.3.0).
   entityMetrics?: ReadonlyArray<{metric: Metric; owner: Entity}>;
+  // Per-metric quoted matching for the entry this engine reads (an ANSI_SQL
+  // fallback uses exact matching in 0.3.0).
+  quotedMatchFor?(metric: Metric): QuotedMatch;
 }
 
 // The properties an engine's measure placement adds to one node table after
@@ -228,7 +232,8 @@ export function generateGraphDdl(
 
   const ossie03 = isOssie03Version(model.version);
   const vanilla = ossie03 && flavorOf(model.version) === 'ossie';
-  const quotedMatch: QuotedMatch = ossie03 ? 'anyCase' : 'exact';
+  const quotedMatch: QuotedMatch =
+      entryQuotedMatch(model.version, engine.dialect);
   const entityByName = new Map(entities.map(e => [e.name, e]));
   // Each entity with its field names read once for the generation. The
   // generation renders its own copy of the model (see resolveInheritance) and
@@ -319,19 +324,22 @@ export function generateGraphDdl(
         renderedFieldSql: (entity, field) => readOf(
             entity, fieldSql(field, owners.get(entity.name)!, engine),
             [field.name]),
-        localSql: (entity, sql) => readOf(
+        localSql: (entity, sql, match) => readOf(
             entity,
             siblingsRead(
                 sql, owners.get(entity.name)!,
                 name => fieldSql(
                     entity.fields.find(f => f.name === name)!,
-                    owners.get(entity.name)!, engine)),
+                    owners.get(entity.name)!, engine),
+                match ?? quotedMatch),
             []),
         fieldNames: entity => owners.get(entity.name)!.names,
         quotedMatch,
         ossie03,
         vanilla,
         entityMetrics,
+        quotedMatchFor: metric => entryQuotedMatch(
+            model.version, expressionDialectFor(metric, engine.dialect)),
       },
       warnings);
 
@@ -523,6 +531,8 @@ interface FieldOwner {
   fields: Field[];
   names: NameLookup;
   quotedMatch: QuotedMatch;
+  // True for 0.3.0 models, where field expressions read backing-table columns
+  // directly without splicing sibling fields.
   ossie03: boolean;
 }
 
@@ -553,15 +563,18 @@ type FieldSql = {sql: string}|{noSql: true}|{through: string[]};
 // loses the owner's qualifier; the rest of the text stays as written. Both engines' SQL is read as BigQuery's.
 // Throws when the field names itself, directly or through its siblings, since
 // no SQL can render it; push validation rejects such a model first
-// (validateExpressionReferences).
+// (validateExpressionReferences). When `owner.ossie03` is set (0.3.0), returns
+// the trimmed expression verbatim without splicing sibling fields.
 function fieldSql(
     field: Field, owner: FieldOwner, engine: GraphEngine,
     path: readonly string[] = []): FieldSql {
   const raw = engine.fieldExpression(field);
   if (raw === undefined) return {noSql: true};
-  // In 0.3.0, trim outer whitespace (such as YAML block scalars) so
-  // quoteColumnIfReserved matches loneColumn on reserved keywords.
-  const expr = owner.ossie03 ? raw.trim() : raw;
+  // In 0.3.0, field expressions read backing-table columns directly without
+  // splicing sibling fields; trim outer whitespace (such as YAML block
+  // scalars) so quoteColumnIfReserved matches loneColumn on reserved keywords.
+  if (owner.ossie03) return {sql: raw.trim()};
+  const expr = raw;
   const chain = [...path, field.name];
   return siblingsRead(expr, owner, name => {
     if (chain.includes(name)) {
@@ -579,11 +592,10 @@ function fieldSql(
 // `orders.AMOUNT`, is replaced too (see fieldsNamed). When a sibling has no
 // SQL, `through` runs from it to the sibling with none.
 function siblingsRead(
-    expr: string, owner: FieldOwner,
-    read: (name: string) => FieldSql): {sql: string}|{through: string[]} {
+    expr: string, owner: FieldOwner, read: (name: string) => FieldSql,
+    quotedMatch: QuotedMatch = 'exact'): {sql: string}|{through: string[]} {
   const named = new Set(
-      fieldsNamed(expr, owner.name, owner.names, undefined, owner.quotedMatch) ??
-      []);
+      fieldsNamed(expr, owner.name, owner.names, undefined, quotedMatch) ?? []);
   const replacements = new Map<string, string>();
   for (const name of named) {
     const sibling = read(name);
@@ -593,9 +605,7 @@ function siblingsRead(
     // and one bound to TRUE, FALSE or NULL reads that value.
     replacements.set(name, parenthesized(quoteColumnIfReserved(sibling.sql)));
   }
-  return {
-    sql: withSiblingsSpliced(expr, owner.name, replacements, owner.quotedMatch),
-  };
+  return {sql: withSiblingsSpliced(expr, owner.name, replacements, quotedMatch)};
 }
 
 // `sql` in parentheses, unless it is a lone column, TRUE, FALSE or NULL, or
@@ -1041,8 +1051,9 @@ function renderAssociationEdge(
   const labelOpts = engine.elementOptions(rel.description, rel.aiContext);
   if (labelOpts) lines.push(line(2, labelOpts));
 
-  // The junction's own non-key fields are the edge's properties. They name
-  // each other under the relationship's name.
+  // The junction's own non-key fields are the edge's properties. In 0.2.0 they
+  // name each other under the relationship's name; 0.3.0 keeps field
+  // expressions unchanged without sibling splicing.
   const owner = fieldOwner(
       {name: rel.name, fields: assoc.fields ?? []}, quotedMatch, ossie03);
   const listed =

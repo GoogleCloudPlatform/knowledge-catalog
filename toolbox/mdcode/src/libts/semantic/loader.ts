@@ -484,16 +484,18 @@ function noSqlProblem(
   if (ossie03 && e.dialects !== undefined) return undefined;
   const problems: string[] = [];
   if (ossie03 && e.sql !== undefined) {
-    // `sql` is OSSIE_SQL_2026 (# starts no comment). Inheritance strips an
-    // ancestor's qualifier from it, a quoted one matched in upper case, so
-    // text that is only the entity's qualifier holds no SQL.
-    const reason = noSqlReason(e.sql, OSSIE_SQL, entity, 'upper');
+    // In 0.3.0, field `sql` has no entity qualifiers and `#` starts no comment.
+    // Check blank/comment-only here; trailing-dot syntax is refused by
+    // ossieSqlError.
+    const reason = noSqlReason(e.sql, OSSIE_SQL);
     if (reason) problems.push(`'sql' of 'expression' ${reason}`);
   }
-  const quotedMatch: QuotedMatch = ossie03 ? 'anyCase' : 'exact';
   const where = ossie03 ? 'nonportable_dialects' : 'expression';
+  // In 0.3.0, nonportable_dialects is opaque and neither inheritance nor graph
+  // DDL strips entity qualifiers, so check blank/comment-only without `entity`.
+  const qualEntity = ossie03 ? undefined : entity;
   for (const d of (ossie03 ? e.nonportable_dialects : e.dialects) ?? []) {
-    const reason = noSqlReason(d.expression, d.dialect, entity, quotedMatch);
+    const reason = noSqlReason(d.expression, d.dialect, qualEntity);
     if (reason) problems.push(`the ${d.dialect} entry of '${where}' ${reason}`);
   }
   return listed(problems);
@@ -532,10 +534,10 @@ export function plural(n: number, one: string, many: string): string {
 // ANSI_SQL entry are read both as ANSI_SQL and as BigQuery.
 function docReads(
     doc: ExpressionDoc|undefined, text: string, dialect: string,
-    entity?: string, quotedMatch: QuotedMatch = 'exact'): boolean {
+    entity?: string): boolean {
   const covers = (read: string) => read === dialect ||
       read === 'ANSI_SQL' && dialect === 'BIGQUERY' ||
-      noSqlReason(text, read, entity, quotedMatch) !== undefined;
+      noSqlReason(text, read, entity) !== undefined;
   if (typeof doc === 'string') return doc === text && covers('ANSI_SQL');
   if (!doc) return false;
   const e = doc as Expression03ObjectDoc&{dialects?: DialectExpression[]};
@@ -622,10 +624,19 @@ export function noSqlProblemOf(
     ['expression', x.expression, 'BIGQUERY'],
     ['importedExpression', x.importedExpression, x.importedDialect ?? 'BIGQUERY'],
   ] as const;
-  const quotedMatch: QuotedMatch = ossie03 ? 'anyCase' : 'exact';
+  const qualEntity = ossie03 ? undefined : entity;
   for (const [key, text, dialect] of texts) {
-    if (text === undefined || docReads(doc, text, dialect, entity, quotedMatch)) continue;
-    const reason = noSqlReason(text, dialect, entity, quotedMatch);
+    // In 0.3.0, when `x.dialects` already carries `x.expression`,
+    // `noSqlProblem` checked it in its authored dialect (avoiding BigQuery `#`
+    // comment checks on Postgres/AlloyDB), and neither `expressionForDialect`
+    // nor `serializeModel` reads `x.expression`.
+    if (text === undefined ||
+        (ossie03 && key === 'expression' &&
+         x.dialects?.some(d => d.expression === text)) ||
+        docReads(doc, text, dialect, qualEntity)) {
+      continue;
+    }
+    const reason = noSqlReason(text, dialect, qualEntity);
     problems.push(reason && `'${key}' ${reason}`);
   }
   return listed(problems.filter((p): p is string => p !== undefined));
@@ -2794,6 +2805,13 @@ function expressionWarning(
           `it a '${dialect}' expression that names ${
                  several ? 'each' : 'it'} as '<${word}>.<field>'`;
     }
+    if (isOssie03Version(subject.model.version)) {
+      const several = names.length > 1;
+      return reads + `if you meant ${several ? 'columns' : 'a column'}, give ` +
+          `it a '${dialect}' expression that names ${
+                 several ? 'each column' : 'the column'}, in backticks if it ` +
+          `needs quoting`;
+    }
     return reads + `if you meant a column or a field, give it a '${
                dialect}' expression that names a column alone, in backticks ` +
         `if it needs quoting, and a field of the ${word} whose fields list ` +
@@ -2943,6 +2961,9 @@ export function inferMetricEntities(
   let unparsed: string|undefined;
   for (const {text, dialect} of sources) {
     if (!text) continue;
+    // A path of more than two parts reads as its first two (see sqlColumns),
+    // so `orders.address.city` in a 0.3.0 `sql`, which push refuses there,
+    // still infers `orders` and emits no reaches-no-entity warning at load.
     const cols = columnsForSource(text, dialect, impliedDialect ?? undefined);
     if (cols === undefined) {
       unparsed ??= dialect;
@@ -3370,13 +3391,11 @@ function convertModel(
       metrics,
     });
   }
-  const inheritedProblem = inheritanceResolved ?
-      inheritedNoSqlProblems(
-          entities, concepts,
-          isOssie03Version(version) ?
-              (f, entity) => noSqlProblem(expressionDocOf(f, '0.3'), entity, true) :
-              undefined,
-          word)[0] :
+  // In 0.3.0, inheritance keeps field expressions verbatim and neither
+  // inheritance nor graph DDL strips entity qualifiers, so skip the 0.2.0dev
+  // inherited qualifier-only check.
+  const inheritedProblem = inheritanceResolved && !isOssie03Version(version) ?
+      inheritedNoSqlProblems(entities, concepts, undefined, word)[0] :
       undefined;
   if (inheritedProblem) {
     throw new SemanticModelError(`Semantic model load error: model '${

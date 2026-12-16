@@ -22,12 +22,16 @@ import {SqlColumn, sqlColumns, sqlExpressionTree, SqlToken, sqlTokens, withoutCo
 
 /**
  * How a quoted identifier matches a declared name in an expression entry of
- * `dialect` inside a model of `version`.
+ * `dialect` inside a model of `version`. Returns `'exact'` outside 0.3.0. In
+ * 0.3.0, `OSSIE_SQL_2026` returns `'upper'`, `BIGQUERY` and `SPANNER` return
+ * `'anyCase'`, and `ANSI_SQL` and all other dialects return `'exact'`.
  */
 export function entryQuotedMatch(
     version: string|undefined, dialect: string): QuotedMatch {
   if (!isOssie03Version(version)) return 'exact';
-  return dialect === OSSIE_SQL ? 'upper' : 'anyCase';
+  const upper = dialect.toUpperCase();
+  if (upper === OSSIE_SQL) return 'upper';
+  return upper === 'BIGQUERY' || upper === 'SPANNER' ? 'anyCase' : 'exact';
 }
 
 // The dialect a graph generator reads `dialect` in: an ANSI_SQL text, or a
