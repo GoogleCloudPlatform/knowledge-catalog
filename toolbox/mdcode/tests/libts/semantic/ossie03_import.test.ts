@@ -1,0 +1,667 @@
+// Tests for 0.3.0 third-party import, repairs, flavor conversion, unanchored
+// metric sql precedence, CLI wiring, and KCMD_OSSIE_0_3=0 parity.
+
+import {afterEach, beforeAll, beforeEach, describe, expect, mock, spyOn, test} from 'bun:test';
+import * as fs from 'node:fs';
+import * as os from 'node:os';
+import * as path from 'node:path';
+import * as yaml from 'yaml';
+
+import {ApiContext} from '../../../src/libts/gcp/context';
+import {importSemanticModelYaml} from '../../../src/libts/semantic/import_model';
+import {loadModels} from '../../../src/libts/semantic/loader';
+import {loadProfileFile} from '../../../src/libts/semantic/resolve_profiles';
+import {loadSqlEngine} from '../../../src/libts/semantic/sql_parser';
+import {importModel} from '../../../src/tool/commands';
+import {pinOssie03, withOssie03} from '../ossie03';
+
+pinOssie03('1');
+beforeAll(loadSqlEngine);
+
+const BQ = (t: string) => `bigquery.googleapis.com/projects/p/datasets/d/tables/${t}`;
+const SP = (t: string) => `spanner.googleapis.com/projects/p/instances/i/databases/db/tables/${t}`;
+const ALLOY = (t: string) =>
+    `alloydb.googleapis.com/projects/p/locations/us-central1/clusters/c/databases/db/schemas/public/tables/${t}`;
+const BQ_GRAPH = 'bigquery.googleapis.com/projects/p/datasets/d/propertyGraphs/g';
+
+const dExpr = (dialect: string, expression: string) => ({nonportable_dialects: [{dialect, expression}]});
+const bq = (e: string) => dExpr('BIGQUERY', e);
+const both = (s: string) => ({sql: s, ...bq(s)});
+const fld = (name: string, expression: Record<string, unknown>, extra: Record<string, unknown> = {}) =>
+    ({name, expression, ...extra});
+const ent = (name: string, extra: Record<string, unknown> = {}) => ({
+  name, source: BQ(name), primary_key: ['order_id'],
+  fields: [fld('order_id', both('o_id')), fld('amount', both('o_amt'))],
+  ...extra,
+});
+const doc = (flavor: 'ossie'|'google', overrides: Record<string, unknown> = {}) => ({
+  version: flavor === 'ossie' ? '0.3.0.dev0' : '0.3.0.dev0/google',
+  name: 'retail',
+  [flavor === 'ossie' ? 'datasets' : 'entities']: [ent('orders')],
+  ...overrides,
+});
+const toYaml = (o: Record<string, unknown>) => yaml.stringify(o, {lineWidth: 0});
+
+describe('0.3.0 Phase 1 refusals and --transpile guard', () => {
+  test.each([undefined, 'google', 'ossie'] as const)(
+      'refuses third-party 0.3.0.dev0/google regardless of --flavor=%s',
+      async flavor => {
+        const res = await importSemanticModelYaml(toYaml(doc('google')), {flavor, strict: false});
+        expect([res.ok, res.errors]).toEqual([false, [
+          "Document is a '0.3.0.dev0/google' model (written for kcmd); " +
+              "use '--input first-party' to import a first-party model.",
+        ]]);
+      });
+
+  test('refuses third-party 0.3.0.dev0 GOOGLE blocks with level-appropriate messages', async () => {
+    const gBlock = (vendor = 'GOOGLE') => [{vendor_name: vendor, data: {note: 'x'}}];
+    const onField = (v: string) => doc('ossie', {
+      datasets: [ent('orders', {fields: [fld('order_id', {sql: 'o_id'}, {nonportable_extensions: gBlock(v)})]})],
+    });
+    const onDsMetric = (v: string) => doc('ossie', {
+      datasets: [ent('orders', {
+        fields: [fld('order_id', {sql: 'o_id'})],
+        metrics: [{name: 'rev', expression: {sql: 'COUNT(*)'}, nonportable_extensions: gBlock(v)}],
+      })],
+    });
+    const mixed = {...onField('GOOGLE'), nonportable_extensions: [{vendor_name: 'GOOGLE', data: {deployments: []}}]};
+
+    // Field and dataset-scoped metric: plain removal error, never suggests --input first-party.
+    for (const [label, input, want] of [
+      ['field GOOGLE', onField('GOOGLE'),
+       "field 'orders.order_id': a 'GOOGLE' nonportable_extensions block is not accepted on a field; remove it."],
+      ['field google', onField('google'),
+       "field 'orders.order_id': a 'GOOGLE' nonportable_extensions block is not accepted on a field; remove it."],
+      ['dataset metric GOOGLE', onDsMetric('GOOGLE'),
+       "metric 'orders.rev': a 'GOOGLE' nonportable_extensions block is not accepted on a dataset-scoped metric; remove it."],
+      ['dataset metric google', onDsMetric('google'),
+       "metric 'orders.rev': a 'GOOGLE' nonportable_extensions block is not accepted on a dataset-scoped metric; remove it."],
+      ['mixed model + field', mixed,
+       "field 'orders.order_id': a 'GOOGLE' nonportable_extensions block is not accepted on a field; remove it."],
+      ['unnamed field', doc('ossie', {datasets: [ent('orders', {fields: [{expression: {sql: 'o_id'}, nonportable_extensions: gBlock()}]})]}),
+       "A 'GOOGLE' nonportable_extensions block is not accepted on a field; remove it."],
+    ] as const) {
+      const res = await importSemanticModelYaml(toYaml(input), {flavor: 'ossie', strict: false});
+      expect([label, res.ok, res.errors]).toEqual([label, false, [want]]);
+      expect(res.errors[0]).not.toContain('--input first-party');
+    }
+
+    // Model, dataset, relationship, and model-level metric: suggest --input first-party.
+    const firstPartyMsg =
+        "Document contains a 'GOOGLE' nonportable_extensions block (written for kcmd); " +
+        "use '--input first-party' to convert a first-party model.";
+    for (const [label, input] of [
+      ['model', doc('ossie', {nonportable_extensions: [{vendor_name: 'GOOGLE', data: {deployments: []}}]})],
+      ['dataset', doc('ossie', {datasets: [ent('orders', {nonportable_extensions: [{vendor_name: 'GOOGLE', data: {extends: ['base']}}]})]})],
+      ['relationship', doc('ossie', {relationships: [{name: 'self', from: 'orders', to: 'orders',
+        from_columns: ['order_id'], to_columns: ['order_id'],
+        nonportable_extensions: [{vendor_name: 'GOOGLE', data: {description: 'loop'}}]}]})],
+      ['model metric', doc('ossie', {metrics: [{name: 'cnt', expression: {sql: 'COUNT(*)'},
+        nonportable_extensions: [{vendor_name: 'GOOGLE', data: {entity: 'orders'}}]}]})],
+    ] as Array<[string, Record<string, unknown>]>) {
+      const res = await importSemanticModelYaml(toYaml(input), {flavor: 'ossie', strict: false});
+      expect([label, res.ok, res.errors]).toEqual([label, false, [firstPartyMsg]]);
+    }
+  });
+
+  test('keeps --transpile refused on 0.3.0 and catches raw block data error on third-party input', async () => {
+    for (const [flavor, strict] of [['ossie', false], ['ossie', true], ['google', true]] as const) {
+      const res = await importSemanticModelYaml(
+          toYaml(doc(flavor === 'ossie' ? 'ossie' : 'google')), {flavor, strict, transpile: true});
+      expect([res.ok, res.errors[0]]).toEqual([false, expect.stringContaining("does not support '--transpile'")]);
+    }
+    const raw = JSON.stringify(doc('ossie', {
+      datasets: [ent('orders', {fields: [fld('order_id', {sql: 'o_id'}, {datatype: 'integer'})]})],
+      nonportable_extensions: [{vendor_name: 'DBT', data: {big: 'BIG'}}],
+    })).replace('"BIG"', '9007199254740993');
+    const badBlock = await importSemanticModelYaml(raw, {flavor: 'ossie', strict: false});
+    expect([badBlock.ok, badBlock.errors[0]]).toEqual([false, expect.stringContaining('9007199254740993')]);
+  });
+});
+
+describe('0.3.0 third-party repairs: endpoints, dialects, entity-scoped metrics', () => {
+  test('repairs relationship from/to declared spelling in third-party 0.3.0 without touching sql', async () => {
+    const input = toYaml(doc('ossie', {
+      datasets: [
+        ent('orders', {
+          fields: [fld('order_id', both('o_id')), fld('cust_id', both('c_id'))],
+          metrics: [{name: 'rev', expression: {sql: 'COUNT(source.raw_id)'}}],
+        }),
+        ent('Customers', {primary_key: ['id'], fields: [fld('id', both('id'))]}),
+      ],
+      relationships: [
+        {name: 'r_case', from: 'ORDERS', to: 'customers', from_columns: ['cust_id'], to_columns: ['id']},
+        {name: 'r_quoted', from: '"ORDERS"', to: '"CUSTOMERS"', from_columns: ['cust_id'], to_columns: ['id']},
+      ],
+    }));
+    const res = await importSemanticModelYaml(input, {flavor: 'ossie', strict: false});
+    expect(res.errors).toEqual([]);
+    const out = yaml.parse(res.files[0].content);
+    expect(out.relationships.map((r: any) => [r.from, r.to])).toEqual([
+      ['orders', 'Customers'], ['orders', 'Customers'],
+    ]);
+    expect([out.semantic_model, out.datasets[0].metrics[0].expression.sql]).toEqual([undefined, 'COUNT(source.raw_id)']);
+    expect(res.warnings).toContain("relationship 'r_case': wrote 'from' dataset 'ORDERS' as 'orders'.");
+    expect(res.warnings).toContain("relationship 'r_case': wrote 'to' dataset 'customers' as 'Customers'.");
+    expect(res.warnings).toContain("relationship 'r_quoted': wrote 'from' dataset '\"ORDERS\"' as 'orders'.");
+
+    // Lowercase quoted name and non-ASCII typos (orderſ, orderß) do not rewrite; strict mode never repairs endpoints.
+    expect((await importSemanticModelYaml(input.replace('from: ORDERS', 'from: \'"orders"\''),
+        {flavor: 'ossie', strict: false})).ok).toBe(false);
+    const nonAscii = toYaml(doc('ossie', {
+      datasets: [
+        ent('orders', {fields: [fld('order_id', both('o_id')), fld('cust_id', both('c_id'))]}),
+        ent('orderss', {primary_key: ['id'], fields: [fld('id', both('id'))]}),
+      ],
+      relationships: [
+        {name: 'r_long_s', from: 'order\u017f', to: 'orderss', from_columns: ['cust_id'], to_columns: ['id']},
+      ],
+    }));
+    for (const bad of [nonAscii, nonAscii.replace('order\u017f', 'orders').replace('to: orderss', 'to: order\u00df')]) {
+      const r = await importSemanticModelYaml(bad, {flavor: 'ossie', strict: false});
+      expect([r.ok, r.errors[0]]).toEqual([false, expect.stringContaining('is not defined in the model')]);
+    }
+    expect((await importSemanticModelYaml(input, {flavor: 'ossie', strict: true})).ok).toBe(false);
+  });
+
+  test('normalizes nonportable_dialects, drops OSSIE_SQL_2026 in third-party, and keeps loader refusal in first-party', async () => {
+    const input = toYaml(doc('ossie', {
+      datasets: [ent('orders', {
+        fields: [
+          fld('order_id', {sql: 'o_id', nonportable_dialects: [
+            {dialect: 'bigquery', expression: 'o_id'},
+            {dialect: 'MDX', expression: 'o_id'},
+            {dialect: 'OSSIE_SQL_2026', expression: 'wrong_col'},
+          ]}),
+          fld('amount', {sql: 'o_amt', nonportable_dialects: [{dialect: 'ossie_sql_2026', expression: 'never_promote'}]}),
+        ],
+        metrics: [
+          {name: 'kept_sql', expression: {sql: 'SUM(amount)', nonportable_dialects: [{dialect: 'MDX', expression: 'SUM(amount)'}]}},
+          {name: 'dropped_m', expression: dExpr('OSSIE_SQL_2026', 'COUNT(*)')},
+        ],
+      })],
+      metrics: [
+        {name: 'top_ok', expression: {sql: 'SUM(orders.amount)', nonportable_dialects: [{dialect: 'ansi_sql', expression: 'SUM(orders.amount)'}]}},
+        {name: 'top_drop', expression: dExpr('ORACLE', 'SUM(orders.amount)')},
+      ],
+    }));
+    const res = await importSemanticModelYaml(input, {flavor: 'ossie', strict: false});
+    expect(res.errors).toEqual([]);
+    const out = yaml.parse(res.files[0].content);
+    expect(out.datasets[0].fields[0].expression).toEqual({
+      sql: 'o_id', nonportable_dialects: [{dialect: 'BIGQUERY', expression: 'o_id'}],
+    });
+    expect(out.datasets[0].fields[1].expression).toEqual({sql: 'o_amt'});
+    expect(out.datasets[0].metrics).toEqual([{name: 'kept_sql', expression: {sql: 'SUM(amount)'}}]);
+    expect(out.metrics.map((m: any) => [m.name, m.expression.nonportable_dialects[0].dialect])).toEqual([['top_ok', 'ANSI_SQL']]);
+
+    // Field with only OSSIE_SQL_2026 (no sql): never promoted to sql; vanilla fails, google unbinds.
+    const onlyOssie = toYaml(doc('ossie', {
+      datasets: [ent('orders', {fields: [fld('order_id', both('o_id')), fld('bad', dExpr('OSSIE_SQL_2026', 'col_bad'))]})],
+    }));
+    const vFail = await importSemanticModelYaml(onlyOssie, {flavor: 'ossie', strict: false});
+    expect([vFail.ok, vFail.errors[0]]).toEqual([false, expect.stringContaining("field 'orders.bad': 'expression' has no entry")]);
+    const gUnbind = await importSemanticModelYaml(onlyOssie, {flavor: 'google', strict: false});
+    expect([gUnbind.ok, yaml.parse(gUnbind.files[0].content).entities[0].fields[1].expression]).toEqual([true, undefined]);
+
+    // Non-string sql or legacy dialects alongside MDX must not prune metrics or unbind fields in third-party mode.
+    for (const [label, d, want] of [
+      ['field sql: 123 + MDX', doc('ossie', {datasets: [ent('orders', {fields: [fld('order_id', both('o_id')), fld('bad', {sql: 123, ...dExpr('MDX', 'x')})]})]}), '123'],
+      ['field dialects + MDX', doc('ossie', {datasets: [ent('orders', {fields: [fld('order_id', both('o_id')), fld('bad', {dialects: [{dialect: 'BIGQUERY', expression: 'x'}], ...dExpr('MDX', 'x')})]})]}), "'dialects' was renamed"],
+      ['ds metric sql: null + MDX', doc('ossie', {datasets: [ent('orders', {metrics: [{name: 'm', expression: {sql: null, ...dExpr('MDX', 'COUNT(*)')}}]})]}), 'empty'],
+      ['model metric dialects + MDX', doc('ossie', {metrics: [{name: 'm', expression: {dialects: [{dialect: 'BIGQUERY', expression: 'COUNT(*)'}], ...dExpr('MDX', 'COUNT(*)')}}]}), "'dialects' was renamed"],
+    ] as Array<[string, Record<string, unknown>, string]>) {
+      const r = await importSemanticModelYaml(toYaml(d), {flavor: 'google', strict: false});
+      expect([label, r.ok, r.errors[0]]).toEqual([label, false, expect.stringContaining(want)]);
+    }
+
+    // First-party (strict): OSSIE_SQL_2026 reaches loadModels's canonical refusal at all 3 expression levels,
+    // and an entity-scoped metric with only an unsupported dialect reports strict errors (abstract entity advises removal).
+    const canonical = "'OSSIE_SQL_2026' is not allowed in 'nonportable_dialects'; write portable OSSIE_SQL_2026 text in the 'sql' key";
+    for (const [label, d, want] of [
+      ['field upper', doc('google', {entities: [ent('orders', {fields: [fld('order_id', dExpr('OSSIE_SQL_2026', 'o_id'))]})]}), canonical],
+      ['entity metric upper', doc('google', {entities: [ent('orders', {
+        metrics: [{name: 'rev', expression: {sql: 'COUNT(*)', ...dExpr('OSSIE_SQL_2026', 'COUNT(*)')}}],
+      })]}), canonical],
+      ['model metric upper', doc('google', {metrics: [{name: 'rev', entity: 'orders', expression: dExpr('OSSIE_SQL_2026', 'SUM(orders.amount)')}]}), canonical],
+      ['field lower', doc('google', {entities: [ent('orders', {fields: [fld('order_id', dExpr('ossie_sql_2026', 'o_id'))]})]}),
+       "Unknown dialect 'ossie_sql_2026' in expression nonportable_dialects"],
+      ['entity metric mdx strict', doc('google', {entities: [ent('orders', {metrics: [{name: 'rev', expression: dExpr('MDX', 'COUNT(*)')}]})]}),
+       "metric 'orders.rev': remove the entry for unsupported dialect 'MDX'."],
+    ] as Array<[string, Record<string, unknown>, string]>) {
+      const r = await importSemanticModelYaml(toYaml(d), {flavor: 'google', strict: true});
+      expect([label, r.ok, r.errors[0]]).toEqual([label, false, expect.stringContaining(want)]);
+    }
+    const absMdx = await importSemanticModelYaml(toYaml(doc('google', {
+      entities: [{name: 'abs', abstract: true, fields: [{name: 'id'}], metrics: [{name: 'rev', expression: dExpr('MDX', 'COUNT(*)')}]}],
+    })), {flavor: 'google', strict: true});
+    expect(absMdx.ok).toBe(false);
+    expect(absMdx.errors).toContain("metric 'abs.rev': 'expression' has no entry in a supported SQL dialect; remove the metric, since abstract entity 'abs' takes none.");
+
+    // Non-ASCII dialect typos are treated as unsupported dialects in 0.3.0 (never folded to ASCII dialects or aliases).
+    for (const bad of ['b\u0131gquery', 'google\u017fql', 'o\u00dfie_sql_2026']) {
+      const tpBad = await importSemanticModelYaml(toYaml(doc('ossie', {
+        datasets: [ent('orders', {fields: [fld('order_id', {sql: 'o_id', ...dExpr(bad, 'o_id')})]})],
+      })), {flavor: 'ossie', strict: false});
+      expect([bad, tpBad.ok, yaml.parse(tpBad.files[0].content).datasets[0].fields[0].expression])
+          .toEqual([bad, true, {sql: 'o_id'}]);
+      expect(tpBad.warnings).toContain(`field 'orders.order_id': dropped unsupported dialect '${bad}'.`);
+      const fpBad = await importSemanticModelYaml(toYaml(doc('google', {
+        entities: [ent('orders', {fields: [fld('order_id', {sql: 'o_id', ...dExpr(bad, 'o_id')})]})],
+      })), {flavor: 'google', strict: true});
+      expect([bad, fpBad.ok, fpBad.errors]).toEqual([
+        bad, false, [`field 'orders.order_id': remove the entry for unsupported dialect '${bad}'.`],
+      ]);
+    }
+  });
+
+  test('relabels vendor aliases on fields/entity metrics, repairs entity metrics, and adapts third-party flavor', async () => {
+    const spDb = 'spanner.googleapis.com/projects/p/instances/i/databases/db';
+    const input = toYaml(doc('ossie', {
+      datasets: [
+        ent('sp_orders', {
+          source: SP('orders'), primary_key: ['id'], fields: [fld('id', dExpr('GOOGLE_SQL', 'o_id'))],
+          metrics: [
+            {name: 'cnt', datatype: 'integer', description: 'a'.repeat(2005), expression: dExpr('GOOGLESQL', 'COUNT(*)')},
+            {name: 'drop_only', expression: dExpr('MDX', 'COUNT(*)')},
+          ],
+        }),
+        ent('al_orders', {
+          source: ALLOY('orders'), primary_key: ['id'], fields: [fld('id', dExpr('POSTGRESQL', 'o_id'))],
+          metrics: [
+            {name: 'al_cnt', datatype: 'Opaque', expression: dExpr('POSTGRESQL', 'COUNT(*)')},
+            {name: 'ts_cnt', expression: dExpr('TSQL', 'COUNT(*)')},
+          ],
+        }),
+        ent('empty_ds', {
+          primary_key: ['id'], fields: [fld('id', bq('id'))],
+          metrics: [{name: 'only_bad', expression: dExpr('MDX', 'COUNT(*)')}],
+        }),
+      ],
+    }));
+    const res = await importSemanticModelYaml(input, {
+      flavor: 'ossie', strict: false,
+      readDialects: async () => ({dialects: new Map([[spDb, 'SPANNER']]), databases: new Map(), failures: new Map()}),
+    });
+    expect(res.errors).toEqual([]);
+    const out = yaml.parse(res.files[0].content);
+    expect(out.datasets[0].fields[0].expression.nonportable_dialects[0].dialect).toBe('SPANNER');
+    expect(out.datasets[0].metrics).toEqual([{
+      name: 'cnt', datatype: 'Integer', description: 'a'.repeat(2000),
+      expression: {nonportable_dialects: [{dialect: 'SPANNER', expression: 'COUNT(*)'}]},
+    }]);
+    expect(out.datasets[1].fields[0].expression.nonportable_dialects[0].dialect).toBe('ALLOYDB');
+    expect(out.datasets[1].metrics.map((m: any) => [m.name, m.datatype, m.expression.nonportable_dialects[0].dialect]))
+        .toEqual([['al_cnt', undefined, 'ALLOYDB'], ['ts_cnt', undefined, 'SQLSERVER']]);
+    expect('metrics' in out.datasets[2]).toBe(false);
+
+    // Duplicate collision when vendor alias maps to an existing dialect on an entity-scoped metric.
+    const dup = toYaml(doc('ossie', {
+      datasets: [ent('orders', {metrics: [{name: 'm', expression: {nonportable_dialects: [
+        {dialect: 'GOOGLE_SQL', expression: 'COUNT(*)'}, {dialect: 'BIGQUERY', expression: 'COUNT(*)'},
+      ]}}]})],
+    }));
+    const dupRes = await importSemanticModelYaml(dup, {flavor: 'ossie', strict: false});
+    expect([dupRes.ok, dupRes.errors[0]]).toEqual([false, expect.stringContaining("metric 'orders.m': dialect 'GOOGLE_SQL' names 'BIGQUERY'")]);
+
+    // Third-party 0.3.0.dev0 -> google wraps ai_context custom keys (including entity metrics), keeps relationship description,
+    // removes schema line; -> ossie moves relationship description into a GOOGLE object block.
+    const tpDoc = '# yaml-language-server: $schema=./ossie-schema.json\n' + toYaml(doc('ossie', {
+      datasets: [ent('orders', {metrics: [{name: 'rev', ai_context: {synonyms: ['r'], tier: 'gold'}, expression: {sql: 'COUNT(*)'}}]})],
+      relationships: [{name: 'self_r', from: 'orders', to: 'orders', from_columns: ['order_id'], to_columns: ['order_id'], description: 'Self link'}],
+    }));
+    let overwritesCalled = false;
+    const gConv = await importSemanticModelYaml(tpDoc, {
+      flavor: 'google', strict: false,
+      overwritesInput: async files => {
+        overwritesCalled = files[0].content.includes('0.3.0.dev0/google');
+        return true;
+      },
+    });
+    expect([gConv.errors, overwritesCalled]).toEqual([[], true]);
+    const gOut = yaml.parse(gConv.files[0].content);
+    expect([gOut.version, 'entities' in gOut, gOut.relationships[0].description]).toEqual(['0.3.0.dev0/google', true, 'Self link']);
+    expect(gOut.entities[0].metrics[0].ai_context).toEqual({synonyms: ['r'], custom: {tier: 'gold'}});
+    expect(gConv.warnings[0]).toContain('Removed the editor schema line');
+
+    // __proto__ custom ai_context member in third-party 0.3.0.dev0 -> google is preserved for protoMemberError.
+    const protoYaml =
+        `version: 0.3.0.dev0\nname: retail\nai_context:\n  __proto__: bad\n` +
+        `datasets:\n  - name: orders\n    source: ${BQ('orders')}\n    primary_key: [order_id]\n` +
+        `    fields:\n      - name: order_id\n        expression: {sql: o_id}\n`;
+    const protoRes = await importSemanticModelYaml(protoYaml, {flavor: 'google', strict: false});
+    expect([protoRes.ok, protoRes.errors[0]]).toEqual([
+      false, expect.stringContaining("custom ai_context member '__proto__' is not supported"),
+    ]);
+
+    const vRel = await importSemanticModelYaml(tpDoc, {flavor: 'ossie', strict: false});
+    expect(vRel.errors).toEqual([]);
+    const vRelOut = yaml.parse(vRel.files[0].content);
+    expect([vRelOut.relationships[0].description, vRelOut.relationships[0].nonportable_extensions]).toEqual([
+      undefined, [{vendor_name: 'GOOGLE', data: {description: 'Self link'}}],
+    ]);
+  });
+});
+
+describe('0.3.0 first-party flavor conversion (0.3.0.dev0 <-> 0.3.0.dev0/google)', () => {
+  test('round-trips Google model + profile files to vanilla 0.3.0.dev0 and back', async () => {
+    const googleYaml = '# yaml-language-server: $schema=./ossie-google-schema-0.3.json\n' + toYaml({
+      version: '0.3.0.dev0/google', name: 'retail',
+      deployments: [{name: 'prod_g', target: BQ_GRAPH, profile: 'prod'}],
+      ai_context: {instructions: 'Model guidance', custom: {team: 'bi'}},
+      nonportable_extensions: [{vendor_name: 'DBT', data: {project: 'core'}}],
+      entities: [
+        ent('base', {primary_key: ['id'], fields: [
+          fld('id', both('b_id'), {display_name: 'Base ID', extended_metadata: {hidden: true}}),
+        ]}),
+        ent('customers', {primary_key: ['id'], fields: [fld('id', both('c_id'))]}),
+        ent('orders', {
+          extends: ['base'], primary_key: ['id'], ai_context: {custom: {owner: 'ops'}},
+          fields: [
+            fld('id', both('o_id')), fld('cust_id', both('c_id')),
+            fld('amount', both('o_amt'), {
+              display_name: 'Amount', extended_metadata: {default_aggregation: 'sum'},
+              ai_context: {custom: {unit: 'usd'}},
+              nonportable_extensions: [{vendor_name: 'DBT', data: {col: 'amt'}}],
+            }),
+          ],
+          metrics: [
+            {name: 'order_total', display_name: 'Order Total',
+              extended_metadata: {desired_direction: 'higher_is_better'},
+              ai_context: {synonyms: ['rev'], custom: {tier: 'gold'}},
+              expression: both('SUM(amount)'),
+              nonportable_extensions: [{vendor_name: 'DBT', data: {tag: 'core'}}]},
+            {name: 'empty_ai', ai_context: {custom: {}}, expression: both('COUNT(*)')},
+          ],
+        }),
+      ],
+      relationships: [{
+        name: 'customers_to_orders', from: 'customers', to: 'orders',
+        from_columns: ['id'], to_columns: ['cust_id'], cardinality: 'OneToMany',
+        description: 'Customer has orders', ai_context: {custom: {verified: true}},
+      }],
+      metrics: [{
+        name: 'order_rows', entity: 'orders', display_name: 'Order Rows',
+        extended_metadata: {hidden: false}, ai_context: {custom: {tier: 'p0'}},
+        expression: both('COUNT(*)'),
+      }],
+    });
+    const prodProfile = {
+      fileName: 'retail.profile.prod.yaml',
+      content: toYaml({
+        name: 'prod', metrics_exclude: ['orders.order_total'],
+        entities: [
+          {name: 'base', source: BQ('base_prod'), fields: [fld('id', both('b_id_prod'))]},
+          {name: 'customers', source: BQ('customers_prod'), fields: [fld('id', both('c_id_prod'))]},
+          {name: 'orders', source: BQ('orders_prod'),
+            fields: [fld('id', both('o_id_prod')), fld('cust_id', both('c_id_prod')), fld('amount', both('amt_prod'))]},
+        ],
+      }),
+    };
+
+    const toVanilla = await importSemanticModelYaml(googleYaml, {
+      flavor: 'ossie', strict: true, profileFiles: [prodProfile],
+    });
+    expect(toVanilla.errors).toEqual([]);
+    expect([toVanilla.files.length, toVanilla.files[0].fileName]).toEqual([1, 'retail.yaml']);
+    expect(toVanilla.warnings[0]).toContain('Removed the editor schema line');
+
+    const vParsed = yaml.parse(toVanilla.files[0].content);
+    const modelGoogle = vParsed.nonportable_extensions.find((e: any) => e.vendor_name === 'GOOGLE');
+    expect([vParsed.version, 'datasets' in vParsed, 'entities' in vParsed, 'deployments' in vParsed, typeof modelGoogle.data])
+        .toEqual(['0.3.0.dev0', true, false, false, 'object']);
+    expect(modelGoogle.data.deployments).toEqual([{name: 'prod_g', target: BQ_GRAPH, profile: 'prod'}]);
+    expect(modelGoogle.data.profiles).toHaveLength(1);
+    expect(vParsed.nonportable_extensions.find((e: any) => e.vendor_name === 'DBT').data).toEqual({project: 'core'});
+    expect(vParsed.datasets[2].nonportable_extensions.find((e: any) => e.vendor_name === 'GOOGLE').data)
+        .toEqual({extends: ['base']});
+    expect([vParsed.relationships[0].cardinality, vParsed.relationships[0].description,
+      vParsed.relationships[0].nonportable_extensions[0].data])
+        .toEqual(['OneToMany', undefined, {description: 'Customer has orders'}]);
+    expect([vParsed.metrics[0].entity, vParsed.metrics[0].nonportable_extensions[0].data])
+        .toEqual([undefined, {entity: 'orders'}]);
+    expect(vParsed.ai_context).toEqual({instructions: 'Model guidance', team: 'bi'});
+    expect(vParsed.datasets[2].metrics[0].ai_context).toEqual({synonyms: ['rev'], tier: 'gold'});
+    expect(vParsed.datasets[2].metrics[0].display_name).toBe('Order Total');
+    expect(vParsed.datasets[2].metrics[0].extended_metadata).toEqual({desired_direction: 'higher_is_better'});
+    expect('ai_context' in vParsed.datasets[2].metrics[1]).toBe(false);
+
+    const backGoogle = await importSemanticModelYaml(toVanilla.files[0].content, {flavor: 'google', strict: true});
+    expect(backGoogle.errors).toEqual([]);
+    expect(backGoogle.files.map(f => f.fileName)).toEqual(['retail.yaml', 'retail.profile.prod.yaml']);
+    const gParsed = yaml.parse(backGoogle.files[0].content);
+    expect([gParsed.version, 'entities' in gParsed, 'datasets' in gParsed]).toEqual(['0.3.0.dev0/google', true, false]);
+    const relKeys = Object.keys(gParsed.relationships[0]);
+    expect(relKeys.indexOf('description')).toBe(relKeys.indexOf('cardinality') + 1);
+    expect(gParsed.entities[2].metrics[0].ai_context).toEqual({synonyms: ['rev'], custom: {tier: 'gold'}});
+    expect(gParsed.nonportable_extensions).toEqual([{vendor_name: 'DBT', data: {project: 'core'}}]);
+
+    expect(loadModels(backGoogle.files[0].content).models[0]).toEqual(loadModels(googleYaml).models[0]);
+    expect(loadProfileFile(backGoogle.files[1].content, 'prod'))
+        .toEqual(loadProfileFile(prodProfile.content, 'prod'));
+  });
+
+  test('refuses Google-only 0.3.0 constructs when converting to vanilla 0.3.0.dev0', async () => {
+    const gapDoc = toYaml({
+      version: '0.3.0.dev0/google', name: 'retail',
+      actions: [{name: 'refund', description: 'Issue refund', affects: [{concept: 'orders', operation: 'modify'}]}],
+      constraints: [{name: 'pos', judgment: 'orders.id is positive', on_violation: 'warn'}],
+      entities: [{name: 'abs', abstract: true, fields: [{name: 'k'}]}, {name: 'orders', fields: [{name: 'id'}]}],
+      relationships: [{name: 'r', from: 'orders', to: 'orders'}],
+    });
+    const res = await importSemanticModelYaml(gapDoc, {flavor: 'ossie', strict: true});
+    expect(res.ok).toBe(false);
+    const out = res.errors.join('\n');
+    for (const needle of [
+      "action 'refund' is not supported in version '0.3.0.dev0'",
+      "constraint 'pos' is not supported in version '0.3.0.dev0'",
+      "entity 'abs' is 'abstract'", "entity 'orders' has no 'source'",
+      "field 'orders.id' has no 'expression'", "relationship 'r' has no join columns",
+    ]) expect(out).toContain(needle);
+  });
+
+  test('unquotes vanilla 0.3.0.dev0 keys and joins on model and GOOGLE-block profiles when converting to google', async () => {
+    const vanillaQuoted = toYaml({
+      version: '0.3.0.dev0', name: 'retail',
+      nonportable_extensions: [{
+        vendor_name: 'GOOGLE',
+        data: {
+          profiles: [{
+            name: 'prod',
+            entities: [
+              {name: 'base', source: BQ('base_p'), fields: [fld('order_id', both('b_p'))]},
+              {name: 'customers', source: BQ('cust_p'), fields: [fld('id', both('c_p'))]},
+              {name: 'reserved_ds', source: BQ('res_p'), primary_key: ['"ORDER"'], fields: [fld('order', both('r_p'))]},
+              {name: 'orders', source: BQ('ord_p'), primary_key: ['"ORDER_ID"'],
+                unique_keys: [['"AMOUNT"'], ['"BASE_CODE"']],
+                fields: [fld('order_id', both('o_p')), fld('cust_id', both('c_p')), fld('amount', both('a_p'))]},
+            ],
+            relationships: [{name: 'o_to_c', from_columns: ['"CUST_ID"'], to_columns: ['"ID"']}],
+          }],
+        },
+      }],
+      datasets: [
+        ent('base', {primary_key: ['"ORDER_ID"'], fields: [
+          fld('order_id', both('b_id')), fld('base_code', both('base.order_id')),
+        ]}),
+        ent('customers', {primary_key: ['"ID"'], fields: [fld('id', both('c_id'))]}),
+        ent('reserved_ds', {primary_key: ['"ORDER"'], fields: [fld('order', both('o_ord'))]}),
+        ent('orders', {
+          primary_key: ['"ORDER_ID"'], unique_keys: [['"AMOUNT"'], ['"BASE_CODE"']],
+          fields: [fld('order_id', both('o_id')), fld('cust_id', both('c_id')), fld('amount', both('o_amt'))],
+          nonportable_extensions: [{vendor_name: 'GOOGLE', data: {extends: ['base']}}],
+        }),
+      ],
+      relationships: [{name: 'o_to_c', from: 'orders', to: 'customers', from_columns: ['"CUST_ID"'], to_columns: ['"ID"']}],
+    });
+    const fp = await importSemanticModelYaml(vanillaQuoted, {flavor: 'google', strict: true});
+    expect(fp.errors).toEqual([]);
+    const fpModel = yaml.parse(fp.files[0].content);
+    expect([fpModel.entities[0].primary_key, fpModel.entities[2].primary_key, fpModel.entities[3].primary_key])
+        .toEqual([['order_id'], ['order'], ['order_id']]);
+    expect(fpModel.entities[3].unique_keys).toEqual([['amount'], ['base_code']]);
+    expect([fpModel.relationships[0].from_columns, fpModel.relationships[0].to_columns]).toEqual([['cust_id'], ['id']]);
+    const fpProf = yaml.parse(fp.files[1].content);
+    expect([fpProf.entities[2].primary_key, fpProf.entities[3].primary_key, fpProf.entities[3].unique_keys])
+        .toEqual([['order'], ['order_id'], [['amount'], ['base_code']]]);
+    expect([fpProf.relationships[0].from_columns, fpProf.relationships[0].to_columns]).toEqual([['cust_id'], ['id']]);
+
+    // Third-party vanilla -> --flavor google also unquotes model keys and joins; unresolved '"MISSING"' stays and fails.
+    const tpQuoted = toYaml(doc('ossie', {
+      datasets: [
+        ent('customers', {primary_key: ['"ID"'], fields: [fld('id', both('c_id'))]}),
+        ent('reserved_ds', {primary_key: ['"ORDER"'], fields: [fld('order', both('o_ord'))]}),
+        ent('orders', {
+          primary_key: ['"ORDER_ID"'], unique_keys: [['"AMOUNT"']],
+          fields: [fld('order_id', both('o_id')), fld('cust_id', both('c_id')), fld('amount', both('o_amt'))],
+        }),
+      ],
+      relationships: [{name: 'o_to_c', from: 'orders', to: 'customers', from_columns: ['"CUST_ID"'], to_columns: ['"ID"']}],
+    }));
+    const tp = await importSemanticModelYaml(tpQuoted, {flavor: 'google', strict: false});
+    expect(tp.errors).toEqual([]);
+    const tpModel = yaml.parse(tp.files[0].content);
+    expect([tpModel.entities[1].primary_key, tpModel.entities[2].primary_key, tpModel.entities[2].unique_keys])
+        .toEqual([['order'], ['order_id'], [['amount']]]);
+    expect([tpModel.relationships[0].from_columns, tpModel.relationships[0].to_columns]).toEqual([['cust_id'], ['id']]);
+
+    const unresolved = toYaml(doc('ossie', {datasets: [ent('orders', {primary_key: ['"MISSING"']})]}));
+    for (const strict of [false, true]) {
+      const bad = await importSemanticModelYaml(unresolved, {flavor: 'google', strict});
+      expect([strict, bad.ok, bad.errors[0]]).toEqual([
+        strict, false, expect.stringContaining(`Field name '"MISSING"' is not valid`),
+      ]);
+    }
+
+    // Cyclic GOOGLE-block `extends` terminates during key unquoting and reports the cycle.
+    const cyclic = toYaml(doc('ossie', {
+      datasets: [
+        ent('a', {primary_key: ['"ID"'], fields: [fld('id', both('a_id'))], nonportable_extensions: [{vendor_name: 'GOOGLE', data: {extends: ['b']}}]}),
+        ent('b', {primary_key: ['"ID"'], fields: [fld('id', both('b_id'))], nonportable_extensions: [{vendor_name: 'GOOGLE', data: {extends: ['a']}}]}),
+      ],
+    }));
+    const cyc = await importSemanticModelYaml(cyclic, {flavor: 'google', strict: true});
+    expect(cyc.ok).toBe(false);
+    expect(cyc.errors.join('\n')).toMatch(/cycle/i);
+  });
+});
+
+describe('0.3.0 unanchored metric sql precedence', () => {
+  test.each([
+    ['RANK()', 'requires an OVER clause'],
+    ['"SUM"(1)', 'calls the quoted name "SUM"'],
+    ['NTILE(4) OVER ()', 'with no ORDER BY, which NTILE needs'],
+  ])('reports loadModels sql refusal first for invalid unanchored metric %s', async (sql, want) => {
+    for (const [flavor, strict] of [['google', true], ['ossie', true], ['ossie', false]] as const) {
+      const res = await importSemanticModelYaml(
+          toYaml(doc(flavor, {metrics: [{name: 'bad_m', expression: {sql}}]})), {flavor, strict});
+      expect([flavor, strict, res.ok]).toEqual([flavor, strict, false]);
+      expect(res.errors[0]).toContain(want);
+      expect(res.errors[0]).not.toContain('reaches no declared');
+    }
+  });
+
+  test('still infers anchor for single-entity sql and flags valid unanchored sql', async () => {
+    const ok = await importSemanticModelYaml(toYaml(doc('ossie', {
+      metrics: [
+        {name: 'm_bare', expression: both('SUM(orders.amount)')},
+        {name: 'm_quoted', expression: {sql: 'SUM("ORDERS".amount)', ...bq('SUM(orders.amount)')}},
+      ],
+    })), {flavor: 'ossie', strict: false});
+    expect(ok.errors).toEqual([]);
+    expect(loadModels(ok.files[0].content).models[0].metrics.map(m => m.entity)).toEqual(['orders', 'orders']);
+
+    const unanchored = toYaml(doc('ossie', {metrics: [{name: 'row_cnt', expression: {sql: 'COUNT(*)'}}]}));
+    const strictRes = await importSemanticModelYaml(unanchored, {flavor: 'ossie', strict: true});
+    expect([strictRes.ok, strictRes.errors[0]]).toEqual([false, expect.stringContaining('reaches no declared dataset')]);
+    const tpRes = await importSemanticModelYaml(unanchored, {flavor: 'ossie', strict: false});
+    expect([tpRes.ok, yaml.parse(tpRes.files[0].content).metrics]).toEqual([true, undefined]);
+    expect(tpRes.warnings.some(w => w.includes('removed unanchored metric'))).toBe(true);
+
+    // Unanchored metrics with OSSIE_SQL_2026 in nonportable_dialects or legacy dialects: defer to loadModels.
+    const twoEnts = [ent('orders'), ent('customers', {primary_key: ['id'], fields: [fld('id', both('c_id'))]})];
+    for (const [label, expr, strict, want] of [
+      ['OSSIE_SQL_2026 count(*)', dExpr('OSSIE_SQL_2026', 'COUNT(*)'), true, "'OSSIE_SQL_2026' is not allowed in 'nonportable_dialects'"],
+      ['OSSIE_SQL_2026 cross-entity', dExpr('OSSIE_SQL_2026', 'SUM(orders.amount) + COUNT(customers.id)'), true, "'OSSIE_SQL_2026' is not allowed in 'nonportable_dialects'"],
+      ['ossie_sql_2026 count(*)', dExpr('ossie_sql_2026', 'COUNT(*)'), true, "Unknown dialect 'ossie_sql_2026'"],
+      ['padded OSSIE_SQL_2026', dExpr(' OSSIE_SQL_2026 ', 'COUNT(*)'), true, "Unknown dialect ' OSSIE_SQL_2026 '"],
+      ['sql + dialects strict', {sql: 'COUNT(*)', dialects: [{dialect: 'BIGQUERY', expression: 'COUNT(*)'}]}, true, "'dialects' was renamed to 'nonportable_dialects'"],
+      ['sql + dialects third-party', {sql: 'COUNT(*)', dialects: [{dialect: 'BIGQUERY', expression: 'COUNT(*)'}]}, false, "'dialects' was renamed to 'nonportable_dialects'"],
+      ['extra expr key', {sql: 'COUNT(*)', extra: 1}, true, "unknown key 'extra'"],
+      ['dup dialects', {nonportable_dialects: [{dialect: 'BIGQUERY', expression: 'COUNT(*)'}, {dialect: 'BIGQUERY', expression: 'COUNT(*)'}]}, true, "Duplicate dialect 'BIGQUERY'"],
+    ] as Array<[string, Record<string, unknown>, boolean, string]>) {
+      const r = await importSemanticModelYaml(
+          toYaml(doc('ossie', {datasets: twoEnts, metrics: [{name: 'm', expression: expr}]})),
+          {flavor: 'ossie', strict});
+      expect([label, r.ok, r.errors[0]]).toEqual([label, false, expect.stringContaining(want)]);
+      expect(r.errors[0]).not.toContain('reaches');
+    }
+  });
+});
+
+describe('0.3.0 CLI smoke tests and flag-off parity', () => {
+  let dir = '';
+  let cwd = '';
+  let cliErrors: string[] = [];
+
+  beforeEach(() => {
+    cwd = process.cwd();
+    dir = fs.mkdtempSync(path.join(os.tmpdir(), 'kcmd-03-import-'));
+    process.chdir(dir);
+    cliErrors = [];
+    spyOn(console, 'log').mockImplementation(() => {});
+    spyOn(console, 'warn').mockImplementation(() => {});
+    spyOn(console, 'error').mockImplementation((...a: unknown[]) => void cliErrors.push(a.map(String).join(' ')));
+    spyOn(ApiContext, 'default').mockReturnValue(new ApiContext('p', 'us', 'tok'));
+    spyOn(globalThis, 'fetch').mockImplementation((async () => { throw new Error('unexpected network call'); }) as any);
+  });
+
+  afterEach(() => {
+    process.chdir(cwd);
+    fs.rmSync(dir, {recursive: true, force: true});
+    mock.restore();
+  });
+
+  test('kcmd import CLI handles third-party 0.3.0.dev0, flavor conversion with profiles, and 0.3.0/google refusal', async () => {
+    fs.writeFileSync(path.join(dir, 'in.yaml'), toYaml(doc('ossie', {
+      datasets: [ent('orders', {fields: [fld('order_id', {sql: 'o_id', ...dExpr('bigquery', 'o_id')}, {datatype: 'integer'})]})],
+    })));
+    const outG = path.join(dir, 'out-google');
+    expect(await importModel(path.join(dir, 'in.yaml'), {flavor: 'google', out: outG})).toBe(0);
+    expect(loadModels(fs.readFileSync(path.join(outG, 'retail.yaml'), 'utf8')).models[0].version).toBe('0.3.0.dev0/google');
+
+    expect(await importModel(path.join(outG, 'retail.yaml'), {flavor: 'google', out: path.join(dir, 'fail')})).toBe(1);
+    expect(cliErrors.join('\n')).toContain('--input first-party');
+
+    fs.writeFileSync(path.join(outG, 'retail.profile.prod.yaml'), toYaml({
+      name: 'prod', entities: [{name: 'orders', source: BQ('orders_prod'), fields: [fld('order_id', both('o_id_prod'))]}],
+    }));
+    const outV = path.join(dir, 'out-vanilla');
+    expect(await importModel(path.join(outG, 'retail.yaml'), {input: 'first-party', flavor: 'ossie', out: outV})).toBe(0);
+    expect(fs.readdirSync(outV)).toEqual(['retail.yaml']);
+    const outBack = path.join(dir, 'out-back');
+    expect(await importModel(path.join(outV, 'retail.yaml'), {input: 'first-party', flavor: 'google', out: outBack})).toBe(0);
+    expect(fs.readdirSync(outBack).sort()).toEqual(['retail.profile.prod.yaml', 'retail.yaml']);
+  });
+
+  test('KCMD_OSSIE_0_3=0 keeps 0.2.0dev third-party google import and root 0.3.0 -> 0.2.0dev conversion unchanged', () =>
+      withOssie03('0', async () => {
+        const g02 = toYaml({
+          version: '0.2.0.dev0/google',
+          semantic_model: [{name: 'retail', entities: [{
+            name: 'orders', source: BQ('orders'), primary_key: ['o_id'],
+            fields: [{name: 'id', expression: {dialects: [{dialect: 'BIGQUERY', expression: 'o_id'}]}}],
+          }]}],
+        });
+        expect((await importSemanticModelYaml(g02, {flavor: 'google', strict: false})).ok).toBe(true);
+
+        const root03 = toYaml({
+          version: '0.3.0.dev0', name: 'retail',
+          datasets: [ent('orders', {fields: [fld('order_id', {sql: 'o_id'})]})],
+        });
+        const conv = await importSemanticModelYaml(root03, {flavor: 'ossie', strict: false});
+        expect(conv.ok).toBe(true);
+        const parsed = yaml.parse(conv.files[0].content);
+        expect([parsed.version, Array.isArray(parsed.semantic_model)]).toEqual(['0.2.0.dev0', true]);
+      }));
+});

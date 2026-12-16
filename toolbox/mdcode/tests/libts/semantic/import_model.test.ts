@@ -336,7 +336,7 @@ describe('conversion, strict mode, and translation', () => {
         expect(again.files[0].content).toBe(content);
       }));
 
-  test('with the 0.3 flag on, refuses wrapped and third-party 0.3.0 files', () =>
+  test('with the 0.3 flag on, refuses wrapped 0.3.0 files and third-party 0.3.0/google files', () =>
     withOssie03('1', async () => {
       for (const strict of [false, true]) {
         const wrapped = await importSemanticModelYaml(WRAPPED_0_3, {flavor: 'ossie', strict});
@@ -345,9 +345,11 @@ describe('conversion, strict mode, and translation', () => {
           "at the document root. Move the model's keys to the root in place of 'semantic_model'.",
         ]);
       }
-      const thirdParty = await importSemanticModelYaml(ROOT_0_3_VANILLA, {flavor: 'ossie', strict: false});
-      expect(thirdParty.errors).toEqual([
-        "kcmd import does not support third-party '0.3.0.dev0' files yet; for a file kcmd wrote, use --input first-party.",
+      const thirdPartyVanilla = await importSemanticModelYaml(ROOT_0_3_VANILLA, {flavor: 'ossie', strict: false});
+      expect(thirdPartyVanilla.errors).toEqual([]);
+      const thirdPartyGoogle = await importSemanticModelYaml(ROOT_0_3_GOOGLE, {flavor: 'google', strict: false});
+      expect(thirdPartyGoogle.errors).toEqual([
+        "Document is a '0.3.0.dev0/google' model (written for kcmd); use '--input first-party' to import a first-party model.",
       ]);
     }));
 
