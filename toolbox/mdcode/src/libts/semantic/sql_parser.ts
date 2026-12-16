@@ -11,7 +11,7 @@
 import {readFileSync} from 'node:fs';
 
 import {OSSIE_SQL} from './ir';
-import {upperAscii} from './names';
+import {declaredName, NameLookup, upperAscii} from './names';
 import {OSSIE_RESERVED, OssieFrameBound, OssieIdentifier, OssieNode, ossieNodes, ossieReferences, ossieSoleReference, ossieTree, OssieWindow, ossieWindowValues, parseOssie, tokenizeOssie} from './ossie_parser';
 import {NILADIC_DATETIME} from './sql_identifiers';
 
@@ -394,6 +394,87 @@ export function aggSourceCalls(item: {sql?: string}): string[] {
   return (ossieAggCalls(item.sql) ?? [])
       .filter(c => !c.nested && !c.modifier && isOssieAggSourceRef(c.call))
       .map(c => c.written);
+}
+
+// A valid bare `AGG(E.m)` reference to an entity-scoped metric in 0.3.0 `sql`.
+export interface EntityMetricRef {
+  entity: string;
+  metric: string;
+  qualifiedName: string;
+}
+
+// Declared entity names and each entity's declared entity-scoped metric names.
+export interface EntityMetricsIndex {
+  entities: NameLookup;
+  metricsByEntity: ReadonlyMap<string, NameLookup>;
+}
+
+// Builds a lookup of declared entities and their entity-scoped metrics.
+export function entityMetricsIndex(
+    entities: ReadonlyArray<{name: string; metrics?: ReadonlyArray<{name: string}>}> = []):
+    EntityMetricsIndex {
+  return {
+    entities: new NameLookup(entities.map(e => e.name)),
+    metricsByEntity: new Map(entities.map(
+        e => [e.name, new NameLookup((e.metrics ?? []).map(m => m.name))])),
+  };
+}
+
+// Resolves a single OSSIE_SQL_2026 AGG call when it is a valid bare `AGG(E.m)`
+// naming a declared entity-scoped metric under Ossie `'upper'` matching.
+export function ossieAggMetricRef(
+    agg: OssieAggCall, index: EntityMetricsIndex): EntityMetricRef|undefined {
+  const {call} = agg;
+  if (agg.nested || agg.modifier || call.star || call.distinct || call.args.length !== 1) {
+    return undefined;
+  }
+  const [arg] = call.args;
+  if (arg.kind !== 'reference' || arg.parts.length !== 2) return undefined;
+  const entity = declaredName(arg.parts[0].name, arg.parts[0].quoted, index.entities, 'upper');
+  const metrics = entity === undefined ? undefined : index.metricsByEntity.get(entity);
+  const metric = metrics && declaredName(arg.parts[1].name, arg.parts[1].quoted, metrics, 'upper');
+  return metric === undefined ? undefined : {entity: entity!, metric, qualifiedName: `${entity}.${metric}`};
+}
+
+// Valid bare `AGG(E.m)` entity-scoped metric references in an OSSIE_SQL_2026
+// `expression`, in source order.
+export function ossieAggMetricRefs(
+    expression: string, index: EntityMetricsIndex): EntityMetricRef[] {
+  return (ossieAggCalls(expression) ?? []).flatMap(agg => {
+    const ref = ossieAggMetricRef(agg, index);
+    return ref ? [ref] : [];
+  });
+}
+
+// Entities reached in source order by 2-part non-AGG references and valid bare
+// `AGG(E.m)` calls in an OSSIE_SQL_2026 `expression`, deduplicated.
+export function ossieMetricEntities(
+    expression: string, index: EntityMetricsIndex): string[] {
+  if (!expression.trim()) return [];
+  const tree = ossieTree(expression);
+  if (!tree) return [];
+  const skipped = new Set<OssieNode>();
+  const insideAgg = new Set<OssieNode>();
+  const reached: string[] = [];
+  const add = (e: string|undefined) => {
+    if (e !== undefined && !reached.includes(e)) reached.push(e);
+  };
+  for (const node of ossieNodes(tree)) {
+    if (isOssieAggCall(node)) {
+      if (!insideAgg.has(node)) {
+        add(ossieAggMetricRef(
+            {call: node, written: '', modifier: ossieAggModifier(node), nested: false},
+            index)?.entity);
+      }
+      for (const d of ossieNodes(node)) {
+        if (d !== node) insideAgg.add(d);
+      }
+      for (const arg of node.args) ossieNodes(arg).forEach(n => skipped.add(n));
+    } else if (node.kind === 'reference' && !skipped.has(node) && node.parts.length === 2) {
+      add(declaredName(node.parts[0].name, node.parts[0].quoted, index.entities, 'upper'));
+    }
+  }
+  return reached;
 }
 
 // Every reference `expression` reads in `OSSIE_SQL_2026`, split into 1- or
@@ -2495,9 +2576,9 @@ export interface OssieSqlOptions {
  * - A quoted name holds at least one character (SQL:2003 5.2).
  * - In text order, a window function needs OVER, and a field's `sql`
  *   (`isField`) calls neither AGG nor an aggregate without OVER.
- * - Then each call but AGG (whose own forms are checked in expression_checks;
- *   model-level AGG lands in PR 2 of b/591942009), after the calls inside it
- *   and in text order beside others (the order calls end in), is checked:
+ * - Then each call but AGG (whose own forms are checked in expression_checks),
+ *   after the calls inside it and in text order beside others (the order calls
+ *   end in), is checked:
  *   - first for a call it holds where SQL:2011 takes none (see heldProblem):
  *     an aggregate holds no window function in its arguments, WITHIN GROUP or
  *     FILTER, one without OVER holds no other aggregate, PERCENTILE_CONT,
@@ -2572,8 +2653,8 @@ export function validateOssieSql(
   // comes after the calls inside it, and calls side by side in text order.
   for (const node of [...calls].sort((a, b) => a.end - b.end)) {
     const name = upperAscii(node.name.name);
-    // AGG's own forms, OVER included, are checked in expression_checks
-    // (model-level AGG in PR 2 of b/591942009), so no window rule applies here.
+    // AGG's own forms, OVER included, are checked in expression_checks, so no
+    // window rule applies here.
     if (OSSIE_FUNCTIONS.get(name)?.kind === 'agg') continue;
     const problem = heldProblem(node, name, text, opts) ??
         formProblem(node, name, text, opts);

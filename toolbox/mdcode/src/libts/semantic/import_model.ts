@@ -17,7 +17,7 @@ import {declaredProfiles, DialectLoad, filterReportedInlineNoTextWarnings, isBig
 import {dialectErrors, SourceDialects, sourcesToLookUp, tableFqnParts} from './source_dialect';
 import {OssieNode, ossieNodes, ossieReferences, ossieTree} from './ossie_parser';
 import {columnReferences, columnsForSource, entitiesReached, entryQuotedMatch, isColumnName, requalified, withoutQualifier} from './sql_expr_utils';
-import {loadSqlEngine, ossieColumns, soleColumn, validateOssieSql} from './sql_parser';
+import {EntityMetricsIndex, entityMetricsIndex, loadSqlEngine, ossieAggCalls, ossieAggMetricRef, ossieColumns, ossieMetricEntities, soleColumn, validateOssieSql} from './sql_parser';
 import {hasDoubleQuotedColumn, transpileModel} from './transpile';
 import {localChecks, pruningLines, withProfileFiles, yamlChangedStatementErrors} from './validate';
 import {documentValue, YAML_OPTIONS, yamlErrorMessage} from './yaml_options';
@@ -2097,7 +2097,8 @@ function metricEntities(
 function unanchoredMetricProblem(
     mt: Record<string, any>, entityNames: string[],
     impliedDialect?: string|null, translatesLater = false,
-    version?: FormatVersion): string|undefined {
+    version?: FormatVersion,
+    entityMetrics?: EntityMetricsIndex): string|undefined {
   // 1. Skip metrics that already declare an `entity` anchor natively or inside
   // a `GOOGLE` extension block.
   if (mt.entity !== undefined ||
@@ -2158,36 +2159,47 @@ function unanchoredMetricProblem(
           s => s.dialect === 'ANSI_SQL' && hasDoubleQuotedColumn(s.text))) {
     return undefined;
   }
+  let hasAggCalls = false;
+  let hasInvalidAgg = false;
   const parsed = sources.map(s => {
     if (ossie03 && s.dialect === OSSIE_SQL) {
-      const res = ossieColumns(s.text);
+      const res = ossieColumns(s.text, true);
+      const aggCalls = ossieAggCalls(s.text);
+      for (const agg of aggCalls ?? []) {
+        if (agg.nested) continue;
+        hasAggCalls = true;
+        if (!ossieAggMetricRef(agg, entityMetrics!)) hasInvalidAgg = true;
+      }
       return {
-        cols: res?.columns,
+        cols: res && aggCalls ? res.columns : undefined,
         long: res?.long ?? [],
         mode: entryQuotedMatch(version, s.dialect),
+        reached: res && aggCalls ? ossieMetricEntities(s.text, entityMetrics!) : undefined,
       };
     }
     return {
       cols: columnsForSource(s.text, s.dialect, impliedDialect),
       long: [] as string[],
       mode: entryQuotedMatch(version, s.dialect),
+      reached: undefined as string[]|undefined,
     };
   });
+  if (hasInvalidAgg) return undefined;
   const allColumns = parsed.flatMap(p => p.cols ?? []);
 
   // 3. Flag the unanchored metric when its parsed expressions reference zero
   // columns (for example, `COUNT(*)`) or span multiple declared entities. Skip
-  // the zero-column flag when 0.3.0 `sql` holds a 3+-part path so push checks
-  // report that path error directly.
+  // the zero-column flag when 0.3.0 `sql` holds a 3+-part path or AGG call so
+  // push checks report those directly.
   const reached: string[] = [];
   for (const p of parsed) {
     if (!p.cols) continue;
-    for (const e of entitiesReached(p.cols, entityNames, p.mode)) {
+    for (const e of p.reached ?? entitiesReached(p.cols, entityNames, p.mode)) {
       if (!reached.includes(e)) reached.push(e);
     }
   }
   if (parsed.every(p => p.cols !== undefined) && allColumns.length === 0 &&
-      !parsed.some(p => p.long.length > 0)) {
+      !hasAggCalls && !parsed.some(p => p.long.length > 0)) {
     return `reaches no declared ${entityWord(version)}`;
   }
   if (reached.length > 1) {
@@ -2442,8 +2454,21 @@ function keepsMetric(
   const entityNames = doc.datasets.map(ds => ds.name)
                           .filter((n): n is string => typeof n === 'string');
   const version = messageFlavor(doc);
+  const entityMetrics = isOssie03Version(version) ?
+      entityMetricsIndex(
+          doc.datasets
+              .filter((ds): ds is Record<string, any>&{name: string} =>
+                          typeof ds.name === 'string')
+              .map(ds => ({
+                name: ds.name,
+                metrics: asRecords(ds.metrics).filter(
+                    (m): m is Record<string, any>&{name: string} =>
+                        typeof m.name === 'string'),
+              }))) :
+      undefined;
   const problem = unanchoredMetricProblem(
-      mt, entityNames, doc.impliedDialect, translatesLater, version);
+      mt, entityNames, doc.impliedDialect, translatesLater, version,
+      entityMetrics);
   if (problem) {
     const vanilla = flavorOf(version) === 'ossie';
     const anchor = vanilla ?

@@ -408,4 +408,106 @@ describe('0.3.0 entity-scoped metrics CLI wiring', () => {
     const ok = await validatePush({'commerce.yaml': selfRel});
     expect([ok.code, ok.errors]).toEqual([0, []]);
   });
+
+  test('push and profiles wire model-level AGG(entity.metric) checks and profile cascading', async () => {
+    const aggModel = (modelSql: string) => YAML.stringify({
+      version: GOOGLE, name: 'commerce',
+      deployments: [{name: 'bq', target: bqGraph('g')}],
+      entities: [{
+        name: 'orders', source: bqTable('orders'), primary_key: ['id'],
+        fields: [
+          {name: 'id', expression: {sql: 'o_id', ...BQ('o_id')}},
+          {name: 'amount', expression: {sql: 'o_amt', ...BQ('o_amt')}},
+        ],
+        metrics: [{name: 'total_amount', expression: {sql: 'SUM(amount)', ...BQ('SUM(amount)')}}],
+      }],
+      metrics: [{
+        name: 'amount_per_order',
+        expression: {sql: modelSql, ...BQ('(SUM(orders.amount)) / COUNT(orders.id)')},
+      }],
+    });
+    expect(await validatePush({'commerce.yaml': aggModel('AGG(orders.total_amount) / COUNT(orders.id)')}))
+        .toMatchObject({code: 0, errors: []});
+
+    const bare = await validatePush({'commerce.yaml': aggModel('orders.total_amount / COUNT(orders.id)')});
+    expect(bare.code).toBe(1);
+    expect(bare.errors.join('\n')).toContain("write AGG(orders.total_amount).");
+
+    const mod = await validatePush({'commerce.yaml': aggModel('AGG(orders.total_amount) FILTER (WHERE orders.id > 0)')});
+    expect(mod.code).toBe(1);
+    expect(mod.errors.join('\n')).toContain('has a FILTER clause; AGG takes no modifiers.');
+
+    const baseFiles = {'commerce.yaml': aggModel('AGG(orders.total_amount) / COUNT(orders.id)')};
+    const fieldExcl = await runProfiles({
+      ...baseFiles,
+      'commerce.profile.no_amt.yaml': YAML.stringify({
+        name: 'no_amt',
+        entities: [{
+          name: 'orders', source: bqTable('orders'), primary_key: ['id'],
+          fields: [{name: 'id', expression: {sql: 'o_id', ...BQ('o_id')}}],
+          fields_exclude: ['amount'],
+        }],
+      }),
+    });
+    expect(fieldExcl.code).toBe(1);
+    expect(fieldExcl.logs.join('\n')).toContain('metric amount_per_order (metric orders.total_amount is unavailable: field orders.amount is unbound)');
+    expect(fieldExcl.errs.join('\n')).toContain("metric 'orders.total_amount' reaches 'orders.amount'");
+    expect(fieldExcl.errs.join('\n')).toContain("metric 'amount_per_order' reaches 'orders.amount', which this profile excludes; 'orders.total_amount' via AGG");
+
+    const metricExcl = await runProfiles({
+      ...baseFiles,
+      'commerce.profile.no_tot.yaml': YAML.stringify({
+        name: 'no_tot', metrics_exclude: ['orders.total_amount'],
+        entities: [profileEntity(bqTable('orders'), BQ)],
+      }),
+    });
+    expect(metricExcl.code).toBe(1);
+    expect(metricExcl.logs.join('\n')).toContain('metric amount_per_order (metric orders.total_amount is excluded)');
+    expect(metricExcl.errs.join('\n')).toContain("metric 'amount_per_order' reaches 'orders.total_amount' via AGG, which this profile excludes; add 'amount_per_order' to 'metrics_exclude'");
+
+    const bothExcl = await runProfiles({
+      ...baseFiles,
+      'commerce.profile.clean.yaml': YAML.stringify({
+        name: 'clean', metrics_exclude: ['orders.total_amount', 'amount_per_order'],
+        entities: [profileEntity(bqTable('orders'), BQ)],
+      }),
+    });
+    expect([bothExcl.code, bothExcl.errs]).toEqual([0, []]);
+
+    // import --input first-party handles valid and invalid unanchored AGG(E.m) without bogus anchor advice.
+    const importDoc = (sql: string) => YAML.stringify({
+      version: GOOGLE, name: 'commerce',
+      entities: [
+        {
+          name: 'orders', source: bqTable('orders'), primary_key: ['id'],
+          fields: [{name: 'id', expression: {sql: 'o_id'}}, {name: 'amount', expression: {sql: 'o_amt'}}],
+          metrics: [{name: 'total_amount', expression: {sql: 'SUM(amount)'}}],
+        },
+        {
+          name: 'customers', source: bqTable('customers'), primary_key: ['id'],
+          fields: [{name: 'id', expression: {sql: 'c_id'}}],
+          metrics: [{name: 'rev', expression: {sql: 'COUNT(id)'}}],
+        },
+      ],
+      metrics: [{name: 'm', expression: {sql}}],
+    });
+    expect((await importSemanticModelYaml(importDoc('AGG(orders.total_amount)'), {strict: true})).ok).toBe(true);
+    const multi = await importSemanticModelYaml(importDoc('COUNT(customers.id) / AGG(orders.total_amount)'), {strict: true});
+    expect(multi.ok).toBe(false);
+    expect(multi.errors).toEqual([
+      "metric 'm': its expression reaches multiple entities (customers, orders); set 'entity' on the metric, or scope its expression to one entity.",
+    ]);
+    for (const [sql, want] of [
+      ['AGG(*)', "'AGG(*)' is not valid"],
+      ['AGG(orders.total_amount) FILTER (WHERE customers.id > 0)', 'has a FILTER clause; AGG takes no modifiers.'],
+      ['AGG(orders.total_amount) FILTER (WHERE orders.id > 0 AND customers.id > 0)', 'has a FILTER clause; AGG takes no modifiers.'],
+      ['AGG(orders.total_amount) FILTER (WHERE customers.id > 0) + COUNT(orders.id)', 'has a FILTER clause; AGG takes no modifiers.'],
+      ['AGG(orders.total_amount, customers.rev)', "'AGG(orders.total_amount, customers.rev)' is not valid"],
+    ] as const) {
+      const res = await importSemanticModelYaml(importDoc(sql), {strict: true});
+      expect(res.ok, sql).toBe(false);
+      expect(res.errors.join('\n'), sql).toContain(want);
+      expect(res.errors.join('\n'), sql).not.toMatch(/reaches no declared|reaches multiple/);
+    }
+  });
 });
