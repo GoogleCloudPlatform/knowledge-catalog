@@ -366,6 +366,9 @@ export function conceptToEntry(
         qtKey,
       );
     }
+    if (qtData['userManaged'] === undefined || qtData['userManaged'] === null) {
+      qtData['userManaged'] = true;
+    }
     delete aspects[DOCUMENT_ASPECT_KEY];
   } else if (isQueryFacet) {
     const qfKey =
@@ -392,6 +395,9 @@ export function conceptToEntry(
         concept.id,
         qfKey,
       );
+    }
+    if (qfData['userManaged'] === undefined || qfData['userManaged'] === null) {
+      qfData['userManaged'] = true;
     }
     delete aspects[DOCUMENT_ASPECT_KEY];
   } else if (isValueSearch) {
@@ -422,6 +428,9 @@ export function conceptToEntry(
       throw new ConceptError(
         `${concept.id}: ${vsKey}.targets must be a non-empty array of strings`,
       );
+    }
+    if (vsData['userManaged'] === undefined || vsData['userManaged'] === null) {
+      vsData['userManaged'] = true;
     }
     delete aspects[DOCUMENT_ASPECT_KEY];
   } else if (defaultedEntryType) {

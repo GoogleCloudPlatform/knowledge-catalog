@@ -1531,4 +1531,203 @@ describe('CatalogSync OKF query context round-trip (template, facet, value-searc
     expect(fChange?.createEntryRequest?.entry.parentEntry).toBeUndefined();
     expect(vChange?.createEntryRequest?.entry.parentEntry).toBeUndefined();
   });
+
+  test('defaults userManaged: true on push when absent, preserves explicit false, and stays idempotent across re-push and pull', async () => {
+    const ws1 = makeTempDir('okf-qc-um-ws1-');
+    const ws2 = makeTempDir('okf-qc-um-ws2-');
+    for (const ws of [ws1, ws2]) {
+      fs.writeFileSync(
+        path.join(ws, 'catalog.yaml'),
+        'scope: entryGroup.dst-project.us.dst\nlayout: okf\n',
+        'utf8',
+      );
+    }
+    const root = path.join(ws1, 'bundle');
+    fs.mkdirSync(path.join(root, 'queries/templates'), {recursive: true});
+    fs.mkdirSync(path.join(root, 'queries/facets'), {recursive: true});
+    fs.mkdirSync(path.join(root, 'queries/value-searches'), {recursive: true});
+    fs.writeFileSync(
+      path.join(root, 'index.md'),
+      '---\nokf_version: "0.3"\n---\n# Root\n',
+      'utf8',
+    );
+    fs.writeFileSync(
+      path.join(root, 'queries/templates/default-true.md'),
+      [
+        '---',
+        'type: Query Template',
+        'description: Default userManaged template',
+        'extra:',
+        '  aspects:',
+        '    dataplex-types.global.query-template:',
+        '      query: SELECT COUNT(*) FROM orders',
+        '      nlQuery: How many orders?',
+        '      intent: Count orders',
+        '      sourceType: BIGQUERY',
+        '---',
+        '',
+      ].join('\n'),
+      'utf8',
+    );
+    fs.writeFileSync(
+      path.join(root, 'queries/templates/explicit-false.md'),
+      [
+        '---',
+        'type: Query Template',
+        'description: Explicit false template',
+        'extra:',
+        '  aspects:',
+        '    dataplex-types.global.query-template:',
+        '      query: SELECT COUNT(*) FROM customers',
+        '      nlQuery: How many customers?',
+        '      intent: Count customers',
+        '      sourceType: BIGQUERY',
+        '      userManaged: false',
+        '---',
+        '',
+      ].join('\n'),
+      'utf8',
+    );
+    fs.writeFileSync(
+      path.join(root, 'queries/facets/default-true.md'),
+      [
+        '---',
+        'type: Query Facet',
+        'description: Default userManaged facet',
+        'extra:',
+        '  aspects:',
+        '    dataplex-types.global.query-facet:',
+        '      querySnippet: orders.active = TRUE',
+        '      intent: Active orders',
+        '      sourceType: BIGQUERY',
+        '---',
+        '',
+      ].join('\n'),
+      'utf8',
+    );
+    fs.writeFileSync(
+      path.join(root, 'queries/value-searches/default-true.md'),
+      [
+        '---',
+        'type: Value Search',
+        'description: Default userManaged value search',
+        'extra:',
+        '  aspects:',
+        '    dataplex-types.global.value-search:',
+        '      query: SELECT DISTINCT status FROM orders WHERE status = $value',
+        '      targets: [orders.status]',
+        '      sourceType: BIGQUERY',
+        '---',
+        '',
+      ].join('\n'),
+      'utf8',
+    );
+
+    const store = new Map<string, Entry>();
+    spyOn(CatalogClient.prototype, 'getEntryGroup').mockResolvedValue({
+      status: 200,
+      result: {name: GROUP},
+    } as any);
+    spyOn(CatalogClient.prototype, 'listEntries').mockImplementation(
+      async function* () {
+        for (const entry of store.values()) yield structuredClone(entry);
+      },
+    );
+    spyOn(CatalogClient.prototype, 'lookupEntry').mockImplementation(
+      async (_p, _l, name: string) => {
+        const hit = store.get(name);
+        return hit
+          ? ({status: 200, result: structuredClone(hit)} as any)
+          : ({status: 404} as any);
+      },
+    );
+    const batchSpy = spyOn(
+      CatalogClient.prototype,
+      'batchChangeMetadata',
+    ).mockImplementation(async (_p, _l, _g, changes: MetadataChange[]) => {
+      for (const ch of changes) {
+        if (ch.createEntryRequest) {
+          store.set(
+            ch.createEntryRequest.entry.name,
+            structuredClone(ch.createEntryRequest.entry),
+          );
+        } else if (ch.updateEntryRequest) {
+          store.set(
+            ch.updateEntryRequest.entry.name,
+            structuredClone(ch.updateEntryRequest.entry),
+          );
+        }
+      }
+      return okOperation() as any;
+    });
+    spyOn(console, 'log').mockImplementation(() => {});
+
+    const pushRes = await new CatalogSync(
+      new CatalogClient(CTX),
+      await CatalogSnapshot.fromPath(ws1, CTX),
+    ).push();
+    expect(pushRes.success).toBe(true);
+    expect(
+      store.get(`${GROUP}/entries/queries/templates/default-true`)?.aspects?.[
+        'dataplex-types.global.query-template'
+      ]?.data?.['userManaged'],
+    ).toBe(true);
+    expect(
+      store.get(`${GROUP}/entries/queries/templates/explicit-false`)?.aspects?.[
+        'dataplex-types.global.query-template'
+      ]?.data?.['userManaged'],
+    ).toBe(false);
+    expect(
+      store.get(`${GROUP}/entries/queries/facets/default-true`)?.aspects?.[
+        'dataplex-types.global.query-facet'
+      ]?.data?.['userManaged'],
+    ).toBe(true);
+    expect(
+      store.get(`${GROUP}/entries/queries/value-searches/default-true`)
+        ?.aspects?.['dataplex-types.global.value-search']?.data?.['userManaged'],
+    ).toBe(true);
+    const agents = store.get(`${GROUP}/entries/agents`);
+    expect(
+      agents?.aspects?.['dataplex-types.global.document']?.data?.['userManaged'],
+    ).toBeUndefined();
+    expect(
+      agents?.aspects?.['dataplex-types.global.overview']?.data?.['userManaged'],
+    ).toBeUndefined();
+
+    // Immediate re-push from ws1 (still omitting userManaged on disk) is a no-op.
+    batchSpy.mockClear();
+    const sameWsRePush = await new CatalogSync(
+      new CatalogClient(CTX),
+      await CatalogSnapshot.fromPath(ws1, CTX),
+    ).push();
+    expect(sameWsRePush.success).toBe(true);
+    expect(batchSpy).not.toHaveBeenCalled();
+
+    // Pull into ws2 preserves both true and explicit false, and re-push is a no-op.
+    const pullRes = await new CatalogSync(
+      new CatalogClient(CTX),
+      await CatalogSnapshot.fromPath(ws2, CTX),
+    ).pull({dryRun: false});
+    expect(pullRes.success).toBe(true);
+    expect(
+      fs.readFileSync(
+        path.join(ws2, 'bundle/queries/templates/default-true.md'),
+        'utf8',
+      ),
+    ).toContain('userManaged: true');
+    expect(
+      fs.readFileSync(
+        path.join(ws2, 'bundle/queries/templates/explicit-false.md'),
+        'utf8',
+      ),
+    ).toContain('userManaged: false');
+
+    batchSpy.mockClear();
+    const ws2RePush = await new CatalogSync(
+      new CatalogClient(CTX),
+      await CatalogSnapshot.fromPath(ws2, CTX),
+    ).push();
+    expect(ws2RePush.success).toBe(true);
+    expect(batchSpy).not.toHaveBeenCalled();
+  });
 });
