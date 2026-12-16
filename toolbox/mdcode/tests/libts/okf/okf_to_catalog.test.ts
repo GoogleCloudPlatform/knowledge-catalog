@@ -1257,7 +1257,7 @@ describe('CatalogSync OKF query context round-trip (template, facet, value-searc
         '      sourceDialect: POSTGRESQL',
         '      userManaged: true',
         '      parameters:',
-        '        - name: country',
+        '        - name: "$1"',
         '          type: STRING',
         '          dataType: VARCHAR',
         '          sampleValues: [Germany]',
@@ -1285,7 +1285,7 @@ describe('CatalogSync OKF query context round-trip (template, facet, value-searc
         '      sourceDialect: POSTGRESQL',
         '      userManaged: true',
         '      parameters:',
-        '        - name: status',
+        '        - name: "$1"',
         '          type: STRING',
         '          dataType: VARCHAR',
         '          sampleValues: [shipped]',
@@ -1395,7 +1395,7 @@ describe('CatalogSync OKF query context round-trip (template, facet, value-searc
       qt?.aspects?.['dataplex-types.global.query-template']?.data?.['parameters'],
     ).toEqual([
       {
-        name: 'country',
+        name: '$1',
         type: 'STRING',
         dataType: 'VARCHAR',
         sampleValues: ['Germany'],
@@ -1410,7 +1410,7 @@ describe('CatalogSync OKF query context round-trip (template, facet, value-searc
       qf?.aspects?.['dataplex-types.global.query-facet']?.data?.['parameters'],
     ).toEqual([
       {
-        name: 'status',
+        name: '$1',
         type: 'STRING',
         dataType: 'VARCHAR',
         sampleValues: ['shipped'],
@@ -1477,6 +1477,7 @@ describe('CatalogSync OKF query context round-trip (template, facet, value-searc
       [
         '---',
         'type: query-facet',
+        'description: Active orders filter',
         'extra:',
         '  type: projects/dataplex-types/locations/global/entryTypes/query-facet',
         '  resource:',
@@ -1486,6 +1487,7 @@ describe('CatalogSync OKF query context round-trip (template, facet, value-searc
         '      querySnippet: orders.active = TRUE',
         '      intent: Active orders',
         '      sourceType: CLOUD_SQL',
+        '      sourceDialect: POSTGRESQL',
         '---',
         '',
       ].join('\n'),
@@ -1496,15 +1498,18 @@ describe('CatalogSync OKF query context round-trip (template, facet, value-searc
       [
         '---',
         'type: value-search',
+        'description: Match order status values',
         'extra:',
         '  type: projects/dataplex-types/locations/global/entryTypes/value-search',
         '  resource:',
         `    parent: ${GROUP}/entries/queries/value-searches`,
         '  aspects:',
         '    dataplex-types.global.value-search:',
-        '      query: SELECT $value',
+        '      query: SELECT DISTINCT status FROM orders WHERE status = $value',
         '      targets: [orders.status]',
+        '      conceptType: Order Status',
         '      sourceType: CLOUD_SQL',
+        '      sourceDialect: POSTGRESQL',
         '---',
         '',
       ].join('\n'),
@@ -1530,5 +1535,96 @@ describe('CatalogSync OKF query context round-trip (template, facet, value-searc
     );
     expect(fChange?.createEntryRequest?.entry.parentEntry).toBeUndefined();
     expect(vChange?.createEntryRequest?.entry.parentEntry).toBeUndefined();
+  });
+
+  test('push and push --validate-only reject invalid query-context entries before any network write', async () => {
+    const ws = makeTempDir('okf-qc-invalid-');
+    fs.writeFileSync(
+      path.join(ws, 'catalog.yaml'),
+      'scope: entryGroup.dst-project.us.dst\nlayout: okf\n',
+      'utf8',
+    );
+    const root = path.join(ws, 'bundle');
+    fs.mkdirSync(path.join(root, 'queries/templates'), {recursive: true});
+    fs.writeFileSync(
+      path.join(root, 'index.md'),
+      '---\nokf_version: "0.3"\n---\n# Root\n',
+      'utf8',
+    );
+    fs.writeFileSync(
+      path.join(root, 'queries/templates/bad-dml.md'),
+      [
+        '---',
+        'type: query-template',
+        'description: Dangerous delete query',
+        'extra:',
+        '  aspects:',
+        '    dataplex-types.global.query-template:',
+        '      query: DELETE FROM orders WHERE id = $1',
+        '      nlQuery: Delete order 1',
+        '      intent: Delete order $1',
+        '      sourceType: CLOUD_SQL',
+        '      sourceDialect: POSTGRESQL',
+        '      parameters:',
+        '        - name: id',
+        '          type: NUMBER',
+        '          sampleValues: ["1"]',
+        '---',
+        '',
+      ].join('\n'),
+      'utf8',
+    );
+    fs.writeFileSync(
+      path.join(root, 'queries/templates/dup-a.md'),
+      [
+        '---',
+        'type: query-template',
+        'description: Orders count',
+        'extra:',
+        '  aspects:',
+        '    dataplex-types.global.query-template:',
+        '      query: SELECT COUNT(*) FROM orders',
+        '      nlQuery: Count orders',
+        '      intent: Count orders',
+        '      sourceType: BIGQUERY',
+        '---',
+        '',
+      ].join('\n'),
+      'utf8',
+    );
+    fs.writeFileSync(
+      path.join(root, 'queries/templates/dup-b.md'),
+      [
+        '---',
+        'type: query-template',
+        'description: Duplicate orders count',
+        'extra:',
+        '  aspects:',
+        '    dataplex-types.global.query-template:',
+        '      query: select  count(*)  from orders',
+        '      nlQuery: Count all orders',
+        '      intent: Count all orders',
+        '      sourceType: BIGQUERY',
+        '---',
+        '',
+      ].join('\n'),
+      'utf8',
+    );
+
+    const batchSpy = spyOn(CatalogClient.prototype, 'batchChangeMetadata');
+    spyOn(console, 'log').mockImplementation(() => {});
+
+    const dryRes = await runPush(ws, [], {validateOnly: true});
+    expect(dryRes.success).toBe(false);
+    expect(dryRes.details).toContain('Query context validation failed');
+    expect(dryRes.details).toContain('queries/templates/bad-dml');
+    expect(dryRes.details).toContain('DELETE FROM');
+    expect(dryRes.details).toContain('duplicate query-template query');
+    expect(batchSpy).not.toHaveBeenCalled();
+
+    const applyRes = await runPush(ws, []);
+    expect(applyRes.success).toBe(false);
+    expect(applyRes.details).toContain('Query context validation failed');
+    expect(batchSpy).not.toHaveBeenCalled();
   });
 });

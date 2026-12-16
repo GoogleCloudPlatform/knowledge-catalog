@@ -10,6 +10,10 @@ import { SplitLayout } from './layouts/split';
 import { isQueryContextEntryType } from './okf/catalog_residue';
 import { conceptToFileContent } from './okf/concept';
 import {
+  formatQueryContextIssues,
+  validateQueryContextEntries,
+} from './okf/query_context_validator';
+import {
   entryLinkId,
   isStaleEntryLink,
   linkDedupKey,
@@ -1541,6 +1545,13 @@ export class CatalogSync {
       localNameByEntryName.set(entry.name, name);
       const digest = fileDigest(layout.entryFilePath(name));
       if (digest) localDigestByEntryName.set(entry.name, digest);
+    }
+    const queryContextIssues = validateQueryContextEntries(entries);
+    if (queryContextIssues.length) {
+      return {
+        success: false,
+        details: formatQueryContextIssues(queryContextIssues),
+      };
     }
     const { hasLinksConfig, links: declaredLinks } = layout.readLinks();
 
