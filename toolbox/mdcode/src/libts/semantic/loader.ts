@@ -1546,14 +1546,35 @@ function aiContextOrUndefined(ai: AiContextDoc|undefined): AiContext|undefined {
       undefined;
 }
 
-// Copies defined keys of `extended_metadata`, omitting an empty mapping.
-function nonEmptyExtendedMetadata<
-    T extends FieldExtendedMetadata|MetricExtendedMetadata>(
-    raw: T|undefined): T|undefined {
+// Maps a field's `extended_metadata` to camelCase IR keys, omitting empty `{}`.
+function fieldExtendedMetadataOrUndefined(
+    raw: z.infer<typeof fieldExtendedMetadataSchema>|undefined):
+    FieldExtendedMetadata|undefined {
   if (!raw) return undefined;
-  const entries = Object.entries(raw).filter(([, v]) => v !== undefined);
-  return entries.length ? structuredClone(Object.fromEntries(entries)) as T :
-                          undefined;
+  const out: FieldExtendedMetadata = {};
+  if (raw.group_labels !== undefined) out.groupLabels = [...raw.group_labels];
+  if (raw.hidden !== undefined) out.hidden = raw.hidden;
+  if (raw.default_aggregation !== undefined) {
+    out.defaultAggregation = raw.default_aggregation;
+  }
+  if (raw.default_time_granularity !== undefined) {
+    out.defaultTimeGranularity = raw.default_time_granularity;
+  }
+  return Object.keys(out).length ? out : undefined;
+}
+
+// Maps a metric's `extended_metadata` to camelCase IR keys, omitting empty `{}`.
+function metricExtendedMetadataOrUndefined(
+    raw: z.infer<typeof metricExtendedMetadataSchema>|undefined):
+    MetricExtendedMetadata|undefined {
+  if (!raw) return undefined;
+  const out: MetricExtendedMetadata = {};
+  if (raw.group_labels !== undefined) out.groupLabels = [...raw.group_labels];
+  if (raw.hidden !== undefined) out.hidden = raw.hidden;
+  if (raw.desired_direction !== undefined) {
+    out.desiredDirection = raw.desired_direction;
+  }
+  return Object.keys(out).length ? out : undefined;
 }
 
 // Keeps vendor extension blocks on the IR (`vendor_name` -> `vendorName`;
@@ -3626,7 +3647,7 @@ function convertField(
   if (description) field.description = description;
   const ai = aiContextOrUndefined(f.ai_context);
   if (ai) field.aiContext = ai;
-  const extendedMetadata = nonEmptyExtendedMetadata(f.extended_metadata);
+  const extendedMetadata = fieldExtendedMetadataOrUndefined(f.extended_metadata);
   if (extendedMetadata) field.extendedMetadata = extendedMetadata;
   const exts = f[extensionsKey(version)];
   rejectGoogleBlock(exts, version, 'field', ctx);
@@ -3779,7 +3800,7 @@ function convertMetric(
   if (mt.display_name) metric.displayName = mt.display_name;
   const ai = aiContextOrUndefined(mt.ai_context);
   if (ai) metric.aiContext = ai;
-  const extendedMetadata = nonEmptyExtendedMetadata(mt.extended_metadata);
+  const extendedMetadata = metricExtendedMetadataOrUndefined(mt.extended_metadata);
   if (extendedMetadata) metric.extendedMetadata = extendedMetadata;
   if (keptExts) metric.customExtensions = keptExts;
   return metric;

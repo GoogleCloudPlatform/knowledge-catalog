@@ -76,27 +76,35 @@ describe('0.3.0 display_name and extended_metadata on fields and metrics', () =>
           {display_name: 'Order Sales', extended_metadata: emMeta})).models[0];
 
       expect([m.entities[0].fields[1].displayName, m.entities[0].fields[1].extendedMetadata])
-          .toEqual(['Sales Amount', fMeta]);
-      expect([m.metrics[0].displayName, m.metrics[0].extendedMetadata]).toEqual(['Total Sales', mMeta]);
+          .toEqual(['Sales Amount', {
+            groupLabels: ['Revenue', 'Financial Metrics'], hidden: false,
+            defaultAggregation: 'sum', defaultTimeGranularity: 'month',
+          }]);
+      expect([m.metrics[0].displayName, m.metrics[0].extendedMetadata]).toEqual([
+        'Total Sales', {groupLabels: ['KPIs'], hidden: true, desiredDirection: 'higher_is_better'},
+      ]);
       expect([m.entities[0].metrics![0].displayName, m.entities[0].metrics![0].extendedMetadata])
-          .toEqual(['Order Sales', emMeta]);
+          .toEqual([
+            'Order Sales',
+            {groupLabels: ['Order KPIs'], hidden: false, desiredDirection: 'lower_is_better'},
+          ]);
     });
   }
 
   test('accepts every enum value across fields, model metrics, and entity-scoped metrics', () => {
     for (const agg of FIELD_DEFAULT_AGGREGATIONS) {
       expect(loadModels(modelYaml('google', {extended_metadata: {default_aggregation: agg}}))
-          .models[0].entities[0].fields[1].extendedMetadata?.default_aggregation).toBe(agg);
+          .models[0].entities[0].fields[1].extendedMetadata?.defaultAggregation).toBe(agg);
     }
     for (const gran of FIELD_DEFAULT_TIME_GRANULARITIES) {
       expect(loadModels(modelYaml('google', {extended_metadata: {default_time_granularity: gran}}))
-          .models[0].entities[0].fields[1].extendedMetadata?.default_time_granularity).toBe(gran);
+          .models[0].entities[0].fields[1].extendedMetadata?.defaultTimeGranularity).toBe(gran);
     }
     for (const dir of METRIC_DESIRED_DIRECTIONS) {
       const m = loadModels(modelYaml('google', {}, {extended_metadata: {desired_direction: dir}},
           {extended_metadata: {desired_direction: dir}})).models[0];
-      expect([m.metrics[0].extendedMetadata?.desired_direction,
-        m.entities[0].metrics![0].extendedMetadata?.desired_direction]).toEqual([dir, dir]);
+      expect([m.metrics[0].extendedMetadata?.desiredDirection,
+        m.entities[0].metrics![0].extendedMetadata?.desiredDirection]).toEqual([dir, dir]);
     }
   });
 
@@ -117,13 +125,13 @@ describe('0.3.0 display_name and extended_metadata on fields and metrics', () =>
         {display_name: ' ', extended_metadata: {hidden: false, group_labels: []}});
     const kept = fromDocument(raw).models[0];
     expect([kept.entities[0].fields[1].displayName, kept.entities[0].fields[1].extendedMetadata])
-        .toEqual(['  ', {hidden: false, group_labels: []}]);
-    kept.entities[0].fields[1].extendedMetadata!.group_labels!.push('mutated');
+        .toEqual(['  ', {hidden: false, groupLabels: []}]);
+    kept.entities[0].fields[1].extendedMetadata!.groupLabels!.push('mutated');
     expect((raw.entities as any)[0].fields[1].extended_metadata.group_labels).toEqual([]);
     expect([kept.metrics[0].displayName, kept.metrics[0].extendedMetadata])
-        .toEqual(['Line 1\nLine 2', {desired_direction: 'neutral'}]);
+        .toEqual(['Line 1\nLine 2', {desiredDirection: 'neutral'}]);
     expect([kept.entities[0].metrics![0].displayName, kept.entities[0].metrics![0].extendedMetadata])
-        .toEqual([' ', {hidden: false, group_labels: []}]);
+        .toEqual([' ', {hidden: false, groupLabels: []}]);
   });
 
   test('refuses invalid enums, wrong-object keys, bad types, unknown keys, and profile fields with exact messages', () => {
@@ -216,12 +224,12 @@ describe('0.3.0 display_name and extended_metadata on fields and metrics', () =>
       name: 'sales',
       entities: [
         {name: 'party', abstract: true, fields: [{name: 'id', display_name: 'Party ID', extended_metadata: {hidden: true, group_labels: ['Keys']}}]},
-        {name: 'customer', extends: ['party'], source: BQ_TABLE, primary_key: ['c_id'], fields: [{name: 'id', expression: {sql: 'c_id'}, ...subExtra}]},
+        {name: 'customer', extends: ['party'], source: BQ_TABLE, primary_key: ['id'], fields: [{name: 'id', expression: {sql: 'c_id'}, ...subExtra}]},
       ],
     })).models[0];
 
     const id = resolveInheritance(build()).model.entities.find(e => e.name === 'customer')!.fields[0];
-    expect([id.displayName, id.extendedMetadata]).toEqual(['Party ID', {hidden: true, group_labels: ['Keys']}]);
+    expect([id.displayName, id.extendedMetadata]).toEqual(['Party ID', {hidden: true, groupLabels: ['Keys']}]);
 
     for (const [extra, authored] of [
       [{display_name: 'Customer ID'}, 'display_name'],

@@ -233,24 +233,6 @@ export interface DialectExpression {
   expression: string;
 }
 
-/**
- * A field: a dimension / attribute of an entity or relationship.
- *
- * Fields describe the data; aggregates are expressed as model-level `Metric`s,
- * not fields.
- *
- * Expression fidelity: the format may supply an expression in several SQL
- * dialects (or as a single string in the Google flavor). The loader keeps every
- * entry in `dialects` in the order written and records `stringForm` (`true`
- * when authored as `expression: "<sql>"`, `false` when authored as a `dialects`
- * list). It also populates `expression` (the target-dialect text, or else the
- * `ANSI_SQL` one) and `importedExpression` (the first other vendor entry, with
- * its `importedDialect`) via `pickDialect`. A bound field sets at least one of
- * `expression`, `importedExpression` or a non-empty `dialects` (the loader sets
- * one of the first two whenever it writes the third). When only
- * `importedExpression` is present, `expression` awaits a transpile pass (see
- * ./transpile) that fills it from the imported form.
- */
 export const FIELD_DEFAULT_AGGREGATIONS = [
   'sum', 'avg', 'min', 'max', 'count', 'count_distinct',
   'median', 'stddev', 'variance', 'none',
@@ -270,18 +252,36 @@ export const METRIC_DESIRED_DIRECTIONS = [
 export type MetricDesiredDirection = (typeof METRIC_DESIRED_DIRECTIONS)[number];
 
 export interface FieldExtendedMetadata {
-  group_labels?: string[];
+  groupLabels?: string[];
   hidden?: boolean;
-  default_aggregation?: FieldDefaultAggregation;
-  default_time_granularity?: FieldDefaultTimeGranularity;
+  defaultAggregation?: FieldDefaultAggregation;
+  defaultTimeGranularity?: FieldDefaultTimeGranularity;
 }
 
 export interface MetricExtendedMetadata {
-  group_labels?: string[];
+  groupLabels?: string[];
   hidden?: boolean;
-  desired_direction?: MetricDesiredDirection;
+  desiredDirection?: MetricDesiredDirection;
 }
 
+/**
+ * A field: a dimension / attribute of an entity or relationship.
+ *
+ * Fields describe the data; aggregates are expressed as model-level `Metric`s,
+ * not fields.
+ *
+ * Expression fidelity: the format may supply an expression in several SQL
+ * dialects (or as a single string in the Google flavor). The loader keeps every
+ * entry in `dialects` in the order written and records `stringForm` (`true`
+ * when authored as `expression: "<sql>"`, `false` when authored as a `dialects`
+ * list). It also populates `expression` (the target-dialect text, or else the
+ * `ANSI_SQL` one) and `importedExpression` (the first other vendor entry, with
+ * its `importedDialect`) via `pickDialect`. A bound field sets at least one of
+ * `expression`, `importedExpression` or a non-empty `dialects` (the loader sets
+ * one of the first two whenever it writes the third). When only
+ * `importedExpression` is present, `expression` awaits a transpile pass (see
+ * ./transpile) that fills it from the imported form.
+ */
 export interface Field {
   name: string;
   sql?: string;                    // portable OSSIE_SQL_2026 text (0.3.0)
