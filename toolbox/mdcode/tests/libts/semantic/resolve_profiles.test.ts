@@ -1684,13 +1684,17 @@ describe('profile completeness: sources, keys, relationships and inheritance', (
     test.each<SemanticModel['version']>([
       '0.3.0.dev0/google',
       '0.3.0.dev0',
-    ])('skips key-shape checks for %s models', version => {
-      expect(validateCustomerKeys(
+    ])('uses 0.3.0 field-based key-shape checks instead of 0.2.0dev column checks for %s models', version => {
+      const first = validateCustomerKeys(
           {primaryKey: ['p_key', 'p_email'], uniqueKeys: [['p_email']]},
-          {version})).toEqual([]);
-      expect(validateCustomerKeys(
+          {version});
+      const second = validateCustomerKeys(
           {uniqueKeys: [['p_email', 'p_phone'], ['p_phone']]},
-          {version})).toEqual([]);
+          {version});
+      for (const errs of [first, second]) {
+        expect(errs.some(e => e.includes('where the model file states'))).toBe(false);
+        expect(errs.some(e => e.includes("must keep the model file's key shape"))).toBe(true);
+      }
     });
   });
 

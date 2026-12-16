@@ -127,6 +127,41 @@ export function upperAscii(text: string): string {
   return text.replace(/[a-z]/g, c => c.toUpperCase());
 }
 
+// Ossie delimited/regular identifiers (OssieExpression.g4:22, :252-253; SQL:2003 5.2).
+const DELIMITED_OSSIE_IDENTIFIER = /^"([^"]|"")+"$/;
+const REGULAR_OSSIE_IDENTIFIER = /^[A-Za-z_][A-Za-z0-9_$]*$/;
+
+// Unescaped body of a valid Ossie double-quoted identifier, or undefined.
+export function unquoteOssieIdentifier(entry: string): string|undefined {
+  return DELIMITED_OSSIE_IDENTIFIER.test(entry) ?
+      entry.slice(1, -1).replace(/""/g, '"') :
+      undefined;
+}
+
+// Whether `entry` matches Ossie's ASCII-only unquoted IDENTIFIER.
+export function isRegularOssieIdentifier(entry: string): boolean {
+  return REGULAR_OSSIE_IDENTIFIER.test(entry);
+}
+
+// Normalized comparison key for a 0.3.0 key or join entry: ASCII lower case for
+// Google flavor, or normalized Ossie identifier for vanilla (expression_language.md:105-108).
+export function keyEntryIdentity(entry: string, vanilla = false): string {
+  if (!vanilla) return lowerAscii(entry);
+  const quoted = unquoteOssieIdentifier(entry);
+  if (quoted !== undefined) return `v:${quoted}`;
+  return REGULAR_OSSIE_IDENTIFIER.test(entry) ? `v:${upperAscii(entry)}` :
+                                                `r:${entry}`;
+}
+
+// Spellings that match `name` under Ossie 0.3.0 upper-case quoted matching.
+export function upperQuotedSpellings(name: string): string {
+  const quoted = `"${upperAscii(name).replace(/"/g, '""')}"`;
+  return REGULAR_OSSIE_IDENTIFIER.test(name) &&
+          !OSSIE_RESERVED.has(upperAscii(name)) ?
+      `${name} or ${quoted}` :
+      quoted;
+}
+
 /**
  * How a quoted identifier matches a declared name:
  * - `'exact'`: matches only the declared spelling (0.2.0dev).
@@ -241,9 +276,7 @@ function caseMiss(
   if (quotedMatch === 'upper') {
     // The bare spelling reads the name in any letter case, unless Ossie
     // reserves the word, which then must stay quoted.
-    const quoted = `"${upperAscii(name)}"`;
-    const spellings = OSSIE_RESERVED.has(upperAscii(name)) ?
-        quoted : `${name} or ${quoted}`;
+    const spellings = upperQuotedSpellings(name);
     return `'${referenceAsWritten({...col, qualifier: q})}' uses quoted ${
         role} '${written}'; in Ossie SQL, a quoted name matches ${kind} '${
         name}' only in upper case, so write ${spellings}`;

@@ -2661,7 +2661,7 @@ describe('0.3.0 key uniqueness and non-empty rules', () => {
   });
   const profileFile = (keys: string) =>
       `name: prod\nentities:\n  - name: orders\n    source: ${BQ_TABLE}\n${keys}`;
-  const EMPTY_INNER = "entry 1 of 'unique_keys' is an empty list; list at least one field in it, or remove the entry";
+  const EMPTY_INNER = "entry 1 of 'unique_keys' is an empty list; it takes at least one field";
 
   test('refuses duplicate entries (ASCII case-insensitive) in primary_key and unique_keys across model, profile file, and GOOGLE block', () => {
     expect(() => loadModels(modelWith([], [], {primary_key: ['id', 'id']})))
@@ -2678,9 +2678,13 @@ describe('0.3.0 key uniqueness and non-empty rules', () => {
     expect(() => loadProfileFile(profileFile('    unique_keys: [[]]\n'), 'prod'))
         .toThrow(`profile 'prod': entity 'orders': ${EMPTY_INNER}`);
 
-    // Non-ASCII pairs with ASCII casefold do not collide (ASCII folding only).
-    expect(loadModels(modelWith([], [], {
-      primary_key: ['ß', 'SS'], unique_keys: [['İ', 'i']],
+    // Google flavor refuses non-ASCII key entries at load; vanilla loads them without Unicode folding.
+    expect(() => loadModels(modelWith([], [], {primary_key: ['ß', 'SS']})))
+        .toThrow('takes plain ASCII field names without quotes');
+    expect(loadModels(JSON.stringify({
+      version: '0.3.0.dev0', name: 'retail',
+      datasets: [{name: 'orders', source: BQ_TABLE, primary_key: ['ß', 'SS'], unique_keys: [['İ', 'i']],
+        fields: [{name: 'id', expression: {sql: 'o_id'}}]}],
     })).models).toHaveLength(1);
 
     // In-memory ProfileSpec enforces the same 0.3.0 key rules via profileStructureErrors.
@@ -2704,10 +2708,11 @@ describe('0.3.0 key uniqueness and non-empty rules', () => {
     }
   });
 
-  // A 0.3.0 profile never states an empty key list. Until b/591942817 lifts the 0.2.0 rule that a named
-  // profile states the keys the model file states, the advice is only to list one.
-  const EMPTY_PK = "'primary_key' is an empty list; list at least one field";
-  const EMPTY_UK = "'unique_keys' is an empty list; list at least one key";
+  // A 0.3.0 profile never states an empty key list. The message states the
+  // non-empty rule plainly without telling the author to add entries, since a
+  // keyless model entity refuses any profile key.
+  const EMPTY_PK = "'primary_key' is an empty list; it takes at least one field";
+  const EMPTY_UK = "'unique_keys' is an empty list; it takes at least one key";
   // The message `read` throws.
   const thrown = (read: () => unknown) => {
     try {
@@ -2746,7 +2751,7 @@ describe('0.3.0 key uniqueness and non-empty rules', () => {
   ];
   for (const [name, entity, key, expected] of inMemoryRows) {
     test(`refuses an in-memory profile with ${name}, once`, () => {
-      // The model file states both lists, so a profile that left one out would be told to state it.
+      // The model file states both lists; the profile's empty one is reported once.
       const baseModel = loadModels(modelWith([], [], {unique_keys: [['id']]})).models[0];
       const errors = validateProfileCompleteness(baseModel, {name: 'prod', entities: [entity], relationships: []});
       expect(errors.filter(e => e.includes(key))).toEqual([expected]);
@@ -2781,19 +2786,24 @@ describe('0.3.0 key uniqueness and non-empty rules', () => {
   test('warns on duplicate unique_keys sets in any order or case, not on a unique key equal to primary_key', () => {
     const dup = loadModels(modelWith([], [], {
       primary_key: ['id'],
-      unique_keys: [['id'], ['a', 'b'], ['B', 'A'], ['a\u0000b', 'c'], ['a', 'b\u0000c']],
+      unique_keys: [['id'], ['a', 'b'], ['B', 'A']],
     }));
-    // unique_keys[0] == primary_key draws no warning; unique_keys[2] restates unique_keys[1];
-    // embedded NUL bytes do not collide across entries 4 and 5.
-    const ukWarns = dup.warnings.filter(w => w.includes('unique_keys'));
-    expect(ukWarns).toEqual([
-      "entity 'orders': unique_keys entry 3 (B, A) restates unique_keys entry 2; remove the duplicate.",
+    // unique_keys[0] == primary_key draws no warning; unique_keys[2] restates unique_keys[1].
+    expect(dup.warnings.filter(w => w.includes('unique_keys'))).toEqual([
+      "entity 'orders': unique_keys entry 3 (B, A) restates unique_keys entry 2.",
     ]);
-    // Two unique keys equal to primary_key restate each other: the spec warns
-    // about two unique_keys that name the same fields (spec.md, Unique Keys).
+    // Embedded NUL bytes do not collide across vanilla unique_keys entries.
+    const nul = loadModels(JSON.stringify({
+      version: '0.3.0.dev0', name: 'retail',
+      datasets: [{name: 'orders', source: BQ_TABLE, primary_key: ['id'],
+        unique_keys: [['"a\u0000b"', 'c'], ['a', '"b\u0000c"']],
+        fields: [{name: 'id', expression: {sql: 'o_id'}}]}],
+    }));
+    expect(nul.warnings.filter(w => w.includes('unique_keys'))).toEqual([]);
+    // Two unique keys equal to primary_key restate each other (spec.md:203-206).
     const twice = loadModels(modelWith([], [], {primary_key: ['id'], unique_keys: [['id'], ['ID']]}));
     expect(twice.warnings.filter(w => w.includes('unique_keys'))).toEqual([
-      "entity 'orders': unique_keys entry 2 (ID) restates unique_keys entry 1; remove the duplicate.",
+      "entity 'orders': unique_keys entry 2 (ID) restates unique_keys entry 1.",
     ]);
   });
 });

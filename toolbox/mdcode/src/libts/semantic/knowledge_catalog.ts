@@ -143,10 +143,13 @@ export function generateCatalogResources(
       continue;
     entityEntryName.set(entity.name, names.entry(entityId));
     if (lacksKeys(model, entity)) {
+      const where = isOssie03Version(model.version) ?
+          'in the model file' :
+          'in the model file or in a profile';
       warnings.push(
           `${word} '${entity.name}': no keys declared in the source model; ` +
-          `declare primary_key or unique_keys in the model file or in a ` +
-          `profile to record a key in Knowledge Catalog`);
+          `declare primary_key or unique_keys ${where} to record a key in ` +
+          `Knowledge Catalog`);
     }
     entries.push({
       name: names.entry(entityId),
@@ -387,12 +390,15 @@ function declaredFields(
 }
 
 // True when `entity` is concrete and states no primary key and no unique key,
-// in its own bindings or in any named profile.
+// in its own bindings or (in 0.2.0dev) in any named profile.
 function lacksKeys(model: SemanticModel, entity: Entity): boolean {
+  if (entity.abstract || statesKey(entity.keys, entity.uniqueKeys)) {
+    return false;
+  }
+  if (isOssie03Version(model.version)) return true;
   const bindings = namedProfiles(model).flatMap(
       p => p.entities.filter(b => b.name === entity.name));
-  return !entity.abstract && !statesKey(entity.keys, entity.uniqueKeys) &&
-      !bindings.some(b => statesKey(b.primaryKey, b.uniqueKeys));
+  return !bindings.some(b => statesKey(b.primaryKey, b.uniqueKeys));
 }
 
 

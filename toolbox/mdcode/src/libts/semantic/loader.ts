@@ -15,7 +15,7 @@ import * as z from 'zod';
 import {blockDataProblem, described, keyText, problemText} from './block_data';
 import {deploymentTargetKey} from './deployment_target';
 import {Action, ActionParameter, AffectedConcept, AiContext, ALLOWED_DIALECTS, ALLOWED_DIALECTS_0_3, CONCEPT_OPERATIONS, Constraint, CONSTRAINT_SEVERITIES, CustomExtension, DATA_TYPES, DataType, DialectExpression, Entity, Executor, Field, Flavor, isFieldBound, isOssie03Version, Metric, normalizeDataType, OSSIE_0_3_VERSION, ossie03Enabled, OSSIE_SQL, ProfileSpec, Relationship, SemanticModel, SqlDialect, VIOLATION_EFFECTS,} from './ir';
-import {lowerAscii, NameKind, nameProblem, QuotedMatch} from './names';
+import {keyEntryIdentity, lowerAscii, NameKind, nameProblem, QuotedMatch, unquoteOssieIdentifier} from './names';
 import {DeclaredConcept, declaredConceptFields} from './resolve_inheritance';
 import {DEFAULT_PROFILE, fieldsOnTables, importCommand, importHint, noTextFor, profileSpecOf, sourcesDialect, TableDialects, tableDialects, TranspileOutcomes} from './resolve_profiles';
 import {columnsForSource, entitiesReached, entryQuotedMatch, withoutQualifier} from './sql_expr_utils';
@@ -1234,9 +1234,11 @@ function buildDocumentSchema(bindingOptional: boolean, version: FormatVersion) {
                 }
               }
             };
-            const fieldFix = !ossie03 || extended ?
+            const fieldFix = !ossie03 ?
                 `; write the field's SQL, or remove 'expression' to leave ` +
                     `the field unbound` :
+                abstract ?
+                `; remove 'expression', since an abstract entity has no table` :
                 `; write the field's SQL`;
             (ds.fields ?? []).forEach((f: any, i: number) => {
               checkExpr(
@@ -2858,9 +2860,10 @@ export function metricTableEntities(
 export function entityAndMetricWarnings(
     model: SemanticModel, preferred: string = DEFAULT_DIALECT,
     textChecked = false, document = model.name,
-    outcomes?: TranspileOutcomes): string[] {
+    outcomes?: TranspileOutcomes,
+    profileStatedUniqueKeys?: ReadonlySet<string>): string[] {
   const entities = model.entities ?? [];
-  const out = modelUniqueKeyWarnings(model);
+  const out = modelUniqueKeyWarnings(model, profileStatedUniqueKeys);
   out.push(
       ...fieldWarnings(model, preferred, textChecked, document, outcomes));
   const entityNames = entities.map(e => e.name);
@@ -2972,15 +2975,54 @@ function rejectDuplicateNames(
   }
 }
 
+// Validates 0.3.0 key entries: Google-flavor FieldName check plus normalized
+// duplicate rejection.
+export function validate03KeyEntries(
+    entries: string[]|undefined, scope: string, vanilla = false): void {
+  if (!vanilla) rejectInvalidGoogleKeyEntries(entries, scope);
+  rejectDuplicateKeyEntries(entries, scope, vanilla);
+}
+
+// Rejects any 0.3.0.dev0/google key or join entry failing FieldName.
+export function rejectInvalidGoogleKeyEntries(
+    entries: string[]|undefined, scope: string): void {
+  for (const entry of entries ?? []) {
+    const problem = nameProblem('field', entry, `${OSSIE_0_3_VERSION}/google`);
+    if (problem) {
+      throw new SemanticModelError(
+          `${scope}: ${problem} A ${OSSIE_0_3_VERSION}/google key or join ` +
+          `list takes plain ASCII field names without quotes.`);
+    }
+  }
+}
+
 /**
- * Rejects repeated entries (ASCII case-insensitive) in a 0.3.0 `primary_key`
- * or `unique_keys` entry. Shared by model files, profile files and GOOGLE-block
- * profiles.
+ * Rejects repeated entries (ASCII case-insensitive in Google flavor, normalized
+ * Ossie identifiers in vanilla) in a 0.3.0 `primary_key` or `unique_keys`
+ * entry. Shared by model files, profile files and GOOGLE-block profiles.
  */
 export function rejectDuplicateKeyEntries(
-    entries: string[]|undefined, scope: string): void {
+    entries: string[]|undefined, scope: string, vanilla = false): void {
   if (!entries || entries.length < 2) return;
-  rejectDuplicateNames(entries, 'entry', scope, true, true);
+  if (!vanilla) {
+    rejectDuplicateNames(entries, 'entry', scope, true, true);
+    return;
+  }
+  const seen = new Map<string, string>();
+  for (const n of entries) {
+    const key = keyEntryIdentity(n, true);
+    const first = seen.get(key);
+    if (first !== undefined) {
+      const collision = first === n ? '' :
+          unquoteOssieIdentifier(first) !== undefined ||
+                  unquoteOssieIdentifier(n) !== undefined ?
+          ` (same identifier as '${first}')` :
+          ` (case-insensitive collision with '${first}')`;
+      throw new SemanticModelError(
+          `${scope}: duplicate entry '${n}'${collision}; names must be unique.`);
+    }
+    seen.set(key, n);
+  }
 }
 
 /**
@@ -2988,31 +3030,39 @@ export function rejectDuplicateKeyEntries(
  * on the same entity, as its load gives them (see uniqueKeyWarnings). Empty
  * for any other version.
  */
-export function modelUniqueKeyWarnings(model: SemanticModel): string[] {
+export function modelUniqueKeyWarnings(
+    model: SemanticModel,
+    profileStatedUniqueKeys?: ReadonlySet<string>): string[] {
   if (!isOssie03Version(model.version)) return [];
   const word = entityWord(model);
-  return (model.entities ?? []).flatMap(
-      e => uniqueKeyWarnings(e.uniqueKeys, `${word} '${e.name}'`));
+  const vanilla = flavorOf(model.version) === 'ossie';
+  return (model.entities ?? []).flatMap(e => uniqueKeyWarnings(
+      e.uniqueKeys,
+      `${profileStatedUniqueKeys?.has(e.name) ? 'entity' : word} '${e.name}'`,
+      vanilla));
 }
 
 // Warns when two unique keys on one dataset list the same entries in any order
-// and ASCII letter case. A unique key equal to `primary_key` draws none: the
+// (ASCII letter case in Google 0.3.0; normalized Ossie identifier identity in
+// vanilla 0.3.0). A unique key equal to `primary_key` draws none: the
 // spec warns only about "Two `unique_keys` definitions that name the same
-// fields" (spec.md, Unique Keys), and its own example lists `order_id` both
+// fields" (spec.md:203-206), and its own example lists `order_id` both
 // as `primary_key` and as a unique key.
 function uniqueKeyWarnings(
-    uniqueKeys: string[][]|undefined, ctxLabel: string): string[] {
+    uniqueKeys: string[][]|undefined, ctxLabel: string,
+    vanilla = false): string[] {
   if (!uniqueKeys || uniqueKeys.length < 2) return [];
   const warnings: string[] = [];
   const seen = new Map<string, number>();
   for (let i = 0; i < uniqueKeys.length; i++) {
     const uk = uniqueKeys[i];
-    const sig = JSON.stringify([...new Set(uk.map(lowerAscii))].sort());
+    const sig = JSON.stringify(
+        [...new Set(uk.map(e => keyEntryIdentity(e, vanilla)))].sort());
     const first = seen.get(sig);
     if (first !== undefined) {
       warnings.push(
           `${ctxLabel}: unique_keys entry ${i + 1} (${uk.join(', ')}) ` +
-          `restates unique_keys entry ${first}; remove the duplicate.`);
+          `restates unique_keys entry ${first}.`);
     } else {
       seen.set(sig, i + 1);
     }
@@ -3205,11 +3255,12 @@ function convertDataset(
   const dataSource = parsedSource ? parsedSource.dataSource : '';
   const keys = ds.primary_key ?? [];
   if (isOssie03Version(version)) {
-    rejectDuplicateKeyEntries(ds.primary_key, `${ctxLabel} primary_key`);
-    (ds.unique_keys ?? []).forEach((uk, i) => {
-      rejectDuplicateKeyEntries(uk, `${ctxLabel} unique_keys entry ${i + 1}`);
-    });
-    warnings.push(...uniqueKeyWarnings(ds.unique_keys, ctxLabel));
+    const vanilla = flavorOf(version) === 'ossie';
+    validate03KeyEntries(ds.primary_key, `${ctxLabel} primary_key`, vanilla);
+    (ds.unique_keys ?? []).forEach(
+        (uk, i) => validate03KeyEntries(
+            uk, `${ctxLabel} unique_keys entry ${i + 1}`, vanilla));
+    warnings.push(...uniqueKeyWarnings(ds.unique_keys, ctxLabel, vanilla));
   }
   const fields = (ds.fields ?? []).map(
       f => convertField(f, ds.name, version, dialect, ctxLabel));
@@ -3473,6 +3524,10 @@ function convertRelationship(
   if (fromColumns.length !== toColumns.length) {
     throw new SemanticModelError(
         joinLengthMessage(r.name, fromColumns.length, toColumns.length));
+  }
+  if (isOssie03Version(version) && flavorOf(version) === 'google') {
+    rejectInvalidGoogleKeyEntries(fromColumns, `${ctx} from_columns`);
+    rejectInvalidGoogleKeyEntries(toColumns, `${ctx} to_columns`);
   }
 
   const relationship: Relationship = {

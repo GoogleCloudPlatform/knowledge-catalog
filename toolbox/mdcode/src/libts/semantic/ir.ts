@@ -154,9 +154,9 @@ export interface Entity {
   // from its database. Set only when the load was given those dialects
   // (LoadOptions.sourceDialects).
   sourceDialect?: string;
-  keys: string[];  // grain / primary key
+  keys: string[];  // grain / primary key (columns in 0.2.0dev, fields in 0.3.0)
   // Additional uniqueness constraints beyond the primary key; each inner array
-  // is one unique column set (maps to the Schema aspect's uniqueConstraints).
+  // is one unique column (0.2.0dev) or field (0.3.0) set (Schema uniqueConstraints).
   uniqueKeys?: string[][];
   // Names of supertype entities this entity inherits from -- Apache Ossie's
   // `extends` (see ontology/ontology.md), the target of OWL `rdfs:subClassOf`.
@@ -422,7 +422,8 @@ export function sameBinding(
  * A key is covered when every one of its columns is among `to_columns`, so a
  * superset of a key covers it, since each row still matches at most one target
  * row. Column names compare as BigQuery compares them: ignoring case, and
- * without the backticks that only quote a name.
+ * without the backticks that only quote a name. In 0.3.0, callers map field
+ * names to canonical declared names first (see resolveTargetKeys).
  */
 export function coversKey(
     toColumns: string[], primaryKey: string[], uniqueKeys: string[][]):
@@ -438,7 +439,7 @@ export function coversKey(
  * ambiguous when querying measures unless it joins on its destination node's
  * `primary_key` columns alone: a unique key, or a superset of the primary key,
  * covers a key (see coversKey) without matching it. Column names compare as in
- * coversKey.
+ * coversKey (in 0.3.0, mapped field names).
  */
 export function matchesKey(
     toColumns: string[], primaryKey: string[]): boolean {
@@ -448,8 +449,8 @@ export function matchesKey(
       to.size === key.size && [...key].every(c => to.has(c));
 }
 
-// A key or join column as BigQuery compares it: ignoring case, and without the
-// backticks that only quote a name.
+// A key or join entry compared ignoring case, without backticks that quote a
+// 0.2.0dev column name.
 function columnKey(column: string): string {
   return column.replace(/^`(.*)`$/, '$1').toLowerCase();
 }
@@ -489,9 +490,9 @@ export function expressionForDialect(
 
 /**
  * A relationship: a directed foreign-key edge in the semantic graph, from
- * `source` to `destination`. The join pairs the endpoints' columns positionally
- * (`source.columns[i] = destination.columns[i]`): the source's foreign-key
- * columns referencing the destination's key columns.
+ * `source` to `destination`. The join pairs the endpoints' entries positionally
+ * (`source.columns[i] = destination.columns[i]`): physical columns (0.2.0dev)
+ * or declared field names (0.3.0).
  */
 export interface Relationship {
   name: string;
@@ -506,12 +507,12 @@ export interface Relationship {
 }
 
 /**
- * One endpoint of a relationship: the entity it attaches to and the columns on
- * that entity's own table that participate in the join.
+ * One endpoint of a relationship: the entity it attaches to and the columns
+ * (0.2.0dev) or fields (0.3.0) that participate in the join.
  */
 export interface RelationshipEnd {
   entity: string;        // name-reference into SemanticModel.entities
-  columns: string[];     // join columns on this endpoint's table
+  columns: string[];     // join columns (0.2.0dev) or field names (0.3.0)
 }
 
 /**
@@ -958,7 +959,7 @@ export interface DeploymentSpec {
 export interface ProfileEntityBinding {
   name: string;
   source?: string;          // as the profile wrote it
-  primaryKey?: string[];    // physical column names
+  primaryKey?: string[];    // physical column names (0.2.0dev) or field names (0.3.0)
   uniqueKeys?: string[][];
   fields?: Array<Pick<
       Field,

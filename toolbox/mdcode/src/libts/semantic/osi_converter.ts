@@ -385,9 +385,12 @@ function profileDocument(
                 ];
             if (expression === undefined) {
               warnings.push(
-                  `${where}: no expression; the profile file will not load ` +
-                  `until it is set or the field is listed in ` +
-                  `'fields_exclude'.`);
+                  isOssie03Version(version) ?
+                      `${where}: no expression; the profile file will not ` +
+                          `load until it is set.` :
+                      `${where}: no expression; the profile file will not ` +
+                          `load until it is set or the field is listed in ` +
+                          `'fields_exclude'.`);
             } else if (texts.some(t => t.trim() === '')) {
               warnings.push(
                   `${where}: expression is blank; the profile file will not ` +

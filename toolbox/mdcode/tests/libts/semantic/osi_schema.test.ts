@@ -928,6 +928,9 @@ const GOOGLE_0_3_MODEL_CASES: Case[] = [
     `primary_key entry ${entry}`, retail(m => { KEY_LISTS[0][1](m, entry); }), valid]),
   ...KEY_LISTS.slice(1).map(([list, set]): Case => [
     `${list} entry \`order_id\``, retail(m => { set(m, '`order_id`'); }), false]),
+  // The schema checks an entry's form, not that it names a declared field.
+  ...KEY_LISTS.map(([list, set]): Case => [
+    `${list} entry o_id, which names no field (unchecked by schema)`, retail(m => { set(m, 'o_id'); }), true]),
   ['a primary_key naming one field twice', retail(m => {
     PARTS.entity(m).primary_key = ['order_id', 'order_id'];
   }), false],
@@ -1027,6 +1030,8 @@ describeSchemaOnly('the 0.3.0.dev0/google schema on profile files',
     ['unique_keys holding an empty key', retailProfile(p => { p.entities[0].unique_keys = [[]]; }), false],
     ...KEY_LISTS.map(([list, set]): Case => [
       `${list} entry \`order_id\``, retailProfile(p => { set(p, '`order_id`'); }), false]),
+    ...KEY_LISTS.map(([list, set]): Case => [
+      `${list} entry o_id, which names no field (unchecked by schema)`, retailProfile(p => { set(p, 'o_id'); }), true]),
     // A profile relationship omits both join lists or states both, each
     // naming at least one field.
     ['a relationship with no join lists', retailProfile(p => {
