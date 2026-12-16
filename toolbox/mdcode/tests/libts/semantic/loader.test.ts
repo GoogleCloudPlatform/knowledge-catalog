@@ -4279,4 +4279,25 @@ describe('names are checked on load', () => {
       expect(() => load(GOOGLE, {...doc(), ...over})).toThrow(want);
     }
   });
+
+  test('0.2.0dev keeps refusing display_name and extended_metadata as unknown keys', () => {
+    for (const version of [GOOGLE, VANILLA]) {
+      const base = doc() as any;
+      if (version === VANILLA) delete base.deployments;
+      for (const extra of [{display_name: 'Order ID'}, {extended_metadata: {hidden: true}}]) {
+        const key = Object.keys(extra)[0];
+        expect(() => load(version, {
+          ...base,
+          datasets: [{
+            name: 'orders', source: 'bigquery.googleapis.com/projects/p/datasets/d/tables/orders', primary_key: ['id'],
+            fields: [{name: 'id', expression: {dialects: [{dialect: 'ANSI_SQL', expression: 'id'}]}, ...extra}],
+          }],
+        })).toThrow(`unknown key '${key}'; it takes 'name', 'expression', 'datatype', 'description', 'label', 'dimension', 'ai_context' and 'custom_extensions'`);
+        expect(() => load(version, {
+          ...base,
+          metrics: [{name: 'order_count', expression: {dialects: [{dialect: 'ANSI_SQL', expression: 'COUNT(orders.id)'}]}, ...extra}],
+        })).toThrow(`unknown key '${key}'`);
+      }
+    }
+  });
 });

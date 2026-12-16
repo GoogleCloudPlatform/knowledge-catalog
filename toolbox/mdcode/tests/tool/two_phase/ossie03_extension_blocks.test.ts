@@ -165,9 +165,8 @@ scenarios('0.3.0 messages naming nonportable_extensions', [
                  nonportable_extensions: [{vendor_name: 'DBT', data: {}}]}]},
     ],
   }),
-   err("entity 'Customer' in model 'commerce' (commerce): field 'key' is inherited, so it may " +
-       "only be rebound to a column; remove 'nonportable_extensions', which an ancestor " +
-       'defines.')],
+   err("entity 'Customer' in model 'commerce' (commerce): field 'key' is inherited, so remove " +
+       "'nonportable_extensions'; a subtype may only rebind an inherited field.")],
 ].map(([name, file, error]) => ({
   name: name as string, noModel: true, files: {'commerce.yaml': file as string}, code: 1,
   errors: [error],

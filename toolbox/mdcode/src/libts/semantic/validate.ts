@@ -22,7 +22,7 @@ import {alloyDbTargets, ResolvedDeployment, resolveModelDeployments, SpannerGrap
 import {expressionProblems, ifResolvable, inlineDialectProblems, placementProblems, resolvableFieldNames} from './expression_checks';
 import {GraphElement, resolveKeyFieldColumn} from './graph_ddl';
 import {Action, ActionParameter, allMetrics, Constraint, coversKey, DATA_TYPES, Entity, Executor, expressionForDialect, Field, FIELD_DEFINITION_KEYS, isFieldBound, isOssie03Version, matchesKey, Metric, ProfileSpec, SemanticModel, SQL_EXECUTOR_VERBS} from './ir';
-import {article, databaseOf, entitiesWord, entityWord, extensionsKey, flavorOf, HALF_BOUND_JOIN_PROBLEM, joinLengthProblem, listed, LoadedModel, plural, SemanticModelError, undefinedEndpointProblem} from './loader';
+import {article, databaseOf, entitiesWord, entityWord, expressionFormFor, extensionsKey, flavorOf, HALF_BOUND_JOIN_PROBLEM, joinLengthProblem, listed, LoadedModel, plural, SemanticModelError, undefinedEndpointProblem} from './loader';
 import {declaredName, lowerAscii, MAX_BIGQUERY_DESCRIPTION, MAX_BIGQUERY_EXTENSION_VALUE, MAX_BIGQUERY_SYNONYM_COUNT, MAX_BIGQUERY_SYNONYM_LENGTH, MAX_ENTRY_DESCRIPTION, NameKind, NameLookup, nameProblem} from './names';
 import {bindScalar, followedBy, storeCodeFor, storeMessage} from './parameters';
 import {DeclaredConcept, declaredConceptFields, declaredFieldNames, EntityFieldNames, InheritanceError, resolveInheritance} from './resolve_inheritance';
@@ -1943,7 +1943,9 @@ function authoredName(key: keyof Field, version: SemanticModel['version']):
     string {
   const names: Partial<Record<keyof Field, string>> = {
     type: 'datatype',
+    displayName: 'display_name',
     aiContext: 'ai_context',
+    extendedMetadata: 'extended_metadata',
     customExtensions: extensionsKey(version),
   };
   return names[key] ?? key;
@@ -2019,9 +2021,13 @@ function inheritanceRuleErrors(
                 .map(k => `'${authoredName(k, model.version)}'`);
         if (defined.length) {
           errors.push(
-              `${where(entity.name)}: field '${field.name}' is inherited, so ` +
-              `it may only be rebound to a column; remove ${
-                  defined.join(', ')}, which an ancestor defines.`);
+              expressionFormFor(model.version) === '0.3' ?
+                  `${where(entity.name)}: field '${field.name}' is inherited, ` +
+                      `so remove ${defined.join(', ')}; a subtype may only ` +
+                      `rebind an inherited field.` :
+                  `${where(entity.name)}: field '${field.name}' is inherited, ` +
+                      `so it may only be rebound to a column; remove ${
+                          defined.join(', ')}, which an ancestor defines.`);
         }
         if (!isFieldBound(field)) {
           // A redeclaration sets `expression` and nothing else, so a line

@@ -14,7 +14,7 @@ import * as z from 'zod';
 
 import {blockDataProblem, described, keyText, problemText} from './block_data';
 import {deploymentTargetKey} from './deployment_target';
-import {Action, ActionParameter, AffectedConcept, AiContext, ALLOWED_DIALECTS, ALLOWED_DIALECTS_0_3, CONCEPT_OPERATIONS, Constraint, CONSTRAINT_SEVERITIES, CustomExtension, DATA_TYPES, DataType, DialectExpression, Entity, Executor, Field, Flavor, isFieldBound, isOssie03Version, Metric, normalizeDataType, OSSIE_0_3_VERSION, ossie03Enabled, OSSIE_SQL, ProfileSpec, Relationship, SemanticModel, SqlDialect, VIOLATION_EFFECTS,} from './ir';
+import {Action, ActionParameter, AffectedConcept, AiContext, ALLOWED_DIALECTS, ALLOWED_DIALECTS_0_3, CONCEPT_OPERATIONS, Constraint, CONSTRAINT_SEVERITIES, CustomExtension, DATA_TYPES, DataType, DialectExpression, Entity, Executor, Field, FIELD_DEFAULT_AGGREGATIONS, FIELD_DEFAULT_TIME_GRANULARITIES, FieldExtendedMetadata, Flavor, isFieldBound, isOssie03Version, Metric, METRIC_DESIRED_DIRECTIONS, MetricExtendedMetadata, normalizeDataType, OSSIE_0_3_VERSION, ossie03Enabled, OSSIE_SQL, ProfileSpec, Relationship, SemanticModel, SqlDialect, VIOLATION_EFFECTS,} from './ir';
 import {keyEntryIdentity, lowerAscii, NameKind, nameProblem, QuotedMatch, unquoteOssieIdentifier} from './names';
 import {DeclaredConcept, declaredConceptFields} from './resolve_inheritance';
 import {DEFAULT_PROFILE, fieldsOnTables, importCommand, importHint, noTextFor, profileSpecOf, sourcesDialect, TableDialects, tableDialects, TranspileOutcomes} from './resolve_profiles';
@@ -816,6 +816,19 @@ const dimensionSchema = z.object({
   is_time: z.boolean().optional(),
 }).strict();
 
+const fieldExtendedMetadataSchema = z.object({
+  group_labels: z.array(z.string()).optional(),
+  hidden: z.boolean().optional(),
+  default_aggregation: z.enum(FIELD_DEFAULT_AGGREGATIONS).optional(),
+  default_time_granularity: z.enum(FIELD_DEFAULT_TIME_GRANULARITIES).optional(),
+}).strict();
+
+const metricExtendedMetadataSchema = z.object({
+  group_labels: z.array(z.string()).optional(),
+  hidden: z.boolean().optional(),
+  desired_direction: z.enum(METRIC_DESIRED_DIRECTIONS).optional(),
+}).strict();
+
 // The canonical (superset) field shape, for TYPE inference only. The actual
 // validation schemas are rebuilt per-load by buildDocumentSchema, which is
 // strict, gates the native extension keys on the version, and applies the
@@ -833,8 +846,10 @@ const fieldBase = z.object({
   datatype: z.string().optional(),
   description: z.string().optional(),
   label: z.string().optional(),
+  display_name: z.string().optional(),
   dimension: dimensionSchema.optional(),
   ai_context: aiContextSchema.optional(),
+  extended_metadata: fieldExtendedMetadataSchema.optional(),
   ...extensionsSuperset,
 });
 
@@ -850,7 +865,9 @@ const metricSchema = z.object({
   // (normalizeDataType).
   datatype: z.string().optional(),
   description: z.string().optional(),
+  display_name: z.string().optional(),
   ai_context: aiContextSchema.optional(),
+  extended_metadata: metricExtendedMetadataSchema.optional(),
   ...extensionsSuperset,
 });
 
@@ -1117,8 +1134,12 @@ function buildDocumentSchema(bindingOptional: boolean, version: FormatVersion) {
          datatype: z.string().optional(),
          description: z.string().optional(),
          label: z.string().optional(),
+         ...(ossie03 ? {display_name: z.string().optional()} : {}),
          dimension: dimensionSchema.optional(),
          ai_context: aiContext.optional(),
+         ...(ossie03 ?
+                 {extended_metadata: fieldExtendedMetadataSchema.optional()} :
+                 {}),
          ...extensions,
        }).strict();
 
@@ -1128,7 +1149,11 @@ function buildDocumentSchema(bindingOptional: boolean, version: FormatVersion) {
     // Validated per flavor in convertMetric (normalizeDataType).
     datatype: z.string().optional(),
     description: z.string().optional(),
+    ...(ossie03 ? {display_name: z.string().optional()} : {}),
     ai_context: aiContext.optional(),
+    ...(ossie03 ?
+            {extended_metadata: metricExtendedMetadataSchema.optional()} :
+            {}),
     ...extensions,
   };
 
@@ -1519,6 +1544,37 @@ function aiContextOrUndefined(ai: AiContextDoc|undefined): AiContext|undefined {
           ctx.additionalProperties) ?
       ctx :
       undefined;
+}
+
+// Maps a field's `extended_metadata` to camelCase IR keys, omitting empty `{}`.
+function fieldExtendedMetadataOrUndefined(
+    raw: z.infer<typeof fieldExtendedMetadataSchema>|undefined):
+    FieldExtendedMetadata|undefined {
+  if (!raw) return undefined;
+  const out: FieldExtendedMetadata = {};
+  if (raw.group_labels !== undefined) out.groupLabels = [...raw.group_labels];
+  if (raw.hidden !== undefined) out.hidden = raw.hidden;
+  if (raw.default_aggregation !== undefined) {
+    out.defaultAggregation = raw.default_aggregation;
+  }
+  if (raw.default_time_granularity !== undefined) {
+    out.defaultTimeGranularity = raw.default_time_granularity;
+  }
+  return Object.keys(out).length ? out : undefined;
+}
+
+// Maps a metric's `extended_metadata` to camelCase IR keys, omitting empty `{}`.
+function metricExtendedMetadataOrUndefined(
+    raw: z.infer<typeof metricExtendedMetadataSchema>|undefined):
+    MetricExtendedMetadata|undefined {
+  if (!raw) return undefined;
+  const out: MetricExtendedMetadata = {};
+  if (raw.group_labels !== undefined) out.groupLabels = [...raw.group_labels];
+  if (raw.hidden !== undefined) out.hidden = raw.hidden;
+  if (raw.desired_direction !== undefined) {
+    out.desiredDirection = raw.desired_direction;
+  }
+  return Object.keys(out).length ? out : undefined;
 }
 
 // Keeps vendor extension blocks on the IR (`vendor_name` -> `vendorName`;
@@ -3582,6 +3638,7 @@ function convertField(
   const type = resolveDataType(f.datatype, version, ctx);
   if (type) field.type = type;
   if (f.label) field.label = f.label;
+  if (f.display_name) field.displayName = f.display_name;
   if (f.dimension) {
     field.dimension = {};
     if (f.dimension.is_time !== undefined)
@@ -3590,6 +3647,8 @@ function convertField(
   if (description) field.description = description;
   const ai = aiContextOrUndefined(f.ai_context);
   if (ai) field.aiContext = ai;
+  const extendedMetadata = fieldExtendedMetadataOrUndefined(f.extended_metadata);
+  if (extendedMetadata) field.extendedMetadata = extendedMetadata;
   const exts = f[extensionsKey(version)];
   rejectGoogleBlock(exts, version, 'field', ctx);
   const ce = toCustomExtensions(exts);
@@ -3738,8 +3797,11 @@ function convertMetric(
   if (type) metric.type = type;
   const description = composeDescription(mt.description);
   if (description) metric.description = description;
+  if (mt.display_name) metric.displayName = mt.display_name;
   const ai = aiContextOrUndefined(mt.ai_context);
   if (ai) metric.aiContext = ai;
+  const extendedMetadata = metricExtendedMetadataOrUndefined(mt.extended_metadata);
+  if (extendedMetadata) metric.extendedMetadata = extendedMetadata;
   if (keptExts) metric.customExtensions = keptExts;
   return metric;
 }
