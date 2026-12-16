@@ -1,0 +1,56 @@
+# 0.3.0 relationship cardinality and opposite-direction fixture.
+# Field names differ from physical column names to exercise field-to-column
+# resolution on ManyToOne, OneToMany, and OneToOne edges.
+version: "0.3.0.dev0/google"
+name: cardinality_demo
+deployments:
+  - name: bq
+    target: bigquery.googleapis.com/projects/p/datasets/d/propertyGraphs/cardinality_demo
+entities:
+  - name: customers
+    source: bigquery.googleapis.com/projects/p/datasets/d/tables/customers
+    primary_key: [id]
+    unique_keys: [[profileId]]
+    fields:
+      - name: id
+        expression: { nonportable_dialects: [{ dialect: ANSI_SQL, expression: customer_id }] }
+      - name: profileId
+        expression: { nonportable_dialects: [{ dialect: ANSI_SQL, expression: cust_profile_id }] }
+      - name: name
+        expression: { nonportable_dialects: [{ dialect: ANSI_SQL, expression: customer_name }] }
+  - name: orders
+    source: bigquery.googleapis.com/projects/p/datasets/d/tables/orders
+    primary_key: [id]
+    fields:
+      - name: id
+        expression: { nonportable_dialects: [{ dialect: ANSI_SQL, expression: order_id }] }
+      - name: customerId
+        expression: { nonportable_dialects: [{ dialect: ANSI_SQL, expression: order_customer_id }] }
+      - name: amount
+        expression: { nonportable_dialects: [{ dialect: ANSI_SQL, expression: order_amount }] }
+  - name: profiles
+    source: bigquery.googleapis.com/projects/p/datasets/d/tables/profiles
+    primary_key: [id]
+    fields:
+      - name: id
+        expression: { nonportable_dialects: [{ dialect: ANSI_SQL, expression: profile_id }] }
+      - name: tier
+        expression: { nonportable_dialects: [{ dialect: ANSI_SQL, expression: member_tier }] }
+relationships:
+  - name: orders_to_customers
+    from: orders
+    to: customers
+    from_columns: [customerId]
+    to_columns: [id]
+  - name: customers_to_orders
+    from: customers
+    to: orders
+    from_columns: [id]
+    to_columns: [customerId]
+    cardinality: OneToMany
+  - name: customers_to_profiles
+    from: customers
+    to: profiles
+    from_columns: [profileId]
+    to_columns: [id]
+    cardinality: OneToOne

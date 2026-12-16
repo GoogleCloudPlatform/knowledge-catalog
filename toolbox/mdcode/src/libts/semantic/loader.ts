@@ -14,10 +14,10 @@ import * as z from 'zod';
 
 import {blockDataProblem, described, keyText, problemText} from './block_data';
 import {deploymentTargetKey} from './deployment_target';
-import {Action, ActionParameter, AffectedConcept, AiContext, ALLOWED_DIALECTS, ALLOWED_DIALECTS_0_3, CONCEPT_OPERATIONS, Constraint, CONSTRAINT_SEVERITIES, CustomExtension, DATA_TYPES, DataType, DialectExpression, Entity, Executor, Field, FIELD_DEFAULT_AGGREGATIONS, FIELD_DEFAULT_TIME_GRANULARITIES, FieldExtendedMetadata, Flavor, isFieldBound, isOssie03Version, Metric, METRIC_DESIRED_DIRECTIONS, MetricExtendedMetadata, normalizeDataType, OSSIE_0_3_VERSION, ossie03Enabled, OSSIE_SQL, ProfileSpec, Relationship, SemanticModel, SqlDialect, VIOLATION_EFFECTS,} from './ir';
+import {Action, ActionParameter, AffectedConcept, AiContext, ALLOWED_DIALECTS, ALLOWED_DIALECTS_0_3, CARDINALITIES, checkedJoinSides, CONCEPT_OPERATIONS, Constraint, CONSTRAINT_SEVERITIES, coversKey, CustomExtension, DATA_TYPES, DataType, DialectExpression, Entity, Executor, Field, FIELD_DEFAULT_AGGREGATIONS, FIELD_DEFAULT_TIME_GRANULARITIES, FieldExtendedMetadata, Flavor, hasUsableKey, isFieldBound, isOssie03Version, Metric, METRIC_DESIRED_DIRECTIONS, MetricExtendedMetadata, normalizeDataType, OSSIE_0_3_VERSION, ossie03Enabled, OSSIE_SQL, ProfileSpec, Relationship, SemanticModel, SqlDialect, VIOLATION_EFFECTS,} from './ir';
 import {keyEntryIdentity, lowerAscii, NameKind, nameProblem, QuotedMatch, unquoteOssieIdentifier} from './names';
-import {DeclaredConcept, declaredConceptFields} from './resolve_inheritance';
-import {DEFAULT_PROFILE, fieldsOnTables, importCommand, importHint, noTextFor, profileSpecOf, sourcesDialect, TableDialects, tableDialects, TranspileOutcomes} from './resolve_profiles';
+import {DeclaredConcept, declaredConceptFields, declaredFieldNames} from './resolve_inheritance';
+import {DEFAULT_PROFILE, fieldsOnTables, importCommand, importHint, noTextFor, profileSpecOf, sourcesDialect, TableDialects, tableDialects, targetKeysFor, TranspileOutcomes} from './resolve_profiles';
 import {columnsForSource, entitiesReached, entryQuotedMatch, withoutQualifier} from './sql_expr_utils';
 import {aggSourceCalls, holdsNoSql, holdsOssieSqlError, validateOssieSql, withoutComments} from './sql_parser';
 import {doubleQuotedNames, hasDoubleQuotedColumn} from './transpile';
@@ -47,6 +47,10 @@ export interface LoadOptions {
   // dialect, and on a Cloud SQL, Spanner or third-party table no lookup has
   // read, since the caller does not check that one.
   fieldTextChecked?: boolean;
+  // The caller checks relationship join key coverage itself (push, import,
+  // profiles, and runtime), so the load leaves 0.3.0 join-key coverage
+  // warnings to those checks.
+  joinKeysChecked?: boolean;
   // The flavor whose words the load's messages use, when it is not the
   // document's own. A message uses the words of the file it points at. kcmd
   // import's messages point at the input file in strict mode, which writes
@@ -912,6 +916,7 @@ const relationshipSchema = z.object({
                               from_columns:
                                   z.array(z.string()).min(1).optional(),
                               to_columns: z.array(z.string()).min(1).optional(),
+                              cardinality: z.enum(CARDINALITIES).optional(),
                               description: z.string().optional(),
                               ai_context: aiContextSchema.optional(),
                               ...extensionsSuperset,
@@ -1337,6 +1342,7 @@ function buildDocumentSchema(bindingOptional: boolean, version: FormatVersion) {
          to: z.string(),
          from_columns: z.array(z.string()).min(1).optional(),
          to_columns: z.array(z.string()).min(1).optional(),
+         ...(ossie03 ? {cardinality: z.enum(CARDINALITIES).optional()} : {}),
          // Vanilla rejects a relationship's description after the schema.
          description: placement.relationship.description === 'native' ?
              z.string().optional() :
@@ -3026,6 +3032,48 @@ export function entityAndMetricWarnings(
   return [...new Set(out)];
 }
 
+export function uncoveredJoinMessage(
+    relName: string, modelName: string, document: string, listName: string,
+    cols: string[], targetName: string, is03: boolean, isError: boolean): string {
+  return `relationship '${relName}' in model '${modelName}' (${document}): its ` +
+      `${listName} ${JSON.stringify(cols)} cover no primary or unique key of ` +
+      `'${targetName}'; join on every ${is03 ? 'field' : 'column'} of one of ` +
+      `its keys${isError ? `, and declare that key if '${targetName}' has none` : ''}.`;
+}
+
+// Load-time warnings for 0.3.0 relationships whose checked join side covers no
+// key of that side's entity. Skips abstract, undeclared, and keyless entities
+// and stands down when inheritance fails or any entry does not resolve.
+export function joinKeyLoadWarnings(
+    model: SemanticModel, document = model.name,
+    inheritanceResolved?: boolean): string[] {
+  if (!isOssie03Version(model.version) || inheritanceResolved === false) return [];
+  if (inheritanceResolved === undefined) {
+    try { declaredConceptFields(model); } catch { return []; }
+  }
+  const vanilla = flavorOf(model.version) === 'ossie';
+  const fieldNames = declaredFieldNames(model);
+  const byName = new Map((model.entities ?? []).map(e => [e.name, e]));
+  const out: string[] = [];
+  for (const rel of model.relationships ?? []) {
+    if (rel.association) continue;
+    for (const {side} of checkedJoinSides(rel)) {
+      const end = side === 'from' ? rel.source : rel.destination;
+      const target = end.columns.length ? byName.get(end.entity) : undefined;
+      if (!target || target.abstract) continue;
+      const resolved = targetKeysFor(
+          end.columns, target.keys, target.uniqueKeys ?? [], target.name, true,
+          fieldNames, vanilla);
+      if (!resolved || !hasUsableKey(resolved.primaryKey, resolved.uniqueKeys) ||
+          coversKey(resolved.to, resolved.primaryKey, resolved.uniqueKeys)) continue;
+      out.push(uncoveredJoinMessage(
+          rel.name, model.name, document, side === 'from' ? 'from_columns' : 'to_columns',
+          end.columns, target.name, true, false));
+    }
+  }
+  return out;
+}
+
 // Reads and validates the top-level `version`. It is REQUIRED and must be one
 // of the accepted values: the version selects which extension surface is legal,
 // so it cannot be guessed, and a missing or unrecognized version is a hard load
@@ -3333,6 +3381,12 @@ function convertModel(
   if (inheritedProblem) {
     throw new SemanticModelError(`Semantic model load error: model '${
         m.name}': ${inheritedProblem}`);
+  }
+  if (isOssie03Version(version) && !opts.joinKeysChecked &&
+      inheritanceResolved) {
+    warnings.push(...joinKeyLoadWarnings(
+        {name: m.name, version, entities, relationships, metrics}, document,
+        true));
   }
   const actions = (m.actions ?? [])
                       .map(
@@ -3656,16 +3710,15 @@ function convertField(
   return field;
 }
 
-// Maps an OSI foreign-key relationship onto the IR edge. `source.columns` are
-// the FK columns on the `from` table (`from_columns`); `destination.columns`
-// are the referenced key columns on the `to` table (`to_columns`), paired
-// positionally. A logical relationship carries no columns (both endpoints
-// empty); a graph push requires them and rejects a column-less edge (see
-// validatePushRequirements). The source entity's own primary key is not
-// duplicated here -- downstream consumers look it up from the entity. A
-// malformed relationship (an endpoint not declared in the model, or mismatched
-// column arity) is a hard error, not a warning: the resulting edge would be
-// structurally invalid.
+// Maps an Ossie foreign-key relationship onto the IR edge. `source.columns`
+// (`from_columns`) and `destination.columns` (`to_columns`) pair positionally
+// as physical columns in 0.2.0dev or declared field names in 0.3.0. A logical
+// relationship carries no join entries (both endpoints empty); a graph push
+// requires them and rejects an unbound edge (see validatePushRequirements).
+// The backing entity's own primary key is not duplicated here; downstream
+// consumers look it up from the entity. A malformed relationship (an endpoint
+// not declared in the model, or mismatched join arity) is a hard error, not a
+// warning, because the resulting edge would be structurally invalid.
 function convertRelationship(
     r: RelationshipDoc, version: FormatVersion, entityNames: Set<string>,
     word: string): Relationship {
@@ -3695,6 +3748,7 @@ function convertRelationship(
     name: r.name,
     source: {entity: r.from, columns: fromColumns},
     destination: {entity: r.to, columns: toColumns},
+    ...(r.cardinality !== undefined ? {cardinality: r.cardinality} : {}),
   };
   const block =
       readGoogleBlocks(r[extensionsKey(version)], version, 'relationship', ctx);

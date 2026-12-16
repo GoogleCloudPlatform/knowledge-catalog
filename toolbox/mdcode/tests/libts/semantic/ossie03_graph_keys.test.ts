@@ -485,7 +485,7 @@ describe('0.3.0 graph deployment key/join column validation', () => {
     })), 'sales.yaml', {});
     expect(ukErrs).toContain(
         `model 'sales' (sales.yaml) deployment 'bq' uses the model file's own bindings, under which relationship 'orders_to_customers' lists join field 'customers.email' more than once in to_columns; list each field once.`);
-    expect(ukErrs.some(e => e.includes("a BigQuery graph edge must join on its target's primary_key fields"))).toBe(true);
+    expect(ukErrs.some(e => e.includes("a BigQuery graph edge must join on the primary_key of the node it references through the join"))).toBe(true);
     expect(validateDeployments(loadOne(salesDoc({
       engine: 'spanner', deployments: [{name: 'sp', target: SP_GRAPH}],
       customersPk: ['id', 'email'], fromCols: ['customer_id', 'CUSTOMER_ID'], toCols: ['id', 'email'],

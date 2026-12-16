@@ -193,7 +193,7 @@ describe('0.3.0 key/join field rules across push, profiles, and import', () => {
       ['BigQuery graph edge joins on unique key via inherited profile join',
        googleModel({joinTo: '[email]', deployment: `{name: prod, target: ${GRAPH}, profile: prod}`}),
        googleProfile(),
-       "a BigQuery graph edge must join on its target's primary_key fields"],
+       "a BigQuery graph edge must join on the primary_key of the node it references through the join"],
     ];
     for (const [, model, prof, expected] of cases) {
       writeScope(dir, {noModel: true, files: {'retail.yaml': model, 'retail.profile.prod.yaml': prof}});
@@ -381,7 +381,7 @@ relationships:
     const out = dupRes.errors.join('\n');
     expect(out).toContain("key fields 'orders.id' and 'orders.alt_id' both read column 'o_id'");
     expect(out).toContain("relationship 'r' lists join field 'customers.id' more than once in to_columns; list each field once.");
-    expect(out).not.toContain("a BigQuery graph edge must join on its target's primary_key fields");
+    expect(out).not.toContain("a BigQuery graph edge must join on the primary_key of the node it references through the join");
 
     // Vanilla 0.3.0.dev0 quoted keys pass BigQuery graph push end to end.
     const vanillaGraph = vanillaModel().replace(
@@ -402,6 +402,6 @@ relationships:
     mock.restore();
     expect(vanDup.code).toBe(1);
     expect(vanDup.errors.join('\n')).toContain("lists join field 'customers.id' more than once in to_columns; list each field once.");
-    expect(vanDup.errors.join('\n')).not.toContain("a BigQuery graph edge must join on its target's primary_key fields");
+    expect(vanDup.errors.join('\n')).not.toContain("a BigQuery graph edge must join on the primary_key of the node it references through the join");
   });
 });

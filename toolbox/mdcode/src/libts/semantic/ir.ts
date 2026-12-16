@@ -454,6 +454,40 @@ export function sameBinding(
               d.expression === db[i].expression);
 }
 
+/** Allowed 0.3.0 relationship cardinalities. Absent means `ManyToOne`. */
+export const CARDINALITIES = ['ManyToOne', 'OneToMany', 'OneToOne'] as const;
+export type RelationshipCardinality = (typeof CARDINALITIES)[number];
+
+/** Effective cardinality of `rel`; defaults to `ManyToOne`. */
+export function relationshipCardinality(
+    rel: Pick<Relationship, 'cardinality'>): RelationshipCardinality {
+  return rel.cardinality ?? 'ManyToOne';
+}
+
+/** Endpoint the graph edge references through the join: `'from'` for OneToMany, else `'to'`. */
+export function referencedSide(
+    rel: Pick<Relationship, 'cardinality'>): 'from'|'to' {
+  return relationshipCardinality(rel) === 'OneToMany' ? 'from' : 'to';
+}
+
+/** Join sides checked for key coverage in 0.3.0: referenced side plus `'from'` (advisory) for OneToOne. */
+export function checkedJoinSides(
+    rel: Pick<Relationship, 'cardinality'>):
+    Array<{side: 'from'|'to'; required: boolean}> {
+  return [
+    {side: referencedSide(rel), required: true},
+    ...(relationshipCardinality(rel) === 'OneToOne' ?
+            [{side: 'from' as const, required: false}] : []),
+  ];
+}
+
+/** Whether an entity declares at least one non-empty primary or unique key. */
+export function hasUsableKey(
+    primaryKey: readonly string[],
+    uniqueKeys: ReadonlyArray<readonly string[]>): boolean {
+  return primaryKey.length > 0 || uniqueKeys.some(k => k.length > 0);
+}
+
 /**
  * One metric of a semantic model, with the entity that declares it when
  * entity-scoped and its canonical label (`<entity>.<metric>` or `<metric>`).
@@ -487,34 +521,37 @@ export function allMetrics(
 }
 
 /**
- * Whether a relationship's `to_columns` cover the primary key or a unique key.
- * A key is covered when every one of its columns is among `to_columns`, so a
- * superset of a key covers it, since each row still matches at most one target
- * row. Column names compare as BigQuery compares them: ignoring case, and
- * without the backticks that only quote a name. In 0.3.0, callers map field
- * names to canonical declared names first (see resolveTargetKeys).
+ * Whether a relationship's join list on the checked side (`to_columns` for
+ * ManyToOne and OneToOne, `from_columns` for OneToMany or OneToOne's source
+ * check) covers the primary key or a unique key. A key is covered when every
+ * one of its entries is among `joinEntries`, so a superset of a key covers it,
+ * since each row still matches at most one referenced row. Column names compare
+ * as BigQuery compares them: ignoring case, and without the backticks that
+ * only quote a name. In 0.3.0, callers map field names to canonical declared
+ * names first (see resolveTargetKeys).
  */
 export function coversKey(
-    toColumns: string[], primaryKey: string[], uniqueKeys: string[][]):
+    joinEntries: string[], primaryKey: string[], uniqueKeys: string[][]):
     boolean {
-  const has = new Set(toColumns.map(columnKey));
+  const has = new Set(joinEntries.map(columnKey));
   return [primaryKey, ...uniqueKeys].some(
       key => key.length > 0 && key.every(c => has.has(columnKey(c))));
 }
 
 /**
- * Whether a relationship's `to_columns` name exactly the columns of
- * `primaryKey`, in any order and each once. BigQuery treats a graph edge as
- * ambiguous when querying measures unless it joins on its destination node's
- * `primary_key` columns alone: a unique key, or a superset of the primary key,
- * covers a key (see coversKey) without matching it. Column names compare as in
+ * Whether a relationship's join list on the referenced side names exactly the
+ * entries of `primaryKey`, in any order and each once. BigQuery treats a graph
+ * edge as ambiguous when querying measures unless it joins on the `primary_key`
+ * of the node it references through the join (`to` for ManyToOne and OneToOne,
+ * `from` for OneToMany): a unique key, or a superset of the primary key, covers
+ * a key (see coversKey) without matching it. Column names compare as in
  * coversKey (in 0.3.0, mapped field names).
  */
 export function matchesKey(
-    toColumns: string[], primaryKey: string[]): boolean {
-  const to = new Set(toColumns.map(columnKey));
+    joinEntries: string[], primaryKey: string[]): boolean {
+  const to = new Set(joinEntries.map(columnKey));
   const key = new Set(primaryKey.map(columnKey));
-  return key.size > 0 && to.size === toColumns.length &&
+  return key.size > 0 && to.size === joinEntries.length &&
       to.size === key.size && [...key].every(c => to.has(c));
 }
 
@@ -561,14 +598,20 @@ export function expressionForDialect(
  * A relationship: a directed foreign-key edge in the semantic graph, from
  * `source` to `destination`. The join pairs the endpoints' entries positionally
  * (`source.columns[i] = destination.columns[i]`): physical columns (0.2.0dev)
- * or declared field names (0.3.0).
+ * or declared field names (0.3.0). `cardinality` (0.3.0 only; absent means
+ * `ManyToOne`) determines which side's table backs the graph edge: `source`
+ * for ManyToOne and OneToOne, and `destination` for OneToMany.
  */
 export interface Relationship {
   name: string;
   source: RelationshipEnd;
   destination: RelationshipEnd;
+  // Declared 0.3.0 cardinality; absent stays absent in the IR and means
+  // ManyToOne (see relationshipCardinality). YAML writer serialization belongs
+  // to b/591942942 and Knowledge Catalog storage to b/595792432.
+  cardinality?: RelationshipCardinality;
   // When present, this edge is a many-to-many backed by a junction table rather
-  // than a direct foreign key on the source entity. See Association.
+  // than a direct foreign key on either endpoint. See Association.
   association?: Association;
   description?: string;
   aiContext?: AiContext;
