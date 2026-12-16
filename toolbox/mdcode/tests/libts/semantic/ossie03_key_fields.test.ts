@@ -342,8 +342,13 @@ describe('0.3.0 model validateColumnsAndRelationships and relationshipKeyErrors'
     const uncovered = loadOne(googleDoc({
       relationships: [{name: 'r', from: 'orders', to: 'customers', from_columns: ['customer_id'], to_columns: ['alt_id']}],
     }));
-    expect(validatePushRequirements([{document: 'retail.yaml', model: uncovered}])).toEqual([
+    expect(validatePushRequirements([{document: 'retail.yaml', model: uncovered}], {graphBinding: true})).toEqual([
       `relationship 'r' in model 'retail' (retail.yaml): its to_columns ["alt_id"] cover no primary or unique key of 'customers'; join on every field of one of its keys, and declare that key if 'customers' has none.`,
+    ]);
+    const warns: string[] = [];
+    expect(validatePushRequirements([{document: 'retail.yaml', model: uncovered}], {warnings: warns})).toEqual([]);
+    expect(warns).toEqual([
+      `relationship 'r' in model 'retail' (retail.yaml): its to_columns ["alt_id"] cover no primary or unique key of 'customers'; join on every field of one of its keys.`,
     ]);
     // Superset of a unique key covers it.
     const superset = loadOne(googleDoc({
@@ -437,7 +442,13 @@ describe('0.3.0 profile inheritance, keyShapeProblems, load refusals, joins, exc
       ],
       relationships: [{name: 'orders_to_customers', fromColumns: [], toColumns: ['email']}],
     });
-    expect(validateProfileConsistency(model, [halfWithKey])).toEqual([]);
+    const graphOpts = () => ({
+      graphProfiles: new Set(['default', 'prod']),
+      warnings: [] as Array<{problem: string; profile?: string}>,
+    });
+    const halfOpts = graphOpts();
+    expect(validateProfileConsistency(model, [halfWithKey], undefined, halfOpts)).toEqual([]);
+    expect(halfOpts.warnings).toEqual([]);
     expect(validateProfileCompleteness(model, halfWithKey).some(e => e.includes("excludes field 'customer_id'"))).toBe(false);
     const badShape = baseProfile({
       entities: [
@@ -446,7 +457,9 @@ describe('0.3.0 profile inheritance, keyShapeProblems, load refusals, joins, exc
       ],
       relationships: [{name: 'orders_to_customers', fromColumns: ['customer_id'], toColumns: ['alt_id']}],
     });
-    expect(validateProfileConsistency(model, [badShape])).toEqual([]);
+    const shapeOpts = graphOpts();
+    expect(validateProfileConsistency(model, [badShape], undefined, shapeOpts)).toEqual([]);
+    expect(shapeOpts.warnings).toEqual([]);
     expect(validateProfileCompleteness(model, badShape).some(e => e.includes("excludes field 'id'"))).toBe(false);
 
     // Empty profile key lists also skip consistency rather than falling back to the model file's keys.
@@ -462,7 +475,9 @@ describe('0.3.0 profile inheritance, keyShapeProblems, load refusals, joins, exc
         ],
         relationships: [{name: 'orders_to_customers', fromColumns: ['customer_id'], toColumns: ['alt_id']}],
       });
-      expect(validateProfileConsistency(model, [emptyKeysProfile])).toEqual([]);
+      const emptyOpts = graphOpts();
+      expect(validateProfileConsistency(model, [emptyKeysProfile], undefined, emptyOpts)).toEqual([]);
+      expect(emptyOpts.warnings).toEqual([]);
     }
 
     const unjoinedModel = loadOne(googleDoc({
@@ -556,25 +571,26 @@ describe('0.3.0 profile inheritance, keyShapeProblems, load refusals, joins, exc
 
   test('validateProfileConsistency checks effective keys/joins and adjusts checkedByPush', () => {
     const model = loadOne(googleDoc());
+    const graphProfiles = new Set(['default', 'prod']);
     // Inherited join (`id`) fails when profile overrides target primary_key to `alt_id` (unique_key stays `email`).
     const badKeyOverride = baseProfile({
       entities: [baseProfile().entities[0], {...baseProfile().entities[1], primaryKey: ['alt_id']}],
     });
-    expect(validateProfileConsistency(model, [badKeyOverride], 'default')).toEqual([{
+    expect(validateProfileConsistency(model, [badKeyOverride], 'default', {graphProfiles})).toEqual([{
       problem: `profile 'prod': relationship 'orders_to_customers' joins on to_columns ["id"], which cover no primary or unique key of 'customers'`,
       profile: 'prod',
     }]);
     // When `applied` is 'prod' (which overrides keys), checkedByPush suppresses prod's duplicate error.
-    expect(validateProfileConsistency(model, [badKeyOverride], 'prod')).toEqual([]);
+    expect(validateProfileConsistency(model, [badKeyOverride], 'prod', {graphProfiles})).toEqual([]);
 
     // When model itself fails coverage and profile overrides neither join nor keys, profile is skipped.
     const badModel = loadOne(googleDoc({
       relationships: [{name: 'orders_to_customers', from: 'orders', to: 'customers',
         from_columns: ['customer_id'], to_columns: ['alt_id']}],
     }));
-    expect(validateProfileConsistency(badModel, [baseProfile()], 'default')).toEqual([]);
-    expect(validateProfileConsistency(badModel, [baseProfile()], 'prod')).toEqual([]);
-    expect(validateProfileConsistency(badModel, [baseProfile()])).toHaveLength(1);
+    expect(validateProfileConsistency(badModel, [baseProfile()], 'default', {graphProfiles})).toEqual([]);
+    expect(validateProfileConsistency(badModel, [baseProfile()], 'prod', {graphProfiles})).toEqual([]);
+    expect(validateProfileConsistency(badModel, [baseProfile()], undefined, {graphProfiles})).toHaveLength(1);
   });
 });
 
@@ -603,7 +619,7 @@ describe('0.3.0 deployments and Knowledge Catalog key/join checks', () => {
     }));
     ukJoin.profiles = [baseProfile()];
     expect(validateDeployments(ukJoin, 'retail.yaml', {}).join('\n'))
-        .toContain("a BigQuery graph edge must join on its target's primary_key fields, in any order, and not on a unique key or extra fields.");
+        .toContain("a BigQuery graph edge must join on the primary_key of the node it references through the join, in any order, and not on a unique key or extra fields.");
 
     // unboundGraphFields deduplicates sourced key/join fields and omits fields_exclude for sourceless key fields.
     const mixed = loadModels(JSON.stringify(googleDoc({

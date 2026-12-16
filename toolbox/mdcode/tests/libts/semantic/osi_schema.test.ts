@@ -990,7 +990,10 @@ const GOOGLE_0_3_MODEL_CASES: Case[] = [
     `${kind} name of ${n} characters`, retail(m => { rename(m, nameOf(n)); }),
     kind === 'model' ? n <= 500 : n <= 128])),
 
-  // Cardinality (schema-only until cardinality loads).
+  // Cardinality.
+  ...(['OneToMany', 'OneToOne'] as const).map((c): Case => [
+    `cardinality ${c}`, retail(m => { m.relationships[0].cardinality = c; }), true]),
+  ['cardinality ManyToMany', retail(m => { m.relationships[0].cardinality = 'ManyToMany'; }), false],
   ['cardinality manyToOne', retail(m => { m.relationships[0].cardinality = 'manyToOne'; }), false],
 ];
 

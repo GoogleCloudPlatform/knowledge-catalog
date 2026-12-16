@@ -18,15 +18,15 @@ import {aiExtensions, elementDescription, fieldExpression as bigQueryFieldExpres
 import {boundTable} from './binding';
 import {deployBigQuery, DeployResult, googleDeploymentTargets} from './deploy_bigquery';
 import {deploySpanner} from './deploy_spanner';
-import {alloyDbTargets, ResolvedDeployment, resolveModelDeployments, SpannerGraphTarget, spannerGraphTargets, tablesOutsideTarget} from './deployment_target';
+import {alloyDbTargets, graphDeploymentProfiles, isGraphEngine, ResolvedDeployment, resolveModelDeployments, SpannerGraphTarget, spannerGraphTargets, tablesOutsideTarget} from './deployment_target';
 import {expressionProblems, ifResolvable, inlineDialectProblems, placementProblems, resolvableFieldNames} from './expression_checks';
 import {GraphElement, resolveKeyFieldColumn} from './graph_ddl';
-import {Action, ActionParameter, allMetrics, Constraint, coversKey, DATA_TYPES, Entity, Executor, expressionForDialect, Field, FIELD_DEFINITION_KEYS, isFieldBound, isOssie03Version, matchesKey, Metric, ProfileSpec, SemanticModel, SQL_EXECUTOR_VERBS} from './ir';
-import {article, databaseOf, entitiesWord, entityWord, expressionFormFor, extensionsKey, flavorOf, HALF_BOUND_JOIN_PROBLEM, joinLengthProblem, listed, LoadedModel, plural, SemanticModelError, undefinedEndpointProblem} from './loader';
+import {Action, ActionParameter, allMetrics, checkedJoinSides, Constraint, coversKey, DATA_TYPES, Entity, Executor, expressionForDialect, Field, FIELD_DEFINITION_KEYS, hasUsableKey, isFieldBound, isOssie03Version, matchesKey, Metric, ProfileSpec, referencedSide, SemanticModel, SQL_EXECUTOR_VERBS} from './ir';
+import {article, databaseOf, entitiesWord, entityWord, expressionFormFor, extensionsKey, flavorOf, HALF_BOUND_JOIN_PROBLEM, joinLengthProblem, listed, LoadedModel, plural, SemanticModelError, uncoveredJoinMessage, undefinedEndpointProblem} from './loader';
 import {declaredName, lowerAscii, MAX_BIGQUERY_DESCRIPTION, MAX_BIGQUERY_EXTENSION_VALUE, MAX_BIGQUERY_SYNONYM_COUNT, MAX_BIGQUERY_SYNONYM_LENGTH, MAX_ENTRY_DESCRIPTION, NameKind, NameLookup, nameProblem} from './names';
 import {bindScalar, followedBy, storeCodeFor, storeMessage} from './parameters';
 import {DeclaredConcept, declaredConceptFields, declaredFieldNames, EntityFieldNames, InheritanceError, resolveInheritance} from './resolve_inheritance';
-import {appliedProfileWarnings, applyProfile, AvailabilityReport, columnBinding, DeclaredProfiles, DEFAULT_PROFILE, DialectLoad, fieldLabel, importHint, inheritanceErrorOf, keyAndJoinFieldRoles, loadProfileFile, LocalCheckError, MissingTextRecord, missingTextRecord, namedProfileErrors, profileDeployed, ProfileFiles, ProfileWarning, pruneUnavailable, reservedProfileNameError, resolvedEntities, sourcesDialect, targetKeysFor, transpileAdvice, TranspileOutcomes, undeclaredProfileError, unknownKeyOrJoinFieldErrors} from './resolve_profiles';
+import {appliedProfileWarnings, applyProfile, AvailabilityReport, columnBinding, DeclaredProfiles, DEFAULT_PROFILE, DialectLoad, effectiveProfileJoin, effectiveProfileKeys, fieldLabel, hasStatedProfileJoin, importHint, inheritanceErrorOf, isHalfBoundProfileJoin, keyAndJoinFieldRoles, loadProfileFile, LocalCheckError, MissingTextRecord, missingTextRecord, namedProfileErrors, profileDeployed, ProfileFiles, profileKeyState, profileUncoveredJoinMessage, ProfileWarning, pruneUnavailable, reservedProfileNameError, resolvedEntities, sourcesDialect, targetKeysFor, transpileAdvice, TranspileOutcomes, undeclaredProfileError, unknownKeyOrJoinFieldErrors, unresolvedEntities} from './resolve_profiles';
 import {fieldExpression as spannerFieldExpression, generateSpannerPropertyGraph} from './spanner';
 import {columnsForSource, entryQuotedMatch, isColumnName, measureAggregates, measureEntities, projectlessFunction, standInQualified, unusedName} from './sql_expr_utils';
 import {boundParameter, hashStartsComment, leadingDmlVerb, referencedParameters, SQL_CODE_DIALECTS} from './sql_identifiers';
@@ -55,6 +55,7 @@ export function validatePushRequirements(
       warnings?: string[];
       load?: DialectLoad;
       transpileOutcomes?: TranspileOutcomes;
+      graphBinding?: boolean;
     } = {}): string[] {
   const errors: string[] = [];
   for (const {document, model} of models) {
@@ -87,7 +88,8 @@ export function validatePushRequirements(
 
     errors.push(...validateInheritance([{document, model}]));
     errors.push(...validateColumnsAndRelationships(model, document, !!opts.fieldsPruned));
-    errors.push(...relationshipKeyErrors(model, document));
+    errors.push(...relationshipKeyErrors(
+        model, document, opts.graphBinding, opts.warnings));
     const flaggedMetrics = new Set<string>();
     errors.push(...validateExpressionReferences(
         [{document, model}], !!opts.fieldsPruned, opts.warnings,
@@ -201,7 +203,7 @@ export function validateDeployments(
         model, DEFAULT_PROFILE, alloyDb ? 'ALLOYDB' : sourcesDialect(model));
     if (!bound) continue;
     const available = allMetrics(bound.model);
-    if (engine === 'bigquery' || engine === 'spanner') {
+    if (isGraphEngine(engine)) {
       for (const p of graphNameProblems(bound.model, engine)) add(d.name, p);
       if (isOssie03Version(model.version)) {
         for (const p of graphKeyColumnProblems(bound.model, engine, named)) {
@@ -215,7 +217,7 @@ export function validateDeployments(
       }
     }
     if (named) {
-      if (engine === 'bigquery' || engine === 'spanner') {
+      if (isGraphEngine(engine)) {
         const target = engine === 'bigquery' ? 'BigQuery' : 'Spanner';
         const is03 = isOssie03Version(model.version);
         // An entity whose model file states primary_key is left to
@@ -261,7 +263,7 @@ export function validateDeployments(
                 unbound}; a deployment needs every entity and relationship ` +
                 `bound.`);
       }
-      if (engine === 'bigquery' || engine === 'spanner') {
+      if (isGraphEngine(engine)) {
         const keyless = keylessGraphEntities(bound.model, engine);
         if (keyless) {
           add(d.name, `uses the model file's own bindings, ${keyless}`);
@@ -544,18 +546,13 @@ function keylessGraphEntities(
       `leaf ${one}. Declare primary_key on ${many ? 'each' : 'the'} ${one}${isOssie03Version(model.version) ? '' : ', or use a named profile that states one'}.`;
 }
 
-// The relationships of `model` whose `to_columns` cover a key of the target
-// but do not match its `primary_key` (see matchesKey): they cover a unique key,
-// or the primary key with extra entries. Each is the end of a sentence about a
-// BigQuery graph deployment. A join that covers no key is left to
-// relationshipKeyErrors or validateProfileConsistency. In 0.2.0dev a named
-// profile that leaves `to_columns` empty is left to validateProfileCompleteness;
-// in 0.3.0 it inherits the model file's join fields. In 0.3.0 a `to_columns`
-// that names a field twice is judged with each field once, and
-// graphKeyColumnProblems says to list it once, so a list that still does not
-// match the primary key gets both messages. `model` already has any named
-// profile applied by applyProfile; `unpruned` supplies the full field set for
-// 0.3.0 name resolution.
+// The relationships of `model` whose referenced join list (`to_columns` for
+// ManyToOne and OneToOne, `from_columns` for OneToMany) covers a key of that
+// node but does not match its `primary_key` (see matchesKey). A join that
+// covers no key is left to relationshipKeyErrors or validateProfileConsistency.
+// In 0.3.0 a join list naming a field twice is judged with each field once, so
+// a list that still does not match primary_key gets both messages. `unpruned`
+// supplies the full field set for 0.3.0 name resolution.
 function bigQueryEdgeKeyProblems(
     model: SemanticModel, named?: ProfileSpec, unpruned = model): string[] {
   const problems: string[] = [];
@@ -571,11 +568,14 @@ function bigQueryEdgeKeyProblems(
       const join = named.relationships.find(x => x.name === rel.name);
       if (!join?.toColumns?.length) continue;
     }
-    const to = rel.destination.columns;
-    const target = byName.get(rel.destination.entity);
-    if (!target || target.abstract || !to.length || !target.keys.length) continue;
+    const side = is03 ? referencedSide(rel) : 'to';
+    const refEnd = side === 'from' ? rel.source : rel.destination;
+    const listName = side === 'from' ? 'from_columns' : 'to_columns';
+    const cols = refEnd.columns;
+    const target = byName.get(refEnd.entity);
+    if (!target || target.abstract || !cols.length || !target.keys.length) continue;
     const resolved = targetKeysFor(
-        to, target.keys, target.uniqueKeys ?? [], target.name, is03, fieldNamesOf, vanilla);
+        cols, target.keys, target.uniqueKeys ?? [], target.name, is03, fieldNamesOf, vanilla);
     const once = resolved && is03 ? [...new Set(resolved.to)] : resolved?.to;
     if (!resolved || !coversKey(resolved.to, resolved.primaryKey, resolved.uniqueKeys) ||
         matchesKey(once!, resolved.primaryKey)) {
@@ -585,23 +585,28 @@ function bigQueryEdgeKeyProblems(
     problems.push(
         named ?
             `targets BigQuery, and profile '${
-                named.name}' joins relationship '${rel.name}' on to_columns ${
-                JSON.stringify(to)}, ${detail}` :
+                named.name}' joins relationship '${rel.name}' on ${listName} ${
+                JSON.stringify(cols)}, ${detail}` :
             `uses the model file's own bindings, under which relationship '${
-                rel.name}' joins on to_columns ${
-                JSON.stringify(to)}, ${detail}`);
+                rel.name}' joins on ${listName} ${
+                JSON.stringify(cols)}, ${detail}`);
   }
   return problems;
 }
 
-// The end of an error about a BigQuery graph edge whose `to_columns`, named
-// just before it, do not match the primary key of `target`.
+// The end of an error about a BigQuery graph edge whose referenced join list,
+// named just before it, does not match the primary key of `target`.
 function primaryKeyMismatch(target: Entity, ossie03 = false): string {
-  const entries = ossie03 ? 'fields' : 'columns';
+  if (!ossie03) {
+    return `do not match primary_key ${JSON.stringify(target.keys)} of '${
+               target.name}'; a BigQuery graph edge must join on its target's ` +
+        `primary_key columns, in any order, and not on a unique key or ` +
+        `extra columns.`;
+  }
   return `do not match primary_key ${JSON.stringify(target.keys)} of '${
-             target.name}'; a BigQuery graph edge must join on its target's ` +
-      `primary_key ${entries}, in any order, and not on a unique key or ` +
-      `extra ${entries}.`;
+             target.name}'; a BigQuery graph edge must join on the ` +
+      `primary_key of the node it references through the join, in any order, ` +
+      `and not on a unique key or extra fields.`;
 }
 
 // The entities of `model`, resolved for inheritance, that a graph gives a node
@@ -2133,7 +2138,8 @@ function invalidColumnNameError(
 // fails or fields were pruned). In 0.3.0, also requires every concrete entity
 // declaring a `source` to bind each key and join field directly. Also checks
 // that every relationship's endpoints name declared entities, that its two join
-// lists have equal length, and that no self-loop or bidirectional pair exists.
+// lists have equal length, that no self-relationship exists, and in 0.2.0dev
+// that no opposite-direction pair exists (0.3.0 accepts opposite directions).
 // Push runs this on the model with its profile applied. An abstract entity's
 // keys and an association's direct join lists are not checked.
 function validateColumnsAndRelationships(
@@ -2191,19 +2197,21 @@ function validateColumnsAndRelationships(
           undefinedEndpointProblem('to', rel.destination.entity, word)}.`);
     }
     const [from, to] = [rel.source.entity, rel.destination.entity];
-    const back = firstFrom.get(`${to}\0${from}`);
     if (from === to) {
       errors.push(
           `${at} runs from '${from}' to itself; a relationship joins two ` +
           `different ${entitiesWord(model)}.`);
-    } else if (back !== undefined) {
-      errors.push(
-          `${at} runs from '${from}' to '${to}', and relationship '${back}' ` +
-          `runs the other way; keep the relationships between two ${
-              entitiesWord(model)} in one direction.`);
-    }
-    if (!firstFrom.has(`${from}\0${to}`)) {
-      firstFrom.set(`${from}\0${to}`, rel.name);
+    } else if (!is03) {
+      const back = firstFrom.get(`${to}\0${from}`);
+      if (back !== undefined) {
+        errors.push(
+            `${at} runs from '${from}' to '${to}', and relationship '${back}' ` +
+            `runs the other way; keep the relationships between two ${
+                entitiesWord(model)} in one direction.`);
+      }
+      if (!firstFrom.has(`${from}\0${to}`)) {
+        firstFrom.set(`${from}\0${to}`, rel.name);
+      }
     }
     if (rel.association) continue;
     const fromCount = rel.source.columns.length;
@@ -2283,38 +2291,97 @@ function unboundKeyAndJoinFields(
   return unbound;
 }
 
-// A relationship's `to_columns` must cover a primary or unique key of the `to`
-// entity. A relationship is many-to-one or one-to-one only when its
-// `to_columns` cover a key, so a join that covers no key is invalid in
-// every model, whatever it deploys to. The check runs on every push, a
-// catalog-only push included. A superset of a key covers it (see coversKey).
-// Entries are physical columns (`isColumnName`) in 0.2.0dev and resolved
-// declared/inherited field names (`resolveTargetKeys`) in 0.3.0. Skipped here
-// when the check's own inputs are absent, invalid, or unresolved (reported by
-// their own checks).
+// Checks key coverage on the referenced join side (`to_columns` for ManyToOne
+// and OneToOne, `from_columns` for OneToMany) plus `from_columns` for 0.3.0
+// OneToOne. 0.2.0dev always refuses; 0.3.0 refuses on graph-deployed bindings
+// (even if keyless) and warns otherwise when the entity has a usable key.
 function relationshipKeyErrors(
-    model: SemanticModel, document: string): string[] {
+    model: SemanticModel, document: string, graphBinding?: boolean,
+    warnings?: string[]): string[] {
   const errors: string[] = [];
   const is03 = isOssie03Version(model.version);
   const vanilla = is03 && flavorOf(model.version) === 'ossie';
   const fieldNames03 = is03 ? resolvableFieldNames(model) : undefined;
+  const isGraph = !is03 ? true : graphBinding ??
+      graphDeploymentProfiles(model.deployments).has(DEFAULT_PROFILE);
   const byName = new Map((model.entities ?? []).map(e => [e.name, e]));
   for (const rel of model.relationships ?? []) {
-    const to = rel.destination.columns;
-    if (rel.association || !to.length) continue;
-    const target = byName.get(rel.destination.entity);
-    if (!target || target.abstract) continue;
-    const resolved = targetKeysFor(
-        to, target.keys, target.uniqueKeys ?? [], target.name, is03, fieldNames03, vanilla);
-    if (!resolved || coversKey(resolved.to, resolved.primaryKey, resolved.uniqueKeys)) continue;
-    errors.push(
-        `relationship '${rel.name}' in model '${model.name}' (${
-            document}): its to_columns ${
-            JSON.stringify(to)} cover no primary or unique key of '${
-            target.name}'; join on every ${is03 ? 'field' : 'column'} of one of its keys, and ` +
-        `declare that key if '${target.name}' has none.`);
+    if (rel.association) continue;
+    const sides = !is03 ? [{side: 'to' as const, required: true}] : checkedJoinSides(rel);
+    for (const {side, required} of sides) {
+      const end = side === 'from' ? rel.source : rel.destination;
+      const target = end.columns.length ? byName.get(end.entity) : undefined;
+      if (!target || target.abstract) continue;
+      const resolved = targetKeysFor(
+          end.columns, target.keys, target.uniqueKeys ?? [], target.name, is03,
+          fieldNames03, vanilla);
+      const isError = !is03 || (required && isGraph);
+      if (!resolved || (!isError && !hasUsableKey(resolved.primaryKey, resolved.uniqueKeys)) ||
+          coversKey(resolved.to, resolved.primaryKey, resolved.uniqueKeys)) continue;
+      const msg = uncoveredJoinMessage(
+          rel.name, model.name, document, side === 'from' ? 'from_columns' : 'to_columns',
+          end.columns, target.name, is03, isError);
+      if (isError) errors.push(msg);
+      else warnings?.push(msg);
+    }
   }
   return errors;
+}
+
+// Push join-key coverage results for the model file's own bindings.
+export function modelFileJoinKeyProblems(
+    model: SemanticModel, document: string,
+    graphBinding?: boolean): {errors: string[]; warnings: string[]} {
+  const warnings: string[] = [];
+  return {errors: relationshipKeyErrors(model, document, graphBinding, warnings), warnings};
+}
+
+// Join-key coverage warnings for the active binding (`profile` or `default`).
+// Skips graph-refused joins; reports profile overrides under `profile.label`
+// and inherited off-graph joins under the model file's wording.
+export function bindingJoinKeyWarnings(
+    model: SemanticModel, document: string,
+    profile?: {spec: ProfileSpec; label: string}): string[] {
+  if (!isOssie03Version(model.version)) return [];
+  const graphProfiles = graphDeploymentProfiles(model.deployments);
+  if (!profile) {
+    return modelFileJoinKeyProblems(model, document, graphProfiles.has(DEFAULT_PROFILE)).warnings;
+  }
+  const vanilla = flavorOf(model.version) === 'ossie';
+  const fieldNames = declaredFieldNames(model);
+  const unknownAncestry = unresolvedEntities(model);
+  const brokenHierarchy = inheritanceErrorOf(model) !== undefined;
+  const byName = new Map((model.entities ?? []).map(e => [e.name, e]));
+  const pName = profile.spec.name;
+  const out: string[] = [];
+  for (const r of model.relationships ?? []) {
+    if (r.association) continue;
+    const pr = profile.spec.relationships.find(x => x.name === r.name);
+    if (isHalfBoundProfileJoin(pr)) continue;
+    for (const {side, required} of checkedJoinSides(r)) {
+      const end = side === 'from' ? r.source : r.destination;
+      const target = byName.get(end.entity);
+      if (!target || target.abstract || unknownAncestry.has(target.name)) continue;
+      const pe = profile.spec.entities.find(e => e.name === target.name);
+      const {invalid, statesKeys} = profileKeyState(target, pe);
+      if (invalid) continue;
+      const overrides = hasStatedProfileJoin(pr) || statesKeys;
+      if (!overrides && brokenHierarchy) continue;
+      if (required && (graphProfiles.has(pName) || (!overrides && graphProfiles.has(DEFAULT_PROFILE)))) continue;
+      const effJoin = effectiveProfileJoin(r, pr);
+      const cols = side === 'from' ? effJoin.fromColumns : effJoin.toColumns;
+      if (!cols.length) continue;
+      const {primaryKey, uniqueKeys} = effectiveProfileKeys(target, pe);
+      const resolved = targetKeysFor(cols, primaryKey, uniqueKeys, target.name, true, fieldNames, vanilla);
+      if (!resolved || !hasUsableKey(resolved.primaryKey, resolved.uniqueKeys) ||
+          coversKey(resolved.to, resolved.primaryKey, resolved.uniqueKeys)) continue;
+      const listName = side === 'from' ? 'from_columns' : 'to_columns';
+      out.push(overrides ?
+          profileUncoveredJoinMessage(pName, r.name, listName, cols, target.name, profile.label) :
+          uncoveredJoinMessage(r.name, model.name, document, listName, cols, target.name, true, false));
+    }
+  }
+  return out;
 }
 
 // The executor coordinate fields that are absent or blank. An executor with no
@@ -2530,15 +2597,16 @@ export async function localChecks(
   }
   const kcWarnings: string[] = [];
   const kcErrors = models.flatMap(m => {
+    const every = everyByDoc.get(m.document)!;
     const inlineAlloyDb = (m.model.deployments ?? []).filter(
         d => (d.profile ?? DEFAULT_PROFILE) === DEFAULT_PROFILE &&
-            everyByDoc.get(m.document)!.some(
-                r => r.name === d.name && r.engine === 'alloydb'));
+            every.some(r => r.name === d.name && r.engine === 'alloydb'));
+    const graphBinding = graphDeploymentProfiles(every).has(DEFAULT_PROFILE);
     return ofModel(
         m.document,
         ...validatePushRequirements(
             [{...m, model: {...m.model, deployments: inlineAlloyDb}}],
-            {warnings: kcWarnings, load}));
+            {warnings: kcWarnings, load, graphBinding}));
   });
   for (const w of [...profileWarnings, ...kcWarnings]) warn(w);
   if (profileErrors.length || kcErrors.length) {
@@ -2622,7 +2690,12 @@ async function deploymentPlan(
       return fail(`[${file!.fileName}] ${err.message}`);
     }
     try {
-      applied = applyProfile(model, spec, {load, warnings});
+      // localChecks has already reported the join key coverage of the model
+      // file (relationshipKeyErrors) and of every named profile
+      // (validateProfileConsistency), so the applied model's load leaves its
+      // join key warnings out, and each prints once.
+      applied = applyProfile(
+          model, spec, {load: {...load, joinKeysChecked: true}, warnings});
     } catch (err) {
       if (!(err instanceof SemanticModelError)) throw err;
       return fail(`${at}: ${err.message}`);
@@ -2655,6 +2728,7 @@ async function deploymentPlan(
     ...validatePushRequirements([narrowed], {
       fieldsPruned: true,
       load,
+      graphBinding: isGraphEngine(deployment.engine),
       transpileOutcomes: outcome === undefined ?
           undefined :
           new Map([[narrowed.document, outcome]]),
@@ -2974,8 +3048,9 @@ export async function validateSpannerGraph(
       indexes.set(String(index), columns.add(storedName(String(column))));
       unique.set(key, indexes);
     }
-    // An edge of a foreign key has the key of its source's node table, so
-    // each table and key is reported once.
+    // An edge of a foreign key has the key of the node table that backs it
+    // (`from` for ManyToOne and OneToOne, `to` for OneToMany), so each table
+    // and key is reported once.
     const keyChecked = new Set<string>();
     for (const e of tables) {
       const table = tableOf(e);

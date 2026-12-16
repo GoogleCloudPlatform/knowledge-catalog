@@ -23,7 +23,7 @@ import {convertOwlToOsi} from '../libts/semantic/converters/owl/convert';
 import * as deploy from '../libts/semantic/deploy_bigquery';
 import * as kc from '../libts/semantic/deploy_knowledge_catalog';
 import * as deploySpannerLeg from '../libts/semantic/deploy_spanner';
-import {googleDeploymentTargets, parseDeploymentSelection, ResolvedDeployment, resolveModelDeployments, unnamedDeployments} from '../libts/semantic/deployment_target';
+import {googleDeploymentTargets, graphDeploymentProfiles, parseDeploymentSelection, ResolvedDeployment, resolveModelDeployments, unnamedDeployments} from '../libts/semantic/deployment_target';
 import {importSemanticModelYaml} from '../libts/semantic/import_model';
 import {isOssie03Version, ProfileSpec, SemanticModel} from '../libts/semantic/ir';
 import {provisionCustomTypes} from '../libts/semantic/kc_custom_types';
@@ -32,7 +32,7 @@ import {SerializedFile, serializeModelFiles} from '../libts/semantic/osi_convert
 import {catalogForm, updatedText} from '../libts/semantic/pull_update';
 import {storeMessage} from '../libts/semantic/parameters';
 import * as pullKc from '../libts/semantic/pull_kc';
-import {DeclaredProfile, DeclaredProfiles, declaredProfiles, DEFAULT_PROFILE, DialectLoad, filterReportedInlineNoTextWarnings, importCommand, loadAlone, loadProfileFile, LocalCheckError, MissingTextChecked, MissingTextRecord, missingTextRecord, namedProfileErrors, noTextItem, profileDeployed, profileDialect, profileErrorMessage, profileForDocument, profileSources, ProfileWarning, pruneUnavailable, sourcesDialect, transpilesSomething,} from '../libts/semantic/resolve_profiles';
+import {DeclaredProfile, DeclaredProfiles, declaredProfiles, DEFAULT_PROFILE, DialectLoad, filterReportedInlineNoTextWarnings, importCommand, loadAlone, loadProfileFile, LocalCheckError, MissingTextChecked, MissingTextRecord, missingTextRecord, namedProfileErrors, noTextItem, profileBindingInput, profileDeployed, profileDialect, profileErrorMessage, profileForDocument, profileSources, ProfileWarning, pruneUnavailable, sourcesDialect, transpilesSomething,} from '../libts/semantic/resolve_profiles';
 import {createSemanticRuntimes} from '../libts/semantic/runtime/runtime';
 import {profileTargets, storeLine} from '../libts/semantic/runtime/store';
 import {generateSkill, SkillPackage} from '../libts/semantic/skills';
@@ -40,7 +40,7 @@ import {dialectErrors, labeledFiles, SourceDialects, sourceDialects} from '../li
 import {sourceEntryErrors} from '../libts/semantic/source_entries';
 import {loadSqlEngine} from '../libts/semantic/sql_parser';
 import {CatalogModel, FileTarget, formatSemanticPullConflicts, SemanticSyncState} from '../libts/semantic/sync_state';
-import {DeploymentPlan, inlineBindingWarnings, localChecks, pruningLines, validateBigQueryActionStatements, validateBigQueryDataSources, validateInlineDialects, validateSpannerActionStatements, validateSpannerGraph, withProfileFiles, yamlChangedStatementErrors} from '../libts/semantic/validate';
+import {bindingJoinKeyWarnings, DeploymentPlan, inlineBindingWarnings, localChecks, modelFileJoinKeyProblems, pruningLines, validateBigQueryActionStatements, validateBigQueryDataSources, validateInlineDialects, validateSpannerActionStatements, validateSpannerGraph, withProfileFiles, yamlChangedStatementErrors} from '../libts/semantic/validate';
 import {entryGroupCoordinates, Sources} from '../libts/source';
 import {SemanticModelSource} from '../libts/sources/semantic-model';
 
@@ -1397,7 +1397,9 @@ async function checkBeforeWrites(
   // reject a field its table cannot run, so the load warns about it only on a
   // table of the preferred dialect.
   const loaded = loadSemanticModels(
-      docs, {bindingOptional: true, ...load, fieldTextChecked: true});
+      docs,
+      {bindingOptional: true, ...load, fieldTextChecked: true,
+       joinKeysChecked: true});
   if (loaded.error) return fail(loaded.error);
   held = loaded.warnings;
   if (!loaded.models.some(m => isOssie03Version(m.model.version))) flush();
@@ -1709,8 +1711,8 @@ async function printStore(
         sourceDatabases: read.databases,
         transpileOutcomes,
       };
-      const {models} =
-          loadSemanticModels(docs, {bindingOptional: true, ...load});
+      const {models} = loadSemanticModels(
+          docs, {bindingOptional: true, ...load, joinKeysChecked: true});
       // Push refuses several models, or a deployment target in no accepted
       // form, before it checks the named profiles. The runtime refuses both.
       if (models.length > 1) return true;
@@ -1727,6 +1729,14 @@ async function printStore(
                     profileDocs, declaredProfilesReader(profileDocs), [], load,
                     deployedByDoc, undefined, missingTextRecord())
                     .map(e => e.error);
+      // Push also refuses a 0.3.0 model file's join that covers no key where
+      // a BigQuery or Spanner deployment uses the model file's own bindings.
+      for (const m of models) {
+        if (!isOssie03Version(m.model.version)) continue;
+        refused.push(...modelFileJoinKeyProblems(
+            m.model, m.document,
+            graphDeploymentProfiles(deployedByDoc.get(m.document)).has(DEFAULT_PROFILE)).errors);
+      }
       return !refused.length;
     },
   });
@@ -1890,6 +1900,9 @@ export async function profiles(options: ProfilesOptions = {}): Promise<number> {
             !profileDeployed(model.deployments, DEFAULT_PROFILE)) {
           validateInlineDialects(model, document, load, warnings, items);
         }
+        if (isOssie03Version(model.version)) {
+          warnings.push(...modelFileJoinKeyProblems(model, document).warnings);
+        }
         return {warnings, items};
       };
   // Prints the report of the own bindings of `model`, a model document loaded
@@ -1968,7 +1981,8 @@ export async function profiles(options: ProfilesOptions = {}): Promise<number> {
     // declare profiles kcmd cannot read. So for such a file the report prints
     // no line that describes its own bindings or says it lacks a profile. It
     // prints the load error here instead, unless push's errors above give it.
-    const alone = loadAlone(doc, load);
+    const checkedLoad = {...load, joinKeysChecked: true};
+    const alone = loadAlone(doc, checkedLoad);
     if (alone.error !== undefined &&
         !pushErrors.some(e => e.error === alone.error)) {
       printRejects('  ', [alone.error]);
@@ -2049,7 +2063,7 @@ export async function profiles(options: ProfilesOptions = {}): Promise<number> {
     };
     for (const declaredProfile of available) {
       const {name} = declaredProfile;
-      const res = profileForDocument(doc, available, name, load);
+      const res = profileForDocument(doc, available, name, checkedLoad);
       // Narrows the type; `name` comes from `available`, so it is found.
       if (res.kind === 'missing') continue;
       // Push applies the profile only for the deployments that use it.
@@ -2064,7 +2078,8 @@ export async function profiles(options: ProfilesOptions = {}): Promise<number> {
       // profile, or when its source check later rejects the profile.
       const published = errors.length ? undefined :
           res.kind === 'error' ?
-          profileForDocument(doc, available, name, load, {skipActions: true}) :
+          profileForDocument(
+              doc, available, name, checkedLoad, {skipActions: true}) :
           res;
       if (res.kind === 'error') {
         applyError =
@@ -2076,10 +2091,12 @@ export async function profiles(options: ProfilesOptions = {}): Promise<number> {
       // Push prints the warnings its checks give about a 0.3.0 profile, such
       // as an undeployed profile's missing text, whether or not the profile
       // has errors of its own. A 0.2.0 profile's report is as it was.
+      const printed = new Set<string>();
       if (ossie03) {
         const own = profileWarnings.filter(
             w => w.document === doc.name && w.profile === name);
         for (const w of new Set(own.map(w => w.warning))) {
+          printed.add(w);
           console.warn(`  profile '${name}': warning: ${w}`);
         }
       }
@@ -2104,6 +2121,15 @@ export async function profiles(options: ProfilesOptions = {}): Promise<number> {
       // out here.
       const printedUnderDefault = (w: string) =>
           ossie03 && !only && inline.warnings.includes(w);
+      let bindingInput: {spec: ProfileSpec; label: string}|undefined;
+      if (model || (ossie03 && ownModel)) {
+        try {
+          bindingInput =
+              profileBindingInput(declaredProfile, profileDocs(doc.name), doc.name);
+        } catch (e) {
+          if (!(e instanceof SemanticModelError)) throw e;
+        }
+      }
       if (published?.kind === 'file') {
         for (const w of published.warnings) {
           if (reported(w) || printedUnderDefault(w)) continue;
@@ -2123,11 +2149,15 @@ export async function profiles(options: ProfilesOptions = {}): Promise<number> {
           }
         }
       }
-      if (model) {
-        // loadProfileFile does not throw, since the profile applied.
-        const spec = 'spec' in declaredProfile ? declaredProfile.spec :
-            loadProfileFile(declaredProfile.text, name, {skipActions: true});
-        printProfileReport(model, name, spec);
+      if (ossie03 && ownModel && bindingInput) {
+        for (const w of bindingJoinKeyWarnings(ownModel, doc.name, bindingInput)) {
+          if (!printed.has(w) && !printedUnderDefault(w)) {
+            console.warn(`  profile '${name}': warning: ${w}`);
+          }
+        }
+      }
+      if (model && bindingInput) {
+        printProfileReport(model, name, bindingInput.spec);
       } else if (applyError !== undefined && !pushErrors.length) {
         // Push accepts a profile it does not apply, such as one no deployment
         // uses. When push gives no error, say why nothing is shown.

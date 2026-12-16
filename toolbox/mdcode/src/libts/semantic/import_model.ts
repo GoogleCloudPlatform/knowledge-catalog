@@ -3229,6 +3229,7 @@ async function validateOutputDocument(
     bindingOptional: true,
     warnUnacceptedSource: !doc.strict,
     fieldTextChecked: true,
+    joinKeysChecked: true,
     sourceDialects: load.sourceDialects,
     document,
     messageFlavor: messageFlavor(doc),

@@ -23,7 +23,7 @@
 // ./bigquery supplies the BigQuery engine, and ./spanner the Spanner engine.
 //
 
-import {AiContext, Association, Entity, Field, isFieldBound, isOssie03Version, Metric, Relationship, SemanticModel, SqlDialect,} from './ir';
+import {AiContext, Association, Entity, Field, isFieldBound, isOssie03Version, Metric, referencedSide, Relationship, SemanticModel, SqlDialect,} from './ir';
 import {entityWord, flavorOf} from './loader';
 import {NameLookup, QuotedMatch} from './names';
 import {declaredFieldNames, resolveInheritance} from './resolve_inheritance';
@@ -116,7 +116,7 @@ export interface GraphEngine {
   name: string;
 
   // 1. Names. `table` names an element table from its `dataSource`, or from
-  // the entity's name when an edge's source entity is unknown; `graphName`
+  // the entity's name when an edge's backing entity is unknown; `graphName`
   // names the graph.
   table(dataSource: string, warnings: string[], context: string): string;
   graphName(model: SemanticModel): string;
@@ -885,64 +885,68 @@ function renderEdgeTable(
         rel, rel.association, entitiesByName, owners, engine, warnings,
         elements, quotedMatch, ossie03, vanilla);
   }
-  // A relationship is a direct foreign key: the SOURCE entity's own base table
-  // backs the edge (one edge row per source row). Its FK entries
-  // (`rel.source.columns`) reference the destination's key entries
-  // (`rel.destination.columns`), which are physical columns in 0.2.0dev and
-  // declared fields resolved to their columns in 0.3.0. The edge is keyed by,
-  // and references its source node through, the key of the source entity's
-  // node (nodeKey).
+  // Direct FK edge backed by `from` (ManyToOne/OneToOne) or `to` (OneToMany),
+  // keyed by the backing node's key (nodeKey). Join entries are physical
+  // columns in 0.2.0dev or resolved fields in 0.3.0.
   const sourceEntity = entitiesByName.get(rel.source.entity);
   const destEntity = entitiesByName.get(rel.destination.entity);
   const relCtx = `relationship '${rel.name}'`;
+  const oneToMany = referencedSide(rel) === 'from';
+  const backingEntity = oneToMany ? destEntity : sourceEntity;
+  const backingName = oneToMany ? rel.destination.entity : rel.source.entity;
+  const backingFallbackCols =
+      oneToMany ? rel.destination.columns : rel.source.columns;
   let backing: string;
-  let sourceKey: string[];
-  if (!sourceEntity) {
+  let backingKey: string[];
+  if (!backingEntity) {
     // Only hand-built IR gets here: the loader rejects a relationship whose
     // endpoint is not one of the model's entities. Name the table after the
     // entity.
-    warnings.push(`relationship '${rel.name}': unknown source entity '${
-        rel.source.entity}'`);
-    backing = engine.table(rel.source.entity, warnings, relCtx);
-    sourceKey = rel.source.columns;
+    warnings.push(`relationship '${rel.name}': unknown ${
+        oneToMany ? 'destination' : 'source'} entity '${backingName}'`);
+    backing = engine.table(backingName, warnings, relCtx);
+    backingKey = backingFallbackCols;
   } else {
-    backing = engine.table(sourceEntity.dataSource, warnings, relCtx);
-    sourceKey = nodeKey(sourceEntity);
+    backing = engine.table(backingEntity.dataSource, warnings, relCtx);
+    backingKey = nodeKey(backingEntity);
   }
 
-  // Every key clause writes physical columns: the edge is the source entity's
-  // own table, so its KEY and SOURCE KEY are the source node's key columns, and
-  // its DESTINATION KEY is the FK (`from_columns`) referencing the
-  // destination's `to_columns` (each resolved through its field in 0.3.0).
+  // ManyToOne/OneToOne: KEY and SOURCE KEY use source key; DESTINATION KEY
+  // joins `from_columns` to `to_columns`. OneToMany: KEY and DESTINATION KEY
+  // use destination key; SOURCE KEY joins `to_columns` to `from_columns`.
   const sourceOwner =
       sourceEntity ? owners.get(sourceEntity.name) : undefined;
   const destOwner = destEntity ? owners.get(destEntity.name) : undefined;
-  const keyColumns = sourceOwner ?
+  const backingOwner = oneToMany ? destOwner : sourceOwner;
+  const keyColumns = backingOwner ?
       keyFieldColumns(
-          sourceKey, sourceOwner, engine, warnings, relCtx, ossie03, vanilla) :
-      physicalColumns(sourceKey, engine, warnings, relCtx);
-  const fkColumns = sourceOwner ?
+          backingKey, backingOwner, engine, warnings, relCtx, ossie03,
+          vanilla) :
+      physicalColumns(backingKey, engine, warnings, relCtx);
+  const fromColumns = sourceOwner ?
       keyFieldColumns(
           rel.source.columns, sourceOwner, engine, warnings, relCtx, ossie03,
           vanilla) :
       physicalColumns(rel.source.columns, engine, warnings, relCtx);
-  const refColumns = destOwner ?
+  const toColumns = destOwner ?
       keyFieldColumns(
           rel.destination.columns, destOwner, engine, warnings, relCtx,
           ossie03, vanilla) :
       physicalColumns(rel.destination.columns, engine, warnings, relCtx);
+  const srcKeyCols = oneToMany ? toColumns : keyColumns;
+  const srcRefCols = oneToMany ? fromColumns : keyColumns;
+  const dstKeyCols = oneToMany ? keyColumns : fromColumns;
+  const dstRefCols = oneToMany ? keyColumns : toColumns;
   const key = keyColumns.join(', ');
-  const destFk = fkColumns.join(', ');
-  const destRef = refColumns.join(', ');
   elements.push({
     kind: 'edge',
     name: rel.name,
-    dataSource: sourceEntity?.dataSource ?? rel.source.entity,
+    dataSource: backingEntity?.dataSource ?? backingName,
     table: backing,
     key: keyColumns,
     references: [
-      {entity: rel.source.entity, from: keyColumns, columns: keyColumns},
-      {entity: rel.destination.entity, from: fkColumns, columns: refColumns},
+      {entity: rel.source.entity, from: srcKeyCols, columns: srcRefCols},
+      {entity: rel.destination.entity, from: dstKeyCols, columns: dstRefCols},
     ],
     properties: [],
     measures: [],
@@ -952,12 +956,13 @@ function renderEdgeTable(
     line(2, `KEY(${key})`),
     line(
         2,
-        `SOURCE KEY(${key}) REFERENCES ${quoteIfReserved(rel.source.entity)}(${
-            key})`),
+        `SOURCE KEY(${srcKeyCols.join(', ')}) REFERENCES ${
+            quoteIfReserved(rel.source.entity)}(${srcRefCols.join(', ')})`),
     line(
         2,
-        `DESTINATION KEY(${destFk}) REFERENCES ${
-            quoteIfReserved(rel.destination.entity)}(${destRef})`),
+        `DESTINATION KEY(${dstKeyCols.join(', ')}) REFERENCES ${
+            quoteIfReserved(rel.destination.entity)}(${
+            dstRefCols.join(', ')})`),
   ];
 
   // Edge metadata attaches to the DEFAULT LABEL: after the
