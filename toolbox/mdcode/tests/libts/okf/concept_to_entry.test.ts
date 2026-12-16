@@ -245,6 +245,7 @@ describe('conceptToEntry', () => {
         nlQuery: 'one',
         intent: 'test',
         sourceType: 'BIGQUERY',
+        userManaged: true,
       },
     });
   });
@@ -735,5 +736,187 @@ describe('conceptToEntry', () => {
         GROUP,
       ),
     ).toThrow(ConceptError);
+  });
+
+  test('defaults userManaged to true on query-template, query-facet, and value-search when absent, preserves explicit false, and omits it from document/overview', () => {
+    const qtAspect = 'dataplex-types.global.query-template';
+    const qfAspect = 'dataplex-types.global.query-facet';
+    const vsAspect = 'dataplex-types.global.value-search';
+    const nonprodQtAspect = 'dataplex-autopush-types.global.query-template';
+
+    const qtDefault = conceptToEntry(
+      concept(
+        {
+          type: 'Query Template',
+          extra: {
+            aspects: {
+              [qtAspect]: {
+                query: 'SELECT COUNT(*) FROM orders',
+                nlQuery: 'How many orders?',
+                intent: 'Count orders',
+                sourceType: 'BIGQUERY',
+              },
+            },
+          },
+        },
+        '# Orders\n',
+        'queries/templates/default-um',
+      ),
+      GROUP,
+    );
+    expect(qtDefault.aspects?.[qtAspect]?.data?.['userManaged']).toBe(true);
+    expect(
+      qtDefault.aspects?.[OVERVIEW_ASPECT_KEY]?.data?.['userManaged'],
+    ).toBeUndefined();
+
+    const qfDefault = conceptToEntry(
+      concept(
+        {
+          type: 'Query Facet',
+          extra: {
+            aspects: {
+              [qfAspect]: {
+                querySnippet: 'orders.active = TRUE',
+                intent: 'Active orders',
+                sourceType: 'BIGQUERY',
+              },
+            },
+          },
+        },
+        '',
+        'queries/facets/default-um',
+      ),
+      GROUP,
+    );
+    expect(qfDefault.aspects?.[qfAspect]?.data?.['userManaged']).toBe(true);
+
+    const vsDefault = conceptToEntry(
+      concept(
+        {
+          type: 'Value Search',
+          extra: {
+            aspects: {
+              [vsAspect]: {
+                query: 'SELECT DISTINCT status FROM orders WHERE status = $value',
+                targets: ['orders.status'],
+                sourceType: 'BIGQUERY',
+              },
+            },
+          },
+        },
+        '',
+        'queries/value-searches/default-um',
+      ),
+      GROUP,
+    );
+    expect(vsDefault.aspects?.[vsAspect]?.data?.['userManaged']).toBe(true);
+
+    const nonprodDefault = conceptToEntry(
+      concept(
+        {
+          type: 'Query Template',
+          extra: {
+            aspects: {
+              [nonprodQtAspect]: {
+                query: 'SELECT 1',
+                nlQuery: 'One',
+                intent: 'One',
+                sourceType: 'BIGQUERY',
+              },
+            },
+          },
+        },
+        '',
+        'queries/templates/nonprod-um',
+      ),
+      GROUP,
+    );
+    expect(nonprodDefault.aspects?.[nonprodQtAspect]?.data?.['userManaged']).toBe(
+      true,
+    );
+
+    // Explicit userManaged: false is preserved on all three types and across round-trip.
+    const qtFalse = conceptToEntry(
+      concept(
+        {
+          type: 'Query Template',
+          extra: {
+            aspects: {
+              [qtAspect]: {
+                query: 'SELECT COUNT(*) FROM orders',
+                nlQuery: 'How many orders?',
+                intent: 'Count orders',
+                sourceType: 'BIGQUERY',
+                userManaged: false,
+              },
+            },
+          },
+        },
+        '',
+        'queries/templates/explicit-false',
+      ),
+      GROUP,
+    );
+    expect(qtFalse.aspects?.[qtAspect]?.data?.['userManaged']).toBe(false);
+    expect(
+      conceptToEntry(
+        entryToConcept(qtFalse, 'queries/templates/explicit-false'),
+        GROUP,
+      ).aspects?.[qtAspect]?.data?.['userManaged'],
+    ).toBe(false);
+
+    const qfFalse = conceptToEntry(
+      concept(
+        {
+          type: 'Query Facet',
+          extra: {
+            aspects: {
+              [qfAspect]: {
+                querySnippet: 'orders.active = TRUE',
+                intent: 'Active orders',
+                sourceType: 'BIGQUERY',
+                userManaged: false,
+              },
+            },
+          },
+        },
+        '',
+        'queries/facets/explicit-false',
+      ),
+      GROUP,
+    );
+    expect(qfFalse.aspects?.[qfAspect]?.data?.['userManaged']).toBe(false);
+
+    const vsFalse = conceptToEntry(
+      concept(
+        {
+          type: 'Value Search',
+          extra: {
+            aspects: {
+              [vsAspect]: {
+                query: 'SELECT DISTINCT status FROM orders WHERE status = $value',
+                targets: ['orders.status'],
+                sourceType: 'BIGQUERY',
+                userManaged: false,
+              },
+            },
+          },
+        },
+        '',
+        'queries/value-searches/explicit-false',
+      ),
+      GROUP,
+    );
+    expect(vsFalse.aspects?.[vsAspect]?.data?.['userManaged']).toBe(false);
+
+    // Document and overview aspects never receive userManaged.
+    const doc = conceptToEntry(
+      concept({type: 'Table', title: 'Orders'}, '# Orders\n', 'tables/orders'),
+      GROUP,
+    );
+    expect(doc.aspects?.[DOC_FACET]?.data?.['userManaged']).toBeUndefined();
+    expect(
+      doc.aspects?.[OVERVIEW_ASPECT_KEY]?.data?.['userManaged'],
+    ).toBeUndefined();
   });
 });
