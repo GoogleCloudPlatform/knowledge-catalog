@@ -16,6 +16,8 @@ import {bqTable, CTX, runPush, writeScope} from './harness';
 pinOssie03('1');
 
 const GRAPH = 'bigquery.googleapis.com/projects/p/datasets/d/propertyGraphs/g';
+const SPANNER_GRAPH = 'spanner.googleapis.com/projects/p/instances/i/databases/db/graphs/g';
+const spTable = (t: string) => `spanner.googleapis.com/projects/p/instances/i/databases/db/tables/${t}`;
 
 async function runProfiles(opts: Parameters<typeof profiles>[0]) {
   spyOn(ApiContext, 'default').mockReturnValue(CTX);
@@ -283,5 +285,123 @@ describe('0.3.0 key/join field rules across push, profiles, and import', () => {
     expect('error' in badName && badName.error).toContain('takes plain ASCII field names without quotes');
     const badShape = catalogForm(doc, profDoc(googleProfile({orderKeys: '    primary_key: [id, note]\n'})), scope);
     expect('error' in badShape && badShape.error).toContain("a profile's keys must keep the model file's key shape");
+  });
+});
+
+describe('0.3.0 graph deployment key/join column checks via push, profiles, and import', () => {
+  let dir: string;
+  let prevCwd: string;
+
+  beforeEach(() => {
+    prevCwd = process.cwd();
+    dir = fs.mkdtempSync(path.join(os.tmpdir(), 'kcmd-03-graph-keys-'));
+    process.chdir(dir);
+  });
+
+  afterEach(() => {
+    mock.restore();
+    process.chdir(prevCwd);
+    fs.rmSync(dir, {recursive: true, force: true});
+  });
+
+  test('BigQuery and Spanner pushes enforce single distinct key/join columns while catalog-only accepts expressions', async () => {
+    const exprModel = (target?: string, spanner = false) => `version: "0.3.0.dev0/google"
+name: retail
+${target ? `deployments:\n  - {name: g, target: ${target}}\n` : ''}entities:
+  - name: orders
+    source: ${spanner ? spTable('orders') : bqTable('orders')}
+    primary_key: [id]
+    fields:
+      - {name: id, expression: {nonportable_dialects: [{dialect: ANSI_SQL, expression: "CAST(o_id AS STRING)"}]}}
+      - {name: cid, expression: {nonportable_dialects: [{dialect: ANSI_SQL, expression: o_cid}]}}
+  - name: customers
+    source: ${spanner ? spTable('customers') : bqTable('customers')}
+    primary_key: [id]
+    fields:
+      - {name: id, expression: {nonportable_dialects: [{dialect: ANSI_SQL, expression: c_id}]}}
+relationships:
+  - {name: r, from: orders, to: customers, from_columns: [cid], to_columns: [id]}
+`;
+    // BigQuery and Spanner graph pushes refuse non-column key expressions.
+    for (const [target, spanner] of [[GRAPH, false], [SPANNER_GRAPH, true]] as const) {
+      writeScope(dir, {noModel: true, files: {'retail.yaml': exprModel(target, spanner)}});
+      const res = await runPush({}, {validateOnly: true});
+      mock.restore();
+      expect(res.code).toBe(1);
+      expect(res.errors.join('\n')).toContain(
+          "key field 'orders.id' reads 'CAST(o_id AS STRING)', which is not one column");
+    }
+
+    // kcmd import and kcmd profiles surface the same deployment key-column refusal.
+    const imp = await importSemanticModelYaml(exprModel(GRAPH, false), {strict: true});
+    expect(imp.ok).toBe(false);
+    expect(imp.errors.join('\n')).toContain(
+        "key field 'orders.id' reads 'CAST(o_id AS STRING)', which is not one column");
+
+    writeScope(dir, {noModel: true, files: {'retail.yaml': exprModel(GRAPH, false)}});
+    const prof = await runProfiles({});
+    mock.restore();
+    expect(prof.code).toBe(1);
+    expect(prof.errs.join('\n')).toContain(
+        "key field 'orders.id' reads 'CAST(o_id AS STRING)', which is not one column");
+
+    // Catalog-only push (no graph deployment) accepts the exact same model.
+    writeScope(dir, {noModel: true, files: {'retail.yaml': exprModel()}});
+    const cat = await runPush({}, {validateOnly: true});
+    mock.restore();
+    expect(cat.code).toBe(0);
+    expect(cat.errors).toEqual([]);
+
+    // Repeated join field and distinct fields sharing one column fail cleanly on push.
+    const dupAndShared = `version: "0.3.0.dev0/google"
+name: retail
+deployments:
+  - {name: bq, target: ${GRAPH}}
+entities:
+  - name: orders
+    source: ${bqTable('orders')}
+    primary_key: [id, alt_id]
+    fields:
+      - {name: id, expression: {nonportable_dialects: [{dialect: BIGQUERY, expression: o_id}]}}
+      - {name: alt_id, expression: {nonportable_dialects: [{dialect: BIGQUERY, expression: O_ID}]}}
+      - {name: cid, expression: {nonportable_dialects: [{dialect: BIGQUERY, expression: o_cid}]}}
+      - {name: cid2, expression: {nonportable_dialects: [{dialect: BIGQUERY, expression: o_cid2}]}}
+  - name: customers
+    source: ${bqTable('customers')}
+    primary_key: [id]
+    fields:
+      - {name: id, expression: {nonportable_dialects: [{dialect: BIGQUERY, expression: c_id}]}}
+relationships:
+  - {name: r, from: orders, to: customers, from_columns: [cid, cid2], to_columns: [id, ID]}
+`;
+    writeScope(dir, {noModel: true, files: {'retail.yaml': dupAndShared}});
+    const dupRes = await runPush({}, {validateOnly: true});
+    mock.restore();
+    expect(dupRes.code).toBe(1);
+    const out = dupRes.errors.join('\n');
+    expect(out).toContain("key fields 'orders.id' and 'orders.alt_id' both read column 'o_id'");
+    expect(out).toContain("relationship 'r' lists join field 'customers.id' more than once in to_columns; list each field once.");
+    expect(out).not.toContain("a BigQuery graph edge must join on its target's primary_key fields");
+
+    // Vanilla 0.3.0.dev0 quoted keys pass BigQuery graph push end to end.
+    const vanillaGraph = vanillaModel().replace(
+        '      profiles:',
+        `      deployments:\n        - {name: bq, target: ${GRAPH}, profile: prod}\n      profiles:`);
+    writeScope(dir, {noModel: true, files: {'retail.yaml': vanillaGraph}});
+    const vanRes = await runPush({}, {validateOnly: true});
+    mock.restore();
+    expect(vanRes.code).toBe(0);
+    expect(vanRes.errors).toEqual([]);
+
+    // Vanilla duplicate quoted join field [id, '"ID"'] gets only duplicate-join-field refusal.
+    const vanillaDupJoin = vanillaGraph
+        .replace(`from_columns: ['"CUSTOMER_ID"']`, `from_columns: [customer_id, code]`)
+        .replace(`to_columns: ['"ID"']`, `to_columns: [id, '"ID"']`);
+    writeScope(dir, {noModel: true, files: {'retail.yaml': vanillaDupJoin}});
+    const vanDup = await runPush({}, {validateOnly: true});
+    mock.restore();
+    expect(vanDup.code).toBe(1);
+    expect(vanDup.errors.join('\n')).toContain("lists join field 'customers.id' more than once in to_columns; list each field once.");
+    expect(vanDup.errors.join('\n')).not.toContain("a BigQuery graph edge must join on its target's primary_key fields");
   });
 });

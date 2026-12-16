@@ -14,20 +14,20 @@ import {BigQueryClient} from '../gcp/bigquery';
 import {ApiContext} from '../gcp/context';
 import {SpannerClient, SpannerType} from '../gcp/spanner';
 
-import {aiExtensions, elementDescription, fieldExtensions} from './bigquery';
+import {aiExtensions, elementDescription, fieldExpression as bigQueryFieldExpression, fieldExtensions} from './bigquery';
 import {boundTable} from './binding';
 import {deployBigQuery, DeployResult, googleDeploymentTargets} from './deploy_bigquery';
 import {deploySpanner} from './deploy_spanner';
 import {alloyDbTargets, ResolvedDeployment, resolveModelDeployments, SpannerGraphTarget, spannerGraphTargets, tablesOutsideTarget} from './deployment_target';
 import {expressionProblems, ifResolvable, inlineDialectProblems, placementProblems, resolvableFieldNames} from './expression_checks';
-import {GraphElement} from './graph_ddl';
+import {GraphElement, resolveKeyFieldColumn} from './graph_ddl';
 import {Action, ActionParameter, Constraint, coversKey, DATA_TYPES, Entity, Executor, expressionForDialect, Field, FIELD_DEFINITION_KEYS, isFieldBound, isOssie03Version, matchesKey, Metric, ProfileSpec, SemanticModel, SQL_EXECUTOR_VERBS} from './ir';
 import {article, databaseOf, entitiesWord, entityWord, extensionsKey, flavorOf, HALF_BOUND_JOIN_PROBLEM, joinLengthProblem, listed, LoadedModel, plural, SemanticModelError, undefinedEndpointProblem} from './loader';
-import {MAX_BIGQUERY_DESCRIPTION, MAX_BIGQUERY_EXTENSION_VALUE, MAX_BIGQUERY_SYNONYM_COUNT, MAX_BIGQUERY_SYNONYM_LENGTH, MAX_ENTRY_DESCRIPTION, NameKind, nameProblem} from './names';
+import {lowerAscii, MAX_BIGQUERY_DESCRIPTION, MAX_BIGQUERY_EXTENSION_VALUE, MAX_BIGQUERY_SYNONYM_COUNT, MAX_BIGQUERY_SYNONYM_LENGTH, MAX_ENTRY_DESCRIPTION, NameKind, NameLookup, nameProblem} from './names';
 import {bindScalar, followedBy, storeCodeFor, storeMessage} from './parameters';
 import {DeclaredConcept, declaredConceptFields, declaredFieldNames, EntityFieldNames, InheritanceError, resolveInheritance} from './resolve_inheritance';
 import {appliedProfileWarnings, applyProfile, AvailabilityReport, columnBinding, DeclaredProfiles, DEFAULT_PROFILE, DialectLoad, fieldLabel, importHint, inheritanceErrorOf, keyAndJoinFieldRoles, loadProfileFile, LocalCheckError, MissingTextRecord, missingTextRecord, namedProfileErrors, profileDeployed, ProfileFiles, ProfileWarning, pruneUnavailable, reservedProfileNameError, resolvedEntities, sourcesDialect, targetKeysFor, transpileAdvice, TranspileOutcomes, undeclaredProfileError, unknownKeyOrJoinFieldErrors} from './resolve_profiles';
-import {generateSpannerPropertyGraph} from './spanner';
+import {fieldExpression as spannerFieldExpression, generateSpannerPropertyGraph} from './spanner';
 import {columnsForSource, entryQuotedMatch, isColumnName, measureAggregates, measureEntities, projectlessFunction, standInQualified, unusedName} from './sql_expr_utils';
 import {boundParameter, hashStartsComment, leadingDmlVerb, referencedParameters, SQL_CODE_DIALECTS} from './sql_identifiers';
 import {YAML_OPTIONS} from './yaml_options';
@@ -195,6 +195,11 @@ export function validateDeployments(
     const available = bound.model.metrics ?? [];
     if (engine === 'bigquery' || engine === 'spanner') {
       for (const p of graphNameProblems(bound.model, engine)) add(d.name, p);
+      if (isOssie03Version(model.version)) {
+        for (const p of graphKeyColumnProblems(bound.model, engine, named)) {
+          add(d.name, p);
+        }
+      }
     }
     if (parsed?.engine === 'spanner') {
       for (const p of spannerGraphProblems(bound.model, parsed.coordinates)) {
@@ -518,9 +523,12 @@ function keylessGraphEntities(
 // BigQuery graph deployment. A join that covers no key is left to
 // relationshipKeyErrors or validateProfileConsistency. In 0.2.0dev a named
 // profile that leaves `to_columns` empty is left to validateProfileCompleteness;
-// in 0.3.0 it inherits the model file's join fields. `model` already has any
-// named profile applied by applyProfile; `unpruned` supplies the full field set
-// for 0.3.0 name resolution.
+// in 0.3.0 it inherits the model file's join fields. In 0.3.0 a `to_columns`
+// that names a field twice is judged with each field once, and
+// graphKeyColumnProblems says to list it once, so a list that still does not
+// match the primary key gets both messages. `model` already has any named
+// profile applied by applyProfile; `unpruned` supplies the full field set for
+// 0.3.0 name resolution.
 function bigQueryEdgeKeyProblems(
     model: SemanticModel, named?: ProfileSpec, unpruned = model): string[] {
   const problems: string[] = [];
@@ -532,15 +540,18 @@ function bigQueryEdgeKeyProblems(
   for (const rel of model.relationships ?? []) {
     if (rel.association) continue;
     if (leaves && !(leaves.has(rel.source.entity) && leaves.has(rel.destination.entity))) continue;
-    const join = named?.relationships.find(x => x.name === rel.name);
-    if (!is03 && named && !join?.toColumns?.length) continue;
+    if (!is03 && named) {
+      const join = named.relationships.find(x => x.name === rel.name);
+      if (!join?.toColumns?.length) continue;
+    }
     const to = rel.destination.columns;
     const target = byName.get(rel.destination.entity);
     if (!target || target.abstract || !to.length || !target.keys.length) continue;
     const resolved = targetKeysFor(
         to, target.keys, target.uniqueKeys ?? [], target.name, is03, fieldNamesOf, vanilla);
+    const once = resolved && is03 ? [...new Set(resolved.to)] : resolved?.to;
     if (!resolved || !coversKey(resolved.to, resolved.primaryKey, resolved.uniqueKeys) ||
-        matchesKey(resolved.to, resolved.primaryKey)) {
+        matchesKey(once!, resolved.primaryKey)) {
       continue;
     }
     const detail = `which ${primaryKeyMismatch(target, is03)}`;
@@ -606,6 +617,112 @@ function unboundGraphFields(model: SemanticModel): string|undefined {
              listed(fields)} without an expression; a graph deployment ` +
       `needs every field of a concrete leaf entity bound. Give ${
              many ? 'each field' : 'the field'} an expression${excludeHint}.`;
+}
+
+// Checks key and join lists on a 0.3.0 BigQuery or Spanner graph deployment.
+// Every primary_key field of a concrete leaf entity and every join field of a
+// relationship between concrete leaves must resolve to one physical column. A
+// join list names each field once (the loader already refuses repeated key
+// entries). In each primary_key or join list, no two distinct fields may read
+// the same physical column, compared ignoring ASCII case. Fields left unbound
+// or lacking an engine expression are skipped because push's other checks
+// report them. Relationships connecting non-leaf entities are skipped because
+// they form no graph edge and inheritanceRuleErrors refuses them.
+function graphKeyColumnProblems(
+    boundModel: SemanticModel, engine: 'bigquery'|'spanner',
+    named?: ProfileSpec): string[] {
+  const vanilla = flavorOf(boundModel.version) === 'ossie';
+  const fieldExpression = engine === 'bigquery' ? bigQueryFieldExpression :
+                                                  spannerFieldExpression;
+  // Resolve inheritance with `requalify: true`, matching generateGraphDdl, so
+  // an inherited sibling-field reference stays qualified and is rejected here.
+  const resolved = (() => {
+    try {
+      return resolveInheritance(boundModel, undefined, {requalify: true})
+                 .model.entities ??
+          [];
+    } catch (err) {
+      if (err instanceof InheritanceError) return boundModel.entities ?? [];
+      throw err;
+    }
+  })();
+  const byName = new Map(resolved.map(e => [e.name, e]));
+  const extended = new Set(resolved.flatMap(e => e.extends ?? []));
+  const namesByEntity = new Map(
+      resolved.map(e => [e.name, new NameLookup(e.fields.map(f => f.name))]));
+  const binding = named ? `uses profile '${named.name}'` :
+                          "uses the model file's own bindings";
+  const seen = new Set<string>();
+  const seenShared = new Set<string>();
+  const problems: string[] = [];
+  const checkList = (
+      entity: Entity, entries: readonly string[],
+      join?: {relationship: string; list: 'from_columns'|'to_columns'}) => {
+    const kind = join ? 'join' : 'key';
+    const byColumn = new Map<string, {field: string; column: string}>();
+    const inList = new Set<string>();
+    const repeated = new Set<string>();
+    for (const entry of entries) {
+      const res = resolveKeyFieldColumn(
+          entry, entity, {fieldExpression},
+          namesByEntity.get(entity.name)!, vanilla);
+      if (res.kind === 'missing-field') continue;
+      if (inList.has(res.field.name)) repeated.add(res.field.name);
+      inList.add(res.field.name);
+      if (res.kind === 'not-one-column') {
+        const tag = `${entity.name}.${res.field.name}`;
+        if (seen.has(tag)) continue;
+        seen.add(tag);
+        problems.push(
+            `${binding}, under which ${kind} field '${tag}' reads '${
+                res.expression}', which is not one column; a graph key or ` +
+            `join names table columns, so bind the field to one column.`);
+      }
+      if (res.kind !== 'column') continue;
+      const lower = lowerAscii(res.column);
+      const first = byColumn.get(lower);
+      if (first === undefined) {
+        byColumn.set(lower, {field: res.field.name, column: res.column});
+      } else if (first.field !== res.field.name) {
+        const pair =
+            `${entity.name}\0${[first.field, res.field.name].sort().join('\0')}`;
+        if (seenShared.has(pair)) continue;
+        seenShared.add(pair);
+        problems.push(
+            `${binding}, under which ${kind} fields '${entity.name}.${
+                first.field}' and '${entity.name}.${
+                res.field.name}' both read column '${first.column}'; a graph ` +
+            `key or join lists each column once, so bind each field to its ` +
+            `own column.`);
+      }
+    }
+    if (join) {
+      for (const field of repeated) {
+        problems.push(`${binding}, under which relationship '${
+            join.relationship}' lists join field '${entity.name}.${
+            field}' more than once in ${join.list}; list each field once.`);
+      }
+    }
+  };
+  const leaf = (entity: Entity|undefined): entity is Entity =>
+      entity !== undefined && !entity.abstract && !extended.has(entity.name);
+  for (const entity of resolved) {
+    if (!leaf(entity)) continue;
+    checkList(entity, entity.keys);
+  }
+  for (const rel of boundModel.relationships ?? []) {
+    if (rel.association) continue;
+    const from = byName.get(rel.source.entity);
+    const to = byName.get(rel.destination.entity);
+    if (!leaf(from) || !leaf(to)) continue;
+    checkList(
+        from, rel.source.columns,
+        {relationship: rel.name, list: 'from_columns'});
+    checkList(
+        to, rel.destination.columns,
+        {relationship: rel.name, list: 'to_columns'});
+  }
+  return problems;
 }
 
 // The names a graph on `engine` cannot hold in `model`, compared ignoring

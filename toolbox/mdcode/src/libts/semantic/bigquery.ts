@@ -20,10 +20,11 @@
 // See: https://docs.cloud.google.com/bigquery/docs/graph-measures
 //
 
-import {generateGraphDdl, GenerateResult, GraphEngine, MetricPlacementInput, nodeKey, physicalColumn, PlacedMetrics} from './graph_ddl';
+import {generateGraphDdl, GenerateResult, GraphEngine, loneColumn, MetricPlacementInput, nodeKey, physicalColumn, PlacedMetrics, quoteExpressionIdentifier} from './graph_ddl';
 import {AiContext, Entity, expressionForDialect, Field, isTimeDimension, Metric, SemanticModel,} from './ir';
 import {entitiesWord, listed} from './loader';
 import {declaredName} from './names';
+import {resolveKeyOrJoinField} from './resolve_profiles';
 import {columnReferences, measureAggregates, measureEntities, replacedAggregates, requalified, sqlWithoutComments, standInQualified, withoutQualifier} from './sql_expr_utils';
 import {isSimpleIdentifier, quoteColumnIfReserved, quoteIfReserved} from './sql_identifiers';
 import {soleColumn} from './sql_parser';
@@ -196,7 +197,7 @@ function newLowering(
     for (const c of columnReferences(sql, 'BIGQUERY') ?? []) {
       columns.add(c.qualifier ?? c.name);
     }
-    const column = loneColumn(read.sql);
+    const column = fieldLoneColumn(read.sql, input.ossie03);
     if (column?.toLowerCase() === f.name.toLowerCase() &&
         !byColumn.has(column)) {
       byColumn.set(column, f.name);
@@ -211,14 +212,6 @@ function newLowering(
     columns,
     operandToName: new Map()
   };
-}
-
-// The column `sql`, BigQuery SQL local to a table, is when it is one column of
-// that table and nothing else, without its quotes, as in `amount` or
-// `` `order` ``. Undefined otherwise, as for TRUE, FALSE and NULL.
-function loneColumn(sql: string): string|undefined {
-  const column = soleColumn(quoteColumnIfReserved(sql), 'BIGQUERY');
-  return column && column.qualifier === undefined ? column.name : undefined;
 }
 
 // Assigns a metric to the node table of the single entity its aggregates
@@ -356,13 +349,23 @@ function placeMetric(
         requalified(agg.operand, stand, entityName, undefined, quotedMatch);
     let read: OperandRead;
     if (operand === '*') {
-      // A key names a column, never a field, so a field of the same name does
-      // not stand in for it. A simple name is quoted, if reserved, where it is
-      // exposed (exposeOperand).
+      // In 0.2.0dev a key names a physical column, so a field of the same name
+      // does not stand in for it. In 0.3.0 a key names a field, resolved via
+      // resolveKeyOrJoinField and read via readFieldOperand so a reserved field
+      // name such as `order` reads that field's column.
       const key = nodeKey(entity)[0];
-      read = {
+      const field = input.ossie03 ?
+          (() => {
+            const name = resolveKeyOrJoinField(
+                key, input.fieldNames(entity), Boolean(input.vanilla));
+            return name === undefined ?
+                undefined :
+                entity.fields.find(f => f.name === name);
+          })() :
+          undefined;
+      read = field ? readFieldOperand(entity, field, input) : {
         sql: isSimpleIdentifier(key) ? key : physicalColumn(key),
-        column: key.replace(/^`(.*)`$/, '$1')
+        column: key.replace(/^`(.*)`$/, '$1'),
       };
     } else {
       // A field the node table leaves out declares no property, so neither a
@@ -397,17 +400,29 @@ function placeMetric(
 
   // The measure is the expression as written with each aggregate rewritten
   // over its operand's property. measureAggregates leaves no field, and so no
-  // qualifier, outside the aggregates.
+  // qualifier, outside the aggregates. In 0.3.0 models, also backtick niladic
+  // datetime property names so GoogleSQL reads the property rather than the
+  // zero-argument datetime function.
+  const quoteOperand =
+      input.ossie03 ? quoteExpressionIdentifier : quoteIfReserved;
   const body = replacedAggregates(
       written, shape.aggregates,
       (agg, i) => `${agg.fn}(${agg.distinct ? 'DISTINCT ' : ''}${
-          quoteIfReserved(exposeOperand(lowering, reads[i], metric.name))})`);
+          quoteOperand(exposeOperand(lowering, reads[i], metric.name))})`);
 
   const opts = optionsClause(
       elementDescription(metric.description), metric.aiContext?.synonyms,
       aiExtensions(metric.aiContext));
   const measure = `MEASURE(${body}) AS ${quoteIfReserved(metric.name)}`;
   lowering.measures.push(opts ? `${measure} ${opts}` : measure);
+}
+
+// Keeps 0.2.0dev lone-column detection unchanged while using the stricter
+// 0.3.0 loneColumn check for 0.3.0 models.
+function fieldLoneColumn(sql: string, ossie03?: boolean): string|undefined {
+  if (ossie03) return loneColumn(sql);
+  const column = soleColumn(quoteColumnIfReserved(sql), 'BIGQUERY');
+  return column && column.qualifier === undefined ? column.name : undefined;
 }
 
 // What a metric's aggregate operand reads on `entity`'s node table: `sql`,
@@ -422,6 +437,14 @@ function placeMetric(
 // `skip` is set instead when the operand reads a field the node table leaves
 // out, and says which.
 type OperandRead = {sql: string; column?: string}|{skip: string};
+function readFieldOperand(
+    entity: Entity, field: Field, input: MetricPlacementInput): OperandRead {
+  const read = input.renderedFieldSql(entity, field);
+  return 'sql' in read ?
+      {sql: read.sql, column: fieldLoneColumn(read.sql, input.ossie03)} :
+      {skip: `aggregates ${read.reads}`};
+}
+
 function readOperand(
     entity: Entity, operand: string,
     input: MetricPlacementInput): OperandRead {
@@ -442,11 +465,7 @@ function readOperand(
       undefined;
   const field =
       name === undefined ? undefined : entity.fields.find(f => f.name === name);
-  if (field) {
-    const read = input.renderedFieldSql(entity, field);
-    return 'sql' in read ? {sql: read.sql, column: loneColumn(read.sql)} :
-                           {skip: `aggregates ${read.reads}`};
-  }
+  if (field) return readFieldOperand(entity, field, input);
   const read = input.localSql(entity, operand);
   return 'sql' in read ?
       {sql: read.sql, column: own ? column.name : undefined} :
@@ -512,7 +531,7 @@ function uniqueName(base: string, isFree: (name: string) => boolean): string {
 // comments removed. Another engine's vendor SQL is never returned. The DDL puts
 // ` AS <name>` and a comma after the expression on the same line, and a line
 // comment left in would swallow them.
-function fieldExpression(f: Field): string|undefined {
+export function fieldExpression(f: Field): string|undefined {
   return bigQuerySql(f);
 }
 function metricExpression(m: Metric): string|undefined {
