@@ -29,12 +29,12 @@
 //     join fields.
 
 import {queryProblem, selfReferences} from './expression_checks';
-import {Action, coversKey, Entity, expressionForDialect, Field, FIELD_BINDING_KEYS, isFieldBound, isOssie03Version, Metric, OSSIE_SQL, ProfileEntityBinding, ProfileRelationshipBinding, ProfileSpec, Relationship, sameBinding, SemanticModel, SqlDialect} from './ir';
-import {cloudSqlTableOf, COMMA_ADVICE, databaseOf, DEFAULT_DIALECT, DIALECT_OF_ENTRY_TYPE, DIALECT_OF_FQN_PREFIX, dialectLookupKey, entitiesWord, entityAndMetricWarnings, entityWord, expressionDocOf, ExpressionForm, expressionFormFor, flavorOf, FormatVersion, googleBlockProfiles, inferMetricEntities, inheritedNoSqlProblems, joinLengthMessage, listed, LoadOptions, loadSemanticModels, ModelDocument, modelDocumentError, modelFileKeysAt, noSqlProblemOf, noSqlReason, parseExecutor, parseFieldBinding, parseFieldExpression, parseSource, plural, readFieldExpression, rejectInvalidGoogleKeyEntries, SemanticModelError, spannerDatabaseOf, thirdPartyEntryOf, validate03KeyEntries, writtenSource} from './loader';
-import {DeclaredNames, declaredName, fieldCaseErrors, isRegularOssieIdentifier, qualifierCaseError, QuotedMatch, unquoteOssieIdentifier, upperQuotedSpellings} from './names';
+import {Action, allMetrics, coversKey, Entity, expressionForDialect, Field, FIELD_BINDING_KEYS, isFieldBound, isOssie03Version, Metric, OSSIE_SQL, ProfileEntityBinding, ProfileRelationshipBinding, ProfileSpec, Relationship, sameBinding, SemanticModel, SqlDialect} from './ir';
+import {article, cloudSqlTableOf, COMMA_ADVICE, databaseOf, DEFAULT_DIALECT, DIALECT_OF_ENTRY_TYPE, DIALECT_OF_FQN_PREFIX, dialectLookupKey, entitiesWord, entityAndMetricWarnings, entityWord, expressionDocOf, ExpressionForm, expressionFormFor, flavorOf, FormatVersion, googleBlockProfiles, inferMetricEntities, inheritedNoSqlProblems, joinLengthMessage, listed, LoadOptions, loadSemanticModels, ModelDocument, modelDocumentError, modelFileKeysAt, noSqlProblemOf, noSqlReason, parseExecutor, parseFieldBinding, parseFieldExpression, parseSource, plural, readFieldExpression, rejectInvalidGoogleKeyEntries, SemanticModelError, skipBigQueryAggWarning, spannerDatabaseOf, thirdPartyEntryOf, validate03KeyEntries, writtenSource} from './loader';
+import {DeclaredNames, declaredName, fieldCaseErrors, isRegularOssieIdentifier, lowerAscii, qualifierCaseError, QuotedMatch, unquoteOssieIdentifier, upperQuotedSpellings} from './names';
 import {ancestorsOf, declaredConceptFields, declaredFieldNames, EntityFieldNames, InheritanceError, resolveInheritance} from './resolve_inheritance';
 import {columnReferences, columnsForSource, columnsWithoutDialect, entitiesReached, entryQuotedMatch, fieldsReadOn, holdsSubquery, isColumnName, selfReferenceMessage} from './sql_expr_utils';
-import {SqlColumn} from './sql_parser';
+import {ossieColumns, SqlColumn} from './sql_parser';
 import {bigQueryTranslation} from './transpile';
 import {documentValue, yamlErrorMessage} from './yaml_options';
 
@@ -259,6 +259,40 @@ export function pruneUnavailable(
   // relationship connects them.
   const excludedMetrics = new Set(clone.excludedMetrics ?? []);
   delete clone.excludedMetrics;
+  const warnUnread = (name: string, unread: number, total: number) => {
+    if (!unread) return;
+    report.warnings.push(
+        unread === total ?
+            `metric '${name}': kcmd could not read its SQL, so the fields it ` +
+                `reads were not checked` :
+            `metric '${name}': kcmd could not read some of its SQL, so the ` +
+                `fields that SQL reads were not checked`);
+  };
+  for (const entity of clone.entities ?? []) {
+    if (!entity.metrics?.length) continue;
+    const ownFields = declared.get(entity.name)?.names ?? [];
+    entity.metrics = entity.metrics.filter(mt => {
+      const qName = `${entity.name}.${mt.name}`;
+      if (excludedMetrics.has(qName)) {
+        report.droppedMetrics.push({name: qName, reason: 'excluded'});
+        return false;
+      }
+      const {fields, unread, total} = entityMetricFields(
+          mt, ownFields, clone.version, dialect);
+      const hit = [...unavailable].find(
+          key => fields.some(f => key === `${entity.name}.${f}`));
+      if (hit) {
+        report.droppedMetrics.push({
+          name: qName,
+          reason: `field ${hit} is ${unbound.has(hit) ? 'unbound' : 'unavailable'}`,
+          field: hit,
+        });
+        return false;
+      }
+      warnUnread(qName, unread, total);
+      return true;
+    });
+  }
   const keptMetrics: Metric[] = [];
   for (const mt of clone.metrics ?? []) {
     if (excludedMetrics.has(mt.name)) {
@@ -314,14 +348,7 @@ export function pruneUnavailable(
       continue;
     }
     // A text the parser cannot read is skipped, so what it reads is unknown.
-    if (unread) {
-      report.warnings.push(
-          unread === sources.length ?
-              `metric '${mt.name}': kcmd could not read its SQL, so the ` +
-                  `fields it reads were not checked` :
-              `metric '${mt.name}': kcmd could not read some of its SQL, so ` +
-                  `the fields that SQL reads were not checked`);
-    }
+    warnUnread(mt.name, unread, sources.length);
     keptMetrics.push(mt);
   }
   clone.metrics = keptMetrics;
@@ -356,6 +383,41 @@ export function resolvedEntities(model: SemanticModel): Entity[] {
     if (!(err instanceof InheritanceError)) throw err;
     return entities;
   }
+}
+
+// The declared or inherited fields of its entity that an entity-scoped metric
+// reads in the texts a database of `dialect` evaluates (see textsOrSql). Only
+// unqualified names matching `ownFields` count: in `sql`, `source.<column>`
+// and `AGG(source.<measure>)` read source columns or measures rather than
+// fields; in opaque `nonportable_dialects`, per b/591942009 sections 5 and 6,
+// entity-scoped metrics resolve only bare names against the entity's fields,
+// leaving qualified paths as table struct paths.
+function entityMetricFields(
+    mt: Metric, ownFields: DeclaredNames, version: FormatVersion|undefined,
+    dialect: string|null|undefined,
+    onUnread?: (text: {text: string; dialect: string}) => void):
+    {fields: string[]; unread: number; total: number} {
+  const sources = textsOrSql(mt, dialect)
+                      .filter(s => noSqlReason(s.text, s.dialect) === undefined);
+  const fields: string[] = [];
+  let unread = 0;
+  for (const source of sources) {
+    const cols = source.dialect === OSSIE_SQL ?
+        ossieColumns(source.text, true)?.columns :
+        columnReferences(source.text, source.dialect);
+    if (!cols) {
+      unread++;
+      onUnread?.(source);
+      continue;
+    }
+    const quotedMatch = entryQuotedMatch(version, source.dialect);
+    for (const c of cols) {
+      if (c.qualifier !== undefined) continue;
+      const field = declaredName(c.name, c.quotedName, ownFields, quotedMatch);
+      if (field !== undefined && !fields.includes(field)) fields.push(field);
+    }
+  }
+  return {fields, unread, total: sources.length};
 }
 
 // The first unbound "Entity.field", in the order of `unbound`, that any of a
@@ -998,11 +1060,24 @@ export function profileProblems(
     }
   }
   if (Array.isArray(profile.metricsExclude)) {
-    const metrics = new Set((model.metrics ?? []).map(m => m.name));
+    const all = allMetrics(model);
+    const metrics = new Set(all.map(m => m.qualifiedName));
     for (const name of profile.metricsExclude) {
       if (!metrics.has(name)) {
+        // In 0.3.0, match entity-scoped metrics of that name in any ASCII
+        // letter case so the message names their qualified form.
+        const scoped = isOssie03Version(model.version) ?
+            all.filter(
+                   m => m.owner &&
+                       lowerAscii(m.metric.name) === lowerAscii(name))
+                .map(m => `'${m.qualifiedName}'`) :
+            [];
         problems.push(`${at}: metric '${
-            name}' in 'metrics_exclude' is not in the logical model`);
+            name}' in 'metrics_exclude' is not in the logical model${
+            scoped.length ?
+                `; ${article(word)} ${word}-scoped metric is named with its ${
+                    word}, as ${listed(scoped, 'or')}` :
+                ''}`);
       }
     }
   }
@@ -1493,7 +1568,7 @@ function applyBindings(
   }
   if (profile.metricsExclude !== undefined) {
     const names = profile.metricsExclude === '*' ?
-        (out.metrics ?? []).map(m => m.name) :
+        allMetrics(out).map(m => m.qualifiedName) :
         profile.metricsExclude;
     if (names.length) {
       out.excludedMetrics =
@@ -2571,24 +2646,30 @@ export function validateProfileCompleteness(
     }
     if (profile.metricsExclude !== '*') {
       const excludedMetrics = new Set(profile.metricsExclude ?? []);
-      for (const m of baseModel.metrics ?? []) {
-        if (!excludedMetrics.has(m.name) && noTextFor(m, [dialect])) {
-          const advice = dialect === 'BIGQUERY' ?
-              transpileAdvice(
-                  baseModel, document, m, opts.transpileOutcomes) :
-              undefined;
-          // Advice that ends with an error comes last.
-          const choices = advice === undefined ?
-              ['give it one', `add it to 'metrics_exclude'`] :
-              advice.endsWith(`'${importCommand('--transpile', baseModel)}'`) ?
-              ['give it one', advice, `add it to 'metrics_exclude'`] :
-              ['give it one', `add it to 'metrics_exclude'`, advice];
-          missingItems.push(metricLabel(m.name));
-          missingDest.push(
-              `${at}: metric '${m.name}' has no expression for ${dialect} or ` +
-              `ANSI_SQL, and this profile's sources are ${dialect}; ${
-                  choices.slice(0, -1).join(', ')}, or ${choices.at(-1)}`);
+      for (const {metric: m, owner, qualifiedName} of allMetrics(baseModel)) {
+        if (excludedMetrics.has(qualifiedName) || !noTextFor(m, [dialect])) {
+          continue;
         }
+        // On BigQuery, validateDeployments refuses AGG(source.<measure>)
+        // outright, so completeness does not advise adding a BIGQUERY text.
+        if (skipBigQueryAggWarning(m, owner !== undefined, [dialect])) {
+          continue;
+        }
+        const advice = dialect === 'BIGQUERY' ?
+            transpileAdvice(
+                baseModel, document, m, opts.transpileOutcomes) :
+            undefined;
+        // Advice that ends with an error comes last.
+        const choices = advice === undefined ?
+            ['give it one', `add it to 'metrics_exclude'`] :
+            advice.endsWith(`'${importCommand('--transpile', baseModel)}'`) ?
+            ['give it one', advice, `add it to 'metrics_exclude'`] :
+            ['give it one', `add it to 'metrics_exclude'`, advice];
+        missingItems.push(metricLabel(qualifiedName));
+        missingDest.push(
+            `${at}: metric '${qualifiedName}' has no expression for ${dialect} or ` +
+            `ANSI_SQL, and this profile's sources are ${dialect}; ${
+                choices.slice(0, -1).join(', ')}, or ${choices.at(-1)}`);
       }
     }
     opts.onMissingTextChecked?.(missingItems, deferredItems);
@@ -2643,6 +2724,27 @@ export function validateProfileCompleteness(
       `which depends on '${dangling.get(target)}', an excluded field`;
   if (profile.metricsExclude !== '*') {
     const metricExcluded = new Set(profile.metricsExclude ?? []);
+    const unavailableTargets = [...excluded, ...dangling.keys()];
+    for (const e of profiled.entities ?? []) {
+      const ownFields = fieldNamesOf.get(e.name)?.names ?? [];
+      for (const m of e.metrics ?? []) {
+        const qName = `${e.name}.${m.name}`;
+        if (metricExcluded.has(qName)) continue;
+        const {fields} = entityMetricFields(
+            m, ownFields, baseModel.version, dialect, text => {
+              unreadable.add(metricLabel(qName));
+              noteUnread(metricLabel(qName), m, text);
+            });
+        const reached = unavailableTargets.filter(
+            target => fields.some(f => target === `${e.name}.${f}`));
+        if (reached.length) {
+          errors.push(
+              `${at}: metric '${qName}' reaches ${
+                  reached.map(r => `'${r}', ${why(r)}`).join('; ')}; add '${
+                  qName}' to 'metrics_exclude'`);
+        }
+      }
+    }
     // The profile's metrics, each with its entity as this profile's sources
     // infer it.
     for (const m of profiled.metrics ?? []) {

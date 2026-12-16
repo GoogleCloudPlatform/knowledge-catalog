@@ -186,6 +186,9 @@ export interface Entity {
   description?: string;
   aiContext?: AiContext;
   fields: Field[];       // dimensions / attributes
+  // Entity-scoped metrics declared on this entity in 0.3.0. Each metric sets
+  // `entity` to this entity's name. Absent on 0.2.0dev models.
+  metrics?: Metric[];
   customExtensions?: CustomExtension[];
   // Fields this entity does not expose under the binding profile in use:
   // the ones the profile names in `fields_exclude`, and
@@ -415,6 +418,38 @@ export function sameBinding(
       da.every(
           (d, i) => d.dialect === db[i].dialect &&
               d.expression === db[i].expression);
+}
+
+/**
+ * One metric of a semantic model, with the entity that declares it when
+ * entity-scoped and its canonical label (`<entity>.<metric>` or `<metric>`).
+ */
+export interface ModelMetric {
+  metric: Metric;
+  owner?: Entity;
+  qualifiedName: string;
+}
+
+/**
+ * Every metric declared in `model`: each entity's entity-scoped metrics in
+ * document order, followed by the model-level metrics.
+ */
+export function allMetrics(
+    model: Pick<SemanticModel, 'entities'|'metrics'>): ModelMetric[] {
+  const out: ModelMetric[] = [];
+  for (const entity of model.entities ?? []) {
+    for (const metric of entity.metrics ?? []) {
+      out.push({
+        metric,
+        owner: entity,
+        qualifiedName: `${entity.name}.${metric.name}`,
+      });
+    }
+  }
+  for (const metric of model.metrics ?? []) {
+    out.push({metric, qualifiedName: metric.name});
+  }
+  return out;
 }
 
 /**

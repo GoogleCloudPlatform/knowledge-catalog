@@ -1597,6 +1597,9 @@ function validateObjectNames(
     validateName(word, ds.name);
     const dsScope = typeof ds.name === 'string' ? `${word} '${ds.name}'` : word;
     validateRecords('field', asRecords(ds.fields), dsScope);
+    if (isOssie03Version(doc.inputVersion)) {
+      validateRecords('metric', asRecords(ds.metrics), dsScope);
+    }
   }
   validateRecords('relationship', doc.relationships);
   validateRecords('metric', doc.metrics);
@@ -2222,10 +2225,19 @@ function repairDataset(ds: Record<string, any>, doc: ImportDocument): void {
   }
 
   // 2. Cap the dataset's `description` at 2,000 characters and repair each of
-  // its `fields`.
+  // its `fields` (and 0.3.0 dataset-scoped `metrics`).
   truncateDescription(ds, dsLabel, doc);
   for (const f of asRecords(ds.fields)) {
     repairField(f, String(ds.name ?? ''), doc, abstract);
+  }
+  if (isOssie03Version(doc.inputVersion)) {
+    for (const mt of asRecords(ds.metrics)) {
+      const mtLabel = typeof mt.name === 'string' && typeof ds.name === 'string' ?
+          `metric '${ds.name}.${mt.name}'` :
+          'metric';
+      normalizeDatatype(mt, mtLabel, doc);
+      truncateDescription(mt, mtLabel, doc);
+    }
   }
 }
 

@@ -748,7 +748,7 @@
         },
         "expression": {
           "$ref": "#/$defs/Expression",
-          "description": "The entity-scoped metric's value. In sql (OSSIE_SQL_2026), it reads its entity's fields by bare name and its table's columns as source.<column> (unless the entity declares or inherits a field named source, in any letter case), and may call AGG only as AGG(source.measure), which graph deployments refuse because no kcmd source is a measure relation. In nonportable_dialects, source.<column> is not reserved and an entity-named qualifier gets a warning. The schema does not check expression text."
+          "description": "The entity-scoped metric's value. In sql (OSSIE_SQL_2026), it reads its entity's fields by bare name and its table's columns as source.<column> (unless the entity declares or inherits a field named source, in any letter case), and may call AGG only as AGG(source.measure), which graph deployments refuse because no kcmd source is a measure relation. In nonportable_dialects, source.<column> is not reserved and dialect entries are opaque to Ossie. The schema does not check expression text."
         },
         "datatype": {
           "$ref": "#/$defs/DataType"

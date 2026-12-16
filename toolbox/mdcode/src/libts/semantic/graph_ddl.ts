@@ -97,6 +97,8 @@ export interface MetricPlacementInput {
   // Set for vanilla 0.3.0 models, where key and join entries accept Ossie
   // double-quoted upper-case identifiers.
   vanilla?: boolean;
+  // Entity-scoped metrics declared on entities of the model (0.3.0).
+  entityMetrics?: ReadonlyArray<{metric: Metric; owner: Entity}>;
 }
 
 // The properties an engine's measure placement adds to one node table after
@@ -306,6 +308,8 @@ export function generateGraphDdl(
             'through' in sql ? [...through, ...sql.through] : through, entity,
             engine)
       };
+  const entityMetrics = entities.flatMap(
+      owner => (owner.metrics ?? []).map(metric => ({metric, owner})));
   const measurePropertiesByEntity = engine.placeMetrics(
       metrics, {
         entityByName,
@@ -327,6 +331,7 @@ export function generateGraphDdl(
         quotedMatch,
         ossie03,
         vanilla,
+        entityMetrics,
       },
       warnings);
 
