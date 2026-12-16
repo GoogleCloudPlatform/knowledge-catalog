@@ -35,7 +35,7 @@ import {article, cloudSqlTableOf, COMMA_ADVICE, databaseOf, DEFAULT_DIALECT, DIA
 import {DeclaredNames, declaredName, fieldCaseErrors, isRegularOssieIdentifier, lowerAscii, qualifierCaseError, QuotedMatch, unquoteOssieIdentifier, upperQuotedSpellings} from './names';
 import {ancestorsOf, declaredConceptFields, declaredFieldNames, EntityFieldNames, InheritanceError, resolveInheritance} from './resolve_inheritance';
 import {columnReferences, columnsForSource, columnsWithoutDialect, entitiesReached, entryQuotedMatch, fieldsReadOn, holdsSubquery, isColumnName, selfReferenceMessage} from './sql_expr_utils';
-import {ossieColumns, SqlColumn} from './sql_parser';
+import {entityMetricsIndex, ossieAggMetricRefs, ossieColumns, ossieMetricEntities, SqlColumn} from './sql_parser';
 import {bigQueryTranslation, spannerTranslation} from './transpile';
 import {documentValue, yamlErrorMessage} from './yaml_options';
 
@@ -269,26 +269,31 @@ export function pruneUnavailable(
             `metric '${name}': kcmd could not read some of its SQL, so the ` +
                 `fields that SQL reads were not checked`);
   };
+  const ossie03 = isOssie03Version(clone.version);
+  // Build before pruning filters entity.metrics so dropped entity-scoped
+  // metrics still resolve in model-level AGG(E.m) calls.
+  const entityMetrics = ossie03 ? entityMetricsIndex(clone.entities) : undefined;
+  const droppedEntityMetrics = new Map<string, {reason: string; field?: string}>();
+  const dropEntityMetric = (qName: string, entry: {reason: string; field?: string}) => {
+    droppedEntityMetrics.set(qName, entry);
+    report.droppedMetrics.push({name: qName, ...entry});
+    return false;
+  };
   for (const entity of clone.entities ?? []) {
     if (!entity.metrics?.length) continue;
     const ownFields = declared.get(entity.name)?.names ?? [];
     entity.metrics = entity.metrics.filter(mt => {
       const qName = `${entity.name}.${mt.name}`;
-      if (excludedMetrics.has(qName)) {
-        report.droppedMetrics.push({name: qName, reason: 'excluded'});
-        return false;
-      }
+      if (excludedMetrics.has(qName)) return dropEntityMetric(qName, {reason: 'excluded'});
       const {fields, unread, total} = entityMetricFields(
           mt, ownFields, clone.version, dialect);
       const hit = [...unavailable].find(
           key => fields.some(f => key === `${entity.name}.${f}`));
       if (hit) {
-        report.droppedMetrics.push({
-          name: qName,
+        return dropEntityMetric(qName, {
           reason: `field ${hit} is ${unbound.has(hit) ? 'unbound' : 'unavailable'}`,
           field: hit,
         });
-        return false;
       }
       warnUnread(qName, unread, total);
       return true;
@@ -300,16 +305,19 @@ export function pruneUnavailable(
       report.droppedMetrics.push({name: mt.name, reason: 'excluded'});
       continue;
     }
-    const entryColumns:
-        Array<{columns: readonly SqlColumn[]; quotedMatch: QuotedMatch}> = [];
+    const entryColumns: Array<{
+      columns: readonly SqlColumn[];
+      quotedMatch: QuotedMatch;
+      reached?: string[];
+    }> = [];
     // A text with no SQL has nothing to read.
     const sources = textsOrSql(mt, dialect)
                         .filter(s => noSqlReason(s.text, s.dialect) === undefined);
-    const ossie03 = isOssie03Version(clone.version);
     let unread = 0;
     for (const {text, dialect: textDialect} of sources) {
-      const read = ossie03 && textDialect === OSSIE_SQL ?
-          ossieColumns(text)?.columns :
+      const isOssieSql = ossie03 && textDialect === OSSIE_SQL;
+      const read = isOssieSql ?
+          ossieColumns(text, true)?.columns :
           columnReferences(text, textDialect);
       if (read) {
         const matchDialect = textDialect === OSSIE_SQL ?
@@ -318,10 +326,28 @@ export function pruneUnavailable(
         entryColumns.push({
           columns: read,
           quotedMatch: entryQuotedMatch(clone.version, matchDialect),
+          ...(isOssieSql ? {reached: ossieMetricEntities(text, entityMetrics!)} : {}),
         });
       } else {
         unread++;
       }
+    }
+    const aggRefs = ossie03 && mt.sql &&
+            noSqlReason(mt.sql, OSSIE_SQL) === undefined ?
+        ossieAggMetricRefs(mt.sql, entityMetrics!) :
+        [];
+    const droppedAgg =
+        aggRefs.find(r => droppedEntityMetrics.has(r.qualifiedName));
+    if (droppedAgg) {
+      const dropped = droppedEntityMetrics.get(droppedAgg.qualifiedName)!;
+      report.droppedMetrics.push({
+        name: mt.name,
+        reason: dropped.reason === 'excluded' ?
+            `metric ${droppedAgg.qualifiedName} is excluded` :
+            `metric ${droppedAgg.qualifiedName} is unavailable: ${dropped.reason}`,
+        ...(dropped.field !== undefined ? {field: dropped.field} : {}),
+      });
+      continue;
     }
     // An unqualified name reads a field of the metric's entity.
     const hit = firstUnboundReferenced(
@@ -342,8 +368,9 @@ export function pruneUnavailable(
       continue;
     }
     const refs: string[] = [];
-    for (const {columns, quotedMatch} of entryColumns) {
-      for (const e of entitiesReached(columns, allEntityNames, quotedMatch)) {
+    for (const entry of entryColumns) {
+      for (const e of entry.reached ??
+           entitiesReached(entry.columns, allEntityNames, entry.quotedMatch)) {
         if (!refs.includes(e)) refs.push(e);
       }
     }
@@ -2920,11 +2947,15 @@ export function validateProfileCompleteness(
   if (profile.metricsExclude !== '*') {
     const metricExcluded = new Set(profile.metricsExclude ?? []);
     const unavailableTargets = [...excluded, ...dangling.keys()];
+    const unavailableEntityMetrics = new Map<string, string>();
     for (const e of profiled.entities ?? []) {
       const ownFields = fieldNamesOf.get(e.name)?.names ?? [];
       for (const m of e.metrics ?? []) {
         const qName = `${e.name}.${m.name}`;
-        if (metricExcluded.has(qName)) continue;
+        if (metricExcluded.has(qName)) {
+          unavailableEntityMetrics.set(qName, 'which this profile excludes');
+          continue;
+        }
         const {fields} = entityMetricFields(
             m, ownFields, baseModel.version, dialect, text => {
               unreadable.add(metricLabel(qName));
@@ -2937,9 +2968,17 @@ export function validateProfileCompleteness(
               `${at}: metric '${qName}' reaches ${
                   reached.map(r => `'${r}', ${why(r)}`).join('; ')}; add '${
                   qName}' to 'metrics_exclude'`);
+          unavailableEntityMetrics.set(
+              qName,
+              reached.length === 1 ?
+                  `which reaches excluded field '${reached[0]}'` :
+                  `which reaches unavailable fields ${
+                      reached.map(r => `'${r}'`).join(', ')}`);
         }
       }
     }
+    const entityMetrics =
+        is03 ? entityMetricsIndex(profiled.entities) : undefined;
     // The profile's metrics, each with its entity as this profile's sources
     // infer it.
     for (const m of profiled.metrics ?? []) {
@@ -2955,7 +2994,7 @@ export function validateProfileCompleteness(
         // A text with no SQL has nothing to read.
         if (noSqlReason(text.text, text.dialect) !== undefined) continue;
         const columns = is03 && text.dialect === OSSIE_SQL ?
-            ossieColumns(text.text)?.columns :
+            ossieColumns(text.text, true)?.columns :
             columnReferences(text.text, text.dialect);
         if (columns) {
           const matchDialect = text.dialect === OSSIE_SQL ?
@@ -2986,10 +3025,20 @@ export function validateProfileCompleteness(
                                             quotedMatch)
                                             .includes(tf));
       });
-      if (reached.length) {
+      const unavailableAggs = is03 && m.sql &&
+              noSqlReason(m.sql, OSSIE_SQL) === undefined ?
+          [...new Set(ossieAggMetricRefs(m.sql, entityMetrics!)
+                          .map(r => r.qualifiedName)
+                          .filter(q => unavailableEntityMetrics.has(q)))] :
+          [];
+      const parts = [
+        ...reached.map(r => `'${r}', ${why(r)}`),
+        ...unavailableAggs.map(
+            q => `'${q}' via AGG, ${unavailableEntityMetrics.get(q)!}`),
+      ];
+      if (parts.length) {
         errors.push(
-            `${at}: metric '${m.name}' reaches ${
-                reached.map(r => `'${r}', ${why(r)}`).join('; ')}; add '${
+            `${at}: metric '${m.name}' reaches ${parts.join('; ')}; add '${
                 m.name}' to 'metrics_exclude'`);
       }
     }
