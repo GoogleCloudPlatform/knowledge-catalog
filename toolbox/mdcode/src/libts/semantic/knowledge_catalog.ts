@@ -50,7 +50,7 @@ import {AiContext, CustomExtension, DataType, DeploymentSpec, Entity, Field, isO
 import {actionEntries} from './kc_actions';
 import {constraintEntries} from './kc_constraints';
 import {Namer, ownedEntryIdPrefixes, semanticLinkId} from './kc_ids';
-import {entityWord, writtenVersion} from './loader';
+import {entityWord, SemanticModelError, writtenVersion} from './loader';
 import {nonEmpty} from './osi_converter';
 import {declaredFieldNames, EntityFieldNames} from './resolve_inheritance';
 import {DEFAULT_PROFILE, statesKey} from './resolve_profiles';
@@ -95,6 +95,13 @@ export interface KcResources {
  */
 export function generateCatalogResources(
     model: SemanticModel, opts: KcGenerateOptions): KcResources {
+  for (const p of namedProfiles(model)) {
+    if (p.entitiesExclude?.length) {
+      throw new SemanticModelError(
+          `profile '${p.name}': 'entities_exclude' is not yet supported for ` +
+          `Knowledge Catalog push`);
+    }
+  }
   const warnings: string[] = [];
   const entities = model.entities ?? [];
   const metrics = model.metrics ?? [];

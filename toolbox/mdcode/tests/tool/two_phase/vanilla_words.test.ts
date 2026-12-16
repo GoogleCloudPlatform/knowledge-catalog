@@ -68,7 +68,7 @@ const PROD = (name: string) =>
 // block. By default the model holds customer and purchase, joined by
 // placed_by.
 type Model = {datasets?: object[]; relationships?: object[]; metrics?: object[];
-              google?: {profiles?: Array<{name: string}>; [key: string]: unknown}};
+              google?: {profiles?: Array<{name: string; [key: string]: unknown}>; [key: string]: unknown}};
 // The files of `m` as a vanilla model, or as a Google-flavor model, which
 // holds each GOOGLE block's data on the block's object and each profile in a
 // profile file.
@@ -436,6 +436,48 @@ const CASES: Case[] = [
       "entity 'customer' primary_key states 2 columns where the model file states 1",
       "entity 'customer' states 1 unique key where the model file states 2",
       "entity 'customer' unique_keys entry 1 states 2 columns where the model file states 1",
+    ],
+    commands: ['push'],
+    differs: [PROFILE_FILE],
+  },
+  {
+    name: 'a profile with entities_exclude errors',
+    model: {
+      datasets: [CUSTOMER, PURCHASE, dataset('shipment', ['s_id', 'fee'])],
+      relationships: [
+        PLACED_BY,
+        {name: 'customer_to_shipment', from: 'customer', to: 'shipment', from_columns: ['c_id'], to_columns: ['s_id']},
+      ],
+      metrics: [
+        metric('customer_count', 'COUNT(*)', 'customer'),
+        metric('net', 'SUM(purchase.amount) + SUM(customer.c_id)', 'purchase'),
+        metric('multi_net', 'SUM(customer.c_id) + SUM(shipment.fee)', 'purchase'),
+      ],
+      google: {profiles: [
+        {
+          ...profile('bad_refs', {...PROD('purchase'), fields: PURCHASE.fields}),
+          entities_exclude: ['customer', 'shipment', 'ghost'],
+          relationships: [
+            {name: 'placed_by', from_columns: ['p_customer'], to_columns: ['c_id']},
+            {name: 'customer_to_shipment', from_columns: ['c_id'], to_columns: ['s_id']},
+          ],
+        },
+        {
+          ...profile('empty_floor'),
+          entities_exclude: ['customer', 'purchase', 'shipment'],
+          relationships: [],
+          metrics_exclude: '*',
+        },
+      ]},
+    },
+    fired: [
+      "entity 'ghost' in 'entities_exclude' is not in the logical model",
+      "relationship 'placed_by' references excluded entity 'customer'; remove it from 'relationships'",
+      "relationship 'customer_to_shipment' references excluded entities 'customer', 'shipment'; remove it from 'relationships'",
+      "metric 'customer_count' belongs to excluded entity 'customer'; add 'customer_count' to 'metrics_exclude'",
+      "metric 'net' references excluded entity 'customer'; add 'net' to 'metrics_exclude'",
+      "metric 'multi_net' references excluded entities 'customer', 'shipment'; add 'multi_net' to 'metrics_exclude'",
+      'excludes every concrete leaf entity; at least one concrete leaf entity must remain bound',
     ],
     commands: ['push'],
     differs: [PROFILE_FILE],

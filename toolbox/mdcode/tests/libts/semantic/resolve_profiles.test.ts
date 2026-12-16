@@ -8,17 +8,19 @@ import {beforeAll, describe, expect, spyOn, test} from 'bun:test';
 import * as yaml from 'yaml';
 
 import {Field, isFieldBound, ProfileEntityBinding, ProfileSpec, SemanticModel} from '../../../src/libts/semantic/ir';
+import {generateCatalogResources} from '../../../src/libts/semantic/knowledge_catalog';
 import * as loader from '../../../src/libts/semantic/loader';
 import {fromDocument, loadModels, loadSemanticModels, SemanticModelError} from '../../../src/libts/semantic/loader';
 import {serializeModel} from '../../../src/libts/semantic/osi_converter';
+import {catalogForm} from '../../../src/libts/semantic/pull_update';
 import * as inheritance from '../../../src/libts/semantic/resolve_inheritance';
 import {resolveInheritance} from '../../../src/libts/semantic/resolve_inheritance';
-import {applyProfile, applyProfileFile, CompletenessOptions, loadProfileFile, profileForDocument, pruneUnavailable, sourcesDialect, validateProfileCompleteness, validateProfileConsistency} from '../../../src/libts/semantic/resolve_profiles';
+import {applyProfile, applyProfileFile, CompletenessOptions, loadProfileFile, profileForDocument, profileProblems, profileSpecOf, pruneUnavailable, sourcesDialect, validateProfileCompleteness, validateProfileConsistency} from '../../../src/libts/semantic/resolve_profiles';
 import * as sqlUtils from '../../../src/libts/semantic/sql_expr_utils';
 import {loadSqlEngine} from '../../../src/libts/semantic/sql_parser';
-import {validatePushRequirements} from '../../../src/libts/semantic/validate';
+import {bindingJoinKeyWarnings, validatePushRequirements} from '../../../src/libts/semantic/validate';
 import {YAML_OPTIONS} from '../../../src/libts/semantic/yaml_options';
-import {pinOssie03} from '../ossie03';
+import {pinOssie03, withOssie03} from '../ossie03';
 
 pinOssie03('0');
 
@@ -1031,7 +1033,7 @@ actions:
   test.each([
     ['the profile', 'name: prod\nmetric_exclude: "*"\n', 'metric_exclude', 'metrics_exclude',
      "profile 'prod': unknown key 'metric_exclude'; it takes 'name', 'entities', " +
-     "'relationships', 'metrics_exclude' and 'actions'"],
+     "'entities_exclude', 'relationships', 'metrics_exclude' and 'actions'"],
     ['an entity', 'name: prod\nentities:\n  - {name: orders, sourc: x}\n', 'sourc', 'source',
      "profile 'prod': entity 'orders': unknown key 'sourc'; it takes 'name', 'source', " +
      "'primary_key', 'unique_keys', 'fields' and 'fields_exclude'"],
@@ -5575,5 +5577,1107 @@ semantic_model:
             '[sales.yaml] metric \'total\': expression could not be parsed; entity ' +
             'inference was skipped (set \'entity\' on the metric, or ' +
             'backtick-quote a reserved qualifier, such as `Date`.amount)');
+  });
+});
+
+describe('entities_exclude parsing and validation', () => {
+  const BQ_TABLE = (t: string) =>
+      `bigquery.googleapis.com/projects/p/datasets/bq/tables/${t}`;
+  const SP_DB = 'spanner.googleapis.com/projects/p/instances/i/databases/ops';
+  const SP_TABLE = (t: string) => `${SP_DB}/tables/${t}`;
+  const SPANNER_OPTS: CompletenessOptions = {
+    sourceDialects: new Map([[SP_DB, 'SPANNER']]),
+  };
+
+  function salesModel(): SemanticModel {
+    return fromDocument({
+      version: '0.2.0.dev0/google',
+      semantic_model: [{
+        name: 'sales',
+        entities: [
+          {
+            name: 'orders',
+            source: BQ_TABLE('orders'),
+            primary_key: ['order_id'],
+            unique_keys: [['order_code']],
+            fields: [
+              {name: 'order_id', expression: 'order_id'},
+              {name: 'order_code', expression: 'order_code'},
+              {name: 'amount', expression: 'amount'},
+            ],
+          },
+          {
+            name: 'fulfillments',
+            source: BQ_TABLE('fulfillments'),
+            primary_key: ['fulfillment_id'],
+            unique_keys: [['tracking_no']],
+            fields: [
+              {name: 'fulfillment_id', expression: 'fulfillment_id'},
+              {name: 'order_id', expression: 'order_id'},
+              {
+                name: 'ship_cost',
+                expression: {dialects: [{dialect: 'BIGQUERY', expression: 'ship_cost'}]},
+              },
+              {name: 'unbound_note'},
+            ],
+          },
+          {
+            name: 'base_record',
+            abstract: true,
+            fields: [{name: 'created_at'}],
+          },
+        ],
+        relationships: [{
+          name: 'fulfillments_to_orders',
+          from: 'fulfillments',
+          to: 'orders',
+          from_columns: ['order_id'],
+          to_columns: ['order_id'],
+        }],
+        metrics: [
+          {name: 'total_amount', expression: 'SUM(orders.amount)'},
+          {name: 'fulfillment_count', entity: 'fulfillments', expression: 'COUNT(*)'},
+          {name: 'total_ship_cost', expression: 'SUM(fulfillments.ship_cost)'},
+          {name: 'net_revenue', expression: 'SUM(orders.amount) - SUM(fulfillments.ship_cost)'},
+        ],
+      }],
+    }, {bindingOptional: true}).models[0];
+  }
+
+  function spannerOrdersBinding(): ProfileEntityBinding {
+    return {
+      name: 'orders',
+      source: SP_TABLE('Orders'),
+      primaryKey: ['OrderId'],
+      uniqueKeys: [['OrderCode']],
+      fields: [
+        {name: 'order_id', expression: 'OrderId'},
+        {name: 'order_code', expression: 'OrderCode'},
+        {name: 'amount', expression: 'Amount'},
+      ],
+    };
+  }
+
+  test('loadProfileFile parses valid entities_exclude lists and rejects invalid forms', () => {
+    expect(loadProfileFile('name: ops\nentities_exclude: [fulfillments]\n', 'ops').entitiesExclude)
+        .toEqual(['fulfillments']);
+    expect(loadProfileFile('name: ops\nentities_exclude: []\n', 'ops').entitiesExclude)
+        .toEqual([]);
+    expect(loadProfileFile('name: ops\n', 'ops').entitiesExclude).toBeUndefined();
+
+    for (const [text, expected] of [
+      ['name: ops\ndatasets_exclude: [fulfillments]\n',
+       "profile 'ops' lists exclusions under 'datasets_exclude'; a profile lists them under 'entities_exclude'"],
+      ['name: ops\nentities_exclude: "*"\n',
+       "profile 'ops': 'entities_exclude' does not support \"*\"; list the entity names explicitly"],
+      ['name: ops\nentities_exclude: ["*"]\n',
+       "profile 'ops': 'entities_exclude' does not support \"*\"; list the entity names explicitly"],
+      ['name: ops\nentities_exclude: [fulfillments, fulfillments]\n',
+       "profile 'ops' 'entities_exclude' lists 'fulfillments' twice"],
+      ['name: ops\nentities:\n  - {name: fulfillments}\nentities_exclude: [fulfillments]\n',
+       "profile 'ops': entity 'fulfillments' is in both 'entities' and 'entities_exclude'"],
+      ['name: ops\nentities_exclude: 42\n', "profile 'ops' 'entities_exclude' must be a list"],
+      ['name: ops\nentities_exclude: [42]\n', "profile 'ops' 'entities_exclude' must be a list of names"],
+    ] as const) {
+      expect(() => loadProfileFile(text, 'ops')).toThrow(expected);
+    }
+
+    // Vanilla GOOGLE-block profiles use 'dataset' wording for '*' and overlap errors.
+    for (const [doc, expected] of [
+      [{name: 'ops', datasets_exclude: ['fulfillments']},
+       "profile 'ops' lists exclusions under 'datasets_exclude'; a profile lists them under 'entities_exclude'"],
+      [{name: 'ops', entities_exclude: '*'},
+       "profile 'ops': 'entities_exclude' does not support \"*\"; list the dataset names explicitly"],
+      [{name: 'ops', entities_exclude: ['*']},
+       "profile 'ops': 'entities_exclude' does not support \"*\"; list the dataset names explicitly"],
+      [{name: 'ops', entities: [{name: 'fulfillments'}], entities_exclude: ['fulfillments']},
+       "profile 'ops': dataset 'fulfillments' is in both 'entities' and 'entities_exclude'"],
+    ] as const) {
+      expect(() => profileSpecOf(doc, 'ops', {version: '0.2.0.dev0'})).toThrow(expected);
+    }
+  });
+
+  test('valid partial named profile with entities_exclude passes completeness and consistency', () => {
+    const model = salesModel();
+    const spec: ProfileSpec = {
+      name: 'ops',
+      entities: [spannerOrdersBinding()],
+      entitiesExclude: ['fulfillments'],
+      relationships: [],
+      metricsExclude: ['fulfillment_count', 'total_ship_cost', 'net_revenue'],
+    };
+    expect(validateProfileCompleteness(model, spec, [], SPANNER_OPTS)).toEqual([]);
+    expect(validateProfileConsistency(model, [spec])).toEqual([]);
+
+    const wildcardMetrics: ProfileSpec = {...spec, metricsExclude: '*'};
+    expect(validateProfileCompleteness(model, wildcardMetrics, [], SPANNER_OPTS)).toEqual([]);
+  });
+
+  test('rejects unknown, abstract, duplicate, wildcard, and overlapping entities_exclude entries', () => {
+    const model = salesModel();
+    const spec: ProfileSpec = {
+      name: 'ops',
+      entities: [spannerOrdersBinding()],
+      entitiesExclude: ['orders', 'fulfillments', 'ghost', 'ghost', 'base_record', '*'],
+      relationships: [],
+    };
+    const errors = validateProfileCompleteness(model, spec, [], SPANNER_OPTS);
+    expect(errors).toContain(
+        "profile 'ops': 'entities_exclude' does not support \"*\"; list the entity names explicitly");
+    expect(errors).toContain("profile 'ops' 'entities_exclude' lists 'ghost' twice");
+    expect(errors).toContain("profile 'ops': entity 'orders' is in both 'entities' and 'entities_exclude'");
+    expect(errors).toContain("profile 'ops': entity 'ghost' in 'entities_exclude' is not in the logical model");
+    expect(errors).toContain(
+        "profile 'ops': entity 'base_record' in 'entities_exclude' is abstract, so a profile cannot exclude it");
+    // '*' is reported as an unsupported wildcard, not also as an unknown entity.
+    expect(errors.filter(e => e.includes("entity '*'"))).toEqual([]);
+    // Duplicates are reported once as unknown, not twice.
+    expect(errors.filter(e => e.includes("'ghost' in 'entities_exclude'"))).toHaveLength(1);
+    // 'orders' is still in entities, so it is treated as bound: no spurious
+    // floor error or cascading excluded-entity metric error on orders, while
+    // genuinely excluded 'fulfillments' still reports its metric.
+    expect(errors.filter(e => e.includes('excludes every concrete leaf'))).toEqual([]);
+    expect(errors.filter(e => e.includes('total_amount'))).toEqual([]);
+    expect(errors).toContain(
+        "profile 'ops': metric 'fulfillment_count' belongs to excluded entity 'fulfillments'; add 'fulfillment_count' to 'metrics_exclude'");
+  });
+
+  test('enforces the partition rule and the queryability floor across flat and inherited models', () => {
+    const model = salesModel();
+    // Neither bound nor excluded: partition rule rejects fulfillments.
+    const missing: ProfileSpec = {
+      name: 'ops',
+      entities: [spannerOrdersBinding()],
+      relationships: [],
+      metricsExclude: '*',
+    };
+    expect(validateProfileCompleteness(model, missing)).toContain(
+        "profile 'ops': entity 'fulfillments' has no source in this profile");
+
+    // All concrete leaves excluded: queryability floor rejects.
+    const allExcluded: ProfileSpec = {
+      name: 'ops',
+      entities: [],
+      entitiesExclude: ['orders', 'fulfillments'],
+      relationships: [],
+      metricsExclude: '*',
+    };
+    expect(validateProfileCompleteness(model, allExcluded)).toEqual([
+      "profile 'ops' excludes every concrete leaf entity; at least one concrete leaf entity must remain bound",
+    ]);
+
+    // Inheritance: binding only concrete parent Account while excluding sole leaf VipAccount
+    // violates the queryability floor; excluding Account while binding VipAccount passes.
+    const hierarchy = fromDocument({
+      version: '0.2.0.dev0/google',
+      semantic_model: [{
+        name: 'crm',
+        entities: [
+          {
+            name: 'Account',
+            source: BQ_TABLE('accounts'),
+            primary_key: ['id'],
+            fields: [
+              {name: 'id', expression: 'id'},
+              {name: 'label', expression: 'label'},
+            ],
+          },
+          {
+            name: 'VipAccount',
+            extends: ['Account'],
+            source: BQ_TABLE('vip_accounts'),
+            primary_key: ['id'],
+            fields: [{name: 'tier', expression: 'tier'}],
+          },
+        ],
+      }],
+    }).models[0];
+
+    const leafExcluded: ProfileSpec = {
+      name: 'ops',
+      entities: [{
+        name: 'Account',
+        source: SP_TABLE('Accounts'),
+        primaryKey: ['Id'],
+        fields: [
+          {name: 'id', expression: 'Id'},
+          {name: 'label', expression: 'Label'},
+        ],
+      }],
+      entitiesExclude: ['VipAccount'],
+      relationships: [],
+    };
+    expect(validateProfileCompleteness(hierarchy, leafExcluded, [], SPANNER_OPTS)).toEqual([
+      "profile 'ops' excludes every concrete leaf entity; at least one concrete leaf entity must remain bound",
+    ]);
+
+    const parentExcluded: ProfileSpec = {
+      name: 'ops',
+      entities: [{
+        name: 'VipAccount',
+        source: SP_TABLE('VipAccounts'),
+        primaryKey: ['Id'],
+        fields: [
+          {name: 'id', expression: 'Id'},
+          {name: 'label', expression: 'Label'},
+          {name: 'tier', expression: 'Tier'},
+        ],
+      }],
+      entitiesExclude: ['Account'],
+      relationships: [],
+    };
+    expect(validateProfileCompleteness(hierarchy, parentExcluded, [], SPANNER_OPTS)).toEqual([]);
+
+    // All-abstract and zero-concrete-leaf models violate the queryability floor.
+    const abstractOnly = fromDocument({
+      version: '0.2.0.dev0/google',
+      semantic_model: [{
+        name: 'abstract_only',
+        entities: [{name: 'Base', abstract: true, fields: [{name: 'id'}]}],
+      }],
+    }).models[0];
+    expect(validateProfileCompleteness(
+               abstractOnly,
+               {name: 'ops', entities: [], entitiesExclude: [], relationships: []}))
+        .toEqual(["profile 'ops' must bind at least one concrete leaf entity with a 'source'"]);
+
+    const parentWithAbstractChild = fromDocument({
+      version: '0.2.0.dev0/google',
+      semantic_model: [{
+        name: 'zero_leaf',
+        entities: [
+          {
+            name: 'Base',
+            source: BQ_TABLE('base'),
+            primary_key: ['id'],
+            fields: [{name: 'id', expression: 'id'}],
+          },
+          {name: 'AbstractChild', abstract: true, extends: ['Base'], fields: [{name: 'tag'}]},
+        ],
+      }],
+    }).models[0];
+    expect(validateProfileCompleteness(
+               parentWithAbstractChild, {
+                 name: 'ops',
+                 entities: [{
+                   name: 'Base',
+                   source: SP_TABLE('Base'),
+                   primaryKey: ['Id'],
+                   fields: [{name: 'id', expression: 'Id'}],
+                 }],
+                 relationships: [],
+               }, [], SPANNER_OPTS))
+        .toEqual(["profile 'ops' must bind at least one concrete leaf entity with a 'source'"]);
+
+    // A cyclic hierarchy has no leaves only because inheritance is broken; do
+    // not emit a redundant queryability-floor error alongside the cycle.
+    const cyclic = fromDocument({
+      version: '0.2.0.dev0/google',
+      semantic_model: [{
+        name: 'cyclic',
+        entities: [
+          {name: 'A', extends: ['B'], source: BQ_TABLE('a'), primary_key: ['id'], fields: [{name: 'id', expression: 'id'}]},
+          {name: 'B', extends: ['A'], source: BQ_TABLE('b'), primary_key: ['id'], fields: [{name: 'id', expression: 'id'}]},
+        ],
+      }],
+    }).models[0];
+    expect(validateProfileCompleteness(
+               cyclic, {
+                 name: 'ops',
+                 entities: [
+                   {name: 'A', source: SP_TABLE('A'), primaryKey: ['Id'], fields: [{name: 'id', expression: 'Id'}]},
+                   {name: 'B', source: SP_TABLE('B'), primaryKey: ['Id'], fields: [{name: 'id', expression: 'Id'}]},
+                 ],
+                 relationships: [],
+               }, [], SPANNER_OPTS))
+        .toEqual([]);
+  });
+
+  test('rejects relationships listed when touching an excluded entity and still requires bound relationships', () => {
+    const model = fromDocument({
+      version: '0.2.0.dev0/google',
+      semantic_model: [{
+        name: 'sales',
+        entities: [
+          {
+            name: 'orders',
+            source: BQ_TABLE('orders'),
+            primary_key: ['order_id'],
+            fields: [
+              {name: 'order_id', expression: 'order_id'},
+              {name: 'customer_id', expression: 'customer_id'},
+            ],
+          },
+          {
+            name: 'customers',
+            source: BQ_TABLE('customers'),
+            primary_key: ['customer_id'],
+            fields: [{name: 'customer_id', expression: 'customer_id'}],
+          },
+          {
+            name: 'fulfillments',
+            source: BQ_TABLE('fulfillments'),
+            primary_key: ['fulfillment_id'],
+            fields: [{name: 'fulfillment_id', expression: 'fulfillment_id'}],
+          },
+          {
+            name: 'shipments',
+            source: BQ_TABLE('shipments'),
+            primary_key: ['shipment_id'],
+            fields: [{name: 'shipment_id', expression: 'shipment_id'}],
+          },
+        ],
+        relationships: [
+          {
+            name: 'orders_to_customers',
+            from: 'orders',
+            to: 'customers',
+            from_columns: ['customer_id'],
+            to_columns: ['customer_id'],
+          },
+          {
+            name: 'fulfillments_to_orders',
+            from: 'fulfillments',
+            to: 'orders',
+            from_columns: ['order_id'],
+            to_columns: ['order_id'],
+          },
+          {
+            name: 'orders_to_fulfillments',
+            from: 'orders',
+            to: 'fulfillments',
+            from_columns: ['order_id'],
+            to_columns: ['fulfillment_id'],
+          },
+          {
+            name: 'fulfillments_to_shipments',
+            from: 'fulfillments',
+            to: 'shipments',
+            from_columns: ['fulfillment_id'],
+            to_columns: ['shipment_id'],
+          },
+          {
+            name: 'fulfillments_self',
+            from: 'fulfillments',
+            to: 'fulfillments',
+            from_columns: ['fulfillment_id'],
+            to_columns: ['fulfillment_id'],
+          },
+          {
+            name: 'orders_fulfillments_assoc',
+            from: 'orders',
+            to: 'fulfillments',
+            from_columns: ['order_id'],
+            to_columns: ['fulfillment_id'],
+          },
+        ],
+      }],
+    }).models[0];
+    model.relationships!.find(r => r.name === 'orders_fulfillments_assoc')!.association = {
+      dataSource: 'p.bq.orders_fulfillments',
+      keys: [],
+      sourceColumns: ['order_id'],
+      destinationColumns: ['fulfillment_id'],
+    };
+
+    const spec: ProfileSpec = {
+      name: 'ops',
+      entities: [
+        {
+          name: 'orders',
+          source: SP_TABLE('Orders'),
+          primaryKey: ['OrderId'],
+          fields: [
+            {name: 'order_id', expression: 'OrderId'},
+            {name: 'customer_id', expression: 'CustomerId'},
+          ],
+        },
+        {
+          name: 'customers',
+          source: SP_TABLE('Customers'),
+          primaryKey: ['CustomerId'],
+          fields: [{name: 'customer_id', expression: 'CustomerId'}],
+        },
+      ],
+      entitiesExclude: ['fulfillments', 'shipments'],
+      relationships: [
+        // Non-key toColumns on both sides proves consistency skips source and destination exclusions.
+        {name: 'fulfillments_to_orders', fromColumns: ['OrderId'], toColumns: ['wrong_col']},
+        {name: 'orders_to_fulfillments', fromColumns: ['OrderId'], toColumns: ['wrong_col']},
+        {name: 'fulfillments_to_shipments', fromColumns: ['FId'], toColumns: ['SId']},
+        {name: 'fulfillments_self', fromColumns: ['FId'], toColumns: ['FId']},
+        {name: 'orders_fulfillments_assoc', fromColumns: ['OrderId'], toColumns: ['FId']},
+      ],
+    };
+    const directProblems = profileProblems(model, spec);
+    expect(directProblems).toEqual([
+      "profile 'ops': relationship 'fulfillments_to_orders' references excluded entity 'fulfillments'; remove it from 'relationships'",
+      "profile 'ops': relationship 'orders_to_fulfillments' references excluded entity 'fulfillments'; remove it from 'relationships'",
+      "profile 'ops': relationship 'fulfillments_to_shipments' references excluded entities 'fulfillments', 'shipments'; remove it from 'relationships'",
+      "profile 'ops': relationship 'fulfillments_self' references excluded entity 'fulfillments'; remove it from 'relationships'",
+      "profile 'ops': relationship 'orders_fulfillments_assoc' references excluded entity 'fulfillments'; remove it from 'relationships'",
+    ]);
+    const errors = validateProfileCompleteness(model, spec);
+    for (const p of directProblems) expect(errors).toContain(p);
+    // Bound-to-bound relationship is still required.
+    expect(errors).toContain(
+        "profile 'ops': relationship 'orders_to_customers' has no join columns in this profile; a named profile states both 'from_columns' and 'to_columns' itself");
+    // Consistency check skips relationships touching excluded entities.
+    expect(validateProfileConsistency(model, [spec])).toEqual([]);
+
+    // Omitting all excluded-endpoint relationships (including association) passes.
+    const validSpec: ProfileSpec = {
+      ...spec,
+      relationships: [{name: 'orders_to_customers', fromColumns: ['CustomerId'], toColumns: ['CustomerId']}],
+    };
+    expect(validateProfileCompleteness(model, validSpec, [], SPANNER_OPTS)).toEqual([]);
+  });
+
+  test('requires metrics anchored to or referencing an excluded entity to be listed in metrics_exclude', () => {
+    const model = salesModel();
+    const spec: ProfileSpec = {
+      name: 'ops',
+      entities: [spannerOrdersBinding()],
+      entitiesExclude: ['fulfillments'],
+      relationships: [],
+    };
+    // With looked-up Spanner dialect (`dialect !== null`): exercises `if (dialect)`
+    // missing-text skip on fulfillments.ship_cost and primary metric read path.
+    const errors = validateProfileCompleteness(model, spec, [], SPANNER_OPTS);
+    expect(errors).toContain(
+        "profile 'ops': metric 'fulfillment_count' belongs to excluded entity 'fulfillments'; add 'fulfillment_count' to 'metrics_exclude'");
+    expect(errors).toContain(
+        "profile 'ops': metric 'total_ship_cost' belongs to excluded entity 'fulfillments'; add 'total_ship_cost' to 'metrics_exclude'");
+    expect(errors).toContain(
+        "profile 'ops': metric 'net_revenue' references excluded entity 'fulfillments'; add 'net_revenue' to 'metrics_exclude'");
+    expect(errors.filter(e => e.includes('total_amount'))).toEqual([]);
+    expect(errors.filter(e => e.includes('fulfillments.ship_cost') || e.includes('fulfillments.unbound_note')))
+        .toEqual([]);
+
+    // Without dialect lookup (`dialect === null`): candidate-dialect and all-text
+    // fallbacks catch cross-entity metrics (including non-matching dialects and
+    // multiple excluded entities), warn on unparseable SQL, and avoid false
+    // warnings when a metric parses cleanly in one candidate dialect.
+    const modelWithExtras: SemanticModel = {
+      ...model,
+      entities: [
+        ...model.entities,
+        {
+          name: 'shipments',
+          dataSource: 'p.bq.shipments',
+          authoredSource: BQ_TABLE('shipments'),
+          keys: ['shipment_id'],
+          fields: [
+            {name: 'shipment_id', expression: 'shipment_id'},
+            {name: 'fee', expression: 'fee'},
+          ],
+        },
+      ],
+      metrics: [
+        ...(model.metrics ?? []),
+        {name: 'authored_only', authoredEntity: 'fulfillments', expression: 'COUNT(*)'},
+        {name: 'bq_only_cross', dialects: [{dialect: 'BIGQUERY', expression: 'SUM(orders.amount) - SUM(fulfillments.ship_cost)'}]},
+        {
+          name: 'anchored_multi',
+          entity: 'fulfillments',
+          authoredEntity: 'fulfillments',
+          expression: 'SUM(fulfillments.ship_cost) + SUM(shipments.fee)',
+        },
+        {
+          name: 'unanchored_multi',
+          expression: 'SUM(fulfillments.ship_cost) + SUM(shipments.fee)',
+        },
+        {name: 'unparseable', dialects: [{dialect: 'SPANNER', expression: 'AVG(orders.amount'}]},
+      ],
+    };
+    const multiSpec: ProfileSpec = {
+      ...spec,
+      entitiesExclude: ['fulfillments', 'shipments'],
+    };
+    const warnings: string[] = [];
+    const offlineErrors = validateProfileCompleteness(modelWithExtras, multiSpec, warnings);
+    expect(offlineErrors).toContain(
+        "profile 'ops': metric 'net_revenue' references excluded entity 'fulfillments'; add 'net_revenue' to 'metrics_exclude'");
+    expect(offlineErrors).toContain(
+        "profile 'ops': metric 'authored_only' belongs to excluded entity 'fulfillments'; add 'authored_only' to 'metrics_exclude'");
+    expect(offlineErrors).toContain(
+        "profile 'ops': metric 'bq_only_cross' references excluded entity 'fulfillments'; add 'bq_only_cross' to 'metrics_exclude'");
+    expect(offlineErrors).toContain(
+        "profile 'ops': metric 'anchored_multi' references excluded entities 'fulfillments', 'shipments'; add 'anchored_multi' to 'metrics_exclude'");
+    expect(offlineErrors).toContain(
+        "profile 'ops': metric 'unanchored_multi' references excluded entities 'fulfillments', 'shipments'; add 'unanchored_multi' to 'metrics_exclude'");
+    expect(warnings).toContain(
+        "profile 'ops': kcmd could not read the SQL of metric 'unparseable', " +
+        'so the fields it reads were not checked');
+  });
+
+  test('skips self-reference cycles on excluded leaf entities but keeps cycles inherited by bound children', () => {
+    const model = fromDocument({
+      version: '0.2.0.dev0/google',
+      semantic_model: [{
+        name: 'crm',
+        entities: [
+          {
+            name: 'Account',
+            source: BQ_TABLE('accounts'),
+            primary_key: ['id'],
+            fields: [
+              {name: 'id', expression: 'id'},
+              {
+                name: 'a',
+                expression: {
+                  dialects: [
+                    {dialect: 'BIGQUERY', expression: 'col_a'},
+                    {dialect: 'SPANNER', expression: 'Account.b + 1'},
+                  ],
+                },
+              },
+              {
+                name: 'b',
+                expression: {
+                  dialects: [
+                    {dialect: 'BIGQUERY', expression: 'col_b'},
+                    {dialect: 'SPANNER', expression: 'Account.a + 1'},
+                  ],
+                },
+              },
+            ],
+          },
+          {
+            name: 'VipAccount',
+            extends: ['Account'],
+            source: BQ_TABLE('vip_accounts'),
+            primary_key: ['id'],
+            fields: [{name: 'tier', expression: 'tier'}],
+          },
+          {
+            name: 'ExcludedLeaf',
+            source: BQ_TABLE('excluded_leaf'),
+            primary_key: ['id'],
+            fields: [
+              {name: 'id', expression: 'id'},
+              {
+                name: 'x',
+                expression: {
+                  dialects: [
+                    {dialect: 'BIGQUERY', expression: 'col_x'},
+                    {dialect: 'SPANNER', expression: 'ExcludedLeaf.y + 1'},
+                  ],
+                },
+              },
+              {
+                name: 'y',
+                expression: {
+                  dialects: [
+                    {dialect: 'BIGQUERY', expression: 'col_y'},
+                    {dialect: 'SPANNER', expression: 'ExcludedLeaf.x + 1'},
+                  ],
+                },
+              },
+            ],
+          },
+        ],
+      }],
+    }).models[0];
+
+    const spec: ProfileSpec = {
+      name: 'ops',
+      entities: [{
+        name: 'VipAccount',
+        source: SP_TABLE('VipAccounts'),
+        primaryKey: ['Id'],
+        fields: [
+          {name: 'id', expression: 'Id'},
+          {name: 'tier', expression: 'Tier'},
+        ],
+      }],
+      entitiesExclude: ['Account', 'ExcludedLeaf'],
+      relationships: [],
+    };
+    const errors = validateProfileCompleteness(model, spec, [], SPANNER_OPTS);
+    expect(errors.some(e => e.includes("field 'Account.a' names itself through 'Account.b'")))
+        .toBe(true);
+    expect(errors.some(e => e.includes('ExcludedLeaf'))).toBe(false);
+  });
+
+  test('parses and validates entities_exclude in 0.3.0 models under KCMD_OSSIE_0_3=1', () => {
+    withOssie03('1', () => {
+      const model = fromDocument({
+        version: '0.3.0.dev0/google',
+        name: 'sales',
+        entities: [
+          {
+            name: 'orders',
+            source: BQ_TABLE('orders'),
+            primary_key: ['order_id'],
+            fields: [
+              {name: 'order_id', expression: {sql: 'order_id'}},
+              {name: 'amount', expression: {sql: 'amount'}},
+              {name: 'fulfillment_id', expression: {sql: 'fulfillment_id'}},
+            ],
+          },
+          {
+            name: 'fulfillments',
+            source: BQ_TABLE('fulfillments'),
+            primary_key: ['fulfillment_id'],
+            fields: [
+              {name: 'fulfillment_id', expression: {sql: 'fulfillment_id'}},
+              {name: 'cost', expression: {sql: 'cost'}},
+            ],
+            metrics: [
+              {name: 'avg_cost', expression: {sql: 'AVG(cost)'}},
+            ],
+          },
+        ],
+        relationships: [{
+          name: 'orders_to_fulfillments',
+          from: 'orders',
+          to: 'fulfillments',
+          from_columns: ['fulfillment_id'],
+          to_columns: ['fulfillment_id'],
+        }],
+        metrics: [
+          {
+            name: 'total_amount',
+            expression: {
+              sql: 'SUM(orders.amount)',
+              nonportable_dialects: [{dialect: 'SPANNER', expression: 'SUM(orders.amount)'}],
+            },
+          },
+          {name: 'net_rev', expression: {sql: 'SUM(orders.amount) - SUM(FULFILLMENTS.cost)'}},
+        ],
+      }).models[0];
+
+      const validProfile = profileSpecOf(yaml.parse(`name: ops
+entities:
+  - name: orders
+    source: "${SP_TABLE('Orders')}"
+    primary_key: [order_id]
+    fields:
+      - name: order_id
+        expression:
+          sql: OrderId
+          nonportable_dialects: [{dialect: SPANNER, expression: OrderId}]
+      - name: amount
+        expression:
+          sql: Amount
+          nonportable_dialects: [{dialect: SPANNER, expression: Amount}]
+    fields_exclude: [fulfillment_id]
+entities_exclude: [fulfillments]
+metrics_exclude: [net_rev, fulfillments.avg_cost]
+`), 'ops', {version: '0.3.0.dev0/google'});
+      expect(validateProfileCompleteness(model, validProfile, [], SPANNER_OPTS)).toEqual([]);
+
+      const missingMetric = {...validProfile, metricsExclude: undefined};
+      const expectedMissing = [
+        "profile 'ops': metric 'fulfillments.avg_cost' belongs to excluded entity 'fulfillments'; add 'fulfillments.avg_cost' to 'metrics_exclude'",
+        "profile 'ops': metric 'net_rev' references excluded entity 'fulfillments'; add 'net_rev' to 'metrics_exclude'",
+      ];
+      expect(validateProfileCompleteness(model, missingMetric, [], SPANNER_OPTS))
+          .toEqual(expectedMissing);
+
+      // Undeployed 0.3.0 profile (`refusesMissingText: false`): no spurious
+      // missing-text warnings for excluded-entity metrics, while bound metrics
+      // lacking a profile dialect still warn.
+      const undeployedWarnings: string[] = [];
+      expect(validateProfileCompleteness(
+                 model, missingMetric, undeployedWarnings,
+                 {...SPANNER_OPTS, refusesMissingText: false}))
+          .toEqual(expectedMissing);
+      expect(undeployedWarnings).toEqual([]);
+
+      const modelWithBoundSqlOnly: SemanticModel = {
+        ...model,
+        metrics: [
+          ...model.metrics,
+          {name: 'orders_sql_only', sql: 'SUM(orders.amount)'},
+        ],
+      };
+      const boundWarnings: string[] = [];
+      expect(validateProfileCompleteness(
+                 modelWithBoundSqlOnly, validProfile, boundWarnings,
+                 {...SPANNER_OPTS, refusesMissingText: false}))
+          .toEqual([]);
+      expect(boundWarnings).toEqual([
+        "profile 'ops': metric 'orders_sql_only' has no expression for SPANNER or ANSI_SQL, and this profile's sources are SPANNER; give it one, add one with 'kcmd import <file> --input first-party --flavor google --transpile', or add it to 'metrics_exclude'",
+      ]);
+
+      // An excluded entity's base-model assumed-dialect source must not suppress
+      // Spanner transpile advice on surviving verified Spanner entities.
+      const assumedDb = 'spanner.googleapis.com/projects/p/instances/i/databases/assumed';
+      const withAssumedExcluded: SemanticModel = {
+        ...modelWithBoundSqlOnly,
+        entities: modelWithBoundSqlOnly.entities.map(
+            e => e.name === 'fulfillments' ?
+                {...e, dataSource: `${assumedDb}/tables/Fulfillments`, authoredSource: `${assumedDb}/tables/Fulfillments`} :
+                e),
+      };
+      const assumedWarnings: string[] = [];
+      expect(validateProfileCompleteness(
+                 withAssumedExcluded, validProfile, assumedWarnings,
+                 {...SPANNER_OPTS, assumedDialects: new Set([assumedDb]), refusesMissingText: false}))
+          .toEqual([]);
+      expect(assumedWarnings).toEqual(boundWarnings);
+
+      // Also verify offline (`dialect === null`) fallback for 0.3.0.
+      expect(validateProfileCompleteness(model, missingMetric))
+          .toEqual(expectedMissing);
+
+      // 0.3.0 quoted-matching and 3-part sql path rules:
+      // - OSSIE_SQL uses upper-case quoted matching and ossieColumns (so a
+      //   3-part path is not misread as an entity-qualified column).
+      // - An ANSI_SQL fallback run under SPANNER keeps exact quoted matching
+      //   (via expressionDialectFor), whereas a native SPANNER entry uses
+      //   anyCase quoted matching.
+      const quotedModel: SemanticModel = {
+        ...model,
+        metrics: [
+          ...model.metrics,
+          {name: 'ossie_upper_quoted', sql: 'SUM(orders.amount) + SUM("FULFILLMENTS".cost)'},
+          {name: 'ossie_agg_excluded', sql: 'SUM(orders.amount) - AGG(fulfillments.avg_cost)'},
+          {name: 'ossie_agg_quoted', sql: 'AGG("FULFILLMENTS"."AVG_COST")'},
+          {
+            name: 'ossie_agg_with_bq_count',
+            sql: 'AGG(fulfillments.avg_cost)',
+            dialects: [{dialect: 'BIGQUERY', expression: 'COUNT(*)'}],
+          },
+          {name: 'ossie_three_part', sql: 'SUM(orders.amount) + SUM(fulfillments.addr.cost)'},
+          {
+            name: 'ansi_exact_match',
+            dialects: [{dialect: 'ANSI_SQL', expression: 'SUM(orders.amount) + SUM(`fulfillments`.cost)'}],
+          },
+          {
+            name: 'ansi_wrong_case',
+            dialects: [{dialect: 'ANSI_SQL', expression: 'SUM(orders.amount) + SUM(`FULFILLMENTS`.cost)'}],
+          },
+          {
+            name: 'spanner_any_case',
+            dialects: [{dialect: 'SPANNER', expression: 'SUM(orders.amount) + SUM(`FULFILLMENTS`.cost)'}],
+          },
+        ],
+      };
+      const quotedExpected = [
+        "profile 'ops': metric 'fulfillments.avg_cost' belongs to excluded entity 'fulfillments'; add 'fulfillments.avg_cost' to 'metrics_exclude'",
+        "profile 'ops': metric 'net_rev' references excluded entity 'fulfillments'; add 'net_rev' to 'metrics_exclude'",
+        "profile 'ops': metric 'ossie_upper_quoted' references excluded entity 'fulfillments'; add 'ossie_upper_quoted' to 'metrics_exclude'",
+        "profile 'ops': metric 'ossie_agg_excluded' references excluded entity 'fulfillments'; add 'ossie_agg_excluded' to 'metrics_exclude'",
+        "profile 'ops': metric 'ossie_agg_quoted' belongs to excluded entity 'fulfillments'; add 'ossie_agg_quoted' to 'metrics_exclude'",
+        "profile 'ops': metric 'ossie_agg_with_bq_count' belongs to excluded entity 'fulfillments'; add 'ossie_agg_with_bq_count' to 'metrics_exclude'",
+        "profile 'ops': metric 'ansi_exact_match' references excluded entity 'fulfillments'; add 'ansi_exact_match' to 'metrics_exclude'",
+        "profile 'ops': metric 'spanner_any_case' references excluded entity 'fulfillments'; add 'spanner_any_case' to 'metrics_exclude'",
+      ];
+      // Online (`dialect === 'SPANNER'`): ossie_three_part gets missing-dialect
+      // error (not excluded-entity error), while ossie_upper_quoted suppresses
+      // missing-dialect and reports excluded entity.
+      const onlineQuotedErrors = validateProfileCompleteness(
+          quotedModel, missingMetric, [], SPANNER_OPTS);
+      expect(onlineQuotedErrors).toEqual([
+        "profile 'ops': metric 'ossie_three_part' has no expression for SPANNER or ANSI_SQL, and this profile's sources are SPANNER; give it one, add one with 'kcmd import <file> --input first-party --flavor google --transpile', or add it to 'metrics_exclude'",
+        ...quotedExpected,
+      ]);
+      // Offline (`dialect === null`): excludedRead fallback applies the same
+      // ossieColumns and expressionDialectFor quoted-matching rules.
+      expect(validateProfileCompleteness(quotedModel, missingMetric))
+          .toEqual(quotedExpected);
+    });
+  });
+
+  test('skips missing-dialect errors and transpile advice for 0.2.0dev metrics on excluded entities', () => {
+    const model = salesModel();
+    const withDialectOnly: SemanticModel = {
+      ...model,
+      metrics: [
+        ...(model.metrics ?? []),
+        {
+          name: 'bq_only_anchored',
+          entity: 'fulfillments',
+          authoredEntity: 'fulfillments',
+          dialects: [{dialect: 'BIGQUERY', expression: 'COUNT(*)'}],
+        },
+        {
+          name: 'bq_only_cross',
+          dialects: [{
+            dialect: 'BIGQUERY',
+            expression: 'SUM(orders.amount) - SUM(fulfillments.ship_cost)',
+          }],
+        },
+        {
+          name: 'sf_only_cross',
+          importedExpression: 'SUM(orders.amount) - SUM(fulfillments.ship_cost)',
+          importedDialect: 'SNOWFLAKE',
+          dialects: [{
+            dialect: 'SNOWFLAKE',
+            expression: 'SUM(orders.amount) - SUM(fulfillments.ship_cost)',
+          }],
+        },
+        {
+          name: 'sf_only_bound',
+          importedExpression: 'SUM(orders.amount)',
+          importedDialect: 'SNOWFLAKE',
+          dialects: [{dialect: 'SNOWFLAKE', expression: 'SUM(orders.amount)'}],
+        },
+      ],
+    };
+
+    const spannerSpec: ProfileSpec = {
+      name: 'ops',
+      entities: [spannerOrdersBinding()],
+      entitiesExclude: ['fulfillments'],
+      relationships: [],
+    };
+    const spannerErrors = validateProfileCompleteness(
+        withDialectOnly, spannerSpec, [], SPANNER_OPTS);
+    expect(spannerErrors).toEqual([
+      "profile 'ops': metric 'sf_only_bound' has no expression for SPANNER or ANSI_SQL, and this profile's sources are SPANNER; give it one, or add it to 'metrics_exclude'",
+      "profile 'ops': metric 'fulfillment_count' belongs to excluded entity 'fulfillments'; add 'fulfillment_count' to 'metrics_exclude'",
+      "profile 'ops': metric 'total_ship_cost' belongs to excluded entity 'fulfillments'; add 'total_ship_cost' to 'metrics_exclude'",
+      "profile 'ops': metric 'net_revenue' references excluded entity 'fulfillments'; add 'net_revenue' to 'metrics_exclude'",
+      "profile 'ops': metric 'bq_only_anchored' belongs to excluded entity 'fulfillments'; add 'bq_only_anchored' to 'metrics_exclude'",
+      "profile 'ops': metric 'bq_only_cross' references excluded entity 'fulfillments'; add 'bq_only_cross' to 'metrics_exclude'",
+      "profile 'ops': metric 'sf_only_cross' references excluded entity 'fulfillments'; add 'sf_only_cross' to 'metrics_exclude'",
+    ]);
+
+    const bqSpec: ProfileSpec = {
+      name: 'bq_ops',
+      entities: [{
+        name: 'orders',
+        source: BQ_TABLE('ops_orders'),
+        primaryKey: ['order_id'],
+        fields: [
+          {name: 'order_id', expression: 'order_id'},
+          {name: 'amount', expression: 'amount'},
+        ],
+      }],
+      entitiesExclude: ['fulfillments'],
+      relationships: [],
+    };
+    const bqErrors = validateProfileCompleteness(withDialectOnly, bqSpec);
+    expect(bqErrors.filter(e => e.includes('sf_only_cross'))).toEqual([
+      "profile 'bq_ops': metric 'sf_only_cross' references excluded entity 'fulfillments'; add 'sf_only_cross' to 'metrics_exclude'",
+    ]);
+    expect(bqErrors.some(e => e.includes("metric 'sf_only_bound' has no expression for BIGQUERY")))
+        .toBe(true);
+  });
+
+  test('bindingJoinKeyWarnings skips 0.3.0 relationships touching excluded entities', () => {
+    withOssie03('1', () => {
+      const model = fromDocument({
+        version: '0.3.0.dev0/google',
+        name: 'sales',
+        entities: [
+          {
+            name: 'orders',
+            source: BQ_TABLE('orders'),
+            primary_key: ['order_id'],
+            fields: [
+              {name: 'order_id', expression: {sql: 'order_id'}},
+              {name: 'customer_code', expression: {sql: 'customer_code'}},
+              {name: 'fulfillment_code', expression: {sql: 'fulfillment_code'}},
+            ],
+          },
+          {
+            name: 'customers',
+            source: BQ_TABLE('customers'),
+            primary_key: ['customer_id'],
+            fields: [
+              {name: 'customer_id', expression: {sql: 'customer_id'}},
+              {name: 'customer_code', expression: {sql: 'customer_code'}},
+            ],
+          },
+          {
+            name: 'fulfillments',
+            source: BQ_TABLE('fulfillments'),
+            primary_key: ['fulfillment_id'],
+            fields: [
+              {name: 'fulfillment_id', expression: {sql: 'fulfillment_id'}},
+              {name: 'fulfillment_code', expression: {sql: 'fulfillment_code'}},
+              {name: 'order_code', expression: {sql: 'order_code'}},
+            ],
+          },
+        ],
+        relationships: [
+          {
+            name: 'orders_to_customers',
+            from: 'orders',
+            to: 'customers',
+            from_columns: ['customer_code'],
+            to_columns: ['customer_code'],
+          },
+          {
+            name: 'orders_to_fulfillments',
+            from: 'orders',
+            to: 'fulfillments',
+            from_columns: ['fulfillment_code'],
+            to_columns: ['fulfillment_code'],
+          },
+          {
+            name: 'fulfillments_to_orders',
+            from: 'fulfillments',
+            to: 'orders',
+            from_columns: ['order_code'],
+            to_columns: ['customer_code'],
+          },
+        ],
+      }).models[0];
+
+      const spec: ProfileSpec = {
+        name: 'ops',
+        entities: [
+          {name: 'orders', source: SP_TABLE('Orders')},
+          {name: 'customers', source: SP_TABLE('Customers')},
+        ],
+        entitiesExclude: ['fulfillments'],
+        relationships: [],
+      };
+      const warnings = bindingJoinKeyWarnings(
+          model, 'sales.yaml', {spec, label: 'sales.profile.ops.yaml'});
+      expect(warnings.some(w => w.includes('orders_to_fulfillments'))).toBe(false);
+      expect(warnings.some(w => w.includes('fulfillments_to_orders'))).toBe(false);
+      expect(warnings.some(w => w.includes('orders_to_customers'))).toBe(true);
+    });
+  });
+
+  test('metric entity inference during completeness ignores excluded entities base-model sources', () => {
+    const ALLOYDB_TABLE = (t: string) =>
+        `alloydb.googleapis.com/projects/p/locations/us/clusters/c/databases/db/schemas/public/tables/${t}`;
+    const model = fromDocument({
+      version: '0.2.0.dev0/google',
+      semantic_model: [{
+        name: 'sales',
+        entities: [
+          {
+            name: 'orders',
+            source: ALLOYDB_TABLE('orders'),
+            primary_key: ['order_id'],
+            fields: [
+              {name: 'order_id', expression: 'order_id'},
+              {name: 'flags', expression: 'flags'},
+              {name: 'secret', expression: 'secret'},
+            ],
+          },
+          {
+            name: 'fulfillments',
+            source: ALLOYDB_TABLE('fulfillments'),
+            primary_key: ['fulfillment_id'],
+            fields: [{name: 'fulfillment_id', expression: 'fulfillment_id'}],
+          },
+        ],
+        metrics: [{
+          name: 'flagged_secret',
+          // Hex literal `0x1` parses in BigQuery, not in the generic/PostgreSQL parser.
+          expression: 'SUM(orders.flags & 0x1) + SUM(secret)',
+        }],
+      }],
+    }).models[0];
+
+    const spec: ProfileSpec = {
+      name: 'bq',
+      entities: [{
+        name: 'orders',
+        source: BQ_TABLE('orders'),
+        primaryKey: ['order_id'],
+        fields: [
+          {name: 'order_id', expression: 'order_id'},
+          {name: 'flags', expression: 'flags'},
+        ],
+        fieldsExclude: ['secret'],
+      }],
+      entitiesExclude: ['fulfillments'],
+      relationships: [],
+    };
+    expect(validateProfileCompleteness(model, spec)).toContain(
+        "profile 'bq': metric 'flagged_secret' reaches 'orders.secret', which this profile excludes; add 'flagged_secret' to 'metrics_exclude'");
+  });
+
+  test('fails closed on applyProfile, applyProfileFile, and validatePushRequirements for non-empty entities_exclude', () => {
+    const model = salesModel();
+    const partial: ProfileSpec = {
+      name: 'ops',
+      entities: [spannerOrdersBinding()],
+      entitiesExclude: ['fulfillments'],
+      relationships: [],
+      metricsExclude: '*',
+    };
+    expect(() => applyProfile(model, partial)).toThrow(
+        "profile 'ops': 'entities_exclude' is not yet supported when applying a profile");
+
+    const fileRes = applyProfileFile(
+        model,
+        `name: ops\nentities:\n  - name: orders\n    source: "${SP_TABLE('Orders')}"\nentities_exclude: [fulfillments]\n`,
+        'ops');
+    expect(fileRes).toEqual({
+      error: "profile 'ops': 'entities_exclude' is not yet supported when applying a profile",
+    });
+
+    // Invalid names are still reported before the not-yet-supported guard.
+    const badName: ProfileSpec = {...partial, entitiesExclude: ['ghost']};
+    expect(() => applyProfile(model, badName)).toThrow(
+        "profile 'ops': entity 'ghost' in 'entities_exclude' is not in the logical model");
+
+    // Empty entities_exclude is a no-op and passes applyProfile / applyProfileFile.
+    const emptyExclude: ProfileSpec = {
+      name: 'ops',
+      entities: [spannerOrdersBinding()],
+      entitiesExclude: [],
+      relationships: [],
+    };
+    expect(applyProfile(model, emptyExclude).entities.map(e => e.name))
+        .toEqual(model.entities.map(e => e.name));
+    const emptyFileRes = applyProfileFile(
+        model,
+        `name: ops\nentities:\n  - name: orders\n    source: "${SP_TABLE('Orders')}"\nentities_exclude: []\n`,
+        'ops');
+    expect('error' in emptyFileRes).toBe(false);
+
+    // Knowledge Catalog push validation, emitter, and pull catalogForm fail
+    // closed on non-empty entities_exclude and allow empty entities_exclude.
+    expect(validatePushRequirements([{document: 'sales.yaml', model: {...model, profiles: [partial]}}]))
+        .toContain(
+            "model 'sales' (sales.yaml): profile 'ops' uses 'entities_exclude', which is not yet supported for Knowledge Catalog push");
+    expect(validatePushRequirements([{document: 'sales.yaml', model: {...model, profiles: [emptyExclude]}}])
+               .filter(e => e.includes('entities_exclude')))
+        .toEqual([]);
+
+    const kcOpts = {project: 'dest-proj', location: 'us', entryGroup: 'eg'};
+    expect(() => generateCatalogResources({...model, profiles: [partial]}, kcOpts))
+        .toThrow(SemanticModelError);
+    expect(() => generateCatalogResources({...model, profiles: [partial]}, kcOpts))
+        .toThrow("profile 'ops': 'entities_exclude' is not yet supported for Knowledge Catalog push");
+    expect(generateCatalogResources({...model, profiles: [emptyExclude]}, kcOpts).entries.length)
+        .toBeGreaterThan(0);
+
+    const modelText = `version: "0.2.0.dev0/google"
+semantic_model:
+  - name: sales
+    entities:
+      - name: orders
+        source: "${BQ_TABLE('orders')}"
+        primary_key: [order_id]
+        fields: [{name: order_id, expression: order_id}]
+      - name: fulfillments
+        source: "${BQ_TABLE('fulfillments')}"
+        primary_key: [fulfillment_id]
+        fields: [{name: fulfillment_id, expression: fulfillment_id}]
+`;
+    const pullRes = catalogForm(
+        {name: 'sales.yaml', text: modelText},
+        () => [{
+          name: 'ops',
+          fileName: 'sales.profile.ops.yaml',
+          text: `name: ops\nentities:\n  - name: orders\n    source: "${BQ_TABLE('ops_orders')}"\n    primary_key: [order_id]\nentities_exclude: [fulfillments]\n`,
+        }],
+        kcOpts);
+    expect(pullRes).toEqual({
+      error: "profile 'ops': 'entities_exclude' is not yet supported for Knowledge Catalog push",
+    });
+    const pullEmptyRes = catalogForm(
+        {name: 'sales.yaml', text: modelText},
+        () => [{
+          name: 'ops',
+          fileName: 'sales.profile.ops.yaml',
+          text: `name: ops\nentities:\n  - name: orders\n    source: "${BQ_TABLE('ops_orders')}"\n    primary_key: [order_id]\nentities_exclude: []\n`,
+        }],
+        kcOpts);
+    expect('model' in pullEmptyRes).toBe(true);
   });
 });

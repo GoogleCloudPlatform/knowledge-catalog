@@ -2607,7 +2607,7 @@ semantic_model:
      'profile; profile names are unique ignoring case.'],
     ['an unknown key in a profile', 'retail.yaml', [['retail.profile.prod.yaml', 'name: prod\nbogus: 1\n']],
      "[retail.profile.prod.yaml] profile 'prod': unknown key 'bogus'; it takes 'name', " +
-     "'entities', 'relationships', 'metrics_exclude' and 'actions'"],
+     "'entities', 'entities_exclude', 'relationships', 'metrics_exclude' and 'actions'"],
     ['a file rule after a profile that does not load', 'retail.yaml',
      [['retail.profile.a.yaml', 'name: a\nbogus: 1\n'], ['retail.profile.b.yaml', 'name: c\n']],
      "Profile file 'retail.profile.b.yaml' declares name 'c', which does not match filename suffix 'b'."],
