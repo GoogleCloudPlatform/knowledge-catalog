@@ -24,11 +24,12 @@
 //
 
 import {AiContext, Association, Entity, Field, isFieldBound, isOssie03Version, Metric, Relationship, SemanticModel, SqlDialect,} from './ir';
-import {entityWord} from './loader';
+import {entityWord, flavorOf} from './loader';
 import {NameLookup, QuotedMatch} from './names';
 import {declaredFieldNames, resolveInheritance} from './resolve_inheritance';
+import {resolveKeyOrJoinField} from './resolve_profiles';
 import {fieldsNamed, isColumnName, selfReferenceMessage, withSiblingsSpliced} from './sql_expr_utils';
-import {quoteColumnIfReserved, quoteIdentifier, quoteIfReserved} from './sql_identifiers';
+import {backtick, isReservedKeyword, isSimpleIdentifier, quoteColumnIfReserved, quoteIdentifier, quoteIfReserved} from './sql_identifiers';
 import {sqlExpressionTree} from './sql_parser';
 
 export interface GenerateResult {
@@ -91,6 +92,11 @@ export interface MetricPlacementInput {
   fieldNames(entity: Entity): NameLookup;
   // How quoted identifiers match declared names in this model's dialect SQL.
   quotedMatch?: QuotedMatch;
+  // Set for 0.3.0 models, where primary_key and join lists name fields.
+  ossie03?: boolean;
+  // Set for vanilla 0.3.0 models, where key and join entries accept Ossie
+  // double-quoted upper-case identifiers.
+  vanilla?: boolean;
 }
 
 // The properties an engine's measure placement adds to one node table after
@@ -218,13 +224,15 @@ export function generateGraphDdl(
     return false;
   });
 
-  const quotedMatch: QuotedMatch =
-      isOssie03Version(model.version) ? 'anyCase' : 'exact';
+  const ossie03 = isOssie03Version(model.version);
+  const vanilla = ossie03 && flavorOf(model.version) === 'ossie';
+  const quotedMatch: QuotedMatch = ossie03 ? 'anyCase' : 'exact';
   const entityByName = new Map(entities.map(e => [e.name, e]));
   // Each entity with its field names read once for the generation. The
   // generation renders its own copy of the model (see resolveInheritance) and
   // changes no field list.
-  const owners = new Map(entities.map(e => [e.name, fieldOwner(e, quotedMatch)]));
+  const owners = new Map(
+      entities.map(e => [e.name, fieldOwner(e, quotedMatch, ossie03)]));
 
   // The ancestors some node table carries as labels. An abstract entity or a
   // parent that none of them carries produces no graph element at all, so warn
@@ -317,6 +325,8 @@ export function generateGraphDdl(
             []),
         fieldNames: entity => owners.get(entity.name)!.names,
         quotedMatch,
+        ossie03,
+        vanilla,
       },
       warnings);
 
@@ -354,7 +364,7 @@ export function generateGraphDdl(
           entity, owners.get(entity.name)!,
           measurePropertiesByEntity.get(entity.name) ??
               {operands: [], measures: []},
-          ancestorProperties, engine, warnings, elements));
+          ancestorProperties, engine, warnings, elements, ossie03, vanilla));
 
   const entitiesByName = new Map(validEntities.map(e => [e.name, e]));
   const edgeTables =
@@ -371,7 +381,8 @@ export function generateGraphDdl(
             return false;
           })
           .map(rel => renderEdgeTable(
-                   rel, entitiesByName, engine, warnings, elements, quotedMatch));
+                   rel, entitiesByName, owners, engine, warnings, elements,
+                   quotedMatch, ossie03, vanilla));
 
   const graphName = engine.graphName(resolved.model);
 
@@ -400,7 +411,8 @@ export function generateGraphDdl(
 function renderNodeTable(
     entity: Entity, owner: FieldOwner, placed: PlacedMetrics,
     ancestorProperties: Map<string, string[]>, engine: GraphEngine,
-    warnings: string[], elements: GraphElement[]): string {
+    warnings: string[], elements: GraphElement[], ossie03 = false,
+    vanilla = false): string {
   const table =
       engine.table(entity.dataSource, warnings, `entity '${entity.name}'`);
 
@@ -445,8 +457,9 @@ function renderNodeTable(
   const properties =
       [...rendered.values(), ...placed.operands, ...placed.measures];
 
-  const key = physicalColumns(
-      nodeKey(entity), engine, warnings, `entity '${entity.name}'`);
+  const key = keyFieldColumns(
+      nodeKey(entity), owner, engine, warnings, `entity '${entity.name}'`,
+      ossie03, vanilla);
   const lines = [
     line(1, `${table} AS ${quoteIfReserved(entity.name)}`),
     line(2, `KEY(${key.join(', ')})`),
@@ -505,17 +518,19 @@ interface FieldOwner {
   fields: Field[];
   names: NameLookup;
   quotedMatch: QuotedMatch;
+  ossie03: boolean;
 }
 
 // `owner`'s name and fields, with their names read into a lookup.
 function fieldOwner(
-    owner: Pick<Entity, 'name'|'fields'>,
-    quotedMatch: QuotedMatch = 'exact'): FieldOwner {
+    owner: Pick<Entity, 'name'|'fields'>, quotedMatch: QuotedMatch = 'exact',
+    ossie03 = false): FieldOwner {
   return {
     name: owner.name,
     fields: owner.fields,
     names: new NameLookup(owner.fields.map(f => f.name)),
     quotedMatch,
+    ossie03,
   };
 }
 
@@ -537,8 +552,11 @@ type FieldSql = {sql: string}|{noSql: true}|{through: string[]};
 function fieldSql(
     field: Field, owner: FieldOwner, engine: GraphEngine,
     path: readonly string[] = []): FieldSql {
-  const expr = engine.fieldExpression(field);
-  if (expr === undefined) return {noSql: true};
+  const raw = engine.fieldExpression(field);
+  if (raw === undefined) return {noSql: true};
+  // In 0.3.0, trim outer whitespace (such as YAML block scalars) so
+  // quoteColumnIfReserved matches loneColumn on reserved keywords.
+  const expr = owner.ossie03 ? raw.trim() : raw;
   const chain = [...path, field.name];
   return siblingsRead(expr, owner, name => {
     if (chain.includes(name)) {
@@ -646,10 +664,142 @@ function propertyOf(field: Field, owner: FieldOwner, engine: GraphEngine) {
 }
 
 
-// The key an entity's node is keyed by: its primary key. Empty when the entity
-// states none, and then it gets no node table.
+// Returns an entity's primary key entries (physical columns in 0.2.0dev,
+// declared field names in 0.3.0). Empty when the entity states none, in which
+// case it gets no node table.
 export function nodeKey(entity: Pick<Entity, 'keys'>): string[] {
   return entity.keys ?? [];
+}
+
+// GoogleSQL unquoted identifiers that parse as zero-argument datetime calls in
+// expression positions (so bare `current_date` is a function call, whereas
+// backtick-quoted `` `current_date` `` is a column and stays backticked in
+// `KEY` / `REFERENCES` for SELECT-based graph validation).
+const NILADIC_DATETIME = new Set(
+    ['CURRENT_DATE', 'CURRENT_TIME', 'CURRENT_DATETIME', 'CURRENT_TIMESTAMP']);
+const VALUE_KEYWORDS = new Set(['TRUE', 'FALSE', 'NULL']);
+
+// Parses a single unqualified GoogleSQL column (optionally wrapped in balanced
+// outer parentheses) directly from GoogleSQL lexical rules: either a simple
+// identifier (excluding TRUE/FALSE/NULL, bare niladic datetime calls, and
+// parenthesized reserved keywords) or one non-empty backtick-quoted identifier
+// with no raw line breaks. Returns the column name (with escaped backticks
+// unescaped and other backslash escapes left raw for verbatim `keyColumnText`
+// round-tripping) and, when backtick-quoted, the raw backtick token.
+function parseLoneColumn(sql: string): {name: string; raw?: string}|undefined {
+  let s = sql.trim();
+  let wrapped = false;
+  while (s.startsWith('(') && s.endsWith(')')) {
+    let depth = 0;
+    let inBacktick = false;
+    let closesAtEnd = true;
+    for (let i = 0; i < s.length; i++) {
+      const c = s[i];
+      if (inBacktick) {
+        if (c === '\\') i++;
+        else if (c === '`') inBacktick = false;
+      } else if (c === '`') {
+        inBacktick = true;
+      } else if (c === '(') {
+        depth++;
+      } else if (c === ')') {
+        depth--;
+        if (depth === 0 && i < s.length - 1) {
+          closesAtEnd = false;
+          break;
+        }
+      }
+    }
+    if (!closesAtEnd || depth !== 0 || inBacktick) return undefined;
+    s = s.slice(1, -1).trim();
+    wrapped = true;
+  }
+  if (!s) return undefined;
+  if (s.startsWith('`')) {
+    if (s.length < 3 || !s.endsWith('`') || /[\r\n]/.test(s)) return undefined;
+    let name = '';
+    for (let i = 1; i < s.length - 1; i++) {
+      if (s[i] === '\\') {
+        if (i + 1 >= s.length - 1) return undefined;
+        const next = s[++i];
+        name += next === '`' ? '`' : `\\${next}`;
+      } else if (s[i] === '`') {
+        return undefined;
+      } else {
+        name += s[i];
+      }
+    }
+    return name.length ? {name, raw: s} : undefined;
+  }
+  if (!isSimpleIdentifier(s)) return undefined;
+  const upper = s.toUpperCase();
+  if (VALUE_KEYWORDS.has(upper) || NILADIC_DATETIME.has(upper) ||
+      (wrapped && isReservedKeyword(s))) {
+    return undefined;
+  }
+  return {name: s};
+}
+
+// Returns the unquoted column name when `sql`, local to a table, is one
+// unqualified GoogleSQL column (for example `amount`, `(amount)`, or
+// `` `order` ``). Returns undefined for literals, bare niladic datetime calls,
+// expressions, query parameters, parenthesized reserved keywords, empty or
+// doubled backticks, trailing tokens, or qualified references.
+export function loneColumn(sql: string): string|undefined {
+  return parseLoneColumn(sql)?.name;
+}
+
+export type KeyFieldColumn =
+    {kind: 'column'; field: Field; column: string; rawQuoted?: string;
+     expression: string}|
+    {kind: 'missing-field'}|
+    {kind: 'no-expression'; field: Field}|
+    {kind: 'not-one-column'; field: Field; expression: string};
+
+// Resolves a 0.3.0 key or join entry on an inheritance-resolved entity to the
+// single physical column its engine text reads. Used by node/edge/association
+// DDL generation and graph deployment validation.
+export function resolveKeyFieldColumn(
+    entry: string, entity: Pick<Entity, 'fields'>,
+    engine: Pick<GraphEngine, 'fieldExpression'>,
+    fieldNames: NameLookup = new NameLookup(entity.fields.map(f => f.name)),
+    vanilla = false): KeyFieldColumn {
+  const name = resolveKeyOrJoinField(entry, fieldNames, vanilla);
+  const field =
+      name === undefined ? undefined : entity.fields.find(f => f.name === name);
+  if (!field) return {kind: 'missing-field'};
+  const expression = engine.fieldExpression(field);
+  if (expression === undefined) return {kind: 'no-expression', field};
+  const parsed = parseLoneColumn(expression);
+  if (!parsed) {
+    return {kind: 'not-one-column', field, expression: expression.trim()};
+  }
+  return {
+    kind: 'column',
+    field,
+    column: parsed.name,
+    ...(parsed.raw ? {rawQuoted: parsed.raw} : {}),
+    expression,
+  };
+}
+
+// Quotes `name` with backticks when it is a GoogleSQL reserved keyword or one
+// of GoogleSQL's four niladic datetime functions, so expression positions (such
+// as BigQuery MEASURE operands) read the identifier rather than a keyword or
+// zero-argument datetime call.
+export function quoteExpressionIdentifier(name: string): string {
+  return NILADIC_DATETIME.has(name.toUpperCase()) ? backtick(name) :
+                                                    quoteIfReserved(name);
+}
+
+// Formats a resolved key or join column for a KEY or REFERENCES list. Keeps
+// backslash-escaped backtick tokens verbatim so physicalColumn does not escape
+// them twice, and backticks GoogleSQL's four niladic datetime names so
+// SELECT-based Spanner validation reads the column rather than the function.
+function keyColumnText(column: string, rawQuoted?: string): string {
+  if (rawQuoted?.includes('\\')) return rawQuoted;
+  if (NILADIC_DATETIME.has(column.toUpperCase())) return backtick(column);
+  return physicalColumn(column);
 }
 
 // Writes a key or join column as the column it names. An unquoted name is
@@ -659,10 +809,10 @@ export function physicalColumn(column: string): string {
   return /^`[^`]+`$/.test(column) ? column : quoteIdentifier(column);
 }
 
-// Writes each key or join column with physicalColumn. A value isColumnName
-// rejects is an expression rather than a column; push rejects it, and a caller
-// that generates without validating gets it as written, with a warning naming
-// it, rather than opaque DDL the engine rejects at deploy.
+// Writes each 0.2.0dev key or join column (and association junction column)
+// with physicalColumn. A value isColumnName rejects is an expression; push
+// rejects it, and a caller that generates without validating gets it as
+// written with a warning naming it.
 function physicalColumns(
     columns: string[], engine: GraphEngine, warnings: string[],
     context: string): string[] {
@@ -676,26 +826,69 @@ function physicalColumns(
   });
 }
 
+// Writes each key or join entry as a physical column: directly via
+// physicalColumns in 0.2.0dev, or resolved from the named field's engine text
+// in 0.3.0. In 0.3.0 generation without prior validation, an unknown field, a
+// field with no expression for the engine, or a field whose expression is not
+// one unqualified column warns and falls back to the entry as written.
+function keyFieldColumns(
+    entries: string[], owner: FieldOwner, engine: GraphEngine,
+    warnings: string[], context: string, ossie03: boolean,
+    vanilla = false): string[] {
+  if (!ossie03) return physicalColumns(entries, engine, warnings, context);
+  return entries.map(entry => {
+    const res = resolveKeyFieldColumn(
+        entry, owner, engine, owner.names, vanilla);
+    if (res.kind === 'column') {
+      return keyColumnText(res.column, res.rawQuoted);
+    }
+    if (res.kind === 'missing-field') {
+      warnings.push(
+          `${context}: key or join entry '${entry}' is not a field of '${
+              owner.name}'; a KEY/REFERENCES site requires a column, so ${
+              engine.name} will reject the generated DDL`);
+    } else if (res.kind === 'no-expression') {
+      warnings.push(
+          `${context}: key or join field '${owner.name}.${res.field.name}' ${
+              isFieldBound(res.field) ?
+                  `has no '${engine.dialect}' or 'ANSI_SQL' expression` :
+                  'has no expression'}; a KEY/REFERENCES site requires a ` +
+          `column, so ${engine.name} will reject the generated DDL`);
+    } else {
+      warnings.push(
+          `${context}: key or join field '${owner.name}.${
+              res.field.name}' reads '${
+              res.expression}', which is not one column; a KEY/REFERENCES ` +
+          `site requires a column, so ${
+              engine.name} will reject the generated DDL`);
+    }
+    return entry;
+  });
+}
+
 
 // Renders a relationship's edge table, and adds its record to `elements`.
 function renderEdgeTable(
     rel: Relationship, entitiesByName: Map<string, Entity>,
-    engine: GraphEngine, warnings: string[],
-    elements: GraphElement[], quotedMatch: QuotedMatch = 'exact'): string {
-  // A many-to-many relationship is backed by its own association table rather
-  // than a source entity's foreign key; render it from that block.
+    owners: Map<string, FieldOwner>, engine: GraphEngine, warnings: string[],
+    elements: GraphElement[], quotedMatch: QuotedMatch = 'exact',
+    ossie03 = false, vanilla = false): string {
+  // A many-to-many relationship is backed by its own association table;
+  // render it from that block.
   if (rel.association) {
     return renderAssociationEdge(
-        rel, rel.association, entitiesByName, engine, warnings, elements,
-        quotedMatch);
+        rel, rel.association, entitiesByName, owners, engine, warnings,
+        elements, quotedMatch, ossie03, vanilla);
   }
   // A relationship is a direct foreign key: the SOURCE entity's own base table
-  // backs the edge (one edge row per source row). Its FK columns
-  // (`rel.source.columns`) reference the destination's key columns
-  // (`rel.destination.columns`); the edge is keyed by, and references its
-  // source node through, the key of the source entity's node (nodeKey, looked up
-  // here rather than duplicated onto the relationship).
+  // backs the edge (one edge row per source row). Its FK entries
+  // (`rel.source.columns`) reference the destination's key entries
+  // (`rel.destination.columns`), which are physical columns in 0.2.0dev and
+  // declared fields resolved to their columns in 0.3.0. The edge is keyed by,
+  // and references its source node through, the key of the source entity's
+  // node (nodeKey).
   const sourceEntity = entitiesByName.get(rel.source.entity);
+  const destEntity = entitiesByName.get(rel.destination.entity);
   const relCtx = `relationship '${rel.name}'`;
   let backing: string;
   let sourceKey: string[];
@@ -712,14 +905,26 @@ function renderEdgeTable(
     sourceKey = nodeKey(sourceEntity);
   }
 
-  // Every key clause names physical columns: the edge is the source entity's own
-  // table, so its KEY and SOURCE KEY are the source node's key, and its
-  // DESTINATION KEY is the FK, the relationship's `from_columns`, referencing
-  // the destination's `to_columns`.
-  const keyColumns = physicalColumns(sourceKey, engine, warnings, relCtx);
-  const fkColumns =
+  // Every key clause writes physical columns: the edge is the source entity's
+  // own table, so its KEY and SOURCE KEY are the source node's key columns, and
+  // its DESTINATION KEY is the FK (`from_columns`) referencing the
+  // destination's `to_columns` (each resolved through its field in 0.3.0).
+  const sourceOwner =
+      sourceEntity ? owners.get(sourceEntity.name) : undefined;
+  const destOwner = destEntity ? owners.get(destEntity.name) : undefined;
+  const keyColumns = sourceOwner ?
+      keyFieldColumns(
+          sourceKey, sourceOwner, engine, warnings, relCtx, ossie03, vanilla) :
+      physicalColumns(sourceKey, engine, warnings, relCtx);
+  const fkColumns = sourceOwner ?
+      keyFieldColumns(
+          rel.source.columns, sourceOwner, engine, warnings, relCtx, ossie03,
+          vanilla) :
       physicalColumns(rel.source.columns, engine, warnings, relCtx);
-  const refColumns =
+  const refColumns = destOwner ?
+      keyFieldColumns(
+          rel.destination.columns, destOwner, engine, warnings, relCtx,
+          ossie03, vanilla) :
       physicalColumns(rel.destination.columns, engine, warnings, relCtx);
   const key = keyColumns.join(', ');
   const destFk = fkColumns.join(', ');
@@ -770,8 +975,9 @@ function renderEdgeTable(
 // that entity's node, and the junction's own `fields` become edge PROPERTIES.
 function renderAssociationEdge(
     rel: Relationship, assoc: Association, entitiesByName: Map<string, Entity>,
-    engine: GraphEngine, warnings: string[],
-    elements: GraphElement[], quotedMatch: QuotedMatch = 'exact'): string {
+    owners: Map<string, FieldOwner>, engine: GraphEngine, warnings: string[],
+    elements: GraphElement[], quotedMatch: QuotedMatch = 'exact',
+    ossie03 = false, vanilla = false): string {
   const relCtx = `relationship '${rel.name}'`;
   const backing = engine.table(assoc.dataSource, warnings, relCtx);
   if (!assoc.keys?.length) {
@@ -780,16 +986,19 @@ function renderAssociationEdge(
         `table will be invalid (an edge requires a KEY)`);
   }
 
-  // The REFERENCES target is the key of each endpoint's node; fall back to
-  // the endpoint's own columns (and warn) when the entity cannot be resolved.
+  // The REFERENCES target is the key of each endpoint's node (resolved from
+  // fields in 0.3.0); fall back to the endpoint's own columns (and warn) when
+  // the entity cannot be resolved.
   const refColumns = (end: {entity: string; columns: string[]}): string[] => {
     const entity = entitiesByName.get(end.entity);
     if (!entity) {
       warnings.push(
           `relationship '${rel.name}': unknown entity '${end.entity}'`);
+      return physicalColumns(end.columns, engine, warnings, relCtx);
     }
-    return physicalColumns(
-        entity ? nodeKey(entity) : end.columns, engine, warnings, relCtx);
+    return keyFieldColumns(
+        nodeKey(entity), owners.get(entity.name)!, engine, warnings, relCtx,
+        ossie03, vanilla);
   };
   // The junction table's own key and join columns.
   const columns = (names: string[]): string[] =>
@@ -824,8 +1033,8 @@ function renderAssociationEdge(
 
   // The junction's own non-key fields are the edge's properties. They name
   // each other under the relationship's name.
-  const owner =
-      fieldOwner({name: rel.name, fields: assoc.fields ?? []}, quotedMatch);
+  const owner = fieldOwner(
+      {name: rel.name, fields: assoc.fields ?? []}, quotedMatch, ossie03);
   const listed =
       owner.fields
           .filter(f => {

@@ -65,7 +65,7 @@ function skipMetrics(
 // The field's SPANNER text, else its ANSI_SQL text, read as Spanner SQL with
 // its comments removed. A line comment left in would swallow the ` AS <name>`
 // and comma the DDL writes after the expression.
-function fieldExpression(f: Field): string|undefined {
+export function fieldExpression(f: Field): string|undefined {
   const text = expressionForDialect(f, 'SPANNER');
   return text === undefined ? undefined :
                               sqlWithoutComments(text, 'SPANNER');
