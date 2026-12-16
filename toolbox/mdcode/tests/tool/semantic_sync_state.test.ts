@@ -822,9 +822,8 @@ semantic_model:
 });
 
 describe('a 0.3.0 model with third-party extension blocks', () => {
-  // Its field has no expression, which pull does not read back for 0.3.0
-  // until b/591942260. So it is not a key: push refuses a key field with no
-  // expression on an entity that declares a source.
+  // A minimal 0.3.0 model focused on third-party extension blocks, with a
+  // single unbound non-key field carrying a field-level extension block.
   const V03 = `version: "0.3.0.dev0/google"
 name: commerce
 nonportable_extensions:
@@ -858,5 +857,40 @@ entities:
     listsAfterPush(listing('t3'));
     expect(await push({})).toBe(0);
     expect(record().files).toEqual(pulled);
+  }));
+
+  test('0.3.0 push/pull no-op, catalog-only nested metric sidecar update, and both-side conflict', () => withOssie03('1', async () => {
+    const model = pulledForm(`version: "0.3.0.dev0/google"\nname: commerce\nentities:\n  - {name: Customer, source: ${CUSTOMER_TABLE}, primary_key: [key], fields: [{name: key, expression: {sql: c_key, nonportable_dialects: [{dialect: BIGQUERY, expression: c_key}]}}], metrics: [{name: ltv, expression: {sql: "COUNT(key)", nonportable_dialects: [{dialect: BIGQUERY, expression: "COUNT(c_key)"}]}}]}\n`, '');
+    const sid = 'commerce/entities/Customer/metrics/ltv';
+    const sidecarPath = path.join(groupDir(), `${sid}.overview.md`);
+    const sidecarRel = `catalog/EntryGroups/commerce_eg/${sid}.overview.md`;
+    const conflictPath = path.join(dir, '.kcmd', 'conflicts', 'semantic-model', 'catalog', 'EntryGroups', 'commerce_eg', `${sid}.overview.remote.md`);
+    const ov = (c: string) => new Map([[sid, {content: c}]]);
+
+    writeWorkspace(model);
+    fs.mkdirSync(path.dirname(sidecarPath), {recursive: true});
+    fs.writeFileSync(sidecarPath, 'Lifetime value v1.\n');
+    preflightLists([]); listsAfterPush(listing('t1'));
+    expect(await push({})).toBe(0);
+    expect(record().files[sidecarRel].remoteDigest).toBeDefined();
+
+    // No change on either side: pull has nothing to do.
+    baseMocks(); catalogHolds(model, listing('t1'), ov('Lifetime value v1.\n'));
+    const logSpy = spyOn(console, 'log').mockImplementation(() => {});
+    expect(await pull()).toBe(0);
+    expect(errors(logSpy)).toContain('0 new and 0 updated');
+
+    // Catalog-only nested metric sidecar change updates the local file.
+    baseMocks(); catalogHolds(model, listing('t2'), ov('Lifetime value v2.\n'));
+    expect(await pull()).toBe(0);
+    expect(fs.readFileSync(sidecarPath, 'utf8')).toBe('Lifetime value v2.\n');
+
+    // Both-side nested metric sidecar change keeps local copy and writes conflict copy.
+    fs.writeFileSync(sidecarPath, 'Local edit.\n');
+    baseMocks(); catalogHolds(model, listing('t3'), ov('Lifetime value v3.\n'));
+    expect(await pull()).toBe(1);
+    expect(fs.readFileSync(sidecarPath, 'utf8')).toBe('Local edit.\n');
+    expect(fs.readFileSync(conflictPath, 'utf8')).toBe('Lifetime value v3.\n');
+    expect(record().files[sidecarRel].conflict).toBe(true);
   }));
 });

@@ -634,8 +634,7 @@ semantic_model:
 
   // A 0.3.0 model stores each third-party block's data as JSON text, which
   // pull reads back into the mapping, on the model, an entity, a field, a
-  // relationship and a metric. Its fields have no expression and its metric
-  // only a BigQuery text, since push stores no 0.3.0 `sql` until b/591942260.
+  // relationship and a metric.
   const V03 = `version: "0.3.0.dev0/google"
 name: store
 nonportable_extensions:
@@ -711,6 +710,50 @@ metrics:
              "relationship 'placed_by': the stored data of its 'DBT' extension block " +
              "holds the number 12345678901234567890 at 'n', which pull writes as " +
              '12345678901234567000; fix or remove the block in Knowledge Catalog'));
+       }));
+
+  test('with the 0.3 flag on, Google and vanilla 0.3.0 models round-trip entity metrics, sidecars, sql + dialects, field-name keys/joins, self-relationships and opposite directions',
+       () => withOssie03('1', async () => {
+         const both = (s: string, e: string) => `{sql: ${s}, nonportable_dialects: [{dialect: ANSI_SQL, expression: ${e}}]}`;
+         const body = (key: 'entities'|'datasets') => `${key}:
+  - name: customers
+    source: ${TABLE('customers')}
+    primary_key: [customer_id]
+    fields:
+      - {name: customer_id, expression: ${both('c_id', 'c_id')}}
+      - {name: latest_order_id, expression: ${both('c_latest_oid', 'c_latest_oid')}}
+  - name: orders
+    source: ${TABLE('orders')}
+    primary_key: [order_id]
+    fields:
+      - {name: order_id, expression: ${both('o_id', 'o_id')}}
+      - {name: buyer_id, expression: {nonportable_dialects: [{dialect: ANSI_SQL, expression: o_cust_id}]}}
+      - {name: parent_id, expression: ${both('o_parent_id', 'o_parent_id')}}
+      - {name: amount, expression: {sql: o_amount, nonportable_dialects: [{dialect: BIGQUERY, expression: o_amt_bq}, {dialect: ANSI_SQL, expression: o_amount}]}}
+    metrics:
+      - {name: total_amount, datatype: Decimal, expression: {sql: "SUM(amount)", nonportable_dialects: [{dialect: BIGQUERY, expression: "SUM(orders.amount)"}]}}
+relationships:
+  - {name: customer_latest_order, from: customers, to: orders, from_columns: [latest_order_id], to_columns: [order_id]}
+  - {name: orders_to_customer, from: orders, to: customers, from_columns: [buyer_id], to_columns: [customer_id]}
+  - {name: parent_order, from: orders, to: orders, from_columns: [parent_id], to_columns: [order_id]}
+metrics:
+  - {name: order_count, expression: {sql: "COUNT(orders.order_id)", nonportable_dialects: [{dialect: BIGQUERY, expression: "COUNT(orders.order_id)"}]}}
+`;
+         const prodAmt = `{sql: p_amount, nonportable_dialects: [{dialect: BIGQUERY, expression: p_amt_bq}, {dialect: ANSI_SQL, expression: p_amount}]}`;
+         const prodCust = `{name: customers, source: ${TABLE('customers_prod')}, fields: [{name: customer_id, expression: ${both('pc_id', 'pc_id')}}, {name: latest_order_id, expression: ${both('pc_oid', 'pc_oid')}}]}`;
+         const prodFields = `[{name: order_id, expression: ${both('p_id', 'p_id')}}, {name: buyer_id, expression: {nonportable_dialects: [{dialect: ANSI_SQL, expression: p_cust_id}]}}, {name: parent_id, expression: ${both('p_parent_id', 'p_parent_id')}}, {name: amount, expression: ${prodAmt}}]`;
+         const V03_PROD = `name: prod\nentities:\n  - ${prodCust}\n  - {name: orders, source: ${TABLE('orders_prod')}, primary_key: [order_id], fields: ${prodFields}}\nrelationships:\n  - {name: orders_to_customer, from_columns: [buyer_id], to_columns: [customer_id]}\nmetrics_exclude: [orders.total_amount]\n`;
+         const gOv = new Map([['retail/entities/orders/metrics/total_amount', {content: 'Total order revenue.\n'}]]);
+         const g = await roundTrip(`version: "0.3.0.dev0/google"\nname: retail\n${body('entities')}`, {prod: V03_PROD}, gOv);
+         expect([g.pulled.warnings, g.pulled.overviews]).toEqual([[], gOv]);
+         expect(g.pulled.models[0].entities[1].metrics?.map(m => m.name)).toEqual(['total_amount']);
+         expect(g.pulled.models[0].profiles?.[0].metricsExclude).toEqual(['orders.total_amount']);
+
+         const vOv = new Map([['retail_v/entities/orders/metrics/total_amount', {content: 'Vanilla metric.\n'}]]);
+         const V03_VANILLA = `version: "0.3.0.dev0"\nname: retail_v\nnonportable_extensions:\n  - vendor_name: GOOGLE\n    data:\n      profiles:\n        - name: prod\n          entities: [${prodCust}, {name: orders, source: ${TABLE('orders_prod')}, fields: ${prodFields}}]\n          relationships: [{name: orders_to_customer, from_columns: [buyer_id], to_columns: [customer_id]}]\n          metrics_exclude: [orders.total_amount]\n${body('datasets')}`;
+         mock.restore();
+         const v = await roundTrip(V03_VANILLA, {}, vOv);
+         expect([v.pulled.warnings, v.pulled.overviews]).toEqual([[], vOv]);
        }));
 
   test('a third-party table\'s entry name pulls back exactly as written, and ' +

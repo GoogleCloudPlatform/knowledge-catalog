@@ -5,6 +5,7 @@ import {afterEach, beforeEach, describe, expect, mock, Mock, spyOn, test} from '
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
+import * as yaml from 'yaml';
 
 import {BigQueryClient} from '../../src/libts/gcp/bigquery';
 import {ApiContext} from '../../src/libts/gcp/context';
@@ -1942,7 +1943,10 @@ semantic_model:
   // version over a local 0.2.0dev model file, which does not load.
   for (const [flavor, files, written, stored] of [
     ['vanilla', {'commerce.yaml': VANILLA}, '0.2.0.dev0', '0.3.0.dev0'],
-    ['Google-flavor', BOTH(MODEL), '0.2.0.dev0/google', '0.3.0.dev0/google'],
+    ['Google-flavor', {
+      'commerce.yaml': MODEL.replaceAll('Order', 'Orders'),
+      'commerce.profile.prod.yaml': PROFILE.replaceAll('Order', 'Orders'),
+    }, '0.2.0.dev0/google', '0.3.0.dev0/google'],
   ] as const) {
     test(`with the 0.3 flag on, writes a ${flavor} model stored with ` +
              `version ${stored} over a local ${written} model file`,
@@ -2355,6 +2359,49 @@ datasets:
              .toEqual(['buyers', 'customers', 'orders']);
        });
 
+  // 0.3.0 pull expands metrics_exclude: '*' to all model and entity metrics in
+  // sorted name order when the local profile uses a list (Google and vanilla).
+  for (const [label, vanilla, modelMetrics, localExcl, want] of [
+    ['Google 0.3.0 with only entity-scoped metrics', false, [],
+     ['orders.cnt'], ['orders.cnt', 'orders.rev']],
+    ['Google 0.3.0 mixing model-level and entity-scoped metrics', false,
+     ['z_model', 'a_model'], ['a_model', 'orders.cnt'],
+     ['a_model', 'orders.cnt', 'orders.rev', 'z_model']],
+    ['vanilla 0.3.0 GOOGLE-block profile with entity-scoped metrics', true,
+     ['z_model'], ['orders.cnt', 'z_model'],
+     ['orders.cnt', 'orders.rev', 'z_model']],
+  ] as const) {
+    test(`expands metrics_exclude list with entity-scoped metrics (${label})`,
+         () => withOssie03('1', async () => {
+           const f = `{name: id, expression: {sql: o_id, nonportable_dialects: [{dialect: ANSI_SQL, expression: o_id}]}}`;
+           const em = (n: string) => `{name: ${n}, expression: {sql: "COUNT(id)", nonportable_dialects: [{dialect: BIGQUERY, expression: "COUNT(orders.id)"}]}}`;
+           const mm = (n: string) => `{name: ${n}, expression: {sql: "COUNT(orders.id)", nonportable_dialects: [{dialect: BIGQUERY, expression: "COUNT(orders.id)"}]}}`;
+           const mBlock = modelMetrics.length ? `metrics:\n${modelMetrics.map(n => `  - ${mm(n)}\n`).join('')}` : '';
+           const body = (key: 'entities'|'datasets', ems: string[]) =>
+               `${key}:\n  - name: orders\n    source: ${TABLES}/orders\n    primary_key: [id]\n    fields: [${f}]\n    metrics: [${ems.map(em).join(', ')}]\n${mBlock}`;
+           const profEnt = `{name: orders, source: ${TABLES}/orders, fields: [${f}]}`;
+           const prof = (ex: readonly string[]|'*') =>
+               `name: prod\nentities: [${profEnt}]\nmetrics_exclude: ${JSON.stringify(ex)}\n`;
+           if (vanilla) {
+             const vanDoc = (ems: string[], ex: readonly string[]|'*') =>
+                 `version: "0.3.0.dev0"\nname: commerce\nnonportable_extensions:\n  - vendor_name: GOOGLE\n    data:\n      profiles:\n        - name: prod\n          entities: [${profEnt}]\n          metrics_exclude: ${JSON.stringify(ex)}\n${body('datasets', ems)}`;
+             await pushed({'commerce.yaml': vanDoc(['cnt', 'rev'], '*')});
+             fs.writeFileSync(local('commerce.yaml'), vanDoc(['cnt'], localExcl));
+             expect(await pull()).toBe(0);
+             const doc = yaml.parse(fs.readFileSync(local('commerce.yaml'), 'utf8'));
+             expect(doc.nonportable_extensions[0].data.profiles[0].metrics_exclude).toEqual([...want]);
+           } else {
+             const gDoc = (ems: string[]) => `version: "0.3.0.dev0/google"\nname: commerce\n${body('entities', ems)}`;
+             await pushed({'commerce.yaml': gDoc(['cnt', 'rev']), 'commerce.profile.prod.yaml': prof('*')});
+             fs.writeFileSync(local('commerce.yaml'), gDoc(['cnt']));
+             fs.writeFileSync(local('commerce.profile.prod.yaml'), prof(localExcl));
+             expect(await pull()).toBe(0);
+             const pDoc = yaml.parse(fs.readFileSync(local('commerce.profile.prod.yaml'), 'utf8'));
+             expect(pDoc.metrics_exclude).toEqual([...want]);
+           }
+         }));
+  }
+
   // The local file of a vanilla catalog model is the one pull writes, so the
   // GOOGLE block of a stale 'a\b.yaml' names no metric there.
   test('reads no stale model file\'s GOOGLE block for the catalog\'s model',
@@ -2383,8 +2430,10 @@ describe('a pull', () => {
          fs.writeFileSync(local(staleSidecar), 'Old.\n');
          const warnSpy = console.warn as Mock<any>;
          const skipped = [
-           // Push reads no sidecar at these paths.
+           // Push reads no sidecar at these paths (nested metric sidecars stay
+           // skipped when KCMD_OSSIE_0_3 is off).
            'commerce/notes/x', 'commerce/entities/a/b',
+           'commerce/entities/Customer/metrics/Ltv',
            // An absolute name, one that climbs out, one with a backslash `..`
            // segment, and another model's.
            '/tmp/commerce', 'commerce/../../escaped',
@@ -2431,6 +2480,7 @@ describe('a pull', () => {
          }
          for (const name of ['commerce/notes/x.overview.md',
                              'commerce/entities/a/b.overview.md',
+                             'commerce/entities/Customer/metrics/Ltv.overview.md',
                              'other.overview.md']) {
            expect(fs.existsSync(local(name))).toBe(false);
          }
@@ -2453,6 +2503,25 @@ describe('a pull', () => {
          expect(await pull()).toBe(0);
          expect(fs.readFileSync(local('commerce.yaml'), 'utf8'))
              .not.toContain('refund');
+
+         // With KCMD_OSSIE_0_3 on, nested entity-metric sidecars are written
+         // while invalid nested paths remain skipped.
+         await withOssie03('1', async () => {
+           const bad = ['commerce/entities/a/relationships/x',
+                        'commerce/entities/a/b/metrics/x',
+                        'commerce/entities/./metrics/x'];
+           stub.mockResolvedValue({models: [SECOND_GEN], warnings: [], overviews: new Map([
+             ['commerce/entities/Customer/metrics/Ltv', {content: 'Lifetime value.\n'}],
+             ...bad.map(id => [id, {content: 'x\n'}] as const),
+           ])});
+           warnSpy.mockClear();
+           expect(await pull()).toBe(0);
+           expect(fs.readFileSync(local('commerce/entities/Customer/metrics/Ltv.overview.md'), 'utf8')).toBe('Lifetime value.\n');
+           for (const id of bad) {
+             expect(messages(warnSpy)).toContain(`Warning: skipped '${id}.overview.md'`);
+             expect(fs.existsSync(local(`${id}.overview.md`))).toBe(false);
+           }
+         });
        });
 
   // Under --force-remove the summary counts the files pull removes, and pull

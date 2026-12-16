@@ -9,8 +9,12 @@
 
 import {describe, expect, test} from 'bun:test';
 
+import {generatePropertyGraph} from '../../../src/libts/semantic/bigquery';
 import {generateGraphDdl, GraphEngine} from '../../../src/libts/semantic/graph_ddl';
 import {fieldBinding, SemanticModel} from '../../../src/libts/semantic/ir';
+import {loadModels} from '../../../src/libts/semantic/loader';
+import {generateSpannerPropertyGraph} from '../../../src/libts/semantic/spanner';
+import {withOssie03} from '../ossie03';
 
 
 describe('each engine difference comes from the engine', () => {
@@ -301,6 +305,22 @@ NODE TABLES (
       skipped: ['keyless', 'member', 'party'],
       parents: ['member', 'party'],
       entities: ['customers', 'keyless', 'member', 'orders', 'party', 'vip'],
+    });
+  });
+
+  test('0.3.0 self-relationship pins BigQuery and Spanner DDL and deduplicates skipped endpoint warnings', () => {
+    withOssie03('1', () => {
+      const orgYaml = (src: string) => `version: "0.3.0.dev0/google"\nname: org\nentities:\n  - name: employees\n    source: ${src}\n    primary_key: [emp_id]\n    fields:\n      - {name: emp_id, expression: {nonportable_dialects: [{dialect: ANSI_SQL, expression: e_id}]}}\n      - {name: manager_id, expression: {nonportable_dialects: [{dialect: ANSI_SQL, expression: mgr_id}]}}\nrelationships:\n  - {name: reports_to, from: employees, to: employees, from_columns: [manager_id], to_columns: [emp_id]}\n`;
+      const bqModel = loadModels(orgYaml('bigquery.googleapis.com/projects/p/datasets/d/tables/employees')).models[0];
+      const spModel = loadModels(orgYaml('spanner.googleapis.com/projects/p/instances/i/databases/db/tables/employees')).models[0];
+      const expected = (graph: string, tbl: string) =>
+          `CREATE OR REPLACE PROPERTY GRAPH ${graph}\nNODE TABLES (\n  ${tbl} AS employees\n    KEY(e_id)\n    PROPERTIES(\n      e_id AS emp_id,\n      mgr_id AS manager_id\n    )\n)\nEDGE TABLES (\n  ${tbl} AS reports_to\n    KEY(e_id)\n    SOURCE KEY(e_id) REFERENCES employees(e_id)\n    DESTINATION KEY(mgr_id) REFERENCES employees(e_id)\n    NO PROPERTIES\n);\n`;
+      expect(generatePropertyGraph(bqModel).ddl).toBe(expected('`p.d.org`', '`p.d.employees`'));
+      expect(generateSpannerPropertyGraph(spModel).ddl).toBe(expected('org', 'employees'));
+
+      const keyless = loadModels(`version: "0.3.0.dev0/google"\nname: org\nentities:\n  - name: employees\n    source: bigquery.googleapis.com/projects/p/datasets/d/tables/employees\n    fields:\n      - {name: emp_id, expression: {nonportable_dialects: [{dialect: ANSI_SQL, expression: e_id}]}}\n      - {name: manager_id, expression: {nonportable_dialects: [{dialect: ANSI_SQL, expression: mgr_id}]}}\n  - name: depts\n    source: bigquery.googleapis.com/projects/p/datasets/d/tables/depts\n    primary_key: [dept_id]\n    fields: [{name: dept_id, expression: {nonportable_dialects: [{dialect: ANSI_SQL, expression: d_id}]}}]\nrelationships:\n  - {name: reports_to, from: employees, to: employees, from_columns: [manager_id], to_columns: [emp_id]}\n`).models[0];
+      expect(generatePropertyGraph(keyless).warnings).toContain(
+          "relationship 'reports_to': references skipped entity 'employees'; edge omitted");
     });
   });
 });

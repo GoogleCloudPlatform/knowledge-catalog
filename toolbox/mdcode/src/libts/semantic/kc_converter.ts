@@ -18,11 +18,12 @@
 // The reader is the inverse of `generateCatalogResources` with the
 // second-generation types: it rebuilds the IR from the entries a pull
 // hydrated (see `pull_kc.pullKnowledgeCatalog`). `semantic-entity`,
-// `semantic-metric` and `semantic-relationship` entries, and action and
-// constraint entries, are grouped under their `semantic-model` anchor via
-// `parentEntry`; entries of other types are ignored. Resources are matched by
-// type-name SUFFIX, so a reader need not know which system-type
-// project/location the emitter used.
+// model-level `semantic-metric`, `semantic-relationship`, action, and
+// constraint entries are grouped under their `semantic-model` anchor via
+// `parentEntry`, while entity-scoped `semantic-metric` entries group under
+// their parent `semantic-entity` entry; entries of other types are ignored.
+// Resources are matched by type-name SUFFIX, so a reader need not know which
+// system-type project/location the emitter used.
 //
 // Every value push stores comes back (see readModelV2), each relationship is
 // read from its own entry, and no entry link is read. A model an older kcmd
@@ -137,14 +138,40 @@ export function modelsFromCatalogResources(entries: Entry[]): ReadResult {
           .flatMap(pool => childrenOf(anchor.name, pool)),
     ],
   }));
+  const is03Anchor = (anchor: Entry) => {
+    const v = storedSpecVersion(anchor);
+    return typeof v === 'string' && isOssie03Version(v);
+  };
+  const allAnchorEntityIds = new Set(anchors.filter(is03Anchor).flatMap(
+      a => childrenOf(a.name, entityEntries).map(e => entryIdOf(e.name))));
   const models = anchors.filter(a => !isFirstGeneration(a)).map(anchor => {
     const children = (pool: Entry[]) => childrenOf(anchor.name, pool);
-    const [entities, metrics, relationships] =
-        [entityEntries, metricEntries, relationshipEntries].map(children);
-    overviewSidecars([anchor, ...entities, ...metrics, ...relationships])
-        .forEach((sidecar, id) => overviews.set(id, sidecar));
+    const entities = children(entityEntries);
+    const entityMetrics = new Map<string, Entry[]>();
+    const allEntityMetrics: Entry[] = [];
+    if (is03Anchor(anchor)) {
+      const entityIds = new Set(entities.map(e => entryIdOf(e.name)));
+      for (const m of metricEntries) {
+        const parentId = m.parentEntry ? entryIdOf(m.parentEntry) : undefined;
+        if (parentId && entityIds.has(parentId)) {
+          const list = entityMetrics.get(parentId) ?? [];
+          list.push(m);
+          entityMetrics.set(parentId, list);
+          allEntityMetrics.push(m);
+        }
+      }
+    }
+    const modelMetrics = children(metricEntries).filter(
+        m => !allAnchorEntityIds.has(
+            m.parentEntry ? entryIdOf(m.parentEntry) : ''));
+    const relationships = children(relationshipEntries);
+    overviewSidecars([
+      anchor, ...entities, ...modelMetrics, ...allEntityMetrics,
+      ...relationships,
+    ]).forEach((sidecar, id) => overviews.set(id, sidecar));
     const model = readModelV2(
-        anchor, modelNameOf(anchor), entities, metrics, relationships);
+        anchor, modelNameOf(anchor), entities, modelMetrics, relationships,
+        entityMetrics);
     readActionsAndConstraints(
         model, sortedByName(children(actionEntries)),
         sortedByName(children(constraintEntries)), warnings);
@@ -156,6 +183,10 @@ export function modelsFromCatalogResources(entries: Entry[]): ReadResult {
   if (!soleAnchor) {
     for (const child of [...entityEntries, ...metricEntries, ...actionEntries,
                          ...constraintEntries]) {
+      if (semanticType(child) === 'semantic-metric' && child.parentEntry &&
+          allAnchorEntityIds.has(entryIdOf(child.parentEntry))) {
+        continue;
+      }
       if (!child.parentEntry || !anchorNames.has(child.parentEntry)) {
         warnings.push(`entry '${
             child.name}' has no resolvable parent semantic-model; omitted`);
@@ -251,7 +282,8 @@ function readActionsAndConstraints(
 // storedBlocks).
 function readModelV2(
     anchor: Entry, name: string, entityEntries: Entry[], metricEntries: Entry[],
-    relationshipEntries: Entry[]): SemanticModel {
+    relationshipEntries: Entry[],
+    entityMetrics: ReadonlyMap<string, Entry[]> = new Map()): SemanticModel {
   const data = aspectData(anchor, 'semantic-model');
   const version = storedSpecVersion(anchor) as SemanticModel['version'];
   const read: BlockRead = {version};
@@ -259,24 +291,39 @@ function readModelV2(
   const profiles = new Map<string, ProfileSpec>(
       stringList(asArray(data.profiles).map(p => p?.name))
           .map(p => [p, {name: p, entities: [], relationships: []}]));
-  const entities =
-      sortedByName(entityEntries).map(e => readEntityV2(e, profiles, read));
+  const sortedEntities = sortedByName(entityEntries);
+  const entityMetricGroups = sortedEntities.map(e => ({
+    entityName: idOf(e.name),
+    entries: sortedByName(entityMetrics.get(entryIdOf(e.name)) ?? []),
+  }));
+  const entities = sortedEntities.map(
+      (e, i) => readEntityV2(e, profiles, read, entityMetricGroups[i].entries));
   const relationships = sortedByName(relationshipEntries)
                             .map(e => readRelationshipV2(e, profiles, read));
   const sortedMetrics = sortedByName(metricEntries);
   const metrics = sortedMetrics.map(e => readMetricV2(e, read));
 
-  // Each profile excludes '*' when it excludes every metric, and otherwise the
-  // metrics it excludes, in name order.
-  const excludedIn = sortedMetrics.map(
-      e => stringList(aspectData(e, 'semantic-metric').excludedInProfiles));
+  // Each profile excludes '*' when it excludes every metric (model-level and
+  // entity-scoped), and otherwise the metrics it excludes, in name order.
+  const allExcluded = [
+    ...sortedMetrics.map((e, i) => ({
+      name: metrics[i].name,
+      excludedIn:
+          stringList(aspectData(e, 'semantic-metric').excludedInProfiles),
+    })),
+    ...entityMetricGroups.flatMap(({entityName, entries}) => entries.map(e => ({
+      name: `${entityName}.${idOf(e.name)}`,
+      excludedIn:
+          stringList(aspectData(e, 'semantic-metric').excludedInProfiles),
+    }))),
+  ].sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
   for (const profile of profiles.values()) {
-    const excluded =
-        metrics.filter((_, i) => excludedIn[i].includes(profile.name))
-            .map(m => m.name);
+    const excluded = allExcluded
+        .filter(m => m.excludedIn.includes(profile.name))
+        .map(m => m.name);
     if (excluded.length) {
       profile.metricsExclude =
-          excluded.length === metrics.length ? '*' : excluded;
+          excluded.length === allExcluded.length ? '*' : excluded;
     }
   }
 
@@ -296,10 +343,12 @@ function readModelV2(
 }
 
 
-// Rebuilds an entity with every field its schema lists, and each field it
-// only rebinds, and adds each named profile's binding of it to `profiles`.
+// Rebuilds an entity with every field its schema lists, each field it only
+// rebinds, and its entity-scoped metrics, and adds each named profile's
+// binding of it to `profiles`.
 function readEntityV2(
-    entry: Entry, profiles: Map<string, ProfileSpec>, read: BlockRead): Entity {
+    entry: Entry, profiles: Map<string, ProfileSpec>, read: BlockRead,
+    metricEntries: Entry[] = []): Entity {
   const name = idOf(entry.name);
   const data = aspectData(entry, 'semantic-entity');
   const records =
@@ -316,7 +365,8 @@ function readEntityV2(
             name: f,
             ...expressionOf(
                 bound.filter(r => r.name === f),
-                `profile '${p.name}': entity '${name}': field '${f}'`),
+                `profile '${p.name}': entity '${name}': field '${f}'`,
+                read.version),
           }))),
       fieldsExclude: nonEmpty(stringList(p.excludedFields)),
     }));
@@ -335,7 +385,8 @@ function readEntityV2(
         asArray(aspectData(entry, 'schema').fields)
             .filter(fd => typeof fd?.name === 'string')
             .map(fd => readFieldV2(entry, name, fd, inline, read)),
-        inline, name),
+        inline, name, read.version),
+    metrics: nonEmpty(metricEntries.map(e => readMetricV2(e, read, name))),
     ...objectPropertiesV2(
         entry, '', data.synonyms, entry.entrySource?.description,
         `${entityWord(read.version)} '${name}'`, read),
@@ -347,7 +398,8 @@ function readEntityV2(
 // inherited field the entity only rebinds. Each keeps the place its records
 // give it.
 function withRebindings(
-    fields: Field[], records: any[], entity: string): Field[] {
+    fields: Field[], records: any[], entity: string,
+    version?: SemanticModel['version']): Field[] {
   const position = (name: string) => records.findIndex(r => r?.name === name);
   const out = [...fields];
   for (const name of new Set(records.map(r => r?.name))) {
@@ -356,7 +408,8 @@ function withRebindings(
     out.splice(at < 0 ? out.length : at, 0, {
       name,
       ...expressionOf(
-          records.filter(r => r?.name === name), `field '${entity}.${name}'`),
+          records.filter(r => r?.name === name), `field '${entity}.${name}'`,
+          version),
     });
   }
   return out;
@@ -373,7 +426,7 @@ function readFieldV2(
     name: fd.name,
     ...expressionOf(
         records.filter(r => r?.name === fd.name),
-        `field '${entity}.${fd.name}'`),
+        `field '${entity}.${fd.name}'`, read.version),
     type: dataTypeOf(fd.dataType),
     dimension: fd.semantic === 'DIMENSION' || isTime !== undefined ?
         compact(
@@ -387,23 +440,29 @@ function readFieldV2(
 }
 
 
-// Rebuilds a metric. Its entity is the one push stored, declared or derived,
-// and pull writes it back as declared.
-function readMetricV2(entry: Entry, read: BlockRead): Metric {
+// Rebuilds a metric. For an entity-scoped metric (`ownerName` set), its entity
+// is `ownerName` with no `authoredEntity`. For a model-level metric, its entity
+// is the one push stored, declared or derived, and pull writes it back as
+// declared.
+function readMetricV2(
+    entry: Entry, read: BlockRead, ownerName?: string): Metric {
   const name = idOf(entry.name);
+  const where =
+      ownerName ? `metric '${ownerName}.${name}'` : `metric '${name}'`;
   const data = aspectData(entry, 'semantic-metric');
-  const entity = typeof data.entity === 'string' ? data.entity : undefined;
+  const entity = ownerName ??
+      (typeof data.entity === 'string' ? data.entity : undefined);
   return compact({
     name,
     ...expressionOf(
         asArray(aspectData(entry, 'sql-expressions').expressions),
-        `metric '${name}'`),
+        where, read.version),
     type: dataTypeOf(data.dataType),
     entity,
-    authoredEntity: entity,
+    authoredEntity: ownerName ? undefined : entity,
     ...objectPropertiesV2(
         entry, '', data.synonyms, entry.entrySource?.description,
-        `metric '${name}'`, read),
+        where, read),
   });
 }
 
@@ -575,17 +634,32 @@ function jsonTextData(text: string, parsed: unknown):
 
 
 // The expression `records` hold, read as the loader reads the form they
-// keep: a record with no dialect is the string form, and records with one are
-// a dialect list, in stored order. Empty when there is no record.
-function expressionOf(records: any[], where: string):
+// keep. In 0.3.0, a record with no dialect is portable `sql` and records with
+// a dialect are `nonportable_dialects` in stored order. In 0.2.0dev, a record
+// with no dialect is the string form, and records with one are a dialect list
+// in stored order. Empty when there is no record.
+function expressionOf(
+    records: any[], where: string, version?: SemanticModel['version']):
     Partial<Pick<Field, (typeof FIELD_BINDING_KEYS)[number]>> {
   if (!records.length) return {};
+  if (isOssie03Version(version)) {
+    const portable = records.find(r => !r?.dialect);
+    const nonportable = records
+        .filter(r => r?.dialect)
+        .map(r => ({dialect: r.dialect, expression: r.sql}));
+    const doc = compact({
+      sql: portable?.sql,
+      nonportable_dialects: nonEmpty(nonportable),
+    });
+    return readFieldExpression(
+        doc, where, DEFAULT_DIALECT, () => undefined, '0.3');
+  }
   const short = records.find(r => !r.dialect);
   const doc = short ? short.sql : {
     dialects: records.map(r => ({dialect: r.dialect, expression: r.sql})),
   };
-  // Reads stored 0.2.0dev records until b/591942260 switches KC storage to 0.3.0.
-  return readFieldExpression(doc, where, DEFAULT_DIALECT, () => undefined, '0.2');
+  return readFieldExpression(
+      doc, where, DEFAULT_DIALECT, () => undefined, '0.2');
 }
 
 

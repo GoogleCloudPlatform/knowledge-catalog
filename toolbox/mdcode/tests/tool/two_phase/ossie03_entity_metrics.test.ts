@@ -311,4 +311,40 @@ describe('0.3.0 entity-scoped metrics CLI wiring', () => {
     expect(dup.code).toBe(1);
     expect(dup.errors.join('\n')).toContain("metrics 'orders.total' and 'customers.TOTAL' both become measure 'TOTAL'");
   });
+
+  test('push refuses sql-only fields on BigQuery (no import advice) and Spanner (give it one) and accepts 0.3.0 self-relationships', async () => {
+    const sqlOnly = (source: string, target: string) => YAML.stringify({
+      version: GOOGLE, name: 'commerce',
+      deployments: [{name: 'g', target}],
+      entities: [{
+        name: 'orders', source, primary_key: ['id'],
+        fields: [{name: 'id', expression: {sql: 'o_id'}}],
+      }],
+    });
+    const bq = await validatePush({'commerce.yaml': sqlOnly(bqTable('orders'), bqGraph('g'))});
+    expect(bq.code).toBe(1);
+    expect(bq.errors.join('\n')).toContain("field 'orders.id' in model 'commerce'");
+    expect(bq.errors.join('\n')).toContain('has no expression for BIGQUERY or ANSI_SQL');
+    expect(bq.errors.join('\n')).not.toContain('import');
+
+    const sp = await validatePush({'commerce.yaml': sqlOnly(SP_ORDERS, spannerGraph('g'))});
+    expect(sp.code).toBe(1);
+    expect(sp.errors.join('\n')).toContain('has no expression for SPANNER or ANSI_SQL');
+    expect(sp.errors.join('\n')).toContain('give it one');
+
+    const selfRel = YAML.stringify({
+      version: GOOGLE, name: 'commerce',
+      deployments: [{name: 'bq', target: bqGraph('g')}],
+      entities: [{
+        name: 'orders', source: bqTable('orders'), primary_key: ['id'],
+        fields: [
+          {name: 'id', expression: {sql: 'o_id', ...BQ('o_id')}},
+          {name: 'parent_id', expression: {sql: 'o_parent_id', ...BQ('o_parent_id')}},
+        ],
+      }],
+      relationships: [{name: 'parent_order', from: 'orders', to: 'orders', from_columns: ['parent_id'], to_columns: ['id']}],
+    });
+    const ok = await validatePush({'commerce.yaml': selfRel});
+    expect([ok.code, ok.errors]).toEqual([0, []]);
+  });
 });

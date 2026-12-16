@@ -2184,8 +2184,8 @@ function invalidColumnNameError(
 // fails or fields were pruned). In 0.3.0, also requires every concrete entity
 // declaring a `source` to bind each key and join field directly. Also checks
 // that every relationship's endpoints name declared entities, that its two join
-// lists have equal length, that no self-relationship exists, and in 0.2.0dev
-// that no opposite-direction pair exists (0.3.0 accepts opposite directions).
+// lists have equal length, and in 0.2.0dev that no self-relationship or
+// opposite-direction pair exists (0.3.0 accepts both).
 // Push runs this on the model with its profile applied. An abstract entity's
 // keys and an association's direct join lists are not checked.
 function validateColumnsAndRelationships(
@@ -2243,7 +2243,7 @@ function validateColumnsAndRelationships(
           undefinedEndpointProblem('to', rel.destination.entity, word)}.`);
     }
     const [from, to] = [rel.source.entity, rel.destination.entity];
-    if (from === to) {
+    if (!is03 && from === to) {
       errors.push(
           `${at} runs from '${from}' to itself; a relationship joins two ` +
           `different ${entitiesWord(model)}.`);

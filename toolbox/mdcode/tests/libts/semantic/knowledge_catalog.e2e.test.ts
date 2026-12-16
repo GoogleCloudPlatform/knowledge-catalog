@@ -24,7 +24,7 @@ import * as path from 'path';
 
 import {generateCatalogResources} from '../../../src/libts/semantic/knowledge_catalog';
 import {loadModels, LoadOptions} from '../../../src/libts/semantic/loader';
-import {pinOssie03} from '../ossie03';
+import {pinOssie03, withOssie03} from '../ossie03';
 
 pinOssie03('0');
 
@@ -71,22 +71,29 @@ const goldenPath = (fixture: string) => path.join(
     FIXTURES, fixture.replace(/\.yaml$/, '.knowledge_catalog.golden.json'));
 
 
+function checkGolden(fixture: string): void {
+  const actual = render(fixture);
+  const golden = goldenPath(fixture);
+  if (process.env.UPDATE_GOLDENS) {
+    fs.writeFileSync(golden, actual);
+    return;
+  }
+  if (!fs.existsSync(golden)) {
+    throw new Error(`missing golden ${
+        path.basename(golden)}; run UPDATE_GOLDENS=1 to create it`);
+  }
+  expect(actual).toBe(fs.readFileSync(golden, 'utf8'));
+}
+
+
 describe(
     'golden KC resources: each corpus fixture maps to its exact catalog entries',
     () => {
       for (const fixture of CORPUS) {
-        test(fixture, () => {
-          const actual = render(fixture);
-          const golden = goldenPath(fixture);
-          if (process.env.UPDATE_GOLDENS) {
-            fs.writeFileSync(golden, actual);
-            return;
-          }
-          if (!fs.existsSync(golden)) {
-            throw new Error(`missing golden ${
-                path.basename(golden)} — run UPDATE_GOLDENS=1 to create it`);
-          }
-          expect(actual).toBe(fs.readFileSync(golden, 'utf8'));
-        });
+        test(fixture, () => checkGolden(fixture));
       }
+
+      test('ossie03/kc_retail.yaml', () => {
+        withOssie03('1', () => checkGolden('ossie03/kc_retail.yaml'));
+      });
     });

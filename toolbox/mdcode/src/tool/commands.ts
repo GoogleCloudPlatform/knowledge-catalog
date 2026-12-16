@@ -25,7 +25,7 @@ import * as kc from '../libts/semantic/deploy_knowledge_catalog';
 import * as deploySpannerLeg from '../libts/semantic/deploy_spanner';
 import {googleDeploymentTargets, graphDeploymentProfiles, parseDeploymentSelection, ResolvedDeployment, resolveModelDeployments, unnamedDeployments} from '../libts/semantic/deployment_target';
 import {importSemanticModelYaml} from '../libts/semantic/import_model';
-import {isOssie03Version, ProfileSpec, SemanticModel} from '../libts/semantic/ir';
+import {allMetrics, isOssie03Version, ossie03Enabled, ProfileSpec, SemanticModel} from '../libts/semantic/ir';
 import {provisionCustomTypes} from '../libts/semantic/kc_custom_types';
 import {entityWord, flavorOf, listed, LoadedModel, loadModels, loadSemanticModels, modelUniqueKeyWarnings, plural, SemanticModelError, withoutImportAdvice, writtenSource} from '../libts/semantic/loader';
 import {SerializedFile, serializeModelFiles} from '../libts/semantic/osi_converter';
@@ -2926,7 +2926,11 @@ function pulledModelFiles(layout: SemanticModelLayout, pulled: SemanticModel) {
       return {
         ...p,
         ...(actions ? {actions} : {}),
-        ...(named ? {metricsExclude: pulled.metrics.map(m => m.name)} : {}),
+        ...(named ? {
+          metricsExclude: allMetrics(pulled)
+              .map(m => m.qualifiedName)
+              .sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)),
+        } : {}),
       };
     }),
   };
@@ -3227,8 +3231,9 @@ function writePulledFiles(
 // Where pull writes the catalog's file `fileName` of `model`, and how.
 // Undefined unless the name is relative, holds no `..` segment or NUL byte, and
 // names `<model>.yaml`, `<model>.profile.<name>.yaml` or, with `sidecars`, an
-// overview sidecar that push reads: `<model>.overview.md` or
-// `<model>/{entities,metrics,relationships}/<name>.overview.md`.
+// overview sidecar that push reads: `<model>.overview.md`,
+// `<model>/{entities,metrics,relationships}/<name>.overview.md`, or
+// `<model>/entities/<entity>/metrics/<metric>.overview.md`.
 function pulledFileTarget(
     layout: SemanticModelLayout, model: string, fileName: string,
     sidecars: boolean): {path: string; write: (text: string) => void}|
@@ -3254,10 +3259,15 @@ function pulledFileTarget(
     fs.writeFileSync(localPath, text);
   };
   if (sidecar) {
+    const rest = fileName.slice(model.length + 1);
+    const valid =
+        /^(entities|metrics|relationships)\/[^/\\]+\.overview\.md$/.test(
+            rest) ||
+        (ossie03Enabled() &&
+         /^entities\/(?!\.\/)[^/\\]+\/metrics\/[^/\\]+\.overview\.md$/.test(
+             rest));
     return fileName === `${model}.overview.md` ||
-            fileName.startsWith(`${model}/`) &&
-                /^(entities|metrics|relationships)\/[^/\\]+\.overview\.md$/
-                    .test(fileName.slice(model.length + 1)) ?
+            (fileName.startsWith(`${model}/`) && valid) ?
         {path: localPath, write: writeFile} :
         undefined;
   }

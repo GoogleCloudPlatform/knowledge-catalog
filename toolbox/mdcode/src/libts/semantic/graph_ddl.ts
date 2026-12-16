@@ -384,8 +384,9 @@ export function generateGraphDdl(
           .filter(rel => {
             // An edge REFERENCES both endpoint nodes; if either was skipped the
             // edge cannot resolve, so drop it too.
-            const dangling = [rel.source.entity, rel.destination.entity].filter(
-                n => skipped.has(n));
+            const dangling = [
+              ...new Set([rel.source.entity, rel.destination.entity]),
+            ].filter(n => skipped.has(n));
             if (!dangling.length) return true;
             warnings.push(
                 `relationship '${rel.name}': references skipped entity ` +
