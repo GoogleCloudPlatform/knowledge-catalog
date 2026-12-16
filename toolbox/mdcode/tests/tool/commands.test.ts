@@ -1958,6 +1958,8 @@ semantic_model:
                .toContain(`${NO_LOAD}version '${written}' is not supported by ` +
                           "this kcmd; expected '0.3.0.dev0' or '0.3.0.dev0/google'.");
            const text = fs.readFileSync(local('commerce.yaml'), 'utf8');
+           expect(text).not.toContain('semantic_model:');
+           expect(text).toMatch(/^name: commerce$/m);
            expect(withOssie03('1', () => loaderMod.loadModels(
                                            text, {bindingOptional: true}))
                       .models[0].version)

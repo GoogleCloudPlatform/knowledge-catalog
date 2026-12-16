@@ -1,0 +1,130 @@
+# Loadable Ossie Google 0.3.0.dev0 fixture for b/591942402: root model shape,
+# sql + nonportable_dialects expressions, inheritance (extends), unique_keys,
+# model metrics (inferred and authored entity), nonportable_extensions mapping
+# blocks, and a prod deployment bound by sales.profile.prod.yaml.
+version: "0.3.0.dev0/google"
+name: sales
+description: Orders and the customers who place them.
+ai_context:
+  instructions: Revenue is net of tax.
+  synonyms: [Sales domain]
+  examples: [What was total order revenue last month?]
+  custom:
+    owner: analytics
+deployments:
+  - name: prod
+    target: bigquery.googleapis.com/projects/acme-prod/datasets/sales/propertyGraphs/sales
+    profile: prod
+entities:
+  - name: party
+    source: bigquery.googleapis.com/projects/acme/datasets/sales/tables/party
+    primary_key: [party_id]
+    fields:
+      - name: party_id
+        expression:
+          sql: party_id
+          nonportable_dialects:
+            - dialect: BIGQUERY
+              expression: party_id
+      - name: segment
+        expression:
+          sql: "'retail'"
+          nonportable_dialects:
+            - dialect: BIGQUERY
+              expression: "'retail'"
+  - name: customer
+    extends: [party]
+    source: bigquery.googleapis.com/projects/acme/datasets/sales/tables/customer
+    primary_key: [party_id]
+    unique_keys: [[email]]
+    fields:
+      - name: party_id
+        expression:
+          sql: party_id
+          nonportable_dialects:
+            - dialect: BIGQUERY
+              expression: party_id
+      - name: email
+        datatype: String
+        expression:
+          sql: email
+          nonportable_dialects:
+            - dialect: BIGQUERY
+              expression: email
+  - name: orders
+    source: bigquery.googleapis.com/projects/acme/datasets/sales/tables/orders
+    primary_key: [order_id]
+    unique_keys: [[order_code]]
+    description: One row per order.
+    fields:
+      - name: order_id
+        datatype: String
+        expression:
+          sql: order_id
+          nonportable_dialects:
+            - dialect: BIGQUERY
+              expression: order_id
+      - name: order_code
+        expression:
+          sql: order_code
+          nonportable_dialects:
+            - dialect: BIGQUERY
+              expression: order_code
+      - name: customer_id
+        expression:
+          sql: customer_id
+          nonportable_dialects:
+            - dialect: BIGQUERY
+              expression: customer_id
+      - name: order_date
+        datatype: Date
+        label: Order Date
+        dimension:
+          is_time: true
+        ai_context:
+          synonyms: [date]
+        expression:
+          sql: order_date
+          nonportable_dialects:
+            - dialect: BIGQUERY
+              expression: order_date
+      - name: amount
+        datatype: Decimal
+        expression:
+          sql: amount
+          nonportable_dialects:
+            - dialect: BIGQUERY
+              expression: amount
+            - dialect: SNOWFLAKE
+              expression: amount::NUMBER
+        nonportable_extensions:
+          - vendor_name: DBT
+            data:
+              column: amount
+              verified: true
+relationships:
+  - name: orders_to_customer
+    from: orders
+    to: customer
+    from_columns: [customer_id]
+    to_columns: [party_id]
+    description: Who placed the order.
+metrics:
+  - name: total_amount
+    expression:
+      sql: SUM(orders.amount)
+      nonportable_dialects:
+        - dialect: BIGQUERY
+          expression: SUM(orders.amount)
+  - name: row_count
+    entity: orders
+    expression:
+      sql: COUNT(*)
+      nonportable_dialects:
+        - dialect: BIGQUERY
+          expression: COUNT(*)
+nonportable_extensions:
+  - vendor_name: DBT
+    data:
+      owner: analytics
+      tags: [core, 1]
