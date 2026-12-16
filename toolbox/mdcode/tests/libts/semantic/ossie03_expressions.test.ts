@@ -478,8 +478,13 @@ describe('0.3.0 entryQuotedMatch, expressionDialectFor, and ANSI_SQL exact match
     const ddl = generatePropertyGraph(model, {project: 'p', dataset: 'd', graphName: 'g'});
     expect(ddl.warnings.some(w => w.includes("metric 'm_ansi_miss'") && w.includes('references no known entity'))).toBe(true);
     // Exact entity + wrong-case quoted field in ANSI_SQL must NOT splice `Amount`
-    // in either single-operand (readOperand) or compound-operand (localSql) mode.
-    expect(ddl.ddl).toContain('`amount` AS m_ansi_field_miss_single_input');
+    // in either entity-scoped or model-level (readOperand/localSql) measures;
+    // m_ansi_field_miss_single reuses em_ansi_miss's synthesized `amount` operand.
+    expect(ddl.ddl).toContain('`amount` AS em_ansi_miss_input');
+    expect(ddl.ddl).toContain('MEASURE(SUM(em_ansi_miss_input)) AS em_ansi_miss');
+    expect(ddl.ddl).toContain('MEASURE(SUM(o_amt)) AS em_ansi_exact');
+    expect(ddl.ddl).toContain('MEASURE(SUM(o_amt)) AS em_bq_any');
+    expect(ddl.ddl).toContain('MEASURE(SUM(em_ansi_miss_input)) AS m_ansi_field_miss_single');
     expect(ddl.ddl).toContain('`amount` * 2 AS m_ansi_field_miss_compound_input');
     expect([ddl.ddl.includes('o_amt * 2 AS m_ansi_exact_input'), ddl.ddl.includes('o_amt * 3 AS m_bq_any_input')]).toEqual([true, true]);
 

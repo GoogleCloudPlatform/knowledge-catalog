@@ -13,6 +13,7 @@ import {readFileSync} from 'node:fs';
 import {OSSIE_SQL} from './ir';
 import {upperAscii} from './names';
 import {OSSIE_RESERVED, OssieFrameBound, OssieIdentifier, OssieNode, ossieNodes, ossieReferences, ossieSoleReference, ossieTree, OssieWindow, ossieWindowValues, parseOssie, tokenizeOssie} from './ossie_parser';
+import {NILADIC_DATETIME} from './sql_identifiers';
 
 // The subset of the @polyglot-sql/sdk `/manual` surface kcmd uses. Declared
 // locally because the package's `/manual` subpath does not re-export its named
@@ -219,6 +220,19 @@ export function withWritten(
   } : c);
 }
 
+// Options for sqlColumns.
+export interface SqlColumnsOptions {
+  // Treats GoogleSQL bare identifiers parsed as zero-argument `no_parens: true`
+  // function nodes as unqualified columns: every quoted occurrence (such as
+  // `` `current_date` `` or `` `pi` ``) and every unquoted name outside
+  // NILADIC_DATETIME (such as `pi`, `now`, `session_user`), while leaving
+  // unquoted CURRENT_DATE, CURRENT_TIME, CURRENT_DATETIME, and
+  // CURRENT_TIMESTAMP as niladic calls.
+  bareGoogleSql?: boolean;
+  // Preserves the full dot-separated `path` on 3+-part column references.
+  includePath?: boolean;
+}
+
 // Every column `expression` reads, in the order written, or undefined when the
 // engine cannot read it as one expression in `dialect`. An empty expression
 // reads none. A struct path reads as
@@ -230,7 +244,7 @@ export function withWritten(
 // which the Ossie parser reads.
 export function sqlColumns(
     expression: string, dialect: string,
-    includePath = false): SqlColumn[]|undefined {
+    opts?: SqlColumnsOptions): SqlColumn[]|undefined {
   if (isOssie(dialect)) {
     if (!expression.trim()) return [];
     const tree = ossieTree(expression);
@@ -242,13 +256,71 @@ export function sqlColumns(
   const tree = sqlExpressionTree(expression, dialect);
   if (!expression.trim()) return [];
   if (!tree) return undefined;
+  const engineDialect = PARSER_DIALECTS[dialect.toUpperCase()] ?? 'generic';
+  const niladicSeen = opts?.bareGoogleSql ? new Set<string>() : undefined;
   const columns: SqlColumn[] = [];
-  collectColumns(tree, columns, new Set(),
-                 PARSER_DIALECTS[dialect.toUpperCase()] ?? 'generic');
-  if (!includePath) {
-    for (const c of columns) delete c.path;
+  collectColumns(tree, columns, new Set(), engineDialect, niladicSeen);
+  const result = (niladicSeen?.size ?
+      quotedNiladicColumns(expression, dialect, engineDialect, niladicSeen) :
+      undefined) ?? columns;
+  if (!opts?.includePath) {
+    for (const c of result) delete c.path;
   }
-  return withWritten(columns, expression, dialect);
+  return withWritten(result, expression, dialect);
+}
+
+// Re-parses `expression` with each bare QUOTED_IDENTIFIER matching a name in
+// `niladicSeen` replaced by a placeholder so the SQL engine reads it as an
+// unqualified column rather than a `no_parens: true` function, while keeping
+// unquoted NILADIC_DATETIME calls intact. Returns undefined when no matching
+// quoted token is present.
+function quotedNiladicColumns(
+    expression: string, dialect: string, engineDialect: string,
+    niladicSeen: ReadonlySet<string>): SqlColumn[]|undefined {
+  const tokens = sqlTokens(expression, dialect);
+  if (!tokens) return undefined;
+  const candidates = tokens.filter(
+      (t, i) => t.token_type === 'QUOTED_IDENTIFIER' &&
+          niladicSeen.has(t.text.toUpperCase()) &&
+          tokens[i - 1]?.token_type !== 'DOT' &&
+          tokens[i - 1]?.token_type !== 'D_AT' &&
+          tokens[i + 1]?.token_type !== 'DOT' &&
+          tokens[i + 1]?.token_type !== 'L_PAREN');
+  if (!candidates.length) return undefined;
+  const chars = Array.from(expression);
+  let stem = 'kcmd_qid_';
+  while (expression.toLowerCase().includes(stem)) stem += '_';
+  const identChar = /[A-Za-z0-9_]/;
+  const byPlaceholder = new Map<string, string>();
+  const placeholderFor = new Map<string, string>();
+  let sub = '';
+  let end = 0;
+  for (const t of candidates) {
+    let ph = placeholderFor.get(t.text);
+    if (ph === undefined) {
+      ph = `${stem}${byPlaceholder.size}`;
+      placeholderFor.set(t.text, ph);
+      byPlaceholder.set(ph, t.text);
+    }
+    const {start, end: after} = t.span;
+    const padLeft = start > 0 && identChar.test(chars[start - 1]) ? ' ' : '';
+    const padRight =
+        after < chars.length && identChar.test(chars[after]) ? ' ' : '';
+    sub += chars.slice(end, start).join('') + padLeft + ph + padRight;
+    end = after;
+  }
+  sub += chars.slice(end).join('');
+  const subTree = sqlExpressionTree(sub, dialect);
+  if (!subTree) return undefined;
+  const cols: SqlColumn[] = [];
+  collectColumns(subTree, cols, new Set(), engineDialect, new Set());
+  return cols.map(c => {
+    const orig = c.qualifier === undefined ?
+        byPlaceholder.get(c.name.toLowerCase()) :
+        undefined;
+    return orig !== undefined ? columnOf(undefined, {name: orig, quoted: true}) :
+                                c;
+  });
 }
 
 // Whether `node` is an unquoted OSSIE_SQL_2026 call to AGG.
@@ -596,11 +668,11 @@ const DATE_PART_KEYWORDS = new Set([
 
 function collectColumns(
     node: unknown, out: SqlColumn[], bound: ReadonlySet<string>,
-    dialect: string): void {
+    dialect: string, niladicSeen?: Set<string>): void {
   const bigQuery = dialect === 'bigquery';
   if (Array.isArray(node)) {
     for (const item of node) {
-      collectColumns(item, out, bound, dialect);
+      collectColumns(item, out, bound, dialect, niladicSeen);
     }
     return;
   }
@@ -660,7 +732,7 @@ function collectColumns(
       }
       return;
     }
-    collectColumns(obj.dot?.this, out, bound, dialect);
+    collectColumns(obj.dot?.this, out, bound, dialect, niladicSeen);
     return;
   }
   if (keys.length === 1 && keys[0] === 'method_call') {
@@ -674,24 +746,33 @@ function collectColumns(
     const columnMethod = dialect === 'tsql' &&
         typeof receiver?.column?.table?.name === 'string';
     if (columnMethod || !isNamePath(receiver)) {
-      collectColumns(receiver, out, bound, dialect);
+      collectColumns(receiver, out, bound, dialect, niladicSeen);
     }
-    collectColumns(obj.method_call?.args, out, bound, dialect);
+    collectColumns(obj.method_call?.args, out, bound, dialect, niladicSeen);
     return;
   }
   if (keys.length === 1 && keys[0] === 'function') {
-    const fnName = String(obj.function?.name ?? '').toUpperCase();
-    const hasLeadingUnit = LEADING_DATE_PART_FUNCTIONS.has(fnName) &&
-        !(bigQuery && BIGQUERY_TRAILING_UNIT_FUNCTIONS.has(fnName));
+    const rawName = String(obj.function?.name ?? '');
+    const fnName = rawName.toUpperCase();
     const args: unknown[] =
         Array.isArray(obj.function?.args) ? obj.function.args : [];
+    if (niladicSeen && obj.function?.no_parens === true && args.length === 0) {
+      niladicSeen.add(fnName);
+      if (!NILADIC_DATETIME.has(fnName) &&
+          !bound.has(boundKey({name: rawName, quoted: false}, dialect))) {
+        out.push(columnOf(undefined, {name: rawName}));
+      }
+      return;
+    }
+    const hasLeadingUnit = LEADING_DATE_PART_FUNCTIONS.has(fnName) &&
+        !(bigQuery && BIGQUERY_TRAILING_UNIT_FUNCTIONS.has(fnName));
     const col0 = (args[0] as any)?.column;
     if (hasLeadingUnit && args.length >= 3 && col0 &&
         col0.table == null && col0.name?.quoted === false &&
         typeof col0.name?.name === 'string' &&
         DATE_PART_KEYWORDS.has(col0.name.name.toUpperCase())) {
       for (const arg of args.slice(1)) {
-        collectColumns(arg, out, bound, dialect);
+        collectColumns(arg, out, bound, dialect, niladicSeen);
       }
       return;
     }
@@ -699,7 +780,8 @@ function collectColumns(
         BIGQUERY_DATE_PART_ARGUMENTS.get(fnName.slice('SAFE.'.length)) :
         undefined;
     if (part !== undefined && isDatePart(args[part])) {
-      collectColumns(args.filter((_, i) => i !== part), out, bound, dialect);
+      collectColumns(
+          args.filter((_, i) => i !== part), out, bound, dialect, niladicSeen);
       return;
     }
   }
@@ -712,7 +794,7 @@ function collectColumns(
         next.add(boundKey(p, dialect)).add(boundKey({...p, quoted: true}, dialect));
       }
     }
-    collectColumns(obj.lambda?.body, out, next, dialect);
+    collectColumns(obj.lambda?.body, out, next, dialect, niladicSeen);
     return;
   }
   if (keys.length === 1 && keys[0] === 'select') {
@@ -720,10 +802,10 @@ function collectColumns(
     const next = new Set(bound);
     for (const cte of select?.with?.ctes ?? []) {
       if (typeof cte?.alias?.name === 'string') next.add(boundKey(cte.alias, dialect, true));
-      collectColumns(cte?.this, out, next, dialect);
+      collectColumns(cte?.this, out, next, dialect, niladicSeen);
     }
     for (const expr of select?.from?.expressions ?? []) {
-      collectColumns(expr, out, next, dialect);
+      collectColumns(expr, out, next, dialect, niladicSeen);
       addSourceAliases(expr, next, dialect);
     }
     // Inside a subquery with its own `FROM` clause, a bare identifier in the
@@ -733,7 +815,7 @@ function collectColumns(
     const target: SqlColumn[] = select?.from ? [] : out;
     for (const join of select?.joins ?? []) {
       addSourceAliases(join?.this, next, dialect);
-      collectColumns(join, target, next, dialect);
+      collectColumns(join, target, next, dialect, niladicSeen);
     }
     for (const item of select?.expressions ?? []) {
       if (typeof item?.alias?.alias?.name === 'string') {
@@ -742,7 +824,7 @@ function collectColumns(
     }
     for (const [k, v] of Object.entries(select ?? {})) {
       if (k !== 'with' && k !== 'from' && k !== 'joins') {
-        collectColumns(v, target, next, dialect);
+        collectColumns(v, target, next, dialect, niladicSeen);
       }
     }
     if (select?.from) {
@@ -751,7 +833,7 @@ function collectColumns(
     return;
   }
   for (const value of Object.values(obj)) {
-    collectColumns(value, out, bound, dialect);
+    collectColumns(value, out, bound, dialect, niladicSeen);
   }
 }
 

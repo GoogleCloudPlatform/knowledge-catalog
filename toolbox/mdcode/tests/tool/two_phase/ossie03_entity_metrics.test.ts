@@ -257,4 +257,58 @@ describe('0.3.0 entity-scoped metrics CLI wiring', () => {
     if ('error' in all) throw new Error(all.error);
     expect(allMetrics(all[0].model)).toEqual([]);
   });
+
+  test('BigQuery push validates entity-scoped measures, sql-only refusal, BIGQUERY AGG refusal, and duplicate measure names', async () => {
+    const valid = await validatePush({
+      'commerce.yaml': modelYaml({
+        deployments: [{name: 'bq', target: bqGraph('g')}],
+        metrics: [
+          {name: 'total_amount', expression: {sql: 'SUM(amount)', ...BQ('SUM(amount)')}},
+          {name: 'total_gross', expression: {sql: 'SUM(source.gross)', ...BQ('SUM(gross)')}},
+        ],
+      }),
+    });
+    expect([valid.code, valid.errors]).toEqual([0, []]);
+
+    const sqlOnly = await validatePush({
+      'commerce.yaml': modelYaml({
+        deployments: [{name: 'bq', target: bqGraph('g')}],
+        metrics: [{name: 'only_sql', expression: {sql: 'SUM(amount)'}}],
+      }),
+    });
+    expect(sqlOnly.code).toBe(1);
+    expect(sqlOnly.errors.join('\n')).toContain("metric 'orders.only_sql'");
+    expect(sqlOnly.errors.join('\n')).toContain("only a 'sql' expression");
+    expect(sqlOnly.errors.join('\n')).not.toContain('--transpile');
+
+    const bqAgg = await validatePush({
+      'commerce.yaml': modelYaml({
+        deployments: [{name: 'bq', target: bqGraph('g')}],
+        metrics: [{name: 'bad_agg', expression: BQ('AGG(source.revenue)')}],
+      }),
+    });
+    expect(bqAgg.code).toBe(1);
+    expect(bqAgg.errors.join('\n')).toContain("metric 'orders.bad_agg' cannot be a measure: it holds no aggregate");
+
+    const dup = await validatePush({
+      'commerce.yaml': YAML.stringify({
+        version: GOOGLE, name: 'commerce',
+        deployments: [{name: 'bq', target: bqGraph('g')}],
+        entities: [
+          {
+            name: 'orders', source: bqTable('orders'), primary_key: ['id'],
+            fields: [{name: 'id', expression: {sql: 'o_id', ...BQ('o_id')}}, {name: 'amount', expression: {sql: 'o_amt', ...BQ('o_amt')}}],
+            metrics: [{name: 'total', expression: {sql: 'SUM(amount)', ...BQ('SUM(amount)')}}],
+          },
+          {
+            name: 'customers', source: bqTable('customers'), primary_key: ['id'],
+            fields: [{name: 'id', expression: {sql: 'c_id', ...BQ('c_id')}}],
+            metrics: [{name: 'TOTAL', expression: {sql: 'COUNT(id)', ...BQ('COUNT(id)')}}],
+          },
+        ],
+      }),
+    });
+    expect(dup.code).toBe(1);
+    expect(dup.errors.join('\n')).toContain("metrics 'orders.total' and 'customers.TOTAL' both become measure 'TOTAL'");
+  });
 });

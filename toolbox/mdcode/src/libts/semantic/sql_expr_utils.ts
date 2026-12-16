@@ -18,7 +18,7 @@ import {Field, fieldBinding, isOssie03Version, OSSIE_SQL} from './ir';
 import {DeclaredNames, declaredName, QuotedMatch, upperAscii} from './names';
 import {OSSIE_RESERVED} from './ossie_parser';
 import {isSimpleIdentifier, quoteIfReserved} from './sql_identifiers';
-import {SqlColumn, sqlColumns, sqlExpressionTree, SqlToken, sqlTokens, withoutComments} from './sql_parser';
+import {SqlColumn, sqlColumns, SqlColumnsOptions, sqlExpressionTree, SqlToken, sqlTokens, withoutComments} from './sql_parser';
 
 /**
  * How a quoted identifier matches a declared name in an expression entry of
@@ -198,6 +198,111 @@ function nameOf(t: SqlToken, chars: string[]): string {
       chars.slice(t.span.start, t.span.end).join('');
 }
 
+// Each unqualified column reference in `expression`, read in `dialect`, that
+// names a field of `fields` under `quotedMatch`, as its token index and
+// declared field name in source order. Qualified names, function calls, string
+// literals, comments, keywords, type names, date parts, aliases, and niladic
+// functions are excluded by checking each candidate with a placeholder in the
+// SQL parser. Returns undefined when the parser cannot read or tokenize the
+// text.
+function bareFieldsIn(
+    expression: string, fields: DeclaredNames, dialect: string,
+    quotedMatch: QuotedMatch = 'exact'):
+    {tokens: SqlToken[]; at: Array<{i: number; name: string}>}|undefined {
+  const colOpts: SqlColumnsOptions = {bareGoogleSql: true};
+  const origCols = columnReferences(expression, dialect, colOpts);
+  if (!origCols) return undefined;
+  const referenced = new Set<string>();
+  for (const c of origCols) {
+    if (c.qualifier !== undefined) continue;
+    const name = declaredName(c.name, c.quotedName, fields, quotedMatch);
+    if (name !== undefined) referenced.add(name);
+  }
+  const tokens = sqlTokens(expression, dialect);
+  if (!tokens) return undefined;
+  if (!referenced.size) return {tokens, at: []};
+  const chars = Array.from(expression);
+  const asWritten = (t: SqlToken) =>
+      chars.slice(t.span.start, t.span.end).join('');
+  const candidates: Array<{i: number; name: string}> = [];
+  tokens.forEach((t, i) => {
+    if (tokens[i - 1]?.token_type === 'DOT' ||
+        tokens[i - 1]?.token_type === 'D_AT' ||
+        tokens[i + 1]?.token_type === 'DOT' ||
+        tokens[i + 1]?.token_type === 'L_PAREN') {
+      return;
+    }
+    const quoted = t.token_type === 'QUOTED_IDENTIFIER';
+    if (!quoted &&
+        (t.token_type === 'STRING' ||
+         asWritten(t).toLowerCase() !== t.text.toLowerCase())) {
+      return;
+    }
+    const name =
+        declaredName(nameOf(t, chars), quoted, fields, quotedMatch);
+    if (name !== undefined && referenced.has(name)) {
+      candidates.push({i, name});
+    }
+  });
+  if (!candidates.length) return {tokens, at: []};
+  const stem = unusedName(expression, 'kcmd_bare_');
+  const identChar = /[A-Za-z0-9_]/;
+  const at = candidates.filter(({i}) => {
+    const {start, end} = tokens[i].span;
+    const padLeft = start > 0 && identChar.test(chars[start - 1]) ? ' ' : '';
+    const padRight =
+        end < chars.length && identChar.test(chars[end]) ? ' ' : '';
+    const sub = chars.slice(0, start).join('') + padLeft + stem + padRight +
+        chars.slice(end).join('');
+    const cols = columnReferences(sub, dialect, colOpts);
+    return cols !== undefined && cols.length === origCols.length &&
+        cols.some(
+            c => c.qualifier === undefined && c.name.toLowerCase() === stem);
+  });
+  return {tokens, at};
+}
+
+// Replaces each unqualified column reference in `expression` that names a
+// field in `fields` under `quotedMatch` with the SQL returned by `resolve`.
+// Stops and returns `{abort}` when `resolve` aborts for any referenced field.
+// Qualified paths, non-field columns, function calls, literals, types, date
+// parts, and aliases stay untouched.
+export function bareFieldsSpliced<T>(
+    expression: string, fields: DeclaredNames,
+    resolve: (field: string) => {sql: string}|{abort: T},
+    quotedMatch: QuotedMatch = 'exact',
+    dialect = 'BIGQUERY'): {sql: string}|{abort: T} {
+  const read = bareFieldsIn(expression, fields, dialect, quotedMatch);
+  if (!read?.at.length) return {sql: expression};
+  const replacements = new Map<string, string>();
+  for (const {name} of read.at) {
+    if (replacements.has(name)) continue;
+    const res = resolve(name);
+    if ('abort' in res) return res;
+    replacements.set(name, res.sql);
+  }
+  const chars = Array.from(expression);
+  const identChar = /[A-Za-z0-9_]/;
+  let out = '';
+  let end = 0;
+  for (const {i, name} of read.at) {
+    const {start, end: after} = read.tokens[i].span;
+    const sql = replacements.get(name)!;
+    const prefix = chars.slice(end, start).join('');
+    const padLeft = start > 0 && identChar.test(chars[start - 1]) &&
+            identChar.test(sql[0] ?? '') ?
+        ' ' :
+        '';
+    const padRight = after < chars.length && identChar.test(chars[after]) &&
+            identChar.test(sql[sql.length - 1] ?? '') ?
+        ' ' :
+        '';
+    out += prefix + padLeft + sql + padRight;
+    end = after;
+  }
+  return {sql: out + chars.slice(end).join('')};
+}
+
 // The error for a field of `owner` that names itself. `cycle` starts at that
 // field and runs through the fields it names back to it, and `where` follows
 // the field's name, as ` in model 'm' (doc)` does. The graph renders a field
@@ -326,11 +431,11 @@ const COLUMN_CACHE = new Map<string, ReadonlyArray<SqlColumn>|undefined>();
 // `shipping_address` of `orders`.
 export function columnReferences(
     expression: string, dialect: string,
-    includePath = false): ReadonlyArray<SqlColumn>|undefined {
-  const key =
-      `${includePath ? 'p\0' : ''}${dialect.toUpperCase()}\0${expression}`;
+    opts?: SqlColumnsOptions): ReadonlyArray<SqlColumn>|undefined {
+  const key = `${opts?.includePath ? 'p\0' : ''}${dialect.toUpperCase()}\0${
+      opts?.bareGoogleSql ? '1' : '0'}\0${expression}`;
   if (COLUMN_CACHE.has(key)) return COLUMN_CACHE.get(key);
-  const cols = sqlColumns(expression, dialect, includePath);
+  const cols = sqlColumns(expression, dialect, opts);
   if (COLUMN_CACHE.size >= MAX_COLUMN_CACHE_SIZE) {
     COLUMN_CACHE.delete(COLUMN_CACHE.keys().next().value!);
   }
@@ -349,11 +454,12 @@ export function columnsForSource(
     text: string, dialect: string,
     impliedDialect?: string|null,
     includePath = false): ReadonlyArray<SqlColumn>|undefined {
+  const colOpts = includePath ? {includePath: true} : undefined;
   if (dialect === 'ANSI_SQL' && impliedDialect === null) return undefined;
   if (dialect === 'ANSI_SQL' && impliedDialect) {
-    return columnReferences(text, impliedDialect, includePath);
+    return columnReferences(text, impliedDialect, colOpts);
   }
-  const cols = columnReferences(text, dialect, includePath);
+  const cols = columnReferences(text, dialect, colOpts);
   if (!cols || dialect !== 'ANSI_SQL') return cols;
   const bqCols = columnReferences(text, 'BIGQUERY');
   if (!bqCols) return cols;
@@ -390,7 +496,8 @@ export function columnsWithoutDialect(
         end = t.span.end;
       });
   read += chars.slice(end).join('');
-  const all = columnReferences(read, 'ANSI_SQL', includePath);
+  const all = columnReferences(
+      read, 'ANSI_SQL', includePath ? {includePath: true} : undefined);
   if (!all) return undefined;
   const restorePath = (p: string) => p.split('.').map(seg => {
     if (!seg.startsWith(stem)) return seg;
@@ -521,7 +628,8 @@ export function replacedAggregates(
 // BigQuery's other built-in scalar functions, and literals, may surround the
 // aggregates, as in `SUM(o.amount) / COUNT(o.id)`. The push checks and the
 // BigQuery generator both read a measure so.
-export function measureAggregates(expression: string, dialect: string):
+export function measureAggregates(
+    expression: string, dialect: string, bareGoogleSql = false):
     {aggregates: MeasureAggregate[]}|{problem: string} {
   const tree = sqlExpressionTree(expression, dialect);
   const tokens = sqlTokens(expression, dialect);
@@ -564,7 +672,8 @@ export function measureAggregates(expression: string, dialect: string):
   // The fields read outside the aggregates: those of the text with each
   // aggregate replaced by a literal.
   const rest = replacedAggregates(expression, aggregates, () => ' 0 ');
-  const outside = sqlColumns(rest, dialect);
+  const outside = sqlColumns(
+      rest, dialect, bareGoogleSql ? {bareGoogleSql: true} : undefined);
   if (!outside) {
     return {problem: 'the SQL parser cannot read it as one expression'};
   }

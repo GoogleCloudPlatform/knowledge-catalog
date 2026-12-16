@@ -89,20 +89,31 @@ function bigQueryEngine(opts: GenerateOptions): GraphEngine {
   };
 }
 
-// Places each metric on the single entity its aggregates reference, lowering
-// it to a MEASURE over exposed properties (see placeMetric).
+// Places each metric on its owning entity (when entity-scoped) or on the single
+// entity its aggregates reference, lowering it to a MEASURE over exposed
+// properties (see placeMetric).
 function placeMetrics(
     metrics: Metric[], input: MetricPlacementInput,
     warnings: string[]): Map<string, PlacedMetrics> {
   const loweringByEntity = new Map<string, MeasureLowering>();
+  const entityMetrics = input.entityMetrics ?? [];
   // Each metric's and field's name in the graph, and each property
   // exposeOperand adds. BigQuery gives a property name one type across the
   // graph, so an operand property takes none of them.
-  const graphNames = new Names(
-      [...metrics, ...[...input.entityByName.values()].flatMap(e => e.fields)]
-          .map(({name}) => name));
+  const graphNames = new Names([
+    ...entityMetrics.map(({metric}) => metric),
+    ...metrics,
+    ...[...input.entityByName.values()].flatMap(e => e.fields),
+  ].map(({name}) => name));
+  const placedMeasures = new NameMap<string>();
+  for (const {metric, owner} of entityMetrics) {
+    placeMetric(
+        metric, input, graphNames, loweringByEntity, placedMeasures, warnings,
+        owner);
+  }
   for (const metric of metrics) {
-    placeMetric(metric, input, graphNames, loweringByEntity, warnings);
+    placeMetric(
+        metric, input, graphNames, loweringByEntity, placedMeasures, warnings);
   }
   const placed = new Map<string, PlacedMetrics>();
   for (const [name, lowering] of loweringByEntity) {
@@ -214,14 +225,16 @@ function newLowering(
   };
 }
 
-// Assigns a metric to the node table of the single entity its aggregates
-// reference, lowering it to a MEASURE over exposed properties. Records a
-// warning (and skips) when it references zero/multiple entities or cannot be
-// a measure (see measureAggregates).
+// Assigns a metric to its owning entity (when entity-scoped) or to the node
+// table of the single entity its aggregates reference, lowering it to a
+// MEASURE over exposed properties. Records a warning and skips when it cannot
+// be placed as a single measure (see measureAggregates).
 function placeMetric(
     metric: Metric, input: MetricPlacementInput, graphNames: Names,
-    loweringByEntity: Map<string, MeasureLowering>, warnings: string[]): void {
+    loweringByEntity: Map<string, MeasureLowering>,
+    placedMeasures: NameMap<string>, warnings: string[], owner?: Entity): void {
   const {entityByName, skipped, parents, word} = input;
+  const label = owner ? `${owner.name}.${metric.name}` : metric.name;
   // A measure is emitted from the metric's BigQuery SQL (see
   // metricExpression). A metric with SQL only for other engines is skipped
   // with a warning naming the dialects it lacks, rather than emitting that
@@ -231,60 +244,67 @@ function placeMetric(
     warnings.push(
         metric.sql !== undefined || metric.dialects?.length ||
                 metric.importedExpression !== undefined ?
-            `metric '${metric.name}' has no 'BIGQUERY' or 'ANSI_SQL' ` +
+            `metric '${label}' has no 'BIGQUERY' or 'ANSI_SQL' ` +
                 `expression; skipped (nothing to emit as a MEASURE)` :
-            `metric '${metric.name}' has no expression; skipped (nothing ` +
+            `metric '${label}' has no expression; skipped (nothing ` +
                 `to emit as a MEASURE)`);
     return;
   }
 
-  // The entities whose qualifier the expression writes before a column, as
-  // the SQL parser reads it (see measureEntities), so neither a value like
-  // 'orders.x' nor a function namespace such as `NET.` in `NET.HOST(...)`
-  // references an entity. A qualifier-free aggregate (e.g. COUNT(*)) names no
-  // entity in its expression; it falls back to `metric.entity` when the IR
-  // provides one (an authored `entity` in `0.2.0.dev0/google`, an entity
-  // inferred from another dialect entry, or hand-built IR), so it can still be
-  // placed rather than dropped as "references no entity".
   const quotedMatch = input.quotedMatchFor?.(metric) ?? 'exact';
-  const referenced = measureEntities(
-      expression, [...entityByName.keys()], metric.entity, quotedMatch);
+  let entityName: string;
+  let entity: Entity;
+  if (owner) {
+    entityName = owner.name;
+    entity = owner;
+  } else {
+    // The entities whose qualifier the expression writes before a column, as
+    // the SQL parser reads it (see measureEntities), so neither a value like
+    // 'orders.x' nor a function namespace such as `NET.` in `NET.HOST(...)`
+    // references an entity. A qualifier-free aggregate (for example COUNT(*))
+    // names no entity in its expression; it falls back to `metric.entity` when
+    // the IR provides one, so it can still be placed rather than dropped as
+    // "references no entity".
+    const referenced = measureEntities(
+        expression, [...entityByName.keys()], metric.entity, quotedMatch);
 
-  if (referenced.length !== 1) {
-    const detail = referenced.length === 0 ?
-        `references no known ${word}` :
-        `spans multiple tables (${referenced.join(', ')})`;
-    warnings.push(`metric '${metric.name}' ${
-        detail}; skipped (cannot be a single MEASURE)`);
-    return;
-  }
+    if (referenced.length !== 1) {
+      const detail = referenced.length === 0 ?
+          `references no known ${word}` :
+          `spans multiple tables (${referenced.join(', ')})`;
+      warnings.push(`metric '${label}' ${
+          detail}; skipped (cannot be a single MEASURE)`);
+      return;
+    }
 
-  const entityName = referenced[0];
+    entityName = referenced[0];
 
-  // The IR also declares a single attach entity (metric.entity). Placement is
-  // driven by the qualifiers actually present in the expression (that is what
-  // we strip and attach), but a disagreement with the declared entity signals
-  // an inconsistent model, so surface it. Emit this only now that we know the
-  // metric will actually be placed, so a metric that is subsequently dropped
-  // does not carry a contradictory "placing per the expression" note.
-  if (metric.entity && entityName !== metric.entity) {
-    warnings.push(
-        `metric '${metric.name}' declares ${word} '${metric.entity}' but its ` +
-        `expression references '${entityName}'; placing per the expression`);
-  }
+    // The IR also declares a single attach entity (metric.entity). Placement is
+    // driven by the qualifiers actually present in the expression (that is what
+    // we strip and attach), but a disagreement with the declared entity signals
+    // an inconsistent model, so surface it. Emit this only now that we know the
+    // metric will actually be placed, so a metric that is subsequently dropped
+    // does not carry a contradictory "placing per the expression" note.
+    if (metric.entity && entityName !== metric.entity) {
+      warnings.push(
+          `metric '${label}' declares ${word} '${metric.entity}' but its ` +
+          `expression references '${entityName}'; placing per the expression`);
+    }
 
-  const entity = entityByName.get(entityName);
-  if (!entity) {
-    warnings.push(`metric '${metric.name}' references unknown ${word} '${
-        entityName}'; skipped (cannot be a single MEASURE)`);
-    return;
+    const found = entityByName.get(entityName);
+    if (!found) {
+      warnings.push(`metric '${label}' references unknown ${word} '${
+          entityName}'; skipped (cannot be a single MEASURE)`);
+      return;
+    }
+    entity = found;
   }
   // An abstract entity is a table-less supertype with no node table, so it can
   // carry no MEASURE. Report that specifically -- it is also in `skipped`, so
   // this must precede the generic no-KEY message below to stay accurate.
   if (entity.abstract) {
     warnings.push(
-        `metric '${metric.name}' targets ${word} '${entityName}', which is ` +
+        `metric '${label}' targets ${word} '${entityName}', which is ` +
         `abstract (a table-less supertype with no node table to carry a ` +
         `MEASURE); metric dropped`);
     return;
@@ -301,7 +321,7 @@ function placeMetric(
   // the no-KEY message below to stay accurate.
   if (parents.has(entityName)) {
     warnings.push(
-        `metric '${metric.name}' targets ${word} '${entityName}', which is ` +
+        `metric '${label}' targets ${word} '${entityName}', which is ` +
         `not a leaf type (another ${word} extends it); a measure is allowed ` +
         `only on a leaf type, because a supertype's label is shared across ` +
         `its subtype tables; skipped`);
@@ -312,7 +332,7 @@ function placeMetric(
   // set already computed, and report the drop directly, instead of letting it
   // fail later with a misleading "aggregate not supported" message.
   if (skipped.has(entityName)) {
-    warnings.push(`metric '${metric.name}' targets ${word} '${
+    warnings.push(`metric '${label}' targets ${word} '${
         entityName}', which has no KEY and was skipped; metric dropped`);
     return;
   }
@@ -320,16 +340,20 @@ function placeMetric(
   // A graph measure applies supported aggregates, each over one operand, and
   // reads every field inside one of them (see measureAggregates); anything
   // else cannot be a MEASURE. Flag it, with the reason push gives, rather than
-  // emit DDL BigQuery rejects. The SQL parser finds the aggregates and their
-  // operands with the entity's qualifier renamed to a name it does not
-  // reserve, since it cannot read one it reserves, as in `SUM(Date.days)`.
-  const {text: written, stand} =
-      standInQualified(expression, entityName, quotedMatch);
-  const shape = measureAggregates(written, 'BIGQUERY');
+  // emit DDL BigQuery rejects. For a model-level metric, the SQL parser reads
+  // the entity's qualifier renamed to a non-reserved stand-in; an entity-scoped
+  // metric uses bare names and optional struct paths, so it is read verbatim.
+  const standIn = owner ? undefined :
+                          standInQualified(expression, entityName, quotedMatch);
+  const written = standIn ? standIn.text : expression;
+  const shape = measureAggregates(written, 'BIGQUERY', Boolean(input.ossie03));
   if ('problem' in shape) {
-    warnings.push(`metric '${metric.name}' expression '${
-        withoutQualifier(expression, entityName, undefined, quotedMatch)}' cannot be a measure: ${
-        shape.problem}; skipped`);
+    const shown = owner ?
+        expression :
+        withoutQualifier(expression, entityName, undefined, quotedMatch);
+    warnings.push(
+        `metric '${label}' expression '${shown}' cannot be a measure: ${
+            shape.problem}; skipped`);
     return;
   }
 
@@ -345,8 +369,10 @@ function placeMetric(
   // so a metric skipped here leaves no property behind.
   const reads: Array<Exclude<OperandRead, {skip: string}>> = [];
   for (const agg of shape.aggregates) {
-    const operand =
-        requalified(agg.operand, stand, entityName, undefined, quotedMatch);
+    const operand = standIn ?
+        requalified(
+            agg.operand, standIn.stand, entityName, undefined, quotedMatch) :
+        agg.operand;
     let read: OperandRead;
     if (operand === '*') {
       // In 0.2.0dev a key names a physical column, so a field of the same name
@@ -371,11 +397,11 @@ function placeMetric(
       // A field the node table leaves out declares no property, so neither a
       // measure over it nor a property derived from SQL that names it can
       // read it.
-      read = readOperand(entity, operand, input, quotedMatch);
+      read = readOperand(entity, operand, input, quotedMatch, owner !== undefined);
     }
     if ('skip' in read) {
       warnings.push(
-          `metric '${metric.name}' ${read.skip}; skipped (nothing to emit as ` +
+          `metric '${label}' ${read.skip}; skipped (nothing to emit as ` +
           `a MEASURE)`);
       return;
     }
@@ -383,20 +409,27 @@ function placeMetric(
   }
 
   // The measure is itself exposed as a node property named `metric.name`, so it
-  // must not collide with a field, a prior measure, or a synthesized operand
-  // property — a duplicate property makes BigQuery reject the whole node table.
-  // A clash with an already-taken name is a model error we cannot paper over by
-  // renaming (the measure name is exactly what a reader selects via
-  // GRAPH_EXPAND + AGG(<label>_<name>)), so skip + warn. Reserve it up front so
-  // the operand lowering below never synthesizes a property with the same name.
+  // must not collide with a field, a prior measure on any entity, or a
+  // synthesized operand property. A clash with an already-taken name cannot be
+  // papered over by renaming, so skip and warn. Reserve it up front so operand
+  // lowering below never synthesizes a property with the same name.
   if (lowering.taken.has(metric.name)) {
     warnings.push(
         `metric '${
-            metric.name}' collides with an existing property of ${word} ` +
+            label}' collides with an existing property of ${word} ` +
         `'${entityName}'; skipped (rename the metric to avoid a duplicate graph property)`);
     return;
   }
+  const priorMeasure = placedMeasures.get(metric.name);
+  if (priorMeasure !== undefined) {
+    warnings.push(
+        `metric '${label}' collides with existing measure '${
+            priorMeasure}' in the graph; skipped (rename the metric to ` +
+        `avoid a duplicate graph property)`);
+    return;
+  }
   lowering.taken.add(metric.name);
+  placedMeasures.set(metric.name, label);
 
   // The measure is the expression as written with each aggregate rewritten
   // over its operand's property. measureAggregates leaves no field, and so no
@@ -447,7 +480,31 @@ function readFieldOperand(
 
 function readOperand(
     entity: Entity, operand: string, input: MetricPlacementInput,
-    quotedMatch: QuotedMatch = 'exact'): OperandRead {
+    quotedMatch: QuotedMatch = 'exact', scoped = false): OperandRead {
+  if (scoped) {
+    const column = soleColumn(operand, 'BIGQUERY');
+    const bare = column !== undefined ?
+        (column.qualifier === undefined ?
+             {name: column.name, quoted: Boolean(column.quotedName)} :
+             undefined) :
+        (() => {
+          const name = loneColumn(operand);
+          return name === undefined ?
+              undefined :
+              {name, quoted: operand.trim().startsWith('`')};
+        })();
+    if (bare !== undefined) {
+      const name = declaredName(
+          bare.name, bare.quoted, input.fieldNames(entity), quotedMatch);
+      const field = name === undefined ?
+          undefined :
+          entity.fields.find(f => f.name === name);
+      if (field) return readFieldOperand(entity, field, input);
+      return {sql: operand.trim(), column: bare.name};
+    }
+    const read = input.localSql(entity, operand, quotedMatch, true);
+    return 'sql' in read ? {sql: read.sql} : {skip: `reads ${read.reads}`};
+  }
   // Checked before any column: a field is read through its own SQL, which may
   // name another column, while a column of the same name may hold something
   // else. The SQL parser reads the entity's qualifier renamed, as placeMetric
