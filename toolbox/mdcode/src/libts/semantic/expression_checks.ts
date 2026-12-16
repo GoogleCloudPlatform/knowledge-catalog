@@ -1,13 +1,13 @@
 // Push's checks of the SQL of each field and metric.
 
-import {Entity, expressionForDialect, Field, isOssie03Version, Metric, OSSIE_SQL, SemanticModel} from './ir';
-import {entitiesWord, entityWord, expressionFormFor, extensionsKey, flavorOf, googleVersionOf, inheritedNoSqlProblems, messageVersion, noSqlProblemOf, noSqlReason, writtenSource} from './loader';
-import {declaredName, fieldCaseErrors, NameLookup, qualifierCaseError, QuotedMatch} from './names';
+import {allMetrics, Entity, expressionForDialect, Field, isOssie03Version, Metric, OSSIE_SQL, SemanticModel} from './ir';
+import {article, entitiesWord, entityWord, expressionFormFor, extensionsKey, flavorOf, googleVersionOf, inheritedNoSqlProblems, messageVersion, noSqlProblemOf, noSqlReason, writtenSource} from './loader';
+import {declaredName, fieldCaseErrors, NameLookup, qualifierCaseError, QuotedMatch, referenceAsWritten, upperAscii} from './names';
 import {declaredConceptFields, declaredFieldNames, EntityFieldNames, resolveInheritance} from './resolve_inheritance';
 import {boundDeclaration, DialectLoad, expressionSources, fieldsOnTables, firstEntityPerDatabase, noTextFor, possibleDialects, sourcesDialect, textsFor, textsOrSql} from './resolve_profiles';
 import {columnsForSource, columnsWithoutDialect, entitiesReached, entryQuotedMatch, fieldsNamed, fieldsReadOn, holdsSubquery, measureEntities, selfReferenceMessage} from './sql_expr_utils';
 import {hashStartsComment} from './sql_identifiers';
-import {holdsOssieSqlError, SqlColumn} from './sql_parser';
+import {holdsOssieSqlError, isOssieAggSourceRef, ossieAggCalls, ossieColumns, ossieSourceQualifierMatches, SqlColumn} from './sql_parser';
 
 // A field of an entity, or a metric.
 export type ExpressionItem = {entity: string; field: string}|{metric: string};
@@ -65,6 +65,20 @@ export function resolvableFieldNames(model: SemanticModel):
       ];
     }));
   });
+}
+
+// Suffix appended when a quoted `source` qualifier uses a letter case other
+// than upper case.
+const QUOTED_SOURCE_CASE =
+    `; in Ossie SQL, a quoted name matches 'source' only in upper case ` +
+    `('"SOURCE"')`;
+
+// Whether `qualifier` is quoted and spells `source` in a letter case other
+// than upper case.
+function quotedSourceCase(qualifier: string, quoted: boolean|undefined):
+    boolean {
+  return !!quoted && qualifier !== 'SOURCE' &&
+      upperAscii(qualifier) === 'SOURCE';
 }
 
 // Push's checks of the SQL of each field and metric of `model`, written in
@@ -125,9 +139,9 @@ export function expressionProblems(
   errors.push(...fieldNoSqlProblems(model, document));
   const fieldsByEntity = resolvableFieldNames(model);
   if (!fieldsByEntity) {
-    for (const metric of model.metrics ?? []) {
-      const noSql = metricNoSqlError(metric, model, document);
-      if (noSql) errors.push({item: {metric: metric.name}, problem: noSql});
+    for (const {metric, owner, qualifiedName} of allMetrics(model)) {
+      const noSql = metricNoSqlError(metric, model, document, owner?.name);
+      if (noSql) errors.push({item: {metric: qualifiedName}, problem: noSql});
     }
     return errors;
   }
@@ -290,6 +304,14 @@ export function expressionProblems(
                      word) +
             '.',
       });
+    }
+
+    // Entity-scoped metrics of `entity` (0.3.0).
+    if (entity.metrics?.length) {
+      checkEntityMetrics(
+          entity, knownFields, fieldsByEntity, model, document, word,
+          fieldsPruned, impliedDialect, sourcesRead, candidates, read,
+          addUnreadableWarning, errors);
     }
   }
 
@@ -719,20 +741,168 @@ function pathBack(
   return undefined;
 }
 
+// Checks the 0.3.0 entity-scoped metrics of `entity`. A declared or inherited
+// field named `source` shadows the `source` qualifier in `sql`, so
+// `source.<column>` and `AGG(source.<measure>)` are refused and no message
+// suggests them. Nonportable dialect entries are opaque to Ossie.
+function checkEntityMetrics(
+    entity: Entity, knownFields: NameLookup,
+    fieldsByEntity: ReadonlyMap<string, EntityFieldNames>, model: SemanticModel,
+    document: string, word: 'entity'|'dataset', fieldsPruned: boolean,
+    impliedDialect: string|null|undefined,
+    sourcesRead: string|null|undefined, candidates: string[],
+    read: (text: string, dialect: string) =>
+        {columns: readonly SqlColumn[]|undefined},
+    addUnreadableWarning: (what: string, total: number, unread: string[]) => void,
+    errors: ExpressionProblem[]): void {
+  const hasSource =
+      declaredName('source', false, knownFields, 'anyCase') !== undefined;
+  const scopedWord = `${article(word)} ${word}-scoped metric`;
+  const entityMetrics =
+      new NameLookup((entity.metrics ?? []).map(other => other.name));
+  for (const metric of entity.metrics ?? []) {
+    const label = `${entity.name}.${metric.name}`;
+    const item: ExpressionItem = {metric: label};
+    const where = `metric '${label}' in model '${model.name}' (${document})`;
+    const seen = new Set<string>();
+    const add = (problem: string) => {
+      if (seen.has(problem)) return;
+      seen.add(problem);
+      errors.push({item, problem});
+    };
+    const collision = metricFieldCollisionError(
+        metric, entity.name, fieldsByEntity, model, document, label);
+    if (collision) add(collision);
+    const noSql = metricNoSqlError(metric, model, document, entity.name);
+    if (noSql) add(noSql);
+
+    const sources = expressionSources(metric).filter(
+        s => noSqlReason(s.text, s.dialect) === undefined);
+    const unreadDialects: string[] = [];
+    const queried: string[] = [];
+    let sourceShadowed = false;
+    const refuseShadow = (written: string) => {
+      if (sourceShadowed) return;
+      sourceShadowed = true;
+      add(`${where}: '${written}' cannot use 'source' in 'sql' because ${
+          word} '${entity.name}' declares or inherits a field named 'source', ` +
+          `which takes precedence over the source qualifier.`);
+    };
+    const refuseQualified = (written: string, caseOnly = false) => add(
+        `${where}: '${written}' in its 'sql' is a qualified reference; ${
+            scopedWord}'s 'sql' references fields of '${
+            entity.name}' by unqualified name${
+            hasSource ? '' : ` and source columns as 'source.<column>'`} (a ` +
+        `metric that reads another ${word}'s fields belongs at the model ` +
+        `level)${caseOnly ? QUOTED_SOURCE_CASE : ''}.`);
+
+    for (const {text, dialect} of sources) {
+      if (holdsSubquery(text, dialect, sourcesRead, candidates)) {
+        queried.push(dialect);
+        continue;
+      }
+      if (dialect !== OSSIE_SQL) {
+        if (!(impliedDialect === null && dialect === 'ANSI_SQL') &&
+            read(text, dialect).columns === undefined) {
+          unreadDialects.push(dialect);
+        }
+        continue;
+      }
+      const parsed = ossieColumns(text, true);
+      const aggCalls = ossieAggCalls(text);
+      if (!parsed || !aggCalls) {
+        unreadDialects.push(dialect);
+        continue;
+      }
+      for (const {call, written, modifier, nested} of aggCalls) {
+        if (nested) continue;
+        const [arg] = call.args;
+        if (!isOssieAggSourceRef(call)) {
+          const caseOnly = !hasSource && !call.star && !call.distinct &&
+              call.args.length === 1 && arg.kind === 'reference' &&
+              arg.parts.length === 2 &&
+              quotedSourceCase(arg.parts[0].name, arg.parts[0].quoted);
+          add(`${where}: '${written}' is not valid in ${scopedWord}'s 'sql'; ${
+              hasSource ?
+                  `the metrics of ${word} '${entity.name}' cannot use AGG in ` +
+                      `'sql' because its field named 'source' takes ` +
+                      `precedence over the source qualifier` :
+                  `AGG in ${scopedWord} takes a single 'source.<measure>' ` +
+                      `reference${caseOnly ? QUOTED_SOURCE_CASE : ''}`}.`);
+        } else if (hasSource) {
+          refuseShadow(written);
+        } else if (modifier) {
+          add(`${where}: '${written}' has ${modifier}; AGG takes no modifiers.`);
+        }
+      }
+      for (const path of parsed.long) refuseQualified(path);
+      for (const col of parsed.columns) {
+        if (col.qualifier !== undefined) {
+          const written = referenceAsWritten(
+              {qualifier: col.qualifier, name: col.name, written: col.written});
+          if (ossieSourceQualifierMatches(
+                  {name: col.qualifier, quoted: col.quotedQualifier})) {
+            if (hasSource) refuseShadow(written);
+          } else {
+            refuseQualified(
+                written,
+                !hasSource &&
+                    quotedSourceCase(col.qualifier, col.quotedQualifier));
+          }
+          continue;
+        }
+        if (fieldsPruned ||
+            declaredName(col.name, col.quotedName, knownFields, 'upper') !==
+                undefined) {
+          continue;
+        }
+        const sib = declaredName(col.name, col.quotedName, entityMetrics, 'upper');
+        if (sib !== undefined && sib !== metric.name) {
+          add(`${where}: '${sib}' is a metric, and a metric over other ` +
+              `metrics is not supported in this version; write the ` +
+              `expression of '${sib}' in its place.`);
+          continue;
+        }
+        const written = col.written ??
+            (col.quotedName ? `"${col.name.replaceAll('"', '""')}"` : col.name);
+        const caseDecl = col.quotedName ?
+            declaredName(col.name, false, knownFields, 'anyCase') :
+            undefined;
+        add(caseDecl !== undefined ?
+                `${where}: '${written}' uses quoted name '${col.name}'; in ` +
+                    `Ossie SQL, a quoted name matches field '${entity.name}.${
+                        caseDecl}' only in upper case ('"${
+                        upperAscii(caseDecl)}"').` :
+                `${where}: '${written}' is not a declared or inherited field ` +
+                    `of ${word} '${entity.name}'; reference fields of '${
+                        entity.name}' by unqualified name${
+                        hasSource ?
+                            '' :
+                            ` or table columns as 'source.<column>'`}.`);
+      }
+    }
+    addUnreadableWarning(`metric '${label}'`, sources.length, unreadDialects);
+    if (queried.length) add(queryProblem(where, queried, word, true) + '.');
+  }
+}
+
 // The error for a metric with no SQL, or undefined. A metric is rejected when
 // none of its texts holds SQL, with or without an anchor, since the graph
 // would drop it. It is also rejected when any one of its texts holds none, as
 // the loader rejects it, since a model built in memory skips the loader.
 function metricNoSqlError(
-    metric: Metric, model: SemanticModel, document: string): string|undefined {
-  const where = `metric '${metric.name}' in model '${model.name}' (${document})`;
+    metric: Metric, model: SemanticModel, document: string,
+    ownerName?: string): string|undefined {
+  const label = ownerName ? `${ownerName}.${metric.name}` : metric.name;
+  const where = `metric '${label}' in model '${model.name}' (${document})`;
   const readable = expressionSources(metric).filter(
       s => noSqlReason(s.text, s.dialect) === undefined);
   if (!readable.length) {
     return `${where} has no SQL in 'expression'; write the metric's SQL.`;
   }
   const problem = noSqlProblemOf(
-      metric, undefined, expressionFormFor(model.version), false);
+      metric, undefined, expressionFormFor(model.version), false,
+      ownerName !== undefined);
   if (!problem) return undefined;
   return holdsOssieSqlError(problem) ?
       `${where}: ${problem}.` :
@@ -744,7 +914,8 @@ function metricNoSqlError(
 function metricFieldCollisionError(
     metric: Metric, owner: string|undefined,
     fieldsByEntity: ReadonlyMap<string, EntityFieldNames>,
-    model: SemanticModel, document: string): string|undefined {
+    model: SemanticModel, document: string,
+    label = metric.name): string|undefined {
   const fields =
       owner === undefined ? undefined : fieldsByEntity.get(owner)?.names;
   if (!fields) return undefined;
@@ -752,7 +923,7 @@ function metricFieldCollisionError(
   const match = [...fields].find(f => f.toLowerCase() === lower);
   if (match === undefined) return undefined;
   const word = entityWord(model);
-  return `Metric '${metric.name}' in model '${model.name}' (${
+  return `Metric '${label}' in model '${model.name}' (${
              document}) collides with field '${match}' on ${word} '${
              owner}'; metrics and fields on the same ${word} share a ` +
       `namespace.`;

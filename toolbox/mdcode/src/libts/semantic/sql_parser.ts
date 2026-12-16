@@ -244,6 +244,102 @@ export function sqlColumns(expression: string, dialect: string): SqlColumn[]|
   return withWritten(columns, expression, dialect);
 }
 
+// Whether `node` is an unquoted OSSIE_SQL_2026 call to AGG.
+export function isOssieAggCall(node: OssieNode):
+    node is Extract<OssieNode, {kind: 'functionCall'}> {
+  return node.kind === 'functionCall' && !node.name.quoted &&
+      upperAscii(node.name.name) === 'AGG';
+}
+
+// The first modifier written on an OSSIE_SQL_2026 AGG call, or undefined.
+export function ossieAggModifier(
+    call: Extract<OssieNode, {kind: 'functionCall'}>): string|undefined {
+  if (call.withinGroup) return 'a WITHIN GROUP clause';
+  if (call.filter) return 'a FILTER clause';
+  if (call.over) return 'an OVER clause';
+  return undefined;
+}
+
+// Whether `id` matches the OSSIE_SQL_2026 `source` qualifier (any ASCII case
+// unquoted, `"SOURCE"` only when quoted).
+export function ossieSourceQualifierMatches(
+    id: {name: string; quoted?: boolean}): boolean {
+  return id.quoted ? id.name === 'SOURCE' : upperAscii(id.name) === 'SOURCE';
+}
+
+export interface OssieAggCall {
+  call: Extract<OssieNode, {kind: 'functionCall'}>;
+  written: string;
+  modifier?: string;
+  nested: boolean;
+}
+
+// Every AGG call in an OSSIE_SQL_2026 `expression` in source order, or
+// undefined when unreadable.
+export function ossieAggCalls(expression: string): OssieAggCall[]|undefined {
+  if (!expression.trim()) return [];
+  const tree = ossieTree(expression);
+  if (!tree) return undefined;
+  const calls: OssieAggCall[] = [];
+  const inside = new Set<OssieNode>();
+  for (const node of ossieNodes(tree)) {
+    if (!isOssieAggCall(node)) continue;
+    calls.push({
+      call: node,
+      written: withoutComments(
+                   expression.slice(node.start, node.end), OSSIE_SQL, true,
+                   true)
+                   .trim(),
+      modifier: ossieAggModifier(node),
+      nested: inside.has(node),
+    });
+    for (const n of ossieNodes(node)) {
+      if (n !== node) inside.add(n);
+    }
+  }
+  return calls;
+}
+
+// Whether an OSSIE_SQL_2026 AGG call has one 2-part `source.<measure>` arg.
+export function isOssieAggSourceRef(
+    call: Extract<OssieNode, {kind: 'functionCall'}>): boolean {
+  const [arg] = call.args;
+  return !call.star && !call.distinct && call.args.length === 1 &&
+      arg.kind === 'reference' && arg.parts.length === 2 &&
+      ossieSourceQualifierMatches(arg.parts[0]);
+}
+
+// Valid bare `AGG(source.<measure>)` calls in `item.sql`, as written.
+export function aggSourceCalls(item: {sql?: string}): string[] {
+  if (!item.sql) return [];
+  return (ossieAggCalls(item.sql) ?? [])
+      .filter(c => !c.nested && !c.modifier && isOssieAggSourceRef(c.call))
+      .map(c => c.written);
+}
+
+// References read by an OSSIE_SQL_2026 `expression`, split into 1-/2-part
+// `columns` and 3+-part `long` paths, or undefined when unreadable. With
+// `skipAgg`, arguments of AGG calls are omitted.
+export function ossieColumns(expression: string, skipAgg = false):
+    {columns: SqlColumn[]; long: string[]}|undefined {
+  if (!expression.trim()) return {columns: [], long: []};
+  const tree = ossieTree(expression);
+  if (!tree) return undefined;
+  const columns: SqlColumn[] = [];
+  const long: string[] = [];
+  for (const parts of ossieReferences(
+           tree, skipAgg ? isOssieAggCall : undefined)) {
+    if (parts.length > 2) {
+      long.push(parts.map(p => p.written ?? p.name).join('.'));
+    } else if (parts.length === 2) {
+      columns.push(columnOf(parts[0], parts[1]));
+    } else if (parts.length === 1) {
+      columns.push(columnOf(undefined, parts[0]));
+    }
+  }
+  return {columns, long};
+}
+
 // The column `expression` is, read in `dialect`, when it is one column and
 // nothing else, perhaps in parentheses: `orders.amount`, `` (`order`) `` or
 // `amount`, but not a struct path such as `orders.address.city` or any other
@@ -774,15 +870,20 @@ export function holdsNoSql(expression: string, dialect: string): boolean {
 // either token is a `.`, so `orders/* c */.amount` reads `orders.amount`.
 // With `tight`, they also become nothing after `(` and before `)` or `,`,
 // so `DECIMAL(5 -- c` and a line break before `, 10)` read `DECIMAL(5, 10)`.
+// With `singleLine`, line breaks between tokens also collapse as comments do
+// while literal and quoted tokens stay intact.
 // Comments before the first token or after the last are dropped. The rest of
 // the text stays as written. Returns `expression` itself when it has no
 // comment, holds nothing but comments, or the engine cannot read it. Throws
 // when the engine is not loaded, except for an OSSIE_SQL_2026 text, which the
 // Ossie parser reads.
 export function withoutComments(
-    expression: string, dialect: string, tight = false): string {
+    expression: string, dialect: string, tight = false,
+    singleLine = false): string {
   const tokens = sqlTokens(expression, dialect);
-  if (!tokens?.some(t => t.comments.length || t.trailing_comments.length)) {
+  if (!tokens?.length ||
+      (!tokens.some(t => t.comments.length || t.trailing_comments.length) &&
+       !(singleLine && /[\r\n]/.test(expression)))) {
     return expression;
   }
   const chars = Array.from(expression);
@@ -796,8 +897,11 @@ export function withoutComments(
     if (out) {
       const joined = previous === '.' || text === '.' ||
           tight && (previous === '(' || text === ')' || text === ',');
-      if (between.trim() === '') out += between;
-      else if (!joined) out += ' ';
+      if (between.trim() === '' && !(singleLine && /[\r\n]/.test(between))) {
+        out += between;
+      } else if (!joined) {
+        out += ' ';
+      }
     }
     out += text;
     previous = text;
@@ -1907,16 +2011,29 @@ function andList(items: readonly string[]): string {
 // advised text does not check its own advice again, so this runs at most
 // one level deep, and only for a refusal: every caller builds its advice
 // inside a refusal branch. This guarantee covers validateOssieSql loadability
-// only: a whole-call rewrite that drops an unanchored metric's only entity
-// reference still loads and will ask for an entity anchor at push. Undefined
-// when the form does not load.
+// and the syntactic AGG shape every 0.3.0 metric requires (single two-part
+// reference, no modifiers, `*`, or `DISTINCT`): a whole-call rewrite that
+// drops an unanchored metric's only entity reference still loads and will ask
+// for an entity anchor at push. Undefined when the form does not load or
+// contains an invalid AGG call.
 function loading(
     form: string, standing: string|undefined,
     opts: OssieSqlOptions): string|undefined {
   if (opts.checkingAdvice) return form;
   const checked =
       validateOssieSql(standing ?? form, {...opts, checkingAdvice: true});
-  return 'ok' in checked ? form : undefined;
+  if (!('ok' in checked)) return undefined;
+  if (ossieNodes(checked.tree).some(
+          n => isOssieAggCall(n) &&
+              (ossieAggModifier(n) !== undefined ||
+               (opts.entityMetric ?
+                    !isOssieAggSourceRef(n) :
+                    n.star || n.distinct || n.args.length !== 1 ||
+                        n.args[0].kind !== 'reference' ||
+                        n.args[0].parts.length !== 2)))) {
+    return undefined;
+  }
+  return form;
 }
 
 // The end of advice that shows `form`, or nothing when there is none.
@@ -2061,10 +2178,12 @@ function fixedCall(
 // 6.9's rules bind only an aggregate without OVER, and an aggregate with
 // OVER is a window function over the rows the aggregates inside it give, so
 // SUM(SUM(x)) OVER () and SUM(x) FILTER (WHERE SUM(y) > 0) OVER () are
-// taken. Bare AGG and non-windowed aggregates inside AGG are left to AGG's
-// own rules (b/591942009). AGG with OVER and window functions inside AGG are
-// still refused inside another call's window (7.11 SR 7) and inside an
-// aggregate's arguments, WITHIN GROUP, or FILTER (10.9 SR 5 a, 6, 9 b).
+// taken. AGG is an aggregate function everywhere (Ossie relational_semantics
+// section 6), so bare AGG is refused wherever a standard aggregate is, while
+// non-windowed aggregates inside AGG stay with AGG's own rules
+// (expression_checks). AGG with OVER and window functions inside AGG are
+// refused inside another call's window (7.11 SR 7) and inside an aggregate's
+// arguments, WITHIN GROUP, or FILTER (10.9 SR 5 a, 6, 9 b).
 // The advice shows the call held, which has no problem of its own, since
 // validateOssieSql checks a call after the calls inside it. Undefined when
 // it holds none.
@@ -2093,14 +2212,18 @@ function heldProblem(
   ];
   const inWindow = ossieWindowValues(node.over);
   const windowed = new Set(inWindow.flatMap(n => ossieNodes(n)));
-  // Marks nodes inside AGG in `held` so non-windowed aggregate nesting stays
-  // with b/591942009 while window functions remain refused.
+  // Marks strict descendants of AGG in `held` so non-windowed aggregates
+  // inside AGG stay with AGG's own argument rules while bare AGG itself is
+  // treated as a nested aggregate and window functions inside AGG stay
+  // refused.
   const inAgg = new Set<OssieNode>();
   for (const inner of [...held, ...inWindow].flatMap(n => ossieNodes(n))) {
     if (inner.kind !== 'functionCall') continue;
     const kind = OSSIE_FUNCTIONS.get(upperAscii(inner.name.name))?.kind;
     if (kind === 'agg' && !windowed.has(inner)) {
-      for (const n of ossieNodes(inner)) inAgg.add(n);
+      for (const n of ossieNodes(inner)) {
+        if (n !== inner) inAgg.add(n);
+      }
     }
     // Built only for a refusal, so a text with no problem pays nothing.
     const call = () => suchAs(loading(
@@ -2116,8 +2239,10 @@ function heldProblem(
           node.name.written}, and an aggregate cannot hold a window ` +
           `function${WINDOW_OUTSIDE_ADVICE}${call()}`;
     }
-    if (kind === 'aggregate' && !inAgg.has(inner) &&
-        (!node.over || inverse.has(inner))) {
+    if ((kind === 'aggregate' || kind === 'agg') && !inAgg.has(inner) &&
+        (!node.over || inverse.has(inner)) &&
+        !(kind === 'agg' &&
+          ossieNodes(inner).some(n => n.kind === 'functionCall' && n.over))) {
       return `'sql' calls ${inner.name.written} inside ${node.name.written}, ` +
           `and ${
                  !node.over ? 'an aggregate without OVER' :
@@ -2215,9 +2340,11 @@ function formProblem(
 }
 
 // What validateOssieSql knows of where a 0.3.0 `sql` stands: whether it is a
-// field's (`isField`).
+// field's (`isField`), and whether it belongs to an entity-scoped metric
+// (`entityMetric`, where AGG takes only `source.<measure>`).
 export interface OssieSqlOptions {
   readonly isField?: boolean;
+  readonly entityMetric?: boolean;
   // Set by validateOssieSql itself when it checks an advised form (see
   // loading), so that check builds no checked advice of its own. A test sets
   // it to see the advice the order of checks gives without that check.
@@ -2253,17 +2380,18 @@ export interface OssieSqlOptions {
  * - A quoted name holds at least one character (SQL:2003 5.2).
  * - In text order, a window function needs OVER, and a field's `sql`
  *   (`isField`) calls neither AGG nor an aggregate without OVER.
- * - Then each call but AGG, whose forms come with b/591942009, after the
- *   calls inside it and in text order beside others (the order calls end
- *   in), is checked:
+ * - Then each call but AGG (whose own forms are checked in expression_checks;
+ *   model-level AGG lands in PR 2 of b/591942009), after the calls inside it
+ *   and in text order beside others (the order calls end in), is checked:
  *   - first for a call it holds where SQL:2011 takes none (see heldProblem):
  *     an aggregate holds no window function in its arguments, WITHIN GROUP or
  *     FILTER, one without OVER holds no other aggregate, PERCENTILE_CONT,
  *     PERCENTILE_DISC, MEDIAN and APPROX_PERCENTILE hold none in their
  *     arguments or WITHIN GROUP (6.9, 10.9), and a window's PARTITION BY,
- *     ORDER BY and frame offsets hold no window function (7.11). AGG with
- *     OVER and window functions inside AGG are refused in both places, while
- *     bare AGG and non-windowed aggregates inside AGG keep their own rules;
+ *     ORDER BY and frame offsets hold no window function (7.11). Bare AGG
+ *     counts as an aggregate here, AGG with OVER and window functions inside
+ *     AGG are refused in both places, and non-windowed aggregates inside AGG
+ *     keep AGG's own rules;
  *   - then for its form (see formProblem): RANK, DENSE_RANK, NTILE, LAG and
  *     LEAD need ORDER BY, and they, PERCENT_RANK, CUME_DIST and ROW_NUMBER
  *     take no frame (SQL:2011 6.10); an aggregate with DISTINCT or WITHIN
@@ -2329,8 +2457,8 @@ export function validateOssieSql(
   // comes after the calls inside it, and calls side by side in text order.
   for (const node of [...calls].sort((a, b) => a.end - b.end)) {
     const name = upperAscii(node.name.name);
-    // AGG's forms, OVER included, come with b/591942009, so no window rule
-    // applies to it here.
+    // AGG's own forms, OVER included, are checked in expression_checks
+    // (model-level AGG in PR 2 of b/591942009), so no window rule applies here.
     if (OSSIE_FUNCTIONS.get(name)?.kind === 'agg') continue;
     const problem = heldProblem(node, name, text, opts) ??
         formProblem(node, name, text, opts);

@@ -9,7 +9,7 @@
 //
 
 import {spannerTable} from './binding';
-import {generateGraphDdl, GenerateResult, GraphEngine, PlacedMetrics} from './graph_ddl';
+import {generateGraphDdl, GenerateResult, GraphEngine, MetricPlacementInput, PlacedMetrics} from './graph_ddl';
 import {expressionForDialect, Field, Metric, SemanticModel} from './ir';
 import {sqlWithoutComments} from './sql_expr_utils';
 import {quoteIdentifier} from './sql_identifiers';
@@ -43,7 +43,8 @@ function spannerEngine(opts: GenerateOptions): GraphEngine {
     name: 'Spanner',
     table: spannerTable,
     graphName: model => quoteIdentifier(opts.graphName ?? model.name),
-    placeMetrics: (metrics, _input, warnings) => skipMetrics(metrics, warnings),
+    placeMetrics: (metrics, input, warnings) =>
+        skipMetrics(metrics, input, warnings),
     elementOptions: () => undefined,
     fieldOptions: () => undefined,
     dialect: 'SPANNER',
@@ -53,11 +54,18 @@ function spannerEngine(opts: GenerateOptions): GraphEngine {
 
 // Warns that each metric is dropped, since Spanner Graph has no MEASURE.
 function skipMetrics(
-    metrics: Metric[], warnings: string[]): Map<string, PlacedMetrics> {
+    metrics: Metric[], input: MetricPlacementInput,
+    warnings: string[]): Map<string, PlacedMetrics> {
+  const kind = input.ossie03 ? 'metrics' : 'model-level metrics';
+  for (const {metric, owner} of input.entityMetrics ?? []) {
+    warnings.push(
+        `metric '${owner.name}.${metric.name}' is not emitted: Spanner Graph ` +
+        `has no MEASURE, so ${kind} have no home in it`);
+  }
   for (const metric of metrics) {
     warnings.push(
         `metric '${metric.name}' is not emitted: Spanner Graph has no ` +
-        `MEASURE, so model-level metrics have no home in it`);
+        `MEASURE, so ${kind} have no home in it`);
   }
   return new Map();
 }

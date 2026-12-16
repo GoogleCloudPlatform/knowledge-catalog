@@ -319,6 +319,12 @@ export async function createSemanticRuntimes(options: CreateRuntimeOptions = {})
     if (excludedMetrics.size) {
       authored.metrics =
           (authored.metrics ?? []).filter(m => !excludedMetrics.has(m.name));
+      for (const e of authored.entities ?? []) {
+        if (e.metrics?.length) {
+          e.metrics = e.metrics.filter(
+              m => !excludedMetrics.has(`${e.name}.${m.name}`));
+        }
+      }
     }
     // The store is the one the profile's deployments name. Finding it reads
     // only the deployment targets and the tables the model binds, which

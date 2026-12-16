@@ -19,7 +19,7 @@ import {keyEntryIdentity, lowerAscii, NameKind, nameProblem, QuotedMatch, unquot
 import {DeclaredConcept, declaredConceptFields} from './resolve_inheritance';
 import {DEFAULT_PROFILE, fieldsOnTables, importCommand, importHint, noTextFor, profileSpecOf, sourcesDialect, TableDialects, tableDialects, TranspileOutcomes} from './resolve_profiles';
 import {columnsForSource, entitiesReached, entryQuotedMatch, withoutQualifier} from './sql_expr_utils';
-import {holdsNoSql, holdsOssieSqlError, validateOssieSql, withoutComments} from './sql_parser';
+import {aggSourceCalls, holdsNoSql, holdsOssieSqlError, validateOssieSql, withoutComments} from './sql_parser';
 import {doubleQuotedNames, hasDoubleQuotedColumn} from './transpile';
 import {documentValue, parseLeniently, YAML_OPTIONS, yamlErrorMessage} from './yaml_options';
 
@@ -498,12 +498,14 @@ function noSqlProblem(
 // Why a 0.3.0 expression's non-blank `sql` is refused, as validateOssieSql
 // gives it, or undefined when the load takes it.
 function ossieSqlError(
-    raw: ExpressionDoc|undefined, isField: boolean): string|undefined {
+    raw: ExpressionDoc|undefined, isField: boolean,
+    entityMetric = false): string|undefined {
   if (!raw || typeof raw === 'string') return undefined;
   const e = raw as Expression03ObjectDoc;
   if (e.dialects !== undefined || e.sql === undefined) return undefined;
   if (noSqlReason(e.sql, OSSIE_SQL) !== undefined) return undefined;
-  const checked = validateOssieSql(e.sql, {isField});
+  const checked = validateOssieSql(
+      e.sql, {isField, ...(entityMetric ? {entityMetric: true} : {})});
   return 'error' in checked ? checked.error : undefined;
 }
 
@@ -604,12 +606,14 @@ export function noSqlProblemOf(
         Field,
         'sql'|'expression'|'dialects'|'stringForm'|'importedExpression'|
         'importedDialect'>,
-    entity?: string, form: ExpressionForm = '0.2',
-    isField?: boolean): string|undefined {
+    entity?: string, form: ExpressionForm = '0.2', isField?: boolean,
+    entityMetric = false): string|undefined {
   const ossie03 = form === '0.3';
   const doc = expressionDocOf(x, form);
   const problems = [noSqlProblem(doc, entity, ossie03)];
-  if (ossie03) problems.push(ossieSqlError(doc, isField ?? entity !== undefined));
+  if (ossie03) {
+    problems.push(ossieSqlError(doc, isField ?? entity !== undefined, entityMetric));
+  }
   const texts = [
     ['expression', x.expression, 'BIGQUERY'],
     ['importedExpression', x.importedExpression, x.importedDialect ?? 'BIGQUERY'],
@@ -835,6 +839,21 @@ const fieldBase = z.object({
 });
 
 
+const metricSchema = z.object({
+  name: z.string(),
+  // The entity the metric belongs to, as the author wrote it. Google flavor
+  // only; buildDocumentSchema rejects it in vanilla and on entity-scoped
+  // metrics.
+  entity: z.string().optional(),
+  expression: anyExpressionSchema,
+  // A plain string; validated and canonicalized in convertMetric
+  // (normalizeDataType).
+  datatype: z.string().optional(),
+  description: z.string().optional(),
+  ai_context: aiContextSchema.optional(),
+  ...extensionsSuperset,
+});
+
 // The dataset object shape, WITHOUT the source-required refinement (applied
 // per-load by makeDocumentSchema). DatasetDoc is inferred from this base.
 const datasetBase = z.object({
@@ -857,6 +876,7 @@ const datasetBase = z.object({
   description: z.string().optional(),
   ai_context: aiContextSchema.optional(),
   fields: z.array(fieldBase).optional(),
+  metrics: z.array(metricSchema).optional(),
   ...extensionsSuperset,
 });
 
@@ -885,20 +905,6 @@ const relationshipSchema = z.object({
       message: halfBoundJoinMessage(r.name),
     });
   }
-});
-
-const metricSchema = z.object({
-  name: z.string(),
-  // The entity the metric belongs to, as the author wrote it. Google flavor
-  // only (buildDocumentSchema rejects it in vanilla).
-  entity: z.string().optional(),
-  expression: anyExpressionSchema,
-  // A plain string; validated and canonicalized in convertMetric
-  // (normalizeDataType).
-  datatype: z.string().optional(),
-  description: z.string().optional(),
-  ai_context: aiContextSchema.optional(),
-  ...extensionsSuperset,
 });
 
 // An action executor: exactly one kind. The open format expresses it as an
@@ -1116,6 +1122,52 @@ function buildDocumentSchema(bindingOptional: boolean, version: FormatVersion) {
          ...extensions,
        }).strict();
 
+  const metricBaseShape = {
+    name: z.string(),
+    expression: exprSchema,
+    // Validated per flavor in convertMetric (normalizeDataType).
+    datatype: z.string().optional(),
+    description: z.string().optional(),
+    ai_context: aiContext.optional(),
+    ...extensions,
+  };
+
+  const checkMetricExpr = (
+      raw: ExpressionDoc|undefined, path: PropertyKey[], label: string,
+      ctx: z.RefinementCtx, entityMetric = false) => {
+    if (ossie03 && typeof raw === 'string') {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path,
+        message: bareString03Message(label, version),
+      });
+    } else if (extended || ossie03 || typeof raw !== 'string') {
+      // A metric's `expression` is required, so one with no SQL is an
+      // error. A 0.2.0 vanilla string form is reported by convertMetric.
+      const problem = noSqlProblem(raw, undefined, ossie03);
+      if (problem) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path,
+          message: `${label}: ${problem}; write the metric's SQL`,
+        });
+      } else if (ossie03) {
+        const sqlErr = ossieSqlError(raw, false, entityMetric);
+        if (sqlErr) {
+          ctx.addIssue({
+            code: z.ZodIssueCode.custom,
+            path,
+            message: `${label}: ${sqlErr}`,
+          });
+        }
+      }
+    }
+  };
+
+  // An entity-scoped metric takes the metric object without `entity`.
+  // Its expression is refined in `dataset` so messages name `<entity>.<metric>`.
+  const entityMetric = z.object(metricBaseShape).strict();
+
   const dataset =
       z.object({
          name: z.string(),
@@ -1128,6 +1180,7 @@ function buildDocumentSchema(bindingOptional: boolean, version: FormatVersion) {
          description: z.string().optional(),
          ai_context: aiContext.optional(),
          fields: z.array(field).optional(),
+         ...(ossie03 ? {metrics: z.array(entityMetric).optional()} : {}),
          ...extensions,
          // Inheritance (`extends`, `abstract`) is a native extension in the
          // extended profile only. Vanilla still declares both keys so the
@@ -1245,6 +1298,11 @@ function buildDocumentSchema(bindingOptional: boolean, version: FormatVersion) {
                   f.expression, ['fields', i, 'expression'],
                   `field '${ds.name}.${f.name}'`, ds.name, fieldFix);
             });
+            (ds.metrics ?? []).forEach((mt: any, i: number) => {
+              checkMetricExpr(
+                  mt.expression, ['metrics', i, 'expression'],
+                  `metric '${ds.name}.${mt.name}'`, ctx, true);
+            });
           });
 
   const relationship =
@@ -1274,13 +1332,7 @@ function buildDocumentSchema(bindingOptional: boolean, version: FormatVersion) {
 
   const metric =
       z.object({
-         name: z.string(),
-         expression: exprSchema,
-         // Validated per flavor in convertMetric (normalizeDataType).
-         datatype: z.string().optional(),
-         description: z.string().optional(),
-         ai_context: aiContext.optional(),
-         ...extensions,
+         ...metricBaseShape,
          // An authored anchor is a native extension: extended profile only.
          // Vanilla still declares the key so the refinement below can reject it
          // with a message that names the fix, not a bare "unrecognized key".
@@ -1290,34 +1342,8 @@ function buildDocumentSchema(bindingOptional: boolean, version: FormatVersion) {
        })
           .strict()
           .superRefine((mt, ctx) => {
-            if (ossie03 && typeof mt.expression === 'string') {
-              ctx.addIssue({
-                code: z.ZodIssueCode.custom,
-                path: ['expression'],
-                message: bareString03Message(`metric '${mt.name}'`, version),
-              });
-            } else if (extended || ossie03 || typeof mt.expression !== 'string') {
-              // A metric's `expression` is required, so one with no SQL is an
-              // error. A 0.2.0 vanilla string form is reported by convertMetric.
-              const problem = noSqlProblem(mt.expression, undefined, ossie03);
-              if (problem) {
-                ctx.addIssue({
-                  code: z.ZodIssueCode.custom,
-                  path: ['expression'],
-                  message: `metric '${mt.name}': ${problem}; write the ` +
-                      `metric's SQL`,
-                });
-              } else if (ossie03) {
-                const sqlErr = ossieSqlError(mt.expression, false);
-                if (sqlErr) {
-                  ctx.addIssue({
-                    code: z.ZodIssueCode.custom,
-                    path: ['expression'],
-                    message: `metric '${mt.name}': ${sqlErr}`,
-                  });
-                }
-              }
-            }
+            checkMetricExpr(
+                mt.expression, ['expression'], `metric '${mt.name}'`, ctx);
             if (placement.metric.entity === 'native' ||
                 mt.entity === undefined) {
               return;
@@ -1638,7 +1664,8 @@ function profileFileAdvice(name: unknown): string {
 }
 
 // The levels an extension block may sit on.
-type ExtensionLevel = 'model'|'dataset'|'field'|'relationship'|'metric';
+type ExtensionLevel =
+    'model'|'dataset'|'field'|'relationship'|'metric'|'entityMetric';
 
 // True when `vendorName` names the GOOGLE vendor, in any letter case.
 export function isGoogleVendor(vendorName: unknown): boolean {
@@ -1660,19 +1687,22 @@ interface BlockOwnerDoc {
   primary_key?: unknown;
   unique_keys?: unknown;
   fields?: unknown;
+  metrics?: unknown;
 }
 
-// Whether the dataset document `ds` names part of a table: a `source`, a
-// `primary_key` or `unique_keys`, or a field with an `expression`. An abstract
-// entity has no table, so it can have none of them: the load refuses a
-// `source` on one, and validate.ts inheritanceRuleErrors refuses the others.
-// Once the 0.3.0 schema has checked `ds`, a key list it names is not empty and
-// a field with an `expression` is bound, so this reads what those rules read.
+// Whether the dataset document `ds` names part of a table or holds
+// entity-scoped metrics: a `source`, a `primary_key` or `unique_keys`, a field
+// with an `expression`, or non-empty `metrics`. An abstract entity has no
+// table and cannot carry metrics: the load refuses a `source` on one, and
+// validate.ts inheritanceRuleErrors refuses the others. Once the 0.3.0 schema
+// has checked `ds`, a key list it names is not empty and a field with an
+// `expression` is bound, so this reads what those rules read.
 function namesTablePart(ds: BlockOwnerDoc): boolean {
   return ds.source !== undefined || ds.primary_key !== undefined ||
       ds.unique_keys !== undefined ||
       (Array.isArray(ds.fields) &&
-       ds.fields.some(f => isRecord(f) && f.expression !== undefined));
+       ds.fields.some(f => isRecord(f) && f.expression !== undefined)) ||
+      (Array.isArray(ds.metrics) && ds.metrics.length > 0);
 }
 
 // Whether a Google-flavor file can write all that `data`, the data of one
@@ -1681,9 +1711,9 @@ function namesTablePart(ds: BlockOwnerDoc): boolean {
 // keys natively at that level (see FLAVOR_PLACEMENT), such as `deployments`,
 // `actions` and `constraints` on a model and `extends` and `abstract` on an
 // entity. It cannot write `abstract: true` on an entity that names part of a
-// table (see namesTablePart). Only `owner` is read: a relationship or metric
-// on the entity, or a profile file that binds it, is refused later, in a
-// message that names the entity.
+// table or holds entity-scoped metrics (see namesTablePart). Only `owner` is
+// read: a relationship or model-level metric on the entity, or a profile file
+// that binds it, is refused later, in a message that names the entity.
 function carriesNativeKeysOnly(
     data: unknown, level: BlockLevel, owner: BlockOwnerDoc): boolean {
   if (!isRecord(data)) return false;
@@ -1734,7 +1764,8 @@ function googleBlockAdvice(
 // Rejects a GOOGLE extension block where the flavor gives it no meaning. In
 // the Google flavor that is everywhere: each thing a vanilla GOOGLE block
 // carries is a native key there or goes in a profile file. In vanilla it is
-// only a field, the one level the format defines no GOOGLE payload for.
+// a field or a dataset-scoped metric, the levels the format defines no GOOGLE
+// payload for.
 // Third-party blocks are accepted at every level in both flavors. A 0.3.0
 // Google-flavor model, whose block data is a mapping, gets one line for each
 // GOOGLE block on the object, with googleBlockAdvice's advice for `owner`, the
@@ -1745,11 +1776,13 @@ function rejectGoogleBlock(
   if (!hasGoogleBlock(exts)) return;
   const google = flavorOf(version) === 'google';
   const key = extensionsKey(version);
-  if (google && level === 'field') {
+  if (google && (level === 'field' || level === 'entityMetric')) {
+    const kind = level === 'field' ? 'a field' : 'an entity-scoped metric';
+    const scope = level === 'field' ? 'field-level' : 'entity-scoped metric';
     throw new SemanticModelError(
         `Semantic model load error: ${ctx}: a '${GOOGLE_VENDOR}' ` +
-        `${key} block is not accepted on a field; the format ` +
-        `defines no field-level ${GOOGLE_VENDOR} extension.`);
+        `${key} block is not accepted on ${kind}; the format ` +
+        `defines no ${scope} ${GOOGLE_VENDOR} extension.`);
   }
   if (google && isOssie03Version(version)) {
     const blocks = exts!.map((e, at) => ({e, at}))
@@ -1770,17 +1803,20 @@ function rejectGoogleBlock(
         `${key} block is not accepted in a '${version}' document. ` +
         WRITE_NATIVE_KEYS);
   }
-  if (level === 'field') {
+  if (level === 'field' || level === 'entityMetric') {
+    const [kind, metric] = level === 'field' ?
+        ['a field', 'metric'] :
+        ['a dataset-scoped metric', 'model-level metric'];
     throw new SemanticModelError(
         `Semantic model load error: ${ctx}: a '${version}' document ` +
-        `cannot carry a '${GOOGLE_VENDOR}' ${key} block on a ` +
-        `field; the format defines a ${GOOGLE_VENDOR} payload only on a ` +
-        `model, dataset, relationship or metric.`);
+        `cannot carry a '${GOOGLE_VENDOR}' ${key} block on ${kind}; the ` +
+        `format defines a ${GOOGLE_VENDOR} payload only on a ` +
+        `model, dataset, relationship or ${metric}.`);
   }
 }
 
 // The levels a GOOGLE block carries keys on.
-type BlockLevel = Exclude<ExtensionLevel, 'field'>;
+type BlockLevel = Exclude<ExtensionLevel, 'field'|'entityMetric'>;
 
 // How the Google flavor validates each block key. A profile is read
 // as a profile file is instead (readBlockProfiles).
@@ -2353,9 +2389,10 @@ export function*
       version ?? (isRecord(doc) && typeof doc.version === 'string' ?
                       doc.version :
                       undefined);
+  const entityMetrics = isOssie03Version(docVersion);
   const models = !isRecord(doc) ? [] :
-      isOssie03Version(docVersion) ? [doc] :
-                                     list(doc.semantic_model);
+      entityMetrics             ? [doc] :
+                                  list(doc.semantic_model);
   for (const m of models) {
     if (!isRecord(m)) continue;
     if (isRecord(m.ai_context)) {
@@ -2372,6 +2409,13 @@ export function*
             `field '${ds.name}.${f.name}'` :
             'field';
         yield {ai: f.ai_context, label};
+      }
+      for (const mt of entityMetrics ? list(ds.metrics) : []) {
+        if (!isRecord(mt) || !isRecord(mt.ai_context)) continue;
+        const label = typeof mt.name === 'string' && typeof ds.name === 'string' ?
+            `metric '${ds.name}.${mt.name}'` :
+            'metric';
+        yield {ai: mt.ai_context, label};
       }
     }
     for (const [items, kind] of [
@@ -2470,7 +2514,8 @@ interface ExtensionBlock {
 
 // The extension blocks of the 0.3.0 model `doc`, the value of a document with
 // its model at the root: the model's, then each entity's and each of its
-// fields', then each relationship's, then each metric's, each in list order.
+// fields' and metrics', then each relationship's, then each model-level
+// metric's, each in list order.
 // A list or a block that is not of its type is the schema's to report and is
 // left out. `word` is what a message calls an entity.
 function extensionBlocks(doc: unknown, word: string): ExtensionBlock[] {
@@ -2487,6 +2532,11 @@ function extensionBlocks(doc: unknown, word: string): ExtensionBlock[] {
     for (const [j, f] of records(ds.fields)) {
       owners.push([
         `field '${name(ds)}.${name(f)}'`, f, [entities, i, 'fields', j],
+      ]);
+    }
+    for (const [j, mt] of records(ds.metrics)) {
+      owners.push([
+        `metric '${name(ds)}.${name(mt)}'`, mt, [entities, i, 'metrics', j],
       ]);
     }
   }
@@ -2617,6 +2667,7 @@ const DOUBLE_QUOTES_AS_TEXT: Record<string, string> = {
 interface Subject {
   ctx: string;
   metric: boolean;
+  entityMetric?: boolean;
   model: Pick<
       SemanticModel, 'entities'|'version'|'messageFlavor'|'thirdPartyImport'>;
   document: string;
@@ -2629,12 +2680,25 @@ interface Subject {
 // text the `preferred` dialect runs, ending with importHint's advice. Only that
 // dialect gives it, and never for the string form. An ANSI_SQL text runs on
 // every table, so it gives none.
+// On BigQuery, validateDeployments refuses entity-scoped AGG(source.<measure>)
+// metrics outright, so missing-dialect warnings do not advise adding a
+// BIGQUERY expression that would not make the metric deployable.
+export function skipBigQueryAggWarning(
+    item: Pick<Field, 'sql'>, entityMetric: boolean,
+    dialects: readonly string[]): boolean {
+  return entityMetric && dialects.length === 1 &&
+      dialects[0] === 'BIGQUERY' && aggSourceCalls(item).length > 0;
+}
+
 function expressionWarning(
     item: Pick<
         Field,
         'sql'|'expression'|'dialects'|'stringForm'|'importedExpression'|
         'importedDialect'>,
     subject: Subject, dialect: string, preferred: string): string|undefined {
+  if (skipBigQueryAggWarning(item, !!subject.entityMetric, [dialect])) {
+    return undefined;
+  }
   const {ctx} = subject;
   const dialects = item.dialects ?? [];
   if (!dialects.length) {
@@ -2658,6 +2722,12 @@ function expressionWarning(
         FALLBACK_DIALECT}' expression as text; `;
     if (subject.metric) {
       const several = names.length > 1;
+      if (subject.entityMetric) {
+        return reads +
+            `if you meant ${several ? 'fields or columns' : 'a field or column'}, ` +
+            `give it a '${dialect}' expression that names ${
+                several ? 'each' : 'it'}, in backticks when ${database} needs them`;
+      }
       return reads + `if you meant ${several ? 'fields' : 'a field'}, give ` +
           `it a '${dialect}' expression that names ${
                  several ? 'each' : 'it'} as '<${word}>.<field>'`;
@@ -2667,7 +2737,9 @@ function expressionWarning(
         `if it needs quoting, and a field of the ${word} whose fields list ` +
         `holds this expression as '<${word}>.<field>'`;
   }
-  if (item.stringForm || dialect !== preferred.toUpperCase()) return undefined;
+  if (item.stringForm || dialect !== preferred.toUpperCase()) {
+    return undefined;
+  }
   if (fallsBackToAnsi(dialects, preferred)) return undefined;
   const vendor = dialects.find(d => d.dialect !== FALLBACK_DIALECT);
   return `${ctx}: no '${preferred}' or '${FALLBACK_DIALECT}' dialect, so a ${
@@ -2701,7 +2773,8 @@ function tableWarning(
       undefined :
       expressionWarning(item, subject, table.name, preferred);
   if (w || (textChecked && !table.unread && !table.guessed) ||
-      !noTextFor(item, table.dialects)) {
+      !noTextFor(item, table.dialects) ||
+      skipBigQueryAggWarning(item, !!subject.entityMetric, table.dialects)) {
     return w;
   }
   const own = table.dialects.map(d => `'${d}'`).join(', ');
@@ -2741,14 +2814,21 @@ function metricWarning(
     model: Pick<SemanticModel, 'version'|'messageFlavor'|'thirdPartyImport'>&
     {entities: Entity[]},
     preferred: string, impliedDialect: string|null|undefined, document: string,
-    outcomes?: TranspileOutcomes): string|undefined {
+    outcomes?: TranspileOutcomes, owner?: Entity): string|undefined {
   const entities = model.entities;
-  const subject =
-      {ctx: `metric '${metric.name}'`, metric: true, model, document, outcomes};
-  const names = metricTableEntities(
+  const subject: Subject = {
+    ctx: owner ? `metric '${owner.name}.${metric.name}'` :
+                 `metric '${metric.name}'`,
+    metric: true,
+    entityMetric: owner !== undefined,
+    model,
+    document,
+    outcomes,
+  };
+  const names = owner ? [] : metricTableEntities(
       metric, entities.map(e => e.name), preferred, impliedDialect,
       model.version);
-  const tables =
+  const tables = owner ? [owner] :
       entities.filter(e => names.includes(e.name))
           .sort((a, b) => names.indexOf(a.name) - names.indexOf(b.name));
   if (tables.some(e => runsDialect(e, preferred))) {
@@ -2869,6 +2949,15 @@ export function entityAndMetricWarnings(
   const entityNames = entities.map(e => e.name);
   const impliedDialect = sourcesDialect(model);
   const excluded = new Set(model.excludedMetrics);
+  for (const e of entities) {
+    for (const m of e.metrics ?? []) {
+      if (excluded.has(`${e.name}.${m.name}`)) continue;
+      const w = metricWarning(
+          m, {...model, entities}, preferred, impliedDialect, document, outcomes,
+          e);
+      if (w) out.push(w);
+    }
+  }
   for (const m of model.metrics ?? []) {
     if (excluded.has(m.name)) continue;
     const {warning: mw} = inferMetricEntities(
@@ -3125,6 +3214,19 @@ function convertModel(
        metrics: [], thirdPartyImport: opts.thirdPartyImport},
       dialect, !!opts.fieldTextChecked, document, opts.transpileOutcomes));
   const impliedDialect = sourcesDialect({entities});
+  m.datasets.forEach((ds, i) => {
+    if (!ds.metrics?.length) return;
+    const owner = entities[i];
+    const entityMetrics = ds.metrics.map(
+        mt => convertMetric(
+            mt, version, messageFlavor, entities, warnings, dialect,
+            impliedDialect, opts.thirdPartyImport, document,
+            opts.transpileOutcomes, owner));
+    rejectDuplicateNames(
+        entityMetrics.map(mt => mt.name), 'metric name',
+        `${word} '${owner.name}'`, true);
+    owner.metrics = entityMetrics;
+  });
   const metrics = (m.metrics ?? []).map(
       mt => convertMetric(
           mt, version, messageFlavor, entities, warnings, dialect,
@@ -3551,20 +3653,35 @@ function convertMetric(
     messageFlavor: FormatVersion|undefined, entities: Entity[],
     warnings: string[], dialect: string,
     impliedDialect: string|null|undefined, thirdPartyImport: boolean|undefined,
-    document: string, outcomes?: TranspileOutcomes): Metric {
-  rejectInvalidName('metric', mt.name, undefined, version);
-  const ctx = `metric '${mt.name}'`;
+    document: string, outcomes?: TranspileOutcomes, owner?: Entity): Metric {
+  // Check an entity-scoped metric's name within its entity scope, as fields do.
+  rejectInvalidName(
+      'metric', mt.name,
+      owner && `${entityWord({version, messageFlavor})} '${owner.name}'`,
+      version);
+  const ctx =
+      owner ? `metric '${owner.name}.${mt.name}'` : `metric '${mt.name}'`;
   const entityNames = entities.map(e => e.name);
-  const block =
-      readGoogleBlocks(mt[extensionsKey(version)], version, 'metric', ctx);
   const ossie03 = isOssie03Version(version);
-  // The anchor the author wrote, natively or in a vanilla GOOGLE block.
-  const authored = mt.entity ?? block.values.entity;
+  const exts = mt[extensionsKey(version)];
+  let keptExts: CustomExtension[]|undefined;
+  let authored: string|undefined;
+  if (owner) {
+    rejectGoogleBlock(exts, version, 'entityMetric', ctx);
+    keptExts = toCustomExtensions(exts);
+  } else {
+    const block = readGoogleBlocks(exts, version, 'metric', ctx);
+    authored = mt.entity ?? block.values.entity;
+    keptExts = block.kept;
+  }
   if (!ossie03) rejectVanillaShortFormExpression(mt.expression, version, ctx);
   const {sql, dialects, stringForm, picked} =
       convertExpression(mt.expression, dialect, ossie03);
-  // Infer referenced entities across all dialect entries (and `sql`) of the metric.
-  const {referenced, warning: mw} = inferMetricEntities(
+  // Infer referenced entities across all dialect entries (and `sql`) of the
+  // model-level metric. Entity-scoped metrics belong to `owner` and skip this.
+  const {referenced, warning: mw} = owner ?
+      {referenced: [] as string[], warning: undefined} :
+      inferMetricEntities(
       {
         name: mt.name,
         authoredEntity: authored,
@@ -3585,13 +3702,15 @@ function convertMetric(
         ...picked
       },
       {entities, version, messageFlavor, thirdPartyImport}, dialect,
-      impliedDialect, document, outcomes);
+      impliedDialect, document, outcomes, owner);
   if (ew) warnings.push(ew);
   if (mw) warnings.push(mw);
   const metric: Metric = {name: mt.name, stringForm};
   if (sql !== undefined) metric.sql = sql;
   if (dialects !== undefined) metric.dialects = dialects;
-  if (authored !== undefined) {
+  if (owner) {
+    metric.entity = owner.name;
+  } else if (authored !== undefined) {
     // Like a relationship endpoint, an anchor must name a dataset the model
     // declares; a dangling one would attach the metric to nothing downstream.
     if (!entityNames.includes(authored)) {
@@ -3621,7 +3740,7 @@ function convertMetric(
   if (description) metric.description = description;
   const ai = aiContextOrUndefined(mt.ai_context);
   if (ai) metric.aiContext = ai;
-  if (block.kept) metric.customExtensions = block.kept;
+  if (keptExts) metric.customExtensions = keptExts;
   return metric;
 }
 
@@ -4016,6 +4135,7 @@ function schemaLocation(path: readonly PropertyKey[], input: SchemaInput): {
   let subject = input.subject;
   let name: string|undefined;
   let entity: string|undefined;
+  let inDataset = false;
   let datasets = 'datasets';
   if (input.ossie03 && input.subject === 'the document' && isRecord(input.doc)) {
     const written = input.authored as any;
@@ -4052,12 +4172,17 @@ function schemaLocation(path: readonly PropertyKey[], input: SchemaInput): {
           'entities' :
           'datasets';
     }
-    if (list === 'datasets') entity = name;
-    if (list === 'fields' && name !== undefined && entity !== undefined) {
+    if (list === 'datasets') {
+      entity = name;
+      inDataset = true;
+    }
+    const scopedMetric = list === 'metrics' && inDataset;
+    if ((list === 'fields' || scopedMetric) &&
+        name !== undefined && entity !== undefined) {
       name = `${entity}.${name}`;
-      subject = `field '${name}'`;
+      subject = `${list === 'fields' ? 'field' : 'metric'} '${name}'`;
     } else {
-      subject = list === 'fields' || list === 'parameters' ?
+      subject = list === 'fields' || list === 'parameters' || scopedMetric ?
           `${named} of ${subject}` :
           named;
     }

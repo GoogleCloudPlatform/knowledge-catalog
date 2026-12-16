@@ -1,0 +1,260 @@
+// CLI wiring smoke tests for 0.3.0 entity-scoped metrics across push
+// --validate-only, kcmd profiles, and kcmd import --input first-party.
+
+import {afterEach, beforeEach, describe, expect, mock, spyOn, test} from 'bun:test';
+import * as fs from 'node:fs';
+import * as os from 'node:os';
+import * as path from 'node:path';
+import * as YAML from 'yaml';
+
+import {ApiContext} from '../../../src/libts/gcp/context';
+import {importSemanticModelYaml} from '../../../src/libts/semantic/import_model';
+import {allMetrics} from '../../../src/libts/semantic/ir';
+import {createSemanticRuntimes} from '../../../src/libts/semantic/runtime/runtime';
+import {profiles} from '../../../src/tool/commands';
+import {pinOssie03} from '../../libts/ossie03';
+import {bqGraph, bqTable, CTX, runPush, SPANNER, spannerGraph, writeScope} from './harness';
+
+pinOssie03('1');
+
+const GOOGLE = '0.3.0.dev0/google';
+const dial = (dialect: string, expression: string) => ({nonportable_dialects: [{dialect, expression}]});
+const BQ = (e: string) => dial('BIGQUERY', e);
+const SP = (e: string) => dial('SPANNER', e);
+const SP_ORDERS = `${SPANNER}/tables/orders`;
+
+const profileEntity = (source: string, d: (e: string) => object) => ({
+  name: 'orders', source, primary_key: ['id'],
+  fields: [{name: 'id', expression: {sql: 'o_id', ...d('o_id')}}, {name: 'amount', expression: {sql: 'o_amt', ...d('o_amt')}}],
+});
+
+const modelYaml = (opts: {source?: string; d?: (e: string) => object; metrics: any[]; deployments?: any[]}) => {
+  const d = opts.d ?? BQ;
+  return YAML.stringify({
+    version: GOOGLE, name: 'commerce',
+    ...(opts.deployments ? {deployments: opts.deployments} : {}),
+    entities: [{
+      name: 'orders', source: opts.source ?? bqTable('orders'), primary_key: ['id'],
+      fields: [{name: 'id', expression: {sql: 'o_id', ...d('o_id')}}, {name: 'amount', expression: {sql: 'o_amt', ...d('o_amt')}}],
+      metrics: opts.metrics,
+    }],
+  });
+};
+
+describe('0.3.0 entity-scoped metrics CLI wiring', () => {
+  let dir: string;
+  let prevCwd: string;
+
+  beforeEach(() => {
+    prevCwd = process.cwd();
+    dir = fs.mkdtempSync(path.join(os.tmpdir(), 'kcmd-03-ent-metrics-'));
+    process.chdir(dir);
+  });
+
+  afterEach(() => {
+    mock.restore();
+    process.chdir(prevCwd);
+    fs.rmSync(dir, {recursive: true, force: true});
+  });
+
+  const validatePush = (files: Record<string, string>) => {
+    writeScope(dir, {noModel: true, files});
+    return runPush({}, {validateOnly: true});
+  };
+
+  async function runProfiles(files: Record<string, string>) {
+    writeScope(dir, {noModel: true, files});
+    spyOn(ApiContext, 'default').mockReturnValue(CTX);
+    const logs: string[] = [], warns: string[] = [], errs: string[] = [];
+    spyOn(console, 'log').mockImplementation((...a: unknown[]) => logs.push(a.join(' ')));
+    spyOn(console, 'warn').mockImplementation((...a: unknown[]) => warns.push(a.join(' ')));
+    spyOn(console, 'error').mockImplementation((...a: unknown[]) => errs.push(a.join(' ')));
+    return {code: await profiles({}), logs, warns, errs};
+  }
+
+  test('catalog-only push and undeployed profiles accept entity metrics, source.col, AGG(source.m), and opaque dialects without bogus warnings', async () => {
+    const res = await validatePush({
+      'commerce.yaml': modelYaml({
+        metrics: [
+          {name: 'total_amount', expression: {sql: 'SUM(amount)', ...BQ('SUM(amount)')}},
+          {name: 'opaque_qual', expression: {sql: 'SUM(amount)', ...BQ('SUM(orders.amount)')}},
+          {name: 'raw_total', expression: {sql: 'SUM(source.o_amt)'}},
+          {name: 'src_rev', expression: {sql: 'AGG(source.total_rev)'}},
+        ],
+      }),
+    });
+    expect([res.code, res.errors]).toEqual([0, []]);
+    expect(res.warnings.join('\n')).not.toMatch(/qualifier|orders\.src_rev/);
+
+    const profRes = await runProfiles({
+      'commerce.yaml': YAML.stringify({
+        version: GOOGLE, name: 'commerce',
+        entities: [{name: 'orders', primary_key: ['id'], fields: [{name: 'id'}, {name: 'amount'}],
+          metrics: [{name: 'src_rev', expression: {sql: 'AGG(source.total_rev)'}}]}],
+      }),
+      'commerce.profile.bq_un.yaml': YAML.stringify({name: 'bq_un', entities: [profileEntity(bqTable('orders'), BQ)]}),
+    });
+    expect(profRes.code).toBe(0);
+    expect([...profRes.warns, ...profRes.errs].join('\n')).not.toContain('orders.src_rev');
+  });
+
+  test('BigQuery push refuses AGG(source.m) and passes when profile excludes orders.src_rev', async () => {
+    const blocked = await validatePush({
+      'commerce.yaml': modelYaml({
+        deployments: [{name: 'bq', target: bqGraph('g')}],
+        metrics: [{name: 'src_rev', expression: {sql: 'AGG(source.total_rev)'}}],
+      }),
+    });
+    expect(blocked.code).toBe(1);
+    expect(blocked.errors.join('\n')).toContain("where metric 'orders.src_rev' calls AGG(source.total_rev); every kcmd source is a table");
+
+    const ok = await validatePush({
+      'commerce.yaml': modelYaml({
+        deployments: [{name: 'bq', target: bqGraph('g'), profile: 'bq_prod'}],
+        metrics: [{name: 'src_rev', expression: {sql: 'AGG(source.total_rev)'}}],
+      }),
+      'commerce.profile.bq_prod.yaml': YAML.stringify({
+        name: 'bq_prod', metrics_exclude: ['orders.src_rev'], entities: [profileEntity(bqTable('orders'), BQ)],
+      }),
+    });
+    expect([ok.code, ok.errors]).toEqual([0, []]);
+  });
+
+  test('Spanner default deployment refuses entity-scoped metrics; named profile with metrics_exclude passes', async () => {
+    const blocked = await validatePush({
+      'commerce.yaml': modelYaml({
+        source: SP_ORDERS, d: SP,
+        deployments: [{name: 'sp', target: spannerGraph('g')}],
+        metrics: [{name: 'cnt', expression: {sql: 'COUNT(id)'}}],
+      }),
+    });
+    expect(blocked.code).toBe(1);
+    expect(blocked.errors.join('\n')).toContain("deployment 'sp' targets a Spanner graph and uses the model file's own bindings, but the model declares metrics");
+
+    const ok = await validatePush({
+      'commerce.yaml': modelYaml({
+        source: SP_ORDERS, d: SP,
+        deployments: [{name: 'sp', target: spannerGraph('g'), profile: 'sp_only'}],
+        metrics: [{name: 'cnt', expression: {sql: 'COUNT(id)'}}],
+      }),
+      'commerce.profile.sp_only.yaml': YAML.stringify({
+        name: 'sp_only', metrics_exclude: '*', entities: [profileEntity(SP_ORDERS, SP)],
+      }),
+    });
+    expect([ok.code, ok.errors]).toEqual([0, []]);
+  });
+
+  test('kcmd profiles validates entity-scoped metrics_exclude and advises qualified names for bare entries', async () => {
+    const res = await runProfiles({
+      'commerce.yaml': modelYaml({metrics: [{name: 'cnt', expression: {sql: 'COUNT(id)'}}]}),
+      'commerce.profile.good.yaml': YAML.stringify({name: 'good', metrics_exclude: ['orders.cnt'], entities: [{name: 'orders', source: bqTable('orders')}]}),
+      'commerce.profile.bad.yaml': YAML.stringify({name: 'bad', metrics_exclude: ['cnt'], entities: [{name: 'orders', source: bqTable('orders')}]}),
+    });
+    expect(res.code).toBe(1);
+    expect(res.logs.join('\n')).toContain("profile 'good'");
+    expect(res.errs.join('\n')).toContain(
+        "metric 'cnt' in 'metrics_exclude' is not in the logical model; an entity-scoped metric is named with its entity, as 'orders.cnt'");
+  });
+
+  test('kcmd import --input first-party accepts valid entity-scoped metrics, refuses invalid extension data, and reports invalid metric names together', async () => {
+    const valid = modelYaml({
+      metrics: [{name: 'total_amount', expression: {sql: 'SUM(amount)'}, nonportable_extensions: [{vendor_name: 'DBT', data: {owner: 'bi'}}]}],
+    });
+    expect((await importSemanticModelYaml(valid, {strict: true})).ok).toBe(true);
+
+    const bad = `%YAML 1.1\n---\n${modelYaml({
+      metrics: [{name: 'total_amount', expression: {sql: 'SUM(amount)'}, nonportable_extensions: [{vendor_name: 'DBT', data: {d: 'DATE'}}]}],
+    }).replace('DATE', '2024-01-01')}`;
+    const refused = await importSemanticModelYaml(bad, {strict: true});
+    expect(refused.ok).toBe(false);
+    expect(refused.errors.join('\n')).toContain("metric 'orders.total_amount': 'data' of entry 1 of 'nonportable_extensions'");
+
+    const badNames = YAML.stringify({
+      version: GOOGLE, name: 'commerce',
+      entities: [{
+        name: 'orders', source: bqTable('orders'), primary_key: ['id'],
+        fields: [{name: 'id', expression: {sql: 'o_id', ...BQ('o_id')}}, {name: '1bad_field', expression: {sql: 'o_amt', ...BQ('o_amt')}}],
+        metrics: [{name: '1bad_metric', expression: {sql: 'COUNT(*)'}}, {name: '2bad_metric', expression: {sql: 'COUNT(*)'}}],
+      }],
+    });
+    const nameRes = await importSemanticModelYaml(badNames, {strict: true});
+    expect(nameRes.ok).toBe(false);
+    const out = nameRes.errors.join('\n');
+    expect(out).toContain("entity 'orders': Field name '1bad_field' is not valid");
+    expect(out).toContain("entity 'orders': Metric name '1bad_metric' is not valid");
+    expect(out).toContain("entity 'orders': Metric name '2bad_metric' is not valid");
+
+    // Entity-scoped metrics run normalizeDatatype and truncateDescription in Phase 3.
+    const opaqueRes = await importSemanticModelYaml(modelYaml({
+      metrics: [{name: 'rev', datatype: 'Opaque', expression: {sql: 'COUNT(*)'}}],
+    }), {strict: true});
+    expect(opaqueRes.ok).toBe(true);
+    expect(opaqueRes.warnings).toContain("metric 'orders.rev': removed datatype 'Opaque', which kcmd reads as no datatype.");
+    expect(opaqueRes.files[0].content).not.toContain('Opaque');
+
+    const longDesc = YAML.stringify({
+      version: GOOGLE, name: 'commerce',
+      entities: [{
+        name: 'orders', source: bqTable('orders'), primary_key: ['id'],
+        fields: [{name: 'id', expression: {sql: 'o_id', ...BQ('o_id')}}],
+        metrics: [{name: 'rev', description: 'a'.repeat(2001), expression: {sql: 'COUNT(*)'}}],
+      }],
+      metrics: [{name: 'top_m', entity: 'orders', description: 'b'.repeat(2001), expression: {sql: 'COUNT(orders.id)'}}],
+    });
+    const descRes = await importSemanticModelYaml(longDesc, {strict: true});
+    expect(descRes.ok).toBe(false);
+    expect(descRes.errors).toEqual([
+      "metric 'orders.rev': 'description' has 2001 characters; shorten it to 2000 or fewer.",
+      "metric 'top_m': 'description' has 2001 characters; shorten it to 2000 or fewer.",
+    ]);
+
+    const vanillaCase = YAML.stringify({
+      version: '0.3.0.dev0', name: 'commerce',
+      datasets: [{
+        name: 'orders', source: bqTable('orders'), primary_key: ['id'],
+        fields: [{name: 'id', expression: {sql: 'o_id', ...BQ('o_id')}}],
+        metrics: [{name: 'rev', datatype: 'integer', expression: {sql: 'COUNT(*)'}}],
+      }],
+    });
+    const caseRes = await importSemanticModelYaml(vanillaCase, {strict: true});
+    expect(caseRes.ok).toBe(false);
+    expect(caseRes.errors).toEqual(["metric 'orders.rev': write datatype 'integer' as 'Integer'."]);
+  });
+
+  test('createSemanticRuntimes drops excluded entity-scoped metrics for list and "*" metrics_exclude', async () => {
+    const model = YAML.stringify({
+      version: GOOGLE, name: 'commerce',
+      deployments: [{name: 'bq', target: bqGraph('g'), profile: 'one'}],
+      entities: [{
+        name: 'orders', source: bqTable('orders'), primary_key: ['id'],
+        fields: [{name: 'id', expression: {sql: 'o_id', ...BQ('o_id')}}, {name: 'amount', expression: {sql: 'o_amt', ...BQ('o_amt')}}],
+        metrics: [
+          {name: 'rev', expression: {sql: 'SUM(amount)', ...BQ('SUM(amount)')}},
+          {name: 'cnt', expression: {sql: 'COUNT(id)', ...BQ('COUNT(id)')}},
+        ],
+      }],
+      metrics: [{name: 'model_rev', entity: 'orders', expression: {sql: 'SUM(orders.amount)', ...BQ('SUM(orders.amount)')}}],
+    });
+    writeScope(dir, {
+      noModel: true,
+      files: {
+        'commerce.yaml': model,
+        'commerce.profile.one.yaml': YAML.stringify({
+          name: 'one', metrics_exclude: ['orders.rev', 'model_rev'],
+          entities: [{name: 'orders', source: bqTable('orders')}],
+        }),
+        'commerce.profile.all.yaml': YAML.stringify({
+          name: 'all', metrics_exclude: '*',
+          entities: [{name: 'orders', source: bqTable('orders')}],
+        }),
+      },
+    });
+    const one = await createSemanticRuntimes({path: dir, profile: 'one', ctx: CTX});
+    if ('error' in one) throw new Error(one.error);
+    expect(allMetrics(one[0].model).map(m => m.qualifiedName)).toEqual(['orders.cnt']);
+
+    const all = await createSemanticRuntimes({path: dir, profile: 'all', ctx: CTX});
+    if ('error' in all) throw new Error(all.error);
+    expect(allMetrics(all[0].model)).toEqual([]);
+  });
+});

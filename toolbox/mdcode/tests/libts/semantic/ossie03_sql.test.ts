@@ -1660,10 +1660,14 @@ describe('0.3.0 sql windows take what SQL:2011 gives DISTINCT, WITHIN GROUP and 
      `'sql' calls LAG with the offset -1, which is not an unsigned integer literal of scale 0; write one, such as ` +
          'LAG(d, 1) OVER (ORDER BY d)'],
     // A window function anywhere in another call's window is refused there, whatever stands between: an AGG
-    // with OVER, a window function inside an AGG, or one in a frame offset.
+    // with OVER (omitting `such as` because AGG takes no modifiers), a window function inside an AGG, or one
+    // in a frame offset.
     ['SUM(orders.x) OVER (PARTITION BY AGG(orders.m) OVER (ORDER BY orders.d))', false,
-     inWindow('AGG', 'SUM', 'AGG(orders.m) OVER (ORDER BY orders.d)')],
-    ['RANK() OVER (ORDER BY AGG(orders.m) OVER ())', false, inWindow('AGG', 'RANK', 'AGG(orders.m) OVER ()')],
+     `'sql' calls AGG with OVER inside the window of SUM, and a window cannot hold a window function; ` +
+         'write the window function outside the window'],
+    ['RANK() OVER (ORDER BY AGG(orders.m) OVER ())', false,
+     `'sql' calls AGG with OVER inside the window of RANK, and a window cannot hold a window function; ` +
+         'write the window function outside the window'],
     ['SUM(orders.x) OVER (PARTITION BY AGG(LAG(orders.m) OVER (ORDER BY orders.d)))', false,
      inWindow('LAG', 'SUM', 'LAG(orders.m) OVER (ORDER BY orders.d)')],
     ['SUM(x) OVER (ORDER BY d ROWS ROW_NUMBER() OVER () PRECEDING)', true,
@@ -1708,7 +1712,9 @@ describe('0.3.0 sql windows take what SQL:2011 gives DISTINCT, WITHIN GROUP and 
 
 // SQL:2003 (10.9): an aggregate holds no window function, and no other
 // aggregate unless it is the aggregate of a window function, as in
-// SUM(SUM(x)) OVER (). AGG keeps its own rules (b/591942009).
+// SUM(SUM(x)) OVER (). Bare AGG counts as an aggregate here (Ossie
+// relational_semantics section 6), while AGG's own arguments stay with
+// expression_checks.
 describe('0.3.0 sql aggregates hold no aggregate or window function', () => {
   const inside = (inner: string, outer: string, advised: string) =>
       `'sql' calls ${inner} inside ${outer}, and an aggregate without OVER cannot hold another aggregate; ` +
@@ -1736,7 +1742,8 @@ describe('0.3.0 sql aggregates hold no aggregate or window function', () => {
     ['SUM(AGG(LAG(orders.m) OVER (ORDER BY orders.d)))', false,
      windowInside('LAG', 'SUM', 'LAG(orders.m) OVER (ORDER BY orders.d)')],
     ['SUM(AGG(orders.m) OVER (ORDER BY orders.d))', false,
-     windowInside('AGG', 'SUM', 'AGG(orders.m) OVER (ORDER BY orders.d)')],
+     `'sql' calls AGG with OVER inside SUM, and an aggregate cannot hold a window function; ` +
+         'write the window function outside the aggregate'],
     ['SUM(orders.x) FILTER (WHERE AGG(LAG(orders.m) OVER (ORDER BY orders.d)) > 0)', false,
      windowInside('LAG', 'SUM', 'LAG(orders.m) OVER (ORDER BY orders.d)')],
     ['PERCENTILE_CONT(0.5) WITHIN GROUP (ORDER BY AGG(LAG(orders.m) OVER (ORDER BY orders.d)))', false,
@@ -1763,22 +1770,83 @@ describe('0.3.0 sql aggregates hold no aggregate or window function', () => {
     ['APPROX_PERCENTILE(orders.x, MAX(orders.p)) OVER (PARTITION BY orders.id)', false,
      `'sql' calls MAX inside APPROX_PERCENTILE, and APPROX_PERCENTILE cannot hold another aggregate; aggregate ` +
          'once, such as MAX(orders.p)'],
+    // Ossie relational_semantics section 6: AGG is an aggregate function everywhere.
+    ['SUM(AGG(orders.rev))', false, inside('AGG', 'SUM', 'AGG(orders.rev)')],
+    ['SUM(AGG(source.m))', false, inside('AGG', 'SUM', 'AGG(source.m)')],
+    ['SUM(amount) FILTER (WHERE AGG(source.m) > 0)', false, inside('AGG', 'SUM', 'AGG(source.m)')],
+    ['MEDIAN(AGG(source.m)) OVER ()', false,
+     `'sql' calls AGG inside MEDIAN, and MEDIAN cannot hold another aggregate; aggregate once, such as AGG(source.m)`],
+    ['PERCENTILE_CONT(0.5) WITHIN GROUP (ORDER BY AGG(source.m)) OVER ()', false,
+     ordered('AGG', 'PERCENTILE_CONT', 'AGG(source.m)')],
+    // Modified or invalid-argument AGG calls are never offered in advice (AGG takes one 2-part reference and no modifiers).
+    ['SUM(AGG(SUM(orders.rev)))', false,
+     `'sql' calls AGG inside SUM, and an aggregate without OVER cannot hold another aggregate; aggregate once`],
+    ['SUM(AGG(*))', false,
+     `'sql' calls AGG inside SUM, and an aggregate without OVER cannot hold another aggregate; aggregate once`],
+    ['SUM(AGG(DISTINCT source.m))', false,
+     `'sql' calls AGG inside SUM, and an aggregate without OVER cannot hold another aggregate; aggregate once`],
+    ['SUM(AGG(amount))', false,
+     `'sql' calls AGG inside SUM, and an aggregate without OVER cannot hold another aggregate; aggregate once`],
+    ['SUM(AGG(source.m) FILTER (WHERE amount > 0))', false,
+     `'sql' calls AGG inside SUM, and an aggregate without OVER cannot hold another aggregate; aggregate once`],
+    ['MEDIAN(AGG(source.m) FILTER (WHERE amount > 0)) OVER ()', false,
+     `'sql' calls AGG inside MEDIAN, and MEDIAN cannot hold another aggregate; aggregate once`],
+    ['SUM(SUM(AGG(source.m) FILTER (WHERE amount > 0)) OVER ())', false,
+     `'sql' calls SUM with OVER inside SUM, and an aggregate cannot hold a window function; ` +
+         'write the window function outside the aggregate'],
+    ['SUM(amount) OVER (PARTITION BY SUM(AGG(source.m) FILTER (WHERE amount > 0)) OVER ())', false,
+     `'sql' calls SUM with OVER inside the window of SUM, and a window cannot hold a window function; ` +
+         'write the window function outside the window'],
+    ['SUM(DISTINCT AGG(source.m) FILTER (WHERE amount > 0)) OVER (ORDER BY amount)', false,
+     `'sql' calls SUM with DISTINCT over a window with ORDER BY, which an aggregate with DISTINCT does not take; ` +
+         'write the call with no ORDER BY'],
+    ['LAG(AGG(source.m) FILTER (WHERE amount > 0), -1) OVER (ORDER BY amount)', false,
+     `'sql' calls LAG with the offset -1, which is not an unsigned integer literal of scale 0; ` +
+         'write the call with the offset written as 1'],
+    ['ROW_NUMBER() OVER (ORDER BY AGG(source.m) FILTER (WHERE amount > 0) ROWS 1 PRECEDING)', false,
+     `'sql' calls ROW_NUMBER with the window frame ROWS 1 PRECEDING, which ROW_NUMBER does not take; ` +
+         'write the call with no frame'],
     // The held call's own problem comes first, so the advice that shows it loads.
     ['SUM(SUM(MAX(orders.amount)))', false, inside('MAX', 'SUM', 'MAX(orders.amount)')],
   ];
   for (const [sql, isField, error] of nestingRows) {
     test(`refuses ${sql} and loads the advised form`, () => {
       expect(validateOssieSql(sql, {isField})).toEqual({error});
-      expect(validateOssieSql(error.split('such as ')[1], {isField})).toMatchObject({ok: true});
+      const form = error.split('such as ')[1];
+      if (form !== undefined) {
+        expect(validateOssieSql(form, {isField})).toMatchObject({ok: true});
+      }
     });
   }
 
-  test('takes an aggregate in a window function, its window, and AGG under its own rules', () => {
+  test('entityMetric advice omits non-source AGG calls and keeps valid source AGG calls', () => {
+    const rows: ReadonlyArray<readonly [string, string]> = [
+      ['SUM(AGG(orders.amount))',
+       `'sql' calls AGG inside SUM, and an aggregate without OVER cannot hold another aggregate; aggregate once`],
+      ['SUM(AGG("source".m))',
+       `'sql' calls AGG inside SUM, and an aggregate without OVER cannot hold another aggregate; aggregate once`],
+      ['LAG(AGG(orders.amount), -1) OVER (ORDER BY amount)',
+       `'sql' calls LAG with the offset -1, which is not an unsigned integer literal of scale 0; ` +
+           'write the call with the offset written as 1'],
+      ['ROW_NUMBER() OVER (ORDER BY AGG("source".m) ROWS 1 PRECEDING)',
+       `'sql' calls ROW_NUMBER with the window frame ROWS 1 PRECEDING, which ROW_NUMBER does not take; ` +
+           'write the call with no frame'],
+      ['SUM(AGG(source.m))', inside('AGG', 'SUM', 'AGG(source.m)')],
+      ['SUM(AGG("SOURCE".m))', inside('AGG', 'SUM', 'AGG("SOURCE".m)')],
+    ];
+    for (const [sql, error] of rows) {
+      expect(validateOssieSql(sql, {isField: false, entityMetric: true}), sql).toEqual({error});
+    }
+  });
+
+  test('takes an aggregate or AGG in a window function and its window', () => {
     for (const sql of [
       'SUM(SUM(orders.amount)) OVER ()', 'RANK() OVER (ORDER BY SUM(orders.amount) DESC)',
       'LAG(SUM(orders.amount), 1) OVER (ORDER BY orders.d)', 'SUM(orders.amount) OVER (ORDER BY MAX(orders.d))',
-      'SUM(orders.amount) / NULLIF(SUM(orders.n), 0)', 'SUM(AGG(orders.rev))', 'SUM(AGG(orders.m))',
-      'SUM(AGG(SUM(orders.rev)))',
+      'SUM(orders.amount) / NULLIF(SUM(orders.n), 0)', 'SUM(AGG(orders.rev)) OVER ()',
+      'SUM(AGG(source.m)) OVER ()', 'SUM(orders.amount) OVER (ORDER BY AGG(orders.m))',
+      'SUM(orders.amount) FILTER (WHERE AGG(orders.m) > 0) OVER ()',
+      'MEDIAN(orders.x) FILTER (WHERE AGG(source.m) > 0) OVER ()',
       // 6.9 SR 5 binds only an aggregate without OVER, and FILTER is outside PERCENTILE_CONT (10.9 Format).
       'SUM(orders.amount) FILTER (WHERE SUM(orders.n) > 0) OVER ()',
       'PERCENTILE_CONT(0.5) WITHIN GROUP (ORDER BY orders.x) FILTER (WHERE SUM(orders.n) > 0) OVER ()',

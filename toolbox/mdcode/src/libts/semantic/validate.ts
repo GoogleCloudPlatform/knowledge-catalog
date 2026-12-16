@@ -21,15 +21,16 @@ import {deploySpanner} from './deploy_spanner';
 import {alloyDbTargets, ResolvedDeployment, resolveModelDeployments, SpannerGraphTarget, spannerGraphTargets, tablesOutsideTarget} from './deployment_target';
 import {expressionProblems, ifResolvable, inlineDialectProblems, placementProblems, resolvableFieldNames} from './expression_checks';
 import {GraphElement, resolveKeyFieldColumn} from './graph_ddl';
-import {Action, ActionParameter, Constraint, coversKey, DATA_TYPES, Entity, Executor, expressionForDialect, Field, FIELD_DEFINITION_KEYS, isFieldBound, isOssie03Version, matchesKey, Metric, ProfileSpec, SemanticModel, SQL_EXECUTOR_VERBS} from './ir';
+import {Action, ActionParameter, allMetrics, Constraint, coversKey, DATA_TYPES, Entity, Executor, expressionForDialect, Field, FIELD_DEFINITION_KEYS, isFieldBound, isOssie03Version, matchesKey, Metric, ProfileSpec, SemanticModel, SQL_EXECUTOR_VERBS} from './ir';
 import {article, databaseOf, entitiesWord, entityWord, extensionsKey, flavorOf, HALF_BOUND_JOIN_PROBLEM, joinLengthProblem, listed, LoadedModel, plural, SemanticModelError, undefinedEndpointProblem} from './loader';
-import {lowerAscii, MAX_BIGQUERY_DESCRIPTION, MAX_BIGQUERY_EXTENSION_VALUE, MAX_BIGQUERY_SYNONYM_COUNT, MAX_BIGQUERY_SYNONYM_LENGTH, MAX_ENTRY_DESCRIPTION, NameKind, NameLookup, nameProblem} from './names';
+import {declaredName, lowerAscii, MAX_BIGQUERY_DESCRIPTION, MAX_BIGQUERY_EXTENSION_VALUE, MAX_BIGQUERY_SYNONYM_COUNT, MAX_BIGQUERY_SYNONYM_LENGTH, MAX_ENTRY_DESCRIPTION, NameKind, NameLookup, nameProblem} from './names';
 import {bindScalar, followedBy, storeCodeFor, storeMessage} from './parameters';
 import {DeclaredConcept, declaredConceptFields, declaredFieldNames, EntityFieldNames, InheritanceError, resolveInheritance} from './resolve_inheritance';
 import {appliedProfileWarnings, applyProfile, AvailabilityReport, columnBinding, DeclaredProfiles, DEFAULT_PROFILE, DialectLoad, fieldLabel, importHint, inheritanceErrorOf, keyAndJoinFieldRoles, loadProfileFile, LocalCheckError, MissingTextRecord, missingTextRecord, namedProfileErrors, profileDeployed, ProfileFiles, ProfileWarning, pruneUnavailable, reservedProfileNameError, resolvedEntities, sourcesDialect, targetKeysFor, transpileAdvice, TranspileOutcomes, undeclaredProfileError, unknownKeyOrJoinFieldErrors} from './resolve_profiles';
 import {fieldExpression as spannerFieldExpression, generateSpannerPropertyGraph} from './spanner';
 import {columnsForSource, entryQuotedMatch, isColumnName, measureAggregates, measureEntities, projectlessFunction, standInQualified, unusedName} from './sql_expr_utils';
 import {boundParameter, hashStartsComment, leadingDmlVerb, referencedParameters, SQL_CODE_DIALECTS} from './sql_identifiers';
+import {aggSourceCalls} from './sql_parser';
 import {YAML_OPTIONS} from './yaml_options';
 import {movedOffset} from './yaml_update';
 
@@ -141,9 +142,9 @@ function nameAndDescriptionErrors(
     tooLong(`${word} '${e.name}'`, e.description);
     for (const f of e.fields ?? []) check('field', f.name);
   }
-  for (const m of model.metrics ?? []) {
-    check('metric', m.name);
-    tooLong(`metric '${m.name}'`, m.description);
+  for (const {metric, qualifiedName} of allMetrics(model)) {
+    check('metric', metric.name);
+    tooLong(`metric '${qualifiedName}'`, metric.description);
   }
   for (const r of model.relationships ?? []) {
     check('relationship', r.name);
@@ -164,8 +165,12 @@ export function validateDeployments(
   // The deployments each problem applies to, keyed by the text that follows
   // their names in the message.
   const problems = new Map<string, string[]>();
-  const add = (deployment: string, problem: string) =>
-      problems.set(problem, [...(problems.get(problem) ?? []), deployment]);
+  const ossie03 = isOssie03Version(model.version);
+  const add = (deployment: string, problem: string) => {
+    const names = problems.get(problem) ?? [];
+    if (ossie03 && names.includes(deployment)) return;
+    problems.set(problem, [...names, deployment]);
+  };
   const baseByName = new Map((model.entities ?? []).map(e => [e.name, e]));
   const extended =
       new Set((model.entities ?? []).flatMap(e => e.extends ?? []));
@@ -177,6 +182,9 @@ export function validateDeployments(
   // The BigQuery rules' messages for the model each profile gives, by profile
   // name, which every deployment that uses the profile shares.
   const bigQueryProblems = new Map<string, string[]>();
+  // Field names declared or inherited on each entity of the model file, read
+  // once when a BigQuery deployment checks entity-scoped AGG calls.
+  let fieldNames: ReturnType<typeof resolvableFieldNames>|null = null;
   for (const d of model.deployments ?? []) {
     // A profile file that does not load is not in `model.profiles`, and is
     // left out; push reports the file.
@@ -192,7 +200,7 @@ export function validateDeployments(
     const bound = named ? profiled(model, named, load) : pruneUnavailable(
         model, DEFAULT_PROFILE, alloyDb ? 'ALLOYDB' : sourcesDialect(model));
     if (!bound) continue;
-    const available = bound.model.metrics ?? [];
+    const available = allMetrics(bound.model);
     if (engine === 'bigquery' || engine === 'spanner') {
       for (const p of graphNameProblems(bound.model, engine)) add(d.name, p);
       if (isOssie03Version(model.version)) {
@@ -243,8 +251,8 @@ export function validateDeployments(
         add(d.name,
             `targets Spanner, which has no measures, and profile '${
                 named.name}' leaves metric(s) ${
-                listed(available.map(m => `'${m.name}'`))} available; name ` +
-                `them in its 'metrics_exclude', or set it to "*".`);
+                listed(available.map(m => `'${m.qualifiedName}'`))} available; ` +
+                `name them in its 'metrics_exclude', or set it to "*".`);
       }
     } else {
       if (unbound) {
@@ -280,6 +288,25 @@ export function validateDeployments(
               `metrics read bound.`);
     }
     if (engine !== 'bigquery') continue;
+    // Skip entities shadowed by a declared or inherited field named `source`,
+    // which expressionProblems already refuses.
+    for (const {metric, owner, qualifiedName} of available) {
+      if (!owner || owner.abstract || extended.has(owner.name)) continue;
+      const calls = new Set(aggSourceCalls(metric));
+      if (!calls.size) continue;
+      if (fieldNames === null) fieldNames = resolvableFieldNames(model);
+      if (!fieldNames) continue;
+      const names = fieldNames.get(owner.name)?.names;
+      if (names && declaredName('source', false, names, 'anyCase') !== undefined) {
+        continue;
+      }
+      for (const written of calls) {
+        add(d.name,
+            `targets BigQuery, where metric '${qualifiedName}' calls ${
+                written}; every kcmd source is a table, which has no ` +
+                `measures, so a graph deployment cannot run it.`);
+      }
+    }
     if (!referenced) {
       referenced = new Set();
       validateExpressionReferences(
@@ -1758,10 +1785,11 @@ function validateConstraints(
   if (!constraints.length) return errors;
   const fieldsByEntity = fieldsPruned ? undefined : resolvableFieldNames(model);
   // Names the model declares that are not fields of any one entity, which a
-  // token's tail may legitimately carry. See unknownFieldRefs.
+  // token's tail may legitimately carry, plus each entity-scoped metric as
+  // `<entity>.<metric>`, which a whole token may carry. See unknownFieldRefs.
   const nonFieldNames = new Set([
     ...(model.relationships ?? []).map(r => r.name),
-    ...(model.metrics ?? []).map(m => m.name),
+    ...allMetrics(model).map(m => m.qualifiedName),
   ]);
 
   for (const c of constraints) {
@@ -1875,8 +1903,11 @@ function unknownFieldRefs(
     // reference, none of which this scan can settle, and all of which an author
     // writing prose reaches for. Only a tail the model does not declare at all
     // is read as the misspelling this check exists to catch.
-    if (fieldsByEntity.has(field) || nonFieldNames.has(field)) continue;
     const ref = `${entity}.${field}`;
+    if (fieldsByEntity.has(field) || nonFieldNames.has(field) ||
+        nonFieldNames.has(ref)) {
+      continue;
+    }
     if (seen.has(ref)) continue;
     seen.add(ref);
     errors.push(
@@ -2047,13 +2078,13 @@ function inheritanceRuleErrors(
       }
     }
   }
-  for (const metric of model.metrics ?? []) {
-    const owner = metric.authoredEntity ?? metric.entity;
-    const why = owner ? notLeaf(owner) : undefined;
+  for (const {metric, owner, qualifiedName} of allMetrics(model)) {
+    const target = owner?.name ?? metric.authoredEntity ?? metric.entity;
+    const why = target ? notLeaf(target) : undefined;
     if (why) {
       errors.push(
-          `metric '${metric.name}' in model '${model.name}' (${
-              document}) belongs to '${owner}', which is ${why}; a metric ` +
+          `metric '${qualifiedName}' in model '${model.name}' (${
+              document}) belongs to '${target}', which is ${why}; a metric ` +
           `may belong only to a concrete leaf ${word}.`);
     }
   }
@@ -2320,7 +2351,7 @@ export function spannerMetricsErrors(
     document: string, model: SemanticModel,
     deployment: ResolvedDeployment): string[] {
   if (deployment.engine !== 'spanner' ||
-      deployment.profile !== DEFAULT_PROFILE || !model.metrics?.length) {
+      deployment.profile !== DEFAULT_PROFILE || !allMetrics(model).length) {
     return [];
   }
   return [
