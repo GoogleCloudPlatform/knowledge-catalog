@@ -164,6 +164,9 @@ export interface SqlColumn {
   quotedQualifier?: true;
   quotedName?: true;
   written?: string;
+  // Full dot-separated path when a struct path has 3 or more parts (for
+  // example, `a.b.c`).
+  path?: string;
 }
 
 // A part of a reference: its name, whether quotes wrap it, and the part as
@@ -225,8 +228,9 @@ export function withWritten(
 // applies to, such as `(orders.name)` in `(orders.name).UPPER()`, is read.
 // Throws when the engine is not loaded, except for an OSSIE_SQL_2026 text,
 // which the Ossie parser reads.
-export function sqlColumns(expression: string, dialect: string): SqlColumn[]|
-    undefined {
+export function sqlColumns(
+    expression: string, dialect: string,
+    includePath = false): SqlColumn[]|undefined {
   if (isOssie(dialect)) {
     if (!expression.trim()) return [];
     const tree = ossieTree(expression);
@@ -241,6 +245,9 @@ export function sqlColumns(expression: string, dialect: string): SqlColumn[]|
   const columns: SqlColumn[] = [];
   collectColumns(tree, columns, new Set(),
                  PARSER_DIALECTS[dialect.toUpperCase()] ?? 'generic');
+  if (!includePath) {
+    for (const c of columns) delete c.path;
+  }
   return withWritten(columns, expression, dialect);
 }
 
@@ -614,24 +621,41 @@ function collectColumns(
     return;
   }
   if (keys.length === 1 && keys[0] === 'dot') {
-    // A struct path reads as its first two parts. The engine reads `Time.hour`
-    // as a field of a column named `Time`, because `Time` is also a type name,
-    // so the first part is still the qualifier.
+    // A struct path reads as its first two parts, with `path` carrying the full
+    // dot-separated path when there are 3 or more parts. The engine reads
+    // `Time.hour` as a field of a column named `Time`, because `Time` is also a
+    // type name, so the first part is still the qualifier.
+    const tail: ReferencePart[] = [];
+    let allNamed = true;
     let inner = obj.dot;
     while (inner?.this && Object.keys(inner.this).length === 1 &&
            inner.this.dot) {
+      if (typeof inner.field?.name === 'string') tail.push(inner.field);
+      else allNamed = false;
       inner = inner.this.dot;
     }
+    if (typeof inner?.field?.name === 'string') tail.push(inner.field);
+    else allNamed = false;
+    tail.reverse();
     const column = inner?.this?.column;
     if (typeof column?.name?.name === 'string') {
       const qualifier = column.table?.name;
       if (typeof qualifier === 'string') {
         if (!bound.has(boundKey(column.table, dialect, true))) {
-          out.push(columnOf(column.table, column.name));
+          const col = columnOf(column.table, column.name);
+          if (allNamed && tail.length) {
+            col.path = [qualifier, column.name.name, ...tail.map(p => p.name)]
+                           .join('.');
+          }
+          out.push(col);
         }
-      } else if (typeof inner.field?.name === 'string') {
+      } else if (tail.length) {
         if (!bound.has(boundKey(column.name, dialect, true))) {
-          out.push(columnOf(column.name, inner.field));
+          const col = columnOf(column.name, tail[0]);
+          if (allNamed && tail.length > 1) {
+            col.path = [column.name.name, ...tail.map(p => p.name)].join('.');
+          }
+          out.push(col);
         }
       }
       return;

@@ -111,8 +111,9 @@ function quotedSourceCase(qualifier: string, quoted: boolean|undefined):
 //        references fields as `<word>.field`).
 //   - For each field on each entity E:
 //     - In 0.3.0, delegate to ossie03FieldProblems: reject any qualified path
-//       in `sql` and any subquery/CTE, keeping `nonportable_dialects` opaque
-//       and skipping 0.2.0dev sibling-field rules.
+//       in `sql`, any subquery/CTE, and any reference qualified by a declared
+//       entity in BIGQUERY, SPANNER, or ANSI_SQL entries; keep other
+//       `nonportable_dialects` opaque and skip 0.2.0dev sibling-field rules.
 //     - In 0.2.0dev:
 //       1. Reject any reference to an entity other than E, and a quoted
 //          qualifier that spells a declared entity in another letter case.
@@ -166,19 +167,19 @@ export function expressionProblems(
   const candidates =
       sourcesRead === null ? possibleDialects(model.entities ?? []) : [];
   // The columns `text` reads, and whether the read left a name out.
+  const ossie03 = isOssie03Version(model.version);
   const read = (text: string, dialect: string) => {
     if (dialect !== 'ANSI_SQL' || !dialectless) {
       return {
-        columns: columnsForSource(text, dialect, impliedDialect),
+        columns: columnsForSource(text, dialect, impliedDialect, ossie03),
         skipped: false,
       };
     }
-    const r = columnsWithoutDialect(text, candidates);
+    const r = columnsWithoutDialect(text, candidates, ossie03);
     return {columns: r?.columns, skipped: !!r?.skipped};
   };
   // A 0.3.0 `sql` kcmd cannot read is refused (see validateOssieSql), so only
   // its dialect entries draw this warning, and the item gets one message.
-  const ossie03 = isOssie03Version(model.version);
   const addUnreadableWarning =
       (what: string, total: number, unread: string[]) => {
         const named = ossie03 ? unread.filter(d => d !== OSSIE_SQL) : unread;
@@ -214,6 +215,9 @@ export function expressionProblems(
         const fieldErrors: string[] = [];
         const {total, unreadDialects} = ossie03FieldProblems({
           field,
+          entityName: entity.name,
+          entityNames,
+          version: model.version,
           where: `field '${entity.name}.${field.name}' in model '${
               model.name}' (${document})`,
           word,
@@ -575,11 +579,16 @@ export function expressionProblems(
 }
 
 // Checks a 0.3.0 field's expressions. Refuses subqueries and CTEs in every
-// entry, refuses qualified references in `sql`, and records unreadable dialect
-// entries via `onUnread` and the returned `unreadDialects`. Shared by
-// expressionProblems and validateProfileCompleteness.
+// entry, refuses qualified references in `sql`, refuses references qualified by
+// a declared entity in BIGQUERY, SPANNER, or ANSI_SQL entries (which graph DDL
+// emits verbatim), and records unreadable dialect entries via `onUnread` and
+// the returned `unreadDialects`. Shared by expressionProblems and
+// validateProfileCompleteness.
 export function ossie03FieldProblems(opts: {
   field: Parameters<typeof expressionSources>[0];
+  entityName: string;
+  entityNames: readonly string[];
+  version: SemanticModel['version'];
   where: string;
   word: 'entity'|'dataset';
   sourcesRead: string|null|undefined;
@@ -591,8 +600,8 @@ export function ossie03FieldProblems(opts: {
   errors: string[];
 }): {total: number; unreadDialects: string[]} {
   const {
-    field, where, word, sourcesRead, candidates, read,
-    skipAnsiWithoutDialect, onUnread, period = true, errors,
+    field, entityName, entityNames, version, where, word, sourcesRead,
+    candidates, read, skipAnsiWithoutDialect, onUnread, period = true, errors,
   } = opts;
   const end = period ? '.' : '';
   const sources = expressionSources(field).filter(
@@ -610,7 +619,8 @@ export function ossie03FieldProblems(opts: {
       for (const path of new Set(parsed.qualified)) {
         errors.push(
             `${where} references '${path}' in its 'sql'; a field's 'sql' ` +
-            `takes unqualified column names${end}`);
+            `takes unqualified column names; write struct paths in ` +
+            `'nonportable_dialects' instead of 'sql'${end}`);
       }
       continue;
     }
@@ -622,6 +632,35 @@ export function ossie03FieldProblems(opts: {
     if (columns === undefined) {
       unreadDialects.push(dialect);
       onUnread?.(dialect);
+      continue;
+    }
+    const upper = dialect.toUpperCase();
+    if (upper === 'BIGQUERY' || upper === 'SPANNER' || upper === 'ANSI_SQL') {
+      const mode = entryQuotedMatch(version, dialect);
+      const seenOwn = new Set<string>();
+      const seenOther = new Set<string>();
+      for (const c of columns) {
+        if (c.qualifier === undefined) continue;
+        const matched =
+            declaredName(c.qualifier, c.quotedQualifier, entityNames, mode);
+        if (matched === undefined) continue;
+        if (matched === entityName) {
+          const ref = c.path ?? c.written ?? `${c.qualifier}.${c.name}`;
+          if (seenOwn.has(ref)) continue;
+          seenOwn.add(ref);
+          errors.push(
+              `${where} references '${ref}' in its '${dialect}' expression; ` +
+              `a field expression reads columns of its own ${word}'s table ` +
+              `without qualifying them with '${matched}.'${end}`);
+        } else {
+          if (seenOther.has(matched)) continue;
+          seenOther.add(matched);
+          errors.push(
+              `${where} references ${word} '${matched}' in its '${dialect}' ` +
+              `expression; a field expression may only read columns of its ` +
+              `own ${word}'s table${end}`);
+        }
+      }
     }
   }
   if (queried.length) {

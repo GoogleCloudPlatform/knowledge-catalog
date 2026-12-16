@@ -2348,18 +2348,22 @@ export function validateProfileCompleteness(
   // The expressions of each entity the profile may bind.
   const readProfileEntry = (text: string, written: string) => ({
     columns: written === 'ANSI_SQL' && dialect === null ?
-        columnsWithoutDialect(text, candidates)?.columns :
-        columnsForSource(text, written, dialect ?? undefined),
+        columnsWithoutDialect(text, candidates, is03)?.columns :
+        columnsForSource(text, written, dialect ?? undefined, is03),
   });
+  const entityNames = entities.map(x => x.name);
   for (const pe of profile.entities) {
     const e = byName.get(pe.name);
     if (!e || e.abstract) continue;
     const known = fieldNamesOf.get(pe.name)!.names;
-    const others = entities.map(x => x.name).filter(n => n !== pe.name);
+    const others = entityNames.filter(n => n !== pe.name);
     for (const pf of pe.fields ?? []) {
       if (is03) {
         ossie03FieldProblems({
           field: pf,
+          entityName: pe.name,
+          entityNames,
+          version: baseModel.version,
           where: `${at}: field '${pe.name}.${pf.name}'`,
           word,
           sourcesRead: dialect,
@@ -3233,10 +3237,10 @@ export function boundDeclaration(
 // entity is abstract. A column is a reference no entity name qualifies, read
 // in the texts a database of `dialect` runs (see textsOrSql). For a 0.3.0
 // model, whose field expressions read only their own table's columns, it
-// returns the first column as written, qualified or not, without quotes; a
-// struct path such as `orders.address.city` gives its first two parts,
-// `orders.address`. With no dialect known, an ANSI_SQL text gives only the
-// columns BigQuery reads in it too (see columnsForSource).
+// returns the first reference as written, qualified or not, without quotes
+// (keeping all parts of a struct path such as `Party.addr.nm`). With no dialect
+// known, an ANSI_SQL text gives only the columns BigQuery reads in it too (see
+// columnsForSource).
 export function columnBinding(
     model: SemanticModel, entityName: string, field: string,
     dialect?: string|null): {owner: string; column: string}|undefined {
@@ -3245,7 +3249,7 @@ export function columnBinding(
   if (!bound || byName.get(bound.owner)?.abstract) return undefined;
   const ossie03 = isOssie03Version(model.version);
   for (const {text, dialect: read} of textsOrSql(bound.field, dialect)) {
-    const c = columnsForSource(text, read, dialect)
+    const c = columnsForSource(text, read, dialect, ossie03)
                   ?.find(c => ossie03 || c.qualifier === undefined ||
                              declaredName(
                                  c.qualifier, c.quotedQualifier,
@@ -3253,7 +3257,9 @@ export function columnBinding(
     if (c) {
       return {
         owner: bound.owner,
-        column: c.qualifier ? `${c.qualifier}.${c.name}` : c.name,
+        column: ossie03 && c.path ? c.path :
+            c.qualifier           ? `${c.qualifier}.${c.name}` :
+                                    c.name,
       };
     }
   }

@@ -102,21 +102,30 @@ describe('0.3.0 field sql rules and opaque nonportable_dialects', () => {
       });
       const probs = expressionProblems(model, 'retail.yaml').map(p => p.problem);
       expect(probs).toEqual(expectedPaths.map(
-          path => `field 'Orders.f' in model 'retail' (retail.yaml) references ${path} in its 'sql'; a field's 'sql' takes unqualified column names.`));
+          path => `field 'Orders.f' in model 'retail' (retail.yaml) references ${path} in its 'sql'; a field's 'sql' takes unqualified column names; write struct paths in 'nonportable_dialects' instead of 'sql'.`));
     }
   });
 
-  test('treats field nonportable_dialects as opaque while keeping subquery refusal and unread warning', () => {
+  test('refuses entity-qualified BIGQUERY/SPANNER/ANSI_SQL field entries while keeping non-entity structs and other dialects opaque', () => {
+    const sp = (expression: string) => ({nonportable_dialects: [{dialect: 'SPANNER', expression}]});
+    const sf = (expression: string) => ({nonportable_dialects: [{dialect: 'SNOWFLAKE', expression}]});
     const {model} = googleModel({
       entities: [
         {
           name: 'Orders', source: BQ_TABLE, primary_key: ['id'],
           fields: [
             {name: 'id', expression: bq('o_id')}, {name: 'Amount', expression: bq('o_amt')},
-            // Entity-named structs, qualified columns, and bare-column shadowing emit nothing.
-            {name: 'opaque_own', expression: bq('Orders.Amount + `orders`.`amount`')},
-            {name: 'opaque_other', expression: bq('Customer.Rate')},
+            // Non-entity struct paths, bare columns shadowing field names, other
+            // dialects, and ANSI_SQL quoted qualifiers in another case stay allowed.
+            {name: 'struct_ok', expression: bq('address.city + Party.addr.nm')},
             {name: 'opaque_shadow', expression: bq('Amount * 2')},
+            {name: 'opaque_sf', expression: sf('Orders.Amount + Customer.Rate')},
+            {name: 'ansi_other_case', expression: ansi('`orders`.o_amt')},
+            // Entity-qualified references in BIGQUERY, SPANNER, and ANSI_SQL are refused.
+            {name: 'bq_own', expression: bq('Orders.o_amt + `orders`.`amount` + Orders.o_amt + Orders.addr.city')},
+            {name: 'bq_other', expression: bq('Customer.Rate + `customer`.c_rate')},
+            {name: 'sp_own_other', expression: sp('Orders.Amount * 2 + Customer.c_rate')},
+            {name: 'ansi_own_other', expression: ansi('Orders.o_amt + `Orders`.o_tax + Customer.c_rate')},
             {name: 'subq', expression: bq('(SELECT 1)')},
             {name: 'cte', expression: bq('(WITH t AS (SELECT 1) SELECT * FROM t)')},
             {name: 'unread_with_sql', expression: {sql: 'o_x', nonportable_dialects: [{dialect: 'BIGQUERY', expression: 'LOWER(c_x'}]}},
@@ -129,6 +138,15 @@ describe('0.3.0 field sql rules and opaque nonportable_dialects', () => {
     const warnings: string[] = [];
     const probs = expressionProblems(model, 'retail.yaml', false, warnings).map(p => p.problem);
     expect(probs).toEqual([
+      "field 'Orders.bq_own' in model 'retail' (retail.yaml) references 'Orders.o_amt' in its 'BIGQUERY' expression; a field expression reads columns of its own entity's table without qualifying them with 'Orders.'.",
+      "field 'Orders.bq_own' in model 'retail' (retail.yaml) references '`orders`.`amount`' in its 'BIGQUERY' expression; a field expression reads columns of its own entity's table without qualifying them with 'Orders.'.",
+      "field 'Orders.bq_own' in model 'retail' (retail.yaml) references 'Orders.addr.city' in its 'BIGQUERY' expression; a field expression reads columns of its own entity's table without qualifying them with 'Orders.'.",
+      "field 'Orders.bq_other' in model 'retail' (retail.yaml) references entity 'Customer' in its 'BIGQUERY' expression; a field expression may only read columns of its own entity's table.",
+      "field 'Orders.sp_own_other' in model 'retail' (retail.yaml) references 'Orders.Amount' in its 'SPANNER' expression; a field expression reads columns of its own entity's table without qualifying them with 'Orders.'.",
+      "field 'Orders.sp_own_other' in model 'retail' (retail.yaml) references entity 'Customer' in its 'SPANNER' expression; a field expression may only read columns of its own entity's table.",
+      "field 'Orders.ansi_own_other' in model 'retail' (retail.yaml) references 'Orders.o_amt' in its 'ANSI_SQL' expression; a field expression reads columns of its own entity's table without qualifying them with 'Orders.'.",
+      "field 'Orders.ansi_own_other' in model 'retail' (retail.yaml) references '`Orders`.o_tax' in its 'ANSI_SQL' expression; a field expression reads columns of its own entity's table without qualifying them with 'Orders.'.",
+      "field 'Orders.ansi_own_other' in model 'retail' (retail.yaml) references entity 'Customer' in its 'ANSI_SQL' expression; a field expression may only read columns of its own entity's table.",
       "field 'Orders.subq' in model 'retail' (retail.yaml): its 'BIGQUERY' SQL holds a query; a field expression is a scalar expression over its own entity, so it may not hold a subquery or a CTE.",
       "field 'Orders.cte' in model 'retail' (retail.yaml): its 'BIGQUERY' SQL holds a query; a field expression is a scalar expression over its own entity, so it may not hold a subquery or a CTE.",
     ]);
@@ -139,18 +157,33 @@ describe('0.3.0 field sql rules and opaque nonportable_dialects', () => {
 
     // Vanilla model files and their GOOGLE-block profiles both use 'dataset'.
     const {model: vModel} = vanillaModel({
-      datasets: [{name: 'Orders', source: BQ_TABLE, primary_key: ['id'], fields: [{name: 'id', expression: bq('o_id')}, {name: 'subq', expression: bq('(SELECT 1)')}]}],
+      datasets: [
+        {name: 'Orders', source: BQ_TABLE, primary_key: ['id'], fields: [
+          {name: 'id', expression: bq('o_id')}, {name: 'subq', expression: bq('(SELECT 1)')},
+          {name: 'own_q', expression: bq('Orders.o_amt')}, {name: 'other_q', expression: bq('Customer.c_rate')},
+        ]},
+        {name: 'Customer', source: BQ_CUST, primary_key: ['id'], fields: [{name: 'id', expression: bq('c_id')}]},
+      ],
       nonportable_extensions: [{
         vendor_name: 'GOOGLE',
-        data: {profiles: [{name: 'prod', entities: [{name: 'Orders', source: BQ_TABLE, primary_key: ['id'], fields: [
-          {name: 'id', expression: dual('source.o_id', 'o_id')}, {name: 'subq', expression: bq('(SELECT 1)')},
-        ]}]}]},
+        data: {profiles: [{name: 'prod', entities: [
+          {name: 'Orders', source: BQ_TABLE, primary_key: ['id'], fields: [
+            {name: 'id', expression: dual('source.o_id', 'o_id')}, {name: 'subq', expression: bq('(SELECT 1)')},
+            {name: 'own_q', expression: bq('Orders.o_amt')}, {name: 'other_q', expression: bq('Customer.c_rate')},
+          ]},
+          {name: 'Customer', source: BQ_CUST, primary_key: ['id'], fields: [{name: 'id', expression: bq('c_id')}]},
+        ]}]},
       }],
     });
-    expect(expressionProblems(vModel, 'retail.yaml')[0].problem).toContain('over its own dataset');
+    const vProbs = expressionProblems(vModel, 'retail.yaml').map(p => p.problem);
+    expect(vProbs.some(p => p.includes('over its own dataset'))).toBe(true);
+    expect(vProbs.some(p => p.includes("own dataset's table without qualifying them with 'Orders.'"))).toBe(true);
+    expect(vProbs.some(p => p.includes("references dataset 'Customer' in its 'BIGQUERY' expression"))).toBe(true);
     const profErrs = validateProfileCompleteness(vModel, vModel.profiles![0]);
-    expect(profErrs).toContain("profile 'prod': field 'Orders.id' references 'source.o_id' in its 'sql'; a field's 'sql' takes unqualified column names");
+    expect(profErrs).toContain("profile 'prod': field 'Orders.id' references 'source.o_id' in its 'sql'; a field's 'sql' takes unqualified column names; write struct paths in 'nonportable_dialects' instead of 'sql'");
     expect(profErrs).toContain("profile 'prod': field 'Orders.subq': its 'BIGQUERY' SQL holds a query; a field expression is a scalar expression over its own dataset, so it may not hold a subquery or a CTE");
+    expect(profErrs).toContain("profile 'prod': field 'Orders.own_q' references 'Orders.o_amt' in its 'BIGQUERY' expression; a field expression reads columns of its own dataset's table without qualifying them with 'Orders.'");
+    expect(profErrs).toContain("profile 'prod': field 'Orders.other_q' references dataset 'Customer' in its 'BIGQUERY' expression; a field expression may only read columns of its own dataset's table");
   });
 
   test('profile unread ANSI_SQL entry respects skipAnsiWithoutDialect on unknown-dialect sources', () => {
@@ -175,6 +208,7 @@ describe('0.3.0 field sql rules and opaque nonportable_dialects', () => {
     let unreadCalled = false;
     const out = ossie03FieldProblems({
       field: {sql: 'SAFE_CAST(x AS INT64)'},
+      entityName: 'Orders', entityNames: ['Orders'], version: '0.3.0.dev0/google',
       where: "field 'Orders.x'", word: 'entity', sourcesRead: 'BIGQUERY', candidates: [],
       read: () => ({columns: undefined}), onUnread: () => { unreadCalled = true; }, errors: errs,
     });
@@ -245,16 +279,24 @@ describe('0.3.0 disabled sibling-field mechanics', () => {
     expect(generateSpannerPropertyGraph(spModel).ddl).toContain('Orders.amt * 2 AS dbl');
   });
 
-  test('columnBinding returns qualified struct path first column and expressionWarning omits entity.field', () => {
+  test('columnBinding returns full struct path and expressionWarning omits entity.field', () => {
     const {model, warnings} = googleModel({
       entities: [
-        {name: 'Base', source: BQ_TABLE, primary_key: ['id'], fields: [{name: 'id', expression: bq('o_id')}, {name: 'struct_col', expression: bq('Base.address.city')}, {name: 'dq_field', expression: ansi('"raw_col"')}]},
+        {name: 'Base', source: BQ_TABLE, primary_key: ['id'], fields: [
+          {name: 'id', expression: bq('o_id')},
+          {name: 'struct_col', expression: bq('Party.addr.nm')},
+          {name: 'time_struct', expression: bq('Time.addr.nm')},
+          {name: 'dq_field', expression: ansi('"raw_col"')},
+        ]},
         {name: 'Child', extends: ['Base'], source: BQ_CUST, primary_key: ['id'], fields: [{name: 'id', expression: bq('c_id')}]},
       ],
       metrics: [{name: 'm_dq', entity: 'Base', expression: ansi('SUM("Base".id)')}],
     });
-    expect(columnBinding(model, 'Base', 'struct_col', 'BIGQUERY')).toEqual({owner: 'Base', column: 'Base.address'});
-    expect(validateInheritedColumns(model, 'retail.yaml').some(e => e.includes("field 'struct_col'") && e.includes("column 'Base.address'"))).toBe(true);
+    expect(columnBinding(model, 'Base', 'struct_col', 'BIGQUERY')).toEqual({owner: 'Base', column: 'Party.addr.nm'});
+    expect(columnBinding(model, 'Base', 'time_struct', 'BIGQUERY')).toEqual({owner: 'Base', column: 'Time.addr.nm'});
+    const inhErrs = validateInheritedColumns(model, 'retail.yaml');
+    expect(inhErrs.some(e => e.includes("field 'struct_col'") && e.includes("column 'Party.addr.nm'"))).toBe(true);
+    expect(inhErrs.some(e => e.includes("field 'time_struct'") && e.includes("column 'Time.addr.nm'"))).toBe(true);
 
     const fieldWarn = warnings.find(w => w.includes("field 'Base.dq_field'"))!;
     expect(fieldWarn).toContain("if you meant a column, give it a 'BIGQUERY' expression that names the column, in backticks if it needs quoting");

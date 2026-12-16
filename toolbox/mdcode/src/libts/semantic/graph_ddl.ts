@@ -649,12 +649,12 @@ function renderFieldProperty(
 
 // Renders just the STRUCTURAL core of a field property -- the bare column, or
 // `<expr> AS <name>` when the field maps a non-trivial expression -- with no
-// trailing OPTIONS. This is the single place a field expression is lowered to
-// its table-local form: the resolve-inheritance pass first rewrites an
-// inherited field's expression into the child's frame (localizeInheritedField),
-// then fieldSql strips the entity's own qualifier and reads each sibling the
-// expression names through that sibling's SQL -- one normalization, in one
-// place, applied to own and inherited fields alike.
+// trailing OPTIONS. In 0.2.0dev, this is the single place a field expression
+// is lowered to its table-local form: resolve-inheritance rewrites an inherited
+// field's expression into the child's frame (localizeInheritedField), then
+// fieldSql strips the entity's own qualifier and splices sibling fields. In
+// 0.3.0, fields read backing-table columns directly, so fieldSql emits the
+// trimmed expression verbatim.
 function renderFieldPropertyCore(
     field: Field, owner: FieldOwner, engine: GraphEngine): string {
   const sql = fieldSql(field, owner, engine);
