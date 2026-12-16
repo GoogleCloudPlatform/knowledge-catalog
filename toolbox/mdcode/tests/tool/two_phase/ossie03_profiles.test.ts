@@ -229,8 +229,8 @@ describe('0.3.0 deployment-scoped missing-text checks', () => {
 
   test('kcmd profiles shows those warnings beside the errors of a profile that has its own', async () => {
     writeScope(dir, {noModel: true, files: {
-      'commerce.yaml': sqlOnlyModel('    unique_keys: [[x]]\n'),
-      'commerce.profile.prod.yaml': SQL_ONLY_PROD,
+      'commerce.yaml': sqlOnlyModel(),
+      'commerce.profile.prod.yaml': `${SQL_ONLY_PROD}    unique_keys: [[x]]\n`,
     }});
     const p = await runProfiles({});
     expect(p.code).toBe(1);
@@ -238,8 +238,8 @@ describe('0.3.0 deployment-scoped missing-text checks', () => {
         .toEqual(prodMissingText('commerce.profile.prod.yaml').map(w => `  profile 'prod': warning: ${w}`));
     expect(p.errs).toEqual([
       '    push rejects:',
-      "      [commerce.profile.prod.yaml] profile 'prod': entity 'Customer' has no unique_keys in this profile; " +
-      "the model file's keys are columns of its own table, so state this profile's keys",
+      "      [commerce.profile.prod.yaml] profile 'prod': entity 'Customer' states unique_keys, and the model file " +
+      "states none; a profile's keys must keep the model file's key shape",
     ]);
   });
 
@@ -362,7 +362,7 @@ describe('0.3.0 deployment-scoped missing-text checks', () => {
     const keys = (uniqueKeys: string) => (text: string) =>
         text.replace('    primary_key: [key]\n', `    primary_key: [key]\n    unique_keys: ${uniqueKeys}\n`);
     const repeated =
-        "[commerce] entity 'Customer': unique_keys entry 2 (KEY) restates unique_keys entry 1; remove the duplicate.";
+        "[commerce] entity 'Customer': unique_keys entry 2 (KEY) restates unique_keys entry 1.";
     // The model file alone, beside a named profile that states its own keys,
     // and beside one that restates the model file's repeated keys, whose
     // warning push and this report print once.
@@ -370,7 +370,7 @@ describe('0.3.0 deployment-scoped missing-text checks', () => {
       {'commerce.yaml': keys('[[key], [KEY]]')(modelYaml(bqX))},
       {
         'commerce.yaml': keys('[[key], [KEY]]')(modelYaml(bqX)),
-        'commerce.profile.prod.yaml': keys('[[key]]')(profileYaml(bqX)),
+        'commerce.profile.prod.yaml': keys('[[key], [x]]')(profileYaml(bqX)),
       },
       {
         'commerce.yaml': keys('[[key], [KEY]]')(modelYaml(bqX)),
@@ -1098,9 +1098,9 @@ describe('0.3.0 deployment-scoped missing-text checks', () => {
       `      - {name: x, expression: {nonportable_dialects: [{dialect: BIGQUERY, expression: c_y}]}}\n`;
   for (const [name, modelKeys, profileKeys, error] of [
     ['primary_key', '', '    primary_key: []\n',
-     "profile 'prod': entity 'Customer' 'primary_key' is an empty list; list at least one field"],
+     "profile 'prod': entity 'Customer' 'primary_key' is an empty list; it takes at least one field"],
     ['unique_keys', '    primary_key: [key]\n', '    primary_key: [key]\n    unique_keys: []\n',
-     "profile 'prod': entity 'Customer' 'unique_keys' is an empty list; list at least one key"],
+     "profile 'prod': entity 'Customer' 'unique_keys' is an empty list; it takes at least one key"],
   ]) {
     test(`a profile refuses an empty ${name} where the model file has none`, async () => {
       writeScope(dir, {noModel: true, files: {
@@ -1125,22 +1125,19 @@ describe('0.3.0 deployment-scoped missing-text checks', () => {
     expect(res.code).toBe(1);
     expect(res.errors).toEqual([
       "Error: [commerce.profile.prod.yaml] profile 'prod': entity 'Customer' 'primary_key' is an empty list; " +
-      'list at least one field',
+      'it takes at least one field',
     ]);
   });
 
-  // A named profile states the keys the model file states, as in 0.2.0. b/591942817 lifts that rule for
-  // 0.3.0, so the profile takes the model file's primary_key, and flips this row.
-  test('a profile that leaves out a primary_key the model file has is told to state it', async () => {
+  // In 0.3.0 keys name fields, so a profile that leaves out primary_key takes
+  // the model file's primary_key.
+  test('a profile that leaves out a primary_key the model file has inherits it', async () => {
     writeScope(dir, {noModel: true, files: {
       'commerce.yaml': keysModel(BOTH_KEYS),
       'commerce.profile.prod.yaml': keysProfile('    unique_keys: [[x]]\n'),
     }});
     const res = await runPush({}, {validateOnly: true});
-    expect(res.code).toBe(1);
-    expect(res.errors).toEqual([
-      "Error: [commerce.profile.prod.yaml] profile 'prod': entity 'Customer' has no primary_key in this profile; " +
-      "the model file's keys are columns of its own table, so state this profile's keys",
-    ]);
+    expect(res.code).toBe(0);
+    expect(res.errors).toEqual([]);
   });
 });

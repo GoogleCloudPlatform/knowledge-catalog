@@ -823,7 +823,8 @@ semantic_model:
 
 describe('a 0.3.0 model with third-party extension blocks', () => {
   // Its field has no expression, which pull does not read back for 0.3.0
-  // until b/591942260.
+  // until b/591942260. So it is not a key: push refuses a key field with no
+  // expression on an entity that declares a source.
   const V03 = `version: "0.3.0.dev0/google"
 name: commerce
 nonportable_extensions:
@@ -832,7 +833,6 @@ nonportable_extensions:
 entities:
   - name: Customer
     source: ${CUSTOMER_TABLE}
-    primary_key: [key]
     fields:
       - name: key
         nonportable_extensions: [{vendor_name: HEX, data: {k: [1, 2]}}]

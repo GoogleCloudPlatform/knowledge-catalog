@@ -1210,7 +1210,7 @@
     },
     "KeyFieldName": {
       "$ref": "#/$defs/FieldName",
-      "description": "A field named in a key or join list. An entry is a field name, matched against the entity's field names ignoring ASCII letter case, as Apache Ossie compares them. So a key may not name one field twice in two letter cases, such as [order_id, ORDER_ID]. The schema does not check case-insensitive duplicates or whether the field is declared."
+      "description": "A field named in a key or join list. Google-flavor 0.3.0 requires an unquoted ASCII name matching FieldName (^[A-Za-z_][A-Za-z0-9_]{0,127}$), rather than Apache Ossie's double-quoted identifier form. Entries match the entity's declared or inherited fields ignoring ASCII letter case, so a key names each field once and rejects entries such as [order_id, ORDER_ID] (Apache Ossie spec.md:200-203). The schema does not check case-insensitive duplicates or whether the field is declared."
     }
   }
 }

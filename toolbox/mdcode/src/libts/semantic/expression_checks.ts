@@ -531,6 +531,10 @@ function fieldNoSqlProblems(
       if (problem) {
         const suffix = holdsOssieSqlError(problem) ?
             '.' :
+            form === '0.3' ?
+            e.abstract ?
+            `; remove 'expression', since an abstract entity has no table.` :
+            `; write the field's SQL.` :
             `; write the field's SQL, or remove 'expression' to leave the ` +
                 `field unbound.`;
         errors.push({item: {entity: e.name, field: f.name}, problem:

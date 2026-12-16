@@ -23,14 +23,15 @@
 //   - pruneUnavailable runs over the loaded IR and drops each field left unbound
 //     or excluded, every field that reads one of those, and every metric whose
 //     expression reads any of them, returning the pruned model and a
-//     per-profile availability report. Keys and join columns are physical
-//     columns rather than fields, so pruning fields never removes an entity or
-//     a relationship.
+//     per-profile availability report. In 0.2.0dev, keys and join columns are
+//     physical columns rather than fields, so pruning fields never removes an
+//     entity or a relationship; in 0.3.0, completeness forbids excluding key or
+//     join fields.
 
 import {queryProblem, selfReferences} from './expression_checks';
 import {Action, coversKey, Entity, expressionForDialect, Field, FIELD_BINDING_KEYS, isFieldBound, isOssie03Version, Metric, OSSIE_SQL, ProfileEntityBinding, ProfileRelationshipBinding, ProfileSpec, Relationship, sameBinding, SemanticModel, SqlDialect} from './ir';
-import {cloudSqlTableOf, COMMA_ADVICE, databaseOf, DEFAULT_DIALECT, DIALECT_OF_ENTRY_TYPE, DIALECT_OF_FQN_PREFIX, dialectLookupKey, entitiesWord, entityAndMetricWarnings, entityWord, expressionDocOf, ExpressionForm, expressionFormFor, flavorOf, FormatVersion, googleBlockProfiles, inferMetricEntities, inheritedNoSqlProblems, joinLengthMessage, listed, LoadOptions, loadSemanticModels, ModelDocument, modelDocumentError, modelFileKeysAt, noSqlProblemOf, noSqlReason, parseExecutor, parseFieldBinding, parseFieldExpression, parseSource, readFieldExpression, rejectDuplicateKeyEntries, SemanticModelError, spannerDatabaseOf, thirdPartyEntryOf, writtenSource} from './loader';
-import {DeclaredNames, declaredName, fieldCaseErrors, qualifierCaseError, QuotedMatch} from './names';
+import {cloudSqlTableOf, COMMA_ADVICE, databaseOf, DEFAULT_DIALECT, DIALECT_OF_ENTRY_TYPE, DIALECT_OF_FQN_PREFIX, dialectLookupKey, entitiesWord, entityAndMetricWarnings, entityWord, expressionDocOf, ExpressionForm, expressionFormFor, flavorOf, FormatVersion, googleBlockProfiles, inferMetricEntities, inheritedNoSqlProblems, joinLengthMessage, listed, LoadOptions, loadSemanticModels, ModelDocument, modelDocumentError, modelFileKeysAt, noSqlProblemOf, noSqlReason, parseExecutor, parseFieldBinding, parseFieldExpression, parseSource, plural, readFieldExpression, rejectInvalidGoogleKeyEntries, SemanticModelError, spannerDatabaseOf, thirdPartyEntryOf, validate03KeyEntries, writtenSource} from './loader';
+import {DeclaredNames, declaredName, fieldCaseErrors, isRegularOssieIdentifier, qualifierCaseError, QuotedMatch, unquoteOssieIdentifier, upperQuotedSpellings} from './names';
 import {ancestorsOf, declaredConceptFields, declaredFieldNames, EntityFieldNames, InheritanceError, resolveInheritance} from './resolve_inheritance';
 import {columnReferences, columnsForSource, columnsWithoutDialect, entitiesReached, entryQuotedMatch, fieldsReadOn, holdsSubquery, isColumnName, selfReferenceMessage} from './sql_expr_utils';
 import {SqlColumn} from './sql_parser';
@@ -208,9 +209,10 @@ export function pruneUnavailable(
         `not checked`);
   }
 
-  // Keys and join columns are physical column names, not fields, so whether a
-  // field is bound says nothing about them. Excluding a field that happens to
-  // share a key column's name drops the field and nothing else.
+  // In 0.2.0dev, keys and join columns are physical column names, not fields,
+  // so whether a field is bound says nothing about them and excluding a field
+  // that happens to share a key column's name drops only the field. In 0.3.0,
+  // validateProfileCompleteness forbids excluding effective key or join fields.
   const allEntityNames = (clone.entities ?? []).map(e => e.name);
 
   // Take unbound and excluded fields off the entities that declare them. (A
@@ -247,8 +249,9 @@ export function pruneUnavailable(
     }
   }
 
-  // A relationship's join columns are its own binding, so pruning fields never
-  // removes one.
+  // In 0.2.0dev, a relationship's join columns are its own binding, so pruning
+  // fields never removes one; in 0.3.0, completeness keeps every effective join
+  // field bound.
   const keptRels: Relationship[] = clone.relationships ?? [];
 
   // A metric is available only when the profile does not exclude it, every
@@ -485,9 +488,10 @@ export interface ApplyProfileOptions {
  * entry with nothing to bind, both binds and excludes a field, puts "*" inside
  * a list, names something the model does not declare, binds an abstract
  * entity, states one of a relationship's join column lists without the
- * other or gives both lists with different lengths, gives a source or
- * expression the loader's readers reject, or is applied to a model that
- * declares a `sql` executor, which belongs in each profile.
+ * other or gives both lists with different lengths, breaks the model file's
+ * 0.3.0 key shape or Google-flavor `FieldName` rule on key or join entries,
+ * gives a source or expression the loader's readers reject, or is applied to a
+ * model that declares a `sql` executor, which belongs in each profile.
  */
 export function applyProfile(
     model: SemanticModel, profile: ProfileSpec,
@@ -564,7 +568,7 @@ function applyProfileSpec(
   if (inherited) return {error: `profile '${profile.name}': ${inherited}`};
   return {
     model: applied.model,
-    warnings: warningsAfterProfile(model, applied.model, opts),
+    warnings: warningsAfterProfile(model, applied.model, opts, profile),
   };
 }
 
@@ -908,18 +912,26 @@ export function reservedProfileNameError(
 // judged on its own tables, in the load's dialect.
 function warningsAfterProfile(
     model: SemanticModel, applied: SemanticModel,
-    opts: Omit<ApplyProfileOptions, 'warnings'>): string[] {
+    opts: Omit<ApplyProfileOptions, 'warnings'>,
+    profile?: ProfileSpec): string[] {
   const from = opts.from;
   const prefix = from ? `[${from.document}] ` : '';
   const preferred = opts.load?.dialect ?? DEFAULT_DIALECT;
   const checked = !!opts.load?.fieldTextChecked;
   // The warnings name the model file's document as its load does.
-  const warningsOf = (m: SemanticModel) => entityAndMetricWarnings(
-      m, preferred, checked, from?.document ?? model.name,
-      opts.load?.transpileOutcomes).map(w => prefix + w);
+  const warningsOf = (m: SemanticModel, stated?: ReadonlySet<string>) =>
+      entityAndMetricWarnings(
+          m, preferred, checked, from?.document ?? model.name,
+          opts.load?.transpileOutcomes, stated).map(w => prefix + w);
   const before = new Set(warningsOf(model));
   const kept = (from?.warnings ?? []).filter(w => !before.has(w));
-  const after = warningsOf(applied);
+  const baseUksByName = new Map((model.entities ?? []).map(e => [e.name, e.uniqueKeys]));
+  const statedUnique = new Set(
+      (profile?.entities ?? [])
+          .filter(pe => pe.uniqueKeys?.length &&
+              JSON.stringify(pe.uniqueKeys) !== JSON.stringify(baseUksByName.get(pe.name)))
+          .map(pe => pe.name));
+  const after = warningsOf(applied, statedUnique.size ? statedUnique : undefined);
   return [...new Set([...after, ...kept])];
 }
 
@@ -935,7 +947,10 @@ export function profileProblems(
   const problems: string[] = [];
   const sql = logicalSqlExecutorError(model, profile.name);
   if (sql) problems.push(sql);
-  problems.push(...profileStructureErrors(profile, expressionFormFor(model.version)));
+  const is03 = isOssie03Version(model.version);
+  problems.push(...profileStructureErrors(
+      profile, expressionFormFor(model.version),
+      flavorOf(model.version) === 'ossie'));
   const actions = new Set((model.actions ?? []).map(a => a.name));
   for (const pa of profile.actions ?? []) {
     if (!actions.has(pa.name)) {
@@ -955,6 +970,11 @@ export function profileProblems(
           `${at}: ${word} '${pe.name}' is abstract, so a profile cannot ` +
           `bind it`);
       continue;
+    }
+    if (is03) {
+      for (const p of keyShapeProblems(e, pe)) {
+        problems.push(`${at}: entity '${pe.name}' ${p}`);
+      }
     }
     const declared = fieldNames.get(e.name)!.names;
     for (const pf of pe.fields ?? []) {
@@ -989,21 +1009,210 @@ export function profileProblems(
   return problems;
 }
 
+// Effective keys of `entity` under `pe` in 0.3.0: shape-valid stated keys else
+// the model file's keys.
+export function effectiveProfileKeys(
+    entity: Pick<Entity, 'keys'|'uniqueKeys'>,
+    pe: Pick<ProfileEntityBinding, 'primaryKey'|'uniqueKeys'>|undefined):
+    {primaryKey: string[]; uniqueKeys: string[][]} {
+  const stated = statedProfileKeys(entity, pe);
+  return {
+    primaryKey: stated.primaryKey ?? entity.keys,
+    uniqueKeys: stated.uniqueKeys ?? entity.uniqueKeys ?? [],
+  };
+}
+
+function statedProfileKeys(
+    entity: Pick<Entity, 'keys'|'uniqueKeys'>,
+    pe: Pick<ProfileEntityBinding, 'primaryKey'|'uniqueKeys'>|undefined):
+    {primaryKey?: string[]; uniqueKeys?: string[][]} {
+  const baseUks = nonEmptyKeys(entity.uniqueKeys);
+  return {
+    primaryKey: entity.keys.length && pe?.primaryKey?.length === entity.keys.length ?
+        pe.primaryKey : undefined,
+    uniqueKeys: baseUks.length && pe?.uniqueKeys?.length === baseUks.length &&
+            pe.uniqueKeys.every((uk, i) => uk.length > 0 && uk.length === baseUks[i].length) ?
+        pe.uniqueKeys : undefined,
+  };
+}
+
+// Whether `pr` explicitly states both join lists.
+export function hasStatedProfileJoin(
+    pr: Pick<ProfileRelationshipBinding, 'fromColumns'|'toColumns'>|undefined):
+    boolean {
+  return Boolean(pr?.fromColumns.length && pr.toColumns.length);
+}
+
+// Whether `pr` explicitly states only one of `from_columns` and `to_columns`.
+export function isHalfBoundProfileJoin(
+    pr: Pick<ProfileRelationshipBinding, 'fromColumns'|'toColumns'>|undefined):
+    boolean {
+  return Boolean(pr && !pr.fromColumns.length !== !pr.toColumns.length);
+}
+
+// Effective join lists of `rel` under `pr`: profile lists when both non-empty,
+// else the model file's lists.
+export function effectiveProfileJoin(
+    rel: Pick<Relationship, 'source'|'destination'>,
+    pr: Pick<ProfileRelationshipBinding, 'fromColumns'|'toColumns'>|undefined) {
+  return hasStatedProfileJoin(pr) ?
+      {fromColumns: pr!.fromColumns, toColumns: pr!.toColumns} :
+      {fromColumns: rel.source.columns, toColumns: rel.destination.columns};
+}
+
+// Resolves a 0.3.0 key or join entry against `known` (spec.md:200-202,
+// expression_language.md:94-108, OssieExpression.g4:252-253).
+export function resolveKeyOrJoinField(
+    entry: string, known: DeclaredNames|undefined,
+    vanilla: boolean): string|undefined {
+  if (known === undefined) return undefined;
+  if (vanilla) {
+    const quoted = unquoteOssieIdentifier(entry);
+    if (quoted !== undefined) return declaredName(quoted, true, known, 'upper');
+    if (!isRegularOssieIdentifier(entry)) return undefined;
+  }
+  return declaredName(entry, false, known);
+}
+
+// Maps 0.3.0 `to_columns` and target keys to canonical field names, or undefined.
+export function resolveTargetKeys(
+    to: string[], primaryKey: string[], uniqueKeys: string[][],
+    known: DeclaredNames|undefined, vanilla: boolean) {
+  const mapList = (list: string[]) => {
+    const out = list.map(e => resolveKeyOrJoinField(e, known, vanilla));
+    return out.every((n): n is string => n !== undefined) ? out : undefined;
+  };
+  const rTo = mapList(to), rPk = mapList(primaryKey);
+  const rUks = uniqueKeys.map(mapList);
+  return rTo && rPk && rUks.every((u): u is string[] => u !== undefined) ?
+      {to: rTo, primaryKey: rPk, uniqueKeys: rUks} : undefined;
+}
+
+// Resolves join/key entries for coversKey/matchesKey: canonical field names in
+// 0.3.0, physical column names in 0.2.0dev. Undefined when any entry is invalid.
+export function targetKeysFor(
+    to: string[], primaryKey: string[], uniqueKeys: string[][], target: string,
+    is03: boolean, fieldNames: ReadonlyMap<string, EntityFieldNames>|undefined,
+    vanilla: boolean) {
+  if (is03) {
+    return fieldNames && resolveTargetKeys(
+        to, primaryKey, uniqueKeys, fieldNames.get(target)?.names, vanilla);
+  }
+  return to.every(isColumnName) && primaryKey.every(isColumnName) &&
+          uniqueKeys.flat().every(isColumnName) ?
+      {to, primaryKey, uniqueKeys} : undefined;
+}
+
+// Error fragment for a 0.3.0 key or join entry naming no field of `entityName`.
+export function unknownKeyOrJoinFieldProblem(
+    slot: string, entry: string, entityName: string,
+    known: DeclaredNames|undefined, vanilla: boolean): string {
+  const base = `${slot} names '${entry}', which is not a field of '${entityName}'`;
+  const quoted = vanilla && known !== undefined ? unquoteOssieIdentifier(entry) : undefined;
+  const match = quoted !== undefined ? declaredName(quoted, false, known!) : undefined;
+  return match !== undefined ?
+      `${base}; a quoted name matches field '${match}' only in upper case, so write ${
+          upperQuotedSpellings(match)}` :
+      `${base}; keys and join columns name fields`;
+}
+
+export function unknownKeyOrJoinFieldErrors(
+    prefix: string, slot: string, entityName: string,
+    entries: readonly string[], known: DeclaredNames|undefined,
+    vanilla: boolean, period = false): string[] {
+  return entries
+      .filter(e => resolveKeyOrJoinField(e, known, vanilla) === undefined)
+      .map(e => `${prefix}: ${unknownKeyOrJoinFieldProblem(slot, e, entityName, known, vanilla)}${period ? '.' : ''}`);
+}
+
+// Effective key/join canonical field roles per concrete entity of `model`.
+export function keyAndJoinFieldRoles(
+    model: SemanticModel, fieldNamesOf: ReadonlyMap<string, EntityFieldNames>,
+    profile?: ProfileSpec, skipEntities?: ReadonlySet<string>,
+    vanilla = flavorOf(model.version) === 'ossie') {
+  const roles = new Map<string, Map<string, {role: string; slot: string; relName?: string}>>();
+  const record = (entity: string, entries: readonly string[], slot: string,
+                  role: string, relName?: string) => {
+    if (skipEntities?.has(entity)) return;
+    const known = fieldNamesOf.get(entity)?.names;
+    for (const entry of entries) {
+      const canonical = resolveKeyOrJoinField(entry, known, vanilla);
+      if (canonical === undefined) continue;
+      let map = roles.get(entity);
+      if (!map) roles.set(entity, map = new Map());
+      if (!map.has(canonical)) map.set(canonical, {role, slot, relName});
+    }
+  };
+  const bindingOf = profile && new Map(profile.entities.map(e => [e.name, e]));
+  for (const e of model.entities ?? []) {
+    if (e.abstract) continue;
+    const pe = bindingOf?.get(e.name);
+    const stated = pe ? statedProfileKeys(e, pe) : undefined;
+    // Skip a key slot that `pe` explicitly stated with an invalid shape rather
+    // than falling back to the model file's old keys.
+    const primaryKey =
+        pe?.primaryKey !== undefined ? (stated!.primaryKey ?? []) : e.keys;
+    const uniqueKeys = pe?.uniqueKeys !== undefined ?
+        (stated!.uniqueKeys ?? []) :
+        (e.uniqueKeys ?? []);
+    record(e.name, primaryKey, 'primary_key', 'its primary_key');
+    for (const uk of uniqueKeys) record(e.name, uk, 'unique_keys', 'its unique_keys');
+  }
+  const relByName = profile && new Map(profile.relationships.map(r => [r.name, r]));
+  for (const r of model.relationships ?? []) {
+    if (r.association) continue;
+    const pr = relByName?.get(r.name);
+    // Skip a half-bound profile join rather than falling back to the model's.
+    if (isHalfBoundProfileJoin(pr)) continue;
+    const {fromColumns, toColumns} = effectiveProfileJoin(r, pr);
+    record(r.source.entity, fromColumns, 'from_columns', `relationship '${r.name}' from_columns`, r.name);
+    record(r.destination.entity, toColumns, 'to_columns', `relationship '${r.name}' to_columns`, r.name);
+  }
+  return roles;
+}
+
+function keyShapeProblems(
+    entity: Pick<Entity, 'keys'|'uniqueKeys'>,
+    pe: Pick<ProfileEntityBinding, 'primaryKey'|'uniqueKeys'>): string[] {
+  const problems: string[] = [];
+  const rule = `a profile's keys must keep the model file's key shape`;
+  const fields = (n: number) => `${n} ${plural(n, 'field', 'fields')}`;
+  if (pe.primaryKey?.length && !entity.keys.length) {
+    problems.push(`states primary_key, and the model file states none; ${rule}`);
+  } else if (pe.primaryKey?.length && pe.primaryKey.length !== entity.keys.length) {
+    problems.push(`primary_key lists ${fields(pe.primaryKey.length)}, and the model file's lists ${entity.keys.length}; ${rule}`);
+  }
+  const uks = pe.uniqueKeys, modelUks = nonEmptyKeys(entity.uniqueKeys);
+  if (!uks?.length) return problems;
+  if (!modelUks.length) {
+    if (uks.some(k => k.length)) problems.push(`states unique_keys, and the model file states none; ${rule}`);
+  } else if (uks.length !== modelUks.length) {
+    problems.push(`unique_keys lists ${uks.length} ${plural(uks.length, 'key', 'keys')}, and the model file's lists ${modelUks.length}; ${rule}`);
+  } else {
+    uks.forEach((uk, i) => {
+      if (uk.length && uk.length !== modelUks[i].length) {
+        problems.push(`unique_keys entry ${i + 1} lists ${fields(uk.length)}, and entry ${i + 1} of the model file's lists ${modelUks[i].length}; ${rule}`);
+      }
+    });
+  }
+  return problems;
+}
+
 // Why `profile` cannot apply to `model`, or undefined: the first of
-// profileProblems, then the join columns the profile states for each
-// relationship. One list without the other gets the completeness check's
-// error, and two lists must have equal length. A relationship the profile
-// gives neither list keeps the model file's join columns, which the
-// completeness check reports.
+// profileProblems, then the join lists the profile states for each
+// relationship. One list without the other fails, and two lists must have equal
+// length. A relationship the profile gives neither list keeps the model file's
+// join lists (rejected by completeness in 0.2.0dev; inherited in 0.3.0).
 function profileApplyError(
     model: SemanticModel, profile: ProfileSpec): string|undefined {
   const problems = profileProblems(model, profile);
   if (problems.length) return problems[0];
   const at = `profile '${profile.name}'`;
-  for (const {name, fromColumns: from, toColumns: to} of
-           profile.relationships) {
-    if (!from.length !== !to.length) {
-      return `${at}: ${profileJoinMessage(name)}`;
+  const ossie03 = isOssie03Version(model.version);
+  for (const pr of profile.relationships) {
+    const {name, fromColumns: from, toColumns: to} = pr;
+    if (isHalfBoundProfileJoin(pr)) {
+      return `${at}: ${profileJoinMessage(name, ossie03, from.length ? 'from_columns' : 'to_columns')}`;
     }
     if (from.length !== to.length) {
       return `${at}: ${joinLengthMessage(name, from.length, to.length)}`;
@@ -1014,39 +1223,57 @@ function profileApplyError(
 
 // The error for a relationship a named profile does not bind with both
 // 'from_columns' and 'to_columns'.
-function profileJoinMessage(relationship: string): string {
-  return `relationship '${relationship}' has no join columns in this ` +
-      `profile; a named profile states both 'from_columns' and ` +
-      `'to_columns' itself`;
+function profileJoinMessage(
+    relationship: string, ossie03 = false,
+    stated?: 'from_columns'|'to_columns'): string {
+  if (!ossie03) {
+    return `relationship '${relationship}' has no join columns in this ` +
+        `profile; a named profile states both 'from_columns' and ` +
+        `'to_columns' itself`;
+  }
+  if (stated) {
+    const other = stated === 'from_columns' ? 'to_columns' : 'from_columns';
+    return `relationship '${relationship}' sets '${stated}' without '${other}'; state both 'from_columns' and 'to_columns' together`;
+  }
+  return `relationship '${relationship}' has no join fields in this profile or the model file; state both 'from_columns' and 'to_columns'`;
 }
 
 // The error for a 0.3.0 profile's empty primary_key or unique_keys list, with
-// `at` naming the entity. A named profile states the keys the model file
-// states (see validateProfileCompleteness), so the advice is to list one.
+// `at` naming the entity. States the minItems rule plainly without telling the
+// author to add entries, because a keyless model entity refuses any profile key.
 function emptyKeyListMessage(
     at: string, key: 'primary_key'|'unique_keys'): string {
   const entry = key === 'primary_key' ? 'field' : 'key';
-  return `${at} '${key}' is an empty list; list at least one ${entry}`;
+  return `${at} '${key}' is an empty list; it takes at least one ${entry}`;
 }
 
 // The error for an empty unique key, entry `index` of a 0.3.0 profile's
-// unique_keys, in the words a model file's load gives it.
+// unique_keys.
 function emptyUniqueKeyMessage(at: string, index: number): string {
   return `${at}: entry ${index + 1} of 'unique_keys' is an empty list; ` +
-      `list at least one field in it, or remove the entry`;
+      `it takes at least one field`;
 }
 
 // What loadProfileFile rejects in a profile's structure, in the order it
 // checks, with its messages: a repeated name, a field entry with nothing to
 // bind, a repeated dialect, a field both bound and excluded, `"*"` inside
 // a list, and (for 0.3.0) an empty primary_key or unique_keys list, repeated
-// entries in either, and an empty unique key. A profile file never has these;
-// a profile built in memory may.
+// entries in either, an empty unique key, and Google-flavor `FieldName`
+// violations in key or join lists. A profile file never has these; a profile
+// built in memory may.
 function profileStructureErrors(
-    profile: ProfileSpec, form: ExpressionForm = expressionFormFor()):
-    string[] {
+    profile: ProfileSpec, form: ExpressionForm = expressionFormFor(),
+    vanilla = false): string[] {
   const at = `profile '${profile.name}'`;
   const errors: string[] = [];
+  const run = (fn: () => void) => {
+    try { fn(); } catch (err) {
+      if (!(err instanceof SemanticModelError)) throw err;
+      errors.push(err.message);
+    }
+  };
+  const checkKey = (entries: string[]|undefined, scope: string) =>
+      run(() => validate03KeyEntries(entries, scope, vanilla));
   const twice = (names: string[]) =>
       names.find((n, i) => names.indexOf(n) !== i);
   const dupEntity = twice(profile.entities.map(e => e.name));
@@ -1057,12 +1284,7 @@ function profileStructureErrors(
       if (pe.primaryKey?.length === 0) {
         errors.push(emptyKeyListMessage(where, 'primary_key'));
       }
-      try {
-        rejectDuplicateKeyEntries(pe.primaryKey, `${where} primary_key`);
-      } catch (err) {
-        if (!(err instanceof SemanticModelError)) throw err;
-        errors.push(err.message);
-      }
+      checkKey(pe.primaryKey, `${where} primary_key`);
       if (pe.uniqueKeys?.length === 0) {
         errors.push(emptyKeyListMessage(where, 'unique_keys'));
       }
@@ -1071,13 +1293,7 @@ function profileStructureErrors(
           errors.push(emptyUniqueKeyMessage(where, i));
           return;
         }
-        try {
-          rejectDuplicateKeyEntries(
-              uk, `${where} unique_keys entry ${i + 1}`);
-        } catch (err) {
-          if (!(err instanceof SemanticModelError)) throw err;
-          errors.push(err.message);
-        }
+        checkKey(uk, `${where} unique_keys entry ${i + 1}`);
       });
     }
     const bound = (pe.fields ?? []).map(f => f.name);
@@ -1086,20 +1302,14 @@ function profileStructureErrors(
     for (const pf of pe.fields ?? []) {
       const fat = `${where}: field '${pf.name}'`;
       if (!isFieldBound(pf as Field)) {
-        errors.push(
-            `${fat} has no 'expression'; bind it with one, or list it in ` +
-            `'fields_exclude'`);
+        errors.push(`${fat} has no 'expression'; bind it with one${
+            form === '0.3' ? '' : ", or list it in 'fields_exclude'"}`);
       }
       // Checked by the loader's reader, as a profile file's is. A binding
       // with no dialect list, which only a profile built in memory has, is
       // read as parseFieldBinding reads it.
       if (expressionDocOf(pf, form) !== undefined) {
-        try {
-          parseFieldBinding(pf, fat, DEFAULT_DIALECT, pe.name, form);
-        } catch (err) {
-          if (!(err instanceof SemanticModelError)) throw err;
-          errors.push(err.message);
-        }
+        run(() => parseFieldBinding(pf, fat, DEFAULT_DIALECT, pe.name, form));
       }
     }
     const both = (pe.fieldsExclude ?? []).find(n => bound.includes(n));
@@ -1111,6 +1321,12 @@ function profileStructureErrors(
   }
   const dupRel = twice(profile.relationships.map(r => r.name));
   if (dupRel) errors.push(`${at} 'relationships' lists '${dupRel}' twice`);
+  if (form === '0.3' && !vanilla) {
+    for (const pr of profile.relationships) {
+      run(() => rejectInvalidGoogleKeyEntries(pr.fromColumns, `${at}: relationship '${pr.name}' from_columns`));
+      run(() => rejectInvalidGoogleKeyEntries(pr.toColumns, `${at}: relationship '${pr.name}' to_columns`));
+    }
+  }
   if (Array.isArray(profile.metricsExclude) &&
       profile.metricsExclude.includes('*')) {
     errors.push(
@@ -1325,6 +1541,8 @@ export function profileSpecOf(
     doc: any, profileName: string,
     opts?: {version?: FormatVersion}): ProfileSpec {
   const form = expressionFormFor(opts?.version);
+  const vanilla =
+      opts?.version !== undefined && flavorOf(opts.version) === 'ossie';
   const where = `profile '${profileName}'`;
   if (!doc || typeof doc !== 'object' || Array.isArray(doc) ||
       doc.semantic_model !== undefined) {
@@ -1350,7 +1568,7 @@ export function profileSpecOf(
   const spec: ProfileSpec = {
     name: profileName,
     entities: listOf(doc.entities, `${where} 'entities'`)
-                  .map(e => profileEntity(e, where, form)),
+                  .map(e => profileEntity(e, where, form, vanilla)),
     relationships:
         listOf(doc.relationships, `${where} 'relationships'`).map(r => {
           requireKeys(
@@ -1361,16 +1579,22 @@ export function profileSpecOf(
           // here can only mean a side the profile leaves out.
           for (const key of ['from_columns', 'to_columns']) {
             if (Array.isArray(r[key]) && !r[key].length) {
-              throw new SemanticModelError(`${at} '${key}' lists no column`);
+              throw new SemanticModelError(
+                  `${at} '${key}' lists no ${form === '0.3' ? 'field' : 'column'}`);
             }
           }
-          // A side the profile leaves out is empty, which completeness
-          // rejects: a named profile states both join column lists itself.
+          // A side the profile leaves out is empty. In 0.2.0dev completeness
+          // rejects any missing side; in 0.3.0 omitting both inherits the
+          // model file's join fields while stating only one is rejected.
           const binding: ProfileRelationshipBinding = {
             name: r.name,
             fromColumns: stringList(r.from_columns, `${at} 'from_columns'`),
             toColumns: stringList(r.to_columns, `${at} 'to_columns'`),
           };
+          if (form === '0.3' && !vanilla) {
+            rejectInvalidGoogleKeyEntries(binding.fromColumns, `${at} from_columns`);
+            rejectInvalidGoogleKeyEntries(binding.toColumns, `${at} to_columns`);
+          }
           return binding;
         }),
   };
@@ -1400,14 +1624,14 @@ export function profileSpecOf(
   }
   // A repeated name, a field with nothing to bind, a field both bound and
   // excluded, and "*" inside a list, judged as for a profile held in memory.
-  const problems = profileStructureErrors(spec, form);
+  const problems = profileStructureErrors(spec, form, vanilla);
   if (problems.length) throw new SemanticModelError(problems[0]);
   return spec;
 }
 
 function profileEntity(
-    e: any, where: string, form: ExpressionForm = expressionFormFor()):
-    ProfileEntityBinding {
+    e: any, where: string, form: ExpressionForm = expressionFormFor(),
+    vanilla = false): ProfileEntityBinding {
   requireKeys(e, PROFILE_ENTITY_KEYS, `${where}: entity`, ['datasets', 0]);
   const at = `${where}: entity '${e.name}'`;
   const binding: ProfileEntityBinding = {name: e.name};
@@ -1423,7 +1647,7 @@ function profileEntity(
       if (!binding.primaryKey.length) {
         throw new SemanticModelError(emptyKeyListMessage(at, 'primary_key'));
       }
-      rejectDuplicateKeyEntries(binding.primaryKey, `${at} primary_key`);
+      validate03KeyEntries(binding.primaryKey, `${at} primary_key`, vanilla);
     }
   }
   if (e.unique_keys !== undefined) {
@@ -1437,7 +1661,7 @@ function profileEntity(
         if (!uk.length) {
           throw new SemanticModelError(emptyUniqueKeyMessage(at, i));
         }
-        rejectDuplicateKeyEntries(uk, `${at} unique_keys entry ${i + 1}`);
+        validate03KeyEntries(uk, `${at} unique_keys entry ${i + 1}`, vanilla);
       });
     }
   }
@@ -1903,8 +2127,10 @@ export interface CompletenessOptions extends DialectLoad {
  * Returns one message per reason `profile` cannot be deployed against
  * `baseModel`, or an empty list. Checks a single profile: nothing unknown,
  * every field it binds holding SQL on each entity that inherits it, every
- * concrete entity bound and all in one database, its own keys where the model
- * file states keys, every relationship bound, every field the model file
+ * concrete entity bound and all in one database, its keys (physical columns
+ * stated per entity in 0.2.0dev; field names keeping the model file's key shape
+ * and inherited when omitted in 0.3.0), every relationship bound (inherited
+ * when both join lists are omitted in 0.3.0), every field the model file
  * leaves unbound accounted for, every field whose expression reads a column
  * restated or excluded, and exclusions closed under dependency, metrics
  * included. The check that join columns cover a key of the target is in
@@ -1918,6 +2144,8 @@ export function validateProfileCompleteness(
     opts: CompletenessOptions = {}): string[] {
   const document = opts.document ?? baseModel.name;
   const word = entityWord(baseModel);
+  const is03 = isOssie03Version(baseModel.version);
+  const vanilla = is03 && flavorOf(baseModel.version) === 'ossie';
   const errors: string[] = [];
   // Each field or metric whose SQL the parser cannot read, reported once, by
   // the label fieldLabel or metricLabel gives it.
@@ -2114,8 +2342,26 @@ export function validateProfileCompleteness(
                        c.entity, c.cycle, '', c.dialect, word)}`));
   errors.push(...cycles);
 
-  // A profile's key columns are physical column names.
+  // Key entries are physical column names in 0.2.0dev and declared/inherited
+  // field names in 0.3.0.
+  const keyJoinRoles = is03 ?
+      keyAndJoinFieldRoles(
+          baseModel, fieldNamesOf, profile, unknownAncestry, vanilla) :
+      undefined;
   for (const pe of profile.entities) {
+    if (is03) {
+      const entity = byName.get(pe.name);
+      if (!entity || entity.abstract || unknownAncestry.has(pe.name)) continue;
+      const known = fieldNamesOf.get(pe.name)?.names;
+      const where = `${at}: entity '${pe.name}'`;
+      errors.push(...unknownKeyOrJoinFieldErrors(
+          where, 'primary_key', pe.name, pe.primaryKey ?? [], known, vanilla));
+      for (const uk of pe.uniqueKeys ?? []) {
+        errors.push(...unknownKeyOrJoinFieldErrors(
+            where, 'unique_keys', pe.name, uk, known, vanilla));
+      }
+      continue;
+    }
     const keyColumns = [...(pe.primaryKey ?? []), ...(pe.uniqueKeys ?? []).flat()];
     const bad = keyColumns.filter(c => !isColumnName(c));
     if (bad.length) {
@@ -2129,25 +2375,17 @@ export function validateProfileCompleteness(
     }
   }
 
-  // The profile's own keys, where the model file states keys: the model
-  // file's keys name columns of its own table, and in 0.2.0dev the profile's
-  // keys keep the model file's key shape. profileStructureErrors refuses a
-  // 0.3.0 list the profile states with no key in it, so that list is not
-  // reported again here.
-  const statedIn03 = (list: unknown[]|undefined) =>
-      list !== undefined && isOssie03Version(baseModel.version);
-  for (const e of entities) {
+  // The profile's own keys, where the model file states keys (0.2.0dev only;
+  // in 0.3.0 omitting a key list inherits the model file's). In 0.2.0dev the
+  // profile's keys keep the model file's key shape.
+  for (const e of is03 ? [] : entities) {
     const pe = bindingOf.get(e.name);
     if (!pe || e.abstract) continue;
     const missing: string[] = [];
     const modelUniqueKeys = nonEmptyKeys(e.uniqueKeys);
     const profileUniqueKeys = indexedNonEmptyKeys(pe.uniqueKeys);
-    if (e.keys.length && !pe.primaryKey?.length &&
-        !statedIn03(pe.primaryKey)) {
-      missing.push('primary_key');
-    }
-    if (modelUniqueKeys.length && !profileUniqueKeys.length &&
-        !statedIn03(pe.uniqueKeys)) {
+    if (e.keys.length && !pe.primaryKey?.length) missing.push('primary_key');
+    if (modelUniqueKeys.length && !profileUniqueKeys.length) {
       missing.push('unique_keys');
     }
     if (missing.length) {
@@ -2156,18 +2394,41 @@ export function validateProfileCompleteness(
           `profile; the model file's keys are columns of its own table, so ` +
           `state this profile's keys`);
     }
-    if (!isOssie03Version(baseModel.version)) {
-      errors.push(...keyShapeErrors(
-          `${at}: ${word} '${e.name}'`, e.keys, pe.primaryKey ?? [],
-          modelUniqueKeys, profileUniqueKeys));
-    }
+    errors.push(...keyShapeErrors(
+        `${at}: ${word} '${e.name}'`, e.keys, pe.primaryKey ?? [],
+        modelUniqueKeys, profileUniqueKeys));
   }
 
-  // Every relationship bound, by the profile itself: a named profile states
-  // both join column lists, and the model file's do not stand in for them.
+  // Every relationship bound (profile-only in 0.2.0dev; inherited when both
+  // lists are omitted in 0.3.0).
   for (const r of baseModel.relationships ?? []) {
     if (r.association) continue;
     const pr = profile.relationships.find(x => x.name === r.name);
+    if (is03) {
+      if (isHalfBoundProfileJoin(pr)) {
+        errors.push(`${at}: ${profileJoinMessage(
+            r.name, true, pr!.fromColumns.length ? 'from_columns' : 'to_columns')}`);
+        continue;
+      }
+      const {fromColumns: from, toColumns: to} = effectiveProfileJoin(r, pr);
+      if (!from.length || !to.length) {
+        errors.push(`${at}: ${profileJoinMessage(r.name, true)}`);
+      } else if (from.length !== to.length) {
+        errors.push(`${at}: ${joinLengthMessage(r.name, from.length, to.length)}`);
+      } else if (hasStatedProfileJoin(pr)) {
+        for (const [slot, ent, list] of [
+               ['from_columns', r.source.entity, pr!.fromColumns],
+               ['to_columns', r.destination.entity, pr!.toColumns],
+             ] as const) {
+          if (byName.has(ent) && !unknownAncestry.has(ent)) {
+            errors.push(...unknownKeyOrJoinFieldErrors(
+                `${at}: relationship '${r.name}'`, slot, ent, list,
+                fieldNamesOf.get(ent)?.names, vanilla));
+          }
+        }
+      }
+      continue;
+    }
     const from = pr?.fromColumns ?? [];
     const to = pr?.toColumns ?? [];
     if (!from.length || !to.length) {
@@ -2201,6 +2462,13 @@ export function validateProfileCompleteness(
     for (const name of pe?.fieldsExclude ?? []) {
       if (fieldNamesOf.get(e.name)?.names.has(name)) {
         excluded.add(`${e.name}.${name}`);
+        const keyRole = keyJoinRoles?.get(e.name)?.get(name);
+        if (keyRole) {
+          errors.push(
+              `${at}: entity '${e.name}' excludes field '${name}', which ${
+                  keyRole.role} names; a profile binds every field its keys ` +
+              `and join lists name`);
+        }
       }
     }
     // A field the profile lists in `fields`, on this entity or on a concrete
@@ -2217,9 +2485,11 @@ export function validateProfileCompleteness(
       if (!isFieldBound(f) && !rebound.has(f.name) &&
           !(unknownProfiled.has(e.name) &&
             fieldNamesOf.get(e.name)?.inherited.has(f.name))) {
+        const isKeyOrJoin = Boolean(keyJoinRoles?.get(e.name)?.has(f.name));
         errors.push(
             `${at}: field '${e.name}.${f.name}' has no binding in the model ` +
-            `file; bind it in 'fields' or leave it out in 'fields_exclude'`);
+            `file; bind it in 'fields'${
+                isKeyOrJoin ? '' : " or leave it out in 'fields_exclude'"}`);
       }
     }
   }
@@ -2237,10 +2507,11 @@ export function validateProfileCompleteness(
       const through = read.owner === e.name ?
           'its model file expression' :
           `the expression it inherits from '${read.owner}'`;
+      const isKeyOrJoin = Boolean(keyJoinRoles?.get(e.name)?.has(name));
       errors.push(
           `${at}: field '${e.name}.${name}' reads column '${read.column}' ` +
-          `through ${through}; bind it in 'fields' for this profile, or ` +
-          `leave it out in 'fields_exclude'`);
+          `through ${through}; bind it in 'fields' for this profile${
+              isKeyOrJoin ? '' : ", or leave it out in 'fields_exclude'"}`);
     }
   }
   // Each field or metric, as "field 'Entity.field'" or "metric 'name'", with
@@ -2353,15 +2624,19 @@ export function validateProfileCompleteness(
   }
   for (const [field, reached] of dangling) {
     const [entity, name] = field.split('.');
+    const isKeyOrJoin = Boolean(keyJoinRoles?.get(entity)?.has(name));
     // A field the entity's binding lists in 'fields' cannot be in
-    // 'fields_exclude' too.
+    // 'fields_exclude' too; a 0.3.0 key or join field cannot be excluded.
     const bound =
         bindingOf.get(entity)?.fields?.some(f => f.name === name) ?? false;
+    const fix = isKeyOrJoin ?
+        'rebind it' :
+        `${bound ? 'move' : 'add'} '${name}' ${
+            bound ? "from 'fields' " : ''}to the 'fields_exclude' of ${word} ` +
+        `'${entity}', or rebind it`;
     errors.push(
         `${at}: field '${field}' depends on '${reached}', which this ` +
-        `profile excludes; ${bound ? 'move' : 'add'} '${name}' ${
-            bound ? "from 'fields' " : ''}to the 'fields_exclude' of ${word} ` +
-        `'${entity}', or rebind it`);
+        `profile excludes; ${fix}`);
   }
   const why = (target: string) => excluded.has(target) ?
       'which this profile excludes' :
@@ -2439,11 +2714,12 @@ export function validateProfileCompleteness(
  * Returns one problem for each binding, the model file's included, whose
  * `to_columns` for a relationship cover no primary or unique key of its
  * target, or an empty list. A superset of a key covers it (see coversKey).
- * Keys and join columns are compared as written. A binding whose key or join
- * columns are not all column names (isColumnName) is left out. `applied` names
- * the profile the push applies. The "covers no key" check then leaves out that
- * profile's join, or the model file's when the profile states none. A named
- * profile's problem gives the profile.
+ * Entries are compared as physical column names (`isColumnName`) in 0.2.0dev
+ * and resolved to canonical declared field names (`resolveTargetKeys`) in
+ * 0.3.0; bindings with invalid or unresolved entries are skipped. `applied`
+ * names the profile the push applies. The "covers no key" check then leaves out
+ * that profile's join, or the model file's when the profile inherits it. A
+ * named profile's problem gives the profile.
  */
 export function validateProfileConsistency(
     baseModel: SemanticModel, profiles: ProfileSpec[],
@@ -2451,28 +2727,37 @@ export function validateProfileConsistency(
   const errors: Array<{problem: string; profile?: string}> = [];
   const entities = baseModel.entities ?? [];
   const byName = new Map(entities.map(e => [e.name, e]));
+  const is03 = isOssie03Version(baseModel.version);
+  const vanilla = is03 && flavorOf(baseModel.version) === 'ossie';
+  const fieldNamesOf = is03 ? declaredFieldNames(baseModel) : undefined;
+  const unknownAncestry = is03 ? unresolvedEntities(baseModel) : undefined;
   for (const r of baseModel.relationships ?? []) {
     if (r.association) continue;
     const target = byName.get(r.destination.entity);
     if (!target || target.abstract) continue;
-    const appliedJoin = profiles.find(p => p.name === applied)
-                            ?.relationships.find(x => x.name === r.name);
+    const appliedProfile = profiles.find(p => p.name === applied);
+    const appliedJoin = appliedProfile?.relationships.find(x => x.name === r.name);
+    const appliedTarget = appliedProfile?.entities.find(e => e.name === target.name);
+    const appliedStated =
+        is03 ? statedProfileKeys(target, appliedTarget) : undefined;
+    const appliedOverrides = is03 ?
+        Boolean(hasStatedProfileJoin(appliedJoin) ||
+                appliedStated!.primaryKey !== undefined ||
+                appliedStated!.uniqueKeys !== undefined) :
+        Boolean(appliedJoin?.toColumns.length);
     // Push's own key check reports this binding's join, so it is left out here.
     const checkedByPush = applied === undefined ? undefined :
-        appliedJoin?.toColumns.length ? `profile '${applied}'` :
-                                        'the model file';
-    // A binding that states no keys is checked against the model file's,
-    // since completeness reports the missing keys. A binding with no join
-    // columns is left out; completeness reports it for a named profile.
+        appliedOverrides ? `profile '${applied}'` : 'the model file';
     // `profile` is unset for the model file.
     const record =
         (who: string, to: string[], pk: string[], uks: string[][],
          profile?: string) => {
-          // The column name checks report a value that is not a column name.
-          if (!to.length || ![...to, ...pk, ...uks.flat()].every(isColumnName)) {
-            return;
-          }
-          if (!coversKey(to, pk, uks) && who !== checkedByPush) {
+          if (!to.length || (is03 && unknownAncestry!.has(target.name))) return;
+          const resolved = targetKeysFor(
+              to, pk, uks, target.name, is03, fieldNamesOf, vanilla);
+          if (!resolved) return;
+          if (!coversKey(resolved.to, resolved.primaryKey, resolved.uniqueKeys) &&
+              who !== checkedByPush) {
             const joins = `joins on to_columns ${JSON.stringify(to)}, which ` +
                 `cover no primary or unique key of '${target.name}'`;
             errors.push(
@@ -2488,6 +2773,21 @@ export function validateProfileConsistency(
     for (const p of profiles) {
       const pr = p.relationships.find(x => x.name === r.name);
       const pe = p.entities.find(e => e.name === target.name);
+      if (is03) {
+        if (isHalfBoundProfileJoin(pr) ||
+            (pe && keyShapeProblems(target, pe).length > 0)) {
+          continue;
+        }
+        const stated = statedProfileKeys(target, pe);
+        if (!hasStatedProfileJoin(pr) &&
+            stated.primaryKey === undefined && stated.uniqueKeys === undefined) {
+          continue;
+        }
+        const {toColumns} = effectiveProfileJoin(r, pr);
+        const {primaryKey, uniqueKeys} = effectiveProfileKeys(target, pe);
+        record(`profile '${p.name}'`, toColumns, primaryKey, uniqueKeys, p.name);
+        continue;
+      }
       record(
           `profile '${p.name}'`, pr?.toColumns ?? [],
           pe?.primaryKey?.length ? pe.primaryKey : target.keys,
