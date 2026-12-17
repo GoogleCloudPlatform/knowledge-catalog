@@ -417,7 +417,10 @@ function entityMetricFields(
       onUnread?.(source);
       continue;
     }
-    const quotedMatch = entryQuotedMatch(version, source.dialect);
+    const matchDialect = source.dialect === OSSIE_SQL ?
+        OSSIE_SQL :
+        expressionDialectFor(mt, source.dialect as SqlDialect);
+    const quotedMatch = entryQuotedMatch(version, matchDialect);
     for (const c of cols) {
       if (c.qualifier !== undefined) continue;
       const field = declaredName(c.name, c.quotedName, ownFields, quotedMatch);

@@ -246,8 +246,7 @@ function placeMetric(
   // provides one (an authored `entity` in `0.2.0.dev0/google`, an entity
   // inferred from another dialect entry, or hand-built IR), so it can still be
   // placed rather than dropped as "references no entity".
-  const quotedMatch =
-      input.quotedMatchFor?.(metric) ?? input.quotedMatch ?? 'exact';
+  const quotedMatch = input.quotedMatchFor?.(metric) ?? 'exact';
   const referenced = measureEntities(
       expression, [...entityByName.keys()], metric.entity, quotedMatch);
 
@@ -448,7 +447,7 @@ function readFieldOperand(
 
 function readOperand(
     entity: Entity, operand: string, input: MetricPlacementInput,
-    quotedMatch: QuotedMatch = input.quotedMatch ?? 'exact'): OperandRead {
+    quotedMatch: QuotedMatch = 'exact'): OperandRead {
   // Checked before any column: a field is read through its own SQL, which may
   // name another column, while a column of the same name may hold something
   // else. The SQL parser reads the entity's qualifier renamed, as placeMetric

@@ -668,7 +668,8 @@ function graphKeyColumnProblems(
   const fieldExpression = engine === 'bigquery' ? bigQueryFieldExpression :
                                                   spannerFieldExpression;
   // Resolve inheritance with `requalify: true`, matching generateGraphDdl, so
-  // an inherited sibling-field reference stays qualified and is rejected here.
+  // in 0.2.0dev an inherited sibling-field reference stays qualified and is
+  // rejected here; in 0.3.0 inherited field expressions stay verbatim.
   const resolved = (() => {
     try {
       return resolveInheritance(boundModel, undefined, {requalify: true})

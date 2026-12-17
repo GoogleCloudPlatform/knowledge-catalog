@@ -379,20 +379,28 @@ export function columnsWithoutDialect(
   // it gives can be told apart.
   const chars = Array.from(text);
   const stem = unusedName(text, 'kcmd_quoted_');
+  const replaced: string[] = [];
   let read = '';
   let end = 0;
   tokens.filter(t => t.token_type === 'QUOTED_IDENTIFIER' &&
                     chars[t.span.start] === '"')
       .forEach((t, k) => {
+        replaced.push(chars.slice(t.span.start, t.span.end).join(''));
         read += chars.slice(end, t.span.start).join('') + stem + k;
         end = t.span.end;
       });
   read += chars.slice(end).join('');
   const all = columnReferences(read, 'ANSI_SQL', includePath);
   if (!all) return undefined;
-  const columns = all.filter(
-      c => c.qualifier !== undefined && !c.qualifier.startsWith(stem) &&
-          !c.name.startsWith(stem) && !c.path?.includes(stem));
+  const restorePath = (p: string) => p.split('.').map(seg => {
+    if (!seg.startsWith(stem)) return seg;
+    return replaced[Number(seg.slice(stem.length))] ?? seg;
+  }).join('.');
+  const columns = all
+      .filter(
+          c => c.qualifier !== undefined && !c.qualifier.startsWith(stem) &&
+              !c.name.startsWith(stem))
+      .map(c => c.path?.includes(stem) ? {...c, path: restorePath(c.path)} : c);
   return {columns, skipped: columns.length < all.length};
 }
 

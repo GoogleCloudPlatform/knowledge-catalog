@@ -228,6 +228,34 @@ describe('0.3.0 field sql rules and opaque nonportable_dialects', () => {
     validateProfileCompleteness(model, prof, wRead, {readWithoutDialect: true});
     expect(wRead.some(w => w.includes("field 'Orders.id'") && w.includes('could not read'))).toBe(true);
 
+    // 3+-part paths through columnsWithoutDialect (including double-quoted 3rd+
+    // segments) preserve the unquoted entity qualifier and full path.
+    const {model: csqlModel} = googleModel({
+      entities: [
+        {name: 'Orders', source: CSQL_TABLE, primary_key: ['id'], fields: [
+          {name: 'id', expression: ansi('o_id')},
+          {name: 'p3_plain', expression: ansi('Orders.addr.city')},
+          {name: 'p3_dq_tail', expression: ansi('Orders.addr."city"')},
+        ]},
+      ],
+    });
+    const csqlErrs = expressionProblems(csqlModel, 'retail.yaml', false, [], {readWithoutDialect: true})
+        .map(p => p.problem);
+    expect(csqlErrs).toEqual([
+      "field 'Orders.p3_plain' in model 'retail' (retail.yaml) references 'Orders.addr.city' in its 'ANSI_SQL' expression; a field expression reads columns of its own entity's table without qualifying them with 'Orders.'.",
+      "field 'Orders.p3_dq_tail' in model 'retail' (retail.yaml) references 'Orders.addr.\"city\"' in its 'ANSI_SQL' expression; a field expression reads columns of its own entity's table without qualifying them with 'Orders.'.",
+    ]);
+    const csqlProf = loadProfileFile(
+        `name: prod\nentities:\n  - name: Orders\n    source: ${CSQL_TABLE}\n    primary_key: [id]\n    fields:\n` +
+        `      - {name: id, expression: {nonportable_dialects: [{dialect: ANSI_SQL, expression: o_id}]}}\n` +
+        `      - {name: Amount, expression: {nonportable_dialects: [{dialect: ANSI_SQL, expression: 'Orders.addr."city"'}]}}\n` +
+        `  - name: Customer\n    source: ${CSQL_TABLE.replace('orders', 'customers')}\n    primary_key: [id]\n    fields:\n` +
+        `      - {name: id, expression: {nonportable_dialects: [{dialect: ANSI_SQL, expression: c_id}]}}\n` +
+        `      - {name: Rate, expression: {nonportable_dialects: [{dialect: ANSI_SQL, expression: c_rate}]}}\n`, 'prod');
+    const csqlProfErrs = validateProfileCompleteness(model, csqlProf, [], {readWithoutDialect: true});
+    expect(csqlProfErrs).toContain(
+        "profile 'prod': field 'Orders.Amount' references 'Orders.addr.\"city\"' in its 'ANSI_SQL' expression; a field expression reads columns of its own entity's table without qualifying them with 'Orders.'");
+
     // ossie03FieldProblems skips unreadable OSSIE_SQL without calling onUnread.
     const errs: string[] = [];
     let unreadCalled = false;
@@ -422,9 +450,23 @@ describe('0.3.0 entryQuotedMatch, expressionDialectFor, and ANSI_SQL exact match
   test('enforces ANSI_SQL exact vs BIGQUERY anyCase across placement, DDL, bigQueryMeasure, and profiles', () => {
     const {model} = googleModel({
       deployments: [{name: 'g', target: BQ_GRAPH}],
+      entities: [
+        {
+          name: 'Orders', source: BQ_TABLE, primary_key: ['id'],
+          fields: [{name: 'id', expression: dual('o_id')}, {name: 'Amount', expression: dual('o_amt')}],
+          metrics: [
+            {name: 'em_ansi_miss', expression: ansi('SUM(`amount`)')},
+            {name: 'em_ansi_exact', expression: ansi('SUM(`Amount`)')},
+            {name: 'em_bq_any', expression: bq('SUM(`amount`)')},
+          ],
+        },
+        {name: 'Customer', source: BQ_CUST, primary_key: ['id'], fields: [{name: 'id', expression: dual('c_id')}, {name: 'Rate', expression: dual('c_rate')}]},
+      ],
       metrics: [
         {name: 'm_ansi_miss', expression: ansi('SUM(`orders`.`Amount`)')},
         {name: 'm_ansi_exact', expression: ansi('SUM(`Orders`.`Amount` * 2)')},
+        {name: 'm_ansi_field_miss_single', expression: ansi('SUM(`Orders`.`amount`)')},
+        {name: 'm_ansi_field_miss_compound', expression: ansi('SUM(`Orders`.`amount` * 2)')},
         {name: 'm_bq_any', expression: bq('SUM(`orders`.`amount` * 3)')},
       ],
     });
@@ -435,16 +477,30 @@ describe('0.3.0 entryQuotedMatch, expressionDialectFor, and ANSI_SQL exact match
 
     const ddl = generatePropertyGraph(model, {project: 'p', dataset: 'd', graphName: 'g'});
     expect(ddl.warnings.some(w => w.includes("metric 'm_ansi_miss'") && w.includes('references no known entity'))).toBe(true);
+    // Exact entity + wrong-case quoted field in ANSI_SQL must NOT splice `Amount`
+    // in either single-operand (readOperand) or compound-operand (localSql) mode.
+    expect(ddl.ddl).toContain('`amount` AS m_ansi_field_miss_single_input');
+    expect(ddl.ddl).toContain('`amount` * 2 AS m_ansi_field_miss_compound_input');
     expect([ddl.ddl.includes('o_amt * 2 AS m_ansi_exact_input'), ddl.ddl.includes('o_amt * 3 AS m_bq_any_input')]).toEqual([true, true]);
 
-    const {model: depModel} = googleModel({
-      deployments: [{name: 'g', target: BQ_GRAPH}],
+    // Cloud SQL base sources (sourcesRead === null) with a named BigQuery
+    // profile skip validateExpressionReferences on ANSI_SQL so bigQueryMeasure
+    // is reached directly on m_ansi_miss_agg.
+    const {model: depBase} = googleModel({
+      deployments: [{name: 'g', target: BQ_GRAPH, profile: 'prod'}],
+      entities: [
+        {name: 'Orders', source: CSQL_TABLE, primary_key: ['id'], fields: [{name: 'id', expression: ansi('o_id')}, {name: 'Amount', expression: ansi('o_amt')}]},
+      ],
       metrics: [
         {name: 'm_ansi_miss_agg', expression: ansi('COUNTIF(`orders`.`Amount` > 0)')},
         {name: 'm_ansi_exact_agg', expression: ansi('COUNTIF(`Orders`.`Amount` > 0)')},
       ],
     });
-    const depErrs = validateDeployments(depModel, 'retail.yaml', {});
+    const bqProd = loadProfileFile(
+        `name: prod\nentities:\n  - name: Orders\n    source: ${BQ_TABLE}\n    primary_key: [id]\n` +
+        `    fields:\n      - {name: id, expression: {nonportable_dialects: [{dialect: BIGQUERY, expression: o_id}]}}\n` +
+        `      - {name: Amount, expression: {nonportable_dialects: [{dialect: BIGQUERY, expression: o_amt}]}}\n`, 'prod');
+    const depErrs = validateDeployments({...depBase, profiles: [bqProd]}, 'retail.yaml', {});
     expect([depErrs.some(e => e.includes("metric 'm_ansi_exact_agg'") && e.includes('COUNTIF')), depErrs.some(e => e.includes("metric 'm_ansi_miss_agg'"))]).toEqual([true, false]);
 
     const prof = loadProfileFile(
@@ -457,13 +513,22 @@ describe('0.3.0 entryQuotedMatch, expressionDialectFor, and ANSI_SQL exact match
       profErrs.some(e => e.includes("metric 'm_ansi_exact'") && e.includes('Orders.Amount')),
       profErrs.some(e => e.includes("metric 'm_bq_any'") && e.includes('Orders.Amount')),
       profErrs.some(e => e.includes("metric 'm_ansi_miss'")),
-    ]).toEqual([true, true, false]);
+      profErrs.some(e => e.includes("metric 'Orders.em_ansi_exact'") && e.includes('Orders.Amount')),
+      profErrs.some(e => e.includes("metric 'Orders.em_bq_any'") && e.includes('Orders.Amount')),
+      profErrs.some(e => e.includes("metric 'Orders.em_ansi_miss'")),
+    ]).toEqual([true, true, false, true, true, false]);
 
     const unbModel: SemanticModel = {
       ...model,
       entities: [{...model.entities[0], fields: [model.entities[0].fields[0], {name: 'Amount'}]}, model.entities[1]],
     };
-    expect(pruneUnavailable(unbModel, 'default', 'BIGQUERY').report.droppedMetrics.map(d => d.name)).toEqual(['m_ansi_exact', 'm_bq_any']);
+    expect(pruneUnavailable(unbModel, 'default', 'BIGQUERY').report.droppedMetrics.map(d => d.name))
+        .toEqual(['Orders.em_ansi_exact', 'Orders.em_bq_any', 'm_ansi_exact', 'm_bq_any']);
+    expect(pruneUnavailable(unbModel, 'default', 'SPANNER').report.droppedMetrics.map(d => d.name))
+        .toEqual(['Orders.em_ansi_exact', 'm_ansi_exact']);
+    const unbDepErrs = validateDeployments(unbModel, 'retail.yaml', {});
+    expect(unbDepErrs.some(e => e.includes("metric 'Orders.em_ansi_exact'"))).toBe(true);
+    expect(unbDepErrs.some(e => e.includes("metric 'Orders.em_ansi_miss'"))).toBe(false);
   });
 
   test('POSTGRES uses exact matching and noSqlProblemOf skips re-checking x.expression when in x.dialects', () => {

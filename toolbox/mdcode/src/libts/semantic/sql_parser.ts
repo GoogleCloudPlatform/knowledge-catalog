@@ -649,7 +649,7 @@ function collectColumns(
           }
           out.push(col);
         }
-      } else if (tail.length) {
+      } else if (typeof inner?.field?.name === 'string') {
         if (!bound.has(boundKey(column.name, dialect, true))) {
           const col = columnOf(column.name, tail[0]);
           if (allNamed && tail.length > 1) {
