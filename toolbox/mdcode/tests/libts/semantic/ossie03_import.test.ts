@@ -484,7 +484,7 @@ describe('0.3.0 first-party flavor conversion (0.3.0.dev0 <-> 0.3.0.dev0/google)
       }],
       datasets: [
         ent('base', {primary_key: ['"ORDER_ID"'], fields: [
-          fld('order_id', both('b_id')), fld('base_code', both('base.order_id')),
+          fld('order_id', both('b_id')), fld('base_code', both("'B'")),
         ]}),
         ent('customers', {primary_key: ['"ID"'], fields: [fld('id', both('c_id'))]}),
         ent('reserved_ds', {primary_key: ['"ORDER"'], fields: [fld('order', both('o_ord'))]}),
