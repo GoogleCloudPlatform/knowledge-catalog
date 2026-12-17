@@ -373,7 +373,7 @@ describe('0.3.0 entity-scoped metrics CLI wiring', () => {
     expect(dup.errors.join('\n')).toContain("metrics 'orders.total' and 'customers.TOTAL' both become measure 'TOTAL'");
   });
 
-  test('push refuses sql-only fields on BigQuery (with --transpile advice) and Spanner (give it one) and accepts 0.3.0 self-relationships', async () => {
+  test('push refuses sql-only fields on BigQuery and Spanner with --transpile advice and accepts 0.3.0 self-relationships', async () => {
     const sqlOnly = (source: string, target: string) => YAML.stringify({
       version: GOOGLE, name: 'commerce',
       deployments: [{name: 'g', target}],
@@ -392,6 +392,7 @@ describe('0.3.0 entity-scoped metrics CLI wiring', () => {
     expect(sp.code).toBe(1);
     expect(sp.errors.join('\n')).toContain('has no expression for SPANNER or ANSI_SQL');
     expect(sp.errors.join('\n')).toContain('give it one');
+    expect(sp.errors.join('\n')).toContain('--transpile');
 
     const selfRel = YAML.stringify({
       version: GOOGLE, name: 'commerce',

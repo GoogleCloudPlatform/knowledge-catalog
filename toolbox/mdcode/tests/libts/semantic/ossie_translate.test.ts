@@ -5,9 +5,10 @@
 import {describe, expect, test} from 'bun:test';
 
 import {Field, SemanticModel} from '../../../src/libts/semantic/ir';
-import {ossieToBigQuery, OssieTranslateOptions} from '../../../src/libts/semantic/ossie_translate';
+import {ossieToBigQuery, ossieToSpanner, OssieTranslateOptions} from '../../../src/libts/semantic/ossie_translate';
+import {columnReferences} from '../../../src/libts/semantic/sql_expr_utils';
 import {loadSqlEngine} from '../../../src/libts/semantic/sql_parser';
-import {bigQueryTranslation, transpileModel} from '../../../src/libts/semantic/transpile';
+import {bigQueryTranslation, spannerTranslation, transpileModel} from '../../../src/libts/semantic/transpile';
 
 // The reminder of each form whose value can differ from the source's.
 const REMINDER = {
@@ -408,6 +409,301 @@ describe('ossieToBigQuery (0.3.0 semantics)', () => {
   });
 });
 
+describe('ossieToSpanner (0.3.0 semantics)', () => {
+  const spReminder = (k: string): string => {
+    const own: Record<string, string> = {
+      SPANNER_DATE_TRUNC: "DATE_TRUNC by DAY or a longer part of a value whose type kcmd cannot see: Spanner's DATE_TRUNC takes only a DATE, so the SPANNER entry assumes the value is one; if it is a TIMESTAMP, write TIMESTAMP_TRUNC(value, part, 'UTC') in the SPANNER entry instead.",
+      SPANNER_DATEADD_DAYS: "DATEADD by DAY or WEEK of a value whose type kcmd cannot see: Spanner's DATE_ADD takes only a DATE, so the SPANNER entry assumes the value is one; if it is a TIMESTAMP, write TIMESTAMP_ADD(value, INTERVAL n DAY) in the SPANNER entry instead, with a week as 7 days.",
+      SPANNER_DATEADD_MONTHS: "DATEADD by MONTH, QUARTER or YEAR of a value whose type kcmd cannot see: Spanner's DATE_ADD takes only a DATE, so the SPANNER entry assumes the value is one; if it is a TIMESTAMP, Spanner's TIMESTAMP_ADD takes no part longer than DAY, so write the SPANNER entry yourself, for example DATE_ADD(DATE(value, 'UTC'), INTERVAL n MONTH) where a date is enough.",
+      SPANNER_EXTRACT: "EXTRACT by DAY or a longer part of a value whose type kcmd cannot see: the SPANNER entry reads the value as a DATE; if it is a TIMESTAMP, write EXTRACT(part FROM value AT TIME ZONE 'UTC') in the SPANNER entry instead, since Spanner otherwise reads a TIMESTAMP in the database's default time zone.",
+      SPANNER_CAST_DATE: "CAST to DATE of a value whose type kcmd cannot see: if the value is a TIMESTAMP, Spanner's CAST reads it in the database's default time zone; write DATE(value, 'UTC') in the SPANNER entry instead.",
+      SPANNER_CAST_TIMESTAMP: "CAST to TIMESTAMP of a value whose type kcmd cannot see: if the value is a DATE, or a text without a time zone, Spanner's CAST reads it in the database's default time zone; write TIMESTAMP(value, 'UTC') in the SPANNER entry instead.",
+      SPANNER_TO_CHAR: "TO_CHAR of a value whose type kcmd cannot see: the SPANNER entry casts the value to TIMESTAMP and formats it in the database's default time zone; if it is a DATE, write FORMAT_DATE(format, value), or if it is a TIMESTAMP, write FORMAT_TIMESTAMP(format, value, 'UTC') in the SPANNER entry instead.",
+      SPANNER_COMPARE_DATE: "Comparison of a value whose type kcmd cannot see with a DATE: the SPANNER entry reads the value as a DATE, as TIMESTAMP(value, 'UTC'); if it is a TIMESTAMP, or a text that names its time zone, write CAST(value AS TIMESTAMP) in the SPANNER entry instead.",
+    };
+    return own[k] ?? REMINDER[k as keyof typeof REMINDER].replaceAll('BigQuery', 'Spanner').replaceAll('BIGQUERY', 'SPANNER');
+  };
+
+  const spAggMetrics: Record<string, {entity: string; metric: string; sql: string; fields: string[]}> = {
+    'orders.left_m': {entity: 'orders', metric: 'left_m', sql: 'MIN(LEFT(code, 3))', fields: ['code']},
+    'orders.trunc_m': {entity: 'orders', metric: 'trunc_m', sql: "MAX(DATE_TRUNC('month', d))", fields: ['d']},
+    'orders.med': {entity: 'orders', metric: 'med', sql: 'MEDIAN(amount)', fields: ['amount']},
+  };
+  const spAggOpts: OssieTranslateOptions = {
+    expandAgg: (e, m) => Object.values(spAggMetrics).find(x =>
+      x.entity.toLowerCase() === e.name.toLowerCase() && x.metric.toLowerCase() === m.name.toLowerCase()),
+  };
+
+  type SpRow = [string, OssieTranslateOptions, string, ...string[]];
+  const SPANNER_ROWS: SpRow[] = [
+    // Arithmetic, math, strings, conditionals, core & sample stats aggregates.
+    ['ROUND(amount, 2) + x / y + x % 2 + LOG(2, x) + PI()', {}, 'ROUND(amount, 2) + x / y + MOD(x, 2) + LOG(x, 2) + ACOS(-1)'],
+    ['LEFT(s, 3) || RIGHT(s, 2)', {}, 'SUBSTRING(s, 1, 3) || REVERSE(SUBSTRING(REVERSE(s), 1, 2))'],
+    ['SPLIT_PART(s, \'-\', 2) || SUBSTRING(s, 0, 2) || REGEXP_EXTRACT(s, \'(a)\')', {},
+     'SPLIT(s, \'-\')[SAFE_ORDINAL(2)] || SUBSTRING(s, 0, 2) || REGEXP_EXTRACT(s, \'(a)\')',
+     'SPLIT_PART', 'SUBSTRING', 'REGEXP_EXTRACT'],
+    ['IFF(b, NVL(x, 0), NVL2(y, ZEROIFNULL(x), NULLIFZERO(y)))', {},
+     'IF(b, IFNULL(x, 0), IF(y IS NULL, NULLIF(y, 0), IFNULL(x, 0)))'],
+    ['STDDEV(x) + STDDEV_SAMP(x) + VARIANCE(x) + VAR_SAMP(x) + APPROX_COUNT_DISTINCT(x) + SUM(x) FILTER (WHERE b)', {},
+     'STDDEV(x) + STDDEV_SAMP(x) + VARIANCE(x) + VAR_SAMP(x) + APPROX_COUNT_DISTINCT(x) + SUM(IF(b, x, NULL))'],
+
+    // Current date/time, zoneless TIMESTAMP literal, and reachable timezone string forms.
+    ['CURRENT_DATE', {}, "CURRENT_DATE('UTC')"],
+    ['CURRENT_TIMESTAMP', {}, 'CURRENT_TIMESTAMP()'],
+    ["TIMESTAMP '2024-01-15 10:30:00'", {}, "TIMESTAMP('2024-01-15 10:30:00', 'UTC')"],
+    ["CAST('2024-01-15 10:30:00' AS TIMESTAMP)", {}, "TIMESTAMP('2024-01-15 10:30:00', 'UTC')"],
+    ["CAST('2024-01-15' AS TIMESTAMP)", {}, "TIMESTAMP('2024-01-15', 'UTC')"],
+    ["CAST('2024-01-15 10:30:00Z' AS TIMESTAMP)", {}, "CAST('2024-01-15 10:30:00Z' AS TIMESTAMP)"],
+    ["CAST('2024-01-15 10:30:00+05:30' AS TIMESTAMP)", {}, "CAST('2024-01-15 10:30:00+05:30' AS TIMESTAMP)"],
+    ["CAST('2024-01-15 10:30:00+5:0' AS TIMESTAMP)", {}, "CAST('2024-01-15 10:30:00+5:0' AS TIMESTAMP)"],
+    ["TRY_CAST('2024-01-15 10:30:00-8:5' AS TIMESTAMP)", {}, "SAFE_CAST('2024-01-15 10:30:00-8:5' AS TIMESTAMP)"],
+    ["TRY_CAST('2024-01-15 10:30:00+5:0' AS DATE)", {}, "DATE(SAFE_CAST('2024-01-15 10:30:00+5:0' AS TIMESTAMP), 'UTC')"],
+    ["EXTRACT(HOUR FROM '2024-01-15 10:30:00+5:0')", {}, "EXTRACT(HOUR FROM CAST('2024-01-15 10:30:00+5:0' AS TIMESTAMP) AT TIME ZONE 'UTC')"],
+    ["CAST('2024-01-15 10:30:00 UTC' AS TIMESTAMP)", {}, "CAST('2024-01-15 10:30:00 UTC' AS TIMESTAMP)"],
+    ["CAST('2024-01-15 10:30:00 America/New_York' AS TIMESTAMP)", {}, "CAST('2024-01-15 10:30:00 America/New_York' AS TIMESTAMP)"],
+    ["CAST('2024-01-15 +05:30' AS TIMESTAMP)", {}, "CAST('2024-01-15 +05:30' AS TIMESTAMP)"],
+    ["CAST('2024-01-15 +5:0' AS TIMESTAMP)", {}, "CAST('2024-01-15 +5:0' AS TIMESTAMP)"],
+    ["CAST('2024-01-15T+05:30' AS TIMESTAMP)", {}, "CAST('2024-01-15T+05:30' AS TIMESTAMP)"],
+
+    // EXTRACT, DATE_PART, YEAR..SECOND, DAYOFWEEK.
+    ['EXTRACT(DAYOFWEEK FROM d) * 2', {}, '(MOD(EXTRACT(DAYOFWEEK FROM d) + 5, 7) + 1) * 2', 'SPANNER_EXTRACT'],
+    ["DATE_PART('dayofweek', CURRENT_DATE)", {}, "MOD(EXTRACT(DAYOFWEEK FROM CURRENT_DATE('UTC')) + 5, 7) + 1"],
+    ['EXTRACT(DAYOFWEEK FROM CURRENT_TIMESTAMP)', {}, "MOD(EXTRACT(DAYOFWEEK FROM CURRENT_TIMESTAMP() AT TIME ZONE 'UTC') + 5, 7) + 1"],
+    ['YEAR(d) + YEAR(CURRENT_DATE) + YEAR(CURRENT_TIMESTAMP)', {},
+     "EXTRACT(YEAR FROM d) + EXTRACT(YEAR FROM CURRENT_DATE('UTC')) + EXTRACT(YEAR FROM CURRENT_TIMESTAMP() AT TIME ZONE 'UTC')",
+     'SPANNER_EXTRACT'],
+    ['HOUR(ts) + SECOND(ts)', {}, "EXTRACT(HOUR FROM ts AT TIME ZONE 'UTC') + EXTRACT(SECOND FROM ts AT TIME ZONE 'UTC')"],
+    ["EXTRACT(SECOND FROM ts) + DATE_PART('second', ts)", {},
+     "EXTRACT(SECOND FROM ts AT TIME ZONE 'UTC') + EXTRACT(SECOND FROM ts AT TIME ZONE 'UTC')", 'EXTRACT_SECOND'],
+
+    // DATE_TRUNC (calendar and sub-day parts + visibleType propagation through MIN/MAX and DATEADD).
+    ["DATE_TRUNC('month', d)", {}, 'DATE_TRUNC(d, MONTH)', 'SPANNER_DATE_TRUNC'],
+    ["DATE_TRUNC('week', CURRENT_DATE)", {}, "DATE_TRUNC(CURRENT_DATE('UTC'), ISOWEEK)"],
+    ["DATE_TRUNC('quarter', CURRENT_TIMESTAMP)", {}, "TIMESTAMP_TRUNC(CURRENT_TIMESTAMP(), QUARTER, 'UTC')"],
+    ["DATE_TRUNC('hour', ts)", {}, "TIMESTAMP_TRUNC(ts, HOUR, 'UTC')"],
+    ["DATE_TRUNC('second', ts)", {}, "TIMESTAMP_TRUNC(ts, SECOND, 'UTC')"],
+    ["DATE_TRUNC('month', MAX(CURRENT_TIMESTAMP))", {}, "TIMESTAMP_TRUNC(MAX(CURRENT_TIMESTAMP()), MONTH, 'UTC')"],
+    ["DATE_TRUNC('month', DATEADD(hour, 1, ts))", {}, "TIMESTAMP_TRUNC(TIMESTAMP_ADD(ts, INTERVAL 1 HOUR), MONTH, 'UTC')"],
+    ["DATE_TRUNC('hour', MIN(CURRENT_DATE))", {},
+     "kcmd does not translate DATE_TRUNC with part 'hour' of a DATE, since Spanner takes no part shorter than DAY there"],
+
+    // DATEADD (DATE vs TIMESTAMP, reminders, refusals).
+    ['DATEADD(day, 7, d)', {}, 'DATE_ADD(d, INTERVAL 7 DAY)', 'SPANNER_DATEADD_DAYS'],
+    ['DATEADD(week, 1, d)', {}, 'DATE_ADD(d, INTERVAL 1 WEEK)', 'SPANNER_DATEADD_DAYS'],
+    ['DATEADD(month, -1, d)', {}, 'DATE_ADD(d, INTERVAL -1 MONTH)', 'SPANNER_DATEADD_MONTHS'],
+    ['DATEADD(day, 1, CURRENT_DATE)', {}, "DATE_ADD(CURRENT_DATE('UTC'), INTERVAL 1 DAY)"],
+    ['DATEADD(day, 1, CURRENT_TIMESTAMP)', {}, 'TIMESTAMP_ADD(CURRENT_TIMESTAMP(), INTERVAL 1 DAY)'],
+    ['DATEADD(minute, 15, ts)', {}, 'TIMESTAMP_ADD(ts, INTERVAL 15 MINUTE)'],
+    ['DATEADD(month, 1, CURRENT_TIMESTAMP)', {},
+     "kcmd does not translate DATEADD with part 'month' of a TIMESTAMP, since Spanner takes no part longer than DAY there"],
+    ['DATEADD(week, 1, CURRENT_TIMESTAMP)', {},
+     "kcmd does not translate DATEADD with part 'week' of a TIMESTAMP, since Spanner takes no part longer than DAY there"],
+    ['DATEADD(hour, 1, CURRENT_DATE)', {},
+     "kcmd does not translate DATEADD with part 'hour' of a DATE, since Spanner takes no part shorter than DAY there"],
+
+    // DATEDIFF: calendar DATE_DIFF in UTC, sub-day TIMESTAMP_DIFF in UTC, bare unseen operand beside DATE, millisecond refusal.
+    ['DATEDIFF(year, d, CURRENT_DATE)', {}, "DATE_DIFF(CURRENT_DATE('UTC'), CAST(d AS DATE), YEAR)", 'SPANNER_CAST_DATE'],
+    ['DATEDIFF(week, CURRENT_TIMESTAMP, DATE \'2024-01-01\')', {}, "DATE_DIFF(DATE '2024-01-01', DATE(CURRENT_TIMESTAMP(), 'UTC'), ISOWEEK)"],
+    ["DATEDIFF(day, '2024-01-01', '2024-01-02')", {}, "DATE_DIFF(CAST('2024-01-02' AS DATE), CAST('2024-01-01' AS DATE), DAY)"],
+    ["DATEDIFF(day, '2024-01-01 23:59:59', '2024-01-02 00:00:01Z')", {},
+     "DATE_DIFF(DATE(CAST('2024-01-02 00:00:01Z' AS TIMESTAMP), 'UTC'), DATE(TIMESTAMP('2024-01-01 23:59:59', 'UTC'), 'UTC'), DAY)"],
+    ['DATEDIFF(hour, s, e)', {}, "TIMESTAMP_DIFF(TIMESTAMP_TRUNC(e, HOUR, 'UTC'), TIMESTAMP_TRUNC(s, HOUR, 'UTC'), HOUR)"],
+    ["DATEDIFF(hour, DATE '2024-01-01', ts)", {},
+     "TIMESTAMP_DIFF(TIMESTAMP_TRUNC(ts, HOUR, 'UTC'), TIMESTAMP_TRUNC(TIMESTAMP(DATE '2024-01-01', 'UTC'), HOUR, 'UTC'), HOUR)"],
+    ["DATEDIFF(minute, '2024-01-01 10:00:00', CURRENT_TIMESTAMP)", {},
+     "TIMESTAMP_DIFF(TIMESTAMP_TRUNC(CURRENT_TIMESTAMP(), MINUTE, 'UTC'), TIMESTAMP_TRUNC(TIMESTAMP('2024-01-01 10:00:00', 'UTC'), MINUTE, 'UTC'), MINUTE)"],
+    ['DATEDIFF(second, DATE \'2024-01-01\', CURRENT_DATE)', {},
+     "kcmd does not translate DATEDIFF with part 'second' of a DATE, since Spanner takes no part shorter than DAY there"],
+    ['DATEDIFF(millisecond, s, e)', {}, "kcmd does not translate DATEDIFF with part 'millisecond'"],
+
+    // CAST / TRY_CAST, TO_DATE, TO_TIMESTAMP, TO_CHAR.
+    ['CAST(amount AS DECIMAL) + TRY_CAST(s AS NUMERIC)', {}, 'CAST(amount AS NUMERIC) + SAFE_CAST(s AS NUMERIC)'],
+    ['CAST(x AS VARCHAR(4))', {}, 'SUBSTRING(CAST(x AS STRING), 1, 4)', 'VARCHAR'],
+    ['CAST(CURRENT_TIMESTAMP AS STRING)', {}, "STRING(CURRENT_TIMESTAMP(), 'UTC')"],
+    ['CAST(CURRENT_TIMESTAMP AS VARCHAR(10))', {}, "SUBSTRING(STRING(CURRENT_TIMESTAMP(), 'UTC'), 1, 10)", 'VARCHAR'],
+    ['TRY_CAST(CURRENT_TIMESTAMP AS STRING)', {}, "SAFE.STRING(CURRENT_TIMESTAMP(), 'UTC')"],
+    ['TRY_CAST(CURRENT_TIMESTAMP AS VARCHAR(10))', {}, "SUBSTRING(SAFE.STRING(CURRENT_TIMESTAMP(), 'UTC'), 1, 10)", 'VARCHAR'],
+    ["CAST(DATE_TRUNC('hour', ts) AS STRING)", {}, "STRING(TIMESTAMP_TRUNC(ts, HOUR, 'UTC'), 'UTC')"],
+    ['CAST(CURRENT_TIMESTAMP AS DATE)', {}, "DATE(CURRENT_TIMESTAMP(), 'UTC')"],
+    ['TRY_CAST(CURRENT_TIMESTAMP AS DATE)', {}, "SAFE.DATE(CURRENT_TIMESTAMP(), 'UTC')"],
+    ['CAST(d AS DATE)', {}, 'CAST(d AS DATE)', 'SPANNER_CAST_DATE'],
+    ['CAST(CURRENT_DATE AS TIMESTAMP)', {}, "TIMESTAMP(CURRENT_DATE('UTC'), 'UTC')"],
+    ['TRY_CAST(CURRENT_DATE AS TIMESTAMP)', {}, "SAFE.TIMESTAMP(CURRENT_DATE('UTC'), 'UTC')"],
+    ["CAST('2024-01-15 10:30:00' AS TIMESTAMP) = CAST('2024-01-15 10:30:00Z' AS TIMESTAMP)", {},
+     "TIMESTAMP('2024-01-15 10:30:00', 'UTC') = CAST('2024-01-15 10:30:00Z' AS TIMESTAMP)"],
+    ['CAST(CAST(s AS STRING) AS TIMESTAMP)', {}, "COALESCE(SAFE.TIMESTAMP(CAST(s AS STRING), 'UTC'), CAST(CAST(s AS STRING) AS TIMESTAMP))"],
+    ['TRY_CAST(CAST(s AS STRING) AS TIMESTAMP)', {}, "COALESCE(SAFE.TIMESTAMP(CAST(s AS STRING), 'UTC'), SAFE_CAST(CAST(s AS STRING) AS TIMESTAMP))"],
+    ['CAST(x AS TIMESTAMP)', {}, 'CAST(x AS TIMESTAMP)', 'SPANNER_CAST_TIMESTAMP'],
+    ['TO_DATE(CURRENT_TIMESTAMP)', {}, "DATE(CURRENT_TIMESTAMP(), 'UTC')"],
+    ["TO_DATE(s, 'YYYY-MM-DD')", {}, "PARSE_DATE('%Y-%m-%d', s)"],
+    ["TO_DATE(s, 'YYYY-MM-DD HH24:MI:SS')", {}, "DATE(PARSE_TIMESTAMP('%Y-%m-%d %H:%M:%S', s, 'UTC'), 'UTC')"],
+    ['TO_TIMESTAMP(s)', {}, "COALESCE(SAFE.TIMESTAMP(s, 'UTC'), CAST(s AS TIMESTAMP))"],
+    ['TO_TIMESTAMP(CURRENT_TIMESTAMP)', {}, 'CURRENT_TIMESTAMP()'],
+    ['TO_TIMESTAMP(CURRENT_DATE)', {}, "TIMESTAMP(CURRENT_DATE('UTC'), 'UTC')"],
+    ['TO_TIMESTAMP(NULL)', {}, 'CAST(NULL AS TIMESTAMP)'],
+    ["TO_TIMESTAMP(s, 'YYYY-MM-DD HH24:MI:SS')", {}, "PARSE_TIMESTAMP('%Y-%m-%d %H:%M:%S', s, 'UTC')"],
+    ["TO_CHAR(CURRENT_DATE, 'YYYY-MM-DD')", {}, "FORMAT_DATE('%Y-%m-%d', CURRENT_DATE('UTC'))"],
+    ["TO_CHAR(CURRENT_DATE, 'YYYY-MM-DD HH24:MI')", {}, "FORMAT_TIMESTAMP('%Y-%m-%d %H:%M', TIMESTAMP(CURRENT_DATE('UTC'), 'UTC'), 'UTC')"],
+    ["TO_CHAR(CURRENT_TIMESTAMP, 'YYYY-MM-DD')", {}, "FORMAT_TIMESTAMP('%Y-%m-%d', CURRENT_TIMESTAMP(), 'UTC')"],
+    ["TO_CHAR('2024-01-15 10:30:00', 'YYYY-MM-DD')", {}, "FORMAT_TIMESTAMP('%Y-%m-%d', TIMESTAMP('2024-01-15 10:30:00', 'UTC'), 'UTC')"],
+    ["TO_CHAR(d, 'YYYY-MM-DD')", {}, "FORMAT_TIMESTAMP('%Y-%m-%d', CAST(d AS TIMESTAMP))", 'SPANNER_TO_CHAR'],
+
+    // Mixed DATE / TIMESTAMP comparisons & COALESCE.
+    ["d >= DATE '2024-01-01'", {}, "TIMESTAMP(d, 'UTC') >= TIMESTAMP(DATE '2024-01-01', 'UTC')", 'SPANNER_COMPARE_DATE'],
+    ['d = CURRENT_TIMESTAMP', {}, 'CAST(d AS TIMESTAMP) = CURRENT_TIMESTAMP()', 'SPANNER_CAST_TIMESTAMP'],
+    ["DATE '2024-01-01' < CURRENT_TIMESTAMP", {}, "TIMESTAMP(DATE '2024-01-01', 'UTC') < CURRENT_TIMESTAMP()"],
+    ['COALESCE(d, CURRENT_TIMESTAMP)', {}, 'COALESCE(CAST(d AS TIMESTAMP), CURRENT_TIMESTAMP())', 'SPANNER_CAST_TIMESTAMP'],
+    ["DATE '2024-01-01' = NULL", {}, "DATE '2024-01-01' = CAST(NULL AS DATE)"],
+
+    // Visible DATE propagation through DATE_TRUNC, DATEADD, CASE, IF, COALESCE, and NULLIF.
+    ["DATE_TRUNC('month', d) < CURRENT_TIMESTAMP", {}, "TIMESTAMP(DATE_TRUNC(d, MONTH), 'UTC') < CURRENT_TIMESTAMP()", 'SPANNER_DATE_TRUNC'],
+    ['DATEADD(day, 7, d) < CURRENT_TIMESTAMP', {}, "TIMESTAMP(DATE_ADD(d, INTERVAL 7 DAY), 'UTC') < CURRENT_TIMESTAMP()", 'SPANNER_DATEADD_DAYS'],
+    ["DATE_TRUNC('hour', DATE_TRUNC('month', d))", {},
+     "kcmd does not translate DATE_TRUNC with part 'hour' of a DATE, since Spanner takes no part shorter than DAY there"],
+    ['DATEADD(hour, 1, DATEADD(day, 7, d))', {},
+     "kcmd does not translate DATEADD with part 'hour' of a DATE, since Spanner takes no part shorter than DAY there"],
+    ["DATE_TRUNC('month', d) = NULL", {}, 'DATE_TRUNC(d, MONTH) = CAST(NULL AS DATE)', 'SPANNER_DATE_TRUNC'],
+    ["DATEDIFF(month, DATE_TRUNC('month', d), DATE_TRUNC('month', d))", {},
+     'DATE_DIFF(DATE_TRUNC(d, MONTH), DATE_TRUNC(d, MONTH), MONTH)', 'SPANNER_DATE_TRUNC'],
+    ["IF(b, CURRENT_DATE, DATE '2024-01-01') < CURRENT_TIMESTAMP", {},
+     "TIMESTAMP(IF(b, CURRENT_DATE('UTC'), DATE '2024-01-01'), 'UTC') < CURRENT_TIMESTAMP()"],
+    ['CASE WHEN b THEN CURRENT_DATE ELSE NULL END < CURRENT_TIMESTAMP', {},
+     "TIMESTAMP(CASE WHEN b THEN CURRENT_DATE('UTC') ELSE NULL END, 'UTC') < CURRENT_TIMESTAMP()"],
+    ['COALESCE(NULL, CURRENT_DATE) < CURRENT_TIMESTAMP', {},
+     "TIMESTAMP(COALESCE(NULL, CURRENT_DATE('UTC')), 'UTC') < CURRENT_TIMESTAMP()"],
+    ['NULLIF(CURRENT_DATE, d) < CURRENT_TIMESTAMP', {},
+     "TIMESTAMP(NULLIF(CURRENT_DATE('UTC'), d), 'UTC') < CURRENT_TIMESTAMP()"],
+    ["DATE_TRUNC('hour', CASE WHEN b THEN CURRENT_DATE END)", {},
+     "kcmd does not translate DATE_TRUNC with part 'hour' of a DATE, since Spanner takes no part shorter than DAY there"],
+    ["DATE_TRUNC('hour', COALESCE(NULL, CURRENT_DATE))", {},
+     "kcmd does not translate DATE_TRUNC with part 'hour' of a DATE, since Spanner takes no part shorter than DAY there"],
+    ["DATE_TRUNC('hour', NULLIF(CURRENT_DATE, d))", {},
+     "kcmd does not translate DATE_TRUNC with part 'hour' of a DATE, since Spanner takes no part shorter than DAY there"],
+
+    // String operands in DATE_TRUNC, DATEADD, EXTRACT, and HOUR.
+    ["DATE_TRUNC('month', '2024-01-15')", {}, "DATE_TRUNC(CAST('2024-01-15' AS DATE), MONTH)"],
+    ["DATE_TRUNC('month', '2024-01-15 10:30:00')", {}, "TIMESTAMP_TRUNC(TIMESTAMP('2024-01-15 10:30:00', 'UTC'), MONTH, 'UTC')"],
+    ["DATE_TRUNC('month', '2024-01-15 10:30:00Z')", {}, "TIMESTAMP_TRUNC(CAST('2024-01-15 10:30:00Z' AS TIMESTAMP), MONTH, 'UTC')"],
+    ["DATE_TRUNC('month', CAST(s AS STRING))", {},
+     "TIMESTAMP_TRUNC(COALESCE(SAFE.TIMESTAMP(CAST(s AS STRING), 'UTC'), CAST(CAST(s AS STRING) AS TIMESTAMP)), MONTH, 'UTC')"],
+    ["DATE_TRUNC('hour', '2024-01-15')", {}, "TIMESTAMP_TRUNC(TIMESTAMP('2024-01-15', 'UTC'), HOUR, 'UTC')"],
+    ["DATEADD(day, 1, '2024-01-15')", {}, "DATE_ADD(CAST('2024-01-15' AS DATE), INTERVAL 1 DAY)"],
+    ["DATEADD(day, 1, '2024-01-15 10:30:00')", {}, "TIMESTAMP_ADD(TIMESTAMP('2024-01-15 10:30:00', 'UTC'), INTERVAL 1 DAY)"],
+    ["DATEADD(day, 1, '2024-01-15 10:30:00Z')", {}, "TIMESTAMP_ADD(CAST('2024-01-15 10:30:00Z' AS TIMESTAMP), INTERVAL 1 DAY)"],
+    ['DATEADD(day, 1, CAST(s AS STRING))', {}, 'DATE_ADD(CAST(CAST(s AS STRING) AS DATE), INTERVAL 1 DAY)'],
+    ['DATEADD(hour, 1, CAST(s AS STRING))', {},
+     "TIMESTAMP_ADD(COALESCE(SAFE.TIMESTAMP(CAST(s AS STRING), 'UTC'), CAST(CAST(s AS STRING) AS TIMESTAMP)), INTERVAL 1 HOUR)"],
+    ["DATEADD(month, 1, '2024-01-15 10:30:00')", {},
+     "kcmd does not translate DATEADD with part 'month' of a TIMESTAMP, since Spanner takes no part longer than DAY there"],
+    ["EXTRACT(YEAR FROM '2024-01-15')", {}, "EXTRACT(YEAR FROM CAST('2024-01-15' AS DATE))"],
+    ["EXTRACT(YEAR FROM '2024-01-15 10:30:00')", {}, "EXTRACT(YEAR FROM TIMESTAMP('2024-01-15 10:30:00', 'UTC') AT TIME ZONE 'UTC')"],
+    ["EXTRACT(YEAR FROM '2024-01-15 10:30:00Z')", {}, "EXTRACT(YEAR FROM CAST('2024-01-15 10:30:00Z' AS TIMESTAMP) AT TIME ZONE 'UTC')"],
+    ['EXTRACT(YEAR FROM CAST(s AS STRING))', {},
+     "EXTRACT(YEAR FROM COALESCE(SAFE.TIMESTAMP(CAST(s AS STRING), 'UTC'), CAST(CAST(s AS STRING) AS TIMESTAMP)) AT TIME ZONE 'UTC')"],
+    ["HOUR('2024-01-15 10:30:00')", {}, "EXTRACT(HOUR FROM TIMESTAMP('2024-01-15 10:30:00', 'UTC') AT TIME ZONE 'UTC')"],
+    ['HOUR(CAST(s AS STRING))', {},
+     "EXTRACT(HOUR FROM COALESCE(SAFE.TIMESTAMP(CAST(s AS STRING), 'UTC'), CAST(CAST(s AS STRING) AS TIMESTAMP)) AT TIME ZONE 'UTC')"],
+    // String-returning expressions and nested refused DATEADD diagnostic.
+    ['CAST(TRIM(s) AS TIMESTAMP)', {}, "COALESCE(SAFE.TIMESTAMP(TRIM(s), 'UTC'), CAST(TRIM(s) AS TIMESTAMP))"],
+    ["CAST('2024-01-15' || ' 10:30:00' AS TIMESTAMP)", {},
+     "COALESCE(SAFE.TIMESTAMP('2024-01-15' || ' 10:30:00', 'UTC'), CAST('2024-01-15' || ' 10:30:00' AS TIMESTAMP))"],
+    ["CAST(CONCAT('2024-01-15', ' 10:30:00') AS TIMESTAMP)", {},
+     "COALESCE(SAFE.TIMESTAMP(CONCAT('2024-01-15', ' 10:30:00'), 'UTC'), CAST(CONCAT('2024-01-15', ' 10:30:00') AS TIMESTAMP))"],
+    ["CAST(TO_CHAR(CURRENT_DATE, 'YYYY-MM-DD') AS TIMESTAMP)", {},
+     "COALESCE(SAFE.TIMESTAMP(FORMAT_DATE('%Y-%m-%d', CURRENT_DATE('UTC')), 'UTC'), CAST(FORMAT_DATE('%Y-%m-%d', CURRENT_DATE('UTC')) AS TIMESTAMP))"],
+    ["CAST(CASE WHEN b THEN '2024-01-15' ELSE '2024-01-16' END AS TIMESTAMP)", {},
+     "COALESCE(SAFE.TIMESTAMP(CASE WHEN b THEN '2024-01-15' ELSE '2024-01-16' END, 'UTC'), CAST(CASE WHEN b THEN '2024-01-15' ELSE '2024-01-16' END AS TIMESTAMP))"],
+    ["DATE_TRUNC('month', TRIM(s))", {},
+     "TIMESTAMP_TRUNC(COALESCE(SAFE.TIMESTAMP(TRIM(s), 'UTC'), CAST(TRIM(s) AS TIMESTAMP)), MONTH, 'UTC')"],
+    ["EXTRACT(YEAR FROM CONCAT('2024', '-01-15'))", {},
+     "EXTRACT(YEAR FROM COALESCE(SAFE.TIMESTAMP(CONCAT('2024', '-01-15'), 'UTC'), CAST(CONCAT('2024', '-01-15') AS TIMESTAMP)) AT TIME ZONE 'UTC')"],
+    ['DATEADD(day, 1, LEFT(s, 10))', {}, 'DATE_ADD(CAST(SUBSTRING(s, 1, 10) AS DATE), INTERVAL 1 DAY)'],
+    ['DATEDIFF(hour, TRIM(a), TRIM(b))', {},
+     "TIMESTAMP_DIFF(TIMESTAMP_TRUNC(COALESCE(SAFE.TIMESTAMP(TRIM(b), 'UTC'), CAST(TRIM(b) AS TIMESTAMP)), HOUR, 'UTC'), TIMESTAMP_TRUNC(COALESCE(SAFE.TIMESTAMP(TRIM(a), 'UTC'), CAST(TRIM(a) AS TIMESTAMP)), HOUR, 'UTC'), HOUR)"],
+    ['EXTRACT(HOUR FROM DATEADD(month, 1, CURRENT_TIMESTAMP))', {},
+     "kcmd does not translate DATEADD with part 'month' of a TIMESTAMP, since Spanner takes no part longer than DAY there"],
+
+    // AGG(E.m) and source.<col> on Spanner.
+    ['AGG(orders.left_m)', spAggOpts, '(MIN(SUBSTRING(orders.code, 1, 3)))'],
+    ['AGG(orders.trunc_m)', spAggOpts, '(MAX(DATE_TRUNC(orders.d, MONTH)))', 'SPANNER_DATE_TRUNC'],
+    ['AGG(orders.med)', spAggOpts, 'kcmd does not translate AGG(orders.med) (MEDIAN, which Spanner GoogleSQL does not have)'],
+    ['SUM(source.amount)', {sourceScope: {hasSourceField: false, shadowedField: () => undefined}}, 'SUM(amount)'],
+
+    // Spanner refusals: stats, percentiles, windows, OVER, types, parameterized NUMERIC.
+    ['STDDEV_POP(x)', {}, 'kcmd does not translate STDDEV_POP, which Spanner GoogleSQL does not have'],
+    ['VAR_POP(x)', {}, 'kcmd does not translate VAR_POP, which Spanner GoogleSQL does not have'],
+    ['MEDIAN(x)', {}, 'kcmd does not translate MEDIAN, which Spanner GoogleSQL does not have'],
+    ['PERCENTILE_CONT(0.5) WITHIN GROUP (ORDER BY x)', {}, 'kcmd does not translate PERCENTILE_CONT, which Spanner GoogleSQL does not have'],
+    ['PERCENTILE_DISC(0.5) WITHIN GROUP (ORDER BY x)', {}, 'kcmd does not translate PERCENTILE_DISC, which Spanner GoogleSQL does not have'],
+    ['APPROX_PERCENTILE(x, 0.5)', {}, 'kcmd does not translate APPROX_PERCENTILE, which Spanner GoogleSQL does not have'],
+    ['ROW_NUMBER() OVER (ORDER BY x)', {}, 'kcmd does not translate ROW_NUMBER, which Spanner GoogleSQL does not have'],
+    ['RANK() OVER (ORDER BY x)', {}, 'kcmd does not translate RANK, which Spanner GoogleSQL does not have'],
+    ['DENSE_RANK() OVER (ORDER BY x)', {}, 'kcmd does not translate DENSE_RANK, which Spanner GoogleSQL does not have'],
+    ['PERCENT_RANK() OVER (ORDER BY x)', {}, 'kcmd does not translate PERCENT_RANK, which Spanner GoogleSQL does not have'],
+    ['CUME_DIST() OVER (ORDER BY x)', {}, 'kcmd does not translate CUME_DIST, which Spanner GoogleSQL does not have'],
+    ['NTILE(4) OVER (ORDER BY x)', {}, 'kcmd does not translate NTILE, which Spanner GoogleSQL does not have'],
+    ['LAG(x) OVER (ORDER BY x)', {}, 'kcmd does not translate LAG, which Spanner GoogleSQL does not have'],
+    ['LEAD(x) OVER (ORDER BY x)', {}, 'kcmd does not translate LEAD, which Spanner GoogleSQL does not have'],
+    ['FIRST_VALUE(x) OVER (ORDER BY x)', {}, 'kcmd does not translate FIRST_VALUE, which Spanner GoogleSQL does not have'],
+    ['LAST_VALUE(x) OVER (ORDER BY x)', {}, 'kcmd does not translate LAST_VALUE, which Spanner GoogleSQL does not have'],
+    ['NTH_VALUE(x, 2) OVER (ORDER BY x)', {}, 'kcmd does not translate NTH_VALUE, which Spanner GoogleSQL does not have'],
+    ['SUM(x) OVER (PARTITION BY region)', {}, 'kcmd does not translate SUM with OVER, which Spanner GoogleSQL does not have'],
+    ["TIME '10:30:00'", {}, 'kcmd does not translate a TIME literal, since Spanner GoogleSQL has no TIME type'],
+    ["TIMESTAMP_NTZ '2024-01-15 10:30:00'", {},
+     'kcmd does not translate a TIMESTAMP_NTZ literal, since Spanner GoogleSQL has no timestamp type without a time zone'],
+    ['CURRENT_TIME', {}, 'kcmd does not translate CURRENT_TIME, which Spanner GoogleSQL does not have'],
+    ['CAST(s AS TIME)', {}, 'kcmd does not translate CAST to TIME, since Spanner GoogleSQL has no TIME type'],
+    ['TRY_CAST(s AS TIMESTAMP_NTZ)', {},
+     'kcmd does not translate TRY_CAST to TIMESTAMP_NTZ, since Spanner GoogleSQL has no timestamp type without a time zone'],
+    ['CAST(amount AS DECIMAL(10, 2))', {},
+     "kcmd does not translate CAST to DECIMAL(10, 2), since Spanner GoogleSQL's NUMERIC takes no precision or scale"],
+    ['TRY_CAST(s AS NUMERIC(5))', {},
+     "kcmd does not translate TRY_CAST to NUMERIC(5), since Spanner GoogleSQL's NUMERIC takes no precision or scale"],
+  ];
+
+  test.each(SPANNER_ROWS)('Spanner: %s', async (text, opts, expected, ...reminders) => {
+    const res = ossieToSpanner(text, opts);
+    expect(res).toEqual(expected.startsWith('kcmd does not translate') ?
+        {error: expected} : {sql: expected, reminders: reminders.map(spReminder)});
+    if ('sql' in res) {
+      await loadSqlEngine();
+      expect(columnReferences(res.sql, 'SPANNER')).not.toBeUndefined();
+    }
+  });
+
+  test('Spanner handles deeply nested CASE and IF expressions in linear time', () => {
+    const nestCase = (depth: number, leaf: string) => {
+      let expr = leaf;
+      for (let i = 0; i < depth; i++) expr = `CASE WHEN b THEN ${leaf} ELSE ${expr} END`;
+      return expr;
+    };
+    const nestIf = (depth: number, leaf: string) => {
+      let expr = leaf;
+      for (let i = 0; i < depth; i++) expr = `IF(b, ${leaf}, ${expr})`;
+      return expr;
+    };
+    const start = performance.now();
+    const caseStr = ossieToSpanner(`CAST(${nestCase(20, "'2024-01-15'")} AS TIMESTAMP)`);
+    const ifStr = ossieToSpanner(`CAST(${nestIf(22, "'2024-01-15'")} AS TIMESTAMP)`);
+    const deepIf = ossieToSpanner(`CAST(${nestIf(200, "'cat'")} AS TIMESTAMP)`);
+    const caseDate = ossieToSpanner(`${nestCase(20, 'CURRENT_DATE')} < CURRENT_TIMESTAMP`);
+    const ifDate = ossieToSpanner(`${nestIf(22, 'CURRENT_DATE')} < CURRENT_TIMESTAMP`);
+    expect(performance.now() - start).toBeLessThan(200);
+    expect('sql' in caseStr && caseStr.sql.startsWith('COALESCE(SAFE.TIMESTAMP(CASE ') && caseStr.reminders.length === 0).toBe(true);
+    expect('sql' in ifStr && ifStr.sql.startsWith('COALESCE(SAFE.TIMESTAMP(IF(') && ifStr.reminders.length === 0).toBe(true);
+    expect('sql' in deepIf && deepIf.sql.startsWith('COALESCE(SAFE.TIMESTAMP(IF(') && deepIf.reminders.length === 0).toBe(true);
+    expect('sql' in caseDate && caseDate.sql.startsWith('TIMESTAMP(CASE ') && caseDate.reminders.length === 0).toBe(true);
+    expect('sql' in ifDate && ifDate.sql.startsWith('TIMESTAMP(IF(') && ifDate.reminders.length === 0).toBe(true);
+
+    // Nested CAST(... AS TIMESTAMP) over non-literal strings stops at the size cap instead of doubling without bound.
+    let nested = "'2024-01-15'";
+    for (let i = 0; i < 8; i++) nested = `CAST(CONCAT(${nested}, '') AS TIMESTAMP)`;
+    expect(ossieToSpanner(nested)).toEqual({
+      error: 'kcmd does not translate nested TIMESTAMP casts that expand past the translation size limit',
+    });
+  });
+});
+
 // A model with one entity, `orders`, whose field `code` has `dialects`.
 function ordersModel(dialects: Field['dialects']): SemanticModel {
   return {
@@ -435,8 +731,9 @@ describe('the routing of OSSIE_SQL_2026 texts', () => {
     ]);
   });
 
-  test('bigQueryTranslation gives the Ossie translator\'s SQL', async () => {
+  test('bigQueryTranslation and spannerTranslation give the Ossie translator\'s SQL', async () => {
     await loadSqlEngine();
     expect(bigQueryTranslation({dialects}, ['orders'])).toBe(sql);
+    expect(spannerTranslation({sql: 'LEFT(code_raw, 3)'}, ['orders'])).toBe('SUBSTRING(code_raw, 1, 3)');
   });
 });

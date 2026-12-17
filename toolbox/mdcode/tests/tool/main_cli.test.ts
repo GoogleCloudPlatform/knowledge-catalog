@@ -35,10 +35,15 @@ afterAll(() => {
 });
 
 function run(...args: string[]): {code: number; out: string} {
+  return runWithEnv({}, ...args);
+}
+
+function runWithEnv(
+    extraEnv: Record<string, string>, ...args: string[]): {code: number; out: string} {
   const p = Bun.spawnSync({
     cmd: ['bun', MAIN, ...args],
     cwd,
-    env: {...process.env, CLOUDSDK_CONFIG: cwd},
+    env: {...process.env, CLOUDSDK_CONFIG: cwd, ...extraEnv},
     stdout: 'pipe',
     stderr: 'pipe',
   });
@@ -145,6 +150,17 @@ describe('kcmd: --help and --version', () => {
     const {code, out} = run('--help', 'skills-generate');
     expect(code).toBe(0);
     expect(out).not.toContain('Unknown command');
+  });
+
+  test('`--transpile` help text on push and import is gated behind KCMD_OSSIE_0_3', () => {
+    for (const verb of ['push', 'import']) {
+      const off = runWithEnv({KCMD_OSSIE_0_3: '0'}, verb, '--help');
+      const on = runWithEnv({KCMD_OSSIE_0_3: '1'}, verb, '--help');
+      expect(off.code).toBe(0);
+      expect(on.code).toBe(0);
+      expect(off.out).not.toContain('Spanner GoogleSQL');
+      expect(on.out).toContain('Spanner GoogleSQL');
+    }
   });
 });
 

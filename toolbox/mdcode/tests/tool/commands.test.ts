@@ -15,6 +15,7 @@ import {OverviewSidecar, SemanticModelLayout} from '../../src/libts/layouts/sema
 import * as bqLeg from '../../src/libts/semantic/deploy_bigquery';
 import * as kc from '../../src/libts/semantic/deploy_knowledge_catalog';
 import * as spannerLeg from '../../src/libts/semantic/deploy_spanner';
+import * as importModelMod from '../../src/libts/semantic/import_model';
 import {SemanticModel} from '../../src/libts/semantic/ir';
 import {entryIdOf} from '../../src/libts/semantic/kc_ids';
 import * as loaderMod from '../../src/libts/semantic/loader';
@@ -2728,6 +2729,40 @@ describe('a pull', () => {
           `BIGQUERY; give it one${advice}, or add it to 'metrics_exclude'.`);
     }));
   }
+
+  test('0.3.0 pull skips Spanner dialect lookups and withholds Spanner --transpile advice', () => withOssie03('1', async () => {
+    await sqlParser.loadSqlEngine();
+    const spTbl = 'spanner.googleapis.com/projects/test-project/instances/i/databases/db/tables/orders';
+    const spG = 'spanner.googleapis.com/projects/test-project/instances/i/databases/db/graphs/g';
+    const getDb = spyOn(SpannerClient.prototype, 'getDatabase');
+    const importSpy = spyOn(importModelMod, 'importSemanticModelYaml');
+    expect(await pullModel({
+      version: '0.3.0.dev0/google', name: 'commerce', relationships: [], metrics: [],
+      deployments: [{name: 'g', target: spG}],
+      entities: [{
+        name: 'Order', dataSource: spTbl, authoredSource: spTbl, keys: ['id'],
+        fields: [{name: 'id', dialects: [{dialect: 'SPANNER', expression: 'id'}]}, {name: 'code', sql: 'LEFT(c, 3)'}],
+      }],
+    })).toBe(0);
+    expect(getDb).not.toHaveBeenCalled();
+    expect(importSpy).not.toHaveBeenCalled();
+    expect(messages(console.warn)).toBe('');
+
+    // Even when `pull` warns on a push refusal, it skips `getDatabase` and `importSemanticModelYaml` and emits no `--transpile` advice.
+    (console.warn as any).mockClear();
+    expect(await pullModel({
+      version: '0.3.0.dev0/google', name: 'commerce', relationships: [], metrics: [],
+      deployments: [{name: 'g', target: 'not_a_target'}],
+      entities: [{
+        name: 'Order', dataSource: spTbl, authoredSource: spTbl, keys: ['id'],
+        fields: [{name: 'id', dialects: [{dialect: 'SPANNER', expression: 'id'}]}, {name: 'code', sql: 'LEFT(c, 3)'}],
+      }],
+    })).toBe(0);
+    expect(getDb).not.toHaveBeenCalled();
+    expect(importSpy).not.toHaveBeenCalled();
+    expect(messages(console.warn)).toContain("targets 'not_a_target'");
+    expect(messages(console.warn)).not.toContain('kcmd import');
+  }));
 
   // Push reads every file in the entry group after the pull, those pull writes
   // and those it leaves, and the warning names the file push's first error is

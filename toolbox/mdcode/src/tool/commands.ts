@@ -499,8 +499,8 @@ async function scopeDialects(
 
 // The dialects sourceDialects reads for the model documents `docs` and their
 // profile files, for every load the command makes, and what the import the
-// advice to add a BigQuery text suggests gives for each document that may get
-// it (see transpileOutcomes). `layout` gives each document's model file.
+// advice to add a translated text suggests gives for each document that may
+// get it (see transpileOutcomes). `layout` gives each document's model file.
 // Prints each source whose dialect cannot be read and returns null.
 async function dialectLoad(
     ctx: context.ApiContext, docs: Array<{name: string; text: string}>,
@@ -526,7 +526,7 @@ function loadSiblingProfiles(
 }
 
 // The model `doc` holds, loaded with `load`, when `kcmd import --transpile`
-// gives a BigQuery text to one of its fields or metrics or to a field one of
+// adds a translated text to one of its fields or metrics or to a field one of
 // its profiles binds (see transpilesSomething), or undefined. The caller has
 // loaded the SQL parser, which the translator needs.
 function transpilingModel(
@@ -540,7 +540,7 @@ function transpilingModel(
   }
   if (!model) return undefined;
   const profiles = [...model.profiles ?? [], ...readProfileSpecs(profileDocsOrNone(profileDocs, doc.name))];
-  return transpilesSomething(model, profiles) ? model : undefined;
+  return transpilesSomething(model, profiles, load.sourceDialects) ? model : undefined;
 }
 
 // What transpileOutcomes gives for each model document of the semantic-model
@@ -549,24 +549,28 @@ function transpilingModel(
 // cannot be read gives the error or warning the import gives.
 async function scopeTranspileOutcomes(
     ctx: context.ApiContext,
-    snapshot: kcmd.CatalogSnapshot): Promise<Map<string, string|null>|undefined> {
+    snapshot: kcmd.CatalogSnapshot): Promise<{
+  outcomes?: Map<string, string|null>;
+  spannerDialects?: ReadonlyMap<string, string>;
+}> {
   const layout = semanticLayoutOf(snapshot);
-  if (!layout) return undefined;
+  if (!layout) return {};
   const profileDocs = profileDocsReader(layout);
   await loadSqlEngine();
   // Only a document that may get the advice needs its tables' dialects.
   const docs = layout.modelDocuments().filter(
       doc => transpilingModel(doc, profileDocs, {}));
-  if (!docs.length) return undefined;
+  if (!docs.length) return {};
   const {read} = await scopeDialects(ctx, docs, profileDocs);
-  return transpileOutcomes(
+  const outcomes = await transpileOutcomes(
       ctx, docs, profileDocs, layout,
       {sourceDialects: read.dialects, sourceDatabases: read.databases}, read);
+  return {outcomes, spannerDialects: ossie03Enabled() ? read.dialects : undefined};
 }
 
 // What `kcmd import <model file> --input first-party --flavor <its flavor>
 // --transpile` gives, run in place and writing nothing, for each of `docs`
-// that may get the advice to add a BigQuery text: null when it would write
+// that may get the advice to add a translated text: null when it would write
 // its files, or the first error it would stop on. The import reads each
 // table's dialect from `dialects`, read with `load` for the same files, and
 // calls services with `ctx`. The caller has loaded the SQL parser.
@@ -1680,15 +1684,17 @@ async function printStore(
   // before any AlloyDB lookup. A scope that push refuses for its named
   // profiles gets push's errors, also before any AlloyDB lookup.
   let refused: string[] = [];
-  // The advice to add a BigQuery text names what the import it suggests
+  // The advice to add a translated text names what the import it suggests
   // gives, as push's does.
-  const transpileOutcomes = await scopeTranspileOutcomes(ctx, snapshot);
+  const {outcomes: transpileOutcomes, spannerDialects} =
+      await scopeTranspileOutcomes(ctx, snapshot);
   const opened = await createSemanticRuntimes({
     profile: named,
     ctx,
     oneModel: true,
     snapshot,
     transpileOutcomes,
+    spannerDialects,
     proceed: async () => {
       const layout = semanticLayoutOf(snapshot)!;
       const docs = layout.modelDocuments();
@@ -2824,7 +2830,8 @@ async function pushRefusal(
     readWithoutDialect: true,
     siblingProfiles: loadSiblingProfiles(docs, profileDocs),
     transpileOutcomes: await transpileOutcomes(
-        ctx, docs, profileDocs, layout, {}, noDialects, true),
+        ctx, docs, profileDocs, layout, {sourceDialects: noDialects.dialects},
+        noDialects, true),
   };
   // The files pull writes are checked here; the metadata file's display name
   // and description come from Knowledge Catalog, which holds them to its
@@ -3806,10 +3813,13 @@ export async function skillsGenerate(options: SkillsGenerateOptions = {}):
       typeof options.profile === 'string' ? options.profile : undefined;
   // `--name` names one skill, so a scope of several models is refused before
   // any AlloyDB lookup.
+  const {outcomes: transpileOutcomes, spannerDialects} =
+      await scopeTranspileOutcomes(ctx, snapshot);
   const opened = await createSemanticRuntimes({
     profile: named,
     ctx,
-    transpileOutcomes: await scopeTranspileOutcomes(ctx, snapshot),
+    transpileOutcomes,
+    spannerDialects,
     oneModel: options.name ?
         count => `--name applies to one skill, and this scope has ${
             count} models. Drop it and each takes its model's name.` :

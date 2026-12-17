@@ -22,7 +22,7 @@ import {alloyDbTargets, graphDeploymentProfiles, isGraphEngine, ResolvedDeployme
 import {expressionProblems, ifResolvable, inlineDialectProblems, placementProblems, resolvableFieldNames} from './expression_checks';
 import {GraphElement, resolveKeyFieldColumn} from './graph_ddl';
 import {Action, ActionParameter, allMetrics, checkedJoinSides, Constraint, coversKey, DATA_TYPES, Entity, Executor, expressionDialectFor, expressionForDialect, Field, FIELD_DEFINITION_KEYS, hasUsableKey, isFieldBound, isOssie03Version, matchesKey, Metric, ProfileSpec, referencedSide, SemanticModel, SQL_EXECUTOR_VERBS} from './ir';
-import {article, databaseOf, entitiesWord, entityWord, expressionFormFor, extensionsKey, flavorOf, HALF_BOUND_JOIN_PROBLEM, joinLengthProblem, listed, LoadedModel, plural, SemanticModelError, uncoveredJoinMessage, undefinedEndpointProblem} from './loader';
+import {article, databaseOf, dialectLookupKey, entitiesWord, entityWord, expressionFormFor, extensionsKey, flavorOf, HALF_BOUND_JOIN_PROBLEM, joinLengthProblem, listed, LoadedModel, plural, SemanticModelError, uncoveredJoinMessage, undefinedEndpointProblem, writtenSource} from './loader';
 import {declaredName, lowerAscii, MAX_BIGQUERY_DESCRIPTION, MAX_BIGQUERY_EXTENSION_VALUE, MAX_BIGQUERY_SYNONYM_COUNT, MAX_BIGQUERY_SYNONYM_LENGTH, MAX_ENTRY_DESCRIPTION, NameKind, NameLookup, nameProblem} from './names';
 import {bindScalar, followedBy, storeCodeFor, storeMessage} from './parameters';
 import {DeclaredConcept, declaredConceptFields, declaredFieldNames, EntityFieldNames, InheritanceError, resolveInheritance} from './resolve_inheritance';
@@ -433,8 +433,10 @@ export function validateInlineDialects(
     warnings?: string[], items?: string[]): string[] {
   const problems = inlineDialectProblems(
       model, document, load.sourceDatabases,
-      (_, f, dialect) => importHint(
-          f, dialect, model, document, load.transpileOutcomes));
+      (e, f, dialect) => importHint(
+          f, dialect === 'SPANNER' && load.assumedDialects?.has(dialectLookupKey(writtenSource(e).trim()) ?? '') ?
+              '' : dialect,
+          model, document, load.transpileOutcomes));
   for (const {item} of problems) {
     if (item && 'field' in item) {
       items?.push(fieldLabel(item.entity, item.field));
