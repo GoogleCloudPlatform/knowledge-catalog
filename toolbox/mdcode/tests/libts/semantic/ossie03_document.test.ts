@@ -15,7 +15,7 @@ import {importSemanticModelYaml} from '../../../src/libts/semantic/import_model'
 import {ALLOWED_DIALECTS_0_3, sameBinding} from '../../../src/libts/semantic/ir';
 import {fromDocument, inferMetricEntities, loadModels, loadSemanticModels, metricTableEntities} from '../../../src/libts/semantic/loader';
 import {serializeModelFiles} from '../../../src/libts/semantic/osi_converter';
-import {applyProfile, columnBinding, loadProfileFile, pruneUnavailable, validateProfileCompleteness} from '../../../src/libts/semantic/resolve_profiles';
+import {applyProfile, loadProfileFile, pruneUnavailable, validateProfileCompleteness} from '../../../src/libts/semantic/resolve_profiles';
 import {loadSqlEngine} from '../../../src/libts/semantic/sql_parser';
 import {validatePushRequirements} from '../../../src/libts/semantic/validate';
 import {pinOssie03, withOssie03} from '../ossie03';
@@ -230,10 +230,11 @@ describe('0.3.0 expressions (sql and nonportable_dialects)', () => {
       [{nonportable_dialects: [{dialect: 'OSSIE_SQL_2026', expression: 'o_id'}]}, "'OSSIE_SQL_2026' is not allowed in 'nonportable_dialects'; write portable OSSIE_SQL_2026 text in the 'sql' key of 'expression' instead."],
       [{nonportable_dialects: [{dialect: 'BIGQUERY', expression: 'o_id'}, {dialect: 'BIGQUERY', expression: 'o_id'}]}, "Duplicate dialect 'BIGQUERY'"],
       [{sql: ''}, 'is blank'], [{sql: '   '}, 'is blank'], [{sql: '-- comment only'}, 'is only a comment'],
-      [bq('`ORDERS`.'), "is only the qualifier 'orders.'"],
-      [{sql: 'orders.'}, "'sql' of 'expression' is only the qualifier 'orders.'"],
-      [{sql: '"ORDERS".'}, "'sql' of 'expression' is only the qualifier 'orders.'"],
+      [{sql: 'orders.'}, "'sql' is not OSSIE_SQL_2026"],
+      [{sql: '"ORDERS".'}, "'sql' is not OSSIE_SQL_2026"],
     ] as Array<[unknown, string]>) expect(() => loadModels(fieldWith(expr))).toThrow(expected);
+    // Opaque nonportable_dialects entries are not rejected by the 0.2.0dev qualifier-only check.
+    expect(loadModels(fieldWith(bq('`ORDERS`.'))).models).toHaveLength(1);
     const oracle = () => loadModels(fieldWith({nonportable_dialects: [{dialect: 'ORACLE', expression: 'o_id'}]}));
     expect(oracle).toThrow(new RegExp(ALLOWED_DIALECTS_0_3.join('.*')));
     expect(oracle).not.toThrow(/OSSIE_SQL_2026/);
@@ -262,7 +263,7 @@ describe('0.3.0 expressions (sql and nonportable_dialects)', () => {
       [() => loadModels(googleDoc({metrics: [{name: 'blank', expression: {sql: '   '}}]})), 'is blank'],
       [() => loadProfileFile(`name: prod\nentities:\n  - {name: orders, source: ${BQ_TABLE}, fields: [{name: f, expression: 42}]}\n`, 'prod'), "must be a mapping with 'sql', 'nonportable_dialects', or both"],
       [() => loadProfileFile(`name: prod\nentities:\n  - {name: orders, source: ${BQ_TABLE}, fields: [{name: f, expression: {}}]}\n`, 'prod'), "must set 'sql', 'nonportable_dialects', or both"],
-      [() => loadProfileFile(`name: prod\nentities:\n  - {name: orders, source: ${BQ_TABLE}, fields: [{name: f, expression: {sql: '"ORDERS".'}}]}\n`, 'prod'), "profile 'prod': entity 'orders': field 'f': 'sql' of 'expression' is only the qualifier 'orders.'; write the field's SQL"],
+      [() => loadProfileFile(`name: prod\nentities:\n  - {name: orders, source: ${BQ_TABLE}, fields: [{name: f, expression: {sql: '"ORDERS".'}}]}\n`, 'prod'), "profile 'prod': entity 'orders': field 'f': 'sql' is not OSSIE_SQL_2026"],
     ] as Array<[() => unknown, string]>) expect(fn).toThrow(msg);
   });
 
@@ -287,14 +288,14 @@ describe('0.3.0 expressions (sql and nonportable_dialects)', () => {
         .toContain('only in upper case, so write "ORDER"');
   });
 
-  test('applies 0.3.0 quoted matching across checks, self-references, inheritance, BigQuery DDL, and profiles', () => {
+  test('applies 0.3.0 quoted matching across checks, inheritance, BigQuery DDL, and profiles', () => {
     const model = loadModels(JSON.stringify({
       version: '0.3.0.dev0/google', name: 'retail',
       entities: [{
         name: 'Order', source: BQ_TABLE, primary_key: ['id'],
         fields: [
           {name: 'id', expression: bq('o_id')}, {name: 'amount', expression: {sql: 'o_amt'}},
-          {name: 'unbound_amt'}, {name: 'tax_ok', expression: {sql: '"ORDER".amount * 0.1'}},
+          {name: 'unbound_amt'}, {name: 'tax_qualified', expression: {sql: '"ORDER".amount * 0.1'}},
           {name: 'tax_bad', expression: {sql: '"Order".amount * 0.1'}},
           {name: 'cyc_a', expression: {sql: '"ORDER".cyc_b + 1'}},
           {name: 'cyc_b', expression: {sql: '"ORDER".cyc_a + 1'}},
@@ -309,45 +310,50 @@ describe('0.3.0 expressions (sql and nonportable_dialects)', () => {
       ],
     })).models[0];
     const probs = expressionProblems(model, 'retail.yaml').map(p => p.problem);
-    expect([probs.some(p => p.includes('Order.tax_ok')), probs.some(p => p.includes('m_ok')), probs.some(p => p.includes('m_bq_any'))])
-        .toEqual([false, false, false]);
-    for (const [label, needle] of [
-      ['Order.tax_bad', '"ORDER"'], ['m_bad_anchor', '"ORDER"'], ['m_bad_field', '"AMOUNT"'],
-    ]) expect(probs.some(p => p.includes(label) && p.includes(needle))).toBe(true);
-    expect([selfReferences(model, undefined), selfReferences(model, 'BIGQUERY')].every(c => c.some(x => x.cycle.includes('cyc_a')))).toBe(true);
-    expect(columnBinding(model, 'Order', 'tax_ok')).toBeUndefined();
+    // In 0.3.0, qualified field `sql` is refused and self-reference cycles do not apply.
+    for (const field of ['Order.tax_qualified', 'Order.tax_bad', 'Order.cyc_a', 'Order.cyc_b']) {
+      expect(probs.some(p => p.includes(field) && p.includes('unqualified column names'))).toBe(true);
+    }
+    expect(probs.some(p => p.includes('names itself'))).toBe(false);
+    expect([probs.some(p => p.includes('m_ok')), probs.some(p => p.includes('m_bq_any'))]).toEqual([false, false]);
+    expect(probs.some(p => p.includes('m_bad_anchor') && p.includes('"ORDER"'))).toBe(true);
+    expect(probs.some(p => p.includes('m_bad_field') && p.includes('"AMOUNT"'))).toBe(true);
+    expect([selfReferences(model, undefined), selfReferences(model, 'BIGQUERY')]).toEqual([[], []]);
     expect(pruneUnavailable(model, 'default').report.droppedMetrics.map(d => d.name)).toContain('m_unbound');
 
-    // Inherited sql cycle (bare and upper-quoted) resolves through ancestor requalification.
+    // In 0.3.0, inherited qualified field `sql` is refused and self-references do not apply.
     const inh = loadModels(googleDoc({
       entities: [
         {name: 'Base', fields: [{name: 'id', expression: {sql: 'o_id'}}, {name: 'a', expression: {sql: '"BASE".b + 1'}}, {name: 'b', expression: {sql: 'col_b'}}]},
         {name: 'Child', extends: ['Base'], fields: [{name: 'b', expression: {sql: '"CHILD".a + 1'}}]},
       ], metrics: [],
     }), {bindingOptional: true}).models[0];
-    expect(selfReferences(inh, undefined).some(c => c.entity === 'Child' && c.cycle.includes('b'))).toBe(true);
-    expect(() => loadModels(googleDoc({
+    const inhProbs = expressionProblems(inh, 'retail.yaml').map(p => p.problem);
+    expect(inhProbs.some(p => p.includes('Base.a') && p.includes('unqualified column names'))).toBe(true);
+    expect(inhProbs.some(p => p.includes('Child.b') && p.includes('unqualified column names'))).toBe(true);
+    expect(inhProbs.some(p => p.includes('names itself'))).toBe(false);
+    expect(selfReferences(inh, undefined)).toEqual([]);
+    // In 0.3.0, inheritance keeps field expressions verbatim and nonportable_dialects is opaque, so Base's
+    // dialect entry is not rejected on Child by the 0.2.0dev inherited qualifier-only check.
+    expect(loadModels(googleDoc({
       entities: [
-        {name: 'Base', fields: [{name: 'bad', expression: bq('`BASE`.`CHILD`.')}]},
+        {name: 'Base', fields: [{name: 'bad', expression: bq('`CHILD`.')}]},
         {name: 'Child', extends: ['Base'], fields: [{name: 'id', expression: bq('o_id')}]},
       ], metrics: [],
-    }), {bindingOptional: true})).toThrow(/Child/);
-    // A qualifier-only sql is refused where it is declared. Text that inheritance would leave as only the
-    // child's qualifier is not OSSIE_SQL_2026, so the load refuses it where it is declared.
-    for (const [sql, expected] of [
-      ['"BASE".', "field 'Base.bad': 'sql' of 'expression' is only the qualifier 'Base.'"],
-      ['"BASE"."CHILD".', "field 'Base.bad': 'sql' is not OSSIE_SQL_2026"],
-    ]) {
+    }), {bindingOptional: true}).models).toHaveLength(1);
+    // Trailing-dot `sql` fails OSSIE_SQL_2026 syntax validation where declared.
+    for (const sql of ['"BASE".', '"BASE"."CHILD".']) {
       expect(() => loadModels(googleDoc({
         entities: [
           {name: 'Base', fields: [{name: 'bad', expression: {sql}}]},
           {name: 'Child', extends: ['Base'], fields: [{name: 'id', expression: bq('o_id')}]},
         ], metrics: [],
-      }), {bindingOptional: true})).toThrow(expected);
+      }), {bindingOptional: true})).toThrow("field 'Base.bad': 'sql' is not OSSIE_SQL_2026");
     }
     expect(() => loadProfileFile(`name: prod\nentities:\n  - {name: Base, source: ${BQ_TABLE}, primary_key: [id], fields: [{name: a, expression: {sql: '"BASE"."CHILD".'}}]}\n  - {name: Child, source: ${BQ_TABLE}, primary_key: [id]}\n`, 'prod')).toThrow("'sql' is not OSSIE_SQL_2026");
 
-    // BigQuery DDL and placementProblems match backticked 0.3.0 identifiers in any ASCII case.
+    // BigQuery DDL and placementProblems match backticked 0.3.0 identifiers in any ASCII case
+    // on metrics, while 0.3.0 field expressions are emitted verbatim without sibling splicing.
     const bqModel = loadModels(googleDoc({
       deployments: [{name: 'g', target: BQ_GRAPH}],
       entities: [
@@ -364,10 +370,10 @@ describe('0.3.0 expressions (sql and nonportable_dialects)', () => {
     })).models[0];
     expect(placementProblems(bqModel, 'retail.yaml', new Set()).map(p => p.problem)).toEqual([expect.stringContaining('reads several entities (OrderItem, Customer)')]);
     const ddl = generatePropertyGraph({...bqModel, metrics: [bqModel.metrics[0]]}, {project: 'p', dataset: 'd', graphName: 'g'}).ddl;
-    expect([ddl.includes('o_amt * 2 AS DoubleAmt'), ddl.includes('MEASURE(SUM(o_amt)) AS rev')]).toEqual([true, true]);
-    const prof = loadProfileFile(`name: prod\nentities:\n  - name: Order\n    source: ${BQ_TABLE}\n    primary_key: [id]\n    fields_exclude: [amount]\n    fields: [{name: tax_ok, expression: {sql: '"ORDER".id * 2', nonportable_dialects: [{dialect: BIGQUERY, expression: 'o_id * 2'}]}}]\n`, 'prod');
+    expect([ddl.includes('`orderitem`.`amount` * 2 AS DoubleAmt'), ddl.includes('MEASURE(SUM(o_amt)) AS rev')]).toEqual([true, true]);
+    const prof = loadProfileFile(`name: prod\nentities:\n  - name: Order\n    source: ${BQ_TABLE}\n    primary_key: [id]\n    fields_exclude: [amount]\n    fields: [{name: tax_qualified, expression: {sql: 'o_id * 2', nonportable_dialects: [{dialect: BIGQUERY, expression: 'o_id * 2'}]}}]\n`, 'prod');
     const pErrs = validateProfileCompleteness(model, prof);
-    expect([pErrs.some(e => e.includes('tax_ok')), pErrs.some(e => e.includes("metric 'm_ok'") && e.includes('Order.amount'))]).toEqual([false, true]);
+    expect([pErrs.some(e => e.includes('tax_qualified')), pErrs.some(e => e.includes("metric 'm_ok'") && e.includes('Order.amount'))]).toEqual([false, true]);
   });
 
   test('refuses sql-only metric on BigQuery graph, checks sameBinding, and serializes in-memory fallback fields', () => {
@@ -421,8 +427,9 @@ describe('0.3.0 first-party import and OWL import', () => {
       ], metrics: [],
     })).models[0];
     const prof = loadProfileFile(
-        `name: prod\nentities:\n  - {name: Base, source: ${BQ_TABLE}, primary_key: [id], fields: [{name: x, expression: {nonportable_dialects: [{dialect: BIGQUERY, expression: "Base.Child."}]}}]}\n  - {name: Child, source: ${BQ_TABLE}, primary_key: [id]}\n`, 'prod');
-    expect(() => applyProfile(base, prof)).toThrow("the BIGQUERY entry of 'nonportable_dialects' is only the qualifier 'Child.'");
+        `name: prod\nentities:\n  - {name: Base, source: ${BQ_TABLE}, primary_key: [id], fields: [{name: x, expression: {nonportable_dialects: [{dialect: BIGQUERY, expression: "Child."}]}}]}\n  - {name: Child, source: ${BQ_TABLE}, primary_key: [id]}\n`, 'prod');
+    expect(applyProfile(base, prof).entities.find(e => e.name === 'Base')?.fields.find(f => f.name === 'x')?.dialects?.[0].expression)
+        .toBe('Child.');
 
     const ttl = fs.readFileSync(path.join(__dirname, 'fixtures', 'owl', 'sales.owl.ttl'), 'utf8');
     const {yaml} = convertOwlToOsi(ttl, 'sales');

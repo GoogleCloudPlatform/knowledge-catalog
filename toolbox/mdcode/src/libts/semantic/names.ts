@@ -164,9 +164,11 @@ export function upperQuotedSpellings(name: string): string {
 
 /**
  * How a quoted identifier matches a declared name:
- * - `'exact'`: matches only the declared spelling (0.2.0dev).
+ * - `'exact'`: matches only the declared spelling (0.2.0dev, and 0.3.0
+ *   `ANSI_SQL` and non-GoogleSQL dialect entries).
  * - `'upper'`: matches only the ASCII upper-case spelling (0.3.0 `sql`).
- * - `'anyCase'`: matches in any ASCII letter case (0.3.0 dialect entries).
+ * - `'anyCase'`: matches in any ASCII letter case (0.3.0 `BIGQUERY` and
+ *   `SPANNER` dialect entries).
  */
 export type QuotedMatch = 'exact'|'upper'|'anyCase';
 

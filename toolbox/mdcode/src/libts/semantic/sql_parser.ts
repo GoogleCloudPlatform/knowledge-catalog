@@ -164,6 +164,9 @@ export interface SqlColumn {
   quotedQualifier?: true;
   quotedName?: true;
   written?: string;
+  // Full dot-separated path when a struct path has 3 or more parts (for
+  // example, `a.b.c`).
+  path?: string;
 }
 
 // A part of a reference: its name, whether quotes wrap it, and the part as
@@ -225,8 +228,9 @@ export function withWritten(
 // applies to, such as `(orders.name)` in `(orders.name).UPPER()`, is read.
 // Throws when the engine is not loaded, except for an OSSIE_SQL_2026 text,
 // which the Ossie parser reads.
-export function sqlColumns(expression: string, dialect: string): SqlColumn[]|
-    undefined {
+export function sqlColumns(
+    expression: string, dialect: string,
+    includePath = false): SqlColumn[]|undefined {
   if (isOssie(dialect)) {
     if (!expression.trim()) return [];
     const tree = ossieTree(expression);
@@ -241,6 +245,9 @@ export function sqlColumns(expression: string, dialect: string): SqlColumn[]|
   const columns: SqlColumn[] = [];
   collectColumns(tree, columns, new Set(),
                  PARSER_DIALECTS[dialect.toUpperCase()] ?? 'generic');
+  if (!includePath) {
+    for (const c of columns) delete c.path;
+  }
   return withWritten(columns, expression, dialect);
 }
 
@@ -317,27 +324,36 @@ export function aggSourceCalls(item: {sql?: string}): string[] {
       .map(c => c.written);
 }
 
-// References read by an OSSIE_SQL_2026 `expression`, split into 1-/2-part
-// `columns` and 3+-part `long` paths, or undefined when unreadable. With
-// `skipAgg`, arguments of AGG calls are omitted.
+// Every reference `expression` reads in `OSSIE_SQL_2026`, split into 1- or
+// 2-part columns (`columns`), 3+-part paths as written (`long`), and every
+// qualified path of two or more parts in left-to-right order (`qualified`), or
+// undefined when the Ossie parser cannot read `expression`. Unlike sqlColumns,
+// this keeps 3+-part paths separate so 0.3.0 checks can refuse them instead of
+// truncating them to two parts. With `skipAgg`, arguments of AGG calls are
+// omitted.
 export function ossieColumns(expression: string, skipAgg = false):
-    {columns: SqlColumn[]; long: string[]}|undefined {
-  if (!expression.trim()) return {columns: [], long: []};
+    {columns: SqlColumn[]; long: string[]; qualified: string[]}|undefined {
+  if (!expression.trim()) return {columns: [], long: [], qualified: []};
   const tree = ossieTree(expression);
   if (!tree) return undefined;
   const columns: SqlColumn[] = [];
   const long: string[] = [];
+  const qualified: string[] = [];
   for (const parts of ossieReferences(
            tree, skipAgg ? isOssieAggCall : undefined)) {
     if (parts.length > 2) {
-      long.push(parts.map(p => p.written ?? p.name).join('.'));
+      const path = parts.map(p => p.written ?? p.name).join('.');
+      long.push(path);
+      qualified.push(path);
     } else if (parts.length === 2) {
       columns.push(columnOf(parts[0], parts[1]));
+      qualified.push(`${parts[0].written ?? parts[0].name}.${
+          parts[1].written ?? parts[1].name}`);
     } else if (parts.length === 1) {
       columns.push(columnOf(undefined, parts[0]));
     }
   }
-  return {columns, long};
+  return {columns, long, qualified};
 }
 
 // The column `expression` is, read in `dialect`, when it is one column and
@@ -605,24 +621,41 @@ function collectColumns(
     return;
   }
   if (keys.length === 1 && keys[0] === 'dot') {
-    // A struct path reads as its first two parts. The engine reads `Time.hour`
-    // as a field of a column named `Time`, because `Time` is also a type name,
-    // so the first part is still the qualifier.
+    // A struct path reads as its first two parts, with `path` carrying the full
+    // dot-separated path when there are 3 or more parts. The engine reads
+    // `Time.hour` as a field of a column named `Time`, because `Time` is also a
+    // type name, so the first part is still the qualifier.
+    const tail: ReferencePart[] = [];
+    let allNamed = true;
     let inner = obj.dot;
     while (inner?.this && Object.keys(inner.this).length === 1 &&
            inner.this.dot) {
+      if (typeof inner.field?.name === 'string') tail.push(inner.field);
+      else allNamed = false;
       inner = inner.this.dot;
     }
+    if (typeof inner?.field?.name === 'string') tail.push(inner.field);
+    else allNamed = false;
+    tail.reverse();
     const column = inner?.this?.column;
     if (typeof column?.name?.name === 'string') {
       const qualifier = column.table?.name;
       if (typeof qualifier === 'string') {
         if (!bound.has(boundKey(column.table, dialect, true))) {
-          out.push(columnOf(column.table, column.name));
+          const col = columnOf(column.table, column.name);
+          if (allNamed && tail.length) {
+            col.path = [qualifier, column.name.name, ...tail.map(p => p.name)]
+                           .join('.');
+          }
+          out.push(col);
         }
-      } else if (typeof inner.field?.name === 'string') {
+      } else if (typeof inner?.field?.name === 'string') {
         if (!bound.has(boundKey(column.name, dialect, true))) {
-          out.push(columnOf(column.name, inner.field));
+          const col = columnOf(column.name, tail[0]);
+          if (allNamed && tail.length > 1) {
+            col.path = [column.name.name, ...tail.map(p => p.name)].join('.');
+          }
+          out.push(col);
         }
       }
       return;

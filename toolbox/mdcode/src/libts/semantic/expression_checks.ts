@@ -1,10 +1,10 @@
 // Push's checks of the SQL of each field and metric.
 
-import {allMetrics, Entity, expressionForDialect, Field, isOssie03Version, Metric, OSSIE_SQL, SemanticModel} from './ir';
+import {allMetrics, Entity, expressionDialectFor, expressionForDialect, Field, isOssie03Version, Metric, OSSIE_SQL, SemanticModel} from './ir';
 import {article, entitiesWord, entityWord, expressionFormFor, extensionsKey, flavorOf, googleVersionOf, inheritedNoSqlProblems, messageVersion, noSqlProblemOf, noSqlReason, writtenSource} from './loader';
 import {declaredName, fieldCaseErrors, NameLookup, qualifierCaseError, QuotedMatch, referenceAsWritten, upperAscii} from './names';
 import {declaredConceptFields, declaredFieldNames, EntityFieldNames, resolveInheritance} from './resolve_inheritance';
-import {boundDeclaration, DialectLoad, expressionSources, fieldsOnTables, firstEntityPerDatabase, noTextFor, possibleDialects, sourcesDialect, textsFor, textsOrSql} from './resolve_profiles';
+import {boundDeclaration, DialectLoad, expressionSources, fieldsOnTables, firstEntityPerDatabase, noTextFor, possibleDialects, sourcesDialect, textsFor} from './resolve_profiles';
 import {columnsForSource, columnsWithoutDialect, entitiesReached, entryQuotedMatch, fieldsNamed, fieldsReadOn, holdsSubquery, measureEntities, selfReferenceMessage} from './sql_expr_utils';
 import {hashStartsComment} from './sql_identifiers';
 import {holdsOssieSqlError, isOssieAggSourceRef, ossieAggCalls, ossieColumns, ossieSourceQualifierMatches, SqlColumn} from './sql_parser';
@@ -107,17 +107,24 @@ function quotedSourceCase(qualifier: string, quoted: boolean|undefined):
 //        a graph push catches it even when pruning drops either side.
 //     7. Reject a text that holds a query, such as a subquery or a CTE, since
 //        a metric reads fields. The rules above leave such a text out.
+//     8. In 0.3.0, also reject any 3+-part path in `sql` (a metric's `sql`
+//        references fields as `<word>.field`).
 //   - For each field on each entity E:
-//     1. Reject any reference to an entity other than E, and a quoted
-//        qualifier that spells a declared entity in another letter case.
-//     2. For references to E itself, every field named must be declared or
-//        inherited on E (gated on `!fieldsPruned`, and run before pruning).
-//     3. Reject a field that names itself, directly or through other fields of
-//        E, declared or inherited, since the graph renders a field that names
-//        a sibling from that sibling's SQL (see selfReferenceCycles).
-//     4. Reject a text that holds a query, since a field expression is a
-//        scalar expression over its own dataset. Rules 1 and 2 leave such a
-//        text out.
+//     - In 0.3.0, delegate to ossie03FieldProblems: reject any qualified path
+//       in `sql`, any subquery/CTE, and any reference qualified by a declared
+//       entity in BIGQUERY, SPANNER, or ANSI_SQL entries; keep other
+//       `nonportable_dialects` opaque and skip 0.2.0dev sibling-field rules.
+//     - In 0.2.0dev:
+//       1. Reject any reference to an entity other than E, and a quoted
+//          qualifier that spells a declared entity in another letter case.
+//       2. For references to E itself, every field named must be declared or
+//          inherited on E (gated on `!fieldsPruned`, and run before pruning).
+//       3. Reject a field that names itself, directly or through other fields
+//          of E, declared or inherited, since the graph renders a field that
+//          names a sibling from that sibling's SQL (see selfReferenceCycles).
+//       4. Reject a text that holds a query, since a field expression is a
+//          scalar expression over its own dataset. Rules 1 and 2 leave such a
+//          text out.
 //
 // Each name in a reference is matched with declaredName. For example,
 // `Orders.AMOUNT` names field `amount` of entity `orders`. A quoted name that
@@ -160,19 +167,19 @@ export function expressionProblems(
   const candidates =
       sourcesRead === null ? possibleDialects(model.entities ?? []) : [];
   // The columns `text` reads, and whether the read left a name out.
+  const ossie03 = isOssie03Version(model.version);
   const read = (text: string, dialect: string) => {
     if (dialect !== 'ANSI_SQL' || !dialectless) {
       return {
-        columns: columnsForSource(text, dialect, impliedDialect),
+        columns: columnsForSource(text, dialect, impliedDialect, ossie03),
         skipped: false,
       };
     }
-    const r = columnsWithoutDialect(text, candidates);
+    const r = columnsWithoutDialect(text, candidates, ossie03);
     return {columns: r?.columns, skipped: !!r?.skipped};
   };
   // A 0.3.0 `sql` kcmd cannot read is refused (see validateOssieSql), so only
   // its dialect entries draw this warning, and the item gets one message.
-  const ossie03 = isOssie03Version(model.version);
   const addUnreadableWarning =
       (what: string, total: number, unread: string[]) => {
         const named = ossie03 ? unread.filter(d => d !== OSSIE_SQL) : unread;
@@ -204,6 +211,26 @@ export function expressionProblems(
     const knownFields = fieldsByEntity.get(entity.name)!.names;
     for (const field of entity.fields ?? []) {
       const item = {entity: entity.name, field: field.name};
+      if (ossie03) {
+        const fieldErrors: string[] = [];
+        const {total, unreadDialects} = ossie03FieldProblems({
+          field,
+          entityName: entity.name,
+          entityNames,
+          version: model.version,
+          where: `field '${entity.name}.${field.name}' in model '${
+              model.name}' (${document})`,
+          word,
+          sourcesRead,
+          candidates,
+          read,
+          errors: fieldErrors,
+        });
+        addUnreadableWarning(
+            `field '${entity.name}.${field.name}'`, total, unreadDialects);
+        errors.push(...fieldErrors.map(problem => ({item, problem})));
+        continue;
+      }
       // A text with no SQL has nothing to read, so it gets no warning.
       const sources = expressionSources(field).filter(
           s => noSqlReason(
@@ -361,6 +388,7 @@ export function expressionProblems(
     const allColumns: SqlColumn[] = [];
     const entryColumns:
         Array<{columns: readonly SqlColumn[]; quotedMatch: QuotedMatch}> = [];
+    const longPaths: string[] = [];
     const unreadDialects: string[] = [];
     const queried: string[] = [];
     // Whether the read left a name out of a text.
@@ -369,6 +397,23 @@ export function expressionProblems(
       if (holdsSubquery(text, dialect, sourcesRead, candidates)) {
         queried.push(dialect);
         partial = true;
+        continue;
+      }
+      if (ossie03 && dialect === OSSIE_SQL) {
+        const parsed = ossieColumns(text);
+        if (!parsed) {
+          unreadDialects.push(dialect);
+          continue;
+        }
+        // Model-scoped metric `sql` takes 2-part `dataset.field` names.
+        for (const path of parsed.long) {
+          if (!longPaths.includes(path)) longPaths.push(path);
+        }
+        entryColumns.push({
+          columns: parsed.columns,
+          quotedMatch: entryQuotedMatch(model.version, dialect),
+        });
+        allColumns.push(...parsed.columns);
         continue;
       }
       const {columns, skipped} = read(text, dialect);
@@ -387,6 +432,14 @@ export function expressionProblems(
       errors.push({item, problem: queryProblem(
           `metric '${metric.name}' in model '${model.name}' (${document})`,
           queried, word, true) + '.'});
+    }
+    for (const path of longPaths) {
+      errors.push({
+        item,
+        problem: `metric '${metric.name}' in model '${model.name}' (${
+            document}): '${path}' in its 'sql' has more than two parts; a ` +
+            `metric's 'sql' references fields as '${word}.field'.`,
+      });
     }
 
     const reached: string[] = [];
@@ -407,7 +460,8 @@ export function expressionProblems(
       errors.push({item, problem: noSql});
     } else if (
         !partial &&
-        (!authored && unreadDialects.length === 0 && allColumns.length === 0 ||
+        (!authored && unreadDialects.length === 0 && longPaths.length === 0 &&
+             allColumns.length === 0 ||
          !authored && reached.length > 1)) {
       const version = messageVersion(model);
       const fixHint = version !== undefined && flavorOf(version) === 'ossie' ?
@@ -432,8 +486,9 @@ export function expressionProblems(
               anchor}' is not declared in the model.`});
     }
 
-    if (!partial && authored !== undefined && fieldsByEntity.has(authored) &&
-        reached.length > 0 && !reached.includes(authored)) {
+    if (!partial && longPaths.length === 0 && authored !== undefined &&
+        fieldsByEntity.has(authored) && reached.length > 0 &&
+        !reached.includes(authored)) {
       errors.push({item, problem:
           `metric '${metric.name}' in model '${model.name}' (${
               document}) is anchored to ${word} '${
@@ -523,6 +578,102 @@ export function expressionProblems(
   return errors;
 }
 
+// Checks a 0.3.0 field's expressions. Refuses subqueries and CTEs in every
+// entry, refuses qualified references in `sql`, refuses references qualified by
+// a declared entity in BIGQUERY, SPANNER, or ANSI_SQL entries (which graph DDL
+// emits verbatim), and records unreadable dialect entries via `onUnread` and
+// the returned `unreadDialects`. Shared by expressionProblems and
+// validateProfileCompleteness.
+export function ossie03FieldProblems(opts: {
+  field: Parameters<typeof expressionSources>[0];
+  entityName: string;
+  entityNames: readonly string[];
+  version: SemanticModel['version'];
+  where: string;
+  word: 'entity'|'dataset';
+  sourcesRead: string|null|undefined;
+  candidates: readonly string[];
+  read: (text: string, dialect: string) => {columns?: readonly SqlColumn[]};
+  skipAnsiWithoutDialect?: boolean;
+  onUnread?: (dialect: string) => void;
+  period?: boolean;
+  errors: string[];
+}): {total: number; unreadDialects: string[]} {
+  const {
+    field, entityName, entityNames, version, where, word, sourcesRead,
+    candidates, read, skipAnsiWithoutDialect, onUnread, period = true, errors,
+  } = opts;
+  const end = period ? '.' : '';
+  const sources = expressionSources(field).filter(
+      s => noSqlReason(s.text, s.dialect) === undefined);
+  const unreadDialects: string[] = [];
+  const queried: string[] = [];
+  for (const {text, dialect} of sources) {
+    if (holdsSubquery(text, dialect, sourcesRead, candidates)) {
+      queried.push(dialect);
+      continue;
+    }
+    if (dialect === OSSIE_SQL) {
+      const parsed = ossieColumns(text);
+      if (!parsed) continue;
+      for (const path of new Set(parsed.qualified)) {
+        errors.push(
+            `${where} references '${path}' in its 'sql'; a field's 'sql' ` +
+            `takes unqualified column names; write struct paths in ` +
+            `'nonportable_dialects' instead of 'sql'${end}`);
+      }
+      continue;
+    }
+    if (skipAnsiWithoutDialect && dialect === 'ANSI_SQL' &&
+        sourcesRead === null) {
+      continue;
+    }
+    const {columns} = read(text, dialect);
+    if (columns === undefined) {
+      unreadDialects.push(dialect);
+      onUnread?.(dialect);
+      continue;
+    }
+    const upper = dialect.toUpperCase();
+    if (upper === 'BIGQUERY' || upper === 'SPANNER' || upper === 'ANSI_SQL') {
+      // An ANSI_SQL field entry runs verbatim in the graph engine when no
+      // engine-specific entry is present, so match quoted entity qualifiers in
+      // the dialect the sources are read in (such as anyCase for BigQuery and
+      // Spanner).
+      const mode = entryQuotedMatch(
+          version, upper === 'ANSI_SQL' && sourcesRead ? sourcesRead : dialect);
+      const seenOwn = new Set<string>();
+      const seenOther = new Set<string>();
+      for (const c of columns) {
+        if (c.qualifier === undefined) continue;
+        const matched =
+            declaredName(c.qualifier, c.quotedQualifier, entityNames, mode);
+        if (matched === undefined) continue;
+        if (matched === entityName) {
+          const ref = c.path ?? c.written ?? `${c.qualifier}.${c.name}`;
+          if (seenOwn.has(ref)) continue;
+          seenOwn.add(ref);
+          errors.push(
+              `${where} references '${ref}' in its '${dialect}' expression; ` +
+              `a field expression reads columns of its own ${word}'s table ` +
+              `without qualifying them with '${matched}.'${end}`);
+        } else {
+          if (seenOther.has(matched)) continue;
+          seenOther.add(matched);
+          errors.push(
+              `${where} references ${word} '${matched}' in its '${dialect}' ` +
+              `expression; a field expression may only read columns of its ` +
+              `own ${word}'s table${end}`);
+        }
+      }
+    }
+  }
+  if (queried.length) {
+    errors.push(queryProblem(where, queried, word) + end);
+  }
+  return {total: sources.length, unreadDialects};
+}
+
 // The problem of `what`, a field, or a metric when `metric` is set, whose
 // texts in `dialects` hold a query. `word` is what the message calls an
 // entity, as entityWord gives it.
@@ -564,7 +715,8 @@ function fieldNoSqlProblems(
       }
     }
   }
-  if ((model.entities ?? []).some(e => e.extends?.length)) {
+  if (!isOssie03Version(model.version) &&
+      (model.entities ?? []).some(e => e.extends?.length)) {
     const concepts = ifResolvable(() => declaredConceptFields(model));
     const inherited = concepts ?
         inheritedNoSqlProblems(
@@ -609,6 +761,7 @@ export function selfReferences(
     model: SemanticModel, impliedDialect: string|null|undefined):
     Array<
         {entity: string; cycle: string[]; texts: string[]; dialect?: string}> {
+  if (isOssie03Version(model.version)) return [];
   const inheritedReading =
       impliedDialect && !hashStartsComment(impliedDialect) ? impliedDialect :
                                                              undefined;
@@ -629,7 +782,7 @@ export function selfReferences(
     if (e.abstract) continue;
     const resolved = resolvedByName.get(e.name) ?? e;
     for (const {cycle, dialect} of selfReferenceCycles(
-             resolved, impliedDialect, model.version)) {
+             resolved, impliedDialect)) {
       const owners = cycle.map(
           n => boundDeclaration(model, e.name, n) ??
               {owner: e.name, field: resolved.fields.find(f => f.name === n)!});
@@ -675,36 +828,31 @@ export function selfReferences(
 // graph renders them (see resolve_inheritance.localizeInheritedField), so a
 // field can reach itself through one it inherits.
 function selfReferenceCycles(
-    entity: Entity, impliedDialect: string|null|undefined,
-    version?: string):
+    entity: Entity, impliedDialect: string|null|undefined):
     Array<{cycle: string[]; dialect: string}> {
   // A field the entity excludes is left off its table.
   const fields = (entity.fields ?? [])
                      .filter(f => !entity.excludedFields?.includes(f.name));
   const names = new NameLookup(fields.map(f => f.name));
-  // The dialects read, each on its own: those of the texts textsOrSql gives.
+  // The dialects read, each on its own: those of the texts textsFor gives.
   const dialects = new Set(
-      fields.flatMap(f => textsOrSql(f, impliedDialect).map(t => t.dialect)));
+      fields.flatMap(f => textsFor(f, impliedDialect).map(t => t.dialect)));
   const cycles: Array<{cycle: string[]; dialect: string}> = [];
   for (const dialect of dialects) {
     // The fields of `entity` each field names, in this dialect, read as the
     // graph generators read them (see graph_ddl.siblingsRead), so a qualifier
     // the parser reserves, such as `Date` in `Date.days`, names them too.
     const reads = new Map<string, string[]>();
-    const quotedMatch = entryQuotedMatch(version, dialect);
     for (const f of fields) {
       const text = textsFor(f, dialect)[0]?.text;
       if (text === undefined ||
-          noSqlReason(
-              text, dialect, dialect === OSSIE_SQL ? undefined : entity.name,
-              quotedMatch) !== undefined) {
+          noSqlReason(text, dialect, entity.name, 'exact') !== undefined) {
         continue;
       }
       reads.set(
           f.name,
           [...new Set(
-              fieldsNamed(text, entity.name, names, dialect, quotedMatch) ??
-              [])]);
+              fieldsNamed(text, entity.name, names, dialect, 'exact') ?? [])]);
     }
     for (const f of fields) {
       const through = pathBack(f.name, reads);
@@ -1009,7 +1157,8 @@ export function placementProblems(
     }
     const placed = measureEntities(
         bqText ?? '', entityNames, metric.entity,
-        entryQuotedMatch(model.version, 'BIGQUERY'));
+        entryQuotedMatch(
+            model.version, expressionDialectFor(metric, 'BIGQUERY')));
     if (placed.length > 1) {
       problems.push({item, problem:
           `${prefix} targets a BigQuery graph and its BigQuery SQL reads ` +

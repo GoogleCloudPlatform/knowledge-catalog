@@ -23,12 +23,12 @@
 // ./bigquery supplies the BigQuery engine, and ./spanner the Spanner engine.
 //
 
-import {AiContext, Association, Entity, Field, isFieldBound, isOssie03Version, Metric, referencedSide, Relationship, SemanticModel, SqlDialect,} from './ir';
+import {AiContext, Association, Entity, expressionDialectFor, Field, isFieldBound, isOssie03Version, Metric, referencedSide, Relationship, SemanticModel, SqlDialect,} from './ir';
 import {entityWord, flavorOf} from './loader';
 import {NameLookup, QuotedMatch} from './names';
 import {declaredFieldNames, resolveInheritance} from './resolve_inheritance';
 import {resolveKeyOrJoinField} from './resolve_profiles';
-import {fieldsNamed, isColumnName, selfReferenceMessage, withSiblingsSpliced} from './sql_expr_utils';
+import {entryQuotedMatch, fieldsNamed, isColumnName, selfReferenceMessage, withSiblingsSpliced} from './sql_expr_utils';
 import {backtick, isReservedKeyword, isSimpleIdentifier, quoteColumnIfReserved, quoteIdentifier, quoteIfReserved} from './sql_identifiers';
 import {sqlExpressionTree} from './sql_parser';
 
@@ -86,12 +86,11 @@ export interface MetricPlacementInput {
   // in a field expression (see fieldSql), and other columns lose the
   // `<entity>.` qualifier. When a field it names has no SQL, `reads` is as for
   // renderedFieldSql.
-  localSql(entity: Entity, sql: string): {sql: string}|{reads: string};
+  localSql(entity: Entity, sql: string, quotedMatch?: QuotedMatch):
+      {sql: string}|{reads: string};
   // The names of `entity`'s fields, read into a lookup once for the
   // generation.
   fieldNames(entity: Entity): NameLookup;
-  // How quoted identifiers match declared names in this model's dialect SQL.
-  quotedMatch?: QuotedMatch;
   // Set for 0.3.0 models, where primary_key and join lists name fields.
   ossie03?: boolean;
   // Set for vanilla 0.3.0 models, where key and join entries accept Ossie
@@ -99,6 +98,9 @@ export interface MetricPlacementInput {
   vanilla?: boolean;
   // Entity-scoped metrics declared on entities of the model (0.3.0).
   entityMetrics?: ReadonlyArray<{metric: Metric; owner: Entity}>;
+  // Per-metric quoted matching for the entry this engine reads (an ANSI_SQL
+  // fallback uses exact matching in 0.3.0).
+  quotedMatchFor?(metric: Metric): QuotedMatch;
 }
 
 // The properties an engine's measure placement adds to one node table after
@@ -228,13 +230,12 @@ export function generateGraphDdl(
 
   const ossie03 = isOssie03Version(model.version);
   const vanilla = ossie03 && flavorOf(model.version) === 'ossie';
-  const quotedMatch: QuotedMatch = ossie03 ? 'anyCase' : 'exact';
   const entityByName = new Map(entities.map(e => [e.name, e]));
   // Each entity with its field names read once for the generation. The
   // generation renders its own copy of the model (see resolveInheritance) and
   // changes no field list.
   const owners = new Map(
-      entities.map(e => [e.name, fieldOwner(e, quotedMatch, ossie03)]));
+      entities.map(e => [e.name, fieldOwner(e, ossie03)]));
 
   // The ancestors some node table carries as labels. An abstract entity or a
   // parent that none of them carries produces no graph element at all, so warn
@@ -319,19 +320,21 @@ export function generateGraphDdl(
         renderedFieldSql: (entity, field) => readOf(
             entity, fieldSql(field, owners.get(entity.name)!, engine),
             [field.name]),
-        localSql: (entity, sql) => readOf(
+        localSql: (entity, sql, match = 'exact') => readOf(
             entity,
             siblingsRead(
                 sql, owners.get(entity.name)!,
                 name => fieldSql(
                     entity.fields.find(f => f.name === name)!,
-                    owners.get(entity.name)!, engine)),
+                    owners.get(entity.name)!, engine),
+                match),
             []),
         fieldNames: entity => owners.get(entity.name)!.names,
-        quotedMatch,
         ossie03,
         vanilla,
         entityMetrics,
+        quotedMatchFor: metric => entryQuotedMatch(
+            model.version, expressionDialectFor(metric, engine.dialect)),
       },
       warnings);
 
@@ -387,7 +390,7 @@ export function generateGraphDdl(
           })
           .map(rel => renderEdgeTable(
                    rel, entitiesByName, owners, engine, warnings, elements,
-                   quotedMatch, ossie03, vanilla));
+                   ossie03, vanilla));
 
   const graphName = engine.graphName(resolved.model);
 
@@ -522,19 +525,18 @@ interface FieldOwner {
   name: string;
   fields: Field[];
   names: NameLookup;
-  quotedMatch: QuotedMatch;
+  // True for 0.3.0 models, where field expressions read backing-table columns
+  // directly without splicing sibling fields.
   ossie03: boolean;
 }
 
 // `owner`'s name and fields, with their names read into a lookup.
 function fieldOwner(
-    owner: Pick<Entity, 'name'|'fields'>, quotedMatch: QuotedMatch = 'exact',
-    ossie03 = false): FieldOwner {
+    owner: Pick<Entity, 'name'|'fields'>, ossie03 = false): FieldOwner {
   return {
     name: owner.name,
     fields: owner.fields,
     names: new NameLookup(owner.fields.map(f => f.name)),
-    quotedMatch,
     ossie03,
   };
 }
@@ -553,17 +555,19 @@ type FieldSql = {sql: string}|{noSql: true}|{through: string[]};
 // loses the owner's qualifier; the rest of the text stays as written. Both engines' SQL is read as BigQuery's.
 // Throws when the field names itself, directly or through its siblings, since
 // no SQL can render it; push validation rejects such a model first
-// (validateExpressionReferences).
+// (validateExpressionReferences). When `owner.ossie03` is set (0.3.0), returns
+// the trimmed expression verbatim without splicing sibling fields.
 function fieldSql(
     field: Field, owner: FieldOwner, engine: GraphEngine,
     path: readonly string[] = []): FieldSql {
   const raw = engine.fieldExpression(field);
   if (raw === undefined) return {noSql: true};
-  // In 0.3.0, trim outer whitespace (such as YAML block scalars) so
-  // quoteColumnIfReserved matches loneColumn on reserved keywords.
-  const expr = owner.ossie03 ? raw.trim() : raw;
+  // In 0.3.0, field expressions read backing-table columns directly without
+  // splicing sibling fields; trim outer whitespace (such as YAML block
+  // scalars) so quoteColumnIfReserved matches loneColumn on reserved keywords.
+  if (owner.ossie03) return {sql: raw.trim()};
   const chain = [...path, field.name];
-  return siblingsRead(expr, owner, name => {
+  return siblingsRead(raw, owner, name => {
     if (chain.includes(name)) {
       throw new Error(
           selfReferenceMessage(owner.name, chain.slice(chain.indexOf(name))));
@@ -579,11 +583,10 @@ function fieldSql(
 // `orders.AMOUNT`, is replaced too (see fieldsNamed). When a sibling has no
 // SQL, `through` runs from it to the sibling with none.
 function siblingsRead(
-    expr: string, owner: FieldOwner,
-    read: (name: string) => FieldSql): {sql: string}|{through: string[]} {
+    expr: string, owner: FieldOwner, read: (name: string) => FieldSql,
+    quotedMatch: QuotedMatch = 'exact'): {sql: string}|{through: string[]} {
   const named = new Set(
-      fieldsNamed(expr, owner.name, owner.names, undefined, owner.quotedMatch) ??
-      []);
+      fieldsNamed(expr, owner.name, owner.names, undefined, quotedMatch) ?? []);
   const replacements = new Map<string, string>();
   for (const name of named) {
     const sibling = read(name);
@@ -593,9 +596,7 @@ function siblingsRead(
     // and one bound to TRUE, FALSE or NULL reads that value.
     replacements.set(name, parenthesized(quoteColumnIfReserved(sibling.sql)));
   }
-  return {
-    sql: withSiblingsSpliced(expr, owner.name, replacements, owner.quotedMatch),
-  };
+  return {sql: withSiblingsSpliced(expr, owner.name, replacements, quotedMatch)};
 }
 
 // `sql` in parentheses, unless it is a lone column, TRUE, FALSE or NULL, or
@@ -639,12 +640,12 @@ function renderFieldProperty(
 
 // Renders just the STRUCTURAL core of a field property -- the bare column, or
 // `<expr> AS <name>` when the field maps a non-trivial expression -- with no
-// trailing OPTIONS. This is the single place a field expression is lowered to
-// its table-local form: the resolve-inheritance pass first rewrites an
-// inherited field's expression into the child's frame (localizeInheritedField),
-// then fieldSql strips the entity's own qualifier and reads each sibling the
-// expression names through that sibling's SQL -- one normalization, in one
-// place, applied to own and inherited fields alike.
+// trailing OPTIONS. In 0.2.0dev, this is the single place a field expression
+// is lowered to its table-local form: resolve-inheritance rewrites an inherited
+// field's expression into the child's frame (localizeInheritedField), then
+// fieldSql strips the entity's own qualifier and splices sibling fields. In
+// 0.3.0, fields read backing-table columns directly, so fieldSql emits the
+// trimmed expression verbatim.
 function renderFieldPropertyCore(
     field: Field, owner: FieldOwner, engine: GraphEngine): string {
   const sql = fieldSql(field, owner, engine);
@@ -876,14 +877,13 @@ function keyFieldColumns(
 function renderEdgeTable(
     rel: Relationship, entitiesByName: Map<string, Entity>,
     owners: Map<string, FieldOwner>, engine: GraphEngine, warnings: string[],
-    elements: GraphElement[], quotedMatch: QuotedMatch = 'exact',
-    ossie03 = false, vanilla = false): string {
+    elements: GraphElement[], ossie03 = false, vanilla = false): string {
   // A many-to-many relationship is backed by its own association table;
   // render it from that block.
   if (rel.association) {
     return renderAssociationEdge(
         rel, rel.association, entitiesByName, owners, engine, warnings,
-        elements, quotedMatch, ossie03, vanilla);
+        elements, ossie03, vanilla);
   }
   // Direct FK edge backed by `from` (ManyToOne/OneToOne) or `to` (OneToMany),
   // keyed by the backing node's key (nodeKey). Join entries are physical
@@ -986,8 +986,7 @@ function renderEdgeTable(
 function renderAssociationEdge(
     rel: Relationship, assoc: Association, entitiesByName: Map<string, Entity>,
     owners: Map<string, FieldOwner>, engine: GraphEngine, warnings: string[],
-    elements: GraphElement[], quotedMatch: QuotedMatch = 'exact',
-    ossie03 = false, vanilla = false): string {
+    elements: GraphElement[], ossie03 = false, vanilla = false): string {
   const relCtx = `relationship '${rel.name}'`;
   const backing = engine.table(assoc.dataSource, warnings, relCtx);
   if (!assoc.keys?.length) {
@@ -1041,10 +1040,11 @@ function renderAssociationEdge(
   const labelOpts = engine.elementOptions(rel.description, rel.aiContext);
   if (labelOpts) lines.push(line(2, labelOpts));
 
-  // The junction's own non-key fields are the edge's properties. They name
-  // each other under the relationship's name.
+  // The junction's own non-key fields are the edge's properties. In 0.2.0 they
+  // name each other under the relationship's name; 0.3.0 keeps field
+  // expressions unchanged without sibling splicing.
   const owner = fieldOwner(
-      {name: rel.name, fields: assoc.fields ?? []}, quotedMatch, ossie03);
+      {name: rel.name, fields: assoc.fields ?? []}, ossie03);
   const listed =
       owner.fields
           .filter(f => {

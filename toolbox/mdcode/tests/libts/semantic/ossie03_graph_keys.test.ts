@@ -534,7 +534,7 @@ describe('0.3.0 graph deployment key/join column validation', () => {
           {name: 'Child', extends: ['Parent'], source: src, primary_key: ['id'], fields: [f('raw_id', ansiExpr('c_raw'))]},
         ],
       }), 'sib.yaml', {});
-      expect(sibErrs.some(e => e.includes(`key field 'Child.id' reads 'Child.raw_id', which is not one column`))).toBe(true);
+      expect(sibErrs.some(e => e.includes(`key field 'Child.id' reads 'Parent.raw_id', which is not one column`))).toBe(true);
     }
 
     expect(validateDeployments(loadOne({

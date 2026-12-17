@@ -36,10 +36,10 @@
 // case. A diamond is not the third case: two paths reaching ONE declaration
 // resolve to it, and an exact redeclaration of an inherited field rebinds it.
 
-import {Entity, Field, FIELD_BINDING_KEYS, FIELD_DEFINITION_KEYS, isFieldBound, OSSIE_SQL, SemanticModel} from './ir';
+import {Entity, Field, FIELD_BINDING_KEYS, FIELD_DEFINITION_KEYS, isFieldBound, isOssie03Version, SemanticModel} from './ir';
 import {article, entityWord} from './loader';
 import {NameLookup} from './names';
-import {entryQuotedMatch, requalified, sqlWithoutComments, withoutQualifier} from './sql_expr_utils';
+import {requalified, sqlWithoutComments, withoutQualifier} from './sql_expr_utils';
 
 /**
  * Why inheritance cannot be resolved. `unknown-parent` can be a pruning
@@ -263,6 +263,7 @@ export function resolveInheritance(
     // declaring chain. A subtype's redeclaration of an inherited field merges
     // over that chain too, contributing only its binding. With `requalify`,
     // each inherited expression names this entity's fields.
+    const ossie03 = isOssie03Version(clone.version);
     const into = options.requalify ? entity.name : undefined;
     const seenField = new Set<string>();
     const flattened: Field[] = [];
@@ -284,7 +285,7 @@ export function resolveInheritance(
           chain ? mergeBinding(
                       mergeChain(
                           f.name, chain, ownFields, ancestorNames,
-                          targetDialect, into, model.version),
+                          targetDialect, into, ossie03),
                       f) :
                   f);
     }
@@ -292,8 +293,7 @@ export function resolveInheritance(
       if (seenField.has(name)) continue;
       seenField.add(name);
       flattened.push(mergeChain(
-          name, chain, ownFields, ancestorNames, targetDialect, into,
-          model.version));
+          name, chain, ownFields, ancestorNames, targetDialect, into, ossie03));
     }
     // A field the binding profile excludes on this entity is left off it.
     // Descendants read the snapshot of declared fields, so they still inherit
@@ -348,21 +348,18 @@ export function resolveInheritance(
 // entry in its own, so a quoted qualifier (`"Person".name` in PostgreSQL) is
 // found as that dialect quotes it; renamed, it keeps its quotes. A vendor
 // entry that holds the same text as the target does not change how the target
-// is read.
+// is read. For 0.3.0 (`ossie03`), field expressions read backing-table columns
+// directly, so the clone is returned unchanged.
 function localizeInheritedField(
-    field: Field, ancestor: string, targetDialect?: string,
-    into?: string, version?: string): Field {
+    field: Field, ancestor: string, targetDialect?: string, into?: string,
+    ossie03 = false): Field {
   const clone = structuredClone(field);
+  if (ossie03) return clone;
   const local = (text: string, dialect?: string) => {
     const bare = sqlWithoutComments(text, dialect);
-    const mode = entryQuotedMatch(version, dialect ?? '');
-    return into === undefined ?
-        withoutQualifier(bare, ancestor, dialect, mode) :
-        requalified(bare, ancestor, into, dialect, mode);
+    return into === undefined ? withoutQualifier(bare, ancestor, dialect) :
+                                requalified(bare, ancestor, into, dialect);
   };
-  if (clone.sql !== undefined) {
-    clone.sql = local(clone.sql, OSSIE_SQL);
-  }
   if (clone.expression !== undefined) {
     clone.expression = local(clone.expression, targetDialect);
   }
@@ -404,19 +401,19 @@ function mergeBinding(base: Field, over: Field): Field {
 // Breadth-first
 // distance is not that order when two paths to the entity differ in length, so
 // the chain is sorted by how many ancestors each member has; requireOneChain
-// has already checked that every member descends from the next. Every
+// has already checked that every member descends from the next. In 0.2.0 every
 // expression is localized to the declaring ancestor's frame first, its target
-// text read in `targetDialect`, and moved onto `into` when given.
+// text read in `targetDialect`, and moved onto `into` when given; with
+// `ossie03`, inherited fields stay unchanged.
 function mergeChain(
     name: string, chain: string[], ownFields: Map<string, Field[]>,
-    ancestorNames: Map<string, string[]>, targetDialect?: string,
-    into?: string, version?: string): Field {
+    ancestorNames: Map<string, string[]>, targetDialect?: string, into?: string,
+    ossie03 = false): Field {
   const depth = (n: string) => (ancestorNames.get(n) ?? []).length;
   let merged: Field|undefined;
   for (const anc of [...chain].sort((a, b) => depth(a) - depth(b))) {
     const own = (ownFields.get(anc) ?? []).find(f => f.name === name)!;
-    const local =
-        localizeInheritedField(own, anc, targetDialect, into, version);
+    const local = localizeInheritedField(own, anc, targetDialect, into, ossie03);
     merged = merged ? mergeBinding(merged, local) : local;
   }
   return merged!;

@@ -21,7 +21,7 @@ import {deploySpanner} from './deploy_spanner';
 import {alloyDbTargets, graphDeploymentProfiles, isGraphEngine, ResolvedDeployment, resolveModelDeployments, SpannerGraphTarget, spannerGraphTargets, tablesOutsideTarget} from './deployment_target';
 import {expressionProblems, ifResolvable, inlineDialectProblems, placementProblems, resolvableFieldNames} from './expression_checks';
 import {GraphElement, resolveKeyFieldColumn} from './graph_ddl';
-import {Action, ActionParameter, allMetrics, checkedJoinSides, Constraint, coversKey, DATA_TYPES, Entity, Executor, expressionForDialect, Field, FIELD_DEFINITION_KEYS, hasUsableKey, isFieldBound, isOssie03Version, matchesKey, Metric, ProfileSpec, referencedSide, SemanticModel, SQL_EXECUTOR_VERBS} from './ir';
+import {Action, ActionParameter, allMetrics, checkedJoinSides, Constraint, coversKey, DATA_TYPES, Entity, Executor, expressionDialectFor, expressionForDialect, Field, FIELD_DEFINITION_KEYS, hasUsableKey, isFieldBound, isOssie03Version, matchesKey, Metric, ProfileSpec, referencedSide, SemanticModel, SQL_EXECUTOR_VERBS} from './ir';
 import {article, databaseOf, entitiesWord, entityWord, expressionFormFor, extensionsKey, flavorOf, HALF_BOUND_JOIN_PROBLEM, joinLengthProblem, listed, LoadedModel, plural, SemanticModelError, uncoveredJoinMessage, undefinedEndpointProblem} from './loader';
 import {declaredName, lowerAscii, MAX_BIGQUERY_DESCRIPTION, MAX_BIGQUERY_EXTENSION_VALUE, MAX_BIGQUERY_SYNONYM_COUNT, MAX_BIGQUERY_SYNONYM_LENGTH, MAX_ENTRY_DESCRIPTION, NameKind, NameLookup, nameProblem} from './names';
 import {bindScalar, followedBy, storeCodeFor, storeMessage} from './parameters';
@@ -380,7 +380,8 @@ function bigQueryMeasure(model: SemanticModel, metric: Metric):
     ReturnType<typeof measureAggregates>|undefined {
   const text = expressionForDialect(metric, 'BIGQUERY');
   if (text === undefined) return undefined;
-  const quotedMatch = entryQuotedMatch(model.version, 'BIGQUERY');
+  const quotedMatch = entryQuotedMatch(
+      model.version, expressionDialectFor(metric, 'BIGQUERY'));
   const placed = measureEntities(
       text, (model.entities ?? []).map(e => e.name), metric.entity,
       quotedMatch);
@@ -667,7 +668,8 @@ function graphKeyColumnProblems(
   const fieldExpression = engine === 'bigquery' ? bigQueryFieldExpression :
                                                   spannerFieldExpression;
   // Resolve inheritance with `requalify: true`, matching generateGraphDdl, so
-  // an inherited sibling-field reference stays qualified and is rejected here.
+  // in 0.2.0dev an inherited sibling-field reference stays qualified and is
+  // rejected here; in 0.3.0 inherited field expressions stay verbatim.
   const resolved = (() => {
     try {
       return resolveInheritance(boundModel, undefined, {requalify: true})

@@ -22,12 +22,20 @@ import {SqlColumn, sqlColumns, sqlExpressionTree, SqlToken, sqlTokens, withoutCo
 
 /**
  * How a quoted identifier matches a declared name in an expression entry of
- * `dialect` inside a model of `version`.
+ * `dialect` inside a model of `version`. Returns `'exact'` outside 0.3.0. In
+ * 0.3.0, `OSSIE_SQL_2026` returns `'upper'` (Ossie expression_language.md),
+ * `BIGQUERY` and `SPANNER` return `'anyCase'` (GoogleSQL identifiers compare
+ * case-insensitively even when backtick-quoted), and `ANSI_SQL` and all other
+ * dialects keep kcmd's 0.2.0dev `'exact'` matching: `ANSI_SQL` entries are
+ * engine-independent and engines disagree on quoted case, so kcmd does not
+ * vary `ANSI_SQL` matching by `impliedDialect`.
  */
 export function entryQuotedMatch(
     version: string|undefined, dialect: string): QuotedMatch {
   if (!isOssie03Version(version)) return 'exact';
-  return dialect === OSSIE_SQL ? 'upper' : 'anyCase';
+  const upper = dialect.toUpperCase();
+  if (upper === OSSIE_SQL) return 'upper';
+  return upper === 'BIGQUERY' || upper === 'SPANNER' ? 'anyCase' : 'exact';
 }
 
 // The dialect a graph generator reads `dialect` in: an ANSI_SQL text, or a
@@ -316,11 +324,13 @@ const COLUMN_CACHE = new Map<string, ReadonlyArray<SqlColumn>|undefined>();
 // `orders`, while in BigQuery the same text is not SQL and gives undefined. A struct path reads
 // as its first two parts: `orders.shipping_address.city` reads
 // `shipping_address` of `orders`.
-export function columnReferences(expression: string, dialect: string):
-    ReadonlyArray<SqlColumn>|undefined {
-  const key = `${dialect.toUpperCase()}\0${expression}`;
+export function columnReferences(
+    expression: string, dialect: string,
+    includePath = false): ReadonlyArray<SqlColumn>|undefined {
+  const key =
+      `${includePath ? 'p\0' : ''}${dialect.toUpperCase()}\0${expression}`;
   if (COLUMN_CACHE.has(key)) return COLUMN_CACHE.get(key);
-  const cols = sqlColumns(expression, dialect);
+  const cols = sqlColumns(expression, dialect, includePath);
   if (COLUMN_CACHE.size >= MAX_COLUMN_CACHE_SIZE) {
     COLUMN_CACHE.delete(COLUMN_CACHE.keys().next().value!);
   }
@@ -337,12 +347,13 @@ export function columnReferences(expression: string, dialect: string):
 // dialect is null, which no lookup read, an `ANSI_SQL` text is not read.
 export function columnsForSource(
     text: string, dialect: string,
-    impliedDialect?: string|null): ReadonlyArray<SqlColumn>|undefined {
+    impliedDialect?: string|null,
+    includePath = false): ReadonlyArray<SqlColumn>|undefined {
   if (dialect === 'ANSI_SQL' && impliedDialect === null) return undefined;
   if (dialect === 'ANSI_SQL' && impliedDialect) {
-    return columnReferences(text, impliedDialect);
+    return columnReferences(text, impliedDialect, includePath);
   }
-  const cols = columnReferences(text, dialect);
+  const cols = columnReferences(text, dialect, includePath);
   if (!cols || dialect !== 'ANSI_SQL') return cols;
   const bqCols = columnReferences(text, 'BIGQUERY');
   if (!bqCols) return cols;
@@ -359,7 +370,7 @@ export function columnsForSource(
 // read as a string. `skipped` is set when a name is left out. Undefined when
 // the parser cannot read the text in one of `dialects` or as generic SQL.
 export function columnsWithoutDialect(
-    text: string, dialects: readonly string[]):
+    text: string, dialects: readonly string[], includePath = false):
     {columns: SqlColumn[]; skipped: boolean}|undefined {
   if (dialects.some(d => !columnReferences(text, d))) return undefined;
   const tokens = sqlTokens(text, 'ANSI_SQL');
@@ -368,20 +379,28 @@ export function columnsWithoutDialect(
   // it gives can be told apart.
   const chars = Array.from(text);
   const stem = unusedName(text, 'kcmd_quoted_');
+  const replaced: string[] = [];
   let read = '';
   let end = 0;
   tokens.filter(t => t.token_type === 'QUOTED_IDENTIFIER' &&
                     chars[t.span.start] === '"')
       .forEach((t, k) => {
+        replaced.push(chars.slice(t.span.start, t.span.end).join(''));
         read += chars.slice(end, t.span.start).join('') + stem + k;
         end = t.span.end;
       });
   read += chars.slice(end).join('');
-  const all = columnReferences(read, 'ANSI_SQL');
+  const all = columnReferences(read, 'ANSI_SQL', includePath);
   if (!all) return undefined;
-  const columns = all.filter(
-      c => c.qualifier !== undefined && !c.qualifier.startsWith(stem) &&
-          !c.name.startsWith(stem));
+  const restorePath = (p: string) => p.split('.').map(seg => {
+    if (!seg.startsWith(stem)) return seg;
+    return replaced[Number(seg.slice(stem.length))] ?? seg;
+  }).join('.');
+  const columns = all
+      .filter(
+          c => c.qualifier !== undefined && !c.qualifier.startsWith(stem) &&
+              !c.name.startsWith(stem))
+      .map(c => c.path?.includes(stem) ? {...c, path: restorePath(c.path)} : c);
   return {columns, skipped: columns.length < all.length};
 }
 

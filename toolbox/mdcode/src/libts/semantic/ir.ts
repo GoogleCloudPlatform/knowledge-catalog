@@ -593,6 +593,23 @@ export function expressionForDialect(
   return item.expression;
 }
 
+/**
+ * The dialect key of the entry `expressionForDialect(item, targetDialect)`
+ * picks: `'ANSI_SQL'` when `item` falls back from `targetDialect` to its
+ * `ANSI_SQL` entry, and `targetDialect` otherwise.
+ */
+export function expressionDialectFor(
+    item: {dialects?: DialectExpression[]},
+    targetDialect: (typeof ALLOWED_DIALECTS)[number]): string {
+  if (item.dialects && item.dialects.length > 0 &&
+      targetDialect !== 'ANSI_SQL' &&
+      !item.dialects.some(d => d.dialect === targetDialect) &&
+      item.dialects.some(d => d.dialect === 'ANSI_SQL')) {
+    return 'ANSI_SQL';
+  }
+  return targetDialect;
+}
+
 
 /**
  * A relationship: a directed foreign-key edge in the semantic graph, from

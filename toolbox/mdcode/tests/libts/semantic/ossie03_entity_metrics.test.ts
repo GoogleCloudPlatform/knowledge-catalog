@@ -71,7 +71,7 @@ describe('IR and Ossie SQL helpers', () => {
   });
 
   test('ossieColumns, AGG helpers, and aggSourceCalls handle modifiers, quoting, nesting, and skipAgg', () => {
-    expect(ossieColumns('  ')).toEqual({columns: [], long: []});
+    expect(ossieColumns('  ')).toEqual({columns: [], long: [], qualified: []});
     expect(ossieColumns('SELECT 1')).toBeUndefined();
     const skipped = ossieColumns('amount + "SOURCE"."AMT" + a.b.c + AGG(source.rev) FILTER (WHERE flag = 1)', true)!;
     expect(skipped).toEqual({
@@ -81,6 +81,7 @@ describe('IR and Ossie SQL helpers', () => {
         {name: 'flag'},
       ],
       long: ['a.b.c'],
+      qualified: ['"SOURCE"."AMT"', 'a.b.c'],
     });
     expect(ossieColumns('AGG(source.rev) + amount', false)!.columns).toEqual([
       {qualifier: 'source', name: 'rev'}, {name: 'amount'},
@@ -469,10 +470,9 @@ describe('leaves, descriptions, constraints, profiles, deployments, Spanner, and
         `    fields_exclude: [amount, base_amt]\n`, 'p');
     const pruned = pruneUnavailable(applyProfile(model, excl), 'p');
     expect(pruned.model.entities[1].metrics?.map(m => m.name))
-        .toEqual(['by_source', 'by_agg', 'by_raw_col', 'sql_source', 'sql_only']);
+        .toEqual(['by_dangling', 'by_source', 'by_agg', 'by_raw_col', 'sql_source', 'sql_only']);
     expect(pruned.report.droppedMetrics).toEqual([
       {name: 'orders.by_field', reason: 'field orders.amount is unbound', field: 'orders.amount'},
-      {name: 'orders.by_dangling', reason: 'field orders.double_amt is unavailable', field: 'orders.double_amt'},
       {name: 'orders.by_inherited', reason: 'field orders.base_amt is unbound', field: 'orders.base_amt'},
       {name: 'orders.sql_field', reason: 'field orders.amount is unbound', field: 'orders.amount'},
       {name: 'orders.sql_quoted', reason: 'field orders.amount is unbound', field: 'orders.amount'},
@@ -482,7 +482,6 @@ describe('leaves, descriptions, constraints, profiles, deployments, Spanner, and
     });
     for (const expected of [
       "metric 'orders.by_field' reaches 'orders.amount', which this profile excludes; add 'orders.by_field' to 'metrics_exclude'",
-      "metric 'orders.by_dangling' reaches 'orders.double_amt', which depends on 'orders.amount', an excluded field; add 'orders.by_dangling' to 'metrics_exclude'",
       "metric 'orders.by_inherited' reaches 'orders.base_amt', which this profile excludes; add 'orders.by_inherited' to 'metrics_exclude'",
       "metric 'orders.sql_field' reaches 'orders.amount', which this profile excludes; add 'orders.sql_field' to 'metrics_exclude'",
       "metric 'orders.sql_quoted' reaches 'orders.amount', which this profile excludes; add 'orders.sql_quoted' to 'metrics_exclude'",
@@ -490,7 +489,7 @@ describe('leaves, descriptions, constraints, profiles, deployments, Spanner, and
     ]) {
       expect(compErrors.some(e => e.includes(expected)), expected).toBe(true);
     }
-    expect(compErrors.some(e => /orders\.(by_source|by_agg|by_raw_col)/.test(e))).toBe(false);
+    expect(compErrors.some(e => /orders\.(by_dangling|by_source|by_agg|by_raw_col)/.test(e))).toBe(false);
     expect(compErrors.some(e => e.includes("metric 'orders.sql_source' reaches"))).toBe(false);
 
     const alloyDefault = loadOne(doc({
