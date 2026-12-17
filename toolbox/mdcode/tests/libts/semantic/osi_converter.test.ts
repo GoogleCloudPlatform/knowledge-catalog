@@ -31,6 +31,26 @@ import {pinOssie03, withOssie03} from '../ossie03';
 pinOssie03('0');
 
 const FIXTURES = path.join(__dirname, 'fixtures');
+const DOCS_DIR = path.join(__dirname, '..', '..', '..', 'docs', 'semantic-model');
+const readJson = (p: string) => JSON.parse(fs.readFileSync(p, 'utf8'));
+const ajv03 = new Ajv2020({allErrors: true, strict: false});
+const validateVanilla03 =
+    ajv03.compile(readJson(path.join(FIXTURES, 'ossie', 'ossie-schema.json')));
+const google03Schema =
+    readJson(path.join(DOCS_DIR, 'ossie-google-schema-0.3.json'));
+const validateGoogle03 = ajv03.compile(google03Schema);
+const validateProfile03 =
+    ajv03.getSchema(`${google03Schema.$id}#/$defs/ProfileDocument`)!;
+
+function expectValid03Schema(
+    validate: ValidateFunction, doc: unknown,
+    label = 'Schema validation failed') {
+  const ok = validate(doc);
+  const detail = (validate.errors ?? [])
+                     .map(e => `${e.instancePath || '/'} ${e.message}`)
+                     .join('\n');
+  expect(ok, `${label}:\n${detail}`).toBe(true);
+}
 
 function loadFixture(name: string): SemanticModel[] {
   const text = fs.readFileSync(path.join(FIXTURES, name), 'utf8');
@@ -570,25 +590,6 @@ describe(
 describe(
     '0.3.0 fixtures round-trip in both flavors and validate against their schemas',
     () => {
-      const docsDir = path.join(__dirname, '..', '..', '..', 'docs', 'semantic-model');
-      const readJson = (p: string) => JSON.parse(fs.readFileSync(p, 'utf8'));
-      const ajv = new Ajv2020({allErrors: true, strict: false});
-      const validateVanilla03 =
-          ajv.compile(readJson(path.join(FIXTURES, 'ossie', 'ossie-schema.json')));
-      const google03Schema =
-          readJson(path.join(docsDir, 'ossie-google-schema-0.3.json'));
-      const validateGoogle03 = ajv.compile(google03Schema);
-      const validateProfile03 =
-          ajv.getSchema(`${google03Schema.$id}#/$defs/ProfileDocument`)!;
-
-      const checkSchema = (validate: ValidateFunction, doc: unknown, label: string) => {
-        const ok = validate(doc);
-        const detail = (validate.errors ?? [])
-                           .map(e => `${e.instancePath || '/'} ${e.message}`)
-                           .join('\n');
-        expect(ok, `${label}:\n${detail}`).toBe(true);
-      };
-
       // Asserts that no field or metric expression in a 0.3.0 model or profile
       // document (including profiles inside a vanilla GOOGLE block) is a bare string.
       const assertNoBareExpressions = (doc: any) => {
@@ -644,7 +645,7 @@ describe(
 
             const modelDoc = yaml.parse(files[0].content);
             assertNoBareExpressions(modelDoc);
-            checkSchema(
+            expectValid03Schema(
                 flavor === 'google' ? validateGoogle03 : validateVanilla03,
                 modelDoc, `${fixture} -> ${flavor} (${files[0].fileName})`);
 
@@ -661,7 +662,7 @@ describe(
             if (flavor === 'google') {
               const profileDoc = yaml.parse(files[1].content);
               assertNoBareExpressions(profileDoc);
-              checkSchema(
+              expectValid03Schema(
                   validateProfile03, profileDoc,
                   `${fixture} -> ${flavor} (${files[1].fileName})`);
               const reloadedProfile = withOssie03(
@@ -2224,25 +2225,6 @@ describe('serializeModelFiles and profile sidecar files', () => {
 
 
 describe('Ossie 0.3.0 YAML writer', () => {
-  const ajv = new Ajv2020({allErrors: true, strict: false});
-  const readJson = (p: string) => JSON.parse(fs.readFileSync(p, 'utf8'));
-  const validateVanilla03 =
-      ajv.compile(readJson(path.join(FIXTURES, 'ossie', 'ossie-schema.json')));
-  const google03Schema = readJson(path.join(
-      __dirname, '..', '..', '..', 'docs', 'semantic-model',
-      'ossie-google-schema-0.3.json'));
-  const validateGoogle03 = ajv.compile(google03Schema);
-  const validateProfile03 =
-      ajv.getSchema(`${google03Schema.$id}#/$defs/ProfileDocument`)!;
-
-  const expectValid = (validate: ValidateFunction, doc: unknown) => {
-    if (validate(doc)) return;
-    const msg = (validate.errors ?? [])
-                    .map(e => `  ${e.instancePath || '(root)'} ${e.message}`)
-                    .join('\n');
-    throw new Error(`Schema validation failed:\n${msg}`);
-  };
-
   const bqTable = (t: string) =>
       `bigquery.googleapis.com/projects/p/datasets/d/tables/${t}`;
   const sql = (s: string) => ({sql: s});
@@ -2342,7 +2324,7 @@ describe('Ossie 0.3.0 YAML writer', () => {
             .toEqual(google ? ['retail.yaml', 'retail.profile.prod.yaml'] : ['retail.yaml']);
 
         const parsed = yaml.parse(files[0].content);
-        expectValid(google ? validateGoogle03 : validateVanilla03, parsed);
+        expectValid03Schema(google ? validateGoogle03 : validateVanilla03, parsed);
 
         const tables = google ? parsed.entities : parsed.datasets;
         const ordersKeys = Object.keys(tables[0]);
@@ -2372,7 +2354,7 @@ describe('Ossie 0.3.0 YAML writer', () => {
 
         const reloaded = loadModels(files[0].content).models[0];
         if (google) {
-          expectValid(validateProfile03, yaml.parse(files[1].content));
+          expectValid03Schema(validateProfile03, yaml.parse(files[1].content));
           reloaded.profiles = [loadProfileFile(files[1].content, 'prod')];
         }
         expect(reloaded).toEqual(loaded);
@@ -2381,7 +2363,7 @@ describe('Ossie 0.3.0 YAML writer', () => {
         const compact = serializeModel(loaded, {compactFlow: true});
         expect(compact.warnings).toEqual([]);
         expect(compact.yaml).toContain('primary_key: [id]');
-        expectValid(google ? validateGoogle03 : validateVanilla03, yaml.parse(compact.yaml));
+        expectValid03Schema(google ? validateGoogle03 : validateVanilla03, yaml.parse(compact.yaml));
         const reloadedCompact = loadModels(compact.yaml).models[0];
         if (google) reloadedCompact.profiles = loaded.profiles;
         expect(reloadedCompact).toEqual(loaded);
@@ -2427,7 +2409,7 @@ describe('Ossie 0.3.0 YAML writer', () => {
         const loaded = loadModels(yaml.stringify(doc)).models[0];
         const {yaml: out, warnings} = serializeModel(loaded);
         expect(warnings).toEqual([]);
-        expectValid(google ? validateGoogle03 : validateVanilla03, yaml.parse(out));
+        expectValid03Schema(google ? validateGoogle03 : validateVanilla03, yaml.parse(out));
         expect(loadModels(out).models[0]).toEqual(loaded);
       });
     });
