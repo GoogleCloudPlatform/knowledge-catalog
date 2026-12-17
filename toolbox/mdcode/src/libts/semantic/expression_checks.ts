@@ -2,13 +2,12 @@
 
 import {allMetrics, Entity, expressionDialectFor, expressionForDialect, Field, isOssie03Version, Metric, OSSIE_SQL, SemanticModel} from './ir';
 import {article, entitiesWord, entityWord, expressionFormFor, extensionsKey, flavorOf, googleVersionOf, inheritedNoSqlProblems, messageVersion, noSqlProblemOf, noSqlReason, skipBigQueryAggWarning, writtenSource} from './loader';
-import {declaredName, fieldCaseErrors, isRegularOssieIdentifier, NameLookup, qualifierCaseError, QuotedMatch, referenceAsWritten, upperAscii} from './names';
-import {OSSIE_RESERVED} from './ossie_parser';
+import {declaredName, fieldCaseErrors, NameLookup, ossieIdentifier, qualifierCaseError, QuotedMatch, referenceAsWritten, upperAscii, upperQuotedSpellings} from './names';
 import {declaredConceptFields, declaredFieldNames, EntityFieldNames, resolveInheritance} from './resolve_inheritance';
 import {boundDeclaration, DialectLoad, expressionSources, fieldsOnTables, firstEntityPerDatabase, noTextFor, possibleDialects, sourcesDialect, textsFor} from './resolve_profiles';
 import {columnsForSource, columnsWithoutDialect, entitiesReached, entryQuotedMatch, fieldsNamed, fieldsReadOn, holdsSubquery, measureEntities, selfReferenceMessage} from './sql_expr_utils';
 import {hashStartsComment} from './sql_identifiers';
-import {EntityMetricsIndex, entityMetricsIndex, holdsOssieSqlError, isOssieAggSourceRef, OssieAggCall, ossieAggCalls, ossieAggMetricRef, ossieColumns, ossieMetricEntities, ossieSourceQualifierMatches, SqlColumn} from './sql_parser';
+import {EntityMetricsIndex, entityMetricsIndex, holdsOssieSqlError, isOssieAggSourceRef, OssieAggCall, ossieAggCalls, ossieColumns, ossieMetricSql, ossieSourceQualifierMatches, SqlColumn} from './sql_parser';
 
 // A field of an entity, or a metric.
 export type ExpressionItem = {entity: string; field: string}|{metric: string};
@@ -413,9 +412,8 @@ export function expressionProblems(
         continue;
       }
       if (ossie03 && dialect === OSSIE_SQL) {
-        const parsed = ossieColumns(text, true);
-        const aggCalls = ossieAggCalls(text);
-        if (!parsed || !aggCalls) {
+        const parsed = ossieMetricSql(text, entityMetrics!);
+        if (!parsed) {
           unreadDialects.push(dialect);
           continue;
         }
@@ -424,10 +422,10 @@ export function expressionProblems(
         for (const path of parsed.long) {
           if (!longPaths.includes(path)) longPaths.push(path);
         }
-        for (const agg of aggCalls) {
-          if (agg.nested) continue;
+        if (parsed.aggRefs.length > 0 || parsed.invalidAggCalls.length > 0) {
           hasAggCalls = true;
-          if (ossieAggMetricRef(agg, entityMetrics!)) continue;
+        }
+        for (const agg of parsed.invalidAggCalls) {
           hasInvalidAgg = true;
           const problem = modelAggError(
               where, agg, word, entityMetrics!, fieldsByEntity, metricNames,
@@ -447,20 +445,30 @@ export function expressionProblems(
           }
           const em = declaredName(
               col.name, col.quotedName, entityMetrics!.metricsByEntity.get(entity) ?? [], 'upper');
-          const key = em === undefined ? undefined : `${entity}.${em}`;
-          if (key && !bareEntityMetrics.has(key)) {
-            bareEntityMetrics.add(key);
+          if (em === undefined) continue;
+          const key = `${entity}.${em}`;
+          const host = col.forbidsAggHost;
+          const dedupe = `${key}\0${host ?? ''}`;
+          if (!bareEntityMetrics.has(dedupe)) {
+            bareEntityMetrics.add(dedupe);
+            const aggForm =
+                `AGG(${ossieIdentifier(entity)}.${ossieIdentifier(em)})`;
             errors.push({
               item,
-              problem: `${where}: '${key}' is ${article(word)} ${
-                  word}-scoped metric; write AGG(${ossieId(entity)}.${ossieId(em!)}).`,
+              problem: host ?
+                  `${where}: '${key}' is ${article(word)} ${
+                      word}-scoped metric; it is already aggregated and ` +
+                      `cannot be used inside ${host}. Use ${aggForm} outside ` +
+                      `${host}.` :
+                  `${where}: '${key}' is ${article(word)} ${
+                      word}-scoped metric; write ${aggForm}.`,
             });
           }
         }
         entryColumns.push({
           columns: parsed.columns,
           quotedMatch: entryQuotedMatch(model.version, dialect),
-          reached: ossieMetricEntities(text, entityMetrics!),
+          reached: parsed.reached,
         });
         allColumns.push(...parsed.columns);
         continue;
@@ -930,13 +938,6 @@ function pathBack(
   return undefined;
 }
 
-// Formats `name` as an OSSIE_SQL_2026 identifier, quoting reserved or
-// non-regular names in upper case so advised `AGG(...)` calls load.
-function ossieId(name: string): string {
-  return !isRegularOssieIdentifier(name) || OSSIE_RESERVED.has(upperAscii(name)) ?
-      `"${upperAscii(name).replace(/"/g, '""')}"` : name;
-}
-
 // Explains why a non-nested `AGG` call in a 0.3.0 model-level metric's `sql`
 // is not a valid bare `AGG(entity.metric)` reference.
 function modelAggError(
@@ -961,14 +962,14 @@ function modelAggError(
       if (entity === undefined) {
         const cased = ePart.quoted ? declaredName(ePart.name, false, entityMetrics.entities, 'anyCase') : undefined;
         return cased !== undefined ?
-            `${lead} uses quoted qualifier '${ePart.name}'; in Ossie SQL, a quoted name matches ${word} '${cased}' only in upper case ('"${upperAscii(cased)}"').` :
+            `${lead} uses quoted qualifier '${ePart.name}'; in Ossie SQL, a quoted name matches ${word} '${cased}' only in upper case, so write ${upperQuotedSpellings(cased)}.` :
             `${lead} references ${word} '${ePart.name}', which is not declared in model '${modelName}'; AGG takes ${scopedWord} written as '${word}.metric'.`;
       }
       const cased = mPart.quoted ?
           declaredName(mPart.name, false, entityMetrics.metricsByEntity.get(entity)!, 'anyCase') :
           undefined;
       if (cased !== undefined) {
-        return `${lead} uses quoted metric name '${mPart.name}'; in Ossie SQL, a quoted name matches metric '${entity}.${cased}' only in upper case ('"${upperAscii(cased)}"').`;
+        return `${lead} uses quoted metric name '${mPart.name}'; in Ossie SQL, a quoted name matches metric '${entity}.${cased}' only in upper case, so write ${upperQuotedSpellings(cased)}.`;
       }
       const field = fieldsByEntity.get(entity)?.names &&
           declaredName(mPart.name, mPart.quoted, fieldsByEntity.get(entity)!.names, 'upper');

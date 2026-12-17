@@ -153,13 +153,21 @@ export function keyEntryIdentity(entry: string, vanilla = false): string {
                                                 `r:${entry}`;
 }
 
-// Spellings that match `name` under Ossie 0.3.0 upper-case quoted matching.
-export function upperQuotedSpellings(name: string): string {
-  const quoted = `"${upperAscii(name).replace(/"/g, '""')}"`;
+// Formats `name` as one valid OSSIE_SQL_2026 identifier (bare when regular and
+// not reserved, else double-quoted in upper case).
+export function ossieIdentifier(name: string): string {
   return REGULAR_OSSIE_IDENTIFIER.test(name) &&
           !OSSIE_RESERVED.has(upperAscii(name)) ?
-      `${name} or ${quoted}` :
-      quoted;
+      name :
+      `"${upperAscii(name).replace(/"/g, '""')}"`;
+}
+
+// Spellings that match `name` under Ossie 0.3.0 upper-case quoted matching.
+export function upperQuotedSpellings(name: string): string {
+  const id = ossieIdentifier(name);
+  return id.startsWith('"') ?
+      id :
+      `${id} or "${upperAscii(name).replace(/"/g, '""')}"`;
 }
 
 /**
