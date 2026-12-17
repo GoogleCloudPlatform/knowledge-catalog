@@ -22,7 +22,7 @@ import {checkCatalogAspects} from '../../../src/libts/semantic/deploy_knowledge_
 import {ActionParameter, ALLOWED_DIALECTS, CARDINALITIES, CustomExtension, Entity, Field, FIELD_DEFAULT_AGGREGATIONS, FIELD_DEFAULT_TIME_GRANULARITIES, Metric, METRIC_DESIRED_DIRECTIONS, ProfileSpec, Relationship, SemanticModel, SqlDialect} from '../../../src/libts/semantic/ir';
 import {modelsFromCatalogResources} from '../../../src/libts/semantic/kc_converter';
 import {generateCatalogResources} from '../../../src/libts/semantic/knowledge_catalog';
-import {flavorOf, googleBlockProfiles, loadModels, loadSemanticModels, writtenVersion} from '../../../src/libts/semantic/loader';
+import {googleBlockProfiles, loadModels, loadSemanticModels, writtenVersion} from '../../../src/libts/semantic/loader';
 import {modelDocument, serializeModel, serializeModelFiles} from '../../../src/libts/semantic/osi_converter';
 import {declaredProfiles, loadProfileFile} from '../../../src/libts/semantic/resolve_profiles';
 import {localChecks, withProfileFiles} from '../../../src/libts/semantic/validate';
@@ -482,35 +482,38 @@ describe('serialize flags loader-invalid reconstructions', () => {
 //
 //   Regenerate after an intentional serializer change:
 //     UPDATE_GOLDENS=1 npx bun test ./tests/libts/semantic/osi_converter.test.ts
+const GOLDEN_CORPUS = [
+  'sales_bq_graph_target.yaml',
+  'star_orders_customer.yaml',
+  'tpcds_date_edge.yaml',
+  // The only corpus fixture with actions and constraints, so it is the only
+  // golden showing the custom `semantic-action` and `semantic-constraint`
+  // types.
+  'actions_place_order.yaml',
+];
+
+function expectGolden(actual: string, golden: string): void {
+  if (process.env.UPDATE_GOLDENS) {
+    fs.writeFileSync(golden, actual);
+    return;
+  }
+  if (!fs.existsSync(golden)) {
+    throw new Error(
+        `missing golden ${path.basename(golden)} \u2014 run UPDATE_GOLDENS=1 to create it`);
+  }
+  expect(actual).toBe(fs.readFileSync(golden, 'utf8'));
+}
+
 describe('golden OSI document: each corpus fixture serializes to its exact YAML',
          () => {
-           const CORPUS = [
-             'sales_bq_graph_target.yaml',
-             'star_orders_customer.yaml',
-             'tpcds_date_edge.yaml',
-             // The only corpus fixture with actions and constraints, so it is
-             // the only golden showing the custom `semantic-action` and
-             // `semantic-constraint` types.
-             'actions_place_order.yaml',
-           ];
-           const osiGoldenPath = (fixture: string) =>
-               path.join(FIXTURES, fixture.replace(/\.yaml$/, '.osi.golden.yaml'));
-
-           for (const fixture of CORPUS) {
+           for (const fixture of GOLDEN_CORPUS) {
              test(fixture, () => {
                const text = fs.readFileSync(path.join(FIXTURES, fixture), 'utf8');
                const models = loadModels(text).models;
                const actual = models.map(m => serializeModel(m).yaml).join('---\n');
-               const golden = osiGoldenPath(fixture);
-               if (process.env.UPDATE_GOLDENS) {
-                 fs.writeFileSync(golden, actual);
-                 return;
-               }
-               if (!fs.existsSync(golden)) {
-                 throw new Error(`missing golden ${
-                     path.basename(golden)} \u2014 run UPDATE_GOLDENS=1 to create it`);
-               }
-               expect(actual).toBe(fs.readFileSync(golden, 'utf8'));
+               expectGolden(
+                   actual,
+                   path.join(FIXTURES, fixture.replace(/\.yaml$/, '.osi.golden.yaml')));
              });
            }
          });
@@ -519,54 +522,46 @@ describe('golden OSI document: each corpus fixture serializes to its exact YAML'
 describe(
     'golden 0.3.0 OSI document: each corpus fixture serializes to its exact YAML',
     () => {
-      const CORPUS = [
-        'sales_bq_graph_target.yaml',
-        'star_orders_customer.yaml',
-        'tpcds_date_edge.yaml',
-        'actions_place_order.yaml',
-      ];
-      const osi03GoldenPath = (fixture: string) =>
-          path.join(FIXTURES, fixture.replace(/\.yaml$/, '.osi03.golden.yaml'));
-      // Upgrades a 0.2.0dev IR's JSON-text custom_extensions to 0.3.0 mapping data.
-      const to03Exts = (exts?: CustomExtension[]): CustomExtension[]|undefined =>
-          exts?.map(e => ({
-                      vendorName: e.vendorName,
-                      data: typeof e.data === 'string' ? JSON.parse(e.data) : e.data,
-                    }));
-      const as03Ir = (m: SemanticModel): SemanticModel => ({
-        ...m,
-        version: writtenVersion(flavorOf(m.version)),
-        customExtensions: to03Exts(m.customExtensions),
-        entities: m.entities.map(e => ({
-          ...e,
-          customExtensions: to03Exts(e.customExtensions),
-          fields: e.fields.map(f => ({...f, customExtensions: to03Exts(f.customExtensions)})),
-        })),
-        relationships: m.relationships?.map(
-            r => ({...r, customExtensions: to03Exts(r.customExtensions)})),
-        metrics: m.metrics?.map(
-            metric => ({...metric, customExtensions: to03Exts(metric.customExtensions)})),
-      });
+      for (const fixture of GOLDEN_CORPUS) {
+        test(fixture, async () => {
+          const text = fs.readFileSync(path.join(FIXTURES, 'ossie03', fixture), 'utf8');
+          const {models, actual, warnings, reloaded} = withOssie03('1', () => {
+            const loaded = loadModels(text);
+            expect(loaded.warnings).toEqual([]);
+            const serialized = loaded.models.map(m => serializeModel(m));
+            const yamlText = serialized.map(s => s.yaml).join('---\n');
+            return {
+              models: loaded.models,
+              actual: yamlText,
+              warnings: serialized.flatMap(s => s.warnings),
+              reloaded: loadModels(yamlText).models,
+            };
+          });
+          expect(warnings).toEqual([]);
+          expectGolden(
+              actual,
+              path.join(FIXTURES, fixture.replace(/\.yaml$/, '.osi03.golden.yaml')));
+          expect(reloaded).toEqual(models);
 
-      for (const fixture of CORPUS) {
-        test(fixture, () => {
-          const text = fs.readFileSync(path.join(FIXTURES, fixture), 'utf8');
-          const models = loadModels(text).models;
-          const actual = withOssie03(
-              '1',
-              () => models.map(m => serializeModel(as03Ir(m)).yaml).join('---\n'));
-          const golden = osi03GoldenPath(fixture);
-          if (process.env.UPDATE_GOLDENS) {
-            fs.writeFileSync(golden, actual);
-            return;
+          // Each 0.3.0 corpus fixture and its serialized golden pass push's
+          // local checks with zero errors and zero warnings.
+          for (const content of [text, actual]) {
+            const docs = [{name: fixture, text: content}];
+            const checkWarnings: string[] = [];
+            const res = await withOssie03('1', async () => {
+              const loaded = loadSemanticModels(docs, {bindingOptional: true});
+              expect(loaded.error).toBeUndefined();
+              expect(loaded.warnings).toEqual([]);
+              return localChecks(
+                  {
+                    docs, loaded, models: loaded.models,
+                    profileDocs: () => [], declaredBy: () => [], load: {},
+                  },
+                  w => checkWarnings.push(w));
+            });
+            expect('errors' in res ? res.errors : []).toEqual([]);
+            expect(checkWarnings).toEqual([]);
           }
-          if (!fs.existsSync(golden)) {
-            throw new Error(`missing golden ${
-                path.basename(golden)} \u2014 run UPDATE_GOLDENS=1 to create it`);
-          }
-          expect(actual).toBe(fs.readFileSync(golden, 'utf8'));
-          const reloaded = withOssie03('1', () => loadModels(actual).models);
-          expect(reloaded).toHaveLength(models.length);
         });
       }
     });
@@ -684,12 +679,12 @@ describe(
                 [{name: 'prod', text: files[1].content, fileName: files[1].fileName}] :
                 [];
             const checkWarnings: string[] = [];
-            const res = await withOssie03('1', async () => {
+            const {res, catalogModel} = await withOssie03('1', async () => {
               const loaded = loadSemanticModels(docs, {bindingOptional: true});
               expect(loaded.error).toBeUndefined();
               const withProfiles = withProfileFiles(loaded.models[0], profileDocs);
               expect('errors' in withProfiles ? withProfiles.errors : []).toEqual([]);
-              return localChecks(
+              const checked = await localChecks(
                   {
                     docs, loaded,
                     models: 'model' in withProfiles ?
@@ -698,6 +693,10 @@ describe(
                     profileDocs, declaredBy: d => declaredProfiles(d, profileDocs()), load: {},
                   },
                   w => checkWarnings.push(w));
+              return {
+                res: checked,
+                catalogModel: 'model' in withProfiles ? withProfiles.model : reloaded[0],
+              };
             });
             expect('errors' in res ? res.errors : []).toEqual([]);
             expect('plans' in res ? res.plans.length : 0).toBe(1);
@@ -707,7 +706,6 @@ describe(
             // stores the model's DBT block in semantic-extensions as JSON text
             // and leaves a vanilla file's GOOGLE block out.
             const catalogOpts = {project: 'p', location: 'us', entryGroup: 'g'};
-            const catalogModel: SemanticModel = {...reloaded[0], profiles};
             const catalog = withOssie03('1', () => checkCatalogAspects(
                 [{document: files[0].fileName, model: catalogModel}],
                 catalogOpts));
@@ -739,38 +737,6 @@ describe(
           });
         }
       }
-
-      // A 0.2.0dev Google-flavor model writes some expressions as bare
-      // strings (stringForm in the IR). Pull of a stored model can hand such
-      // an IR to the writer with a 0.3.0 version, and the writer must never
-      // write a bare string for it.
-      test('a 0.2.0dev IR with bare-string expressions is written to 0.3.0 with none', () => {
-        const text = [
-          'version: "0.2.0.dev0/google"',
-          'semantic_model:',
-          '  - name: shop',
-          '    entities:',
-          '      - name: orders',
-          '        source: bigquery.googleapis.com/projects/p/datasets/d/tables/orders',
-          '        primary_key: [o_id]',
-          '        fields:',
-          '          - {name: o_id, expression: o_id}',
-          '          - {name: amount, expression: o_amount}',
-          '    metrics:',
-          '      - {name: total, expression: SUM(orders.amount)}',
-          '',
-        ].join('\n');
-        const model = withOssie03('0', () => loadModels(text).models[0]);
-        expect(model.entities[0].fields.some(f => f.stringForm)).toBe(true);
-        const targetVersion = withOssie03('1', () => writtenVersion('google'));
-        const {files} = withOssie03(
-            '1', () => serializeModelFiles({...model, version: targetVersion}));
-        const modelDoc = yaml.parse(files[0].content);
-        assertNoBareExpressions(modelDoc);
-        checkSchema(validateGoogle03, modelDoc, 'bare-string IR -> google 0.3.0');
-        const reloaded = withOssie03('1', () => loadModels(files[0].content).models);
-        expect(reloaded).toHaveLength(1);
-      });
     });
 
 

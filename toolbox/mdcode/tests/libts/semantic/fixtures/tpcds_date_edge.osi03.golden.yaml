@@ -37,6 +37,13 @@ datasets:
               expression: ss_store_sk
         dimension:
           is_time: false
+      - name: ss_sold_date_sk
+        expression:
+          nonportable_dialects:
+            - dialect: ANSI_SQL
+              expression: ss_sold_date_sk
+        dimension:
+          is_time: false
       - name: ss_quantity
         expression:
           nonportable_dialects:
@@ -168,6 +175,14 @@ datasets:
     primary_key:
       - ss_sold_date_sk
     description: Date dimension with calendar attributes
+    fields:
+      - name: ss_sold_date_sk
+        expression:
+          nonportable_dialects:
+            - dialect: ANSI_SQL
+              expression: ss_sold_date_sk
+        dimension:
+          is_time: false
     nonportable_extensions:
       - vendor_name: GOODDATA
         data:

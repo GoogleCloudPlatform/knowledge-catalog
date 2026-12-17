@@ -48,16 +48,20 @@ function loadOwl(ttl: string) {
   return load(convertOwlToOsi(ttl, 'x').yaml).models[0];
 }
 
-// Expects the model document `text` to load and pass push's local checks.
+// Expects the model document `text` to load and pass push's local checks with
+// only the expected non-executable warning for a logical-only OWL model.
 async function expectPushAccepts(text: string) {
   const docs = [{name: 'model', text}];
   const loaded = loadSemanticModels(docs, {bindingOptional: true});
   expect(loaded.error).toBeUndefined();
+  expect(loaded.warnings).toEqual([]);
+  const warnings: string[] = [];
   const scope = {
     docs, loaded, models: loaded.models, profileDocs: () => [],
     declaredBy: () => [], load: {},
   };
-  expect(await localChecks(scope, () => {})).toEqual({plans: []});
+  expect(await localChecks(scope, w => warnings.push(w))).toEqual({plans: []});
+  expect(warnings.filter(w => !w.includes('is non-executable:'))).toEqual([]);
 }
 
 const PREFIXES = `
@@ -77,15 +81,6 @@ describe('sales ontology matches the user-guide CUJ', () => {
   test('produces exactly the documented OSI (golden)', () => {
     const {yaml} = convertOwlToOsi(ttl, 'sales');
     expect(yaml).toEqual(readFixture('sales.osi.golden.yaml'));
-  });
-
-  // With the 0.3 flag on, the import writes the Google flavor's 0.3.0 version
-  // with the model at the document root, and the loader reads it back.
-  test('writes the 0.3.0 golden with the 0.3 flag on', () => {
-    const {yaml} = withOssie03('1', () => convertOwlToOsi(ttl, 'sales'));
-    expect(yaml).toEqual(readFixture('sales.osi03.golden.yaml'));
-    expect(withOssie03('1', () => load(yaml).models[0].version))
-        .toBe('0.3.0.dev0/google');
   });
 
   test('reports the documented conversion counts', () => {

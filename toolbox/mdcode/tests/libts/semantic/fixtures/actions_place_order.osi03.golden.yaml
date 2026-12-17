@@ -71,6 +71,7 @@ actions:
         description: The customer's account number.
       - name: quantity
         type: Integer
+        description: Number of units to order.
     guards:
       - OrderWithinCustomerCredit
     affects:
