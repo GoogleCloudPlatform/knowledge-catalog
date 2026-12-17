@@ -48,16 +48,20 @@ function loadOwl(ttl: string) {
   return load(convertOwlToOsi(ttl, 'x').yaml).models[0];
 }
 
-// Expects the model document `text` to load and pass push's local checks.
+// Expects the model document `text` to load and pass push's local checks with
+// only the expected non-executable warning for a logical-only OWL model.
 async function expectPushAccepts(text: string) {
   const docs = [{name: 'model', text}];
   const loaded = loadSemanticModels(docs, {bindingOptional: true});
   expect(loaded.error).toBeUndefined();
+  expect(loaded.warnings).toEqual([]);
+  const warnings: string[] = [];
   const scope = {
     docs, loaded, models: loaded.models, profileDocs: () => [],
     declaredBy: () => [], load: {},
   };
-  expect(await localChecks(scope, () => {})).toEqual({plans: []});
+  expect(await localChecks(scope, w => warnings.push(w))).toEqual({plans: []});
+  expect(warnings.filter(w => !w.includes('is non-executable:'))).toEqual([]);
 }
 
 const PREFIXES = `
@@ -77,19 +81,6 @@ describe('sales ontology matches the user-guide CUJ', () => {
   test('produces exactly the documented OSI (golden)', () => {
     const {yaml} = convertOwlToOsi(ttl, 'sales');
     expect(yaml).toEqual(readFixture('sales.osi.golden.yaml'));
-  });
-
-  // With the 0.3 flag on, the import writes the Google flavor's 0.3.0 version
-  // with the model at the document root, and the loader reads it back.
-  test('writes version 0.3.0.dev0/google with the 0.3 flag on', () => {
-    const {yaml} = withOssie03('1', () => convertOwlToOsi(ttl, 'sales'));
-    const expected = readFixture('sales.osi.golden.yaml')
-        .replace(/^version: 0\.2\.0\.dev0\/google$/m, 'version: 0.3.0.dev0/google')
-        .replace(/^semantic_model:\n  - /m, '')
-        .replace(/^    /gm, '');
-    expect(yaml).toEqual(expected);
-    expect(withOssie03('1', () => load(yaml).models[0].version))
-        .toBe('0.3.0.dev0/google');
   });
 
   test('reports the documented conversion counts', () => {
@@ -1309,4 +1300,42 @@ describe('the owl import handler writes into the workspace without --out', () =>
       fs.rmSync(dir, {recursive: true, force: true});
     }
   });
+});
+
+
+describe('0.3.0 OWL goldens: every fixture converts, reloads, and imports cleanly', () => {
+  const OWL_FIXTURES: Array<[string, string]> = [
+    ['sales', 'sales'],
+    ['sales-advanced', 'sales'],
+    ['org', 'org'],
+    ['hierarchy', 'hierarchy'],
+    ['carriage', 'carriage'],
+  ];
+
+  for (const [fixture, modelName] of OWL_FIXTURES) {
+    test(`${fixture}.owl.ttl matches its 0.3.0 golden and imports with exit 0`, async () => {
+      const ttl = readFixture(`${fixture}.owl.ttl`);
+      const actual = withOssie03('1', () => convertOwlToOsi(ttl, modelName).yaml);
+      const goldenPath = path.join(FIXTURES, `${fixture}.osi03.golden.yaml`);
+      if (process.env.UPDATE_GOLDENS) {
+        fs.writeFileSync(goldenPath, actual);
+        return;
+      }
+      expect(actual).toBe(fs.readFileSync(goldenPath, 'utf8'));
+      const loaded = withOssie03('1', () => load(actual).models[0]);
+      expect(loaded.version).toBe('0.3.0.dev0/google');
+      await withOssie03('1', () => expectPushAccepts(actual));
+
+      const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'owl-03-'));
+      try {
+        const src = path.join(dir, `${modelName}.owl.ttl`);
+        const out = path.join(dir, `${modelName}.yaml`);
+        fs.writeFileSync(src, ttl);
+        expect(await withOssie03('1', () => owl('import', src, {out}))).toBe(0);
+        expect(fs.readFileSync(out, 'utf8')).toBe(actual);
+      } finally {
+        fs.rmSync(dir, {recursive: true, force: true});
+      }
+    });
+  }
 });

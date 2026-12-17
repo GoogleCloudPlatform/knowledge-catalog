@@ -18,17 +18,39 @@ import * as path from 'node:path';
 import * as yaml from 'yaml';
 
 import {SemanticModelLayout} from '../../../src/libts/layouts/semantic-model';
+import {checkCatalogAspects} from '../../../src/libts/semantic/deploy_knowledge_catalog';
 import {ActionParameter, ALLOWED_DIALECTS, CARDINALITIES, CustomExtension, Entity, Field, FIELD_DEFAULT_AGGREGATIONS, FIELD_DEFAULT_TIME_GRANULARITIES, Metric, METRIC_DESIRED_DIRECTIONS, ProfileSpec, Relationship, SemanticModel, SqlDialect} from '../../../src/libts/semantic/ir';
 import {modelsFromCatalogResources} from '../../../src/libts/semantic/kc_converter';
 import {generateCatalogResources} from '../../../src/libts/semantic/knowledge_catalog';
-import {loadModels} from '../../../src/libts/semantic/loader';
+import {googleBlockProfiles, loadModels, loadSemanticModels, writtenVersion} from '../../../src/libts/semantic/loader';
 import {modelDocument, serializeModel, serializeModelFiles} from '../../../src/libts/semantic/osi_converter';
-import {loadProfileFile} from '../../../src/libts/semantic/resolve_profiles';
+import {declaredProfiles, loadProfileFile} from '../../../src/libts/semantic/resolve_profiles';
+import {localChecks, withProfileFiles} from '../../../src/libts/semantic/validate';
 import {pinOssie03, withOssie03} from '../ossie03';
 
 pinOssie03('0');
 
 const FIXTURES = path.join(__dirname, 'fixtures');
+const DOCS_DIR = path.join(__dirname, '..', '..', '..', 'docs', 'semantic-model');
+const readJson = (p: string) => JSON.parse(fs.readFileSync(p, 'utf8'));
+const ajv03 = new Ajv2020({allErrors: true, strict: false});
+const validateVanilla03 =
+    ajv03.compile(readJson(path.join(FIXTURES, 'ossie', 'ossie-schema.json')));
+const google03Schema =
+    readJson(path.join(DOCS_DIR, 'ossie-google-schema-0.3.json'));
+const validateGoogle03 = ajv03.compile(google03Schema);
+const validateProfile03 =
+    ajv03.getSchema(`${google03Schema.$id}#/$defs/ProfileDocument`)!;
+
+function expectValid03Schema(
+    validate: ValidateFunction, doc: unknown,
+    label = 'Schema validation failed') {
+  const ok = validate(doc);
+  const detail = (validate.errors ?? [])
+                     .map(e => `${e.instancePath || '/'} ${e.message}`)
+                     .join('\n');
+  expect(ok, `${label}:\n${detail}`).toBe(true);
+}
 
 function loadFixture(name: string): SemanticModel[] {
   const text = fs.readFileSync(path.join(FIXTURES, name), 'utf8');
@@ -480,38 +502,243 @@ describe('serialize flags loader-invalid reconstructions', () => {
 //
 //   Regenerate after an intentional serializer change:
 //     UPDATE_GOLDENS=1 npx bun test ./tests/libts/semantic/osi_converter.test.ts
+const GOLDEN_CORPUS = [
+  'sales_bq_graph_target.yaml',
+  'star_orders_customer.yaml',
+  'tpcds_date_edge.yaml',
+  // The only corpus fixture with actions and constraints, so it is the only
+  // golden showing the custom `semantic-action` and `semantic-constraint`
+  // types.
+  'actions_place_order.yaml',
+];
+
+function expectGolden(actual: string, golden: string): void {
+  if (process.env.UPDATE_GOLDENS) {
+    fs.writeFileSync(golden, actual);
+    return;
+  }
+  if (!fs.existsSync(golden)) {
+    throw new Error(
+        `missing golden ${path.basename(golden)} \u2014 run UPDATE_GOLDENS=1 to create it`);
+  }
+  expect(actual).toBe(fs.readFileSync(golden, 'utf8'));
+}
+
 describe('golden OSI document: each corpus fixture serializes to its exact YAML',
          () => {
-           const CORPUS = [
-             'sales_bq_graph_target.yaml',
-             'star_orders_customer.yaml',
-             'tpcds_date_edge.yaml',
-             // The only corpus fixture with actions and constraints, so it is
-             // the only golden showing the custom `semantic-action` and
-             // `semantic-constraint` types.
-             'actions_place_order.yaml',
-           ];
-           const osiGoldenPath = (fixture: string) =>
-               path.join(FIXTURES, fixture.replace(/\.yaml$/, '.osi.golden.yaml'));
-
-           for (const fixture of CORPUS) {
+           for (const fixture of GOLDEN_CORPUS) {
              test(fixture, () => {
                const text = fs.readFileSync(path.join(FIXTURES, fixture), 'utf8');
                const models = loadModels(text).models;
                const actual = models.map(m => serializeModel(m).yaml).join('---\n');
-               const golden = osiGoldenPath(fixture);
-               if (process.env.UPDATE_GOLDENS) {
-                 fs.writeFileSync(golden, actual);
-                 return;
-               }
-               if (!fs.existsSync(golden)) {
-                 throw new Error(`missing golden ${
-                     path.basename(golden)} \u2014 run UPDATE_GOLDENS=1 to create it`);
-               }
-               expect(actual).toBe(fs.readFileSync(golden, 'utf8'));
+               expectGolden(
+                   actual,
+                   path.join(FIXTURES, fixture.replace(/\.yaml$/, '.osi.golden.yaml')));
              });
            }
          });
+
+
+describe(
+    'golden 0.3.0 OSI document: each corpus fixture serializes to its exact YAML',
+    () => {
+      for (const fixture of GOLDEN_CORPUS) {
+        test(fixture, async () => {
+          const text = fs.readFileSync(path.join(FIXTURES, 'ossie03', fixture), 'utf8');
+          const {models, actual, warnings, reloaded} = withOssie03('1', () => {
+            const loaded = loadModels(text);
+            expect(loaded.warnings).toEqual([]);
+            const serialized = loaded.models.map(m => serializeModel(m));
+            const yamlText = serialized.map(s => s.yaml).join('---\n');
+            return {
+              models: loaded.models,
+              actual: yamlText,
+              warnings: serialized.flatMap(s => s.warnings),
+              reloaded: loadModels(yamlText).models,
+            };
+          });
+          expect(warnings).toEqual([]);
+          expectGolden(
+              actual,
+              path.join(FIXTURES, fixture.replace(/\.yaml$/, '.osi03.golden.yaml')));
+          expect(reloaded).toEqual(models);
+
+          // Each 0.3.0 corpus fixture and its serialized golden pass push's
+          // local checks with zero errors and zero warnings.
+          for (const content of [text, actual]) {
+            const docs = [{name: fixture, text: content}];
+            const checkWarnings: string[] = [];
+            const res = await withOssie03('1', async () => {
+              const loaded = loadSemanticModels(docs, {bindingOptional: true});
+              expect(loaded.error).toBeUndefined();
+              expect(loaded.warnings).toEqual([]);
+              return localChecks(
+                  {
+                    docs, loaded, models: loaded.models,
+                    profileDocs: () => [], declaredBy: () => [], load: {},
+                  },
+                  w => checkWarnings.push(w));
+            });
+            expect('errors' in res ? res.errors : []).toEqual([]);
+            expect(checkWarnings).toEqual([]);
+          }
+        });
+      }
+    });
+
+
+describe(
+    '0.3.0 fixtures round-trip in both flavors and validate against their schemas',
+    () => {
+      // Asserts that no field or metric expression in a 0.3.0 model or profile
+      // document (including profiles inside a vanilla GOOGLE block) is a bare string.
+      const assertNoBareExpressions = (doc: any) => {
+        const checkContainer = (c: any) => {
+          for (const e of [...(c?.entities ?? []), ...(c?.datasets ?? [])]) {
+            for (const f of e?.fields ?? []) {
+              if (f?.expression !== undefined) {
+                expect(f.expression !== null && typeof f.expression === 'object').toBe(true);
+              }
+            }
+          }
+          for (const m of c?.metrics ?? []) {
+            if (m?.expression !== undefined) {
+              expect(m.expression !== null && typeof m.expression === 'object').toBe(true);
+            }
+          }
+        };
+        checkContainer(doc);
+        for (const ext of doc?.nonportable_extensions ?? []) {
+          if (ext?.vendor_name === 'GOOGLE') {
+            for (const p of ext?.data?.profiles ?? []) checkContainer(p);
+          }
+        }
+      };
+
+      const load03 = (file: string, profileFile?: string) => withOssie03('1', () => {
+        const text = fs.readFileSync(path.join(FIXTURES, file), 'utf8');
+        const model = loadModels(text).models[0];
+        const profiles = profileFile ?
+            [loadProfileFile(
+                fs.readFileSync(path.join(FIXTURES, profileFile), 'utf8'),
+                'prod')] :
+            googleBlockProfiles(text);
+        return {model, profiles};
+      });
+
+      const CASES = [
+        ['ossie03/sales.yaml', 'ossie03/sales.profile.prod.yaml'],
+        ['ossie03/sales_vanilla.yaml', undefined],
+      ] as const;
+
+      for (const [fixture, profileFile] of CASES) {
+        for (const flavor of ['google', 'ossie'] as const) {
+          test(`${fixture} serializes to ${flavor} 0.3.0, validates, and reloads`, async () => {
+            const {model, profiles} = load03(fixture, profileFile);
+            const targetVersion = withOssie03('1', () => writtenVersion(flavor));
+            const {files, warnings} = withOssie03(
+                '1',
+                () => serializeModelFiles(
+                    {...model, version: targetVersion, profiles}));
+            expect(warnings).toEqual([]);
+            expect(files).toHaveLength(flavor === 'google' ? 2 : 1);
+
+            const modelDoc = yaml.parse(files[0].content);
+            assertNoBareExpressions(modelDoc);
+            expectValid03Schema(
+                flavor === 'google' ? validateGoogle03 : validateVanilla03,
+                modelDoc, `${fixture} -> ${flavor} (${files[0].fileName})`);
+
+            const reloaded = withOssie03('1', () => loadModels(files[0].content).models);
+            expect(reloaded).toHaveLength(1);
+            const expectedModel: SemanticModel = {...model, version: targetVersion};
+            if (flavor === 'ossie') {
+              expectedModel.profiles = profiles;
+            } else {
+              delete expectedModel.profiles;
+            }
+            expect(reloaded[0]).toEqual(expectedModel);
+
+            if (flavor === 'google') {
+              const profileDoc = yaml.parse(files[1].content);
+              assertNoBareExpressions(profileDoc);
+              expectValid03Schema(
+                  validateProfile03, profileDoc,
+                  `${fixture} -> ${flavor} (${files[1].fileName})`);
+              const reloadedProfile = withOssie03(
+                  '1', () => loadProfileFile(files[1].content, 'prod'));
+              expect([reloadedProfile]).toEqual(profiles);
+            } else {
+              const reloadedProfiles =
+                  withOssie03('1', () => googleBlockProfiles(files[0].content));
+              expect(reloadedProfiles).toEqual(profiles);
+            }
+
+            // Every emitted 0.3.0 file set also passes push's local checks cleanly.
+            const docs = [{name: files[0].fileName, text: files[0].content}];
+            const profileDocs = () => flavor === 'google' ?
+                [{name: 'prod', text: files[1].content, fileName: files[1].fileName}] :
+                [];
+            const checkWarnings: string[] = [];
+            const {res, catalogModel} = await withOssie03('1', async () => {
+              const loaded = loadSemanticModels(docs, {bindingOptional: true});
+              expect(loaded.error).toBeUndefined();
+              const withProfiles = withProfileFiles(loaded.models[0], profileDocs);
+              expect('errors' in withProfiles ? withProfiles.errors : []).toEqual([]);
+              const checked = await localChecks(
+                  {
+                    docs, loaded,
+                    models: 'model' in withProfiles ?
+                        [{document: files[0].fileName, model: withProfiles.model}] :
+                        [],
+                    profileDocs, declaredBy: d => declaredProfiles(d, profileDocs()), load: {},
+                  },
+                  w => checkWarnings.push(w));
+              return {
+                res: checked,
+                catalogModel: 'model' in withProfiles ? withProfiles.model : reloaded[0],
+              };
+            });
+            expect('errors' in res ? res.errors : []).toEqual([]);
+            expect('plans' in res ? res.plans.length : 0).toBe(1);
+            expect(checkWarnings).toEqual([]);
+
+            // Push's catalog leg takes the model (with profiles attached). It
+            // stores the model's DBT block in semantic-extensions as JSON text
+            // and leaves a vanilla file's GOOGLE block out.
+            const catalogOpts = {project: 'p', location: 'us', entryGroup: 'g'};
+            const catalog = withOssie03('1', () => checkCatalogAspects(
+                [{document: files[0].fileName, model: catalogModel}],
+                catalogOpts));
+            expect(catalog.error).toBeUndefined();
+            const entries = withOssie03(
+                '1', () => generateCatalogResources(catalogModel, catalogOpts))
+                .entries;
+            const modelEntry = entries.find(e => e.name.endsWith(`/entries/${model.name}`));
+            expect(modelEntry?.aspects?.['dataplex-types.global.semantic-extensions']
+                       ?.data)
+                .toEqual({
+                  customExtensions: [{
+                    vendorName: 'DBT',
+                    data: '{"owner":"analytics","tags":["core",1]}',
+                  }],
+                });
+            if (fixture === 'ossie03/sales.yaml') {
+              const ordersEntry = entries.find(
+                  e => e.name.endsWith(`/entries/${model.name}/entities/orders`));
+              expect(ordersEntry?.aspects?.['dataplex-types.global.semantic-extensions@Schema.amount']
+                         ?.data)
+                  .toEqual({
+                    customExtensions: [{
+                      vendorName: 'DBT',
+                      data: '{"column":"amount","verified":true}',
+                    }],
+                  });
+            }
+          });
+        }
+      }
+    });
 
 
 describe('a projection is only emitted when it will supply a type', () => {
@@ -1998,25 +2225,6 @@ describe('serializeModelFiles and profile sidecar files', () => {
 
 
 describe('Ossie 0.3.0 YAML writer', () => {
-  const ajv = new Ajv2020({allErrors: true, strict: false});
-  const readJson = (p: string) => JSON.parse(fs.readFileSync(p, 'utf8'));
-  const validateVanilla03 =
-      ajv.compile(readJson(path.join(FIXTURES, 'ossie', 'ossie-schema.json')));
-  const google03Schema = readJson(path.join(
-      __dirname, '..', '..', '..', 'docs', 'semantic-model',
-      'ossie-google-schema-0.3.json'));
-  const validateGoogle03 = ajv.compile(google03Schema);
-  const validateProfile03 =
-      ajv.getSchema(`${google03Schema.$id}#/$defs/ProfileDocument`)!;
-
-  const expectValid = (validate: ValidateFunction, doc: unknown) => {
-    if (validate(doc)) return;
-    const msg = (validate.errors ?? [])
-                    .map(e => `  ${e.instancePath || '(root)'} ${e.message}`)
-                    .join('\n');
-    throw new Error(`Schema validation failed:\n${msg}`);
-  };
-
   const bqTable = (t: string) =>
       `bigquery.googleapis.com/projects/p/datasets/d/tables/${t}`;
   const sql = (s: string) => ({sql: s});
@@ -2116,7 +2324,7 @@ describe('Ossie 0.3.0 YAML writer', () => {
             .toEqual(google ? ['retail.yaml', 'retail.profile.prod.yaml'] : ['retail.yaml']);
 
         const parsed = yaml.parse(files[0].content);
-        expectValid(google ? validateGoogle03 : validateVanilla03, parsed);
+        expectValid03Schema(google ? validateGoogle03 : validateVanilla03, parsed);
 
         const tables = google ? parsed.entities : parsed.datasets;
         const ordersKeys = Object.keys(tables[0]);
@@ -2146,7 +2354,7 @@ describe('Ossie 0.3.0 YAML writer', () => {
 
         const reloaded = loadModels(files[0].content).models[0];
         if (google) {
-          expectValid(validateProfile03, yaml.parse(files[1].content));
+          expectValid03Schema(validateProfile03, yaml.parse(files[1].content));
           reloaded.profiles = [loadProfileFile(files[1].content, 'prod')];
         }
         expect(reloaded).toEqual(loaded);
@@ -2155,7 +2363,7 @@ describe('Ossie 0.3.0 YAML writer', () => {
         const compact = serializeModel(loaded, {compactFlow: true});
         expect(compact.warnings).toEqual([]);
         expect(compact.yaml).toContain('primary_key: [id]');
-        expectValid(google ? validateGoogle03 : validateVanilla03, yaml.parse(compact.yaml));
+        expectValid03Schema(google ? validateGoogle03 : validateVanilla03, yaml.parse(compact.yaml));
         const reloadedCompact = loadModels(compact.yaml).models[0];
         if (google) reloadedCompact.profiles = loaded.profiles;
         expect(reloadedCompact).toEqual(loaded);
@@ -2201,7 +2409,7 @@ describe('Ossie 0.3.0 YAML writer', () => {
         const loaded = loadModels(yaml.stringify(doc)).models[0];
         const {yaml: out, warnings} = serializeModel(loaded);
         expect(warnings).toEqual([]);
-        expectValid(google ? validateGoogle03 : validateVanilla03, yaml.parse(out));
+        expectValid03Schema(google ? validateGoogle03 : validateVanilla03, yaml.parse(out));
         expect(loadModels(out).models[0]).toEqual(loaded);
       });
     });
