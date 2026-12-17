@@ -8,7 +8,7 @@ import {checkProfileFileName, ProfileFileError, profileNameError, profileParseEr
 import {checkCatalogAspects} from './deploy_knowledge_catalog';
 import {deploymentTargetError, targetProblem} from './deployment_target';
 import {ALLOWED_DIALECTS, ALLOWED_DIALECTS_0_3, isFieldBound, isOssie03Version, normalizeDataType, OSSIE_0_3_VERSION, ossie03Enabled, OSSIE_SQL, ProfileSpec, SemanticModel, SqlDialect} from './ir';
-import {article, bareNameParts, bareNameSegments, blockDataError, ConstructPlacement, dialectLookupKey, dottedPartProblem, entitiesWord, entityWord, extensionsKey, fillForm, FLAVOR_PLACEMENT, flavorOf, FormatVersion, fromDocument, GOOGLE_VENDOR, googleVersionOf, hasGoogleBlock, hasUnquotedWhitespace, isAcceptedSource, isGoogleCloudForm, isGoogleVendor, isImportVersion, isRecord, keepsBlockProfiles, loadModels, metricTableEntities, modelAiContexts, NO_SPACE, noSqlReason, oldSourceForm, parseSource, rootModelVersion, SemanticModelError, TABLE_FORMS, THIRD_PARTY_SOURCE, writtenVersion} from './loader';
+import {article, bareNameParts, bareNameSegments, blockDataError, ConstructPlacement, dialectLookupKey, dottedPartProblem, entitiesWord, entityWord, extensionsKey, fillForm, FLAVOR_PLACEMENT, flavorOf, FormatVersion, fromDocument, GOOGLE_VENDOR, googleVersionOf, hasGoogleBlock, hasUnquotedWhitespace, isAcceptedSource, isGoogleCloudForm, isGoogleVendor, isImportVersion, isRecord, joinKeyLoadWarnings, keepsBlockProfiles, loadModels, metricTableEntities, modelAiContexts, NO_SPACE, noSqlReason, oldSourceForm, parseSource, rootModelVersion, SemanticModelError, TABLE_FORMS, THIRD_PARTY_SOURCE, writtenVersion} from './loader';
 import {lowerAscii, MAX_ENTRY_DESCRIPTION, NameKind, NameLookup, nameProblem, unquoteOssieIdentifier, upperAscii} from './names';
 import {SerializedFile} from './osi_converter';
 import {sentence} from './parameters';
@@ -3592,8 +3592,14 @@ async function validateOutputDocument(
     const declaredBy = () => declaredProfiles(model, profiles).map(
         p => 'spec' in p ? {...p, label: where(p.name, model.name)} : p);
     // Push stops at a source its loader rejects. Import still reports each
-    // profile's problems, its sources among them.
+    // profile's problems, its sources among them, and 0.3.0 join-key coverage
+    // warnings that baseLoad deferred to localChecks.
     if (hasLoaderSourceWarning) {
+      for (const w of joinKeyLoadWarnings(loaded.models[0], document)) {
+        if (!doc.warnings.includes(w) && !doc.errors.includes(w)) {
+          doc.warnings.push(w);
+        }
+      }
       // Whether a deployment uses a profile reads only the profile it names,
       // so a deployment target in no accepted form does not change it.
       const deployedByDoc =

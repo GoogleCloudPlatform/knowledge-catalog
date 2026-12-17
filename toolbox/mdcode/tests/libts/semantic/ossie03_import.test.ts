@@ -111,11 +111,13 @@ describe('0.3.0 Phase 1 refusals and --transpile guard', () => {
       expect([res.ok, res.errors[0]]).toEqual([false, expect.stringContaining("does not support '--transpile'")]);
     }
     const raw = JSON.stringify(doc('ossie', {
-      datasets: [ent('orders', {fields: [fld('order_id', {sql: 'o_id'}, {datatype: 'integer'})]})],
+      datasets: [ent('orders', {fields: [fld('order_id', {sql: 'o_id', ...dExpr('bigquery', 'o_id')})]})],
       nonportable_extensions: [{vendor_name: 'DBT', data: {big: 'BIG'}}],
     })).replace('"BIG"', '9007199254740993');
     const badBlock = await importSemanticModelYaml(raw, {flavor: 'ossie', strict: false});
     expect([badBlock.ok, badBlock.errors[0]]).toEqual([false, expect.stringContaining('9007199254740993')]);
+    const strictBlock = await importSemanticModelYaml(raw, {flavor: 'ossie', strict: true});
+    expect([strictBlock.ok, strictBlock.errors[0]]).toEqual([false, expect.stringContaining("Unknown dialect 'bigquery'")]);
   });
 });
 
@@ -588,6 +590,7 @@ describe('0.3.0 unanchored metric sql precedence', () => {
       ['sql + dialects strict', {sql: 'COUNT(*)', dialects: [{dialect: 'BIGQUERY', expression: 'COUNT(*)'}]}, true, "'dialects' was renamed to 'nonportable_dialects'"],
       ['sql + dialects third-party', {sql: 'COUNT(*)', dialects: [{dialect: 'BIGQUERY', expression: 'COUNT(*)'}]}, false, "'dialects' was renamed to 'nonportable_dialects'"],
       ['extra expr key', {sql: 'COUNT(*)', extra: 1}, true, "unknown key 'extra'"],
+      ['extra dialect key', {nonportable_dialects: [{dialect: 'BIGQUERY', expression: 'COUNT(*)', extra: 1}]}, true, "unknown key 'extra'"],
       ['dup dialects', {nonportable_dialects: [{dialect: 'BIGQUERY', expression: 'COUNT(*)'}, {dialect: 'BIGQUERY', expression: 'COUNT(*)'}]}, true, "Duplicate dialect 'BIGQUERY'"],
     ] as Array<[string, Record<string, unknown>, boolean, string]>) {
       const r = await importSemanticModelYaml(
@@ -596,6 +599,45 @@ describe('0.3.0 unanchored metric sql precedence', () => {
       expect([label, r.ok, r.errors[0]]).toEqual([label, false, expect.stringContaining(want)]);
       expect(r.errors[0]).not.toContain('reaches');
     }
+  });
+});
+
+describe('0.3.0 join-key coverage warnings on early-returning third-party imports', () => {
+  test('emits 0.3.0 join-key coverage warnings on non-strict third-party import with bare sources without duplicating when sources are accepted', async () => {
+    const model = toYaml(doc('ossie', {
+      datasets: [
+        ent('orders', {
+          source: 'orders', primary_key: ['id'],
+          fields: [fld('id', {sql: 'o_id'}), fld('customer_code', {sql: 'c_code'})],
+        }),
+        ent('customers', {
+          source: 'customers', primary_key: ['id'],
+          fields: [fld('id', {sql: 'c_id'}), fld('code', {sql: 'c_code'})],
+        }),
+      ],
+      relationships: [
+        {name: 'orders_to_customers', from: 'orders', to: 'customers', from_columns: ['customer_code'], to_columns: ['code']},
+        {name: 'customers_to_orders', from: 'customers', to: 'orders', cardinality: 'OneToMany', from_columns: ['code'], to_columns: ['customer_code']},
+        {name: 'orders_by_id', from: 'orders', to: 'customers', from_columns: ['id'], to_columns: ['id']},
+      ],
+    }));
+
+    const expected = [
+      'relationship \'orders_to_customers\' in model \'retail\' (retail): its to_columns ["code"] cover no primary or unique key of \'customers\'; join on every field of one of its keys.',
+      'relationship \'customers_to_orders\' in model \'retail\' (retail): its from_columns ["code"] cover no primary or unique key of \'customers\'; join on every field of one of its keys.',
+    ];
+
+    const bare = await importSemanticModelYaml(model, {flavor: 'ossie', strict: false});
+    expect(bare.ok).toBe(true);
+    expect(bare.warnings.some(w => w.includes('not a valid GCP resource name'))).toBe(true);
+    expect(bare.warnings.filter(w => w.includes('cover no primary or unique key'))).toEqual(expected);
+
+    const prefixed = await importSemanticModelYaml(model, {
+      flavor: 'ossie', strict: false, sourcePrefix: 'bigquery.googleapis.com/projects/p/datasets/d',
+    });
+    expect(prefixed.ok).toBe(true);
+    expect(prefixed.warnings.some(w => w.includes('not a valid GCP resource name'))).toBe(false);
+    expect(prefixed.warnings.filter(w => w.includes('cover no primary or unique key'))).toEqual(expected);
   });
 });
 

@@ -310,9 +310,9 @@ describe('conversion, strict mode, and translation', () => {
           "'0.3.0.dev0/google'."]});
   });
 
-  // With the 0.3 flag on, import reads a 0.3.0 root file under
-  // --input first-party in its own flavor, and refuses wrapped 0.3.0 files and
-  // third-party 0.3.0 imports until b/591942968 lands.
+  // With the 0.3 flag on, import reads a 0.3.0 root file in its own flavor
+  // (first-party for both flavors, third-party for 0.3.0.dev0), and refuses
+  // wrapped 0.3.0 files.
   const WRAPPED_0_3 =
       ossieDoc().replace('version: "0.2.0.dev0"', 'version: "0.3.0.dev0"');
   const root03 = (version: string, list: string) =>
