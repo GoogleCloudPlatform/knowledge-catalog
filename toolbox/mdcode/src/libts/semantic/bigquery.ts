@@ -20,7 +20,7 @@
 // See: https://docs.cloud.google.com/bigquery/docs/graph-measures
 //
 
-import {generateGraphDdl, GenerateResult, GraphEngine, loneColumn, MetricPlacementInput, nodeKey, physicalColumn, PlacedMetrics, quoteExpressionIdentifier} from './graph_ddl';
+import {generateGraphDdl, GenerateResult, GraphEngine, loneColumn, MetricPlacementInput, nodeKey, parseLoneColumn, physicalColumn, PlacedMetrics, quoteExpressionIdentifier} from './graph_ddl';
 import {AiContext, Entity, expressionForDialect, Field, isTimeDimension, Metric, SemanticModel,} from './ir';
 import {entitiesWord, listed} from './loader';
 import {declaredName, QuotedMatch} from './names';
@@ -488,10 +488,10 @@ function readOperand(
              {name: column.name, quoted: Boolean(column.quotedName)} :
              undefined) :
         (() => {
-          const name = loneColumn(operand);
-          return name === undefined ?
+          const lone = parseLoneColumn(operand);
+          return lone === undefined ?
               undefined :
-              {name, quoted: operand.trim().startsWith('`')};
+              {name: lone.name, quoted: lone.raw !== undefined};
         })();
     if (bare !== undefined) {
       const name = declaredName(

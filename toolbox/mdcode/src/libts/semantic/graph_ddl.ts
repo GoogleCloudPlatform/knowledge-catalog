@@ -706,7 +706,7 @@ const VALUE_KEYWORDS = new Set(['TRUE', 'FALSE', 'NULL']);
 // with no raw line breaks. Returns the column name (with escaped backticks
 // unescaped and other backslash escapes left raw for verbatim `keyColumnText`
 // round-tripping) and, when backtick-quoted, the raw backtick token.
-function parseLoneColumn(sql: string): {name: string; raw?: string}|undefined {
+export function parseLoneColumn(sql: string): {name: string; raw?: string}|undefined {
   let s = sql.trim();
   let wrapped = false;
   while (s.startsWith('(') && s.endsWith(')')) {

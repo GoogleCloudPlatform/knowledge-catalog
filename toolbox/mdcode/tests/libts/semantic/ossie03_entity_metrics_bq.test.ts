@@ -9,6 +9,7 @@ import * as path from 'node:path';
 
 import {generatePropertyGraph} from '../../../src/libts/semantic/bigquery';
 import {placementProblems} from '../../../src/libts/semantic/expression_checks';
+import {parseLoneColumn} from '../../../src/libts/semantic/graph_ddl';
 import {loadModels} from '../../../src/libts/semantic/loader';
 import {NameLookup} from '../../../src/libts/semantic/names';
 import {applyProfile, pruneUnavailable, validateProfileCompleteness} from '../../../src/libts/semantic/resolve_profiles';
@@ -251,18 +252,30 @@ describe('BigQuery measure lowering for entity-scoped metrics', () => {
     ]);
 
     const ansiCase = gen(doc({
-      entities: [ent('orders', {metrics: [
-        {name: 'lone_ansi', expression: {sql: 'COUNT(*)', ...ansi('SUM(`AMOUNT`)')}},
-        {name: 'expr_ansi', expression: {sql: 'COUNT(*)', ...ansi('SUM(`AMOUNT` * 2)')}},
-      ]})],
+      entities: [ent('orders', {
+        fields: [fld('id', 'order_id'), fld('amount', 'amount_usd'), fld('Current_Date', 'curr_dt_col')],
+        metrics: [
+          {name: 'lone_ansi', expression: {sql: 'COUNT(*)', ...ansi('SUM(`AMOUNT`)')}},
+          {name: 'expr_ansi', expression: {sql: 'COUNT(*)', ...ansi('SUM(`AMOUNT` * 2)')}},
+          {name: 'nil_ansi', expression: {sql: 'COUNT(*)', ...ansi('MAX(`current_date`)')}},
+          {name: 'nil_paren_ansi', expression: {sql: 'COUNT(*)', ...ansi('MAX((`current_date`))')}},
+          met('nil_paren_bq', 'MAX((`current_date`))'),
+        ],
+      })],
     }));
     expect(ansiCase.warnings).toEqual([]);
     expect(ansiCase.ddl).toContain('`AMOUNT` AS lone_ansi_input');
     expect(ansiCase.ddl).toContain('`AMOUNT` * 2 AS expr_ansi_input');
+    expect(ansiCase.ddl).toContain('`current_date` AS nil_ansi_input');
     expect(ansiCase.elements[0].measures).toEqual([
       'MEASURE(SUM(lone_ansi_input)) AS lone_ansi',
       'MEASURE(SUM(expr_ansi_input)) AS expr_ansi',
+      'MEASURE(MAX(nil_ansi_input)) AS nil_ansi',
+      'MEASURE(MAX(nil_ansi_input)) AS nil_paren_ansi',
+      'MEASURE(MAX(curr_dt_col)) AS nil_paren_bq',
     ]);
+    expect(parseLoneColumn('(`current_date`)')).toEqual({name: 'current_date', raw: '`current_date`'});
+    expect(parseLoneColumn('(amount)')).toEqual({name: 'amount'});
   });
 
   test('resolves inherited fields, vanilla quoted keys, OPTIONS, and graphNames collision avoidance', () => {
@@ -563,13 +576,13 @@ describe('BigQuery push checks for 0.3.0 entity-scoped metrics', () => {
     ]);
   });
 
-  test('bigQueryOptionProblems and bigQueryFunctionProblems check only placed entity-scoped metrics', () => {
+  test('bigQueryOptionProblems skips unplaced entity-scoped metrics and bigQueryFunctionProblems skips abstract/parent entities', () => {
     const longDesc = 'x'.repeat(1025);
     const model = loadOne(doc({
       deployments: bqDep,
       entities: [
-        {name: 'abs_e', abstract: true, fields: [{name: 'id'}], metrics: [met('m_abs', 'COUNT(*)', {description: longDesc})]},
-        {name: 'parent_e', source: BQ_TABLE('parent_e'), primary_key: ['id'], fields: [fld('id')], metrics: [met('m_par', 'COUNT(*)', {description: longDesc})]},
+        {name: 'abs_e', abstract: true, fields: [{name: 'id'}], metrics: [met('m_abs', 'SUM(ds.f(id))', {description: longDesc})]},
+        {name: 'parent_e', source: BQ_TABLE('parent_e'), primary_key: ['id'], fields: [fld('id')], metrics: [met('m_par', 'SUM(ds.f(id))', {description: longDesc})]},
         {name: 'keyless_e', source: BQ_TABLE('keyless_e'), fields: [fld('id')], metrics: [met('m_key', 'COUNT(*)', {description: longDesc})]},
         ent('orders', {
           extends: ['parent_e'],
