@@ -636,7 +636,12 @@ export function ossie03FieldProblems(opts: {
     }
     const upper = dialect.toUpperCase();
     if (upper === 'BIGQUERY' || upper === 'SPANNER' || upper === 'ANSI_SQL') {
-      const mode = entryQuotedMatch(version, dialect);
+      // An ANSI_SQL field entry runs verbatim in the graph engine when no
+      // engine-specific entry is present, so match quoted entity qualifiers in
+      // the dialect the sources are read in (such as anyCase for BigQuery and
+      // Spanner).
+      const mode = entryQuotedMatch(
+          version, upper === 'ANSI_SQL' && sourcesRead ? sourcesRead : dialect);
       const seenOwn = new Set<string>();
       const seenOther = new Set<string>();
       for (const c of columns) {

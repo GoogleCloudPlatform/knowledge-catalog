@@ -59,6 +59,8 @@ describe('0.3.0 expression checks across push, import, and profiles', () => {
         '      - {name: bq_other, expression: {nonportable_dialects: [{dialect: BIGQUERY, expression: "Cust.c_amt"}]}}',
         '      - {name: sp_own, expression: {nonportable_dialects: [{dialect: SPANNER, expression: "Orders.o_amt"}]}}',
         '      - {name: ansi_own, expression: {nonportable_dialects: [{dialect: ANSI_SQL, expression: "Orders.o_amt"}]}}',
+        '      - {name: ansi_own_quoted, expression: {nonportable_dialects: [{dialect: ANSI_SQL, expression: "`ORDERS`.o_amt"}]}}',
+        '      - {name: ansi_other_quoted, expression: {nonportable_dialects: [{dialect: ANSI_SQL, expression: "`CUST`.c_amt"}]}}',
         `  - name: Cust`, `    source: ${bqTable('cust')}`, '    primary_key: [id]', '    fields:',
         '      - {name: id, expression: {sql: c_id, nonportable_dialects: [{dialect: BIGQUERY, expression: c_id}]}}',
         'metrics:',
@@ -82,6 +84,8 @@ describe('0.3.0 expression checks across push, import, and profiles', () => {
     expect(res.errors.some(e => e.includes("field 'Orders.bq_other'") && e.includes("references entity 'Cust' in its 'BIGQUERY' expression"))).toBe(true);
     expect(res.errors.some(e => e.includes("field 'Orders.sp_own'") && e.includes("'Orders.o_amt'") && e.includes("'SPANNER'"))).toBe(true);
     expect(res.errors.some(e => e.includes("field 'Orders.ansi_own'") && e.includes("'Orders.o_amt'") && e.includes("'ANSI_SQL'"))).toBe(true);
+    expect(res.errors.some(e => e.includes("field 'Orders.ansi_own_quoted'") && e.includes("'`ORDERS`.o_amt'") && e.includes("'ANSI_SQL'"))).toBe(true);
+    expect(res.errors.some(e => e.includes("field 'Orders.ansi_other_quoted'") && e.includes("references entity 'Cust' in its 'ANSI_SQL' expression"))).toBe(true);
     expect(res.errors.some(e => e.includes("profile 'prod': field 'Orders.id'") && e.includes("'source.o_id'") && e.includes('unqualified column names'))).toBe(true);
     expect(res.errors.some(e => e.includes("profile 'prod': field 'Orders.Amount'") && e.includes("'Orders.o_amt'") && e.includes("without qualifying them with 'Orders.'"))).toBe(true);
     expect(res.errors.some(e => e.includes("metric 'm_three'") && e.includes("'Orders.addr.city'") && e.includes('has more than two parts'))).toBe(true);

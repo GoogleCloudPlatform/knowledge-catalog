@@ -115,17 +115,17 @@ describe('0.3.0 field sql rules and opaque nonportable_dialects', () => {
           name: 'Orders', source: BQ_TABLE, primary_key: ['id'],
           fields: [
             {name: 'id', expression: bq('o_id')}, {name: 'Amount', expression: bq('o_amt')},
-            // Non-entity struct paths, bare columns shadowing field names, other
-            // dialects, and ANSI_SQL quoted qualifiers in another case stay allowed.
+            // Non-entity struct paths, bare columns shadowing field names, and
+            // other dialects stay allowed.
             {name: 'struct_ok', expression: bq('address.city + Party.addr.nm')},
             {name: 'opaque_shadow', expression: bq('Amount * 2')},
             {name: 'opaque_sf', expression: sf('Orders.Amount + Customer.Rate')},
-            {name: 'ansi_other_case', expression: ansi('`orders`.o_amt')},
-            // Entity-qualified references in BIGQUERY, SPANNER, and ANSI_SQL are refused.
+            // Entity-qualified references in BIGQUERY, SPANNER, and ANSI_SQL
+            // are refused, with ANSI_SQL matched in the sources' dialect.
             {name: 'bq_own', expression: bq('Orders.o_amt + `orders`.`amount` + Orders.o_amt + Orders.addr.city')},
             {name: 'bq_other', expression: bq('Customer.Rate + `customer`.c_rate')},
             {name: 'sp_own_other', expression: sp('Orders.Amount * 2 + Customer.c_rate')},
-            {name: 'ansi_own_other', expression: ansi('Orders.o_amt + `Orders`.o_tax + Customer.c_rate')},
+            {name: 'ansi_own_other', expression: ansi('Orders.o_amt + `Orders`.o_tax + `ORDERS`.o_fee + Customer.c_rate + `CUSTOMER`.c_tax')},
             {name: 'subq', expression: bq('(SELECT 1)')},
             {name: 'cte', expression: bq('(WITH t AS (SELECT 1) SELECT * FROM t)')},
             {name: 'unread_with_sql', expression: {sql: 'o_x', nonportable_dialects: [{dialect: 'BIGQUERY', expression: 'LOWER(c_x'}]}},
@@ -146,6 +146,7 @@ describe('0.3.0 field sql rules and opaque nonportable_dialects', () => {
       "field 'Orders.sp_own_other' in model 'retail' (retail.yaml) references entity 'Customer' in its 'SPANNER' expression; a field expression may only read columns of its own entity's table.",
       "field 'Orders.ansi_own_other' in model 'retail' (retail.yaml) references 'Orders.o_amt' in its 'ANSI_SQL' expression; a field expression reads columns of its own entity's table without qualifying them with 'Orders.'.",
       "field 'Orders.ansi_own_other' in model 'retail' (retail.yaml) references '`Orders`.o_tax' in its 'ANSI_SQL' expression; a field expression reads columns of its own entity's table without qualifying them with 'Orders.'.",
+      "field 'Orders.ansi_own_other' in model 'retail' (retail.yaml) references '`ORDERS`.o_fee' in its 'ANSI_SQL' expression; a field expression reads columns of its own entity's table without qualifying them with 'Orders.'.",
       "field 'Orders.ansi_own_other' in model 'retail' (retail.yaml) references entity 'Customer' in its 'ANSI_SQL' expression; a field expression may only read columns of its own entity's table.",
       "field 'Orders.subq' in model 'retail' (retail.yaml): its 'BIGQUERY' SQL holds a query; a field expression is a scalar expression over its own entity, so it may not hold a subquery or a CTE.",
       "field 'Orders.cte' in model 'retail' (retail.yaml): its 'BIGQUERY' SQL holds a query; a field expression is a scalar expression over its own entity, so it may not hold a subquery or a CTE.",
@@ -154,6 +155,30 @@ describe('0.3.0 field sql rules and opaque nonportable_dialects', () => {
       "field 'Orders.unread_with_sql' in model 'retail' (retail.yaml): kcmd could not read its 'BIGQUERY' SQL, so the fields that entry reads were not checked.",
       "field 'Orders.unread_only' in model 'retail' (retail.yaml): kcmd could not read its SQL, so the fields it reads were not checked.",
     ]);
+
+    // Spanner sources also match ANSI_SQL quoted qualifiers case-insensitively;
+    // when no GoogleSQL source dialect applies, ANSI_SQL keeps exact matching.
+    const {model: spAnsiModel} = googleModel({
+      entities: [
+        {name: 'Orders', source: SPANNER_TABLE, primary_key: ['id'], fields: [
+          {name: 'id', expression: ansi('o_id')},
+          {name: 'other_case_own', expression: ansi('`ORDERS`.o_amt')},
+          {name: 'other_case_other', expression: ansi('`CUST`.c_amt')},
+        ]},
+        {name: 'Cust', source: SPANNER_TABLE.replace('orders', 'cust'), primary_key: ['id'], fields: [{name: 'id', expression: ansi('c_id')}]},
+      ],
+    });
+    for (const e of spAnsiModel.entities) e.sourceDialect = 'SPANNER';
+    expect(expressionProblems(spAnsiModel, 'retail.yaml').map(p => p.problem)).toEqual([
+      "field 'Orders.other_case_own' in model 'retail' (retail.yaml) references '`ORDERS`.o_amt' in its 'ANSI_SQL' expression; a field expression reads columns of its own entity's table without qualifying them with 'Orders.'.",
+      "field 'Orders.other_case_other' in model 'retail' (retail.yaml) references entity 'Cust' in its 'ANSI_SQL' expression; a field expression may only read columns of its own entity's table.",
+    ]);
+    const {model: pgAnsiModel} = googleModel({
+      entities: [
+        {name: 'Orders', source: PG_TABLE, primary_key: ['id'], fields: [{name: 'id', expression: ansi('"orders".o_id')}]},
+      ],
+    });
+    expect(expressionProblems(pgAnsiModel, 'retail.yaml')).toEqual([]);
 
     // Vanilla model files and their GOOGLE-block profiles both use 'dataset'.
     const {model: vModel} = vanillaModel({
