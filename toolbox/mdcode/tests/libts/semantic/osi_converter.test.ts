@@ -11,19 +11,20 @@
 // round trip cannot isolate.
 
 import {describe, expect, test} from 'bun:test';
+import Ajv2020, {type ValidateFunction} from 'ajv/dist/2020';
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import * as yaml from 'yaml';
 
 import {SemanticModelLayout} from '../../../src/libts/layouts/semantic-model';
-import {ActionParameter, ALLOWED_DIALECTS, CustomExtension, Entity, Field, Metric, ProfileSpec, Relationship, SemanticModel, SqlDialect} from '../../../src/libts/semantic/ir';
+import {ActionParameter, ALLOWED_DIALECTS, CARDINALITIES, CustomExtension, Entity, Field, FIELD_DEFAULT_AGGREGATIONS, FIELD_DEFAULT_TIME_GRANULARITIES, Metric, METRIC_DESIRED_DIRECTIONS, ProfileSpec, Relationship, SemanticModel, SqlDialect} from '../../../src/libts/semantic/ir';
 import {modelsFromCatalogResources} from '../../../src/libts/semantic/kc_converter';
 import {generateCatalogResources} from '../../../src/libts/semantic/knowledge_catalog';
 import {loadModels} from '../../../src/libts/semantic/loader';
 import {modelDocument, serializeModel, serializeModelFiles} from '../../../src/libts/semantic/osi_converter';
 import {loadProfileFile} from '../../../src/libts/semantic/resolve_profiles';
-import {pinOssie03} from '../ossie03';
+import {pinOssie03, withOssie03} from '../ossie03';
 
 pinOssie03('0');
 
@@ -1992,5 +1993,344 @@ describe('serializeModelFiles and profile sidecar files', () => {
     } finally {
       fs.rmSync(dir, {recursive: true, force: true});
     }
+  });
+});
+
+
+describe('Ossie 0.3.0 YAML writer', () => {
+  const ajv = new Ajv2020({allErrors: true, strict: false});
+  const readJson = (p: string) => JSON.parse(fs.readFileSync(p, 'utf8'));
+  const validateVanilla03 =
+      ajv.compile(readJson(path.join(FIXTURES, 'ossie', 'ossie-schema.json')));
+  const google03Schema = readJson(path.join(
+      __dirname, '..', '..', '..', 'docs', 'semantic-model',
+      'ossie-google-schema-0.3.json'));
+  const validateGoogle03 = ajv.compile(google03Schema);
+  const validateProfile03 =
+      ajv.getSchema(`${google03Schema.$id}#/$defs/ProfileDocument`)!;
+
+  const expectValid = (validate: ValidateFunction, doc: unknown) => {
+    if (validate(doc)) return;
+    const msg = (validate.errors ?? [])
+                    .map(e => `  ${e.instancePath || '(root)'} ${e.message}`)
+                    .join('\n');
+    throw new Error(`Schema validation failed:\n${msg}`);
+  };
+
+  const bqTable = (t: string) =>
+      `bigquery.googleapis.com/projects/p/datasets/d/tables/${t}`;
+  const sql = (s: string) => ({sql: s});
+  const VERSIONS = ['0.3.0.dev0/google', '0.3.0.dev0'] as const;
+
+  const profile03: ProfileSpec = {
+    name: 'prod',
+    entities: [{
+      name: 'orders', source: bqTable('orders_prod'), primaryKey: ['id'],
+      fields: [{
+        name: 'id', sql: 'order_id', expression: 'order_id', stringForm: false,
+        dialects: [{dialect: 'BIGQUERY', expression: 'order_id'}],
+      }],
+    }],
+    relationships: [
+      {name: 'orders_to_customers', fromColumns: ['customer_id'], toColumns: ['id']},
+    ],
+    metricsExclude: ['orders.total_amount'],
+  };
+
+  function full03Doc(version: (typeof VERSIONS)[number]) {
+    const google = version.endsWith('/google');
+    const orders = {
+      name: 'orders', source: bqTable('orders'), primary_key: ['id'],
+      fields: [
+        {name: 'id', expression: sql('id'), datatype: 'Integer',
+         display_name: 'Order ID',
+         extended_metadata: {group_labels: ['Keys'], hidden: false, default_aggregation: 'none'}},
+        {name: 'customer_id', expression: sql('customer_id'), display_name: ' '},
+        {name: 'order_date', expression: sql('order_date'), datatype: 'Date',
+         dimension: {is_time: true}, display_name: 'Order\nDate',
+         extended_metadata: {group_labels: [], default_time_granularity: 'month'}},
+        {name: 'amount', expression: sql('amount'), datatype: 'Decimal',
+         extended_metadata: {hidden: true, default_aggregation: 'sum'}},
+        {name: 'note', expression: sql('note'), display_name: '', extended_metadata: {}},
+      ],
+      metrics: [
+        {name: 'total_amount', expression: sql('SUM(amount)'), datatype: 'Decimal',
+         display_name: 'Total Amount',
+         extended_metadata: {group_labels: ['Finance', 'KPIs'], hidden: false,
+                             desired_direction: 'higher_is_better'},
+         nonportable_extensions: [{vendor_name: 'DBT', data: {owner: 'rev'}}]},
+        {name: 'raw_qty', expression: sql('SUM(source.qty)'), display_name: ' '},
+        {name: 'src_rev', expression: sql('AGG(source.total_revenue)'),
+         display_name: 'Source\nRevenue',
+         extended_metadata: {group_labels: [], desired_direction: 'neutral'}},
+        {name: 'bq_only',
+         expression: {nonportable_dialects: [{dialect: 'BIGQUERY',
+                                              expression: 'SAFE_CAST(SUM(amount) AS FLOAT64)'}]},
+         extended_metadata: {hidden: true, desired_direction: 'lower_is_better'}},
+      ],
+    };
+    return {
+      version, name: 'retail',
+      [google ? 'entities' : 'datasets']: [
+        orders,
+        {name: 'customers', source: bqTable('customers'), primary_key: ['id'],
+         fields: [{name: 'id', expression: sql('id')}]},
+        {name: 'shipments', source: bqTable('shipments'), primary_key: ['order_id'],
+         fields: [{name: 'order_id', expression: sql('order_id')},
+                  {name: 'customer_id', expression: sql('customer_id')}]},
+      ],
+      relationships: [
+        {name: 'orders_to_customers', from: 'orders', to: 'customers',
+         from_columns: ['customer_id'], to_columns: ['id'], cardinality: 'ManyToOne',
+         ...(google ? {description: 'Order to customer'} :
+                      {nonportable_extensions: [{vendor_name: 'GOOGLE', data: {description: 'Order to customer'}}]})},
+        {name: 'customers_to_orders', from: 'customers', to: 'orders',
+         from_columns: ['id'], to_columns: ['customer_id'], cardinality: 'OneToMany'},
+        {name: 'orders_to_shipments', from: 'orders', to: 'shipments',
+         from_columns: ['id'], to_columns: ['order_id'], cardinality: 'OneToOne'},
+        {name: 'shipments_to_customers', from: 'shipments', to: 'customers',
+         from_columns: ['customer_id'], to_columns: ['id']},
+      ],
+      metrics: [
+        {name: 'avg_rev',
+         expression: sql('AGG(orders.total_amount) / COUNT(DISTINCT customers.id)'),
+         display_name: 'Average Revenue',
+         extended_metadata: {group_labels: ['KPIs'], desired_direction: 'higher_is_better'}},
+        {name: 'anchored', expression: sql('COUNT(orders.id)'),
+         ...(google ? {entity: 'orders'} :
+                      {nonportable_extensions: [{vendor_name: 'GOOGLE', data: {entity: 'orders'}}]})},
+      ],
+    };
+  }
+
+  for (const version of VERSIONS) {
+    test(`round-trips and schema-validates ${version} models and profiles`, () => {
+      withOssie03('1', () => {
+        const google = version.endsWith('/google');
+        const loaded = loadModels(yaml.stringify(full03Doc(version))).models[0];
+        loaded.profiles = [profile03];
+
+        const {files, warnings} = serializeModelFiles(loaded);
+        expect(warnings).toEqual([]);
+        expect(files.map(f => f.fileName))
+            .toEqual(google ? ['retail.yaml', 'retail.profile.prod.yaml'] : ['retail.yaml']);
+
+        const parsed = yaml.parse(files[0].content);
+        expectValid(google ? validateGoogle03 : validateVanilla03, parsed);
+
+        const tables = google ? parsed.entities : parsed.datasets;
+        const ordersKeys = Object.keys(tables[0]);
+        expect(ordersKeys.indexOf('metrics')).toBe(ordersKeys.indexOf('fields') + 1);
+        expect(tables[1].metrics).toBeUndefined();
+        for (const m of tables[0].metrics) {
+          expect(m.entity).toBeUndefined();
+          expect((m.nonportable_extensions ?? [])
+                     .some((e: any) => e.vendor_name.toUpperCase() === 'GOOGLE')).toBe(false);
+        }
+        expect(tables[0].fields[0].extended_metadata.hidden).toBe(false);
+        expect(tables[0].fields[2].extended_metadata.group_labels).toEqual([]);
+        expect(tables[0].fields[4].display_name).toBeUndefined();
+        expect(tables[0].fields[4].extended_metadata).toBeUndefined();
+        expect(tables[0].metrics[0].extended_metadata.hidden).toBe(false);
+        expect(tables[0].metrics[2].extended_metadata.group_labels).toEqual([]);
+
+        for (let i = 0; i < 3; i++) {
+          const keys = Object.keys(parsed.relationships[i]);
+          expect(keys.indexOf('cardinality')).toBe(keys.indexOf('to_columns') + 1);
+        }
+        if (google) {
+          const relKeys = Object.keys(parsed.relationships[0]);
+          expect(relKeys.indexOf('description')).toBe(relKeys.indexOf('cardinality') + 1);
+        }
+        expect(parsed.relationships[3].cardinality).toBeUndefined();
+
+        const reloaded = loadModels(files[0].content).models[0];
+        if (google) {
+          expectValid(validateProfile03, yaml.parse(files[1].content));
+          reloaded.profiles = [loadProfileFile(files[1].content, 'prod')];
+        }
+        expect(reloaded).toEqual(loaded);
+        expect(serializeModelFiles(reloaded).files).toEqual(files);
+
+        const compact = serializeModel(loaded, {compactFlow: true});
+        expect(compact.warnings).toEqual([]);
+        expect(compact.yaml).toContain('primary_key: [id]');
+        expectValid(google ? validateGoogle03 : validateVanilla03, yaml.parse(compact.yaml));
+        const reloadedCompact = loadModels(compact.yaml).models[0];
+        if (google) reloadedCompact.profiles = loaded.profiles;
+        expect(reloadedCompact).toEqual(loaded);
+      });
+    });
+
+    test(`round-trips and schema-validates all enums in ${version}`, () => {
+      withOssie03('1', () => {
+        const google = version.endsWith('/google');
+        const doc = {
+          version, name: 'enums',
+          [google ? 'entities' : 'datasets']: [
+            {
+              name: 'orders', source: bqTable('orders'), primary_key: ['id'],
+              fields: [
+                {name: 'id', expression: sql('id')},
+                ...FIELD_DEFAULT_AGGREGATIONS.map((agg, i) => ({
+                  name: `f_agg_${i}`, expression: sql(`c_${i}`),
+                  extended_metadata: {default_aggregation: agg},
+                })),
+                ...FIELD_DEFAULT_TIME_GRANULARITIES.map((gran, i) => ({
+                  name: `f_time_${i}`, expression: sql(`t_${i}`),
+                  extended_metadata: {default_time_granularity: gran},
+                })),
+              ],
+              metrics: METRIC_DESIRED_DIRECTIONS.map((dir, i) => ({
+                name: `em_${i}`, expression: sql('COUNT(id)'),
+                extended_metadata: {desired_direction: dir},
+              })),
+            },
+            {name: 'items', source: bqTable('items'), primary_key: ['id'],
+             fields: [{name: 'id', expression: sql('id')}]},
+          ],
+          relationships: CARDINALITIES.map((cardinality, i) => ({
+            name: `r_${i}`, from: 'orders', to: 'items',
+            from_columns: ['id'], to_columns: ['id'], cardinality,
+          })),
+          metrics: METRIC_DESIRED_DIRECTIONS.map((dir, i) => ({
+            name: `mm_${i}`, expression: sql('COUNT(orders.id)'),
+            extended_metadata: {desired_direction: dir},
+          })),
+        };
+        const loaded = loadModels(yaml.stringify(doc)).models[0];
+        const {yaml: out, warnings} = serializeModel(loaded);
+        expect(warnings).toEqual([]);
+        expectValid(google ? validateGoogle03 : validateVanilla03, yaml.parse(out));
+        expect(loadModels(out).models[0]).toEqual(loaded);
+      });
+    });
+  }
+
+  test('drops raw GOOGLE blocks and authoredEntity on entity-scoped metrics and omits empty metadata', () => {
+    for (const [version, scope] of [
+           ['0.3.0.dev0/google', 'an entity-scoped metric'],
+           ['0.3.0.dev0', 'a dataset-scoped metric'],
+         ] as const) {
+      const google = version.endsWith('/google');
+      const model: SemanticModel = {
+        name: 'retail', version, relationships: [], metrics: [],
+        customExtensions: [{vendorName: 'GOOGLE', data: {other: true}}],
+        ...(google ? {
+          actions: [{
+            name: 'Close',
+            executor: {kind: 'mcp', mcp: {server: '//x/mcpServers/s', tool: 't'}},
+            parameters: [],
+            customExtensions: [{vendorName: 'DBT', data: {k: 1}}],
+          }],
+        } : {}),
+        entities: [
+          {
+            name: 'orders', dataSource: 'p.d.orders', authoredSource: bqTable('orders'), keys: ['id'],
+            fields: [
+              {name: 'id', sql: 'id', displayName: '', extendedMetadata: {}},
+              {name: 'amt', sql: 'amt', displayName: ' ',
+               extendedMetadata: {hidden: false, groupLabels: []}},
+            ],
+            metrics: [
+              {name: 'rev', sql: 'SUM(amt)', authoredEntity: 'orders',
+               displayName: '', extendedMetadata: {},
+               customExtensions: [
+                 {vendorName: 'GOOGLE', data: {entity: 'orders'}},
+                 {vendorName: 'google', data: {other: 1}},
+                 {vendorName: 'DBT', data: {tag: 'core'}},
+               ]},
+              {name: 'missing', displayName: 'Line 1\nLine 2',
+               extendedMetadata: {hidden: false, groupLabels: []}},
+              {name: 'bad_dialect', sql: 'COUNT(id)',
+               dialects: [{dialect: 'ORACLE' as SqlDialect, expression: 'COUNT(id)'}]},
+            ],
+          },
+          {name: 'empty', dataSource: 'p.d.empty', authoredSource: bqTable('empty'),
+           keys: ['id'], fields: [{name: 'id', sql: 'id'}], metrics: []},
+        ],
+      };
+      const warnings: string[] = [];
+      const doc = modelDocument(model, warnings);
+      const tables = doc.entities ?? doc.datasets;
+      const table = tables[0];
+
+      expect(tables[1].metrics).toBeUndefined();
+      expect(table.fields[0].display_name).toBeUndefined();
+      expect(table.fields[0].extended_metadata).toBeUndefined();
+      expect(table.fields[1].display_name).toBe(' ');
+      expect(table.fields[1].extended_metadata).toEqual({hidden: false, group_labels: []});
+      expect(table.metrics[0].entity).toBeUndefined();
+      expect(table.metrics[0].display_name).toBeUndefined();
+      expect(table.metrics[0].extended_metadata).toBeUndefined();
+      expect(table.metrics[0].nonportable_extensions)
+          .toEqual([{vendor_name: 'DBT', data: {tag: 'core'}}]);
+      expect(table.metrics[1].display_name).toBe('Line 1\nLine 2');
+      expect(table.metrics[1].extended_metadata).toEqual({hidden: false, group_labels: []});
+      expect(warnings).toEqual([
+        `metric 'orders.rev': 2 GOOGLE nonportable_extension(s) have no representation on ${scope} under '${version}' and are not serialized`,
+        `metric 'orders.missing': no expression; the loader requires one per metric and the document will not load until it is set.`,
+        `metric 'orders.bad_dialect': expression in dialect 'ORACLE' is not a dialect the loader accepts and is not serialized`,
+        ...(google ? [
+          `action 'Close': 1 nonportable_extension(s) have no representation under '${version}' and are not serialized`,
+          `model 'retail': 1 GOOGLE nonportable_extension(s) have no representation under '${version}' and are not serialized`,
+        ] : [
+          `model 'retail': 1 GOOGLE nonportable_extension(s) are not serialized under '${version}'; its GOOGLE block is written from its own fields`,
+        ]),
+      ]);
+    }
+  });
+
+  test('KCMD_OSSIE_0_3=0 leaves 0.2.0dev serialization unchanged and omits all 0.3.0 keys', () => {
+    withOssie03('0', () => {
+      for (const version of ['0.2.0.dev0/google', '0.2.0.dev0'] as const) {
+        const google = version.endsWith('/google');
+        const model: SemanticModel = {
+          name: 'm', version,
+          customExtensions: [{vendorName: 'google', data: '{"k":1}'}],
+          ...(google ? {
+            actions: [{
+              name: 'Close',
+              executor: {kind: 'mcp', mcp: {server: '//x/mcpServers/s', tool: 't'}},
+              parameters: [],
+              customExtensions: [{vendorName: 'DBT', data: '{}'}],
+            }],
+          } : {}),
+          entities: [{
+            name: 'orders', dataSource: 'p.d.orders', authoredSource: bqTable('orders'), keys: ['id'],
+            fields: [{
+              name: 'id', expression: 'id', dialects: [{dialect: 'ANSI_SQL', expression: 'id'}],
+              displayName: 'Order ID', extendedMetadata: {hidden: false, groupLabels: []},
+              ...(google ? {customExtensions: [{vendorName: 'GOOGLE', data: '{"x":1}'}]} : {}),
+            }],
+            metrics: [{name: 'cnt', expression: 'COUNT(id)'}],
+          }],
+          relationships: [{
+            name: 'self_ref', source: {entity: 'orders', columns: ['id']},
+            destination: {entity: 'orders', columns: ['id']}, cardinality: 'OneToOne',
+          }],
+          metrics: [{
+            name: 'total', expression: 'COUNT(orders.id)',
+            dialects: [{dialect: 'ANSI_SQL', expression: 'COUNT(orders.id)'}],
+            displayName: 'Total', extendedMetadata: {desiredDirection: 'higher_is_better'},
+          }],
+        };
+        const {yaml: out, warnings} = serializeModel(model);
+        expect(warnings).toEqual(google ? [
+          `field 'id': 1 GOOGLE custom_extension(s) have no representation under '0.2.0.dev0/google' and are not serialized`,
+          `action 'Close': 1 custom_extension(s) have no representation under '0.2.0.dev0/google' and are not serialized`,
+        ] : []);
+        const sm = yaml.parse(out).semantic_model[0];
+        const table = (sm.entities ?? sm.datasets)[0];
+        expect(sm.custom_extensions).toEqual([{vendor_name: 'google', data: '{"k":1}'}]);
+        expect(table.metrics).toBeUndefined();
+        expect(table.fields[0].display_name).toBeUndefined();
+        expect(table.fields[0].extended_metadata).toBeUndefined();
+        expect(table.fields[0].custom_extensions).toBeUndefined();
+        expect(sm.relationships[0].cardinality).toBeUndefined();
+        expect(sm.metrics[0].display_name).toBeUndefined();
+        expect(sm.metrics[0].extended_metadata).toBeUndefined();
+      }
+    });
   });
 });

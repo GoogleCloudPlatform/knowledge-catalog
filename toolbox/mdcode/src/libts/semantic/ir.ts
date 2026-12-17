@@ -607,8 +607,8 @@ export interface Relationship {
   source: RelationshipEnd;
   destination: RelationshipEnd;
   // Declared 0.3.0 cardinality; absent stays absent in the IR and means
-  // ManyToOne (see relationshipCardinality). YAML writer serialization belongs
-  // to b/591942942 and Knowledge Catalog storage to b/595792432.
+  // ManyToOne (see relationshipCardinality). Knowledge Catalog storage belongs
+  // to b/595792432.
   cardinality?: RelationshipCardinality;
   // When present, this edge is a many-to-many backed by a junction table rather
   // than a direct foreign key on either endpoint. See Association.

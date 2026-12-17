@@ -524,3 +524,110 @@ ${text.replace(/^/gm, '      ')}
                  '"{\\"a\\":[1],\\"b\\":2}"}\n');
        });
 });
+
+describe('updatedText on 0.3.0 models', () => {
+  const apply = (s: string, edits: ReadonlyArray<readonly [string, string]>) =>
+      edits.reduce((t, [a, b]) => t.replace(a, b), s);
+
+  test('updates 0.3.0 Google-flavor entity metric, cardinality, display_name, and extended_metadata while keeping comments',
+       () => {
+         const local = `# Hand-written 0.3.0 model.
+version: "0.3.0.dev0/google"
+name: sales
+entities:
+  - name: orders   # fact table
+    source: bigquery.googleapis.com/projects/p/datasets/d/tables/orders
+    primary_key: [id]
+    fields:
+      - name: id   # key field
+        display_name: Order ID
+        expression: {sql: id}
+        extended_metadata:
+          hidden: false   # visible in UI
+          default_aggregation: none
+      - {name: amount, expression: {sql: amount}}
+    metrics:
+      - name: revenue   # entity metric
+        display_name: Total Revenue
+        expression: {sql: SUM(amount)}
+        extended_metadata:
+          desired_direction: higher_is_better   # KPI direction
+          group_labels: [Finance]
+  - name: customers
+    source: bigquery.googleapis.com/projects/p/datasets/d/tables/customers
+    primary_key: [id]
+    fields: [{name: id, expression: {sql: id}}]
+relationships:
+  - name: orders_to_customers   # join edge
+    from: orders
+    to: customers
+    from_columns: [id]
+    to_columns: [id]
+    cardinality: ManyToOne
+`;
+         const base = local.replace(/ *#[^\n]*/g, '').replace(/^\n/, '');
+         const edits = [
+           ['display_name: Order ID', 'display_name: Order Number'],
+           ['hidden: false', 'hidden: true'],
+           ['display_name: Total Revenue', 'display_name: Gross Sales'],
+           ['SUM(amount)', 'SUM(source.amount)'],
+           ['desired_direction: higher_is_better', 'desired_direction: neutral'],
+           ['cardinality: ManyToOne', 'cardinality: OneToOne'],
+         ] as const;
+
+         expect(updatedText(local, base, base)).toBe(local);
+         expect(updatedText(local, base, apply(base, edits)))
+             .toBe(apply(local, edits));
+       });
+
+  test('updates a value inside a 0.3.0 vanilla GOOGLE block mapping data while keeping comments',
+       () => {
+         const head = `version: "0.3.0.dev0"
+name: sales
+datasets:
+  - name: orders
+    source: bigquery.googleapis.com/projects/p/datasets/d/tables/orders
+    primary_key: [id]
+    fields: [{name: id, expression: {sql: id}}]
+nonportable_extensions:
+`;
+         const local = head +
+             `  - vendor_name: GOOGLE   # Google bindings
+    data:
+      deployments:
+        - name: prod   # primary graph
+          target: bigquery.googleapis.com/projects/p/datasets/d/propertyGraphs/g1
+          profile: prod
+      profiles:
+        - name: prod
+          entities:
+            - name: orders
+              source: bigquery.googleapis.com/projects/p/datasets/d/tables/orders_v1   # prod table
+  - vendor_name: DBT   # third-party block
+    data: {owner: analytics}
+`;
+         // Pull writes the GOOGLE block after third-party blocks.
+         const base = head +
+             `  - {vendor_name: DBT, data: {owner: analytics}}
+  - vendor_name: GOOGLE
+    data:
+      deployments:
+        - name: prod
+          target: bigquery.googleapis.com/projects/p/datasets/d/propertyGraphs/g1
+          profile: prod
+      profiles:
+        - name: prod
+          entities:
+            - name: orders
+              source: bigquery.googleapis.com/projects/p/datasets/d/tables/orders_v1
+`;
+         const edits = [
+           ['propertyGraphs/g1', 'propertyGraphs/g2'],
+           ['tables/orders_v1', 'tables/orders_v2'],
+         ] as const;
+
+         expect(updatedText(local, base, base)).toBe(local);
+         expect(updatedText(local, base, apply(base, edits)))
+             .toBe(apply(local, edits));
+       });
+});
