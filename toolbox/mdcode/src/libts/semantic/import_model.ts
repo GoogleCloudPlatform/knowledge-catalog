@@ -17,7 +17,7 @@ import {declaredProfiles, DialectLoad, filterReportedInlineNoTextWarnings, isBig
 import {dialectErrors, SourceDialects, sourcesToLookUp, tableFqnParts} from './source_dialect';
 import {OssieNode, ossieNodes, ossieReferences, ossieTree} from './ossie_parser';
 import {columnReferences, columnsForSource, entitiesReached, entryQuotedMatch, isColumnName, requalified, withoutQualifier} from './sql_expr_utils';
-import {EntityMetricsIndex, entityMetricsIndex, loadSqlEngine, ossieAggCalls, ossieAggMetricRef, ossieColumns, ossieMetricEntities, soleColumn, validateOssieSql} from './sql_parser';
+import {EntityMetricsIndex, entityMetricsIndex, loadSqlEngine, ossieMetricSql, soleColumn, validateOssieSql} from './sql_parser';
 import {hasDoubleQuotedColumn, spannerTranslation, transpileModel} from './transpile';
 import {localChecks, pruningLines, withProfileFiles, yamlChangedStatementErrors} from './validate';
 import {documentValue, YAML_OPTIONS, yamlErrorMessage} from './yaml_options';
@@ -2167,18 +2167,16 @@ function unanchoredMetricProblem(
   let hasInvalidAgg = false;
   const parsed = sources.map(s => {
     if (ossie03 && s.dialect === OSSIE_SQL) {
-      const res = ossieColumns(s.text, true);
-      const aggCalls = ossieAggCalls(s.text);
-      for (const agg of aggCalls ?? []) {
-        if (agg.nested) continue;
+      const res = ossieMetricSql(s.text, entityMetrics!);
+      if (res && (res.aggRefs.length > 0 || res.invalidAggCalls.length > 0)) {
         hasAggCalls = true;
-        if (!ossieAggMetricRef(agg, entityMetrics!)) hasInvalidAgg = true;
       }
+      if (res && res.invalidAggCalls.length > 0) hasInvalidAgg = true;
       return {
-        cols: res && aggCalls ? res.columns : undefined,
+        cols: res?.columns,
         long: res?.long ?? [],
         mode: entryQuotedMatch(version, s.dialect),
-        reached: res && aggCalls ? ossieMetricEntities(s.text, entityMetrics!) : undefined,
+        reached: res?.reached,
       };
     }
     return {

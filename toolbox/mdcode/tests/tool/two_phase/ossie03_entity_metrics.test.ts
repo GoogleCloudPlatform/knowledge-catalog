@@ -475,6 +475,128 @@ describe('0.3.0 entity-scoped metrics CLI wiring', () => {
     });
     expect([bothExcl.code, bothExcl.errs]).toEqual([0, []]);
 
+    // Missing-text advice for an entity-scoped metric names dependent AGG model
+    // metrics so following the advice succeeds on both `kcmd profiles` and deployed `push`.
+    const missingTextModel = (extraMetrics: Array<Record<string, unknown>> = [], deployProfile?: string) => YAML.stringify({
+      version: GOOGLE, name: 'commerce',
+      ...(deployProfile ? {deployments: [{name: 'bq', target: bqGraph('g'), profile: deployProfile}]} : {}),
+      entities: [{
+        name: 'orders', source: bqTable('orders'), primary_key: ['id'],
+        fields: [
+          {name: 'id', expression: {sql: 'o_id', ...BQ('o_id')}},
+          {name: 'amount', expression: {sql: 'o_amt', ...BQ('o_amt')}},
+        ],
+        metrics: [{name: 'total_amount', expression: {sql: 'SUM(amount)'}}],
+      }],
+      metrics: [
+        {name: 'm', entity: 'orders', expression: {sql: 'AGG(orders.total_amount)', ...BQ('SUM(orders.amount)')}},
+        ...extraMetrics,
+      ],
+    });
+    const profNoExcl = YAML.stringify({name: 'p', entities: [profileEntity(bqTable('orders'), BQ)]});
+    const profWithExcl = YAML.stringify({
+      name: 'p', metrics_exclude: ['orders.total_amount', 'm'],
+      entities: [profileEntity(bqTable('orders'), BQ)],
+    });
+    const missProf = await runProfiles({'commerce.yaml': missingTextModel(), 'commerce.profile.p.yaml': profNoExcl});
+    expect(missProf.code).toBe(0);
+    expect(missProf.warns.join('\n')).toContain(
+        "metric 'orders.total_amount' has no expression for BIGQUERY or ANSI_SQL, and this profile's sources are BIGQUERY; give it one, add one with 'kcmd import <file> --input first-party --flavor google --transpile', or add it and dependent metric 'm' to 'metrics_exclude'");
+    expect(await runProfiles({'commerce.yaml': missingTextModel(), 'commerce.profile.p.yaml': profWithExcl}))
+        .toMatchObject({code: 0, errs: []});
+
+    const missPush = await validatePush({'commerce.yaml': missingTextModel([], 'p'), 'commerce.profile.p.yaml': profNoExcl});
+    expect(missPush.code).toBe(1);
+    expect(missPush.errors.join('\n')).toContain(
+        "give it one, add one with 'kcmd import <file> --input first-party --flavor google --transpile', or add it and dependent metric 'm' to 'metrics_exclude'");
+    expect(await validatePush({'commerce.yaml': missingTextModel([], 'p'), 'commerce.profile.p.yaml': profWithExcl}))
+        .toMatchObject({code: 0, errors: []});
+
+    // Multiple non-excluded dependent metrics are all named; already-excluded ones are omitted.
+    const twoDeps = await runProfiles({
+      'commerce.yaml': missingTextModel([
+        {name: 'm2', entity: 'orders', expression: {sql: 'AGG("ORDERS"."TOTAL_AMOUNT")', ...BQ('SUM(orders.amount)')}},
+        {name: 'm_excl', entity: 'orders', expression: {sql: 'AGG(orders.total_amount)', ...BQ('SUM(orders.amount)')}},
+      ]),
+      'commerce.profile.p.yaml': YAML.stringify({
+        name: 'p', metrics_exclude: ['m_excl'],
+        entities: [profileEntity(bqTable('orders'), BQ)],
+      }),
+    });
+    expect(twoDeps.code).toBe(0);
+    expect(twoDeps.warns.join('\n')).toContain("add it and dependent metrics 'm', 'm2' to 'metrics_exclude'");
+
+    // Invalid AGG(orders.amount) and disallowed AGG FILTER clauses report only
+    // the AGG error, without bogus profile field-exclusion errors.
+    for (const [label, sql, wantErr] of [
+      ['AGG on field', 'AGG(orders.amount)', "calls AGG on field 'orders.amount'"],
+      ['AGG with FILTER', 'AGG(orders.cnt) FILTER (WHERE orders.amount > 0)', 'has a FILTER clause; AGG takes no modifiers'],
+    ] as const) {
+      const badAggPush = await validatePush({
+        'commerce.yaml': YAML.stringify({
+          version: GOOGLE, name: 'commerce',
+          entities: [{
+            name: 'orders', source: bqTable('orders'), primary_key: ['id'],
+            fields: [
+              {name: 'id', expression: {sql: 'o_id', ...BQ('o_id')}},
+              {name: 'amount', expression: {sql: 'o_amt', ...BQ('o_amt')}},
+            ],
+            metrics: [{name: 'cnt', expression: {sql: 'COUNT(id)'}}],
+          }],
+          metrics: [{name: 'bad', entity: 'orders', expression: {sql}}],
+        }),
+        'commerce.profile.no_amt.yaml': YAML.stringify({
+          name: 'no_amt',
+          entities: [{
+            name: 'orders', source: bqTable('orders'), primary_key: ['id'],
+            fields: [{name: 'id', expression: {sql: 'o_id', ...BQ('o_id')}}],
+            fields_exclude: ['amount'],
+          }],
+        }),
+      });
+      expect(badAggPush.code, label).toBe(1);
+      expect(badAggPush.errors.join('\n'), label).toContain(wantErr);
+      expect(badAggPush.errors.join('\n'), label).not.toContain("metric 'bad' reaches 'orders.amount'");
+    }
+
+    // Vanilla 0.3.0.dev0 GOOGLE-block profiles cascade AGG dependencies identically.
+    const vanillaProfileDoc = (metricsExclude?: string[]|'*') => YAML.stringify({
+      version: '0.3.0.dev0', name: 'commerce',
+      datasets: [{
+        name: 'orders', source: SP_ORDERS, primary_key: ['id'],
+        fields: [
+          {name: 'id', expression: {sql: 'o_id'}},
+          {name: 'amount', expression: {sql: 'o_amt'}},
+        ],
+        metrics: [{name: 'total_amount', expression: {sql: 'SUM(amount)'}}],
+      }],
+      metrics: [{name: 'm', expression: {sql: 'AGG(orders.total_amount)', ...BQ('SUM(orders.amount)')}}],
+      nonportable_extensions: [{
+        vendor_name: 'GOOGLE',
+        data: {
+          deployments: [{name: 'd', profile: 'bq', target: bqGraph('g')}],
+          profiles: [{
+            name: 'bq',
+            ...(metricsExclude ? {metrics_exclude: metricsExclude} : {}),
+            entities: [{
+              name: 'orders', source: bqTable('orders'),
+              fields: [
+                {name: 'id', expression: {nonportable_dialects: [{dialect: 'BIGQUERY', expression: 'o_id'}]}},
+                {name: 'amount', expression: {nonportable_dialects: [{dialect: 'BIGQUERY', expression: 'o_amt'}]}},
+              ],
+            }],
+          }],
+        },
+      }],
+    });
+    const vanMiss = await validatePush({'commerce.yaml': vanillaProfileDoc()});
+    expect(vanMiss.code).toBe(1);
+    expect(vanMiss.errors.join('\n')).toContain("add it and dependent metric 'm' to 'metrics_exclude'");
+    expect(await validatePush({'commerce.yaml': vanillaProfileDoc(['orders.total_amount', 'm'])}))
+        .toMatchObject({code: 0, errors: []});
+    expect(await validatePush({'commerce.yaml': vanillaProfileDoc('*')}))
+        .toMatchObject({code: 0, errors: []});
+
     // import --input first-party handles valid and invalid unanchored AGG(E.m) without bogus anchor advice.
     const importDoc = (sql: string) => YAML.stringify({
       version: GOOGLE, name: 'commerce',
@@ -503,6 +625,7 @@ describe('0.3.0 entity-scoped metrics CLI wiring', () => {
       ['AGG(orders.total_amount) FILTER (WHERE customers.id > 0)', 'has a FILTER clause; AGG takes no modifiers.'],
       ['AGG(orders.total_amount) FILTER (WHERE orders.id > 0 AND customers.id > 0)', 'has a FILTER clause; AGG takes no modifiers.'],
       ['AGG(orders.total_amount) FILTER (WHERE customers.id > 0) + COUNT(orders.id)', 'has a FILTER clause; AGG takes no modifiers.'],
+      ['AGG(orders.amount) + COUNT(orders.id) + COUNT(customers.id)', "calls AGG on field 'orders.amount'"],
       ['AGG(orders.total_amount, customers.rev)', "'AGG(orders.total_amount, customers.rev)' is not valid"],
     ] as const) {
       const res = await importSemanticModelYaml(importDoc(sql), {strict: true});

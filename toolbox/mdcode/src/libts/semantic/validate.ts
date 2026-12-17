@@ -279,11 +279,13 @@ export function validateDeployments(
     }
     // A Spanner deployment deploys no metric.
     if (engine === 'spanner') continue;
-    for (const {name, field} of named ? [] : bound.report.droppedMetrics) {
+    for (const {name, field, via} of named ? [] : bound.report.droppedMetrics) {
       if (field === undefined) continue;
+      const reads = via ? `reaches field '${field}' through '${via}' via AGG` :
+                          `reads field '${field}'`;
       add(d.name,
           `uses the model file's own bindings, under which metric '${
-              name}' reads field '${field}', which ${
+              name}' ${reads}, which ${
               bound.report.unboundFields.includes(field) ?
                   'has no expression' :
                   'reads a field with no expression, directly or through ' +

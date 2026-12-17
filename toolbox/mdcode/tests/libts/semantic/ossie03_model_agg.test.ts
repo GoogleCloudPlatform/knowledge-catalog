@@ -7,7 +7,7 @@ import {expressionProblems} from '../../../src/libts/semantic/expression_checks'
 import {inferMetricEntities, loadModels} from '../../../src/libts/semantic/loader';
 import {applyProfile, loadProfileFile, pruneUnavailable, validateProfileCompleteness} from '../../../src/libts/semantic/resolve_profiles';
 import {entitiesReached, measureEntities} from '../../../src/libts/semantic/sql_expr_utils';
-import {entityMetricsIndex, loadSqlEngine, ossieAggCalls, ossieAggMetricRef, ossieAggMetricRefs, ossieColumns, ossieMetricEntities} from '../../../src/libts/semantic/sql_parser';
+import {entityMetricsIndex, loadSqlEngine, ossieAggCalls, ossieAggMetricRef, ossieAggMetricRefs, ossieColumns, ossieMetricSql} from '../../../src/libts/semantic/sql_parser';
 import {validateDeployments} from '../../../src/libts/semantic/validate';
 import {pinOssie03, withOssie03} from '../ossie03';
 
@@ -83,19 +83,40 @@ describe('shared AGG(entity.metric) helpers', () => {
     }
     const [nestedOuter, nestedInner] = ossieAggCalls('AGG(AGG(orders.totalrev))')!;
     expect([ossieAggMetricRef(nestedOuter, index), ossieAggMetricRef(nestedInner, index)]).toEqual([undefined, undefined]);
-    expect(ossieMetricEntities('COUNT(customers.id) / AGG(orders.totalrev)', index)).toEqual(['customers', 'Orders']);
-    expect(ossieMetricEntities('AGG(orders.totalrev) / COUNT(customers.id)', index)).toEqual(['Orders', 'customers']);
-    expect(ossieMetricEntities('AGG(orders.totalrev) FILTER (WHERE customers.id > 0)', index)).toEqual(['customers']);
+    expect(ossieMetricSql('COUNT(customers.id) / AGG(orders.totalrev)', index)!.reached).toEqual(['customers', 'Orders']);
+    expect(ossieMetricSql('AGG(orders.totalrev) / COUNT(customers.id)', index)!.reached).toEqual(['Orders', 'customers']);
+    // All strict descendants of disallowed AGG modifiers are skipped so they do
+    // not leak into columns or reached entities.
+    const badFilter = ossieMetricSql('AGG(orders.totalrev) FILTER (WHERE customers.id > 0)', index)!;
+    expect([badFilter.columns, badFilter.reached, badFilter.invalidAggCalls.length]).toEqual([[], [], 1]);
     for (const nestedMod of [
       'AGG(orders.totalrev) FILTER (WHERE AGG(customers.rev) > 0)',
       'AGG(orders.totalrev) OVER (ORDER BY AGG(customers.rev))',
       'AGG(orders.totalrev) WITHIN GROUP (ORDER BY AGG(customers.rev))',
       'AGG(AGG(orders.totalrev))',
     ]) {
-      expect([ossieAggMetricRefs(nestedMod, index), ossieMetricEntities(nestedMod, index)], nestedMod).toEqual([[], []]);
+      expect([ossieAggMetricRefs(nestedMod, index), ossieMetricSql(nestedMod, index)!.reached], nestedMod).toEqual([[], []]);
     }
-    expect(ossieMetricEntities('AGG(orders.totalrev) OVER (PARTITION BY orders.id ORDER BY AGG(customers.rev))', index))
-        .toEqual(['Orders']);
+    expect(ossieMetricSql('AGG(orders.totalrev) OVER (PARTITION BY orders.id ORDER BY AGG(customers.rev))', index)!.reached)
+        .toEqual([]);
+
+    // Bare date-part keywords in DATEDIFF/DATEADD are skipped by ossieMetricSql.
+    const dateExpr = ossieMetricSql(
+        'AGG(orders.totalrev) / NULLIF(MAX(DATEDIFF(day, orders.a, DATEADD(day, 1, orders.b))), 0)',
+        index)!;
+    expect(dateExpr.columns.map(c => c.qualifier ? `${c.qualifier}.${c.name}` : c.name))
+        .toEqual(['orders.a', 'orders.b']);
+    expect(dateExpr.reached).toEqual(['Orders']);
+    expect(checkExprs(doc({
+      entities: [
+        ent('day', {fields: [fld('id')]}),
+        ent('orders', {
+          fields: [fld('id'), fld('a'), fld('b'), fld('amount')],
+          metrics: [met('total', 'SUM(amount)')],
+        }),
+      ],
+      metrics: [met('avg_per_span', 'AGG(orders.total) / MAX(DATEDIFF(day, orders.a, DATEADD(day, 1, orders.b)))')],
+    })).errors).toEqual([]);
   });
 });
 
@@ -172,9 +193,9 @@ describe('model-level metric AGG(entity.metric) rules in 0.3.0 sql', () => {
       ['qualified model metric', 'AGG(orders.global_rev)', "'AGG(orders.global_rev)' calls AGG on model-level metric 'global_rev'; AGG takes only an entity-scoped metric."],
       ['unknown entity', 'AGG(unknown.total)', "'AGG(unknown.total)' references entity 'unknown', which is not declared in model 'commerce'"],
       ['unknown metric', 'AGG(orders.nope)', "'AGG(orders.nope)' references 'orders.nope', which is not an entity-scoped metric of entity 'orders'."],
-      ['quoted entity case', 'AGG("orders".total)', `uses quoted qualifier 'orders'; in Ossie SQL, a quoted name matches entity 'orders' only in upper case ('"ORDERS"').`],
-      ['quoted both case', 'AGG("orders"."total")', `uses quoted qualifier 'orders'; in Ossie SQL, a quoted name matches entity 'orders' only in upper case ('"ORDERS"').`],
-      ['quoted metric case', 'AGG(orders."total")', `uses quoted metric name 'total'; in Ossie SQL, a quoted name matches metric 'orders.total' only in upper case ('"TOTAL"').`],
+      ['quoted entity case', 'AGG("orders".total)', `uses quoted qualifier 'orders'; in Ossie SQL, a quoted name matches entity 'orders' only in upper case, so write orders or "ORDERS".`],
+      ['quoted both case', 'AGG("orders"."total")', `uses quoted qualifier 'orders'; in Ossie SQL, a quoted name matches entity 'orders' only in upper case, so write orders or "ORDERS".`],
+      ['quoted metric case', 'AGG(orders."total")', `uses quoted metric name 'total'; in Ossie SQL, a quoted name matches metric 'orders.total' only in upper case, so write total or "TOTAL".`],
       ['quoted field case', 'AGG(orders."amount")', "'AGG(orders.\"amount\")' references 'orders.amount', which is not an entity-scoped metric of entity 'orders'."],
     ] as const) {
       const r = withMetric(met('m', sql));
@@ -182,6 +203,12 @@ describe('model-level metric AGG(entity.metric) rules in 0.3.0 sql', () => {
       expect(r.errors[0], label).toContain(want);
       expect(r.errors[0], `${label} no zero-entity`).not.toContain('reaches no declared');
     }
+    const resCase = withMetric(met('m', 'AGG("order".total)'), {
+      extraEntities: [ent('order', {fields: [fld('id')], metrics: [met('total', 'COUNT(id)')]})],
+    });
+    expect(resCase.errors).toEqual([
+      `metric 'm' in model 'commerce' (commerce.yaml): 'AGG("order".total)' uses quoted qualifier 'order'; in Ossie SQL, a quoted name matches entity 'order' only in upper case, so write "ORDER".`,
+    ]);
     expect(withMetric(met('m', 'AGG(orders."amount")')).errors[0]).not.toContain('"AMOUNT"');
     expect(withMetric(met('m', 'AGG(orders.amount) + AGG(orders.amount)')).errors).toHaveLength(1);
 
@@ -207,8 +234,12 @@ describe('model-level metric AGG(entity.metric) rules in 0.3.0 sql', () => {
     }
   });
 
-  test('refuses bare E.m outside AGG with write AGG advice, preserves readsMetric, and keeps nonportable_dialects opaque', () => {
-    for (const sql of ['orders.total', 'SUM(orders.total)', 'ORDERS.TOTAL', '"ORDERS"."TOTAL"', 'orders.total + ORDERS."TOTAL"']) {
+  test('refuses bare E.m outside AGG with loadable advice, preserves readsMetric, and keeps nonportable_dialects opaque', () => {
+    for (const sql of [
+      'orders.total', 'ORDERS.TOTAL', '"ORDERS"."TOTAL"', 'orders.total + ORDERS."TOTAL"',
+      'SUM(orders.total) OVER ()', 'SUM(orders.amount) OVER (ORDER BY orders.total)',
+      'LAG(orders.total) OVER (ORDER BY orders.id)',
+    ]) {
       for (const pruned of [false, true]) {
         const r = withMetric(met('m', sql), {fieldsPruned: pruned});
         expect(r.errors, `${sql} pruned=${pruned}`).toEqual([
@@ -216,6 +247,23 @@ describe('model-level metric AGG(entity.metric) rules in 0.3.0 sql', () => {
         ]);
       }
     }
+    // Inside aggregate scopes that forbid nested AGG, do not advise writing AGG in place.
+    for (const [sql, host] of [
+      ['SUM(orders.total)', 'SUM'],
+      ['SUM(orders.amount) FILTER (WHERE orders.total > 0)', 'SUM'],
+      ['PERCENTILE_CONT(0.5) WITHIN GROUP (ORDER BY orders.total)', 'PERCENTILE_CONT'],
+      ['PERCENTILE_CONT(0.5) WITHIN GROUP (ORDER BY orders.total) OVER ()', 'PERCENTILE_CONT'],
+      ['MEDIAN(orders.total) OVER ()', 'MEDIAN'],
+      ['APPROX_PERCENTILE(orders.total, 0.5) OVER ()', 'APPROX_PERCENTILE'],
+    ] as const) {
+      expect(withMetric(met('m', sql)).errors, sql).toEqual([
+        `metric 'm' in model 'commerce' (commerce.yaml): 'orders.total' is an entity-scoped metric; it is already aggregated and cannot be used inside ${host}. Use AGG(orders.total) outside ${host}.`,
+      ]);
+    }
+    // Disallowed AGG modifiers holding bare E.m report only the modifier error.
+    expect(withMetric(met('m', 'AGG(orders.total) FILTER (WHERE orders.total > 0)')).errors).toEqual([
+      "metric 'm' in model 'commerce' (commerce.yaml): 'AGG(orders.total) FILTER (WHERE orders.total > 0)' has a FILTER clause; AGG takes no modifiers.",
+    ]);
     // Reserved entity and metric names in advice quote upper-case so advised forms load.
     const resEntity = ent('order', {fields: [fld('id')], metrics: [met('total', 'COUNT(id)'), met('distinct', 'COUNT(id)')]});
     expect(withMetric(met('m', '"ORDER".total'), {extraEntities: [resEntity]}).errors).toEqual([
@@ -245,12 +293,15 @@ describe('model-level metric AGG(entity.metric) rules in 0.3.0 sql', () => {
         "metric 'm' in model 'commerce' (commerce.yaml): 'global_rev' is a metric, and a metric over other metrics is not supported in this version; write the expression of 'global_rev' in its place.",
       ]);
     }
-    // Colliding field + entity metric: field wins outside AGG (no write AGG advice).
-    const collide = checkExprs(doc({
-      entities: [ent('orders', {fields: [fld('id'), fld('amount')], metrics: [met('amount', 'SUM(amount)')]})],
-      metrics: [met('m', 'SUM(orders.amount)')],
-    })).errors;
-    expect(collide.some(e => e.includes('write AGG'))).toBe(false);
+    // Colliding field + entity metric: field wins outside AGG (no entity-metric error on 'm').
+    for (const sql of ['SUM(orders.amount)', 'orders.amount']) {
+      expect(checkExprs(doc({
+        entities: [ent('orders', {fields: [fld('id'), fld('amount')], metrics: [met('amount', 'SUM(amount)')]})],
+        metrics: [met('m', sql)],
+      })).errors, sql).toEqual([
+        "Metric 'orders.amount' in model 'commerce' (commerce.yaml) collides with field 'amount' on entity 'orders'; metrics and fields on the same entity share a namespace.",
+      ]);
+    }
 
     // AGG in nonportable_dialects is not checked as Ossie AGG; BigQuery measure check handles it on deployment.
     for (const metric of [
@@ -295,17 +346,23 @@ describe('model-level metric AGG(entity.metric) rules in 0.3.0 sql', () => {
     expect(withMetric(met('m', 'AGG(orders.total)', {entity: 'customers'})).errors).toEqual([
       "metric 'm' in model 'commerce' (commerce.yaml) is anchored to entity 'customers', but its expression only references 'orders'; the anchor contradicts the SQL.",
     ]);
-    // Invalid AGG with anchor or unanchored multi-entity modifier emits only the AGG error.
-    const badAnchored = withMetric(met('m', 'AGG(orders.total) FILTER (WHERE customers.id > 0)', {entity: 'orders'})).errors;
-    expect(badAnchored).toHaveLength(1);
-    expect(badAnchored[0]).toContain('has a FILTER clause; AGG takes no modifiers.');
-    for (const sql of [
-      'AGG(orders.total) FILTER (WHERE orders.id > 0 AND customers.id > 0)',
-      'AGG(orders.total) FILTER (WHERE customers.id > 0) + COUNT(orders.id)',
-    ]) {
+    // Invalid AGG with contradicting anchor or multi-entity refs emits only the AGG error.
+    for (const [sql, want] of [
+      ['AGG(orders.total) FILTER (WHERE customers.id > 0)', 'has a FILTER clause; AGG takes no modifiers.'],
+      ['AGG(orders.amount) + COUNT(customers.id)', "calls AGG on field 'orders.amount'"],
+    ] as const) {
+      const errs = withMetric(met('m', sql, {entity: 'orders'})).errors;
+      expect(errs, `anchored ${sql}`).toHaveLength(1);
+      expect(errs[0], `anchored ${sql}`).toContain(want);
+    }
+    for (const [sql, want] of [
+      ['AGG(orders.total) FILTER (WHERE orders.id > 0 AND customers.id > 0)', 'has a FILTER clause; AGG takes no modifiers.'],
+      ['AGG(orders.total) FILTER (WHERE customers.id > 0) + COUNT(orders.id)', 'has a FILTER clause; AGG takes no modifiers.'],
+      ['AGG(orders.amount) + COUNT(orders.id) + COUNT(customers.id)', "calls AGG on field 'orders.amount'"],
+    ] as const) {
       const errs = withMetric(met('m', sql)).errors;
       expect(errs, sql).toHaveLength(1);
-      expect(errs[0], sql).toContain('has a FILTER clause; AGG takes no modifiers.');
+      expect(errs[0], sql).toContain(want);
     }
   });
 });
@@ -365,13 +422,13 @@ describe('profile cascading for AGG(E.m) and KCMD_OSSIE_0_3=0 parity', () => {
     expect(prunedExcl.model.metrics.map(x => x.name)).toEqual(['sql_both', 'sql_base', 'refund_agg']);
     expect(prunedExcl.report.droppedMetrics).toEqual([
       {name: 'orders.total', reason: 'excluded'},
-      {name: 'avg_order', reason: 'metric orders.total is excluded'},
-      {name: 'sql_agg', reason: 'metric orders.total is excluded'},
-      {name: 'cross_agg', reason: 'metric orders.total is excluded'},
-      {name: 'cross_mix', reason: 'metric orders.total is excluded'},
+      {name: 'avg_order', reason: 'metric orders.total is excluded', via: 'orders.total'},
+      {name: 'sql_agg', reason: 'metric orders.total is excluded', via: 'orders.total'},
+      {name: 'cross_agg', reason: 'metric orders.total is excluded', via: 'orders.total'},
+      {name: 'cross_mix', reason: 'metric orders.total is excluded', via: 'orders.total'},
     ]);
 
-    // Field exclusion drops entity metrics and forwards `field` to model metrics calling AGG.
+    // Field exclusion drops entity metrics and forwards `field` and `via` to model metrics calling AGG.
     const pField = loadProfileFile(
         `name: p\nentities:\n  - name: orders\n    source: ${BQ_TABLE('orders')}\n    fields:\n` +
         `      - name: id\n        expression: {nonportable_dialects: [{dialect: BIGQUERY, expression: o_id}]}\n` +
@@ -384,16 +441,19 @@ describe('profile cascading for AGG(E.m) and KCMD_OSSIE_0_3=0 parity', () => {
     expect(prunedField.report.droppedMetrics).toContainEqual({
       name: 'avg_order',
       reason: 'metric orders.total is unavailable: field orders.amount is unbound',
+      via: 'orders.total',
       field: 'orders.amount',
     });
     expect(prunedField.report.droppedMetrics).toContainEqual({
       name: 'sql_agg',
       reason: 'metric orders.total is unavailable: field orders.amount is unbound',
+      via: 'orders.total',
       field: 'orders.amount',
     });
     expect(prunedField.report.droppedMetrics).toContainEqual({
       name: 'sql_base',
       reason: 'metric orders.by_base is unavailable: field orders.base_amt is unbound',
+      via: 'orders.by_base',
       field: 'orders.base_amt',
     });
 
@@ -428,7 +488,8 @@ describe('profile cascading for AGG(E.m) and KCMD_OSSIE_0_3=0 parity', () => {
     }));
     expect(pruneUnavailable(bqNative, 'default', 'BIGQUERY').model.metrics.map(x => x.name)).toEqual(['bq_one', 'bq_ref']);
 
-    // Default AlloyDB deployment forwards dropped `field` through AGG(E.m).
+    // Default AlloyDB deployment forwards dropped `field` through AGG(E.m),
+    // naming logical entity/metric names (safe for reserved identifiers).
     const alloy = loadOne(doc({
       deployments: [{name: 'ad', target: ALLOY_DB}],
       entities: [ent('orders', {
@@ -440,7 +501,20 @@ describe('profile cascading for AGG(E.m) and KCMD_OSSIE_0_3=0 parity', () => {
     }));
     const depErrs = validateDeployments(alloy, 'commerce.yaml', {}).join('\n');
     expect(depErrs).toContain("metric 'orders.total' reads field 'orders.amount'");
-    expect(depErrs).toContain("metric 'avg_order' reads field 'orders.amount'");
+    expect(depErrs).toContain("metric 'avg_order' reaches field 'orders.amount' through 'orders.total' via AGG");
+
+    const alloyReserved = loadOne(doc({
+      deployments: [{name: 'ad', target: ALLOY_DB}],
+      entities: [ent('order', {
+        source: ALLOY_TABLE('order'),
+        fields: [fld('id', 'o_id'), {name: 'amount'}],
+        metrics: [met('distinct', 'SUM(amount)')],
+      })],
+      metrics: [met('avg_order', 'AGG("ORDER"."DISTINCT") / COUNT("ORDER".id)')],
+    }));
+    const reservedErrs = validateDeployments(alloyReserved, 'commerce.yaml', {}).join('\n');
+    expect(reservedErrs).toContain("metric 'avg_order' reaches field 'order.amount' through 'order.distinct' via AGG");
+    expect(reservedErrs).not.toContain('AGG(order.distinct)');
   });
 
   test('validateProfileCompleteness asks in one run to exclude unavailable entity metrics and model metrics calling AGG', () => {
@@ -494,20 +568,6 @@ describe('profile cascading for AGG(E.m) and KCMD_OSSIE_0_3=0 parity', () => {
     const prunedStar = pruneUnavailable(applyProfile(m, pStar), 'p');
     expect([prunedStar.model.metrics, prunedStar.model.entities.flatMap(e => e.metrics ?? [])]).toEqual([[], []]);
     expect(prunedStar.report.droppedMetrics.every(d => d.reason === 'excluded')).toBe(true);
-
-    // skipAgg = true: AGG(orders.amount) is not treated as a field read of excluded field orders.amount.
-    const aggFieldModel = loadOne(doc({
-      entities: [ent('orders', {fields: [fld('id', 'o_id', bq('o_id')), fld('amount', 'o_amt', bq('o_amt'))]})],
-      metrics: [met('bad', 'AGG(orders.amount)')],
-    }));
-    const pSkip = loadProfileFile(
-        `name: p\nentities:\n  - name: orders\n    source: ${BQ_TABLE('orders')}\n    fields:\n` +
-        `      - name: id\n        expression: {nonportable_dialects: [{dialect: BIGQUERY, expression: o_id}]}\n` +
-        `    fields_exclude: [amount]\n`, 'p');
-    expect(pruneUnavailable(applyProfile(aggFieldModel, pSkip), 'p').report.droppedMetrics).toEqual([]);
-    expect(validateProfileCompleteness(aggFieldModel, pSkip, [], {
-      document: 'commerce.yaml', refusesMissingText: false, defaultRefusesMissingText: false,
-    })).toEqual([]);
   });
 
   test('KCMD_OSSIE_0_3=0 parity leaves 0.2.0dev models unchanged', () => {

@@ -35,7 +35,7 @@ import {article, cloudSqlTableOf, COMMA_ADVICE, databaseOf, DEFAULT_DIALECT, DIA
 import {DeclaredNames, declaredName, fieldCaseErrors, isRegularOssieIdentifier, lowerAscii, qualifierCaseError, QuotedMatch, unquoteOssieIdentifier, upperQuotedSpellings} from './names';
 import {ancestorsOf, declaredConceptFields, declaredFieldNames, EntityFieldNames, InheritanceError, resolveInheritance} from './resolve_inheritance';
 import {columnReferences, columnsForSource, columnsWithoutDialect, entitiesReached, entryQuotedMatch, fieldsReadOn, holdsSubquery, isColumnName, selfReferenceMessage} from './sql_expr_utils';
-import {entityMetricsIndex, ossieAggMetricRefs, ossieColumns, ossieMetricEntities, SqlColumn} from './sql_parser';
+import {entityMetricsIndex, ossieAggMetricRefs, ossieColumns, ossieMetricSql, SqlColumn} from './sql_parser';
 import {bigQueryTranslation, spannerTranslation} from './transpile';
 import {documentValue, yamlErrorMessage} from './yaml_options';
 
@@ -86,9 +86,10 @@ export interface AvailabilityReport {
   // No pruning rule drops an entity or a relationship, so droppedEntities and
   // droppedRelationships are always empty (see the file header).
   droppedEntities: {name: string; reason: string}[];
-  // `field` is the unavailable field the metric reads, as "Entity.field",
-  // when that is why it is dropped.
-  droppedMetrics: {name: string; reason: string; field?: string}[];
+  // `field` is the unavailable field the metric reads (directly, or through
+  // `via`, an entity-scoped metric dropped via AGG), as "Entity.field", when
+  // that is why it is dropped.
+  droppedMetrics: {name: string; reason: string; field?: string; via?: string}[];
   droppedRelationships: {name: string; reason: string}[];
   // An action this profile cannot perform: it binds no executor for it.
   droppedActions: {name: string; reason: string}[];
@@ -104,17 +105,21 @@ export interface AvailabilityReport {
 /**
  * Returns a clone of `model` reduced to what `profileName` can answer: unbound
  * and excluded fields taken off their entities, with every field that reads
- * one of them, directly or through other fields; every excluded metric and
- * every metric that reads an unavailable field dropped; and every action with
- * no executor dropped. A field counts whether the entity declares or inherits
- * it. What a field or metric reads comes from the text `dialect` evaluates
- * (see textsFor). An omitted `dialect` is the dialect the model's sources
- * imply. When `dialect` is undefined, as when the sources are in systems of
- * different dialects or one names no system, every text counts. When it is
- * null, as when no lookup read the dialect, no text counts.
- * The input is never mutated. The report names each dropped block
- * and the unbound field that stops it, so a caller can state the withheld
- * coverage. A model with nothing unbound resolves unchanged.
+ * one of them, directly or through other fields; every excluded metric, every
+ * metric that reads an unavailable field, and in 0.3.0 every model-level metric
+ * whose `sql` calls `AGG(entity.metric)` on an excluded or dropped
+ * entity-scoped metric dropped; and every action with no executor dropped. A
+ * field counts whether the entity declares or inherits it. What a field or
+ * metric reads comes from the text `dialect` evaluates (see textsFor), while
+ * 0.3.0 `AGG(entity.metric)` dependencies always come from `sql` even when a
+ * dialect entry is present (dialect entries hold expanded aggregates rather
+ * than `AGG`). An omitted `dialect` is the dialect the model's sources imply.
+ * When `dialect` is undefined, as when the sources are in systems of different
+ * dialects or one names no system, every text counts. When it is null, as when
+ * no lookup read the dialect, no text counts.
+ * The input is never mutated. The report names each dropped block and the
+ * unbound field (and AGG target, when cascaded) that stops it, so a caller can
+ * state the withheld coverage. A model with nothing unbound resolves unchanged.
  */
 export function pruneUnavailable(
     model: SemanticModel, profileName: string,
@@ -256,8 +261,9 @@ export function pruneUnavailable(
   const keptRels: Relationship[] = clone.relationships ?? [];
 
   // A metric is available only when the profile does not exclude it, every
-  // field it reads is available, and -- when it spans entities -- a
-  // relationship connects them.
+  // field it reads is available, every entity-scoped metric its 0.3.0 `sql`
+  // calls via AGG is available, and (when it spans entities) a relationship
+  // connects them.
   const excludedMetrics = new Set(clone.excludedMetrics ?? []);
   delete clone.excludedMetrics;
   const warnUnread = (name: string, unread: number, total: number) => {
@@ -271,7 +277,9 @@ export function pruneUnavailable(
   };
   const ossie03 = isOssie03Version(clone.version);
   // Build before pruning filters entity.metrics so dropped entity-scoped
-  // metrics still resolve in model-level AGG(E.m) calls.
+  // metrics still resolve in model-level AGG(E.m) calls. In 0.3.0, `mt.sql` is
+  // the defining semantic dependency for AGG(E.m) cascading even when a
+  // dialect entry (such as BIGQUERY) holds the expanded aggregate.
   const entityMetrics = ossie03 ? entityMetricsIndex(clone.entities) : undefined;
   const droppedEntityMetrics = new Map<string, {reason: string; field?: string}>();
   const dropEntityMetric = (qName: string, entry: {reason: string; field?: string}) => {
@@ -314,28 +322,29 @@ export function pruneUnavailable(
     const sources = textsOrSql(mt, dialect)
                         .filter(s => noSqlReason(s.text, s.dialect) === undefined);
     let unread = 0;
+    let sqlAggRefs: ReturnType<typeof ossieAggMetricRefs>|undefined;
     for (const {text, dialect: textDialect} of sources) {
       const isOssieSql = ossie03 && textDialect === OSSIE_SQL;
-      const read = isOssieSql ?
-          ossieColumns(text, true)?.columns :
-          columnReferences(text, textDialect);
+      const ossie = isOssieSql ? ossieMetricSql(text, entityMetrics!) : undefined;
+      const read = isOssieSql ? ossie?.columns : columnReferences(text, textDialect);
       if (read) {
+        if (isOssieSql) sqlAggRefs = ossie!.aggRefs;
         const matchDialect = textDialect === OSSIE_SQL ?
             OSSIE_SQL :
             expressionDialectFor(mt, textDialect as SqlDialect);
         entryColumns.push({
           columns: read,
           quotedMatch: entryQuotedMatch(clone.version, matchDialect),
-          ...(isOssieSql ? {reached: ossieMetricEntities(text, entityMetrics!)} : {}),
+          ...(isOssieSql ? {reached: ossie!.reached} : {}),
         });
       } else {
         unread++;
       }
     }
-    const aggRefs = ossie03 && mt.sql &&
-            noSqlReason(mt.sql, OSSIE_SQL) === undefined ?
-        ossieAggMetricRefs(mt.sql, entityMetrics!) :
-        [];
+    const aggRefs = sqlAggRefs ??
+        (ossie03 && mt.sql && noSqlReason(mt.sql, OSSIE_SQL) === undefined ?
+             ossieAggMetricRefs(mt.sql, entityMetrics!) :
+             []);
     const droppedAgg =
         aggRefs.find(r => droppedEntityMetrics.has(r.qualifiedName));
     if (droppedAgg) {
@@ -345,6 +354,7 @@ export function pruneUnavailable(
         reason: dropped.reason === 'excluded' ?
             `metric ${droppedAgg.qualifiedName} is excluded` :
             `metric ${droppedAgg.qualifiedName} is unavailable: ${dropped.reason}`,
+        via: droppedAgg.qualifiedName,
         ...(dropped.field !== undefined ? {field: dropped.field} : {}),
       });
       continue;
@@ -2811,6 +2821,9 @@ export function validateProfileCompleteness(
             !columnsForSource(text.text, 'ANSI_SQL', opts.ownSqlOnly.dialect);
         if (!asWritten && !callerFails) readOtherwise.add(what);
       };
+  const entityMetrics = is03 && profile.metricsExclude !== '*' ?
+      entityMetricsIndex(entities) :
+      undefined;
   // Every bound field, and every metric the profile keeps, has a text this
   // profile's database can run, checked once its sources name one database.
   // For 0.3.0 models, undeployed profiles warn instead of refusing.
@@ -2854,6 +2867,20 @@ export function validateProfileCompleteness(
     }
     if (profile.metricsExclude !== '*') {
       const excludedMetrics = new Set(profile.metricsExclude ?? []);
+      const aggDependents = new Map<string, string[]>();
+      if (is03) {
+        for (const mt of baseModel.metrics ?? []) {
+          if (excludedMetrics.has(mt.name) || !mt.sql ||
+              noSqlReason(mt.sql, OSSIE_SQL) !== undefined) {
+            continue;
+          }
+          for (const ref of ossieAggMetricRefs(mt.sql, entityMetrics!)) {
+            const list = aggDependents.get(ref.qualifiedName) ?? [];
+            if (!list.includes(mt.name)) list.push(mt.name);
+            aggDependents.set(ref.qualifiedName, list);
+          }
+        }
+      }
       for (const {metric: m, owner, qualifiedName} of allMetrics(baseModel)) {
         if (excludedMetrics.has(qualifiedName) || !noTextFor(m, [dialect])) {
           continue;
@@ -2885,12 +2912,17 @@ export function validateProfileCompleteness(
               sourceDialects: verifiedSourceDialects(opts),
             }, dialect) :
             undefined;
+        const deps = owner ? (aggDependents.get(qualifiedName) ?? []) : [];
+        const excludeChoice = deps.length === 0 ?
+            `add it to 'metrics_exclude'` :
+            `add it and dependent ${deps.length === 1 ? 'metric' : 'metrics'} ${
+                deps.map(d => `'${d}'`).join(', ')} to 'metrics_exclude'`;
         // Advice that ends with an error comes last.
         const choices = advice === undefined ?
-            ['give it one', `add it to 'metrics_exclude'`] :
+            ['give it one', excludeChoice] :
             advice.endsWith(`'${importCommand('--transpile', baseModel)}'`) ?
-            ['give it one', advice, `add it to 'metrics_exclude'`] :
-            ['give it one', `add it to 'metrics_exclude'`, advice];
+            ['give it one', advice, excludeChoice] :
+            ['give it one', excludeChoice, advice];
         missingItems.push(metricLabel(qualifiedName));
         missingDest.push(
             `${at}: metric '${qualifiedName}' has no expression for ${dialect} or ` +
@@ -2977,8 +3009,6 @@ export function validateProfileCompleteness(
         }
       }
     }
-    const entityMetrics =
-        is03 ? entityMetricsIndex(profiled.entities) : undefined;
     // The profile's metrics, each with its entity as this profile's sources
     // infer it.
     for (const m of profiled.metrics ?? []) {
@@ -2990,13 +3020,17 @@ export function validateProfileCompleteness(
       const read:
           Array<{columns: ReadonlyArray<SqlColumn>; quotedMatch: QuotedMatch}> =
           [];
+      let sqlAggRefs: ReturnType<typeof ossieAggMetricRefs>|undefined;
       for (const text of textsOrSql(m as Field, dialect)) {
         // A text with no SQL has nothing to read.
         if (noSqlReason(text.text, text.dialect) !== undefined) continue;
-        const columns = is03 && text.dialect === OSSIE_SQL ?
-            ossieColumns(text.text, true)?.columns :
-            columnReferences(text.text, text.dialect);
+        const isOssieSql = is03 && text.dialect === OSSIE_SQL;
+        const ossie =
+            isOssieSql ? ossieMetricSql(text.text, entityMetrics!) : undefined;
+        const columns =
+            isOssieSql ? ossie?.columns : columnReferences(text.text, text.dialect);
         if (columns) {
+          if (isOssieSql) sqlAggRefs = ossie!.aggRefs;
           const matchDialect = text.dialect === OSSIE_SQL ?
               OSSIE_SQL :
               expressionDialectFor(m, text.dialect as SqlDialect);
@@ -3025,12 +3059,16 @@ export function validateProfileCompleteness(
                                             quotedMatch)
                                             .includes(tf));
       });
-      const unavailableAggs = is03 && m.sql &&
-              noSqlReason(m.sql, OSSIE_SQL) === undefined ?
-          [...new Set(ossieAggMetricRefs(m.sql, entityMetrics!)
-                          .map(r => r.qualifiedName)
-                          .filter(q => unavailableEntityMetrics.has(q)))] :
-          [];
+      // In 0.3.0, `m.sql` is the defining semantic dependency for AGG(E.m)
+      // cascading even when a dialect entry holds the expanded aggregate.
+      const aggRefs = sqlAggRefs ??
+          (is03 && m.sql && noSqlReason(m.sql, OSSIE_SQL) === undefined ?
+               ossieAggMetricRefs(m.sql, entityMetrics!) :
+               []);
+      const unavailableAggs = [
+        ...new Set(aggRefs.map(r => r.qualifiedName)
+                       .filter(q => unavailableEntityMetrics.has(q))),
+      ];
       const parts = [
         ...reached.map(r => `'${r}', ${why(r)}`),
         ...unavailableAggs.map(

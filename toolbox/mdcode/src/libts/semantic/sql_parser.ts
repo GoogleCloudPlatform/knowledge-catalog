@@ -12,7 +12,7 @@ import {readFileSync} from 'node:fs';
 
 import {OSSIE_SQL} from './ir';
 import {declaredName, NameLookup, upperAscii, upperOssie} from './names';
-import {OSSIE_RESERVED, OssieFrameBound, OssieIdentifier, OssieNode, ossieNodes, ossieReferences, ossieSoleReference, ossieTree, OssieWindow, ossieWindowValues, parseOssie, tokenizeOssie} from './ossie_parser';
+import {OSSIE_RESERVED, ossieDatePart, OssieFrameBound, OssieIdentifier, OssieNode, ossieNodes, ossieReferences, ossieSoleReference, ossieTree, OssieWindow, ossieWindowValues, parseOssie, tokenizeOssie} from './ossie_parser';
 import {NILADIC_DATETIME} from './sql_identifiers';
 
 // The subset of the @polyglot-sql/sdk `/manual` surface kcmd uses. Declared
@@ -446,35 +446,106 @@ export function ossieAggMetricRefs(
   });
 }
 
-// Entities reached in source order by 2-part non-AGG references and valid bare
-// `AGG(E.m)` calls in an OSSIE_SQL_2026 `expression`, deduplicated.
-export function ossieMetricEntities(
-    expression: string, index: EntityMetricsIndex): string[] {
-  if (!expression.trim()) return [];
+// A non-AGG column reference from `ossieMetricSql`, carrying the innermost
+// aggregate host name when the position forbids a nested `AGG(...)`.
+export interface OssieMetricColumn extends SqlColumn {
+  forbidsAggHost?: string;
+}
+
+// Single-pass parse result for a 0.3.0 model-level metric's OSSIE_SQL_2026 text.
+export interface OssieMetricSql {
+  columns: OssieMetricColumn[];
+  long: string[];
+  invalidAggCalls: OssieAggCall[];
+  aggRefs: EntityMetricRef[];
+  reached: string[];
+}
+
+// Parses a 0.3.0 model-level metric's OSSIE_SQL_2026 `expression` once and
+// collects non-AGG references, invalid non-nested AGG calls, valid bare
+// `AGG(E.m)` refs, and deduplicated reached entities in source order, or
+// undefined when unreadable.
+export function ossieMetricSql(
+    expression: string, index: EntityMetricsIndex): OssieMetricSql|undefined {
+  if (!expression.trim()) {
+    return {columns: [], long: [], invalidAggCalls: [], aggRefs: [], reached: []};
+  }
   const tree = ossieTree(expression);
-  if (!tree) return [];
+  if (!tree) return undefined;
+  const columns: OssieMetricColumn[] = [];
+  const long: string[] = [];
+  const invalidAggCalls: OssieAggCall[] = [];
+  const aggRefs: EntityMetricRef[] = [];
+  const reached: string[] = [];
   const skipped = new Set<OssieNode>();
   const insideAgg = new Set<OssieNode>();
-  const reached: string[] = [];
-  const add = (e: string|undefined) => {
+  const forbidsAggHost = new Map<OssieNode, string>();
+  const addReached = (e: string|undefined) => {
     if (e !== undefined && !reached.includes(e)) reached.push(e);
   };
   for (const node of ossieNodes(tree)) {
-    if (isOssieAggCall(node)) {
-      if (!insideAgg.has(node)) {
-        add(ossieAggMetricRef(
-            {call: node, written: '', modifier: ossieAggModifier(node), nested: false},
-            index)?.entity);
+    const part = ossieDatePart(node);
+    if (part) skipped.add(part);
+    if (node.kind === 'functionCall') {
+      const call = node;
+      if (isOssieAggCall(node)) {
+        const agg: OssieAggCall = {
+          call: node,
+          written: withoutComments(
+                       expression.slice(node.start, node.end), OSSIE_SQL, true,
+                       true)
+                       .trim(),
+          modifier: ossieAggModifier(node),
+          nested: insideAgg.has(node),
+        };
+        if (!agg.nested) {
+          const ref = ossieAggMetricRef(agg, index);
+          if (ref) {
+            aggRefs.push(ref);
+            addReached(ref.entity);
+          } else {
+            invalidAggCalls.push(agg);
+          }
+        }
+        // Valid 0.3.0 AGG takes no modifiers, so skip all strict descendants
+        // (arguments and any disallowed FILTER/OVER/WITHIN GROUP clauses).
+        for (const d of ossieNodes(node)) {
+          if (d !== node) insideAgg.add(d);
+        }
+      } else if (!insideAgg.has(call)) {
+        // Mirror heldProblem's nested-aggregate boundary so bare E.m advice
+        // never recommends writing AGG(E.m) where validateOssieSql refuses it.
+        const fnName = upperAscii(call.name.name);
+        if (OSSIE_FUNCTIONS.get(fnName)?.kind === 'aggregate') {
+          const forbidden = !call.over ? [
+            ...call.args,
+            ...(call.withinGroup ?? []).map(s => s.expr),
+            ...(call.filter ? [call.filter] : []),
+          ] : call.withinGroup || READ_AS.get(fnName) === 'PERCENTILE_CONT' ? [
+            ...call.args,
+            ...(call.withinGroup ?? []).map(s => s.expr),
+          ] : [];
+          for (const root of forbidden) {
+            for (const d of ossieNodes(root)) forbidsAggHost.set(d, call.name.written);
+          }
+        }
       }
-      for (const d of ossieNodes(node)) {
-        if (d !== node) insideAgg.add(d);
+    } else if (node.kind === 'reference' && !skipped.has(node) && !insideAgg.has(node)) {
+      const {parts} = node;
+      if (parts.length > 2) {
+        long.push(parts.map(p => p.written ?? p.name).join('.'));
+      } else if (parts.length === 2) {
+        const host = forbidsAggHost.get(node);
+        columns.push(host ? {...columnOf(parts[0], parts[1]), forbidsAggHost: host} :
+                            columnOf(parts[0], parts[1]));
+        addReached(
+            declaredName(parts[0].name, parts[0].quoted, index.entities, 'upper'));
+      } else if (parts.length === 1) {
+        columns.push(columnOf(undefined, parts[0]));
       }
-      for (const arg of node.args) ossieNodes(arg).forEach(n => skipped.add(n));
-    } else if (node.kind === 'reference' && !skipped.has(node) && node.parts.length === 2) {
-      add(declaredName(node.parts[0].name, node.parts[0].quoted, index.entities, 'upper'));
     }
   }
-  return reached;
+  return {columns, long, invalidAggCalls, aggRefs, reached};
 }
 
 // Every reference `expression` reads in `OSSIE_SQL_2026`, split into 1- or
