@@ -5,7 +5,7 @@
 import {describe, expect, test} from 'bun:test';
 
 import {Field, SemanticModel} from '../../../src/libts/semantic/ir';
-import {ossieToBigQuery} from '../../../src/libts/semantic/ossie_translate';
+import {ossieToBigQuery, OssieTranslateOptions} from '../../../src/libts/semantic/ossie_translate';
 import {loadSqlEngine} from '../../../src/libts/semantic/sql_parser';
 import {bigQueryTranslation, transpileModel} from '../../../src/libts/semantic/transpile';
 
@@ -282,6 +282,129 @@ describe('ossieToBigQuery', () => {
   test('refuses a text that nests deeper than the stack holds', () => {
     expect(ossieToBigQuery(Array(100000).fill('x').join(' + ')))
         .toEqual({error: 'kcmd does not translate a text that nests this deep'});
+  });
+});
+
+describe('ossieToBigQuery (0.3.0 semantics)', () => {
+  const sourceOpts = (shadowed: string[] = [], hasSourceField = false): OssieTranslateOptions => ({
+    ossie03: true,
+    sourceScope: {
+      hasSourceField,
+      shadowedField: col => shadowed.find(f => f.toLowerCase() === col.toLowerCase()),
+    },
+  });
+  const aggMetrics: Record<string, {entity: string; metric: string; sql: string; fields: string[]}> = {
+    'orders.total': {entity: 'orders', metric: 'total', sql: 'SUM(amount)', fields: ['amount', 'status', 'date']},
+    'Order.total': {entity: 'Order', metric: 'total', sql: 'SUM(amount)', fields: ['amount']},
+    'current_date.total': {entity: 'current_date', metric: 'total', sql: 'SUM(amount)', fields: ['amount']},
+    'current_time.total': {entity: 'current_time', metric: 'total', sql: 'SUM(amount)', fields: ['amount']},
+    'current_timestamp.total': {entity: 'current_timestamp', metric: 'total', sql: 'SUM(amount)', fields: ['amount']},
+    'orders.filtered': {entity: 'orders', metric: 'filtered', sql: 'COUNT(*) FILTER (WHERE status = \'paid\')', fields: ['status']},
+    'orders.med': {entity: 'orders', metric: 'med', sql: 'MEDIAN(amount)', fields: ['amount']},
+    'orders.cnt': {entity: 'orders', metric: 'cnt', sql: 'COUNT(*)', fields: ['amount']},
+    'orders.src': {entity: 'orders', metric: 'src', sql: 'SUM(source.gross)', fields: ['amount']},
+    'orders.agg_src': {entity: 'orders', metric: 'agg_src', sql: 'AGG(source.rev)', fields: ['amount']},
+    'orders.now_m': {entity: 'orders', metric: 'now_m', sql: 'MAX(NOW())', fields: ['amount']},
+    'orders.bad_sql': {entity: 'orders', metric: 'bad_sql', sql: 'SUM(', fields: ['amount']},
+    'orders.unknown_ref': {entity: 'orders', metric: 'unknown_ref', sql: 'SUM(missing)', fields: ['amount']},
+  };
+  const aggOpts: OssieTranslateOptions = {
+    ossie03: true,
+    expandAgg: (e, m) => {
+      const hit = Object.values(aggMetrics).find(x =>
+        (e.quoted ? x.entity.toUpperCase() === e.name : x.entity.toLowerCase() === e.name.toLowerCase()) &&
+        (m.quoted ? x.metric.toUpperCase() === m.name : x.metric.toLowerCase() === m.name.toLowerCase()));
+      return hit;
+    },
+  };
+
+  type Row03 = [string, OssieTranslateOptions, string, ...(keyof typeof REMINDER)[]];
+  const ROWS_03: Row03[] = [
+    // ISO DAYOFWEEK (Monday=1..Sunday=7), operator precedence, and no DAYOFWEEK reminder.
+    ['EXTRACT(DAYOFWEEK FROM d)', {ossie03: true}, 'MOD(EXTRACT(DAYOFWEEK FROM d) + 5, 7) + 1'],
+    ['DATE_PART(\'dayofweek\', d)', {ossie03: true}, 'MOD(EXTRACT(DAYOFWEEK FROM d) + 5, 7) + 1'],
+    ['DATE_PART(dayofweek, d)', {ossie03: true}, 'MOD(EXTRACT(DAYOFWEEK FROM d) + 5, 7) + 1'],
+    ['EXTRACT(DAYOFWEEK FROM d) * 2', {ossie03: true}, '(MOD(EXTRACT(DAYOFWEEK FROM d) + 5, 7) + 1) * 2'],
+    ['10 - DATE_PART(\'dayofweek\', d)', {ossie03: true}, '10 - (MOD(EXTRACT(DAYOFWEEK FROM d) + 5, 7) + 1)'],
+    ['-EXTRACT(DAYOFWEEK FROM d)', {ossie03: true}, '-(MOD(EXTRACT(DAYOFWEEK FROM d) + 5, 7) + 1)'],
+    ['EXTRACT(SECOND FROM ts)', {ossie03: true}, 'EXTRACT(SECOND FROM ts)', 'EXTRACT_SECOND'],
+    ['DATE_PART(\'second\', ts)', {ossie03: true}, 'EXTRACT(SECOND FROM ts)', 'EXTRACT_SECOND'],
+
+    // DATEDIFF with DATE_TRUNC across parts, timestamp/date rules preserved.
+    ['DATEDIFF(year, d, d)', {ossie03: true}, 'DATE_DIFF(DATE_TRUNC(d, YEAR), DATE_TRUNC(d, YEAR), YEAR)'],
+    ['DATEDIFF(quarter, d, d)', {ossie03: true}, 'DATE_DIFF(DATE_TRUNC(d, QUARTER), DATE_TRUNC(d, QUARTER), QUARTER)'],
+    ['DATEDIFF(month, d, d)', {ossie03: true}, 'DATE_DIFF(DATE_TRUNC(d, MONTH), DATE_TRUNC(d, MONTH), MONTH)'],
+    ['DATEDIFF(week, d, d)', {ossie03: true}, 'DATE_DIFF(DATE_TRUNC(d, ISOWEEK), DATE_TRUNC(d, ISOWEEK), ISOWEEK)'],
+    ['DATEDIFF(day, d, d)', {ossie03: true}, 'DATE_DIFF(DATE_TRUNC(d, DAY), DATE_TRUNC(d, DAY), DAY)'],
+    ['DATEDIFF(hour, ts, ts)', {ossie03: true}, 'DATE_DIFF(DATE_TRUNC(ts, HOUR), DATE_TRUNC(ts, HOUR), HOUR)'],
+    ['DATEDIFF(minute, ts, ts)', {ossie03: true}, 'DATE_DIFF(DATE_TRUNC(ts, MINUTE), DATE_TRUNC(ts, MINUTE), MINUTE)'],
+    ['DATEDIFF(second, ts, ts)', {ossie03: true}, 'DATE_DIFF(DATE_TRUNC(ts, SECOND), DATE_TRUNC(ts, SECOND), SECOND)'],
+    ['DATEDIFF(millisecond, ts, ts)', {ossie03: true},
+     'kcmd does not translate DATEDIFF with part \'millisecond\''],
+    ['DATEDIFF(millisecond, ts, ts)', {}, 'DATE_DIFF(ts, ts, MILLISECOND)'],
+    ['DATEDIFF(day, ts, CURRENT_DATE)', {ossie03: true},
+     'DATE_DIFF(DATE_TRUNC(CAST(CURRENT_DATE() AS DATETIME), DAY), DATE_TRUNC(CAST(ts AS DATETIME), DAY), DAY)'],
+    ['DATEDIFF(hour, d, CURRENT_TIMESTAMP)', {ossie03: true},
+     'DATE_DIFF(DATE_TRUNC(CURRENT_TIMESTAMP(), HOUR), DATE_TRUNC(CAST(d AS TIMESTAMP), HOUR), HOUR)'],
+    ['DATEDIFF(month, d, CURRENT_TIMESTAMP)', {ossie03: true},
+     'kcmd does not translate DATEDIFF with part \'month\' of a TIMESTAMP, since BigQuery takes no part longer than DAY there'],
+    ['DATEDIFF(hour, DATE \'2024-01-01\', CURRENT_DATE)', {ossie03: true},
+     'kcmd does not translate DATEDIFF with part \'hour\' of a DATE, since BigQuery takes no part shorter than DAY there'],
+    ['DATEDIFF(second, DATE \'2024-01-01\', NULL)', {ossie03: true},
+     'kcmd does not translate DATEDIFF with part \'second\' of a DATE, since BigQuery takes no part shorter than DAY there'],
+    ['DATEDIFF(hour, DATE \'2024-01-01\', TIMESTAMP_NTZ \'2024-01-02 10:00:00\')', {ossie03: true},
+     'DATE_DIFF(DATE_TRUNC(DATETIME \'2024-01-02 10:00:00\', HOUR), DATE_TRUNC(CAST(DATE \'2024-01-01\' AS DATETIME), HOUR), HOUR)'],
+    ['DATEDIFF(minute, CURRENT_DATE, CAST(created_at AS TIMESTAMP_NTZ))', {ossie03: true},
+     'DATE_DIFF(DATE_TRUNC(CAST(created_at AS DATETIME), MINUTE), DATE_TRUNC(CAST(CURRENT_DATE() AS DATETIME), MINUTE), MINUTE)'],
+    ['DATEDIFF(day, d, NULL)', {ossie03: true}, 'DATE_DIFF(NULL, DATE_TRUNC(d, DAY), DAY)'],
+    ['DATEDIFF(hour, NULL, d)', {ossie03: true}, 'DATE_DIFF(DATE_TRUNC(d, HOUR), NULL, HOUR)'],
+    ['DATEDIFF(hour, NULL, NULL)', {ossie03: true}, 'DATE_DIFF(NULL, NULL, HOUR)'],
+    ['DATEDIFF(day, TIMESTAMP \'2024-01-01 00:00:00\', NULL)', {ossie03: true},
+     'DATE_DIFF(CAST(NULL AS TIMESTAMP), DATE_TRUNC(TIMESTAMP \'2024-01-01 00:00:00\', DAY), DAY)'],
+
+    // ROUND, true division `/`, and window ORDER BY without NULLS pinned under 0.3.0.
+    ['ROUND(amount, 2) + x / y', {ossie03: true}, 'ROUND(amount, 2) + x / y'],
+    ['ROW_NUMBER() OVER (ORDER BY x) + RANK() OVER (ORDER BY x DESC)', {ossie03: true},
+     'ROW_NUMBER() OVER (ORDER BY x NULLS LAST) + RANK() OVER (ORDER BY x DESC NULLS FIRST)'],
+    ['SUM(x) OVER (ORDER BY x)', {ossie03: true}, 'SUM(x) OVER (ORDER BY x IS NULL, x)'],
+
+    // Entity-scoped metric `source.<column>` rewrite and shadowing refusals.
+    ['SUM(source.amount)', sourceOpts(), 'SUM(amount)'],
+    ['SUM(SOURCE."Amount") + SUM("SOURCE".range)', sourceOpts(), 'SUM(`Amount`) + SUM(`range`)'],
+    ['SUM(source.amount)', sourceOpts(['amount']),
+     'kcmd does not translate \'source.amount\', because field \'amount\' shadows column \'amount\''],
+    ['SUM(source.amount)', sourceOpts([], true),
+     'kcmd does not translate \'source.amount\', because field \'source\' takes precedence over the source qualifier'],
+    ['SUM(source.addr.city)', sourceOpts(), 'kcmd does not translate \'source.addr.city\''],
+    ['SUM("source".amount)', sourceOpts(), 'kcmd does not translate \'"source".amount\''],
+    ['AGG(source.rev)', sourceOpts(), 'kcmd does not translate AGG(source.rev)'],
+
+    // Model-level metric `AGG(E.m)` expansion and refusal cases.
+    ['AGG(orders.total)', aggOpts, '(SUM(orders.amount))'],
+    ['AGG(ORDERS.TOTAL) / COUNT(DISTINCT customers.id)', aggOpts, '(SUM(orders.amount)) / COUNT(DISTINCT customers.id)'],
+    ['AGG("ORDERS"."TOTAL")', aggOpts, '(SUM(orders.amount))'],
+    ['AGG("ORDER".total)', aggOpts, '(SUM(`Order`.amount))'],
+    ['AGG("CURRENT_DATE".total) + AGG("CURRENT_TIME".total) + AGG("CURRENT_TIMESTAMP".total)', aggOpts,
+     '(SUM(`current_date`.amount)) + (SUM(`current_time`.amount)) + (SUM(`current_timestamp`.amount))'],
+    ['AGG(orders.filtered)', aggOpts, '(COUNT(IF(orders.status = \'paid\', 1, NULL)))'],
+    ['AGG(orders.med)', aggOpts, '(APPROX_QUANTILES(orders.amount, 100)[OFFSET(50)])', 'PERCENTILE'],
+    ['AGG(orders.cnt)', aggOpts,
+     'kcmd does not translate AGG(orders.cnt), because metric \'orders.cnt\' references no field of \'orders\''],
+    ['AGG(orders.src)', aggOpts, 'kcmd does not translate AGG(orders.src) (\'source.gross\')'],
+    ['AGG(orders.agg_src)', aggOpts, 'kcmd does not translate AGG(orders.agg_src) (AGG(source.rev))'],
+    ['AGG(orders.now_m)', aggOpts, 'kcmd does not translate AGG(orders.now_m) (NOW)'],
+    ['AGG(orders.bad_sql)', aggOpts, 'kcmd does not translate AGG(orders.bad_sql) (line 1, column 5: expected \'*\', \'DISTINCT\' or an expression, found the end of the text)'],
+    ['AGG(orders.unknown_ref)', aggOpts, 'kcmd does not translate AGG(orders.unknown_ref) (\'missing\')'],
+    ['AGG(orders.missing)', aggOpts, 'kcmd does not translate AGG(orders.missing), because it does not name an entity-scoped metric with \'sql\''],
+    ['AGG("orders"."total")', aggOpts, 'kcmd does not translate AGG("orders"."total"), because it does not name an entity-scoped metric with \'sql\''],
+    ['AGG(orders.total) FILTER (WHERE orders.amount > 0)', aggOpts, 'kcmd does not translate AGG(orders.total) FILTER (WHERE orders.amount > 0)'],
+    ['AGG(orders.total) OVER ()', aggOpts, 'kcmd does not translate AGG(orders.total) OVER ()'],
+    ['AGG(DISTINCT orders.total)', aggOpts, 'kcmd does not translate AGG(DISTINCT orders.total)'],
+  ];
+
+  test.each(ROWS_03)('%s', (text, opts, expected, ...reminders) => {
+    expect(ossieToBigQuery(text, opts)).toEqual(expected.startsWith('kcmd does not translate') ?
+        {error: expected} : {sql: expected, reminders: reminders.map(r => REMINDER[r])});
   });
 });
 

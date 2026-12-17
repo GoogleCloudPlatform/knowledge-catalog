@@ -2675,6 +2675,60 @@ describe('a pull', () => {
                "declared entity in model 'commerce'; write 'entity.field' " +
                'starting with a declared entity.'));
 
+  // 0.3.0 pull (`pushRefusal`) emits `--transpile` advice on a pulled 0.3.0
+  // model (both unmocked on a `sql`-only field and on an entity-scoped metric
+  // with/without a shadowing sibling BigQuery profile).
+  const tbl03 = 'bigquery.googleapis.com/projects/test-project/datasets/d/tables/orders';
+  const graph03 = 'bigquery.googleapis.com/projects/test-project/datasets/d/propertyGraphs/g';
+  const bqF03 = (name: string, col: string) =>
+      ({name, dialects: [{dialect: 'BIGQUERY' as const, expression: col}]});
+  test('0.3.0 pull emits --transpile advice for an unmocked sql-only field', () => withOssie03('1', async () => {
+    await sqlParser.loadSqlEngine();
+    expect(await pullModel({
+      version: '0.3.0.dev0/google', name: 'commerce', relationships: [], metrics: [],
+      deployments: [{name: 'g', target: graph03}],
+      entities: [{
+        name: 'Order', dataSource: tbl03, authoredSource: tbl03, keys: ['id'],
+        fields: [bqF03('id', 'id'), {name: 'total', sql: 'ROUND(amount, 2)'}],
+      }],
+    })).toBe(0);
+    expect(messages(console.warn)).toBe(
+        `Warning: push refuses ${shown('commerce.yaml')} as pull writes it: ` +
+        "field 'Order.total' in model 'commerce' (commerce) has no expression " +
+        "for BIGQUERY or ANSI_SQL, and the model file binds entity 'Order' to " +
+        "a BIGQUERY source; give it one, or add one with 'kcmd import <file> " +
+        "--input first-party --flavor google --transpile'.");
+  }));
+  const prod03 = {name: 'prod', entities: [{name: 'Order', source: tbl03,
+    fields: [bqF03('id', 'id'), bqF03('gross', 'gross')]}], relationships: []};
+  const shadow03 = {name: 'shadow', entities: [{name: 'Order', source: tbl03,
+    fields: [bqF03('id', 'id'), bqF03('gross', 'gross_usd')]}], relationships: []};
+  for (const [label, profiles, advice] of [
+    ['emits --transpile advice without a shadowing sibling profile', [prod03],
+     ", add one with 'kcmd import <file> --input first-party --flavor google --transpile'"],
+    ['withholds --transpile advice when a pulled sibling profile shadows source.<col>',
+     [prod03, shadow03], ''],
+  ] as const) {
+    test(`0.3.0 pull ${label}`, () => withOssie03('1', async () => {
+      await sqlParser.loadSqlEngine();
+      expect(await pullModel({
+        version: '0.3.0.dev0/google', name: 'commerce', relationships: [], metrics: [],
+        deployments: [{name: 'g', target: graph03, profile: 'prod'}],
+        entities: [{
+          name: 'Order', dataSource: tbl03, authoredSource: tbl03, keys: ['id'],
+          fields: [bqF03('id', 'id'), bqF03('gross', 'gross')],
+          metrics: [{name: 'total', sql: 'SUM(source.gross)'}],
+        }],
+        profiles: [...profiles],
+      })).toBe(0);
+      expect(messages(console.warn)).toBe(
+          `Warning: push refuses ${shown('commerce.profile.prod.yaml')} as pull writes it: ` +
+          "[commerce.profile.prod.yaml] profile 'prod': metric 'Order.total' has no " +
+          "expression for BIGQUERY or ANSI_SQL, and this profile's sources are " +
+          `BIGQUERY; give it one${advice}, or add it to 'metrics_exclude'.`);
+    }));
+  }
+
   // Push reads every file in the entry group after the pull, those pull writes
   // and those it leaves, and the warning names the file push's first error is
   // in. A dry run reads the text pull writes for each file it writes, and

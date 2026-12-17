@@ -42,7 +42,7 @@ const doc = (flavor: 'ossie'|'google', overrides: Record<string, unknown> = {}) 
 });
 const toYaml = (o: Record<string, unknown>) => yaml.stringify(o, {lineWidth: 0});
 
-describe('0.3.0 Phase 1 refusals and --transpile guard', () => {
+describe('0.3.0 Phase 1 refusals', () => {
   test.each([undefined, 'google', 'ossie'] as const)(
       'refuses third-party 0.3.0.dev0/google regardless of --flavor=%s',
       async flavor => {
@@ -104,12 +104,7 @@ describe('0.3.0 Phase 1 refusals and --transpile guard', () => {
     }
   });
 
-  test('keeps --transpile refused on 0.3.0 and catches raw block data error on third-party input', async () => {
-    for (const [flavor, strict] of [['ossie', false], ['ossie', true], ['google', true]] as const) {
-      const res = await importSemanticModelYaml(
-          toYaml(doc(flavor === 'ossie' ? 'ossie' : 'google')), {flavor, strict, transpile: true});
-      expect([res.ok, res.errors[0]]).toEqual([false, expect.stringContaining("does not support '--transpile'")]);
-    }
+  test('catches raw block data error on third-party input', async () => {
     const raw = JSON.stringify(doc('ossie', {
       datasets: [ent('orders', {fields: [fld('order_id', {sql: 'o_id', ...dExpr('bigquery', 'o_id')})]})],
       nonportable_extensions: [{vendor_name: 'DBT', data: {big: 'BIG'}}],
@@ -325,6 +320,9 @@ describe('0.3.0 third-party repairs: endpoints, dialects, entity-scoped metrics'
     expect([gOut.version, 'entities' in gOut, gOut.relationships[0].description]).toEqual(['0.3.0.dev0/google', true, 'Self link']);
     expect(gOut.entities[0].metrics[0].ai_context).toEqual({synonyms: ['r'], custom: {tier: 'gold'}});
     expect(gConv.warnings[0]).toContain('Removed the editor schema line');
+    expect(gConv.warnings.some(w =>
+        w.includes("metric 'orders.rev'") &&
+        w.includes("kcmd import <file> --input first-party --flavor google --transpile"))).toBe(true);
 
     // __proto__ custom ai_context member in third-party 0.3.0.dev0 -> google is preserved for protoMemberError.
     const protoYaml =

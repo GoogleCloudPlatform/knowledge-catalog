@@ -25,7 +25,7 @@ import {SemanticModelSource} from '../../sources/semantic-model';
 import {isOssie03Version, ProfileSpec, SemanticModel} from '../ir';
 import {bindsThirdPartyTable, entityWord, loadSemanticModels, ModelDocument, SemanticModelError} from '../loader';
 import {resolveInheritance, ResolveResult} from '../resolve_inheritance';
-import {DeclaredProfile, declaredProfiles, DEFAULT_PROFILE, loadAlone, loadProfileFile, profileBindingInput, profileErrorMessage, profileForDocument, reservedProfileNameError, TranspileOutcomes, undeclaredProfileError, unknownProfileMessage} from '../resolve_profiles';
+import {DeclaredProfile, declaredProfiles, DEFAULT_PROFILE, loadAlone, loadProfileFile, profileBindingInput, profileErrorMessage, profileForDocument, readProfileSpecs, reservedProfileNameError, TranspileOutcomes, undeclaredProfileError, unknownProfileMessage} from '../resolve_profiles';
 import {dialectErrors, labeledFiles, sourceDialects} from '../source_dialect';
 import {loadSqlEngine} from '../sql_parser';
 import {bindingJoinKeyWarnings} from '../validate';
@@ -210,8 +210,11 @@ export async function createSemanticRuntimes(options: CreateRuntimeOptions = {})
   if (errors.length) return {error: errors.join('\n')};
   // Runtime prints join-key warnings via bindingJoinKeyWarnings (skipping
   // graph-refused joins, which `kcmd profiles --print-store` refuses).
+  const siblingProfiles = new Map(
+      docs.map(doc => [doc.name, readProfileSpecs(filesByDoc.get(doc.name) ?? [])]));
   const load = {
     sourceDialects: lookup.dialects,
+    siblingProfiles,
     transpileOutcomes: options.transpileOutcomes,
     joinKeysChecked: true,
   };
