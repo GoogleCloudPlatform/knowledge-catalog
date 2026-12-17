@@ -966,8 +966,15 @@ describe('0.3.0 deployment-scoped missing-text checks', () => {
       const okImp = await importSemanticModelYaml(input, {flavor, strict: true});
       expect([label, okImp.ok, okImp.errors]).toEqual([label, true, []]);
     }
-    const unanchored = await importSemanticModelYaml(
+    // Invalid 0.3.0 sql on an unanchored metric reports the sql refusal first;
+    // valid unanchored sql still reports the missing entity anchor.
+    const badUnanchored = await importSemanticModelYaml(
         withMetric(modelYaml(`{${BQ_X}}`), `{name: m, expression: {sql: 'RANK() OVER ()'}}`),
+        {flavor: 'google', strict: true});
+    expect(badUnanchored.ok).toBe(false);
+    expect(badUnanchored.errors[0]).toContain('with no ORDER BY, which RANK needs');
+    const unanchored = await importSemanticModelYaml(
+        withMetric(modelYaml(`{${BQ_X}}`), `{name: m, expression: {sql: 'COUNT(*)'}}`),
         {flavor: 'google', strict: true});
     expect(unanchored.ok).toBe(false);
     expect(unanchored.errors[0]).toContain('reaches no declared entity');

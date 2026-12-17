@@ -411,8 +411,7 @@ describe('0.3.0 first-party import and OWL import', () => {
     const importCases: Array<[string, Parameters<typeof importSemanticModelYaml>[1], string]> = [
       [googleDoc({entities: [{name: 'orders', source: BQ_TABLE, fields: [{name: 'order_id', expression: {dialects: [{dialect: 'bigquery', expression: 'o_id'}]}}]}], metrics: []}), {flavor: 'google', strict: true}, "'dialects' was renamed to 'nonportable_dialects'"],
       [googleDoc({metrics: [{name: 'm', expression: 'COUNT(*)'}]}), {flavor: 'google', strict: true}, "bare-string 'expression' shorthand"],
-      [vanillaDoc(), {flavor: 'ossie', strict: false}, "kcmd import does not support third-party '0.3.0.dev0' files yet; for a file kcmd wrote, use --input first-party."],
-      [vanillaDoc(), {flavor: 'google', strict: true}, "kcmd import cannot convert a '0.3.0.dev0' file to another flavor yet."],
+      [googleDoc(), {flavor: 'google', strict: false}, "Document is a '0.3.0.dev0/google' model (written for kcmd); use '--input first-party' to import a first-party model."],
       [googleDoc(), {flavor: 'google', strict: true, transpile: true}, "kcmd import does not support '--transpile' for '0.3.0.dev0/google' files yet."],
     ];
     for (const [text, opts, expected] of importCases) {
