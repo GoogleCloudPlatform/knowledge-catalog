@@ -3,8 +3,8 @@
 import {allMetrics, Entity, expressionDialectFor, expressionForDialect, Field, isOssie03Version, Metric, OSSIE_SQL, SemanticModel} from './ir';
 import {article, entitiesWord, entityWord, expressionFormFor, extensionsKey, flavorOf, googleVersionOf, inheritedNoSqlProblems, messageVersion, noSqlProblemOf, noSqlReason, skipBigQueryAggWarning, writtenSource} from './loader';
 import {declaredName, fieldCaseErrors, NameLookup, ossieIdentifier, qualifierCaseError, QuotedMatch, referenceAsWritten, upperAscii, upperQuotedSpellings} from './names';
-import {declaredConceptFields, declaredFieldNames, EntityFieldNames, resolveInheritance} from './resolve_inheritance';
-import {boundDeclaration, DialectLoad, expressionSources, fieldsOnTables, firstEntityPerDatabase, noTextFor, possibleDialects, sourcesDialect, textsFor} from './resolve_profiles';
+import {declaredConceptFields, declaredFieldNames, EntityFieldNames, resolveInheritance, survivingEntities} from './resolve_inheritance';
+import {boundDeclaration, DialectLoad, excludedMetricReason, expressionSources, fieldsOnTables, firstEntityPerDatabase, noTextFor, possibleDialects, sourcesDialect, textsFor} from './resolve_profiles';
 import {columnsForSource, columnsWithoutDialect, entitiesReached, entryQuotedMatch, fieldsNamed, fieldsReadOn, holdsSubquery, measureEntities, selfReferenceMessage} from './sql_expr_utils';
 import {hashStartsComment} from './sql_identifiers';
 import {EntityMetricsIndex, entityMetricsIndex, holdsOssieSqlError, isOssieAggSourceRef, OssieAggCall, ossieAggCalls, ossieColumns, ossieMetricSql, ossieSourceQualifierMatches, SqlColumn} from './sql_parser';
@@ -52,7 +52,14 @@ export function resolvableFieldNames(model: SemanticModel):
     ReadonlyMap<string, EntityFieldNames>|undefined {
   return ifResolvable(() => {
     const entities = model.entities ?? [];
-    if (entities.some(e => e.extends?.length)) resolveInheritance(model);
+    const excludedEntities = new Set(model.excludedEntities ?? []);
+    const surviving = excludedEntities.size ?
+        survivingEntities(entities, excludedEntities) :
+        entities;
+    if (surviving.some(e => e.extends?.length)) {
+      resolveInheritance(
+          excludedEntities.size ? {...model, entities: surviving} : model);
+    }
     const excluded =
         new Map(entities.map(e => [e.name, e.excludedFields ?? []]));
     return new Map([...declaredFieldNames(model)].map(([name, fields]) => {
@@ -145,10 +152,13 @@ export function expressionProblems(
     warnings: string[] = [], load: DialectLoad = {}): ExpressionProblem[] {
   const errors: ExpressionProblem[] = [];
   const word = entityWord(model);
+  const excludedEntities = new Set(model.excludedEntities ?? []);
   errors.push(...fieldNoSqlProblems(model, document));
   const fieldsByEntity = resolvableFieldNames(model);
   if (!fieldsByEntity) {
     for (const {metric, owner, qualifiedName} of allMetrics(model)) {
+      const anchor = owner?.name ?? metric.authoredEntity ?? metric.entity;
+      if (anchor && excludedEntities.has(anchor)) continue;
       const noSql = metricNoSqlError(metric, model, document, owner?.name);
       if (noSql) errors.push({item: {metric: qualifiedName}, problem: noSql});
     }
@@ -160,14 +170,18 @@ export function expressionProblems(
   // names and the names a profile excludes on it, already read into a
   // NameLookup. It gives nothing when the hierarchy does not resolve.
   const entityLookup = new NameLookup(entityNames);
-  const sourcesRead = sourcesDialect(model);
+  const activeEntities = excludedEntities.size ?
+      (model.entities ?? []).filter(e => !excludedEntities.has(e.name)) :
+      (model.entities ?? []);
+  const sourcesRead = sourcesDialect({entities: activeEntities});
   const dialectless = sourcesRead === null && !!load.readWithoutDialect;
   const impliedDialect = dialectless ? undefined : sourcesRead;
   // The text a database runs depends on its dialect, which `readWithoutDialect`
   // does not give, so the cycle check reads the sources' dialect as read.
-  const cycles = selfReferences(model, sourcesRead);
+  const cycles = selfReferences(
+      model, sourcesRead, excludedEntities.size ? excludedEntities : undefined);
   const candidates =
-      sourcesRead === null ? possibleDialects(model.entities ?? []) : [];
+      sourcesRead === null ? possibleDialects(activeEntities) : [];
   // The columns `text` reads, and whether the read left a name out.
   const ossie03 = isOssie03Version(model.version);
   const read = (text: string, dialect: string) => {
@@ -208,10 +222,27 @@ export function expressionProblems(
         }
       };
 
+  // Fields declared on excluded entities or listed in `excludedFields` on a
+  // parent that at least one active concrete subtype inherits un-overridden
+  // still flow into emitted DDL.
+  const hasFieldExclusions =
+      excludedEntities.size > 0 ||
+      (model.entities ?? []).some(e => e.excludedFields?.length);
+  const inheritedExcludedFields = hasFieldExclusions ?
+      activeInheritedExcludedFields(
+          model, excludedEntities, activeEntities, fieldsByEntity) :
+      undefined;
   for (const entity of model.entities ?? []) {
+    const isExcluded = excludedEntities.has(entity.name);
     const others = entityNames.filter(n => n !== entity.name);
     const knownFields = fieldsByEntity.get(entity.name)!.names;
-    for (const field of entity.fields ?? []) {
+    const activeExcluded = inheritedExcludedFields?.get(entity.name);
+    const fieldsToCheck = isExcluded ?
+        (entity.fields ?? []).filter(f => activeExcluded?.has(f.name)) :
+        (entity.fields ?? []).filter(
+            f => !entity.excludedFields?.includes(f.name) ||
+                activeExcluded?.has(f.name));
+    for (const field of fieldsToCheck) {
       const item = {entity: entity.name, field: field.name};
       if (ossie03) {
         const fieldErrors: string[] = [];
@@ -336,7 +367,7 @@ export function expressionProblems(
     }
 
     // Entity-scoped metrics of `entity` (0.3.0).
-    if (entity.metrics?.length) {
+    if (!isExcluded && entity.metrics?.length) {
       checkEntityMetrics(
           entity, knownFields, fieldsByEntity, model, document, word,
           fieldsPruned, impliedDialect, sourcesRead, candidates, read,
@@ -344,6 +375,8 @@ export function expressionProblems(
     }
   }
 
+  const excludedEntityLookup =
+      excludedEntities.size ? new NameLookup(excludedEntities) : undefined;
   const entityOfMetric =
       new Map((model.metrics ?? []).map(m => [m.name, m.entity]));
   const metricNames = new NameLookup(entityOfMetric.keys());
@@ -355,6 +388,13 @@ export function expressionProblems(
         `metric '${metric.name}' in model '${model.name}' (${document})`;
     const authored = metric.authoredEntity;
     const anchor = authored ?? metric.entity;
+    if (excludedEntityLookup &&
+        excludedMetricReason(
+            metric, anchor, [], [], false, sourcesRead, excludedEntities,
+            excludedEntityLookup, candidates, model, undefined,
+            entityMetrics) !== undefined) {
+      continue;
+    }
     // Whether `written`, read where a field belongs, names another metric of
     // the model: qualified with `on`, that metric's entity, or unqualified
     // and no field of this metric's entity, declared or inherited. A name
@@ -742,13 +782,68 @@ export function queryProblem(
 // is read on the entity that declares it, and each field an entity inherits
 // is read on that entity, as the loader does. An association's field is an
 // edge property, read on its relationship.
+function activeInheritedExcludedFields(
+    model: SemanticModel, excludedEntities: ReadonlySet<string>,
+    activeEntities: readonly Entity[],
+    fieldsByEntity: ReadonlyMap<string, EntityFieldNames>):
+    Map<string, Set<string>> {
+  const survivingModel = {
+    ...model,
+    entities: survivingEntities(model.entities ?? [], excludedEntities),
+  };
+  const excludedFieldsByEntity = new Map(
+      (model.entities ?? [])
+          .filter(e => e.excludedFields?.length)
+          .map(e => [e.name, new Set(e.excludedFields)]));
+  const out = new Map<string, Set<string>>();
+  for (const active of activeEntities) {
+    if (active.abstract) continue;
+    const excludedOnActive = new Set(active.excludedFields ?? []);
+    for (const fname of fieldsByEntity.get(active.name)?.inherited ?? []) {
+      if (excludedOnActive.has(fname)) continue;
+      const decl = boundDeclaration(survivingModel, active.name, fname);
+      if (decl && decl.owner !== active.name &&
+          (excludedEntities.has(decl.owner) ||
+           excludedFieldsByEntity.get(decl.owner)?.has(fname))) {
+        let set = out.get(decl.owner);
+        if (!set) {
+          set = new Set();
+          out.set(decl.owner, set);
+        }
+        set.add(fname);
+      }
+    }
+  }
+  return out;
+}
+
 function fieldNoSqlProblems(
     model: SemanticModel, document: string): ExpressionProblem[] {
   const form = expressionFormFor(model.version);
   const where = `in model '${model.name}' (${document})`;
+  const excluded = new Set(model.excludedEntities ?? []);
+  const surviving = excluded.size ?
+      {...model, entities: survivingEntities(model.entities ?? [], excluded)} :
+      model;
+  const activeEntities = excluded.size ?
+      (model.entities ?? []).filter(e => !excluded.has(e.name)) :
+      (model.entities ?? []);
+  const hasFieldExclusions =
+      excluded.size > 0 ||
+      (model.entities ?? []).some(e => e.excludedFields?.length);
+  const inheritedExcluded = hasFieldExclusions ?
+      activeInheritedExcludedFields(
+          model, excluded, activeEntities, declaredFieldNames(surviving)) :
+      undefined;
   const errors: ExpressionProblem[] = [];
   for (const e of model.entities ?? []) {
-    for (const f of e.fields ?? []) {
+    const activeExcluded = inheritedExcluded?.get(e.name);
+    const fields = excluded.has(e.name) ?
+        (e.fields ?? []).filter(f => activeExcluded?.has(f.name)) :
+        (e.fields ?? []).filter(
+            f => !e.excludedFields?.includes(f.name) ||
+                activeExcluded?.has(f.name));
+    for (const f of fields) {
       const problem = noSqlProblemOf(f, e.name, form, true);
       if (problem) {
         const suffix = holdsOssieSqlError(problem) ?
@@ -765,11 +860,12 @@ function fieldNoSqlProblems(
     }
   }
   if (!isOssie03Version(model.version) &&
-      (model.entities ?? []).some(e => e.extends?.length)) {
-    const concepts = ifResolvable(() => declaredConceptFields(model));
+      (surviving.entities ?? []).some(e => e.extends?.length)) {
+    const concepts = ifResolvable(() => declaredConceptFields(surviving));
     const inherited = concepts ?
         inheritedNoSqlProblems(
-            model.entities ?? [], concepts,
+            (surviving.entities ?? []).filter(e => !excluded.has(e.name)),
+            concepts,
             (f, entity) => noSqlProblemOf(f, entity, form, true),
             entityWord(model)) :
         [];
@@ -779,6 +875,10 @@ function fieldNoSqlProblems(
     }
   }
   for (const rel of model.relationships ?? []) {
+    if (excluded.has(rel.source.entity) ||
+        excluded.has(rel.destination.entity)) {
+      continue;
+    }
     for (const f of rel.association?.fields ?? []) {
       const problem = noSqlProblemOf(f, rel.name, form, true);
       if (problem) {
@@ -815,11 +915,15 @@ export function selfReferences(
   const inheritedReading =
       impliedDialect && !hashStartsComment(impliedDialect) ? impliedDialect :
                                                              undefined;
+  const resolveModel = excludedEntities?.size ?
+      {...model, entities: survivingEntities(model.entities ?? [], excludedEntities)} :
+      model;
   const resolvedByName = new Map(
       (ifResolvable(
-           () => resolveInheritance(model, inheritedReading, {requalify: true})
+           () => resolveInheritance(
+                     resolveModel, inheritedReading, {requalify: true})
                      .model.entities) ??
-       model.entities ?? [])
+       resolveModel.entities ?? [])
           .map(e => [e.name, e]));
   const depth = (name: string) =>
       resolvedByName.get(name)?.extends?.length ?? 0;

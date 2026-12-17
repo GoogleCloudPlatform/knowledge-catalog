@@ -61,7 +61,7 @@ function graphReading(dialect?: string): string {
 // engine cannot tokenize the text.
 function qualifiersIn(
     expression: string, names: DeclaredNames, dialect: string,
-    quotedMatch: QuotedMatch = 'exact'):
+    quotedMatch: QuotedMatch = 'exact', strictUnparsedExact = true):
     {tokens: SqlToken[]; at: Array<{i: number; name: string}>}|undefined {
   const tokens = sqlTokens(expression, dialect);
   if (!tokens) return undefined;
@@ -95,8 +95,9 @@ function qualifiersIn(
       candidates.filter(
           (_, k) => columns.some(c => c.qualifier?.toLowerCase() === stem + k)) :
       candidates.filter(
-          ({i, name}) => quotedMatch === 'exact' ? tokens[i].text === name :
-                                                   true);
+          ({i, name}) => strictUnparsedExact && quotedMatch === 'exact' ?
+              tokens[i].text === name :
+              true);
   return {tokens, at};
 }
 
@@ -391,6 +392,18 @@ export function measureEntities(
   const read = qualifiersIn(expression, entityNames, 'BIGQUERY', quotedMatch);
   const reached = [...new Set(read?.at.map(a => a.name) ?? [])];
   return reached.length || !entity ? reached : [entity];
+}
+
+// Entities from `entityNames` qualified before a column in `expression` under
+// `dialect` (reserved-keyword-safe via placeholder substitution and token
+// fallback; see qualifiersIn).
+export function qualifiedEntitiesIn(
+    expression: string, entityNames: DeclaredNames, dialect: string,
+    quotedMatch: QuotedMatch = 'exact'): string[] {
+  const read = qualifiersIn(
+      expression, entityNames, dialect, quotedMatch,
+      /* strictUnparsedExact= */ false);
+  return [...new Set(read?.at.map(a => a.name) ?? [])];
 }
 
 // `text`, written in `dialect`, with its comments removed. An ANSI_SQL text, or
