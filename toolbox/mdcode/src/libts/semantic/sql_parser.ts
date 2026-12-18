@@ -11,7 +11,7 @@
 import {readFileSync} from 'node:fs';
 
 import {OSSIE_SQL} from './ir';
-import {upperAscii} from './names';
+import {upperAscii, upperOssie} from './names';
 import {OSSIE_RESERVED, OssieFrameBound, OssieIdentifier, OssieNode, ossieNodes, ossieReferences, ossieSoleReference, ossieTree, OssieWindow, ossieWindowValues, parseOssie, tokenizeOssie} from './ossie_parser';
 import {NILADIC_DATETIME} from './sql_identifiers';
 
@@ -339,11 +339,11 @@ export function ossieAggModifier(
   return undefined;
 }
 
-// Whether `id` matches the OSSIE_SQL_2026 `source` qualifier (any ASCII case
-// unquoted, `"SOURCE"` only when quoted).
+// Whether `id` matches the OSSIE_SQL_2026 `source` qualifier (Unicode
+// case-normal form `'SOURCE'` when unquoted, `"SOURCE"` only when quoted).
 export function ossieSourceQualifierMatches(
     id: {name: string; quoted?: boolean}): boolean {
-  return id.quoted ? id.name === 'SOURCE' : upperAscii(id.name) === 'SOURCE';
+  return id.quoted ? id.name === 'SOURCE' : upperOssie(id.name) === 'SOURCE';
 }
 
 export interface OssieAggCall {
@@ -1351,6 +1351,9 @@ const LONG_NAME = `'sql' names '`;
 // its quotes.
 const EMPTY_NAME_ADVICE = `, which SQL:2003 does not take; write at least ` +
     `one character between the quotes`;
+// The end of the problem of an unquoted regular identifier whose Unicode
+// case-normal form is an Ossie reserved word (SQL:2003 5.2 SR 26).
+const RESERVED_FOLD_ADVICE = ` is a reserved word; quote it as `;
 const SQL_PROBLEM = `'sql' of 'expression': `;
 // The advice that ends each problem that OSSIE_SQL_2026 cannot say.
 const NONPORTABLE_ADVICE =
@@ -1465,13 +1468,14 @@ function metricReservedMessage(isField?: boolean): string {
 // The date part `node` gives a form that takes one: the form, a lazy reader
 // for the part text without comments (called only for a refusal), where it
 // starts, how it is written (a string, a name of one part without quotes, a
-// quoted name, or any other expression), and the name or string it spells in
-// ASCII upper case. It is EXTRACT's part, whose slot the grammar reads as a
-// name, or the first argument of a call of DATE_PART, DATE_TRUNC, DATEDIFF or
-// DATEADD. Undefined for any other node.
+// quoted name, or any other expression), the name or string it spells in
+// ASCII upper case, and its unquoted or quoted spelling when it is a one-part
+// reference. It is EXTRACT's part, whose slot the grammar reads as a name, or
+// the first argument of a call of DATE_PART, DATE_TRUNC, DATEDIFF or DATEADD.
+// Undefined for any other node.
 function datePartOf(node: OssieNode, text: string): {
   form: string; written: () => string; at: number;
-  shape: 'string'|'name'|'quoted'|'other'; part?: string;
+  shape: 'string'|'name'|'quoted'|'other'; part?: string; raw?: string;
 }|undefined {
   if (node.kind === 'extract') {
     return {
@@ -1495,7 +1499,7 @@ function datePartOf(node: OssieNode, text: string): {
     const [name] = first.parts;
     return {
       ...at, shape: name.quoted ? 'quoted' : 'name',
-      part: upperAscii(name.name),
+      part: upperAscii(name.name), raw: name.name,
     };
   }
   return {...at, shape: 'other'};
@@ -1893,6 +1897,17 @@ function vocabularyProblem(
           `gives ${part.form} the date part ${part.written()}, which is not ` +
           `an ${OSSIE_SQL} date part for ${part.form}`),
     };
+  }
+  if (!listed && part.shape === 'name' && part.raw !== undefined) {
+    const folded = upperOssie(part.raw);
+    if (OSSIE_RESERVED.has(folded)) {
+      return {
+        at: part.at,
+        problem: `'sql' gives ${part.form} the unquoted name ${
+            part.written()} as its date part, whose upper-case form '${
+            folded}' is a reserved word${partAdvice(part.form)}`,
+      };
+    }
   }
   return undefined;
 }
@@ -2492,7 +2507,9 @@ export interface OssieSqlOptions {
  *   writes it: a string for DATE_TRUNC and DATE_PART, a name without quotes
  *   for the others, and one the spec lists where it lists them.
  *   These names match the spec's lists in ASCII letter case only.
- * - A quoted name holds at least one character (SQL:2003 5.2).
+ * - In text order, a quoted name holds at least one character (SQL:2003 5.2
+ *   Format), and an unquoted regular identifier's Unicode case-normal form may
+ *   not be an Ossie reserved word (SQL:2003 5.2 SR 26).
  * - In text order, a window function needs OVER, and a field's `sql`
  *   (`isField`) calls neither AGG nor an aggregate without OVER.
  * - Then each call but AGG (whose own forms are checked in expression_checks;
@@ -2534,9 +2551,6 @@ export function validateOssieSql(
     if (parsed.error.deep) {
       return {error: `${SQL_PROBLEM}${parsed.error.message}`};
     }
-    // The advice does not say to quote a name at a letter outside ASCII:
-    // the parser cannot tell there a name from a call name, CAST type or
-    // date part, where a quoted name is refused.
     return {
       error: `${NOT_OSSIE_SQL}${parsed.error.message})${NONPORTABLE_ADVICE}`,
     };
@@ -2556,10 +2570,38 @@ export function validateOssieSql(
       nodes.flatMap(node => vocabularyProblem(node, text, opts) ?? [])
           .sort((a, b) => a.at - b.at);
   if (first) return {error: first.problem};
-  // An empty quoted name where a call name, CAST type or date part stands is
-  // refused above, as #733 refuses any quoted one there.
-  if (ossieNames(parsed.tree).some(n => n.quoted && n.name === '')) {
-    return {error: `'sql' writes the empty quoted name ""${EMPTY_NAME_ADVICE}`};
+  // Empty quoted names (SQL:2003 5.2 Format) and unquoted regular identifiers
+  // whose Unicode case-normal form is an Ossie reserved word (SQL:2003 5.2 SR
+  // 26) are checked in text order after vocabularyProblem, which already
+  // refuses invalid call names, CAST types, and date parts, including
+  // reserved-word folds in DATEADD's open date-part slot.
+  const sourceColumns = opts.entityMetric ?
+      new Set(nodes.flatMap(
+          node => node.kind === 'reference' && node.parts.length === 2 &&
+                  ossieSourceQualifierMatches(node.parts[0]) ?
+              [node.parts[1]] :
+              [])) :
+      undefined;
+  for (const n of ossieNames(parsed.tree)) {
+    if (n.quoted && n.name === '') {
+      return {error: `'sql' writes the empty quoted name ""${EMPTY_NAME_ADVICE}`};
+    }
+    if (!n.quoted) {
+      const folded = upperOssie(n.name);
+      if (OSSIE_RESERVED.has(folded)) {
+        // Declared model names in kcmd are ASCII and match quoted OSSIE_SQL_2026
+        // identifiers only in exact upper case (`"CASE"`). Physical source
+        // columns (in field `sql` or entity-metric `source.<col>`) keep their
+        // written spelling when quoted (`"caſe"`).
+        const quoted = opts.isField === true || sourceColumns?.has(n) ?
+            n.name :
+            folded;
+        return {
+          error: `'sql' writes unquoted name '${n.written}', whose ` +
+              `upper-case form '${folded}'${RESERVED_FOLD_ADVICE}"${quoted}"`,
+        };
+      }
+    }
   }
   // A call comes before the calls inside it, so these are in text order too.
   const calls = nodes.filter((n): n is OssieCall => n.kind === 'functionCall');
@@ -2590,7 +2632,7 @@ export function holdsOssieSqlError(problem: string): boolean {
   return [
     NONPORTABLE_ADVICE, POSITION_ADVICE, PART_ADVICE, QUOTED_CALL_ADVICE,
     QUOTED_TYPE_ADVICE, QUOTED_EXTRACT_ADVICE, LONG_NAME, EMPTY_NAME_ADVICE,
-    SQL_PROBLEM,
+    RESERVED_FOLD_ADVICE, SQL_PROBLEM,
     CAST_INTEGER_ADVICE, castZeroAdvice('length'), castZeroAdvice('precision'),
     CAST_SCALE_ADVICE,
     typedLiteralAdvice('DATE'), typedLiteralAdvice('TIME'),

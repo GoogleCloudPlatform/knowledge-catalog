@@ -12,6 +12,7 @@ import {importSemanticModelYaml} from '../../../src/libts/semantic/import_model'
 import {loadModels} from '../../../src/libts/semantic/loader';
 import {loadProfileFile} from '../../../src/libts/semantic/resolve_profiles';
 import {loadSqlEngine} from '../../../src/libts/semantic/sql_parser';
+import {validatePushRequirements} from '../../../src/libts/semantic/validate';
 import {importModel} from '../../../src/tool/commands';
 import {pinOssie03, withOssie03} from '../ossie03';
 
@@ -142,23 +143,112 @@ describe('0.3.0 third-party repairs: endpoints, dialects, entity-scoped metrics'
     expect(res.warnings).toContain("relationship 'r_case': wrote 'to' dataset 'customers' as 'Customers'.");
     expect(res.warnings).toContain("relationship 'r_quoted': wrote 'from' dataset '\"ORDERS\"' as 'orders'.");
 
-    // Lowercase quoted name and non-ASCII typos (orderſ, orderß) do not rewrite; strict mode never repairs endpoints.
+    // Lowercase quoted name and non-folding/invalid names (Lu \u212A, middle dot \u00B7) do not rewrite;
+    // regular Unicode identifiers (orderſ, orderß) rewrite by SQL:2003 5.2 SR 24/27; strict mode never repairs.
     expect((await importSemanticModelYaml(input.replace('from: ORDERS', 'from: \'"orders"\''),
         {flavor: 'ossie', strict: false})).ok).toBe(false);
     const nonAscii = toYaml(doc('ossie', {
       datasets: [
         ent('orders', {fields: [fld('order_id', both('o_id')), fld('cust_id', both('c_id'))]}),
         ent('orderss', {primary_key: ['id'], fields: [fld('id', both('id'))]}),
+        ent('key', {primary_key: ['id'], fields: [fld('id', both('id'))]}),
       ],
       relationships: [
-        {name: 'r_long_s', from: 'order\u017f', to: 'orderss', from_columns: ['cust_id'], to_columns: ['id']},
+        {name: 'r_long_s', from: 'order\u017f', to: 'order\u00df', from_columns: ['cust_id'], to_columns: ['id']},
       ],
     }));
-    for (const bad of [nonAscii, nonAscii.replace('order\u017f', 'orders').replace('to: orderss', 'to: order\u00df')]) {
+    const folded = await importSemanticModelYaml(nonAscii, {flavor: 'ossie', strict: false});
+    expect(folded.errors).toEqual([]);
+    expect(yaml.parse(folded.files[0].content).relationships.map((r: any) => [r.from, r.to]))
+        .toEqual([['orders', 'orderss']]);
+    for (const bad of [
+      nonAscii.replace('from: order\u017f', 'from: \u212aey').replace('to: order\u00df', 'to: orderss'),
+      nonAscii.replace('from: order\u017f', 'from: order\u00b7s').replace('to: order\u00df', 'to: orderss'),
+    ]) {
       const r = await importSemanticModelYaml(bad, {flavor: 'ossie', strict: false});
       expect([r.ok, r.errors[0]]).toEqual([false, expect.stringContaining('is not defined in the model')]);
     }
     expect((await importSemanticModelYaml(input, {flavor: 'ossie', strict: true})).ok).toBe(false);
+
+    // Converting a valid vanilla 0.3.0 model (and its GOOGLE-block profiles) with unquoted Unicode
+    // key/join entries to 0.3.0.dev0/google rewrites them to their declared ASCII field names.
+    const vanillaUnicodeBase = {
+      datasets: [
+        ent('orders', {
+          primary_key: ['\u0131d'],
+          unique_keys: [['gro\u00DFe']],
+          fields: [
+            fld('id', both('o_id')),
+            fld('grosse', both('g_col')),
+            fld('sku', both('s_col')),
+          ],
+        }),
+        ent('items', {
+          primary_key: ['\u0131d'],
+          fields: [fld('id', both('i_id'))],
+        }),
+      ],
+      relationships: [{
+        name: 'orders_to_items', from: 'orders', to: 'items',
+        from_columns: ['\u017Fku'], to_columns: ['\u0131d'],
+      }],
+    };
+    const vanillaUnicodeWithProfile = toYaml(doc('ossie', {
+      ...vanillaUnicodeBase,
+      nonportable_extensions: [{
+        vendor_name: 'GOOGLE',
+        data: {
+          profiles: [{
+            name: 'prod',
+            entities: [
+              {
+                name: 'orders', source: BQ('orders_prod'),
+                primary_key: ['\u0131d'], unique_keys: [['gro\u00DFe']],
+                fields: [
+                  fld('id', both('o_id')),
+                  fld('grosse', both('g_col')),
+                  fld('sku', both('s_col')),
+                ],
+              },
+              {
+                name: 'items', source: BQ('items_prod'),
+                primary_key: ['\u0131d'],
+                fields: [fld('id', both('i_id'))],
+              },
+            ],
+            relationships: [{
+              name: 'orders_to_items', from_columns: ['\u017Fku'], to_columns: ['\u0131d'],
+            }],
+          }],
+        },
+      }],
+    }));
+    const strictG = await importSemanticModelYaml(vanillaUnicodeWithProfile, {flavor: 'google', strict: true});
+    expect(strictG.errors).toEqual([]);
+    const strictModel = yaml.parse(strictG.files[0].content);
+    expect(strictModel.entities[0].primary_key).toEqual(['id']);
+    expect(strictModel.entities[0].unique_keys).toEqual([['grosse']]);
+    expect(strictModel.entities[1].primary_key).toEqual(['id']);
+    expect(strictModel.relationships[0].from_columns).toEqual(['sku']);
+    expect(strictModel.relationships[0].to_columns).toEqual(['id']);
+    const strictProf = yaml.parse(strictG.files[1].content);
+    expect(strictProf.entities[0].primary_key).toEqual(['id']);
+    expect(strictProf.entities[0].unique_keys).toEqual([['grosse']]);
+    expect(strictProf.relationships[0].from_columns).toEqual(['sku']);
+    expect(strictProf.relationships[0].to_columns).toEqual(['id']);
+    expect(validatePushRequirements([{document: 'retail.yaml', model: loadModels(strictG.files[0].content).models[0]}]))
+        .toEqual([]);
+
+    const nonStrictG = await importSemanticModelYaml(
+        toYaml(doc('ossie', vanillaUnicodeBase)), {flavor: 'google', strict: false});
+    expect(nonStrictG.errors).toEqual([]);
+    const nonStrictModel = yaml.parse(nonStrictG.files[0].content);
+    expect(nonStrictModel.entities[0].primary_key).toEqual(['id']);
+    expect(nonStrictModel.entities[0].unique_keys).toEqual([['grosse']]);
+    expect(nonStrictModel.relationships[0].from_columns).toEqual(['sku']);
+    expect(nonStrictModel.relationships[0].to_columns).toEqual(['id']);
+    expect(validatePushRequirements([{document: 'retail.yaml', model: loadModels(nonStrictG.files[0].content).models[0]}]))
+        .toEqual([]);
   });
 
   test('normalizes nonportable_dialects, drops OSSIE_SQL_2026 in third-party, and keeps loader refusal in first-party', async () => {

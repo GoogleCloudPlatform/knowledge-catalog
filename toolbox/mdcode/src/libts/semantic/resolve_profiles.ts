@@ -1216,7 +1216,7 @@ export function effectiveProfileJoin(
 }
 
 // Resolves a 0.3.0 key or join entry against `known` (spec.md:200-202,
-// expression_language.md:94-108, OssieExpression.g4:252-253).
+// expression_language.md:94-108, OssieExpression.g4:253-254).
 export function resolveKeyOrJoinField(
     entry: string, known: DeclaredNames|undefined,
     vanilla: boolean): string|undefined {
@@ -1225,6 +1225,7 @@ export function resolveKeyOrJoinField(
     const quoted = unquoteOssieIdentifier(entry);
     if (quoted !== undefined) return declaredName(quoted, true, known, 'upper');
     if (!isRegularOssieIdentifier(entry)) return undefined;
+    return declaredName(entry, false, known, 'upper');
   }
   return declaredName(entry, false, known);
 }

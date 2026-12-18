@@ -14,7 +14,7 @@
 // name as declaredName does.
 //
 
-import {Field, fieldBinding, isOssie03Version, OSSIE_SQL} from './ir';
+import {Field, fieldBinding, isOssie03Version, OSSIE_SQL, ossie03Enabled} from './ir';
 import {DeclaredNames, declaredName, QuotedMatch, upperAscii} from './names';
 import {OSSIE_RESERVED} from './ossie_parser';
 import {isSimpleIdentifier, quoteIfReserved} from './sql_identifiers';
@@ -432,8 +432,11 @@ const COLUMN_CACHE = new Map<string, ReadonlyArray<SqlColumn>|undefined>();
 export function columnReferences(
     expression: string, dialect: string,
     opts?: SqlColumnsOptions): ReadonlyArray<SqlColumn>|undefined {
-  const key = `${opts?.includePath ? 'p\0' : ''}${dialect.toUpperCase()}\0${
-      opts?.bareGoogleSql ? '1' : '0'}\0${expression}`;
+  const upperDialect = dialect.toUpperCase();
+  const key = `${opts?.includePath ? 'p\0' : ''}${upperDialect}\0${
+      opts?.bareGoogleSql ? '1' : '0'}${
+      upperDialect === OSSIE_SQL ? `\0${ossie03Enabled() ? '1' : '0'}` : ''}\0${
+      expression}`;
   if (COLUMN_CACHE.has(key)) return COLUMN_CACHE.get(key);
   const cols = sqlColumns(expression, dialect, opts);
   if (COLUMN_CACHE.size >= MAX_COLUMN_CACHE_SIZE) {

@@ -16,9 +16,10 @@ import {importSemanticModelYaml} from '../../../src/libts/semantic/import_model'
 import {dialectLookupKey, loadModels} from '../../../src/libts/semantic/loader';
 import {appliedProfileWarnings, applyProfile, applyProfileFile, loadProfileFile, profileForDocument, transpileAdvice, transpilesSomething, validateProfileCompleteness} from '../../../src/libts/semantic/resolve_profiles';
 import {createSemanticRuntimes} from '../../../src/libts/semantic/runtime/runtime';
+import {generateSpannerPropertyGraph} from '../../../src/libts/semantic/spanner';
 import {loadSqlEngine} from '../../../src/libts/semantic/sql_parser';
 import {bigQueryTranslation, spannerTranslation, transpileModel} from '../../../src/libts/semantic/transpile';
-import {validateInlineDialects} from '../../../src/libts/semantic/validate';
+import {validateInlineDialects, validatePushRequirements} from '../../../src/libts/semantic/validate';
 import {importModel, profiles as runProfilesCmd, skillsGenerate} from '../../../src/tool/commands';
 import {pinOssie03, withOssie03} from '../ossie03';
 import {CTX, runPush, writeScope} from '../../tool/two_phase/harness';
@@ -450,6 +451,24 @@ describe('0.3.0 entity-scoped source.<column> shadowing and AGG(E.m) warnings', 
       expect(res.warnings.some(w => w.includes(`metric '${mName}'`) && w.includes(aggText))).toBe(true);
     }
   });
+
+  test('expands AGG with folded outer entity and metric names (#1085)', async () => {
+    const model = doc('ossie', {
+      datasets: [ent('orders', {
+        fields: [fld('id', bq('o_id')), fld('sku', bq('o_sku'))],
+        metrics: [{name: 'sku_sum', expression: {sql: 'SUM(\u017Fku)'}}],
+      })],
+      metrics: [{name: 'rev', expression: {sql: 'AGG(order\u017F.sku_\u017Fum)'}}],
+    });
+    const res = await importSemanticModelYaml(toYaml(model), {
+      flavor: 'google', strict: false, transpile: true,
+    });
+    expect(res.errors).toEqual([]);
+    const out = yaml.parse(res.files[0].content);
+    expect(bqEntry(out.metrics[0])).toBe('(SUM(orders.sku))');
+    expect(spEntry(out.metrics[0])).toBe('(SUM(orders.sku))');
+    expect(out.metrics[0].expression.sql).toBe('AGG(order\u017F.sku_\u017Fum)');
+  });
 });
 
 describe('0.3.0 push/profiles --transpile advice and flag-off parity', () => {
@@ -823,6 +842,116 @@ describe('0.3.0 push/profiles --transpile advice and flag-off parity', () => {
       expect(fields[2].expression.dialects.find((d: any) => d.dialect === 'SPANNER')).toBeUndefined();
       expect(res.warnings.some(w => w.includes('Sunday as 1'))).toBe(true);
     }));
+
+  test('0.3.0 import --transpile quotes Unicode columns and resolves folded metric refs for BigQuery and Spanner', async () => {
+    const unicodeYaml = toYaml(doc('google', {
+      entities: [
+        {
+          name: 'orders', source: BQ('orders'), primary_key: ['id'],
+          fields: [
+            fld('id', {sql: 'o_id'}),
+            fld('cafe', {sql: 'caf\u00E9 + gr\u00F6\u00DFe'}),
+            fld('sku', {sql: 'actual_sku_col'}),
+            fld('grosse', {sql: 'grosse_col'}),
+          ],
+          metrics: [
+            {name: 'by_sku', expression: {sql: 'COUNT(\u017Fku)'}},
+            {name: 'by_src', expression: {sql: 'SUM(\u017Fource.caf\u00E9)'}},
+          ],
+        },
+        {
+          name: 'events', source: BQ('events'), primary_key: ['id'],
+          fields: [
+            fld('id', {sql: 'e_id'}),
+            fld('source', {sql: 'src_col'}),
+          ],
+          metrics: [
+            {name: 'by_source_field', expression: {sql: 'COUNT(\u017Fource)'}},
+          ],
+        },
+      ],
+      metrics: [
+        {name: 'both_folded', expression: {sql: 'COUNT(order\u017F.gro\u00DFe)'}},
+        {name: 'field_folded', expression: {sql: 'COUNT(orders.gro\u00DFe)'}},
+        {name: 'quoted_ent_folded_field', expression: {sql: 'COUNT("ORDERS".gro\u00DFe)'}},
+        {name: 'folded_ent_quoted_field', expression: {sql: 'COUNT(order\u017F."GROSSE")'}},
+      ],
+    }));
+    const imp = await importSemanticModelYaml(unicodeYaml, {flavor: 'google', strict: true, transpile: true});
+    expect(imp.errors).toEqual([]);
+    const parsed = yaml.parse(imp.files[0].content);
+    const spEntry = (n: any) =>
+        n.expression.nonportable_dialects?.find((d: any) => d.dialect === 'SPANNER')?.expression;
+    expect(bqEntry(parsed.entities[0].fields[1])).toBe('`caf\u00E9` + `gr\u00F6\u00DFe`');
+    expect(spEntry(parsed.entities[0].fields[1])).toBe('`caf\u00E9` + `gr\u00F6\u00DFe`');
+    expect(bqEntry(parsed.entities[0].metrics[0])).toBe('COUNT(sku)');
+    expect(spEntry(parsed.entities[0].metrics[0])).toBe('COUNT(sku)');
+    expect(bqEntry(parsed.entities[0].metrics[1])).toBe('SUM(`caf\u00E9`)');
+    expect(spEntry(parsed.entities[0].metrics[1])).toBe('SUM(`caf\u00E9`)');
+    expect(bqEntry(parsed.entities[1].metrics[0])).toBe('COUNT(source)');
+    expect(spEntry(parsed.entities[1].metrics[0])).toBe('COUNT(source)');
+    expect(parsed.metrics.map((m: any) => [m.name, bqEntry(m), spEntry(m)])).toEqual([
+      ['both_folded', 'COUNT(orders.grosse)', 'COUNT(orders.grosse)'],
+      ['field_folded', 'COUNT(orders.grosse)', 'COUNT(orders.grosse)'],
+      ['quoted_ent_folded_field', 'COUNT(`ORDERS`.grosse)', 'COUNT(`ORDERS`.grosse)'],
+      ['folded_ent_quoted_field', 'COUNT(orders.`GROSSE`)', 'COUNT(orders.`GROSSE`)'],
+    ]);
+    const loaded = loadModels(imp.files[0].content).models[0];
+    expect(validatePushRequirements([{document: 'retail.yaml', model: loaded}])).toEqual([]);
+    const ddl = generatePropertyGraph(loaded, {graphName: 'p.d.g'}).ddl;
+    expect(ddl).toContain('actual_sku_col');
+    expect(ddl).toContain('grosse_col');
+    expect(ddl).not.toContain('`\u017Fku`');
+    expect(ddl).not.toContain('`gro\u00DFe`');
+
+    // Spanner-backed Unicode model with folded keys/joins/metrics and Unicode physical columns.
+    const spUnicodeYaml = toYaml(doc('ossie', {
+      datasets: [
+        {
+          name: 'orders', source: SP('orders'), primary_key: ['\u0131d'], unique_keys: [['gro\u00DFe']],
+          fields: [
+            fld('id', {sql: 'o_id'}),
+            fld('cafe', {sql: 'caf\u00E9 + gr\u00F6\u00DFe'}),
+            fld('sku', {sql: 'actual_sku_col'}),
+            fld('grosse', {sql: 'grosse_col'}),
+          ],
+          metrics: [
+            {name: 'by_sku', expression: {sql: 'COUNT(\u017Fku)'}},
+            {name: 'by_src', expression: {sql: 'SUM(\u017Fource.caf\u00E9)'}},
+          ],
+        },
+        {
+          name: 'items', source: SP('items'), primary_key: ['\u0131d'],
+          fields: [fld('id', {sql: 'i_id'})],
+        },
+      ],
+      relationships: [{
+        name: 'orders_to_items', from: 'orders', to: 'items',
+        from_columns: ['\u017Fku'], to_columns: ['\u0131d'],
+      }],
+      metrics: [
+        {name: 'both_folded', expression: {sql: 'COUNT(order\u017F.gro\u00DFe)'}},
+      ],
+    }));
+    const spImp = await importSemanticModelYaml(spUnicodeYaml, {
+      flavor: 'google', strict: true, transpile: true, readDialects: readSp('SPANNER'),
+    });
+    expect(spImp.errors).toEqual([]);
+    const spParsed = yaml.parse(spImp.files[0].content);
+    expect(spEntry(spParsed.entities[0].fields[1])).toBe('`caf\u00E9` + `gr\u00F6\u00DFe`');
+    expect(spEntry(spParsed.entities[0].metrics[0])).toBe('COUNT(sku)');
+    expect(spEntry(spParsed.entities[0].metrics[1])).toBe('SUM(`caf\u00E9`)');
+    expect(spEntry(spParsed.metrics[0])).toBe('COUNT(orders.grosse)');
+    const spLoaded = loadModels(spImp.files[0].content, {sourceDialects: spDialects('SPANNER')}).models[0];
+    const spDdl = generateSpannerPropertyGraph(spLoaded, {graphName: 'g'}).ddl;
+    expect(spDdl).toContain('`caf\u00E9` + `gr\u00F6\u00DFe` AS cafe');
+    expect(spDdl).toContain('KEY(o_id)');
+    expect(spDdl).toContain('DESTINATION KEY(actual_sku_col) REFERENCES items(i_id)');
+    expect(spDdl).toContain('grosse_col AS grosse');
+    expect(spDdl).not.toContain('`\u017Fku`');
+    expect(spDdl).not.toContain('`gro\u00DFe`');
+    expect(spDdl).not.toContain('`\u0131d`');
+  });
 });
 
 describe('0.3.0 Spanner --transpile, profiles, shadowing, advice, and CLI wiring', () => {

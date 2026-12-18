@@ -18,9 +18,10 @@
 // those again for each IN that stands in them outside other parentheses and
 // CASE.
 //
-// A text reads the same with the 0.3 flag, KCMD_OSSIE_0_3, and without it.
-// Under the flag, a syntax error shows each displayed code point as shownPoint
-// writes it.
+// Under the 0.3 flag, KCMD_OSSIE_0_3, regular identifiers accept Unicode
+// letters, combining marks, and decimal digits (OssieExpression.g4:253), and a
+// syntax error shows each displayed code point as shownPoint writes it. With
+// the flag off, regular identifiers stay ASCII and errors keep main's format.
 
 import {ossie03Enabled} from './ir';
 
@@ -255,14 +256,27 @@ const AN_EXPRESSION = 'an expression';
 const A_NAME = 'a name';
 const THE_END = 'the end of the text';
 
+// `text` with ASCII letters in upper case. Keywords match ASCII letters only
+// (SQL:2003 5.2 SR 33), so non-ASCII letters such as U+017F or U+0131 never
+// turn a regular identifier into a keyword.
+function upperAscii(text: string): string {
+  return text.replace(/[a-z]/g, c => c.toUpperCase());
+}
+
+// Ossie 0.3.0 regular identifier (OssieExpression.g4:253): a Unicode letter or
+// `_`, followed by Unicode letters, combining marks, decimal digits, `_`, or
+// `$`. Sticky + Unicode handles astral code points cleanly.
+const OSSIE_03_IDENTIFIER = /[\p{L}_][\p{L}\p{Mn}\p{Mc}\p{Nd}_$]*/yu;
+
 /**
  * The tokens of `text`, an OSSIE_SQL_2026 text, without its spaces, and its
  * comments, each in text order, or where a character starts no token. A block
  * comment with no end is a `/` and a `*`, as the grammar reads it. With
- * `showPoints`, which the 0.3 flag sets, the error for a character where no
- * token starts shows it as shownPoint writes it.
+ * `ossie03`, which the 0.3 flag sets, regular identifiers follow the Unicode
+ * grammar rule and the error for a character where no token starts shows it as
+ * shownPoint writes it.
  */
-export function tokenizeOssie(text: string, showPoints = ossie03Enabled()):
+export function tokenizeOssie(text: string, ossie03 = ossie03Enabled()):
     {tokens: OssieToken[]; comments: OssieComment[]}|{error: OssieSyntaxError} {
   const tokens: OssieToken[] = [];
   const comments: OssieComment[] = [];
@@ -330,37 +344,46 @@ export function tokenizeOssie(text: string, showPoints = ossie03Enabled()):
       }
       push('number', i, end);
       i = end;
-    } else if (regularNameEnd(text, i) > i) {
-      const end = regularNameEnd(text, i);
-      const upper = text.slice(i, end).toUpperCase();
-      if (KEYWORDS.has(upper)) push('keyword', i, end, upper);
-      else push('name', i, end);
-      i = end;
-    } else if (TWO_CHARACTER_SYMBOLS.has(text.slice(i, i + 2))) {
-      const symbol = text.slice(i, i + 2);
-      push('symbol', i, i + 2, symbol === '!=' ? '<>' : symbol);
-      i += 2;
-    } else if (SYMBOLS.has(c)) {
-      push('symbol', i, i + 1);
-      i++;
     } else {
-      // With showPoints, the message shows the whole code point at `i`, so
-      // an emoji prints as itself (see shownPoint).
-      const shown = showPoints ?
-          shownPoint(String.fromCodePoint(text.codePointAt(i)!)) :
-          c;
-      return {error: syntaxError(text, i, 'a token', `'${shown}'`)};
+      const end = regularNameEnd(text, i, ossie03);
+      if (end > i) {
+        const upper = upperAscii(text.slice(i, end));
+        if (KEYWORDS.has(upper)) push('keyword', i, end, upper);
+        else push('name', i, end);
+        i = end;
+      } else if (TWO_CHARACTER_SYMBOLS.has(text.slice(i, i + 2))) {
+        const symbol = text.slice(i, i + 2);
+        push('symbol', i, i + 2, symbol === '!=' ? '<>' : symbol);
+        i += 2;
+      } else if (SYMBOLS.has(c)) {
+        push('symbol', i, i + 1);
+        i++;
+      } else {
+        // With ossie03, the message shows the whole code point at `i`, so an
+        // emoji prints as itself (see shownPoint).
+        const shown = ossie03 ?
+            shownPoint(String.fromCodePoint(text.codePointAt(i)!)) :
+            c;
+        return {error: syntaxError(text, i, 'a token', `'${shown}'`)};
+      }
     }
   }
   return {tokens, comments};
 }
 
 /**
- * The end of the regular identifier, [A-Za-z_][A-Za-z0-9_$]*, that starts at
- * offset `start` of `text`, or `start` when none starts there. Ossie reads
- * such a name without quotes, in any letter case.
+ * The end of the regular identifier that starts at offset `start` of `text`,
+ * or `start` when none starts there. With `unicode` (KCMD_OSSIE_0_3 on),
+ * matches `[\p{L}_][\p{L}\p{Mn}\p{Mc}\p{Nd}_$]*` (OssieExpression.g4:253);
+ * otherwise matches ASCII `[A-Za-z_][A-Za-z0-9_$]*`.
  */
-function regularNameEnd(text: string, start: number): number {
+function regularNameEnd(
+    text: string, start: number, unicode: boolean): number {
+  if (unicode) {
+    OSSIE_03_IDENTIFIER.lastIndex = start;
+    const match = OSSIE_03_IDENTIFIER.exec(text);
+    return match ? start + match[0].length : start;
+  }
   if (!/[A-Za-z_]/.test(text[start] ?? '')) return start;
   let end = start + 1;
   while (/[A-Za-z0-9_$]/.test(text[end] ?? '')) end++;
@@ -380,30 +403,30 @@ function ossieIdentifier(t: OssieToken): OssieIdentifier {
 }
 
 // The most trees PARSES keeps, so a long import reads each text once without
-// holding every tree. PARSES_POINTS keeps what is read with showPoints,
-// whose syntax error may differ, so a process that sets the 0.3 flag and
-// clears it again, as tests do, gets each error in the mode it asks for.
+// holding every tree. PARSES_03 keeps what is read with the 0.3 flag on,
+// whose identifier rule and syntax errors differ, so a process that toggles
+// the flag gets each parse in the mode it asks for.
 const MAX_CACHED_PARSES = 65536;
 const PARSES = new Map<string, {tree: OssieNode}|{error: OssieSyntaxError}>();
-const PARSES_POINTS =
+const PARSES_03 =
     new Map<string, {tree: OssieNode}|{error: OssieSyntaxError}>();
 
 /**
  * The tree of `text`, an OSSIE_SQL_2026 text, when the grammar reads all of
  * it as one expression, or else where it stops and what it expects there. A
- * text that holds no token is no expression. `showPoints` is as tokenizeOssie
+ * text that holds no token is no expression. `ossie03` is as tokenizeOssie
  * takes it, and also formats each displayed code point of an unexpected token
  * with shownPoint.
  */
-export function parseOssie(text: string, showPoints = ossie03Enabled()):
+export function parseOssie(text: string, ossie03 = ossie03Enabled()):
     {tree: OssieNode}|{error: OssieSyntaxError} {
-  const cache = showPoints ? PARSES_POINTS : PARSES;
+  const cache = ossie03 ? PARSES_03 : PARSES;
   const cached = cache.get(text);
   if (cached) return cached;
-  const tokens = tokenizeOssie(text, showPoints);
+  const tokens = tokenizeOssie(text, ossie03);
   const parsed = 'error' in tokens ?
       tokens :
-      new OssieParser(text, tokens.tokens, showPoints).parse();
+      new OssieParser(text, tokens.tokens, ossie03).parse();
   if (cache.size >= MAX_CACHED_PARSES) cache.clear();
   cache.set(text, parsed);
   return parsed;
@@ -436,7 +459,7 @@ const DATE_PART_CALLS: ReadonlyMap<string, number> = new Map([
  */
 export function ossieDatePart(node: OssieNode): OssieNode|undefined {
   if (node.kind !== 'functionCall' || node.name.quoted || node.distinct ||
-      DATE_PART_CALLS.get(node.name.name.toUpperCase()) !== node.args.length) {
+      DATE_PART_CALLS.get(upperAscii(node.name.name)) !== node.args.length) {
     return undefined;
   }
   const [part] = node.args;

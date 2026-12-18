@@ -93,19 +93,25 @@ describe('names.ts 0.3.0 key/join identifier helpers', () => {
     }
     for (const [raw, ok] of [
       ['id', true], ['_x', true], ['a$1', true], ['ID', true],
-      ['1id', false], ['café', false], ['"id"', false], ['`id`', false], ['a-b', false], ['', false],
+      ['café', true], ['größe', true], ['\u{1D400}e\u0301\u093E\u0663', true],
+      ['1id', false], ['\u0663a', false], ['\u0301a', false], ['a\u00B7b', false],
+      ['"id"', false], ['`id`', false], ['a-b', false], ['', false],
     ] as const) {
       expect(isRegularOssieIdentifier(raw)).toBe(ok);
     }
   });
 
-  test('keyEntryIdentity normalizes Google vs vanilla without collisions or Unicode folding', () => {
+  test('keyEntryIdentity normalizes Google (ASCII) vs vanilla (SQL:2003 5.2 SR 24)', () => {
     expect(keyEntryIdentity('ID', false)).toBe(keyEntryIdentity('id', false));
     expect(keyEntryIdentity('ß', false)).not.toBe(keyEntryIdentity('SS', false));
     expect(keyEntryIdentity('id', true)).toBe(keyEntryIdentity('"ID"', true));
     expect(keyEntryIdentity('id', true)).not.toBe(keyEntryIdentity('"id"', true));
     expect(keyEntryIdentity('"r:foo"', true)).not.toBe(keyEntryIdentity('r:foo', true));
-    expect(keyEntryIdentity('café', true)).not.toBe(keyEntryIdentity('CAFÉ', true));
+    expect(keyEntryIdentity('café', true)).toBe(keyEntryIdentity('CAFÉ', true));
+    expect(keyEntryIdentity('café', true)).toBe(keyEntryIdentity('"CAFÉ"', true));
+    expect(keyEntryIdentity('café', true)).not.toBe(keyEntryIdentity('"café"', true));
+    expect(keyEntryIdentity('größe', true)).toBe(keyEntryIdentity('"GRÖSSE"', true));
+    expect(keyEntryIdentity('a\u00B7b', true)).not.toBe(keyEntryIdentity('A\u00B7B', true));
     expect(keyEntryIdentity('"a\u0000b"', true)).not.toBe(keyEntryIdentity('a\u0000b', true));
   });
 
@@ -150,7 +156,7 @@ describe('0.3.0 load-time key/join identifier rules and unique_keys warnings', (
     expect(memProblems.filter(p => p.includes('takes plain ASCII field names without quotes'))).toHaveLength(4);
   });
 
-  test('vanilla accepts quoted/unquoted identifiers, detects normalized duplicates, and skips Unicode folding', () => {
+  test('vanilla accepts quoted/unquoted identifiers, detects normalized duplicates, and folds Unicode regular identifiers', () => {
     const valid = loadModels(JSON.stringify(vanillaDoc({
       datasets: [
         {name: 'orders', source: BQ_ORDERS, primary_key: ['"ID"'], unique_keys: [['code'], ['"id"']],
@@ -167,16 +173,19 @@ describe('0.3.0 load-time key/join identifier rules and unique_keys warnings', (
       [['id', '"ID"'], "duplicate entry '\"ID\"' (same identifier as 'id')"],
       [['id', 'ID'], "duplicate entry 'ID' (case-insensitive collision with 'id')"],
       [['"id"', '"id"'], "duplicate entry '\"id\"'; names must be unique"],
+      [['café', 'CAFÉ'], "duplicate entry 'CAFÉ' (case-insensitive collision with 'café')"],
+      [['café', '"CAFÉ"'], "duplicate entry '\"CAFÉ\"' (same identifier as 'café')"],
     ] as const) {
       expect(() => loadOne(vanillaDoc({
         datasets: [{name: 'orders', source: BQ_ORDERS, primary_key: [...pk], fields: [bqField('id')]}],
         relationships: [],
       }))).toThrow(msg);
     }
-    // Non-ASCII raw entries do not fold; distinct quoted vs unquoted lower do not collide.
+    // Non-identifier raw entries do not fold; distinct quoted vs unquoted lower do not collide;
+    // Mn ypogegrammeni (\u0345) does not fold to Greek Capital Letter Iota (\u0399) under SR 24.
     expect(loadOne(vanillaDoc({
-      datasets: [{name: 'orders', source: BQ_ORDERS, primary_key: ['café', 'CAFÉ'],
-        unique_keys: [['id', '"id"']], fields: [bqField('id')]}],
+      datasets: [{name: 'orders', source: BQ_ORDERS, primary_key: ['a\u00B7b', 'A\u00B7B'],
+        unique_keys: [['id', '"id"'], ['café', '"café"'], ['a\u0345', 'A\u0399']], fields: [bqField('id')]}],
       relationships: [],
     }))).toBeDefined();
   });

@@ -9,7 +9,7 @@ import {checkCatalogAspects} from './deploy_knowledge_catalog';
 import {deploymentTargetError, targetProblem} from './deployment_target';
 import {ALLOWED_DIALECTS, ALLOWED_DIALECTS_0_3, isFieldBound, isOssie03Version, normalizeDataType, OSSIE_0_3_VERSION, ossie03Enabled, OSSIE_SQL, ProfileSpec, SemanticModel, SqlDialect} from './ir';
 import {article, bareNameParts, bareNameSegments, blockDataError, ConstructPlacement, dialectLookupKey, dottedPartProblem, entitiesWord, entityWord, extensionsKey, fillForm, FLAVOR_PLACEMENT, flavorOf, FormatVersion, fromDocument, GOOGLE_VENDOR, googleVersionOf, hasGoogleBlock, hasUnquotedWhitespace, isAcceptedSource, isGoogleCloudForm, isGoogleVendor, isImportVersion, isRecord, joinKeyLoadWarnings, keepsBlockProfiles, listed, loadModels, metricTableEntities, modelAiContexts, NO_SPACE, noSqlReason, oldSourceForm, parseSource, rootModelVersion, SemanticModelError, TABLE_FORMS, THIRD_PARTY_SOURCE, writtenVersion} from './loader';
-import {lowerAscii, MAX_ENTRY_DESCRIPTION, NameKind, NameLookup, nameProblem, unquoteOssieIdentifier, upperAscii} from './names';
+import {isRegularOssieIdentifier, lowerAscii, MAX_ENTRY_DESCRIPTION, NameKind, NameLookup, nameProblem, unquoteOssieIdentifier, upperAscii} from './names';
 import {SerializedFile} from './osi_converter';
 import {sentence} from './parameters';
 import {updatedData} from './pull_update';
@@ -998,7 +998,8 @@ function convertTextNames(doc: ImportDocument, moved: MovedMetric[]): void {
 /**
  * Rewrites each relationship's `from` and `to` to the declared spelling of the
  * dataset it names as Ossie matches names, and reports each rewrite. For 0.3.0,
- * matching uses Ossie's ASCII identifier and upper-case quoted rules.
+ * matching uses Ossie's Unicode regular-identifier case-normal form and
+ * upper-case quoted rules.
  */
 function repairRelationshipEndpoints(doc: ImportDocument): void {
   const word = entityWord(messageFlavor(doc));
@@ -2832,9 +2833,10 @@ function entityFieldNames(doc: ImportDocument): Map<string, NameLookup> {
 }
 
 /**
- * Rewrites double-quoted vanilla 0.3.0 key and join entries in `doc` and in
- * `profiles` to their declared ASCII field names for `0.3.0.dev0/google`.
- * Leaves unresolved entries untouched so validation reports them.
+ * Rewrites double-quoted and non-ASCII unquoted vanilla 0.3.0 key and join
+ * entries in `doc` and in `profiles` to their declared ASCII field names for
+ * `0.3.0.dev0/google`. Leaves unresolved entries untouched so validation
+ * reports them.
  */
 function unquoteGoogleKeyEntries(
     doc: ImportDocument, profiles: Array<Record<string, any>>): void {
@@ -2843,10 +2845,11 @@ function unquoteGoogleKeyEntries(
     if (!Array.isArray(list) || !known) return;
     for (let i = 0; i < list.length; i++) {
       const entry = list[i];
-      if (typeof entry !== 'string' ||
-          unquoteOssieIdentifier(entry) === undefined) {
-        continue;
-      }
+      if (typeof entry !== 'string') continue;
+      const isQuoted = unquoteOssieIdentifier(entry) !== undefined;
+      const isNonAsciiRegular = !isQuoted &&
+          isRegularOssieIdentifier(entry) && /[^\x00-\x7F]/.test(entry);
+      if (!isQuoted && !isNonAsciiRegular) continue;
       const resolved = resolveKeyOrJoinField(entry, known, true);
       if (resolved !== undefined) {
         list[i] = resolved;
