@@ -32,6 +32,18 @@ const PROFILE_FILE = /^(.+)\.profile\.([^.]+)\.yaml$/;
 // profile name has a dot, which is never a model either.
 const ANY_PROFILE_FILE = /\.profile\.(.*\.)?yaml$/;
 
+/** Returns true when `fileName` is a profile or metadata sidecar file, not a model file. */
+export function isNonModelYamlFile(
+    fileName: string,
+    {ignoreCaseAndAltExt = false}: {ignoreCaseAndAltExt?: boolean} = {}):
+    boolean {
+  const normalized = ignoreCaseAndAltExt ?
+      fileName.toLowerCase().replace(/\.(?:yml|json)$/, '.yaml') :
+      fileName;
+  return SIDECAR_SUFFIXES.some(s => normalized.endsWith(s)) ||
+      ANY_PROFILE_FILE.test(normalized);
+}
+
 // The model and profile a `<model>.profile.<name>.yaml` file name names, or
 // undefined when `fileName` is not one.
 export function profileFileName(fileName: string):
@@ -287,6 +299,60 @@ export function legacyProfileDirError(model: string): string {
       `beside '${model}.yaml'.`;
 }
 
+/** Returns push's error for a profile file with no `<model>.yaml` beside it. */
+export function orphanProfileError(file: string): string {
+  const base = path.basename(file);
+  const model = base.slice(0, base.indexOf('.profile.'));
+  return `Profile file '${base}' has no '${model}.yaml' beside it.`;
+}
+
+/** Returns push's error for a profile file whose model file differs from its declared model name. */
+export function profileModelMismatchError({
+  profileFile,
+  modelFile,
+  declaredName,
+}: {profileFile: string; modelFile: string; declaredName: string}): string {
+  return `Profile file '${profileFile}' is named after '${modelFile}', which ` +
+      `declares model '${declaredName}'; a profile file is named after its ` +
+      `model, so name the model file and its profile files after ` +
+      `'${declaredName}'.`;
+}
+
+/** Lists sorted paths of profile files in `dir` with no `<prefix>.yaml` beside them. */
+export function orphanProfilePathsIn(
+    dir: string, files: LayoutFiles = diskFiles): string[] {
+  if (!files.exists(dir)) return [];
+  const entries = files.list(dir);
+  const names = new Set(entries);
+  return entries
+      .filter(f => {
+        if (f.startsWith('.') || !ANY_PROFILE_FILE.test(f)) return false;
+        const prefix = f.slice(0, f.indexOf('.profile.'));
+        const modelFile = `${prefix}.yaml`;
+        const modelPath = path.join(dir, modelFile);
+        return !names.has(modelFile) ||
+            SIDECAR_SUFFIXES.some(s => modelFile.endsWith(s)) ||
+            !files.exists(modelPath) ||
+            !files.stat(modelPath, false)?.isFile();
+      })
+      .sort()
+      .map(f => path.join(dir, f));
+}
+
+/** Lists sorted paths of non-empty legacy `<model>.profiles/` directories in `dir`. */
+export function legacyProfileDirsIn(
+    dir: string, files: LayoutFiles = diskFiles): string[] {
+  if (!files.exists(dir)) return [];
+  return files.list(dir)
+      .filter(
+          f => !f.startsWith('.') && f.endsWith('.profiles') &&
+              files.stat(path.join(dir, f), false)?.isDirectory() &&
+              legacyProfileFiles(dir, f.slice(0, -'.profiles'.length), files)
+                      .length > 0)
+      .sort()
+      .map(f => path.join(dir, f));
+}
+
 export class SemanticModelLayout implements CatalogLayout {
   private readonly _catalogPath: string;
   private readonly _entryGroup?: string;
@@ -326,11 +392,8 @@ export class SemanticModelLayout implements CatalogLayout {
     // filesystems. Sorted, push and `kcmd profiles` visit models in the same
     // order everywhere.
     for (const localPath of matches.sort()) {
-      if (SIDECAR_SUFFIXES.some(s => localPath.endsWith(s))) {
-        continue;
-      }
       const base = path.basename(localPath);
-      if (ANY_PROFILE_FILE.test(base)) continue;
+      if (isNonModelYamlFile(base)) continue;
 
       const name = path.basename(localPath, '.yaml');
       this._index.set(name, localPath);
@@ -492,11 +555,11 @@ export class SemanticModelLayout implements CatalogLayout {
       // A name the loader rejects cannot name the files either.
       const problem = nameProblem('model', header.name);
       if (problem) throw new Error(`Model file '${modelFile}': ${problem}`);
-      throw new Error(
-          `Profile file '${path.basename(siblings[0].path)}' is named after ` +
-          `'${modelFile}', which declares model '${header.name}'; a profile ` +
-          `file is named after its model, so name the model file and its ` +
-          `profile files after '${header.name}'.`);
+      throw new Error(profileModelMismatchError({
+        profileFile: path.basename(siblings[0].path),
+        modelFile,
+        declaredName: header.name,
+      }));
     }
     // The model file's version when its model keeps its profiles in its
     // GOOGLE blocks.
@@ -598,15 +661,7 @@ export class SemanticModelLayout implements CatalogLayout {
   // `<prefix>.yaml` does not exist.
   orphanProfilePaths(): string[] {
     const dir = this._entryGroup ? this._groupDir() : undefined;
-    if (!dir || !this.files.exists(dir)) return [];
-    return this.files.list(dir)
-        .filter(f => {
-          if (f.startsWith('.') || !ANY_PROFILE_FILE.test(f)) return false;
-          const prefix = f.slice(0, f.indexOf('.profile.'));
-          return !this.files.exists(path.join(dir, `${prefix}.yaml`));
-        })
-        .sort()
-        .map(f => path.join(dir, f));
+    return dir ? orphanProfilePathsIn(dir, this.files) : [];
   }
 
   // The older `<model>.profiles/` directories in the EntryGroup dir that still
@@ -614,14 +669,7 @@ export class SemanticModelLayout implements CatalogLayout {
   // reject.
   legacyProfileDirs(): string[] {
     const dir = this._entryGroup ? this._groupDir() : undefined;
-    if (!dir || !this.files.exists(dir)) return [];
-    return this.files.list(dir)
-        .filter(f => f.endsWith('.profiles') &&
-                    this.files.stat(path.join(dir, f), false)?.isDirectory() &&
-                    this._legacyProfilePaths(f.slice(0, -'.profiles'.length))
-                            .length > 0)
-        .sort()
-        .map(f => path.join(dir, f));
+    return dir ? legacyProfileDirsIn(dir, this.files) : [];
   }
 
   private _groupDir(): string {

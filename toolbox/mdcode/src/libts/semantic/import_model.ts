@@ -4,7 +4,7 @@
 import {isDeepStrictEqual} from 'node:util';
 import * as yaml from 'yaml';
 
-import {checkProfileFileName, ProfileFileError, profileNameError, profileParseError, vanillaSiblingError} from '../layouts/semantic-model';
+import {checkProfileFileName, ProfileFileError, profileModelMismatchError, profileNameError, profileParseError, vanillaSiblingError} from '../layouts/semantic-model';
 import {checkCatalogAspects} from './deploy_knowledge_catalog';
 import {deploymentTargetError, targetProblem} from './deployment_target';
 import {ALLOWED_DIALECTS, ALLOWED_DIALECTS_0_3, isFieldBound, isOssie03Version, normalizeDataType, OSSIE_0_3_VERSION, ossie03Enabled, OSSIE_SQL, ProfileSpec, SemanticModel, SqlDialect} from './ir';
@@ -22,6 +22,9 @@ import {hasDoubleQuotedColumn, spannerTranslation, transpileModel} from './trans
 import {localChecks, pruningLines, withProfileFiles, yamlChangedStatementErrors} from './validate';
 import {documentValue, YAML_OPTIONS, yamlErrorMessage} from './yaml_options';
 import {linkNodes, movedItems, nodeJson, parseForUpdate, spliced, updateText, wrappedRoot} from './yaml_update';
+
+/** Input model file extensions recognized by `kcmd import`. */
+export const MODEL_INPUT_EXTENSION = /\.(?:ya?ml|json)$/i;
 
 /** Options controlling how a semantic model YAML document is imported. */
 export interface ImportSemanticModelOptions {
@@ -2982,15 +2985,19 @@ async function transpileDocument(
   };
   // Each of `profileFiles` as loaded, or undefined for one that does not
   // load. That one is written as it is when it parses, since push reports it.
-  const loaded = profileFiles.map(pf => {
-    try {
-      return loadProfileFile(
-          pf.content, parseProfileName(pf.fileName), {skipActions: true});
-    } catch (err) {
-      if (!(err instanceof SemanticModelError)) throw err;
-      return undefined;
-    }
-  });
+  // In strict mode a profile-file rule error already fails the import and
+  // skips dialect lookups, so do not transpile rejected profile files.
+  const loaded = doc.strict && doc.profileFileError ?
+      [] :
+      profileFiles.map(pf => {
+        try {
+          return loadProfileFile(
+              pf.content, parseProfileName(pf.fileName), {skipActions: true});
+        } catch (err) {
+          if (!(err instanceof SemanticModelError)) throw err;
+          return undefined;
+        }
+      });
   let translatedFiles = profileFiles;
   for (const m of preLoaded.models) {
     const transpiled = await transpileModel({
@@ -3171,17 +3178,39 @@ function profileFilesRead(
 }
 
 /**
- * Push's error for the first of the profile files import reads beside the
- * input `doc` (see profileFilesRead) that breaks a profile file rule (see
- * checkProfileFileName), or undefined. It names each file as push's messages
- * name it after the import (see importProfileFileName and
- * importModelFileName).
+ * Returns push's first profile-file rule error for the profile files import
+ * reads beside `doc` (see `profileFilesRead`), or `undefined`: all profile
+ * filenames (`profileNameError`), then strict model-file stem vs. `model.name`,
+ * then per-file content rules (`checkProfileFileName`).
  */
 function profileFileRuleError(
     doc: ImportDocument, opts: ImportSemanticModelOptions): string|undefined {
+  const files = profileFilesRead(doc, opts);
+  if (!files.length) return undefined;
+  for (const f of files) {
+    const badName = profileNameError(
+        importProfileFileName(doc, f.fileName), parseProfileName(f.fileName));
+    if (badName) return badName;
+  }
+  if (doc.strict && opts.fileName !== undefined) {
+    const modelFile = opts.fileName.replace(/^.*[/\\]/, '');
+    const stem = modelFile.replace(MODEL_INPUT_EXTENSION, '');
+    const modelName = doc.model.name;
+    if (typeof modelName === 'string' && stem !== modelName) {
+      // Keep `doc.profileFileError` set so dialect lookups and unchanged-profile
+      // YAML parse errors are skipped when `model.name` itself is invalid.
+      const modelProblem = nameProblem('model', modelName, doc.targetVersion);
+      if (modelProblem !== undefined) return modelProblem;
+      return profileModelMismatchError({
+        profileFile: files[0].fileName,
+        modelFile,
+        declaredName: modelName,
+      });
+    }
+  }
   const seen = new Map<string, string>();
   try {
-    for (const f of profileFilesRead(doc, opts)) {
+    for (const f of files) {
       checkProfileFileName(
           importModelFileName(doc, opts),
           importProfileFileName(doc, f.fileName), parseProfileName(f.fileName),
@@ -3346,6 +3375,7 @@ async function generateConvertedFiles(
   const profileFiles = profileFilesRead(doc, opts);
   if (flavorOf(doc.targetVersion) === 'ossie') {
     attachProfileFiles(model, profileFiles, doc);
+    if (doc.errors.length > 0) return [];
     validateOssieConversion(model, doc);
     if (doc.errors.length > 0) return [];
   }
@@ -3380,7 +3410,7 @@ function importModelFileName(
  */
 function importDocumentName(
     doc: ImportDocument, opts: ImportSemanticModelOptions): string {
-  return importModelFileName(doc, opts).replace(/\.ya?ml$/, '');
+  return importModelFileName(doc, opts).replace(MODEL_INPUT_EXTENSION, '');
 }
 
 /**
@@ -3546,7 +3576,8 @@ async function validateOutputDocument(
           flavorOf(doc.targetVersion) === 'google')) &&
         await overwrites());
   try {
-    const parsedProfiles = readProfileSpecs(profileFiles.map(
+    const validProfileFiles = doc.profileFileError ? [] : profileFiles;
+    const parsedProfiles = readProfileSpecs(validProfileFiles.map(
         pf => ({name: parseProfileName(pf.fileName), text: pf.content})));
     const siblingProfiles = parsedProfiles.length ?
         new Map([[document, parsedProfiles]]) :
@@ -3557,7 +3588,7 @@ async function validateOutputDocument(
     // be given.
     const transpileOutcomes: TranspileOutcomes|undefined =
         opts.transpileOutcome &&
-            transpilesFile(content, profileFiles, loadOptions) ?
+            transpilesFile(content, validProfileFiles, loadOptions) ?
         new Map([[
           document,
           await opts.transpileOutcome(
@@ -3771,8 +3802,10 @@ export async function importSemanticModelYaml(
     if (!problem) continue;
     // A file import passes through unchanged is the input's own file.
     const input = profileFiles[i];
+    const unchanged = input?.content === f.content;
+    if (unchanged && doc.strict && doc.profileFileError) continue;
     doc.errors.push(
-        input?.content === f.content ?
+        unchanged ?
             profileParseError(
                 input.fileName, yamlErrorMessage(problem, f.content)) :
             `the import writes '${f.fileName}', which does not parse: ${

@@ -17,7 +17,7 @@ import {SpannerClient} from '../../src/libts/gcp/spanner';
 import * as engine from '../../src/libts/semantic/import_model';
 import {Sources} from '../../src/libts/source';
 import {ImportCommandOptions, importModel} from '../../src/tool/commands';
-import {pinOssie03} from '../libts/ossie03';
+import {pinOssie03, withOssie03} from '../libts/ossie03';
 
 pinOssie03('0');
 
@@ -589,10 +589,294 @@ describe('kcmd import', () => {
 
     test('under another name in the entry group is refused, saying to move its profile files too', async () => {
       setUp('shop');
-      expect(await importModel(IN_GROUP, {flavor: 'ossie', input: 'first-party', transpile: true}))
+      expect(await importModel(IN_GROUP, {flavor: 'google', transpile: true}))
           .toBe(1);
       expect(errors).toEqual([expect.stringContaining(
           'Move the input and its profile files out of the entry group')]);
+    });
+  });
+
+  describe('first-party profile layout rules', () => {
+    const MODEL_02 = google.replace('name: retail', 'name: commerce');
+    const PROFILE_02 =
+        `name: prod\nentities:\n  - name: orders\n` +
+        `    source: ${PREFIX}/tables/orders_prod\n` +
+        '    primary_key: [order_id]\n' +
+        '    fields:\n      - name: order_id\n        expression: order_id\n';
+    const MODEL_03 =
+        'version: "0.3.0.dev0/google"\nname: commerce\nentities:\n  - name: orders\n' +
+        `    source: ${PREFIX}/tables/orders\n    primary_key: [order_id]\n` +
+        '    fields:\n      - name: order_id\n' +
+        '        expression: {nonportable_dialects: [{dialect: BIGQUERY, expression: order_id}]}\n';
+    const PROFILE_03 =
+        `name: prod\nentities:\n  - name: orders\n` +
+        `    source: ${PREFIX}/tables/orders_prod\n    primary_key: [order_id]\n` +
+        '    fields:\n      - name: order_id\n' +
+        '        expression: {nonportable_dialects: [{dialect: BIGQUERY, expression: order_id}]}\n';
+
+    const VERSIONS: Array<[string, '0'|'1', string, string]> = [
+      ['0.2.0dev (flag off)', '0', MODEL_02, PROFILE_02],
+      ['0.3.0 (flag on)', '1', MODEL_03, PROFILE_03],
+    ];
+
+    for (const [label, flag, modelText, profileText] of VERSIONS) {
+      test(`${label}: refuses orphan profile named after model when model filename differs`, async () => {
+        await withOssie03(flag, async () => {
+          write('in/shop.yaml', modelText);
+          write('in/commerce.profile.prod.yaml', profileText);
+          expect(await importModel(
+                     'in/shop.yaml',
+                     {flavor: 'google', input: 'first-party', out: 'out'}))
+              .toBe(1);
+          expect(errors).toEqual([
+            "Error: Profile file 'commerce.profile.prod.yaml' has no 'commerce.yaml' beside it.",
+          ]);
+          expect(filesIn('out')).toEqual([]);
+        });
+      });
+
+      for (const flavor of ['google', 'ossie'] as const) {
+        test(`${label}: refuses profile named after model file whose name differs from model name (${flavor})`, async () => {
+          await withOssie03(flag, async () => {
+            write('in/shop.yaml', modelText);
+            write('in/shop.profile.prod.yaml', profileText);
+            expect(await importModel(
+                       'in/shop.yaml',
+                       {flavor, input: 'first-party', out: 'out'}))
+                .toBe(1);
+            expect(errors).toEqual([
+              "Error: Profile file 'shop.profile.prod.yaml' is named after 'shop.yaml', " +
+              "which declares model 'commerce'; a profile file is named after its model, " +
+              "so name the model file and its profile files after 'commerce'.",
+            ]);
+            expect(filesIn('out')).toEqual([]);
+          });
+        });
+      }
+
+      test(`${label}: keeps profile when model file and profile file match model name`, async () => {
+        await withOssie03(flag, async () => {
+          write('in/commerce.yaml', modelText);
+          write('in/commerce.profile.prod.yaml', profileText);
+          expect(await importModel(
+                     'in/commerce.yaml',
+                     {flavor: 'google', input: 'first-party', out: 'out'}))
+              .toBe(0);
+          expect(errors).toEqual([]);
+          expect(filesIn('out')).toEqual(['commerce.profile.prod.yaml', 'commerce.yaml']);
+          expect(fs.readFileSync(path.join(dir, 'out', 'commerce.profile.prod.yaml'), 'utf8'))
+              .toBe(profileText);
+        });
+      });
+    }
+
+    for (const [extra, expected] of [
+      ['comerce.profile.prod.yaml',
+       "Error: Profile file 'comerce.profile.prod.yaml' has no 'comerce.yaml' beside it."],
+      ['commerce.profile.yaml',
+       "Error: Profile file 'commerce.profile.yaml' has no 'commerce.yaml' beside it."],
+      ['commerce.profiles/prod.yaml',
+       "Error: Legacy profile directory 'commerce.profiles/' is no longer supported; " +
+       "rename profile files to 'commerce.profile.<name>.yaml' beside 'commerce.yaml'."],
+    ]) {
+      test(`refuses ${extra} in the input directory`, async () => {
+        write('in/shop.yaml', MODEL_02);
+        write(`in/${extra}`, PROFILE_02);
+        expect(await importModel(
+                   'in/shop.yaml',
+                   {flavor: 'google', input: 'first-party', out: 'out'}))
+            .toBe(1);
+        expect(errors).toEqual([expected]);
+        expect(filesIn('out')).toEqual([]);
+      });
+    }
+
+    test('reports both legacy profile dirs and orphan profiles together in one run', async () => {
+      write('in/shop.yaml', MODEL_02);
+      write('in/shop.profile.prod.yaml', PROFILE_02);
+      write('in/commerce.profiles/prod.yaml', PROFILE_02);
+      write('in/comerce.profile.prod.yaml', PROFILE_02);
+      expect(await importModel(
+                 'in/shop.yaml',
+                 {flavor: 'google', input: 'first-party', out: 'out'}))
+          .toBe(1);
+      expect(errors).toEqual([
+        "Error: Legacy profile directory 'commerce.profiles/' is no longer supported; " +
+        "rename profile files to 'commerce.profile.<name>.yaml' beside 'commerce.yaml'.",
+        "Error: Profile file 'comerce.profile.prod.yaml' has no 'comerce.yaml' beside it.",
+      ]);
+      expect(filesIn('out')).toEqual([]);
+    });
+
+    test('ignores hidden dot-prefixed .profiles directories in the input directory', async () => {
+      write('in/commerce.yaml', MODEL_02);
+      write('in/commerce.profile.prod.yaml', PROFILE_02);
+      write('in/.profiles/default.yaml', PROFILE_02);
+      expect(await importModel(
+                 'in/commerce.yaml',
+                 {flavor: 'google', input: 'first-party', out: 'out'}))
+          .toBe(0);
+      expect(errors).toEqual([]);
+      expect(filesIn('out')).toEqual(['commerce.profile.prod.yaml', 'commerce.yaml']);
+    });
+
+    test('allows another valid model with its own profile in the same directory', async () => {
+      write('in/commerce.yaml', MODEL_02);
+      write('in/commerce.profile.prod.yaml', PROFILE_02);
+      write('in/other.yaml', google.replace('name: retail', 'name: other'));
+      write('in/other.profile.dev.yaml', PROFILE_02.replace('name: prod', 'name: dev'));
+      expect(await importModel(
+                 'in/commerce.yaml',
+                 {flavor: 'google', input: 'first-party', out: 'out'}))
+          .toBe(0);
+      expect(errors).toEqual([]);
+      expect(filesIn('out')).toEqual(['commerce.profile.prod.yaml', 'commerce.yaml']);
+    });
+
+    test('accepts .yml and .json model files beside their matching profile files', async () => {
+      write('in/commerce.yml', MODEL_02);
+      write('in/commerce.profile.prod.yaml', PROFILE_02);
+      write('in/other.yml', google.replace('name: retail', 'name: other'));
+      write('in/other.profile.dev.yaml', PROFILE_02.replace('name: prod', 'name: dev'));
+      write('in/extra.json', JSON.stringify({
+        version: '0.2.0.dev0/google',
+        semantic_model: [{
+          name: 'extra',
+          entities: [{
+            name: 'orders',
+            source: `${PREFIX}/tables/orders`,
+            primary_key: ['order_id'],
+            fields: [{name: 'order_id', expression: {dialects: [{dialect: 'BIGQUERY', expression: 'order_id'}]}}],
+          }],
+        }],
+      }));
+      write('in/extra.profile.qa.yaml', PROFILE_02.replace('name: prod', 'name: qa'));
+      expect(await importModel(
+                 'in/commerce.yml',
+                 {flavor: 'google', input: 'first-party', out: 'out'}))
+          .toBe(0);
+      expect(errors).toEqual([]);
+      expect(filesIn('out')).toEqual(['commerce.profile.prod.yaml', 'commerce.yaml']);
+
+      expect(await importModel(
+                 'in/extra.json',
+                 {flavor: 'google', input: 'first-party', out: 'out-json'}))
+          .toBe(0);
+      expect(errors).toEqual([]);
+      expect(filesIn('out-json')).toEqual(['extra.profile.qa.yaml', 'extra.yaml']);
+    });
+
+    test('does not let sidecar .yml/.json files or a .yml directory exempt orphan profiles', async () => {
+      write('in/commerce.yaml', MODEL_02);
+      write('in/sales.aspects.yml', 'aspects: {}\n');
+      write('in/sales.aspects.profile.prod.yaml', PROFILE_02);
+      write('in/other.overview.json', '{}');
+      write('in/other.overview.profile.dev.yaml', PROFILE_02.replace('name: prod', 'name: dev'));
+      fs.mkdirSync(path.join(dir, 'in', 'ghost.yml'), {recursive: true});
+      write('in/ghost.profile.qa.yaml', PROFILE_02.replace('name: prod', 'name: qa'));
+      expect(await importModel(
+                 'in/commerce.yaml',
+                 {flavor: 'google', input: 'first-party', out: 'out'}))
+          .toBe(1);
+      expect(errors).toEqual([
+        "Error: Profile file 'ghost.profile.qa.yaml' has no 'ghost.yaml' beside it.",
+        "Error: Profile file 'other.overview.profile.dev.yaml' has no 'other.overview.yaml' beside it.",
+        "Error: Profile file 'sales.aspects.profile.prod.yaml' has no 'sales.aspects.yaml' beside it.",
+      ]);
+      expect(filesIn('out')).toEqual([]);
+    });
+
+    for (const flavor of ['google', 'ossie'] as const) {
+      test(`reports later-sorting invalid profile filename before earlier broken YAML (${flavor})`, async () => {
+        write('in/commerce.yaml', MODEL_02);
+        write('in/commerce.profile.alpha.yaml', 'name: [broken\n');
+        write('in/commerce.profile.z$bad.yaml', PROFILE_02.replace('name: prod', 'name: z$bad'));
+        expect(await importModel(
+                   'in/commerce.yaml',
+                   {flavor, input: 'first-party', out: 'out'}))
+            .toBe(1);
+        expect(errors).toEqual([
+          "Error: Profile file 'commerce.profile.z$bad.yaml' has profile name 'z$bad'; a profile name " +
+          'is a letter followed by letters, digits, underscores and hyphens.',
+        ]);
+        expect(filesIn('out')).toEqual([]);
+      });
+    }
+
+    test('reports invalid profile filename before model-file name mismatch', async () => {
+      write('in/shop.yaml', MODEL_02);
+      write('in/shop.profile.prod.yaml', PROFILE_02);
+      write('in/shop.profile.z$bad.yaml', PROFILE_02.replace('name: prod', 'name: z$bad'));
+      expect(await importModel(
+                 'in/shop.yaml',
+                 {flavor: 'google', input: 'first-party', out: 'out'}))
+          .toBe(1);
+      expect(errors).toEqual([
+        "Error: Profile file 'shop.profile.z$bad.yaml' has profile name 'z$bad'; a profile name " +
+        'is a letter followed by letters, digits, underscores and hyphens.',
+      ]);
+      expect(filesIn('out')).toEqual([]);
+    });
+
+    for (const flavor of ['google', 'ossie'] as const) {
+      test(`reports an invalid model name without recommending it as a filename (${flavor})`, async () => {
+        write('in/shop.yaml', MODEL_02.replace('name: commerce', "name: 'Sales Orders'"));
+        write('in/shop.profile.prod.yaml', 'name: [broken\n');
+        expect(await importModel(
+                   'in/shop.yaml',
+                   {flavor, input: 'first-party', out: 'out'}))
+            .toBe(1);
+        expect(errors).toEqual([expect.stringContaining(
+            "Model name 'Sales Orders' is not valid")]);
+        expect(filesIn('out')).toEqual([]);
+      });
+    }
+
+    for (const [label, badYaml, expected] of [
+      ['invalid YAML', 'version: "0.2.0.dev0/google"\nsemantic_model:\n  - name: "commerce\n',
+       'could not parse input'],
+      ['unsupported version', MODEL_02.replace('0.2.0.dev0/google', '0.4.0'),
+       "version '0.4.0' is not supported"],
+      ['invalid entity name', MODEL_02.replace('name: orders', 'name: 2024_orders'),
+       "Entity name '2024_orders' is not valid"],
+      ['model load error', MODEL_02.replace('name: commerce\n', 'name: commerce\n    bogus: 1\n'),
+       "unknown key 'bogus'"],
+    ]) {
+      for (const flavor of ['google', 'ossie'] as const) {
+        test(`reports ${label} before model-file name mismatch (${flavor})`, async () => {
+          write('in/shop.yaml', badYaml);
+          write('in/shop.profile.prod.yaml', PROFILE_02);
+          expect(await importModel(
+                     'in/shop.yaml',
+                     {flavor, input: 'first-party', out: 'out'}))
+              .toBe(1);
+          expect(errors).toEqual([expect.stringContaining(expected)]);
+          expect(filesIn('out')).toEqual([]);
+        });
+      }
+    }
+
+    test('reports flag-off 0.3.0 version error before model-file name mismatch', async () => {
+      await withOssie03('0', async () => {
+        write('in/shop.yaml', MODEL_03);
+        write('in/shop.profile.prod.yaml', PROFILE_03);
+        expect(await importModel(
+                   'in/shop.yaml',
+                   {flavor: 'google', input: 'first-party', out: 'out'}))
+            .toBe(1);
+        expect(errors).toEqual([expect.stringContaining(
+            "version '0.3.0.dev0/google' is not supported")]);
+        expect(filesIn('out')).toEqual([]);
+      });
+    });
+
+    test('does not affect third-party import of a vanilla file beside an orphan profile', async () => {
+      write('in/shop.yaml', model());
+      write('in/retail.profile.prod.yaml', PROFILE_02);
+      expect(await importModel('in/shop.yaml', {flavor: 'ossie', out: 'out'})).toBe(0);
+      expect(errors).toEqual([]);
+      expect(warnings).toEqual([]);
+      expect(filesIn('out')).toEqual(['retail.yaml']);
     });
   });
 

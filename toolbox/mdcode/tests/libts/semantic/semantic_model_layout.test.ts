@@ -8,7 +8,7 @@ import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
 
-import {filesAfter, formatOverviewSidecar, parseOverviewSidecar, SemanticModelLayout} from '../../../src/libts/layouts/semantic-model';
+import {filesAfter, formatOverviewSidecar, LayoutFiles, legacyProfileDirsIn, orphanProfilePathsIn, parseOverviewSidecar, SemanticModelLayout} from '../../../src/libts/layouts/semantic-model';
 import {pinOssie03, withOssie03} from '../ossie03';
 
 pinOssie03('0');
@@ -461,6 +461,42 @@ describe('SemanticModelLayout profile names and orphans', () => {
     const l = await layout('eg');
     expect(l.orphanProfilePaths().map(p => path.basename(p)))
         .toEqual(['sales.profile.prod.yaml', 'sales.profile.yaml']);
+  });
+
+  test('orphanProfilePathsIn flags profiles beside directories or sidecar YAML files', () => {
+    const dir = path.join(root, 'models');
+    fs.mkdirSync(path.join(dir, 'commerce.yaml'), {recursive: true});
+    fs.writeFileSync(path.join(dir, 'commerce.profile.prod.yaml'), 'name: prod\n');
+    fs.writeFileSync(path.join(dir, 'sales.aspects.yaml'), 'aspects: {}\n');
+    fs.writeFileSync(path.join(dir, 'sales.aspects.profile.prod.yaml'), 'name: prod\n');
+    expect(orphanProfilePathsIn(dir)).toEqual([
+      path.join(dir, 'commerce.profile.prod.yaml'),
+      path.join(dir, 'sales.aspects.profile.prod.yaml'),
+    ]);
+  });
+
+  test('orphanProfilePathsIn catches case-mismatched profiles on case-insensitive filesystems', () => {
+    const dir = '/models';
+    const entries = ['commerce.yaml', 'Commerce.profile.prod.yaml'];
+    const lower = new Set(entries.map(e => path.join(dir, e).toLowerCase()));
+    const caseInsensitive: LayoutFiles = {
+      exists: p => p === dir || lower.has(p.toLowerCase()),
+      list: () => entries,
+      stat: () => ({isFile: () => true, isDirectory: () => false}),
+      read: () => Buffer.from(''),
+      glob: () => [],
+    };
+    expect(orphanProfilePathsIn(dir, caseInsensitive))
+        .toEqual([path.join(dir, 'Commerce.profile.prod.yaml')]);
+  });
+
+  test('legacyProfileDirsIn ignores hidden dot-prefixed .profiles directories', () => {
+    const dir = path.join(root, 'models');
+    fs.mkdirSync(path.join(dir, '.profiles'), {recursive: true});
+    fs.mkdirSync(path.join(dir, '.hidden.profiles'), {recursive: true});
+    fs.writeFileSync(path.join(dir, '.profiles', 'default.yaml'), 'name: prod\n');
+    fs.writeFileSync(path.join(dir, '.hidden.profiles', 'prod.yaml'), 'name: prod\n');
+    expect(legacyProfileDirsIn(dir)).toEqual([]);
   });
 });
 

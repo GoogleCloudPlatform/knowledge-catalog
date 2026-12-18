@@ -192,7 +192,11 @@ model's names, descriptions, fields, keys, metrics, relationships, inheritance,
 actions and constraints. They also cover the model file's own bindings and each
 profile import writes. For each deployment they cover its profile, bindings,
 metrics, tables and graph. A profile file beside a vanilla `<file>` and a
-`<model>.profiles/` directory beside `<file>` are checked too. The checks also
+`<model>.profiles/` directory beside `<file>` are checked too. Under
+`--input first-party`, any legacy `<model>.profiles/` directory or orphan
+profile file in the same directory and a profile file named after a model
+file whose name differs from its model's `name:` are refused as push refuses
+them. The checks also
 make sure Knowledge Catalog can store each aspect push writes. The deployment
 checks include the names a BigQuery or Spanner graph cannot hold and BigQuery's
 description, synonym and extension value limits. Import reports what these

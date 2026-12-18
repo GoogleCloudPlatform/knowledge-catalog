@@ -717,13 +717,13 @@ describe('profile translation', () => {
   ])('reports writing %s JSON profile file as YAML only when it changes', async (_, profile, translated) => {
     const model = JSON.stringify(yaml.parse(googleDoc({fieldExpr})));
     const res = await importSemanticModelYaml(model, {
-      ...google, fileName: 'sales.yaml',
-      profileFiles: [{fileName: 'sales.profile.prod.yaml', content: JSON.stringify(profile)}],
+      ...google, fileName: 'retail.yaml',
+      profileFiles: [{fileName: 'retail.profile.prod.yaml', content: JSON.stringify(profile)}],
     });
     expect(res.errors).toEqual([]);
     expect(res.warnings.filter(w => w.startsWith('Converted '))).toEqual([
-      "Converted 'sales.yaml' to YAML.",
-      ...translated ? ["Converted 'sales.profile.prod.yaml' to YAML."] : [],
+      "Converted 'retail.yaml' to YAML.",
+      ...translated ? ["Converted 'retail.profile.prod.yaml' to YAML."] : [],
     ]);
     expect(res.files[1].content.startsWith('name: prod\n')).toBe(translated);
   });
@@ -821,11 +821,14 @@ describe('profile checks', () => {
   const also = (name: string) => [{...PG, entities: [...PG.entities, {name, source: BQ_TABLE}]}];
   const block = (ps: Profile[]) =>
       `    custom_extensions:\n      - vendor_name: GOOGLE\n        data: '${JSON.stringify({profiles: ps})}'\n`;
-  // The input file is sales.yaml, which holds model retail.
-  const files = (ps: Profile[]) =>
-      ps.map(p => ({fileName: `sales.profile.${p.name ?? 'pg'}.yaml`, content: yaml.stringify(p)}));
+  // First-party sibling profile files match the model name (`retail`);
+  // GOOGLE-block and third-party paths keep `sales.yaml` to verify strict vs.
+  // third-party file labeling.
+  const files = (ps: Profile[], stem = 'retail') =>
+      ps.map(p => ({fileName: `${stem}.profile.${p.name ?? 'pg'}.yaml`, content: yaml.stringify(p)}));
   const google = googleDoc({extra: '      - name: party\n        abstract: true\n'});
   const strict = {strict: true, fileName: 'sales.yaml'};
+  const strictProfile = {strict: true, fileName: 'retail.yaml'};
   // Where a message says profile pg is: the document that holds the model and
   // the label of pg's errors. `word` is what that document calls an entity.
   type At = {doc: string; label: string; word: string};
@@ -835,9 +838,9 @@ describe('profile checks', () => {
   const PATHS: Array<[string, (ps: Profile[]) => [string, any], string, string, boolean]> = [
     ['a GOOGLE block, to ossie', ps => [ossieDoc({extra: block(ps)}), {...strict, flavor: 'ossie'}], 'sales', 'sales.yaml', false],
     ['a GOOGLE block, to google', ps => [ossieDoc({extra: block(ps)}), {...strict, flavor: 'google'}], 'sales', 'sales.yaml', false],
-    ['a profile file, to ossie', ps => [googleDoc(), {...strict, flavor: 'ossie', profileFiles: files(ps)}], 'sales', 'sales.profile.pg.yaml', false],
-    ['a profile file, to google', ps => [google, {...strict, flavor: 'google', profileFiles: files(ps)}], 'sales', 'sales.profile.pg.yaml', true],
-    ['a third-party profile file, to google', ps => [google, {flavor: 'google', fileName: 'sales.yaml', profileFiles: files(ps)}], 'retail', 'retail.profile.pg.yaml', true],
+    ['a profile file, to ossie', ps => [googleDoc(), {...strictProfile, flavor: 'ossie', profileFiles: files(ps)}], 'retail', 'retail.profile.pg.yaml', false],
+    ['a profile file, to google', ps => [google, {...strictProfile, flavor: 'google', profileFiles: files(ps)}], 'retail', 'retail.profile.pg.yaml', true],
+    ['a third-party profile file, to google', ps => [google, {flavor: 'google', fileName: 'sales.yaml', profileFiles: files(ps, 'sales')}], 'retail', 'retail.profile.pg.yaml', true],
   ];
   // Push's error about pg, labeled `label`, binding orders to 'orders', in a
   // model that calls an entity a `word`.
@@ -864,6 +867,10 @@ describe('profile checks', () => {
          `is reserved for the inline bindings in '${at.doc}.yaml'; remove it.`, true],
     ['a name that breaks the naming rule', [{...PG, name: '1x'}],
      at => `Profile file '${at.doc}.profile.1x.yaml' has profile name '1x'; a profile name is ` +
+         'a letter followed by letters, digits, underscores and hyphens.', true],
+    ['a bad profile filename after an earlier profile with no name',
+     [(({name: _, ...rest}) => rest)(PG), {...PG, name: 'z$'}],
+     at => `Profile file '${at.doc}.profile.z$.yaml' has profile name 'z$'; a profile name is ` +
          'a letter followed by letters, digits, underscores and hyphens.', true],
     ['a double-quoted name', orders({fields: [{name: 'order_id', expression: '"Order ID"'}]}),
      at => `profile 'pg': [${at.doc}] field 'orders.order_id': BigQuery reads "Order ID" in its ` +
@@ -896,7 +903,7 @@ describe('profile checks', () => {
     source, fieldExpr: 'order_id', extra: more,
   });
   const KEYED = `    primary_key: [order_id]\n    fields:\n      - {name: order_id, expression: order_id}\n`;
-  const pg = (body: string) => [{fileName: 'sales.profile.pg.yaml', content:
+  const pg = (body: string) => [{fileName: 'retail.profile.pg.yaml', content:
       `name: pg\nentities:\n  - name: orders\n    source: ${BQ_PREFIX}/tables/orders_prod\n${body}`}];
   // The warning about `names`, "Order Amount" unless given, in a field, or with
   // `metric` in a metric.
@@ -916,7 +923,7 @@ describe('profile checks', () => {
   const CUSTOMERS_BQ = `      - name: customers\n        source: ${BQ_PREFIX}/tables/customers\n` +
       '        primary_key: [id]\n        fields:\n          - {name: id, expression: id}\n';
   // Profile pg, binding orders and then customers to `sources`.
-  const pgOn = (...sources: string[]) => [{fileName: 'sales.profile.pg.yaml', content:
+  const pgOn = (...sources: string[]) => [{fileName: 'retail.profile.pg.yaml', content:
       'name: pg\nentities:\n' + [['orders', 'order_id'], ['customers', 'id']].map(([e, key], i) =>
           `  - name: ${e}\n    source: ${sources[i]}\n    primary_key: [${key}]\n` +
           `    fields:\n      - {name: ${key}, expression: ${key}}\n`).join('')}];
@@ -926,13 +933,13 @@ describe('profile checks', () => {
   test.each([
     ['reads no ANSI_SQL text of a profile whose tables only a lookup gives the dialect of',
      model(`          - {name: x}\n          - {name: y, expression: '"orders"."x"'}\n`),
-     [{fileName: 'sales.profile.pg.yaml', content: `name: pg\nentities:\n  - name: orders\n` +
+     [{fileName: 'retail.profile.pg.yaml', content: `name: pg\nentities:\n  - name: orders\n` +
        `    source: ${MYSQL('orders')}\n    primary_key: [order_id]\n    fields:\n` +
        `      - {name: order_id, expression: '"orders"."order_no"'}\n    fields_exclude: [x]\n`}],
      [], [`field 'orders.y': ${READS('BigQuery', 'BIGQUERY', false, '"orders" and "x"')}`,
-          `profile 'pg': [sales] field 'orders.order_id': ${READS('MySQL', 'MYSQL', false, '"orders" and "order_no"')}`,
-          `profile 'pg': [sales] field 'orders.y': ${READS('MySQL', 'MYSQL', false, '"orders" and "x"')}`,
-          "field 'orders.y' in model 'retail' (sales): kcmd could not read its SQL, so the " +
+          `profile 'pg': [retail] field 'orders.order_id': ${READS('MySQL', 'MYSQL', false, '"orders" and "order_no"')}`,
+          `profile 'pg': [retail] field 'orders.y': ${READS('MySQL', 'MYSQL', false, '"orders" and "x"')}`,
+          "field 'orders.y' in model 'retail' (retail): kcmd could not read its SQL, so the " +
           'fields it reads were not checked.']],
     ['reads no ANSI_SQL text of a model whose tables only a lookup gives the dialect of',
      googleDoc({source: MYSQL('orders'), fieldExpr: `'"t"."order_id"'`, extra:
@@ -946,12 +953,12 @@ describe('profile checks', () => {
     ['gives no warning about a profile push rejects',
      model(AMOUNT('amount')),
      pg(`    fields:\n      - {name: order_id, expression: order_id}\n${AMOUNT(`'"Order Amount"'`).slice(4)}`),
-     ["[sales.profile.pg.yaml] profile 'pg': entity 'orders' has no primary_key in this " +
+     ["[retail.profile.pg.yaml] profile 'pg': entity 'orders' has no primary_key in this " +
       "profile; the model file's keys are columns of its own table, so state this profile's keys"], []],
     ['warns about a double-quoted name in a profile\'s metric',
      model(`    metrics:\n      - {name: total, entity: orders, expression: 'COUNT("Order Amount")'}\n`,
            SPANNER_TABLE), pg(KEYED), [],
-     [`profile 'pg': [sales] metric 'total': ${READS('BigQuery', 'BIGQUERY', true)}`]],
+     [`profile 'pg': [retail] metric 'total': ${READS('BigQuery', 'BIGQUERY', true)}`]],
     ['reports a model field with no text for its table',
      model(AMOUNT('{dialects: [{dialect: SNOWFLAKE, expression: amount}]}')), [],
      ["field 'orders.amount' in model 'retail' (sales) has no expression for BIGQUERY or " +
@@ -973,7 +980,7 @@ describe('profile checks', () => {
      model(AMOUNT('amount') + `    deployments: [{name: g, target: ${BQ_PREFIX}/propertyGraphs/g, profile: pg}]\n` +
            '    metrics:\n      - {name: total, entity: orders, expression: SUM(amount)}\n', MYSQL('orders')),
      pg(KEYED + AMOUNT('amount').slice(4)),
-     ["metric 'total' in model 'retail' (sales, deployment 'g'): 'amount' must be written as " +
+     ["metric 'total' in model 'retail' (retail, deployment 'g'): 'amount' must be written as " +
       "'entity.field'; a metric reads fields, never columns."], []],
     ['reports a field that reads the column of the entity it is inherited from',
      model(`      - name: items\n        extends: [orders]\n        source: ${BQ_PREFIX}/tables/items\n        primary_key: [order_id]\n`), [],
@@ -982,7 +989,7 @@ describe('profile checks', () => {
       "expression for this entity's table."], []],
     ["warns that the model file's own bindings leave an entity unbound, beside a profile",
      UNBOUND, pg(KEYED), [],
-     ["model 'retail' (sales) has an unbound 'default' profile: the model file leaves entity " +
+     ["model 'retail' (retail) has an unbound 'default' profile: the model file leaves entity " +
       "'orders' without a source. It cannot be queried through 'default'."]],
     ["warns that the model file's own bindings leave an entity unbound, with no profile",
      UNBOUND, [], [],
@@ -992,7 +999,7 @@ describe('profile checks', () => {
      model(CUSTOMERS_BQ),
      pgOn(`${CLOUDSQL_PREFIX}/tables/orders`, `${CLOUDSQL_PREFIX}/tables/customers`),
      [], [expect.stringContaining(
-         `[sales.profile.pg.yaml] source '${CLOUDSQL_PREFIX}/tables/customers' names no table`)],
+         `[retail.profile.pg.yaml] source '${CLOUDSQL_PREFIX}/tables/customers' names no table`)],
      // The entry of orders names PostgreSQL, and the entry of customers answers 403.
      (texts: string[]) => sourceDialects(texts, {
        lookupEntry: async (_p, _l, name) => name.endsWith('/customers') ? entryDenied(name) :
@@ -1000,42 +1007,44 @@ describe('profile checks', () => {
      })],
     ["refuses a profile's BigQuery table beside a Cloud SQL table it cannot read",
      model(CUSTOMERS_BQ), pgOn(`${CLOUDSQL_PREFIX}/tables/orders`, `${BQ_PREFIX}/tables/customers`),
-     ["[sales.profile.pg.yaml] profile 'pg' binds entities in more than one database " +
+     ["[retail.profile.pg.yaml] profile 'pg' binds entities in more than one database " +
       "('customers', 'orders'); a profile reads from one system a single query can reach"],
-     [expect.stringContaining(`[sales.profile.pg.yaml] source '${CLOUDSQL_PREFIX}/tables/orders' names no`)],
+     [expect.stringContaining(`[retail.profile.pg.yaml] source '${CLOUDSQL_PREFIX}/tables/orders' names no`)],
      (texts: string[]) => sourceDialects(texts, {lookupEntry: async (_p, _l, name) => entryDenied(name)})],
   ] as Array<[string, string, Array<{fileName: string; content: string}>, string[], string[], any?]>)(
       '%s', async (_, input, profileFiles, errors, warnings, ...[readDialects]) => {
         const res = await importSemanticModelYaml(
-            input, {...strict, flavor: 'google', profileFiles, readDialects});
+            input, {...(profileFiles.length ? strictProfile : strict), flavor: 'google', profileFiles, readDialects});
         expect(res.errors).toEqual(errors);
         expect(res.warnings).toEqual(warnings);
       });
 
-  // [options, the source of orders in the model file, the source of orders in
-  // profile pg, the label of the message about the table import cannot read].
-  // Profile pg is in file raw.profile.pg.yaml, or in `file`. With `vanilla`,
-  // the input is a 0.2.0.dev0 document, and import reads no profile file
-  // beside it. File raw.profile.dev.yaml breaks a profile file rule, so import
-  // looks up none of its tables, as push does. With no label, import looks up
-  // no table.
+  // [options, the source of orders in the model file, sibling profile files,
+  // the label of the message about the table import cannot read]. The model
+  // file defaults to `raw.yaml` (declaring model `retail`), and `pgFile`
+  // defaults to `raw.profile.pg.yaml`. With `vanilla`, the input is a
+  // 0.2.0.dev0 document, so import reads no profile file beside it. Under
+  // `strict` with `raw.yaml`, or with `raw.profile.dev.yaml`, a profile file
+  // rule fails, so import looks up none of its tables, as push does. With no
+  // label, import looks up no table.
+  const pgFile = (source: string, fileName = 'raw.profile.pg.yaml') =>
+      pgOn(source, `${BQ_PREFIX}/tables/customers`).map(f => ({...f, fileName}));
   test.each([
-    [{}, CUSTOMERS_BQ, `${CLOUDSQL_PREFIX}/tables/orders`, '[retail.profile.pg.yaml]'],
-    [{strict: true}, CUSTOMERS_BQ, `${CLOUDSQL_PREFIX}/tables/orders`, '[raw.profile.pg.yaml]'],
-    [{vanilla: true}, CUSTOMERS_BQ, `${CLOUDSQL_PREFIX}/tables/orders`, undefined],
-    [{file: 'raw.profile.dev.yaml'}, CUSTOMERS_BQ, `${CLOUDSQL_PREFIX}/tables/orders`, undefined],
-    [{}, `${CLOUDSQL_PREFIX}/tables/orders`, `${BQ_PREFIX}/tables/orders`, '[retail]'],
-    [{strict: true}, `${CLOUDSQL_PREFIX}/tables/orders`, `${BQ_PREFIX}/tables/orders`, '[raw]'],
-  ] as Array<[{vanilla?: boolean; file?: string}, string, string, string|undefined]>)(
+    [{}, CUSTOMERS_BQ, pgFile(`${CLOUDSQL_PREFIX}/tables/orders`), '[retail.profile.pg.yaml]'],
+    [{strict: true, fileName: 'retail.yaml'}, CUSTOMERS_BQ, pgFile(`${CLOUDSQL_PREFIX}/tables/orders`, 'retail.profile.pg.yaml'), '[retail.profile.pg.yaml]'],
+    [{strict: true}, CUSTOMERS_BQ, pgFile(`${CLOUDSQL_PREFIX}/tables/orders`), undefined],
+    [{vanilla: true}, CUSTOMERS_BQ, pgFile(`${CLOUDSQL_PREFIX}/tables/orders`), undefined],
+    [{}, CUSTOMERS_BQ, pgFile(`${CLOUDSQL_PREFIX}/tables/orders`, 'raw.profile.dev.yaml'), undefined],
+    [{}, `${CLOUDSQL_PREFIX}/tables/orders`, pgFile(`${BQ_PREFIX}/tables/orders`), '[retail]'],
+    [{strict: true}, `${CLOUDSQL_PREFIX}/tables/orders`, [], '[raw]'],
+  ] as Array<[{vanilla?: boolean; strict?: boolean; fileName?: string}, string, Array<{fileName: string; content: string}>, string|undefined]>)(
       'labels a table it cannot read by the file push would name, with %o',
-      async ({vanilla, file = 'raw.profile.pg.yaml', ...opts}, inModel, inProfile, label) => {
+      async ({vanilla, fileName = 'raw.yaml', ...opts}, inModel, profileFiles, label) => {
         const google = inModel === CUSTOMERS_BQ ? model(CUSTOMERS_BQ) : model('', inModel);
         const input = vanilla ? google.replace('0.2.0.dev0/google', '0.2.0.dev0') : google;
-        const profileFiles = pgOn(inProfile, `${BQ_PREFIX}/tables/customers`)
-            .map(f => ({...f, fileName: file}));
         const looked: string[] = [];
         const res = await importSemanticModelYaml(input, {
-          flavor: 'google', fileName: 'raw.yaml', profileFiles, ...opts,
+          flavor: 'google', fileName, profileFiles, ...opts,
           readDialects: texts => sourceDialects(texts, {lookupEntry: async (_p, _l, name) => {
             looked.push(name);
             return entryDenied(name);
@@ -1261,15 +1270,15 @@ describe('profile checks', () => {
   });
 
   test('reads the dialect of a table a profile file binds', async () => {
-    const profileFiles = [{fileName: 'sales.profile.pg.yaml', content: 'name: pg\nentities:\n' +
+    const profileFiles = [{fileName: 'retail.profile.pg.yaml', content: 'name: pg\nentities:\n' +
         `  - name: orders\n    source: ${CLOUDSQL_PREFIX}/tables/orders\n    primary_key: [order_id]\n` +
         '    fields:\n      - {name: order_id, expression: order_id}\n' +
         AMOUNT('{dialects: [{dialect: POSTGRES, expression: amount}]}').slice(4)}];
     const res = await importSemanticModelYaml(model(AMOUNT('amount')), {
-      ...strict, flavor: 'google', profileFiles, readDialects: SQLSERVER,
+      ...strictProfile, flavor: 'google', profileFiles, readDialects: SQLSERVER,
     });
     expect(res.errors).toEqual([
-      "[sales.profile.pg.yaml] profile 'pg': field 'orders.amount' has no expression for " +
+      "[retail.profile.pg.yaml] profile 'pg': field 'orders.amount' has no expression for " +
       "SQLSERVER or ANSI_SQL, and this profile's sources are SQLSERVER; give it one",
     ]);
   });
@@ -1295,16 +1304,16 @@ describe('profile checks', () => {
     const metric = '    metrics:\n      - {name: years, entity: orders, expression: ' +
         `{dialects: [{dialect: POSTGRES, expression: "COUNT(TO_CHAR(orders.amount, 'YYYY'))"}]}}\n`;
     const res = await importSemanticModelYaml(model(toChar('YYYY') + metric), {
-      ...strict, flavor: 'google', transpile: true,
+      ...strictProfile, flavor: 'google', transpile: true,
       profileFiles: pg(KEYED + toChar('YY').slice(4)),
     });
     expect(res.errors).toEqual([
-      "[sales.profile.pg.yaml] profile 'pg': field 'orders.amount' has no expression for " +
+      "[retail.profile.pg.yaml] profile 'pg': field 'orders.amount' has no expression for " +
           "BIGQUERY or ANSI_SQL, and this profile's sources are BIGQUERY; give it one",
-      "[sales.profile.pg.yaml] profile 'pg': metric 'years' has no expression for BIGQUERY " +
+      "[retail.profile.pg.yaml] profile 'pg': metric 'years' has no expression for BIGQUERY " +
           "or ANSI_SQL, and this profile's sources are BIGQUERY; give it one, or add it to " +
           "'metrics_exclude'",
-      "field 'orders.amount' in model 'retail' (sales) has no expression for BIGQUERY or " +
+      "field 'orders.amount' in model 'retail' (retail) has no expression for BIGQUERY or " +
           "ANSI_SQL, and the model file binds entity 'orders' to a BIGQUERY source; give it one.",
     ]);
   });
@@ -1314,60 +1323,60 @@ describe('profile checks', () => {
   const SPANNER_GRAPH = `${SPANNER_DB}/graphs/g`;
   const onSpanner = (more = {}) =>
       ({...orders({source: SPANNER_TABLE})[0], ...more});
-  // [path, the label of pg's errors, its input and options]
-  const DEPLOYED: Array<[string, string, (d: object|object[], p: Profile) => [string, any]]> = [
-    ['a profile file', 'sales.profile.pg.yaml', (d, p) => [googleDoc({extra:
+  // [path, the label of pg's errors, the document name, its input and options]
+  const DEPLOYED: Array<[string, string, string, (d: object|object[], p: Profile) => [string, any]]> = [
+    ['a profile file', 'retail.profile.pg.yaml', 'retail', (d, p) => [googleDoc({extra:
         `    deployments: ${JSON.stringify([d].flat())}\n` +
         "    metrics:\n      - {name: total, entity: orders, expression: 'COUNT(orders.order_id)'}\n"}),
-     {...strict, flavor: 'google', profileFiles: files([p])}]],
-    ['a GOOGLE block', 'sales.yaml', (d, p) => [ossieDoc({extra:
+     {...strictProfile, flavor: 'google', profileFiles: files([p])}]],
+    ['a GOOGLE block', 'sales.yaml', 'sales', (d, p) => [ossieDoc({extra:
         "    metrics:\n      - name: total\n        expression: {dialects: [{dialect: ANSI_SQL, expression: 'COUNT(orders.order_id)'}]}\n" +
         `        custom_extensions: [{vendor_name: GOOGLE, data: '{"entity":"orders"}'}]\n` +
         `    custom_extensions:\n      - vendor_name: GOOGLE\n        data: '${JSON.stringify({deployments: [d].flat(), profiles: [p]})}'\n`}),
      {...strict, flavor: 'ossie'}]],
   ];
-  // [problem, deployments, profile, push's error, or its errors for pg's label]
+  // [problem, deployments, profile, push's error for (doc, label)]
   const DEPLOYMENT_PROBLEMS:
-      Array<[string, object|object[], Profile, string|((label: string) => string[])]> = [
+      Array<[string, object|object[], Profile, (doc: string, label: string) => string|string[]]> = [
     ['a deployment that names an unknown profile', {name: 'g', target: BQ_GRAPH, profile: 'nope'}, PG,
-     "[sales] model 'retail': deployment 'g' names unknown binding profile 'nope'; defined profiles: pg."],
+     doc => `[${doc}] model 'retail': deployment 'g' names unknown binding profile 'nope'; defined profiles: pg.`],
     ['a Spanner graph whose profile keeps a metric', {name: 's', target: SPANNER_GRAPH, profile: 'pg'}, onSpanner(),
-     "model 'retail' (sales) deployment 's' targets Spanner, which has no measures, and profile 'pg' " +
+     doc => `model 'retail' (${doc}) deployment 's' targets Spanner, which has no measures, and profile 'pg' ` +
      `leaves metric(s) 'total' available; name them in its 'metrics_exclude', or set it to "*".`],
     ['a BigQuery graph whose profile binds a Spanner table', {name: 'g', target: BQ_GRAPH, profile: 'pg'},
      // A GOOGLE block is in a vanilla model, which calls an entity a dataset.
-     onSpanner({metrics_exclude: '*'}), label => {
+     onSpanner({metrics_exclude: '*'}), (doc, label) => {
        const word = label === 'sales.yaml' ? 'dataset' : 'entity';
-       return [`[sales] deployment 'g' targets a BigQuery graph, but profile 'pg' binds ${word} 'orders' ` +
+       return [`[${doc}] deployment 'g' targets a BigQuery graph, but profile 'pg' binds ${word} 'orders' ` +
                `to a table outside BigQuery and BigLake. Bind the ${word} to a BigQuery or BigLake table ` +
                "in profile 'pg'."];
      }],
     ["a profile with a bad source alone, before a Spanner graph on the model file's own bindings",
      [{name: 'g', target: BQ_GRAPH, profile: 'pg'}, {name: 's', target: SPANNER_GRAPH}],
      orders({source: 'orders'})[0],
-     label => [badSource(label, label === 'sales.yaml' ? 'dataset' : 'entity')]],
+     (_, label) => [badSource(label, label === 'sales.yaml' ? 'dataset' : 'entity')]],
   ];
   test.each(DEPLOYMENT_PROBLEMS.flatMap(([problem, d, p, error]) => DEPLOYED.map(
-      ([path, label, build]) => [problem, path, ...build(d, p),
-                                 [typeof error === 'function' ? error(label) : error].flat()] as const)))(
+      ([path, label, doc, build]) => [problem, path, ...build(d, p),
+                                      [error(doc, label)].flat()] as const)))(
       'reports %s, in %s', async (_, __, input, opts, errors) => {
         const res = await importSemanticModelYaml(input, opts);
         expect(res.errors).toEqual(errors);
       });
 
-  test.each(DEPLOYED)('checks the deployments of each profile apart, in %s', async (_, __, build) => {
+  test.each(DEPLOYED)('checks the deployments of each profile apart, in %s', async (_, __, doc, build) => {
     const [input, opts] = build(
         [{name: 'a', target: BQ_GRAPH}, {name: 'b', target: `${BQ_GRAPH}2`, profile: 'pg'}], PG);
     const res = await importSemanticModelYaml(
         input.replace('COUNT(orders.order_id)', 'STDDEV(orders.order_id)'), opts);
-    expect(res.errors).toEqual(['a', 'b'].map(d => `model 'retail' (sales) deployment '${d}' ` +
+    expect(res.errors).toEqual(['a', 'b'].map(d => `model 'retail' (${doc}) deployment '${d}' ` +
         "targets BigQuery, where metric 'total' cannot be a measure: it uses STDDEV, which " +
         'BigQuery does not allow in a measure (SUM, AVG, COUNT, MIN, MAX).'));
   });
 
   // A deployment to `target` under a profile file that declares no name.
   const nameless = (target: string, strict = true) => {
-    const [input, opts] = DEPLOYED[0][2](
+    const [input, opts] = DEPLOYED[0][3](
         {name: 'g', target, profile: 'pg'}, (({name: _, ...rest}) => rest)(PG));
     return [input, {...opts, strict}] as const;
   };
@@ -1381,9 +1390,9 @@ describe('profile checks', () => {
   // import also reports]
   test.each([
     ['a profile file breaks a file rule', nameless(BQ_GRAPH),
-     "Profile file 'sales.profile.pg.yaml' declares no name; add 'name: pg'."],
+     "Profile file 'retail.profile.pg.yaml' declares no name; add 'name: pg'."],
     ['a profile file breaks a file rule beside a target in no accepted form', nameless(BQ_TABLE),
-     "Profile file 'sales.profile.pg.yaml' declares no name; add 'name: pg'."],
+     "Profile file 'retail.profile.pg.yaml' declares no name; add 'name: pg'."],
     ['a third-party profile file breaks a file rule', nameless(BQ_GRAPH, false),
      "Profile file 'retail.profile.pg.yaml' declares no name; add 'name: pg'."],
     ['the loader warns about a source',
@@ -1467,13 +1476,18 @@ describe('profile checks', () => {
      pg(`${KEYED}    fields_exclude: [extra]\n`),
      doc => `Note: model 'retail' (${doc}, deployment 'g') excludes field 'orders.extra'.`],
   ];
-  test.each(PUSH_LINES.flatMap(([what, input, profileFiles, line]) => [true, false].map(
-      first => [what, first ? 'first-party' : 'third-party', first, input, profileFiles, line] as const)))(
+  test.each(PUSH_LINES.flatMap(([what, input, profileFiles, line]) => {
+    const firstPartyDoc = profileFiles.length ? 'retail' : 'sales';
+    const rows: Array<[string, string, boolean, string, string, ReturnType<typeof pg>, string]> = [
+      [what, 'first-party', true, `${firstPartyDoc}.yaml`, input, profileFiles, line(firstPartyDoc)],
+      [what, 'third-party', false, 'sales.yaml', input, profileFiles, line('retail')],
+    ];
+    return rows;
+  }))(
       "gives push's warning, or leaves out push's note, about %s in a %s import",
-      async (_, __, first, input, profileFiles, line) => {
+      async (_, __, first, fileName, input, profileFiles, text) => {
         const res = await importSemanticModelYaml(
-            input, {strict: first, fileName: 'sales.yaml', flavor: 'google', profileFiles});
-        const text = line(first ? 'sales' : 'retail');
+            input, {strict: first, fileName, flavor: 'google', profileFiles});
         // Import prints each warning once, and leaves out push's notes.
         const body = text.replace(/^(Warning|Note): /, '');
         expect(res.errors).toEqual([]);
@@ -2582,30 +2596,197 @@ semantic_model:
        expect(res.errors.some(e => e.includes(expectedMsg))).toBe(true);
      });
 
-  // [label, the profile files beside sales.yaml, push's error]
+  // [label, model filename, profile files, push's error]
   test.each([
-    ['the reserved name', [['sales.profile.default.yaml', 'name: default\n']],
-     "Profile file 'sales.profile.default.yaml' has profile name 'default', which is " +
-     "reserved for the inline bindings in 'sales.yaml'; remove it."],
-    ['names that differ only in letter case',
-     [['sales.profile.PROD.yaml', 'name: PROD\n'], ['sales.profile.prod.yaml', 'name: prod\n']],
-     "Profile files 'sales.profile.PROD.yaml' and 'sales.profile.prod.yaml' name the same " +
+    ['the reserved name', 'retail.yaml', [['retail.profile.default.yaml', 'name: default\n']],
+     "Profile file 'retail.profile.default.yaml' has profile name 'default', which is " +
+     "reserved for the inline bindings in 'retail.yaml'; remove it."],
+    ['names that differ only in letter case', 'retail.yaml',
+     [['retail.profile.PROD.yaml', 'name: PROD\n'], ['retail.profile.prod.yaml', 'name: prod\n']],
+     "Profile files 'retail.profile.PROD.yaml' and 'retail.profile.prod.yaml' name the same " +
      'profile; profile names are unique ignoring case.'],
-    ['an unknown key in a profile', [['sales.profile.prod.yaml', 'name: prod\nbogus: 1\n']],
-     "[sales.profile.prod.yaml] profile 'prod': unknown key 'bogus'; it takes 'name', " +
+    ['an unknown key in a profile', 'retail.yaml', [['retail.profile.prod.yaml', 'name: prod\nbogus: 1\n']],
+     "[retail.profile.prod.yaml] profile 'prod': unknown key 'bogus'; it takes 'name', " +
      "'entities', 'relationships', 'metrics_exclude' and 'actions'"],
-    ['a file rule after a profile that does not load',
-     [['sales.profile.a.yaml', 'name: a\nbogus: 1\n'], ['sales.profile.b.yaml', 'name: c\n']],
-     "Profile file 'sales.profile.b.yaml' declares name 'c', which does not match filename suffix 'b'."],
-    ['a name that breaks the naming rule', [['sales.profile.-us.yaml', 'name: -us\n']],
+    ['a file rule after a profile that does not load', 'retail.yaml',
+     [['retail.profile.a.yaml', 'name: a\nbogus: 1\n'], ['retail.profile.b.yaml', 'name: c\n']],
+     "Profile file 'retail.profile.b.yaml' declares name 'c', which does not match filename suffix 'b'."],
+    ['a name that breaks the naming rule', 'sales.yaml', [['sales.profile.-us.yaml', 'name: -us\n']],
      "Profile file 'sales.profile.-us.yaml' has profile name '-us'; a profile name is a letter " +
      'followed by letters, digits, underscores and hyphens.'],
-  ])('refuses %s when converting to vanilla, in push\'s words', async (_, files, error) => {
+    ['a bad profile filename after an earlier profile with a name mismatch', 'retail.yaml',
+     [['retail.profile.a.yaml', 'name: wrong\n'], ['retail.profile.z$.yaml', 'name: z$\n']],
+     "Profile file 'retail.profile.z$.yaml' has profile name 'z$'; a profile name is a letter " +
+     'followed by letters, digits, underscores and hyphens.'],
+    ['a model file whose name differs from its model name', 'sales.yaml',
+     [['sales.profile.prod.yaml', 'name: prod\n']],
+     "Profile file 'sales.profile.prod.yaml' is named after 'sales.yaml', which declares model " +
+     "'retail'; a profile file is named after its model, so name the model file and its profile " +
+     "files after 'retail'."],
+  ])('refuses %s when converting to vanilla, in push\'s words', async (_, fileName, files, error) => {
     const res = await importSemanticModelYaml(googleDoc(), {
-      flavor: 'ossie', strict: true, fileName: 'sales.yaml',
+      flavor: 'ossie', strict: true, fileName,
       profileFiles: files.map(([fileName, content]) => ({fileName, content})),
     });
     expect([res.files, res.errors]).toEqual([[], [error]]);
+  });
+
+  test('stops after profile attachment errors without reporting vanilla conversion gaps', async () => {
+    const res = await importSemanticModelYaml(
+        googleDoc({extra: '      - name: party\n        abstract: true\n'}), {
+          flavor: 'ossie', strict: true, fileName: 'sales.yaml',
+          profileFiles: [{fileName: 'sales.profile.prod.yaml', content: 'name: prod\n'}],
+        });
+    expect(res.ok).toBe(false);
+    expect(res.files).toEqual([]);
+    expect(res.errors).toEqual([
+      "Profile file 'sales.profile.prod.yaml' is named after 'sales.yaml', which declares model " +
+      "'retail'; a profile file is named after its model, so name the model file and its profile " +
+      "files after 'retail'.",
+    ]);
+  });
+
+  test('reports a bad profile filename before a YAML syntax error in an earlier sibling on same-flavor Google import', async () => {
+    const res = await importSemanticModelYaml(googleDoc(), {
+      flavor: 'google', strict: true, fileName: 'retail.yaml',
+      profileFiles: [
+        {fileName: 'retail.profile.alpha.yaml', content: 'name: [broken\n'},
+        {fileName: 'retail.profile.z$.yaml', content: 'name: z$\n'},
+      ],
+    });
+    expect(res.files).toEqual([]);
+    expect(res.errors).toEqual([
+      "Profile file 'retail.profile.z$.yaml' has profile name 'z$'; a profile name is a letter " +
+      'followed by letters, digits, underscores and hyphens.',
+    ]);
+  });
+
+  test('still reports a YAML syntax error in a validly named profile on strict same-flavor Google import', async () => {
+    const res = await importSemanticModelYaml(googleDoc(), {
+      flavor: 'google', strict: true, fileName: 'retail.yaml',
+      profileFiles: [{fileName: 'retail.profile.prod.yaml', content: 'name: [broken\n'}],
+    });
+    expect(res.ok).toBe(false);
+    expect(res.files).toEqual([]);
+    expect(res.errors).toEqual([
+      expect.stringContaining("Profile file 'retail.profile.prod.yaml' does not parse: "),
+    ]);
+  });
+
+  test('reports model-file name mismatch before a YAML syntax error in its sibling profile', async () => {
+    const res = await importSemanticModelYaml(googleDoc(), {
+      flavor: 'google', strict: true, fileName: 'sales.yaml',
+      profileFiles: [{fileName: 'sales.profile.prod.yaml', content: 'name: [broken\n'}],
+    });
+    expect(res.ok).toBe(false);
+    expect(res.files).toEqual([]);
+    expect(res.errors).toEqual([
+      "Profile file 'sales.profile.prod.yaml' is named after 'sales.yaml', which declares model " +
+      "'retail'; a profile file is named after its model, so name the model file and its profile " +
+      "files after 'retail'.",
+    ]);
+  });
+
+  test('skips transpiling rejected profile files in strict mode (0.2.0dev JSON and 0.3.0 Spanner)', async () => {
+    const jsonProfile = JSON.stringify({
+      name: 'prod',
+      entities: [{
+        name: 'orders',
+        source: `${BQ_PREFIX}/tables/orders_prod`,
+        primary_key: ['order_id'],
+        fields: [{name: 'order_id', expression: {dialects: [{dialect: 'ANSI_SQL', expression: '"Order ID"'}]}}],
+      }],
+    });
+    const res02 = await importSemanticModelYaml(googleDoc(), {
+      flavor: 'google', strict: true, transpile: true, fileName: 'sales.yaml',
+      profileFiles: [{fileName: 'sales.profile.prod.yaml', content: jsonProfile}],
+    });
+    expect(res02.ok).toBe(false);
+    expect(res02.warnings).toEqual([]);
+    expect(res02.errors).toEqual([
+      "Profile file 'sales.profile.prod.yaml' is named after 'sales.yaml', which declares model " +
+      "'retail'; a profile file is named after its model, so name the model file and its profile " +
+      "files after 'retail'.",
+    ]);
+
+    await withOssie03('1', async () => {
+      const model03 =
+          'version: "0.3.0.dev0/google"\nname: retail\nentities:\n  - name: orders\n' +
+          `    source: ${BQ_TABLE}\n    primary_key: [order_id]\n    fields:\n` +
+          '      - name: order_id\n' +
+          '        expression: {nonportable_dialects: [{dialect: BIGQUERY, expression: order_id}]}\n';
+      const spProfile =
+          'name: sp\nentities:\n  - name: orders\n' +
+          `    source: ${SPANNER_TABLE}\n    primary_key: [order_id]\n    fields:\n` +
+          '      - name: order_id\n        expression: {sql: "COALESCE(order_id, 0)"}\n';
+      let dialectLookups = 0;
+      const res03 = await importSemanticModelYaml(model03, {
+        flavor: 'google', strict: true, transpile: true, fileName: 'sales.yaml',
+        profileFiles: [{fileName: 'sales.profile.sp.yaml', content: spProfile}],
+        readDialects: async () => {
+          dialectLookups++;
+          return {dialects: new Map(), databases: new Map(), failures: new Map()};
+        },
+      });
+      expect(dialectLookups).toBe(0);
+      expect(res03.ok).toBe(false);
+      expect(res03.warnings).toEqual([]);
+      expect(res03.errors).toEqual([
+        "Profile file 'sales.profile.sp.yaml' is named after 'sales.yaml', which declares model " +
+        "'retail'; a profile file is named after its model, so name the model file and its profile " +
+        "files after 'retail'.",
+      ]);
+    });
+  });
+
+  test('does not leak rejected profile files into 0.3.0 siblingProfiles or transpileOutcome', async () => {
+    await withOssie03('1', async () => {
+      const baseModel =
+          'version: "0.3.0.dev0/google"\nname: retail\nentities:\n  - name: orders\n' +
+          `    source: ${BQ_TABLE}\n    primary_key: [order_id]\n    fields:\n` +
+          '      - name: order_id\n' +
+          '        expression: {nonportable_dialects: [{dialect: BIGQUERY, expression: order_id}]}\n' +
+          '      - name: gross\n' +
+          '        expression: {nonportable_dialects: [{dialect: BIGQUERY, expression: gross}]}\n';
+      const modelWithMetric =
+          `${baseModel}    metrics:\n      - name: total\n        expression: {sql: "SUM(source.gross)"}\n`;
+      const shadowingProfile =
+          'name: prod\nentities:\n  - name: orders\n' +
+          `    source: ${BQ_PREFIX}/tables/orders_prod\n    primary_key: [order_id]\n    fields:\n` +
+          '      - name: order_id\n' +
+          '        expression: {nonportable_dialects: [{dialect: BIGQUERY, expression: order_id}]}\n' +
+          '      - name: gross\n' +
+          '        expression: {nonportable_dialects: [{dialect: BIGQUERY, expression: gross_other}]}\n';
+      const resShadow = await importSemanticModelYaml(modelWithMetric, {
+        flavor: 'google', strict: true, fileName: 'sales.yaml',
+        profileFiles: [{fileName: 'sales.profile.prod.yaml', content: shadowingProfile}],
+      });
+      expect(resShadow.ok).toBe(false);
+      expect(resShadow.warnings).toEqual([
+        expect.stringContaining('--transpile'),
+      ]);
+
+      const transpilableProfile =
+          'name: prod\nentities:\n  - name: orders\n' +
+          `    source: ${BQ_PREFIX}/tables/orders_prod\n    primary_key: [order_id]\n    fields:\n` +
+          '      - name: order_id\n        expression: {sql: "COALESCE(order_id, 0)"}\n';
+      let outcomeCalls = 0;
+      const resClean = await importSemanticModelYaml(baseModel, {
+        flavor: 'google', strict: true, fileName: 'sales.yaml',
+        profileFiles: [{fileName: 'sales.profile.prod.yaml', content: transpilableProfile}],
+        transpileOutcome: async () => {
+          outcomeCalls++;
+          return null;
+        },
+      });
+      expect(outcomeCalls).toBe(0);
+      expect(resClean.ok).toBe(false);
+      expect(resClean.errors).toEqual([
+        "Profile file 'sales.profile.prod.yaml' is named after 'sales.yaml', which declares model " +
+        "'retail'; a profile file is named after its model, so name the model file and its profile " +
+        "files after 'retail'.",
+      ]);
+    });
   });
 
   test(

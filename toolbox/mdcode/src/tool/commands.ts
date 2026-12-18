@@ -14,7 +14,7 @@ import * as crm from '../libts/gcp/crm';
 import * as dataplex from '../libts/gcp/dataplex';
 import {SpannerClient} from '../libts/gcp/spanner';
 import {OkfLayout} from '../libts/layouts/okf';
-import {atOrBelow, checkProfileFileName, diskFiles, fileNameOf, filesAfter, formatOverviewSidecar, LayoutFiles, legacyProfileDirError, legacyProfileFiles, OverviewSidecar, parseOverviewSidecar, profileFileNamesBeside, realLocation, sameOverview, SemanticModelLayout} from '../libts/layouts/semantic-model';
+import {atOrBelow, checkProfileFileName, diskFiles, fileNameOf, filesAfter, formatOverviewSidecar, isNonModelYamlFile, LayoutFiles, legacyProfileDirError, legacyProfileDirsIn, legacyProfileFiles, orphanProfileError, orphanProfilePathsIn, OverviewSidecar, parseOverviewSidecar, profileFileNamesBeside, realLocation, sameOverview, SemanticModelLayout} from '../libts/layouts/semantic-model';
 import {SplitLayout} from '../libts/layouts/split';
 import {readWorkspaceLayout} from '../libts/manifest';
 import {fileContentToConcept} from '../libts/okf/concept';
@@ -24,7 +24,7 @@ import * as deploy from '../libts/semantic/deploy_bigquery';
 import * as kc from '../libts/semantic/deploy_knowledge_catalog';
 import * as deploySpannerLeg from '../libts/semantic/deploy_spanner';
 import {googleDeploymentTargets, graphDeploymentProfiles, parseDeploymentSelection, ResolvedDeployment, resolveModelDeployments, unnamedDeployments} from '../libts/semantic/deployment_target';
-import {importSemanticModelYaml} from '../libts/semantic/import_model';
+import {importSemanticModelYaml, MODEL_INPUT_EXTENSION} from '../libts/semantic/import_model';
 import {allMetrics, isOssie03Version, ossie03Enabled, ProfileSpec, SemanticModel} from '../libts/semantic/ir';
 import {provisionCustomTypes} from '../libts/semantic/kc_custom_types';
 import {entityWord, flavorOf, listed, LoadedModel, loadModels, loadSemanticModels, modelUniqueKeyWarnings, plural, SemanticModelError, withoutImportAdvice, writtenSource} from '../libts/semantic/loader';
@@ -444,9 +444,7 @@ function legacyProfileFormErrors(snapshot: kcmd.CatalogSnapshot): string[] {
         legacyProfileDirError(path.basename(dir).slice(0, -'.profiles'.length)));
   }
   for (const orphan of layout.orphanProfilePaths()) {
-    const file = path.basename(orphan);
-    const model = file.slice(0, file.indexOf('.profile.'));
-    errors.push(`Profile file '${file}' has no '${model}.yaml' beside it.`);
+    errors.push(orphanProfileError(orphan));
   }
   return errors;
 }
@@ -3530,6 +3528,32 @@ async function planImport(
       plan;
 }
 
+// Push's directory layout errors for a first-party import from `dir`, exempting
+// orphan profiles whose prefix matches a sibling model file (e.g. `.yml` or `.json`).
+function firstPartyLayoutErrors(dir: string, files: LayoutFiles): string[] {
+  const orphans = orphanProfilePathsIn(dir, files);
+  const siblingModelStems = orphans.length && files.exists(dir) ?
+      new Set(files.list(dir)
+                  .filter(
+                      f => !f.startsWith('.') && MODEL_INPUT_EXTENSION.test(f) &&
+                          !isNonModelYamlFile(f, {ignoreCaseAndAltExt: true}) &&
+                          files.stat(path.join(dir, f), false)?.isFile())
+                  .map(f => f.replace(MODEL_INPUT_EXTENSION, ''))) :
+      new Set<string>();
+  return [
+    ...legacyProfileDirsIn(dir, files).map(
+        d => legacyProfileDirError(
+            path.basename(d).slice(0, -'.profiles'.length))),
+    ...orphans
+        .filter(p => {
+          const name = path.basename(p);
+          return !siblingModelStems.has(
+              name.slice(0, name.indexOf('.profile.')));
+        })
+        .map(orphanProfileError),
+  ];
+}
+
 // One run of planImport's import. `io.overwrites` is told whether the import
 // writes its files with the model file over its input, and gives the answer
 // its messages assume.
@@ -3556,16 +3580,12 @@ async function planOneImport(
   const files = io.files ?? diskFiles;
   if (!io.source && !files.exists(file)) return fail(`file not found: ${file}`);
 
-  // A Google-flavor model's profiles are its own files beside it, found by
-  // the input file's name without `.yaml` or `.yml`, not by the model name
-  // inside it. The engine gets every `<name>.profile.*.yaml` there, in the
-  // order push checks them, so it reports a file name push refuses.
   const dir = path.dirname(file);
-  const stem = path.basename(file).replace(YAML_FILE, '');
-  // Push refuses the older `<model>.profiles/` directory, which import does
-  // not read.
-  if (legacyProfileFiles(dir, stem, files).length) {
-    if (input === 'first-party') return fail(legacyProfileDirError(stem));
+  const stem = path.basename(file).replace(MODEL_INPUT_EXTENSION, '');
+  if (input === 'first-party') {
+    const layoutErrors = firstPartyLayoutErrors(dir, files);
+    if (layoutErrors.length) return fail(...layoutErrors);
+  } else if (legacyProfileFiles(dir, stem, files).length) {
     warnings.push(legacyProfileDirError(stem));
   }
   const profileFiles = io.source?.profileFiles ??
