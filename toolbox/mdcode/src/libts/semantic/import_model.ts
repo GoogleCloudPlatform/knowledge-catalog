@@ -8,7 +8,7 @@ import {checkProfileFileName, ProfileFileError, profileModelMismatchError, profi
 import {checkCatalogAspects} from './deploy_knowledge_catalog';
 import {deploymentTargetError, targetProblem} from './deployment_target';
 import {ALLOWED_DIALECTS, ALLOWED_DIALECTS_0_3, isFieldBound, isOssie03Version, normalizeDataType, OSSIE_0_3_VERSION, ossie03Enabled, OSSIE_SQL, ProfileSpec, SemanticModel, SqlDialect} from './ir';
-import {article, bareNameParts, bareNameSegments, blockDataError, ConstructPlacement, dialectLookupKey, dottedPartProblem, entitiesWord, entityWord, extensionsKey, fillForm, FLAVOR_PLACEMENT, flavorOf, FormatVersion, fromDocument, GOOGLE_VENDOR, googleVersionOf, hasGoogleBlock, hasUnquotedWhitespace, isAcceptedSource, isGoogleCloudForm, isGoogleVendor, isImportVersion, isRecord, joinKeyLoadWarnings, keepsBlockProfiles, listed, loadModels, metricTableEntities, modelAiContexts, NO_SPACE, noSqlReason, oldSourceForm, parseSource, rootModelVersion, SemanticModelError, TABLE_FORMS, THIRD_PARTY_SOURCE, writtenVersion} from './loader';
+import {article, bareNameParts, bareNameSegments, blockDataError, ConstructPlacement, dialectLookupKey, dottedPartProblem, entitiesWord, entityWord, extensionsKey, fillForm, FLAVOR_PLACEMENT, flavorOf, FormatVersion, fromDocument, GOOGLE_VENDOR, googleVersionOf, hasGoogleBlock, hasUnquotedWhitespace, isAcceptedSource, isGoogleCloudForm, isGoogleVendor, isImportVersion, isRecord, joinKeyLoadWarnings, keepsBlockProfiles, listed, loadModels, metricTableEntities, modelAiContexts, NO_SPACE, noSqlReason, oldSourceForm, parseSource, rootModelVersion, SemanticModelError, SOURCE_NAMES, TABLE_FORMS, tableSourceProblem, THIRD_PARTY_SOURCE, writtenVersion} from './loader';
 import {isRegularOssieIdentifier, lowerAscii, MAX_ENTRY_DESCRIPTION, NameKind, NameLookup, nameProblem, unquoteOssieIdentifier, upperAscii} from './names';
 import {SerializedFile} from './osi_converter';
 import {sentence} from './parameters';
@@ -261,8 +261,10 @@ function prefixKinds(prefix?: ParsedSourcePrefix):
 // `prefix`, if any. It gives the name to write when the loader names one,
 // or another --source-prefix run when a prefix of that kind, or of any kind
 // when none ran, completes the name, or else why the table cannot be named.
+// `oneName` is as for completes.
 function sourceWarning(
-    ctx: string, source: string, prefix?: ParsedSourcePrefix): string {
+    ctx: string, source: string, prefix?: ParsedSourcePrefix,
+    oneName = false): string {
   const problem = oldSourceForm(source);
   if (problem !== undefined) {
     return `${ctx}: source '${source}' is ${problem}. 'kcmd push' rejects ` +
@@ -270,7 +272,7 @@ function sourceWarning(
   }
   const kinds = prefixKinds(prefix);
   const bare = !/[/:]/.test(source);
-  const rerun = bare && completes(source, kinds);
+  const rerun = bare && completes(source, kinds, oneName);
   const quoted = kinds.some(k => {
     const parts = prefixSegments(source, k.form);
     return !parts.length || parts.some(p => /[`"]/.test(p));
@@ -1704,6 +1706,78 @@ function sourceParts(source: string, prefix?: ParsedSourcePrefix):
 }
 
 /**
+ * Reads `source`, a dataset's source written as a mapping, as an Apache Ossie
+ * table source (Ossie #704): `kind: table` and an `identifier` that lists one
+ * or more non-empty strings, outermost first, and no other key. Gives the
+ * identifier's parts, or why import refuses the mapping, in the words that
+ * follow "'source' ".
+ */
+function readTableSource(source: Record<string, unknown>):
+    {parts: string[]}|{problem: string} {
+  if (source.kind !== 'table') return {problem: tableSourceProblem(source)};
+  const others = Object.keys(source).filter(
+      k => k !== 'kind' && k !== 'identifier');
+  if (others.length) {
+    const one = others.length === 1;
+    const keys = listed(others.map(k => `'${k}'`));
+    return {
+      problem: `is a table source with unknown ${one ? 'key' : 'keys'} ${
+          keys}; a table source takes only 'kind' and 'identifier', so ` +
+          `remove ${one ? 'it' : 'them'}, or write ${SOURCE_NAMES}`,
+    };
+  }
+  const id = source.identifier;
+  const bad = Array.isArray(id) ?
+      id.findIndex(p => typeof p !== 'string' || !p) :
+      -1;
+  const why = id === undefined || id === null ? 'is missing' :
+      !Array.isArray(id) ? 'is not a list' :
+      !id.length         ? 'is an empty list' :
+      bad >= 0 ? `entry ${bad + 1} is ${
+                     typeof id[bad] === 'string' ? 'empty' : 'not a string'}` :
+                 undefined;
+  if (why) {
+    return {
+      problem: `is a table source whose 'identifier' ${why}; list the ` +
+          `table's name parts in 'identifier', outermost first, as strings, ` +
+          `or write ${SOURCE_NAMES}`,
+    };
+  }
+  return {parts: id as string[]};
+}
+
+/** A table source's identifier `parts`, as messages show it. */
+function identifierText(parts: string[]): string {
+  return `[${parts.map(p => `'${p.replaceAll("'", "''")}'`).join(', ')}]`;
+}
+
+/**
+ * The bare table name a table source's identifier `parts` form, as import
+ * writes it. Each part is one name as stored, so each is written in double
+ * quotes, as a bare name writes a name kept as written: a dot in it is part of
+ * the name, and its letter case is kept.
+ */
+function tableSourceName(parts: string[]): string {
+  return parts.map(p => `"${p.replaceAll('"', '""')}"`).join('.');
+}
+
+/**
+ * True when import may complete the bare name the table source of `ds` forms
+ * in a third-party import of a 0.3.0 `doc`: when that name is one the
+ * bare-name path completes from an entry group (see sourceParts).
+ */
+function mayCompleteIdentifier(
+    ds: Record<string, any>, doc: ImportDocument): boolean {
+  if (!isRecord(ds.source) || !isOssie03Version(doc.inputVersion) ||
+      doc.strict) {
+    return false;
+  }
+  const read = readTableSource(ds.source);
+  return 'parts' in read &&
+      sourceParts(tableSourceName(read.parts)) !== undefined;
+}
+
+/**
  * True when a prefix that starts with `base` names a database that reads
  * unquoted names in lower case.
  */
@@ -1750,6 +1824,18 @@ function foldedPart(source: string, prefix: ParsedSourcePrefix):
 function qualifyTableSource(
     source: string, prefix: ParsedSourcePrefix, ignoreCase = false): string|
     undefined {
+  return prefixCompletion(source, prefix, ignoreCase)?.qualified;
+}
+
+/**
+ * How `prefix` completes the bare name `source`, as qualifyTableSource reads
+ * it: the GCP resource name it writes, and the parts of `source`, as the
+ * prefix's database reads them, that it writes into the table's name.
+ * Undefined when `source` cannot be qualified.
+ */
+function prefixCompletion(
+    source: string, prefix: ParsedSourcePrefix, ignoreCase = false):
+    {qualified: string; names: string[]}|undefined {
   const segs = sourceParts(source, prefix);
   if (!segs) return undefined;
   const read = (s: {text: string; quoted: boolean}) => readPart(prefix.base, s);
@@ -1774,7 +1860,7 @@ function qualifyTableSource(
         `${prefix.base}/${prefix.child}/${rest[0]}/tables/${table}` :
         `${prefix.base}/tables/${table}`;
     if (oldSourceForm(qualified) === undefined && isAcceptedSource(qualified)) {
-      return qualified;
+      return {qualified, names};
     }
   }
   return undefined;
@@ -1812,21 +1898,47 @@ function prefixFor(
 }
 
 // True when a --source-prefix of one of `kinds` completes `source`. Each
-// prefix tried is built from the parts as that kind reads them.
+// prefix tried is built from the parts as that kind reads them. With
+// `oneName`, as in a 0.3.0 file, a quoted name with a dot is one name, so a
+// Spanner prefix that would write it into the table's name does not complete
+// it (see spannerDottedPart).
 function completes(
-    source: string, kinds: typeof SOURCE_PREFIX_PATTERNS): boolean {
+    source: string, kinds: typeof SOURCE_PREFIX_PATTERNS,
+    oneName = false): boolean {
   return kinds.some(kind => {
     const parts =
         prefixParts(source, kind.form).map(p => readPart(kind.form, p));
     const prefix = prefixFor(kind, parts);
     return prefix !== undefined &&
-        qualifyTableSource(source, prefix) !== undefined;
+        qualifyTableSource(source, prefix) !== undefined &&
+        !(oneName && spannerDottedPart(source, prefix) !== undefined);
   });
+}
+
+// The first part of the bare name `source` that the Spanner `prefix` writes
+// into the table's name and that holds a dot, or undefined (see
+// prefixCompletion). Such a part was quoted, so it is one name, which no
+// Spanner table or schema name can be, though the prefix would write it as
+// '<schema>.<table>'. A part the prefix's containers match is not written
+// there, so a dot in it belongs to that container's name. The parts are read
+// as qualifyTableSource reads them, then with the containers matched in any
+// letter case, so a name the letter-case message would send back here is
+// refused for its dot first.
+function spannerDottedPart(
+    source: string, prefix: ParsedSourcePrefix): string|undefined {
+  if (!prefix.base.startsWith('spanner.googleapis.com/')) return undefined;
+  for (const ignoreCase of [false, true]) {
+    const part = prefixCompletion(source, prefix, ignoreCase)
+                     ?.names.find(p => p.includes('.'));
+    if (part !== undefined) return part;
+  }
+  return undefined;
 }
 
 /**
  * Phase 2b (Catalog read): When `doc.entryGroup` is set and a dataset's
- * source is a bare table name, lists the entry group's entries once into
+ * source is a bare table name, or a table source whose parts form one (see
+ * mayCompleteIdentifier), lists the entry group's entries once into
  * `doc.entryTables`, keeping those whose fullyQualifiedName names a table or
  * view. Returns the error when the list fails.
  */
@@ -1834,7 +1946,8 @@ async function listEntryTables(doc: ImportDocument): Promise<string|undefined> {
   const group = doc.entryGroup;
   if (!group ||
       !doc.datasets.some(
-          ds => typeof ds.source === 'string' && sourceParts(ds.source))) {
+          ds => typeof ds.source === 'string' ? sourceParts(ds.source) :
+                                                mayCompleteIdentifier(ds, doc))) {
     return undefined;
   }
   const tables: TableEntry[] = [];
@@ -1867,7 +1980,8 @@ async function listEntryTables(doc: ImportDocument): Promise<string|undefined> {
  */
 function completeFromEntryGroup(
     ds: Record<string, any>, source: string,
-    parts: Array<{text: string; quoted: boolean}>, doc: ImportDocument): void {
+    parts: Array<{text: string; quoted: boolean}>, doc: ImportDocument,
+    identifier?: string): void {
   const dsLabel = `${entityWord(messageFlavor(doc))} '${ds.name}'`;
   const group = doc.entryGroup!.base;
   // Compared from the end, so a name with more parts than an entry's matches
@@ -1881,8 +1995,9 @@ function completeFromEntryGroup(
     // warning in strict mode too.
     const [m] = matches;
     doc.warnings.push(
-        `${dsLabel}: rewrote bare source '${source}' to '${m.name}', the ` +
-        `entry whose fullyQualifiedName is '${m.fullyQualifiedName}'.`);
+        `${dsLabel}: rewrote ${identifier ?? `bare source '${source}'`} to '${
+            m.name}', the entry whose fullyQualifiedName is '${
+            m.fullyQualifiedName}'.`);
     ds.source = m.name;
     doc.modified = true;
     return;
@@ -2293,6 +2408,27 @@ function repairDataset(ds: Record<string, any>, doc: ImportDocument): void {
   // 'expression'.
   const abstract =
       flavorOf(doc.inputVersion) === 'google' && ds.abstract === true;
+  // A third-party 0.3.0 file may name its table with a table source, `{kind:
+  // table, identifier: [...]}` (Ossie #704). Import writes the bare table name
+  // its parts form in its place and completes that name as below (see
+  // tableSourceName). A first-party file takes a source only as a string, so
+  // its load refuses the mapping (see tableSourceProblem).
+  let table: {parts: string[]; identifier: string}|undefined;
+  if (isRecord(ds.source) && isOssie03Version(doc.inputVersion) &&
+      !doc.strict) {
+    const read = readTableSource(ds.source);
+    if ('problem' in read) {
+      doc.errors.push(`${dsLabel}: 'source' ${read.problem}`);
+    } else {
+      table = {
+        parts: read.parts,
+        identifier: `table source identifier ${identifierText(read.parts)}`,
+      };
+      ds.source = tableSourceName(read.parts);
+      doc.modified = true;
+    }
+  }
+  const reported = doc.warnings.length;
   if (typeof ds.source === 'string') {
     const trimmed = ds.source.trim();
     // Push rejects whitespace around a source. A query is reported below.
@@ -2307,6 +2443,13 @@ function repairDataset(ds: Record<string, any>, doc: ImportDocument): void {
         qualifyTableSource(trimmed, doc.sourcePrefix) :
         undefined;
     const parts = doc.entryTables ? sourceParts(trimmed) : undefined;
+    // A 0.3.0 file reads a quoted name with a dot as one name, as it reads a
+    // part of a table source (Ossie #704). No Spanner table or schema name
+    // holds a dot, so under a Spanner prefix such a name in the table's place
+    // names no table, though the prefix would write it as '<schema>.<table>'.
+    const spannerDot = isOssie03Version(doc.inputVersion) && doc.sourcePrefix ?
+        spannerDottedPart(trimmed, doc.sourcePrefix) :
+        undefined;
     if (hasUnquotedWhitespace(trimmed)) {
       if (flavorOf(doc.targetVersion) === 'ossie') {
         // A strict import with '--flavor google' rejects the source too.
@@ -2328,15 +2471,22 @@ function repairDataset(ds: Record<string, any>, doc: ImportDocument): void {
         delete ds.source;
         doc.modified = true;
       }
+    } else if (spannerDot !== undefined) {
+      doc.warnOrError(
+          `${dsLabel}: source '${trimmed}' is not a valid GCP resource name; ` +
+          `the quoted name '${spannerDot}' is one name, and a Spanner table ` +
+          `or schema name cannot hold a dot, so import cannot complete it in ` +
+          `a Spanner database. 'kcmd push' rejects the file until it is ` +
+          `repointed. ${THIRD_PARTY_SOURCE}`);
     } else if (qualified !== undefined) {
       // The author asked for this rewrite with --source-prefix, so it is a
       // warning in strict mode too.
-      doc.warnings.push(
-          `${dsLabel}: rewrote bare source '${trimmed}' to '${qualified}'.`);
+      doc.warnings.push(`${dsLabel}: rewrote ${
+          table?.identifier ?? `bare source '${trimmed}'`} to '${qualified}'.`);
       ds.source = qualified;
       doc.modified = true;
     } else if (parts) {
-      completeFromEntryGroup(ds, trimmed, parts, doc);
+      completeFromEntryGroup(ds, trimmed, parts, doc, table?.identifier);
     } else if (sourceError(trimmed, dsLabel) !== undefined) {
       // Why a prefix that nearly fits the name cannot complete it.
       const p = doc.sourcePrefix;
@@ -2365,8 +2515,17 @@ function repairDataset(ds: Record<string, any>, doc: ImportDocument): void {
       }
       doc.warnOrError(
           why ? `${dsLabel}: source '${trimmed}' ${why}` :
-                sourceWarning(dsLabel, trimmed, doc.sourcePrefix));
+                sourceWarning(
+                    dsLabel, trimmed, doc.sourcePrefix,
+                    isOssie03Version(doc.inputVersion)));
     }
+  }
+  // A table source import wrote as a bare name and did not complete is
+  // reported before what is said about that name.
+  if (table && ds.source === tableSourceName(table.parts)) {
+    doc.warnings.splice(
+        reported, 0,
+        `${dsLabel}: wrote ${table.identifier} as bare source '${ds.source}'.`);
   }
 
   // 2. Cap the dataset's `description` at 2,000 characters and repair each of
