@@ -116,7 +116,8 @@ export interface AvailabilityReport {
  * than `AGG`). An omitted `dialect` is the dialect the model's sources imply.
  * When `dialect` is undefined, as when the sources are in systems of different
  * dialects or one names no system, every text counts. When it is null, as when
- * no lookup read the dialect, no text counts.
+ * no lookup read the dialect, no text counts (apart from 0.3.0 `AGG`
+ * dependencies on `sql`).
  * The input is never mutated. The report names each dropped block and the
  * unbound field (and AGG target, when cascaded) that stops it, so a caller can
  * state the withheld coverage. A model with nothing unbound resolves unchanged.
@@ -2886,8 +2887,11 @@ export function validateProfileCompleteness(
           continue;
         }
         // On BigQuery, validateDeployments refuses AGG(source.<measure>)
-        // outright, so completeness does not advise adding a BIGQUERY text.
-        if (skipBigQueryAggWarning(m, owner !== undefined, [dialect])) {
+        // outright, and model-level metrics calling AGG(E.m) on one cannot
+        // deploy either, so completeness does not advise adding a BIGQUERY text.
+        if (skipBigQueryAggWarning(
+                m, owner ? 'entityMetric' : 'modelMetric', [dialect],
+                baseModel.entities)) {
           continue;
         }
         // A Spanner deployment refuses any metric the profile leaves in,
@@ -3004,7 +3008,7 @@ export function validateProfileCompleteness(
               qName,
               reached.length === 1 ?
                   `which reaches excluded field '${reached[0]}'` :
-                  `which reaches unavailable fields ${
+                  `which reaches excluded fields ${
                       reached.map(r => `'${r}'`).join(', ')}`);
         }
       }

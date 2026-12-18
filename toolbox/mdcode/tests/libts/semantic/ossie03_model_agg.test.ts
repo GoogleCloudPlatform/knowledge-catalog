@@ -3,8 +3,8 @@
 
 import {beforeAll, describe, expect, test} from 'bun:test';
 
-import {expressionProblems} from '../../../src/libts/semantic/expression_checks';
-import {inferMetricEntities, loadModels} from '../../../src/libts/semantic/loader';
+import {expressionProblems, placementProblems} from '../../../src/libts/semantic/expression_checks';
+import {inferMetricEntities, loadModels, skipBigQueryAggWarning} from '../../../src/libts/semantic/loader';
 import {applyProfile, loadProfileFile, pruneUnavailable, validateProfileCompleteness} from '../../../src/libts/semantic/resolve_profiles';
 import {entitiesReached, measureEntities} from '../../../src/libts/semantic/sql_expr_utils';
 import {entityMetricsIndex, loadSqlEngine, ossieAggCalls, ossieAggMetricRef, ossieAggMetricRefs, ossieColumns, ossieMetricSql} from '../../../src/libts/semantic/sql_parser';
@@ -552,7 +552,7 @@ describe('profile cascading for AGG(E.m) and KCMD_OSSIE_0_3=0 parity', () => {
       "profile 'p': metric 'orders.total' reaches 'orders.amount', which this profile excludes; add 'orders.total' to 'metrics_exclude'",
       "profile 'p': metric 'avg_order' reaches 'orders.amount', which this profile excludes; 'orders.total' via AGG, which reaches excluded field 'orders.amount'; add 'avg_order' to 'metrics_exclude'",
       "profile 'p': metric 'sql_agg' reaches 'orders.total' via AGG, which reaches excluded field 'orders.amount'; add 'sql_agg' to 'metrics_exclude'",
-      "profile 'p': metric 'sql_both' reaches 'orders.both' via AGG, which reaches unavailable fields 'orders.amount', 'orders.tax'; add 'sql_both' to 'metrics_exclude'",
+      "profile 'p': metric 'sql_both' reaches 'orders.both' via AGG, which reaches excluded fields 'orders.amount', 'orders.tax'; add 'sql_both' to 'metrics_exclude'",
       "profile 'p': metric 'sql_base' reaches 'orders.by_base' via AGG, which reaches excluded field 'orders.base_amt'; add 'sql_base' to 'metrics_exclude'",
     ]) {
       expect(fieldErrs, want).toContain(want);
@@ -568,6 +568,39 @@ describe('profile cascading for AGG(E.m) and KCMD_OSSIE_0_3=0 parity', () => {
     const prunedStar = pruneUnavailable(applyProfile(m, pStar), 'p');
     expect([prunedStar.model.metrics, prunedStar.model.entities.flatMap(e => e.metrics ?? [])]).toEqual([[], []]);
     expect(prunedStar.report.droppedMetrics.every(d => d.reason === 'excluded')).toBe(true);
+  });
+
+  test('skips BigQuery missing-text advice for model metrics calling AGG on an AGG(source.<measure>) metric', () => {
+    const raw = doc({
+      entities: [ent('orders', {
+        fields: [fld('id', 'o_id', bq('o_id'))],
+        metrics: [met('src_rev', 'AGG(source.total_rev)')],
+      })],
+      metrics: [
+        met('m', 'AGG(orders.src_rev)'),
+        met('m_quoted', 'AGG("ORDERS"."SRC_REV")'),
+      ],
+    });
+    const loaded = loadModels(JSON.stringify(raw));
+    expect(loaded.warnings).toEqual([]);
+    const model = loaded.models[0];
+    expect(placementProblems(model, 'commerce.yaml', new Set())).toEqual([]);
+    // Fields never skip missing-dialect warnings, and non-BigQuery dialects still warn.
+    expect(skipBigQueryAggWarning({sql: 'AGG(orders.src_rev)'}, 'field', ['BIGQUERY'], model.entities)).toBe(false);
+    expect(skipBigQueryAggWarning({sql: 'AGG(orders.src_rev)'}, 'modelMetric', ['SPANNER'], model.entities)).toBe(false);
+    expect(skipBigQueryAggWarning({sql: 'AGG(orders.src_rev)'}, 'modelMetric', ['BIGQUERY'], model.entities)).toBe(true);
+    const p = loadProfileFile(
+        `name: p\nentities:\n  - name: orders\n    source: ${BQ_TABLE('orders')}\n    fields:\n` +
+        `      - name: id\n        expression: {nonportable_dialects: [{dialect: BIGQUERY, expression: o_id}]}\n`, 'p');
+    expect(validateProfileCompleteness(model, p, [], {
+      document: 'commerce.yaml', refusesMissingText: true, defaultRefusesMissingText: true,
+    })).toEqual([]);
+    const alloyP = loadProfileFile(
+        `name: a\nentities:\n  - name: orders\n    source: ${ALLOY_TABLE('orders')}\n    fields:\n` +
+        `      - name: id\n        expression: {nonportable_dialects: [{dialect: ALLOYDB, expression: o_id}]}\n`, 'a');
+    expect(validateProfileCompleteness(model, alloyP, [], {
+      document: 'commerce.yaml', refusesMissingText: true, defaultRefusesMissingText: true,
+    }).join('\n')).toContain("metric 'm' has no expression for ALLOYDB or ANSI_SQL");
   });
 
   test('KCMD_OSSIE_0_3=0 parity leaves 0.2.0dev models unchanged', () => {

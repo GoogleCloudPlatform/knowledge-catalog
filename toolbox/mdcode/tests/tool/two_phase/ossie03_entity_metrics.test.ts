@@ -559,6 +559,57 @@ describe('0.3.0 entity-scoped metrics CLI wiring', () => {
       expect(badAggPush.errors.join('\n'), label).not.toContain("metric 'bad' reaches 'orders.amount'");
     }
 
+    // Model-level AGG over entity-scoped AGG(source.<measure>) skips misleading
+    // BigQuery missing-text advice across catalog push, profiles, default
+    // deployment, and deployed profile exclusion.
+    const measureAggDoc = (deploy?: Record<string, unknown>) => YAML.stringify({
+      version: GOOGLE, name: 'commerce',
+      ...(deploy ? {deployments: [deploy]} : {}),
+      entities: [{
+        name: 'orders', source: bqTable('orders'), primary_key: ['id'],
+        fields: [{name: 'id', expression: {sql: 'o_id', ...BQ('o_id')}}],
+        metrics: [{name: 'src_rev', expression: {sql: 'AGG(source.total_rev)'}}],
+      }],
+      metrics: [{name: 'm', expression: {sql: 'AGG(orders.src_rev)'}}],
+    });
+    const measureProf = (metricsExclude?: string[]) => YAML.stringify({
+      name: 'p',
+      ...(metricsExclude ? {metrics_exclude: metricsExclude} : {}),
+      entities: [{
+        name: 'orders', source: bqTable('orders'), primary_key: ['id'],
+        fields: [{name: 'id', expression: {sql: 'o_id', ...BQ('o_id')}}],
+      }],
+    });
+    expect(await validatePush({'commerce.yaml': measureAggDoc()})).toMatchObject({code: 0, warnings: []});
+    const measProf = await runProfiles({'commerce.yaml': measureAggDoc(), 'commerce.profile.p.yaml': measureProf()});
+    expect([measProf.code, measProf.warns, measProf.errs]).toEqual([0, [], []]);
+    const measDefault = await validatePush({'commerce.yaml': measureAggDoc({name: 'bq', target: bqGraph('g')})});
+    expect(measDefault.code).toBe(1);
+    expect(measDefault.errors.join('\n')).toContain("metric 'orders.src_rev' calls AGG(source.total_rev)");
+    expect(measDefault.errors.join('\n')).not.toMatch(/metric 'm'/);
+    const measDep = await validatePush({
+      'commerce.yaml': measureAggDoc({name: 'bq', target: bqGraph('g'), profile: 'p'}),
+      'commerce.profile.p.yaml': measureProf(),
+    });
+    expect(measDep.code).toBe(1);
+    expect(measDep.errors.join('\n')).toContain("metric 'orders.src_rev' calls AGG(source.total_rev)");
+    expect(measDep.errors.join('\n')).not.toMatch(/metric 'm'/);
+    const measOneExcl = await validatePush({
+      'commerce.yaml': measureAggDoc({name: 'bq', target: bqGraph('g'), profile: 'p'}),
+      'commerce.profile.p.yaml': measureProf(['orders.src_rev']),
+    });
+    expect(measOneExcl.code).toBe(1);
+    expect(measOneExcl.errors.join('\n')).toContain("metric 'm' reaches 'orders.src_rev' via AGG, which this profile excludes; add 'm' to 'metrics_exclude'");
+    expect(measOneExcl.errors.join('\n')).not.toContain('give it one');
+    expect(await validatePush({
+      'commerce.yaml': measureAggDoc({name: 'bq', target: bqGraph('g'), profile: 'p'}),
+      'commerce.profile.p.yaml': measureProf(['orders.src_rev', 'm']),
+    })).toMatchObject({
+      code: 0,
+      errors: [],
+      warnings: ["Note: model 'commerce' (commerce, deployment 'bq') leaves metrics 'orders.src_rev' and 'm' unavailable."],
+    });
+
     // Vanilla 0.3.0.dev0 GOOGLE-block profiles cascade AGG dependencies identically.
     const vanillaProfileDoc = (metricsExclude?: string[]|'*') => YAML.stringify({
       version: '0.3.0.dev0', name: 'commerce',
