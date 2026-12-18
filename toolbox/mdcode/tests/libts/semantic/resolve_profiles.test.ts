@@ -498,20 +498,39 @@ describe('pruneUnavailable drops what a binding cannot answer', () => {
         [{name: 'holidays', reason: 'field Date.is_holiday is unbound', field: 'Date.is_holiday'}]);
   });
 
-  test('a metric is dropped when its readable text joins unconnected entities', () => {
+  test('cross-entity metrics without a direct relationship survive pruning (including multi-hop)', () => {
     const m = irModel();
     m.relationships = [];
     m.metrics = [{
       name: 'mixed', entity: 'Order',
       dialects: [
         {dialect: 'BIGQUERY', expression: 'COUNT(Order.key) + COUNT(Customer.key)'},
-        {dialect: 'SNOWFLAKE', expression: 'COUNT(Order.key'},
       ],
     }];
     const {model, report} = pruneUnavailable(m, 'operational');
-    expect(metricNames(model)).toEqual([]);
-    expect(report.droppedMetrics[0].reason)
-        .toBe('no available relationship connects Order, Customer');
+    expect(metricNames(model)).toEqual(['mixed']);
+    expect(report.droppedMetrics).toEqual([]);
+    expect(report.warnings).toEqual([]);
+
+    // Multi-hop: Customer <-> Order <-> Product with no direct Customer <-> Product relationship.
+    const multiHop = irModel();
+    multiHop.entities.push({
+      name: 'Product',
+      dataSource: 'bigquery.googleapis.com/projects/p/datasets/d/tables/products',
+      keys: ['key'],
+      fields: [{name: 'key', expression: 'product_id', dialects: [{dialect: 'BIGQUERY', expression: 'product_id'}]}],
+    });
+    multiHop.relationships = [
+      {name: 'order_customer', source: {entity: 'Order', columns: ['cust_id']}, destination: {entity: 'Customer', columns: ['key']}},
+      {name: 'order_product', source: {entity: 'Order', columns: ['prod_id']}, destination: {entity: 'Product', columns: ['key']}},
+    ];
+    multiHop.metrics = [{
+      name: 'products_per_customer',
+      dialects: [{dialect: 'BIGQUERY', expression: 'COUNT(Product.key) / COUNT(Customer.key)'}],
+    }];
+    const res = pruneUnavailable(multiHop, 'operational');
+    expect(metricNames(res.model)).toEqual(['products_per_customer']);
+    expect(res.report.droppedMetrics).toEqual([]);
   });
 
   test('an excluded field is not read for propagation', () => {

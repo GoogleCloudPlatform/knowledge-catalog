@@ -34,7 +34,7 @@ import {Action, allMetrics, checkedJoinSides, coversKey, Entity, expressionDiale
 import {article, cloudSqlTableOf, COMMA_ADVICE, databaseOf, DEFAULT_DIALECT, DIALECT_OF_ENTRY_TYPE, DIALECT_OF_FQN_PREFIX, dialectLookupKey, entitiesWord, entityAndMetricWarnings, entityWord, expressionDocOf, ExpressionForm, expressionFormFor, flavorOf, FormatVersion, googleBlockProfiles, inferMetricEntities, inheritedNoSqlProblems, joinKeyLoadWarnings, joinLengthMessage, listed, LoadOptions, loadSemanticModels, ModelDocument, modelDocumentError, modelFileKeysAt, noSqlReason, parseExecutor, parseFieldBinding, parseFieldExpression, parseSource, plural, readFieldExpression, rejectInvalidGoogleKeyEntries, SemanticModelError, skipBigQueryAggWarning, spannerDatabaseOf, thirdPartyEntryOf, validate03KeyEntries, verifiedSourceDialects, writtenSource} from './loader';
 import {DeclaredNames, declaredName, fieldCaseErrors, isRegularOssieIdentifier, lowerAscii, qualifierCaseError, QuotedMatch, unquoteOssieIdentifier, upperQuotedSpellings} from './names';
 import {ancestorsOf, declaredConceptFields, declaredFieldNames, EntityFieldNames, InheritanceError, resolveInheritance} from './resolve_inheritance';
-import {columnReferences, columnsForSource, columnsWithoutDialect, entitiesReached, entryQuotedMatch, fieldsReadOn, holdsSubquery, isColumnName, selfReferenceMessage} from './sql_expr_utils';
+import {columnReferences, columnsForSource, columnsWithoutDialect, entryQuotedMatch, fieldsReadOn, holdsSubquery, isColumnName, selfReferenceMessage} from './sql_expr_utils';
 import {entityMetricsIndex, ossieAggMetricRefs, ossieColumns, ossieMetricSql, SqlColumn} from './sql_parser';
 import {bigQueryTranslation, spannerTranslation} from './transpile';
 import {documentValue, yamlErrorMessage} from './yaml_options';
@@ -215,12 +215,6 @@ export function pruneUnavailable(
         `not checked`);
   }
 
-  // In 0.2.0dev, keys and join columns are physical column names, not fields,
-  // so whether a field is bound says nothing about them and excluding a field
-  // that happens to share a key column's name drops only the field. In 0.3.0,
-  // validateProfileCompleteness forbids excluding effective key or join fields.
-  const allEntityNames = (clone.entities ?? []).map(e => e.name);
-
   // Take unbound and excluded fields off the entities that declare them. (A
   // bound field whose value is null still emits a column -- unbound is not
   // null.) A declaration that a descendant inherits stays, so the descendant
@@ -255,15 +249,10 @@ export function pruneUnavailable(
     }
   }
 
-  // In 0.2.0dev, a relationship's join columns are its own binding, so pruning
-  // fields never removes one; in 0.3.0, completeness keeps every effective join
-  // field bound.
-  const keptRels: Relationship[] = clone.relationships ?? [];
-
-  // A metric is available only when the profile does not exclude it, every
-  // field it reads is available, every entity-scoped metric its 0.3.0 `sql`
-  // calls via AGG is available, and (when it spans entities) a relationship
-  // connects them.
+  // A metric is available when the profile does not exclude it, every field
+  // it reads is available, and every entity-scoped metric its 0.3.0 `sql`
+  // calls via AGG is available. Joinability across entities is left to the
+  // query engine.
   const excludedMetrics = new Set(clone.excludedMetrics ?? []);
   delete clone.excludedMetrics;
   const warnUnread = (name: string, unread: number, total: number) => {
@@ -316,7 +305,6 @@ export function pruneUnavailable(
     const entryColumns: Array<{
       columns: readonly SqlColumn[];
       quotedMatch: QuotedMatch;
-      reached?: string[];
     }> = [];
     // A text with no SQL has nothing to read.
     const sources = textsOrSql(mt, dialect)
@@ -335,7 +323,6 @@ export function pruneUnavailable(
         entryColumns.push({
           columns: read,
           quotedMatch: entryQuotedMatch(clone.version, matchDialect),
-          ...(isOssieSql ? {reached: ossie!.reached} : {}),
         });
       } else {
         unread++;
@@ -374,20 +361,6 @@ export function pruneUnavailable(
         name: mt.name,
         reason: `field ${hit} is ${unbound.has(hit) ? 'unbound' : 'unavailable'}`,
         field: hit,
-      });
-      continue;
-    }
-    const refs: string[] = [];
-    for (const entry of entryColumns) {
-      for (const e of entry.reached ??
-           entitiesReached(entry.columns, allEntityNames, entry.quotedMatch)) {
-        if (!refs.includes(e)) refs.push(e);
-      }
-    }
-    if (refs.length > 1 && !connectingRelationshipKept(refs, keptRels)) {
-      report.droppedMetrics.push({
-        name: mt.name,
-        reason: `no available relationship connects ${refs.join(', ')}`,
       });
       continue;
     }
@@ -508,17 +481,6 @@ function dialectOf(
   }
   return 'BIGQUERY';
 }
-
-// Whether any relationship directly connects two distinct referenced entities
-// -- the minimal check that a cross-entity metric has a join path.
-function connectingRelationshipKept(
-    refEntities: string[], kept: Relationship[]): boolean {
-  const set = new Set(refEntities);
-  return kept.some(
-      r => r.source.entity !== r.destination.entity &&
-          set.has(r.source.entity) && set.has(r.destination.entity));
-}
-
 
 /**
  * Reads a profile file into the IR's `ProfileSpec`. Throws on anything a
