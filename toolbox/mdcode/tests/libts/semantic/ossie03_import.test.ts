@@ -353,23 +353,19 @@ describe('0.3.0 first-party flavor conversion (0.3.0.dev0 <-> 0.3.0.dev0/google)
       ai_context: {instructions: 'Model guidance', custom: {team: 'bi'}},
       nonportable_extensions: [{vendor_name: 'DBT', data: {project: 'core'}}],
       entities: [
-        ent('base', {primary_key: ['id'], fields: [
-          fld('id', both('b_id'), {display_name: 'Base ID', extended_metadata: {hidden: true}}),
-        ]}),
+        ent('base', {primary_key: ['id'], fields: [fld('id', both('b_id'))]}),
         ent('customers', {primary_key: ['id'], fields: [fld('id', both('c_id'))]}),
         ent('orders', {
           extends: ['base'], primary_key: ['id'], ai_context: {custom: {owner: 'ops'}},
           fields: [
             fld('id', both('o_id')), fld('cust_id', both('c_id')),
             fld('amount', both('o_amt'), {
-              display_name: 'Amount', extended_metadata: {default_aggregation: 'sum'},
               ai_context: {custom: {unit: 'usd'}},
               nonportable_extensions: [{vendor_name: 'DBT', data: {col: 'amt'}}],
             }),
           ],
           metrics: [
-            {name: 'order_total', display_name: 'Order Total',
-              extended_metadata: {desired_direction: 'higher_is_better'},
+            {name: 'order_total',
               ai_context: {synonyms: ['rev'], custom: {tier: 'gold'}},
               expression: both('SUM(amount)'),
               nonportable_extensions: [{vendor_name: 'DBT', data: {tag: 'core'}}]},
@@ -378,13 +374,13 @@ describe('0.3.0 first-party flavor conversion (0.3.0.dev0 <-> 0.3.0.dev0/google)
         }),
       ],
       relationships: [{
-        name: 'customers_to_orders', from: 'customers', to: 'orders',
-        from_columns: ['id'], to_columns: ['cust_id'], cardinality: 'OneToMany',
-        description: 'Customer has orders', ai_context: {custom: {verified: true}},
+        name: 'orders_to_customers', from: 'orders', to: 'customers',
+        from_columns: ['cust_id'], to_columns: ['id'],
+        description: 'Order belongs to customer', ai_context: {custom: {verified: true}},
       }],
       metrics: [{
-        name: 'order_rows', entity: 'orders', display_name: 'Order Rows',
-        extended_metadata: {hidden: false}, ai_context: {custom: {tier: 'p0'}},
+        name: 'order_rows', entity: 'orders',
+        ai_context: {custom: {tier: 'p0'}},
         expression: both('COUNT(*)'),
       }],
     });
@@ -417,15 +413,12 @@ describe('0.3.0 first-party flavor conversion (0.3.0.dev0 <-> 0.3.0.dev0/google)
     expect(vParsed.nonportable_extensions.find((e: any) => e.vendor_name === 'DBT').data).toEqual({project: 'core'});
     expect(vParsed.datasets[2].nonportable_extensions.find((e: any) => e.vendor_name === 'GOOGLE').data)
         .toEqual({extends: ['base']});
-    expect([vParsed.relationships[0].cardinality, vParsed.relationships[0].description,
-      vParsed.relationships[0].nonportable_extensions[0].data])
-        .toEqual(['OneToMany', undefined, {description: 'Customer has orders'}]);
+    expect([vParsed.relationships[0].description, vParsed.relationships[0].nonportable_extensions[0].data])
+        .toEqual([undefined, {description: 'Order belongs to customer'}]);
     expect([vParsed.metrics[0].entity, vParsed.metrics[0].nonportable_extensions[0].data])
         .toEqual([undefined, {entity: 'orders'}]);
     expect(vParsed.ai_context).toEqual({instructions: 'Model guidance', team: 'bi'});
     expect(vParsed.datasets[2].metrics[0].ai_context).toEqual({synonyms: ['rev'], tier: 'gold'});
-    expect(vParsed.datasets[2].metrics[0].display_name).toBe('Order Total');
-    expect(vParsed.datasets[2].metrics[0].extended_metadata).toEqual({desired_direction: 'higher_is_better'});
     expect('ai_context' in vParsed.datasets[2].metrics[1]).toBe(false);
 
     const backGoogle = await importSemanticModelYaml(toVanilla.files[0].content, {flavor: 'google', strict: true});
@@ -433,14 +426,52 @@ describe('0.3.0 first-party flavor conversion (0.3.0.dev0 <-> 0.3.0.dev0/google)
     expect(backGoogle.files.map(f => f.fileName)).toEqual(['retail.yaml', 'retail.profile.prod.yaml']);
     const gParsed = yaml.parse(backGoogle.files[0].content);
     expect([gParsed.version, 'entities' in gParsed, 'datasets' in gParsed]).toEqual(['0.3.0.dev0/google', true, false]);
-    const relKeys = Object.keys(gParsed.relationships[0]);
-    expect(relKeys.indexOf('description')).toBe(relKeys.indexOf('cardinality') + 1);
     expect(gParsed.entities[2].metrics[0].ai_context).toEqual({synonyms: ['rev'], custom: {tier: 'gold'}});
     expect(gParsed.nonportable_extensions).toEqual([{vendor_name: 'DBT', data: {project: 'core'}}]);
 
     expect(loadModels(backGoogle.files[0].content).models[0]).toEqual(loadModels(googleYaml).models[0]);
     expect(loadProfileFile(backGoogle.files[1].content, 'prod'))
         .toEqual(loadProfileFile(prodProfile.content, 'prod'));
+
+    // Until b/595792432 adds KC storage, cardinality, display_name, and extended_metadata
+    // stop strict first-party conversion and warn on third-party conversion while preserving fields.
+    const withUnstorable = toYaml({
+      version: '0.3.0.dev0/google', name: 'retail',
+      entities: [
+        ent('customers', {primary_key: ['id'], fields: [fld('id', both('c_id'), {display_name: 'Customer ID', extended_metadata: {hidden: true}})]}),
+        ent('orders', {
+          primary_key: ['id'],
+          fields: [fld('id', both('o_id')), fld('cust_id', both('c_id')), fld('amount', both('o_amt'))],
+          metrics: [{name: 'order_total', display_name: 'Order Total', extended_metadata: {desired_direction: 'higher_is_better'}, expression: both('SUM(amount)')}],
+        }),
+      ],
+      relationships: [{name: 'customers_to_orders', from: 'customers', to: 'orders', from_columns: ['id'], to_columns: ['cust_id'], cardinality: 'OneToMany'}],
+    });
+    const blocked = await importSemanticModelYaml(withUnstorable, {flavor: 'ossie', strict: true});
+    expect(blocked.ok).toBe(false);
+    expect(blocked.errors.join('\n')).toContain('Knowledge Catalog cannot store');
+
+    const tpUnstorable = toYaml({
+      version: '0.3.0.dev0', name: 'retail',
+      datasets: [
+        ent('customers', {primary_key: ['id'], fields: [fld('id', both('c_id'), {display_name: 'Customer ID', extended_metadata: {hidden: true}})]}),
+        ent('orders', {
+          primary_key: ['id'],
+          fields: [fld('id', both('o_id')), fld('cust_id', both('c_id')), fld('amount', both('o_amt'))],
+          metrics: [{name: 'order_total', display_name: 'Order Total', extended_metadata: {desired_direction: 'higher_is_better'}, expression: both('SUM(amount)')}],
+        }),
+      ],
+      relationships: [{name: 'customers_to_orders', from: 'customers', to: 'orders', from_columns: ['id'], to_columns: ['cust_id'], cardinality: 'OneToMany'}],
+    });
+    const tpConv = await importSemanticModelYaml(tpUnstorable, {flavor: 'google', strict: false});
+    expect(tpConv.errors).toEqual([]);
+    expect(tpConv.warnings.join('\n')).toContain('Knowledge Catalog cannot store');
+    const tpOut = yaml.parse(tpConv.files[0].content);
+    expect(tpOut.relationships[0].cardinality).toBe('OneToMany');
+    expect(tpOut.entities[0].fields[0].display_name).toBe('Customer ID');
+    expect(tpOut.entities[0].fields[0].extended_metadata).toEqual({hidden: true});
+    expect(tpOut.entities[1].metrics[0].display_name).toBe('Order Total');
+    expect(tpOut.entities[1].metrics[0].extended_metadata).toEqual({desired_direction: 'higher_is_better'});
   });
 
   test('refuses Google-only 0.3.0 constructs when converting to vanilla 0.3.0.dev0', async () => {

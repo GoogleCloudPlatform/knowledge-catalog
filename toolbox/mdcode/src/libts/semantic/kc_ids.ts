@@ -101,9 +101,15 @@ export class Namer {
     return `${model.name}/entities/${entity.name}`;
   }
 
-  /** Bare entry ID for a metric within a semantic model. */
-  metricId(model: SemanticModel, metric: Metric): string {
-    return `${model.name}/metrics/${metric.name}`;
+  /**
+   * Bare entry ID for a metric within a semantic model. When `entity` is
+   * given, returns the nested entity-scoped metric ID; otherwise returns the
+   * model-level metric ID.
+   */
+  metricId(model: SemanticModel, metric: Metric, entity?: Entity): string {
+    return entity ?
+        `${model.name}/entities/${entity.name}/metrics/${metric.name}` :
+        `${model.name}/metrics/${metric.name}`;
   }
 
   /** Bare entry ID for a relationship within a semantic model. */

@@ -579,22 +579,26 @@ describe('SemanticModelLayout overview sidecars', () => {
          }
        });
 
-  test('overviewSidecarPaths finds the sidecars of model, entity, metric ' +
-           'and relationship entries, by entry id',
+  test('overviewSidecarPaths finds the sidecars of model, entity, metric, ' +
+           'entity-scoped metric and relationship entries, by entry id',
        async () => {
          const dir = path.join(catalogPath, 'EntryGroups', 'eg');
          for (const id of ['retail', 'retail/metrics/m',
                            'retail/relationships/r', 'retail/entities/x',
-                           'other']) {
+                           'retail/entities/x/metrics/rev', 'other']) {
            writeToGroup(`${id}.overview.md`, 'X.\n');
          }
          const l = await layout('eg');
-         expect(l.overviewSidecarPaths())
-             .toEqual(['other', 'retail', 'retail/entities/x',
-                       'retail/metrics/m', 'retail/relationships/r']
-                          .map(entryId => ({
-                                 entryId,
-                                 path: path.join(dir, `${entryId}.overview.md`),
-                               })));
+         const expected = (ids: string[]) => ids.map(
+             entryId => ({entryId, path: path.join(dir, `${entryId}.overview.md`)}));
+         expect(l.overviewSidecarPaths()).toEqual(expected([
+           'other', 'retail', 'retail/entities/x', 'retail/metrics/m',
+           'retail/relationships/r',
+         ]));
+         withOssie03('1', () => expect(l.overviewSidecarPaths()).toEqual(expected([
+           'other', 'retail', 'retail/entities/x',
+           'retail/entities/x/metrics/rev', 'retail/metrics/m',
+           'retail/relationships/r',
+         ])));
        });
 });

@@ -36,12 +36,12 @@
 //
 // Each relationship is an entry, `<model>/relationships/<name>`, that carries
 // semantic-relationship. A `semantic-link` entry link joins each ordered pair
-// of related entities and lists their relationships in declaration order. A
-// `reference` link runs from each relationship entry to each of its two
-// entities, and from each entity entry to the entry of each parent it extends.
-// A many-to-many (association) relationship is not published yet: the emitter
-// warns and skips it, and the edge still lives in the BigQuery property graph
-// (see graph_ddl.ts).
+// of distinct related entities and lists their relationships in declaration
+// order. A `reference` link runs from each relationship entry to each of its
+// two entities (one link for a self-relationship), and from each entity entry
+// to the entry of each parent it extends. A many-to-many (association)
+// relationship is not published yet: the emitter warns and skips it, and the
+// edge still lives in the BigQuery property graph (see graph_ddl.ts).
 
 import type {Aspect, Entry, EntryLink} from '../gcp/dataplex';
 import type {OverviewSidecar} from '../layouts/semantic-model';
@@ -114,9 +114,11 @@ export function generateCatalogResources(
   // skip a collision.
   const seen = new Set<string>();
 
-  // The model entry is the anchor and the parent of every entity/metric entry,
-  // so it is created first: it is entries[0] and the publisher writes in array
-  // order. Reserve its id up front so nothing else can claim it.
+  // The model entry is the anchor and the parent of every entity, model-level
+  // metric, and relationship entry (entity-scoped metrics are parented to
+  // their entity entry), so it is created first: it is entries[0] and the
+  // publisher writes in array order. Reserve its id up front so nothing else
+  // can claim it.
   const modelId = names.modelId(model);
   const modelEntryName = names.entry(modelId);
   claim(seen, modelId, `model '${model.name}'`, warnings);
@@ -134,14 +136,17 @@ export function generateCatalogResources(
   const word = entityWord(model);
   const fieldNames = declaredFieldNames(model);
   // Maps an entity's model name to its published entry name, so a relationship
-  // can resolve its endpoints to the entries the link references. Only entities
-  // actually emitted (not skipped for a duplicate id) are recorded.
+  // or entity-scoped metric can resolve its entity to the published entry.
+  // Only entities actually emitted (not skipped for a duplicate id) are
+  // recorded.
   const entityEntryName = new Map<string, string>();
+  const emittedEntities: Entity[] = [];
   for (const entity of entities) {
     const entityId = names.entityId(model, entity);
     if (!claim(seen, entityId, `${word} '${entity.name}'`, warnings))
       continue;
     entityEntryName.set(entity.name, names.entry(entityId));
+    emittedEntities.push(entity);
     if (lacksKeys(model, entity)) {
       const where = isOssie03Version(model.version) ?
           'in the model file' :
@@ -160,6 +165,24 @@ export function generateCatalogResources(
       // optional aspects.
       aspects: aspectMap(names, entityAspects(model, entity, fieldNames)),
     });
+  }
+
+  for (const entity of emittedEntities) {
+    const parentEntry = entityEntryName.get(entity.name)!;
+    for (const metric of entity.metrics ?? []) {
+      const metricId = names.metricId(model, metric, entity);
+      if (!claim(seen, metricId, `metric '${entity.name}.${metric.name}'`,
+                 warnings)) {
+        continue;
+      }
+      entries.push({
+        name: names.entry(metricId),
+        entryType: names.typeName('entry', 'semantic-metric'),
+        parentEntry,
+        entrySource: source(metric.name, metric.description),
+        aspects: aspectMap(names, metricAspects(model, metric, entity.name)),
+      });
+    }
   }
 
   for (const metric of metrics) {
@@ -234,9 +257,10 @@ const ASSOCIATION_REASON =
     `Knowledge Catalog yet; the edge lives in the BigQuery property graph.`;
 
 // The relationship entries and their links: an entry per relationship except
-// an association, a semantic-link per ordered entity pair listing its
-// relationships in order, and a reference link from each relationship entry to
-// each of its two entities.
+// an association, a semantic-link per ordered pair of distinct entities
+// listing its relationships in order, and a reference link from each
+// relationship entry to each of its endpoints (one link for a
+// self-relationship).
 function relationshipResources(
     names: Namer, model: SemanticModel, modelEntryName: string,
     entityEntryName: ReadonlyMap<string, string>,
@@ -266,12 +290,15 @@ function relationshipResources(
     });
     const from = rel.source.entity;
     const to = rel.destination.entity;
-    for (const [end, entity] of [['source', from], ['target', to]]) {
+    const ends: Array<[string, string]> =
+        from === to ? [['source', from]] : [['source', from], ['target', to]];
+    for (const [end, entity] of ends) {
       references.push(directedLink(
           names, 'reference',
           semanticLinkId('relationship', model.name, rel.name, end),
           names.entry(id), entityEntryName.get(entity)!));
     }
+    if (from === to) continue;
     const linkId = semanticLinkId('link', model.name, from, to);
     const pair = pairs.get(linkId) ?? {from, to, relationships: []};
     pair.relationships.push(rel.name);
@@ -355,6 +382,9 @@ function unstorableMemberWarnings(model: SemanticModel): string[] {
     for (const field of entity.fields ?? []) {
       check(`field '${entity.name}.${field.name}'`, field.aiContext);
     }
+    for (const metric of entity.metrics ?? []) {
+      check(`metric '${entity.name}.${metric.name}'`, metric.aiContext);
+    }
   }
   for (const metric of model.metrics ?? []) {
     check(`metric '${metric.name}'`, metric.aiContext);
@@ -363,6 +393,57 @@ function unstorableMemberWarnings(model: SemanticModel): string[] {
     check(`relationship '${rel.name}'`, rel.aiContext);
   }
   return warnings;
+}
+
+/**
+ * Returns an error naming every 0.3.0 construct in `model` that Knowledge
+ * Catalog cannot store until b/595792432 lands, or undefined when the model
+ * uses none or is not a 0.3.0 model.
+ */
+export function unstorable03Error(model: SemanticModel): string|undefined {
+  if (!isOssie03Version(model.version)) return undefined;
+  const items: string[] = [];
+  for (const rel of model.relationships ?? []) {
+    if (rel.cardinality === undefined) continue;
+    if (rel.cardinality === 'OneToMany') {
+      items.push(
+          `relationship '${rel.name}' declares 'cardinality: OneToMany' ` +
+          `(write it from '${rel.destination.entity}' to '${
+              rel.source.entity}' with no 'cardinality', swapping ` +
+          `from_columns and to_columns wherever they are bound)`);
+    } else {
+      items.push(
+          `relationship '${rel.name}' declares 'cardinality: ${
+              rel.cardinality}' (remove 'cardinality')`);
+    }
+  }
+  const checkMeta = (
+      label: string,
+      obj: {displayName?: string; extendedMetadata?: unknown}) => {
+    const keys = [
+      ...(obj.displayName !== undefined ? [`'display_name'`] : []),
+      ...(obj.extendedMetadata !== undefined ? [`'extended_metadata'`] : []),
+    ];
+    if (!keys.length) return;
+    items.push(
+        `${label} sets ${keys.join(' and ')} ` +
+        `(remove ${keys.length > 1 ? 'them' : 'it'})`);
+  };
+  for (const entity of model.entities ?? []) {
+    for (const field of entity.fields ?? []) {
+      checkMeta(`field '${entity.name}.${field.name}'`, field);
+    }
+    for (const metric of entity.metrics ?? []) {
+      checkMeta(`metric '${entity.name}.${metric.name}'`, metric);
+    }
+  }
+  for (const metric of model.metrics ?? []) {
+    checkMeta(`metric '${metric.name}'`, metric);
+  }
+  return items.length ?
+      `Knowledge Catalog cannot store these parts of model '${
+          model.name}' yet; change them to push: ${items.join('; ')}.` :
+      undefined;
 }
 
 // Names the first number in `value` that JSON cannot hold as the document
@@ -557,11 +638,12 @@ function keysData(
 // profile's name in `qualifier`. Returns undefined when there is no record.
 function fieldExpressionsData(
     model: SemanticModel, entity: Entity): Record<string, any>|undefined {
+  const ossie03 = isOssie03Version(model.version);
   const records =
-      (fields: ReadonlyArray<Pick<Field, 'name'|'dialects'|'stringForm'>>,
+      (fields: ReadonlyArray<Pick<Field, 'name'|'sql'|'dialects'|'stringForm'>>,
        qualifier?: string) =>
           fields.flatMap(
-              f => expressionRecords(f).map(
+              f => expressionRecords(f, ossie03).map(
                   r => compact({name: f.name, qualifier, ...r})));
   const fieldExpressions = [
     ...records(entity.fields),
@@ -573,28 +655,33 @@ function fieldExpressionsData(
   return fieldExpressions.length ? {fieldExpressions} : undefined;
 }
 
-// The aspects of a metric entry.
+// The aspects of a metric entry. When `ownerName` is given, the metric is
+// entity-scoped on that entity.
 function metricAspects(
-    model: SemanticModel, metric: Metric): Record<string, any> {
-  const expressions = expressionRecords(metric);
+    model: SemanticModel, metric: Metric,
+    ownerName?: string): Record<string, any> {
+  const expressions =
+      expressionRecords(metric, isOssie03Version(model.version));
   return compact({
-    'semantic-metric': metricAspectData(model, metric),
+    'semantic-metric': metricAspectData(model, metric, ownerName),
     ...objectAspects(metric, model.version),
     'sql-expressions': expressions.length ? {expressions} : undefined,
   });
 }
 
-// The semantic-metric aspect. `entity` is the metric's entity, declared or
-// derived.
+// The semantic-metric aspect. `entity` is `ownerName` for an entity-scoped
+// metric, or the model metric's declared or derived entity.
 function metricAspectData(
-    model: SemanticModel, metric: Metric): Record<string, any> {
+    model: SemanticModel, metric: Metric,
+    ownerName?: string): Record<string, any> {
   const type = metric.type ?? 'Opaque';
+  const excludeName = ownerName ? `${ownerName}.${metric.name}` : metric.name;
   const excludedIn = namedProfiles(model)
                          .filter(p => p.metricsExclude === '*' ||
-                                     p.metricsExclude?.includes(metric.name))
+                                     p.metricsExclude?.includes(excludeName))
                          .map(p => p.name);
   return compact({
-    entity: metric.entity,
+    entity: ownerName ?? metric.entity,
     dataType: type,
     metadataType: columnMetadataType(type),
     synonyms: nonEmpty(metric.aiContext?.synonyms),
@@ -602,12 +689,20 @@ function metricAspectData(
   });
 }
 
-// The records of one expression, in the order written. A plain string gives
-// one record with no `dialect`, so a pull can tell it from a dialect list.
-// Writes 0.2.0dev records, which hold no 0.3.0 `sql`, until b/591942260
-// switches KC storage to 0.3.0.
-function expressionRecords({dialects = [], stringForm}: Pick<
-    Field, 'dialects'|'stringForm'>): Array<{dialect?: string; sql: string}> {
+// The records of one expression, in the order written. In 0.3.0, portable
+// `sql` is written first with no `dialect`, followed by each
+// `nonportable_dialects` entry. In 0.2.0dev, a plain string gives one record
+// with no `dialect`, so a pull can tell it from a dialect list.
+function expressionRecords(
+    {sql, dialects = [], stringForm}: Pick<
+        Field, 'sql'|'dialects'|'stringForm'>,
+    ossie03 = false): Array<{dialect?: string; sql: string}> {
+  if (ossie03) {
+    return [
+      ...(sql !== undefined ? [{sql}] : []),
+      ...dialects.map(d => ({dialect: d.dialect, sql: d.expression})),
+    ];
+  }
   return stringForm ?
       [{sql: dialects[0].expression}] :
       dialects.map(d => ({dialect: d.dialect, sql: d.expression}));

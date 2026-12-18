@@ -924,3 +924,80 @@ semantic_model:
                               `cannot store as written`));
        });
 });
+
+describe('0.3.0 catalog emission: entity metrics, sql-expressions, keys and self-relationships', () => {
+  test('emits entity-scoped metrics, 0.3.0 sql-expressions, field-name keys/joins, self-relationships and opposite-direction links', () => {
+    withOssie03('1', () => {
+      const model = load(`version: "0.3.0.dev0/google"
+name: retail
+entities:
+  - name: orders
+    source: ${TABLE('orders')}
+    primary_key: [order_id]
+    fields:
+      - {name: order_id, expression: {sql: o_id}}
+      - {name: buyer_id, expression: {nonportable_dialects: [{dialect: BIGQUERY, expression: o_cust_id}]}}
+      - {name: parent_id, expression: {sql: o_parent_id}}
+      - {name: amount, expression: {sql: o_amount, nonportable_dialects: [{dialect: BIGQUERY, expression: o_amt_bq}, {dialect: SNOWFLAKE, expression: o_amt_sf}]}}
+    metrics:
+      - {name: total_amount, datatype: Decimal, ai_context: {synonyms: [sales], custom: {bad: .inf, ok: 1}}, expression: {sql: "SUM(amount)", nonportable_dialects: [{dialect: BIGQUERY, expression: "SUM(o_amt_bq)"}]}}
+  - {name: customers, source: ${TABLE('customers')}, primary_key: [customer_id], fields: [{name: customer_id, expression: {sql: c_id}}, {name: latest_order_id, expression: {sql: c_latest_oid}}]}
+relationships:
+  - {name: orders_to_customer, from: orders, to: customers, from_columns: [buyer_id], to_columns: [customer_id]}
+  - {name: customer_latest_order, from: customers, to: orders, from_columns: [latest_order_id], to_columns: [order_id]}
+  - {name: parent_order, from: orders, to: orders, from_columns: [parent_id], to_columns: [order_id]}
+metrics:
+  - {name: avg_amount, expression: {sql: "AVG(orders.amount)"}}
+  - {name: total_amount, expression: {sql: "SUM(orders.amount)"}}
+`);
+      const pEnts = `entities:\n  - {name: orders, source: ${TABLE('orders_prod')}, primary_key: [order_id], fields: [{name: order_id, expression: {sql: p_id}}, {name: buyer_id, expression: {nonportable_dialects: [{dialect: BIGQUERY, expression: p_cid}]}}, {name: parent_id, expression: {sql: p_pid}}, {name: amount, expression: {sql: p_amount, nonportable_dialects: [{dialect: BIGQUERY, expression: p_amt_bq}]}}]}\n  - {name: customers, source: ${TABLE('customers_prod')}, fields: [{name: customer_id, expression: {sql: pc_id}}, {name: latest_order_id, expression: {sql: pc_oid}}]}\n`;
+      model.profiles = [
+        loadProfileFile(`name: prod\n${pEnts}relationships: [{name: orders_to_customer, from_columns: [buyer_id], to_columns: [customer_id]}]\nmetrics_exclude: [orders.total_amount]\n`, 'prod'),
+        loadProfileFile(`name: all_off\n${pEnts}metrics_exclude: "*"\n`, 'all_off'),
+        loadProfileFile(`name: bare_only\n${pEnts}metrics_exclude: [total_amount]\n`, 'bare_only'),
+      ];
+      const out = generateCatalogResources(model, OPTS);
+      const byId = new Map(out.entries.map(e => [e.name.split('/entries/')[1], e]));
+
+      const em = byId.get('retail/entities/orders/metrics/total_amount')!;
+      expect([em.parentEntry, em.entryType]).toEqual([`${EG}/entries/retail/entities/orders`, `${DATAPLEX}/entryTypes/semantic-metric`]);
+      expect(em.aspects![KEY('semantic-metric')].data).toEqual({entity: 'orders', dataType: 'Decimal', metadataType: 'NUMBER', synonyms: ['sales'], excludedInProfiles: ['prod', 'all_off']});
+      expect(em.aspects![KEY('sql-expressions')].data).toEqual({expressions: [{sql: 'SUM(amount)'}, {dialect: 'BIGQUERY', sql: 'SUM(o_amt_bq)'}]});
+      expect(out.warnings).toContain("metric 'orders.total_amount': ai_context member 'bad' is not pushed: its value holds .inf, which Knowledge Catalog cannot store as written");
+
+      expect(byId.get('retail/entities/orders')!.aspects![KEY('sql-expressions')].data!.fieldExpressions
+          .filter((e: any) => !e.qualifier || e.qualifier === 'prod')).toEqual([
+        {name: 'order_id', sql: 'o_id'}, {name: 'buyer_id', dialect: 'BIGQUERY', sql: 'o_cust_id'},
+        {name: 'parent_id', sql: 'o_parent_id'}, {name: 'amount', sql: 'o_amount'},
+        {name: 'amount', dialect: 'BIGQUERY', sql: 'o_amt_bq'}, {name: 'amount', dialect: 'SNOWFLAKE', sql: 'o_amt_sf'},
+        {name: 'order_id', qualifier: 'prod', sql: 'p_id'}, {name: 'buyer_id', qualifier: 'prod', dialect: 'BIGQUERY', sql: 'p_cid'},
+        {name: 'parent_id', qualifier: 'prod', sql: 'p_pid'}, {name: 'amount', qualifier: 'prod', sql: 'p_amount'},
+        {name: 'amount', qualifier: 'prod', dialect: 'BIGQUERY', sql: 'p_amt_bq'},
+      ]);
+      expect(byId.get('retail/metrics/avg_amount')!.aspects![KEY('sql-expressions')].data).toEqual({expressions: [{sql: 'AVG(orders.amount)'}]});
+      expect(byId.get('retail/metrics/total_amount')!.aspects![KEY('semantic-metric')].data!.excludedInProfiles)
+          .toEqual(['all_off', 'bare_only']);
+      expect(byId.get('retail/entities/orders')!.aspects![KEY('semantic-entity')].data!.primaryKey).toEqual({fields: ['order_id']});
+      expect(byId.get('retail/relationships/orders_to_customer')!.aspects![KEY('semantic-relationship')].data).toEqual({
+        source: {name: 'orders', fields: ['buyer_id']}, target: {name: 'customers', fields: ['customer_id']},
+        profiles: [{name: 'prod', sourceFields: ['buyer_id'], targetFields: ['customer_id']}],
+      });
+      expect(byId.get('retail/relationships/parent_order')!.aspects![KEY('semantic-relationship')].data)
+          .toEqual({source: {name: 'orders', fields: ['parent_id']}, target: {name: 'orders', fields: ['order_id']}});
+
+      const semLink = (from: string, to: string, rel: string) => ({
+        ...DIRECTED('semantic-link', semanticLinkId('link', 'retail', from, to), `retail/entities/${from}`, `retail/entities/${to}`),
+        aspects: {[KEY('semantic-link')]: {aspectType: `${DATAPLEX}/aspectTypes/semantic-link`, data: {relationships: [rel]}}},
+      });
+      const refLink = (rel: string, end: string, ent: string) =>
+          DIRECTED('reference', semanticLinkId('relationship', 'retail', rel, end), `retail/relationships/${rel}`, `retail/entities/${ent}`);
+      expect(out.entryLinks).toEqual([
+        semLink('orders', 'customers', 'orders_to_customer'),
+        semLink('customers', 'orders', 'customer_latest_order'),
+        refLink('orders_to_customer', 'source', 'orders'), refLink('orders_to_customer', 'target', 'customers'),
+        refLink('customer_latest_order', 'source', 'customers'), refLink('customer_latest_order', 'target', 'orders'),
+        refLink('parent_order', 'source', 'orders'),
+      ]);
+    });
+  });
+});

@@ -31,9 +31,10 @@
 //     concurrently, and finally dependent child entries (`semantic-metric` and
 //     `semantic-explore`).
 //   * Relationships are published as entry links after that model's entries
-//     exist: a `semantic-link` per ordered pair of related entities, a
-//     `reference` link from each relationship entry to each of its entities,
-//     and one from each entity to each parent it extends. A re-push first
+//     exist: a `semantic-link` per ordered pair of distinct related entities,
+//     a `reference` link from each relationship entry to each of its endpoints
+//     (a 0.3.0 self-relationship gets one `reference` link and no
+//     `semantic-link`), and one from each entity to each parent it extends. A re-push first
 //     deletes any orphaned links (no longer emitted, such as the `schema-join`
 //     links an older kcmd wrote) and stale links (whose endpoint references
 //     changed), then creates new or recreated links. A link the lookup found
@@ -190,6 +191,7 @@ function noCounts(): Counts {
 export interface EmittedModel {
   model: string;
   resources: kcEmit.KcResources;
+  unstorableError?: string;
 }
 
 /**
@@ -263,7 +265,7 @@ async function withPropagationRetry<T>(
  *      model exists in the target project.
  *   7. Returns the emitted resources, entry-group listing, warnings, and plan
  *      as `prepared` for `applyKnowledgeCatalog`.
- * Step 2 also checks every aspect's size.
+ * Step 2 also checks for unstorable 0.3.0 constructs and every aspect's size.
  */
 export async function preflightKnowledgeCatalog(
     models: LoadedModel[], ctx: context.ApiContext, opts: KcDeployOptions):
@@ -400,9 +402,9 @@ export async function deployEmittedModels(
  * Runs read-only preflight checks on already-emitted models.
  *
  * The method performs the following checks:
- *   1. Validates locally that `emitted` contains a single model and that
- *      every aspect size is within its limit. Builds the plan that lists the
- *      model's entries and links.
+ *   1. Validates locally that `emitted` contains a single model, has no
+ *      unstorable 0.3.0 constructs, and keeps every aspect size within its
+ *      limit. Builds the plan that lists the model's entries and links.
  *   2. Reads the destination entry group, and stops when the read throws or
  *      finds no such group. Otherwise it lists the group's entries.
  *   3. Reads the model entry the listing holds, as storedVersionError does,
@@ -616,19 +618,22 @@ export const MAX_ASPECT_DATA_BYTES = 120 * 1024;
 const MAX_SCHEMA_ASPECT_DATA_BYTES = 2 * 1024 * 1024;
 
 /**
- * The emitter's warnings for `models`, and the first aspect too large to
- * store, which is why push's catalog leg cannot write them. Calls no service.
+ * The emitter's warnings for `models`, and the first 0.3.0 construct or
+ * oversized aspect that push's catalog leg cannot store. Calls no service.
  */
 export function checkCatalogAspects(
     models: LoadedModel[],
     opts: KcDeployOptions): {error?: string; warnings: string[]} {
   const emit = emitModels(models, opts);
-  const error = emit.emitted.map(emittedAspectsError).find(e => e);
+  const error =
+      emit.emitted.map(m => m.unstorableError).find(Boolean) ??
+      emit.emitted.map(emittedAspectsError).find(Boolean);
   return {error, warnings: emit.warnings};
 }
 
 // Why push cannot write what `model` emits, or undefined when it can.
 function emittedAspectsError(model: EmittedModel): string|undefined {
+  if (model.unstorableError) return model.unstorableError;
   for (const entry of model.resources.entries) {
     const error = aspectDataError(entry.aspects, `entry '${entryId(entry)}'`);
     if (error) return error;
@@ -749,7 +754,12 @@ function emitModels(models: LoadedModel[], opts: KcDeployOptions):
       overviews: opts.overviews,
     });
     for (const w of resources.warnings) warnings.push(`[${model.name}] ${w}`);
-    emitted.push({model: model.name, resources});
+    const unstorableError = kcEmit.unstorable03Error(model);
+    emitted.push({
+      model: model.name,
+      resources,
+      ...(unstorableError ? {unstorableError} : {}),
+    });
   }
   return {emitted, warnings};
 }
@@ -2003,7 +2013,9 @@ async function blockedOutcome(
   const id = linkId(link);
   // Dataplex spells a looked-up link's references with the project number.
   const ends = (l: EntryLink) =>
-      l.entryReferences.map(r => r.name.replace(/^projects\/[^/]+\//, ''))
+      l.entryReferences
+          .map(r => `${r.type ?? 'UNSPECIFIED'}:${
+              r.name.replace(/^projects\/[^/]+\//, '')}`)
           .sort()
           .join('|');
   const found = await cat

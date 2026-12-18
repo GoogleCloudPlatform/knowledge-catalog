@@ -16,7 +16,7 @@ import {ApiResult} from '../../../src/libts/gcp/api';
 import {ApiContext} from '../../../src/libts/gcp/context';
 import {fixProject, ResourceManagerClient} from '../../../src/libts/gcp/crm';
 import {CatalogClient} from '../../../src/libts/gcp/dataplex';
-import {applyKnowledgeCatalog, deployEmittedModels, deployKnowledgeCatalog, EmittedModel, preflightKnowledgeCatalog,} from '../../../src/libts/semantic/deploy_knowledge_catalog';
+import {applyKnowledgeCatalog, checkCatalogAspects, deployEmittedModels, deployKnowledgeCatalog, EmittedModel, preflightKnowledgeCatalog,} from '../../../src/libts/semantic/deploy_knowledge_catalog';
 import {entryIdOf, semanticLinkId} from '../../../src/libts/semantic/kc_ids';
 import {generateCatalogResources} from '../../../src/libts/semantic/knowledge_catalog';
 import {loadSemanticModels} from '../../../src/libts/semantic/loader';
@@ -4420,5 +4420,150 @@ describe('deployKnowledgeCatalog: the size of an aspect', () => {
     expect(await deployEmittedModels([{model: 'sales', resources}], [], CTX,
                                      {...OPTS, validateOnly: true}))
         .toMatchObject({success: false, details});
+  });
+});
+
+describe('deployKnowledgeCatalog: 0.3.0 entity metrics, reconciliation and unstorable refusal', () => {
+  const TBL = (t: string) => `bigquery.googleapis.com/projects/p/datasets/d/tables/${t}`;
+  const doc = (body: string) => models([{name: 'retail.yaml', text: `version: "0.3.0.dev0/google"\nname: retail\n${body}`}]);
+  const CUST = `- {name: customers, source: ${TBL('customers')}, primary_key: [customer_id], fields: [{name: customer_id, expression: {sql: c_id}}]}`;
+
+  test('writes nested metrics in wave 2, drops entity with 2 metrics (404 delete ok), moves metric, and idempotent re-push writes nothing', async () => {
+    await withOssie03('1', async () => {
+      const m1 = doc(`entities:\n  - name: orders\n    source: ${TBL('orders')}\n    primary_key: [order_id]\n    fields: [{name: order_id, expression: {sql: o_id}}, {name: parent_id, expression: {sql: o_parent_id}}]\n    metrics: [{name: rev, expression: {sql: "SUM(order_id)"}}, {name: cnt, expression: {sql: "COUNT(order_id)"}}]\n  ${CUST}\nrelationships:\n  - {name: parent_order, from: orders, to: orders, from_columns: [parent_id], to_columns: [order_id]}\nmetrics:\n  - {name: total_cust, expression: {sql: "COUNT(customers.customer_id)"}}\n`);
+      const created: string[] = [];
+      stubClient({create: id => { created.push(id); return ok({}); }});
+      expect(await deployKnowledgeCatalog(m1, CTX, OPTS)).toMatchObject({success: true, created: 7, linked: 1});
+      expect(created.indexOf('retail/entities/orders')).toBeLessThan(created.indexOf('retail/entities/orders/metrics/rev'));
+      expect(created.indexOf('retail/entities/orders')).toBeLessThan(created.indexOf('retail/entities/orders/metrics/cnt'));
+
+      mock.restore();
+      const first = generateCatalogResources(m1[0].model, OPTS);
+      const byId = new Map(first.entries.map(e => [entryIdOf(e.name), e]));
+      const {create, update, del, createLink, delLink} = stubClient({
+        existing: first.entries.map(e => ({id: entryIdOf(e.name), type: e.entryType, ...(entryIdOf(e.name) === 'retail' ? {labels: FINISHED} : {})})),
+        lookup: id => {
+          const e = byId.get(id)!;
+          return ok(id === 'retail' ? {...e, entrySource: {...e.entrySource, labels: FINISHED}} : e);
+        },
+        links: name => ok(name.endsWith('/orders') ? first.entryLinks : []),
+      });
+      expect(await deployKnowledgeCatalog(m1, CTX, OPTS)).toMatchObject({success: true, created: 0, updated: 0, deleted: 0, linked: 0, unlinked: 0});
+      expect([create, update, del, createLink, delLink].map(s => s.mock.calls.length)).toEqual([0, 0, 0, 0, 0]);
+
+      mock.restore();
+      const dropped = doc(`entities:\n  ${CUST}\nmetrics:\n  - {name: total_cust, expression: {sql: "COUNT(customers.customer_id)"}}\n`);
+      const deletedIds: string[] = [];
+      stubClient({
+        existing: first.entries.map(e => ({id: entryIdOf(e.name), type: e.entryType})),
+        lookup: id => byId.has(id) ? ok(byId.get(id)) : err(404, 'not found'),
+        del: id => { deletedIds.push(id); return id.includes('/orders/metrics/') ? err(404, 'cascaded') : ok({}); },
+      });
+      expect(await deployKnowledgeCatalog(dropped, CTX, OPTS)).toMatchObject({success: true, deleted: 4});
+      expect(deletedIds.sort()).toEqual([
+        'retail/entities/orders', 'retail/entities/orders/metrics/cnt',
+        'retail/entities/orders/metrics/rev', 'retail/relationships/parent_order',
+      ]);
+
+      mock.restore();
+      const moved = doc(`entities:\n  - {name: customers, source: ${TBL('customers')}, primary_key: [customer_id], fields: [{name: customer_id, expression: {sql: c_id}}], metrics: [{name: total_cust, expression: {sql: "COUNT(customer_id)"}}]}\n`);
+      const movedCreated: string[] = [], movedDeleted: string[] = [];
+      const before = generateCatalogResources(dropped[0].model, OPTS);
+      const beforeById = new Map(before.entries.map(e => [entryIdOf(e.name), e]));
+      stubClient({
+        existing: before.entries.map(e => ({id: entryIdOf(e.name), type: e.entryType})),
+        lookup: id => beforeById.has(id) ? ok(beforeById.get(id)) : err(404, 'not found'),
+        create: id => { movedCreated.push(id); return ok({}); },
+        del: id => { movedDeleted.push(id); return ok({}); },
+      });
+      expect(await deployKnowledgeCatalog(moved, CTX, OPTS)).toMatchObject({success: true, created: 1, deleted: 1});
+      expect([movedCreated, movedDeleted]).toEqual([['retail/entities/customers/metrics/total_cust'], ['retail/metrics/total_cust']]);
+    });
+  });
+
+  test('changing a 0.3.0 relationship from non-self to self deletes old semantic-link and target reference link, and opposite-direction 409 does not blame reverse link', async () => {
+    await withOssie03('1', async () => {
+      const pairBody = (rels: string) => `entities:\n  - {name: orders, source: ${TBL('orders')}, primary_key: [id], fields: [{name: id, expression: {sql: o_id}}, {name: cid, expression: {sql: o_cid}}]}\n  - {name: customers, source: ${TBL('customers')}, primary_key: [id], fields: [{name: id, expression: {sql: c_id}}, {name: oid, expression: {sql: c_oid}}]}\nrelationships:\n${rels}`;
+      const nonSelf = doc(pairBody('  - {name: rel, from: orders, to: customers, from_columns: [cid], to_columns: [id]}\n'));
+      const selfDoc = doc(pairBody('  - {name: rel, from: orders, to: orders, from_columns: [cid], to_columns: [id]}\n'));
+      const prev = generateCatalogResources(nonSelf[0].model, OPTS);
+      const prevById = new Map(prev.entries.map(e => [entryIdOf(e.name), e]));
+      const delLinks: string[] = [];
+      stubClient({
+        existing: prev.entries.map(e => ({id: entryIdOf(e.name), type: e.entryType})),
+        lookup: id => ok(prevById.get(id)!),
+        links: name => ok(prev.entryLinks.filter(l => l.entryReferences.some(r => r.name === name))),
+        delLink: id => { delLinks.push(id); return ok({}); },
+      });
+      expect(await deployKnowledgeCatalog(selfDoc, CTX, OPTS)).toMatchObject({success: true, linked: 0, unchangedLinks: 1, unlinked: 2});
+      expect(delLinks.sort()).toEqual([
+        semanticLinkId('link', 'retail', 'orders', 'customers'),
+        semanticLinkId('relationship', 'retail', 'rel', 'target'),
+      ].sort());
+
+      // Opposite-direction pair: a 409+404 on orders->customers must not match customers->orders as blocked.
+      mock.restore();
+      const opp = doc(pairBody('  - {name: fwd, from: orders, to: customers, from_columns: [cid], to_columns: [id]}\n  - {name: rev, from: customers, to: orders, from_columns: [oid], to_columns: [id]}\n'));
+      const oppRes = generateCatalogResources(opp[0].model, OPTS);
+      const fwdId = semanticLinkId('link', 'retail', 'orders', 'customers');
+      const revLink = oppRes.entryLinks.find(l => entryIdOf(l.name!) === semanticLinkId('link', 'retail', 'customers', 'orders'))!;
+      stubClient({
+        links: () => ok([revLink]),
+        createLink: id => id === fwdId ? err(409, 'duplicate link') : ok({}),
+        getLink: err(404, 'not found'),
+      });
+      const res = await deployKnowledgeCatalog(opp, CTX, OPTS);
+      expect(res.success).toBe(false);
+      expect(res.details).toBe(`Model 'retail': entry link '${fwdId}': duplicate link`);
+    });
+  });
+
+  test('checkCatalogAspects refuses 0.3.0 cardinality, display_name and extended_metadata before aspect sizes and passes DBT + vanilla GOOGLE blocks', async () => {
+    await withOssie03('1', async () => {
+      const unstorable = doc(`ai_context: {instructions: ${JSON.stringify('x'.repeat(LIMIT))}}
+entities:
+  - name: orders
+    source: ${TBL('orders')}
+    primary_key: [id]
+    fields:
+      - {name: id, expression: {sql: o_id}, display_name: Order ID}
+      - {name: amt, expression: {sql: o_amt}, extended_metadata: {default_aggregation: sum}}
+      - {name: both, expression: {sql: o_both}, display_name: Both, extended_metadata: {hidden: true}}
+    metrics:
+      - {name: em_d, expression: {sql: "SUM(amt)"}, display_name: Em D}
+      - {name: em_m, expression: {sql: "COUNT(id)"}, extended_metadata: {desired_direction: higher_is_better}}
+      - {name: em_b, expression: {sql: "COUNT(id)"}, display_name: Em B, extended_metadata: {hidden: false}}
+  - {name: customer, source: ${TBL('customer')}, primary_key: [id], fields: [{name: id, expression: {sql: c_id}}]}
+relationships:
+  - {name: r_otm, from: customer, to: orders, from_columns: [id], to_columns: [id], cardinality: OneToMany}
+  - {name: r_mto, from: orders, to: customer, from_columns: [id], to_columns: [id], cardinality: ManyToOne}
+  - {name: r_oto, from: orders, to: customer, from_columns: [id], to_columns: [id], cardinality: OneToOne}
+metrics:
+  - {name: m_b, expression: {sql: "SUM(orders.amt)"}, display_name: M B, extended_metadata: {hidden: true}}
+`);
+      const checked = checkCatalogAspects(unstorable, OPTS);
+      expect(checked.error).toBe(
+          "Knowledge Catalog cannot store these parts of model 'retail' yet; change them to push: " +
+          "relationship 'r_otm' declares 'cardinality: OneToMany' (write it from 'orders' to 'customer' with no 'cardinality', swapping from_columns and to_columns wherever they are bound); " +
+          "relationship 'r_mto' declares 'cardinality: ManyToOne' (remove 'cardinality'); " +
+          "relationship 'r_oto' declares 'cardinality: OneToOne' (remove 'cardinality'); " +
+          "field 'orders.id' sets 'display_name' (remove it); field 'orders.amt' sets 'extended_metadata' (remove it); " +
+          "field 'orders.both' sets 'display_name' and 'extended_metadata' (remove them); " +
+          "metric 'orders.em_d' sets 'display_name' (remove it); metric 'orders.em_m' sets 'extended_metadata' (remove it); " +
+          "metric 'orders.em_b' sets 'display_name' and 'extended_metadata' (remove them); " +
+          "metric 'm_b' sets 'display_name' and 'extended_metadata' (remove them).");
+
+      const {list, create} = stubClient();
+      expect(await deployKnowledgeCatalog(unstorable, CTX, OPTS)).toMatchObject({success: false, details: checked.error});
+      expect([list.mock.calls.length, create.mock.calls.length]).toEqual([0, 0]);
+
+      const cleanGoogle = doc(`nonportable_extensions: [{vendor_name: DBT, data: {k: 1}}]\nentities:\n  ${CUST}\n`);
+      const cleanVanilla = models([{
+        name: 'v.yaml',
+        text: `version: "0.3.0.dev0"\nname: v\nnonportable_extensions:\n  - {vendor_name: DBT, data: {k: 1}}\n  - {vendor_name: GOOGLE, data: {profiles: [{name: prod, entities: [{name: e, source: ${TBL('e')}, fields: [{name: id, expression: {sql: id, nonportable_dialects: [{dialect: BIGQUERY, expression: id}]}}]}]}]}}\ndatasets:\n  - {name: e, source: ${TBL('e')}, primary_key: [id], fields: [{name: id, expression: {sql: id, nonportable_dialects: [{dialect: BIGQUERY, expression: id}]}}]}\n`,
+      }]);
+      expect([checkCatalogAspects(cleanGoogle, OPTS).error, checkCatalogAspects(cleanVanilla, OPTS).error])
+          .toEqual([undefined, undefined]);
+    });
   });
 });

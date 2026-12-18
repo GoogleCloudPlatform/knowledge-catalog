@@ -46,6 +46,8 @@ describe('Namer entry IDs', () => {
             .toBe('retail_sales/entities/store_orders');
         expect(names.metricId(MODEL, METRIC))
             .toBe('retail_sales/metrics/total_revenue');
+        expect(names.metricId(MODEL, METRIC, ENTITY))
+            .toBe('retail_sales/entities/store_orders/metrics/total_revenue');
         expect(names.relationshipId(MODEL, REL))
             .toBe('retail_sales/relationships/order_customer');
         expect(names.relationshipId(MODEL, {...REL, name: 'Order_Customer'}))
@@ -120,6 +122,8 @@ describe('ownedEntryIdPrefixes', () => {
           'retail_sales/metrics/',
           'retail_sales/relationships/',
         ]);
+        const nestedId = new Namer(BASE_OPTS).metricId(MODEL, METRIC, ENTITY);
+        expect(prefixes.some(p => nestedId.startsWith(p))).toBe(true);
       });
 });
 

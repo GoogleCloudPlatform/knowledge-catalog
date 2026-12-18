@@ -1,0 +1,20 @@
+version: "0.3.0.dev0/google"
+name: retail
+entities:
+  - name: orders
+    source: bigquery.googleapis.com/projects/acme/datasets/retail/tables/orders
+    primary_key: [order_id]
+    fields:
+      - {name: order_id, datatype: Integer, expression: {sql: o_id, nonportable_dialects: [{dialect: BIGQUERY, expression: o_id}]}}
+      - {name: buyer_id, expression: {nonportable_dialects: [{dialect: BIGQUERY, expression: o_cust_id}]}}
+      - {name: amount, datatype: Decimal, expression: {sql: o_amount, nonportable_dialects: [{dialect: BIGQUERY, expression: o_amt_bq}]}}
+    metrics:
+      - {name: total_amount, datatype: Decimal, expression: {sql: "SUM(amount)"}}
+  - name: customers
+    source: bigquery.googleapis.com/projects/acme/datasets/retail/tables/customers
+    primary_key: [customer_id]
+    fields: [{name: customer_id, datatype: Integer, expression: {sql: c_id, nonportable_dialects: [{dialect: BIGQUERY, expression: c_id}]}}]
+relationships:
+  - {name: orders_to_customer, from: orders, to: customers, from_columns: [buyer_id], to_columns: [customer_id]}
+metrics:
+  - {name: order_count, datatype: Integer, expression: {sql: "COUNT(orders.order_id)", nonportable_dialects: [{dialect: BIGQUERY, expression: "COUNT(orders.order_id)"}]}}

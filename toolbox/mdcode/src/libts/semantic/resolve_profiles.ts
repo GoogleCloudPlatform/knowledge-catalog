@@ -472,13 +472,14 @@ function dialectOf(
   return 'BIGQUERY';
 }
 
-// Whether any relationship directly connects two of the referenced entities --
-// the minimal check that a cross-entity metric has a join path.
+// Whether any relationship directly connects two distinct referenced entities
+// -- the minimal check that a cross-entity metric has a join path.
 function connectingRelationshipKept(
     refEntities: string[], kept: Relationship[]): boolean {
   const set = new Set(refEntities);
   return kept.some(
-      r => set.has(r.source.entity) && set.has(r.destination.entity));
+      r => r.source.entity !== r.destination.entity &&
+          set.has(r.source.entity) && set.has(r.destination.entity));
 }
 
 

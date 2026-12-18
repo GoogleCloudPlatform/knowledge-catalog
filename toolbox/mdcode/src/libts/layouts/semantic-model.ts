@@ -435,14 +435,16 @@ export class SemanticModelLayout implements CatalogLayout {
         ]));
   }
 
-  // Each overview sidecar on disk at a model, entity, metric or relationship
-  // path, with the entry id its path names, in path order.
+  // Each overview sidecar on disk at a model, entity, metric, entity-scoped
+  // metric or relationship path, with the entry id its path names, in path
+  // order.
   overviewSidecarPaths(): {entryId: string; path: string}[] {
     if (!this._entryGroup) return [];
     const dir = this._groupDir();
     const files = this.files.glob(dir, [
       `*${OVERVIEW_SIDECAR}`,
       `*/{entities,metrics,relationships}/*${OVERVIEW_SIDECAR}`,
+      ...(ossie03Enabled() ? [`*/entities/*/metrics/*${OVERVIEW_SIDECAR}`] : []),
     ]);
     return files.sort().map(f => ({
                              entryId: f.slice(0, -OVERVIEW_SIDECAR.length),
