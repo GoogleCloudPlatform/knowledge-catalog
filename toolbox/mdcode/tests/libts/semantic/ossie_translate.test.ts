@@ -5,10 +5,12 @@
 import {describe, expect, test} from 'bun:test';
 
 import {Field, SemanticModel} from '../../../src/libts/semantic/ir';
+import {declaredName} from '../../../src/libts/semantic/names';
 import {ossieToBigQuery, ossieToSpanner, OssieTranslateOptions} from '../../../src/libts/semantic/ossie_translate';
 import {columnReferences} from '../../../src/libts/semantic/sql_expr_utils';
 import {loadSqlEngine} from '../../../src/libts/semantic/sql_parser';
 import {bigQueryTranslation, spannerTranslation, transpileModel} from '../../../src/libts/semantic/transpile';
+import {withOssie03} from '../ossie03';
 
 // The reminder of each form whose value can differ from the source's.
 const REMINDER = {
@@ -296,6 +298,7 @@ describe('ossieToBigQuery (0.3.0 semantics)', () => {
   });
   const aggMetrics: Record<string, {entity: string; metric: string; sql: string; fields: string[]}> = {
     'orders.total': {entity: 'orders', metric: 'total', sql: 'SUM(amount)', fields: ['amount', 'status', 'date']},
+    'orders.sku_sum': {entity: 'orders', metric: 'sku_sum', sql: 'SUM(\u017Fku)', fields: ['sku']},
     'Order.total': {entity: 'Order', metric: 'total', sql: 'SUM(amount)', fields: ['amount']},
     'current_date.total': {entity: 'current_date', metric: 'total', sql: 'SUM(amount)', fields: ['amount']},
     'current_time.total': {entity: 'current_time', metric: 'total', sql: 'SUM(amount)', fields: ['amount']},
@@ -311,12 +314,9 @@ describe('ossieToBigQuery (0.3.0 semantics)', () => {
   };
   const aggOpts: OssieTranslateOptions = {
     ossie03: true,
-    expandAgg: (e, m) => {
-      const hit = Object.values(aggMetrics).find(x =>
-        (e.quoted ? x.entity.toUpperCase() === e.name : x.entity.toLowerCase() === e.name.toLowerCase()) &&
-        (m.quoted ? x.metric.toUpperCase() === m.name : x.metric.toLowerCase() === m.name.toLowerCase()));
-      return hit;
-    },
+    expandAgg: (e, m) => Object.values(aggMetrics).find(x =>
+      declaredName(e.name, e.quoted, [x.entity], 'upper') === x.entity &&
+      declaredName(m.name, m.quoted, [x.metric], 'upper') === x.metric),
   };
 
   type Row03 = [string, OssieTranslateOptions, string, ...(keyof typeof REMINDER)[]];
@@ -401,11 +401,56 @@ describe('ossieToBigQuery (0.3.0 semantics)', () => {
     ['AGG(orders.total) FILTER (WHERE orders.amount > 0)', aggOpts, 'kcmd does not translate AGG(orders.total) FILTER (WHERE orders.amount > 0)'],
     ['AGG(orders.total) OVER ()', aggOpts, 'kcmd does not translate AGG(orders.total) OVER ()'],
     ['AGG(DISTINCT orders.total)', aggOpts, 'kcmd does not translate AGG(DISTINCT orders.total)'],
+
+    // Unicode regular identifiers (#1085): backticked as column/qualifier names,
+    // ASCII-only built-in matching, source qualifier folding, and AGG name folding.
+    ['caf\u00E9 + gr\u00F6\u00DFe', {ossie03: true}, '`caf\u00E9` + `gr\u00F6\u00DFe`'],
+    ['SUM(\u017Fource.caf\u00E9)', sourceOpts(), 'SUM(`caf\u00E9`)'],
+    ['AGG(orders.sku_sum)', aggOpts, '(SUM(orders.sku))'],
+    ['AGG(order\u017F.sku_\u017Fum)', aggOpts, '(SUM(orders.sku))'],
+    ['\u017Fum(x)', {ossie03: true}, 'kcmd does not translate \u017Fum'],
+    ['CAST(x AS \u0131nt)', {ossie03: true}, 'kcmd does not translate CAST to \u0131nt'],
+    ['EXTRACT(\u017Fecond FROM d)', {ossie03: true}, "kcmd does not translate EXTRACT with part '\u017Fecond'"],
+    ["TO_CHAR(d, 'm\u0131')", {ossie03: true},
+     "kcmd does not translate TO_CHAR with 'm\u0131' in its format, which is not one of Ossie's format tokens"],
   ];
 
   test.each(ROWS_03)('%s', (text, opts, expected, ...reminders) => {
     expect(ossieToBigQuery(text, opts)).toEqual(expected.startsWith('kcmd does not translate') ?
         {error: expected} : {sql: expected, reminders: reminders.map(r => REMINDER[r])});
+  });
+
+  test('flag off: ossieToBigQuery refuses Unicode regular identifiers when ossie03 is unset', () => {
+    expect(withOssie03('0', () => ossieToBigQuery('caf\u00E9'))).toEqual({
+      error: "kcmd does not translate a text that Ossie's grammar does not read: line 1, column 4: expected a token, found '\u00E9'",
+    });
+    expect(withOssie03('0', () => ossieToBigQuery('caf\u00E9', {ossie03: true}))).toEqual({
+      sql: '`caf\u00E9`',
+      reminders: [],
+    });
+  });
+
+  test('flag off: ossieToBigQuery keeps main uppercasing for 0.2.0 non-ASCII parts, formats, and quoted types', () => {
+    const cases: Array<[string, {sql: string; reminders: string[]}, string]> = [
+      ["DATE_TRUNC('\u017Fecond', d)", {sql: 'DATE_TRUNC(d, SECOND)', reminders: []},
+       "kcmd does not translate DATE_TRUNC with part '\u017Fecond'"],
+      ["DATE_PART('\u017Fecond', d)", {sql: 'EXTRACT(SECOND FROM d)', reminders: [REMINDER.EXTRACT_SECOND]},
+       "kcmd does not translate DATE_PART with part '\u017Fecond'"],
+      ["TO_CHAR(d, 'm\u0131')", {sql: "FORMAT_TIMESTAMP('%M', d)", reminders: []},
+       "kcmd does not translate TO_CHAR with 'm\u0131' in its format, which is not one of Ossie's format tokens"],
+      ['CAST(x AS "\u017Ftring")', {sql: 'CAST(x AS STRING)', reminders: []},
+       'kcmd does not translate CAST to "\u017Ftring"'],
+      ['LAG(x, CAST(1 AS "\u0131nt")) OVER (ORDER BY x)',
+       {sql: 'LAG(x, 1) OVER (ORDER BY x NULLS LAST)', reminders: []},
+       'kcmd does not translate LAG with the offset CAST(1 AS "\u0131nt"), since BigQuery takes only a literal INT64 of 0 or more there'],
+      ['EXTRACT("\u017Fecond" FROM d)', {sql: 'EXTRACT(SECOND FROM d)', reminders: [REMINDER.EXTRACT_SECOND]},
+       'kcmd does not translate EXTRACT with part \'"\u017Fecond"\''],
+    ];
+    for (const [expr, offExpected, onError] of cases) {
+      expect(withOssie03('0', () => ossieToBigQuery(expr))).toEqual(offExpected);
+      expect(withOssie03('0', () => ossieToBigQuery(expr, {ossie03: true}))).toEqual({error: onError});
+      expect(withOssie03('1', () => ossieToBigQuery(expr))).toEqual({error: onError});
+    }
   });
 });
 
@@ -700,6 +745,19 @@ describe('ossieToSpanner (0.3.0 semantics)', () => {
     for (let i = 0; i < 8; i++) nested = `CAST(CONCAT(${nested}, '') AS TIMESTAMP)`;
     expect(ossieToSpanner(nested)).toEqual({
       error: 'kcmd does not translate nested TIMESTAMP casts that expand past the translation size limit',
+    });
+  });
+
+  test('Spanner handles Unicode regular identifiers (#1085)', () => {
+    // Backticked columns, ASCII-only built-ins/types/parts.
+    expect(ossieToSpanner('caf\u00E9 + gr\u00F6\u00DFe')).toEqual({sql: '`caf\u00E9` + `gr\u00F6\u00DFe`', reminders: []});
+    expect(ossieToSpanner('\u017Fum(x)')).toEqual({error: 'kcmd does not translate \u017Fum'});
+    expect(ossieToSpanner('CAST(x AS \u0131nt)')).toEqual({error: 'kcmd does not translate CAST to \u0131nt'});
+    expect(ossieToSpanner("DATE_TRUNC('\u017Fecond', d)")).toEqual({
+      error: "kcmd does not translate DATE_TRUNC with part '\u017Fecond'",
+    });
+    expect(ossieToSpanner('DATEADD(\u017Fecond, 1, d)')).toEqual({
+      error: "kcmd does not translate DATEADD with part '\u017Fecond'",
     });
   });
 });

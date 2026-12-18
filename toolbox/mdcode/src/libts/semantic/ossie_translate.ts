@@ -9,7 +9,8 @@
 // literal NULL, constant folding where BigQuery takes only a literal, and the
 // window NULL placement Ossie requires. Anything else stays untranslated.
 
-import {DeclaredNames, declaredName} from './names';
+import {ossie03Enabled} from './ir';
+import {DeclaredNames, declaredName, lowerAscii, upperAscii} from './names';
 import {isStackOverflow, ossieDatePart, OssieFrameBound, OssieIdentifier, OssieNode, OssieSortItem, OssieSpan, OssieWindow, parseOssie, tokenizeOssie} from './ossie_parser';
 import {backtick, quoteIdentifier} from './sql_identifiers';
 import {ossieSourceQualifierMatches} from './sql_parser';
@@ -293,12 +294,17 @@ function datePartWord(node: Call): string|undefined {
   return ref?.kind === 'reference' ? ref.parts[0].name : undefined;
 }
 
+const upperKeyword = (text: string, asciiOnly: boolean): string =>
+    asciiOnly ? upperAscii(text) : text.toUpperCase();
+
 const TYPE_CACHE: Record<OssieTarget, WeakMap<OssieNode, string|undefined>> = {BIGQUERY: new WeakMap(), SPANNER: new WeakMap()};
 
-function combinedType(nodes: readonly OssieNode[], target: OssieTarget, firstOnly = false): string|undefined {
+function combinedType(
+    nodes: readonly OssieNode[], target: OssieTarget, asciiOnly: boolean,
+    firstOnly = false): string|undefined {
   let uniform: 'DATE'|'STRING'|null|undefined = undefined;
   for (let i = 0; i < nodes.length; i++) {
-    const t = visibleType(nodes[i], target);
+    const t = visibleType(nodes[i], target, asciiOnly);
     if (t === 'TIMESTAMP') return 'TIMESTAMP';
     if (target !== 'SPANNER' || (firstOnly && i > 0) || isNullLiteral(nodes[i])) continue;
     if (t === 'DATE' || t === 'STRING') uniform = uniform === undefined || uniform === t ? t : null;
@@ -307,24 +313,29 @@ function combinedType(nodes: readonly OssieNode[], target: OssieTarget, firstOnl
   return uniform ?? undefined;
 }
 
-function spannerDateArgIsTimestamp(name: 'DATE_TRUNC'|'DATEADD', part: string, date: OssieNode): boolean {
+function spannerDateArgIsTimestamp(
+    name: 'DATE_TRUNC'|'DATEADD', part: string, date: OssieNode,
+    asciiOnly: boolean): boolean {
   if (SHORT_PARTS.has(part)) return true;
-  const type = visibleType(date, 'SPANNER');
+  const type = visibleType(date, 'SPANNER', asciiOnly);
   return type === 'TIMESTAMP' || (type === 'STRING' &&
       (isTimestampString(date) || (name === 'DATE_TRUNC' && unwrapped(date).kind !== 'literal')));
 }
 
 // Target type `node` visibly has (or undefined), memoized per AST node and target.
-function visibleType(node: OssieNode, target: OssieTarget = 'BIGQUERY'): string|undefined {
+function visibleType(
+    node: OssieNode, target: OssieTarget,
+    asciiOnly: boolean): string|undefined {
   const n = unwrapped(node);
   const cache = TYPE_CACHE[target];
   if (cache.has(n)) return cache.get(n);
-  const type = computeVisibleType(n, target);
+  const type = computeVisibleType(n, target, asciiOnly);
   cache.set(n, type);
   return type;
 }
 
-function computeVisibleType(n: OssieNode, target: OssieTarget): string|undefined {
+function computeVisibleType(
+    n: OssieNode, target: OssieTarget, asciiOnly: boolean): string|undefined {
   switch (n.kind) {
     case 'literal':
       return n.type === 'string' ? 'STRING' : n.type === 'boolean' ? 'BOOL' :
@@ -336,32 +347,32 @@ function computeVisibleType(n: OssieNode, target: OssieTarget): string|undefined
       if (target === 'SPANNER' && n.name === 'CURRENT_TIME') return undefined;
       return n.name.slice('CURRENT_'.length);
     case 'cast': {
-      const upper = n.type.name.name.toUpperCase();
+      const upper = upperKeyword(n.type.name.name, asciiOnly);
       if (target === 'SPANNER' && (upper === 'TIME' || upper === 'TIMESTAMP_NTZ')) return undefined;
       return CAST_TYPES[upper];
     }
     case 'additive':
       return target === 'SPANNER' && n.op === '||' ? 'STRING' : undefined;
     case 'case':
-      return combinedType([...n.whens.map(w => w.result), ...n.else ? [n.else] : []], target);
+      return combinedType([...n.whens.map(w => w.result), ...n.else ? [n.else] : []], target, asciiOnly);
     case 'functionCall': {
-      const name = n.name.quoted ? '' : n.name.name.toUpperCase();
+      const name = n.name.quoted ? '' : upperKeyword(n.name.name, asciiOnly);
       const date = name === 'DATE_TRUNC' ? n.args[1] : name === 'DATEADD' ? n.args[2] : undefined;
       if (date) {
         if (target === 'SPANNER') {
           const word = datePartWord(n);
-          const mapped = word ? PARTS[name]?.[word.toUpperCase()] : undefined;
-          if (mapped) return spannerDateArgIsTimestamp(name as 'DATE_TRUNC'|'DATEADD', mapped, date) ? 'TIMESTAMP' : 'DATE';
+          const mapped = word ? PARTS[name]?.[upperKeyword(word, asciiOnly)] : undefined;
+          if (mapped) return spannerDateArgIsTimestamp(name as 'DATE_TRUNC'|'DATEADD', mapped, date, asciiOnly) ? 'TIMESTAMP' : 'DATE';
         }
-        return visibleType(date, target);
+        return visibleType(date, target, asciiOnly);
       }
       if (target === 'SPANNER' && (name === 'MIN' || name === 'MAX') && n.args.length === 1) {
-        return visibleType(n.args[0], target);
+        return visibleType(n.args[0], target, asciiOnly);
       }
       if (RESULT_TYPES[name]) return RESULT_TYPES[name];
       if (target === 'SPANNER' && STRING_FUNCTIONS.has(name)) return 'STRING';
       const given = name === 'DATEDIFF' ? [] : stampedPositions(name, n.args.length).map(i => n.args[i]);
-      return combinedType(given, target, name === 'NULLIF');
+      return combinedType(given, target, asciiOnly, name === 'NULLIF');
     }
     default:
       return undefined;
@@ -382,10 +393,10 @@ const FORMAT_TOKENS: [string, string][] = [
 // with each `%` doubled. A letter that starts no core token, such as the I of
 // IYYY, starts the word, and so does a double quote that the format does not
 // close.
-function bigQueryFormat(format: string): string|{word: string} {
+function bigQueryFormat(format: string, asciiOnly: boolean): string|{word: string} {
   let out = '';
   for (let i = 0; i < format.length;) {
-    const token = FORMAT_TOKENS.find(([t]) => format.slice(i, i + t.length).toUpperCase() === t);
+    const token = FORMAT_TOKENS.find(([t]) => upperKeyword(format.slice(i, i + t.length), asciiOnly) === t);
     const end = format[i] === '"' ? format.indexOf('"', i + 1) : i + 1;
     if (!token && (end < 0 || /\p{L}/u.test(format[i]))) return {word: /^("|\p{L}[\p{L}\d]*)/u.exec(format.slice(i))![1]};
     out += token ? token[1] : format.slice(format[i] === '"' ? i + 1 : i, end).replaceAll('%', '%%');
@@ -445,44 +456,44 @@ const COMPARED: Record<string, (a: number, b: number) => boolean> = {
 // JavaScript's numbers, such as 2 for 1 + 1, CAST(2 AS INTEGER), ABS(-2) or
 // GREATEST(1, 2). Undefined where `node` reads a column, or is a construct or
 // calls a function this does not compute.
-function constant(node: OssieNode): Constant|undefined {
+function constant(node: OssieNode, asciiOnly: boolean): Constant|undefined {
   switch (node.kind) {
     case 'literal':
       return node.type === 'number' ? Number(node.text) : node.type === 'null' ? null :
           node.type === 'boolean' ? node.value.toUpperCase() === 'TRUE' : undefined;
     case 'parenthesized':
-      return constant(node.inner);
+      return constant(node.inner, asciiOnly);
     case 'unary':
-      return computed(node.op, [0, constant(node.operand)]);
+      return computed(node.op, [0, constant(node.operand, asciiOnly)]);
     case 'additive':
     case 'multiplicative':
-      return computed(node.op, [node.left, node.right].map(constant));
+      return computed(node.op, [node.left, node.right].map(n => constant(n, asciiOnly)));
     case 'comparison': {
-      const [a, b] = [node.left, node.right].map(constant);
+      const [a, b] = [node.left, node.right].map(n => constant(n, asciiOnly));
       if (a === null || b === null) return null;
       return typeof a === 'number' && typeof b === 'number' ? COMPARED[node.op](a, b) : undefined;
     }
     case 'isNull': {
-      const x = constant(node.operand);
+      const x = constant(node.operand, asciiOnly);
       return x === undefined ? undefined : (x === null) !== node.not;
     }
     case 'not': {
-      const x = constant(node.operand);
+      const x = constant(node.operand, asciiOnly);
       return typeof x === 'boolean' ? !x : x;
     }
     case 'and':
     case 'or': {
-      const [a, b] = [node.left, node.right].map(constant);
+      const [a, b] = [node.left, node.right].map(n => constant(n, asciiOnly));
       if (a === undefined || b === undefined || typeof a === 'number' || typeof b === 'number') return undefined;
       const decides = node.kind === 'or';
       return a === decides || b === decides ? decides : a === null || b === null ? null : !decides;
     }
     case 'case':
-      return chosen(node);
+      return chosen(node, asciiOnly);
     case 'cast':
-      return castConstant(node);
+      return castConstant(node, asciiOnly);
     case 'functionCall':
-      return calledConstant(node);
+      return calledConstant(node, asciiOnly);
     default:
       return undefined;
   }
@@ -496,10 +507,10 @@ function computed(name: string, values: readonly (Constant|undefined)[]): Consta
 }
 
 // The value a CASE of constants gives.
-function chosen(node: Extract<OssieNode, {kind: 'case'}>): Constant|undefined {
-  const operand = node.operand ? constant(node.operand) : true;
-  const whens = node.whens.map(w => [constant(w.condition), constant(w.result)]);
-  const otherwise = node.else ? constant(node.else) : null;
+function chosen(node: Extract<OssieNode, {kind: 'case'}>, asciiOnly: boolean): Constant|undefined {
+  const operand = node.operand ? constant(node.operand, asciiOnly) : true;
+  const whens = node.whens.map(w => [constant(w.condition, asciiOnly), constant(w.result, asciiOnly)]);
+  const otherwise = node.else ? constant(node.else, asciiOnly) : null;
   if (operand === undefined || otherwise === undefined || whens.flat().includes(undefined)) return undefined;
   const taken = whens.find(([c]) => c !== null && operand !== null && c === operand);
   return taken ? taken[1]! : otherwise;
@@ -508,10 +519,10 @@ function chosen(node: Extract<OssieNode, {kind: 'case'}>): Constant|undefined {
 // The value a cast of a constant to a number type gives: a cast to an integer
 // rounds half away from zero, and one to DECIMAL to its scale. A DECIMAL
 // without parameters keeps 9 places, as BigQuery's NUMERIC does.
-function castConstant(node: Cast): Constant|undefined {
-  const x = constant(node.operand);
+function castConstant(node: Cast, asciiOnly: boolean): Constant|undefined {
+  const x = constant(node.operand, asciiOnly);
   if (typeof x !== 'number') return x === null ? null : undefined;
-  switch (node.type.name.name.toUpperCase()) {
+  switch (upperKeyword(node.type.name.name, asciiOnly)) {
     case 'INTEGER':
     case 'INT':
     case 'BIGINT':
@@ -529,14 +540,14 @@ function castConstant(node: Cast): Constant|undefined {
 
 // The value a call of a function in NUMBER_OPERATIONS, IF, IFF, COALESCE or
 // NULLIF gives from constants.
-function calledConstant(node: Call): Constant|undefined {
-  const name = node.name.name.toUpperCase();
+function calledConstant(node: Call, asciiOnly: boolean): Constant|undefined {
+  const name = upperKeyword(node.name.name, asciiOnly);
   const [fewest, most] = arity(name) ?? [1, 0];
   if (node.name.quoted || node.over || node.filter || node.distinct || node.star ||
       node.args.length < fewest || node.args.length > most) {
     return undefined;
   }
-  const values = node.args.map(constant);
+  const values = node.args.map(n => constant(n, asciiOnly));
   if (values.includes(undefined)) return undefined;
   switch (name) {
     case 'IF':
@@ -569,14 +580,32 @@ function refuse(construct: string): never {
   throw new Untranslated(construct);
 }
 
-function formatPart(p: {name: string; quoted?: boolean}): string {
-  return p.quoted || MISREAD.has(p.name.toUpperCase()) ? backtick(p.name) : quoteIdentifier(p.name);
+function formatPart(p: {name: string; quoted?: boolean}, asciiOnly: boolean): string {
+  return p.quoted || MISREAD.has(upperKeyword(p.name, asciiOnly)) ? backtick(p.name) : quoteIdentifier(p.name);
+}
+
+// If an unquoted non-ASCII identifier folds via SQL:2003 5.2 SR 24/27 to an
+// ASCII declared name, emit that ASCII spelling so BigQuery and Spanner find it.
+function foldedPart(part: OssieIdentifier, declared: DeclaredNames): {name: string; quoted?: boolean} {
+  if (part.quoted) return part;
+  const resolved = declaredName(part.name, false, declared, 'upper');
+  return resolved !== undefined && lowerAscii(part.name) !== lowerAscii(resolved) ?
+      {name: resolved} :
+      part;
 }
 
 /** Options controlling Ossie 0.3.0 semantics and metric scoping in `ossieToBigQuery` and `ossieToSpanner`. */
 export interface OssieTranslateOptions {
   ossie03?: boolean;
-  sourceScope?: {hasSourceField: boolean; shadowedField: (column: string) => string|undefined};
+  sourceScope?: {
+    hasSourceField: boolean;
+    shadowedField: (column: string) => string|undefined;
+    fields?: DeclaredNames;
+  };
+  modelScope?: {
+    entities: DeclaredNames;
+    fieldsOf: (entity: string) => DeclaredNames|undefined;
+  };
   expandAgg?: (entityPart: OssieIdentifier, metricPart: OssieIdentifier) =>
       {entity: string; metric: string; sql: string; fields: DeclaredNames}|undefined;
 }
@@ -584,14 +613,15 @@ export interface OssieTranslateOptions {
 function ossieToSql(
     text: string, target: OssieTarget,
     opts: OssieTranslateOptions = {}): {sql: string; reminders: string[]}|{error: string} {
-  const parsed = parseOssie(text);
+  const ossie03 = opts.ossie03 ?? ossie03Enabled();
+  const parsed = parseOssie(text, ossie03);
   if ('error' in parsed) {
     return {error: `kcmd does not translate a text that Ossie's grammar does not read: ${parsed.error.message}`};
   }
   try {
-    const translator = new Translator(text, opts, undefined, target);
+    const translator = new Translator(text, opts, undefined, target, ossie03);
     const sql = translator.out(parsed.tree).sql;
-    const read = tokenizeOssie(text);
+    const read = tokenizeOssie(text, ossie03);
     const comments = 'error' in read ? [] : read.comments.map(
         c => `/*${(c.line ? ` ${c.body.trim()} ` : c.body).replaceAll('/*', '/ *').replaceAll('*/', '* /')}*/`);
     return {
@@ -639,7 +669,8 @@ class Translator {
       private readonly text: string,
       private readonly opts: OssieTranslateOptions = {},
       private readonly qualifyBare?: {entity: string; fields: DeclaredNames},
-      private readonly target: OssieTarget = 'BIGQUERY') {}
+      private readonly target: OssieTarget = 'BIGQUERY',
+      private readonly asciiOnly = false) {}
 
   private get engine(): string {
     return this.target === 'SPANNER' ? 'Spanner' : 'BigQuery';
@@ -689,7 +720,7 @@ class Translator {
         // A literal NULL takes the type the other value visibly has.
         const sides = [node.left, node.right];
         const [l, r] = this.stamped(sides, true).map((o, i) =>
-            o.sql === 'NULL' ? typed(o, visibleType(sides[1 - i], this.target) ?? refuse(`${node.op} on NULL`)) : o);
+            o.sql === 'NULL' ? typed(o, visibleType(sides[1 - i], this.target, this.asciiOnly) ?? refuse(`${node.op} on NULL`)) : o);
         return predicate(`${at(l, ADD)} ${node.op} ${at(r, ADD)}`);
       }
       case 'between': {
@@ -728,7 +759,7 @@ class Translator {
         return this.cast(node);
       case 'extract': {
         const what = `EXTRACT with part '${node.field.written}'`;
-        const part = EXTRACT_PARTS[node.field.name.toUpperCase()] ?? refuse(what);
+        const part = EXTRACT_PARTS[upperKeyword(node.field.name, this.asciiOnly)] ?? refuse(what);
         this.refuseShortPartOfDate(what, part, [node.operand]);
         if (this.opts.ossie03 && part === 'DAYOFWEEK') {
           return {sql: `MOD(${this.extracted(part, node.operand)} + 5, 7) + 1`, prec: ADD};
@@ -761,7 +792,7 @@ class Translator {
   private stamped(
       nodes: readonly OssieNode[], compared = false,
       promoteDate = false): Out[] {
-    const types = nodes.map(n => visibleType(n, this.target));
+    const types = nodes.map(n => visibleType(n, this.target, this.asciiOnly));
     // A literal NULL is no column.
     const unknown = nodes.some((n, i) => types[i] === undefined && unwrapped(n).kind !== 'literal');
     const to = this.target === 'SPANNER' ?
@@ -785,7 +816,7 @@ class Translator {
   // `node` as a Spanner TIMESTAMP in UTC (DATE or zoneless text read in UTC;
   // unseen columns keep CAST with a reminder).
   private spannerTimestamp(node: OssieNode, safe = false, rendered?: string): string {
-    const type = visibleType(node, 'SPANNER');
+    const type = visibleType(node, 'SPANNER', this.asciiOnly);
     const x = rendered ?? this.out(node).sql;
     if (type === 'DATE') return `${safe ? 'SAFE.' : ''}TIMESTAMP(${x}, 'UTC')`;
     if (type === 'STRING') return this.spannerTextTimestamp(node, x, safe);
@@ -807,7 +838,7 @@ class Translator {
   }
 
   private spannerDate(node: OssieNode, safe = false, rendered?: string): string {
-    const type = visibleType(node, 'SPANNER');
+    const type = visibleType(node, 'SPANNER', this.asciiOnly);
     const x = rendered ?? this.out(node).sql;
     if (type === 'DATE') return x;
     if (type === 'TIMESTAMP') return `${safe ? 'SAFE.' : ''}DATE(${x}, 'UTC')`;
@@ -819,7 +850,7 @@ class Translator {
   private extracted(part: string, node: OssieNode): string {
     const x = this.out(node);
     if (this.target !== 'SPANNER') return `EXTRACT(${part} FROM ${x.sql})`;
-    const type = visibleType(node, 'SPANNER');
+    const type = visibleType(node, 'SPANNER', this.asciiOnly);
     if (type === 'STRING') {
       if (SHORT_PARTS.has(part) || isTimestampString(node) || unwrapped(node).kind !== 'literal') {
         return `EXTRACT(${part} FROM ${this.spannerTextTimestamp(node, x.sql, false)} AT TIME ZONE 'UTC')`;
@@ -849,7 +880,7 @@ class Translator {
   private cast(node: Cast): Out {
     const fn = node.try ? 'SAFE_CAST' : 'CAST';
     const params = node.type.params;
-    const upper = node.type.name.name.toUpperCase();
+    const upper = upperKeyword(node.type.name.name, this.asciiOnly);
     if (this.target === 'SPANNER') {
       const what = `${node.try ? 'TRY_CAST' : 'CAST'} to ${this.written(node.type)}`;
       if (SPANNER_TYPE_REASONS[upper]) refuse(`${what}, ${SPANNER_TYPE_REASONS[upper]}`);
@@ -868,7 +899,7 @@ class Translator {
     if (this.target === 'SPANNER' && type === 'TIMESTAMP') return atom(this.spannerTimestamp(node.operand, node.try));
     if (this.target === 'SPANNER' && type === 'DATE') return atom(this.spannerDate(node.operand, node.try));
     const x = this.out(node.operand).sql;
-    const spTs = this.target === 'SPANNER' && type === 'STRING' && visibleType(node.operand, 'SPANNER') === 'TIMESTAMP';
+    const spTs = this.target === 'SPANNER' && type === 'STRING' && visibleType(node.operand, 'SPANNER', this.asciiOnly) === 'TIMESTAMP';
     const text = spTs ? `${node.try ? 'SAFE.' : ''}STRING(${x}, 'UTC')` : `${fn}(${x} AS STRING)`;
     if (type === 'STRING' && params.length) {
       this.reminders.add('VARCHAR');
@@ -879,14 +910,24 @@ class Translator {
 
   private reference(node: Extract<OssieNode, {kind: 'reference'}>): Out {
     if (this.qualifyBare) {
-      if (node.parts.length !== 1 ||
-          declaredName(node.parts[0].name, node.parts[0].quoted, this.qualifyBare.fields, 'upper') === undefined) {
+      const resolved = node.parts.length === 1 ?
+          declaredName(node.parts[0].name, node.parts[0].quoted, this.qualifyBare.fields, 'upper') :
+          undefined;
+      if (resolved === undefined) {
         refuse(`'${this.written(node)}'`);
       }
       this.qualifiedFields++;
-      return atom(`${formatPart({name: this.qualifyBare.entity})}.${formatPart(node.parts[0])}`);
+      const fieldPart = foldedPart(node.parts[0], [resolved]);
+      return atom(`${formatPart({name: this.qualifyBare.entity}, this.asciiOnly)}.${formatPart(fieldPart, this.asciiOnly)}`);
     }
-    if (this.opts.ossie03 && this.opts.sourceScope && node.parts.length > 1) {
+    if (this.opts.ossie03 && this.opts.sourceScope) {
+      if (node.parts.length === 1) {
+        return atom(formatPart(
+            this.opts.sourceScope.fields ?
+                foldedPart(node.parts[0], this.opts.sourceScope.fields) :
+                node.parts[0],
+            this.asciiOnly));
+      }
       const written = `'${this.written(node)}'`;
       if (node.parts.length !== 2 || !ossieSourceQualifierMatches(node.parts[0])) refuse(written);
       if (this.opts.sourceScope.hasSourceField) {
@@ -896,9 +937,19 @@ class Translator {
       if (shadow !== undefined) {
         refuse(`${written}, because field '${shadow}' shadows column '${node.parts[1].name}'`);
       }
-      return atom(formatPart(node.parts[1]));
+      return atom(formatPart(node.parts[1], this.asciiOnly));
     }
-    return atom(node.parts.map(formatPart).join('.'));
+    if (this.opts.ossie03 && this.opts.modelScope && node.parts.length === 2) {
+      const entityName = declaredName(
+          node.parts[0].name, node.parts[0].quoted, this.opts.modelScope.entities, 'upper');
+      if (entityName !== undefined) {
+        const entityPart = foldedPart(node.parts[0], [entityName]);
+        const fields = this.opts.modelScope.fieldsOf(entityName);
+        const fieldPart = fields ? foldedPart(node.parts[1], fields) : node.parts[1];
+        return atom(`${formatPart(entityPart, this.asciiOnly)}.${formatPart(fieldPart, this.asciiOnly)}`);
+      }
+    }
+    return atom(node.parts.map(p => formatPart(p, this.asciiOnly)).join('.'));
   }
 
   private expandAggCall(node: Call): Out {
@@ -910,10 +961,10 @@ class Translator {
     }
     const target = this.opts.expandAgg(arg.parts[0], arg.parts[1]);
     if (!target) refuse(`${written}, because it does not name an entity-scoped metric with 'sql'`);
-    const parsed = parseOssie(target.sql);
+    const parsed = parseOssie(target.sql, true);
     if ('error' in parsed) refuse(`${written} (${parsed.error.message})`);
     const inner = new Translator(
-        target.sql, {ossie03: true}, {entity: target.entity, fields: target.fields}, this.target);
+        target.sql, {ossie03: true}, {entity: target.entity, fields: target.fields}, this.target, true);
     let sql: string;
     try {
       sql = inner.out(parsed.tree).sql;
@@ -932,7 +983,7 @@ class Translator {
   // its function takes.
   private call(node: Call): Out {
     const fn = node.name.written;
-    const name = node.name.quoted ? '' : node.name.name.toUpperCase();
+    const name = node.name.quoted ? '' : upperKeyword(node.name.name, this.asciiOnly);
     if (this.opts.ossie03 && name === 'AGG') return this.expandAggCall(node);
     if (this.target === 'SPANNER' && SPANNER_UNSUPPORTED.has(name)) refuse(`${fn}, ${SPANNER_LACKS}`);
     const [fewest, most] = arity(name) ?? refuse(fn);
@@ -969,7 +1020,7 @@ class Translator {
       }
       if (EXTRACTED.has(name)) return atom(this.extracted(name, node.args[0]));
       if (name === 'TO_TIMESTAMP' && node.args.length === 1) {
-        const type = visibleType(node.args[0], 'SPANNER');
+        const type = visibleType(node.args[0], 'SPANNER', this.asciiOnly);
         if (type === 'TIMESTAMP') return this.out(node.args[0]);
         if (type === 'DATE') return atom(this.spannerTimestamp(node.args[0]));
         return atom(this.spannerTextTimestamp(node.args[0], this.out(node.args[0]).sql, false));
@@ -980,8 +1031,8 @@ class Translator {
         const args = this.args(node, name);
         const idx = name === 'DATE_TRUNC' ? 1 : 2;
         const date = node.args[idx];
-        const type = visibleType(date, 'SPANNER');
-        const ts = spannerDateArgIsTimestamp(name, args[0].sql, date);
+        const type = visibleType(date, 'SPANNER', this.asciiOnly);
+        const ts = spannerDateArgIsTimestamp(name, args[0].sql, date, this.asciiOnly);
         if (!ts && type === undefined && unwrapped(date).kind !== 'literal') {
           this.reminders.add(
               name === 'DATE_TRUNC' ? 'SPANNER_DATE_TRUNC' :
@@ -1022,7 +1073,7 @@ class Translator {
   private spannerDateDiff(node: Call): string {
     const part = this.part(node, this.opts.ossie03 ? PARTS.DATE_TRUNC : PARTS.DATEDIFF);
     const pair = [node.args[1], node.args[2]];
-    const types = pair.map(n => visibleType(n, 'SPANNER'));
+    const types = pair.map(n => visibleType(n, 'SPANNER', this.asciiOnly));
     if (SHORT_PARTS.has(part)) {
       const [a, b] = pair.map((n, i) =>
           types[i] === 'DATE' ? `TIMESTAMP(${this.out(n).sql}, 'UTC')` :
@@ -1066,7 +1117,7 @@ class Translator {
   // constants give below 1, and REGEXP_EXTRACT with a literal pattern that
   // holds a capturing group.
   private remind(node: Call, name: string): void {
-    const start = name === 'SUBSTRING' ? constant(node.args[1]) : undefined;
+    const start = name === 'SUBSTRING' ? constant(node.args[1], this.asciiOnly) : undefined;
     if (name === 'SPLIT_PART' || (typeof start === 'number' && start < 1)) this.reminders.add(name as Reminder);
     // A capturing group opens with ( that ? does not follow, or with (?P<name> or (?<name>.
     const pattern = name === 'REGEXP_EXTRACT' ? unwrapped(node.args[1]) : undefined;
@@ -1080,8 +1131,8 @@ class Translator {
   // such as 'month' or a word such as month, by `names`.
   private part(node: Call, names: Record<string, string>): string {
     const word = datePartWord(node);
-    const part = names[word?.toUpperCase() ?? ''] ?? refuse(`${node.name.written} with part '${word ?? this.written(node.args[0])}'`);
-    const name = node.name.name.toUpperCase();
+    const part = names[word ? upperKeyword(word, this.asciiOnly) : ''] ?? refuse(`${node.name.written} with part '${word ?? this.written(node.args[0])}'`);
+    const name = upperKeyword(node.name.name, this.asciiOnly);
     const what = `${node.name.written} with part '${word}'`;
     // DATE_PART is the other syntax of EXTRACT.
     if (name === 'DATE_PART' && PART_REMINDERS[part] &&
@@ -1096,7 +1147,7 @@ class Translator {
     // parts via DATE_DIFF over UTC dates instead.
     if ((name === 'DATEADD' || (name === 'DATEDIFF' && this.target !== 'SPANNER')) &&
         LONG_PARTS.has(part) &&
-        dates.some(d => visibleType(d, this.target) === 'TIMESTAMP' ||
+        dates.some(d => visibleType(d, this.target, this.asciiOnly) === 'TIMESTAMP' ||
             (this.target === 'SPANNER' && name === 'DATEADD' && isTimestampString(d)))) {
       refuse(`${what} of a TIMESTAMP, since ${this.engine} takes no part longer than DAY there`);
     }
@@ -1109,9 +1160,9 @@ class Translator {
   // DATE, since BigQuery and Spanner take no such part of a DATE.
   private refuseShortPartOfDate(what: string, part: string, dates: readonly OssieNode[]): void {
     const allDate = this.opts.ossie03 ?
-        dates.some(d => visibleType(d, this.target) === 'DATE') &&
-            dates.every(d => visibleType(d, this.target) === 'DATE' || isNullLiteral(d)) :
-        dates.length > 0 && dates.every(d => visibleType(d, this.target) === 'DATE');
+        dates.some(d => visibleType(d, this.target, this.asciiOnly) === 'DATE') &&
+            dates.every(d => visibleType(d, this.target, this.asciiOnly) === 'DATE' || isNullLiteral(d)) :
+        dates.length > 0 && dates.every(d => visibleType(d, this.target, this.asciiOnly) === 'DATE');
     if (SHORT_PARTS.has(part) && allDate) {
       refuse(`${what} of a DATE, since ${this.engine} takes no part shorter than DAY there`);
     }
@@ -1126,7 +1177,7 @@ class Translator {
     const n = unwrapped(node);
     const text = n.kind === 'literal' && n.type === 'number' ? n.text : undefined;
     const digits = text !== undefined && /^\d+$/.test(text) ? text : undefined;
-    const v = constant(node);
+    const v = constant(node, this.asciiOnly);
     if (typeof v !== 'number' || !Number.isFinite(v) || v < least ||
         whole && !(digits ? BigInt(digits) < 2n ** 63n : Number.isInteger(v) && Math.abs(v) < 2 ** 63)) {
       refuse(`${what} ${this.written(node)}, since BigQuery takes only a literal ${whole ? 'INT64' : 'number'} of ${
@@ -1149,7 +1200,7 @@ class Translator {
     const fn = node.name.written;
     const literal = unwrapped(given);
     if (literal.kind !== 'literal' || literal.type !== 'string') refuse(`${fn} with a format that is not a literal`);
-    const format = bigQueryFormat(literal.value);
+    const format = bigQueryFormat(literal.value, this.asciiOnly);
     if (typeof format === 'object') {
       refuse(`${fn} with '${format.word}' in its format, which is not one of Ossie's format tokens`);
     }
@@ -1160,7 +1211,7 @@ class Translator {
       if (name === 'TO_DATE') {
         return timed ? `DATE(PARSE_TIMESTAMP(${f}, ${x}, 'UTC'), 'UTC')` : `PARSE_DATE(${f}, ${x})`;
       }
-      const vType = visibleType(value, 'SPANNER');
+      const vType = visibleType(value, 'SPANNER', this.asciiOnly);
       if (!timed && vType === 'DATE') return `FORMAT_DATE(${f}, ${x})`;
       if (vType === 'TIMESTAMP') return `FORMAT_TIMESTAMP(${f}, ${x}, 'UTC')`;
       if (vType === 'DATE' || vType === 'STRING') {
@@ -1210,7 +1261,7 @@ class Translator {
     // A ROWS offset, and a RANGE offset beside an ORDER BY value that is
     // visibly an INT64, is an INT64. BigQuery takes no RANGE offset beside an
     // ORDER BY value that is visibly not a number.
-    const key = over.orderBy.length === 1 ? visibleType(over.orderBy[0].expr) : undefined;
+    const key = over.orderBy.length === 1 ? visibleType(over.orderBy[0].expr, 'BIGQUERY', this.asciiOnly) : undefined;
     const whole = frame?.unit === 'ROWS' || key === 'INT64';
     const offsetSql = (expr: OssieNode) => frame?.unit === 'RANGE' && key && !NUMBER_TYPES.has(key) ?
         refuse(`the frame offset ${this.written(expr)}, since BigQuery takes no RANGE offset beside an ORDER BY value of type ${key}`) :

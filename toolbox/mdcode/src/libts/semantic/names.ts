@@ -122,14 +122,21 @@ export function lowerAscii(text: string): string {
 }
 
 // `text` with its ASCII letters in upper case, as Apache Ossie 0.3.0 compares
-// a quoted name in OSSIE_SQL_2026 against a declared name.
+// a quoted name in OSSIE_SQL_2026 against an ASCII declared name.
 export function upperAscii(text: string): string {
   return text.replace(/[a-z]/g, c => c.toUpperCase());
 }
 
-// Ossie delimited/regular identifiers (OssieExpression.g4:22, :252-253; SQL:2003 5.2).
+// Case-normal form of an Ossie regular identifier (SQL:2003 5.2 SR 24):
+// replaces each Unicode lower-case (`Ll`) or title-case (`Lt`) letter with its
+// Unicode upper-case mapping, leaving all other characters unchanged.
+export function upperOssie(text: string): string {
+  return text.replace(/[\p{Ll}\p{Lt}]/gu, c => c.toUpperCase());
+}
+
+// Ossie delimited/regular identifiers (OssieExpression.g4:253-254; SQL:2003 5.2).
 const DELIMITED_OSSIE_IDENTIFIER = /^"([^"]|"")+"$/;
-const REGULAR_OSSIE_IDENTIFIER = /^[A-Za-z_][A-Za-z0-9_$]*$/;
+const REGULAR_OSSIE_IDENTIFIER = /^[\p{L}_][\p{L}\p{Mn}\p{Mc}\p{Nd}_$]*$/u;
 
 // Unescaped body of a valid Ossie double-quoted identifier, or undefined.
 export function unquoteOssieIdentifier(entry: string): string|undefined {
@@ -138,7 +145,7 @@ export function unquoteOssieIdentifier(entry: string): string|undefined {
       undefined;
 }
 
-// Whether `entry` matches Ossie's ASCII-only unquoted IDENTIFIER.
+// Whether `entry` matches Ossie's 0.3.0 unquoted IDENTIFIER.
 export function isRegularOssieIdentifier(entry: string): boolean {
   return REGULAR_OSSIE_IDENTIFIER.test(entry);
 }
@@ -149,7 +156,7 @@ export function keyEntryIdentity(entry: string, vanilla = false): string {
   if (!vanilla) return lowerAscii(entry);
   const quoted = unquoteOssieIdentifier(entry);
   if (quoted !== undefined) return `v:${quoted}`;
-  return REGULAR_OSSIE_IDENTIFIER.test(entry) ? `v:${upperAscii(entry)}` :
+  return REGULAR_OSSIE_IDENTIFIER.test(entry) ? `v:${upperOssie(entry)}` :
                                                 `r:${entry}`;
 }
 
@@ -217,22 +224,26 @@ export type DeclaredNames = NameLookup|ReadonlyArray<string>;
 
 // The name in `declared` that `written` names, or undefined when it names
 // none. `written` is a name as an expression writes it, such as `ORDERS` in
-// `ORDERS.amount`. A name without quotes names a declared name in any ASCII
-// letter case, as Apache Ossie 0.3.0.dev0 reads it. A quoted name names only
-// the declared name it spells. A model's entity names are unique ignoring
-// case, and so are the field names of one entity, so at most one name matches.
+// `ORDERS.amount`. An unquoted name matches in ASCII letter case, or in
+// Unicode case-normal form under `quotedMatch === 'upper'` (`OSSIE_SQL_2026`).
+// A quoted name names only the declared name it spells (or its upper-case form
+// under `'upper'`). A model's entity names are unique ignoring case, and so are
+// the field names of one entity, so at most one name matches.
 export function declaredName(
     written: string, quoted: boolean|undefined,
     declared: DeclaredNames,
     quotedMatch: QuotedMatch = 'exact'): string|undefined {
   if (!quoted || quotedMatch === 'anyCase') {
+    // Under OSSIE_SQL_2026 (`quotedMatch === 'upper'`), unquoted identifiers
+    // compare by Unicode case-normal form (SQL:2003 5.2 SR 24, 27).
+    const key = !quoted && quotedMatch === 'upper' ?
+        lowerAscii(upperOssie(written)) :
+        lowerAscii(written);
     if (declared instanceof NameLookup) {
-      return declared.has(written) ? written :
-                                     declared.byLower.get(lowerAscii(written));
+      return declared.has(written) ? written : declared.byLower.get(key);
     }
     if (declared.includes(written)) return written;
-    const lower = lowerAscii(written);
-    return declared.find(name => lowerAscii(name) === lower);
+    return declared.find(name => lowerAscii(name) === key);
   }
   if (quotedMatch === 'upper') {
     const match = declared instanceof NameLookup ?

@@ -689,15 +689,25 @@ describe('0.3.0 deployment-scoped missing-text checks', () => {
     expect([p.code, p.errs]).toEqual([1, ['push rejects:', `  ${refusal.slice('Error: '.length)}`]]);
   });
 
-  // b/597063655: an unquoted name follows the grammar's IDENTIFIER, so one outside ASCII is a syntax error, and
-  // the name is written quoted.
-  test('push and kcmd profiles refuse an unquoted sql name outside ASCII as a syntax error', async () => {
+  // apache/ossie#1085 + SQL:2003 5.2 SR 24/26/27: unquoted Unicode regular identifiers parse
+  // and resolve by case-normal form, while reserved-word folds (caſe -> CASE) are refused.
+  test('push and kcmd profiles accept Unicode regular identifiers and refuse reserved-word folds', async () => {
     writeScope(dir, {noModel: true, files: {
       'commerce.yaml': withMetric(
-          modelYaml(`{sql: c_x, ${BQ_X}}`), `{name: m, expression: {sql: 'COUNT(cuſtomer.x)'}}`),
+          modelYaml(`{sql: c_n\u00FAmero, ${BQ_X}}`), `{name: m, expression: {sql: 'COUNT(cu\u017Ftomer.x)'}}`),
     }});
-    const refusal = `${MODEL_LOAD} metric 'm': 'sql' is not OSSIE_SQL_2026 (line 1, column 9: expected a token, ` +
-        `found 'ſ'); write engine-specific SQL in a 'nonportable_dialects' entry, such as BIGQUERY`;
+    const okPush = await runPush({}, {validateOnly: true});
+    expect([okPush.code, okPush.errors]).toEqual([0, []]);
+    mock.restore();
+    const okProf = await runProfiles({});
+    expect([okProf.code, okProf.errs]).toEqual([0, []]);
+
+    writeScope(dir, {noModel: true, files: {
+      'commerce.yaml': withMetric(
+          modelYaml(`{sql: c_x, ${BQ_X}}`), `{name: m, expression: {sql: 'COUNT(Customer.ca\u017Fe)'}}`),
+    }});
+    const refusal = `${MODEL_LOAD} metric 'm': 'sql' writes unquoted name 'ca\u017Fe', whose upper-case form ` +
+        `'CASE' is a reserved word; quote it as "CASE"`;
     const push = await runPush({}, {validateOnly: true});
     expect([push.code, push.errors]).toEqual([1, [refusal]]);
     mock.restore();
@@ -956,8 +966,8 @@ describe('0.3.0 deployment-scoped missing-text checks', () => {
       ['vanilla', vanillaIn, 'ossie', `Semantic model load error: field 'Customer.x': ${TIME3}`],
       ['empty-name', modelYaml('{sql: \'COALESCE(c_x, "")\'}'), 'google',
        `Semantic model load error: field 'Customer.x': 'sql' writes the empty quoted name "", which SQL:2003 does not take; write at least one character between the quotes`],
-      ['non-ascii', modelYaml('{sql: c_n\u00FAmero}'), 'google',
-       `Semantic model load error: field 'Customer.x': ${notOssie("line 1, column 4: expected a token, found 'ú'")}`],
+      ['reserved-fold', modelYaml('{sql: ca\u017Fe}'), 'google',
+       `Semantic model load error: field 'Customer.x': 'sql' writes unquoted name 'ca\u017Fe', whose upper-case form 'CASE' is a reserved word; quote it as "ca\u017Fe"`],
       ['invisible', modelYaml('{sql: "c_x\\u202E"}'), 'google',
        `Semantic model load error: field 'Customer.x': ${notOssie("line 1, column 4: expected a token, found '<U+202E>'")}`],
       ['unexpected-bidi', modelYaml('{sql: "1 \\"a\\u202Eb\\""}'), 'google',
@@ -976,6 +986,7 @@ describe('0.3.0 deployment-scoped missing-text checks', () => {
       ['json-ok', jsonIn.replace('TIME(3)', 'TIME(0)'), 'google'],
       ['flow-ok', flowIn.replace('TIME(3)', 'TIME(0)'), 'google'],
       ['vanilla-ok', vanillaIn.replace('TIME(3)', 'TIME(0)'), 'ossie'],
+      ['unicode-ok', modelYaml('{sql: c_n\u00FAmero}'), 'google'],
     ] as Array<[string, string, 'google'|'ossie']>) {
       const okImp = await importSemanticModelYaml(input, {flavor, strict: true});
       expect([label, okImp.ok, okImp.errors]).toEqual([label, true, []]);

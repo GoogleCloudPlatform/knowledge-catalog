@@ -60,23 +60,17 @@ describe("Ossie's compliance/expressions fixtures", () => {
   });
 });
 
-// Where the spec's text and Ossie's grammar differ, the spec decides
-// (expression_language.md, "ANTLR4 Grammar": "where it and this document
-// differ, this document is authoritative"). Its line 88 says: "All
-// identifiers MUST be valid names and follow ANSI SQL naming, with the size
-// limitation of 128 characters for identifiers." The grammar reads ASCII
-// names of any length without quotes, and any name in quotes. kcmd reads
-// names as the grammar does, with the 0.3 flag too, so a name with letters
-// outside ASCII is written quoted. It refuses a name of more than 128
-// characters, which the grammar reads.
-describe('spec exceptions to the grammar: names (expression_language.md:88)', () => {
-  test('reads names as the grammar does, so a name with letters outside ASCII is quoted', () => {
-    for (const sql of ['número + 1', 'café_total', 'SUM(precio_unitário)']) {
-      const checked = validateOssieSql(sql, {isField: false});
-      expect('error' in checked && checked.error).toStartWith(`'sql' is not OSSIE_SQL_2026 (line 1, column `);
+// Apache Ossie's expression language allows Unicode regular identifiers
+// (OssieExpression.g4:253 at apache/ossie#1085) under KCMD_OSSIE_0_3=1, and
+// caps every identifier at 128 characters (expression_language.md:88). With
+// the flag off, regular identifiers stay ASCII for flag-off parity with main.
+describe('spec exceptions and Unicode identifiers (expression_language.md:88, OssieExpression.g4:253)', () => {
+  test('takes Unicode regular identifiers under KCMD_OSSIE_0_3=1 and keeps ASCII under KCMD_OSSIE_0_3=0', () => {
+    for (const sql of ['café', 'größe', 'número + 1', 'café_total', 'SUM(precio_unitário)']) {
+      expect(validateOssieSql(sql, {isField: false})).toMatchObject({ok: true});
       expect(withOssie03('0', () => parseOssie(sql))).toHaveProperty('error');
     }
-    for (const sql of ['"número" + 1', '"café_total"', 'SUM("precio_unitário")']) {
+    for (const sql of ['"café"', '"número" + 1', '"café_total"', 'SUM("precio_unitário")']) {
       expect(validateOssieSql(sql, {isField: false})).toMatchObject({ok: true});
     }
   });

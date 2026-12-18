@@ -311,6 +311,7 @@ function createOssie03Context(
         ossie03: true,
         sourceScope: {
           hasSourceField,
+          fields: known,
           shadowedField: (col: string) => {
             const fieldName = declaredName(col, false, known, 'anyCase');
             if (fieldName === undefined) return undefined;
@@ -349,6 +350,15 @@ function createOssie03Context(
     modelMetricOpts(): OssieTranslateOptions {
       return {
         ossie03: true,
+        modelScope: {
+          entities: entityLookup,
+          fieldsOf: (entityName: string) => {
+            const fields = fieldNamesByEntity.get(entityName)?.names;
+            if (fields) return fields;
+            const entity = entityByName.get(entityName);
+            return entity ? new NameLookup((entity.fields ?? []).map(f => f.name)) : undefined;
+          },
+        },
         expandAgg: (entityPart, metricPart) => {
           const entityName = declaredName(entityPart.name, entityPart.quoted, entityLookup, 'upper');
           const entity = entityName !== undefined ? entityByName.get(entityName) : undefined;
