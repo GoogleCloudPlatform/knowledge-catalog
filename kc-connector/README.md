@@ -154,16 +154,17 @@ The Knowledge Catalog API, `gcloud` commands, and IAM permissions use the name
 
 Install the connector in an isolated, ephemeral Python virtual environment or
 container, because it requires one exact version of its
-[extractor](#extractor) and pulls third-party source drivers. Pin installs to a
-signed release tag (for example, `kc-connector-v1.0.0`; replace `TAG` with the
-latest `kc-connector-v*` release tag from
-[Releases](https://github.com/GoogleCloudPlatform/knowledge-catalog/releases)):
+[extractor](#extractor) and pulls third-party source drivers. To install from
+`main`:
 
 ```bash
 python3 -m venv .venv
 source .venv/bin/activate
-pip install 'kc-connector[SOURCE_NAME] @ git+https://github.com/GoogleCloudPlatform/knowledge-catalog.git@TAG#subdirectory=kc-connector'
+pip install 'kc-connector[SOURCE_NAME] @ git+https://github.com/GoogleCloudPlatform/knowledge-catalog.git@main#subdirectory=kc-connector'
 ```
+
+For reproducible or automated deployments, replace `@main` with a specific
+commit SHA (`@COMMIT_SHA`) from the repository history.
 
 `SOURCE_NAME` is the source name from [Supported sources](#supported-sources).
 The command installs the `kc-connector` command, the extractor with the source's

@@ -33,16 +33,14 @@ network access, see [Extractor](../README.md#extractor) in the README.
 
 ## Install the connector
 
-Install the connector with the Apache Iceberg extra in an isolated, ephemeral Python
-virtual environment or container, pinned to a signed release tag (replace `TAG`
-with the latest `kc-connector-v*` release tag, for example
-`kc-connector-v1.0.0`). For details, see
-[Install the connector](../README.md#install-the-connector) in the README.
+Install the connector with the Apache Iceberg extra in an isolated, ephemeral
+Python virtual environment or container. For details, see [Install the connector](../README.md#install-the-connector) in
+the README.
 
 ```bash
 python3 -m venv .venv
 source .venv/bin/activate
-pip install 'kc-connector[iceberg] @ git+https://github.com/GoogleCloudPlatform/knowledge-catalog.git@TAG#subdirectory=kc-connector'
+pip install 'kc-connector[iceberg] @ git+https://github.com/GoogleCloudPlatform/knowledge-catalog.git@main#subdirectory=kc-connector'
 ```
 
 If you connect to a SQL catalog (`type: sql`) or read metadata from Google
