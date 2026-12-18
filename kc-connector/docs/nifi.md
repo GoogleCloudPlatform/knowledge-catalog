@@ -26,10 +26,8 @@ this dependency means for versions, recipes, output, and network access, see
 ## Install the connector
 
 Install the connector with the Apache NiFi extra in an isolated, ephemeral
-Python virtual environment or container, pinned to a signed release tag
-(replace `TAG` with the latest `kc-connector-v*` release tag, for example
-`kc-connector-v1.0.0`). For details, see
-[Install the connector](../README.md#install-the-connector) in the README.
+Python virtual environment or container. For details, see [Install the connector](../README.md#install-the-connector) in
+the README.
 
 The NiFi extra builds the `gssapi` package from source on Linux, so install
 the Kerberos development headers (which provide `krb5-config`) first, for
@@ -39,7 +37,7 @@ example `sudo apt-get install libkrb5-dev` on Debian or Ubuntu, or
 ```bash
 python3 -m venv .venv
 source .venv/bin/activate
-pip install 'kc-connector[nifi] @ git+https://github.com/GoogleCloudPlatform/knowledge-catalog.git@TAG#subdirectory=kc-connector'
+pip install 'kc-connector[nifi] @ git+https://github.com/GoogleCloudPlatform/knowledge-catalog.git@main#subdirectory=kc-connector'
 ```
 
 ## Configure the recipe

@@ -39,16 +39,14 @@ HDFS, S3, GCS, or other storage systems.
 
 ## Install the connector
 
-Install the connector with the Hive Metastore extra in an isolated, ephemeral Python
-virtual environment or container, pinned to a signed release tag (replace `TAG`
-with the latest `kc-connector-v*` release tag, for example
-`kc-connector-v1.0.0`). For details, see
-[Install the connector](../README.md#install-the-connector) in the README.
+Install the connector with the Hive Metastore extra in an isolated, ephemeral
+Python virtual environment or container. For details, see [Install the connector](../README.md#install-the-connector) in
+the README.
 
 ```bash
 python3 -m venv .venv
 source .venv/bin/activate
-pip install 'kc-connector[hive-metastore] @ git+https://github.com/GoogleCloudPlatform/knowledge-catalog.git@TAG#subdirectory=kc-connector'
+pip install 'kc-connector[hive-metastore] @ git+https://github.com/GoogleCloudPlatform/knowledge-catalog.git@main#subdirectory=kc-connector'
 ```
 
 The default recipe template enables Kerberos authentication
