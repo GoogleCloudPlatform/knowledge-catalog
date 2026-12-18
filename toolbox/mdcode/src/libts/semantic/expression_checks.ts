@@ -1238,18 +1238,23 @@ export function placementProblems(
     // The text BigQuery runs: its `BIGQUERY` entry, else its `ANSI_SQL` one,
     // else `expression` for a metric held without a dialect list.
     const bqText = expressionForDialect(metric, 'BIGQUERY');
-    if (bqText === undefined &&
-        !skipBigQueryAggWarning(metric, owner !== undefined, ['BIGQUERY']) &&
-        (metric.importedExpression !== undefined ||
-         (isOssie03Version(model.version) && metric.sql !== undefined))) {
-      const kind = metric.importedExpression !== undefined ?
-          (metric.importedDialect ?? 'vendor') :
-          'sql';
-      problems.push({item, problem:
-          `${prefix} targets a BigQuery graph with only a '${kind}' ` +
-          `expression; supply a 'BIGQUERY' or 'ANSI_SQL' expression${
-              hint(metric, owner)}.`});
-      continue;
+    if (bqText === undefined) {
+      if (skipBigQueryAggWarning(
+              metric, owner ? 'entityMetric' : 'modelMetric', ['BIGQUERY'],
+              model.entities)) {
+        continue;
+      }
+      if (metric.importedExpression !== undefined ||
+          (isOssie03Version(model.version) && metric.sql !== undefined)) {
+        const kind = metric.importedExpression !== undefined ?
+            (metric.importedDialect ?? 'vendor') :
+            'sql';
+        problems.push({item, problem:
+            `${prefix} targets a BigQuery graph with only a '${kind}' ` +
+            `expression; supply a 'BIGQUERY' or 'ANSI_SQL' expression${
+                hint(metric, owner)}.`});
+        continue;
+      }
     }
     if (owner !== undefined) continue;
     const placed = measureEntities(

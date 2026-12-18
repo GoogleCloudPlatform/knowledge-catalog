@@ -19,7 +19,7 @@ import {keyEntryIdentity, lowerAscii, NameKind, nameProblem, QuotedMatch, unquot
 import {DeclaredConcept, declaredConceptFields, declaredFieldNames} from './resolve_inheritance';
 import {DEFAULT_PROFILE, fieldsOnTables, importCommand, importHint, noTextFor, profileSpecOf, sourcesDialect, TableDialects, tableDialects, targetKeysFor, TranspileOutcomes} from './resolve_profiles';
 import {columnsForSource, entitiesReached, entryQuotedMatch, withoutQualifier} from './sql_expr_utils';
-import {aggSourceCalls, holdsNoSql, holdsOssieSqlError, validateOssieSql, withoutComments} from './sql_parser';
+import {aggSourceCalls, entityMetricsIndex, holdsNoSql, holdsOssieSqlError, ossieAggMetricRefs, validateOssieSql, withoutComments} from './sql_parser';
 import {doubleQuotedNames, hasDoubleQuotedColumn} from './transpile';
 import {documentValue, parseLeniently, YAML_OPTIONS, yamlErrorMessage} from './yaml_options';
 
@@ -2761,12 +2761,24 @@ interface Subject {
 // every table, so it gives none.
 // On BigQuery, validateDeployments refuses entity-scoped AGG(source.<measure>)
 // metrics outright, so missing-dialect warnings do not advise adding a
-// BIGQUERY expression that would not make the metric deployable.
+// BIGQUERY expression that would not make the metric deployable. A 0.3.0
+// model-level metric calling AGG(E.m) on such a metric cannot deploy on
+// BigQuery either, since keeping E.m fails deployment and excluding E.m
+// requires excluding the model-level metric.
 export function skipBigQueryAggWarning(
-    item: Pick<Field, 'sql'>, entityMetric: boolean,
-    dialects: readonly string[]): boolean {
-  return entityMetric && dialects.length === 1 &&
-      dialects[0] === 'BIGQUERY' && aggSourceCalls(item).length > 0;
+    item: Pick<Field, 'sql'>, kind: 'field'|'entityMetric'|'modelMetric',
+    dialects: readonly string[], entities?: readonly Entity[]): boolean {
+  if (kind === 'field' || dialects.length !== 1 || dialects[0] !== 'BIGQUERY') {
+    return false;
+  }
+  if (kind === 'entityMetric') return aggSourceCalls(item).length > 0;
+  if (!item.sql || !entities?.length) return false;
+  return ossieAggMetricRefs(item.sql, entityMetricsIndex(entities))
+      .some(ref => {
+        const owner = entities.find(e => e.name === ref.entity);
+        const em = owner?.metrics?.find(m => m.name === ref.metric);
+        return em !== undefined && aggSourceCalls(em).length > 0;
+      });
 }
 
 function expressionWarning(
@@ -2775,7 +2787,10 @@ function expressionWarning(
         'sql'|'expression'|'dialects'|'stringForm'|'importedExpression'|
         'importedDialect'>,
     subject: Subject, dialect: string, preferred: string): string|undefined {
-  if (skipBigQueryAggWarning(item, !!subject.entityMetric, [dialect])) {
+  const kind = !subject.metric ? 'field' :
+      subject.entityMetric     ? 'entityMetric' :
+                                 'modelMetric';
+  if (skipBigQueryAggWarning(item, kind, [dialect], subject.model.entities)) {
     return undefined;
   }
   const {ctx} = subject;
@@ -2861,9 +2876,13 @@ function tableWarning(
   const w = table.unread ?
       undefined :
       expressionWarning(item, subject, table.name, preferred);
+  const kind = !subject.metric ? 'field' :
+      subject.entityMetric     ? 'entityMetric' :
+                                 'modelMetric';
   if (w || (textChecked && !table.unread && !table.guessed) ||
       !noTextFor(item, table.dialects) ||
-      skipBigQueryAggWarning(item, !!subject.entityMetric, table.dialects)) {
+      skipBigQueryAggWarning(
+          item, kind, table.dialects, subject.model.entities)) {
     return w;
   }
   const own = table.dialects.map(d => `'${d}'`).join(', ');
