@@ -354,14 +354,15 @@ function bigQueryGraphProblems(
   // The operands of the aggregates of each metric that becomes a measure, by
   // metric.
   const operands = new Map<string, string[]>();
-  for (const m of model.metrics ?? []) {
-    const read = !referenced.has(m.name) && bigQueryMeasure(model, m);
+  for (const {metric: m, owner, qualifiedName} of allMetrics(model)) {
+    const read = !referenced.has(qualifiedName) &&
+        bigQueryMeasure(model, m, owner);
     if (!read) continue;
     if ('problem' in read) {
       problems.push(`targets BigQuery, where metric '${
-          m.name}' cannot be a measure: ${read.problem}.`);
+          qualifiedName}' cannot be a measure: ${read.problem}.`);
     } else {
-      operands.set(m.name, read.aggregates.map(a => a.operand));
+      operands.set(qualifiedName, read.aggregates.map(a => a.operand));
     }
   }
   return [
@@ -376,23 +377,32 @@ function bigQueryGraphProblems(
 // inheritance rules report: one that reads several entities or none, or one
 // on an abstract or extended entity. An entity with no primary_key is the
 // entity key check's to report, so a metric on one is read all the same.
-function bigQueryMeasure(model: SemanticModel, metric: Metric):
+function bigQueryMeasure(
+    model: SemanticModel, metric: Metric, owner?: Entity):
     ReturnType<typeof measureAggregates>|undefined {
   const text = expressionForDialect(metric, 'BIGQUERY');
   if (text === undefined) return undefined;
-  const quotedMatch = entryQuotedMatch(
-      model.version, expressionDialectFor(metric, 'BIGQUERY'));
-  const placed = measureEntities(
-      text, (model.entities ?? []).map(e => e.name), metric.entity,
-      quotedMatch);
-  if (placed.length !== 1 ||
-      !graphNodeEntities(model).some(e => e.name === placed[0])) {
-    return undefined;
+  let written: string;
+  if (owner) {
+    if (!graphNodeEntities(model).some(e => e.name === owner.name)) {
+      return undefined;
+    }
+    written = text;
+  } else {
+    const quotedMatch = entryQuotedMatch(
+        model.version, expressionDialectFor(metric, 'BIGQUERY'));
+    const placed = measureEntities(
+        text, (model.entities ?? []).map(e => e.name), metric.entity,
+        quotedMatch);
+    if (placed.length !== 1 ||
+        !graphNodeEntities(model).some(e => e.name === placed[0])) {
+      return undefined;
+    }
+    // Read as the generator reads it (see bigquery.ts placeMetric).
+    written = standInQualified(text, placed[0], quotedMatch).text;
   }
-  // Read as the generator reads it (see bigquery.ts placeMetric).
-  const {text: written} = standInQualified(text, placed[0], quotedMatch);
   if (!columnsForSource(written, 'BIGQUERY')) return undefined;
-  return measureAggregates(written, 'BIGQUERY');
+  return measureAggregates(written, 'BIGQUERY', isOssie03Version(model.version));
 }
 
 // The BigQuery graph's rules for placing each metric of `model` as a measure
@@ -777,15 +787,39 @@ function graphNameProblems(
   }
   if (engine === 'spanner') return problems;
   const tables = graphNodeEntities(model).filter(e => e.keys.length > 0);
-  for (const m of model.metrics ?? []) {
-    const owner = m.authoredEntity ?? m.entity;
-    for (const e of tables.filter(e => e.name !== owner)) {
+  const tableNames = new Set(tables.map(e => e.name));
+  const entityNames = (model.entities ?? []).map(e => e.name);
+  const seenMeasures = new Map<string, string>();
+  for (const {metric: m, owner, qualifiedName} of allMetrics(model)) {
+    const text = expressionForDialect(m, 'BIGQUERY');
+    if (owner && (!tableNames.has(owner.name) || text === undefined)) continue;
+    const ownerName = owner?.name ?? m.authoredEntity ?? m.entity;
+    for (const e of tables.filter(e => e.name !== ownerName)) {
       const f = e.fields.find(f => same(f.name, m.name));
       if (!f) continue;
       problems.push(
-          `${at} metric '${m.name}' cannot share its name with field '${
+          `${at} metric '${qualifiedName}' cannot share its name with field '${
               e.name}.${f.name}': a measure's name must differ from every ` +
           `property name in the graph, compared ignoring case; rename one.`);
+    }
+    if (text === undefined) continue;
+    const target = owner ? owner.name : (() => {
+      const placed = measureEntities(
+          text, entityNames, m.authoredEntity ?? m.entity,
+          entryQuotedMatch(model.version, expressionDialectFor(m, 'BIGQUERY')));
+      return placed.length === 1 ? placed[0] : undefined;
+    })();
+    if (target === undefined || !tableNames.has(target)) continue;
+    const key = m.name.toLowerCase();
+    const first = seenMeasures.get(key);
+    if (first === undefined) {
+      seenMeasures.set(key, qualifiedName);
+    } else {
+      problems.push(
+          `${at} metrics '${first}' and '${qualifiedName}' both become ` +
+          `measure '${m.name}': a measure's name must differ from every ` +
+          `other property and measure name in the graph, compared ignoring ` +
+          `case; rename one.`);
     }
   }
   return problems;
@@ -897,12 +931,14 @@ function bigQueryOptionProblems(model: SemanticModel): string[] {
         }
       };
   const element =
-      (kind: 'entity'|'relationship'|'metric',
+      (kind: 'entity'|'relationship',
        x: Pick<Entity, 'name'|'description'|'aiContext'>) =>
           check(
               kind, x.name, elementDescription(x.description),
               x.aiContext?.synonyms, aiExtensions(x.aiContext));
-  for (const e of graphNodeEntities(model).filter(e => e.keys.length > 0)) {
+  const nodeTables = graphNodeEntities(model).filter(e => e.keys.length > 0);
+  const nodeTableNames = new Set(nodeTables.map(e => e.name));
+  for (const e of nodeTables) {
     element('entity', e);
     for (const f of e.fields) {
       if (expressionForDialect(f, 'BIGQUERY') === undefined) continue;
@@ -923,7 +959,15 @@ function bigQueryOptionProblems(model: SemanticModel): string[] {
           f.aiContext?.synonyms, fieldExtensions(f), r.name);
     }
   }
-  for (const m of model.metrics ?? []) element('metric', m);
+  for (const {metric: m, owner} of allMetrics(model)) {
+    if (owner && (!nodeTableNames.has(owner.name) ||
+                  expressionForDialect(m, 'BIGQUERY') === undefined)) {
+      continue;
+    }
+    check(
+        'metric', m.name, elementDescription(m.description),
+        m.aiContext?.synonyms, aiExtensions(m.aiContext), owner?.name);
+  }
   return problems.map(p => `targets BigQuery, where ${p}`);
 }
 

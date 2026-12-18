@@ -409,9 +409,13 @@ function entityMetricFields(
   const fields: string[] = [];
   let unread = 0;
   for (const source of sources) {
+    const googleSql = isOssie03Version(version) &&
+        (source.dialect === 'BIGQUERY' || source.dialect === 'SPANNER');
     const cols = source.dialect === OSSIE_SQL ?
         ossieColumns(source.text, true)?.columns :
-        columnReferences(source.text, source.dialect);
+        columnReferences(
+            source.text, source.dialect,
+            googleSql ? {bareGoogleSql: true} : undefined);
     if (!cols) {
       unread++;
       onUnread?.(source);

@@ -175,6 +175,11 @@ export function quoteIfReserved(name: string): string {
 // a field bound to `TRUE`, is that value, not a column of that name.
 const VALUE_KEYWORDS = new Set<string>(['TRUE', 'FALSE', 'NULL']);
 
+// GoogleSQL unquoted identifiers that parse as zero-argument datetime calls in
+// expression positions. Backtick-quoted forms are column references.
+export const NILADIC_DATETIME: ReadonlySet<string> = new Set(
+    ['CURRENT_DATE', 'CURRENT_TIME', 'CURRENT_DATETIME', 'CURRENT_TIMESTAMP']);
+
 // Quotes SQL that is a lone reserved keyword, which a field binding reads as
 // the column of that name, as in `order`. TRUE, FALSE and NULL stay bare, since
 // both engines read a backticked word as a column name. Use on the SQL a field

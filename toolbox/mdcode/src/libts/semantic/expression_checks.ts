@@ -1,7 +1,7 @@
 // Push's checks of the SQL of each field and metric.
 
 import {allMetrics, Entity, expressionDialectFor, expressionForDialect, Field, isOssie03Version, Metric, OSSIE_SQL, SemanticModel} from './ir';
-import {article, entitiesWord, entityWord, expressionFormFor, extensionsKey, flavorOf, googleVersionOf, inheritedNoSqlProblems, messageVersion, noSqlProblemOf, noSqlReason, writtenSource} from './loader';
+import {article, entitiesWord, entityWord, expressionFormFor, extensionsKey, flavorOf, googleVersionOf, inheritedNoSqlProblems, messageVersion, noSqlProblemOf, noSqlReason, skipBigQueryAggWarning, writtenSource} from './loader';
 import {declaredName, fieldCaseErrors, NameLookup, qualifierCaseError, QuotedMatch, referenceAsWritten, upperAscii} from './names';
 import {declaredConceptFields, declaredFieldNames, EntityFieldNames, resolveInheritance} from './resolve_inheritance';
 import {boundDeclaration, DialectLoad, expressionSources, fieldsOnTables, firstEntityPerDatabase, noTextFor, possibleDialects, sourcesDialect, textsFor} from './resolve_profiles';
@@ -1119,16 +1119,14 @@ export function inlineDialectProblems(
   return problems;
 }
 
-// The BigQuery graph's rules for placing each metric of `model` as a measure,
-// one problem per metric that breaks them, skipping each one in
-// `alreadyFlagged`, which expressionProblems has reported. The generator
-// (`bigquery.ts`) places a measure on the one entity whose qualifier its
-// BigQuery SQL writes before a column, or on its anchor when the SQL writes
-// none (see measureEntities), and skips a metric that has no BigQuery or
-// ANSI_SQL text. expressionProblems reads every dialect entry together and
-// lets an authored anchor settle SQL that reads two entities, so it does not
-// catch each metric the generator would skip. `hint` gives the end of the
-// message for a metric with only a vendor text.
+// The BigQuery graph's rules for placing each model-level and entity-scoped
+// metric of `model` as a measure, one problem per metric that breaks them,
+// skipping each one in `alreadyFlagged`, which expressionProblems has
+// reported. The generator (`bigquery.ts`) places an entity-scoped metric on
+// its owning entity and a model-level metric on the one entity whose qualifier
+// its BigQuery SQL writes before a column or on its anchor (see
+// measureEntities), and skips any metric with no BigQuery or ANSI_SQL text.
+// `hint` gives the end of the message for a metric with only a vendor text.
 export function placementProblems(
     model: SemanticModel, document: string,
     alreadyFlagged: ReadonlySet<string>,
@@ -1136,14 +1134,15 @@ export function placementProblems(
   const problems: ExpressionProblem[] = [];
   const entityNames = new NameLookup((model.entities ?? []).map(e => e.name));
   const word = entityWord(model);
-  for (const metric of model.metrics ?? []) {
-    if (alreadyFlagged.has(metric.name)) continue;
-    const item = {metric: metric.name};
-    const prefix = `metric '${metric.name}' in model '${model.name}' (${document})`;
+  for (const {metric, owner, qualifiedName} of allMetrics(model)) {
+    if (alreadyFlagged.has(qualifiedName)) continue;
+    const item = {metric: qualifiedName};
+    const prefix = `metric '${qualifiedName}' in model '${model.name}' (${document})`;
     // The text BigQuery runs: its `BIGQUERY` entry, else its `ANSI_SQL` one,
     // else `expression` for a metric held without a dialect list.
     const bqText = expressionForDialect(metric, 'BIGQUERY');
     if (bqText === undefined &&
+        !skipBigQueryAggWarning(metric, owner !== undefined, ['BIGQUERY']) &&
         (metric.importedExpression !== undefined ||
          (isOssie03Version(model.version) && metric.sql !== undefined))) {
       const kind = metric.importedExpression !== undefined ?
@@ -1155,6 +1154,7 @@ export function placementProblems(
               hint(metric)}.`});
       continue;
     }
+    if (owner !== undefined) continue;
     const placed = measureEntities(
         bqText ?? '', entityNames, metric.entity,
         entryQuotedMatch(

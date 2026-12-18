@@ -28,8 +28,8 @@ import {entityWord, flavorOf} from './loader';
 import {NameLookup, QuotedMatch} from './names';
 import {declaredFieldNames, resolveInheritance} from './resolve_inheritance';
 import {resolveKeyOrJoinField} from './resolve_profiles';
-import {entryQuotedMatch, fieldsNamed, isColumnName, selfReferenceMessage, withSiblingsSpliced} from './sql_expr_utils';
-import {backtick, isReservedKeyword, isSimpleIdentifier, quoteColumnIfReserved, quoteIdentifier, quoteIfReserved} from './sql_identifiers';
+import {bareFieldsSpliced, entryQuotedMatch, fieldsNamed, isColumnName, selfReferenceMessage, withSiblingsSpliced} from './sql_expr_utils';
+import {backtick, isReservedKeyword, isSimpleIdentifier, NILADIC_DATETIME, quoteColumnIfReserved, quoteIdentifier, quoteIfReserved} from './sql_identifiers';
 import {sqlExpressionTree} from './sql_parser';
 
 export interface GenerateResult {
@@ -84,9 +84,12 @@ export interface MetricPlacementInput {
   // `sql`, written on `entity`'s table, as that table reads it: each field of
   // `entity` it names as `<entity>.<field>` reads as that field's own SQL, as
   // in a field expression (see fieldSql), and other columns lose the
-  // `<entity>.` qualifier. When a field it names has no SQL, `reads` is as for
-  // renderedFieldSql.
-  localSql(entity: Entity, sql: string, quotedMatch?: QuotedMatch):
+  // `<entity>.` qualifier. When `scoped` is true (entity-scoped metrics), bare
+  // field names of `entity` read as their field SQL while qualified paths and
+  // other bare names stay untouched. When a field it names has no SQL, `reads`
+  // is as for renderedFieldSql.
+  localSql(entity: Entity, sql: string, quotedMatch?: QuotedMatch,
+           scoped?: boolean):
       {sql: string}|{reads: string};
   // The names of `entity`'s fields, read into a lookup once for the
   // generation.
@@ -298,9 +301,9 @@ export function generateGraphDdl(
         (warnings.length ? `\n${warnings.join('\n')}` : ''));
   }
 
-  // Metrics are model-level; the engine places each on a node table (or skips
-  // it). The result is keyed by entity name; entries on a skipped entity simply
-  // never render.
+  // Metrics are model-level or entity-scoped (0.3.0); the engine places each
+  // on a node table or skips it. The result is keyed by entity name; entries on
+  // a skipped entity never render.
   // The SQL `sql` gives, or, when a field on the way has none, what a warning
   // says it reads: each field on `through`, then those `sql` went through.
   const readOf = (entity: Entity, sql: FieldSql, through: string[]) =>
@@ -320,15 +323,16 @@ export function generateGraphDdl(
         renderedFieldSql: (entity, field) => readOf(
             entity, fieldSql(field, owners.get(entity.name)!, engine),
             [field.name]),
-        localSql: (entity, sql, match = 'exact') => readOf(
-            entity,
-            siblingsRead(
-                sql, owners.get(entity.name)!,
-                name => fieldSql(
-                    entity.fields.find(f => f.name === name)!,
-                    owners.get(entity.name)!, engine),
-                match),
-            []),
+        localSql: (entity, sql, match = 'exact', scoped = false) => {
+          const owner = owners.get(entity.name)!;
+          const readField = (name: string) => fieldSql(
+              entity.fields.find(f => f.name === name)!, owner, engine);
+          return readOf(
+              entity,
+              scoped ? bareFieldsRead(sql, owner, readField, match) :
+                       siblingsRead(sql, owner, readField, match),
+              []);
+        },
         fieldNames: entity => owners.get(entity.name)!.names,
         ossie03,
         vanilla,
@@ -599,6 +603,22 @@ function siblingsRead(
   return {sql: withSiblingsSpliced(expr, owner.name, replacements, quotedMatch)};
 }
 
+// Replaces each unqualified field reference of `owner` in `expr` with its
+// rendered SQL from `read`, leaving qualified paths and non-field columns
+// untouched. Returns `{through}` when a referenced field has no SQL.
+function bareFieldsRead(
+    expr: string, owner: FieldOwner,
+    read: (name: string) => FieldSql,
+    quotedMatch: QuotedMatch = 'exact'): {sql: string}|{through: string[]} {
+  const res = bareFieldsSpliced<string[]>(expr, owner.names, name => {
+    const field = read(name);
+    if ('noSql' in field) return {abort: [name]};
+    if ('through' in field) return {abort: [name, ...field.through]};
+    return {sql: parenthesized(quoteColumnIfReserved(field.sql))};
+  }, quotedMatch);
+  return 'abort' in res ? {through: res.abort} : res;
+}
+
 // `sql` in parentheses, unless it is a lone column, TRUE, FALSE or NULL, or
 // already in them.
 function parenthesized(sql: string): string {
@@ -677,12 +697,6 @@ export function nodeKey(entity: Pick<Entity, 'keys'>): string[] {
   return entity.keys ?? [];
 }
 
-// GoogleSQL unquoted identifiers that parse as zero-argument datetime calls in
-// expression positions (so bare `current_date` is a function call, whereas
-// backtick-quoted `` `current_date` `` is a column and stays backticked in
-// `KEY` / `REFERENCES` for SELECT-based graph validation).
-const NILADIC_DATETIME = new Set(
-    ['CURRENT_DATE', 'CURRENT_TIME', 'CURRENT_DATETIME', 'CURRENT_TIMESTAMP']);
 const VALUE_KEYWORDS = new Set(['TRUE', 'FALSE', 'NULL']);
 
 // Parses a single unqualified GoogleSQL column (optionally wrapped in balanced
@@ -692,7 +706,7 @@ const VALUE_KEYWORDS = new Set(['TRUE', 'FALSE', 'NULL']);
 // with no raw line breaks. Returns the column name (with escaped backticks
 // unescaped and other backslash escapes left raw for verbatim `keyColumnText`
 // round-tripping) and, when backtick-quoted, the raw backtick token.
-function parseLoneColumn(sql: string): {name: string; raw?: string}|undefined {
+export function parseLoneColumn(sql: string): {name: string; raw?: string}|undefined {
   let s = sql.trim();
   let wrapped = false;
   while (s.startsWith('(') && s.endsWith(')')) {
