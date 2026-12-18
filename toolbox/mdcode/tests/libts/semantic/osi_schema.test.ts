@@ -1251,6 +1251,32 @@ describeAgreement('the 0.3.0.dev0/google schema and the loader agree on profile 
     ['a field sql calling SUM', sales03Profile(p => {
       p.entities[2].fields[4].expression = { sql: 'SUM(amount)' };
     }), true, SQL_TEXT],
+    // entities_exclude accepts an empty list or explicit concrete entity names
+    // without duplicates; '*' and datasets_exclude are rejected.
+    ['an empty entities_exclude', sales03Profile(p => {
+      p.entities_exclude = [];
+    }), true],
+    ['entities_exclude naming a concrete entity', sales03Profile(p => {
+      p.entities = p.entities.filter((e: any) => e.name !== 'orders');
+      p.entities_exclude = ['orders'];
+      p.relationships = [];
+      p.metrics_exclude = '*';
+    }), true],
+    ["entities_exclude '*'", sales03Profile(p => {
+      p.entities_exclude = '*';
+    }), false],
+    ["entities_exclude ['*']", sales03Profile(p => {
+      p.entities_exclude = ['*'];
+    }), false],
+    ['entities_exclude listing an entity twice', sales03Profile(p => {
+      p.entities = p.entities.filter((e: any) => e.name !== 'orders');
+      p.entities_exclude = ['orders', 'orders'];
+      p.relationships = [];
+      p.metrics_exclude = '*';
+    }), false],
+    ['datasets_exclude on a profile', sales03Profile(p => {
+      p.datasets_exclude = ['orders'];
+    }), false],
     // A profile's names take at most 128 characters in the schema, matching the
     // model file's limit. The model file declares each 128-character name; it
     // cannot declare a 129-character one, so kcmd rejects the 129-character
@@ -1274,6 +1300,11 @@ describeAgreement('the 0.3.0.dev0/google schema and the loader agree on profile 
           m.entities[1].name = field.name;
           m.relationships[0].to = field.name;
         }), n <= 128],
+        [`an entities_exclude entry of ${n} characters${suffix}`, declare(sales03Profile(p => {
+          p.entities_exclude = [field.name];
+        }), m => {
+          m.entities.push({ name: field.name, primary_key: ['id'], fields: [{ name: 'id' }] });
+        }), n <= 128],
       ];
     }),
   ]);
@@ -1284,6 +1315,7 @@ test('129-character names inside a 0.3.0 profile are rejected as absent from the
     sales03Profile(p => { p.entities[2].fields.push({ name: longName, expression: { sql: 'amount' } }); }),
     sales03Profile(p => { p.entities[2].fields_exclude = [longName]; }),
     sales03Profile(p => { p.entities.push({ name: longName, source: p.entities[1].source }); }),
+    sales03Profile(p => { p.entities_exclude = [longName]; }),
   ];
   for (const doc of cases) {
     expect(profileErrors03(doc)).toContain('is not in the logical model');
