@@ -164,6 +164,15 @@ describe('third-party import reads a table source as a bare table name', () => {
     expect(source(res.files[0].content)).toBe(BQ_TABLE);
   });
 
+  test('completes a block-style YAML table source', async () => {
+    const text = model('ossie', 'x').replace(
+        'source: x', 'source:\n      kind: table\n      identifier:\n        - d\n        - orders');
+    const res = await imported(text, {sourcePrefix: BQ_PROJECT, flavor: 'google'});
+    expect(res.errors).toEqual([]);
+    expect(written(res.files[0].content)).toBe(BQ_TABLE);
+    expect(source(res.files[0].content)).toBe(BQ_TABLE);
+  });
+
   const GROUP = 'projects/123/locations/us/entryGroups/sf';
   const ENTRIES = [
     {name: `${GROUP}/entries/orders`, fullyQualifiedName: 'snowflake:acme.retail.public.orders'},
@@ -493,6 +502,10 @@ describe('third-party import reads a table source as a bare table name', () => {
     ['an unknown key', '{kind: table, identifier: [d, orders], catalog: c}',
      "is a table source with unknown key 'catalog'; a table source takes only 'kind' and 'identifier', " +
          `so remove it, or write ${NAMES}`,
+     tableSource('[d, orders]')],
+    ['multiple unknown keys', '{kind: table, identifier: [d, orders], catalog: c, extra: 1}',
+     "is a table source with unknown keys 'catalog' and 'extra'; a table source takes only 'kind' and 'identifier', " +
+         `so remove them, or write ${NAMES}`,
      tableSource('[d, orders]')],
   ] as const) {
     test(`refuses a malformed table source: ${what}`, async () => {
