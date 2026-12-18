@@ -18,7 +18,6 @@ const BQ_TABLE = (t: string) => `bigquery.googleapis.com/projects/p/datasets/d/t
 const BQ_GRAPH = (g = 'g') => `bigquery.googleapis.com/projects/p/datasets/d/propertyGraphs/${g}`;
 const ALLOY_DB = 'alloydb.googleapis.com/projects/p/locations/us-central1/clusters/c/databases/db';
 const ALLOY_TABLE = (t: string) => `${ALLOY_DB}/schemas/public/tables/${t}`;
-const CSQL_TABLE = (t: string) => `cloudsql.googleapis.com/projects/p/locations/us-central1/instances/i/databases/db/schemas/s/tables/${t}`;
 
 const dial = (dialect: string, expression: string) => ({nonportable_dialects: [{dialect, expression}]});
 const bq = (e: string) => dial('BIGQUERY', e);
@@ -33,7 +32,6 @@ function doc(opts: {
   flavor?: 'google'|'ossie';
   entities?: any[];
   metrics?: any[];
-  relationships?: any[];
   deployments?: any[];
 } = {}) {
   const f = opts.flavor ?? 'google';
@@ -41,7 +39,6 @@ function doc(opts: {
     version: f === 'ossie' ? '0.3.0.dev0' : '0.3.0.dev0/google',
     name: 'commerce',
     [f === 'ossie' ? 'datasets' : 'entities']: opts.entities ?? [ent('orders')],
-    ...(opts.relationships ? {relationships: opts.relationships} : {}),
     ...(opts.metrics ? {metrics: opts.metrics} : {}),
     ...(opts.deployments ? {deployments: opts.deployments} : {}),
   };
@@ -368,7 +365,7 @@ describe('model-level metric AGG(entity.metric) rules in 0.3.0 sql', () => {
 });
 
 describe('profile cascading for AGG(E.m) and KCMD_OSSIE_0_3=0 parity', () => {
-  const cascadeModel = (relationships?: any[]) => loadOne(doc({
+  const cascadeModel = () => loadOne(doc({
     entities: [
       {name: 'base', abstract: true, fields: [{name: 'base_amt'}]},
       ent('orders', {
@@ -390,7 +387,6 @@ describe('profile cascading for AGG(E.m) and KCMD_OSSIE_0_3=0 parity', () => {
         metrics: [{name: 'total', expression: {sql: 'SUM(amount)', ...bq('SUM(amount)')}}],
       }),
     ],
-    relationships,
     metrics: [
       {name: 'avg_order', expression: {sql: 'AGG(orders.total) / COUNT(orders.id)', ...bq('SUM(orders.amount) / COUNT(orders.id)')}},
       met('sql_agg', 'AGG("ORDERS"."TOTAL")'),
@@ -412,9 +408,8 @@ describe('profile cascading for AGG(E.m) and KCMD_OSSIE_0_3=0 parity', () => {
       `      - name: id\n        expression: {nonportable_dialects: [{dialect: BIGQUERY, expression: r_id}]}\n` +
       `      - name: amount\n        expression: {nonportable_dialects: [{dialect: BIGQUERY, expression: r_amt}]}\n`;
 
-  test('pruneUnavailable cascades excluded and field-dropped entity metrics and checks cross-entity relationships', () => {
-    const rel = [{name: 'ord_ref', from: 'orders', to: 'refunds', from_columns: ['id'], to_columns: ['id']}];
-    const m = cascadeModel(rel);
+  test('pruneUnavailable cascades excluded and field-dropped entity metrics and keeps cross-entity metrics without a direct relationship', () => {
+    const m = cascadeModel();
 
     // Direct entity-metric exclusion cascades even when model metric has a BIGQUERY entry.
     const pExcl = loadProfileFile(profileYaml('metrics_exclude: [orders.total]\n'), 'p');
@@ -457,36 +452,13 @@ describe('profile cascading for AGG(E.m) and KCMD_OSSIE_0_3=0 parity', () => {
       field: 'orders.base_amt',
     });
 
-    // Relationship connectivity across AGG(E.m) + another entity (kept with rel, dropped without).
-    const noRel = cascadeModel();
+    // Cross-entity AGG(E.m) metrics survive pruning even with no direct
+    // relationship (joinability is left to the query engine).
     const pAll = loadProfileFile(profileYaml(''), 'p');
-    expect(pruneUnavailable(applyProfile(m, pAll), 'p').model.metrics.map(x => x.name)).toContain('cross_agg');
-    const prunedNoRel = pruneUnavailable(applyProfile(noRel, pAll), 'p');
-    expect(prunedNoRel.report.droppedMetrics).toEqual([
-      {name: 'cross_agg', reason: 'no available relationship connects orders, refunds'},
-      {name: 'cross_mix', reason: 'no available relationship connects refunds, orders'},
-    ]);
-
-    // dialect === null reads no text for relationship checks; native BIGQUERY text governs when selected.
-    const csql = loadOne(doc({
-      entities: [
-        ent('orders', {source: CSQL_TABLE('orders'), fields: [fld('id'), fld('amount')], metrics: [met('total', 'SUM(amount)')]}),
-        ent('refunds', {source: CSQL_TABLE('refunds'), fields: [fld('id'), fld('amount')], metrics: [met('total', 'SUM(amount)')]}),
-      ],
-      metrics: [met('cross_agg', 'AGG(orders.total) + AGG(refunds.total)', {entity: 'orders'})],
-    }));
-    expect(pruneUnavailable(csql, 'default').model.metrics.map(x => x.name)).toEqual(['cross_agg']);
-    const bqNative = loadOne(doc({
-      entities: [
-        ent('orders', {fields: [fld('id', 'o_id', bq('o_id')), fld('amount', 'o_amt', bq('o_amt'))], metrics: [met('total', 'SUM(amount)')]}),
-        ent('refunds', {fields: [fld('id', 'r_id', bq('r_id')), fld('amount', 'r_amt', bq('r_amt'))], metrics: [met('total', 'SUM(amount)')]}),
-      ],
-      metrics: [
-        {name: 'bq_one', entity: 'orders', expression: {sql: 'AGG(orders.total) + AGG(refunds.total)', ...bq('SUM(orders.amount)')}},
-        {name: 'bq_ref', entity: 'refunds', expression: {sql: 'AGG(orders.total) + COUNT(refunds.id)', ...bq('COUNT(refunds.id)')}},
-      ],
-    }));
-    expect(pruneUnavailable(bqNative, 'default', 'BIGQUERY').model.metrics.map(x => x.name)).toEqual(['bq_one', 'bq_ref']);
+    const prunedAll = pruneUnavailable(applyProfile(m, pAll), 'p');
+    expect(prunedAll.report.droppedMetrics).toEqual([]);
+    expect(prunedAll.model.metrics.map(x => x.name)).toContain('cross_agg');
+    expect(prunedAll.model.metrics.map(x => x.name)).toContain('cross_mix');
 
     // Default AlloyDB deployment forwards dropped `field` through AGG(E.m),
     // naming logical entity/metric names (safe for reserved identifiers).

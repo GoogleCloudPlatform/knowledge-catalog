@@ -10,7 +10,7 @@ import {generatePropertyGraph} from '../../../src/libts/semantic/bigquery';
 import {graphDeploymentProfiles, isGraphEngine} from '../../../src/libts/semantic/deployment_target';
 import {CARDINALITIES, hasUsableKey, ProfileSpec, referencedSide, RelationshipCardinality, relationshipCardinality, SemanticModel} from '../../../src/libts/semantic/ir';
 import {joinKeyLoadWarnings, loadModels} from '../../../src/libts/semantic/loader';
-import {applyProfile, loadProfileFile, namedProfileErrors, pruneUnavailable, validateProfileConsistency} from '../../../src/libts/semantic/resolve_profiles';
+import {applyProfile, loadProfileFile, namedProfileErrors, validateProfileConsistency} from '../../../src/libts/semantic/resolve_profiles';
 import {generateSpannerPropertyGraph} from '../../../src/libts/semantic/spanner';
 import {loadSqlEngine} from '../../../src/libts/semantic/sql_parser';
 import {bindingJoinKeyWarnings, modelFileJoinKeyProblems, validateDeployments, validatePushRequirements, validateSpannerGraph} from '../../../src/libts/semantic/validate';
@@ -531,13 +531,6 @@ describe('BigQuery vs Spanner edge key rules, golden DDL, and opposite direction
       relationships: [{name: 'self_r', from: 'customers', to: 'customers', from_columns: ['alt_id'], to_columns: ['id']}],
     })).models[0];
     expect(validatePushRequirements([{document: 'retail.yaml', model: self03}])).toEqual([]);
-
-    // A self-relationship does not connect two distinct entities for a
-    // disconnected cross-entity metric in pruneUnavailable.
-    const selfPrune = load(`version: "0.3.0.dev0/google"\nname: org\nentities:\n  - {name: employees, source: ${bqTbl('employees')}, primary_key: [emp_id], fields: [{name: emp_id, expression: {nonportable_dialects: [{dialect: ANSI_SQL, expression: emp_id}]}}, {name: manager_id, expression: {nonportable_dialects: [{dialect: ANSI_SQL, expression: manager_id}]}}, {name: salary, expression: {nonportable_dialects: [{dialect: ANSI_SQL, expression: salary}]}}]}\n  - {name: departments, source: ${bqTbl('departments')}, primary_key: [dept_id], fields: [{name: dept_id, expression: {nonportable_dialects: [{dialect: ANSI_SQL, expression: dept_id}]}}]}\nrelationships:\n  - {name: reports_to, from: employees, to: employees, from_columns: [manager_id], to_columns: [emp_id]}\nmetrics:\n  - {name: sal_per_dept, expression: {nonportable_dialects: [{dialect: BIGQUERY, expression: "SUM(employees.salary) / COUNT(departments.dept_id)"}]}}\n`).models[0];
-    const pruned = pruneUnavailable(selfPrune, 'default');
-    expect(pruned.model.metrics).toEqual([]);
-    expect(pruned.report.droppedMetrics).toEqual([{name: 'sal_per_dept', reason: 'no available relationship connects employees, departments'}]);
 
     withOssie03('0', () => {
       const v02 = (rels: unknown[], deps?: unknown[]) => ({
