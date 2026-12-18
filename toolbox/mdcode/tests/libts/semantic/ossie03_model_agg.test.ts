@@ -19,6 +19,8 @@ const BQ_GRAPH = (g = 'g') => `bigquery.googleapis.com/projects/p/datasets/d/pro
 const ALLOY_DB = 'alloydb.googleapis.com/projects/p/locations/us-central1/clusters/c/databases/db';
 const ALLOY_TABLE = (t: string) => `${ALLOY_DB}/schemas/public/tables/${t}`;
 const CSQL_TABLE = (t: string) => `cloudsql.googleapis.com/projects/p/locations/us-central1/instances/i/databases/db/schemas/s/tables/${t}`;
+const SPANNER_DB = 'spanner.googleapis.com/projects/p/instances/i/databases/db';
+const SPANNER_TABLE = (t: string) => `${SPANNER_DB}/tables/${t}`;
 
 const dial = (dialect: string, expression: string) => ({nonportable_dialects: [{dialect, expression}]});
 const bq = (e: string) => dial('BIGQUERY', e);
@@ -601,6 +603,30 @@ describe('profile cascading for AGG(E.m) and KCMD_OSSIE_0_3=0 parity', () => {
     expect(validateProfileCompleteness(model, alloyP, [], {
       document: 'commerce.yaml', refusesMissingText: true, defaultRefusesMissingText: true,
     }).join('\n')).toContain("metric 'm' has no expression for ALLOYDB or ANSI_SQL");
+
+    // Spanner-deployed profile advises excluding dependent AGG metrics alongside an entity metric.
+    const spModel = loadModels(JSON.stringify(doc({
+      entities: [ent('orders', {
+        fields: [fld('id', 'o_id', bq('o_id')), fld('amount', 'o_amt', bq('o_amt'))],
+        metrics: [met('total', 'SUM(amount)'), met('standalone', 'COUNT(id)')],
+      })],
+      metrics: [{name: 'rev', expression: {sql: 'AGG(orders.total)', ...dial('SPANNER', '(SUM(orders.amount))')}}],
+    }))).models[0];
+    const spProf = loadProfileFile(
+        `name: sp\nentities:\n  - name: orders\n    source: ${SPANNER_TABLE('orders')}\n    fields:\n` +
+        `      - name: id\n        expression: {nonportable_dialects: [{dialect: SPANNER, expression: o_id}]}\n` +
+        `      - name: amount\n        expression: {nonportable_dialects: [{dialect: SPANNER, expression: o_amt}]}\n`, 'sp');
+    const spErrs = validateProfileCompleteness(spModel, spProf, [], {
+      document: 'commerce.yaml',
+      refusesMissingText: true,
+      defaultRefusesMissingText: true,
+      deployedToSpanner: true,
+      sourceDialects: new Map([[SPANNER_DB, 'SPANNER']]),
+    });
+    expect(spErrs).toContain(
+        "profile 'sp': metric 'orders.total' has no expression for SPANNER or ANSI_SQL, and this profile's sources are SPANNER; add it and dependent metric 'rev' to 'metrics_exclude', since Spanner has no measures");
+    expect(spErrs).toContain(
+        "profile 'sp': metric 'orders.standalone' has no expression for SPANNER or ANSI_SQL, and this profile's sources are SPANNER; add it to 'metrics_exclude', since Spanner has no measures");
   });
 
   test('KCMD_OSSIE_0_3=0 parity leaves 0.2.0dev models unchanged', () => {

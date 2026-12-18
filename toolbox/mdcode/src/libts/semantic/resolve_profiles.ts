@@ -2894,14 +2894,19 @@ export function validateProfileCompleteness(
                 baseModel.entities)) {
           continue;
         }
+        const deps = owner ? (aggDependents.get(qualifiedName) ?? []) : [];
+        const excludeChoice = deps.length === 0 ?
+            `add it to 'metrics_exclude'` :
+            `add it and dependent ${deps.length === 1 ? 'metric' : 'metrics'} ${
+                deps.map(d => `'${d}'`).join(', ')} to 'metrics_exclude'`;
         // A Spanner deployment refuses any metric the profile leaves in,
         // so a text for it, written or imported, does not pass there.
         if (is03 && opts.deployedToSpanner) {
           missingItems.push(metricLabel(qualifiedName));
           missingDest.push(
               `${at}: metric '${qualifiedName}' has no expression for ${dialect} or ` +
-              `ANSI_SQL, and this profile's sources are ${dialect}; add it ` +
-              `to 'metrics_exclude', since Spanner has no measures`);
+              `ANSI_SQL, and this profile's sources are ${dialect}; ${
+                  excludeChoice}, since Spanner has no measures`);
           continue;
         }
         const advice = dialect === 'BIGQUERY' || spannerVerified ?
@@ -2916,11 +2921,6 @@ export function validateProfileCompleteness(
               sourceDialects: verifiedSourceDialects(opts),
             }, dialect) :
             undefined;
-        const deps = owner ? (aggDependents.get(qualifiedName) ?? []) : [];
-        const excludeChoice = deps.length === 0 ?
-            `add it to 'metrics_exclude'` :
-            `add it and dependent ${deps.length === 1 ? 'metric' : 'metrics'} ${
-                deps.map(d => `'${d}'`).join(', ')} to 'metrics_exclude'`;
         // Advice that ends with an error comes last.
         const choices = advice === undefined ?
             ['give it one', excludeChoice] :
