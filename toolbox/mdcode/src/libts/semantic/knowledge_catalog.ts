@@ -32,8 +32,9 @@
 // content for them. In 0.3.0, a metric also carries semantic-extended-metadata
 // when it has display_name or extended_metadata. A field has no entry, so its
 // guidelines, semantic-extensions, overview and (in 0.3.0)
-// semantic-extended-metadata go on its entity's entry at the field's path. `guidelines` holds the object's instructions and, in `data`, its
-// custom `ai_context` members.
+// semantic-extended-metadata go on its entity's entry at the field's path.
+// `guidelines` holds the object's instructions and, in `data`, its custom
+// `ai_context` members.
 //
 // Each relationship is an entry, `<model>/relationships/<name>`, that carries
 // semantic-relationship. A `semantic-link` entry link joins each ordered pair

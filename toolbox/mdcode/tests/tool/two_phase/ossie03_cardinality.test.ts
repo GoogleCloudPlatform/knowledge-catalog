@@ -90,7 +90,7 @@ describe('0.3.0 cardinality CLI and runtime wiring', () => {
     expect([okPush.code, okPush.errors, okPush.warnings]).toEqual([0, [], []]);
     expect((await importSemanticModelYaml(opposite, {flavor: 'google', strict: true, fileName: 'retail.yaml'})).ok).toBe(true);
 
-    // BigQuery refuses OneToMany on unique key while Spanner passes graph checks and stops only at KC cardinality refusal (until b/595792432).
+    // BigQuery refuses OneToMany on unique key while Spanner passes graph and Knowledge Catalog checks.
     writeScope(dir, {noModel: true, files: {'retail.yaml': modelYaml({
       deployments: `  - {name: bq, target: ${BQ_GRAPH}}\n`, customersUk: '[[email]]',
       relationships: `  - {name: c2o, from: customers, to: orders, from_columns: [email], to_columns: [customer_id], cardinality: OneToMany}\n`,

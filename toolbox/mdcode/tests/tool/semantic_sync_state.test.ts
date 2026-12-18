@@ -939,11 +939,31 @@ entities:
       }
     }
     const [reorderedModel] = modelsFromCatalogResources(entries).models;
+    const savedDigest = record().files[MODEL_PATH].remoteDigest;
+    expect(savedDigest).toBe(digestOf(model));
+
+    // Advance the catalog timestamp to t2 so planPull runs catalogFileDigests
+    // instead of short-circuiting on matching timestamps.
     baseMocks();
-    catalogHolds(reorderedModel, listing('t1'));
+    catalogHolds(reorderedModel, listing('t2'));
     const logSpy = spyOn(console, 'log').mockImplementation(() => {});
     expect(await pull()).toBe(0);
     expect(errors(logSpy)).toContain('0 new and 0 updated');
     expect(fs.readFileSync(modelFile(), 'utf8')).toBe(yamlText);
+    expect(record().files[MODEL_PATH].remoteDigest).toBe(savedDigest);
+
+    // A local edit with a moved catalog timestamp (t3) and reordered keys keeps
+    // the local file with no conflict, and push publishes without refusal.
+    const edited = yamlText.replace('Customer Key', 'Customer Key Local');
+    fs.writeFileSync(modelFile(), edited);
+    baseMocks();
+    catalogHolds(reorderedModel, listing('t3'));
+    expect(await pull()).toBe(0);
+    expect(fs.readFileSync(modelFile(), 'utf8')).toBe(edited);
+    baseMocks();
+    preflightLists(listing('t3'));
+    listsAfterPush(listing('t4'));
+    catalogHolds(reorderedModel, listing('t3'));
+    expect(await push({})).toBe(0);
   }));
 });

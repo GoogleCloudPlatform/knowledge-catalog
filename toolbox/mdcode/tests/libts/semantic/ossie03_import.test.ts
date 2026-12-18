@@ -521,8 +521,8 @@ describe('0.3.0 first-party flavor conversion (0.3.0.dev0 <-> 0.3.0.dev0/google)
     expect(loadProfileFile(backGoogle.files[1].content, 'prod'))
         .toEqual(loadProfileFile(prodProfile.content, 'prod'));
 
-    // Until b/595792432 adds KC storage, cardinality, display_name, and extended_metadata
-    // stop strict first-party conversion and warn on third-party conversion while preserving fields.
+    // First-party and third-party conversions accept and preserve 0.3.0
+    // cardinality, display_name, and extended_metadata cleanly.
     const withUnstorable = toYaml({
       version: '0.3.0.dev0/google', name: 'retail',
       entities: [

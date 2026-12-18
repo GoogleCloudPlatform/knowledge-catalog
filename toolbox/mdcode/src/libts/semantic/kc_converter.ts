@@ -469,11 +469,11 @@ function readMetricV2(
 }
 
 
-const KC_TO_CARDINALITY: Record<string, RelationshipCardinality> = {
-  MANY_TO_ONE: 'ManyToOne',
-  ONE_TO_MANY: 'OneToMany',
-  ONE_TO_ONE: 'OneToOne',
-};
+const KC_TO_CARDINALITY = new Map<string, RelationshipCardinality>([
+  ['MANY_TO_ONE', 'ManyToOne'],
+  ['ONE_TO_MANY', 'OneToMany'],
+  ['ONE_TO_ONE', 'OneToOne'],
+]);
 
 // Rebuilds a relationship, and adds each named profile's join columns to
 // `profiles`. A name holds no '/', so the last segment of the entry id, after
@@ -498,7 +498,7 @@ function readRelationshipV2(
         {entity: data.target?.name, columns: stringList(data.target?.fields)},
     cardinality: isOssie03Version(read.version) &&
             typeof data.cardinality === 'string' ?
-        KC_TO_CARDINALITY[data.cardinality] :
+        KC_TO_CARDINALITY.get(data.cardinality) :
         undefined,
     ...objectPropertiesV2(
         entry, '', data.synonyms, entry.entrySource?.description,

@@ -4904,7 +4904,7 @@ describe('deployKnowledgeCatalog: 0.3.0 entity metrics, reconciliation, cardinal
     metrics:
       - {name: em_d, expression: {sql: "SUM(amt)"}, display_name: Em D}
       - {name: em_m, expression: {sql: "COUNT(id)"}, extended_metadata: {desired_direction: higher_is_better}}
-      - {name: em_b, expression: {sql: "COUNT(id)"}, display_name: Em B, extended_metadata: {hidden: false}}
+      - {name: em_b, expression: {sql: "COUNT(id)"}, display_name: Em B, extended_metadata: {desired_direction: lower_is_better, group_labels: [KPI], hidden: false}}
   - {name: customer, source: ${TBL('customer')}, primary_key: [id], fields: [{name: id, expression: {sql: c_id}}]}
 relationships:
   - {name: r_otm, from: customer, to: orders, from_columns: [id], to_columns: [id], cardinality: OneToMany}
@@ -4930,7 +4930,7 @@ metrics:
       const storedEntries = structuredClone(emitted.entries);
       const reorderedMetric = storedEntries.find(e => entryIdOf(e.name) === 'retail/entities/orders/metrics/em_b')!;
       reorderedMetric.aspects!['dataplex-types.global.semantic-extended-metadata'].data = {
-        extendedMetadata: {hidden: false},
+        extendedMetadata: {hidden: false, group_labels: ['KPI'], desired_direction: 'lower_is_better'},
         displayName: 'Em B',
       };
       const byId = new Map(storedEntries.map(e => [entryIdOf(e.name), e]));
