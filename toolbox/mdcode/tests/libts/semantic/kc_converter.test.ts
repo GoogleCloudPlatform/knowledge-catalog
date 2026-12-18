@@ -127,6 +127,8 @@ entities:
     metrics:
       - {name: rev, display_name: Rev, extended_metadata: {desired_direction: higher_is_better, group_labels: [KPI], hidden: true}, expression: {sql: "SUM(amount)"}}
       - {name: bad_m, expression: {sql: "COUNT(id)"}}
+metrics:
+  - {name: total_rev, display_name: Total Rev, extended_metadata: {desired_direction: higher_is_better}, expression: {sql: "SUM(orders.amount)"}}
 relationships:
   - {name: self_rel, from: orders, to: orders, from_columns: [id], to_columns: [id], cardinality: OneToOne}
 `).models[0];
@@ -143,10 +145,11 @@ relationships:
           default_aggregation: 'sum',
         },
       };
-      // Invalid types/enums on a field are all ignored.
+      // Invalid types/enums and empty displayName on a field are all ignored.
       ordersEntry.aspects!['dataplex-types.global.semantic-extended-metadata@Schema.id'] = {
         aspectType: 'projects/dataplex-types/locations/global/aspectTypes/semantic-extended-metadata',
         data: {
+          displayName: '',
           extendedMetadata: {
             group_labels: ['ok', 1],
             hidden: 'true',
@@ -165,12 +168,15 @@ relationships:
           desired_direction: 'higher_is_better',
         },
       };
-      // Invalid enum and field-only default_time_granularity on a metric are ignored.
+      // Non-string displayName, non-array group_labels, invalid enum, and
+      // field-only default_time_granularity on a metric are ignored.
       const badMetricEntry = entries.find(e => e.name.endsWith('/orders/metrics/bad_m'))!;
       badMetricEntry.aspects!['dataplex-types.global.semantic-extended-metadata'] = {
         aspectType: 'projects/dataplex-types/locations/global/aspectTypes/semantic-extended-metadata',
         data: {
+          displayName: 42 as any,
           extendedMetadata: {
+            group_labels: 'Revenue',
             default_time_granularity: 'day',
             desired_direction: 'bad',
           },
@@ -180,6 +186,7 @@ relationships:
       relEntry.aspects!['dataplex-types.global.semantic-relationship'].data!.cardinality = 'toString';
 
       const [rebuilt] = modelsFromCatalogResources(entries).models;
+      expect(rebuilt.entities[0].fields[0].displayName).toBeUndefined();
       expect(rebuilt.entities[0].fields[0].extendedMetadata).toBeUndefined();
       const amt = rebuilt.entities[0].fields[1];
       expect(Object.keys(amt.extendedMetadata!)).toEqual([
@@ -190,7 +197,9 @@ relationships:
       });
       const rev = rebuilt.entities[0].metrics!.find(m => m.name === 'rev')!;
       expect(Object.keys(rev.extendedMetadata!)).toEqual(['desiredDirection', 'groupLabels', 'hidden']);
-      expect(rebuilt.entities[0].metrics!.find(m => m.name === 'bad_m')!.extendedMetadata).toBeUndefined();
+      const badM = rebuilt.entities[0].metrics!.find(m => m.name === 'bad_m')!;
+      expect(badM.displayName).toBeUndefined();
+      expect(badM.extendedMetadata).toBeUndefined();
       expect(rebuilt.relationships[0].cardinality).toBeUndefined();
 
       // 0.2.0dev anchor ignores stored cardinality and semantic-extended-metadata.
@@ -203,6 +212,8 @@ relationships:
       expect(rebuilt02.relationships[0].cardinality).toBeUndefined();
       expect(rebuilt02.entities[0].fields[1].displayName).toBeUndefined();
       expect(rebuilt02.entities[0].fields[1].extendedMetadata).toBeUndefined();
+      expect(rebuilt02.metrics[0].displayName).toBeUndefined();
+      expect(rebuilt02.metrics[0].extendedMetadata).toBeUndefined();
     });
   });
 });

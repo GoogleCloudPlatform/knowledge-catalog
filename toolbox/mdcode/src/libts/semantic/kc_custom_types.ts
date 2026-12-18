@@ -6,9 +6,9 @@
 // a relationship each get an entry (`semantic-model` / `semantic-entity` /
 // `semantic-metric` / `semantic-relationship`) with the aspect of the same
 // name, `semantic-link` and `reference` entry links join them, and the
-// built-in `schema`, `guidelines`, `semantic-extensions`, `overview` and
-// `sql-expressions` aspects carry the rest. The types listed in CUSTOM_TYPES
-// below are the exceptions. Dataplex has no built-in equivalent for them, so
+// built-in `schema`, `guidelines`, `semantic-extensions`, `overview`,
+// `sql-expressions` and `semantic-extended-metadata` aspects carry the rest.
+// The types listed in CUSTOM_TYPES below are the exceptions. Dataplex has no built-in equivalent for them, so
 // `kcmd init --semantic-model` creates them in the destination project instead.
 // Each record here is a request: please make this one built-in.
 //
