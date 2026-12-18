@@ -187,6 +187,40 @@ describe('0.3.0 --transpile across model, entity metrics, sibling and vanilla bl
         .toBe('DATE_TRUNC(prod_date, MONTH)');
     expect(bqEntry(yaml.parse(toGoogle.files[2].content).entities[0].fields[1])).toBeUndefined();
 
+    // Google + sibling profiles -> Vanilla with --transpile embeds profiles and translates BigQuery profile.
+    const googleModel = doc('google', {
+      entities: [ent('orders', {
+        fields: [fld('id', {sql: 'o_id', ...bq('o_id')}), fld('order_month', {sql: "DATE_TRUNC('month', d)"})],
+      })],
+    });
+    const toOssie = await importSemanticModelYaml(toYaml(googleModel), {
+      flavor: 'ossie', strict: true, transpile: true,
+      profileFiles: [
+        {fileName: 'retail.profile.prod.yaml', content: toYaml(bqBlock)},
+        {fileName: 'retail.profile.sp.yaml', content: toYaml(spBlock)},
+      ],
+    });
+    expect(toOssie.errors).toEqual([]);
+    expect(toOssie.files.map(f => f.fileName)).toEqual(['retail.yaml']);
+    const ossieOut = yaml.parse(toOssie.files[0].content);
+    const ossieProfiles = ossieOut.nonportable_extensions[0].data.profiles;
+    expect(bqEntry(ossieOut.datasets[0].fields[1])).toBe('DATE_TRUNC(d, MONTH)');
+    expect(bqEntry(ossieProfiles[0].entities[0].fields[1])).toBe('DATE_TRUNC(prod_date, MONTH)');
+    expect(bqEntry(ossieProfiles[1].entities[0].fields[1])).toBeUndefined();
+
+    // Re-running --transpile on already-transpiled outputs is idempotent in both flavors.
+    const ossieAgain = await importSemanticModelYaml(toOssie.files[0].content, {
+      flavor: 'ossie', strict: true, transpile: true,
+    });
+    expect(ossieAgain.errors).toEqual([]);
+    expect(ossieAgain.files[0].content).toBe(toOssie.files[0].content);
+    const googleAgain = await importSemanticModelYaml(toGoogle.files[0].content, {
+      flavor: 'google', strict: true, transpile: true,
+      profileFiles: toGoogle.files.slice(1),
+    });
+    expect(googleAgain.errors).toEqual([]);
+    expect(googleAgain.files).toEqual(toGoogle.files);
+
     // Third-party 0.3.0.dev0 -> both flavors with --transpile expands AGG(E.m), loads, and generates DDL.
     // Uses strict: false and generatePropertyGraph because push validation for model-level AGG(E.m) lands in b/591942009 PR 2.
     const tp = toYaml(doc('ossie', {
@@ -217,6 +251,7 @@ describe('0.3.0 entity-scoped source.<column> shadowing and AGG(E.m) warnings', 
     profiles?: Array<Record<string, unknown>>;
     wantBq?: string;
     warnIncludes?: string;
+    expectsStrictError?: boolean;
   };
   const metricGross = {name: 'total', expression: {sql: 'SUM(source.gross)'}};
   const baseFields = [fld('id', {sql: 'o_id', ...bq('o_id')})];
@@ -245,7 +280,7 @@ describe('0.3.0 entity-scoped source.<column> shadowing and AGG(E.m) warnings', 
     {label: 'logical entity with unbound gross and active BQ profile leaving gross unbound',
      entities: [logicalOrders],
      profiles: [{name: 'prod', entities: [{name: 'orders', source: BQ('o_p'), fields: [fld('id', bq('o_id'))]}]}],
-     warnIncludes: "shadows column 'gross'"},
+     warnIncludes: "shadows column 'gross'", expectsStrictError: true},
     {label: 'bound entity with unbound gross in model (shadows on model table even when BQ profile binds gross)',
      entities: [ent('orders', {fields: [...baseFields, fld('gross')], metrics: [metricGross]})],
      profiles: [{name: 'prod', entities: [{name: 'orders', source: BQ('o_p'), fields: [fld('id', bq('o_id')), fld('gross', bq('gross'))]}]}],
@@ -294,7 +329,7 @@ describe('0.3.0 entity-scoped source.<column> shadowing and AGG(E.m) warnings', 
      warnIncludes: "shadows column 'gross'"},
     {label: 'shadowed by inherited field on concrete parent',
      entities: [
-       ent('base', {fields: [...baseFields, fld('gross', bq('base_gross'))]}),
+       ent('base', {fields: [...baseFields, fld('gross', bq('1 + 1'))]}),
        ent('orders', {extends: ['base'], fields: baseFields, metrics: [metricGross]}),
      ], warnIncludes: "shadows column 'gross'"},
     {label: 'shadowed in BigQuery profile running the metric',
@@ -303,39 +338,42 @@ describe('0.3.0 entity-scoped source.<column> shadowing and AGG(E.m) warnings', 
      warnIncludes: "shadows column 'gross'"},
     {label: 'shadowed on concrete ancestor in BigQuery profile',
      entities: [
-       ent('base', {fields: [...baseFields, fld('gross', bq('gross'))]}),
-       ent('orders', {extends: ['base'], fields: baseFields, metrics: [metricGross]}),
+       {name: 'base', primary_key: ['id'], fields: [fld('id'), fld('gross')]},
+       {name: 'orders', extends: ['base'], fields: [], metrics: [metricGross]},
      ],
      profiles: [{name: 'prod', entities: [
-       {name: 'base', source: BQ('b_p'), fields: [fld('id', bq('o_id')), fld('gross', bq('gross_usd'))]},
+       {name: 'base', source: BQ('b_p'), fields: [fld('id', bq('o_id')), fld('gross', bq('1 + 1'))]},
        {name: 'orders', source: BQ('o_p'), fields: [fld('id', bq('o_id'))]},
      ]}],
      warnIncludes: "shadows column 'gross'"},
     {label: 'multi-path inheritance in BigQuery profile: more-specific D overrides C gross',
      entities: [
-       {name: 'C', primary_key: ['id'], fields: [fld('id'), fld('a'), fld('b'), fld('gross')]},
+       {name: 'C', primary_key: ['id'], fields: [fld('id'), fld('gross')]},
        {name: 'D', extends: ['C'], fields: []},
        {name: 'orders', extends: ['C', 'D'], fields: [], metrics: [metricGross]},
      ],
      profiles: [{name: 'prod', entities: [
-       {name: 'C', source: BQ('c_p'), fields: [fld('id', bq('o_id')), fld('a', bq('o_a')), fld('b', bq('o_b')), fld('gross', bq('gross'))]},
-       {name: 'D', source: BQ('d_p'), fields: [fld('id', bq('o_id')), fld('a', bq('o_a')), fld('b', bq('o_b')), fld('gross', bq('o_a + o_b'))]},
-       {name: 'orders', source: BQ('o_p'), fields: [fld('id', bq('o_id')), fld('a', bq('o_a')), fld('b', bq('o_b'))]},
+       {name: 'C', source: BQ('c_p'), fields: [fld('id', bq('o_id')), fld('gross', bq('gross'))]},
+       {name: 'D', source: BQ('d_p'), fields: [fld('id', bq('o_id')), fld('gross', bq('1 + 1'))]},
+       {name: 'orders', source: BQ('o_p'), fields: [fld('id', bq('o_id'))]},
      ]}],
      warnIncludes: "shadows column 'gross'"},
     {label: 'entity declares field named source',
      entities: [ent('orders', {fields: [...baseFields, fld('source', bq('src_col'))], metrics: [metricGross]})],
-     warnIncludes: "field 'source' takes precedence"},
+     warnIncludes: "field 'source' takes precedence", expectsStrictError: true},
   ];
 
-  test.each(shadowCases)('$label', async ({entities, profiles, wantBq, warnIncludes}) => {
+  test.each(shadowCases)('$label', async ({entities, profiles, wantBq, warnIncludes, expectsStrictError}) => {
     const res = await importSemanticModelYaml(toYaml(doc('google', {entities})), {
       flavor: 'google', strict: true, transpile: true,
       profileFiles: (profiles ?? []).map(p => ({fileName: `retail.profile.${p.name}.yaml`, content: toYaml(p)})),
     });
     if (warnIncludes) {
       expect(res.warnings.some(w => w.includes("metric 'orders.total'") && w.includes(warnIncludes))).toBe(true);
-      if (res.files[0]) {
+      if (expectsStrictError) {
+        expect(res.errors.length).toBeGreaterThan(0);
+      } else {
+        expect(res.errors).toEqual([]);
         const orders = yaml.parse(res.files[0].content).entities.find((e: any) => e.name === 'orders');
         expect(bqEntry(orders.metrics[0])).toBeUndefined();
       }
@@ -576,6 +614,13 @@ describe('0.3.0 push/profiles --transpile advice and flag-off parity', () => {
       expect(mWarns).toHaveLength(1);
       expect(mWarns[0]).not.toContain('kcmd import');
     }
+    const noTranspileImport = await importSemanticModelYaml(base, {
+      flavor: 'google', strict: true, transpile: false,
+      profileFiles: [{fileName: 'retail.profile.prod.yaml', content: prod}],
+    });
+    expect(noTranspileImport.errors).toEqual([]);
+    expect(noTranspileImport.warnings.some(w => w.includes("metric 'orders.by_shadowed_profile'"))).toBe(true);
+    expect(noTranspileImport.warnings.join('\n')).not.toContain('kcmd import');
 
     // Removing the shadowing sibling profile restores --transpile advice in createSemanticRuntimes.
     writeScope(dir, {noModel: true, files: {'retail.yaml': base}});
