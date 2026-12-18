@@ -5,6 +5,7 @@ import {isDeepStrictEqual} from 'node:util';
 import * as yaml from 'yaml';
 
 import {checkProfileFileName, ProfileFileError, profileModelMismatchError, profileNameError, profileParseError, vanillaSiblingError} from '../layouts/semantic-model';
+import {keyText} from './block_data';
 import {checkCatalogAspects} from './deploy_knowledge_catalog';
 import {deploymentTargetError, targetProblem} from './deployment_target';
 import {ALLOWED_DIALECTS, ALLOWED_DIALECTS_0_3, isFieldBound, isOssie03Version, normalizeDataType, OSSIE_0_3_VERSION, ossie03Enabled, OSSIE_SQL, ProfileSpec, SemanticModel, SqlDialect} from './ir';
@@ -1713,18 +1714,18 @@ function sourceParts(source: string, prefix?: ParsedSourcePrefix):
  * follow "'source' ".
  */
 function readTableSource(source: Record<string, unknown>):
-    {parts: string[]}|{problem: string} {
-  if (source.kind !== 'table') return {problem: tableSourceProblem(source)};
+    {parts: string[]}|{problems: string[]} {
+  if (source.kind !== 'table') return {problems: [tableSourceProblem(source)]};
+  const problems: string[] = [];
   const others = Object.keys(source).filter(
       k => k !== 'kind' && k !== 'identifier');
   if (others.length) {
     const one = others.length === 1;
-    const keys = listed(others.map(k => `'${k}'`));
-    return {
-      problem: `is a table source with unknown ${one ? 'key' : 'keys'} ${
-          keys}; a table source takes only 'kind' and 'identifier', so ` +
-          `remove ${one ? 'it' : 'them'}, or write ${SOURCE_NAMES}`,
-    };
+    const keys = listed(others.map(k => keyText(k)));
+    problems.push(
+        `is a table source with unknown ${one ? 'key' : 'keys'} ${
+            keys}; a table source takes only 'kind' and 'identifier', so ` +
+            `remove ${one ? 'it' : 'them'}, or write ${SOURCE_NAMES}`);
   }
   const id = source.identifier;
   const bad = Array.isArray(id) ?
@@ -1737,13 +1738,12 @@ function readTableSource(source: Record<string, unknown>):
                      typeof id[bad] === 'string' ? 'empty' : 'not a string'}` :
                  undefined;
   if (why) {
-    return {
-      problem: `is a table source whose 'identifier' ${why}; list the ` +
-          `table's name parts in 'identifier', outermost first, as strings, ` +
-          `or write ${SOURCE_NAMES}`,
-    };
+    problems.push(
+        `is a table source whose 'identifier' ${why}; list the ` +
+            `table's name parts in 'identifier', outermost first, as strings, ` +
+            `or write ${SOURCE_NAMES}`);
   }
-  return {parts: id as string[]};
+  return problems.length ? {problems} : {parts: id as string[]};
 }
 
 /** A table source's identifier `parts`, as messages show it. */
@@ -2417,8 +2417,10 @@ function repairDataset(ds: Record<string, any>, doc: ImportDocument): void {
   if (isRecord(ds.source) && isOssie03Version(doc.inputVersion) &&
       !doc.strict) {
     const read = readTableSource(ds.source);
-    if ('problem' in read) {
-      doc.errors.push(`${dsLabel}: 'source' ${read.problem}`);
+    if ('problems' in read) {
+      for (const p of read.problems) {
+        doc.errors.push(`${dsLabel}: 'source' ${p}`);
+      }
     } else {
       table = {
         parts: read.parts,

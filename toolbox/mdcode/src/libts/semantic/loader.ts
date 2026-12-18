@@ -5204,7 +5204,7 @@ export function tableSourceProblem(source: Record<string, unknown>): string {
   const what = kind === undefined || kind === null ?
       "is a mapping with no 'kind'" :
       typeof kind === 'string' ?
-      `has kind '${kind}', which kcmd does not support` :
+      `has kind ${keyText(kind)}, which kcmd does not support` :
       `has a 'kind' that is ${described(kind)}, which kcmd does not support`;
   return `${what}; write ${SOURCE_NAMES}`;
 }

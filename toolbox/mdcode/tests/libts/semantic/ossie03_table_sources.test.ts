@@ -61,6 +61,8 @@ describe('the 0.3.0 load refuses a mapping source', () => {
     ['a kind in another letter case', '{kind: Table, identifier: [orders]}',
      `'source' has kind 'Table', which kcmd does not support; write ${NAMES}`],
     ['no kind', '{identifier: [p, d, orders]}', `'source' is a mapping with no 'kind'; write ${NAMES}`],
+    ['null kind', '{kind: null, identifier: [p, d, orders]}', `'source' is a mapping with no 'kind'; write ${NAMES}`],
+    ['multiline kind', `{kind: "line1\\nline2"}`, `'source' has kind "line1\\nline2", which kcmd does not support; write ${NAMES}`],
     ['a kind that is not a string', '{kind: [table]}',
      `'source' has a 'kind' that is a list, which kcmd does not support; write ${NAMES}`],
   ];
@@ -424,9 +426,9 @@ describe('third-party import reads a table source as a bare table name', () => {
         `entity 'orders': rewrote bare source '"my.orders"' to '${SPANNER_DB}/tables/my.orders'.`);
   });
 
-  // An identifier whose bare name no entry can end in lists no entries, as
-  // the same bare name written as a string does.
-  test('a table source no entry can complete lists no entries', async () => {
+  // An identifier whose bare name sourceParts does not read as a bare table
+  // name lists no entries, matching the string bare-name path.
+  test('a table source outside the bare-name path lists no entries', async () => {
     let listed = 0;
     const failing = async function*() {
       listed++;
@@ -465,11 +467,15 @@ describe('third-party import reads a table source as a bare table name', () => {
     });
   }
 
-  test('a space in the table\'s own name', async () => {
+  test('a space or single quote in the table\'s own name', async () => {
     const res = await imported(model('ossie', tableSource("[d, 'my orders']")), {sourcePrefix: BQ_PROJECT});
     const table = `${BQ_DATASET}/tables/my orders`;
     expect(res.warnings).toEqual([`dataset 'orders': rewrote table source identifier ['d', 'my orders'] to '${table}'.`]);
     expect(source(res.files[0].content)).toBe(table);
+
+    const sq = await imported(model('ossie', tableSource(`[d, "o'rders"]`)), {sourcePrefix: BQ_PROJECT});
+    expect(sq.warnings[0]).toBe(
+        `dataset 'orders': rewrote table source identifier ['d', 'o''rders'] to '${BQ_DATASET}/tables/o'rders'.`);
   });
 
   test('refuses another kind', async () => {
@@ -490,6 +496,8 @@ describe('third-party import reads a table source as a bare table name', () => {
     ['no kind', '{identifier: [p, d, orders]}', `is a mapping with no 'kind'; write ${NAMES}`,
      tableSource('[p, d, orders]')],
     ['no identifier', '{kind: table}', `is a table source whose 'identifier' is missing; ${LIST_PARTS}`,
+     tableSource('[d, orders]')],
+    ['null identifier', '{kind: table, identifier: null}', `is a table source whose 'identifier' is missing; ${LIST_PARTS}`,
      tableSource('[d, orders]')],
     ['an identifier that is not a list', '{kind: table, identifier: p.d.orders}',
      `is a table source whose 'identifier' is not a list; ${LIST_PARTS}`, tableSource('[d, orders]')],
@@ -518,6 +526,21 @@ describe('third-party import reads a table source as a bare table name', () => {
       }
     });
   }
+
+  test('reports both unknown key and missing or invalid identifier in one pass', async () => {
+    for (const [written, idWhy] of [
+      ['{kind: table, table: orders}', 'is missing'],
+      ['{kind: table, identifier: [], table: orders}', 'is an empty list'],
+    ] as const) {
+      const res = await imported(model('ossie', written), {sourcePrefix: BQ_PROJECT});
+      expect([res.ok, res.errors]).toEqual([false, [
+        `dataset 'orders': 'source' is a table source with unknown key 'table'; a table source takes only 'kind' and 'identifier', so remove it, or write ${NAMES}`,
+        `dataset 'orders': 'source' is a table source whose 'identifier' ${idWhy}; ${LIST_PARTS}`,
+      ]]);
+    }
+    const fixed = await imported(model('ossie', tableSource('[d, orders]')), {sourcePrefix: BQ_PROJECT});
+    expect([fixed.ok, fixed.errors]).toEqual([true, []]);
+  });
 
   // Third-party import refuses a Google-flavor file before it reads the
   // source or lists an entry group. Following the refusal, first-party import
