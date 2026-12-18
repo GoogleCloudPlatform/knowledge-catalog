@@ -34,7 +34,7 @@ import {ossie03FieldProblems, queryProblem, selfReferences} from './expression_c
 import {Action, allMetrics, checkedJoinSides, coversKey, Entity, expressionDialectFor, expressionForDialect, Field, FIELD_BINDING_KEYS, hasUsableKey, isFieldBound, isOssie03Version, Metric, OSSIE_SQL, ProfileEntityBinding, ProfileRelationshipBinding, ProfileSpec, Relationship, sameBinding, SemanticModel, SqlDialect} from './ir';
 import {article, cloudSqlTableOf, COMMA_ADVICE, databaseOf, DEFAULT_DIALECT, DIALECT_OF_ENTRY_TYPE, DIALECT_OF_FQN_PREFIX, dialectLookupKey, entitiesWord, entityAndMetricWarnings, entityWord, expressionDocOf, ExpressionForm, expressionFormFor, flavorOf, FormatVersion, googleBlockProfiles, inferMetricEntities, inheritedNoSqlProblems, joinKeyLoadWarnings, joinLengthMessage, listed, LoadOptions, loadSemanticModels, ModelDocument, modelDocumentError, modelFileKeysAt, noSqlReason, parseExecutor, parseFieldBinding, parseFieldExpression, parseSource, plural, readFieldExpression, rejectInvalidGoogleKeyEntries, SemanticModelError, skipBigQueryAggWarning, spannerDatabaseOf, thirdPartyEntryOf, validate03KeyEntries, verifiedSourceDialects, writtenSource} from './loader';
 import {DeclaredNames, declaredName, fieldCaseErrors, isRegularOssieIdentifier, lowerAscii, NameLookup, qualifierCaseError, QuotedMatch, unquoteOssieIdentifier, upperQuotedSpellings} from './names';
-import {ancestorsOf, declaredConceptFields, declaredFieldNames, EntityFieldNames, InheritanceError, keptAncestorNames, resolveInheritance, survivingEntities} from './resolve_inheritance';
+import {ancestorsOf, declaredConceptFields, declaredFieldNames, EntityFieldNames, InheritanceError, keptAncestorNames, resolveInheritance, survivingModel} from './resolve_inheritance';
 import {columnReferences, columnsForSource, columnsWithoutDialect, entitiesReached, entryQuotedMatch, fieldsReadOn, holdsSubquery, isColumnName, qualifiedEntitiesIn, selfReferenceMessage} from './sql_expr_utils';
 import {EntityMetricsIndex, entityMetricsIndex, loadedSqlEngine, ossieAggMetricRefs, ossieColumns, ossieMetricSql, SqlColumn} from './sql_parser';
 import {bigQueryTranslation, spannerTranslation} from './transpile';
@@ -371,14 +371,27 @@ export function pruneUnavailable(
     });
   }
   if (excludedEntities.size) {
+    const logicalParents = new Set([
+      ...(clone.entities ?? []).flatMap(e => e.extends ?? []),
+      ...(clone.nonLeafEntities ?? []),
+    ]);
+    delete clone.nonLeafEntities;
     clone.entities = surviving;
+    const survivingParents = new Set(
+        clone.entities.flatMap(e => e.extends ?? []));
     const retainedExcluded: string[] = [];
+    const retainedNonLeaves: string[] = [];
     for (const e of clone.entities) {
+      if (!e.abstract && logicalParents.has(e.name) &&
+          !survivingParents.has(e.name)) {
+        retainedNonLeaves.push(e.name);
+      }
       if (!excludedEntities.has(e.name)) continue;
       retainedExcluded.push(e.name);
       clearEntityBinding(e);
     }
     if (retainedExcluded.length) clone.excludedEntities = retainedExcluded;
+    if (retainedNonLeaves.length) clone.nonLeafEntities = retainedNonLeaves;
   }
   const keptMetrics: Metric[] = [];
   for (const mt of clone.metrics ?? []) {
@@ -622,6 +635,44 @@ export function excludedMetricReason(
   return undefined;
 }
 
+// Filters `model`'s top-level metrics against `excludedMetrics` (including
+// 0.3.0 `AGG(E.m)` references to excluded entity-scoped metrics) first, then
+// drops metrics referencing `excludedEntities`.
+export function filterExcludedMetrics(
+    model: SemanticModel,
+    excludedEntities: ReadonlySet<string> = new Set(model.excludedEntities ?? []),
+    excludedMetrics: ReadonlySet<string> = new Set(model.excludedMetrics ?? []),
+): Metric[] {
+  if (!excludedEntities.size && !excludedMetrics.size) {
+    return model.metrics ?? [];
+  }
+  const entityMetrics = isOssie03Version(model.version) ?
+      entityMetricsIndex(model.entities) :
+      undefined;
+  const kept = (model.metrics ?? []).filter(m => {
+    if (excludedMetrics.has(m.name)) return false;
+    if (entityMetrics && excludedMetrics.size && m.sql &&
+        noSqlReason(m.sql, OSSIE_SQL) === undefined &&
+        ossieAggMetricRefs(m.sql, entityMetrics)
+            .some(r => excludedMetrics.has(r.qualifiedName))) {
+      return false;
+    }
+    return true;
+  });
+  if (!excludedEntities.size || !kept.length) return kept;
+  const activeEntities = (model.entities ?? [])
+      .filter(e => !excludedEntities.has(e.name));
+  const activeDialect = sourcesDialect({entities: activeEntities});
+  const fallbackCandidates =
+      activeDialect === null ? possibleDialects(activeEntities) : [];
+  const excludedLookup = new NameLookup(excludedEntities);
+  return kept.filter(
+      m => excludedMetricReason(
+               m, m.authoredEntity ?? m.entity, [], [], false, activeDialect,
+               excludedEntities, excludedLookup, fallbackCandidates, model,
+               undefined, entityMetrics) === undefined);
+}
+
 // Each entity resolved for inheritance, or as declared when the hierarchy is
 // broken, which push reports elsewhere. `extends` is expanded to every
 // ancestor.
@@ -862,12 +913,6 @@ function applyProfileSpec(
     {model: SemanticModel; warnings: string[]}|{error: string} {
   const error = profileApplyError(model, profile);
   if (error) return {error};
-  if (profile.entitiesExclude?.length) {
-    return {
-      error: `profile '${profile.name}': 'entities_exclude' is not yet ` +
-          `supported when applying a profile`,
-    };
-  }
   const applied = applyBindings(model, profile, opts);
   if (applied.errors.length) {
     return {error: `profile '${profile.name}': ${applied.errors[0]}`};
@@ -875,19 +920,20 @@ function applyProfileSpec(
   // A field the profile binds is checked on each entity that inherits it, as
   // a load checks a model file's. A model whose inheritance does not resolve
   // is reported by validation instead.
-  let concepts;
-  try {
-    concepts = declaredConceptFields(applied.model);
-  } catch (err) {
-    if (!(err instanceof InheritanceError)) throw err;
+  if (!isOssie03Version(applied.model.version)) {
+    const excluded = new Set(applied.model.excludedEntities ?? []);
+    const surviving = survivingModel(applied.model, excluded);
+    let concepts;
+    try {
+      concepts = declaredConceptFields(surviving);
+    } catch (err) {
+      if (!(err instanceof InheritanceError)) throw err;
+    }
+    const inherited = concepts && inheritedNoSqlProblems(
+        (applied.model.entities ?? []).filter(e => !excluded.has(e.name)),
+        concepts, undefined, entityWord(applied.model))[0];
+    if (inherited) return {error: `profile '${profile.name}': ${inherited}`};
   }
-  const inherited =
-      !isOssie03Version(applied.model.version) && concepts ?
-      inheritedNoSqlProblems(
-          applied.model.entities, concepts, undefined,
-          entityWord(applied.model))[0] :
-      undefined;
-  if (inherited) return {error: `profile '${profile.name}': ${inherited}`};
   return {
     model: applied.model,
     warnings: warningsAfterProfile(model, applied.model, opts, profile),
@@ -2965,9 +3011,7 @@ export function validateProfileCompleteness(
   errors.push(...unread.map(e => `${at}: ${e}`));
   const bindingOf = new Map(profile.entities.map(e => [e.name, e]));
   const excludedEntities = excludedEntitiesOf(profile, byName);
-  const survivingView = (m: SemanticModel) => excludedEntities.size ?
-      {...m, entities: survivingEntities(m.entities ?? [], excludedEntities)} :
-      m;
+  const survivingView = (m: SemanticModel) => survivingModel(m, excludedEntities);
   const survivingProfiled = survivingView(profiled);
   const profiledError = inheritanceErrorOf(survivingProfiled);
   if (profiledError && !inheritanceErrorOf(baseModel)) {
@@ -4136,7 +4180,8 @@ export function fieldsByEntity(model: SemanticModel): Map<string, Map<string, Fi
 /** Each entity's resolved fields after applying `profile`'s bindings to `model`. */
 export function profileFieldsByEntity(
     model: SemanticModel, profile: ProfileSpec): Map<string, Map<string, Field>> {
-  return fieldsByEntity(applyBindings(model, profile, {noSqlAsWritten: true}).model);
+  return fieldsByEntity(
+      survivingModel(applyBindings(model, profile, {noSqlAsWritten: true}).model));
 }
 
 // The entity `name` resolved with only its ancestors, or undefined when its

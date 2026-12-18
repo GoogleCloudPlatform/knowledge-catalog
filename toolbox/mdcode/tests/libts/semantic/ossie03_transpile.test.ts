@@ -818,6 +818,140 @@ describe('0.3.0 push/profiles --transpile advice and flag-off parity', () => {
     expect(sfTarget.warnings.some(w => w.includes("metric 'm_case'") && w.includes("qualifier 'ORDERS'"))).toBe(true);
   });
 
+  test('entities_exclude: BigQuery profile excluding owner does not trigger source.<col> shadowing', () => {
+    const modelYaml = toYaml(doc('google', {
+      entities: [
+        ent('orders'),
+        ent('fulfillments', {
+          fields: [
+            fld('id', {sql: 'f_id', ...bq('f_id')}),
+            fld('cost', {sql: 'cost', ...bq('cost')}),
+          ],
+          metrics: [{name: 'total_cost', expression: {sql: 'SUM(source.cost)'}}],
+        }),
+      ],
+    }));
+    const loaded = loadModels(modelYaml).models[0];
+    // Profile excludes `fulfillments`: must not shadow `source.cost` on `fulfillments`.
+    const partialBq = loadProfileFile(toYaml({
+      name: 'bq_orders_only',
+      entities: [{
+        name: 'orders', source: BQ('orders_alt'),
+        fields: [fld('id', bq('o_id')), fld('amount', bq('o_amt'))],
+      }],
+      entities_exclude: ['fulfillments'],
+    }), 'bq_orders_only');
+    const fullBq = loadProfileFile(toYaml({
+      name: 'bq_full',
+      entities: [
+        {name: 'orders', source: BQ('orders'), fields: [fld('id', bq('o_id')), fld('amount', bq('o_amt'))]},
+        {name: 'fulfillments', source: BQ('fulfillments'), fields: [fld('id', bq('f_id')), fld('cost', bq('cost'))]},
+      ],
+    }), 'bq_full');
+    const fulfillments = loaded.entities[1];
+
+    expect(bigQueryTranslation(fulfillments.metrics![0], ['orders', 'fulfillments'], {
+      model: loaded,
+      owner: fulfillments,
+      metricName: 'total_cost',
+      profiles: [partialBq, fullBq],
+    })).toBe('SUM(cost)');
+    expect(transpilesSomething(loaded, [partialBq, fullBq])).toBe(true);
+    expect(transpileAdvice(loaded, 'retail', fulfillments.metrics![0], undefined, {
+      owner: fulfillments,
+      metricName: 'total_cost',
+      profiles: [partialBq, fullBq],
+    })).toBe("add one with 'kcmd import <file> --input first-party --flavor google --transpile'");
+  });
+
+  test('entities_exclude: Spanner profile excluding owner does not trigger source.<col> shadowing', () => {
+    const modelYaml = toYaml(doc('google', {
+      entities: [
+        {
+          name: 'orders', source: SP('orders'), primary_key: ['id'],
+          fields: [fld('id', {sql: 'o_id', ...sp('o_id')}), fld('amount', {sql: 'o_amt', ...sp('o_amt')})],
+        },
+        {
+          name: 'fulfillments', source: SP('fulfillments'), primary_key: ['id'],
+          fields: [
+            fld('id', {sql: 'f_id', ...sp('f_id')}),
+            fld('cost', {sql: 'cost', ...sp('cost')}),
+          ],
+          metrics: [{name: 'total_cost', expression: {sql: 'SUM(source.cost)'}}],
+        },
+      ],
+    }));
+    const dialects = spDialects('SPANNER');
+    const loaded = loadModels(modelYaml, {sourceDialects: dialects}).models[0];
+    const partialSp = loadProfileFile(toYaml({
+      name: 'sp_orders_only',
+      entities: [{
+        name: 'orders', source: SP('orders_alt'),
+        fields: [fld('id', sp('o_id')), fld('amount', sp('o_amt'))],
+      }],
+      entities_exclude: ['fulfillments'],
+    }), 'sp_orders_only');
+    const fullSp = loadProfileFile(toYaml({
+      name: 'sp_full',
+      entities: [
+        {name: 'orders', source: SP('orders'), fields: [fld('id', sp('o_id')), fld('amount', sp('o_amt'))]},
+        {name: 'fulfillments', source: SP('fulfillments'), fields: [fld('id', sp('f_id')), fld('cost', sp('cost'))]},
+      ],
+    }), 'sp_full');
+    const fulfillments = loaded.entities[1];
+
+    expect(spannerTranslation(fulfillments.metrics![0], ['orders', 'fulfillments'], {
+      model: loaded,
+      owner: fulfillments,
+      metricName: 'total_cost',
+      profiles: [partialSp, fullSp],
+      sourceDialects: dialects,
+    })).toBe('SUM(cost)');
+    expect(transpilesSomething(loaded, [partialSp, fullSp], dialects)).toBe(true);
+    expect(transpileAdvice(loaded, 'retail', fulfillments.metrics![0], undefined, {
+      owner: fulfillments,
+      metricName: 'total_cost',
+      profiles: [partialSp, fullSp],
+      sourceDialects: dialects,
+    }, 'SPANNER')).toBe("add one with 'kcmd import <file> --input first-party --flavor google --transpile'");
+  });
+
+  test('entities_exclude: BigQuery profile excluding a diamond subtype transpiles without failing profileFieldsByEntity', async () => {
+    const diamondLoaded = loadModels(toYaml(doc('google', {
+      entities: [
+        {name: 'Left', abstract: true, fields: [fld('shared', {sql: 'l_shared'})]},
+        {name: 'Right', abstract: true, fields: [fld('shared', {sql: 'r_shared'})]},
+        {name: 'Conflict', extends: ['Left', 'Right'], source: BQ('conflict'), primary_key: ['id'],
+          fields: [fld('id', {sql: 'id', ...bq('id')})]},
+        ent('orders', {
+          fields: [fld('id', {sql: 'o_id', ...bq('o_id')}), fld('amount', {sql: 'amount', ...bq('amount')})],
+          metrics: [{name: 'total_amount', expression: {sql: 'SUM(source.amount)'}}],
+        }),
+      ],
+    }))).models[0];
+    const noConflict = loadProfileFile(toYaml({
+      name: 'bq_no_conflict',
+      entities: [{
+        name: 'orders', source: BQ('orders'),
+        fields: [fld('id', bq('o_id')), fld('amount', bq('amount'))],
+      }],
+      entities_exclude: ['Conflict'],
+    }), 'bq_no_conflict');
+    const orders = diamondLoaded.entities.find(e => e.name === 'orders')!;
+
+    const translated = bigQueryTranslation(orders.metrics![0], diamondLoaded.entities.map(e => e.name), {
+      model: diamondLoaded,
+      owner: orders,
+      metricName: 'total_amount',
+      profiles: [noConflict],
+    });
+    const transpiled = await transpileModel({...diamondLoaded, profiles: [noConflict]});
+
+    expect(translated).toBe('SUM(amount)');
+    const transpiledMetric = transpiled.model.entities.find(e => e.name === 'orders')!.metrics![0];
+    expect(transpiledMetric.dialects?.find(d => d.dialect === 'BIGQUERY')?.expression).toBe('SUM(amount)');
+  });
+
   test('KCMD_OSSIE_0_3=0 keeps #692 root 0.3.0 -> 0.2.0dev conversion using 0.2.0 DAYOFWEEK and DATEDIFF', () =>
     withOssie03('0', async () => {
       const root03 = toYaml({

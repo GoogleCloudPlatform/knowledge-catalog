@@ -25,7 +25,7 @@ import {Action, ActionParameter, allMetrics, checkedJoinSides, Constraint, cover
 import {article, databaseOf, dialectLookupKey, entitiesWord, entityWord, expressionFormFor, extensionsKey, flavorOf, HALF_BOUND_JOIN_PROBLEM, joinLengthProblem, listed, LoadedModel, plural, SemanticModelError, uncoveredJoinMessage, undefinedEndpointProblem, writtenSource} from './loader';
 import {declaredName, lowerAscii, MAX_BIGQUERY_DESCRIPTION, MAX_BIGQUERY_EXTENSION_VALUE, MAX_BIGQUERY_SYNONYM_COUNT, MAX_BIGQUERY_SYNONYM_LENGTH, MAX_ENTRY_DESCRIPTION, NameKind, NameLookup, nameProblem} from './names';
 import {bindScalar, followedBy, storeCodeFor, storeMessage} from './parameters';
-import {DeclaredConcept, declaredConceptFields, declaredFieldNames, EntityFieldNames, InheritanceError, resolveInheritance} from './resolve_inheritance';
+import {DeclaredConcept, declaredConceptFields, declaredFieldNames, EntityFieldNames, InheritanceError, resolveInheritance, survivingModel} from './resolve_inheritance';
 import {appliedProfileWarnings, applyProfile, AvailabilityReport, columnBinding, DeclaredProfiles, DEFAULT_PROFILE, DialectLoad, effectiveProfileJoin, effectiveProfileKeys, excludedEntitiesOf, fieldLabel, hasStatedProfileJoin, importHint, inheritanceErrorOf, isHalfBoundProfileJoin, keyAndJoinFieldRoles, loadProfileFile, LocalCheckError, MissingTextRecord, missingTextRecord, namedProfileErrors, profileDeployed, ProfileFiles, profileKeyState, profileUncoveredJoinMessage, ProfileWarning, pruneUnavailable, readProfileSpecs, reservedProfileNameError, resolvedEntities, sourcesDialect, targetKeysFor, transpileAdvice, TranspileOutcomes, undeclaredProfileError, unknownKeyOrJoinFieldErrors, unresolvedEntities} from './resolve_profiles';
 import {fieldExpression as spannerFieldExpression, generateSpannerPropertyGraph} from './spanner';
 import {columnsForSource, entryQuotedMatch, isColumnName, measureAggregates, measureEntities, projectlessFunction, standInQualified, unusedName} from './sql_expr_utils';
@@ -60,12 +60,14 @@ export function validatePushRequirements(
   const errors: string[] = [];
   for (const {document, model} of models) {
     errors.push(...nameAndDescriptionErrors(model, document));
-    for (const p of model.profiles ?? []) {
-      if (p.name.toLowerCase() !== DEFAULT_PROFILE && p.entitiesExclude?.length) {
-        errors.push(
-            `model '${model.name}' (${document}): profile '${p.name}' uses ` +
-            `'entities_exclude', which is not yet supported for Knowledge ` +
-            `Catalog push`);
+    if (!opts.fieldsPruned) {
+      for (const p of model.profiles ?? []) {
+        if (p.name.toLowerCase() !== DEFAULT_PROFILE && p.entitiesExclude?.length) {
+          errors.push(
+              `model '${model.name}' (${document}): profile '${p.name}' uses ` +
+              `'entities_exclude', which is not yet supported for Knowledge ` +
+              `Catalog push`);
+        }
       }
     }
     const deployInfo = googleDeploymentTargets(model);
@@ -232,11 +234,13 @@ export function validateDeployments(
         // An entity whose model file states primary_key is left to
         // validateProfileCompleteness (0.2.0dev) or inherited (0.3.0). In 0.3.0
         // applyProfile already refuses any profile key where the model has none.
+        const excluded = new Set(bound.model.excludedEntities ?? []);
         const keyless =
             (bound.model.entities ?? [])
                 .filter(
                     e => !e.abstract && !extended.has(e.name) &&
-                        !e.keys.length && !baseByName.get(e.name)?.keys.length)
+                        !excluded.has(e.name) && !e.keys.length &&
+                        !baseByName.get(e.name)?.keys.length)
                 .map(e => `'${e.name}'`);
         if (keyless.length) {
           const many = keyless.length > 1;
@@ -252,8 +256,12 @@ export function validateDeployments(
                   target} graph deployment needs a primary_key on every ` +
                   `concrete leaf ${one}, so ${fix}.`);
         }
+        const profileExcluded = excludedEntitiesOf(named, baseByName);
         if (engine === 'bigquery') {
-          for (const p of bigQueryEdgeKeyProblems(bound.model, named, model)) {
+          const unpruned = profileExcluded.size ?
+              {...model, excludedEntities: [...profileExcluded]} :
+              model;
+          for (const p of bigQueryEdgeKeyProblems(bound.model, named, unpruned)) {
             add(d.name, p);
           }
         }
@@ -303,13 +311,20 @@ export function validateDeployments(
     if (engine !== 'bigquery') continue;
     // Skip entities shadowed by a declared or inherited field named `source`,
     // which expressionProblems already refuses.
+    const profileExcluded = named ? excludedEntitiesOf(named, baseByName) : undefined;
+    let profileFieldNames: ReturnType<typeof resolvableFieldNames>|null = null;
     for (const {metric, owner, qualifiedName} of available) {
       if (!owner || owner.abstract || extended.has(owner.name)) continue;
       const calls = new Set(aggSourceCalls(metric));
       if (!calls.size) continue;
-      if (fieldNames === null) fieldNames = resolvableFieldNames(model);
-      if (!fieldNames) continue;
-      const names = fieldNames.get(owner.name)?.names;
+      const activeFieldNames = profileExcluded?.size ?
+          (profileFieldNames === null ?
+               (profileFieldNames = resolvableFieldNames(
+                    {...model, excludedEntities: [...profileExcluded]})) :
+               profileFieldNames) :
+          (fieldNames === null ? (fieldNames = resolvableFieldNames(model)) : fieldNames);
+      if (!activeFieldNames) continue;
+      const names = activeFieldNames.get(owner.name)?.names;
       if (names && declaredName('source', false, names, 'anyCase') !== undefined) {
         continue;
       }
@@ -638,11 +653,17 @@ function primaryKeyMismatch(target: Entity, ossie03 = false): string {
 
 // The entities of `model`, resolved for inheritance, that a graph gives a node
 // table once each has a primary_key, as the generator chooses them (see
-// graph_ddl.ts): each one neither abstract nor extended by another.
+// graph_ddl.ts): each one not abstract, extended by another (including
+// `nonLeafEntities` whose subtypes were pruned), or excluded.
 function graphNodeEntities(model: SemanticModel): Entity[] {
   const entities = resolvedEntities(model);
-  const extended = new Set(entities.flatMap(e => e.extends ?? []));
-  return entities.filter(e => !e.abstract && !extended.has(e.name));
+  const extended = new Set([
+    ...entities.flatMap(e => e.extends ?? []),
+    ...(model.nonLeafEntities ?? []),
+  ]);
+  const excluded = new Set(model.excludedEntities ?? []);
+  return entities.filter(
+      e => !e.abstract && !extended.has(e.name) && !excluded.has(e.name));
 }
 
 // The fields the model file's own bindings leave without an expression on
@@ -707,7 +728,11 @@ function graphKeyColumnProblems(
     }
   })();
   const byName = new Map(resolved.map(e => [e.name, e]));
-  const extended = new Set(resolved.flatMap(e => e.extends ?? []));
+  const extended = new Set([
+    ...resolved.flatMap(e => e.extends ?? []),
+    ...(boundModel.nonLeafEntities ?? []),
+  ]);
+  const excluded = new Set(boundModel.excludedEntities ?? []);
   const namesByEntity = new Map(
       resolved.map(e => [e.name, new NameLookup(e.fields.map(f => f.name))]));
   const binding = named ? `uses profile '${named.name}'` :
@@ -765,7 +790,8 @@ function graphKeyColumnProblems(
     }
   };
   const leaf = (entity: Entity|undefined): entity is Entity =>
-      entity !== undefined && !entity.abstract && !extended.has(entity.name);
+      entity !== undefined && !entity.abstract && !extended.has(entity.name) &&
+      !excluded.has(entity.name);
   for (const entity of resolved) {
     if (!leaf(entity)) continue;
     checkList(entity, entity.keys);
@@ -2038,9 +2064,9 @@ export function validateInheritance(models: LoadedModel[]): string[] {
     // publishing a broken model in silence: the loader accepts such a model,
     // and a Knowledge-Catalog-only push reaches no graph leg that would resolve
     // inheritance and catch it. So the failure is reported here, once per
-    // model. Pruning never removes an entity, so an unknown parent is always
-    // the author's.
-    const failure = inheritanceFailure(model);
+    // model. Pruning keeps every ancestor of a surviving entity, so an unknown
+    // parent is always the author's.
+    const failure = inheritanceFailure(survivingModel(model));
     if (failure) {
       errors.push(
           `model '${model.name}' (${document}): ${failure.message} Checks ` +
@@ -2066,20 +2092,24 @@ function inheritanceRuleErrors(
     model: SemanticModel, document: string): string[] {
   const errors: string[] = [];
   const entities = model.entities ?? [];
+  const excluded = new Set(model.excludedEntities ?? []);
+  const surviving = survivingModel(model, excluded);
   const word = entityWord(model);
   const where = (name: string) =>
       `${word} '${name}' in model '${model.name}' (${document})`;
 
-  const resolved = entities.some(e => e.extends?.length) ?
-      ifResolvable(() => resolveInheritance(model).model.entities ?? []) :
+  const resolved = (surviving.entities ?? []).some(e => e.extends?.length) ?
+      ifResolvable(() => resolveInheritance(surviving).model.entities ?? []) :
       undefined;
   if (resolved) {
     const ancestorsOf =
         new Map(resolved.map(e => [e.name, e.extends ?? []]));
     const ownNames = new Map(
-        entities.map(e => [e.name, new Set(e.fields.map(f => f.name))]));
-    const fieldNames = declaredFieldNames(model);
-    for (const entity of entities) {
+        (surviving.entities ?? [])
+            .map(e => [e.name, new Set(e.fields.map(f => f.name))]));
+    const fieldNames = declaredFieldNames(surviving);
+    for (const entity of surviving.entities ?? []) {
+      if (excluded.has(entity.name)) continue;
       const inherited = fieldNames.get(entity.name)!.inherited;
       for (const field of entity.fields) {
         if (!inherited.has(field.name)) continue;
@@ -2110,7 +2140,7 @@ function inheritanceRuleErrors(
     }
   }
 
-  for (const entity of entities) {
+  for (const entity of surviving.entities ?? []) {
     if (!entity.abstract) continue;
     if (entity.dataSource || entity.authoredSource) {
       errors.push(
@@ -2134,11 +2164,18 @@ function inheritanceRuleErrors(
 
   const abstractNames =
       new Set(entities.filter(e => e.abstract).map(e => e.name));
-  const extendedNames = new Set(entities.flatMap(e => e.extends ?? []));
+  const extendedNames = new Set([
+    ...entities.flatMap(e => e.extends ?? []),
+    ...(model.nonLeafEntities ?? []),
+  ]);
   const notLeaf = (name: string): string|undefined => abstractNames.has(name) ?
       'abstract' :
       extendedNames.has(name) ? `extended by another ${word}` : undefined;
   for (const rel of model.relationships ?? []) {
+    if (excluded.has(rel.source.entity) ||
+        excluded.has(rel.destination.entity)) {
+      continue;
+    }
     // A relationship from an entity to itself is reported once.
     for (const end of new Set([rel.source.entity, rel.destination.entity])) {
       const why = notLeaf(end);
@@ -2153,6 +2190,7 @@ function inheritanceRuleErrors(
   }
   for (const {metric, owner, qualifiedName} of allMetrics(model)) {
     const target = owner?.name ?? metric.authoredEntity ?? metric.entity;
+    if (target && excluded.has(target)) continue;
     const why = target ? notLeaf(target) : undefined;
     if (why) {
       errors.push(
@@ -2410,11 +2448,12 @@ export function bindingJoinKeyWarnings(
     return modelFileJoinKeyProblems(model, document, graphProfiles.has(DEFAULT_PROFILE)).warnings;
   }
   const vanilla = flavorOf(model.version) === 'ossie';
-  const fieldNames = declaredFieldNames(model);
-  const unknownAncestry = unresolvedEntities(model);
-  const brokenHierarchy = inheritanceErrorOf(model) !== undefined;
   const byName = new Map((model.entities ?? []).map(e => [e.name, e]));
   const excludedEntities = excludedEntitiesOf(profile.spec, byName);
+  const surviving = survivingModel(model, excludedEntities);
+  const fieldNames = declaredFieldNames(model);
+  const unknownAncestry = unresolvedEntities(surviving);
+  const brokenHierarchy = inheritanceErrorOf(surviving) !== undefined;
   const pName = profile.spec.name;
   const out: string[] = [];
   for (const r of model.relationships ?? []) {
@@ -2824,16 +2863,46 @@ export function pruningLines({deployment, model, report: r}: DeploymentPlan):
   const omits = (field: string, why: string) =>
       `Warning: field '${field}' in ${where} ${why}, so ${outcome}.`;
   // Such as "metric 'a'" or "metrics 'a' and 'b'", or '' for no names.
-  const named = (kind: string, names: string[]) => names.length ?
-      `${plural(names.length, kind, `${kind}s`)} ${
+  const named = (kind: string, names: string[], many = `${kind}s`) =>
+      names.length ?
+      `${plural(names.length, kind, many)} ${
           listed(names.map(n => `'${n}'`))}` :
       '';
-  const unavailable = [
-    named('metric', r.droppedMetrics.map(m => m.name)),
-    named('action', r.droppedActions.map(a => a.name)),
-  ].filter(n => n).join(r.droppedMetrics.length > 1 ? ', and ' : ' and ');
+  const joinClauses = (parts: Array<{text: string; count: number}>) => {
+    const kept = parts.filter(p => p.text);
+    if (kept.length <= 1) return kept[0]?.text ?? '';
+    if (kept.length === 2) {
+      const sep = kept[0].count > 1 ? ', and ' : ' and ';
+      return `${kept[0].text}${sep}${kept[1].text}`;
+    }
+    return `${kept.slice(0, -1).map(p => p.text).join(', ')}, and ${
+        kept.at(-1)!.text}`;
+  };
+  const excludedItems = joinClauses([
+    {
+      text: named(
+          entityWord(model.model), r.droppedEntities.map(e => e.name),
+          entitiesWord(model.model)),
+      count: r.droppedEntities.length,
+    },
+    {text: named('field', [...excluded]), count: excluded.size},
+  ]);
+  const unavailable = joinClauses([
+    {
+      text: named('relationship', r.droppedRelationships.map(rel => rel.name)),
+      count: r.droppedRelationships.length,
+    },
+    {
+      text: named('metric', r.droppedMetrics.map(m => m.name)),
+      count: r.droppedMetrics.length,
+    },
+    {
+      text: named('action', r.droppedActions.map(a => a.name)),
+      count: r.droppedActions.length,
+    },
+  ]);
   const note = [
-    excluded.size ? `excludes ${named('field', [...excluded])}.` : '',
+    excludedItems && `excludes ${excludedItems}.`,
     unavailable && `leaves ${unavailable} unavailable.`,
   ].filter(p => p).join(' It ');
   return [

@@ -128,6 +128,10 @@ export interface SemanticModel {
   // subtypes, including abstract ones); after pruning, holds only retained
   // label-only ancestors. Set when a profile is applied; absent otherwise.
   excludedEntities?: string[];
+  // Entities extended by another entity in the unpruned logical model whose
+  // concrete descendants were pruned. Prevents graph generation and validation
+  // from promoting a concrete supertype into a node table.
+  nonLeafEntities?: string[];
   // Metrics the binding profile in use names in `metrics_exclude`. They stay
   // in `metrics`, so a catalog push still publishes them; pruning drops them.
   // Set when a profile is applied; absent otherwise.

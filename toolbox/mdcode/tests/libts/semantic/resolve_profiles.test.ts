@@ -16,7 +16,7 @@ import {serializeModel} from '../../../src/libts/semantic/osi_converter';
 import {catalogForm} from '../../../src/libts/semantic/pull_update';
 import * as inheritance from '../../../src/libts/semantic/resolve_inheritance';
 import {resolveInheritance} from '../../../src/libts/semantic/resolve_inheritance';
-import {applyProfile, applyProfileFile, CompletenessOptions, loadProfileFile, profileForDocument, profileProblems, profileSpecOf, pruneUnavailable, sourcesDialect, TEST_ONLY, validateProfileCompleteness, validateProfileConsistency} from '../../../src/libts/semantic/resolve_profiles';
+import {applyProfile, applyProfileFile, CompletenessOptions, filterExcludedMetrics, loadProfileFile, profileFieldsByEntity, profileForDocument, profileProblems, profileSpecOf, pruneUnavailable, sourcesDialect, TEST_ONLY, validateProfileCompleteness, validateProfileConsistency} from '../../../src/libts/semantic/resolve_profiles';
 const {applyBindings} = TEST_ONLY;
 import * as sqlUtils from '../../../src/libts/semantic/sql_expr_utils';
 import {loadSqlEngine} from '../../../src/libts/semantic/sql_parser';
@@ -6610,7 +6610,7 @@ metrics_exclude: [net_rev, fulfillments.avg_cost]
         "profile 'bq': metric 'flagged_secret' reaches 'orders.secret', which this profile excludes; add 'flagged_secret' to 'metrics_exclude'");
   });
 
-  test('fails closed on applyProfile, applyProfileFile, and validatePushRequirements for non-empty entities_exclude', () => {
+  test('applies non-empty entities_exclude while keeping Knowledge Catalog push fail-closed', () => {
     const model = salesModel();
     const partial: ProfileSpec = {
       name: 'ops',
@@ -6619,18 +6619,21 @@ metrics_exclude: [net_rev, fulfillments.avg_cost]
       relationships: [],
       metricsExclude: '*',
     };
-    expect(() => applyProfile(model, partial)).toThrow(
-        "profile 'ops': 'entities_exclude' is not yet supported when applying a profile");
+    const applied = applyProfile(model, partial);
+    expect(applied.excludedEntities).toEqual(['fulfillments']);
+    const appliedFulfillments = applied.entities.find(e => e.name === 'fulfillments')!;
+    expect(appliedFulfillments.dataSource).toBe('');
+    expect(appliedFulfillments.keys).toEqual([]);
 
     const fileRes = applyProfileFile(
         model,
         `name: ops\nentities:\n  - name: orders\n    source: "${SP_TABLE('Orders')}"\nentities_exclude: [fulfillments]\n`,
         'ops');
-    expect(fileRes).toEqual({
-      error: "profile 'ops': 'entities_exclude' is not yet supported when applying a profile",
+    expect(fileRes).toMatchObject({
+      model: {excludedEntities: ['fulfillments']},
     });
 
-    // Invalid names are still reported before the not-yet-supported guard.
+    // Invalid names are still rejected when applying a profile.
     const badName: ProfileSpec = {...partial, entitiesExclude: ['ghost']};
     expect(() => applyProfile(model, badName)).toThrow(
         "profile 'ops': entity 'ghost' in 'entities_exclude' is not in the logical model");
@@ -6650,11 +6653,18 @@ metrics_exclude: [net_rev, fulfillments.avg_cost]
         'ops');
     expect('error' in emptyFileRes).toBe(false);
 
-    // Knowledge Catalog push validation, emitter, and pull catalogForm fail
-    // closed on non-empty entities_exclude and allow empty entities_exclude.
+    // Knowledge Catalog push validation (without fieldsPruned), emitter, and
+    // pull catalogForm still fail closed on non-empty entities_exclude;
+    // deployment-side validation (fieldsPruned: true) allows the pruned model.
     expect(validatePushRequirements([{document: 'sales.yaml', model: {...model, profiles: [partial]}}]))
         .toContain(
             "model 'sales' (sales.yaml): profile 'ops' uses 'entities_exclude', which is not yet supported for Knowledge Catalog push");
+    const prunedPartial = pruneUnavailable(applied, 'ops').model;
+    expect(validatePushRequirements(
+               [{document: 'sales.yaml', model: {...prunedPartial, profiles: [partial]}}],
+               {fieldsPruned: true})
+               .filter(e => e.includes('entities_exclude')))
+        .toEqual([]);
     expect(validatePushRequirements([{document: 'sales.yaml', model: {...model, profiles: [emptyExclude]}}])
                .filter(e => e.includes('entities_exclude')))
         .toEqual([]);
@@ -8525,7 +8535,6 @@ describe('entities_exclude binding and pruning', () => {
       ]);
     });
   });
-
   test('pruneUnavailable drops 0.3.0 AGG(E.m) metrics and expressionProblems skips incident association fields', () => {
     withOssie03('1', () => {
       const model: SemanticModel = {
@@ -9293,6 +9302,137 @@ describe('entities_exclude binding and pruning', () => {
         {name: 'fulfillments.avg_cost', reason: 'excluded'},
         {name: 'unicode_agg', reason: "references excluded entity 'fulfillments'"},
       ]);
+    });
+  });
+
+  test('pruneUnavailable records nonLeafEntities when a concrete leaf is excluded', () => {
+    const model = hierarchyModel();
+    const spec: ProfileSpec = {
+      name: 'no_vip',
+      entities: [
+        {
+          name: 'orders',
+          source: BQ_TABLE('orders'),
+          primaryKey: ['order_id'],
+          fields: [
+            {name: 'order_id', expression: 'order_id'},
+            {name: 'order_code', expression: 'order_code'},
+            {name: 'amount', expression: 'amount'},
+          ],
+        },
+        {
+          name: 'GrandAccount',
+          source: BQ_TABLE('grand_accounts'),
+          primaryKey: ['id'],
+          fields: [
+            {name: 'id', expression: 'id'},
+            {name: 'region', expression: 'region'},
+          ],
+        },
+        {
+          name: 'Account',
+          source: BQ_TABLE('accounts'),
+          primaryKey: ['id'],
+          fields: [
+            {name: 'label', expression: 'label'},
+            {name: 'display_name', expression: "CONCAT('VIP: ', Account.label)"},
+          ],
+        },
+      ],
+      entitiesExclude: ['VipAccount', 'fulfillments', 'LegacyAccount', 'LegacyVip'],
+      relationships: [],
+      metricsExclude: '*',
+    };
+
+    const applied = applyProfile(model, spec);
+    const {model: pruned} = pruneUnavailable(applied, 'no_vip');
+
+    expect(pruned.entities.map(e => e.name)).toEqual(['Base', 'orders', 'GrandAccount', 'Account']);
+    expect(pruned.nonLeafEntities).toEqual(['Account']);
+    expect(pruned.excludedEntities).toBeUndefined();
+    // Re-pruning an already-pruned model preserves nonLeafEntities (idempotent).
+    expect(pruneUnavailable(pruned, 'no_vip').model.nonLeafEntities).toEqual(['Account']);
+  });
+
+  test('applyProfile and profileFieldsByEntity skip excluded diamond subtypes', () => {
+    const diamond = fromDocument({
+      version: '0.2.0.dev0/google',
+      semantic_model: [{
+        name: 'diamond',
+        entities: [
+          {
+            name: 'Left',
+            abstract: true,
+            fields: [{name: 'shared', expression: 'left_shared'}],
+          },
+          {
+            name: 'Right',
+            abstract: true,
+            fields: [{name: 'shared', expression: 'right_shared'}],
+          },
+          {
+            name: 'Conflict',
+            extends: ['Left', 'Right'],
+            source: BQ_TABLE('conflict'),
+            primary_key: ['id'],
+            fields: [{name: 'id', expression: 'id'}],
+          },
+          {
+            name: 'orders',
+            source: BQ_TABLE('orders'),
+            primary_key: ['id'],
+            fields: [{name: 'id', expression: 'id'}],
+          },
+        ],
+      }],
+    }).models[0];
+    const noConflict: ProfileSpec = {
+      name: 'ops',
+      entities: [{
+        name: 'orders',
+        source: BQ_TABLE('orders'),
+        primaryKey: ['id'],
+        fields: [{name: 'id', expression: 'id'}],
+      }],
+      entitiesExclude: ['Conflict'],
+      relationships: [],
+    };
+
+    const applied = applyProfile(diamond, noConflict);
+    const resolvedFields = profileFieldsByEntity(diamond, noConflict);
+
+    expect(applied.excludedEntities).toEqual(['Conflict']);
+    expect([...resolvedFields.keys()]).toEqual(['Left', 'Right', 'orders']);
+  });
+
+  test('filterExcludedMetrics drops 0.3.0 AGG(E.m) metrics when E.m is in excludedMetrics even without excludedEntities', () => {
+    withOssie03('1', () => {
+      const model: SemanticModel = {
+        version: '0.3.0.dev0/google',
+        name: 'sales',
+        entities: [{
+          name: 'orders',
+          dataSource: BQ_TABLE('orders'),
+          keys: ['id'],
+          fields: [
+            {name: 'id', sql: 'id', dialects: [{dialect: 'BIGQUERY', expression: 'id'}]},
+            {name: 'amount', sql: 'amount', dialects: [{dialect: 'BIGQUERY', expression: 'amount'}]},
+          ],
+          metrics: [
+            {name: 'gross', sql: 'SUM(amount)'},
+            {name: 'cnt', sql: 'COUNT(id)'},
+          ],
+        }],
+        relationships: [],
+        excludedMetrics: ['orders.gross'],
+        metrics: [
+          {name: 'avg_order', sql: 'AGG(orders.gross) / AGG(orders.cnt)'},
+          {name: 'order_count', sql: 'AGG(orders.cnt)'},
+        ],
+      };
+
+      expect(filterExcludedMetrics(model).map(m => m.name))
+          .toEqual(['order_count']);
     });
   });
 });

@@ -1773,20 +1773,31 @@ function printProfileReport(
                        '(none; no deployment names this profile)'}`);
   console.log('    sources:');
   // No profile binds an abstract entity, since it has no table. As push reads
-  // a named profile, an entity it gives no source is unbound, though the model
-  // file names a table for it. Without `profile`, an entity's source is the
-  // one the model file names.
+  // a named profile, an entity it excludes is `(excluded)`, and any other
+  // entity it gives no source is `(unbound)`, though the model file names a
+  // table for it. Without `profile`, an entity's source is the one the model
+  // file names.
   const concrete = (model.entities ?? []).filter(e => !e.abstract);
+  const excludedEntities = new Set(report.droppedEntities.map(d => d.name));
   const sourceIn = profile ? profileSources(profile) : writtenSource;
   const unbound = concrete.filter(
-      e => sourceIn(e) === undefined || !writtenSource(e));
+      e => !excludedEntities.has(e.name) &&
+          (sourceIn(e) === undefined || !writtenSource(e)));
   for (const e of concrete) {
-    console.log(`      ${e.name} -> ${
-        unbound.includes(e) ? '(unbound)' : writtenSource(e)}`);
+    const shown = excludedEntities.has(e.name) ?
+        '(excluded)' :
+        unbound.includes(e) ? '(unbound)' : writtenSource(e);
+    console.log(`      ${e.name} -> ${shown}`);
   }
 
   const word = entityWord(model);
   const withheld = unbound.map(e => `${word} ${e.name} (unbound)`);
+  for (const d of report.droppedEntities) {
+    withheld.push(`${word} ${d.name} (${d.reason})`);
+  }
+  for (const d of report.droppedRelationships) {
+    withheld.push(`relationship ${d.name} (${d.reason})`);
+  }
   const excluded = new Set(report.excludedFields);
   for (const f of report.unboundFields) {
     withheld.push(`field ${f} (${excluded.has(f) ? 'excluded' : 'unbound'})`);

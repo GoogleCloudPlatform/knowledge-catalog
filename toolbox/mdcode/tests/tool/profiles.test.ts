@@ -18,7 +18,7 @@ import * as sqlParser from '../../src/libts/semantic/sql_parser';
 import {profiles, push} from '../../src/tool/commands';
 import {entryDenied} from '../libts/gcp/location_responses';
 import {passCatalogPreflight, passGraphChecks, passSourceCheck, stubCloudSqlEntry} from '../libts/mocks';
-import {pinOssie03} from '../libts/ossie03';
+import {pinOssie03, withOssie03} from '../libts/ossie03';
 
 pinOssie03('0');
 
@@ -3072,5 +3072,166 @@ semantic_model:
         "'ms'. Turn it on with 'gcloud sql instances patch ms --enable-dataplex-integration " +
         "--project acme' and wait for the table to appear in the catalog.");
     expect(lookup.mock.calls.find(c => c[2].endsWith('/instances/ms'))?.[3]).toEqual({aspects: [aspect]});
+  });
+});
+
+describe('kcmd profiles with entities_exclude', () => {
+  const BQ = (t: string) => `bigquery.googleapis.com/projects/acme-analytics/datasets/sales/tables/${t}`;
+  const SP_DB = 'spanner.googleapis.com/projects/acme-ops/instances/prod/databases/commerce';
+  const SP = (t: string) => `${SP_DB}/tables/${t}`;
+  const THIRD_PARTY = 'projects/p/locations/us/entryGroups/ext/entries/sf_fulfillments';
+
+  function write03Scope(modelYaml: string, profileFile?: {name: string; text: string}): void {
+    fs.writeFileSync(path.join(dir, 'catalog.yaml'), catalogYaml());
+    const eg = path.join(dir, 'catalog', 'EntryGroups', 'commerce_eg');
+    fs.mkdirSync(eg, {recursive: true});
+    fs.writeFileSync(path.join(eg, 'commerce.yaml'), modelYaml);
+    if (profileFile) {
+      fs.writeFileSync(
+          path.join(eg, `commerce.profile.${profileFile.name}.yaml`),
+          profileFile.text);
+    }
+  }
+
+  test('prints (excluded) sources, cannot answer entities/relationships/metrics, and model-level KC refusal until PR 4', () =>
+    withOssie03('1', async () => {
+      write03Scope(`version: "0.3.0.dev0/google"
+name: commerce
+deployments:
+  - {name: ops, target: "${SP_DB}/graphs/commerce", profile: ops}
+entities:
+  - name: orders
+    source: ${BQ('orders')}
+    primary_key: [order_id]
+    fields:
+      - {name: order_id, expression: {nonportable_dialects: [{dialect: ANSI_SQL, expression: order_id}]}}
+      - {name: amount, expression: {nonportable_dialects: [{dialect: ANSI_SQL, expression: amount}]}}
+  - name: fulfillments
+    source: ${BQ('fulfillments')}
+    primary_key: [fulfillment_id]
+    fields:
+      - {name: fulfillment_id, expression: {nonportable_dialects: [{dialect: ANSI_SQL, expression: fulfillment_id}]}}
+      - {name: order_id, expression: {nonportable_dialects: [{dialect: ANSI_SQL, expression: order_id}]}}
+      - {name: cost, expression: {nonportable_dialects: [{dialect: ANSI_SQL, expression: cost}]}}
+    metrics:
+      - {name: total_cost, expression: {nonportable_dialects: [{dialect: BIGQUERY, expression: "SUM(cost)"}]}}
+relationships:
+  - {name: order_fulfillments, from: fulfillments, to: orders, from_columns: [order_id], to_columns: [order_id]}
+metrics:
+  - {name: net_revenue, expression: {nonportable_dialects: [{dialect: BIGQUERY, expression: "SUM(orders.amount) - SUM(fulfillments.cost)"}]}}
+`, {
+        name: 'ops',
+        text: `name: ops
+entities:
+  - name: orders
+    source: ${SP('Orders')}
+    fields:
+      - {name: order_id, expression: {nonportable_dialects: [{dialect: ANSI_SQL, expression: OrderId}]}}
+      - {name: amount, expression: {nonportable_dialects: [{dialect: ANSI_SQL, expression: Amount}]}}
+entities_exclude: [fulfillments]
+`,
+      });
+      const code = await profiles({profile: 'ops'});
+      // Exits 1 while Knowledge Catalog push remains fail-closed on entities_exclude.
+      expect(code).toBe(1);
+      const out = logs.join('\n');
+      expect(out).toContain(`orders -> ${SP('Orders')}`);
+      expect(out).toContain('fulfillments -> (excluded)');
+      expect(out).not.toContain('fulfillments -> (unbound)');
+      expect(out).toContain('entity fulfillments (excluded)');
+      expect(out).toContain("relationship order_fulfillments (references excluded entity 'fulfillments')");
+      expect(out).toContain("metric fulfillments.total_cost (belongs to excluded entity 'fulfillments')");
+      expect(out).toContain("metric net_revenue (references excluded entity 'fulfillments')");
+      expect(errs.join('\n')).toContain(
+          "profile 'ops' uses 'entities_exclude', which is not yet supported for Knowledge Catalog push");
+    }));
+
+  test('uses vanilla dataset wording for GOOGLE-block profiles with entities_exclude', () =>
+    withOssie03('1', async () => {
+      write03Scope(`version: "0.3.0.dev0"
+name: commerce
+datasets:
+  - name: orders
+    source: ${BQ('orders')}
+    primary_key: [order_id]
+    fields:
+      - {name: order_id, expression: {nonportable_dialects: [{dialect: ANSI_SQL, expression: order_id}]}}
+  - name: fulfillments
+    source: ${BQ('fulfillments')}
+    primary_key: [fulfillment_id]
+    fields:
+      - {name: fulfillment_id, expression: {nonportable_dialects: [{dialect: ANSI_SQL, expression: fulfillment_id}]}}
+relationships:
+  - {name: order_fulfillments, from: fulfillments, to: orders, from_columns: [fulfillment_id], to_columns: [order_id]}
+nonportable_extensions:
+  - vendor_name: GOOGLE
+    data:
+      profiles:
+        - name: ops
+          entities:
+            - name: orders
+              source: ${SP('Orders')}
+              fields:
+                - {name: order_id, expression: {nonportable_dialects: [{dialect: ANSI_SQL, expression: OrderId}]}}
+          entities_exclude: [fulfillments]
+`);
+      expect(await profiles({profile: 'ops'})).toBe(1);
+      const out = logs.join('\n');
+      expect(out).toContain('fulfillments -> (excluded)');
+      expect(out).toContain('dataset fulfillments (excluded)');
+      expect(out).toContain("relationship order_fulfillments (references excluded dataset 'fulfillments')");
+    }));
+
+  test('--print-store ignores third-party and off-store tables on excluded entities', async () => {
+    spyOn(CatalogClient.prototype, 'lookupEntry').mockImplementation(async (_p, _l, name) => ({
+      status: 200,
+      result: name.includes('sf_fulfillments') ?
+          {name, fullyQualifiedName: 'snowflake:acme.retail.public.fulfillments'} :
+          {name},
+    }) as any);
+    await withOssie03('1', async () => {
+      write03Scope(`version: "0.3.0.dev0/google"
+name: commerce
+deployments:
+  - {name: ops, target: "${SP_DB}/graphs/commerce", profile: ops}
+entities:
+  - name: orders
+    source: ${BQ('orders')}
+    primary_key: [order_id]
+    fields:
+      - {name: order_id, expression: {nonportable_dialects: [{dialect: ANSI_SQL, expression: order_id}]}}
+  - name: fulfillments
+    source: ${THIRD_PARTY}
+    primary_key: [fulfillment_id]
+    fields:
+      - {name: fulfillment_id, expression: {nonportable_dialects: [{dialect: ANSI_SQL, expression: fulfillment_id}]}}
+  - name: archive
+    source: ${BQ('archive')}
+    primary_key: [archive_id]
+    fields:
+      - {name: archive_id, expression: {nonportable_dialects: [{dialect: ANSI_SQL, expression: archive_id}]}}
+relationships:
+  - {name: order_fulfillments, from: fulfillments, to: orders, from_columns: [fulfillment_id], to_columns: [order_id]}
+actions:
+  - name: close_order
+    description: Closes an order.
+    parameters:
+      - {name: order_id, type: STRING}
+`, {
+        name: 'ops',
+        text: `name: ops
+entities:
+  - name: orders
+    source: ${SP('Orders')}
+    fields:
+      - {name: order_id, expression: {nonportable_dialects: [{dialect: ANSI_SQL, expression: OrderId}]}}
+entities_exclude: [fulfillments, archive]
+`,
+      });
+      const code = await profiles({printStore: true, profile: 'ops'});
+      expect(errs).toEqual([]);
+      expect(code).toBe(0);
+      expect(logs).toEqual(['acme-ops/prod/commerce']);
+    });
   });
 });

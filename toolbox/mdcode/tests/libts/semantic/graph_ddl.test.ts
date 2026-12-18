@@ -13,6 +13,7 @@ import {generatePropertyGraph} from '../../../src/libts/semantic/bigquery';
 import {generateGraphDdl, GraphEngine} from '../../../src/libts/semantic/graph_ddl';
 import {fieldBinding, SemanticModel} from '../../../src/libts/semantic/ir';
 import {loadModels} from '../../../src/libts/semantic/loader';
+import {applyProfile, pruneUnavailable} from '../../../src/libts/semantic/resolve_profiles';
 import {generateSpannerPropertyGraph} from '../../../src/libts/semantic/spanner';
 import {withOssie03} from '../ossie03';
 
@@ -321,6 +322,291 @@ NODE TABLES (
       const keyless = loadModels(`version: "0.3.0.dev0/google"\nname: org\nentities:\n  - name: employees\n    source: bigquery.googleapis.com/projects/p/datasets/d/tables/employees\n    fields:\n      - {name: emp_id, expression: {nonportable_dialects: [{dialect: ANSI_SQL, expression: e_id}]}}\n      - {name: manager_id, expression: {nonportable_dialects: [{dialect: ANSI_SQL, expression: mgr_id}]}}\n  - name: depts\n    source: bigquery.googleapis.com/projects/p/datasets/d/tables/depts\n    primary_key: [dept_id]\n    fields: [{name: dept_id, expression: {nonportable_dialects: [{dialect: ANSI_SQL, expression: d_id}]}}]\nrelationships:\n  - {name: reports_to, from: employees, to: employees, from_columns: [manager_id], to_columns: [emp_id]}\n`).models[0];
       expect(generatePropertyGraph(keyless).warnings).toContain(
           "relationship 'reports_to': references skipped entity 'employees'; edge omitted");
+    });
+  });
+});
+
+describe('entities_exclude graph generation', () => {
+  const BQ = (t: string) => `bigquery.googleapis.com/projects/p/datasets/d/tables/${t}`;
+  const SP = (t: string) => `spanner.googleapis.com/projects/p/instances/i/databases/db/tables/${t}`;
+
+  function hierarchy03Yaml(table: (t: string) => string): string {
+    return `version: "0.3.0.dev0/google"
+name: commerce
+entities:
+  - name: Account
+    source: ${table('accounts')}
+    primary_key: [account_id]
+    fields:
+      - {name: account_id, expression: {nonportable_dialects: [{dialect: ANSI_SQL, expression: account_id}]}}
+      - {name: tier, expression: {nonportable_dialects: [{dialect: ANSI_SQL, expression: tier}]}}
+  - name: VipAccount
+    extends: [Account]
+    source: ${table('vip_accounts')}
+    primary_key: [account_id]
+    fields:
+      - {name: account_id, expression: {nonportable_dialects: [{dialect: ANSI_SQL, expression: account_id}]}}
+      - {name: tier, expression: {nonportable_dialects: [{dialect: ANSI_SQL, expression: tier}]}}
+      - {name: concierge, expression: {nonportable_dialects: [{dialect: ANSI_SQL, expression: concierge}]}}
+  - name: orders
+    source: ${table('orders')}
+    primary_key: [order_id]
+    fields:
+      - {name: order_id, expression: {nonportable_dialects: [{dialect: ANSI_SQL, expression: order_id}]}}
+      - {name: vip_id, expression: {nonportable_dialects: [{dialect: ANSI_SQL, expression: vip_id}]}}
+      - {name: amount, expression: {nonportable_dialects: [{dialect: ANSI_SQL, expression: amount}]}}
+    metrics:
+      - {name: total_amount, expression: {nonportable_dialects: [{dialect: BIGQUERY, expression: "SUM(amount)"}]}}
+  - name: fulfillments
+    source: ${table('fulfillments')}
+    primary_key: [fulfillment_id]
+    fields:
+      - {name: fulfillment_id, expression: {nonportable_dialects: [{dialect: ANSI_SQL, expression: fulfillment_id}]}}
+      - {name: order_id, expression: {nonportable_dialects: [{dialect: ANSI_SQL, expression: order_id}]}}
+      - {name: cost, expression: {nonportable_dialects: [{dialect: ANSI_SQL, expression: cost}]}}
+    metrics:
+      - {name: total_cost, expression: {nonportable_dialects: [{dialect: BIGQUERY, expression: "SUM(cost)"}]}}
+relationships:
+  - {name: order_to_vip, from: orders, to: VipAccount, from_columns: [vip_id], to_columns: [account_id]}
+  - {name: order_to_fulfillment, from: fulfillments, to: orders, from_columns: [order_id], to_columns: [order_id]}
+`;
+  }
+
+  const bindEntity = (name: string, source: string, fields: string[]) => ({
+    name,
+    source,
+    fields: fields.map(f => ({name: f, expression: f})),
+  });
+
+  test('Q1A: excluded concrete supertype stays as LABEL on bound subtype while excluded leaf, edges, and measures drop on BigQuery', () => {
+    withOssie03('1', () => {
+      const bqBase = loadModels(hierarchy03Yaml(BQ)).models[0];
+      const bqApplied = applyProfile(bqBase, {
+        name: 'bq_vip',
+        entities: [
+          bindEntity('VipAccount', BQ('vip_accounts'), ['account_id', 'tier', 'concierge']),
+          bindEntity('orders', BQ('orders'), ['order_id', 'vip_id', 'amount']),
+        ],
+        entitiesExclude: ['Account', 'fulfillments'],
+        relationships: [],
+      });
+      const bqPruned = pruneUnavailable(bqApplied, 'bq_vip').model;
+
+      const bqGraph = generatePropertyGraph(bqPruned);
+
+      expect(bqGraph.elements.filter(e => e.kind === 'node').map(e => e.name))
+          .toEqual(['VipAccount', 'orders']);
+      expect(bqGraph.elements.filter(e => e.kind === 'edge').map(e => e.name))
+          .toEqual(['order_to_vip']);
+      expect(bqGraph.ddl).toContain('LABEL Account');
+      expect(bqGraph.ddl).toContain('MEASURE(SUM(amount)) AS total_amount');
+      expect(bqGraph.ddl).not.toContain('fulfillments');
+      expect(bqGraph.ddl).not.toContain('total_cost');
+      expect(bqGraph.ddl).not.toContain('`p.d.accounts`');
+      expect(bqGraph.warnings).toEqual([]);
+    });
+  });
+
+  test('Q1A: excluded concrete supertype stays as LABEL on bound subtype while excluded leaf and edges drop on Spanner', () => {
+    withOssie03('1', () => {
+      const spBase = loadModels(hierarchy03Yaml(SP)).models[0];
+      const spApplied = applyProfile(spBase, {
+        name: 'sp_vip',
+        entities: [
+          bindEntity('VipAccount', SP('vip_accounts'), ['account_id', 'tier', 'concierge']),
+          bindEntity('orders', SP('orders'), ['order_id', 'vip_id', 'amount']),
+        ],
+        entitiesExclude: ['Account', 'fulfillments'],
+        relationships: [],
+        metricsExclude: '*',
+      });
+
+      const spGraph = generateSpannerPropertyGraph(pruneUnavailable(spApplied, 'sp_vip').model);
+
+      expect(spGraph.elements.filter(e => e.kind === 'node').map(e => e.name))
+          .toEqual(['VipAccount', 'orders']);
+      expect(spGraph.elements.filter(e => e.kind === 'edge').map(e => e.name))
+          .toEqual(['order_to_vip']);
+      expect(spGraph.ddl).toContain('LABEL Account');
+      expect(spGraph.ddl).not.toContain('fulfillments');
+      expect(spGraph.warnings).toEqual([]);
+    });
+  });
+
+  test('Q1B: excluding concrete leaf does not promote its concrete supertype to a NODE TABLE', () => {
+    withOssie03('1', () => {
+      const base = loadModels(hierarchy03Yaml(BQ)).models[0];
+      const applied = applyProfile(base, {
+        name: 'no_vip',
+        entities: [
+          bindEntity('Account', BQ('accounts'), ['account_id', 'tier']),
+          bindEntity('orders', BQ('orders'), ['order_id', 'vip_id', 'amount']),
+        ],
+        entitiesExclude: ['VipAccount', 'fulfillments'],
+        relationships: [],
+      });
+      const pruned = pruneUnavailable(applied, 'no_vip').model;
+
+      const graph = generatePropertyGraph(pruned);
+      const unpruned = generatePropertyGraph(applied);
+
+      const expectedAccountWarning =
+          "entity 'Account' is extended by another entity, so it has no node " +
+          'table, and no entity with a node table extends it, so it produces no graph element';
+      expect(graph.elements.filter(e => e.kind === 'node').map(e => e.name))
+          .toEqual(['orders']);
+      expect(graph.elements.filter(e => e.kind === 'edge')).toEqual([]);
+      expect(graph.ddl).not.toContain('`p.d.accounts`');
+      expect(graph.warnings).toEqual([expectedAccountWarning]);
+
+      // Direct unpruned applyProfile produces the same node/edge set without
+      // bogus skipped-entity edge or no-KEY measure warnings for excluded leaves.
+      expect(unpruned.elements.filter(e => e.kind === 'node').map(e => e.name))
+          .toEqual(['orders']);
+      expect(unpruned.elements.filter(e => e.kind === 'edge')).toEqual([]);
+      expect(unpruned.ddl).not.toContain('fulfillments');
+      expect(unpruned.ddl).not.toContain('total_cost');
+      expect(unpruned.ddl).not.toContain('`p.d.accounts`');
+      expect(unpruned.warnings).toEqual([expectedAccountWarning]);
+    });
+  });
+
+  test('unpruned applyProfile filters cross-entity, single-entity, and metrics_exclude metrics and distinguishes keyless vs excluded edges', () => {
+    withOssie03('1', () => {
+      const yaml = `${hierarchy03Yaml(BQ)}  - {name: order_to_keyless, from: orders, to: keyless, from_columns: [order_id], to_columns: [k_id]}
+  - {name: keyless_to_fulfillment, from: keyless, to: fulfillments, from_columns: [k_id], to_columns: [fulfillment_id]}
+metrics:
+  - {name: net_revenue, expression: {nonportable_dialects: [{dialect: BIGQUERY, expression: "SUM(orders.amount) - SUM(fulfillments.cost)"}]}}
+  - {name: fulfillment_sum, entity: fulfillments, expression: {nonportable_dialects: [{dialect: BIGQUERY, expression: "SUM(fulfillments.cost)"}]}}
+  - {name: fulfillment_agg, expression: {sql: "AGG(fulfillments.avg_cost)", nonportable_dialects: [{dialect: BIGQUERY, expression: "COUNT(*)"}]}}
+  - {name: excluded_order_metric, entity: orders, expression: {nonportable_dialects: [{dialect: BIGQUERY, expression: "COUNT(orders.order_id)"}]}}
+  - {name: kept_order_metric, entity: orders, expression: {nonportable_dialects: [{dialect: BIGQUERY, expression: "SUM(orders.amount)"}]}}
+`.replace('relationships:', `  - name: keyless
+    source: ${BQ('keyless')}
+    fields:
+      - {name: k_id, expression: {nonportable_dialects: [{dialect: ANSI_SQL, expression: k_id}]}}
+relationships:`);
+      const bqBase = loadModels(yaml).models[0];
+      const bqApplied = applyProfile(bqBase, {
+        name: 'bq_ops',
+        entities: [
+          bindEntity('VipAccount', BQ('vip_accounts'), ['account_id', 'tier', 'concierge']),
+          bindEntity('orders', BQ('orders'), ['order_id', 'vip_id', 'amount']),
+          bindEntity('keyless', BQ('keyless'), ['k_id']),
+        ],
+        entitiesExclude: ['Account', 'fulfillments'],
+        relationships: [],
+        metricsExclude: ['orders.total_amount', 'excluded_order_metric'],
+      });
+
+      const bqGraph = generatePropertyGraph(bqApplied);
+
+      expect(bqGraph.ddl).toContain('MEASURE(SUM(amount)) AS kept_order_metric');
+      expect(bqGraph.ddl).not.toContain('net_revenue');
+      expect(bqGraph.ddl).not.toContain('fulfillment_sum');
+      expect(bqGraph.ddl).not.toContain('fulfillment_agg');
+      expect(bqGraph.ddl).not.toContain('excluded_order_metric');
+      expect(bqGraph.ddl).not.toContain('total_amount');
+      expect(bqGraph.ddl).not.toContain('fulfillments.cost');
+      expect(bqGraph.warnings).toEqual([
+        "entity 'keyless': empty KEY (no primary key); node table skipped, as a graph node requires a KEY",
+        "relationship 'order_to_keyless': references skipped entity 'keyless'; edge omitted",
+      ]);
+
+      // Spanner unpruned applyProfile omits excluded-entity metrics even without metricsExclude.
+      const spBase = loadModels(yaml.replaceAll(BQ(''), SP(''))).models[0];
+      const spOnlyEntitiesExcluded = applyProfile(spBase, {
+        name: 'sp_ops',
+        entities: [
+          bindEntity('VipAccount', SP('vip_accounts'), ['account_id', 'tier', 'concierge']),
+          bindEntity('orders', SP('orders'), ['order_id', 'vip_id', 'amount']),
+          bindEntity('keyless', SP('keyless'), ['k_id']),
+        ],
+        entitiesExclude: ['Account', 'fulfillments'],
+        relationships: [],
+      });
+      const spPartialWarnings =
+          generateSpannerPropertyGraph(spOnlyEntitiesExcluded).warnings.filter(w => w.includes('metric'));
+      expect(spPartialWarnings).toEqual([
+        "metric 'orders.total_amount' is not emitted: Spanner Graph has no MEASURE, so metrics have no home in it",
+        "metric 'excluded_order_metric' is not emitted: Spanner Graph has no MEASURE, so metrics have no home in it",
+        "metric 'kept_order_metric' is not emitted: Spanner Graph has no MEASURE, so metrics have no home in it",
+      ]);
+
+      const spAllExcluded = applyProfile(spBase, {
+        name: 'sp_ops',
+        entities: [
+          bindEntity('VipAccount', SP('vip_accounts'), ['account_id', 'tier', 'concierge']),
+          bindEntity('orders', SP('orders'), ['order_id', 'vip_id', 'amount']),
+          bindEntity('keyless', SP('keyless'), ['k_id']),
+        ],
+        entitiesExclude: ['Account', 'fulfillments'],
+        relationships: [],
+        metricsExclude: '*',
+      });
+      expect(generateSpannerPropertyGraph(spAllExcluded).warnings.filter(w => w.includes('metric')))
+          .toEqual([]);
+    });
+  });
+
+  test('throws truthfully when excluding leaves leaves no bound concrete leaf for a NODE TABLE', () => {
+    withOssie03('1', () => {
+      const base = loadModels(`version: "0.3.0.dev0/google"
+name: accounts
+entities:
+  - name: Account
+    source: ${BQ('accounts')}
+    primary_key: [account_id]
+    fields:
+      - {name: account_id, expression: {nonportable_dialects: [{dialect: ANSI_SQL, expression: account_id}]}}
+  - name: VipAccount
+    extends: [Account]
+    source: ${BQ('vip_accounts')}
+    primary_key: [account_id]
+    fields:
+      - {name: account_id, expression: {nonportable_dialects: [{dialect: ANSI_SQL, expression: account_id}]}}
+`).models[0];
+      const applied = applyProfile(base, {
+        name: 'only_parent',
+        entities: [{
+          name: 'Account',
+          source: BQ('accounts'),
+          fields: [{name: 'account_id', expression: 'account_id'}],
+        }],
+        entitiesExclude: ['VipAccount'],
+        relationships: [],
+      });
+      const allExcluded = applyProfile(base, {
+        name: 'none',
+        entities: [],
+        entitiesExclude: ['Account', 'VipAccount'],
+        relationships: [],
+      });
+      const abstractAndExcluded = {
+        ...allExcluded,
+        entities: [
+          {name: 'Base', abstract: true, dataSource: '', keys: [], fields: []},
+          ...allExcluded.entities,
+        ],
+      };
+
+      // After pruning, Account is kept with nonLeafEntities=['Account'].
+      expect(() => generatePropertyGraph(pruneUnavailable(applied, 'only_parent').model))
+          .toThrow('every entity is abstract or extended by another entity');
+      // Before pruning, excludedEntities is still populated on the model.
+      expect(() => generatePropertyGraph(applied))
+          .toThrow('every entity is abstract, extended by another entity, or excluded');
+      expect(() => generatePropertyGraph(allExcluded))
+          .toThrow('every entity is abstract, extended by another entity, or excluded');
+      expect(() => generatePropertyGraph(abstractAndExcluded))
+          .toThrow('every entity is abstract, extended by another entity, or excluded');
+
+      // Vanilla models use 'dataset' wording in both the supertype warning and empty-graph error.
+      const vanillaApplied: SemanticModel = {...applied, version: '0.3.0.dev0'};
+      expect(() => generatePropertyGraph(vanillaApplied)).toThrow(
+          "every dataset is abstract, extended by another dataset, or excluded " +
+          "(only a bound concrete leaf forms a node table); a graph requires at " +
+          "least one NODE TABLE\ndataset 'Account' is extended by another dataset");
     });
   });
 });

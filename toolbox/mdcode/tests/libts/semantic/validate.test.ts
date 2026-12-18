@@ -5,9 +5,9 @@ import {describe, expect, test} from 'bun:test';
 
 import {Action, Entity, Field, Metric, ProfileSpec, SemanticModel, SqlDialect} from '../../../src/libts/semantic/ir';
 import {listed, LoadedModel, LoadOptions, loadModels} from '../../../src/libts/semantic/loader';
-import {applyProfile, applyProfileFile} from '../../../src/libts/semantic/resolve_profiles';
+import {applyProfile, applyProfileFile, pruneUnavailable} from '../../../src/libts/semantic/resolve_profiles';
 import {isColumnName} from '../../../src/libts/semantic/sql_expr_utils';
-import {inlineBindingWarnings, validateBigQueryActionStatements, validateBigQueryDataSources, validateDeployments, validateExpressionReferences, validateInheritedColumns, validateInlineDialects, validatePushRequirements, validateSpannerActionStatements} from '../../../src/libts/semantic/validate';
+import {bindingJoinKeyWarnings, DeploymentPlan, inlineBindingWarnings, pruningLines, validateBigQueryActionStatements, validateBigQueryDataSources, validateDeployments, validateExpressionReferences, validateInheritance, validateInheritedColumns, validateInlineDialects, validatePushRequirements, validateSpannerActionStatements} from '../../../src/libts/semantic/validate';
 import {BigQueryClientMock, mockSchema, SpannerClientMock} from '../mocks';
 import {pinOssie03, withOssie03} from '../ossie03';
 
@@ -4700,4 +4700,370 @@ test.each([
          primary_key: [id], fields: [{name: id, expression: id}]}
 `, {sourceDialects: new Map([[spanner, 'SPANNER']])});
   expect(validateInheritedColumns(m, 'shop')).toEqual(errors);
+});
+
+describe('entities_exclude validation and pruningLines', () => {
+  const BQ = (t: string) => `bigquery.googleapis.com/projects/p/datasets/d/tables/${t}`;
+  const SP = (t: string) => `spanner.googleapis.com/projects/p/instances/i/databases/db/tables/${t}`;
+
+  test('validateDeployments ignores excluded entities, Q1B non-leaf parents, and dropped metrics across BigQuery and Spanner', () => {
+    withOssie03('1', () => {
+      const longDesc = 'x'.repeat(2000);
+      const base = loadModels(`version: "0.3.0.dev0/google"
+name: commerce
+deployments:
+  - {name: bq_ops, target: "${BQ_TARGET}", profile: bq_ops}
+  - {name: sp_ops, target: "${SPANNER_TARGET}", profile: sp_ops}
+entities:
+  - name: Account
+    source: ${BQ('accounts')}
+    fields:
+      - {name: account_id, expression: {nonportable_dialects: [{dialect: ANSI_SQL, expression: account_id}]}}
+  - name: VipAccount
+    extends: [Account]
+    source: ${BQ('vip_accounts')}
+    primary_key: [account_id]
+    fields:
+      - {name: account_id, expression: {nonportable_dialects: [{dialect: ANSI_SQL, expression: "LOWER(account_id)"}]}}
+  - name: orders
+    source: ${BQ('orders')}
+    primary_key: [order_id]
+    fields:
+      - {name: order_id, expression: {nonportable_dialects: [{dialect: ANSI_SQL, expression: order_id}]}}
+  - name: fulfillments
+    description: "${longDesc}"
+    source: ${BQ('fulfillments')}
+    fields:
+      - {name: fulfillment_id, expression: {nonportable_dialects: [{dialect: ANSI_SQL, expression: "LOWER(fulfillment_id)"}]}}
+    metrics:
+      - {name: count_f, expression: {nonportable_dialects: [{dialect: BIGQUERY, expression: "COUNT(*)"}]}}
+relationships:
+  - {name: fulfillments, from: fulfillments, to: orders, from_columns: [fulfillment_id], to_columns: [order_id]}
+`).models[0];
+
+      const bqOps: ProfileSpec = {
+        name: 'bq_ops',
+        entities: [
+          {
+            name: 'Account',
+            source: BQ('accounts'),
+            fields: [{name: 'account_id', expression: 'account_id'}],
+          },
+          {
+            name: 'orders',
+            source: BQ('orders'),
+            fields: [{name: 'order_id', expression: 'order_id'}],
+          },
+        ],
+        entitiesExclude: ['VipAccount', 'fulfillments'],
+        relationships: [],
+      };
+      const spOps: ProfileSpec = {
+        name: 'sp_ops',
+        entities: [
+          {
+            name: 'Account',
+            source: SP('accounts'),
+            fields: [{name: 'account_id', expression: 'account_id'}],
+          },
+          {
+            name: 'orders',
+            source: SP('orders'),
+            fields: [{name: 'order_id', expression: 'order_id'}],
+          },
+        ],
+        entitiesExclude: ['VipAccount', 'fulfillments'],
+        relationships: [],
+      };
+      // `fulfillments` (keyless, oversized description, name collides with rel,
+      // metric on Spanner) and `VipAccount` (non-column key expression) are
+      // excluded; `Account` is a Q1B non-leaf concrete parent without a key.
+      // None of them may fail validateDeployments.
+      expect(validateDeployments({...base, profiles: [bqOps, spOps]}, 'commerce.yaml', {}))
+          .toEqual([]);
+
+      // Negative control: both deployments actually applied and validate active entities.
+      const withBadOrderKey = (p: ProfileSpec): ProfileSpec => ({
+        ...p,
+        entities: p.entities.map(e => e.name === 'orders' ?
+            {...e, fields: [{name: 'order_id', expression: 'LOWER(order_id)'}]} : e),
+      });
+      const badErrs = validateDeployments(
+          {...base, profiles: [withBadOrderKey(bqOps), withBadOrderKey(spOps)]},
+          'commerce.yaml', {});
+      expect(badErrs).toHaveLength(2);
+      expect(badErrs[0]).toContain("deployment 'bq_ops'");
+      expect(badErrs[0]).toContain("key field 'orders.order_id' reads 'LOWER(order_id)'");
+      expect(badErrs[1]).toContain("deployment 'sp_ops'");
+      expect(badErrs[1]).toContain("key field 'orders.order_id' reads 'LOWER(order_id)'");
+
+      // Q1A: retained excluded keyless concrete supertype does not trigger keyless/key-column errors.
+      const q1aBq: ProfileSpec = {
+        name: 'bq_ops',
+        entities: [
+          {name: 'VipAccount', source: BQ('vip_accounts'), fields: [{name: 'account_id', expression: 'account_id'}]},
+          {name: 'orders', source: BQ('orders'), fields: [{name: 'order_id', expression: 'order_id'}]},
+        ],
+        entitiesExclude: ['Account', 'fulfillments'],
+        relationships: [],
+      };
+      expect(validateDeployments({...base, profiles: [q1aBq, spOps]}, 'commerce.yaml', {}))
+          .toEqual([]);
+    });
+  });
+
+  test('validateInheritance skips excluded diamond subtypes, relationships, and metrics while preserving Q1B nonLeafEntities', () => {
+    withOssie03('1', () => {
+      const diamond = loadModels(`version: "0.3.0.dev0/google"
+name: shop
+entities:
+  - {name: Left, abstract: true, fields: [{name: shared}]}
+  - {name: Right, abstract: true, fields: [{name: shared}]}
+  - name: Conflict
+    extends: [Left, Right]
+    source: ${BQ('conflict')}
+    primary_key: [id]
+    fields: [{name: id, expression: {nonportable_dialects: [{dialect: ANSI_SQL, expression: id}]}}]
+  - name: Account
+    source: ${BQ('accounts')}
+    primary_key: [id]
+    fields: [{name: id, expression: {nonportable_dialects: [{dialect: ANSI_SQL, expression: id}]}}]
+  - name: VipAccount
+    extends: [Account]
+    source: ${BQ('vip')}
+    primary_key: [id]
+    fields: [{name: id, expression: {nonportable_dialects: [{dialect: ANSI_SQL, expression: id}]}}]
+  - name: orders
+    source: ${BQ('orders')}
+    primary_key: [id]
+    fields: [{name: id, expression: {nonportable_dialects: [{dialect: ANSI_SQL, expression: id}]}}]
+relationships:
+  - {name: conflict_to_account, from: Conflict, to: Account, from_columns: [id], to_columns: [id]}
+metrics:
+  - {name: conflict_count, entity: Conflict, expression: {nonportable_dialects: [{dialect: BIGQUERY, expression: "COUNT(Conflict.id)"}]}}
+`).models[0];
+
+      const applied = applyProfile(diamond, {
+        name: 'ops',
+        entities: [
+          {name: 'Account', source: BQ('accounts'), fields: [{name: 'id', expression: 'id'}]},
+          {name: 'orders', source: BQ('orders'), fields: [{name: 'id', expression: 'id'}]},
+        ],
+        entitiesExclude: ['Conflict', 'VipAccount'],
+        relationships: [],
+      });
+      // Unpruned applied model: excluded diamond subtype, incident edge to
+      // non-leaf Account, and metric on excluded entity produce no errors.
+      expect(validateInheritance([loaded(applied, 'shop.yaml')])).toEqual([]);
+
+      // After pruning, Q1B nonLeafEntities=['Account'] still guards against
+      // relationships or metrics targeting Account.
+      const pruned = pruneUnavailable(applied, 'ops').model;
+      expect(pruned.nonLeafEntities).toContain('Account');
+      const badRel: SemanticModel = {
+        ...pruned,
+        relationships: [{
+          name: 'orders_to_account',
+          source: {entity: 'orders', columns: ['id']},
+          destination: {entity: 'Account', columns: ['id']},
+        }],
+      };
+      expect(validateInheritance([loaded(badRel, 'shop.yaml')])).toContain(
+          "relationship 'orders_to_account' in model 'shop' (shop.yaml) " +
+          "connects 'Account', which is extended by another entity; a " +
+          'relationship may connect only concrete leaf entities.');
+      const badMetric: SemanticModel = {
+        ...pruned,
+        metrics: [{
+          name: 'account_count',
+          entity: 'Account',
+          authoredEntity: 'Account',
+          dialects: [{dialect: 'BIGQUERY', expression: 'COUNT(*)'}],
+        }],
+      };
+      expect(validateInheritance([loaded(badMetric, 'shop.yaml')])).toContain(
+          "metric 'account_count' in model 'shop' (shop.yaml) belongs to " +
+          "'Account', which is extended by another entity; a metric may " +
+          'belong only to a concrete leaf entity.');
+
+      // Q1A: retained excluded concrete ancestor skips inherited-field redeclaration errors.
+      const q1aBase = loadModels(`version: "0.3.0.dev0/google"
+name: shop
+entities:
+  - {name: BaseAccount, abstract: true, fields: [{name: id}]}
+  - name: Account
+    extends: [BaseAccount]
+    source: ${BQ('accounts')}
+    primary_key: [id]
+    fields: [{name: id, description: "redeclared", expression: {nonportable_dialects: [{dialect: ANSI_SQL, expression: id}]}}]
+  - name: VipAccount
+    extends: [Account]
+    source: ${BQ('vip')}
+    primary_key: [id]
+    fields: [{name: id, expression: {nonportable_dialects: [{dialect: ANSI_SQL, expression: id}]}}]
+`).models[0];
+      expect(validateInheritance([loaded(q1aBase, 'shop.yaml')])).toContain(
+          "entity 'Account' in model 'shop' (shop.yaml): field 'id' is " +
+          "inherited, so remove 'description'; a subtype may only rebind an " +
+          'inherited field.');
+      const q1aApplied = applyProfile(q1aBase, {
+        name: 'vip_only',
+        entities: [{name: 'VipAccount', source: BQ('vip'), fields: [{name: 'id', expression: 'id'}]}],
+        entitiesExclude: ['Account'],
+        relationships: [],
+      });
+      expect(validateInheritance([loaded(q1aApplied, 'shop.yaml')])).toEqual([]);
+      expect(validateInheritance([loaded(pruneUnavailable(q1aApplied, 'vip_only').model, 'shop.yaml')]))
+          .toEqual([]);
+    });
+  });
+
+  test('pruningLines formats excluded entities, relationships, fields, metrics, actions, and vanilla dataset wording', () => {
+    const makePlan = (
+        version: SemanticModel['version'],
+        reportOver: Partial<DeploymentPlan['report']>): DeploymentPlan => ({
+      deployment: {
+        name: 'bq',
+        profile: 'ops',
+        engine: 'bigquery',
+        coordinates: {uri: BQ_TARGET, project: 'p', dataset: 'd', graphName: 'g'},
+      },
+      at: "[sales.yaml] deployment 'bq'",
+      model: {
+        document: "sales.yaml, deployment 'bq'",
+        model: model({name: 'sales', version}),
+      },
+      report: {
+        profile: 'ops',
+        unboundFields: [],
+        excludedFields: [],
+        droppedEntities: [],
+        droppedMetrics: [],
+        droppedRelationships: [],
+        droppedActions: [],
+        droppedFields: [],
+        warnings: [],
+        ...reportOver,
+      },
+    });
+
+    // Single entity + single relationship + single metric + single action.
+    expect(pruningLines(makePlan('0.3.0.dev0/google', {
+      droppedEntities: [{name: 'fulfillments', reason: 'excluded'}],
+      droppedRelationships: [{name: 'order_fulfillments', reason: "references excluded entity 'fulfillments'"}],
+      droppedMetrics: [{name: 'net_revenue', reason: "references excluded entity 'fulfillments'"}],
+      droppedActions: [{name: 'ship', reason: 'no executor'}],
+    }))).toEqual([
+      "Note: model 'sales' (sales.yaml, deployment 'bq') excludes entity 'fulfillments'. " +
+      "It leaves relationship 'order_fulfillments', metric 'net_revenue', and action 'ship' unavailable.",
+    ]);
+
+    // Multiple entities + fields (Oxford comma after plural clause), plus 2-clause unavailable.
+    expect(pruningLines(makePlan('0.3.0.dev0/google', {
+      droppedEntities: [
+        {name: 'fulfillments', reason: 'excluded'},
+        {name: 'returns', reason: 'excluded'},
+      ],
+      excludedFields: ['orders.secret'],
+      droppedRelationships: [
+        {name: 'r1', reason: "references excluded entity 'fulfillments'"},
+        {name: 'r2', reason: "references excluded entity 'returns'"},
+      ],
+      droppedMetrics: [{name: 'm1', reason: 'excluded'}],
+    }))).toEqual([
+      "Note: model 'sales' (sales.yaml, deployment 'bq') excludes entities 'fulfillments' and 'returns', and field 'orders.secret'. " +
+      "It leaves relationships 'r1' and 'r2', and metric 'm1' unavailable.",
+    ]);
+
+    // Vanilla 0.3.0 wording uses dataset / datasets.
+    expect(pruningLines(makePlan('0.3.0.dev0', {
+      droppedEntities: [{name: 'fulfillments', reason: 'excluded'}],
+    }))).toEqual([
+      "Note: model 'sales' (sales.yaml, deployment 'bq') excludes dataset 'fulfillments'.",
+    ]);
+  });
+
+  test('validateDeployments and bindingJoinKeyWarnings keep checking active entities when an excluded entity has a broken hierarchy', () => {
+    withOssie03('1', () => {
+      const m = loadModels(`version: "0.3.0.dev0/google"
+name: shop
+deployments:
+  - {name: bq, target: "${BQ_TARGET}", profile: bq_ops}
+entities:
+  - {name: Left, abstract: true, fields: [{name: x}]}
+  - {name: Right, abstract: true, fields: [{name: x}]}
+  - name: Conflict
+    extends: [Left, Right]
+    source: ${BQ('conflict')}
+    primary_key: [id]
+    fields: [{name: id, expression: {nonportable_dialects: [{dialect: ANSI_SQL, expression: id}]}}]
+  - name: Customer
+    source: ${BQ('customers')}
+    primary_key: [c_id]
+    unique_keys: [[c_email]]
+    fields:
+      - {name: c_id, expression: {nonportable_dialects: [{dialect: ANSI_SQL, expression: c_id}]}}
+      - {name: c_email, expression: {nonportable_dialects: [{dialect: ANSI_SQL, expression: c_email}]}}
+      - {name: c_note, expression: {nonportable_dialects: [{dialect: ANSI_SQL, expression: c_note}]}}
+  - name: Order
+    source: ${BQ('orders')}
+    primary_key: [o_id]
+    fields:
+      - {name: o_id, expression: {nonportable_dialects: [{dialect: ANSI_SQL, expression: o_id}]}}
+      - {name: c_email, expression: {nonportable_dialects: [{dialect: ANSI_SQL, expression: c_email}]}}
+      - {name: c_note, expression: {nonportable_dialects: [{dialect: ANSI_SQL, expression: c_note}]}}
+    metrics:
+      - {name: raw_rev, expression: {sql: "AGG(source.raw_m)"}}
+relationships:
+  - {name: order_customer_uk, from: Order, to: Customer, from_columns: [c_email], to_columns: [c_email]}
+  - {name: order_customer_uncovered, from: Order, to: Customer, from_columns: [c_note], to_columns: [c_note]}
+`).models[0];
+      const bqProfile: ProfileSpec = {
+        name: 'bq_ops',
+        entities: [
+          {
+            name: 'Customer',
+            source: BQ('customers'),
+            fields: [
+              {name: 'c_id', expression: 'c_id'},
+              {name: 'c_email', expression: 'c_email'},
+              {name: 'c_note', expression: 'c_note'},
+            ],
+          },
+          {
+            name: 'Order',
+            source: BQ('orders'),
+            fields: [
+              {name: 'o_id', expression: 'o_id'},
+              {name: 'c_email', expression: 'c_email'},
+              {name: 'c_note', expression: 'c_note'},
+            ],
+          },
+        ],
+        entitiesExclude: ['Conflict'],
+        relationships: [],
+      };
+      const withProfile: SemanticModel = {...m, profiles: [bqProfile]};
+      const deployErrors = validateDeployments(withProfile, 'shop.yaml', {});
+      expect(deployErrors.some(
+                 e => e.includes("relationship 'order_customer_uk'") &&
+                     e.includes('do not match primary_key')))
+          .toBe(true);
+      expect(deployErrors.some(
+                 e => e.includes("metric 'Order.raw_rev'") &&
+                     e.includes('AGG(source.raw_m)')))
+          .toBe(true);
+
+      // Off-graph profile: bindingJoinKeyWarnings still emits the uncovered-join
+      // warning on active relationship order_customer_uncovered despite excluded Conflict.
+      const offGraphModel: SemanticModel = {...m, deployments: []};
+      const warnings = bindingJoinKeyWarnings(
+          offGraphModel, 'shop.yaml',
+          {spec: bqProfile, label: 'shop.profile.bq_ops.yaml'});
+      expect(warnings.some(
+                 w => w.includes("relationship 'order_customer_uncovered'") &&
+                     w.includes('cover no primary or unique key')))
+          .toBe(true);
+    });
+  });
 });

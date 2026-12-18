@@ -195,6 +195,14 @@ export function survivingEntities(
   return entities.filter(e => !excluded.has(e.name) || kept.has(e.name));
 }
 
+// View of `model` keeping only non-excluded entities and their transitive ancestors.
+export function survivingModel(
+    model: SemanticModel,
+    excluded: ReadonlySet<string> = new Set(model.excludedEntities ?? [])): SemanticModel {
+  if (!excluded.size) return model;
+  return {...model, entities: survivingEntities(model.entities ?? [], excluded)};
+}
+
 /**
  * Returns a clone of `model` with every entity's `extends` expanded to its full
  * transitive ancestor set and its `fields` flattened to include inherited
