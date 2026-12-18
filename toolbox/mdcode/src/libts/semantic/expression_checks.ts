@@ -1130,7 +1130,7 @@ export function inlineDialectProblems(
 export function placementProblems(
     model: SemanticModel, document: string,
     alreadyFlagged: ReadonlySet<string>,
-    hint: (metric: Metric) => string = () => ''): ExpressionProblem[] {
+    hint: (metric: Metric, owner?: Entity) => string = () => ''): ExpressionProblem[] {
   const problems: ExpressionProblem[] = [];
   const entityNames = new NameLookup((model.entities ?? []).map(e => e.name));
   const word = entityWord(model);
@@ -1151,7 +1151,7 @@ export function placementProblems(
       problems.push({item, problem:
           `${prefix} targets a BigQuery graph with only a '${kind}' ` +
           `expression; supply a 'BIGQUERY' or 'ANSI_SQL' expression${
-              hint(metric)}.`});
+              hint(metric, owner)}.`});
       continue;
     }
     if (owner !== undefined) continue;

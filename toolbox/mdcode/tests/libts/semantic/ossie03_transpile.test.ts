@@ -572,6 +572,32 @@ describe('0.3.0 push/profiles --transpile advice and flag-off parity', () => {
     expect(warns.some(w => w.includes("metric 'orders.by_shadowed_profile'"))).toBe(true);
     expect(warns.join('\n')).not.toContain('kcmd import');
 
+    // `printStore` error path threads `siblingProfiles` into `namedProfileErrors`
+    // so a deployed `clean` profile still withholds `--transpile` advice when sibling `prod` shadows `source.gross`.
+    const cleanProd = toYaml({
+      name: 'clean',
+      entities: [{name: 'orders', source: BQ('orders_clean'), fields: [
+        fld('id', bq('o_id')), fld('gross', bq('gross')), fld('shadowed', bq('other_col')),
+      ]}],
+    });
+    const deployedBase = toYaml(doc('google', {
+      deployments: [{name: 'g', target: BQ_GRAPH, profile: 'clean'}],
+      entities: [ent('orders', {
+        fields: [fld('id', bq('o_id')), fld('gross', bq('gross')), fld('shadowed', bq('other_col'))],
+        metrics: [{name: 'by_shadowed_profile', expression: {sql: 'SUM(source.gross)'}}],
+      })],
+    }));
+    writeScope(dir, {noModel: true, files: {
+      'retail.yaml': deployedBase, 'retail.profile.clean.yaml': cleanProd, 'retail.profile.prod.yaml': prod,
+    }});
+    const psErrs: string[] = [];
+    spyOn(console, 'error').mockImplementation((...a: unknown[]) => psErrs.push(a.join(' ')));
+    expect(await runProfilesCmd({printStore: true, profile: 'clean'})).toBe(1);
+    expect(psErrs.some(e => e.includes("profile 'clean': metric 'orders.by_shadowed_profile'"))).toBe(true);
+    expect(psErrs.join('\n')).not.toContain('kcmd import');
+    writeScope(dir, {noModel: true, files: {'retail.yaml': base, 'retail.profile.prod.yaml': prod}});
+    spyOn(console, 'error').mockImplementation(() => {});
+
     const rtWarns: string[] = [];
     const runtimes = await createSemanticRuntimes({ctx: CTX, onWarning: w => rtWarns.push(w)});
     expect('error' in runtimes).toBe(false);
@@ -581,10 +607,6 @@ describe('0.3.0 push/profiles --transpile advice and flag-off parity', () => {
     // Direct `profileForDocument`, `appliedProfileWarnings`, and `applyProfileFile`
     // with default `load` (no `siblingProfiles`) drop stale `--transpile` advice
     // when either the applied profile or another sibling profile shadows `source.<col>`.
-    const cleanProd = toYaml({
-      name: 'clean',
-      entities: [{name: 'orders', source: BQ('orders_clean'), fields: [fld('id', bq('o_id')), fld('gross', bq('gross'))]}],
-    });
     const pfd = profileForDocument({name: 'retail', text: base}, [{name: 'prod', text: prod}], 'prod');
     expect(pfd.kind).toBe('file');
     if (pfd.kind === 'file') {
@@ -647,6 +669,19 @@ describe('0.3.0 push/profiles --transpile advice and flag-off parity', () => {
     const apWarns: string[] = [];
     applyProfile(loadModels(baseYaml).models[0], loadProfileFile(prodYaml, 'prod'), {warnings: apWarns});
     expect(apWarns.join('\n')).not.toContain('kcmd import');
+    const unshadowedBase = toYaml(doc('google', {
+      entities: [ent('orders', {
+        fields: [fld('id', bq('o_id')), fld('gross', bq('gross'))],
+        metrics: [{name: 'total', expression: {sql: 'SUM(source.gross)'}}],
+      })],
+    }));
+    const shadowedProd = toYaml({
+      name: 'prod',
+      entities: [{name: 'orders', source: BQ('orders_prod'), fields: [fld('id', bq('o_id')), fld('gross', bq('gross_usd'))]}],
+    });
+    const dedupWarns: string[] = [];
+    applyProfile(loadModels(unshadowedBase).models[0], loadProfileFile(shadowedProd, 'prod'), {warnings: dedupWarns});
+    expect(dedupWarns).toEqual([]);
 
     writeScope(dir, {noModel: true, files: {'retail.yaml': baseYaml, 'retail.profile.prod.yaml': prodYaml}});
     const rtWarns: string[] = [];

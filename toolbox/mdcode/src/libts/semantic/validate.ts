@@ -96,7 +96,8 @@ export function validatePushRequirements(
         flaggedMetrics, opts.load));
     if (deployInfo.bigQuery.length > 0) {
       errors.push(...measurePlacementErrors(
-          model, document, flaggedMetrics, opts.transpileOutcomes));
+          model, document, flaggedMetrics, opts.transpileOutcomes,
+          opts.load?.siblingProfiles?.get(document)));
     }
 
     // An action reaches Knowledge Catalog only, so its checks are
@@ -412,10 +413,12 @@ function bigQueryMeasure(
 function measurePlacementErrors(
     model: SemanticModel, document: string,
     alreadyFlagged: ReadonlySet<string>,
-    outcomes?: TranspileOutcomes): string[] {
-  return placementProblems(model, document, alreadyFlagged, metric => {
+    outcomes?: TranspileOutcomes,
+    profiles?: readonly ProfileSpec[]): string[] {
+  return placementProblems(model, document, alreadyFlagged, (metric, owner) => {
            const advice = transpileAdvice(
-               model, document, metric, outcomes, {metricName: metric.name});
+               model, document, metric, outcomes,
+               {owner, metricName: metric.name, profiles});
            return advice ? `, or ${advice}` : '';
          }).map(p => p.problem);
 }
@@ -2764,11 +2767,14 @@ async function deploymentPlan(
   };
   // The advice to add a BigQuery text names the model file's import outcome.
   const outcome = load.transpileOutcomes?.get(document);
+  const siblings = load.siblingProfiles?.get(document);
   const errors = [
     ...unprunedErrors,
     ...validatePushRequirements([narrowed], {
       fieldsPruned: true,
-      load,
+      load: siblings === undefined ?
+          load :
+          {...load, siblingProfiles: new Map([[narrowed.document, siblings]])},
       graphBinding: isGraphEngine(deployment.engine),
       transpileOutcomes: outcome === undefined ?
           undefined :
