@@ -1,0 +1,1095 @@
+[
+  {
+    "entityType": "container",
+    "entityUrn": "urn:li:container:ff56fbdff6e5b729fe6871b5eae7721e",
+    "changeType": "UPSERT",
+    "aspectName": "containerProperties",
+    "aspect": {
+      "json": {
+        "customProperties": {},
+        "name": "Acme Analytics",
+        "env": "PROD"
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1796980652272,
+      "runId": "hex-2026_12_11-14_47_28-zqik5y",
+      "lastRunId": "no-run-id-provided"
+    }
+  },
+  {
+    "entityType": "container",
+    "entityUrn": "urn:li:container:ff56fbdff6e5b729fe6871b5eae7721e",
+    "changeType": "UPSERT",
+    "aspectName": "browsePathsV2",
+    "aspect": {
+      "json": {
+        "path": [
+          {
+            "id": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:hex,acme-hex)",
+            "urn": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:hex,acme-hex)"
+          }
+        ]
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1796980652272,
+      "runId": "hex-2026_12_11-14_47_28-zqik5y",
+      "lastRunId": "no-run-id-provided"
+    }
+  },
+  {
+    "entityType": "dashboard",
+    "entityUrn": "urn:li:dashboard:(hex,acme-hex.01a26462-11d7-7389-a75f-120b4657a1a0)",
+    "changeType": "UPSERT",
+    "aspectName": "dashboardInfo",
+    "aspect": {
+      "json": {
+        "customProperties": {
+          "id": "01a26462-11d7-7389-a75f-120b4657a1a0"
+        },
+        "externalUrl": "https://app.hex.tech/00000000-0000-7000-8000-000000000001/hex/01a26462-11d7-7389-a75f-120b4657a1a0",
+        "title": "Customer Acquisition",
+        "description": "Acquisition channels and the revenue they bring in.\n\n",
+        "charts": [],
+        "datasets": [],
+        "datasetEdges": [
+          {
+            "destinationUrn": "urn:li:dataset:(urn:li:dataPlatform:postgres,warehouse.thelook_ecommerce.users,PROD)"
+          },
+          {
+            "destinationUrn": "urn:li:dataset:(urn:li:dataPlatform:postgres,warehouse.thelook_ecommerce.order_items,PROD)"
+          }
+        ],
+        "dashboards": [],
+        "lastModified": {
+          "created": {
+            "time": 1796980478418,
+            "actor": "urn:li:corpuser:_ingestion"
+          },
+          "lastModified": {
+            "time": 1796980483320,
+            "actor": "urn:li:corpuser:_ingestion"
+          }
+        }
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1796980652272,
+      "runId": "hex-2026_12_11-14_47_28-zqik5y",
+      "lastRunId": "no-run-id-provided"
+    }
+  },
+  {
+    "entityType": "dashboard",
+    "entityUrn": "urn:li:dashboard:(hex,acme-hex.01a26462-11d7-7389-a75f-120b4657a1a0)",
+    "changeType": "UPSERT",
+    "aspectName": "subTypes",
+    "aspect": {
+      "json": {
+        "typeNames": [
+          "Project"
+        ]
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1796980652273,
+      "runId": "hex-2026_12_11-14_47_28-zqik5y",
+      "lastRunId": "no-run-id-provided"
+    }
+  },
+  {
+    "entityType": "dashboard",
+    "entityUrn": "urn:li:dashboard:(hex,acme-hex.01a26462-11d7-7389-a75f-120b4657a1a0)",
+    "changeType": "UPSERT",
+    "aspectName": "dataPlatformInstance",
+    "aspect": {
+      "json": {
+        "platform": "urn:li:dataPlatform:hex",
+        "instance": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:hex,acme-hex)"
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1796980652273,
+      "runId": "hex-2026_12_11-14_47_28-zqik5y",
+      "lastRunId": "no-run-id-provided"
+    }
+  },
+  {
+    "entityType": "dashboard",
+    "entityUrn": "urn:li:dashboard:(hex,acme-hex.01a26462-11d7-7389-a75f-120b4657a1a0)",
+    "changeType": "UPSERT",
+    "aspectName": "container",
+    "aspect": {
+      "json": {
+        "container": "urn:li:container:ff56fbdff6e5b729fe6871b5eae7721e"
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1796980652273,
+      "runId": "hex-2026_12_11-14_47_28-zqik5y",
+      "lastRunId": "no-run-id-provided"
+    }
+  },
+  {
+    "entityType": "dashboard",
+    "entityUrn": "urn:li:dashboard:(hex,acme-hex.01a26462-11d7-7389-a75f-120b4657a1a0)",
+    "changeType": "UPSERT",
+    "aspectName": "ownership",
+    "aspect": {
+      "json": {
+        "owners": [
+          {
+            "owner": "urn:li:corpuser:owner@example.com",
+            "type": "TECHNICAL_OWNER"
+          }
+        ],
+        "ownerTypes": {},
+        "lastModified": {
+          "time": 0,
+          "actor": "urn:li:corpuser:unknown"
+        }
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1796980652273,
+      "runId": "hex-2026_12_11-14_47_28-zqik5y",
+      "lastRunId": "no-run-id-provided"
+    }
+  },
+  {
+    "entityType": "dashboard",
+    "entityUrn": "urn:li:dashboard:(hex,acme-hex.01a26462-11d7-7389-a75f-120b4657a1a0)",
+    "changeType": "UPSERT",
+    "aspectName": "inputFields",
+    "aspect": {
+      "json": {
+        "fields": [
+          {
+            "schemaFieldUrn": "urn:li:schemaField:(urn:li:dataset:(urn:li:dataPlatform:postgres,warehouse.thelook_ecommerce.users,PROD),traffic_source)",
+            "schemaField": {
+              "fieldPath": "traffic_source",
+              "nullable": false,
+              "type": {
+                "type": {
+                  "com.linkedin.schema.NullType": {}
+                }
+              },
+              "nativeDataType": "",
+              "recursive": false,
+              "isPartOfKey": false
+            }
+          },
+          {
+            "schemaFieldUrn": "urn:li:schemaField:(urn:li:dataset:(urn:li:dataPlatform:postgres,warehouse.thelook_ecommerce.users,PROD),id)",
+            "schemaField": {
+              "fieldPath": "id",
+              "nullable": false,
+              "type": {
+                "type": {
+                  "com.linkedin.schema.NullType": {}
+                }
+              },
+              "nativeDataType": "",
+              "recursive": false,
+              "isPartOfKey": false
+            }
+          },
+          {
+            "schemaFieldUrn": "urn:li:schemaField:(urn:li:dataset:(urn:li:dataPlatform:postgres,warehouse.thelook_ecommerce.order_items,PROD),sale_price)",
+            "schemaField": {
+              "fieldPath": "sale_price",
+              "nullable": false,
+              "type": {
+                "type": {
+                  "com.linkedin.schema.NullType": {}
+                }
+              },
+              "nativeDataType": "",
+              "recursive": false,
+              "isPartOfKey": false
+            }
+          },
+          {
+            "schemaFieldUrn": "urn:li:schemaField:(urn:li:dataset:(urn:li:dataPlatform:postgres,warehouse.thelook_ecommerce.order_items,PROD),status)",
+            "schemaField": {
+              "fieldPath": "status",
+              "nullable": false,
+              "type": {
+                "type": {
+                  "com.linkedin.schema.NullType": {}
+                }
+              },
+              "nativeDataType": "",
+              "recursive": false,
+              "isPartOfKey": false
+            }
+          }
+        ]
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1796980652273,
+      "runId": "hex-2026_12_11-14_47_28-zqik5y",
+      "lastRunId": "no-run-id-provided"
+    }
+  },
+  {
+    "entityType": "dashboard",
+    "entityUrn": "urn:li:dashboard:(hex,acme-hex.01a26462-11d7-7389-a75f-120b4657a1a0)",
+    "changeType": "UPSERT",
+    "aspectName": "browsePathsV2",
+    "aspect": {
+      "json": {
+        "path": [
+          {
+            "id": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:hex,acme-hex)",
+            "urn": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:hex,acme-hex)"
+          },
+          {
+            "id": "urn:li:container:ff56fbdff6e5b729fe6871b5eae7721e",
+            "urn": "urn:li:container:ff56fbdff6e5b729fe6871b5eae7721e"
+          }
+        ]
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1796980652273,
+      "runId": "hex-2026_12_11-14_47_28-zqik5y",
+      "lastRunId": "no-run-id-provided"
+    }
+  },
+  {
+    "entityType": "dashboard",
+    "entityUrn": "urn:li:dashboard:(hex,acme-hex.01a26461-f879-775e-9385-d5656a7fe53e)",
+    "changeType": "UPSERT",
+    "aspectName": "dashboardInfo",
+    "aspect": {
+      "json": {
+        "customProperties": {
+          "id": "01a26461-f879-775e-9385-d5656a7fe53e"
+        },
+        "externalUrl": "https://app.hex.tech/00000000-0000-7000-8000-000000000001/hex/01a26461-f879-775e-9385-d5656a7fe53e",
+        "title": "Inventory and Fulfilment",
+        "description": "Stock turnover and how long units sit before selling.\n\n",
+        "charts": [],
+        "datasets": [],
+        "datasetEdges": [
+          {
+            "destinationUrn": "urn:li:dataset:(urn:li:dataPlatform:postgres,warehouse.thelook_ecommerce.inventory_items,PROD)"
+          }
+        ],
+        "dashboards": [],
+        "lastModified": {
+          "created": {
+            "time": 1796980471926,
+            "actor": "urn:li:corpuser:_ingestion"
+          },
+          "lastModified": {
+            "time": 1796980477030,
+            "actor": "urn:li:corpuser:_ingestion"
+          }
+        }
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1796980652980,
+      "runId": "hex-2026_12_11-14_47_28-zqik5y",
+      "lastRunId": "no-run-id-provided"
+    }
+  },
+  {
+    "entityType": "dashboard",
+    "entityUrn": "urn:li:dashboard:(hex,acme-hex.01a26461-f879-775e-9385-d5656a7fe53e)",
+    "changeType": "UPSERT",
+    "aspectName": "subTypes",
+    "aspect": {
+      "json": {
+        "typeNames": [
+          "Project"
+        ]
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1796980652980,
+      "runId": "hex-2026_12_11-14_47_28-zqik5y",
+      "lastRunId": "no-run-id-provided"
+    }
+  },
+  {
+    "entityType": "dashboard",
+    "entityUrn": "urn:li:dashboard:(hex,acme-hex.01a26461-f879-775e-9385-d5656a7fe53e)",
+    "changeType": "UPSERT",
+    "aspectName": "dataPlatformInstance",
+    "aspect": {
+      "json": {
+        "platform": "urn:li:dataPlatform:hex",
+        "instance": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:hex,acme-hex)"
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1796980652980,
+      "runId": "hex-2026_12_11-14_47_28-zqik5y",
+      "lastRunId": "no-run-id-provided"
+    }
+  },
+  {
+    "entityType": "dashboard",
+    "entityUrn": "urn:li:dashboard:(hex,acme-hex.01a26461-f879-775e-9385-d5656a7fe53e)",
+    "changeType": "UPSERT",
+    "aspectName": "container",
+    "aspect": {
+      "json": {
+        "container": "urn:li:container:ff56fbdff6e5b729fe6871b5eae7721e"
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1796980652981,
+      "runId": "hex-2026_12_11-14_47_28-zqik5y",
+      "lastRunId": "no-run-id-provided"
+    }
+  },
+  {
+    "entityType": "dashboard",
+    "entityUrn": "urn:li:dashboard:(hex,acme-hex.01a26461-f879-775e-9385-d5656a7fe53e)",
+    "changeType": "UPSERT",
+    "aspectName": "ownership",
+    "aspect": {
+      "json": {
+        "owners": [
+          {
+            "owner": "urn:li:corpuser:owner@example.com",
+            "type": "TECHNICAL_OWNER"
+          }
+        ],
+        "ownerTypes": {},
+        "lastModified": {
+          "time": 0,
+          "actor": "urn:li:corpuser:unknown"
+        }
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1796980652981,
+      "runId": "hex-2026_12_11-14_47_28-zqik5y",
+      "lastRunId": "no-run-id-provided"
+    }
+  },
+  {
+    "entityType": "dashboard",
+    "entityUrn": "urn:li:dashboard:(hex,acme-hex.01a26461-f879-775e-9385-d5656a7fe53e)",
+    "changeType": "UPSERT",
+    "aspectName": "inputFields",
+    "aspect": {
+      "json": {
+        "fields": [
+          {
+            "schemaFieldUrn": "urn:li:schemaField:(urn:li:dataset:(urn:li:dataPlatform:postgres,warehouse.thelook_ecommerce.inventory_items,PROD),product_category)",
+            "schemaField": {
+              "fieldPath": "product_category",
+              "nullable": false,
+              "type": {
+                "type": {
+                  "com.linkedin.schema.NullType": {}
+                }
+              },
+              "nativeDataType": "",
+              "recursive": false,
+              "isPartOfKey": false
+            }
+          },
+          {
+            "schemaFieldUrn": "urn:li:schemaField:(urn:li:dataset:(urn:li:dataPlatform:postgres,warehouse.thelook_ecommerce.inventory_items,PROD),sold_at)",
+            "schemaField": {
+              "fieldPath": "sold_at",
+              "nullable": false,
+              "type": {
+                "type": {
+                  "com.linkedin.schema.NullType": {}
+                }
+              },
+              "nativeDataType": "",
+              "recursive": false,
+              "isPartOfKey": false
+            }
+          },
+          {
+            "schemaFieldUrn": "urn:li:schemaField:(urn:li:dataset:(urn:li:dataPlatform:postgres,warehouse.thelook_ecommerce.inventory_items,PROD),created_at)",
+            "schemaField": {
+              "fieldPath": "created_at",
+              "nullable": false,
+              "type": {
+                "type": {
+                  "com.linkedin.schema.NullType": {}
+                }
+              },
+              "nativeDataType": "",
+              "recursive": false,
+              "isPartOfKey": false
+            }
+          }
+        ]
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1796980652981,
+      "runId": "hex-2026_12_11-14_47_28-zqik5y",
+      "lastRunId": "no-run-id-provided"
+    }
+  },
+  {
+    "entityType": "dashboard",
+    "entityUrn": "urn:li:dashboard:(hex,acme-hex.01a26461-f879-775e-9385-d5656a7fe53e)",
+    "changeType": "UPSERT",
+    "aspectName": "browsePathsV2",
+    "aspect": {
+      "json": {
+        "path": [
+          {
+            "id": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:hex,acme-hex)",
+            "urn": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:hex,acme-hex)"
+          },
+          {
+            "id": "urn:li:container:ff56fbdff6e5b729fe6871b5eae7721e",
+            "urn": "urn:li:container:ff56fbdff6e5b729fe6871b5eae7721e"
+          }
+        ]
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1796980652981,
+      "runId": "hex-2026_12_11-14_47_28-zqik5y",
+      "lastRunId": "no-run-id-provided"
+    }
+  },
+  {
+    "entityType": "dashboard",
+    "entityUrn": "urn:li:dashboard:(hex,acme-hex.01a26461-d9ba-7141-aca0-e5318b62686f)",
+    "changeType": "UPSERT",
+    "aspectName": "dashboardInfo",
+    "aspect": {
+      "json": {
+        "customProperties": {
+          "id": "01a26461-d9ba-7141-aca0-e5318b62686f"
+        },
+        "externalUrl": "https://app.hex.tech/00000000-0000-7000-8000-000000000001/hex/01a26461-d9ba-7141-aca0-e5318b62686f",
+        "title": "Returns and Margin",
+        "description": "Return behaviour and margin by category and department.\n\n",
+        "charts": [],
+        "datasets": [],
+        "datasetEdges": [
+          {
+            "destinationUrn": "urn:li:dataset:(urn:li:dataPlatform:postgres,warehouse.thelook_ecommerce.order_items,PROD)"
+          },
+          {
+            "destinationUrn": "urn:li:dataset:(urn:li:dataPlatform:postgres,warehouse.thelook_ecommerce.products,PROD)"
+          },
+          {
+            "destinationUrn": "urn:li:dataset:(urn:li:dataPlatform:postgres,warehouse.thelook_ecommerce.orders,PROD)"
+          }
+        ],
+        "dashboards": [],
+        "lastModified": {
+          "created": {
+            "time": 1796980464055,
+            "actor": "urn:li:corpuser:_ingestion"
+          },
+          "lastModified": {
+            "time": 1796980470495,
+            "actor": "urn:li:corpuser:_ingestion"
+          }
+        }
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1796980654005,
+      "runId": "hex-2026_12_11-14_47_28-zqik5y",
+      "lastRunId": "no-run-id-provided"
+    }
+  },
+  {
+    "entityType": "dashboard",
+    "entityUrn": "urn:li:dashboard:(hex,acme-hex.01a26461-d9ba-7141-aca0-e5318b62686f)",
+    "changeType": "UPSERT",
+    "aspectName": "subTypes",
+    "aspect": {
+      "json": {
+        "typeNames": [
+          "Project"
+        ]
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1796980654006,
+      "runId": "hex-2026_12_11-14_47_28-zqik5y",
+      "lastRunId": "no-run-id-provided"
+    }
+  },
+  {
+    "entityType": "dashboard",
+    "entityUrn": "urn:li:dashboard:(hex,acme-hex.01a26461-d9ba-7141-aca0-e5318b62686f)",
+    "changeType": "UPSERT",
+    "aspectName": "dataPlatformInstance",
+    "aspect": {
+      "json": {
+        "platform": "urn:li:dataPlatform:hex",
+        "instance": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:hex,acme-hex)"
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1796980654006,
+      "runId": "hex-2026_12_11-14_47_28-zqik5y",
+      "lastRunId": "no-run-id-provided"
+    }
+  },
+  {
+    "entityType": "dashboard",
+    "entityUrn": "urn:li:dashboard:(hex,acme-hex.01a26461-d9ba-7141-aca0-e5318b62686f)",
+    "changeType": "UPSERT",
+    "aspectName": "container",
+    "aspect": {
+      "json": {
+        "container": "urn:li:container:ff56fbdff6e5b729fe6871b5eae7721e"
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1796980654006,
+      "runId": "hex-2026_12_11-14_47_28-zqik5y",
+      "lastRunId": "no-run-id-provided"
+    }
+  },
+  {
+    "entityType": "dashboard",
+    "entityUrn": "urn:li:dashboard:(hex,acme-hex.01a26461-d9ba-7141-aca0-e5318b62686f)",
+    "changeType": "UPSERT",
+    "aspectName": "ownership",
+    "aspect": {
+      "json": {
+        "owners": [
+          {
+            "owner": "urn:li:corpuser:owner@example.com",
+            "type": "TECHNICAL_OWNER"
+          }
+        ],
+        "ownerTypes": {},
+        "lastModified": {
+          "time": 0,
+          "actor": "urn:li:corpuser:unknown"
+        }
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1796980654006,
+      "runId": "hex-2026_12_11-14_47_28-zqik5y",
+      "lastRunId": "no-run-id-provided"
+    }
+  },
+  {
+    "entityType": "dashboard",
+    "entityUrn": "urn:li:dashboard:(hex,acme-hex.01a26461-d9ba-7141-aca0-e5318b62686f)",
+    "changeType": "UPSERT",
+    "aspectName": "inputFields",
+    "aspect": {
+      "json": {
+        "fields": [
+          {
+            "schemaFieldUrn": "urn:li:schemaField:(urn:li:dataset:(urn:li:dataPlatform:postgres,warehouse.thelook_ecommerce.products,PROD),category)",
+            "schemaField": {
+              "fieldPath": "category",
+              "nullable": false,
+              "type": {
+                "type": {
+                  "com.linkedin.schema.NullType": {}
+                }
+              },
+              "nativeDataType": "",
+              "recursive": false,
+              "isPartOfKey": false
+            }
+          },
+          {
+            "schemaFieldUrn": "urn:li:schemaField:(urn:li:dataset:(urn:li:dataPlatform:postgres,warehouse.thelook_ecommerce.order_items,PROD),returned_at)",
+            "schemaField": {
+              "fieldPath": "returned_at",
+              "nullable": false,
+              "type": {
+                "type": {
+                  "com.linkedin.schema.NullType": {}
+                }
+              },
+              "nativeDataType": "",
+              "recursive": false,
+              "isPartOfKey": false
+            }
+          },
+          {
+            "schemaFieldUrn": "urn:li:schemaField:(urn:li:dataset:(urn:li:dataPlatform:postgres,warehouse.thelook_ecommerce.order_items,PROD),status)",
+            "schemaField": {
+              "fieldPath": "status",
+              "nullable": false,
+              "type": {
+                "type": {
+                  "com.linkedin.schema.NullType": {}
+                }
+              },
+              "nativeDataType": "",
+              "recursive": false,
+              "isPartOfKey": false
+            }
+          },
+          {
+            "schemaFieldUrn": "urn:li:schemaField:(urn:li:dataset:(urn:li:dataPlatform:postgres,warehouse.thelook_ecommerce.products,PROD),department)",
+            "schemaField": {
+              "fieldPath": "department",
+              "nullable": false,
+              "type": {
+                "type": {
+                  "com.linkedin.schema.NullType": {}
+                }
+              },
+              "nativeDataType": "",
+              "recursive": false,
+              "isPartOfKey": false
+            }
+          },
+          {
+            "schemaFieldUrn": "urn:li:schemaField:(urn:li:dataset:(urn:li:dataPlatform:postgres,warehouse.thelook_ecommerce.order_items,PROD),sale_price)",
+            "schemaField": {
+              "fieldPath": "sale_price",
+              "nullable": false,
+              "type": {
+                "type": {
+                  "com.linkedin.schema.NullType": {}
+                }
+              },
+              "nativeDataType": "",
+              "recursive": false,
+              "isPartOfKey": false
+            }
+          },
+          {
+            "schemaFieldUrn": "urn:li:schemaField:(urn:li:dataset:(urn:li:dataPlatform:postgres,warehouse.thelook_ecommerce.products,PROD),cost)",
+            "schemaField": {
+              "fieldPath": "cost",
+              "nullable": false,
+              "type": {
+                "type": {
+                  "com.linkedin.schema.NullType": {}
+                }
+              },
+              "nativeDataType": "",
+              "recursive": false,
+              "isPartOfKey": false
+            }
+          },
+          {
+            "schemaFieldUrn": "urn:li:schemaField:(urn:li:dataset:(urn:li:dataPlatform:postgres,warehouse.thelook_ecommerce.orders,PROD),status)",
+            "schemaField": {
+              "fieldPath": "status",
+              "nullable": false,
+              "type": {
+                "type": {
+                  "com.linkedin.schema.NullType": {}
+                }
+              },
+              "nativeDataType": "",
+              "recursive": false,
+              "isPartOfKey": false
+            }
+          },
+          {
+            "schemaFieldUrn": "urn:li:schemaField:(urn:li:dataset:(urn:li:dataPlatform:postgres,warehouse.thelook_ecommerce.orders,PROD),order_id)",
+            "schemaField": {
+              "fieldPath": "order_id",
+              "nullable": false,
+              "type": {
+                "type": {
+                  "com.linkedin.schema.NullType": {}
+                }
+              },
+              "nativeDataType": "",
+              "recursive": false,
+              "isPartOfKey": false
+            }
+          }
+        ]
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1796980654007,
+      "runId": "hex-2026_12_11-14_47_28-zqik5y",
+      "lastRunId": "no-run-id-provided"
+    }
+  },
+  {
+    "entityType": "dashboard",
+    "entityUrn": "urn:li:dashboard:(hex,acme-hex.01a26461-d9ba-7141-aca0-e5318b62686f)",
+    "changeType": "UPSERT",
+    "aspectName": "browsePathsV2",
+    "aspect": {
+      "json": {
+        "path": [
+          {
+            "id": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:hex,acme-hex)",
+            "urn": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:hex,acme-hex)"
+          },
+          {
+            "id": "urn:li:container:ff56fbdff6e5b729fe6871b5eae7721e",
+            "urn": "urn:li:container:ff56fbdff6e5b729fe6871b5eae7721e"
+          }
+        ]
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1796980654007,
+      "runId": "hex-2026_12_11-14_47_28-zqik5y",
+      "lastRunId": "no-run-id-provided"
+    }
+  },
+  {
+    "entityType": "dashboard",
+    "entityUrn": "urn:li:dashboard:(hex,acme-hex.01a26461-b3d9-7689-9755-6411c5b38bff)",
+    "changeType": "UPSERT",
+    "aspectName": "dashboardInfo",
+    "aspect": {
+      "json": {
+        "customProperties": {
+          "id": "01a26461-b3d9-7689-9755-6411c5b38bff"
+        },
+        "externalUrl": "https://app.hex.tech/00000000-0000-7000-8000-000000000001/hex/01a26461-b3d9-7689-9755-6411c5b38bff",
+        "title": "Sales Overview",
+        "description": "Revenue, order value and brand performance for theLook eCommerce.\n\n",
+        "charts": [],
+        "datasets": [],
+        "datasetEdges": [
+          {
+            "destinationUrn": "urn:li:dataset:(urn:li:dataPlatform:postgres,warehouse.thelook_ecommerce.order_items,PROD)"
+          },
+          {
+            "destinationUrn": "urn:li:dataset:(urn:li:dataPlatform:postgres,warehouse.thelook_ecommerce.products,PROD)"
+          }
+        ],
+        "dashboards": [],
+        "lastModified": {
+          "created": {
+            "time": 1796980454359,
+            "actor": "urn:li:corpuser:_ingestion"
+          },
+          "lastModified": {
+            "time": 1796980462707,
+            "actor": "urn:li:corpuser:_ingestion"
+          }
+        }
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1796980654702,
+      "runId": "hex-2026_12_11-14_47_28-zqik5y",
+      "lastRunId": "no-run-id-provided"
+    }
+  },
+  {
+    "entityType": "dashboard",
+    "entityUrn": "urn:li:dashboard:(hex,acme-hex.01a26461-b3d9-7689-9755-6411c5b38bff)",
+    "changeType": "UPSERT",
+    "aspectName": "subTypes",
+    "aspect": {
+      "json": {
+        "typeNames": [
+          "Project"
+        ]
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1796980654702,
+      "runId": "hex-2026_12_11-14_47_28-zqik5y",
+      "lastRunId": "no-run-id-provided"
+    }
+  },
+  {
+    "entityType": "dashboard",
+    "entityUrn": "urn:li:dashboard:(hex,acme-hex.01a26461-b3d9-7689-9755-6411c5b38bff)",
+    "changeType": "UPSERT",
+    "aspectName": "dataPlatformInstance",
+    "aspect": {
+      "json": {
+        "platform": "urn:li:dataPlatform:hex",
+        "instance": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:hex,acme-hex)"
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1796980654702,
+      "runId": "hex-2026_12_11-14_47_28-zqik5y",
+      "lastRunId": "no-run-id-provided"
+    }
+  },
+  {
+    "entityType": "dashboard",
+    "entityUrn": "urn:li:dashboard:(hex,acme-hex.01a26461-b3d9-7689-9755-6411c5b38bff)",
+    "changeType": "UPSERT",
+    "aspectName": "container",
+    "aspect": {
+      "json": {
+        "container": "urn:li:container:ff56fbdff6e5b729fe6871b5eae7721e"
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1796980654702,
+      "runId": "hex-2026_12_11-14_47_28-zqik5y",
+      "lastRunId": "no-run-id-provided"
+    }
+  },
+  {
+    "entityType": "dashboard",
+    "entityUrn": "urn:li:dashboard:(hex,acme-hex.01a26461-b3d9-7689-9755-6411c5b38bff)",
+    "changeType": "UPSERT",
+    "aspectName": "ownership",
+    "aspect": {
+      "json": {
+        "owners": [
+          {
+            "owner": "urn:li:corpuser:owner@example.com",
+            "type": "TECHNICAL_OWNER"
+          }
+        ],
+        "ownerTypes": {},
+        "lastModified": {
+          "time": 0,
+          "actor": "urn:li:corpuser:unknown"
+        }
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1796980654703,
+      "runId": "hex-2026_12_11-14_47_28-zqik5y",
+      "lastRunId": "no-run-id-provided"
+    }
+  },
+  {
+    "entityType": "dashboard",
+    "entityUrn": "urn:li:dashboard:(hex,acme-hex.01a26461-b3d9-7689-9755-6411c5b38bff)",
+    "changeType": "UPSERT",
+    "aspectName": "inputFields",
+    "aspect": {
+      "json": {
+        "fields": [
+          {
+            "schemaFieldUrn": "urn:li:schemaField:(urn:li:dataset:(urn:li:dataPlatform:postgres,warehouse.thelook_ecommerce.order_items,PROD),created_at)",
+            "schemaField": {
+              "fieldPath": "created_at",
+              "nullable": false,
+              "type": {
+                "type": {
+                  "com.linkedin.schema.NullType": {}
+                }
+              },
+              "nativeDataType": "",
+              "recursive": false,
+              "isPartOfKey": false
+            }
+          },
+          {
+            "schemaFieldUrn": "urn:li:schemaField:(urn:li:dataset:(urn:li:dataPlatform:postgres,warehouse.thelook_ecommerce.order_items,PROD),sale_price)",
+            "schemaField": {
+              "fieldPath": "sale_price",
+              "nullable": false,
+              "type": {
+                "type": {
+                  "com.linkedin.schema.NullType": {}
+                }
+              },
+              "nativeDataType": "",
+              "recursive": false,
+              "isPartOfKey": false
+            }
+          },
+          {
+            "schemaFieldUrn": "urn:li:schemaField:(urn:li:dataset:(urn:li:dataPlatform:postgres,warehouse.thelook_ecommerce.order_items,PROD),status)",
+            "schemaField": {
+              "fieldPath": "status",
+              "nullable": false,
+              "type": {
+                "type": {
+                  "com.linkedin.schema.NullType": {}
+                }
+              },
+              "nativeDataType": "",
+              "recursive": false,
+              "isPartOfKey": false
+            }
+          },
+          {
+            "schemaFieldUrn": "urn:li:schemaField:(urn:li:dataset:(urn:li:dataPlatform:postgres,warehouse.thelook_ecommerce.products,PROD),category)",
+            "schemaField": {
+              "fieldPath": "category",
+              "nullable": false,
+              "type": {
+                "type": {
+                  "com.linkedin.schema.NullType": {}
+                }
+              },
+              "nativeDataType": "",
+              "recursive": false,
+              "isPartOfKey": false
+            }
+          },
+          {
+            "schemaFieldUrn": "urn:li:schemaField:(urn:li:dataset:(urn:li:dataPlatform:postgres,warehouse.thelook_ecommerce.order_items,PROD),order_id)",
+            "schemaField": {
+              "fieldPath": "order_id",
+              "nullable": false,
+              "type": {
+                "type": {
+                  "com.linkedin.schema.NullType": {}
+                }
+              },
+              "nativeDataType": "",
+              "recursive": false,
+              "isPartOfKey": false
+            }
+          },
+          {
+            "schemaFieldUrn": "urn:li:schemaField:(urn:li:dataset:(urn:li:dataPlatform:postgres,warehouse.thelook_ecommerce.products,PROD),brand)",
+            "schemaField": {
+              "fieldPath": "brand",
+              "nullable": false,
+              "type": {
+                "type": {
+                  "com.linkedin.schema.NullType": {}
+                }
+              },
+              "nativeDataType": "",
+              "recursive": false,
+              "isPartOfKey": false
+            }
+          },
+          {
+            "schemaFieldUrn": "urn:li:schemaField:(urn:li:dataset:(urn:li:dataPlatform:postgres,warehouse.thelook_ecommerce.order_items,PROD),id)",
+            "schemaField": {
+              "fieldPath": "id",
+              "nullable": false,
+              "type": {
+                "type": {
+                  "com.linkedin.schema.NullType": {}
+                }
+              },
+              "nativeDataType": "",
+              "recursive": false,
+              "isPartOfKey": false
+            }
+          }
+        ]
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1796980654703,
+      "runId": "hex-2026_12_11-14_47_28-zqik5y",
+      "lastRunId": "no-run-id-provided"
+    }
+  },
+  {
+    "entityType": "dashboard",
+    "entityUrn": "urn:li:dashboard:(hex,acme-hex.01a26461-b3d9-7689-9755-6411c5b38bff)",
+    "changeType": "UPSERT",
+    "aspectName": "browsePathsV2",
+    "aspect": {
+      "json": {
+        "path": [
+          {
+            "id": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:hex,acme-hex)",
+            "urn": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:hex,acme-hex)"
+          },
+          {
+            "id": "urn:li:container:ff56fbdff6e5b729fe6871b5eae7721e",
+            "urn": "urn:li:container:ff56fbdff6e5b729fe6871b5eae7721e"
+          }
+        ]
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1796980654703,
+      "runId": "hex-2026_12_11-14_47_28-zqik5y",
+      "lastRunId": "no-run-id-provided"
+    }
+  },
+  {
+    "entityType": "container",
+    "entityUrn": "urn:li:container:ff56fbdff6e5b729fe6871b5eae7721e",
+    "changeType": "UPSERT",
+    "aspectName": "status",
+    "aspect": {
+      "json": {
+        "removed": false
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1796980654704,
+      "runId": "hex-2026_12_11-14_47_28-zqik5y",
+      "lastRunId": "no-run-id-provided"
+    }
+  },
+  {
+    "entityType": "dashboard",
+    "entityUrn": "urn:li:dashboard:(hex,acme-hex.01a26461-b3d9-7689-9755-6411c5b38bff)",
+    "changeType": "UPSERT",
+    "aspectName": "status",
+    "aspect": {
+      "json": {
+        "removed": false
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1796980654704,
+      "runId": "hex-2026_12_11-14_47_28-zqik5y",
+      "lastRunId": "no-run-id-provided"
+    }
+  },
+  {
+    "entityType": "dashboard",
+    "entityUrn": "urn:li:dashboard:(hex,acme-hex.01a26461-d9ba-7141-aca0-e5318b62686f)",
+    "changeType": "UPSERT",
+    "aspectName": "status",
+    "aspect": {
+      "json": {
+        "removed": false
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1796980654704,
+      "runId": "hex-2026_12_11-14_47_28-zqik5y",
+      "lastRunId": "no-run-id-provided"
+    }
+  },
+  {
+    "entityType": "dashboard",
+    "entityUrn": "urn:li:dashboard:(hex,acme-hex.01a26461-f879-775e-9385-d5656a7fe53e)",
+    "changeType": "UPSERT",
+    "aspectName": "status",
+    "aspect": {
+      "json": {
+        "removed": false
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1796980654704,
+      "runId": "hex-2026_12_11-14_47_28-zqik5y",
+      "lastRunId": "no-run-id-provided"
+    }
+  },
+  {
+    "entityType": "dashboard",
+    "entityUrn": "urn:li:dashboard:(hex,acme-hex.01a26462-11d7-7389-a75f-120b4657a1a0)",
+    "changeType": "UPSERT",
+    "aspectName": "status",
+    "aspect": {
+      "json": {
+        "removed": false
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1796980654705,
+      "runId": "hex-2026_12_11-14_47_28-zqik5y",
+      "lastRunId": "no-run-id-provided"
+    }
+  }
+]

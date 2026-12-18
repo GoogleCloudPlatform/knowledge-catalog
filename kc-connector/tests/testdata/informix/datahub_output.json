@@ -1,0 +1,3061 @@
+[
+{
+    "entityType": "container",
+    "entityUrn": "urn:li:container:77733c99e795642e6eb664d563617cda",
+    "changeType": "UPSERT",
+    "aspectName": "containerProperties",
+    "aspect": {
+        "json": {
+            "customProperties": {
+                "platform": "informix",
+                "instance": "sales-prod",
+                "env": "PROD",
+                "database": "kc_ref"
+            },
+            "name": "kc_ref",
+            "env": "PROD"
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1797137910684,
+        "runId": "informix-2026_12_13-04_58_29-vb6jge",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-informix-sales-prod"
+    }
+},
+{
+    "entityType": "container",
+    "entityUrn": "urn:li:container:77733c99e795642e6eb664d563617cda",
+    "changeType": "UPSERT",
+    "aspectName": "dataPlatformInstance",
+    "aspect": {
+        "json": {
+            "platform": "urn:li:dataPlatform:informix",
+            "instance": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:informix,sales-prod)"
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1797137910685,
+        "runId": "informix-2026_12_13-04_58_29-vb6jge",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-informix-sales-prod"
+    }
+},
+{
+    "entityType": "container",
+    "entityUrn": "urn:li:container:77733c99e795642e6eb664d563617cda",
+    "changeType": "UPSERT",
+    "aspectName": "subTypes",
+    "aspect": {
+        "json": {
+            "typeNames": [
+                "Database"
+            ]
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1797137910685,
+        "runId": "informix-2026_12_13-04_58_29-vb6jge",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-informix-sales-prod"
+    }
+},
+{
+    "entityType": "container",
+    "entityUrn": "urn:li:container:77733c99e795642e6eb664d563617cda",
+    "changeType": "UPSERT",
+    "aspectName": "browsePathsV2",
+    "aspect": {
+        "json": {
+            "path": [
+                {
+                    "id": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:informix,sales-prod)",
+                    "urn": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:informix,sales-prod)"
+                }
+            ]
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1797137910685,
+        "runId": "informix-2026_12_13-04_58_29-vb6jge",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-informix-sales-prod"
+    }
+},
+{
+    "entityType": "container",
+    "entityUrn": "urn:li:container:d420d164d908d1f77ce6d98771c9bfda",
+    "changeType": "UPSERT",
+    "aspectName": "containerProperties",
+    "aspect": {
+        "json": {
+            "customProperties": {
+                "platform": "informix",
+                "instance": "sales-prod",
+                "env": "PROD",
+                "database": "kc_ref",
+                "schema": "informix"
+            },
+            "name": "informix",
+            "env": "PROD"
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1797137911278,
+        "runId": "informix-2026_12_13-04_58_29-vb6jge",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-informix-sales-prod"
+    }
+},
+{
+    "entityType": "container",
+    "entityUrn": "urn:li:container:d420d164d908d1f77ce6d98771c9bfda",
+    "changeType": "UPSERT",
+    "aspectName": "dataPlatformInstance",
+    "aspect": {
+        "json": {
+            "platform": "urn:li:dataPlatform:informix",
+            "instance": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:informix,sales-prod)"
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1797137911279,
+        "runId": "informix-2026_12_13-04_58_29-vb6jge",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-informix-sales-prod"
+    }
+},
+{
+    "entityType": "container",
+    "entityUrn": "urn:li:container:d420d164d908d1f77ce6d98771c9bfda",
+    "changeType": "UPSERT",
+    "aspectName": "container",
+    "aspect": {
+        "json": {
+            "container": "urn:li:container:77733c99e795642e6eb664d563617cda"
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1797137911279,
+        "runId": "informix-2026_12_13-04_58_29-vb6jge",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-informix-sales-prod"
+    }
+},
+{
+    "entityType": "container",
+    "entityUrn": "urn:li:container:d420d164d908d1f77ce6d98771c9bfda",
+    "changeType": "UPSERT",
+    "aspectName": "subTypes",
+    "aspect": {
+        "json": {
+            "typeNames": [
+                "Schema"
+            ]
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1797137911280,
+        "runId": "informix-2026_12_13-04_58_29-vb6jge",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-informix-sales-prod"
+    }
+},
+{
+    "entityType": "container",
+    "entityUrn": "urn:li:container:d420d164d908d1f77ce6d98771c9bfda",
+    "changeType": "UPSERT",
+    "aspectName": "browsePathsV2",
+    "aspect": {
+        "json": {
+            "path": [
+                {
+                    "id": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:informix,sales-prod)",
+                    "urn": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:informix,sales-prod)"
+                },
+                {
+                    "id": "urn:li:container:77733c99e795642e6eb664d563617cda",
+                    "urn": "urn:li:container:77733c99e795642e6eb664d563617cda"
+                }
+            ]
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1797137911280,
+        "runId": "informix-2026_12_13-04_58_29-vb6jge",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-informix-sales-prod"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:informix,sales-prod.kc_ref.informix.orders,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "dataPlatformInstance",
+    "aspect": {
+        "json": {
+            "platform": "urn:li:dataPlatform:informix",
+            "instance": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:informix,sales-prod)"
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1797137911848,
+        "runId": "informix-2026_12_13-04_58_29-vb6jge",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-informix-sales-prod"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:informix,sales-prod.kc_ref.informix.orders,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "schemaMetadata",
+    "aspect": {
+        "json": {
+            "schemaName": "",
+            "platform": "urn:li:dataPlatform:informix",
+            "version": 0,
+            "created": {
+                "time": 0,
+                "actor": "urn:li:corpuser:unknown"
+            },
+            "lastModified": {
+                "time": 0,
+                "actor": "urn:li:corpuser:unknown"
+            },
+            "hash": "",
+            "platformSchema": {
+                "com.linkedin.schema.Schemaless": {}
+            },
+            "fields": [
+                {
+                    "fieldPath": "id",
+                    "nullable": false,
+                    "type": {
+                        "type": {
+                            "com.linkedin.schema.NumberType": {}
+                        }
+                    },
+                    "nativeDataType": "SERIAL",
+                    "recursive": false,
+                    "isPartOfKey": true
+                },
+                {
+                    "fieldPath": "customer",
+                    "nullable": false,
+                    "type": {
+                        "type": {
+                            "com.linkedin.schema.StringType": {}
+                        }
+                    },
+                    "nativeDataType": "VARCHAR(100)",
+                    "recursive": false,
+                    "isPartOfKey": false
+                },
+                {
+                    "fieldPath": "total",
+                    "nullable": true,
+                    "type": {
+                        "type": {
+                            "com.linkedin.schema.NumberType": {}
+                        }
+                    },
+                    "nativeDataType": "DECIMAL",
+                    "recursive": false,
+                    "isPartOfKey": false
+                },
+                {
+                    "fieldPath": "paid",
+                    "nullable": false,
+                    "type": {
+                        "type": {
+                            "com.linkedin.schema.BooleanType": {}
+                        }
+                    },
+                    "nativeDataType": "BOOLEAN",
+                    "recursive": false,
+                    "isPartOfKey": false
+                },
+                {
+                    "fieldPath": "placed_at",
+                    "nullable": false,
+                    "type": {
+                        "type": {
+                            "com.linkedin.schema.TimeType": {}
+                        }
+                    },
+                    "nativeDataType": "DATETIME",
+                    "recursive": false,
+                    "isPartOfKey": false
+                },
+                {
+                    "fieldPath": "ship_date",
+                    "nullable": true,
+                    "type": {
+                        "type": {
+                            "com.linkedin.schema.DateType": {}
+                        }
+                    },
+                    "nativeDataType": "DATE",
+                    "recursive": false,
+                    "isPartOfKey": false
+                },
+                {
+                    "fieldPath": "fulfillment_window",
+                    "nullable": true,
+                    "type": {
+                        "type": {
+                            "com.linkedin.schema.TimeType": {}
+                        }
+                    },
+                    "nativeDataType": "INTERVAL",
+                    "recursive": false,
+                    "isPartOfKey": false
+                },
+                {
+                    "fieldPath": "price.eur",
+                    "nullable": true,
+                    "type": {
+                        "type": {
+                            "com.linkedin.schema.NumberType": {}
+                        }
+                    },
+                    "nativeDataType": "DECIMAL",
+                    "recursive": false,
+                    "isPartOfKey": false
+                }
+            ]
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1797137911849,
+        "runId": "informix-2026_12_13-04_58_29-vb6jge",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-informix-sales-prod"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:informix,sales-prod.kc_ref.informix.orders,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "datasetProperties",
+    "aspect": {
+        "json": {
+            "customProperties": {},
+            "name": "orders",
+            "tags": []
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1797137911850,
+        "runId": "informix-2026_12_13-04_58_29-vb6jge",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-informix-sales-prod"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:informix,sales-prod.kc_ref.informix.orders,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "container",
+    "aspect": {
+        "json": {
+            "container": "urn:li:container:d420d164d908d1f77ce6d98771c9bfda"
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1797137911850,
+        "runId": "informix-2026_12_13-04_58_29-vb6jge",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-informix-sales-prod"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:informix,sales-prod.kc_ref.informix.orders,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "subTypes",
+    "aspect": {
+        "json": {
+            "typeNames": [
+                "Table"
+            ]
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1797137911851,
+        "runId": "informix-2026_12_13-04_58_29-vb6jge",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-informix-sales-prod"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:informix,sales-prod.kc_ref.informix.orders,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "browsePathsV2",
+    "aspect": {
+        "json": {
+            "path": [
+                {
+                    "id": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:informix,sales-prod)",
+                    "urn": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:informix,sales-prod)"
+                },
+                {
+                    "id": "urn:li:container:77733c99e795642e6eb664d563617cda",
+                    "urn": "urn:li:container:77733c99e795642e6eb664d563617cda"
+                },
+                {
+                    "id": "urn:li:container:d420d164d908d1f77ce6d98771c9bfda",
+                    "urn": "urn:li:container:d420d164d908d1f77ce6d98771c9bfda"
+                }
+            ]
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1797137911851,
+        "runId": "informix-2026_12_13-04_58_29-vb6jge",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-informix-sales-prod"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:informix,sales-prod.kc_ref.informix.products,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "dataPlatformInstance",
+    "aspect": {
+        "json": {
+            "platform": "urn:li:dataPlatform:informix",
+            "instance": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:informix,sales-prod)"
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1797137912440,
+        "runId": "informix-2026_12_13-04_58_29-vb6jge",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-informix-sales-prod"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:informix,sales-prod.kc_ref.informix.products,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "schemaMetadata",
+    "aspect": {
+        "json": {
+            "schemaName": "",
+            "platform": "urn:li:dataPlatform:informix",
+            "version": 0,
+            "created": {
+                "time": 0,
+                "actor": "urn:li:corpuser:unknown"
+            },
+            "lastModified": {
+                "time": 0,
+                "actor": "urn:li:corpuser:unknown"
+            },
+            "hash": "",
+            "platformSchema": {
+                "com.linkedin.schema.Schemaless": {}
+            },
+            "fields": [
+                {
+                    "fieldPath": "sku",
+                    "nullable": false,
+                    "type": {
+                        "type": {
+                            "com.linkedin.schema.StringType": {}
+                        }
+                    },
+                    "nativeDataType": "VARCHAR(20)",
+                    "recursive": false,
+                    "isPartOfKey": true
+                },
+                {
+                    "fieldPath": "title",
+                    "nullable": false,
+                    "type": {
+                        "type": {
+                            "com.linkedin.schema.StringType": {}
+                        }
+                    },
+                    "nativeDataType": "VARCHAR(200)",
+                    "recursive": false,
+                    "isPartOfKey": false
+                }
+            ]
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1797137912441,
+        "runId": "informix-2026_12_13-04_58_29-vb6jge",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-informix-sales-prod"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:informix,sales-prod.kc_ref.informix.products,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "datasetProperties",
+    "aspect": {
+        "json": {
+            "customProperties": {},
+            "name": "products",
+            "tags": []
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1797137912441,
+        "runId": "informix-2026_12_13-04_58_29-vb6jge",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-informix-sales-prod"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:informix,sales-prod.kc_ref.informix.products,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "container",
+    "aspect": {
+        "json": {
+            "container": "urn:li:container:d420d164d908d1f77ce6d98771c9bfda"
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1797137912442,
+        "runId": "informix-2026_12_13-04_58_29-vb6jge",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-informix-sales-prod"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:informix,sales-prod.kc_ref.informix.products,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "subTypes",
+    "aspect": {
+        "json": {
+            "typeNames": [
+                "Table"
+            ]
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1797137912442,
+        "runId": "informix-2026_12_13-04_58_29-vb6jge",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-informix-sales-prod"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:informix,sales-prod.kc_ref.informix.products,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "browsePathsV2",
+    "aspect": {
+        "json": {
+            "path": [
+                {
+                    "id": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:informix,sales-prod)",
+                    "urn": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:informix,sales-prod)"
+                },
+                {
+                    "id": "urn:li:container:77733c99e795642e6eb664d563617cda",
+                    "urn": "urn:li:container:77733c99e795642e6eb664d563617cda"
+                },
+                {
+                    "id": "urn:li:container:d420d164d908d1f77ce6d98771c9bfda",
+                    "urn": "urn:li:container:d420d164d908d1f77ce6d98771c9bfda"
+                }
+            ]
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1797137912442,
+        "runId": "informix-2026_12_13-04_58_29-vb6jge",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-informix-sales-prod"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:informix,sales-prod.kc_ref.informix.order items,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "dataPlatformInstance",
+    "aspect": {
+        "json": {
+            "platform": "urn:li:dataPlatform:informix",
+            "instance": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:informix,sales-prod)"
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1797137913011,
+        "runId": "informix-2026_12_13-04_58_29-vb6jge",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-informix-sales-prod"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:informix,sales-prod.kc_ref.informix.order items,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "schemaMetadata",
+    "aspect": {
+        "json": {
+            "schemaName": "",
+            "platform": "urn:li:dataPlatform:informix",
+            "version": 0,
+            "created": {
+                "time": 0,
+                "actor": "urn:li:corpuser:unknown"
+            },
+            "lastModified": {
+                "time": 0,
+                "actor": "urn:li:corpuser:unknown"
+            },
+            "hash": "",
+            "platformSchema": {
+                "com.linkedin.schema.Schemaless": {}
+            },
+            "fields": [
+                {
+                    "fieldPath": "order_id",
+                    "nullable": false,
+                    "type": {
+                        "type": {
+                            "com.linkedin.schema.NumberType": {}
+                        }
+                    },
+                    "nativeDataType": "INTEGER",
+                    "recursive": false,
+                    "isPartOfKey": true
+                },
+                {
+                    "fieldPath": "line_no",
+                    "nullable": false,
+                    "type": {
+                        "type": {
+                            "com.linkedin.schema.NumberType": {}
+                        }
+                    },
+                    "nativeDataType": "SMALLINT",
+                    "recursive": false,
+                    "isPartOfKey": true
+                },
+                {
+                    "fieldPath": "sku",
+                    "nullable": false,
+                    "type": {
+                        "type": {
+                            "com.linkedin.schema.StringType": {}
+                        }
+                    },
+                    "nativeDataType": "VARCHAR(20)",
+                    "recursive": false,
+                    "isPartOfKey": false
+                },
+                {
+                    "fieldPath": "quantity",
+                    "nullable": false,
+                    "type": {
+                        "type": {
+                            "com.linkedin.schema.NumberType": {}
+                        }
+                    },
+                    "nativeDataType": "INTEGER",
+                    "recursive": false,
+                    "isPartOfKey": false
+                },
+                {
+                    "fieldPath": "unit price",
+                    "nullable": false,
+                    "type": {
+                        "type": {
+                            "com.linkedin.schema.NumberType": {}
+                        }
+                    },
+                    "nativeDataType": "DECIMAL",
+                    "recursive": false,
+                    "isPartOfKey": false
+                }
+            ],
+            "foreignKeys": [
+                {
+                    "name": "fk_items_order",
+                    "foreignFields": [
+                        "urn:li:schemaField:(urn:li:dataset:(urn:li:dataPlatform:informix,sales-prod.kc_ref.informix.orders,PROD),id)"
+                    ],
+                    "sourceFields": [
+                        "urn:li:schemaField:(urn:li:dataset:(urn:li:dataPlatform:informix,sales-prod.kc_ref.informix.order items,PROD),order_id)"
+                    ],
+                    "foreignDataset": "urn:li:dataset:(urn:li:dataPlatform:informix,sales-prod.kc_ref.informix.orders,PROD)"
+                },
+                {
+                    "name": "fk_items_product",
+                    "foreignFields": [
+                        "urn:li:schemaField:(urn:li:dataset:(urn:li:dataPlatform:informix,sales-prod.kc_ref.informix.products,PROD),sku)"
+                    ],
+                    "sourceFields": [
+                        "urn:li:schemaField:(urn:li:dataset:(urn:li:dataPlatform:informix,sales-prod.kc_ref.informix.order items,PROD),sku)"
+                    ],
+                    "foreignDataset": "urn:li:dataset:(urn:li:dataPlatform:informix,sales-prod.kc_ref.informix.products,PROD)"
+                }
+            ]
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1797137913012,
+        "runId": "informix-2026_12_13-04_58_29-vb6jge",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-informix-sales-prod"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:informix,sales-prod.kc_ref.informix.order items,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "datasetProperties",
+    "aspect": {
+        "json": {
+            "customProperties": {},
+            "name": "order items",
+            "tags": []
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1797137913014,
+        "runId": "informix-2026_12_13-04_58_29-vb6jge",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-informix-sales-prod"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:informix,sales-prod.kc_ref.informix.order items,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "container",
+    "aspect": {
+        "json": {
+            "container": "urn:li:container:d420d164d908d1f77ce6d98771c9bfda"
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1797137913014,
+        "runId": "informix-2026_12_13-04_58_29-vb6jge",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-informix-sales-prod"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:informix,sales-prod.kc_ref.informix.order items,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "subTypes",
+    "aspect": {
+        "json": {
+            "typeNames": [
+                "Table"
+            ]
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1797137913014,
+        "runId": "informix-2026_12_13-04_58_29-vb6jge",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-informix-sales-prod"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:informix,sales-prod.kc_ref.informix.order items,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "browsePathsV2",
+    "aspect": {
+        "json": {
+            "path": [
+                {
+                    "id": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:informix,sales-prod)",
+                    "urn": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:informix,sales-prod)"
+                },
+                {
+                    "id": "urn:li:container:77733c99e795642e6eb664d563617cda",
+                    "urn": "urn:li:container:77733c99e795642e6eb664d563617cda"
+                },
+                {
+                    "id": "urn:li:container:d420d164d908d1f77ce6d98771c9bfda",
+                    "urn": "urn:li:container:d420d164d908d1f77ce6d98771c9bfda"
+                }
+            ]
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1797137913015,
+        "runId": "informix-2026_12_13-04_58_29-vb6jge",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-informix-sales-prod"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:informix,sales-prod.kc_ref.informix.child_with_excluded_fk,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "dataPlatformInstance",
+    "aspect": {
+        "json": {
+            "platform": "urn:li:dataPlatform:informix",
+            "instance": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:informix,sales-prod)"
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1797137913630,
+        "runId": "informix-2026_12_13-04_58_29-vb6jge",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-informix-sales-prod"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:informix,sales-prod.kc_ref.informix.child_with_excluded_fk,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "schemaMetadata",
+    "aspect": {
+        "json": {
+            "schemaName": "",
+            "platform": "urn:li:dataPlatform:informix",
+            "version": 0,
+            "created": {
+                "time": 0,
+                "actor": "urn:li:corpuser:unknown"
+            },
+            "lastModified": {
+                "time": 0,
+                "actor": "urn:li:corpuser:unknown"
+            },
+            "hash": "",
+            "platformSchema": {
+                "com.linkedin.schema.Schemaless": {}
+            },
+            "fields": [
+                {
+                    "fieldPath": "id",
+                    "nullable": false,
+                    "type": {
+                        "type": {
+                            "com.linkedin.schema.NumberType": {}
+                        }
+                    },
+                    "nativeDataType": "SERIAL8",
+                    "recursive": false,
+                    "isPartOfKey": true
+                },
+                {
+                    "fieldPath": "order_id",
+                    "nullable": false,
+                    "type": {
+                        "type": {
+                            "com.linkedin.schema.NumberType": {}
+                        }
+                    },
+                    "nativeDataType": "INTEGER",
+                    "recursive": false,
+                    "isPartOfKey": false
+                },
+                {
+                    "fieldPath": "parent_id",
+                    "nullable": false,
+                    "type": {
+                        "type": {
+                            "com.linkedin.schema.NumberType": {}
+                        }
+                    },
+                    "nativeDataType": "INTEGER",
+                    "recursive": false,
+                    "isPartOfKey": false
+                }
+            ],
+            "foreignKeys": [
+                {
+                    "name": "fk_child_order",
+                    "foreignFields": [
+                        "urn:li:schemaField:(urn:li:dataset:(urn:li:dataPlatform:informix,sales-prod.kc_ref.informix.orders,PROD),id)"
+                    ],
+                    "sourceFields": [
+                        "urn:li:schemaField:(urn:li:dataset:(urn:li:dataPlatform:informix,sales-prod.kc_ref.informix.child_with_excluded_fk,PROD),order_id)"
+                    ],
+                    "foreignDataset": "urn:li:dataset:(urn:li:dataPlatform:informix,sales-prod.kc_ref.informix.orders,PROD)"
+                },
+                {
+                    "name": "fk_child_excluded",
+                    "foreignFields": [
+                        "urn:li:schemaField:(urn:li:dataset:(urn:li:dataPlatform:informix,sales-prod.kc_ref.informix.excluded_parent,PROD),id)"
+                    ],
+                    "sourceFields": [
+                        "urn:li:schemaField:(urn:li:dataset:(urn:li:dataPlatform:informix,sales-prod.kc_ref.informix.child_with_excluded_fk,PROD),parent_id)"
+                    ],
+                    "foreignDataset": "urn:li:dataset:(urn:li:dataPlatform:informix,sales-prod.kc_ref.informix.excluded_parent,PROD)"
+                }
+            ]
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1797137913631,
+        "runId": "informix-2026_12_13-04_58_29-vb6jge",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-informix-sales-prod"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:informix,sales-prod.kc_ref.informix.child_with_excluded_fk,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "datasetProperties",
+    "aspect": {
+        "json": {
+            "customProperties": {},
+            "name": "child_with_excluded_fk",
+            "tags": []
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1797137913632,
+        "runId": "informix-2026_12_13-04_58_29-vb6jge",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-informix-sales-prod"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:informix,sales-prod.kc_ref.informix.child_with_excluded_fk,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "container",
+    "aspect": {
+        "json": {
+            "container": "urn:li:container:d420d164d908d1f77ce6d98771c9bfda"
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1797137913632,
+        "runId": "informix-2026_12_13-04_58_29-vb6jge",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-informix-sales-prod"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:informix,sales-prod.kc_ref.informix.child_with_excluded_fk,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "subTypes",
+    "aspect": {
+        "json": {
+            "typeNames": [
+                "Table"
+            ]
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1797137913632,
+        "runId": "informix-2026_12_13-04_58_29-vb6jge",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-informix-sales-prod"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:informix,sales-prod.kc_ref.informix.child_with_excluded_fk,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "browsePathsV2",
+    "aspect": {
+        "json": {
+            "path": [
+                {
+                    "id": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:informix,sales-prod)",
+                    "urn": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:informix,sales-prod)"
+                },
+                {
+                    "id": "urn:li:container:77733c99e795642e6eb664d563617cda",
+                    "urn": "urn:li:container:77733c99e795642e6eb664d563617cda"
+                },
+                {
+                    "id": "urn:li:container:d420d164d908d1f77ce6d98771c9bfda",
+                    "urn": "urn:li:container:d420d164d908d1f77ce6d98771c9bfda"
+                }
+            ]
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1797137913633,
+        "runId": "informix-2026_12_13-04_58_29-vb6jge",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-informix-sales-prod"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:informix,sales-prod.kc_ref.informix.CustomerNotes,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "dataPlatformInstance",
+    "aspect": {
+        "json": {
+            "platform": "urn:li:dataPlatform:informix",
+            "instance": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:informix,sales-prod)"
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1797137914233,
+        "runId": "informix-2026_12_13-04_58_29-vb6jge",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-informix-sales-prod"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:informix,sales-prod.kc_ref.informix.CustomerNotes,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "schemaMetadata",
+    "aspect": {
+        "json": {
+            "schemaName": "",
+            "platform": "urn:li:dataPlatform:informix",
+            "version": 0,
+            "created": {
+                "time": 0,
+                "actor": "urn:li:corpuser:unknown"
+            },
+            "lastModified": {
+                "time": 0,
+                "actor": "urn:li:corpuser:unknown"
+            },
+            "hash": "",
+            "platformSchema": {
+                "com.linkedin.schema.Schemaless": {}
+            },
+            "fields": [
+                {
+                    "fieldPath": "NoteId",
+                    "nullable": false,
+                    "type": {
+                        "type": {
+                            "com.linkedin.schema.NumberType": {}
+                        }
+                    },
+                    "nativeDataType": "INTEGER",
+                    "recursive": false,
+                    "isPartOfKey": true
+                },
+                {
+                    "fieldPath": "Body",
+                    "nullable": true,
+                    "type": {
+                        "type": {
+                            "com.linkedin.schema.StringType": {}
+                        }
+                    },
+                    "nativeDataType": "LVARCHAR(500)",
+                    "recursive": false,
+                    "isPartOfKey": false
+                }
+            ]
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1797137914234,
+        "runId": "informix-2026_12_13-04_58_29-vb6jge",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-informix-sales-prod"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:informix,sales-prod.kc_ref.informix.CustomerNotes,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "datasetProperties",
+    "aspect": {
+        "json": {
+            "customProperties": {},
+            "name": "CustomerNotes",
+            "tags": []
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1797137914234,
+        "runId": "informix-2026_12_13-04_58_29-vb6jge",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-informix-sales-prod"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:informix,sales-prod.kc_ref.informix.CustomerNotes,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "container",
+    "aspect": {
+        "json": {
+            "container": "urn:li:container:d420d164d908d1f77ce6d98771c9bfda"
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1797137914235,
+        "runId": "informix-2026_12_13-04_58_29-vb6jge",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-informix-sales-prod"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:informix,sales-prod.kc_ref.informix.CustomerNotes,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "subTypes",
+    "aspect": {
+        "json": {
+            "typeNames": [
+                "Table"
+            ]
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1797137914235,
+        "runId": "informix-2026_12_13-04_58_29-vb6jge",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-informix-sales-prod"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:informix,sales-prod.kc_ref.informix.CustomerNotes,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "browsePathsV2",
+    "aspect": {
+        "json": {
+            "path": [
+                {
+                    "id": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:informix,sales-prod)",
+                    "urn": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:informix,sales-prod)"
+                },
+                {
+                    "id": "urn:li:container:77733c99e795642e6eb664d563617cda",
+                    "urn": "urn:li:container:77733c99e795642e6eb664d563617cda"
+                },
+                {
+                    "id": "urn:li:container:d420d164d908d1f77ce6d98771c9bfda",
+                    "urn": "urn:li:container:d420d164d908d1f77ce6d98771c9bfda"
+                }
+            ]
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1797137914235,
+        "runId": "informix-2026_12_13-04_58_29-vb6jge",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-informix-sales-prod"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:informix,sales-prod.kc_ref.informix.refunds,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "dataPlatformInstance",
+    "aspect": {
+        "json": {
+            "platform": "urn:li:dataPlatform:informix",
+            "instance": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:informix,sales-prod)"
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1797137914814,
+        "runId": "informix-2026_12_13-04_58_29-vb6jge",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-informix-sales-prod"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:informix,sales-prod.kc_ref.informix.refunds,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "schemaMetadata",
+    "aspect": {
+        "json": {
+            "schemaName": "",
+            "platform": "urn:li:dataPlatform:informix",
+            "version": 0,
+            "created": {
+                "time": 0,
+                "actor": "urn:li:corpuser:unknown"
+            },
+            "lastModified": {
+                "time": 0,
+                "actor": "urn:li:corpuser:unknown"
+            },
+            "hash": "",
+            "platformSchema": {
+                "com.linkedin.schema.Schemaless": {}
+            },
+            "fields": [
+                {
+                    "fieldPath": "order_id",
+                    "nullable": false,
+                    "type": {
+                        "type": {
+                            "com.linkedin.schema.NumberType": {}
+                        }
+                    },
+                    "nativeDataType": "INTEGER",
+                    "recursive": false,
+                    "isPartOfKey": false
+                },
+                {
+                    "fieldPath": "reason",
+                    "nullable": true,
+                    "type": {
+                        "type": {
+                            "com.linkedin.schema.StringType": {}
+                        }
+                    },
+                    "nativeDataType": "VARCHAR(200)",
+                    "recursive": false,
+                    "isPartOfKey": false
+                }
+            ]
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1797137914814,
+        "runId": "informix-2026_12_13-04_58_29-vb6jge",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-informix-sales-prod"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:informix,sales-prod.kc_ref.informix.refunds,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "datasetProperties",
+    "aspect": {
+        "json": {
+            "customProperties": {},
+            "name": "refunds",
+            "tags": []
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1797137914815,
+        "runId": "informix-2026_12_13-04_58_29-vb6jge",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-informix-sales-prod"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:informix,sales-prod.kc_ref.informix.refunds,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "container",
+    "aspect": {
+        "json": {
+            "container": "urn:li:container:d420d164d908d1f77ce6d98771c9bfda"
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1797137914815,
+        "runId": "informix-2026_12_13-04_58_29-vb6jge",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-informix-sales-prod"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:informix,sales-prod.kc_ref.informix.refunds,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "subTypes",
+    "aspect": {
+        "json": {
+            "typeNames": [
+                "Table"
+            ]
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1797137914816,
+        "runId": "informix-2026_12_13-04_58_29-vb6jge",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-informix-sales-prod"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:informix,sales-prod.kc_ref.informix.refunds,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "browsePathsV2",
+    "aspect": {
+        "json": {
+            "path": [
+                {
+                    "id": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:informix,sales-prod)",
+                    "urn": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:informix,sales-prod)"
+                },
+                {
+                    "id": "urn:li:container:77733c99e795642e6eb664d563617cda",
+                    "urn": "urn:li:container:77733c99e795642e6eb664d563617cda"
+                },
+                {
+                    "id": "urn:li:container:d420d164d908d1f77ce6d98771c9bfda",
+                    "urn": "urn:li:container:d420d164d908d1f77ce6d98771c9bfda"
+                }
+            ]
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1797137914816,
+        "runId": "informix-2026_12_13-04_58_29-vb6jge",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-informix-sales-prod"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:informix,sales-prod.kc_ref.informix.omitted_pk_demo,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "dataPlatformInstance",
+    "aspect": {
+        "json": {
+            "platform": "urn:li:dataPlatform:informix",
+            "instance": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:informix,sales-prod)"
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1797137915442,
+        "runId": "informix-2026_12_13-04_58_29-vb6jge",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-informix-sales-prod"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:informix,sales-prod.kc_ref.informix.omitted_pk_demo,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "schemaMetadata",
+    "aspect": {
+        "json": {
+            "schemaName": "",
+            "platform": "urn:li:dataPlatform:informix",
+            "version": 0,
+            "created": {
+                "time": 0,
+                "actor": "urn:li:corpuser:unknown"
+            },
+            "lastModified": {
+                "time": 0,
+                "actor": "urn:li:corpuser:unknown"
+            },
+            "hash": "",
+            "platformSchema": {
+                "com.linkedin.schema.Schemaless": {}
+            },
+            "fields": [
+                {
+                    "fieldPath": "id",
+                    "nullable": false,
+                    "type": {
+                        "type": {
+                            "com.linkedin.schema.NumberType": {}
+                        }
+                    },
+                    "nativeDataType": "INTEGER",
+                    "recursive": false,
+                    "isPartOfKey": true
+                },
+                {
+                    "fieldPath": "@bad_pk",
+                    "nullable": false,
+                    "type": {
+                        "type": {
+                            "com.linkedin.schema.NumberType": {}
+                        }
+                    },
+                    "nativeDataType": "INTEGER",
+                    "recursive": false,
+                    "isPartOfKey": true
+                },
+                {
+                    "fieldPath": "note",
+                    "nullable": true,
+                    "type": {
+                        "type": {
+                            "com.linkedin.schema.StringType": {}
+                        }
+                    },
+                    "nativeDataType": "VARCHAR(40)",
+                    "recursive": false,
+                    "isPartOfKey": false
+                }
+            ]
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1797137915442,
+        "runId": "informix-2026_12_13-04_58_29-vb6jge",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-informix-sales-prod"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:informix,sales-prod.kc_ref.informix.omitted_pk_demo,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "datasetProperties",
+    "aspect": {
+        "json": {
+            "customProperties": {},
+            "name": "omitted_pk_demo",
+            "tags": []
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1797137915443,
+        "runId": "informix-2026_12_13-04_58_29-vb6jge",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-informix-sales-prod"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:informix,sales-prod.kc_ref.informix.omitted_pk_demo,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "container",
+    "aspect": {
+        "json": {
+            "container": "urn:li:container:d420d164d908d1f77ce6d98771c9bfda"
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1797137915444,
+        "runId": "informix-2026_12_13-04_58_29-vb6jge",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-informix-sales-prod"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:informix,sales-prod.kc_ref.informix.omitted_pk_demo,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "subTypes",
+    "aspect": {
+        "json": {
+            "typeNames": [
+                "Table"
+            ]
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1797137915444,
+        "runId": "informix-2026_12_13-04_58_29-vb6jge",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-informix-sales-prod"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:informix,sales-prod.kc_ref.informix.omitted_pk_demo,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "browsePathsV2",
+    "aspect": {
+        "json": {
+            "path": [
+                {
+                    "id": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:informix,sales-prod)",
+                    "urn": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:informix,sales-prod)"
+                },
+                {
+                    "id": "urn:li:container:77733c99e795642e6eb664d563617cda",
+                    "urn": "urn:li:container:77733c99e795642e6eb664d563617cda"
+                },
+                {
+                    "id": "urn:li:container:d420d164d908d1f77ce6d98771c9bfda",
+                    "urn": "urn:li:container:d420d164d908d1f77ce6d98771c9bfda"
+                }
+            ]
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1797137915444,
+        "runId": "informix-2026_12_13-04_58_29-vb6jge",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-informix-sales-prod"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:informix,sales-prod.kc_ref.informix.type_samples,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "dataPlatformInstance",
+    "aspect": {
+        "json": {
+            "platform": "urn:li:dataPlatform:informix",
+            "instance": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:informix,sales-prod)"
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1797137915823,
+        "runId": "informix-2026_12_13-04_58_29-vb6jge",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-informix-sales-prod"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:informix,sales-prod.kc_ref.informix.type_samples,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "schemaMetadata",
+    "aspect": {
+        "json": {
+            "schemaName": "",
+            "platform": "urn:li:dataPlatform:informix",
+            "version": 0,
+            "created": {
+                "time": 0,
+                "actor": "urn:li:corpuser:unknown"
+            },
+            "lastModified": {
+                "time": 0,
+                "actor": "urn:li:corpuser:unknown"
+            },
+            "hash": "",
+            "platformSchema": {
+                "com.linkedin.schema.Schemaless": {}
+            },
+            "fields": [
+                {
+                    "fieldPath": "id",
+                    "nullable": false,
+                    "type": {
+                        "type": {
+                            "com.linkedin.schema.NumberType": {}
+                        }
+                    },
+                    "nativeDataType": "BIGSERIAL",
+                    "recursive": false,
+                    "isPartOfKey": true
+                },
+                {
+                    "fieldPath": "c_char",
+                    "nullable": true,
+                    "type": {
+                        "type": {
+                            "com.linkedin.schema.StringType": {}
+                        }
+                    },
+                    "nativeDataType": "CHAR(3)",
+                    "recursive": false,
+                    "isPartOfKey": false
+                },
+                {
+                    "fieldPath": "c_varchar",
+                    "nullable": true,
+                    "type": {
+                        "type": {
+                            "com.linkedin.schema.StringType": {}
+                        }
+                    },
+                    "nativeDataType": "VARCHAR(100)",
+                    "recursive": false,
+                    "isPartOfKey": false
+                },
+                {
+                    "fieldPath": "c_nchar",
+                    "nullable": true,
+                    "type": {
+                        "type": {
+                            "com.linkedin.schema.StringType": {}
+                        }
+                    },
+                    "nativeDataType": "NCHAR(4)",
+                    "recursive": false,
+                    "isPartOfKey": false
+                },
+                {
+                    "fieldPath": "c_nvarchar",
+                    "nullable": true,
+                    "type": {
+                        "type": {
+                            "com.linkedin.schema.StringType": {}
+                        }
+                    },
+                    "nativeDataType": "NVARCHAR(80)",
+                    "recursive": false,
+                    "isPartOfKey": false
+                },
+                {
+                    "fieldPath": "c_lvarchar",
+                    "nullable": true,
+                    "type": {
+                        "type": {
+                            "com.linkedin.schema.StringType": {}
+                        }
+                    },
+                    "nativeDataType": "LVARCHAR(500)",
+                    "recursive": false,
+                    "isPartOfKey": false
+                },
+                {
+                    "fieldPath": "c_text",
+                    "nullable": true,
+                    "type": {
+                        "type": {
+                            "com.linkedin.schema.StringType": {}
+                        }
+                    },
+                    "nativeDataType": "TEXT",
+                    "recursive": false,
+                    "isPartOfKey": false
+                },
+                {
+                    "fieldPath": "c_clob",
+                    "nullable": true,
+                    "type": {
+                        "type": {
+                            "com.linkedin.schema.StringType": {}
+                        }
+                    },
+                    "nativeDataType": "CLOB",
+                    "recursive": false,
+                    "isPartOfKey": false
+                },
+                {
+                    "fieldPath": "c_smallint",
+                    "nullable": true,
+                    "type": {
+                        "type": {
+                            "com.linkedin.schema.NumberType": {}
+                        }
+                    },
+                    "nativeDataType": "SMALLINT",
+                    "recursive": false,
+                    "isPartOfKey": false
+                },
+                {
+                    "fieldPath": "c_int",
+                    "nullable": true,
+                    "type": {
+                        "type": {
+                            "com.linkedin.schema.NumberType": {}
+                        }
+                    },
+                    "nativeDataType": "INTEGER",
+                    "recursive": false,
+                    "isPartOfKey": false
+                },
+                {
+                    "fieldPath": "c_int8",
+                    "nullable": true,
+                    "type": {
+                        "type": {
+                            "com.linkedin.schema.NumberType": {}
+                        }
+                    },
+                    "nativeDataType": "INT8",
+                    "recursive": false,
+                    "isPartOfKey": false
+                },
+                {
+                    "fieldPath": "c_bigint",
+                    "nullable": true,
+                    "type": {
+                        "type": {
+                            "com.linkedin.schema.NumberType": {}
+                        }
+                    },
+                    "nativeDataType": "BIGINT",
+                    "recursive": false,
+                    "isPartOfKey": false
+                },
+                {
+                    "fieldPath": "c_float",
+                    "nullable": true,
+                    "type": {
+                        "type": {
+                            "com.linkedin.schema.NumberType": {}
+                        }
+                    },
+                    "nativeDataType": "FLOAT",
+                    "recursive": false,
+                    "isPartOfKey": false
+                },
+                {
+                    "fieldPath": "c_smallfloat",
+                    "nullable": true,
+                    "type": {
+                        "type": {
+                            "com.linkedin.schema.NumberType": {}
+                        }
+                    },
+                    "nativeDataType": "SMALLFLOAT",
+                    "recursive": false,
+                    "isPartOfKey": false
+                },
+                {
+                    "fieldPath": "c_decimal",
+                    "nullable": true,
+                    "type": {
+                        "type": {
+                            "com.linkedin.schema.NumberType": {}
+                        }
+                    },
+                    "nativeDataType": "DECIMAL",
+                    "recursive": false,
+                    "isPartOfKey": false
+                },
+                {
+                    "fieldPath": "c_money",
+                    "nullable": true,
+                    "type": {
+                        "type": {
+                            "com.linkedin.schema.NumberType": {}
+                        }
+                    },
+                    "nativeDataType": "MONEY",
+                    "recursive": false,
+                    "isPartOfKey": false
+                },
+                {
+                    "fieldPath": "c_bool",
+                    "nullable": true,
+                    "type": {
+                        "type": {
+                            "com.linkedin.schema.BooleanType": {}
+                        }
+                    },
+                    "nativeDataType": "BOOLEAN",
+                    "recursive": false,
+                    "isPartOfKey": false
+                },
+                {
+                    "fieldPath": "c_byte",
+                    "nullable": true,
+                    "type": {
+                        "type": {
+                            "com.linkedin.schema.BytesType": {}
+                        }
+                    },
+                    "nativeDataType": "BYTE",
+                    "recursive": false,
+                    "isPartOfKey": false
+                },
+                {
+                    "fieldPath": "c_blob",
+                    "nullable": true,
+                    "type": {
+                        "type": {
+                            "com.linkedin.schema.BytesType": {}
+                        }
+                    },
+                    "nativeDataType": "BLOB",
+                    "recursive": false,
+                    "isPartOfKey": false
+                },
+                {
+                    "fieldPath": "c_date",
+                    "nullable": true,
+                    "type": {
+                        "type": {
+                            "com.linkedin.schema.DateType": {}
+                        }
+                    },
+                    "nativeDataType": "DATE",
+                    "recursive": false,
+                    "isPartOfKey": false
+                },
+                {
+                    "fieldPath": "c_datetime",
+                    "nullable": true,
+                    "type": {
+                        "type": {
+                            "com.linkedin.schema.TimeType": {}
+                        }
+                    },
+                    "nativeDataType": "DATETIME",
+                    "recursive": false,
+                    "isPartOfKey": false
+                },
+                {
+                    "fieldPath": "c_interval",
+                    "nullable": true,
+                    "type": {
+                        "type": {
+                            "com.linkedin.schema.TimeType": {}
+                        }
+                    },
+                    "nativeDataType": "INTERVAL",
+                    "recursive": false,
+                    "isPartOfKey": false
+                },
+                {
+                    "fieldPath": "c_set",
+                    "nullable": true,
+                    "type": {
+                        "type": {
+                            "com.linkedin.schema.RecordType": {}
+                        }
+                    },
+                    "nativeDataType": "SET",
+                    "recursive": false,
+                    "isPartOfKey": false
+                },
+                {
+                    "fieldPath": "c_multiset",
+                    "nullable": true,
+                    "type": {
+                        "type": {
+                            "com.linkedin.schema.RecordType": {}
+                        }
+                    },
+                    "nativeDataType": "MULTISET",
+                    "recursive": false,
+                    "isPartOfKey": false
+                },
+                {
+                    "fieldPath": "c_list",
+                    "nullable": true,
+                    "type": {
+                        "type": {
+                            "com.linkedin.schema.RecordType": {}
+                        }
+                    },
+                    "nativeDataType": "LIST",
+                    "recursive": false,
+                    "isPartOfKey": false
+                },
+                {
+                    "fieldPath": "c_row",
+                    "nullable": true,
+                    "type": {
+                        "type": {
+                            "com.linkedin.schema.RecordType": {}
+                        }
+                    },
+                    "nativeDataType": "ADDRESS_T",
+                    "recursive": false,
+                    "isPartOfKey": false
+                },
+                {
+                    "fieldPath": "c_usd",
+                    "nullable": true,
+                    "type": {
+                        "type": {
+                            "com.linkedin.schema.NumberType": {}
+                        }
+                    },
+                    "nativeDataType": "USD_AMT",
+                    "recursive": false,
+                    "isPartOfKey": false
+                },
+                {
+                    "fieldPath": "c_duration",
+                    "nullable": true,
+                    "type": {
+                        "type": {
+                            "com.linkedin.schema.TimeType": {}
+                        }
+                    },
+                    "nativeDataType": "DURATION_T",
+                    "recursive": false,
+                    "isPartOfKey": false
+                },
+                {
+                    "fieldPath": "c_json",
+                    "nullable": true,
+                    "type": {
+                        "type": {
+                            "com.linkedin.schema.NullType": {}
+                        }
+                    },
+                    "nativeDataType": "JSON",
+                    "recursive": false,
+                    "isPartOfKey": false
+                },
+                {
+                    "fieldPath": "c_bson",
+                    "nullable": true,
+                    "type": {
+                        "type": {
+                            "com.linkedin.schema.NullType": {}
+                        }
+                    },
+                    "nativeDataType": "BSON",
+                    "recursive": false,
+                    "isPartOfKey": false
+                }
+            ]
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1797137915826,
+        "runId": "informix-2026_12_13-04_58_29-vb6jge",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-informix-sales-prod"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:informix,sales-prod.kc_ref.informix.type_samples,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "datasetProperties",
+    "aspect": {
+        "json": {
+            "customProperties": {},
+            "name": "type_samples",
+            "tags": []
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1797137915829,
+        "runId": "informix-2026_12_13-04_58_29-vb6jge",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-informix-sales-prod"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:informix,sales-prod.kc_ref.informix.type_samples,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "container",
+    "aspect": {
+        "json": {
+            "container": "urn:li:container:d420d164d908d1f77ce6d98771c9bfda"
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1797137915829,
+        "runId": "informix-2026_12_13-04_58_29-vb6jge",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-informix-sales-prod"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:informix,sales-prod.kc_ref.informix.type_samples,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "subTypes",
+    "aspect": {
+        "json": {
+            "typeNames": [
+                "Table"
+            ]
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1797137915830,
+        "runId": "informix-2026_12_13-04_58_29-vb6jge",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-informix-sales-prod"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:informix,sales-prod.kc_ref.informix.type_samples,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "browsePathsV2",
+    "aspect": {
+        "json": {
+            "path": [
+                {
+                    "id": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:informix,sales-prod)",
+                    "urn": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:informix,sales-prod)"
+                },
+                {
+                    "id": "urn:li:container:77733c99e795642e6eb664d563617cda",
+                    "urn": "urn:li:container:77733c99e795642e6eb664d563617cda"
+                },
+                {
+                    "id": "urn:li:container:d420d164d908d1f77ce6d98771c9bfda",
+                    "urn": "urn:li:container:d420d164d908d1f77ce6d98771c9bfda"
+                }
+            ]
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1797137915830,
+        "runId": "informix-2026_12_13-04_58_29-vb6jge",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-informix-sales-prod"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:informix,sales-prod.kc_ref.informix.open_orders,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "dataPlatformInstance",
+    "aspect": {
+        "json": {
+            "platform": "urn:li:dataPlatform:informix",
+            "instance": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:informix,sales-prod)"
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1797137915831,
+        "runId": "informix-2026_12_13-04_58_29-vb6jge",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-informix-sales-prod"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:informix,sales-prod.kc_ref.informix.open_orders,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "schemaMetadata",
+    "aspect": {
+        "json": {
+            "schemaName": "",
+            "platform": "urn:li:dataPlatform:informix",
+            "version": 0,
+            "created": {
+                "time": 0,
+                "actor": "urn:li:corpuser:unknown"
+            },
+            "lastModified": {
+                "time": 0,
+                "actor": "urn:li:corpuser:unknown"
+            },
+            "hash": "",
+            "platformSchema": {
+                "com.linkedin.schema.Schemaless": {}
+            },
+            "fields": [
+                {
+                    "fieldPath": "id",
+                    "nullable": false,
+                    "type": {
+                        "type": {
+                            "com.linkedin.schema.NumberType": {}
+                        }
+                    },
+                    "nativeDataType": "SERIAL",
+                    "recursive": false,
+                    "isPartOfKey": false
+                },
+                {
+                    "fieldPath": "customer",
+                    "nullable": false,
+                    "type": {
+                        "type": {
+                            "com.linkedin.schema.StringType": {}
+                        }
+                    },
+                    "nativeDataType": "VARCHAR(100)",
+                    "recursive": false,
+                    "isPartOfKey": false
+                },
+                {
+                    "fieldPath": "total",
+                    "nullable": true,
+                    "type": {
+                        "type": {
+                            "com.linkedin.schema.NumberType": {}
+                        }
+                    },
+                    "nativeDataType": "DECIMAL",
+                    "recursive": false,
+                    "isPartOfKey": false
+                }
+            ]
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1797137915831,
+        "runId": "informix-2026_12_13-04_58_29-vb6jge",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-informix-sales-prod"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:informix,sales-prod.kc_ref.informix.open_orders,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "datasetProperties",
+    "aspect": {
+        "json": {
+            "customProperties": {},
+            "name": "open_orders",
+            "tags": []
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1797137915832,
+        "runId": "informix-2026_12_13-04_58_29-vb6jge",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-informix-sales-prod"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:informix,sales-prod.kc_ref.informix.open_orders,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "container",
+    "aspect": {
+        "json": {
+            "container": "urn:li:container:d420d164d908d1f77ce6d98771c9bfda"
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1797137915832,
+        "runId": "informix-2026_12_13-04_58_29-vb6jge",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-informix-sales-prod"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:informix,sales-prod.kc_ref.informix.open_orders,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "subTypes",
+    "aspect": {
+        "json": {
+            "typeNames": [
+                "View"
+            ]
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1797137915833,
+        "runId": "informix-2026_12_13-04_58_29-vb6jge",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-informix-sales-prod"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:informix,sales-prod.kc_ref.informix.open_orders,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "browsePathsV2",
+    "aspect": {
+        "json": {
+            "path": [
+                {
+                    "id": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:informix,sales-prod)",
+                    "urn": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:informix,sales-prod)"
+                },
+                {
+                    "id": "urn:li:container:77733c99e795642e6eb664d563617cda",
+                    "urn": "urn:li:container:77733c99e795642e6eb664d563617cda"
+                },
+                {
+                    "id": "urn:li:container:d420d164d908d1f77ce6d98771c9bfda",
+                    "urn": "urn:li:container:d420d164d908d1f77ce6d98771c9bfda"
+                }
+            ]
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1797137915833,
+        "runId": "informix-2026_12_13-04_58_29-vb6jge",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-informix-sales-prod"
+    }
+},
+{
+    "entityType": "container",
+    "entityUrn": "urn:li:container:2d0da4bcda256c72b2ebd30a2f2fd851",
+    "changeType": "UPSERT",
+    "aspectName": "containerProperties",
+    "aspect": {
+        "json": {
+            "customProperties": {
+                "platform": "informix",
+                "instance": "sales-prod",
+                "env": "PROD",
+                "database": "kc_ref",
+                "schema": "sales"
+            },
+            "name": "sales",
+            "env": "PROD"
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1797137916436,
+        "runId": "informix-2026_12_13-04_58_29-vb6jge",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-informix-sales-prod"
+    }
+},
+{
+    "entityType": "container",
+    "entityUrn": "urn:li:container:2d0da4bcda256c72b2ebd30a2f2fd851",
+    "changeType": "UPSERT",
+    "aspectName": "dataPlatformInstance",
+    "aspect": {
+        "json": {
+            "platform": "urn:li:dataPlatform:informix",
+            "instance": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:informix,sales-prod)"
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1797137916436,
+        "runId": "informix-2026_12_13-04_58_29-vb6jge",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-informix-sales-prod"
+    }
+},
+{
+    "entityType": "container",
+    "entityUrn": "urn:li:container:2d0da4bcda256c72b2ebd30a2f2fd851",
+    "changeType": "UPSERT",
+    "aspectName": "container",
+    "aspect": {
+        "json": {
+            "container": "urn:li:container:77733c99e795642e6eb664d563617cda"
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1797137916437,
+        "runId": "informix-2026_12_13-04_58_29-vb6jge",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-informix-sales-prod"
+    }
+},
+{
+    "entityType": "container",
+    "entityUrn": "urn:li:container:2d0da4bcda256c72b2ebd30a2f2fd851",
+    "changeType": "UPSERT",
+    "aspectName": "subTypes",
+    "aspect": {
+        "json": {
+            "typeNames": [
+                "Schema"
+            ]
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1797137916437,
+        "runId": "informix-2026_12_13-04_58_29-vb6jge",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-informix-sales-prod"
+    }
+},
+{
+    "entityType": "container",
+    "entityUrn": "urn:li:container:2d0da4bcda256c72b2ebd30a2f2fd851",
+    "changeType": "UPSERT",
+    "aspectName": "browsePathsV2",
+    "aspect": {
+        "json": {
+            "path": [
+                {
+                    "id": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:informix,sales-prod)",
+                    "urn": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:informix,sales-prod)"
+                },
+                {
+                    "id": "urn:li:container:77733c99e795642e6eb664d563617cda",
+                    "urn": "urn:li:container:77733c99e795642e6eb664d563617cda"
+                }
+            ]
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1797137916437,
+        "runId": "informix-2026_12_13-04_58_29-vb6jge",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-informix-sales-prod"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:informix,sales-prod.kc_ref.sales.events.v2,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "dataPlatformInstance",
+    "aspect": {
+        "json": {
+            "platform": "urn:li:dataPlatform:informix",
+            "instance": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:informix,sales-prod)"
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1797137917002,
+        "runId": "informix-2026_12_13-04_58_29-vb6jge",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-informix-sales-prod"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:informix,sales-prod.kc_ref.sales.events.v2,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "schemaMetadata",
+    "aspect": {
+        "json": {
+            "schemaName": "",
+            "platform": "urn:li:dataPlatform:informix",
+            "version": 0,
+            "created": {
+                "time": 0,
+                "actor": "urn:li:corpuser:unknown"
+            },
+            "lastModified": {
+                "time": 0,
+                "actor": "urn:li:corpuser:unknown"
+            },
+            "hash": "",
+            "platformSchema": {
+                "com.linkedin.schema.Schemaless": {}
+            },
+            "fields": [
+                {
+                    "fieldPath": "id",
+                    "nullable": false,
+                    "type": {
+                        "type": {
+                            "com.linkedin.schema.NumberType": {}
+                        }
+                    },
+                    "nativeDataType": "BIGINT",
+                    "recursive": false,
+                    "isPartOfKey": true
+                },
+                {
+                    "fieldPath": "col.with.dot",
+                    "nullable": true,
+                    "type": {
+                        "type": {
+                            "com.linkedin.schema.NumberType": {}
+                        }
+                    },
+                    "nativeDataType": "INTEGER",
+                    "recursive": false,
+                    "isPartOfKey": false
+                },
+                {
+                    "fieldPath": "price@eur",
+                    "nullable": true,
+                    "type": {
+                        "type": {
+                            "com.linkedin.schema.NumberType": {}
+                        }
+                    },
+                    "nativeDataType": "DECIMAL",
+                    "recursive": false,
+                    "isPartOfKey": false
+                },
+                {
+                    "fieldPath": "tag*flag",
+                    "nullable": true,
+                    "type": {
+                        "type": {
+                            "com.linkedin.schema.BooleanType": {}
+                        }
+                    },
+                    "nativeDataType": "BOOLEAN",
+                    "recursive": false,
+                    "isPartOfKey": false
+                }
+            ]
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1797137917003,
+        "runId": "informix-2026_12_13-04_58_29-vb6jge",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-informix-sales-prod"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:informix,sales-prod.kc_ref.sales.events.v2,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "datasetProperties",
+    "aspect": {
+        "json": {
+            "customProperties": {},
+            "name": "events.v2",
+            "tags": []
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1797137917004,
+        "runId": "informix-2026_12_13-04_58_29-vb6jge",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-informix-sales-prod"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:informix,sales-prod.kc_ref.sales.events.v2,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "container",
+    "aspect": {
+        "json": {
+            "container": "urn:li:container:2d0da4bcda256c72b2ebd30a2f2fd851"
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1797137917005,
+        "runId": "informix-2026_12_13-04_58_29-vb6jge",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-informix-sales-prod"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:informix,sales-prod.kc_ref.sales.events.v2,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "subTypes",
+    "aspect": {
+        "json": {
+            "typeNames": [
+                "Table"
+            ]
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1797137917005,
+        "runId": "informix-2026_12_13-04_58_29-vb6jge",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-informix-sales-prod"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:informix,sales-prod.kc_ref.sales.events.v2,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "browsePathsV2",
+    "aspect": {
+        "json": {
+            "path": [
+                {
+                    "id": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:informix,sales-prod)",
+                    "urn": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:informix,sales-prod)"
+                },
+                {
+                    "id": "urn:li:container:77733c99e795642e6eb664d563617cda",
+                    "urn": "urn:li:container:77733c99e795642e6eb664d563617cda"
+                },
+                {
+                    "id": "urn:li:container:2d0da4bcda256c72b2ebd30a2f2fd851",
+                    "urn": "urn:li:container:2d0da4bcda256c72b2ebd30a2f2fd851"
+                }
+            ]
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1797137917005,
+        "runId": "informix-2026_12_13-04_58_29-vb6jge",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-informix-sales-prod"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:informix,sales-prod.kc_ref.sales.daily/caf\u00e9,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "dataPlatformInstance",
+    "aspect": {
+        "json": {
+            "platform": "urn:li:dataPlatform:informix",
+            "instance": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:informix,sales-prod)"
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1797137917582,
+        "runId": "informix-2026_12_13-04_58_29-vb6jge",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-informix-sales-prod"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:informix,sales-prod.kc_ref.sales.daily/caf\u00e9,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "schemaMetadata",
+    "aspect": {
+        "json": {
+            "schemaName": "",
+            "platform": "urn:li:dataPlatform:informix",
+            "version": 0,
+            "created": {
+                "time": 0,
+                "actor": "urn:li:corpuser:unknown"
+            },
+            "lastModified": {
+                "time": 0,
+                "actor": "urn:li:corpuser:unknown"
+            },
+            "hash": "",
+            "platformSchema": {
+                "com.linkedin.schema.Schemaless": {}
+            },
+            "fields": [
+                {
+                    "fieldPath": "id",
+                    "nullable": false,
+                    "type": {
+                        "type": {
+                            "com.linkedin.schema.NumberType": {}
+                        }
+                    },
+                    "nativeDataType": "INTEGER",
+                    "recursive": false,
+                    "isPartOfKey": true
+                },
+                {
+                    "fieldPath": "cr\u00e8me",
+                    "nullable": true,
+                    "type": {
+                        "type": {
+                            "com.linkedin.schema.StringType": {}
+                        }
+                    },
+                    "nativeDataType": "VARCHAR(20)",
+                    "recursive": false,
+                    "isPartOfKey": false
+                }
+            ]
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1797137917583,
+        "runId": "informix-2026_12_13-04_58_29-vb6jge",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-informix-sales-prod"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:informix,sales-prod.kc_ref.sales.daily/caf\u00e9,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "datasetProperties",
+    "aspect": {
+        "json": {
+            "customProperties": {},
+            "name": "daily/caf\u00e9",
+            "tags": []
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1797137917584,
+        "runId": "informix-2026_12_13-04_58_29-vb6jge",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-informix-sales-prod"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:informix,sales-prod.kc_ref.sales.daily/caf\u00e9,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "container",
+    "aspect": {
+        "json": {
+            "container": "urn:li:container:2d0da4bcda256c72b2ebd30a2f2fd851"
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1797137917584,
+        "runId": "informix-2026_12_13-04_58_29-vb6jge",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-informix-sales-prod"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:informix,sales-prod.kc_ref.sales.daily/caf\u00e9,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "subTypes",
+    "aspect": {
+        "json": {
+            "typeNames": [
+                "Table"
+            ]
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1797137917584,
+        "runId": "informix-2026_12_13-04_58_29-vb6jge",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-informix-sales-prod"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:informix,sales-prod.kc_ref.sales.daily/caf\u00e9,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "browsePathsV2",
+    "aspect": {
+        "json": {
+            "path": [
+                {
+                    "id": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:informix,sales-prod)",
+                    "urn": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:informix,sales-prod)"
+                },
+                {
+                    "id": "urn:li:container:77733c99e795642e6eb664d563617cda",
+                    "urn": "urn:li:container:77733c99e795642e6eb664d563617cda"
+                },
+                {
+                    "id": "urn:li:container:2d0da4bcda256c72b2ebd30a2f2fd851",
+                    "urn": "urn:li:container:2d0da4bcda256c72b2ebd30a2f2fd851"
+                }
+            ]
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1797137917585,
+        "runId": "informix-2026_12_13-04_58_29-vb6jge",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-informix-sales-prod"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:informix,sales-prod.kc_ref.sales.daily_summary,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "dataPlatformInstance",
+    "aspect": {
+        "json": {
+            "platform": "urn:li:dataPlatform:informix",
+            "instance": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:informix,sales-prod)"
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1797137917746,
+        "runId": "informix-2026_12_13-04_58_29-vb6jge",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-informix-sales-prod"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:informix,sales-prod.kc_ref.sales.daily_summary,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "schemaMetadata",
+    "aspect": {
+        "json": {
+            "schemaName": "",
+            "platform": "urn:li:dataPlatform:informix",
+            "version": 0,
+            "created": {
+                "time": 0,
+                "actor": "urn:li:corpuser:unknown"
+            },
+            "lastModified": {
+                "time": 0,
+                "actor": "urn:li:corpuser:unknown"
+            },
+            "hash": "",
+            "platformSchema": {
+                "com.linkedin.schema.Schemaless": {}
+            },
+            "fields": [
+                {
+                    "fieldPath": "summary_date",
+                    "nullable": false,
+                    "type": {
+                        "type": {
+                            "com.linkedin.schema.DateType": {}
+                        }
+                    },
+                    "nativeDataType": "DATE",
+                    "recursive": false,
+                    "isPartOfKey": true
+                },
+                {
+                    "fieldPath": "sku",
+                    "nullable": false,
+                    "type": {
+                        "type": {
+                            "com.linkedin.schema.StringType": {}
+                        }
+                    },
+                    "nativeDataType": "VARCHAR(20)",
+                    "recursive": false,
+                    "isPartOfKey": true
+                },
+                {
+                    "fieldPath": "units_sold",
+                    "nullable": false,
+                    "type": {
+                        "type": {
+                            "com.linkedin.schema.NumberType": {}
+                        }
+                    },
+                    "nativeDataType": "INTEGER",
+                    "recursive": false,
+                    "isPartOfKey": false
+                }
+            ],
+            "foreignKeys": [
+                {
+                    "name": "fk_summary_product",
+                    "foreignFields": [
+                        "urn:li:schemaField:(urn:li:dataset:(urn:li:dataPlatform:informix,sales-prod.kc_ref.informix.products,PROD),sku)"
+                    ],
+                    "sourceFields": [
+                        "urn:li:schemaField:(urn:li:dataset:(urn:li:dataPlatform:informix,sales-prod.kc_ref.sales.daily_summary,PROD),sku)"
+                    ],
+                    "foreignDataset": "urn:li:dataset:(urn:li:dataPlatform:informix,sales-prod.kc_ref.informix.products,PROD)"
+                }
+            ]
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1797137917747,
+        "runId": "informix-2026_12_13-04_58_29-vb6jge",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-informix-sales-prod"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:informix,sales-prod.kc_ref.sales.daily_summary,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "datasetProperties",
+    "aspect": {
+        "json": {
+            "customProperties": {},
+            "name": "daily_summary",
+            "tags": []
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1797137917748,
+        "runId": "informix-2026_12_13-04_58_29-vb6jge",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-informix-sales-prod"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:informix,sales-prod.kc_ref.sales.daily_summary,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "container",
+    "aspect": {
+        "json": {
+            "container": "urn:li:container:2d0da4bcda256c72b2ebd30a2f2fd851"
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1797137917748,
+        "runId": "informix-2026_12_13-04_58_29-vb6jge",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-informix-sales-prod"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:informix,sales-prod.kc_ref.sales.daily_summary,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "subTypes",
+    "aspect": {
+        "json": {
+            "typeNames": [
+                "Table"
+            ]
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1797137917748,
+        "runId": "informix-2026_12_13-04_58_29-vb6jge",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-informix-sales-prod"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:informix,sales-prod.kc_ref.sales.daily_summary,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "browsePathsV2",
+    "aspect": {
+        "json": {
+            "path": [
+                {
+                    "id": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:informix,sales-prod)",
+                    "urn": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:informix,sales-prod)"
+                },
+                {
+                    "id": "urn:li:container:77733c99e795642e6eb664d563617cda",
+                    "urn": "urn:li:container:77733c99e795642e6eb664d563617cda"
+                },
+                {
+                    "id": "urn:li:container:2d0da4bcda256c72b2ebd30a2f2fd851",
+                    "urn": "urn:li:container:2d0da4bcda256c72b2ebd30a2f2fd851"
+                }
+            ]
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1797137917749,
+        "runId": "informix-2026_12_13-04_58_29-vb6jge",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-informix-sales-prod"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:informix,sales-prod.kc_ref.informix.open_orders,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "viewProperties",
+    "aspect": {
+        "json": {
+            "materialized": false,
+            "viewLogic": "create view \"informix\".open_orders (id,customer,total) as select x0.id ,x0.customer ,x0.total from \"informix\".orders x0 where \"informix\".equal(x0.paid ,'f' );                                                                                                  ",
+            "viewLanguage": "SQL"
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1797137917777,
+        "runId": "informix-2026_12_13-04_58_29-vb6jge",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-informix-sales-prod"
+    }
+},
+{
+    "entityType": "container",
+    "entityUrn": "urn:li:container:2d0da4bcda256c72b2ebd30a2f2fd851",
+    "changeType": "UPSERT",
+    "aspectName": "status",
+    "aspect": {
+        "json": {
+            "removed": false
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1797137917777,
+        "runId": "informix-2026_12_13-04_58_29-vb6jge",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-informix-sales-prod"
+    }
+},
+{
+    "entityType": "container",
+    "entityUrn": "urn:li:container:77733c99e795642e6eb664d563617cda",
+    "changeType": "UPSERT",
+    "aspectName": "status",
+    "aspect": {
+        "json": {
+            "removed": false
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1797137917778,
+        "runId": "informix-2026_12_13-04_58_29-vb6jge",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-informix-sales-prod"
+    }
+},
+{
+    "entityType": "container",
+    "entityUrn": "urn:li:container:d420d164d908d1f77ce6d98771c9bfda",
+    "changeType": "UPSERT",
+    "aspectName": "status",
+    "aspect": {
+        "json": {
+            "removed": false
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1797137917778,
+        "runId": "informix-2026_12_13-04_58_29-vb6jge",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-informix-sales-prod"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:informix,sales-prod.kc_ref.informix.CustomerNotes,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "status",
+    "aspect": {
+        "json": {
+            "removed": false
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1797137917778,
+        "runId": "informix-2026_12_13-04_58_29-vb6jge",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-informix-sales-prod"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:informix,sales-prod.kc_ref.informix.child_with_excluded_fk,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "status",
+    "aspect": {
+        "json": {
+            "removed": false
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1797137917778,
+        "runId": "informix-2026_12_13-04_58_29-vb6jge",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-informix-sales-prod"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:informix,sales-prod.kc_ref.informix.omitted_pk_demo,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "status",
+    "aspect": {
+        "json": {
+            "removed": false
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1797137917779,
+        "runId": "informix-2026_12_13-04_58_29-vb6jge",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-informix-sales-prod"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:informix,sales-prod.kc_ref.informix.open_orders,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "status",
+    "aspect": {
+        "json": {
+            "removed": false
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1797137917779,
+        "runId": "informix-2026_12_13-04_58_29-vb6jge",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-informix-sales-prod"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:informix,sales-prod.kc_ref.informix.order items,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "status",
+    "aspect": {
+        "json": {
+            "removed": false
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1797137917779,
+        "runId": "informix-2026_12_13-04_58_29-vb6jge",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-informix-sales-prod"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:informix,sales-prod.kc_ref.informix.orders,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "status",
+    "aspect": {
+        "json": {
+            "removed": false
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1797137917780,
+        "runId": "informix-2026_12_13-04_58_29-vb6jge",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-informix-sales-prod"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:informix,sales-prod.kc_ref.informix.products,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "status",
+    "aspect": {
+        "json": {
+            "removed": false
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1797137917780,
+        "runId": "informix-2026_12_13-04_58_29-vb6jge",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-informix-sales-prod"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:informix,sales-prod.kc_ref.informix.refunds,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "status",
+    "aspect": {
+        "json": {
+            "removed": false
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1797137917780,
+        "runId": "informix-2026_12_13-04_58_29-vb6jge",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-informix-sales-prod"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:informix,sales-prod.kc_ref.informix.type_samples,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "status",
+    "aspect": {
+        "json": {
+            "removed": false
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1797137917781,
+        "runId": "informix-2026_12_13-04_58_29-vb6jge",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-informix-sales-prod"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:informix,sales-prod.kc_ref.sales.daily/caf\u00e9,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "status",
+    "aspect": {
+        "json": {
+            "removed": false
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1797137917781,
+        "runId": "informix-2026_12_13-04_58_29-vb6jge",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-informix-sales-prod"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:informix,sales-prod.kc_ref.sales.daily_summary,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "status",
+    "aspect": {
+        "json": {
+            "removed": false
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1797137917781,
+        "runId": "informix-2026_12_13-04_58_29-vb6jge",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-informix-sales-prod"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:informix,sales-prod.kc_ref.sales.events.v2,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "status",
+    "aspect": {
+        "json": {
+            "removed": false
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1797137917782,
+        "runId": "informix-2026_12_13-04_58_29-vb6jge",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-informix-sales-prod"
+    }
+}
+]

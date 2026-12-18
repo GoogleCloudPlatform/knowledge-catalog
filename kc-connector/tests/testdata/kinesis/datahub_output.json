@@ -1,0 +1,1000 @@
+[
+{
+    "entityType": "container",
+    "entityUrn": "urn:li:container:de762952beabae1d7db167c2006769d8",
+    "changeType": "UPSERT",
+    "aspectName": "containerProperties",
+    "aspect": {
+        "json": {
+            "customProperties": {
+                "platform": "kinesis",
+                "instance": "shop-kinesis",
+                "env": "PROD",
+                "region": "us-east-1"
+            },
+            "externalUrl": "https://console.aws.amazon.com/kinesis/home?region=us-east-1",
+            "name": "us-east-1",
+            "description": "AWS region us-east-1",
+            "env": "PROD"
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796719490659,
+        "runId": "kinesis-2026_12_08-08_44_44-16b5jj",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-kinesis-shop-kinesis"
+    }
+},
+{
+    "entityType": "container",
+    "entityUrn": "urn:li:container:de762952beabae1d7db167c2006769d8",
+    "changeType": "UPSERT",
+    "aspectName": "status",
+    "aspect": {
+        "json": {
+            "removed": false
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796719490660,
+        "runId": "kinesis-2026_12_08-08_44_44-16b5jj",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-kinesis-shop-kinesis"
+    }
+},
+{
+    "entityType": "container",
+    "entityUrn": "urn:li:container:de762952beabae1d7db167c2006769d8",
+    "changeType": "UPSERT",
+    "aspectName": "dataPlatformInstance",
+    "aspect": {
+        "json": {
+            "platform": "urn:li:dataPlatform:kinesis",
+            "instance": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:kinesis,shop-kinesis)"
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796719490660,
+        "runId": "kinesis-2026_12_08-08_44_44-16b5jj",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-kinesis-shop-kinesis"
+    }
+},
+{
+    "entityType": "container",
+    "entityUrn": "urn:li:container:de762952beabae1d7db167c2006769d8",
+    "changeType": "UPSERT",
+    "aspectName": "subTypes",
+    "aspect": {
+        "json": {
+            "typeNames": [
+                "Region"
+            ]
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796719490660,
+        "runId": "kinesis-2026_12_08-08_44_44-16b5jj",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-kinesis-shop-kinesis"
+    }
+},
+{
+    "entityType": "container",
+    "entityUrn": "urn:li:container:de762952beabae1d7db167c2006769d8",
+    "changeType": "UPSERT",
+    "aspectName": "browsePathsV2",
+    "aspect": {
+        "json": {
+            "path": [
+                {
+                    "id": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:kinesis,shop-kinesis)",
+                    "urn": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:kinesis,shop-kinesis)"
+                }
+            ]
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796719490661,
+        "runId": "kinesis-2026_12_08-08_44_44-16b5jj",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-kinesis-shop-kinesis"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:kinesis,shop-kinesis.us-east-1.shop-orders,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "dataPlatformInstance",
+    "aspect": {
+        "json": {
+            "platform": "urn:li:dataPlatform:kinesis",
+            "instance": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:kinesis,shop-kinesis)"
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796719490690,
+        "runId": "kinesis-2026_12_08-08_44_44-16b5jj",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-kinesis-shop-kinesis"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:kinesis,shop-kinesis.us-east-1.shop-orders,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "schemaMetadata",
+    "aspect": {
+        "json": {
+            "schemaName": "shop-orders",
+            "platform": "urn:li:dataPlatform:kinesis",
+            "version": 0,
+            "created": {
+                "time": 0,
+                "actor": "urn:li:corpuser:unknown"
+            },
+            "lastModified": {
+                "time": 0,
+                "actor": "urn:li:corpuser:unknown"
+            },
+            "hash": "",
+            "platformSchema": {
+                "com.linkedin.schema.KafkaSchema": {
+                    "documentSchema": "{\"type\": \"record\", \"name\": \"OrderEvent\", \"namespace\": \"com.example.shop\", \"doc\": \"Order lifecycle events published to Kinesis.\", \"fields\": [{\"name\": \"order_id\", \"type\": \"string\", \"doc\": \"Unique order ID.\"}, {\"name\": \"status\", \"type\": {\"type\": \"enum\", \"name\": \"OrderStatus\", \"symbols\": [\"OPEN\", \"SHIPPED\", \"CANCELLED\"]}, \"doc\": \"Current order state.\"}, {\"name\": \"customer\", \"type\": [\"null\", {\"type\": \"record\", \"name\": \"Customer\", \"fields\": [{\"name\": \"email\", \"type\": \"string\", \"doc\": \"Contact email.\", \"tags\": [\"pii\"]}, {\"name\": \"country\", \"type\": \"string\"}]}], \"default\": null}, {\"name\": \"attributes\", \"type\": {\"type\": \"map\", \"values\": \"string\"}, \"default\": {}}, {\"name\": \"created_at\", \"type\": {\"type\": \"long\", \"logicalType\": \"timestamp-millis\"}}]}",
+                    "documentSchemaType": "AVRO"
+                }
+            },
+            "fields": [
+                {
+                    "fieldPath": "[version=2.0].[type=OrderEvent].[type=string].order_id",
+                    "nullable": false,
+                    "description": "Unique order ID.",
+                    "type": {
+                        "type": {
+                            "com.linkedin.schema.StringType": {}
+                        }
+                    },
+                    "nativeDataType": "order_id",
+                    "recursive": false,
+                    "isPartOfKey": false
+                },
+                {
+                    "fieldPath": "[version=2.0].[type=OrderEvent].[type=enum].status",
+                    "nullable": false,
+                    "description": "Current order state.",
+                    "type": {
+                        "type": {
+                            "com.linkedin.schema.EnumType": {}
+                        }
+                    },
+                    "nativeDataType": "status",
+                    "recursive": false,
+                    "isPartOfKey": false
+                },
+                {
+                    "fieldPath": "[version=2.0].[type=OrderEvent].[type=Customer].customer",
+                    "nullable": true,
+                    "type": {
+                        "type": {
+                            "com.linkedin.schema.RecordType": {}
+                        }
+                    },
+                    "nativeDataType": "Customer",
+                    "recursive": false,
+                    "isPartOfKey": false
+                },
+                {
+                    "fieldPath": "[version=2.0].[type=OrderEvent].[type=Customer].customer.[type=string].email",
+                    "nullable": false,
+                    "description": "Contact email.",
+                    "type": {
+                        "type": {
+                            "com.linkedin.schema.StringType": {}
+                        }
+                    },
+                    "nativeDataType": "email",
+                    "recursive": false,
+                    "isPartOfKey": false,
+                    "jsonProps": "{\"tags\": [\"pii\"]}"
+                },
+                {
+                    "fieldPath": "[version=2.0].[type=OrderEvent].[type=Customer].customer.[type=string].country",
+                    "nullable": false,
+                    "type": {
+                        "type": {
+                            "com.linkedin.schema.StringType": {}
+                        }
+                    },
+                    "nativeDataType": "country",
+                    "recursive": false,
+                    "isPartOfKey": false
+                },
+                {
+                    "fieldPath": "[version=2.0].[type=OrderEvent].[type=map].[type=string].attributes",
+                    "nullable": false,
+                    "description": "\nField default value: {}",
+                    "type": {
+                        "type": {
+                            "com.linkedin.schema.MapType": {
+                                "keyType": "string",
+                                "valueType": "string"
+                            }
+                        }
+                    },
+                    "nativeDataType": "attributes",
+                    "recursive": false,
+                    "isPartOfKey": false
+                },
+                {
+                    "fieldPath": "[version=2.0].[type=OrderEvent].[type=long].created_at",
+                    "nullable": false,
+                    "type": {
+                        "type": {
+                            "com.linkedin.schema.TimeType": {}
+                        }
+                    },
+                    "nativeDataType": "created_at",
+                    "recursive": false,
+                    "isPartOfKey": false,
+                    "jsonProps": "{\"logicalType\": \"timestamp-millis\"}"
+                }
+            ]
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796719490691,
+        "runId": "kinesis-2026_12_08-08_44_44-16b5jj",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-kinesis-shop-kinesis"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:kinesis,shop-kinesis.us-east-1.shop-orders,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "datasetProperties",
+    "aspect": {
+        "json": {
+            "customProperties": {
+                "stream_arn": "arn:aws:kinesis:us-east-1:123456789012:stream/shop-orders",
+                "stream_status": "ACTIVE",
+                "stream_mode": "PROVISIONED",
+                "shard_count": "3",
+                "retention_hours": "48",
+                "encryption_type": "KMS",
+                "key_id": "alias/aws/kinesis"
+            },
+            "externalUrl": "https://console.aws.amazon.com/kinesis/home?region=us-east-1#/streams/details/shop-orders",
+            "name": "shop-orders",
+            "description": "Kinesis Data Stream shop-orders",
+            "tags": []
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796719490692,
+        "runId": "kinesis-2026_12_08-08_44_44-16b5jj",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-kinesis-shop-kinesis"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:kinesis,shop-kinesis.us-east-1.shop-orders,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "container",
+    "aspect": {
+        "json": {
+            "container": "urn:li:container:de762952beabae1d7db167c2006769d8"
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796719490693,
+        "runId": "kinesis-2026_12_08-08_44_44-16b5jj",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-kinesis-shop-kinesis"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:kinesis,shop-kinesis.us-east-1.shop-orders,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "subTypes",
+    "aspect": {
+        "json": {
+            "typeNames": [
+                "Stream"
+            ]
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796719490693,
+        "runId": "kinesis-2026_12_08-08_44_44-16b5jj",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-kinesis-shop-kinesis"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:kinesis,shop-kinesis.us-east-1.shop-orders,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "globalTags",
+    "aspect": {
+        "json": {
+            "tags": [
+                {
+                    "tag": "urn:li:tag:pii"
+                },
+                {
+                    "tag": "urn:li:tag:team:commerce"
+                },
+                {
+                    "tag": "urn:li:tag:tier:tier1"
+                }
+            ]
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796719490693,
+        "runId": "kinesis-2026_12_08-08_44_44-16b5jj",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-kinesis-shop-kinesis"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:kinesis,shop-kinesis.us-east-1.shop-orders,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "browsePathsV2",
+    "aspect": {
+        "json": {
+            "path": [
+                {
+                    "id": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:kinesis,shop-kinesis)",
+                    "urn": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:kinesis,shop-kinesis)"
+                },
+                {
+                    "id": "urn:li:container:de762952beabae1d7db167c2006769d8",
+                    "urn": "urn:li:container:de762952beabae1d7db167c2006769d8"
+                }
+            ]
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796719490694,
+        "runId": "kinesis-2026_12_08-08_44_44-16b5jj",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-kinesis-shop-kinesis"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:kinesis,shop-kinesis.us-east-1.shop-customers,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "dataPlatformInstance",
+    "aspect": {
+        "json": {
+            "platform": "urn:li:dataPlatform:kinesis",
+            "instance": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:kinesis,shop-kinesis)"
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796719490957,
+        "runId": "kinesis-2026_12_08-08_44_44-16b5jj",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-kinesis-shop-kinesis"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:kinesis,shop-kinesis.us-east-1.shop-customers,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "schemaMetadata",
+    "aspect": {
+        "json": {
+            "schemaName": "shop-customers",
+            "platform": "urn:li:dataPlatform:kinesis",
+            "version": 0,
+            "created": {
+                "time": 0,
+                "actor": "urn:li:corpuser:unknown"
+            },
+            "lastModified": {
+                "time": 0,
+                "actor": "urn:li:corpuser:unknown"
+            },
+            "hash": "",
+            "platformSchema": {
+                "com.linkedin.schema.KafkaSchema": {
+                    "documentSchema": "{\"$schema\": \"http://json-schema.org/draft-07/schema#\", \"title\": \"CustomerProfile\", \"description\": \"Customer profile change events.\", \"type\": \"object\", \"properties\": {\"customer_id\": {\"type\": \"string\", \"description\": \"Customer identifier.\"}, \"tier\": {\"type\": \"string\", \"enum\": [\"FREE\", \"PRO\", \"ENTERPRISE\"]}, \"vip\": {\"type\": \"boolean\", \"default\": false}}, \"required\": [\"customer_id\"]}",
+                    "documentSchemaType": "JSON"
+                }
+            },
+            "fields": [
+                {
+                    "fieldPath": "[version=2.0].[type=CustomerProfile].[type=string].customer_id",
+                    "nullable": false,
+                    "description": "Customer identifier.",
+                    "type": {
+                        "type": {
+                            "com.linkedin.schema.StringType": {}
+                        }
+                    },
+                    "nativeDataType": "string",
+                    "recursive": false,
+                    "isPartOfKey": false,
+                    "jsonProps": "{\"required\": true}"
+                },
+                {
+                    "fieldPath": "[version=2.0].[type=CustomerProfile].[type=enum].tier",
+                    "nullable": false,
+                    "description": "One of: \"FREE\", \"PRO\", \"ENTERPRISE\"",
+                    "type": {
+                        "type": {
+                            "com.linkedin.schema.EnumType": {}
+                        }
+                    },
+                    "nativeDataType": "Enum",
+                    "recursive": false,
+                    "isPartOfKey": false,
+                    "jsonProps": "{\"required\": false}"
+                },
+                {
+                    "fieldPath": "[version=2.0].[type=CustomerProfile].[type=boolean].vip",
+                    "nullable": false,
+                    "description": "\nField default value: False",
+                    "type": {
+                        "type": {
+                            "com.linkedin.schema.BooleanType": {}
+                        }
+                    },
+                    "nativeDataType": "boolean",
+                    "recursive": false,
+                    "isPartOfKey": false,
+                    "jsonProps": "{\"default\": false, \"required\": false}"
+                }
+            ]
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796719490958,
+        "runId": "kinesis-2026_12_08-08_44_44-16b5jj",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-kinesis-shop-kinesis"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:kinesis,shop-kinesis.us-east-1.shop-customers,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "datasetProperties",
+    "aspect": {
+        "json": {
+            "customProperties": {
+                "stream_arn": "arn:aws:kinesis:us-east-1:123456789012:stream/shop-customers",
+                "stream_status": "ACTIVE",
+                "stream_mode": "PROVISIONED",
+                "shard_count": "4",
+                "retention_hours": "24",
+                "encryption_type": "NONE"
+            },
+            "externalUrl": "https://console.aws.amazon.com/kinesis/home?region=us-east-1#/streams/details/shop-customers",
+            "name": "shop-customers",
+            "description": "Kinesis Data Stream shop-customers",
+            "tags": []
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796719490959,
+        "runId": "kinesis-2026_12_08-08_44_44-16b5jj",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-kinesis-shop-kinesis"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:kinesis,shop-kinesis.us-east-1.shop-customers,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "container",
+    "aspect": {
+        "json": {
+            "container": "urn:li:container:de762952beabae1d7db167c2006769d8"
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796719490959,
+        "runId": "kinesis-2026_12_08-08_44_44-16b5jj",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-kinesis-shop-kinesis"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:kinesis,shop-kinesis.us-east-1.shop-customers,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "subTypes",
+    "aspect": {
+        "json": {
+            "typeNames": [
+                "Stream"
+            ]
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796719490959,
+        "runId": "kinesis-2026_12_08-08_44_44-16b5jj",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-kinesis-shop-kinesis"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:kinesis,shop-kinesis.us-east-1.shop-customers,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "globalTags",
+    "aspect": {
+        "json": {
+            "tags": [
+                {
+                    "tag": "urn:li:tag:domain:crm"
+                }
+            ]
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796719490959,
+        "runId": "kinesis-2026_12_08-08_44_44-16b5jj",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-kinesis-shop-kinesis"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:kinesis,shop-kinesis.us-east-1.shop-customers,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "browsePathsV2",
+    "aspect": {
+        "json": {
+            "path": [
+                {
+                    "id": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:kinesis,shop-kinesis)",
+                    "urn": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:kinesis,shop-kinesis)"
+                },
+                {
+                    "id": "urn:li:container:de762952beabae1d7db167c2006769d8",
+                    "urn": "urn:li:container:de762952beabae1d7db167c2006769d8"
+                }
+            ]
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796719490960,
+        "runId": "kinesis-2026_12_08-08_44_44-16b5jj",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-kinesis-shop-kinesis"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:kinesis,shop-kinesis.us-east-1.shop-shipments,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "dataPlatformInstance",
+    "aspect": {
+        "json": {
+            "platform": "urn:li:dataPlatform:kinesis",
+            "instance": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:kinesis,shop-kinesis)"
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796719490995,
+        "runId": "kinesis-2026_12_08-08_44_44-16b5jj",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-kinesis-shop-kinesis"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:kinesis,shop-kinesis.us-east-1.shop-shipments,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "schemaMetadata",
+    "aspect": {
+        "json": {
+            "schemaName": "shop-shipments",
+            "platform": "urn:li:dataPlatform:kinesis",
+            "version": 0,
+            "created": {
+                "time": 0,
+                "actor": "urn:li:corpuser:unknown"
+            },
+            "lastModified": {
+                "time": 0,
+                "actor": "urn:li:corpuser:unknown"
+            },
+            "hash": "",
+            "platformSchema": {
+                "com.linkedin.schema.KafkaSchema": {
+                    "documentSchema": "syntax = \"proto3\";\npackage shop.fulfillment;\n\nmessage Shipment {\n  enum Carrier {\n    CARRIER_UNSPECIFIED = 0;\n    FEDEX = 1;\n    DHL = 2;\n  }\n  string shipment_id = 1;\n  Carrier carrier = 2;\n  int64 weight_grams = 3;\n}\n",
+                    "documentSchemaType": "PROTOBUF"
+                }
+            },
+            "fields": [
+                {
+                    "fieldPath": "[version=2.0].[type=shop_fulfillment_Shipment].[type=enum].carrier",
+                    "nullable": true,
+                    "type": {
+                        "type": {
+                            "com.linkedin.schema.EnumType": {}
+                        }
+                    },
+                    "nativeDataType": "shop.fulfillment.Shipment.Carrier",
+                    "recursive": false,
+                    "isPartOfKey": false
+                },
+                {
+                    "fieldPath": "[version=2.0].[type=shop_fulfillment_Shipment].[type=long].weight_grams",
+                    "nullable": true,
+                    "type": {
+                        "type": {
+                            "com.linkedin.schema.NumberType": {}
+                        }
+                    },
+                    "nativeDataType": "int64",
+                    "recursive": false,
+                    "isPartOfKey": false
+                },
+                {
+                    "fieldPath": "[version=2.0].[type=shop_fulfillment_Shipment].[type=string].shipment_id",
+                    "nullable": true,
+                    "type": {
+                        "type": {
+                            "com.linkedin.schema.StringType": {}
+                        }
+                    },
+                    "nativeDataType": "string",
+                    "recursive": false,
+                    "isPartOfKey": false
+                }
+            ]
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796719490995,
+        "runId": "kinesis-2026_12_08-08_44_44-16b5jj",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-kinesis-shop-kinesis"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:kinesis,shop-kinesis.us-east-1.shop-shipments,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "datasetProperties",
+    "aspect": {
+        "json": {
+            "customProperties": {
+                "stream_arn": "arn:aws:kinesis:us-east-1:123456789012:stream/shop-shipments",
+                "stream_status": "ACTIVE",
+                "stream_mode": "PROVISIONED",
+                "shard_count": "2",
+                "retention_hours": "24",
+                "encryption_type": "NONE"
+            },
+            "externalUrl": "https://console.aws.amazon.com/kinesis/home?region=us-east-1#/streams/details/shop-shipments",
+            "name": "shop-shipments",
+            "description": "Kinesis Data Stream shop-shipments",
+            "tags": []
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796719490996,
+        "runId": "kinesis-2026_12_08-08_44_44-16b5jj",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-kinesis-shop-kinesis"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:kinesis,shop-kinesis.us-east-1.shop-shipments,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "container",
+    "aspect": {
+        "json": {
+            "container": "urn:li:container:de762952beabae1d7db167c2006769d8"
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796719490996,
+        "runId": "kinesis-2026_12_08-08_44_44-16b5jj",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-kinesis-shop-kinesis"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:kinesis,shop-kinesis.us-east-1.shop-shipments,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "subTypes",
+    "aspect": {
+        "json": {
+            "typeNames": [
+                "Stream"
+            ]
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796719490997,
+        "runId": "kinesis-2026_12_08-08_44_44-16b5jj",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-kinesis-shop-kinesis"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:kinesis,shop-kinesis.us-east-1.shop-shipments,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "browsePathsV2",
+    "aspect": {
+        "json": {
+            "path": [
+                {
+                    "id": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:kinesis,shop-kinesis)",
+                    "urn": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:kinesis,shop-kinesis)"
+                },
+                {
+                    "id": "urn:li:container:de762952beabae1d7db167c2006769d8",
+                    "urn": "urn:li:container:de762952beabae1d7db167c2006769d8"
+                }
+            ]
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796719490997,
+        "runId": "kinesis-2026_12_08-08_44_44-16b5jj",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-kinesis-shop-kinesis"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:kinesis,shop-kinesis.us-east-1.shop-clickstream,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "dataPlatformInstance",
+    "aspect": {
+        "json": {
+            "platform": "urn:li:dataPlatform:kinesis",
+            "instance": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:kinesis,shop-kinesis)"
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796719490997,
+        "runId": "kinesis-2026_12_08-08_44_44-16b5jj",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-kinesis-shop-kinesis"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:kinesis,shop-kinesis.us-east-1.shop-clickstream,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "datasetProperties",
+    "aspect": {
+        "json": {
+            "customProperties": {
+                "stream_arn": "arn:aws:kinesis:us-east-1:123456789012:stream/shop-clickstream",
+                "stream_status": "ACTIVE",
+                "stream_mode": "PROVISIONED",
+                "shard_count": "6",
+                "retention_hours": "24",
+                "encryption_type": "NONE"
+            },
+            "externalUrl": "https://console.aws.amazon.com/kinesis/home?region=us-east-1#/streams/details/shop-clickstream",
+            "name": "shop-clickstream",
+            "description": "Kinesis Data Stream shop-clickstream",
+            "tags": []
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796719490998,
+        "runId": "kinesis-2026_12_08-08_44_44-16b5jj",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-kinesis-shop-kinesis"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:kinesis,shop-kinesis.us-east-1.shop-clickstream,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "container",
+    "aspect": {
+        "json": {
+            "container": "urn:li:container:de762952beabae1d7db167c2006769d8"
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796719490998,
+        "runId": "kinesis-2026_12_08-08_44_44-16b5jj",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-kinesis-shop-kinesis"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:kinesis,shop-kinesis.us-east-1.shop-clickstream,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "subTypes",
+    "aspect": {
+        "json": {
+            "typeNames": [
+                "Stream"
+            ]
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796719490998,
+        "runId": "kinesis-2026_12_08-08_44_44-16b5jj",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-kinesis-shop-kinesis"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:kinesis,shop-kinesis.us-east-1.shop-clickstream,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "status",
+    "aspect": {
+        "json": {
+            "removed": false
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796719490998,
+        "runId": "kinesis-2026_12_08-08_44_44-16b5jj",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-kinesis-shop-kinesis"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:kinesis,shop-kinesis.us-east-1.shop-clickstream,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "browsePathsV2",
+    "aspect": {
+        "json": {
+            "path": [
+                {
+                    "id": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:kinesis,shop-kinesis)",
+                    "urn": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:kinesis,shop-kinesis)"
+                },
+                {
+                    "id": "urn:li:container:de762952beabae1d7db167c2006769d8",
+                    "urn": "urn:li:container:de762952beabae1d7db167c2006769d8"
+                }
+            ]
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796719490999,
+        "runId": "kinesis-2026_12_08-08_44_44-16b5jj",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-kinesis-shop-kinesis"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:kinesis,shop-kinesis.us-east-1.shop-customers,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "status",
+    "aspect": {
+        "json": {
+            "removed": false
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796719490999,
+        "runId": "kinesis-2026_12_08-08_44_44-16b5jj",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-kinesis-shop-kinesis"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:kinesis,shop-kinesis.us-east-1.shop-orders,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "status",
+    "aspect": {
+        "json": {
+            "removed": false
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796719490999,
+        "runId": "kinesis-2026_12_08-08_44_44-16b5jj",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-kinesis-shop-kinesis"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:kinesis,shop-kinesis.us-east-1.shop-shipments,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "status",
+    "aspect": {
+        "json": {
+            "removed": false
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796719491000,
+        "runId": "kinesis-2026_12_08-08_44_44-16b5jj",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-kinesis-shop-kinesis"
+    }
+},
+{
+    "entityType": "tag",
+    "entityUrn": "urn:li:tag:domain:crm",
+    "changeType": "UPSERT",
+    "aspectName": "tagKey",
+    "aspect": {
+        "json": {
+            "name": "domain:crm"
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796719491000,
+        "runId": "kinesis-2026_12_08-08_44_44-16b5jj",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-kinesis-shop-kinesis"
+    }
+},
+{
+    "entityType": "tag",
+    "entityUrn": "urn:li:tag:pii",
+    "changeType": "UPSERT",
+    "aspectName": "tagKey",
+    "aspect": {
+        "json": {
+            "name": "pii"
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796719491000,
+        "runId": "kinesis-2026_12_08-08_44_44-16b5jj",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-kinesis-shop-kinesis"
+    }
+},
+{
+    "entityType": "tag",
+    "entityUrn": "urn:li:tag:team:commerce",
+    "changeType": "UPSERT",
+    "aspectName": "tagKey",
+    "aspect": {
+        "json": {
+            "name": "team:commerce"
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796719491000,
+        "runId": "kinesis-2026_12_08-08_44_44-16b5jj",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-kinesis-shop-kinesis"
+    }
+},
+{
+    "entityType": "tag",
+    "entityUrn": "urn:li:tag:tier:tier1",
+    "changeType": "UPSERT",
+    "aspectName": "tagKey",
+    "aspect": {
+        "json": {
+            "name": "tier:tier1"
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796719491001,
+        "runId": "kinesis-2026_12_08-08_44_44-16b5jj",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-kinesis-shop-kinesis"
+    }
+}
+]

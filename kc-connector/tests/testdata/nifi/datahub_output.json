@@ -1,0 +1,452 @@
+[
+{
+    "entityType": "dataFlow",
+    "entityUrn": "urn:li:dataFlow:(nifi,454fa4eb-01a2-1000-701a-f935185b1d06,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "dataFlowInfo",
+    "aspect": {
+        "json": {
+            "customProperties": {
+                "clustered": "False",
+                "version": "1.28.1"
+            },
+            "externalUrl": "https://nifi.example.com:8443/nifi/?processGroupId=454fa4eb-01a2-1000-701a-f935185b1d06&componentIds=",
+            "name": "NiFi Flow"
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796460132182,
+        "runId": "nifi-2026_12_05-08_42_11-7cmdnf",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-nifi-shop-nifi"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:file,sftp.example.com..incoming,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "dataPlatformInstance",
+    "aspect": {
+        "json": {
+            "platform": "urn:li:dataPlatform:file"
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796460132183,
+        "runId": "nifi-2026_12_05-08_42_11-7cmdnf",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-nifi-shop-nifi"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:file,sftp.example.com..incoming,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "datasetProperties",
+    "aspect": {
+        "json": {
+            "customProperties": {
+                "uri": "sftp://sftp.example.com//incoming"
+            },
+            "tags": []
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796460132183,
+        "runId": "nifi-2026_12_05-08_42_11-7cmdnf",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-nifi-shop-nifi"
+    }
+},
+{
+    "entityType": "dataJob",
+    "entityUrn": "urn:li:dataJob:(urn:li:dataFlow:(nifi,454fa4eb-01a2-1000-701a-f935185b1d06,PROD),45504b36-01a2-1000-ca82-80c15f53f09a)",
+    "changeType": "UPSERT",
+    "aspectName": "dataJobInfo",
+    "aspect": {
+        "json": {
+            "customProperties": {
+                "schedulingPeriod": "10 sec",
+                "schedulingStrategy": "TIMER_DRIVEN",
+                "executionNode": "ALL",
+                "concurrentlySchedulableTaskCount": "1",
+                "properties": "{\"Hostname\": \"sftp.example.com\", \"Port\": \"22\", \"Username\": \"etl\", \"Password\": \"********\", \"Private Key Path\": null, \"Private Key Passphrase\": null, \"Remote Path\": \"/archive\", \"Create Directory\": \"true\", \"Disable Directory Listing\": \"false\", \"Batch Size\": \"500\", \"Connection Timeout\": \"30 sec\", \"Data Timeout\": \"30 sec\", \"Conflict Resolution\": \"REPLACE\", \"Reject Zero-Byte Files\": \"true\", \"Dot Rename\": \"true\", \"Temporary Filename\": null, \"Host Key File\": null, \"Last Modified Time\": null, \"Permissions\": null, \"Remote Owner\": null, \"Remote Group\": null, \"Strict Host Key Checking\": \"false\", \"Send Keep Alive On Timeout\": \"true\", \"Use Compression\": \"false\", \"proxy-configuration-service\": null, \"Proxy Type\": \"DIRECT\", \"Proxy Host\": null, \"Proxy Port\": null, \"Http Proxy Username\": null, \"Http Proxy Password\": null, \"Ciphers Allowed\": null, \"Key Algorithms Allowed\": null, \"Key Exchange Algorithms Allowed\": null, \"Message Authentication Codes Allowed\": null}",
+                "last_event_time": "2026-12-05 08:27:42.287000+00:00"
+            },
+            "externalUrl": "https://nifi.example.com:8443/nifi/?processGroupId=45504b14-01a2-1000-2dcb-0cdb886a22cc&componentIds=45504b36-01a2-1000-ca82-80c15f53f09a",
+            "name": "Upload to archive",
+            "description": "Archives each normalized order as a file.",
+            "type": {
+                "string": "NIFI_PROCESSOR"
+            }
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796460132184,
+        "runId": "nifi-2026_12_05-08_42_11-7cmdnf",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-nifi-shop-nifi"
+    }
+},
+{
+    "entityType": "dataJob",
+    "entityUrn": "urn:li:dataJob:(urn:li:dataFlow:(nifi,454fa4eb-01a2-1000-701a-f935185b1d06,PROD),45504b36-01a2-1000-ca82-80c15f53f09a)",
+    "changeType": "UPSERT",
+    "aspectName": "dataJobInputOutput",
+    "aspect": {
+        "json": {
+            "inputDatasets": [],
+            "outputDatasets": [
+                "urn:li:dataset:(urn:li:dataPlatform:file,sftp.example.com..incoming,PROD)"
+            ],
+            "inputDatajobs": [
+                "urn:li:dataJob:(urn:li:dataFlow:(nifi,454fa4eb-01a2-1000-701a-f935185b1d06,PROD),455048dd-01a2-1000-c079-cdd2d5087526)"
+            ]
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796460132185,
+        "runId": "nifi-2026_12_05-08_42_11-7cmdnf",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-nifi-shop-nifi"
+    }
+},
+{
+    "entityType": "dataJob",
+    "entityUrn": "urn:li:dataJob:(urn:li:dataFlow:(nifi,454fa4eb-01a2-1000-701a-f935185b1d06,PROD),45504b36-01a2-1000-ca82-80c15f53f09a)",
+    "changeType": "UPSERT",
+    "aspectName": "browsePathsV2",
+    "aspect": {
+        "json": {
+            "path": [
+                {
+                    "id": "urn:li:dataFlow:(nifi,454fa4eb-01a2-1000-701a-f935185b1d06,PROD)",
+                    "urn": "urn:li:dataFlow:(nifi,454fa4eb-01a2-1000-701a-f935185b1d06,PROD)"
+                },
+                {
+                    "id": "archive"
+                }
+            ]
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796460132185,
+        "runId": "nifi-2026_12_05-08_42_11-7cmdnf",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-nifi-shop-nifi"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:file,sftp.example.com..incoming,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "dataPlatformInstance",
+    "aspect": {
+        "json": {
+            "platform": "urn:li:dataPlatform:file"
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796460132186,
+        "runId": "nifi-2026_12_05-08_42_11-7cmdnf",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-nifi-shop-nifi"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:file,sftp.example.com..incoming,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "datasetProperties",
+    "aspect": {
+        "json": {
+            "customProperties": {
+                "uri": "sftp://sftp.example.com//incoming"
+            },
+            "tags": []
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796460132186,
+        "runId": "nifi-2026_12_05-08_42_11-7cmdnf",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-nifi-shop-nifi"
+    }
+},
+{
+    "entityType": "dataJob",
+    "entityUrn": "urn:li:dataJob:(urn:li:dataFlow:(nifi,454fa4eb-01a2-1000-701a-f935185b1d06,PROD),455048dd-01a2-1000-c079-cdd2d5087526)",
+    "changeType": "UPSERT",
+    "aspectName": "dataJobInfo",
+    "aspect": {
+        "json": {
+            "customProperties": {
+                "schedulingPeriod": "0 sec",
+                "schedulingStrategy": "TIMER_DRIVEN",
+                "executionNode": "ALL",
+                "concurrentlySchedulableTaskCount": "2",
+                "properties": "{\"Hostname\": \"sftp.example.com\", \"Port\": \"22\", \"Username\": \"etl\", \"Password\": \"********\", \"Private Key Path\": null, \"Private Key Passphrase\": null, \"Remote File\": \"${path}/${filename}\", \"Completion Strategy\": \"None\", \"Move Destination Directory\": null, \"Create Directory\": \"false\", \"Disable Directory Listing\": \"false\", \"Connection Timeout\": \"30 sec\", \"Data Timeout\": \"30 sec\", \"Send Keep Alive On Timeout\": \"true\", \"Host Key File\": null, \"Strict Host Key Checking\": \"false\", \"Use Compression\": \"false\", \"proxy-configuration-service\": null, \"Proxy Type\": \"DIRECT\", \"Proxy Host\": null, \"Proxy Port\": null, \"Http Proxy Username\": null, \"Http Proxy Password\": null, \"fetchfiletransfer-notfound-loglevel\": \"ERROR\", \"Ciphers Allowed\": null, \"Key Algorithms Allowed\": null, \"Key Exchange Algorithms Allowed\": null, \"Message Authentication Codes Allowed\": null}",
+                "last_event_time": "2026-12-05 08:27:41.771000+00:00"
+            },
+            "externalUrl": "https://nifi.example.com:8443/nifi/?processGroupId=4550478c-01a2-1000-7abe-b4e0456620d6&componentIds=455048dd-01a2-1000-c079-cdd2d5087526",
+            "name": "Fetch order file",
+            "description": "Downloads each listed order file.",
+            "type": {
+                "string": "NIFI_PROCESSOR"
+            }
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796460132187,
+        "runId": "nifi-2026_12_05-08_42_11-7cmdnf",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-nifi-shop-nifi"
+    }
+},
+{
+    "entityType": "dataJob",
+    "entityUrn": "urn:li:dataJob:(urn:li:dataFlow:(nifi,454fa4eb-01a2-1000-701a-f935185b1d06,PROD),455048dd-01a2-1000-c079-cdd2d5087526)",
+    "changeType": "UPSERT",
+    "aspectName": "dataJobInputOutput",
+    "aspect": {
+        "json": {
+            "inputDatasets": [
+                "urn:li:dataset:(urn:li:dataPlatform:file,sftp.example.com..incoming,PROD)"
+            ],
+            "outputDatasets": [],
+            "inputDatajobs": [
+                "urn:li:dataJob:(urn:li:dataFlow:(nifi,454fa4eb-01a2-1000-701a-f935185b1d06,PROD),4550482f-01a2-1000-b35f-82edc09c0c9a)"
+            ]
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796460132187,
+        "runId": "nifi-2026_12_05-08_42_11-7cmdnf",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-nifi-shop-nifi"
+    }
+},
+{
+    "entityType": "dataJob",
+    "entityUrn": "urn:li:dataJob:(urn:li:dataFlow:(nifi,454fa4eb-01a2-1000-701a-f935185b1d06,PROD),455048dd-01a2-1000-c079-cdd2d5087526)",
+    "changeType": "UPSERT",
+    "aspectName": "browsePathsV2",
+    "aspect": {
+        "json": {
+            "path": [
+                {
+                    "id": "urn:li:dataFlow:(nifi,454fa4eb-01a2-1000-701a-f935185b1d06,PROD)",
+                    "urn": "urn:li:dataFlow:(nifi,454fa4eb-01a2-1000-701a-f935185b1d06,PROD)"
+                },
+                {
+                    "id": "orders_ingest"
+                }
+            ]
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796460132188,
+        "runId": "nifi-2026_12_05-08_42_11-7cmdnf",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-nifi-shop-nifi"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:file,sftp.example.com..incoming,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "dataPlatformInstance",
+    "aspect": {
+        "json": {
+            "platform": "urn:li:dataPlatform:file"
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796460132188,
+        "runId": "nifi-2026_12_05-08_42_11-7cmdnf",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-nifi-shop-nifi"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:file,sftp.example.com..incoming,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "datasetProperties",
+    "aspect": {
+        "json": {
+            "customProperties": {
+                "uri": "sftp://sftp.example.com//incoming"
+            },
+            "tags": []
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796460132188,
+        "runId": "nifi-2026_12_05-08_42_11-7cmdnf",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-nifi-shop-nifi"
+    }
+},
+{
+    "entityType": "dataJob",
+    "entityUrn": "urn:li:dataJob:(urn:li:dataFlow:(nifi,454fa4eb-01a2-1000-701a-f935185b1d06,PROD),4550482f-01a2-1000-b35f-82edc09c0c9a)",
+    "changeType": "UPSERT",
+    "aspectName": "dataJobInfo",
+    "aspect": {
+        "json": {
+            "customProperties": {
+                "schedulingPeriod": "1 min",
+                "schedulingStrategy": "TIMER_DRIVEN",
+                "executionNode": "PRIMARY",
+                "concurrentlySchedulableTaskCount": "1",
+                "properties": "{\"listing-strategy\": \"timestamps\", \"Hostname\": \"sftp.example.com\", \"Port\": \"22\", \"Username\": \"etl\", \"Password\": \"********\", \"Private Key Path\": null, \"Private Key Passphrase\": null, \"Remote Path\": \"/incoming\", \"record-writer\": null, \"Distributed Cache Service\": null, \"Search Recursively\": \"false\", \"follow-symlink\": \"false\", \"File Filter Regex\": null, \"Path Filter Regex\": null, \"Ignore Dotted Files\": \"true\", \"Remote Poll Batch Size\": \"5000\", \"Strict Host Key Checking\": \"false\", \"Host Key File\": null, \"Connection Timeout\": \"30 sec\", \"Data Timeout\": \"30 sec\", \"Send Keep Alive On Timeout\": \"true\", \"target-system-timestamp-precision\": \"auto-detect\", \"Use Compression\": \"false\", \"proxy-configuration-service\": null, \"Proxy Type\": \"DIRECT\", \"Proxy Host\": null, \"Proxy Port\": null, \"Http Proxy Username\": null, \"Http Proxy Password\": null, \"et-state-cache\": null, \"et-time-window\": \"3 hours\", \"et-initial-listing-target\": \"all\", \"Minimum File Age\": \"0 sec\", \"Maximum File Age\": null, \"Minimum File Size\": \"0 B\", \"Maximum File Size\": null, \"Ciphers Allowed\": null, \"Key Algorithms Allowed\": null, \"Key Exchange Algorithms Allowed\": null, \"Message Authentication Codes Allowed\": null}",
+                "last_event_time": "2026-12-05 08:27:41.197000+00:00"
+            },
+            "externalUrl": "https://nifi.example.com:8443/nifi/?processGroupId=4550478c-01a2-1000-7abe-b4e0456620d6&componentIds=4550482f-01a2-1000-b35f-82edc09c0c9a",
+            "name": "List incoming orders",
+            "description": "Lists new order files in the shop's SFTP drop every minute.",
+            "type": {
+                "string": "NIFI_PROCESSOR"
+            }
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796460132189,
+        "runId": "nifi-2026_12_05-08_42_11-7cmdnf",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-nifi-shop-nifi"
+    }
+},
+{
+    "entityType": "dataJob",
+    "entityUrn": "urn:li:dataJob:(urn:li:dataFlow:(nifi,454fa4eb-01a2-1000-701a-f935185b1d06,PROD),4550482f-01a2-1000-b35f-82edc09c0c9a)",
+    "changeType": "UPSERT",
+    "aspectName": "dataJobInputOutput",
+    "aspect": {
+        "json": {
+            "inputDatasets": [
+                "urn:li:dataset:(urn:li:dataPlatform:file,sftp.example.com..incoming,PROD)"
+            ],
+            "outputDatasets": [],
+            "inputDatajobs": []
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796460132189,
+        "runId": "nifi-2026_12_05-08_42_11-7cmdnf",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-nifi-shop-nifi"
+    }
+},
+{
+    "entityType": "dataJob",
+    "entityUrn": "urn:li:dataJob:(urn:li:dataFlow:(nifi,454fa4eb-01a2-1000-701a-f935185b1d06,PROD),4550482f-01a2-1000-b35f-82edc09c0c9a)",
+    "changeType": "UPSERT",
+    "aspectName": "browsePathsV2",
+    "aspect": {
+        "json": {
+            "path": [
+                {
+                    "id": "urn:li:dataFlow:(nifi,454fa4eb-01a2-1000-701a-f935185b1d06,PROD)",
+                    "urn": "urn:li:dataFlow:(nifi,454fa4eb-01a2-1000-701a-f935185b1d06,PROD)"
+                },
+                {
+                    "id": "orders_ingest"
+                }
+            ]
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796460132190,
+        "runId": "nifi-2026_12_05-08_42_11-7cmdnf",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-nifi-shop-nifi"
+    }
+},
+{
+    "entityType": "dataFlow",
+    "entityUrn": "urn:li:dataFlow:(nifi,454fa4eb-01a2-1000-701a-f935185b1d06,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "status",
+    "aspect": {
+        "json": {
+            "removed": false
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796460132190,
+        "runId": "nifi-2026_12_05-08_42_11-7cmdnf",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-nifi-shop-nifi"
+    }
+},
+{
+    "entityType": "dataJob",
+    "entityUrn": "urn:li:dataJob:(urn:li:dataFlow:(nifi,454fa4eb-01a2-1000-701a-f935185b1d06,PROD),4550482f-01a2-1000-b35f-82edc09c0c9a)",
+    "changeType": "UPSERT",
+    "aspectName": "status",
+    "aspect": {
+        "json": {
+            "removed": false
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796460132190,
+        "runId": "nifi-2026_12_05-08_42_11-7cmdnf",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-nifi-shop-nifi"
+    }
+},
+{
+    "entityType": "dataJob",
+    "entityUrn": "urn:li:dataJob:(urn:li:dataFlow:(nifi,454fa4eb-01a2-1000-701a-f935185b1d06,PROD),455048dd-01a2-1000-c079-cdd2d5087526)",
+    "changeType": "UPSERT",
+    "aspectName": "status",
+    "aspect": {
+        "json": {
+            "removed": false
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796460132191,
+        "runId": "nifi-2026_12_05-08_42_11-7cmdnf",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-nifi-shop-nifi"
+    }
+},
+{
+    "entityType": "dataJob",
+    "entityUrn": "urn:li:dataJob:(urn:li:dataFlow:(nifi,454fa4eb-01a2-1000-701a-f935185b1d06,PROD),45504b36-01a2-1000-ca82-80c15f53f09a)",
+    "changeType": "UPSERT",
+    "aspectName": "status",
+    "aspect": {
+        "json": {
+            "removed": false
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796460132191,
+        "runId": "nifi-2026_12_05-08_42_11-7cmdnf",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-nifi-shop-nifi"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:file,sftp.example.com..incoming,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "status",
+    "aspect": {
+        "json": {
+            "removed": false
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796460132191,
+        "runId": "nifi-2026_12_05-08_42_11-7cmdnf",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-nifi-shop-nifi"
+    }
+}
+]

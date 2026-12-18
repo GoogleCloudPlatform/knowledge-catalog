@@ -1,0 +1,610 @@
+[
+{
+    "entityType": "dataFlow",
+    "entityUrn": "urn:li:dataFlow:(flink,shop-flink.orders-enrichment,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "dataPlatformInstance",
+    "aspect": {
+        "json": {
+            "platform": "urn:li:dataPlatform:flink",
+            "instance": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:flink,shop-flink)"
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796713138626,
+        "runId": "flink-2026_12_08-06_58_57-y05mvl",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-flink-shop-flink"
+    }
+},
+{
+    "entityType": "dataFlow",
+    "entityUrn": "urn:li:dataFlow:(flink,shop-flink.orders-enrichment,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "dataFlowInfo",
+    "aspect": {
+        "json": {
+            "customProperties": {
+                "flink_job_id": "b0800f28472c19cea5d540178e6b33dc",
+                "job_state": "RUNNING",
+                "flink_version": "1.18.1",
+                "start_time": "1796712883973",
+                "duration_ms": "254637",
+                "state_backend": "HashMapStateBackend",
+                "checkpoint_interval_ms": "60000",
+                "checkpoint_mode": "exactly_once",
+                "externalized_checkpoints": "false"
+            },
+            "externalUrl": "https://flink.example.com:8081/#/jobs/b0800f28472c19cea5d540178e6b33dc",
+            "name": "orders-enrichment",
+            "description": "Flink job",
+            "env": "PROD"
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796713138627,
+        "runId": "flink-2026_12_08-06_58_57-y05mvl",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-flink-shop-flink"
+    }
+},
+{
+    "entityType": "dataFlow",
+    "entityUrn": "urn:li:dataFlow:(flink,shop-flink.orders-enrichment,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "browsePathsV2",
+    "aspect": {
+        "json": {
+            "path": [
+                {
+                    "id": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:flink,shop-flink)",
+                    "urn": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:flink,shop-flink)"
+                }
+            ]
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796713138628,
+        "runId": "flink-2026_12_08-06_58_57-y05mvl",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-flink-shop-flink"
+    }
+},
+{
+    "entityType": "dataJob",
+    "entityUrn": "urn:li:dataJob:(urn:li:dataFlow:(flink,shop-flink.orders-enrichment,PROD),orders-enrichment_e70bbd798b564e0a50e10e343f1ac56b)",
+    "changeType": "UPSERT",
+    "aspectName": "dataPlatformInstance",
+    "aspect": {
+        "json": {
+            "platform": "urn:li:dataPlatform:flink",
+            "instance": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:flink,shop-flink)"
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796713138629,
+        "runId": "flink-2026_12_08-06_58_57-y05mvl",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-flink-shop-flink"
+    }
+},
+{
+    "entityType": "dataJob",
+    "entityUrn": "urn:li:dataJob:(urn:li:dataFlow:(flink,shop-flink.orders-enrichment,PROD),orders-enrichment_e70bbd798b564e0a50e10e343f1ac56b)",
+    "changeType": "UPSERT",
+    "aspectName": "dataJobInfo",
+    "aspect": {
+        "json": {
+            "customProperties": {
+                "flink_job_id": "b0800f28472c19cea5d540178e6b33dc",
+                "vertex_id": "e70bbd798b564e0a50e10e343f1ac56b",
+                "parallelism": "1",
+                "operator_description": "Tag region<br/>+- KafkaSink-orders_enriched: Writer<br/>   +- KafkaSink-orders_enriched: Committer<br/>"
+            },
+            "externalUrl": "https://flink.example.com:8081/#/jobs/b0800f28472c19cea5d540178e6b33dc",
+            "name": "orders-enrichment_e70bbd798b564e0a50e10e343f1ac56b",
+            "type": {
+                "string": "COMMAND"
+            },
+            "flowUrn": "urn:li:dataFlow:(flink,shop-flink.orders-enrichment,PROD)",
+            "env": "PROD"
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796713138629,
+        "runId": "flink-2026_12_08-06_58_57-y05mvl",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-flink-shop-flink"
+    }
+},
+{
+    "entityType": "dataJob",
+    "entityUrn": "urn:li:dataJob:(urn:li:dataFlow:(flink,shop-flink.orders-enrichment,PROD),orders-enrichment_e70bbd798b564e0a50e10e343f1ac56b)",
+    "changeType": "UPSERT",
+    "aspectName": "dataJobInputOutput",
+    "aspect": {
+        "json": {
+            "inputDatasets": [],
+            "outputDatasets": [
+                "urn:li:dataset:(urn:li:dataPlatform:kafka,orders_enriched,PROD)"
+            ]
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796713138630,
+        "runId": "flink-2026_12_08-06_58_57-y05mvl",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-flink-shop-flink"
+    }
+},
+{
+    "entityType": "dataJob",
+    "entityUrn": "urn:li:dataJob:(urn:li:dataFlow:(flink,shop-flink.orders-enrichment,PROD),orders-enrichment_e70bbd798b564e0a50e10e343f1ac56b)",
+    "changeType": "UPSERT",
+    "aspectName": "browsePathsV2",
+    "aspect": {
+        "json": {
+            "path": [
+                {
+                    "id": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:flink,shop-flink)",
+                    "urn": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:flink,shop-flink)"
+                },
+                {
+                    "id": "urn:li:dataFlow:(flink,shop-flink.orders-enrichment,PROD)",
+                    "urn": "urn:li:dataFlow:(flink,shop-flink.orders-enrichment,PROD)"
+                }
+            ]
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796713138630,
+        "runId": "flink-2026_12_08-06_58_57-y05mvl",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-flink-shop-flink"
+    }
+},
+{
+    "entityType": "dataJob",
+    "entityUrn": "urn:li:dataJob:(urn:li:dataFlow:(flink,shop-flink.orders-enrichment,PROD),orders-enrichment_0a448493b4782967b150582570326227)",
+    "changeType": "UPSERT",
+    "aspectName": "dataPlatformInstance",
+    "aspect": {
+        "json": {
+            "platform": "urn:li:dataPlatform:flink",
+            "instance": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:flink,shop-flink)"
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796713138631,
+        "runId": "flink-2026_12_08-06_58_57-y05mvl",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-flink-shop-flink"
+    }
+},
+{
+    "entityType": "dataJob",
+    "entityUrn": "urn:li:dataJob:(urn:li:dataFlow:(flink,shop-flink.orders-enrichment,PROD),orders-enrichment_0a448493b4782967b150582570326227)",
+    "changeType": "UPSERT",
+    "aspectName": "dataJobInfo",
+    "aspect": {
+        "json": {
+            "customProperties": {
+                "flink_job_id": "b0800f28472c19cea5d540178e6b33dc",
+                "vertex_id": "0a448493b4782967b150582570326227",
+                "parallelism": "1",
+                "operator_description": "Keep paid orders<br/>"
+            },
+            "externalUrl": "https://flink.example.com:8081/#/jobs/b0800f28472c19cea5d540178e6b33dc",
+            "name": "orders-enrichment_0a448493b4782967b150582570326227",
+            "type": {
+                "string": "COMMAND"
+            },
+            "flowUrn": "urn:li:dataFlow:(flink,shop-flink.orders-enrichment,PROD)",
+            "env": "PROD"
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796713138631,
+        "runId": "flink-2026_12_08-06_58_57-y05mvl",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-flink-shop-flink"
+    }
+},
+{
+    "entityType": "dataJob",
+    "entityUrn": "urn:li:dataJob:(urn:li:dataFlow:(flink,shop-flink.orders-enrichment,PROD),orders-enrichment_0a448493b4782967b150582570326227)",
+    "changeType": "UPSERT",
+    "aspectName": "browsePathsV2",
+    "aspect": {
+        "json": {
+            "path": [
+                {
+                    "id": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:flink,shop-flink)",
+                    "urn": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:flink,shop-flink)"
+                },
+                {
+                    "id": "urn:li:dataFlow:(flink,shop-flink.orders-enrichment,PROD)",
+                    "urn": "urn:li:dataFlow:(flink,shop-flink.orders-enrichment,PROD)"
+                }
+            ]
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796713138631,
+        "runId": "flink-2026_12_08-06_58_57-y05mvl",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-flink-shop-flink"
+    }
+},
+{
+    "entityType": "dataJob",
+    "entityUrn": "urn:li:dataJob:(urn:li:dataFlow:(flink,shop-flink.orders-enrichment,PROD),orders-enrichment_bc764cd8ddf7a0cff126f51c16239658)",
+    "changeType": "UPSERT",
+    "aspectName": "dataPlatformInstance",
+    "aspect": {
+        "json": {
+            "platform": "urn:li:dataPlatform:flink",
+            "instance": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:flink,shop-flink)"
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796713138632,
+        "runId": "flink-2026_12_08-06_58_57-y05mvl",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-flink-shop-flink"
+    }
+},
+{
+    "entityType": "dataJob",
+    "entityUrn": "urn:li:dataJob:(urn:li:dataFlow:(flink,shop-flink.orders-enrichment,PROD),orders-enrichment_bc764cd8ddf7a0cff126f51c16239658)",
+    "changeType": "UPSERT",
+    "aspectName": "dataJobInfo",
+    "aspect": {
+        "json": {
+            "customProperties": {
+                "flink_job_id": "b0800f28472c19cea5d540178e6b33dc",
+                "vertex_id": "bc764cd8ddf7a0cff126f51c16239658",
+                "parallelism": "1",
+                "operator_description": "Source: KafkaSource-orders<br/>"
+            },
+            "externalUrl": "https://flink.example.com:8081/#/jobs/b0800f28472c19cea5d540178e6b33dc",
+            "name": "orders-enrichment_bc764cd8ddf7a0cff126f51c16239658",
+            "type": {
+                "string": "COMMAND"
+            },
+            "flowUrn": "urn:li:dataFlow:(flink,shop-flink.orders-enrichment,PROD)",
+            "env": "PROD"
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796713138632,
+        "runId": "flink-2026_12_08-06_58_57-y05mvl",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-flink-shop-flink"
+    }
+},
+{
+    "entityType": "dataJob",
+    "entityUrn": "urn:li:dataJob:(urn:li:dataFlow:(flink,shop-flink.orders-enrichment,PROD),orders-enrichment_bc764cd8ddf7a0cff126f51c16239658)",
+    "changeType": "UPSERT",
+    "aspectName": "dataJobInputOutput",
+    "aspect": {
+        "json": {
+            "inputDatasets": [
+                "urn:li:dataset:(urn:li:dataPlatform:kafka,orders,PROD)"
+            ],
+            "outputDatasets": []
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796713138632,
+        "runId": "flink-2026_12_08-06_58_57-y05mvl",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-flink-shop-flink"
+    }
+},
+{
+    "entityType": "dataJob",
+    "entityUrn": "urn:li:dataJob:(urn:li:dataFlow:(flink,shop-flink.orders-enrichment,PROD),orders-enrichment_bc764cd8ddf7a0cff126f51c16239658)",
+    "changeType": "UPSERT",
+    "aspectName": "browsePathsV2",
+    "aspect": {
+        "json": {
+            "path": [
+                {
+                    "id": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:flink,shop-flink)",
+                    "urn": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:flink,shop-flink)"
+                },
+                {
+                    "id": "urn:li:dataFlow:(flink,shop-flink.orders-enrichment,PROD)",
+                    "urn": "urn:li:dataFlow:(flink,shop-flink.orders-enrichment,PROD)"
+                }
+            ]
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796713138632,
+        "runId": "flink-2026_12_08-06_58_57-y05mvl",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-flink-shop-flink"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:kafka,orders,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "datasetKey",
+    "aspect": {
+        "json": {
+            "platform": "urn:li:dataPlatform:kafka",
+            "name": "orders",
+            "origin": "PROD"
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796713138633,
+        "runId": "flink-2026_12_08-06_58_57-y05mvl",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-flink-shop-flink"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:kafka,orders_enriched,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "datasetKey",
+    "aspect": {
+        "json": {
+            "platform": "urn:li:dataPlatform:kafka",
+            "name": "orders_enriched",
+            "origin": "PROD"
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796713138633,
+        "runId": "flink-2026_12_08-06_58_57-y05mvl",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-flink-shop-flink"
+    }
+},
+{
+    "entityType": "dataProcessInstance",
+    "entityUrn": "urn:li:dataProcessInstance:ef2455b290789c4e64a7cfd744c2d248",
+    "changeType": "UPSERT",
+    "aspectName": "dataProcessInstanceProperties",
+    "aspect": {
+        "json": {
+            "customProperties": {
+                "flink_job_id": "b0800f28472c19cea5d540178e6b33dc",
+                "job_state": "RUNNING"
+            },
+            "name": "orders-enrichment_1796712883973",
+            "created": {
+                "time": 1796712883973,
+                "actor": "urn:li:corpuser:datahub"
+            }
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796713138635,
+        "runId": "flink-2026_12_08-06_58_57-y05mvl",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-flink-shop-flink"
+    }
+},
+{
+    "entityType": "dataProcessInstance",
+    "entityUrn": "urn:li:dataProcessInstance:ef2455b290789c4e64a7cfd744c2d248",
+    "changeType": "UPSERT",
+    "aspectName": "dataProcessInstanceRelationships",
+    "aspect": {
+        "json": {
+            "parentTemplate": "urn:li:dataJob:(urn:li:dataFlow:(flink,shop-flink.orders-enrichment,PROD),orders-enrichment_e70bbd798b564e0a50e10e343f1ac56b)",
+            "upstreamInstances": []
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796713138636,
+        "runId": "flink-2026_12_08-06_58_57-y05mvl",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-flink-shop-flink"
+    }
+},
+{
+    "entityType": "dataProcessInstance",
+    "entityUrn": "urn:li:dataProcessInstance:ef2455b290789c4e64a7cfd744c2d248",
+    "changeType": "UPSERT",
+    "aspectName": "dataPlatformInstance",
+    "aspect": {
+        "json": {
+            "platform": "urn:li:dataPlatform:flink",
+            "instance": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:flink,shop-flink)"
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796713138637,
+        "runId": "flink-2026_12_08-06_58_57-y05mvl",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-flink-shop-flink"
+    }
+},
+{
+    "entityType": "dataProcessInstance",
+    "entityUrn": "urn:li:dataProcessInstance:ef2455b290789c4e64a7cfd744c2d248",
+    "changeType": "UPSERT",
+    "aspectName": "dataProcessInstanceInput",
+    "aspect": {
+        "json": {
+            "inputs": [
+                "urn:li:dataset:(urn:li:dataPlatform:kafka,orders,PROD)"
+            ]
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796713138638,
+        "runId": "flink-2026_12_08-06_58_57-y05mvl",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-flink-shop-flink"
+    }
+},
+{
+    "entityType": "dataProcessInstance",
+    "entityUrn": "urn:li:dataProcessInstance:ef2455b290789c4e64a7cfd744c2d248",
+    "changeType": "UPSERT",
+    "aspectName": "dataProcessInstanceOutput",
+    "aspect": {
+        "json": {
+            "outputs": [
+                "urn:li:dataset:(urn:li:dataPlatform:kafka,orders_enriched,PROD)"
+            ]
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796713138638,
+        "runId": "flink-2026_12_08-06_58_57-y05mvl",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-flink-shop-flink"
+    }
+},
+{
+    "entityType": "dataProcessInstance",
+    "entityUrn": "urn:li:dataProcessInstance:ef2455b290789c4e64a7cfd744c2d248",
+    "changeType": "UPSERT",
+    "aspectName": "dataProcessInstanceRunEvent",
+    "aspect": {
+        "json": {
+            "timestampMillis": 1796712883973,
+            "partitionSpec": {
+                "partition": "FULL_TABLE_SNAPSHOT",
+                "type": "FULL_TABLE"
+            },
+            "status": "STARTED"
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796713138639,
+        "runId": "flink-2026_12_08-06_58_57-y05mvl",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-flink-shop-flink"
+    }
+},
+{
+    "entityType": "dataFlow",
+    "entityUrn": "urn:li:dataFlow:(flink,shop-flink.orders-enrichment,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "status",
+    "aspect": {
+        "json": {
+            "removed": false
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796713138639,
+        "runId": "flink-2026_12_08-06_58_57-y05mvl",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-flink-shop-flink"
+    }
+},
+{
+    "entityType": "dataJob",
+    "entityUrn": "urn:li:dataJob:(urn:li:dataFlow:(flink,shop-flink.orders-enrichment,PROD),orders-enrichment_0a448493b4782967b150582570326227)",
+    "changeType": "UPSERT",
+    "aspectName": "status",
+    "aspect": {
+        "json": {
+            "removed": false
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796713138640,
+        "runId": "flink-2026_12_08-06_58_57-y05mvl",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-flink-shop-flink"
+    }
+},
+{
+    "entityType": "dataJob",
+    "entityUrn": "urn:li:dataJob:(urn:li:dataFlow:(flink,shop-flink.orders-enrichment,PROD),orders-enrichment_bc764cd8ddf7a0cff126f51c16239658)",
+    "changeType": "UPSERT",
+    "aspectName": "status",
+    "aspect": {
+        "json": {
+            "removed": false
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796713138641,
+        "runId": "flink-2026_12_08-06_58_57-y05mvl",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-flink-shop-flink"
+    }
+},
+{
+    "entityType": "dataJob",
+    "entityUrn": "urn:li:dataJob:(urn:li:dataFlow:(flink,shop-flink.orders-enrichment,PROD),orders-enrichment_e70bbd798b564e0a50e10e343f1ac56b)",
+    "changeType": "UPSERT",
+    "aspectName": "status",
+    "aspect": {
+        "json": {
+            "removed": false
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796713138642,
+        "runId": "flink-2026_12_08-06_58_57-y05mvl",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-flink-shop-flink"
+    }
+},
+{
+    "entityType": "dataProcessInstance",
+    "entityUrn": "urn:li:dataProcessInstance:ef2455b290789c4e64a7cfd744c2d248",
+    "changeType": "UPSERT",
+    "aspectName": "status",
+    "aspect": {
+        "json": {
+            "removed": false
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796713138643,
+        "runId": "flink-2026_12_08-06_58_57-y05mvl",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-flink-shop-flink"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:kafka,orders,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "status",
+    "aspect": {
+        "json": {
+            "removed": false
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796713138644,
+        "runId": "flink-2026_12_08-06_58_57-y05mvl",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-flink-shop-flink"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:kafka,orders_enriched,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "status",
+    "aspect": {
+        "json": {
+            "removed": false
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796713138644,
+        "runId": "flink-2026_12_08-06_58_57-y05mvl",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-flink-shop-flink"
+    }
+}
+]

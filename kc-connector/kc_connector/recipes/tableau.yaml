@@ -1,0 +1,69 @@
+# Copyright 2026 Google LLC
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+# Recipe template for the Knowledge Catalog connector, source: Tableau.
+#
+# A recipe tells the extractor how to reach Tableau Cloud or Tableau Server
+# and what to extract. Copy this file, adjust the values marked CHANGE, and
+# pass the copy to the connector with --recipe.
+#
+# The name and the secret of the personal access token come from the
+# environment variables TABLEAU_TOKEN_NAME and TABLEAU_TOKEN_VALUE. Never
+# write a token into this file. If a variable is not set, the run stops before
+# it connects.
+#
+# This file names no sink and has no transformers block. The connector sets
+# where the extractor writes, and refuses a recipe that has either.
+
+source:
+  type: tableau
+  config:
+    # CHANGE. The address of Tableau Cloud or Tableau Server. Its host is part
+    # of the fully qualified names of the entries.
+    connect_uri: https://tableau.example.com
+    # CHANGE. The site, as in the address of its pages (.../#/site/acme/...).
+    # It is part of the fully qualified names of the entries.
+    site: acme
+    token_name: "${TABLEAU_TOKEN_NAME}"
+    token_value: "${TABLEAU_TOKEN_VALUE}"
+
+    # ---- Identity in Knowledge Catalog --------------------------------------
+    # CHANGE. Required. Names the site. It is part of every entry ID
+    # (instance/acme-tableau/...), so choose it once and keep it. It must
+    # match ^[a-z0-9][a-z0-9_-]{0,62}$ and is never the host name.
+    platform_instance: acme-tableau
+
+    # ---- What to extract -----------------------------------------------------
+    # The owners of workbooks, dashboards, sheets and data sources, for the
+    # contacts of the entries.
+    ingest_owner: true
+    # The tags of workbooks, dashboards, sheets and data sources.
+    ingest_tags: true
+    # Also the published data sources that no workbook uses. Without it they
+    # are not extracted, and an import deletes their entries.
+    emit_all_published_datasources: true
+    # CHANGE (optional). The projects to extract, as regular expressions on
+    # their names. CAUTION: the import deletes the entries of a project that
+    # was imported before and is filtered out now.
+    project_pattern:
+      allow:
+        - ".*"
+
+    stateful_ingestion:
+      # Must stay false. There is no server that keeps such a state; the
+      # import job handles deletions.
+      enabled: false
+
+# CHANGE (optional). A label in the extractor's output only.
+pipeline_name: kc-tableau-acme-tableau

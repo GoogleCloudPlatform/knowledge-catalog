@@ -1,0 +1,71 @@
+# Copyright 2026 Google LLC
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+# Recipe template for the Knowledge Catalog connector, source: Hex.
+#
+# A recipe tells the extractor how to reach a Hex workspace and what to
+# extract. Copy this file, adjust the values marked CHANGE, and pass the copy
+# to the connector with --recipe.
+#
+# The workspace token comes from the environment variable HEX_TOKEN. Never
+# write a token into this file. If HEX_TOKEN is not set, the run stops before
+# it connects.
+#
+# This file names no sink and has no transformers block. The connector sets
+# where the extractor writes, and refuses a recipe that has either.
+
+source:
+  type: hex
+  config:
+    # CHANGE. The name of the Hex workspace, as shown in the workspace switcher.
+    workspace_name: Acme Analytics
+    # CHANGE. The workspace UUID from any Hex project URL, used to build links
+    # back to projects and components without requiring user-read token scope.
+    workspace_id: 00000000-0000-7000-8000-000000000001
+    # CHANGE only for single-tenant Hex deployments.
+    base_url: https://app.hex.tech/api/v1
+    token: "${HEX_TOKEN}"
+
+    # ---- Identity in Knowledge Catalog --------------------------------------
+    # CHANGE. Required. Names the Hex workspace. It is part of every entry ID
+    # (instance/acme-hex/...), so choose it once and keep it. It must match
+    # ^[a-z0-9][a-z0-9_-]{0,62}$ and is never a host name.
+    platform_instance: acme-hex
+
+    # ---- What to extract -----------------------------------------------------
+    # Include Hex Components as chart entries.
+    include_components: true
+    # Owners of projects and components, for the contacts aspect.
+    set_ownership_from_email: true
+    # Status, categories, and collections, for the business-tags aspect.
+    status_as_tag: true
+    categories_as_tags: true
+    collections_as_tags: true
+    # Must stay false. Context documents contain raw SQL cell text, which the
+    # connector does not import.
+    include_context_documents: false
+    # Must stay false so every project emits full metadata rather than patches.
+    patch_metadata: false
+    # Warehouse lineage and run history are not imported. Keeping them off
+    # avoids extra API scopes, lineage warnings, and per-project run queries.
+    include_lineage: false
+    include_run_history: false
+
+    stateful_ingestion:
+      # Must stay false. There is no server that keeps such a state; the
+      # import job handles deletions.
+      enabled: false
+
+# CHANGE (optional). A label in the extractor's output only.
+pipeline_name: kc-hex-acme-hex

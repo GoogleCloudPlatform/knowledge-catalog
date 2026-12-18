@@ -1,0 +1,87 @@
+# Copyright 2026 Google LLC
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+# Recipe template for the Knowledge Catalog connector, source: Cassandra.
+#
+# A recipe tells the extractor how to reach Cassandra and what to extract. Copy
+# this file, adjust the values marked CHANGE, and pass the copy to the
+# connector with --recipe.
+#
+# The host and credentials come from environment variables: CASSANDRA_HOST,
+# CASSANDRA_USER, and CASSANDRA_PASSWORD. Never write a password or token into
+# this file. If an environment variable named here is not set, the run stops
+# before it connects.
+#
+# This file names no sink and has no transformers block. The connector sets
+# where the extractor writes, and refuses a recipe that has either.
+
+source:
+  type: cassandra
+  config:
+    # Hostname or IP address of one node in the cluster (without port).
+    contact_point: "${CASSANDRA_HOST}"
+    # CHANGE if the cluster does not listen on 9042.
+    port: 9042
+    # Read-only user with SELECT access on the system_schema keyspace.
+    # Remove username and password only for local testing without
+    # authentication.
+    username: "${CASSANDRA_USER}"
+    password: "${CASSANDRA_PASSWORD}"
+    # CHANGE. Path to the CA certificate file for TLS. Remove ssl_ca_certs and
+    # ssl_version only for local testing without TLS.
+    ssl_ca_certs: /path/to/ca.pem
+    ssl_version: TLS_CLIENT
+    # Uncomment for mutual TLS (client certificates):
+    # ssl_certfile: /path/to/client-cert.pem
+    # ssl_keyfile: /path/to/client-key.pem
+
+    # ---- Identity in Knowledge Catalog --------------------------------------
+    # CHANGE. Required. Names the Cassandra cluster. It is part of every entry
+    # ID (instance/shop-prod/...), so choose it once and keep it. It must match
+    # ^[a-z0-9][a-z0-9_-]{0,62}$ and is never the host name.
+    platform_instance: shop-prod
+    # Part of the extractor's identifiers during the extraction only. Nothing
+    # of it is recorded in Knowledge Catalog.
+    env: PROD
+
+    # ---- What to extract -----------------------------------------------------
+    # The extractor always skips the built-in system keyspaces (system,
+    # system_auth, system_schema, system_distributed, system_traces). Add
+    # distribution-specific system keyspaces to deny if your cluster has any.
+    keyspace_pattern:
+      # CHANGE (optional). Keyspaces to extract, as regular expressions, for
+      # example ["^shop$"].
+      allow:
+        - ".*"
+      deny: []
+    table_pattern:
+      # Matched against KEYSPACE.NAME for both tables and materialized views,
+      # for example ["^shop\\.orders$"].
+      allow:
+        - ".*"
+      # CAUTION: the import deletes the entry of a table or materialized view
+      # that was imported before and is filtered out now.
+      deny: []
+
+    profiling:
+      # Must stay false. Profiling scans table rows and reads data values.
+      enabled: false
+
+    stateful_ingestion:
+      # Must stay false. There is no server that keeps such a state; the
+      # import job handles deletions.
+      enabled: false
+
+# CHANGE (optional). A label in the extractor's output only.
+pipeline_name: kc-cassandra-shop-prod

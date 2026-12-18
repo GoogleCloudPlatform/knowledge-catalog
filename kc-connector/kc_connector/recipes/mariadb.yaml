@@ -1,0 +1,110 @@
+# Copyright 2026 Google LLC
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+# Recipe template for the Knowledge Catalog connector, source: MariaDB.
+#
+# A recipe tells the extractor how to reach MariaDB and what to extract.
+# Copy this file, adjust the values marked CHANGE, and pass the copy to the
+# connector with --recipe.
+#
+# The host comes from the environment variable MARIADB_HOST, and the login
+# from MARIADB_USER and MARIADB_PASSWORD. If one of them is not set, the run
+# stops before it connects. The account must be able to list the databases
+# and to read the definitions of their tables and views, for example with the
+# privileges SELECT and SHOW VIEW.
+#
+# This file names no sink and has no transformers block. The connector sets
+# where the extractor writes, and refuses a recipe that has either.
+
+source:
+  type: mariadb
+  config:
+    # CHANGE the port if the server does not listen on 3306.
+    host_port: "${MARIADB_HOST}:3306"
+    # Never write a password into this file.
+    username: "${MARIADB_USER}"
+    password: "${MARIADB_PASSWORD}"
+    # CHANGE. Path of the CA certificate file for TLS. Remove the options block
+    # only for local testing without TLS.
+    options:
+      connect_args:
+        ssl:
+          ca: /path/to/ca.pem
+
+    # ---- Identity in Knowledge Catalog --------------------------------------
+    # CHANGE. Required. Names the MariaDB server. It is part of every entry ID
+    # (instance/shop-prod/...), so choose it once and keep it. It must match
+    # ^[a-z0-9][a-z0-9_-]{0,62}$ and is never the host name.
+    platform_instance: shop-prod
+    # Part of the extractor's identifiers during the extraction only. Nothing
+    # of it is recorded in Knowledge Catalog.
+    env: PROD
+
+    # ---- What to extract -----------------------------------------------------
+    # The patterns are regular expressions. Each is matched from the start of
+    # the name and not to its end: "shop" also allows a database "shop_old".
+    # End a pattern with $ to match a whole name.
+    database_pattern:
+      # CHANGE (optional). The databases to extract, for example ["^shop$"].
+      # CAUTION: the import deletes the entries of a database that was
+      # imported before and is filtered out now.
+      allow:
+        - ".*"
+      # The system databases of MariaDB. The connector does not import them
+      # even if they are extracted.
+      deny:
+        - "^information_schema$"
+        - "^mysql$"
+        - "^performance_schema$"
+        - "^sys$"
+      # MariaDB on Linux tells database names apart by case: "^mysql$" leaves
+      # out the database mysql and not a database MySQL.
+      ignoreCase: false
+    table_pattern:
+      # Matched against DATABASE.TABLE, for example ["^shop\\.orders$"].
+      allow:
+        - ".*"
+      # CAUTION: the import deletes the entry of a table that was imported
+      # before and is filtered out now.
+      deny: []
+    view_pattern:
+      # Matched against DATABASE.VIEW, for example ["^shop\\.open_orders$"].
+      allow:
+        - ".*"
+      # CAUTION: the import deletes the entry of a view that was imported
+      # before and is filtered out now.
+      deny: []
+    include_tables: true
+    include_views: true
+
+    # ---- What the connector does not import ----------------------------------
+    # Must stay false. The connector imports no stored procedures, which the
+    # extractor would write as jobs.
+    include_stored_procedures: false
+    # Must stay false. The connector imports no lineage, and the extractor
+    # would also write the SQL of every view as a query.
+    include_view_lineage: false
+    # Must stay false. The connector imports no usage statistics.
+    include_usage_statistics: false
+    profiling:
+      # Must stay false. Profiling reads the rows of every table.
+      enabled: false
+
+    stateful_ingestion:
+      # Must stay false. There is no server that keeps such a state; the
+      # import job handles deletions.
+      enabled: false
+
+# CHANGE (optional). A label in the extractor's output only.
+pipeline_name: kc-mariadb-shop-prod

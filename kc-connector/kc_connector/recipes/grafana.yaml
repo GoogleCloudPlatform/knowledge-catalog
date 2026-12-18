@@ -1,0 +1,54 @@
+# Copyright 2026 Google LLC
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+# Recipe template for the Knowledge Catalog connector, source: Grafana.
+#
+# A recipe tells the extractor how to reach Grafana and what to extract. Copy
+# this file, adjust the values marked CHANGE, and pass the copy to the
+# connector with --recipe.
+#
+# The token of the service account comes from the environment variable
+# GRAFANA_TOKEN. Never write a token into this file. If GRAFANA_TOKEN is not
+# set, the run stops before it connects.
+#
+# This file names no sink and has no transformers block. The connector sets
+# where the extractor writes, and refuses a recipe that has either.
+
+source:
+  type: grafana
+  config:
+    # CHANGE. The address of Grafana that users open. The links of the entries
+    # to Grafana start with it.
+    url: https://grafana.example.com
+    service_account_token: "${GRAFANA_TOKEN}"
+
+    # ---- Identity in Knowledge Catalog --------------------------------------
+    # CHANGE. Required. Names the Grafana instance. It is part of every entry
+    # ID (instance/acme-grafana/...), so choose it once and keep it. It must
+    # match ^[a-z0-9][a-z0-9_-]{0,62}$ and is never the host name.
+    platform_instance: acme-grafana
+
+    # ---- What to extract -----------------------------------------------------
+    # The owners of dashboards, for the contacts of the entries.
+    ingest_owners: true
+    # The tags of dashboards.
+    ingest_tags: true
+
+    stateful_ingestion:
+      # Must stay false. There is no server that keeps such a state; the
+      # import job handles deletions.
+      enabled: false
+
+# CHANGE (optional). A label in the extractor's output only.
+pipeline_name: kc-grafana-acme-grafana

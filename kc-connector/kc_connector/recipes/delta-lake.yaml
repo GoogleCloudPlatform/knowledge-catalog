@@ -1,0 +1,82 @@
+# Copyright 2026 Google LLC
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+# Recipe template for the Knowledge Catalog connector, source: Delta Lake.
+#
+# A recipe tells the extractor where to scan for Delta Lake tables (Amazon S3,
+# Azure Blob Storage / ADLS Gen2, or a local directory). Copy this file, adjust
+# the values marked CHANGE, and pass the copy to the connector with --recipe.
+#
+# For Amazon S3, credentials come from the standard AWS credential chain
+# (environment variables AWS_ACCESS_KEY_ID / AWS_SECRET_ACCESS_KEY /
+# AWS_SESSION_TOKEN, IAM role, or SSO profile). For Azure, put secrets in
+# environment variables such as ${AZURE_STORAGE_KEY} or ${AZURE_CLIENT_SECRET}.
+# Never write credentials into this file.
+#
+# This file names no sink and has no transformers block. The connector sets
+# where the extractor writes, and refuses a recipe that has either.
+
+source:
+  type: delta-lake
+  config:
+    # CHANGE. Required. Root storage path to scan for Delta Lake tables.
+    # Examples:
+    #   Amazon S3:   s3://acme-lake/warehouse
+    #   Azure:       abfss://warehouse@acmeaccount.dfs.core.windows.net/tables
+    #   Local disk:  /data/delta-warehouse
+    # Do not set relative_path; leaving it unset preserves the bucket or
+    # container name needed for storage URIs and fully qualified names.
+    base_path: s3://acme-lake/warehouse
+
+    # ---- Identity in Knowledge Catalog --------------------------------------
+    # CHANGE. Required. Names this Delta Lake storage root in Knowledge
+    # Catalog. It is part of every entry ID (instance/lake-prod/...), so choose
+    # it once and keep it. It must match ^[a-z0-9][a-z0-9_-]{0,62}$.
+    platform_instance: lake-prod
+    # Part of the extractor's identifiers during the extraction only. Nothing
+    # of it is recorded in Knowledge Catalog.
+    env: PROD
+
+    # ---- Storage configuration ----------------------------------------------
+    # Required for Amazon S3 base_path. Remove this block if scanning Azure or a
+    # local directory.
+    s3:
+      aws_config:
+        # CHANGE. AWS region of the S3 bucket.
+        aws_region: us-east-1
+      # Must stay false. S3 bucket and object tags are not imported for Delta
+      # Lake tables.
+      use_s3_bucket_tags: false
+      use_s3_object_tags: false
+
+    # Uncomment for Azure Blob Storage / ADLS Gen2 base_path (and remove the s3
+    # block above). Static credentials are required when scanning a directory
+    # containing multiple Delta tables.
+    # azure:
+    #   account_name: acmeaccount
+    #   account_key: "${AZURE_STORAGE_KEY}"
+
+    # ---- What to extract ----------------------------------------------------
+    # Must stay true. Without it, the extractor does not report number_of_files.
+    require_files: true
+    # Keep small; Delta operation history is not imported.
+    version_history_lookback: 1
+
+    stateful_ingestion:
+      # Must stay false. There is no server that keeps such a state; the
+      # import job handles deletions.
+      enabled: false
+
+# CHANGE (optional). A label in the extractor's output only.
+pipeline_name: kc-delta-lake-lake-prod

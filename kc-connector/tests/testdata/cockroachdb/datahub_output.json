@@ -1,0 +1,4234 @@
+[
+{
+    "entityType": "container",
+    "entityUrn": "urn:li:container:2a37a322550dce9894961fcbf6eba621",
+    "changeType": "UPSERT",
+    "aspectName": "containerProperties",
+    "aspect": {
+        "json": {
+            "customProperties": {
+                "platform": "cockroachdb",
+                "instance": "shop-prod",
+                "env": "PROD",
+                "database": "Inventory"
+            },
+            "name": "Inventory",
+            "env": "PROD"
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796962100651,
+        "runId": "cockroachdb-2026_12_11-04_08_14-4057m4",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-cockroachdb-shop-prod"
+    }
+},
+{
+    "entityType": "container",
+    "entityUrn": "urn:li:container:2a37a322550dce9894961fcbf6eba621",
+    "changeType": "UPSERT",
+    "aspectName": "status",
+    "aspect": {
+        "json": {
+            "removed": false
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796962100652,
+        "runId": "cockroachdb-2026_12_11-04_08_14-4057m4",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-cockroachdb-shop-prod"
+    }
+},
+{
+    "entityType": "container",
+    "entityUrn": "urn:li:container:2a37a322550dce9894961fcbf6eba621",
+    "changeType": "UPSERT",
+    "aspectName": "dataPlatformInstance",
+    "aspect": {
+        "json": {
+            "platform": "urn:li:dataPlatform:cockroachdb",
+            "instance": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:cockroachdb,shop-prod)"
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796962100652,
+        "runId": "cockroachdb-2026_12_11-04_08_14-4057m4",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-cockroachdb-shop-prod"
+    }
+},
+{
+    "entityType": "container",
+    "entityUrn": "urn:li:container:2a37a322550dce9894961fcbf6eba621",
+    "changeType": "UPSERT",
+    "aspectName": "subTypes",
+    "aspect": {
+        "json": {
+            "typeNames": [
+                "Database"
+            ]
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796962100652,
+        "runId": "cockroachdb-2026_12_11-04_08_14-4057m4",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-cockroachdb-shop-prod"
+    }
+},
+{
+    "entityType": "container",
+    "entityUrn": "urn:li:container:2a37a322550dce9894961fcbf6eba621",
+    "changeType": "UPSERT",
+    "aspectName": "browsePathsV2",
+    "aspect": {
+        "json": {
+            "path": [
+                {
+                    "id": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:cockroachdb,shop-prod)",
+                    "urn": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:cockroachdb,shop-prod)"
+                }
+            ]
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796962100653,
+        "runId": "cockroachdb-2026_12_11-04_08_14-4057m4",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-cockroachdb-shop-prod"
+    }
+},
+{
+    "entityType": "container",
+    "entityUrn": "urn:li:container:221562c7a214ade4892802d2e2fc64f8",
+    "changeType": "UPSERT",
+    "aspectName": "container",
+    "aspect": {
+        "json": {
+            "container": "urn:li:container:2a37a322550dce9894961fcbf6eba621"
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796962102196,
+        "runId": "cockroachdb-2026_12_11-04_08_14-4057m4",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-cockroachdb-shop-prod"
+    }
+},
+{
+    "entityType": "container",
+    "entityUrn": "urn:li:container:221562c7a214ade4892802d2e2fc64f8",
+    "changeType": "UPSERT",
+    "aspectName": "containerProperties",
+    "aspect": {
+        "json": {
+            "customProperties": {
+                "platform": "cockroachdb",
+                "instance": "shop-prod",
+                "env": "PROD",
+                "database": "Inventory",
+                "schema": "public"
+            },
+            "name": "public",
+            "env": "PROD"
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796962102196,
+        "runId": "cockroachdb-2026_12_11-04_08_14-4057m4",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-cockroachdb-shop-prod"
+    }
+},
+{
+    "entityType": "container",
+    "entityUrn": "urn:li:container:221562c7a214ade4892802d2e2fc64f8",
+    "changeType": "UPSERT",
+    "aspectName": "status",
+    "aspect": {
+        "json": {
+            "removed": false
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796962102196,
+        "runId": "cockroachdb-2026_12_11-04_08_14-4057m4",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-cockroachdb-shop-prod"
+    }
+},
+{
+    "entityType": "container",
+    "entityUrn": "urn:li:container:221562c7a214ade4892802d2e2fc64f8",
+    "changeType": "UPSERT",
+    "aspectName": "dataPlatformInstance",
+    "aspect": {
+        "json": {
+            "platform": "urn:li:dataPlatform:cockroachdb",
+            "instance": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:cockroachdb,shop-prod)"
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796962102197,
+        "runId": "cockroachdb-2026_12_11-04_08_14-4057m4",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-cockroachdb-shop-prod"
+    }
+},
+{
+    "entityType": "container",
+    "entityUrn": "urn:li:container:221562c7a214ade4892802d2e2fc64f8",
+    "changeType": "UPSERT",
+    "aspectName": "subTypes",
+    "aspect": {
+        "json": {
+            "typeNames": [
+                "Schema"
+            ]
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796962102197,
+        "runId": "cockroachdb-2026_12_11-04_08_14-4057m4",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-cockroachdb-shop-prod"
+    }
+},
+{
+    "entityType": "container",
+    "entityUrn": "urn:li:container:221562c7a214ade4892802d2e2fc64f8",
+    "changeType": "UPSERT",
+    "aspectName": "browsePathsV2",
+    "aspect": {
+        "json": {
+            "path": [
+                {
+                    "id": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:cockroachdb,shop-prod)",
+                    "urn": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:cockroachdb,shop-prod)"
+                },
+                {
+                    "id": "urn:li:container:2a37a322550dce9894961fcbf6eba621",
+                    "urn": "urn:li:container:2a37a322550dce9894961fcbf6eba621"
+                }
+            ]
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796962102197,
+        "runId": "cockroachdb-2026_12_11-04_08_14-4057m4",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-cockroachdb-shop-prod"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:cockroachdb,shop-prod.Inventory.public.stock,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "container",
+    "aspect": {
+        "json": {
+            "container": "urn:li:container:221562c7a214ade4892802d2e2fc64f8"
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796962105105,
+        "runId": "cockroachdb-2026_12_11-04_08_14-4057m4",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-cockroachdb-shop-prod"
+    }
+},
+{
+    "proposedSnapshot": {
+        "com.linkedin.pegasus2avro.metadata.snapshot.DatasetSnapshot": {
+            "urn": "urn:li:dataset:(urn:li:dataPlatform:cockroachdb,shop-prod.Inventory.public.stock,PROD)",
+            "aspects": [
+                {
+                    "com.linkedin.pegasus2avro.common.Status": {
+                        "removed": false
+                    }
+                },
+                {
+                    "com.linkedin.pegasus2avro.dataset.DatasetProperties": {
+                        "customProperties": {},
+                        "name": "stock",
+                        "description": "Stock by warehouse.",
+                        "tags": []
+                    }
+                },
+                {
+                    "com.linkedin.pegasus2avro.schema.SchemaMetadata": {
+                        "schemaName": "Inventory.public.stock",
+                        "platform": "urn:li:dataPlatform:cockroachdb",
+                        "version": 0,
+                        "created": {
+                            "time": 0,
+                            "actor": "urn:li:corpuser:unknown"
+                        },
+                        "lastModified": {
+                            "time": 0,
+                            "actor": "urn:li:corpuser:unknown"
+                        },
+                        "hash": "",
+                        "platformSchema": {
+                            "com.linkedin.pegasus2avro.schema.MySqlDDL": {
+                                "tableSchema": ""
+                            }
+                        },
+                        "fields": [
+                            {
+                                "fieldPath": "warehouse",
+                                "nullable": false,
+                                "type": {
+                                    "type": {
+                                        "com.linkedin.pegasus2avro.schema.StringType": {}
+                                    }
+                                },
+                                "nativeDataType": "CHAR(3)",
+                                "recursive": false,
+                                "isPartOfKey": true
+                            },
+                            {
+                                "fieldPath": "sku",
+                                "nullable": false,
+                                "type": {
+                                    "type": {
+                                        "com.linkedin.pegasus2avro.schema.StringType": {}
+                                    }
+                                },
+                                "nativeDataType": "VARCHAR(20)",
+                                "recursive": false,
+                                "isPartOfKey": true
+                            },
+                            {
+                                "fieldPath": "quantity",
+                                "nullable": false,
+                                "type": {
+                                    "type": {
+                                        "com.linkedin.pegasus2avro.schema.NumberType": {}
+                                    }
+                                },
+                                "nativeDataType": "INTEGER",
+                                "recursive": false,
+                                "isPartOfKey": false
+                            }
+                        ]
+                    }
+                }
+            ]
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796962105105,
+        "runId": "cockroachdb-2026_12_11-04_08_14-4057m4",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-cockroachdb-shop-prod"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:cockroachdb,shop-prod.Inventory.public.stock,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "dataPlatformInstance",
+    "aspect": {
+        "json": {
+            "platform": "urn:li:dataPlatform:cockroachdb",
+            "instance": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:cockroachdb,shop-prod)"
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796962105106,
+        "runId": "cockroachdb-2026_12_11-04_08_14-4057m4",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-cockroachdb-shop-prod"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:cockroachdb,shop-prod.Inventory.public.stock,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "subTypes",
+    "aspect": {
+        "json": {
+            "typeNames": [
+                "Table"
+            ]
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796962105106,
+        "runId": "cockroachdb-2026_12_11-04_08_14-4057m4",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-cockroachdb-shop-prod"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:cockroachdb,shop-prod.Inventory.public.stock,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "browsePathsV2",
+    "aspect": {
+        "json": {
+            "path": [
+                {
+                    "id": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:cockroachdb,shop-prod)",
+                    "urn": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:cockroachdb,shop-prod)"
+                },
+                {
+                    "id": "urn:li:container:2a37a322550dce9894961fcbf6eba621",
+                    "urn": "urn:li:container:2a37a322550dce9894961fcbf6eba621"
+                },
+                {
+                    "id": "urn:li:container:221562c7a214ade4892802d2e2fc64f8",
+                    "urn": "urn:li:container:221562c7a214ade4892802d2e2fc64f8"
+                }
+            ]
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796962105107,
+        "runId": "cockroachdb-2026_12_11-04_08_14-4057m4",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-cockroachdb-shop-prod"
+    }
+},
+{
+    "entityType": "container",
+    "entityUrn": "urn:li:container:2a556dfdd6f87dfafeadd4228c8afe9a",
+    "changeType": "UPSERT",
+    "aspectName": "containerProperties",
+    "aspect": {
+        "json": {
+            "customProperties": {
+                "platform": "cockroachdb",
+                "instance": "shop-prod",
+                "env": "PROD",
+                "database": "archive"
+            },
+            "name": "archive",
+            "env": "PROD"
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796962105349,
+        "runId": "cockroachdb-2026_12_11-04_08_14-4057m4",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-cockroachdb-shop-prod"
+    }
+},
+{
+    "entityType": "container",
+    "entityUrn": "urn:li:container:2a556dfdd6f87dfafeadd4228c8afe9a",
+    "changeType": "UPSERT",
+    "aspectName": "status",
+    "aspect": {
+        "json": {
+            "removed": false
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796962105350,
+        "runId": "cockroachdb-2026_12_11-04_08_14-4057m4",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-cockroachdb-shop-prod"
+    }
+},
+{
+    "entityType": "container",
+    "entityUrn": "urn:li:container:2a556dfdd6f87dfafeadd4228c8afe9a",
+    "changeType": "UPSERT",
+    "aspectName": "dataPlatformInstance",
+    "aspect": {
+        "json": {
+            "platform": "urn:li:dataPlatform:cockroachdb",
+            "instance": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:cockroachdb,shop-prod)"
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796962105350,
+        "runId": "cockroachdb-2026_12_11-04_08_14-4057m4",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-cockroachdb-shop-prod"
+    }
+},
+{
+    "entityType": "container",
+    "entityUrn": "urn:li:container:2a556dfdd6f87dfafeadd4228c8afe9a",
+    "changeType": "UPSERT",
+    "aspectName": "subTypes",
+    "aspect": {
+        "json": {
+            "typeNames": [
+                "Database"
+            ]
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796962105350,
+        "runId": "cockroachdb-2026_12_11-04_08_14-4057m4",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-cockroachdb-shop-prod"
+    }
+},
+{
+    "entityType": "container",
+    "entityUrn": "urn:li:container:2a556dfdd6f87dfafeadd4228c8afe9a",
+    "changeType": "UPSERT",
+    "aspectName": "browsePathsV2",
+    "aspect": {
+        "json": {
+            "path": [
+                {
+                    "id": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:cockroachdb,shop-prod)",
+                    "urn": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:cockroachdb,shop-prod)"
+                }
+            ]
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796962105351,
+        "runId": "cockroachdb-2026_12_11-04_08_14-4057m4",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-cockroachdb-shop-prod"
+    }
+},
+{
+    "entityType": "container",
+    "entityUrn": "urn:li:container:7e42a6c4af9ff1b146d35b0de00a92bc",
+    "changeType": "UPSERT",
+    "aspectName": "container",
+    "aspect": {
+        "json": {
+            "container": "urn:li:container:2a556dfdd6f87dfafeadd4228c8afe9a"
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796962108494,
+        "runId": "cockroachdb-2026_12_11-04_08_14-4057m4",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-cockroachdb-shop-prod"
+    }
+},
+{
+    "entityType": "container",
+    "entityUrn": "urn:li:container:7e42a6c4af9ff1b146d35b0de00a92bc",
+    "changeType": "UPSERT",
+    "aspectName": "containerProperties",
+    "aspect": {
+        "json": {
+            "customProperties": {
+                "platform": "cockroachdb",
+                "instance": "shop-prod",
+                "env": "PROD",
+                "database": "archive",
+                "schema": "public"
+            },
+            "name": "public",
+            "env": "PROD"
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796962108495,
+        "runId": "cockroachdb-2026_12_11-04_08_14-4057m4",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-cockroachdb-shop-prod"
+    }
+},
+{
+    "entityType": "container",
+    "entityUrn": "urn:li:container:7e42a6c4af9ff1b146d35b0de00a92bc",
+    "changeType": "UPSERT",
+    "aspectName": "status",
+    "aspect": {
+        "json": {
+            "removed": false
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796962108495,
+        "runId": "cockroachdb-2026_12_11-04_08_14-4057m4",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-cockroachdb-shop-prod"
+    }
+},
+{
+    "entityType": "container",
+    "entityUrn": "urn:li:container:7e42a6c4af9ff1b146d35b0de00a92bc",
+    "changeType": "UPSERT",
+    "aspectName": "dataPlatformInstance",
+    "aspect": {
+        "json": {
+            "platform": "urn:li:dataPlatform:cockroachdb",
+            "instance": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:cockroachdb,shop-prod)"
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796962108495,
+        "runId": "cockroachdb-2026_12_11-04_08_14-4057m4",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-cockroachdb-shop-prod"
+    }
+},
+{
+    "entityType": "container",
+    "entityUrn": "urn:li:container:7e42a6c4af9ff1b146d35b0de00a92bc",
+    "changeType": "UPSERT",
+    "aspectName": "subTypes",
+    "aspect": {
+        "json": {
+            "typeNames": [
+                "Schema"
+            ]
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796962108496,
+        "runId": "cockroachdb-2026_12_11-04_08_14-4057m4",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-cockroachdb-shop-prod"
+    }
+},
+{
+    "entityType": "container",
+    "entityUrn": "urn:li:container:7e42a6c4af9ff1b146d35b0de00a92bc",
+    "changeType": "UPSERT",
+    "aspectName": "browsePathsV2",
+    "aspect": {
+        "json": {
+            "path": [
+                {
+                    "id": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:cockroachdb,shop-prod)",
+                    "urn": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:cockroachdb,shop-prod)"
+                },
+                {
+                    "id": "urn:li:container:2a556dfdd6f87dfafeadd4228c8afe9a",
+                    "urn": "urn:li:container:2a556dfdd6f87dfafeadd4228c8afe9a"
+                }
+            ]
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796962108496,
+        "runId": "cockroachdb-2026_12_11-04_08_14-4057m4",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-cockroachdb-shop-prod"
+    }
+},
+{
+    "entityType": "container",
+    "entityUrn": "urn:li:container:cfd5405e5d9faf9d2b2f86d8f1fe8fb9",
+    "changeType": "UPSERT",
+    "aspectName": "containerProperties",
+    "aspect": {
+        "json": {
+            "customProperties": {
+                "platform": "cockroachdb",
+                "instance": "shop-prod",
+                "env": "PROD",
+                "database": "shop"
+            },
+            "name": "shop",
+            "env": "PROD"
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796962108740,
+        "runId": "cockroachdb-2026_12_11-04_08_14-4057m4",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-cockroachdb-shop-prod"
+    }
+},
+{
+    "entityType": "container",
+    "entityUrn": "urn:li:container:cfd5405e5d9faf9d2b2f86d8f1fe8fb9",
+    "changeType": "UPSERT",
+    "aspectName": "status",
+    "aspect": {
+        "json": {
+            "removed": false
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796962108740,
+        "runId": "cockroachdb-2026_12_11-04_08_14-4057m4",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-cockroachdb-shop-prod"
+    }
+},
+{
+    "entityType": "container",
+    "entityUrn": "urn:li:container:cfd5405e5d9faf9d2b2f86d8f1fe8fb9",
+    "changeType": "UPSERT",
+    "aspectName": "dataPlatformInstance",
+    "aspect": {
+        "json": {
+            "platform": "urn:li:dataPlatform:cockroachdb",
+            "instance": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:cockroachdb,shop-prod)"
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796962108740,
+        "runId": "cockroachdb-2026_12_11-04_08_14-4057m4",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-cockroachdb-shop-prod"
+    }
+},
+{
+    "entityType": "container",
+    "entityUrn": "urn:li:container:cfd5405e5d9faf9d2b2f86d8f1fe8fb9",
+    "changeType": "UPSERT",
+    "aspectName": "subTypes",
+    "aspect": {
+        "json": {
+            "typeNames": [
+                "Database"
+            ]
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796962108740,
+        "runId": "cockroachdb-2026_12_11-04_08_14-4057m4",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-cockroachdb-shop-prod"
+    }
+},
+{
+    "entityType": "container",
+    "entityUrn": "urn:li:container:cfd5405e5d9faf9d2b2f86d8f1fe8fb9",
+    "changeType": "UPSERT",
+    "aspectName": "browsePathsV2",
+    "aspect": {
+        "json": {
+            "path": [
+                {
+                    "id": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:cockroachdb,shop-prod)",
+                    "urn": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:cockroachdb,shop-prod)"
+                }
+            ]
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796962108741,
+        "runId": "cockroachdb-2026_12_11-04_08_14-4057m4",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-cockroachdb-shop-prod"
+    }
+},
+{
+    "entityType": "container",
+    "entityUrn": "urn:li:container:03ad327157eb9e624c2a80708ee179e6",
+    "changeType": "UPSERT",
+    "aspectName": "container",
+    "aspect": {
+        "json": {
+            "container": "urn:li:container:cfd5405e5d9faf9d2b2f86d8f1fe8fb9"
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796962110292,
+        "runId": "cockroachdb-2026_12_11-04_08_14-4057m4",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-cockroachdb-shop-prod"
+    }
+},
+{
+    "entityType": "container",
+    "entityUrn": "urn:li:container:03ad327157eb9e624c2a80708ee179e6",
+    "changeType": "UPSERT",
+    "aspectName": "containerProperties",
+    "aspect": {
+        "json": {
+            "customProperties": {
+                "platform": "cockroachdb",
+                "instance": "shop-prod",
+                "env": "PROD",
+                "database": "shop",
+                "schema": "analytics"
+            },
+            "name": "analytics",
+            "env": "PROD"
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796962110292,
+        "runId": "cockroachdb-2026_12_11-04_08_14-4057m4",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-cockroachdb-shop-prod"
+    }
+},
+{
+    "entityType": "container",
+    "entityUrn": "urn:li:container:03ad327157eb9e624c2a80708ee179e6",
+    "changeType": "UPSERT",
+    "aspectName": "status",
+    "aspect": {
+        "json": {
+            "removed": false
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796962110292,
+        "runId": "cockroachdb-2026_12_11-04_08_14-4057m4",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-cockroachdb-shop-prod"
+    }
+},
+{
+    "entityType": "container",
+    "entityUrn": "urn:li:container:03ad327157eb9e624c2a80708ee179e6",
+    "changeType": "UPSERT",
+    "aspectName": "dataPlatformInstance",
+    "aspect": {
+        "json": {
+            "platform": "urn:li:dataPlatform:cockroachdb",
+            "instance": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:cockroachdb,shop-prod)"
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796962110292,
+        "runId": "cockroachdb-2026_12_11-04_08_14-4057m4",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-cockroachdb-shop-prod"
+    }
+},
+{
+    "entityType": "container",
+    "entityUrn": "urn:li:container:03ad327157eb9e624c2a80708ee179e6",
+    "changeType": "UPSERT",
+    "aspectName": "subTypes",
+    "aspect": {
+        "json": {
+            "typeNames": [
+                "Schema"
+            ]
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796962110293,
+        "runId": "cockroachdb-2026_12_11-04_08_14-4057m4",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-cockroachdb-shop-prod"
+    }
+},
+{
+    "entityType": "container",
+    "entityUrn": "urn:li:container:03ad327157eb9e624c2a80708ee179e6",
+    "changeType": "UPSERT",
+    "aspectName": "browsePathsV2",
+    "aspect": {
+        "json": {
+            "path": [
+                {
+                    "id": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:cockroachdb,shop-prod)",
+                    "urn": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:cockroachdb,shop-prod)"
+                },
+                {
+                    "id": "urn:li:container:cfd5405e5d9faf9d2b2f86d8f1fe8fb9",
+                    "urn": "urn:li:container:cfd5405e5d9faf9d2b2f86d8f1fe8fb9"
+                }
+            ]
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796962110293,
+        "runId": "cockroachdb-2026_12_11-04_08_14-4057m4",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-cockroachdb-shop-prod"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:cockroachdb,shop-prod.shop.analytics.daily_summary,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "container",
+    "aspect": {
+        "json": {
+            "container": "urn:li:container:03ad327157eb9e624c2a80708ee179e6"
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796962111587,
+        "runId": "cockroachdb-2026_12_11-04_08_14-4057m4",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-cockroachdb-shop-prod"
+    }
+},
+{
+    "proposedSnapshot": {
+        "com.linkedin.pegasus2avro.metadata.snapshot.DatasetSnapshot": {
+            "urn": "urn:li:dataset:(urn:li:dataPlatform:cockroachdb,shop-prod.shop.analytics.daily_summary,PROD)",
+            "aspects": [
+                {
+                    "com.linkedin.pegasus2avro.common.Status": {
+                        "removed": false
+                    }
+                },
+                {
+                    "com.linkedin.pegasus2avro.dataset.DatasetProperties": {
+                        "customProperties": {},
+                        "name": "daily_summary",
+                        "tags": []
+                    }
+                },
+                {
+                    "com.linkedin.pegasus2avro.schema.SchemaMetadata": {
+                        "schemaName": "shop.analytics.daily_summary",
+                        "platform": "urn:li:dataPlatform:cockroachdb",
+                        "version": 0,
+                        "created": {
+                            "time": 0,
+                            "actor": "urn:li:corpuser:unknown"
+                        },
+                        "lastModified": {
+                            "time": 0,
+                            "actor": "urn:li:corpuser:unknown"
+                        },
+                        "hash": "",
+                        "platformSchema": {
+                            "com.linkedin.pegasus2avro.schema.MySqlDDL": {
+                                "tableSchema": ""
+                            }
+                        },
+                        "fields": [
+                            {
+                                "fieldPath": "summary_date",
+                                "nullable": false,
+                                "type": {
+                                    "type": {
+                                        "com.linkedin.pegasus2avro.schema.DateType": {}
+                                    }
+                                },
+                                "nativeDataType": "DATE",
+                                "recursive": false,
+                                "isPartOfKey": true
+                            },
+                            {
+                                "fieldPath": "sku",
+                                "nullable": false,
+                                "type": {
+                                    "type": {
+                                        "com.linkedin.pegasus2avro.schema.StringType": {}
+                                    }
+                                },
+                                "nativeDataType": "VARCHAR(20)",
+                                "recursive": false,
+                                "isPartOfKey": true
+                            },
+                            {
+                                "fieldPath": "units_sold",
+                                "nullable": false,
+                                "type": {
+                                    "type": {
+                                        "com.linkedin.pegasus2avro.schema.NumberType": {}
+                                    }
+                                },
+                                "nativeDataType": "INTEGER",
+                                "recursive": false,
+                                "isPartOfKey": false
+                            }
+                        ],
+                        "foreignKeys": [
+                            {
+                                "name": "fk_summary_product",
+                                "foreignFields": [
+                                    "urn:li:schemaField:(urn:li:dataset:(urn:li:dataPlatform:cockroachdb,shop-prod.shop.analytics.products,PROD),sku)"
+                                ],
+                                "sourceFields": [
+                                    "urn:li:schemaField:(urn:li:dataset:(urn:li:dataPlatform:cockroachdb,shop-prod.shop.analytics.daily_summary,PROD),sku)"
+                                ],
+                                "foreignDataset": "urn:li:dataset:(urn:li:dataPlatform:cockroachdb,shop-prod.shop.analytics.products,PROD)"
+                            }
+                        ]
+                    }
+                }
+            ]
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796962111588,
+        "runId": "cockroachdb-2026_12_11-04_08_14-4057m4",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-cockroachdb-shop-prod"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:cockroachdb,shop-prod.shop.analytics.daily_summary,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "dataPlatformInstance",
+    "aspect": {
+        "json": {
+            "platform": "urn:li:dataPlatform:cockroachdb",
+            "instance": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:cockroachdb,shop-prod)"
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796962111589,
+        "runId": "cockroachdb-2026_12_11-04_08_14-4057m4",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-cockroachdb-shop-prod"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:cockroachdb,shop-prod.shop.analytics.daily_summary,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "subTypes",
+    "aspect": {
+        "json": {
+            "typeNames": [
+                "Table"
+            ]
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796962111589,
+        "runId": "cockroachdb-2026_12_11-04_08_14-4057m4",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-cockroachdb-shop-prod"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:cockroachdb,shop-prod.shop.analytics.daily_summary,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "browsePathsV2",
+    "aspect": {
+        "json": {
+            "path": [
+                {
+                    "id": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:cockroachdb,shop-prod)",
+                    "urn": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:cockroachdb,shop-prod)"
+                },
+                {
+                    "id": "urn:li:container:cfd5405e5d9faf9d2b2f86d8f1fe8fb9",
+                    "urn": "urn:li:container:cfd5405e5d9faf9d2b2f86d8f1fe8fb9"
+                },
+                {
+                    "id": "urn:li:container:03ad327157eb9e624c2a80708ee179e6",
+                    "urn": "urn:li:container:03ad327157eb9e624c2a80708ee179e6"
+                }
+            ]
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796962111589,
+        "runId": "cockroachdb-2026_12_11-04_08_14-4057m4",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-cockroachdb-shop-prod"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:cockroachdb,shop-prod.shop.analytics.order_totals_mv,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "container",
+    "aspect": {
+        "json": {
+            "container": "urn:li:container:03ad327157eb9e624c2a80708ee179e6"
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796962112617,
+        "runId": "cockroachdb-2026_12_11-04_08_14-4057m4",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-cockroachdb-shop-prod"
+    }
+},
+{
+    "proposedSnapshot": {
+        "com.linkedin.pegasus2avro.metadata.snapshot.DatasetSnapshot": {
+            "urn": "urn:li:dataset:(urn:li:dataPlatform:cockroachdb,shop-prod.shop.analytics.order_totals_mv,PROD)",
+            "aspects": [
+                {
+                    "com.linkedin.pegasus2avro.common.Status": {
+                        "removed": false
+                    }
+                },
+                {
+                    "com.linkedin.pegasus2avro.dataset.DatasetProperties": {
+                        "customProperties": {},
+                        "name": "order_totals_mv",
+                        "tags": []
+                    }
+                },
+                {
+                    "com.linkedin.pegasus2avro.schema.SchemaMetadata": {
+                        "schemaName": "shop.analytics.order_totals_mv",
+                        "platform": "urn:li:dataPlatform:cockroachdb",
+                        "version": 0,
+                        "created": {
+                            "time": 0,
+                            "actor": "urn:li:corpuser:unknown"
+                        },
+                        "lastModified": {
+                            "time": 0,
+                            "actor": "urn:li:corpuser:unknown"
+                        },
+                        "hash": "",
+                        "platformSchema": {
+                            "com.linkedin.pegasus2avro.schema.MySqlDDL": {
+                                "tableSchema": ""
+                            }
+                        },
+                        "fields": [
+                            {
+                                "fieldPath": "customer",
+                                "nullable": true,
+                                "type": {
+                                    "type": {
+                                        "com.linkedin.pegasus2avro.schema.StringType": {}
+                                    }
+                                },
+                                "nativeDataType": "VARCHAR(100)",
+                                "recursive": false,
+                                "isPartOfKey": false
+                            },
+                            {
+                                "fieldPath": "total_spend",
+                                "nullable": true,
+                                "type": {
+                                    "type": {
+                                        "com.linkedin.pegasus2avro.schema.NumberType": {}
+                                    }
+                                },
+                                "nativeDataType": "DECIMAL",
+                                "recursive": false,
+                                "isPartOfKey": false
+                            }
+                        ]
+                    }
+                }
+            ]
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796962112618,
+        "runId": "cockroachdb-2026_12_11-04_08_14-4057m4",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-cockroachdb-shop-prod"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:cockroachdb,shop-prod.shop.analytics.order_totals_mv,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "dataPlatformInstance",
+    "aspect": {
+        "json": {
+            "platform": "urn:li:dataPlatform:cockroachdb",
+            "instance": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:cockroachdb,shop-prod)"
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796962112619,
+        "runId": "cockroachdb-2026_12_11-04_08_14-4057m4",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-cockroachdb-shop-prod"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:cockroachdb,shop-prod.shop.analytics.order_totals_mv,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "subTypes",
+    "aspect": {
+        "json": {
+            "typeNames": [
+                "Table"
+            ]
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796962112619,
+        "runId": "cockroachdb-2026_12_11-04_08_14-4057m4",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-cockroachdb-shop-prod"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:cockroachdb,shop-prod.shop.analytics.order_totals_mv,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "container",
+    "aspect": {
+        "json": {
+            "container": "urn:li:container:03ad327157eb9e624c2a80708ee179e6"
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796962112619,
+        "runId": "cockroachdb-2026_12_11-04_08_14-4057m4",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-cockroachdb-shop-prod"
+    }
+},
+{
+    "proposedSnapshot": {
+        "com.linkedin.pegasus2avro.metadata.snapshot.DatasetSnapshot": {
+            "urn": "urn:li:dataset:(urn:li:dataPlatform:cockroachdb,shop-prod.shop.analytics.order_totals_mv,PROD)",
+            "aspects": [
+                {
+                    "com.linkedin.pegasus2avro.common.Status": {
+                        "removed": false
+                    }
+                },
+                {
+                    "com.linkedin.pegasus2avro.dataset.DatasetProperties": {
+                        "customProperties": {
+                            "is_view": "True",
+                            "view_definition": "SELECT customer, sum(total) AS total_spend FROM shop.public.orders GROUP BY customer"
+                        },
+                        "name": "order_totals_mv",
+                        "tags": []
+                    }
+                },
+                {
+                    "com.linkedin.pegasus2avro.schema.SchemaMetadata": {
+                        "schemaName": "shop.analytics.order_totals_mv",
+                        "platform": "urn:li:dataPlatform:cockroachdb",
+                        "version": 0,
+                        "created": {
+                            "time": 0,
+                            "actor": "urn:li:corpuser:unknown"
+                        },
+                        "lastModified": {
+                            "time": 0,
+                            "actor": "urn:li:corpuser:unknown"
+                        },
+                        "hash": "",
+                        "platformSchema": {
+                            "com.linkedin.pegasus2avro.schema.MySqlDDL": {
+                                "tableSchema": ""
+                            }
+                        },
+                        "fields": [
+                            {
+                                "fieldPath": "customer",
+                                "nullable": true,
+                                "type": {
+                                    "type": {
+                                        "com.linkedin.pegasus2avro.schema.StringType": {}
+                                    }
+                                },
+                                "nativeDataType": "VARCHAR(100)",
+                                "recursive": false,
+                                "isPartOfKey": false
+                            },
+                            {
+                                "fieldPath": "total_spend",
+                                "nullable": true,
+                                "type": {
+                                    "type": {
+                                        "com.linkedin.pegasus2avro.schema.NumberType": {}
+                                    }
+                                },
+                                "nativeDataType": "DECIMAL",
+                                "recursive": false,
+                                "isPartOfKey": false
+                            }
+                        ]
+                    }
+                }
+            ]
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796962112620,
+        "runId": "cockroachdb-2026_12_11-04_08_14-4057m4",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-cockroachdb-shop-prod"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:cockroachdb,shop-prod.shop.analytics.order_totals_mv,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "dataPlatformInstance",
+    "aspect": {
+        "json": {
+            "platform": "urn:li:dataPlatform:cockroachdb",
+            "instance": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:cockroachdb,shop-prod)"
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796962112620,
+        "runId": "cockroachdb-2026_12_11-04_08_14-4057m4",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-cockroachdb-shop-prod"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:cockroachdb,shop-prod.shop.analytics.order_totals_mv,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "subTypes",
+    "aspect": {
+        "json": {
+            "typeNames": [
+                "View"
+            ]
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796962112620,
+        "runId": "cockroachdb-2026_12_11-04_08_14-4057m4",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-cockroachdb-shop-prod"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:cockroachdb,shop-prod.shop.analytics.order_totals_mv,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "viewProperties",
+    "aspect": {
+        "json": {
+            "materialized": false,
+            "viewLogic": "SELECT customer, sum(total) AS total_spend FROM shop.public.orders GROUP BY customer",
+            "viewLanguage": "SQL"
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796962112620,
+        "runId": "cockroachdb-2026_12_11-04_08_14-4057m4",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-cockroachdb-shop-prod"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:cockroachdb,shop-prod.shop.analytics.order_totals_mv,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "browsePathsV2",
+    "aspect": {
+        "json": {
+            "path": [
+                {
+                    "id": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:cockroachdb,shop-prod)",
+                    "urn": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:cockroachdb,shop-prod)"
+                },
+                {
+                    "id": "urn:li:container:cfd5405e5d9faf9d2b2f86d8f1fe8fb9",
+                    "urn": "urn:li:container:cfd5405e5d9faf9d2b2f86d8f1fe8fb9"
+                },
+                {
+                    "id": "urn:li:container:03ad327157eb9e624c2a80708ee179e6",
+                    "urn": "urn:li:container:03ad327157eb9e624c2a80708ee179e6"
+                }
+            ]
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796962112621,
+        "runId": "cockroachdb-2026_12_11-04_08_14-4057m4",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-cockroachdb-shop-prod"
+    }
+},
+{
+    "entityType": "container",
+    "entityUrn": "urn:li:container:fbdca94716ff4f9aca51466a6ea7d478",
+    "changeType": "UPSERT",
+    "aspectName": "container",
+    "aspect": {
+        "json": {
+            "container": "urn:li:container:cfd5405e5d9faf9d2b2f86d8f1fe8fb9"
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796962113370,
+        "runId": "cockroachdb-2026_12_11-04_08_14-4057m4",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-cockroachdb-shop-prod"
+    }
+},
+{
+    "entityType": "container",
+    "entityUrn": "urn:li:container:fbdca94716ff4f9aca51466a6ea7d478",
+    "changeType": "UPSERT",
+    "aspectName": "containerProperties",
+    "aspect": {
+        "json": {
+            "customProperties": {
+                "platform": "cockroachdb",
+                "instance": "shop-prod",
+                "env": "PROD",
+                "database": "shop",
+                "schema": "empty_schema"
+            },
+            "name": "empty_schema",
+            "env": "PROD"
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796962113370,
+        "runId": "cockroachdb-2026_12_11-04_08_14-4057m4",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-cockroachdb-shop-prod"
+    }
+},
+{
+    "entityType": "container",
+    "entityUrn": "urn:li:container:fbdca94716ff4f9aca51466a6ea7d478",
+    "changeType": "UPSERT",
+    "aspectName": "status",
+    "aspect": {
+        "json": {
+            "removed": false
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796962113370,
+        "runId": "cockroachdb-2026_12_11-04_08_14-4057m4",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-cockroachdb-shop-prod"
+    }
+},
+{
+    "entityType": "container",
+    "entityUrn": "urn:li:container:fbdca94716ff4f9aca51466a6ea7d478",
+    "changeType": "UPSERT",
+    "aspectName": "dataPlatformInstance",
+    "aspect": {
+        "json": {
+            "platform": "urn:li:dataPlatform:cockroachdb",
+            "instance": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:cockroachdb,shop-prod)"
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796962113371,
+        "runId": "cockroachdb-2026_12_11-04_08_14-4057m4",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-cockroachdb-shop-prod"
+    }
+},
+{
+    "entityType": "container",
+    "entityUrn": "urn:li:container:fbdca94716ff4f9aca51466a6ea7d478",
+    "changeType": "UPSERT",
+    "aspectName": "subTypes",
+    "aspect": {
+        "json": {
+            "typeNames": [
+                "Schema"
+            ]
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796962113371,
+        "runId": "cockroachdb-2026_12_11-04_08_14-4057m4",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-cockroachdb-shop-prod"
+    }
+},
+{
+    "entityType": "container",
+    "entityUrn": "urn:li:container:fbdca94716ff4f9aca51466a6ea7d478",
+    "changeType": "UPSERT",
+    "aspectName": "browsePathsV2",
+    "aspect": {
+        "json": {
+            "path": [
+                {
+                    "id": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:cockroachdb,shop-prod)",
+                    "urn": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:cockroachdb,shop-prod)"
+                },
+                {
+                    "id": "urn:li:container:cfd5405e5d9faf9d2b2f86d8f1fe8fb9",
+                    "urn": "urn:li:container:cfd5405e5d9faf9d2b2f86d8f1fe8fb9"
+                }
+            ]
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796962113371,
+        "runId": "cockroachdb-2026_12_11-04_08_14-4057m4",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-cockroachdb-shop-prod"
+    }
+},
+{
+    "entityType": "container",
+    "entityUrn": "urn:li:container:f8d32353a2491bdf9a8f79d6bd0875f8",
+    "changeType": "UPSERT",
+    "aspectName": "container",
+    "aspect": {
+        "json": {
+            "container": "urn:li:container:cfd5405e5d9faf9d2b2f86d8f1fe8fb9"
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796962114919,
+        "runId": "cockroachdb-2026_12_11-04_08_14-4057m4",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-cockroachdb-shop-prod"
+    }
+},
+{
+    "entityType": "container",
+    "entityUrn": "urn:li:container:f8d32353a2491bdf9a8f79d6bd0875f8",
+    "changeType": "UPSERT",
+    "aspectName": "containerProperties",
+    "aspect": {
+        "json": {
+            "customProperties": {
+                "platform": "cockroachdb",
+                "instance": "shop-prod",
+                "env": "PROD",
+                "database": "shop",
+                "schema": "public"
+            },
+            "name": "public",
+            "env": "PROD"
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796962114919,
+        "runId": "cockroachdb-2026_12_11-04_08_14-4057m4",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-cockroachdb-shop-prod"
+    }
+},
+{
+    "entityType": "container",
+    "entityUrn": "urn:li:container:f8d32353a2491bdf9a8f79d6bd0875f8",
+    "changeType": "UPSERT",
+    "aspectName": "status",
+    "aspect": {
+        "json": {
+            "removed": false
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796962114920,
+        "runId": "cockroachdb-2026_12_11-04_08_14-4057m4",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-cockroachdb-shop-prod"
+    }
+},
+{
+    "entityType": "container",
+    "entityUrn": "urn:li:container:f8d32353a2491bdf9a8f79d6bd0875f8",
+    "changeType": "UPSERT",
+    "aspectName": "dataPlatformInstance",
+    "aspect": {
+        "json": {
+            "platform": "urn:li:dataPlatform:cockroachdb",
+            "instance": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:cockroachdb,shop-prod)"
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796962114920,
+        "runId": "cockroachdb-2026_12_11-04_08_14-4057m4",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-cockroachdb-shop-prod"
+    }
+},
+{
+    "entityType": "container",
+    "entityUrn": "urn:li:container:f8d32353a2491bdf9a8f79d6bd0875f8",
+    "changeType": "UPSERT",
+    "aspectName": "subTypes",
+    "aspect": {
+        "json": {
+            "typeNames": [
+                "Schema"
+            ]
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796962114920,
+        "runId": "cockroachdb-2026_12_11-04_08_14-4057m4",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-cockroachdb-shop-prod"
+    }
+},
+{
+    "entityType": "container",
+    "entityUrn": "urn:li:container:f8d32353a2491bdf9a8f79d6bd0875f8",
+    "changeType": "UPSERT",
+    "aspectName": "browsePathsV2",
+    "aspect": {
+        "json": {
+            "path": [
+                {
+                    "id": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:cockroachdb,shop-prod)",
+                    "urn": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:cockroachdb,shop-prod)"
+                },
+                {
+                    "id": "urn:li:container:cfd5405e5d9faf9d2b2f86d8f1fe8fb9",
+                    "urn": "urn:li:container:cfd5405e5d9faf9d2b2f86d8f1fe8fb9"
+                }
+            ]
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796962114920,
+        "runId": "cockroachdb-2026_12_11-04_08_14-4057m4",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-cockroachdb-shop-prod"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:cockroachdb,shop-prod.shop.public.orders,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "container",
+    "aspect": {
+        "json": {
+            "container": "urn:li:container:f8d32353a2491bdf9a8f79d6bd0875f8"
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796962116215,
+        "runId": "cockroachdb-2026_12_11-04_08_14-4057m4",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-cockroachdb-shop-prod"
+    }
+},
+{
+    "proposedSnapshot": {
+        "com.linkedin.pegasus2avro.metadata.snapshot.DatasetSnapshot": {
+            "urn": "urn:li:dataset:(urn:li:dataPlatform:cockroachdb,shop-prod.shop.public.orders,PROD)",
+            "aspects": [
+                {
+                    "com.linkedin.pegasus2avro.common.Status": {
+                        "removed": false
+                    }
+                },
+                {
+                    "com.linkedin.pegasus2avro.dataset.DatasetProperties": {
+                        "customProperties": {},
+                        "name": "orders",
+                        "description": "Placed customer orders.",
+                        "tags": []
+                    }
+                },
+                {
+                    "com.linkedin.pegasus2avro.schema.SchemaMetadata": {
+                        "schemaName": "shop.public.orders",
+                        "platform": "urn:li:dataPlatform:cockroachdb",
+                        "version": 0,
+                        "created": {
+                            "time": 0,
+                            "actor": "urn:li:corpuser:unknown"
+                        },
+                        "lastModified": {
+                            "time": 0,
+                            "actor": "urn:li:corpuser:unknown"
+                        },
+                        "hash": "",
+                        "platformSchema": {
+                            "com.linkedin.pegasus2avro.schema.MySqlDDL": {
+                                "tableSchema": ""
+                            }
+                        },
+                        "fields": [
+                            {
+                                "fieldPath": "id",
+                                "nullable": false,
+                                "description": "Order number",
+                                "type": {
+                                    "type": {
+                                        "com.linkedin.pegasus2avro.schema.NumberType": {}
+                                    }
+                                },
+                                "nativeDataType": "INTEGER",
+                                "recursive": false,
+                                "isPartOfKey": true
+                            },
+                            {
+                                "fieldPath": "customer",
+                                "nullable": false,
+                                "type": {
+                                    "type": {
+                                        "com.linkedin.pegasus2avro.schema.StringType": {}
+                                    }
+                                },
+                                "nativeDataType": "VARCHAR(100)",
+                                "recursive": false,
+                                "isPartOfKey": false
+                            },
+                            {
+                                "fieldPath": "total",
+                                "nullable": true,
+                                "description": "Order total in USD",
+                                "type": {
+                                    "type": {
+                                        "com.linkedin.pegasus2avro.schema.NumberType": {}
+                                    }
+                                },
+                                "nativeDataType": "DECIMAL(10, 2)",
+                                "recursive": false,
+                                "isPartOfKey": false
+                            },
+                            {
+                                "fieldPath": "paid",
+                                "nullable": false,
+                                "type": {
+                                    "type": {
+                                        "com.linkedin.pegasus2avro.schema.BooleanType": {}
+                                    }
+                                },
+                                "nativeDataType": "BOOLEAN",
+                                "recursive": false,
+                                "isPartOfKey": false
+                            },
+                            {
+                                "fieldPath": "placed_at",
+                                "nullable": false,
+                                "type": {
+                                    "type": {
+                                        "com.linkedin.pegasus2avro.schema.TimeType": {}
+                                    }
+                                },
+                                "nativeDataType": "TIMESTAMP WITHOUT TIME ZONE",
+                                "recursive": false,
+                                "isPartOfKey": false
+                            },
+                            {
+                                "fieldPath": "updated_at",
+                                "nullable": false,
+                                "type": {
+                                    "type": {
+                                        "com.linkedin.pegasus2avro.schema.TimeType": {}
+                                    }
+                                },
+                                "nativeDataType": "TIMESTAMP WITH TIME ZONE",
+                                "recursive": false,
+                                "isPartOfKey": false
+                            },
+                            {
+                                "fieldPath": "ship_time",
+                                "nullable": true,
+                                "type": {
+                                    "type": {
+                                        "com.linkedin.pegasus2avro.schema.TimeType": {}
+                                    }
+                                },
+                                "nativeDataType": "TIME WITHOUT TIME ZONE",
+                                "recursive": false,
+                                "isPartOfKey": false
+                            },
+                            {
+                                "fieldPath": "ship_date",
+                                "nullable": true,
+                                "type": {
+                                    "type": {
+                                        "com.linkedin.pegasus2avro.schema.DateType": {}
+                                    }
+                                },
+                                "nativeDataType": "DATE",
+                                "recursive": false,
+                                "isPartOfKey": false
+                            },
+                            {
+                                "fieldPath": "fulfillment_window",
+                                "nullable": true,
+                                "type": {
+                                    "type": {
+                                        "com.linkedin.pegasus2avro.schema.NullType": {}
+                                    }
+                                },
+                                "nativeDataType": "INTERVAL",
+                                "recursive": false,
+                                "isPartOfKey": false
+                            },
+                            {
+                                "fieldPath": "payload",
+                                "nullable": true,
+                                "type": {
+                                    "type": {
+                                        "com.linkedin.pegasus2avro.schema.RecordType": {}
+                                    }
+                                },
+                                "nativeDataType": "JSONB",
+                                "recursive": false,
+                                "isPartOfKey": false
+                            },
+                            {
+                                "fieldPath": "token",
+                                "nullable": true,
+                                "type": {
+                                    "type": {
+                                        "com.linkedin.pegasus2avro.schema.BytesType": {}
+                                    }
+                                },
+                                "nativeDataType": "BLOB",
+                                "recursive": false,
+                                "isPartOfKey": false
+                            },
+                            {
+                                "fieldPath": "client_ip",
+                                "nullable": true,
+                                "type": {
+                                    "type": {
+                                        "com.linkedin.pegasus2avro.schema.StringType": {}
+                                    }
+                                },
+                                "nativeDataType": "INET",
+                                "recursive": false,
+                                "isPartOfKey": false
+                            },
+                            {
+                                "fieldPath": "order_uuid",
+                                "nullable": true,
+                                "type": {
+                                    "type": {
+                                        "com.linkedin.pegasus2avro.schema.StringType": {}
+                                    }
+                                },
+                                "nativeDataType": "UUID",
+                                "recursive": false,
+                                "isPartOfKey": false
+                            },
+                            {
+                                "fieldPath": "tags",
+                                "nullable": true,
+                                "type": {
+                                    "type": {
+                                        "com.linkedin.pegasus2avro.schema.ArrayType": {}
+                                    }
+                                },
+                                "nativeDataType": "VARCHAR[]",
+                                "recursive": false,
+                                "isPartOfKey": false
+                            },
+                            {
+                                "fieldPath": "scores",
+                                "nullable": true,
+                                "type": {
+                                    "type": {
+                                        "com.linkedin.pegasus2avro.schema.ArrayType": {}
+                                    }
+                                },
+                                "nativeDataType": "INTEGER[]",
+                                "recursive": false,
+                                "isPartOfKey": false
+                            },
+                            {
+                                "fieldPath": "price.eur",
+                                "nullable": true,
+                                "type": {
+                                    "type": {
+                                        "com.linkedin.pegasus2avro.schema.NumberType": {}
+                                    }
+                                },
+                                "nativeDataType": "DECIMAL(8, 2)",
+                                "recursive": false,
+                                "isPartOfKey": false
+                            }
+                        ]
+                    }
+                }
+            ]
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796962116217,
+        "runId": "cockroachdb-2026_12_11-04_08_14-4057m4",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-cockroachdb-shop-prod"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:cockroachdb,shop-prod.shop.public.orders,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "dataPlatformInstance",
+    "aspect": {
+        "json": {
+            "platform": "urn:li:dataPlatform:cockroachdb",
+            "instance": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:cockroachdb,shop-prod)"
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796962116218,
+        "runId": "cockroachdb-2026_12_11-04_08_14-4057m4",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-cockroachdb-shop-prod"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:cockroachdb,shop-prod.shop.public.orders,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "subTypes",
+    "aspect": {
+        "json": {
+            "typeNames": [
+                "Table"
+            ]
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796962116219,
+        "runId": "cockroachdb-2026_12_11-04_08_14-4057m4",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-cockroachdb-shop-prod"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:cockroachdb,shop-prod.shop.public.orders,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "browsePathsV2",
+    "aspect": {
+        "json": {
+            "path": [
+                {
+                    "id": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:cockroachdb,shop-prod)",
+                    "urn": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:cockroachdb,shop-prod)"
+                },
+                {
+                    "id": "urn:li:container:cfd5405e5d9faf9d2b2f86d8f1fe8fb9",
+                    "urn": "urn:li:container:cfd5405e5d9faf9d2b2f86d8f1fe8fb9"
+                },
+                {
+                    "id": "urn:li:container:f8d32353a2491bdf9a8f79d6bd0875f8",
+                    "urn": "urn:li:container:f8d32353a2491bdf9a8f79d6bd0875f8"
+                }
+            ]
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796962116219,
+        "runId": "cockroachdb-2026_12_11-04_08_14-4057m4",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-cockroachdb-shop-prod"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:cockroachdb,shop-prod.shop.public.events.v2,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "container",
+    "aspect": {
+        "json": {
+            "container": "urn:li:container:f8d32353a2491bdf9a8f79d6bd0875f8"
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796962117518,
+        "runId": "cockroachdb-2026_12_11-04_08_14-4057m4",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-cockroachdb-shop-prod"
+    }
+},
+{
+    "proposedSnapshot": {
+        "com.linkedin.pegasus2avro.metadata.snapshot.DatasetSnapshot": {
+            "urn": "urn:li:dataset:(urn:li:dataPlatform:cockroachdb,shop-prod.shop.public.events.v2,PROD)",
+            "aspects": [
+                {
+                    "com.linkedin.pegasus2avro.common.Status": {
+                        "removed": false
+                    }
+                },
+                {
+                    "com.linkedin.pegasus2avro.dataset.DatasetProperties": {
+                        "customProperties": {},
+                        "name": "events.v2",
+                        "tags": []
+                    }
+                },
+                {
+                    "com.linkedin.pegasus2avro.schema.SchemaMetadata": {
+                        "schemaName": "shop.public.events.v2",
+                        "platform": "urn:li:dataPlatform:cockroachdb",
+                        "version": 0,
+                        "created": {
+                            "time": 0,
+                            "actor": "urn:li:corpuser:unknown"
+                        },
+                        "lastModified": {
+                            "time": 0,
+                            "actor": "urn:li:corpuser:unknown"
+                        },
+                        "hash": "",
+                        "platformSchema": {
+                            "com.linkedin.pegasus2avro.schema.MySqlDDL": {
+                                "tableSchema": ""
+                            }
+                        },
+                        "fields": [
+                            {
+                                "fieldPath": "id",
+                                "nullable": false,
+                                "type": {
+                                    "type": {
+                                        "com.linkedin.pegasus2avro.schema.NumberType": {}
+                                    }
+                                },
+                                "nativeDataType": "INTEGER",
+                                "recursive": false,
+                                "isPartOfKey": true
+                            },
+                            {
+                                "fieldPath": "price@eur",
+                                "nullable": true,
+                                "type": {
+                                    "type": {
+                                        "com.linkedin.pegasus2avro.schema.NumberType": {}
+                                    }
+                                },
+                                "nativeDataType": "DECIMAL(8, 2)",
+                                "recursive": false,
+                                "isPartOfKey": false
+                            },
+                            {
+                                "fieldPath": "tag*flag",
+                                "nullable": true,
+                                "type": {
+                                    "type": {
+                                        "com.linkedin.pegasus2avro.schema.BooleanType": {}
+                                    }
+                                },
+                                "nativeDataType": "BOOLEAN",
+                                "recursive": false,
+                                "isPartOfKey": false
+                            }
+                        ]
+                    }
+                }
+            ]
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796962117519,
+        "runId": "cockroachdb-2026_12_11-04_08_14-4057m4",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-cockroachdb-shop-prod"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:cockroachdb,shop-prod.shop.public.events.v2,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "dataPlatformInstance",
+    "aspect": {
+        "json": {
+            "platform": "urn:li:dataPlatform:cockroachdb",
+            "instance": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:cockroachdb,shop-prod)"
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796962117520,
+        "runId": "cockroachdb-2026_12_11-04_08_14-4057m4",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-cockroachdb-shop-prod"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:cockroachdb,shop-prod.shop.public.events.v2,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "subTypes",
+    "aspect": {
+        "json": {
+            "typeNames": [
+                "Table"
+            ]
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796962117520,
+        "runId": "cockroachdb-2026_12_11-04_08_14-4057m4",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-cockroachdb-shop-prod"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:cockroachdb,shop-prod.shop.public.events.v2,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "browsePathsV2",
+    "aspect": {
+        "json": {
+            "path": [
+                {
+                    "id": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:cockroachdb,shop-prod)",
+                    "urn": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:cockroachdb,shop-prod)"
+                },
+                {
+                    "id": "urn:li:container:cfd5405e5d9faf9d2b2f86d8f1fe8fb9",
+                    "urn": "urn:li:container:cfd5405e5d9faf9d2b2f86d8f1fe8fb9"
+                },
+                {
+                    "id": "urn:li:container:f8d32353a2491bdf9a8f79d6bd0875f8",
+                    "urn": "urn:li:container:f8d32353a2491bdf9a8f79d6bd0875f8"
+                }
+            ]
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796962117520,
+        "runId": "cockroachdb-2026_12_11-04_08_14-4057m4",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-cockroachdb-shop-prod"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:cockroachdb,shop-prod.shop.public.products,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "container",
+    "aspect": {
+        "json": {
+            "container": "urn:li:container:f8d32353a2491bdf9a8f79d6bd0875f8"
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796962118822,
+        "runId": "cockroachdb-2026_12_11-04_08_14-4057m4",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-cockroachdb-shop-prod"
+    }
+},
+{
+    "proposedSnapshot": {
+        "com.linkedin.pegasus2avro.metadata.snapshot.DatasetSnapshot": {
+            "urn": "urn:li:dataset:(urn:li:dataPlatform:cockroachdb,shop-prod.shop.public.products,PROD)",
+            "aspects": [
+                {
+                    "com.linkedin.pegasus2avro.common.Status": {
+                        "removed": false
+                    }
+                },
+                {
+                    "com.linkedin.pegasus2avro.dataset.DatasetProperties": {
+                        "customProperties": {},
+                        "name": "products",
+                        "description": "Products on sale.",
+                        "tags": []
+                    }
+                },
+                {
+                    "com.linkedin.pegasus2avro.schema.SchemaMetadata": {
+                        "schemaName": "shop.public.products",
+                        "platform": "urn:li:dataPlatform:cockroachdb",
+                        "version": 0,
+                        "created": {
+                            "time": 0,
+                            "actor": "urn:li:corpuser:unknown"
+                        },
+                        "lastModified": {
+                            "time": 0,
+                            "actor": "urn:li:corpuser:unknown"
+                        },
+                        "hash": "",
+                        "platformSchema": {
+                            "com.linkedin.pegasus2avro.schema.MySqlDDL": {
+                                "tableSchema": ""
+                            }
+                        },
+                        "fields": [
+                            {
+                                "fieldPath": "sku",
+                                "nullable": false,
+                                "type": {
+                                    "type": {
+                                        "com.linkedin.pegasus2avro.schema.StringType": {}
+                                    }
+                                },
+                                "nativeDataType": "VARCHAR(20)",
+                                "recursive": false,
+                                "isPartOfKey": true
+                            },
+                            {
+                                "fieldPath": "title",
+                                "nullable": false,
+                                "type": {
+                                    "type": {
+                                        "com.linkedin.pegasus2avro.schema.StringType": {}
+                                    }
+                                },
+                                "nativeDataType": "VARCHAR(200)",
+                                "recursive": false,
+                                "isPartOfKey": false
+                            }
+                        ]
+                    }
+                }
+            ]
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796962118823,
+        "runId": "cockroachdb-2026_12_11-04_08_14-4057m4",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-cockroachdb-shop-prod"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:cockroachdb,shop-prod.shop.public.products,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "dataPlatformInstance",
+    "aspect": {
+        "json": {
+            "platform": "urn:li:dataPlatform:cockroachdb",
+            "instance": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:cockroachdb,shop-prod)"
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796962118823,
+        "runId": "cockroachdb-2026_12_11-04_08_14-4057m4",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-cockroachdb-shop-prod"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:cockroachdb,shop-prod.shop.public.products,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "subTypes",
+    "aspect": {
+        "json": {
+            "typeNames": [
+                "Table"
+            ]
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796962118823,
+        "runId": "cockroachdb-2026_12_11-04_08_14-4057m4",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-cockroachdb-shop-prod"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:cockroachdb,shop-prod.shop.public.products,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "browsePathsV2",
+    "aspect": {
+        "json": {
+            "path": [
+                {
+                    "id": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:cockroachdb,shop-prod)",
+                    "urn": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:cockroachdb,shop-prod)"
+                },
+                {
+                    "id": "urn:li:container:cfd5405e5d9faf9d2b2f86d8f1fe8fb9",
+                    "urn": "urn:li:container:cfd5405e5d9faf9d2b2f86d8f1fe8fb9"
+                },
+                {
+                    "id": "urn:li:container:f8d32353a2491bdf9a8f79d6bd0875f8",
+                    "urn": "urn:li:container:f8d32353a2491bdf9a8f79d6bd0875f8"
+                }
+            ]
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796962118824,
+        "runId": "cockroachdb-2026_12_11-04_08_14-4057m4",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-cockroachdb-shop-prod"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:cockroachdb,shop-prod.shop.public.order items,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "container",
+    "aspect": {
+        "json": {
+            "container": "urn:li:container:f8d32353a2491bdf9a8f79d6bd0875f8"
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796962120118,
+        "runId": "cockroachdb-2026_12_11-04_08_14-4057m4",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-cockroachdb-shop-prod"
+    }
+},
+{
+    "proposedSnapshot": {
+        "com.linkedin.pegasus2avro.metadata.snapshot.DatasetSnapshot": {
+            "urn": "urn:li:dataset:(urn:li:dataPlatform:cockroachdb,shop-prod.shop.public.order items,PROD)",
+            "aspects": [
+                {
+                    "com.linkedin.pegasus2avro.common.Status": {
+                        "removed": false
+                    }
+                },
+                {
+                    "com.linkedin.pegasus2avro.dataset.DatasetProperties": {
+                        "customProperties": {},
+                        "name": "order items",
+                        "tags": []
+                    }
+                },
+                {
+                    "com.linkedin.pegasus2avro.schema.SchemaMetadata": {
+                        "schemaName": "shop.public.order items",
+                        "platform": "urn:li:dataPlatform:cockroachdb",
+                        "version": 0,
+                        "created": {
+                            "time": 0,
+                            "actor": "urn:li:corpuser:unknown"
+                        },
+                        "lastModified": {
+                            "time": 0,
+                            "actor": "urn:li:corpuser:unknown"
+                        },
+                        "hash": "",
+                        "platformSchema": {
+                            "com.linkedin.pegasus2avro.schema.MySqlDDL": {
+                                "tableSchema": ""
+                            }
+                        },
+                        "fields": [
+                            {
+                                "fieldPath": "order_id",
+                                "nullable": false,
+                                "type": {
+                                    "type": {
+                                        "com.linkedin.pegasus2avro.schema.NumberType": {}
+                                    }
+                                },
+                                "nativeDataType": "INTEGER",
+                                "recursive": false,
+                                "isPartOfKey": true
+                            },
+                            {
+                                "fieldPath": "line_no",
+                                "nullable": false,
+                                "type": {
+                                    "type": {
+                                        "com.linkedin.pegasus2avro.schema.NumberType": {}
+                                    }
+                                },
+                                "nativeDataType": "INTEGER",
+                                "recursive": false,
+                                "isPartOfKey": true
+                            },
+                            {
+                                "fieldPath": "sku",
+                                "nullable": false,
+                                "type": {
+                                    "type": {
+                                        "com.linkedin.pegasus2avro.schema.StringType": {}
+                                    }
+                                },
+                                "nativeDataType": "VARCHAR(20)",
+                                "recursive": false,
+                                "isPartOfKey": false
+                            },
+                            {
+                                "fieldPath": "quantity",
+                                "nullable": false,
+                                "type": {
+                                    "type": {
+                                        "com.linkedin.pegasus2avro.schema.NumberType": {}
+                                    }
+                                },
+                                "nativeDataType": "INTEGER",
+                                "recursive": false,
+                                "isPartOfKey": false
+                            },
+                            {
+                                "fieldPath": "unit price",
+                                "nullable": false,
+                                "description": "Price of one unit, in EUR",
+                                "type": {
+                                    "type": {
+                                        "com.linkedin.pegasus2avro.schema.NumberType": {}
+                                    }
+                                },
+                                "nativeDataType": "DECIMAL(10, 2)",
+                                "recursive": false,
+                                "isPartOfKey": false
+                            }
+                        ],
+                        "foreignKeys": [
+                            {
+                                "name": "fk_items_order",
+                                "foreignFields": [
+                                    "urn:li:schemaField:(urn:li:dataset:(urn:li:dataPlatform:cockroachdb,shop-prod.shop.public.orders,PROD),id)"
+                                ],
+                                "sourceFields": [
+                                    "urn:li:schemaField:(urn:li:dataset:(urn:li:dataPlatform:cockroachdb,shop-prod.shop.public.order items,PROD),order_id)"
+                                ],
+                                "foreignDataset": "urn:li:dataset:(urn:li:dataPlatform:cockroachdb,shop-prod.shop.public.orders,PROD)"
+                            },
+                            {
+                                "name": "fk_items_product",
+                                "foreignFields": [
+                                    "urn:li:schemaField:(urn:li:dataset:(urn:li:dataPlatform:cockroachdb,shop-prod.shop.public.products,PROD),sku)"
+                                ],
+                                "sourceFields": [
+                                    "urn:li:schemaField:(urn:li:dataset:(urn:li:dataPlatform:cockroachdb,shop-prod.shop.public.order items,PROD),sku)"
+                                ],
+                                "foreignDataset": "urn:li:dataset:(urn:li:dataPlatform:cockroachdb,shop-prod.shop.public.products,PROD)"
+                            }
+                        ]
+                    }
+                }
+            ]
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796962120119,
+        "runId": "cockroachdb-2026_12_11-04_08_14-4057m4",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-cockroachdb-shop-prod"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:cockroachdb,shop-prod.shop.public.order items,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "dataPlatformInstance",
+    "aspect": {
+        "json": {
+            "platform": "urn:li:dataPlatform:cockroachdb",
+            "instance": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:cockroachdb,shop-prod)"
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796962120119,
+        "runId": "cockroachdb-2026_12_11-04_08_14-4057m4",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-cockroachdb-shop-prod"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:cockroachdb,shop-prod.shop.public.order items,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "subTypes",
+    "aspect": {
+        "json": {
+            "typeNames": [
+                "Table"
+            ]
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796962120120,
+        "runId": "cockroachdb-2026_12_11-04_08_14-4057m4",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-cockroachdb-shop-prod"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:cockroachdb,shop-prod.shop.public.order items,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "browsePathsV2",
+    "aspect": {
+        "json": {
+            "path": [
+                {
+                    "id": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:cockroachdb,shop-prod)",
+                    "urn": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:cockroachdb,shop-prod)"
+                },
+                {
+                    "id": "urn:li:container:cfd5405e5d9faf9d2b2f86d8f1fe8fb9",
+                    "urn": "urn:li:container:cfd5405e5d9faf9d2b2f86d8f1fe8fb9"
+                },
+                {
+                    "id": "urn:li:container:f8d32353a2491bdf9a8f79d6bd0875f8",
+                    "urn": "urn:li:container:f8d32353a2491bdf9a8f79d6bd0875f8"
+                }
+            ]
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796962120120,
+        "runId": "cockroachdb-2026_12_11-04_08_14-4057m4",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-cockroachdb-shop-prod"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:cockroachdb,shop-prod.shop.public.CustomerNotes,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "container",
+    "aspect": {
+        "json": {
+            "container": "urn:li:container:f8d32353a2491bdf9a8f79d6bd0875f8"
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796962121413,
+        "runId": "cockroachdb-2026_12_11-04_08_14-4057m4",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-cockroachdb-shop-prod"
+    }
+},
+{
+    "proposedSnapshot": {
+        "com.linkedin.pegasus2avro.metadata.snapshot.DatasetSnapshot": {
+            "urn": "urn:li:dataset:(urn:li:dataPlatform:cockroachdb,shop-prod.shop.public.CustomerNotes,PROD)",
+            "aspects": [
+                {
+                    "com.linkedin.pegasus2avro.common.Status": {
+                        "removed": false
+                    }
+                },
+                {
+                    "com.linkedin.pegasus2avro.dataset.DatasetProperties": {
+                        "customProperties": {},
+                        "name": "CustomerNotes",
+                        "tags": []
+                    }
+                },
+                {
+                    "com.linkedin.pegasus2avro.schema.SchemaMetadata": {
+                        "schemaName": "shop.public.CustomerNotes",
+                        "platform": "urn:li:dataPlatform:cockroachdb",
+                        "version": 0,
+                        "created": {
+                            "time": 0,
+                            "actor": "urn:li:corpuser:unknown"
+                        },
+                        "lastModified": {
+                            "time": 0,
+                            "actor": "urn:li:corpuser:unknown"
+                        },
+                        "hash": "",
+                        "platformSchema": {
+                            "com.linkedin.pegasus2avro.schema.MySqlDDL": {
+                                "tableSchema": ""
+                            }
+                        },
+                        "fields": [
+                            {
+                                "fieldPath": "NoteId",
+                                "nullable": false,
+                                "type": {
+                                    "type": {
+                                        "com.linkedin.pegasus2avro.schema.NumberType": {}
+                                    }
+                                },
+                                "nativeDataType": "INTEGER",
+                                "recursive": false,
+                                "isPartOfKey": true
+                            },
+                            {
+                                "fieldPath": "Body",
+                                "nullable": true,
+                                "type": {
+                                    "type": {
+                                        "com.linkedin.pegasus2avro.schema.StringType": {}
+                                    }
+                                },
+                                "nativeDataType": "VARCHAR",
+                                "recursive": false,
+                                "isPartOfKey": false
+                            }
+                        ]
+                    }
+                }
+            ]
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796962121414,
+        "runId": "cockroachdb-2026_12_11-04_08_14-4057m4",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-cockroachdb-shop-prod"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:cockroachdb,shop-prod.shop.public.CustomerNotes,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "dataPlatformInstance",
+    "aspect": {
+        "json": {
+            "platform": "urn:li:dataPlatform:cockroachdb",
+            "instance": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:cockroachdb,shop-prod)"
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796962121415,
+        "runId": "cockroachdb-2026_12_11-04_08_14-4057m4",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-cockroachdb-shop-prod"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:cockroachdb,shop-prod.shop.public.CustomerNotes,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "subTypes",
+    "aspect": {
+        "json": {
+            "typeNames": [
+                "Table"
+            ]
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796962121415,
+        "runId": "cockroachdb-2026_12_11-04_08_14-4057m4",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-cockroachdb-shop-prod"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:cockroachdb,shop-prod.shop.public.CustomerNotes,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "browsePathsV2",
+    "aspect": {
+        "json": {
+            "path": [
+                {
+                    "id": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:cockroachdb,shop-prod)",
+                    "urn": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:cockroachdb,shop-prod)"
+                },
+                {
+                    "id": "urn:li:container:cfd5405e5d9faf9d2b2f86d8f1fe8fb9",
+                    "urn": "urn:li:container:cfd5405e5d9faf9d2b2f86d8f1fe8fb9"
+                },
+                {
+                    "id": "urn:li:container:f8d32353a2491bdf9a8f79d6bd0875f8",
+                    "urn": "urn:li:container:f8d32353a2491bdf9a8f79d6bd0875f8"
+                }
+            ]
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796962121415,
+        "runId": "cockroachdb-2026_12_11-04_08_14-4057m4",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-cockroachdb-shop-prod"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:cockroachdb,shop-prod.shop.public.caf\u00e9,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "container",
+    "aspect": {
+        "json": {
+            "container": "urn:li:container:f8d32353a2491bdf9a8f79d6bd0875f8"
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796962122705,
+        "runId": "cockroachdb-2026_12_11-04_08_14-4057m4",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-cockroachdb-shop-prod"
+    }
+},
+{
+    "proposedSnapshot": {
+        "com.linkedin.pegasus2avro.metadata.snapshot.DatasetSnapshot": {
+            "urn": "urn:li:dataset:(urn:li:dataPlatform:cockroachdb,shop-prod.shop.public.caf\u00e9,PROD)",
+            "aspects": [
+                {
+                    "com.linkedin.pegasus2avro.common.Status": {
+                        "removed": false
+                    }
+                },
+                {
+                    "com.linkedin.pegasus2avro.dataset.DatasetProperties": {
+                        "customProperties": {},
+                        "name": "caf\u00e9",
+                        "tags": []
+                    }
+                },
+                {
+                    "com.linkedin.pegasus2avro.schema.SchemaMetadata": {
+                        "schemaName": "shop.public.caf\u00e9",
+                        "platform": "urn:li:dataPlatform:cockroachdb",
+                        "version": 0,
+                        "created": {
+                            "time": 0,
+                            "actor": "urn:li:corpuser:unknown"
+                        },
+                        "lastModified": {
+                            "time": 0,
+                            "actor": "urn:li:corpuser:unknown"
+                        },
+                        "hash": "",
+                        "platformSchema": {
+                            "com.linkedin.pegasus2avro.schema.MySqlDDL": {
+                                "tableSchema": ""
+                            }
+                        },
+                        "fields": [
+                            {
+                                "fieldPath": "id",
+                                "nullable": false,
+                                "type": {
+                                    "type": {
+                                        "com.linkedin.pegasus2avro.schema.NumberType": {}
+                                    }
+                                },
+                                "nativeDataType": "INTEGER",
+                                "recursive": false,
+                                "isPartOfKey": true
+                            },
+                            {
+                                "fieldPath": "cr\u00e8me",
+                                "nullable": true,
+                                "type": {
+                                    "type": {
+                                        "com.linkedin.pegasus2avro.schema.StringType": {}
+                                    }
+                                },
+                                "nativeDataType": "VARCHAR(20)",
+                                "recursive": false,
+                                "isPartOfKey": false
+                            }
+                        ]
+                    }
+                }
+            ]
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796962122706,
+        "runId": "cockroachdb-2026_12_11-04_08_14-4057m4",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-cockroachdb-shop-prod"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:cockroachdb,shop-prod.shop.public.caf\u00e9,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "dataPlatformInstance",
+    "aspect": {
+        "json": {
+            "platform": "urn:li:dataPlatform:cockroachdb",
+            "instance": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:cockroachdb,shop-prod)"
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796962122706,
+        "runId": "cockroachdb-2026_12_11-04_08_14-4057m4",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-cockroachdb-shop-prod"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:cockroachdb,shop-prod.shop.public.caf\u00e9,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "subTypes",
+    "aspect": {
+        "json": {
+            "typeNames": [
+                "Table"
+            ]
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796962122706,
+        "runId": "cockroachdb-2026_12_11-04_08_14-4057m4",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-cockroachdb-shop-prod"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:cockroachdb,shop-prod.shop.public.caf\u00e9,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "browsePathsV2",
+    "aspect": {
+        "json": {
+            "path": [
+                {
+                    "id": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:cockroachdb,shop-prod)",
+                    "urn": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:cockroachdb,shop-prod)"
+                },
+                {
+                    "id": "urn:li:container:cfd5405e5d9faf9d2b2f86d8f1fe8fb9",
+                    "urn": "urn:li:container:cfd5405e5d9faf9d2b2f86d8f1fe8fb9"
+                },
+                {
+                    "id": "urn:li:container:f8d32353a2491bdf9a8f79d6bd0875f8",
+                    "urn": "urn:li:container:f8d32353a2491bdf9a8f79d6bd0875f8"
+                }
+            ]
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796962122707,
+        "runId": "cockroachdb-2026_12_11-04_08_14-4057m4",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-cockroachdb-shop-prod"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:cockroachdb,shop-prod.shop.public.refunds,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "container",
+    "aspect": {
+        "json": {
+            "container": "urn:li:container:f8d32353a2491bdf9a8f79d6bd0875f8"
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796962123998,
+        "runId": "cockroachdb-2026_12_11-04_08_14-4057m4",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-cockroachdb-shop-prod"
+    }
+},
+{
+    "proposedSnapshot": {
+        "com.linkedin.pegasus2avro.metadata.snapshot.DatasetSnapshot": {
+            "urn": "urn:li:dataset:(urn:li:dataPlatform:cockroachdb,shop-prod.shop.public.refunds,PROD)",
+            "aspects": [
+                {
+                    "com.linkedin.pegasus2avro.common.Status": {
+                        "removed": false
+                    }
+                },
+                {
+                    "com.linkedin.pegasus2avro.dataset.DatasetProperties": {
+                        "customProperties": {},
+                        "name": "refunds",
+                        "tags": []
+                    }
+                },
+                {
+                    "com.linkedin.pegasus2avro.schema.SchemaMetadata": {
+                        "schemaName": "shop.public.refunds",
+                        "platform": "urn:li:dataPlatform:cockroachdb",
+                        "version": 0,
+                        "created": {
+                            "time": 0,
+                            "actor": "urn:li:corpuser:unknown"
+                        },
+                        "lastModified": {
+                            "time": 0,
+                            "actor": "urn:li:corpuser:unknown"
+                        },
+                        "hash": "",
+                        "platformSchema": {
+                            "com.linkedin.pegasus2avro.schema.MySqlDDL": {
+                                "tableSchema": ""
+                            }
+                        },
+                        "fields": [
+                            {
+                                "fieldPath": "order_id",
+                                "nullable": false,
+                                "type": {
+                                    "type": {
+                                        "com.linkedin.pegasus2avro.schema.NumberType": {}
+                                    }
+                                },
+                                "nativeDataType": "INTEGER",
+                                "recursive": false,
+                                "isPartOfKey": false
+                            },
+                            {
+                                "fieldPath": "reason",
+                                "nullable": true,
+                                "type": {
+                                    "type": {
+                                        "com.linkedin.pegasus2avro.schema.StringType": {}
+                                    }
+                                },
+                                "nativeDataType": "VARCHAR(200)",
+                                "recursive": false,
+                                "isPartOfKey": false
+                            }
+                        ]
+                    }
+                }
+            ]
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796962123998,
+        "runId": "cockroachdb-2026_12_11-04_08_14-4057m4",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-cockroachdb-shop-prod"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:cockroachdb,shop-prod.shop.public.refunds,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "dataPlatformInstance",
+    "aspect": {
+        "json": {
+            "platform": "urn:li:dataPlatform:cockroachdb",
+            "instance": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:cockroachdb,shop-prod)"
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796962123999,
+        "runId": "cockroachdb-2026_12_11-04_08_14-4057m4",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-cockroachdb-shop-prod"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:cockroachdb,shop-prod.shop.public.refunds,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "subTypes",
+    "aspect": {
+        "json": {
+            "typeNames": [
+                "Table"
+            ]
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796962123999,
+        "runId": "cockroachdb-2026_12_11-04_08_14-4057m4",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-cockroachdb-shop-prod"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:cockroachdb,shop-prod.shop.public.refunds,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "browsePathsV2",
+    "aspect": {
+        "json": {
+            "path": [
+                {
+                    "id": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:cockroachdb,shop-prod)",
+                    "urn": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:cockroachdb,shop-prod)"
+                },
+                {
+                    "id": "urn:li:container:cfd5405e5d9faf9d2b2f86d8f1fe8fb9",
+                    "urn": "urn:li:container:cfd5405e5d9faf9d2b2f86d8f1fe8fb9"
+                },
+                {
+                    "id": "urn:li:container:f8d32353a2491bdf9a8f79d6bd0875f8",
+                    "urn": "urn:li:container:f8d32353a2491bdf9a8f79d6bd0875f8"
+                }
+            ]
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796962123999,
+        "runId": "cockroachdb-2026_12_11-04_08_14-4057m4",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-cockroachdb-shop-prod"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:cockroachdb,shop-prod.shop.public.audit_log,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "container",
+    "aspect": {
+        "json": {
+            "container": "urn:li:container:f8d32353a2491bdf9a8f79d6bd0875f8"
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796962125306,
+        "runId": "cockroachdb-2026_12_11-04_08_14-4057m4",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-cockroachdb-shop-prod"
+    }
+},
+{
+    "proposedSnapshot": {
+        "com.linkedin.pegasus2avro.metadata.snapshot.DatasetSnapshot": {
+            "urn": "urn:li:dataset:(urn:li:dataPlatform:cockroachdb,shop-prod.shop.public.audit_log,PROD)",
+            "aspects": [
+                {
+                    "com.linkedin.pegasus2avro.common.Status": {
+                        "removed": false
+                    }
+                },
+                {
+                    "com.linkedin.pegasus2avro.dataset.DatasetProperties": {
+                        "customProperties": {},
+                        "name": "audit_log",
+                        "description": "Audit trail of every change. Audit trail of every change. Audit trail of every change. Audit trail of every change. Audit trail of every change. Audit trail of every change. Audit trail of every change. Audit trail of every change. Audit trail of every change. Audit trail of every change. Audit trail of every change. Audit trail of every change. Audit trail of every change. Audit trail of every change. Audit trail of every change. Audit trail of every change. Audit trail of every change. Audit trail of every change. Audit trail of every change. Audit trail of every change. Audit trail of every change. Audit trail of every change. Audit trail of every change. Audit trail of every change. Audit trail of every change. Audit trail of every change. Audit trail of every change. Audit trail of every change. Audit trail of every change. Audit trail of every change. Audit trail of every change. Audit trail of every change. Audit trail of every change. Audit trail of every change. Audit trail of every change. Audit trail of every change. Audit trail of every change. Audit trail of every change. Audit trail of every change. Audit trail of every change. Audit trail of every change. Audit trail of every change. Audit trail of every change. Audit trail of every change. Audit trail of every change. Audit trail of every change. Audit trail of every change. Audit trail of every change. Audit trail of every change. Audit trail of every change. Audit trail of every change. Audit trail of every change. Audit trail of every change. Audit trail of every change. Audit trail of every change. Audit trail of every change. Audit trail of every change. Audit trail of every change. Audit trail of every change. Audit trail of every change. Audit trail of every change. Audit trail of every change. Audit trail of every change. Audit trail of every change. Audit trail of every change. Audit trail of every change. Audit trail of every change. Audit trail of every change. Audit trail of every change. Audit trail of every change. Audit trail of eve",
+                        "tags": []
+                    }
+                },
+                {
+                    "com.linkedin.pegasus2avro.schema.SchemaMetadata": {
+                        "schemaName": "shop.public.audit_log",
+                        "platform": "urn:li:dataPlatform:cockroachdb",
+                        "version": 0,
+                        "created": {
+                            "time": 0,
+                            "actor": "urn:li:corpuser:unknown"
+                        },
+                        "lastModified": {
+                            "time": 0,
+                            "actor": "urn:li:corpuser:unknown"
+                        },
+                        "hash": "",
+                        "platformSchema": {
+                            "com.linkedin.pegasus2avro.schema.MySqlDDL": {
+                                "tableSchema": ""
+                            }
+                        },
+                        "fields": [
+                            {
+                                "fieldPath": "id",
+                                "nullable": false,
+                                "type": {
+                                    "type": {
+                                        "com.linkedin.pegasus2avro.schema.NumberType": {}
+                                    }
+                                },
+                                "nativeDataType": "INTEGER",
+                                "recursive": false,
+                                "isPartOfKey": true
+                            },
+                            {
+                                "fieldPath": "change_kind",
+                                "nullable": false,
+                                "type": {
+                                    "type": {
+                                        "com.linkedin.pegasus2avro.schema.StringType": {}
+                                    }
+                                },
+                                "nativeDataType": "VARCHAR(20)",
+                                "recursive": false,
+                                "isPartOfKey": false
+                            }
+                        ]
+                    }
+                }
+            ]
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796962125306,
+        "runId": "cockroachdb-2026_12_11-04_08_14-4057m4",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-cockroachdb-shop-prod"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:cockroachdb,shop-prod.shop.public.audit_log,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "dataPlatformInstance",
+    "aspect": {
+        "json": {
+            "platform": "urn:li:dataPlatform:cockroachdb",
+            "instance": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:cockroachdb,shop-prod)"
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796962125307,
+        "runId": "cockroachdb-2026_12_11-04_08_14-4057m4",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-cockroachdb-shop-prod"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:cockroachdb,shop-prod.shop.public.audit_log,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "subTypes",
+    "aspect": {
+        "json": {
+            "typeNames": [
+                "Table"
+            ]
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796962125307,
+        "runId": "cockroachdb-2026_12_11-04_08_14-4057m4",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-cockroachdb-shop-prod"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:cockroachdb,shop-prod.shop.public.audit_log,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "browsePathsV2",
+    "aspect": {
+        "json": {
+            "path": [
+                {
+                    "id": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:cockroachdb,shop-prod)",
+                    "urn": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:cockroachdb,shop-prod)"
+                },
+                {
+                    "id": "urn:li:container:cfd5405e5d9faf9d2b2f86d8f1fe8fb9",
+                    "urn": "urn:li:container:cfd5405e5d9faf9d2b2f86d8f1fe8fb9"
+                },
+                {
+                    "id": "urn:li:container:f8d32353a2491bdf9a8f79d6bd0875f8",
+                    "urn": "urn:li:container:f8d32353a2491bdf9a8f79d6bd0875f8"
+                }
+            ]
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796962125307,
+        "runId": "cockroachdb-2026_12_11-04_08_14-4057m4",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-cockroachdb-shop-prod"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:cockroachdb,shop-prod.shop.public.type_samples,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "container",
+    "aspect": {
+        "json": {
+            "container": "urn:li:container:f8d32353a2491bdf9a8f79d6bd0875f8"
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796962126614,
+        "runId": "cockroachdb-2026_12_11-04_08_14-4057m4",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-cockroachdb-shop-prod"
+    }
+},
+{
+    "proposedSnapshot": {
+        "com.linkedin.pegasus2avro.metadata.snapshot.DatasetSnapshot": {
+            "urn": "urn:li:dataset:(urn:li:dataPlatform:cockroachdb,shop-prod.shop.public.type_samples,PROD)",
+            "aspects": [
+                {
+                    "com.linkedin.pegasus2avro.common.Status": {
+                        "removed": false
+                    }
+                },
+                {
+                    "com.linkedin.pegasus2avro.dataset.DatasetProperties": {
+                        "customProperties": {},
+                        "name": "type_samples",
+                        "description": "One column of each CockroachDB type family.",
+                        "tags": []
+                    }
+                },
+                {
+                    "com.linkedin.pegasus2avro.schema.SchemaMetadata": {
+                        "schemaName": "shop.public.type_samples",
+                        "platform": "urn:li:dataPlatform:cockroachdb",
+                        "version": 0,
+                        "created": {
+                            "time": 0,
+                            "actor": "urn:li:corpuser:unknown"
+                        },
+                        "lastModified": {
+                            "time": 0,
+                            "actor": "urn:li:corpuser:unknown"
+                        },
+                        "hash": "",
+                        "platformSchema": {
+                            "com.linkedin.pegasus2avro.schema.MySqlDDL": {
+                                "tableSchema": ""
+                            }
+                        },
+                        "fields": [
+                            {
+                                "fieldPath": "id",
+                                "nullable": false,
+                                "type": {
+                                    "type": {
+                                        "com.linkedin.pegasus2avro.schema.NumberType": {}
+                                    }
+                                },
+                                "nativeDataType": "INTEGER",
+                                "recursive": false,
+                                "isPartOfKey": true
+                            },
+                            {
+                                "fieldPath": "c_bool",
+                                "nullable": true,
+                                "type": {
+                                    "type": {
+                                        "com.linkedin.pegasus2avro.schema.BooleanType": {}
+                                    }
+                                },
+                                "nativeDataType": "BOOLEAN",
+                                "recursive": false,
+                                "isPartOfKey": false
+                            },
+                            {
+                                "fieldPath": "c_int2",
+                                "nullable": true,
+                                "type": {
+                                    "type": {
+                                        "com.linkedin.pegasus2avro.schema.NumberType": {}
+                                    }
+                                },
+                                "nativeDataType": "INTEGER",
+                                "recursive": false,
+                                "isPartOfKey": false
+                            },
+                            {
+                                "fieldPath": "c_int4",
+                                "nullable": true,
+                                "type": {
+                                    "type": {
+                                        "com.linkedin.pegasus2avro.schema.NumberType": {}
+                                    }
+                                },
+                                "nativeDataType": "INTEGER",
+                                "recursive": false,
+                                "isPartOfKey": false
+                            },
+                            {
+                                "fieldPath": "c_int8",
+                                "nullable": true,
+                                "type": {
+                                    "type": {
+                                        "com.linkedin.pegasus2avro.schema.NumberType": {}
+                                    }
+                                },
+                                "nativeDataType": "INTEGER",
+                                "recursive": false,
+                                "isPartOfKey": false
+                            },
+                            {
+                                "fieldPath": "c_float4",
+                                "nullable": true,
+                                "type": {
+                                    "type": {
+                                        "com.linkedin.pegasus2avro.schema.NumberType": {}
+                                    }
+                                },
+                                "nativeDataType": "FLOAT",
+                                "recursive": false,
+                                "isPartOfKey": false
+                            },
+                            {
+                                "fieldPath": "c_float8",
+                                "nullable": true,
+                                "type": {
+                                    "type": {
+                                        "com.linkedin.pegasus2avro.schema.NumberType": {}
+                                    }
+                                },
+                                "nativeDataType": "FLOAT",
+                                "recursive": false,
+                                "isPartOfKey": false
+                            },
+                            {
+                                "fieldPath": "c_decimal",
+                                "nullable": true,
+                                "type": {
+                                    "type": {
+                                        "com.linkedin.pegasus2avro.schema.NumberType": {}
+                                    }
+                                },
+                                "nativeDataType": "DECIMAL(12, 4)",
+                                "recursive": false,
+                                "isPartOfKey": false
+                            },
+                            {
+                                "fieldPath": "c_numeric",
+                                "nullable": true,
+                                "type": {
+                                    "type": {
+                                        "com.linkedin.pegasus2avro.schema.NumberType": {}
+                                    }
+                                },
+                                "nativeDataType": "DECIMAL(6, 0)",
+                                "recursive": false,
+                                "isPartOfKey": false
+                            },
+                            {
+                                "fieldPath": "c_char",
+                                "nullable": true,
+                                "type": {
+                                    "type": {
+                                        "com.linkedin.pegasus2avro.schema.StringType": {}
+                                    }
+                                },
+                                "nativeDataType": "CHAR(3)",
+                                "recursive": false,
+                                "isPartOfKey": false
+                            },
+                            {
+                                "fieldPath": "c_varchar",
+                                "nullable": true,
+                                "type": {
+                                    "type": {
+                                        "com.linkedin.pegasus2avro.schema.StringType": {}
+                                    }
+                                },
+                                "nativeDataType": "VARCHAR(255)",
+                                "recursive": false,
+                                "isPartOfKey": false
+                            },
+                            {
+                                "fieldPath": "c_text",
+                                "nullable": true,
+                                "type": {
+                                    "type": {
+                                        "com.linkedin.pegasus2avro.schema.StringType": {}
+                                    }
+                                },
+                                "nativeDataType": "VARCHAR",
+                                "recursive": false,
+                                "isPartOfKey": false
+                            },
+                            {
+                                "fieldPath": "c_string",
+                                "nullable": true,
+                                "type": {
+                                    "type": {
+                                        "com.linkedin.pegasus2avro.schema.StringType": {}
+                                    }
+                                },
+                                "nativeDataType": "VARCHAR",
+                                "recursive": false,
+                                "isPartOfKey": false
+                            },
+                            {
+                                "fieldPath": "c_uuid",
+                                "nullable": true,
+                                "type": {
+                                    "type": {
+                                        "com.linkedin.pegasus2avro.schema.StringType": {}
+                                    }
+                                },
+                                "nativeDataType": "UUID",
+                                "recursive": false,
+                                "isPartOfKey": false
+                            },
+                            {
+                                "fieldPath": "c_inet",
+                                "nullable": true,
+                                "type": {
+                                    "type": {
+                                        "com.linkedin.pegasus2avro.schema.StringType": {}
+                                    }
+                                },
+                                "nativeDataType": "INET",
+                                "recursive": false,
+                                "isPartOfKey": false
+                            },
+                            {
+                                "fieldPath": "c_bytes",
+                                "nullable": true,
+                                "type": {
+                                    "type": {
+                                        "com.linkedin.pegasus2avro.schema.BytesType": {}
+                                    }
+                                },
+                                "nativeDataType": "BLOB",
+                                "recursive": false,
+                                "isPartOfKey": false
+                            },
+                            {
+                                "fieldPath": "c_bit",
+                                "nullable": true,
+                                "type": {
+                                    "type": {
+                                        "com.linkedin.pegasus2avro.schema.NullType": {}
+                                    }
+                                },
+                                "nativeDataType": "null",
+                                "recursive": false,
+                                "isPartOfKey": false
+                            },
+                            {
+                                "fieldPath": "c_varbit",
+                                "nullable": true,
+                                "type": {
+                                    "type": {
+                                        "com.linkedin.pegasus2avro.schema.NullType": {}
+                                    }
+                                },
+                                "nativeDataType": "null",
+                                "recursive": false,
+                                "isPartOfKey": false
+                            },
+                            {
+                                "fieldPath": "c_date",
+                                "nullable": true,
+                                "type": {
+                                    "type": {
+                                        "com.linkedin.pegasus2avro.schema.DateType": {}
+                                    }
+                                },
+                                "nativeDataType": "DATE",
+                                "recursive": false,
+                                "isPartOfKey": false
+                            },
+                            {
+                                "fieldPath": "c_time",
+                                "nullable": true,
+                                "type": {
+                                    "type": {
+                                        "com.linkedin.pegasus2avro.schema.TimeType": {}
+                                    }
+                                },
+                                "nativeDataType": "TIME WITHOUT TIME ZONE",
+                                "recursive": false,
+                                "isPartOfKey": false
+                            },
+                            {
+                                "fieldPath": "c_timetz",
+                                "nullable": true,
+                                "type": {
+                                    "type": {
+                                        "com.linkedin.pegasus2avro.schema.NullType": {}
+                                    }
+                                },
+                                "nativeDataType": "null",
+                                "recursive": false,
+                                "isPartOfKey": false
+                            },
+                            {
+                                "fieldPath": "c_timestamp",
+                                "nullable": true,
+                                "type": {
+                                    "type": {
+                                        "com.linkedin.pegasus2avro.schema.TimeType": {}
+                                    }
+                                },
+                                "nativeDataType": "TIMESTAMP WITHOUT TIME ZONE",
+                                "recursive": false,
+                                "isPartOfKey": false
+                            },
+                            {
+                                "fieldPath": "c_timestamptz",
+                                "nullable": true,
+                                "type": {
+                                    "type": {
+                                        "com.linkedin.pegasus2avro.schema.TimeType": {}
+                                    }
+                                },
+                                "nativeDataType": "TIMESTAMP WITH TIME ZONE",
+                                "recursive": false,
+                                "isPartOfKey": false
+                            },
+                            {
+                                "fieldPath": "c_interval",
+                                "nullable": true,
+                                "type": {
+                                    "type": {
+                                        "com.linkedin.pegasus2avro.schema.NullType": {}
+                                    }
+                                },
+                                "nativeDataType": "INTERVAL",
+                                "recursive": false,
+                                "isPartOfKey": false
+                            },
+                            {
+                                "fieldPath": "c_jsonb",
+                                "nullable": true,
+                                "type": {
+                                    "type": {
+                                        "com.linkedin.pegasus2avro.schema.RecordType": {}
+                                    }
+                                },
+                                "nativeDataType": "JSONB",
+                                "recursive": false,
+                                "isPartOfKey": false
+                            },
+                            {
+                                "fieldPath": "c_enum",
+                                "nullable": true,
+                                "type": {
+                                    "type": {
+                                        "com.linkedin.pegasus2avro.schema.NullType": {}
+                                    }
+                                },
+                                "nativeDataType": "null",
+                                "recursive": false,
+                                "isPartOfKey": false
+                            },
+                            {
+                                "fieldPath": "c_geometry",
+                                "nullable": true,
+                                "type": {
+                                    "type": {
+                                        "com.linkedin.pegasus2avro.schema.NullType": {}
+                                    }
+                                },
+                                "nativeDataType": "null",
+                                "recursive": false,
+                                "isPartOfKey": false
+                            },
+                            {
+                                "fieldPath": "c_geography",
+                                "nullable": true,
+                                "type": {
+                                    "type": {
+                                        "com.linkedin.pegasus2avro.schema.NullType": {}
+                                    }
+                                },
+                                "nativeDataType": "null",
+                                "recursive": false,
+                                "isPartOfKey": false
+                            },
+                            {
+                                "fieldPath": "c_int_arr",
+                                "nullable": true,
+                                "type": {
+                                    "type": {
+                                        "com.linkedin.pegasus2avro.schema.ArrayType": {}
+                                    }
+                                },
+                                "nativeDataType": "INTEGER[]",
+                                "recursive": false,
+                                "isPartOfKey": false
+                            },
+                            {
+                                "fieldPath": "c_str_arr",
+                                "nullable": true,
+                                "type": {
+                                    "type": {
+                                        "com.linkedin.pegasus2avro.schema.ArrayType": {}
+                                    }
+                                },
+                                "nativeDataType": "VARCHAR[]",
+                                "recursive": false,
+                                "isPartOfKey": false
+                            }
+                        ]
+                    }
+                }
+            ]
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796962126616,
+        "runId": "cockroachdb-2026_12_11-04_08_14-4057m4",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-cockroachdb-shop-prod"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:cockroachdb,shop-prod.shop.public.type_samples,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "dataPlatformInstance",
+    "aspect": {
+        "json": {
+            "platform": "urn:li:dataPlatform:cockroachdb",
+            "instance": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:cockroachdb,shop-prod)"
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796962126618,
+        "runId": "cockroachdb-2026_12_11-04_08_14-4057m4",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-cockroachdb-shop-prod"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:cockroachdb,shop-prod.shop.public.type_samples,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "subTypes",
+    "aspect": {
+        "json": {
+            "typeNames": [
+                "Table"
+            ]
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796962126618,
+        "runId": "cockroachdb-2026_12_11-04_08_14-4057m4",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-cockroachdb-shop-prod"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:cockroachdb,shop-prod.shop.public.type_samples,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "browsePathsV2",
+    "aspect": {
+        "json": {
+            "path": [
+                {
+                    "id": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:cockroachdb,shop-prod)",
+                    "urn": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:cockroachdb,shop-prod)"
+                },
+                {
+                    "id": "urn:li:container:cfd5405e5d9faf9d2b2f86d8f1fe8fb9",
+                    "urn": "urn:li:container:cfd5405e5d9faf9d2b2f86d8f1fe8fb9"
+                },
+                {
+                    "id": "urn:li:container:f8d32353a2491bdf9a8f79d6bd0875f8",
+                    "urn": "urn:li:container:f8d32353a2491bdf9a8f79d6bd0875f8"
+                }
+            ]
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796962126618,
+        "runId": "cockroachdb-2026_12_11-04_08_14-4057m4",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-cockroachdb-shop-prod"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:cockroachdb,shop-prod.shop.public.hidden_fk_parent,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "container",
+    "aspect": {
+        "json": {
+            "container": "urn:li:container:f8d32353a2491bdf9a8f79d6bd0875f8"
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796962127919,
+        "runId": "cockroachdb-2026_12_11-04_08_14-4057m4",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-cockroachdb-shop-prod"
+    }
+},
+{
+    "proposedSnapshot": {
+        "com.linkedin.pegasus2avro.metadata.snapshot.DatasetSnapshot": {
+            "urn": "urn:li:dataset:(urn:li:dataPlatform:cockroachdb,shop-prod.shop.public.hidden_fk_parent,PROD)",
+            "aspects": [
+                {
+                    "com.linkedin.pegasus2avro.common.Status": {
+                        "removed": false
+                    }
+                },
+                {
+                    "com.linkedin.pegasus2avro.dataset.DatasetProperties": {
+                        "customProperties": {},
+                        "name": "hidden_fk_parent",
+                        "tags": []
+                    }
+                },
+                {
+                    "com.linkedin.pegasus2avro.schema.SchemaMetadata": {
+                        "schemaName": "shop.public.hidden_fk_parent",
+                        "platform": "urn:li:dataPlatform:cockroachdb",
+                        "version": 0,
+                        "created": {
+                            "time": 0,
+                            "actor": "urn:li:corpuser:unknown"
+                        },
+                        "lastModified": {
+                            "time": 0,
+                            "actor": "urn:li:corpuser:unknown"
+                        },
+                        "hash": "",
+                        "platformSchema": {
+                            "com.linkedin.pegasus2avro.schema.MySqlDDL": {
+                                "tableSchema": ""
+                            }
+                        },
+                        "fields": [
+                            {
+                                "fieldPath": "id",
+                                "nullable": false,
+                                "type": {
+                                    "type": {
+                                        "com.linkedin.pegasus2avro.schema.NumberType": {}
+                                    }
+                                },
+                                "nativeDataType": "INTEGER",
+                                "recursive": false,
+                                "isPartOfKey": true
+                            }
+                        ]
+                    }
+                }
+            ]
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796962127920,
+        "runId": "cockroachdb-2026_12_11-04_08_14-4057m4",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-cockroachdb-shop-prod"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:cockroachdb,shop-prod.shop.public.hidden_fk_parent,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "dataPlatformInstance",
+    "aspect": {
+        "json": {
+            "platform": "urn:li:dataPlatform:cockroachdb",
+            "instance": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:cockroachdb,shop-prod)"
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796962127920,
+        "runId": "cockroachdb-2026_12_11-04_08_14-4057m4",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-cockroachdb-shop-prod"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:cockroachdb,shop-prod.shop.public.hidden_fk_parent,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "subTypes",
+    "aspect": {
+        "json": {
+            "typeNames": [
+                "Table"
+            ]
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796962127920,
+        "runId": "cockroachdb-2026_12_11-04_08_14-4057m4",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-cockroachdb-shop-prod"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:cockroachdb,shop-prod.shop.public.hidden_fk_parent,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "browsePathsV2",
+    "aspect": {
+        "json": {
+            "path": [
+                {
+                    "id": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:cockroachdb,shop-prod)",
+                    "urn": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:cockroachdb,shop-prod)"
+                },
+                {
+                    "id": "urn:li:container:cfd5405e5d9faf9d2b2f86d8f1fe8fb9",
+                    "urn": "urn:li:container:cfd5405e5d9faf9d2b2f86d8f1fe8fb9"
+                },
+                {
+                    "id": "urn:li:container:f8d32353a2491bdf9a8f79d6bd0875f8",
+                    "urn": "urn:li:container:f8d32353a2491bdf9a8f79d6bd0875f8"
+                }
+            ]
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796962127921,
+        "runId": "cockroachdb-2026_12_11-04_08_14-4057m4",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-cockroachdb-shop-prod"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:cockroachdb,shop-prod.shop.public.hidden_fk_child,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "container",
+    "aspect": {
+        "json": {
+            "container": "urn:li:container:f8d32353a2491bdf9a8f79d6bd0875f8"
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796962129217,
+        "runId": "cockroachdb-2026_12_11-04_08_14-4057m4",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-cockroachdb-shop-prod"
+    }
+},
+{
+    "proposedSnapshot": {
+        "com.linkedin.pegasus2avro.metadata.snapshot.DatasetSnapshot": {
+            "urn": "urn:li:dataset:(urn:li:dataPlatform:cockroachdb,shop-prod.shop.public.hidden_fk_child,PROD)",
+            "aspects": [
+                {
+                    "com.linkedin.pegasus2avro.common.Status": {
+                        "removed": false
+                    }
+                },
+                {
+                    "com.linkedin.pegasus2avro.dataset.DatasetProperties": {
+                        "customProperties": {},
+                        "name": "hidden_fk_child",
+                        "tags": []
+                    }
+                },
+                {
+                    "com.linkedin.pegasus2avro.schema.SchemaMetadata": {
+                        "schemaName": "shop.public.hidden_fk_child",
+                        "platform": "urn:li:dataPlatform:cockroachdb",
+                        "version": 0,
+                        "created": {
+                            "time": 0,
+                            "actor": "urn:li:corpuser:unknown"
+                        },
+                        "lastModified": {
+                            "time": 0,
+                            "actor": "urn:li:corpuser:unknown"
+                        },
+                        "hash": "",
+                        "platformSchema": {
+                            "com.linkedin.pegasus2avro.schema.MySqlDDL": {
+                                "tableSchema": ""
+                            }
+                        },
+                        "fields": [
+                            {
+                                "fieldPath": "id",
+                                "nullable": false,
+                                "type": {
+                                    "type": {
+                                        "com.linkedin.pegasus2avro.schema.NumberType": {}
+                                    }
+                                },
+                                "nativeDataType": "INTEGER",
+                                "recursive": false,
+                                "isPartOfKey": true
+                            },
+                            {
+                                "fieldPath": "parent_id",
+                                "nullable": false,
+                                "type": {
+                                    "type": {
+                                        "com.linkedin.pegasus2avro.schema.NumberType": {}
+                                    }
+                                },
+                                "nativeDataType": "INTEGER",
+                                "recursive": false,
+                                "isPartOfKey": false
+                            }
+                        ],
+                        "foreignKeys": [
+                            {
+                                "name": "fk_hidden_parent",
+                                "foreignFields": [
+                                    "urn:li:schemaField:(urn:li:dataset:(urn:li:dataPlatform:cockroachdb,shop-prod.shop.public.hidden_fk_parent,PROD),hidden_key)"
+                                ],
+                                "sourceFields": [
+                                    "urn:li:schemaField:(urn:li:dataset:(urn:li:dataPlatform:cockroachdb,shop-prod.shop.public.hidden_fk_child,PROD),parent_hidden_key)"
+                                ],
+                                "foreignDataset": "urn:li:dataset:(urn:li:dataPlatform:cockroachdb,shop-prod.shop.public.hidden_fk_parent,PROD)"
+                            },
+                            {
+                                "name": "fk_visible_parent",
+                                "foreignFields": [
+                                    "urn:li:schemaField:(urn:li:dataset:(urn:li:dataPlatform:cockroachdb,shop-prod.shop.public.hidden_fk_parent,PROD),id)"
+                                ],
+                                "sourceFields": [
+                                    "urn:li:schemaField:(urn:li:dataset:(urn:li:dataPlatform:cockroachdb,shop-prod.shop.public.hidden_fk_child,PROD),parent_id)"
+                                ],
+                                "foreignDataset": "urn:li:dataset:(urn:li:dataPlatform:cockroachdb,shop-prod.shop.public.hidden_fk_parent,PROD)"
+                            }
+                        ]
+                    }
+                }
+            ]
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796962129218,
+        "runId": "cockroachdb-2026_12_11-04_08_14-4057m4",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-cockroachdb-shop-prod"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:cockroachdb,shop-prod.shop.public.hidden_fk_child,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "dataPlatformInstance",
+    "aspect": {
+        "json": {
+            "platform": "urn:li:dataPlatform:cockroachdb",
+            "instance": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:cockroachdb,shop-prod)"
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796962129218,
+        "runId": "cockroachdb-2026_12_11-04_08_14-4057m4",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-cockroachdb-shop-prod"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:cockroachdb,shop-prod.shop.public.hidden_fk_child,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "subTypes",
+    "aspect": {
+        "json": {
+            "typeNames": [
+                "Table"
+            ]
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796962129219,
+        "runId": "cockroachdb-2026_12_11-04_08_14-4057m4",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-cockroachdb-shop-prod"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:cockroachdb,shop-prod.shop.public.hidden_fk_child,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "browsePathsV2",
+    "aspect": {
+        "json": {
+            "path": [
+                {
+                    "id": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:cockroachdb,shop-prod)",
+                    "urn": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:cockroachdb,shop-prod)"
+                },
+                {
+                    "id": "urn:li:container:cfd5405e5d9faf9d2b2f86d8f1fe8fb9",
+                    "urn": "urn:li:container:cfd5405e5d9faf9d2b2f86d8f1fe8fb9"
+                },
+                {
+                    "id": "urn:li:container:f8d32353a2491bdf9a8f79d6bd0875f8",
+                    "urn": "urn:li:container:f8d32353a2491bdf9a8f79d6bd0875f8"
+                }
+            ]
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796962129219,
+        "runId": "cockroachdb-2026_12_11-04_08_14-4057m4",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-cockroachdb-shop-prod"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:cockroachdb,shop-prod.shop.public.open_orders,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "container",
+    "aspect": {
+        "json": {
+            "container": "urn:li:container:f8d32353a2491bdf9a8f79d6bd0875f8"
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796962130249,
+        "runId": "cockroachdb-2026_12_11-04_08_14-4057m4",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-cockroachdb-shop-prod"
+    }
+},
+{
+    "proposedSnapshot": {
+        "com.linkedin.pegasus2avro.metadata.snapshot.DatasetSnapshot": {
+            "urn": "urn:li:dataset:(urn:li:dataPlatform:cockroachdb,shop-prod.shop.public.open_orders,PROD)",
+            "aspects": [
+                {
+                    "com.linkedin.pegasus2avro.common.Status": {
+                        "removed": false
+                    }
+                },
+                {
+                    "com.linkedin.pegasus2avro.dataset.DatasetProperties": {
+                        "customProperties": {},
+                        "name": "open_orders",
+                        "tags": []
+                    }
+                },
+                {
+                    "com.linkedin.pegasus2avro.schema.SchemaMetadata": {
+                        "schemaName": "shop.public.open_orders",
+                        "platform": "urn:li:dataPlatform:cockroachdb",
+                        "version": 0,
+                        "created": {
+                            "time": 0,
+                            "actor": "urn:li:corpuser:unknown"
+                        },
+                        "lastModified": {
+                            "time": 0,
+                            "actor": "urn:li:corpuser:unknown"
+                        },
+                        "hash": "",
+                        "platformSchema": {
+                            "com.linkedin.pegasus2avro.schema.MySqlDDL": {
+                                "tableSchema": ""
+                            }
+                        },
+                        "fields": [
+                            {
+                                "fieldPath": "id",
+                                "nullable": true,
+                                "type": {
+                                    "type": {
+                                        "com.linkedin.pegasus2avro.schema.NumberType": {}
+                                    }
+                                },
+                                "nativeDataType": "INTEGER",
+                                "recursive": false,
+                                "isPartOfKey": false
+                            },
+                            {
+                                "fieldPath": "customer",
+                                "nullable": true,
+                                "type": {
+                                    "type": {
+                                        "com.linkedin.pegasus2avro.schema.StringType": {}
+                                    }
+                                },
+                                "nativeDataType": "VARCHAR(100)",
+                                "recursive": false,
+                                "isPartOfKey": false
+                            },
+                            {
+                                "fieldPath": "total",
+                                "nullable": true,
+                                "type": {
+                                    "type": {
+                                        "com.linkedin.pegasus2avro.schema.NumberType": {}
+                                    }
+                                },
+                                "nativeDataType": "DECIMAL(10, 2)",
+                                "recursive": false,
+                                "isPartOfKey": false
+                            }
+                        ]
+                    }
+                }
+            ]
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796962130249,
+        "runId": "cockroachdb-2026_12_11-04_08_14-4057m4",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-cockroachdb-shop-prod"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:cockroachdb,shop-prod.shop.public.open_orders,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "dataPlatformInstance",
+    "aspect": {
+        "json": {
+            "platform": "urn:li:dataPlatform:cockroachdb",
+            "instance": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:cockroachdb,shop-prod)"
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796962130250,
+        "runId": "cockroachdb-2026_12_11-04_08_14-4057m4",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-cockroachdb-shop-prod"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:cockroachdb,shop-prod.shop.public.open_orders,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "subTypes",
+    "aspect": {
+        "json": {
+            "typeNames": [
+                "Table"
+            ]
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796962130250,
+        "runId": "cockroachdb-2026_12_11-04_08_14-4057m4",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-cockroachdb-shop-prod"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:cockroachdb,shop-prod.shop.public.open_orders,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "container",
+    "aspect": {
+        "json": {
+            "container": "urn:li:container:f8d32353a2491bdf9a8f79d6bd0875f8"
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796962130250,
+        "runId": "cockroachdb-2026_12_11-04_08_14-4057m4",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-cockroachdb-shop-prod"
+    }
+},
+{
+    "proposedSnapshot": {
+        "com.linkedin.pegasus2avro.metadata.snapshot.DatasetSnapshot": {
+            "urn": "urn:li:dataset:(urn:li:dataPlatform:cockroachdb,shop-prod.shop.public.open_orders,PROD)",
+            "aspects": [
+                {
+                    "com.linkedin.pegasus2avro.common.Status": {
+                        "removed": false
+                    }
+                },
+                {
+                    "com.linkedin.pegasus2avro.dataset.DatasetProperties": {
+                        "customProperties": {
+                            "is_view": "True",
+                            "view_definition": "SELECT id, customer, total FROM shop.public.orders WHERE NOT paid"
+                        },
+                        "name": "open_orders",
+                        "tags": []
+                    }
+                },
+                {
+                    "com.linkedin.pegasus2avro.schema.SchemaMetadata": {
+                        "schemaName": "shop.public.open_orders",
+                        "platform": "urn:li:dataPlatform:cockroachdb",
+                        "version": 0,
+                        "created": {
+                            "time": 0,
+                            "actor": "urn:li:corpuser:unknown"
+                        },
+                        "lastModified": {
+                            "time": 0,
+                            "actor": "urn:li:corpuser:unknown"
+                        },
+                        "hash": "",
+                        "platformSchema": {
+                            "com.linkedin.pegasus2avro.schema.MySqlDDL": {
+                                "tableSchema": ""
+                            }
+                        },
+                        "fields": [
+                            {
+                                "fieldPath": "id",
+                                "nullable": true,
+                                "type": {
+                                    "type": {
+                                        "com.linkedin.pegasus2avro.schema.NumberType": {}
+                                    }
+                                },
+                                "nativeDataType": "INTEGER",
+                                "recursive": false,
+                                "isPartOfKey": false
+                            },
+                            {
+                                "fieldPath": "customer",
+                                "nullable": true,
+                                "type": {
+                                    "type": {
+                                        "com.linkedin.pegasus2avro.schema.StringType": {}
+                                    }
+                                },
+                                "nativeDataType": "VARCHAR(100)",
+                                "recursive": false,
+                                "isPartOfKey": false
+                            },
+                            {
+                                "fieldPath": "total",
+                                "nullable": true,
+                                "type": {
+                                    "type": {
+                                        "com.linkedin.pegasus2avro.schema.NumberType": {}
+                                    }
+                                },
+                                "nativeDataType": "DECIMAL(10, 2)",
+                                "recursive": false,
+                                "isPartOfKey": false
+                            }
+                        ]
+                    }
+                }
+            ]
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796962130251,
+        "runId": "cockroachdb-2026_12_11-04_08_14-4057m4",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-cockroachdb-shop-prod"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:cockroachdb,shop-prod.shop.public.open_orders,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "dataPlatformInstance",
+    "aspect": {
+        "json": {
+            "platform": "urn:li:dataPlatform:cockroachdb",
+            "instance": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:cockroachdb,shop-prod)"
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796962130251,
+        "runId": "cockroachdb-2026_12_11-04_08_14-4057m4",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-cockroachdb-shop-prod"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:cockroachdb,shop-prod.shop.public.open_orders,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "subTypes",
+    "aspect": {
+        "json": {
+            "typeNames": [
+                "View"
+            ]
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796962130252,
+        "runId": "cockroachdb-2026_12_11-04_08_14-4057m4",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-cockroachdb-shop-prod"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:cockroachdb,shop-prod.shop.public.open_orders,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "viewProperties",
+    "aspect": {
+        "json": {
+            "materialized": false,
+            "viewLogic": "SELECT id, customer, total FROM shop.public.orders WHERE NOT paid",
+            "viewLanguage": "SQL"
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796962130252,
+        "runId": "cockroachdb-2026_12_11-04_08_14-4057m4",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-cockroachdb-shop-prod"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:cockroachdb,shop-prod.shop.public.open_orders,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "browsePathsV2",
+    "aspect": {
+        "json": {
+            "path": [
+                {
+                    "id": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:cockroachdb,shop-prod)",
+                    "urn": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:cockroachdb,shop-prod)"
+                },
+                {
+                    "id": "urn:li:container:cfd5405e5d9faf9d2b2f86d8f1fe8fb9",
+                    "urn": "urn:li:container:cfd5405e5d9faf9d2b2f86d8f1fe8fb9"
+                },
+                {
+                    "id": "urn:li:container:f8d32353a2491bdf9a8f79d6bd0875f8",
+                    "urn": "urn:li:container:f8d32353a2491bdf9a8f79d6bd0875f8"
+                }
+            ]
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796962130252,
+        "runId": "cockroachdb-2026_12_11-04_08_14-4057m4",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-cockroachdb-shop-prod"
+    }
+}
+]

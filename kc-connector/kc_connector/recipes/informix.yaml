@@ -1,0 +1,128 @@
+# Copyright 2026 Google LLC
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+# Recipe template for the Knowledge Catalog connector, source: Informix.
+#
+# A recipe tells the extractor how to reach Informix and what to extract.
+#
+# To use this template:
+#   1. Copy this file to recipe.yaml and review every value marked CHANGE.
+#   2. Set the environment variables INFORMIX_HOST_PORT, INFORMIX_SERVER,
+#      INFORMIX_USER, and INFORMIX_PASSWORD (and INFORMIX_TRUSTSTORE_PASSWORD
+#      if you set a custom SSL_TRUSTSTORE in extra_props). Never write a
+#      password into this file. If a variable is not set, the connector stops
+#      before it connects.
+#   3. Provide the IBM Informix JDBC driver JAR and org.mongodb:bson JAR using
+#      driver_jar_paths, or accept the IBM Informix JDBC license with
+#      accept_ibm_jdbc_license: true so the extractor downloads them from
+#      Maven Central.
+#   4. Dry run (writes the import file locally without changing Google Cloud):
+#        kc-connector run --recipe recipe.yaml \
+#          --entry-group projects/PROJECT/locations/LOCATION/entryGroups/ENTRY_GROUP
+#   5. Upload and start the import job by adding --bucket gs://BUCKET.
+#
+# Do not add a sink, a transformers block, a reporting block, or an API-server
+# block, and do not switch flags.set_system_metadata off: the connector handles
+# the extractor's output itself and refuses a recipe with any of these. See the
+# Extractor section of the README for details.
+
+source:
+  type: informix
+  config:
+    # ---- Connection --------------------------------------------------------
+    # Host and TLS listener port (onsocssl) of the Informix server, for example
+    # informix.example.com:9089.
+    host_port: "${INFORMIX_HOST_PORT}"
+    # Informix server name (INFORMIXSERVER), for example ol_informix1410.
+    server: "${INFORMIX_SERVER}"
+    # CHANGE. Required. The single Informix database to extract. One recipe
+    # extracts one database; use a separate recipe, platform_instance, and
+    # entry group for each database on the same server.
+    database: stores
+    username: "${INFORMIX_USER}"
+    password: "${INFORMIX_PASSWORD}"
+    # TLS is enabled by default via JDBC URL properties (SSLCONNECTION=true).
+    # Point host_port at the server's TLS (onsocssl) listener port.
+    # For a custom CA truststore (or locale settings such as
+    # DB_LOCALE=en_US.utf8;CLIENT_LOCALE=en_US.utf8), append properties:
+    # extra_props: "SSLCONNECTION=true;SSL_TRUSTSTORE=/path/to/truststore.jks;SSL_TRUSTSTORE_PASSWORD=${INFORMIX_TRUSTSTORE_PASSWORD}"
+    # For local testing against a non-TLS server only, point host_port at the
+    # non-TLS port (usually 9088) and comment out extra_props or remove
+    # SSLCONNECTION=true.
+    extra_props: "SSLCONNECTION=true"
+
+    # ---- JDBC driver -------------------------------------------------------
+    # CHANGE. Required. The IBM Informix JDBC driver is proprietary. Choose one
+    # of the two options below before running the connector:
+    #
+    # Option 1 (recommended for air-gapped or locked-down hosts): uncomment
+    # driver_jar_paths and point to pre-provisioned copies of
+    # com.ibm.informix:jdbc and org.mongodb:bson.
+    # driver_jar_paths:
+    #   - /path/to/jdbc-VERSION.jar
+    #   - /path/to/bson-VERSION.jar
+    #
+    # Option 2: change accept_ibm_jdbc_license to true to accept the IBM
+    # Informix JDBC Software License Agreement and let the extractor download
+    # the JARs from Maven Central on first run.
+    accept_ibm_jdbc_license: false
+
+    # ---- Identity in Knowledge Catalog -------------------------------------
+    # CHANGE. Required. A name of your choice for this Informix deployment. Do
+    # not use a host name: choose a name that stays the same when hosts change.
+    # It is part of every entry ID (instance/sales-prod/...), so do not change
+    # it after the first import. It must match ^[a-z0-9][a-z0-9_-]{0,62}$
+    platform_instance: sales-prod
+    # Used only in the extractor's own identifiers. It is not recorded in
+    # Knowledge Catalog.
+    env: PROD
+
+    # ---- What to extract ---------------------------------------------------
+    # The patterns are regular expressions. A pattern is matched from the
+    # start of the name, not against the whole name: "sales" also matches
+    # "sales_old". End a pattern with $ to match a whole name.
+    # CAUTION: narrowing any pattern or switching include_tables /
+    # include_views to false deletes previously imported entries that no
+    # longer match.
+    schema_pattern:
+      # Matched against the owner (systables.owner).
+      allow:
+        - ".*"
+      deny: []
+    table_pattern:
+      # Matched against DATABASE.OWNER.TABLE, for example ["^stores\\.informix\\.orders$"].
+      allow:
+        - ".*"
+      deny: []
+    view_pattern:
+      # Matched against DATABASE.OWNER.VIEW. Defaults to table_pattern if omitted.
+      allow:
+        - ".*"
+      deny: []
+    include_tables: true
+    include_views: true
+    include_foreign_keys: true
+
+    # Must stay false. The connector does not import these extractor outputs.
+    include_row_counts: false
+    include_view_lineage: false
+    include_ownership: false
+
+    stateful_ingestion:
+      # Must stay false. The import job of Knowledge Catalog handles
+      # deletions.
+      enabled: false
+
+# CHANGE if you like. A label that appears only in the extractor's output.
+pipeline_name: kc-informix-sales-prod

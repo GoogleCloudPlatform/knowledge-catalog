@@ -7,3 +7,8 @@
 
 # Vendored vanilla Apache OSI (0.2.0.dev0) core JSON Schema
 /toolbox/mdcode/tests/libts/semantic/fixtures/ossie/osi-schema.json @libei @dlychagin-gg @feixufeixu
+
+# Knowledge Catalog connector
+/kc-connector/ @sumedhdk22 @barshes-crypto @sapank-sys @harmonisha-wq @eeshadutta1408
+/.github/workflows/kc-connector-ci.yml @sumedhdk22 @barshes-crypto @sapank-sys @harmonisha-wq @eeshadutta1408
+/.github/workflows/kc-connector-sca.yml @sumedhdk22 @barshes-crypto @sapank-sys @harmonisha-wq @eeshadutta1408

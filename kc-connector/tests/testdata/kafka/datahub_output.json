@@ -1,0 +1,2051 @@
+[
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:kafka,shop-events.shop.payments-dlq,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "status",
+    "aspect": {
+        "json": {
+            "removed": false
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1794806199366,
+        "runId": "kafka-2026_11_16-05_16_31-bfefi0",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-kafka-shop-events"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:kafka,shop-events.shop.payments-dlq,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "schemaMetadata",
+    "aspect": {
+        "json": {
+            "schemaName": "shop.payments-dlq",
+            "platform": "urn:li:dataPlatform:kafka",
+            "version": 0,
+            "created": {
+                "time": 0,
+                "actor": "urn:li:corpuser:unknown"
+            },
+            "lastModified": {
+                "time": 0,
+                "actor": "urn:li:corpuser:unknown"
+            },
+            "hash": "8eacf069336da7288bc9c6494d9f6f27",
+            "platformSchema": {
+                "com.linkedin.schema.KafkaSchema": {
+                    "documentSchema": "{\"type\":\"record\",\"name\":\"PaymentFailure\",\"namespace\":\"com.example.shop\",\"doc\":\"A payment that could not be processed (dead-letter queue).\",\"fields\":[{\"name\":\"payment_id\",\"type\":\"string\"},{\"name\":\"error_code\",\"type\":\"string\"},{\"name\":\"failed_at\",\"type\":{\"type\":\"long\",\"logicalType\":\"timestamp-millis\"}},{\"name\":\"raw_payload\",\"type\":\"string\"}]}",
+                    "documentSchemaType": "AVRO"
+                }
+            },
+            "fields": [
+                {
+                    "fieldPath": "[version=2.0].[type=PaymentFailure].[type=string].payment_id",
+                    "nullable": false,
+                    "type": {
+                        "type": {
+                            "com.linkedin.schema.StringType": {}
+                        }
+                    },
+                    "nativeDataType": "payment_id",
+                    "recursive": false,
+                    "isPartOfKey": false
+                },
+                {
+                    "fieldPath": "[version=2.0].[type=PaymentFailure].[type=string].error_code",
+                    "nullable": false,
+                    "type": {
+                        "type": {
+                            "com.linkedin.schema.StringType": {}
+                        }
+                    },
+                    "nativeDataType": "error_code",
+                    "recursive": false,
+                    "isPartOfKey": false
+                },
+                {
+                    "fieldPath": "[version=2.0].[type=PaymentFailure].[type=long].failed_at",
+                    "nullable": false,
+                    "type": {
+                        "type": {
+                            "com.linkedin.schema.TimeType": {}
+                        }
+                    },
+                    "nativeDataType": "failed_at",
+                    "recursive": false,
+                    "isPartOfKey": false,
+                    "jsonProps": "{\"logicalType\": \"timestamp-millis\"}"
+                },
+                {
+                    "fieldPath": "[version=2.0].[type=PaymentFailure].[type=string].raw_payload",
+                    "nullable": false,
+                    "type": {
+                        "type": {
+                            "com.linkedin.schema.StringType": {}
+                        }
+                    },
+                    "nativeDataType": "raw_payload",
+                    "recursive": false,
+                    "isPartOfKey": false
+                }
+            ]
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1794806199367,
+        "runId": "kafka-2026_11_16-05_16_31-bfefi0",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-kafka-shop-events"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:kafka,shop-events.shop.payments-dlq,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "dataPlatformInstance",
+    "aspect": {
+        "json": {
+            "platform": "urn:li:dataPlatform:kafka",
+            "instance": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:kafka,shop-events)"
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1794806199368,
+        "runId": "kafka-2026_11_16-05_16_31-bfefi0",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-kafka-shop-events"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:kafka,shop-events.shop.payments-dlq,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "datasetProperties",
+    "aspect": {
+        "json": {
+            "customProperties": {
+                "Partitions": "1",
+                "Replication Factor": "1",
+                "min.insync.replicas": "1",
+                "retention.bytes": "-1",
+                "retention.ms": "1209600000",
+                "cleanup.policy": "delete",
+                "max.message.bytes": "1048588",
+                "unclean.leader.election.enable": "false",
+                "Schema Name": "shop.payments-dlq-value"
+            },
+            "name": "shop.payments-dlq",
+            "description": "A payment that could not be processed (dead-letter queue).",
+            "tags": []
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1794806199368,
+        "runId": "kafka-2026_11_16-05_16_31-bfefi0",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-kafka-shop-events"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:kafka,shop-events.shop.payments-dlq,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "subTypes",
+    "aspect": {
+        "json": {
+            "typeNames": [
+                "Topic"
+            ]
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1794806199368,
+        "runId": "kafka-2026_11_16-05_16_31-bfefi0",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-kafka-shop-events"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:kafka,shop-events.shop.payments-dlq,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "browsePathsV2",
+    "aspect": {
+        "json": {
+            "path": [
+                {
+                    "id": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:kafka,shop-events)",
+                    "urn": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:kafka,shop-events)"
+                },
+                {
+                    "id": "prod"
+                },
+                {
+                    "id": "kafka"
+                }
+            ]
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1794806199369,
+        "runId": "kafka-2026_11_16-05_16_31-bfefi0",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-kafka-shop-events"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:kafka,shop-events.shop.clickstream,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "status",
+    "aspect": {
+        "json": {
+            "removed": false
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1794806199369,
+        "runId": "kafka-2026_11_16-05_16_31-bfefi0",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-kafka-shop-events"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:kafka,shop-events.shop.clickstream,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "dataPlatformInstance",
+    "aspect": {
+        "json": {
+            "platform": "urn:li:dataPlatform:kafka",
+            "instance": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:kafka,shop-events)"
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1794806199369,
+        "runId": "kafka-2026_11_16-05_16_31-bfefi0",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-kafka-shop-events"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:kafka,shop-events.shop.clickstream,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "datasetProperties",
+    "aspect": {
+        "json": {
+            "customProperties": {
+                "Partitions": "6",
+                "Replication Factor": "1",
+                "min.insync.replicas": "1",
+                "retention.bytes": "-1",
+                "retention.ms": "86400000",
+                "cleanup.policy": "delete",
+                "max.message.bytes": "1048588",
+                "unclean.leader.election.enable": "false"
+            },
+            "name": "shop.clickstream",
+            "tags": []
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1794806199370,
+        "runId": "kafka-2026_11_16-05_16_31-bfefi0",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-kafka-shop-events"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:kafka,shop-events.shop.clickstream,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "subTypes",
+    "aspect": {
+        "json": {
+            "typeNames": [
+                "Topic"
+            ]
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1794806199370,
+        "runId": "kafka-2026_11_16-05_16_31-bfefi0",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-kafka-shop-events"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:kafka,shop-events.shop.clickstream,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "browsePathsV2",
+    "aspect": {
+        "json": {
+            "path": [
+                {
+                    "id": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:kafka,shop-events)",
+                    "urn": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:kafka,shop-events)"
+                },
+                {
+                    "id": "prod"
+                },
+                {
+                    "id": "kafka"
+                }
+            ]
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1794806199370,
+        "runId": "kafka-2026_11_16-05_16_31-bfefi0",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-kafka-shop-events"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:kafka,shop-events.shop.inventory,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "status",
+    "aspect": {
+        "json": {
+            "removed": false
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1794806199371,
+        "runId": "kafka-2026_11_16-05_16_31-bfefi0",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-kafka-shop-events"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:kafka,shop-events.shop.inventory,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "schemaMetadata",
+    "aspect": {
+        "json": {
+            "schemaName": "shop.inventory",
+            "platform": "urn:li:dataPlatform:kafka",
+            "version": 0,
+            "created": {
+                "time": 0,
+                "actor": "urn:li:corpuser:unknown"
+            },
+            "lastModified": {
+                "time": 0,
+                "actor": "urn:li:corpuser:unknown"
+            },
+            "hash": "0ee52715b0e3a6e3ca2761dd532c6db6",
+            "platformSchema": {
+                "com.linkedin.schema.KafkaSchema": {
+                    "documentSchema": "{\"type\":\"record\",\"name\":\"InventoryAdjusted\",\"namespace\":\"com.example.shop\",\"fields\":[{\"name\":\"sku\",\"type\":\"string\"},{\"name\":\"warehouse\",\"type\":\"string\"},{\"name\":\"delta\",\"type\":\"int\"},{\"name\":\"adjusted_at\",\"type\":{\"type\":\"long\",\"logicalType\":\"timestamp-millis\"}}]}",
+                    "documentSchemaType": "AVRO"
+                }
+            },
+            "fields": [
+                {
+                    "fieldPath": "[version=2.0].[type=InventoryAdjusted].[type=string].sku",
+                    "nullable": false,
+                    "type": {
+                        "type": {
+                            "com.linkedin.schema.StringType": {}
+                        }
+                    },
+                    "nativeDataType": "sku",
+                    "recursive": false,
+                    "isPartOfKey": false
+                },
+                {
+                    "fieldPath": "[version=2.0].[type=InventoryAdjusted].[type=string].warehouse",
+                    "nullable": false,
+                    "type": {
+                        "type": {
+                            "com.linkedin.schema.StringType": {}
+                        }
+                    },
+                    "nativeDataType": "warehouse",
+                    "recursive": false,
+                    "isPartOfKey": false
+                },
+                {
+                    "fieldPath": "[version=2.0].[type=InventoryAdjusted].[type=int].delta",
+                    "nullable": false,
+                    "type": {
+                        "type": {
+                            "com.linkedin.schema.NumberType": {}
+                        }
+                    },
+                    "nativeDataType": "delta",
+                    "recursive": false,
+                    "isPartOfKey": false
+                },
+                {
+                    "fieldPath": "[version=2.0].[type=InventoryAdjusted].[type=long].adjusted_at",
+                    "nullable": false,
+                    "type": {
+                        "type": {
+                            "com.linkedin.schema.TimeType": {}
+                        }
+                    },
+                    "nativeDataType": "adjusted_at",
+                    "recursive": false,
+                    "isPartOfKey": false,
+                    "jsonProps": "{\"logicalType\": \"timestamp-millis\"}"
+                }
+            ]
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1794806199371,
+        "runId": "kafka-2026_11_16-05_16_31-bfefi0",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-kafka-shop-events"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:kafka,shop-events.shop.inventory,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "dataPlatformInstance",
+    "aspect": {
+        "json": {
+            "platform": "urn:li:dataPlatform:kafka",
+            "instance": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:kafka,shop-events)"
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1794806199372,
+        "runId": "kafka-2026_11_16-05_16_31-bfefi0",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-kafka-shop-events"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:kafka,shop-events.shop.inventory,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "datasetProperties",
+    "aspect": {
+        "json": {
+            "customProperties": {
+                "Partitions": "1",
+                "Replication Factor": "1",
+                "min.insync.replicas": "1",
+                "retention.bytes": "1073741824",
+                "retention.ms": "604800000",
+                "cleanup.policy": "delete",
+                "max.message.bytes": "1048588",
+                "unclean.leader.election.enable": "false",
+                "Schema Name": "com.example.shop.InventoryAdjusted"
+            },
+            "name": "shop.inventory",
+            "tags": []
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1794806199372,
+        "runId": "kafka-2026_11_16-05_16_31-bfefi0",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-kafka-shop-events"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:kafka,shop-events.shop.inventory,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "subTypes",
+    "aspect": {
+        "json": {
+            "typeNames": [
+                "Topic"
+            ]
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1794806199373,
+        "runId": "kafka-2026_11_16-05_16_31-bfefi0",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-kafka-shop-events"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:kafka,shop-events.shop.inventory,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "browsePathsV2",
+    "aspect": {
+        "json": {
+            "path": [
+                {
+                    "id": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:kafka,shop-events)",
+                    "urn": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:kafka,shop-events)"
+                },
+                {
+                    "id": "prod"
+                },
+                {
+                    "id": "kafka"
+                }
+            ]
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1794806199373,
+        "runId": "kafka-2026_11_16-05_16_31-bfefi0",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-kafka-shop-events"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:kafka,shop-events.shop.orders-archive,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "status",
+    "aspect": {
+        "json": {
+            "removed": false
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1794806199373,
+        "runId": "kafka-2026_11_16-05_16_31-bfefi0",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-kafka-shop-events"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:kafka,shop-events.shop.orders-archive,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "schemaMetadata",
+    "aspect": {
+        "json": {
+            "schemaName": "shop.orders-archive",
+            "platform": "urn:li:dataPlatform:kafka",
+            "version": 0,
+            "created": {
+                "time": 0,
+                "actor": "urn:li:corpuser:unknown"
+            },
+            "lastModified": {
+                "time": 0,
+                "actor": "urn:li:corpuser:unknown"
+            },
+            "hash": "49ef7320e03fe23b01698c490247d447",
+            "platformSchema": {
+                "com.linkedin.schema.KafkaSchema": {
+                    "documentSchema": "{\"type\":\"record\",\"name\":\"ArchivedOrder\",\"namespace\":\"com.example.shop\",\"doc\":\"An order moved to cold storage.\",\"fields\":[{\"name\":\"order_id\",\"type\":\"string\"},{\"name\":\"archived_at\",\"type\":{\"type\":\"long\",\"logicalType\":\"timestamp-millis\"}},{\"name\":\"archive_reason\",\"type\":\"string\"}]}",
+                    "documentSchemaType": "AVRO"
+                }
+            },
+            "fields": [
+                {
+                    "fieldPath": "[version=2.0].[type=ArchivedOrder].[type=string].order_id",
+                    "nullable": false,
+                    "type": {
+                        "type": {
+                            "com.linkedin.schema.StringType": {}
+                        }
+                    },
+                    "nativeDataType": "order_id",
+                    "recursive": false,
+                    "isPartOfKey": false
+                },
+                {
+                    "fieldPath": "[version=2.0].[type=ArchivedOrder].[type=long].archived_at",
+                    "nullable": false,
+                    "type": {
+                        "type": {
+                            "com.linkedin.schema.TimeType": {}
+                        }
+                    },
+                    "nativeDataType": "archived_at",
+                    "recursive": false,
+                    "isPartOfKey": false,
+                    "jsonProps": "{\"logicalType\": \"timestamp-millis\"}"
+                },
+                {
+                    "fieldPath": "[version=2.0].[type=ArchivedOrder].[type=string].archive_reason",
+                    "nullable": false,
+                    "type": {
+                        "type": {
+                            "com.linkedin.schema.StringType": {}
+                        }
+                    },
+                    "nativeDataType": "archive_reason",
+                    "recursive": false,
+                    "isPartOfKey": false
+                }
+            ]
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1794806199374,
+        "runId": "kafka-2026_11_16-05_16_31-bfefi0",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-kafka-shop-events"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:kafka,shop-events.shop.orders-archive,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "dataPlatformInstance",
+    "aspect": {
+        "json": {
+            "platform": "urn:li:dataPlatform:kafka",
+            "instance": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:kafka,shop-events)"
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1794806199374,
+        "runId": "kafka-2026_11_16-05_16_31-bfefi0",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-kafka-shop-events"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:kafka,shop-events.shop.orders-archive,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "datasetProperties",
+    "aspect": {
+        "json": {
+            "customProperties": {
+                "Partitions": "1",
+                "Replication Factor": "1",
+                "min.insync.replicas": "1",
+                "retention.bytes": "-1",
+                "retention.ms": "-1",
+                "cleanup.policy": "delete",
+                "max.message.bytes": "2097152",
+                "unclean.leader.election.enable": "false",
+                "Schema Name": "shop.orders-archive-value"
+            },
+            "name": "shop.orders-archive",
+            "description": "An order moved to cold storage.",
+            "tags": []
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1794806199375,
+        "runId": "kafka-2026_11_16-05_16_31-bfefi0",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-kafka-shop-events"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:kafka,shop-events.shop.orders-archive,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "subTypes",
+    "aspect": {
+        "json": {
+            "typeNames": [
+                "Topic"
+            ]
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1794806199375,
+        "runId": "kafka-2026_11_16-05_16_31-bfefi0",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-kafka-shop-events"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:kafka,shop-events.shop.orders-archive,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "browsePathsV2",
+    "aspect": {
+        "json": {
+            "path": [
+                {
+                    "id": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:kafka,shop-events)",
+                    "urn": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:kafka,shop-events)"
+                },
+                {
+                    "id": "prod"
+                },
+                {
+                    "id": "kafka"
+                }
+            ]
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1794806199375,
+        "runId": "kafka-2026_11_16-05_16_31-bfefi0",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-kafka-shop-events"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:kafka,shop-events.shop.shipments,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "status",
+    "aspect": {
+        "json": {
+            "removed": false
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1794806199376,
+        "runId": "kafka-2026_11_16-05_16_31-bfefi0",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-kafka-shop-events"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:kafka,shop-events.shop.shipments,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "schemaMetadata",
+    "aspect": {
+        "json": {
+            "schemaName": "shop.shipments",
+            "platform": "urn:li:dataPlatform:kafka",
+            "version": 0,
+            "created": {
+                "time": 0,
+                "actor": "urn:li:corpuser:unknown"
+            },
+            "lastModified": {
+                "time": 0,
+                "actor": "urn:li:corpuser:unknown"
+            },
+            "hash": "2fff552e71b22de933ada50145194196",
+            "platformSchema": {
+                "com.linkedin.schema.KafkaSchema": {
+                    "documentSchema": "syntax = \"proto3\";\npackage shop.fulfillment;\n\nimport \"google/protobuf/timestamp.proto\";\nimport \"shop/common/address.proto\";\n\nmessage Shipment {\n  string shipment_id = 1;\n  string order_id = 2;\n  Carrier carrier = 3;\n  shop.common.Address destination = 4;\n  repeated Parcel parcels = 5;\n  map<string, string> labels = 6;\n  google.protobuf.Timestamp shipped_at = 7;\n\n  oneof tracking {\n    string tracking_number = 8;\n    string tracking_url = 9;\n  }\n\n  message Parcel {\n    double weight_kg = 1;\n    repeated string skus = 2;\n  }\n  enum Carrier {\n    CARRIER_UNSPECIFIED = 0;\n    UPS = 1;\n    FEDEX = 2;\n    DHL = 3;\n  }\n}\n",
+                    "documentSchemaType": "PROTOBUF"
+                }
+            },
+            "fields": [
+                {
+                    "fieldPath": "[version=2.0].[type=shop_fulfillment_Shipment].[type=array].[type=shop_fulfillment_Shipment_LabelsEntry].labels",
+                    "nullable": true,
+                    "type": {
+                        "type": {
+                            "com.linkedin.schema.ArrayType": {
+                                "nestedType": [
+                                    "shop.fulfillment.Shipment.LabelsEntry"
+                                ]
+                            }
+                        }
+                    },
+                    "nativeDataType": "shop.fulfillment.Shipment.LabelsEntry",
+                    "recursive": false,
+                    "isPartOfKey": false
+                },
+                {
+                    "fieldPath": "[version=2.0].[type=shop_fulfillment_Shipment].[type=array].[type=shop_fulfillment_Shipment_LabelsEntry].labels.[type=string].key",
+                    "nullable": true,
+                    "type": {
+                        "type": {
+                            "com.linkedin.schema.StringType": {}
+                        }
+                    },
+                    "nativeDataType": "string",
+                    "recursive": false,
+                    "isPartOfKey": false
+                },
+                {
+                    "fieldPath": "[version=2.0].[type=shop_fulfillment_Shipment].[type=array].[type=shop_fulfillment_Shipment_LabelsEntry].labels.[type=string].value",
+                    "nullable": true,
+                    "type": {
+                        "type": {
+                            "com.linkedin.schema.StringType": {}
+                        }
+                    },
+                    "nativeDataType": "string",
+                    "recursive": false,
+                    "isPartOfKey": false
+                },
+                {
+                    "fieldPath": "[version=2.0].[type=shop_fulfillment_Shipment].[type=array].[type=shop_fulfillment_Shipment_Parcel].parcels",
+                    "nullable": true,
+                    "type": {
+                        "type": {
+                            "com.linkedin.schema.ArrayType": {
+                                "nestedType": [
+                                    "shop.fulfillment.Shipment.Parcel"
+                                ]
+                            }
+                        }
+                    },
+                    "nativeDataType": "shop.fulfillment.Shipment.Parcel",
+                    "recursive": false,
+                    "isPartOfKey": false
+                },
+                {
+                    "fieldPath": "[version=2.0].[type=shop_fulfillment_Shipment].[type=array].[type=shop_fulfillment_Shipment_Parcel].parcels.[type=array].[type=string].skus",
+                    "nullable": true,
+                    "type": {
+                        "type": {
+                            "com.linkedin.schema.ArrayType": {
+                                "nestedType": [
+                                    "string"
+                                ]
+                            }
+                        }
+                    },
+                    "nativeDataType": "string",
+                    "recursive": false,
+                    "isPartOfKey": false
+                },
+                {
+                    "fieldPath": "[version=2.0].[type=shop_fulfillment_Shipment].[type=array].[type=shop_fulfillment_Shipment_Parcel].parcels.[type=double].weight_kg",
+                    "nullable": true,
+                    "type": {
+                        "type": {
+                            "com.linkedin.schema.NumberType": {}
+                        }
+                    },
+                    "nativeDataType": "double",
+                    "recursive": false,
+                    "isPartOfKey": false
+                },
+                {
+                    "fieldPath": "[version=2.0].[type=shop_fulfillment_Shipment].[type=enum].carrier",
+                    "nullable": true,
+                    "type": {
+                        "type": {
+                            "com.linkedin.schema.EnumType": {}
+                        }
+                    },
+                    "nativeDataType": "shop.fulfillment.Shipment.Carrier",
+                    "recursive": false,
+                    "isPartOfKey": false
+                },
+                {
+                    "fieldPath": "[version=2.0].[type=shop_fulfillment_Shipment].[type=google_protobuf_Timestamp].shipped_at",
+                    "nullable": true,
+                    "type": {
+                        "type": {
+                            "com.linkedin.schema.RecordType": {}
+                        }
+                    },
+                    "nativeDataType": "google.protobuf.Timestamp",
+                    "recursive": false,
+                    "isPartOfKey": false
+                },
+                {
+                    "fieldPath": "[version=2.0].[type=shop_fulfillment_Shipment].[type=google_protobuf_Timestamp].shipped_at.[type=int].nanos",
+                    "nullable": true,
+                    "type": {
+                        "type": {
+                            "com.linkedin.schema.NumberType": {}
+                        }
+                    },
+                    "nativeDataType": "int32",
+                    "recursive": false,
+                    "isPartOfKey": false
+                },
+                {
+                    "fieldPath": "[version=2.0].[type=shop_fulfillment_Shipment].[type=google_protobuf_Timestamp].shipped_at.[type=long].seconds",
+                    "nullable": true,
+                    "type": {
+                        "type": {
+                            "com.linkedin.schema.NumberType": {}
+                        }
+                    },
+                    "nativeDataType": "int64",
+                    "recursive": false,
+                    "isPartOfKey": false
+                },
+                {
+                    "fieldPath": "[version=2.0].[type=shop_fulfillment_Shipment].[type=shop_common_Address].destination",
+                    "nullable": true,
+                    "type": {
+                        "type": {
+                            "com.linkedin.schema.RecordType": {}
+                        }
+                    },
+                    "nativeDataType": "shop.common.Address",
+                    "recursive": false,
+                    "isPartOfKey": false
+                },
+                {
+                    "fieldPath": "[version=2.0].[type=shop_fulfillment_Shipment].[type=shop_common_Address].destination.[type=string].city",
+                    "nullable": true,
+                    "type": {
+                        "type": {
+                            "com.linkedin.schema.StringType": {}
+                        }
+                    },
+                    "nativeDataType": "string",
+                    "recursive": false,
+                    "isPartOfKey": false
+                },
+                {
+                    "fieldPath": "[version=2.0].[type=shop_fulfillment_Shipment].[type=shop_common_Address].destination.[type=string].country",
+                    "nullable": true,
+                    "type": {
+                        "type": {
+                            "com.linkedin.schema.StringType": {}
+                        }
+                    },
+                    "nativeDataType": "string",
+                    "recursive": false,
+                    "isPartOfKey": false
+                },
+                {
+                    "fieldPath": "[version=2.0].[type=shop_fulfillment_Shipment].[type=shop_common_Address].destination.[type=string].postal_code",
+                    "nullable": true,
+                    "type": {
+                        "type": {
+                            "com.linkedin.schema.StringType": {}
+                        }
+                    },
+                    "nativeDataType": "string",
+                    "recursive": false,
+                    "isPartOfKey": false
+                },
+                {
+                    "fieldPath": "[version=2.0].[type=shop_fulfillment_Shipment].[type=shop_common_Address].destination.[type=string].street",
+                    "nullable": true,
+                    "type": {
+                        "type": {
+                            "com.linkedin.schema.StringType": {}
+                        }
+                    },
+                    "nativeDataType": "string",
+                    "recursive": false,
+                    "isPartOfKey": false
+                },
+                {
+                    "fieldPath": "[version=2.0].[type=shop_fulfillment_Shipment].[type=string].order_id",
+                    "nullable": true,
+                    "type": {
+                        "type": {
+                            "com.linkedin.schema.StringType": {}
+                        }
+                    },
+                    "nativeDataType": "string",
+                    "recursive": false,
+                    "isPartOfKey": false
+                },
+                {
+                    "fieldPath": "[version=2.0].[type=shop_fulfillment_Shipment].[type=string].shipment_id",
+                    "nullable": true,
+                    "type": {
+                        "type": {
+                            "com.linkedin.schema.StringType": {}
+                        }
+                    },
+                    "nativeDataType": "string",
+                    "recursive": false,
+                    "isPartOfKey": false
+                },
+                {
+                    "fieldPath": "[version=2.0].[type=shop_fulfillment_Shipment].[type=union].tracking",
+                    "nullable": true,
+                    "type": {
+                        "type": {
+                            "com.linkedin.schema.UnionType": {}
+                        }
+                    },
+                    "nativeDataType": "oneof",
+                    "recursive": false,
+                    "isPartOfKey": false
+                },
+                {
+                    "fieldPath": "[version=2.0].[type=shop_fulfillment_Shipment].[type=union].tracking.[type=string].tracking_number",
+                    "nullable": true,
+                    "type": {
+                        "type": {
+                            "com.linkedin.schema.StringType": {}
+                        }
+                    },
+                    "nativeDataType": "string",
+                    "recursive": false,
+                    "isPartOfKey": false
+                },
+                {
+                    "fieldPath": "[version=2.0].[type=shop_fulfillment_Shipment].[type=union].tracking.[type=string].tracking_url",
+                    "nullable": true,
+                    "type": {
+                        "type": {
+                            "com.linkedin.schema.StringType": {}
+                        }
+                    },
+                    "nativeDataType": "string",
+                    "recursive": false,
+                    "isPartOfKey": false
+                }
+            ]
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1794806199377,
+        "runId": "kafka-2026_11_16-05_16_31-bfefi0",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-kafka-shop-events"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:kafka,shop-events.shop.shipments,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "dataPlatformInstance",
+    "aspect": {
+        "json": {
+            "platform": "urn:li:dataPlatform:kafka",
+            "instance": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:kafka,shop-events)"
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1794806199379,
+        "runId": "kafka-2026_11_16-05_16_31-bfefi0",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-kafka-shop-events"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:kafka,shop-events.shop.shipments,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "datasetProperties",
+    "aspect": {
+        "json": {
+            "customProperties": {
+                "Partitions": "2",
+                "Replication Factor": "1",
+                "min.insync.replicas": "1",
+                "retention.bytes": "-1",
+                "retention.ms": "604800000",
+                "cleanup.policy": "delete",
+                "max.message.bytes": "1048588",
+                "unclean.leader.election.enable": "false",
+                "Schema Name": "shop.shipments-value"
+            },
+            "name": "shop.shipments",
+            "tags": []
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1794806199379,
+        "runId": "kafka-2026_11_16-05_16_31-bfefi0",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-kafka-shop-events"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:kafka,shop-events.shop.shipments,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "subTypes",
+    "aspect": {
+        "json": {
+            "typeNames": [
+                "Topic"
+            ]
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1794806199379,
+        "runId": "kafka-2026_11_16-05_16_31-bfefi0",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-kafka-shop-events"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:kafka,shop-events.shop.shipments,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "browsePathsV2",
+    "aspect": {
+        "json": {
+            "path": [
+                {
+                    "id": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:kafka,shop-events)",
+                    "urn": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:kafka,shop-events)"
+                },
+                {
+                    "id": "prod"
+                },
+                {
+                    "id": "kafka"
+                }
+            ]
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1794806199379,
+        "runId": "kafka-2026_11_16-05_16_31-bfefi0",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-kafka-shop-events"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:kafka,shop-events.shop.notifications,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "status",
+    "aspect": {
+        "json": {
+            "removed": false
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1794806199380,
+        "runId": "kafka-2026_11_16-05_16_31-bfefi0",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-kafka-shop-events"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:kafka,shop-events.shop.notifications,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "dataPlatformInstance",
+    "aspect": {
+        "json": {
+            "platform": "urn:li:dataPlatform:kafka",
+            "instance": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:kafka,shop-events)"
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1794806199380,
+        "runId": "kafka-2026_11_16-05_16_31-bfefi0",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-kafka-shop-events"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:kafka,shop-events.shop.notifications,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "datasetProperties",
+    "aspect": {
+        "json": {
+            "customProperties": {
+                "Partitions": "1",
+                "Replication Factor": "1",
+                "min.insync.replicas": "1",
+                "retention.bytes": "-1",
+                "retention.ms": "604800000",
+                "cleanup.policy": "delete",
+                "max.message.bytes": "1048588",
+                "unclean.leader.election.enable": "false"
+            },
+            "name": "shop.notifications",
+            "tags": []
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1794806199380,
+        "runId": "kafka-2026_11_16-05_16_31-bfefi0",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-kafka-shop-events"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:kafka,shop-events.shop.notifications,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "subTypes",
+    "aspect": {
+        "json": {
+            "typeNames": [
+                "Topic"
+            ]
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1794806199381,
+        "runId": "kafka-2026_11_16-05_16_31-bfefi0",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-kafka-shop-events"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:kafka,shop-events.shop.notifications,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "browsePathsV2",
+    "aspect": {
+        "json": {
+            "path": [
+                {
+                    "id": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:kafka,shop-events)",
+                    "urn": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:kafka,shop-events)"
+                },
+                {
+                    "id": "prod"
+                },
+                {
+                    "id": "kafka"
+                }
+            ]
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1794806199381,
+        "runId": "kafka-2026_11_16-05_16_31-bfefi0",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-kafka-shop-events"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:kafka,shop-events.shop.customers,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "status",
+    "aspect": {
+        "json": {
+            "removed": false
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1794806199381,
+        "runId": "kafka-2026_11_16-05_16_31-bfefi0",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-kafka-shop-events"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:kafka,shop-events.shop.customers,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "schemaMetadata",
+    "aspect": {
+        "json": {
+            "schemaName": "shop.customers",
+            "platform": "urn:li:dataPlatform:kafka",
+            "version": 0,
+            "created": {
+                "time": 0,
+                "actor": "urn:li:corpuser:unknown"
+            },
+            "lastModified": {
+                "time": 0,
+                "actor": "urn:li:corpuser:unknown"
+            },
+            "hash": "c86ed8801e87a98341826076236175ae",
+            "platformSchema": {
+                "com.linkedin.schema.KafkaSchema": {
+                    "documentSchema": "{\"$schema\":\"http://json-schema.org/draft-07/schema#\",\"title\":\"Customer\",\"description\":\"Customer profile: the latest state per customer_id.\",\"type\":\"object\",\"properties\":{\"customer_id\":{\"type\":\"string\",\"description\":\"Customer ID.\"},\"email\":{\"type\":\"string\",\"format\":\"email\"},\"full_name\":{\"type\":\"string\"},\"segment\":{\"type\":\"string\",\"enum\":[\"ENTERPRISE\",\"MID_MARKET\",\"SELF_SERVE\"]},\"loyalty_points\":{\"type\":\"integer\",\"minimum\":0},\"is_vip\":{\"type\":\"boolean\"},\"signup_date\":{\"type\":\"string\",\"format\":\"date\"},\"addresses\":{\"type\":\"array\",\"items\":{\"$ref\":\"#/definitions/Address\"}},\"preferences\":{\"type\":\"object\",\"additionalProperties\":{\"type\":\"string\"}}},\"required\":[\"customer_id\",\"email\"],\"additionalProperties\":false,\"definitions\":{\"Address\":{\"type\":\"object\",\"properties\":{\"street\":{\"type\":\"string\"},\"city\":{\"type\":\"string\"},\"country\":{\"type\":\"string\"},\"postal_code\":{\"type\":\"string\"}},\"required\":[\"city\",\"country\"]}}}",
+                    "documentSchemaType": "JSON"
+                }
+            },
+            "fields": [
+                {
+                    "fieldPath": "[version=2.0].[type=Customer].[type=string].customer_id",
+                    "nullable": false,
+                    "description": "Customer ID.",
+                    "type": {
+                        "type": {
+                            "com.linkedin.schema.StringType": {}
+                        }
+                    },
+                    "nativeDataType": "string",
+                    "recursive": false,
+                    "isPartOfKey": false,
+                    "jsonProps": "{\"required\": true}"
+                },
+                {
+                    "fieldPath": "[version=2.0].[type=Customer].[type=string(email)].email",
+                    "nullable": false,
+                    "description": "",
+                    "type": {
+                        "type": {
+                            "com.linkedin.schema.StringType": {}
+                        }
+                    },
+                    "nativeDataType": "string(email)",
+                    "recursive": false,
+                    "isPartOfKey": false,
+                    "jsonProps": "{\"required\": true}"
+                },
+                {
+                    "fieldPath": "[version=2.0].[type=Customer].[type=string].full_name",
+                    "nullable": false,
+                    "description": "",
+                    "type": {
+                        "type": {
+                            "com.linkedin.schema.StringType": {}
+                        }
+                    },
+                    "nativeDataType": "string",
+                    "recursive": false,
+                    "isPartOfKey": false,
+                    "jsonProps": "{\"required\": false}"
+                },
+                {
+                    "fieldPath": "[version=2.0].[type=Customer].[type=enum].segment",
+                    "nullable": false,
+                    "description": "One of: \"ENTERPRISE\", \"MID_MARKET\", \"SELF_SERVE\"",
+                    "type": {
+                        "type": {
+                            "com.linkedin.schema.EnumType": {}
+                        }
+                    },
+                    "nativeDataType": "Enum",
+                    "recursive": false,
+                    "isPartOfKey": false,
+                    "jsonProps": "{\"required\": false}"
+                },
+                {
+                    "fieldPath": "[version=2.0].[type=Customer].[type=integer].loyalty_points",
+                    "nullable": false,
+                    "description": "",
+                    "type": {
+                        "type": {
+                            "com.linkedin.schema.NumberType": {}
+                        }
+                    },
+                    "nativeDataType": "integer",
+                    "recursive": false,
+                    "isPartOfKey": false,
+                    "jsonProps": "{\"required\": false}"
+                },
+                {
+                    "fieldPath": "[version=2.0].[type=Customer].[type=boolean].is_vip",
+                    "nullable": false,
+                    "description": "",
+                    "type": {
+                        "type": {
+                            "com.linkedin.schema.BooleanType": {}
+                        }
+                    },
+                    "nativeDataType": "boolean",
+                    "recursive": false,
+                    "isPartOfKey": false,
+                    "jsonProps": "{\"required\": false}"
+                },
+                {
+                    "fieldPath": "[version=2.0].[type=Customer].[type=string(date)].signup_date",
+                    "nullable": false,
+                    "description": "",
+                    "type": {
+                        "type": {
+                            "com.linkedin.schema.StringType": {}
+                        }
+                    },
+                    "nativeDataType": "string(date)",
+                    "recursive": false,
+                    "isPartOfKey": false,
+                    "jsonProps": "{\"required\": false}"
+                },
+                {
+                    "fieldPath": "[version=2.0].[type=Customer].[type=array].addresses",
+                    "nullable": false,
+                    "description": "",
+                    "type": {
+                        "type": {
+                            "com.linkedin.schema.ArrayType": {}
+                        }
+                    },
+                    "nativeDataType": "array",
+                    "recursive": false,
+                    "isPartOfKey": false,
+                    "jsonProps": "{\"required\": false}"
+                },
+                {
+                    "fieldPath": "[version=2.0].[type=Customer].[type=array].addresses.[type=Address].Address",
+                    "nullable": false,
+                    "description": "",
+                    "type": {
+                        "type": {
+                            "com.linkedin.schema.RecordType": {}
+                        }
+                    },
+                    "nativeDataType": "Address",
+                    "recursive": false,
+                    "isPartOfKey": false,
+                    "jsonProps": "{\"required\": false}"
+                },
+                {
+                    "fieldPath": "[version=2.0].[type=Customer].[type=array].addresses.[type=Address].Address.[type=string].street",
+                    "nullable": false,
+                    "description": "",
+                    "type": {
+                        "type": {
+                            "com.linkedin.schema.StringType": {}
+                        }
+                    },
+                    "nativeDataType": "string",
+                    "recursive": false,
+                    "isPartOfKey": false,
+                    "jsonProps": "{\"required\": false}"
+                },
+                {
+                    "fieldPath": "[version=2.0].[type=Customer].[type=array].addresses.[type=Address].Address.[type=string].city",
+                    "nullable": false,
+                    "description": "",
+                    "type": {
+                        "type": {
+                            "com.linkedin.schema.StringType": {}
+                        }
+                    },
+                    "nativeDataType": "string",
+                    "recursive": false,
+                    "isPartOfKey": false,
+                    "jsonProps": "{\"required\": true}"
+                },
+                {
+                    "fieldPath": "[version=2.0].[type=Customer].[type=array].addresses.[type=Address].Address.[type=string].country",
+                    "nullable": false,
+                    "description": "",
+                    "type": {
+                        "type": {
+                            "com.linkedin.schema.StringType": {}
+                        }
+                    },
+                    "nativeDataType": "string",
+                    "recursive": false,
+                    "isPartOfKey": false,
+                    "jsonProps": "{\"required\": true}"
+                },
+                {
+                    "fieldPath": "[version=2.0].[type=Customer].[type=array].addresses.[type=Address].Address.[type=string].postal_code",
+                    "nullable": false,
+                    "description": "",
+                    "type": {
+                        "type": {
+                            "com.linkedin.schema.StringType": {}
+                        }
+                    },
+                    "nativeDataType": "string",
+                    "recursive": false,
+                    "isPartOfKey": false,
+                    "jsonProps": "{\"required\": false}"
+                },
+                {
+                    "fieldPath": "[version=2.0].[type=Customer].[type=map].[type=string].preferences",
+                    "nullable": false,
+                    "description": "",
+                    "type": {
+                        "type": {
+                            "com.linkedin.schema.MapType": {
+                                "keyType": "string",
+                                "valueType": "string"
+                            }
+                        }
+                    },
+                    "nativeDataType": "map(str,string)",
+                    "recursive": false,
+                    "isPartOfKey": false,
+                    "jsonProps": "{\"required\": false}"
+                }
+            ]
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1794806199382,
+        "runId": "kafka-2026_11_16-05_16_31-bfefi0",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-kafka-shop-events"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:kafka,shop-events.shop.customers,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "dataPlatformInstance",
+    "aspect": {
+        "json": {
+            "platform": "urn:li:dataPlatform:kafka",
+            "instance": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:kafka,shop-events)"
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1794806199384,
+        "runId": "kafka-2026_11_16-05_16_31-bfefi0",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-kafka-shop-events"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:kafka,shop-events.shop.customers,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "datasetProperties",
+    "aspect": {
+        "json": {
+            "customProperties": {
+                "Partitions": "3",
+                "Replication Factor": "1",
+                "min.insync.replicas": "1",
+                "retention.bytes": "-1",
+                "retention.ms": "604800000",
+                "cleanup.policy": "compact",
+                "max.message.bytes": "1048588",
+                "unclean.leader.election.enable": "false",
+                "Schema Name": "shop.customers-value"
+            },
+            "name": "shop.customers",
+            "tags": []
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1794806199384,
+        "runId": "kafka-2026_11_16-05_16_31-bfefi0",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-kafka-shop-events"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:kafka,shop-events.shop.customers,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "subTypes",
+    "aspect": {
+        "json": {
+            "typeNames": [
+                "Topic"
+            ]
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1794806199384,
+        "runId": "kafka-2026_11_16-05_16_31-bfefi0",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-kafka-shop-events"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:kafka,shop-events.shop.customers,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "browsePathsV2",
+    "aspect": {
+        "json": {
+            "path": [
+                {
+                    "id": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:kafka,shop-events)",
+                    "urn": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:kafka,shop-events)"
+                },
+                {
+                    "id": "prod"
+                },
+                {
+                    "id": "kafka"
+                }
+            ]
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1794806199385,
+        "runId": "kafka-2026_11_16-05_16_31-bfefi0",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-kafka-shop-events"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:kafka,shop-events.shop.payments,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "status",
+    "aspect": {
+        "json": {
+            "removed": false
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1794806199385,
+        "runId": "kafka-2026_11_16-05_16_31-bfefi0",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-kafka-shop-events"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:kafka,shop-events.shop.payments,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "dataPlatformInstance",
+    "aspect": {
+        "json": {
+            "platform": "urn:li:dataPlatform:kafka",
+            "instance": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:kafka,shop-events)"
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1794806199386,
+        "runId": "kafka-2026_11_16-05_16_31-bfefi0",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-kafka-shop-events"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:kafka,shop-events.shop.payments,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "datasetProperties",
+    "aspect": {
+        "json": {
+            "customProperties": {
+                "Partitions": "3",
+                "Replication Factor": "1",
+                "min.insync.replicas": "1",
+                "retention.bytes": "-1",
+                "retention.ms": "604800000",
+                "cleanup.policy": "delete",
+                "max.message.bytes": "1048588",
+                "unclean.leader.election.enable": "true"
+            },
+            "name": "shop.payments",
+            "tags": []
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1794806199386,
+        "runId": "kafka-2026_11_16-05_16_31-bfefi0",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-kafka-shop-events"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:kafka,shop-events.shop.payments,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "subTypes",
+    "aspect": {
+        "json": {
+            "typeNames": [
+                "Topic"
+            ]
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1794806199386,
+        "runId": "kafka-2026_11_16-05_16_31-bfefi0",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-kafka-shop-events"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:kafka,shop-events.shop.payments,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "browsePathsV2",
+    "aspect": {
+        "json": {
+            "path": [
+                {
+                    "id": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:kafka,shop-events)",
+                    "urn": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:kafka,shop-events)"
+                },
+                {
+                    "id": "prod"
+                },
+                {
+                    "id": "kafka"
+                }
+            ]
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1794806199386,
+        "runId": "kafka-2026_11_16-05_16_31-bfefi0",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-kafka-shop-events"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:kafka,shop-events.shop.orders,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "status",
+    "aspect": {
+        "json": {
+            "removed": false
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1794806199387,
+        "runId": "kafka-2026_11_16-05_16_31-bfefi0",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-kafka-shop-events"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:kafka,shop-events.shop.orders,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "schemaMetadata",
+    "aspect": {
+        "json": {
+            "schemaName": "shop.orders",
+            "platform": "urn:li:dataPlatform:kafka",
+            "version": 0,
+            "created": {
+                "time": 0,
+                "actor": "urn:li:corpuser:unknown"
+            },
+            "lastModified": {
+                "time": 0,
+                "actor": "urn:li:corpuser:unknown"
+            },
+            "hash": "fa77d5450dfa7eef28fff553944db0d1",
+            "platformSchema": {
+                "com.linkedin.schema.KafkaSchema": {
+                    "documentSchema": "{\"type\":\"record\",\"name\":\"Order\",\"namespace\":\"com.example.shop\",\"doc\":\"An order placed in the shop; one event per state change.\",\"fields\":[{\"name\":\"order_id\",\"type\":\"string\",\"doc\":\"Order identifier.\"},{\"name\":\"order_uuid\",\"type\":{\"type\":\"string\",\"logicalType\":\"uuid\"}},{\"name\":\"status\",\"type\":{\"type\":\"enum\",\"name\":\"OrderStatus\",\"symbols\":[\"OPEN\",\"SHIPPED\",\"CANCELLED\"]},\"doc\":\"Order state.\"},{\"name\":\"customer\",\"type\":[\"null\",{\"type\":\"record\",\"name\":\"Customer\",\"fields\":[{\"name\":\"email\",\"type\":\"string\",\"doc\":\"Contact email.\",\"tags\":[\"pii\"]},{\"name\":\"name\",\"type\":[\"null\",\"string\"],\"default\":null}]}],\"default\":null},{\"name\":\"items\",\"type\":{\"type\":\"array\",\"items\":{\"type\":\"record\",\"name\":\"OrderItem\",\"fields\":[{\"name\":\"sku\",\"type\":\"string\"},{\"name\":\"qty\",\"type\":\"int\"},{\"name\":\"unit_price\",\"type\":{\"type\":\"bytes\",\"logicalType\":\"decimal\",\"precision\":10,\"scale\":2}}]}}},{\"name\":\"attributes\",\"type\":{\"type\":\"map\",\"values\":\"string\"},\"default\":{}},{\"name\":\"created_at\",\"type\":{\"type\":\"long\",\"logicalType\":\"timestamp-millis\"}},{\"name\":\"coupon_code\",\"type\":[\"null\",\"string\"],\"doc\":\"Added in version 2 of the value schema.\",\"default\":null}],\"tags\":[\"orders\"]}",
+                    "documentSchemaType": "AVRO",
+                    "keySchema": "{\"type\":\"record\",\"name\":\"OrderKey\",\"namespace\":\"com.example.shop\",\"doc\":\"Key of shop.orders: the order ID.\",\"fields\":[{\"name\":\"order_id\",\"type\":\"string\"}]}",
+                    "keySchemaType": "AVRO"
+                }
+            },
+            "fields": [
+                {
+                    "fieldPath": "[version=2.0].[key=True].[type=OrderKey].[type=string].order_id",
+                    "nullable": false,
+                    "type": {
+                        "type": {
+                            "com.linkedin.schema.StringType": {}
+                        }
+                    },
+                    "nativeDataType": "order_id",
+                    "recursive": false,
+                    "isPartOfKey": true
+                },
+                {
+                    "fieldPath": "[version=2.0].[type=Order].[type=string].order_id",
+                    "nullable": false,
+                    "description": "Order identifier.",
+                    "type": {
+                        "type": {
+                            "com.linkedin.schema.StringType": {}
+                        }
+                    },
+                    "nativeDataType": "order_id",
+                    "recursive": false,
+                    "isPartOfKey": false
+                },
+                {
+                    "fieldPath": "[version=2.0].[type=Order].[type=string].order_uuid",
+                    "nullable": false,
+                    "type": {
+                        "type": {
+                            "com.linkedin.schema.StringType": {}
+                        }
+                    },
+                    "nativeDataType": "order_uuid",
+                    "recursive": false,
+                    "isPartOfKey": false,
+                    "jsonProps": "{\"logicalType\": \"uuid\"}"
+                },
+                {
+                    "fieldPath": "[version=2.0].[type=Order].[type=enum].status",
+                    "nullable": false,
+                    "description": "Order state.",
+                    "type": {
+                        "type": {
+                            "com.linkedin.schema.EnumType": {}
+                        }
+                    },
+                    "nativeDataType": "status",
+                    "recursive": false,
+                    "isPartOfKey": false
+                },
+                {
+                    "fieldPath": "[version=2.0].[type=Order].[type=Customer].customer",
+                    "nullable": true,
+                    "type": {
+                        "type": {
+                            "com.linkedin.schema.RecordType": {}
+                        }
+                    },
+                    "nativeDataType": "Customer",
+                    "recursive": false,
+                    "isPartOfKey": false
+                },
+                {
+                    "fieldPath": "[version=2.0].[type=Order].[type=Customer].customer.[type=string].email",
+                    "nullable": false,
+                    "description": "Contact email.",
+                    "type": {
+                        "type": {
+                            "com.linkedin.schema.StringType": {}
+                        }
+                    },
+                    "nativeDataType": "email",
+                    "recursive": false,
+                    "globalTags": {
+                        "tags": [
+                            {
+                                "tag": "urn:li:tag:pii"
+                            }
+                        ]
+                    },
+                    "isPartOfKey": false,
+                    "jsonProps": "{\"tags\": [\"pii\"]}"
+                },
+                {
+                    "fieldPath": "[version=2.0].[type=Order].[type=Customer].customer.[type=string].name",
+                    "nullable": true,
+                    "type": {
+                        "type": {
+                            "com.linkedin.schema.StringType": {}
+                        }
+                    },
+                    "nativeDataType": "string",
+                    "recursive": false,
+                    "isPartOfKey": false
+                },
+                {
+                    "fieldPath": "[version=2.0].[type=Order].[type=array].[type=OrderItem].items",
+                    "nullable": false,
+                    "type": {
+                        "type": {
+                            "com.linkedin.schema.ArrayType": {
+                                "nestedType": [
+                                    "record"
+                                ]
+                            }
+                        }
+                    },
+                    "nativeDataType": "items",
+                    "recursive": false,
+                    "isPartOfKey": false
+                },
+                {
+                    "fieldPath": "[version=2.0].[type=Order].[type=array].[type=OrderItem].items.[type=string].sku",
+                    "nullable": false,
+                    "type": {
+                        "type": {
+                            "com.linkedin.schema.StringType": {}
+                        }
+                    },
+                    "nativeDataType": "sku",
+                    "recursive": false,
+                    "isPartOfKey": false
+                },
+                {
+                    "fieldPath": "[version=2.0].[type=Order].[type=array].[type=OrderItem].items.[type=int].qty",
+                    "nullable": false,
+                    "type": {
+                        "type": {
+                            "com.linkedin.schema.NumberType": {}
+                        }
+                    },
+                    "nativeDataType": "qty",
+                    "recursive": false,
+                    "isPartOfKey": false
+                },
+                {
+                    "fieldPath": "[version=2.0].[type=Order].[type=array].[type=OrderItem].items.[type=bytes].unit_price",
+                    "nullable": false,
+                    "type": {
+                        "type": {
+                            "com.linkedin.schema.NumberType": {}
+                        }
+                    },
+                    "nativeDataType": "unit_price",
+                    "recursive": false,
+                    "isPartOfKey": false,
+                    "jsonProps": "{\"logicalType\": \"decimal\", \"precision\": 10, \"scale\": 2}"
+                },
+                {
+                    "fieldPath": "[version=2.0].[type=Order].[type=map].[type=string].attributes",
+                    "nullable": false,
+                    "description": "\nField default value: {}",
+                    "type": {
+                        "type": {
+                            "com.linkedin.schema.MapType": {
+                                "keyType": "string",
+                                "valueType": "string"
+                            }
+                        }
+                    },
+                    "nativeDataType": "attributes",
+                    "recursive": false,
+                    "isPartOfKey": false
+                },
+                {
+                    "fieldPath": "[version=2.0].[type=Order].[type=long].created_at",
+                    "nullable": false,
+                    "type": {
+                        "type": {
+                            "com.linkedin.schema.TimeType": {}
+                        }
+                    },
+                    "nativeDataType": "created_at",
+                    "recursive": false,
+                    "isPartOfKey": false,
+                    "jsonProps": "{\"logicalType\": \"timestamp-millis\"}"
+                },
+                {
+                    "fieldPath": "[version=2.0].[type=Order].[type=string].coupon_code",
+                    "nullable": true,
+                    "description": "Added in version 2 of the value schema.",
+                    "type": {
+                        "type": {
+                            "com.linkedin.schema.StringType": {}
+                        }
+                    },
+                    "nativeDataType": "string",
+                    "recursive": false,
+                    "isPartOfKey": false
+                }
+            ]
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1794806199388,
+        "runId": "kafka-2026_11_16-05_16_31-bfefi0",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-kafka-shop-events"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:kafka,shop-events.shop.orders,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "dataPlatformInstance",
+    "aspect": {
+        "json": {
+            "platform": "urn:li:dataPlatform:kafka",
+            "instance": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:kafka,shop-events)"
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1794806199390,
+        "runId": "kafka-2026_11_16-05_16_31-bfefi0",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-kafka-shop-events"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:kafka,shop-events.shop.orders,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "datasetProperties",
+    "aspect": {
+        "json": {
+            "customProperties": {
+                "Partitions": "3",
+                "Replication Factor": "1",
+                "min.insync.replicas": "1",
+                "retention.bytes": "-1",
+                "retention.ms": "604800000",
+                "cleanup.policy": "delete",
+                "max.message.bytes": "1048588",
+                "unclean.leader.election.enable": "false",
+                "Schema Name": "shop.orders-value"
+            },
+            "name": "shop.orders",
+            "description": "An order placed in the shop; one event per state change.",
+            "tags": []
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1794806199390,
+        "runId": "kafka-2026_11_16-05_16_31-bfefi0",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-kafka-shop-events"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:kafka,shop-events.shop.orders,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "subTypes",
+    "aspect": {
+        "json": {
+            "typeNames": [
+                "Topic"
+            ]
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1794806199390,
+        "runId": "kafka-2026_11_16-05_16_31-bfefi0",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-kafka-shop-events"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:kafka,shop-events.shop.orders,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "globalTags",
+    "aspect": {
+        "json": {
+            "tags": [
+                {
+                    "tag": "urn:li:tag:orders"
+                }
+            ]
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1794806199390,
+        "runId": "kafka-2026_11_16-05_16_31-bfefi0",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-kafka-shop-events"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:kafka,shop-events.shop.orders,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "browsePathsV2",
+    "aspect": {
+        "json": {
+            "path": [
+                {
+                    "id": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:kafka,shop-events)",
+                    "urn": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:kafka,shop-events)"
+                },
+                {
+                    "id": "prod"
+                },
+                {
+                    "id": "kafka"
+                }
+            ]
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1794806199391,
+        "runId": "kafka-2026_11_16-05_16_31-bfefi0",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-kafka-shop-events"
+    }
+},
+{
+    "entityType": "tag",
+    "entityUrn": "urn:li:tag:orders",
+    "changeType": "UPSERT",
+    "aspectName": "tagKey",
+    "aspect": {
+        "json": {
+            "name": "orders"
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1794806199391,
+        "runId": "kafka-2026_11_16-05_16_31-bfefi0",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-kafka-shop-events"
+    }
+},
+{
+    "entityType": "tag",
+    "entityUrn": "urn:li:tag:pii",
+    "changeType": "UPSERT",
+    "aspectName": "tagKey",
+    "aspect": {
+        "json": {
+            "name": "pii"
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1794806199391,
+        "runId": "kafka-2026_11_16-05_16_31-bfefi0",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-kafka-shop-events"
+    }
+}
+]

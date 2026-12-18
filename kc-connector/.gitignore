@@ -1,0 +1,14 @@
+# Keep uv.lock tracked in this package so reproducible installs and automated
+# SCA scanning resolve exact pins.
+!uv.lock
+# Python build/test artifacts.
+__pycache__/
+*.py[cod]
+*.egg-info/
+build/
+dist/
+.venv/
+# Local connector outputs (never commit dumps or user recipes).
+kc_import_*.jsonl
+!*.golden.jsonl
+*.extractor.json
