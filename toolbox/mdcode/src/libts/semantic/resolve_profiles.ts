@@ -112,8 +112,7 @@ export interface AvailabilityReport {
  * field counts whether the entity declares or inherits it. What a field or
  * metric reads comes from the text `dialect` evaluates (see textsFor), while
  * 0.3.0 `AGG(entity.metric)` dependencies always come from `sql` even when a
- * dialect entry is present (dialect entries hold expanded aggregates rather
- * than `AGG`). An omitted `dialect` is the dialect the model's sources imply.
+ * dialect entry is present (kcmd does not read `AGG` in dialect entries). An omitted `dialect` is the dialect the model's sources imply.
  * When `dialect` is undefined, as when the sources are in systems of different
  * dialects or one names no system, every text counts. When it is null, as when
  * no lookup read the dialect, no text counts (apart from 0.3.0 `AGG`
@@ -2891,7 +2890,7 @@ export function validateProfileCompleteness(
         // deploy either, so completeness does not advise adding a BIGQUERY text.
         if (skipBigQueryAggWarning(
                 m, owner ? 'entityMetric' : 'modelMetric', [dialect],
-                baseModel.entities)) {
+                baseModel.entities, entityMetrics)) {
           continue;
         }
         const deps = owner ? (aggDependents.get(qualifiedName) ?? []) : [];

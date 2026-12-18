@@ -164,7 +164,7 @@ export function keyEntryIdentity(entry: string, vanilla = false): string {
 // not reserved, else double-quoted in upper case).
 export function ossieIdentifier(name: string): string {
   return REGULAR_OSSIE_IDENTIFIER.test(name) &&
-          !OSSIE_RESERVED.has(upperAscii(name)) ?
+          !OSSIE_RESERVED.has(upperOssie(name)) ?
       name :
       `"${upperAscii(name).replace(/"/g, '""')}"`;
 }

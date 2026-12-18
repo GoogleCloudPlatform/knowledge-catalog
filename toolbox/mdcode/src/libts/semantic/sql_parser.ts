@@ -516,7 +516,7 @@ export function ossieMetricSql(
         // Mirror heldProblem's nested-aggregate boundary so bare E.m advice
         // never recommends writing AGG(E.m) where validateOssieSql refuses it.
         const fnName = upperAscii(call.name.name);
-        if (OSSIE_FUNCTIONS.get(fnName)?.kind === 'aggregate') {
+        if (!call.name.quoted && OSSIE_FUNCTIONS.get(fnName)?.kind === 'aggregate') {
           const forbidden = !call.over ? [
             ...call.args,
             ...(call.withinGroup ?? []).map(s => s.expr),

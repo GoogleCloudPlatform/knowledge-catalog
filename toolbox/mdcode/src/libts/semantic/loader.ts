@@ -19,7 +19,7 @@ import {keyEntryIdentity, lowerAscii, NameKind, nameProblem, QuotedMatch, unquot
 import {DeclaredConcept, declaredConceptFields, declaredFieldNames} from './resolve_inheritance';
 import {DEFAULT_PROFILE, fieldsOnTables, importCommand, importHint, noTextFor, profileSpecOf, sourcesDialect, TableDialects, tableDialects, targetKeysFor, transpileAdvice, TranspileOutcomes} from './resolve_profiles';
 import {columnsForSource, entitiesReached, entryQuotedMatch, withoutQualifier} from './sql_expr_utils';
-import {aggSourceCalls, entityMetricsIndex, holdsNoSql, holdsOssieSqlError, ossieAggMetricRefs, validateOssieSql, withoutComments} from './sql_parser';
+import {aggSourceCalls, EntityMetricsIndex, entityMetricsIndex, holdsNoSql, holdsOssieSqlError, ossieAggMetricRefs, validateOssieSql, withoutComments} from './sql_parser';
 import {doubleQuotedNames, hasDoubleQuotedColumn} from './transpile';
 import {documentValue, parseLeniently, YAML_OPTIONS, yamlErrorMessage} from './yaml_options';
 
@@ -2761,9 +2761,15 @@ interface Subject {
   model: Pick<
       SemanticModel,
       'entities'|'version'|'messageFlavor'|'thirdPartyImport'|'profiles'>;
+  entityMetrics?: EntityMetricsIndex;
   document: string;
   outcomes?: TranspileOutcomes;
   dialects?: AdviceDialects;
+}
+
+function subjectKind(subject: Subject): 'field'|'entityMetric'|'modelMetric' {
+  if (!subject.metric) return 'field';
+  return subject.entityMetric ? 'entityMetric' : 'modelMetric';
 }
 
 // The warning `item` gives on a table of `dialect`, in capitals, or undefined
@@ -2780,13 +2786,14 @@ interface Subject {
 // requires excluding the model-level metric.
 export function skipBigQueryAggWarning(
     item: Pick<Field, 'sql'>, kind: 'field'|'entityMetric'|'modelMetric',
-    dialects: readonly string[], entities?: readonly Entity[]): boolean {
+    dialects: readonly string[], entities?: readonly Entity[],
+    index?: EntityMetricsIndex): boolean {
   if (kind === 'field' || dialects.length !== 1 || dialects[0] !== 'BIGQUERY') {
     return false;
   }
   if (kind === 'entityMetric') return aggSourceCalls(item).length > 0;
   if (!item.sql || !entities?.length) return false;
-  return ossieAggMetricRefs(item.sql, entityMetricsIndex(entities))
+  return ossieAggMetricRefs(item.sql, index ?? entityMetricsIndex(entities))
       .some(ref => {
         const owner = entities.find(e => e.name === ref.entity);
         const em = owner?.metrics?.find(m => m.name === ref.metric);
@@ -2801,10 +2808,9 @@ function expressionWarning(
         'importedDialect'>,
     subject: Subject, dialect: string, preferred: string,
     assumed = false): string|undefined {
-  const kind = !subject.metric ? 'field' :
-      subject.entityMetric     ? 'entityMetric' :
-                                 'modelMetric';
-  if (skipBigQueryAggWarning(item, kind, [dialect], subject.model.entities)) {
+  if (skipBigQueryAggWarning(
+          item, subjectKind(subject), [dialect], subject.model.entities,
+          subject.entityMetrics)) {
     return undefined;
   }
   const {ctx} = subject;
@@ -2894,13 +2900,11 @@ function tableWarning(
   const w = table.unread ?
       undefined :
       expressionWarning(item, subject, table.name, preferred, assumed);
-  const kind = !subject.metric ? 'field' :
-      subject.entityMetric     ? 'entityMetric' :
-                                 'modelMetric';
   if (w || (textChecked && !table.unread && !table.guessed) ||
       !noTextFor(item, table.dialects) ||
       skipBigQueryAggWarning(
-          item, kind, table.dialects, subject.model.entities)) {
+          item, subjectKind(subject), table.dialects, subject.model.entities,
+          subject.entityMetrics)) {
     return w;
   }
   const own = table.dialects.map(d => `'${d}'`).join(', ');
@@ -2955,7 +2959,8 @@ function metricWarning(
         SemanticModel, 'version'|'messageFlavor'|'thirdPartyImport'|'profiles'>&
     {entities: Entity[]} = model,
     adviceOwner: Entity|undefined = owner,
-    dialects?: AdviceDialects): string|undefined {
+    dialects?: AdviceDialects,
+    entityMetrics?: EntityMetricsIndex): string|undefined {
   const entities = model.entities;
   const subject: Subject = {
     ctx: owner ? `metric '${owner.name}.${metric.name}'` :
@@ -2965,6 +2970,7 @@ function metricWarning(
     owner: adviceOwner,
     metricName: metric.name,
     model: adviceModel,
+    entityMetrics,
     document,
     outcomes,
     dialects,
@@ -3119,13 +3125,16 @@ export function entityAndMetricWarnings(
       if (w) out.push(w);
     }
   }
+  const adviceEntityMetrics =
+      isOssie03Version(model.version) ? entityMetricsIndex(adviceEntities) :
+                                        undefined;
   for (const m of model.metrics ?? []) {
     if (excluded.has(m.name)) continue;
     const {warning: mw} = inferMetricEntities(
         m, entityNames, preferred, impliedDialect, messageVersion(model));
     const w = metricWarning(
         m, metricModel, preferred, impliedDialect, document, outcomes,
-        undefined, metricAdviceModel, undefined, dialects);
+        undefined, metricAdviceModel, undefined, dialects, adviceEntityMetrics);
     if (w) out.push(w);
     if (mw) out.push(mw);
   }
@@ -3435,11 +3444,14 @@ function convertModel(
         `${word} '${owner.name}'`, true);
     owner.metrics = entityMetrics;
   });
+  const entityMetricsIndexForModel =
+      isOssie03Version(version) ? entityMetricsIndex(entities) : undefined;
   const metrics = (m.metrics ?? []).map(
       mt => convertMetric(
           mt, version, messageFlavor, entities, warnings, dialect,
           impliedDialect, opts.thirdPartyImport, document,
-          opts.transpileOutcomes, undefined, metricProfiles, opts));
+          opts.transpileOutcomes, undefined, metricProfiles, opts,
+          entityMetricsIndexForModel));
   rejectDuplicateNames(
       metrics.map(mt => mt.name), 'metric name', `model '${m.name}'`, true);
 
@@ -3869,7 +3881,8 @@ function convertMetric(
     warnings: string[], dialect: string,
     impliedDialect: string|null|undefined, thirdPartyImport: boolean|undefined,
     document: string, outcomes?: TranspileOutcomes, owner?: Entity,
-    profiles?: ProfileSpec[], adviceDialects?: AdviceDialects): Metric {
+    profiles?: ProfileSpec[], adviceDialects?: AdviceDialects,
+    entityMetrics?: EntityMetricsIndex): Metric {
   // Check an entity-scoped metric's name within its entity scope, as fields do.
   rejectInvalidName(
       'metric', mt.name,
@@ -3919,7 +3932,7 @@ function convertMetric(
       },
       {entities, version, messageFlavor, thirdPartyImport, profiles}, dialect,
       impliedDialect, document, outcomes, owner, undefined, undefined,
-      adviceDialects);
+      adviceDialects, entityMetrics);
   if (ew) warnings.push(ew);
   if (mw) warnings.push(mw);
   const metric: Metric = {name: mt.name, stringForm};

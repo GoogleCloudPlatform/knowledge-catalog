@@ -629,6 +629,46 @@ describe('profile cascading for AGG(E.m) and KCMD_OSSIE_0_3=0 parity', () => {
         "profile 'sp': metric 'orders.standalone' has no expression for SPANNER or ANSI_SQL, and this profile's sources are SPANNER; add it to 'metrics_exclude', since Spanner has no measures");
   });
 
+  test('Unicode regular identifiers resolve in AGG, bare E.m advice, cascading, and ASCII-only function checks', () => {
+    const raw = doc({
+      entities: [ent('orders', {
+        fields: [fld('id', 'id', bq('id')), fld('amount', 'amount', bq('amount'))],
+        metrics: [
+          met('sales', 'SUM(amount)'),
+          met('src_rev', 'AGG(source.amount)'),
+        ],
+      })],
+      metrics: [
+        met('folded_ok', 'AGG(orderſ.ſales)'),
+        met('folded_src', 'AGG(orderſ.ſrc_rev)'),
+        met('folded_bare', 'orderſ.ſales + 1'),
+        met('folded_in_sum', 'SUM(orderſ.ſales)'),
+        met('quoted_unicode', 'AGG("orderſ".sales)'),
+      ],
+    });
+    const loaded = loadModels(JSON.stringify(raw));
+    const model = loaded.models[0];
+    expect(loaded.warnings.some(w => w.includes("'folded_src'"))).toBe(false);
+    expect(expressionProblems(model, 'commerce.yaml').map(e => e.problem)).toEqual([
+      "metric 'folded_bare' in model 'commerce' (commerce.yaml): 'orders.sales' is an entity-scoped metric; write AGG(orders.sales).",
+      "metric 'folded_in_sum' in model 'commerce' (commerce.yaml): 'orders.sales' is an entity-scoped metric; it is already aggregated and cannot be used inside SUM. Use AGG(orders.sales) outside SUM.",
+      "metric 'quoted_unicode' in model 'commerce' (commerce.yaml): 'AGG(\"orderſ\".sales)' references entity 'orderſ', which is not declared in model 'commerce'; AGG takes an entity-scoped metric written as 'entity.metric'.",
+    ]);
+    const p = loadProfileFile(
+        `name: p\nentities:\n  - name: orders\n    source: ${BQ_TABLE('orders')}\n    fields:\n` +
+        `      - name: id\n        expression: {nonportable_dialects: [{dialect: BIGQUERY, expression: id}]}\n` +
+        `    fields_exclude: [amount]\n`, 'p');
+    expect(pruneUnavailable(applyProfile(model, p), 'p').report.droppedMetrics).toEqual([
+      {name: 'orders.sales', reason: 'field orders.amount is unbound', field: 'orders.amount'},
+      {name: 'folded_ok', reason: 'metric orders.sales is unavailable: field orders.amount is unbound', via: 'orders.sales', field: 'orders.amount'},
+    ]);
+    // Function names match ASCII letters only (SQL:2003 5.2 SR 33), and quoted call names are never aggregate hosts.
+    const idx = entityMetricsIndex(model.entities);
+    expect(ossieMetricSql('ſum(orders.sales)', idx)?.columns[0]?.forbidsAggHost).toBeUndefined();
+    expect(ossieMetricSql('"SUM"(orders.sales)', idx)?.columns[0]?.forbidsAggHost).toBeUndefined();
+    expect(ossieMetricSql('aɡg(orders.sales)', idx)?.aggRefs).toEqual([]);
+  });
+
   test('KCMD_OSSIE_0_3=0 parity leaves 0.2.0dev models unchanged', () => {
     withOssie03('0', () => {
       const m = loadModels(JSON.stringify({

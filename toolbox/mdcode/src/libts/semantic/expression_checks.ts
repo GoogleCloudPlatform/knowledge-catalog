@@ -1230,6 +1230,9 @@ export function placementProblems(
     hint: (metric: Metric, owner?: Entity) => string = () => ''): ExpressionProblem[] {
   const problems: ExpressionProblem[] = [];
   const entityNames = new NameLookup((model.entities ?? []).map(e => e.name));
+  const entityMetrics = isOssie03Version(model.version) ?
+      entityMetricsIndex(model.entities) :
+      undefined;
   const word = entityWord(model);
   for (const {metric, owner, qualifiedName} of allMetrics(model)) {
     if (alreadyFlagged.has(qualifiedName)) continue;
@@ -1241,7 +1244,7 @@ export function placementProblems(
     if (bqText === undefined) {
       if (skipBigQueryAggWarning(
               metric, owner ? 'entityMetric' : 'modelMetric', ['BIGQUERY'],
-              model.entities)) {
+              model.entities, entityMetrics)) {
         continue;
       }
       if (metric.importedExpression !== undefined ||
