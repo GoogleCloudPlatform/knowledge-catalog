@@ -431,6 +431,45 @@ describe('CatalogSync OKF push', () => {
     expect(deleted).toEqual(['gone']);
   });
 
+  test('Entries API fallback treats HTTP 404 on deleteEntry as already deleted', async () => {
+    spyOn(CatalogClient.prototype, 'batchChangeMetadata').mockImplementation(
+      async () => ({status: 501, message: 'UNIMPLEMENTED'}) as any,
+    );
+    spyOn(CatalogClient.prototype, 'createEntry').mockImplementation(
+      async () => ({status: 200, result: {}}) as any,
+    );
+    const deleteSpy = spyOn(CatalogClient.prototype, 'deleteEntry').mockImplementation(
+      async () => ({status: 404, message: 'already gone'}) as any,
+    );
+    spyOn(console, 'log').mockImplementation(() => {});
+    const errSpy = spyOn(console, 'error').mockImplementation(() => {});
+
+    const res = await runPush(bundle(), ['gone']);
+
+    expect(res.success).toBe(true);
+    expect(deleteSpy).toHaveBeenCalledTimes(1);
+    expect(deleteSpy).toHaveBeenCalledWith('dst-project', 'us', 'dst', 'gone');
+    expect(errSpy).not.toHaveBeenCalled();
+  });
+
+  test('Entries API fallback still fails on HTTP 404 for createEntry', async () => {
+    spyOn(CatalogClient.prototype, 'batchChangeMetadata').mockImplementation(
+      async () => ({status: 501, message: 'UNIMPLEMENTED'}) as any,
+    );
+    const createSpy = spyOn(CatalogClient.prototype, 'createEntry').mockImplementation(
+      async () => ({status: 404, message: 'parent missing'}) as any,
+    );
+    spyOn(console, 'log').mockImplementation(() => {});
+    const errors: string[] = [];
+    spyOn(console, 'error').mockImplementation((m: any) => void errors.push(String(m)));
+
+    const res = await runPush(bundle(), []);
+
+    expect(res.success).toBe(false);
+    expect(createSpy).toHaveBeenCalled();
+    expect(errors.join('\n')).toContain('HTTP 404 parent missing');
+  });
+
   test('does NOT fall back on a 404 NOT_FOUND or 400 INVALID_ARGUMENT', async () => {
     spyOn(CatalogClient.prototype, 'batchChangeMetadata').mockImplementation(
       async () =>
@@ -675,6 +714,70 @@ describe('CatalogSync OKF push', () => {
     const res = await runPush(base, [], {retryDelayMs: 0});
     expect(res.success).toBe(true);
     expect(createCalls).toBe(2);
+  });
+
+  test('reconcileLinks does not stack ApiClient._delete retries under sustained 429', async () => {
+    const base = bundle();
+    fs.writeFileSync(
+      path.join(base, 'bundle', '_links.yaml'),
+      'links:\n  - type: related\n    entries:\n      - assets\n      - assets/t\n',
+      'utf8',
+    );
+    spyOn(CatalogClient.prototype, 'batchChangeMetadata').mockImplementation(
+      async () => okOperation() as any,
+    );
+    spyOn(CatalogClient.prototype, 'lookupEntryLinks').mockImplementation(
+      async (_p, _l, opts) =>
+        ({
+          status: 200,
+          result: opts.entry.endsWith('/entries/assets')
+            ? [
+                {
+                  name: `${GROUP}/entryLinks/link-orphaned`,
+                  entryLinkType:
+                    'projects/dataplex-types/locations/global/entryLinkTypes/related',
+                  entryReferences: [
+                    {name: `${GROUP}/entries/assets`, type: 'UNSPECIFIED'},
+                    {name: `${GROUP}/entries/old`, type: 'UNSPECIFIED'},
+                  ],
+                },
+              ]
+            : [],
+        }) as any,
+    );
+    spyOn(CatalogClient.prototype, 'createEntryLink').mockImplementation(
+      async () => ({status: 409, message: 'already exists'}) as any,
+    );
+    const deleteCalls = new Map<string, number>();
+    spyOn(globalThis, 'fetch').mockImplementation((async (url: unknown, init?: RequestInit) => {
+      if (init?.method === 'DELETE') {
+        const key = String(url).split('/entryLinks/')[1] ?? String(url);
+        deleteCalls.set(key, (deleteCalls.get(key) ?? 0) + 1);
+        return new Response('{"error":{"message":"quota"}}', {status: 429});
+      }
+      throw new Error(`unexpected fetch: ${init?.method} ${url}`);
+    }) as any);
+    spyOn(console, 'log').mockImplementation(() => {});
+    spyOn(console, 'error').mockImplementation(() => {});
+    const priorDelay = process.env.GCP_RETRY_DELAY_MS;
+    process.env.GCP_RETRY_DELAY_MS = '0';
+    try {
+      const res = await runPush(base, [], {retryDelayMs: 0});
+      expect(res.success).toBe(false);
+      // Both the orphan-delete path and the 409-conflict delete path must
+      // issue exactly 4 attempts (outer withRateLimitRetry only), not 4x4=16.
+      expect(deleteCalls.get('link-orphaned')).toBe(4);
+      const conflictLinkCount = [...deleteCalls.entries()]
+        .filter(([k]) => k !== 'link-orphaned')
+        .map(([, count]) => count);
+      expect(conflictLinkCount).toEqual([4]);
+    } finally {
+      if (priorDelay === undefined) {
+        delete process.env.GCP_RETRY_DELAY_MS;
+      } else {
+        process.env.GCP_RETRY_DELAY_MS = priorDelay;
+      }
+    }
   });
 });
 

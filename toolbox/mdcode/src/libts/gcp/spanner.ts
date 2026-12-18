@@ -150,9 +150,11 @@ export class SpannerClient extends api.ApiClient {
 
   // Closes a session by its full resource name. Deleting a session discards
   // any transaction still open on it, which is how a PLAN-only caller disposes
-  // of the read-write transactions it began and never committed.
+  // of the read-write transactions it began and never committed. Disables
+  // transient retries because callers run this as best-effort cleanup and
+  // leaked sessions expire on their own.
   async deleteSession(sessionName: string): Promise<api.ApiResult<{}>> {
-    return await this._delete<{}>(sessionName);
+    return await this._delete<{}>(sessionName, undefined, {retry: false});
   }
 
   // Runs a query in a single-use read-only transaction, which is what

@@ -929,10 +929,25 @@ function fakeCatalog(opts: {cloudSqlEngine?: CloudSqlEngine} = {}) {
     entries.set(entry.name, structuredClone({...entry, aspects}));
     return {status: 200, result: entry};
   });
-  spyOn(P, 'deleteEntry').mockImplementation(async (...args: any[]) => {
+  const del = spyOn(P, 'deleteEntry').mockImplementation(async (...args: any[]) => {
     if (stopped()) return INJECTED;
+    const deleted = new Set<string>();
     for (const name of entries.keys()) {
-      if (name.endsWith(`/entries/${args[3]}`)) entries.delete(name);
+      if (name.endsWith(`/entries/${args[3]}`)) {
+        entries.delete(name);
+        deleted.add(name);
+      }
+    }
+    let progress = deleted.size > 0;
+    while (progress) {
+      progress = false;
+      for (const [name, entry] of entries) {
+        if (entry.parentEntry && deleted.has(entry.parentEntry)) {
+          entries.delete(name);
+          deleted.add(name);
+          progress = true;
+        }
+      }
     }
     return {status: 200};
   });
@@ -982,7 +997,7 @@ function fakeCatalog(opts: {cloudSqlEngine?: CloudSqlEngine} = {}) {
     stored.aspects = {...stored.aspects, ...structuredClone(link.aspects)};
     return {status: 200, result: stored};
   });
-  return {entries, create, list, stop};
+  return {entries, create, list, del, stop};
 }
 
 // Every file under the entry group directory, with its text.
@@ -3896,23 +3911,17 @@ describe('a --force-remove rename that stopped after deleting the old model', ()
     const shop = path.join(entryGroupDir(), 'shop.yaml');
     fs.writeFileSync(
         shop, ROUND_TRIP_MODEL.replace('name: commerce', 'name: shop'));
-    const {entries} = fakeCatalog();
+    const {entries, del, stop} = fakeCatalog();
     expect(await push({deployment: false})).toBe(0);
 
     fs.rmSync(shop);
     fs.writeFileSync(
         path.join(entryGroupDir(), 'commerce.yaml'), ROUND_TRIP_MODEL);
-    // Every delete but the old model entry's fails.
-    spyOn(CatalogClient.prototype, 'deleteEntry')
-        .mockImplementation(async (...args: any[]) => {
-          if (args[3] !== 'shop') return {status: 500, message: 'injected'};
-          for (const name of [...entries.keys()]) {
-            const id = entryIdOf(name);
-            if (id === 'shop' || id.startsWith('shop/')) entries.delete(name);
-          }
-          return {status: 200};
-        });
+    // Stop on the first write of the new model so the rename fails right after
+    // deleting the old model entry (whose children Dataplex cascade-deletes).
+    stop.fails = (name) => name.endsWith('/entries/commerce');
     expect(await push({deployment: false, forceRemove: true})).toBe(1);
+    expect(del.mock.calls.map(c => c[3])).toEqual(['shop']);
     expect(entries.size).toBe(0);
 
     const before = localFiles();
@@ -3923,6 +3932,70 @@ describe('a --force-remove rename that stopped after deleting the old model', ()
     expect(messages(logSpy).split('No semantic models found').length)
         .toBe(3);
   });
+
+  test('waits for async child cascade on --force-remove rename before pull',
+       async () => {
+         fs.writeFileSync(
+             path.join(dir, 'catalog.yaml'),
+             'scope: semantic-model.test-project.us.commerce_eg\n');
+         fs.mkdirSync(entryGroupDir(), {recursive: true});
+         const shop = path.join(entryGroupDir(), 'shop.yaml');
+         fs.writeFileSync(
+             shop, ROUND_TRIP_MODEL.replace('name: commerce', 'name: shop'));
+         const {entries} = fakeCatalog();
+         expect(await push({deployment: false})).toBe(0);
+
+         fs.rmSync(shop);
+         fs.writeFileSync(
+             path.join(entryGroupDir(), 'commerce.yaml'), ROUND_TRIP_MODEL);
+         // Simulate Dataplex's async cascade: deleting the anchor removes only
+         // the anchor synchronously, while its children stay live until the
+         // second post-delete listing.
+         let anchorDeleted = false;
+         let pollsAfterDelete = 0;
+         const delSpy = spyOn(CatalogClient.prototype, 'deleteEntry')
+                            .mockImplementation(async (...args: any[]) => {
+                              for (const name of entries.keys()) {
+                                if (name.endsWith(`/entries/${args[3]}`)) {
+                                  entries.delete(name);
+                                }
+                              }
+                              if (args[3] === 'shop') anchorDeleted = true;
+                              return {status: 200};
+                            });
+         spyOn(CatalogClient.prototype, 'listEntries')
+             .mockImplementation(async function*() {
+               if (anchorDeleted && ++pollsAfterDelete >= 2) {
+                 for (const [name, e] of entries) {
+                   if (e.parentEntry?.endsWith('/entries/shop')) {
+                     entries.delete(name);
+                   }
+                 }
+               }
+               for (const e of entries.values()) {
+                 yield {
+                   name: e.name,
+                   entryType: e.entryType,
+                   parentEntry: e.parentEntry,
+                 };
+               }
+             } as any);
+
+         const origApply = kc.applyKnowledgeCatalog;
+         spyOn(kc, 'applyKnowledgeCatalog').mockImplementation(
+             (prepared, ctx, opts) =>
+                 origApply(prepared, ctx, {...opts, propagationRetryMs: 0}));
+
+         expect(await push({deployment: false, forceRemove: true})).toBe(0);
+         expect(delSpy.mock.calls.map(c => c[3])).toEqual(['shop']);
+         expect(pollsAfterDelete).toBeGreaterThanOrEqual(2);
+         expect([...entries.keys()].filter(n => n.includes('/entries/shop')))
+             .toEqual([]);
+
+         const before = localFiles();
+         expect(await pull()).toBe(0);
+         expect(localFiles()).toEqual(before);
+       });
 });
 
 

@@ -114,12 +114,19 @@ function stubClient(opts: {
               {
                 id: string;
                 type?: string;
+                parentEntry?: string;
                 labels?: Record<string, string>;
                 source?: Record<string, string>
               })[],
   // The message listEntries throws with, as the client does for a page that
   // fails. Default: none, the listing succeeds.
   listError?: string,
+  // Custom listEntries response per 1-based call. Overrides `listed` when set.
+  listEntries?: (call: number) => any[],
+  // When true, successful deleteEntry removes the entry and transitively any
+  // entry whose parentEntry names it from subsequent listEntries calls,
+  // matching Dataplex's cascade delete.
+  cascadeOnDelete?: boolean,
   // How listEntries spells the project in the names it yields. Defaults to the
   // scope's own project; set to a number to reproduce the server's inconsistent
   // id/number spelling.
@@ -161,21 +168,30 @@ function stubClient(opts: {
     const id = typeof e === 'string' ? e : e.id;
     const entryType =
         typeof e === 'string' ? 'semantic' : (e.type ?? 'semantic');
+    const parentEntry = typeof e === 'string' ? undefined : e.parentEntry;
     const labels = typeof e === 'string' ? undefined : e.labels;
     const source = typeof e === 'string' ? undefined : e.source;
     return {
       name: entryName(id, opts.existingProject),
       entryType,
+      ...(parentEntry ? {parentEntry} : {}),
       ...(labels || source ? {entrySource: {...source, labels}} : {}),
     } as any;
   });
+  const activeListed = [...listed];
+  let listCall = 0;
   const list = spyOn(CatalogClient.prototype, 'listEntries')
                    .mockImplementation(async function*() {
+                     listCall++;
+                     if (opts.listEntries) {
+                       yield* opts.listEntries(listCall);
+                       return;
+                     }
                      if (opts.listError) {
                        throw new Error(
                            `Failed to list entries: ${opts.listError}`);
                      }
-                     yield* listed;
+                     yield* activeListed;
                    });
   const lookup =
       spyOn(CatalogClient.prototype, 'lookupEntry')
@@ -187,8 +203,31 @@ function stubClient(opts: {
           });
   const del = spyOn(CatalogClient.prototype, 'deleteEntry')
                   .mockImplementation(
-                      async (_p, _l, _eg, entryId) =>
-                          (opts.del ?? (() => ok({})))(entryId));
+                      async (_p, _l, _eg, entryId) => {
+                        const res = (opts.del ?? (() => ok({})))(entryId);
+                        if (opts.cascadeOnDelete &&
+                            (res.status === 200 || res.status === 404)) {
+                          const removed = new Set<string>([entryId]);
+                          let changed = true;
+                          while (changed) {
+                            changed = false;
+                            for (let i = activeListed.length - 1; i >= 0; i--) {
+                              const e = activeListed[i];
+                              const id = entryIdOf(e.name);
+                              const parentId = e.parentEntry ?
+                                  entryIdOf(e.parentEntry) :
+                                  undefined;
+                              if (removed.has(id) ||
+                                  (parentId && removed.has(parentId))) {
+                                removed.add(id);
+                                activeListed.splice(i, 1);
+                                changed = true;
+                              }
+                            }
+                          }
+                        }
+                        return res;
+                      });
   const createLink = spyOn(CatalogClient.prototype, 'createEntryLink')
                          .mockImplementation(
                              async (_p, _l, _eg, linkId) =>
@@ -2592,7 +2631,7 @@ describe('deployKnowledgeCatalog: whole-model removal (--force-remove)', () => {
          const {del, delLink, create} = stubClient({
            existing: [
              {id: 'old', type: MODEL_TYPE},
-             {id: 'old.entities.a', type: ENTITY_TYPE},
+             {id: 'old.entities.a', type: ENTITY_TYPE, parentEntry: entryName('old')},
              {id: 'old.files.old.yaml', type: FILE_TYPE},
            ],
            del: (entryId) =>
@@ -2603,6 +2642,7 @@ describe('deployKnowledgeCatalog: whole-model removal (--force-remove)', () => {
              models(DOCS), CTX, {...OPTS, forceRemove: true});
 
          expect(result.success).toBe(false);
+         expect(result.deleted).toBe(0);
          expect(result.details)
              .toBe(
                  'Deleting entry \'old\' from removed model \'old\' failed: ' +
@@ -2610,6 +2650,339 @@ describe('deployKnowledgeCatalog: whole-model removal (--force-remove)', () => {
          expect(del.mock.calls.map(c => c[3])).toEqual(['old']);
          expect(delLink).not.toHaveBeenCalled();
          expect(create).not.toHaveBeenCalled();
+       });
+
+  test('--force-remove skips deleteEntry on children parented to a deleted ' +
+           'anchor (transitively, even out of order) while still deleting ' +
+           'unparented leftovers',
+       async () => {
+         const link =
+             linkEntry('old-a-to-b', ['old.entities.a', 'old.entities.b']);
+         // Place grandchild before parent so multi-pass cascade resolution runs.
+         const existing = [
+           {id: 'old', type: MODEL_TYPE},
+           {
+             id: 'old.entities.a.nested',
+             type: ENTITY_TYPE,
+             parentEntry: entryName('old.entities.a'),
+           },
+           {
+             id: 'old.entities.a',
+             type: ENTITY_TYPE,
+             parentEntry: entryName('old'),
+           },
+           {
+             id: 'old.metrics.m',
+             type: METRIC_TYPE,
+             parentEntry: entryName('old'),
+           },
+           {id: 'old.files.orphan', type: FILE_TYPE},
+         ];
+         const {del, delLink, create} = stubClient({
+           existing,
+           cascadeOnDelete: true,
+           links: (entry: string) =>
+               entry.endsWith('old.entities.a') ? ok([link]) : ok([]),
+         });
+
+         const opts = {...OPTS, forceRemove: true};
+         const dryRun = await deployKnowledgeCatalog(
+             models(DOCS), CTX, {...opts, validateOnly: true});
+         const result = await deployKnowledgeCatalog(models(DOCS), CTX, opts);
+
+         expect(dryRun.toRemove).toEqual({entries: 5, links: 1});
+         expect(result.success).toBe(true);
+         expect(result.deleted).toBe(5);
+         expect(result.unlinked).toBe(1);
+         expect(del.mock.calls.map(c => c[3])).toEqual([
+           'old', 'old.files.orphan',
+         ]);
+         expect(delLink.mock.calls.map(c => c[3])).toEqual(['old-a-to-b']);
+         expect(create).toHaveBeenCalledTimes(3);
+       });
+
+  test('--force-remove skips parented children across nested omitted anchors ' +
+           'and skips an anchor parented to another deleted anchor',
+       async () => {
+         const {del} = stubClient({
+           existing: [
+             {id: 'old1', type: MODEL_TYPE},
+             {
+               id: 'old1.entities.a',
+               type: ENTITY_TYPE,
+               parentEntry: entryName('old1'),
+             },
+             {
+               id: 'old1.sub',
+               type: MODEL_TYPE,
+               parentEntry: entryName('old1'),
+             },
+             {
+               id: 'old1.sub.entities.b',
+               type: ENTITY_TYPE,
+               parentEntry: entryName('old1.sub'),
+             },
+           ],
+           cascadeOnDelete: true,
+         });
+
+         const result = await deployKnowledgeCatalog(
+             models(DOCS), CTX, {...OPTS, forceRemove: true});
+
+         expect(result.success).toBe(true);
+         expect(result.deleted).toBe(4);
+         expect(del.mock.calls.map(c => c[3])).toEqual(['old1']);
+       });
+
+  test('--force-remove deletes leftover subtrees root-first and skips their ' +
+           'cascaded descendants',
+       async () => {
+         const {del} = stubClient({
+           existing: [
+             {id: 'old', type: MODEL_TYPE},
+             // Listed child-before-parent to verify root-first selection.
+             {
+               id: 'old.files.child',
+               type: FILE_TYPE,
+               parentEntry: entryName('old.files.root'),
+             },
+             {id: 'old.files.root', type: FILE_TYPE},
+           ],
+           cascadeOnDelete: true,
+         });
+
+         const result = await deployKnowledgeCatalog(
+             models(DOCS), CTX, {...OPTS, forceRemove: true});
+
+         expect(result.success).toBe(true);
+         expect(result.deleted).toBe(3);
+         expect(del.mock.calls.map(c => c[3])).toEqual([
+           'old', 'old.files.root',
+         ]);
+       });
+
+  const parentedOldModel = () => {
+    const existing = [
+      {id: 'old', type: MODEL_TYPE},
+      {id: 'old.entities.a', type: ENTITY_TYPE, parentEntry: entryName('old')},
+      {id: 'old.metrics.m', type: METRIC_TYPE, parentEntry: entryName('old')},
+    ];
+    const entries = existing.map(
+        e => ({
+          name: entryName(e.id),
+          entryType: e.type,
+          ...(e.parentEntry ? {parentEntry: e.parentEntry} : {}),
+        }));
+    return {existing, entries};
+  };
+
+  test('--force-remove polls until delayed async cascade finishes before ' +
+           'writing the new model',
+       async () => {
+         const {existing, entries} = parentedOldModel();
+         // Call 1: preflight listing (all 3 active).
+         // Call 2: poll 0 (anchor gone, children still cascading).
+         // Call 3: poll 1 (cascade finished, empty).
+         const {del, list} = stubClient({
+           existing,
+           listEntries: (call) => call === 1 ?
+               entries :
+               call === 2 ? entries.slice(1) : [],
+         });
+
+         const result = await deployKnowledgeCatalog(models(DOCS), CTX, {
+           ...OPTS,
+           forceRemove: true,
+           propagationTries: 3,
+           propagationRetryMs: 0,
+         });
+
+         expect(result.success).toBe(true);
+         expect(result.deleted).toBe(3);
+         expect(del.mock.calls.map(c => c[3])).toEqual(['old']);
+         expect(list).toHaveBeenCalledTimes(3);
+       });
+
+  test('--force-remove falls back to explicit deleteEntry for cascaded ' +
+           'children that survive polling',
+       async () => {
+         const {existing, entries} = parentedOldModel();
+         // `old.entities.a` disappears during polling; `old.metrics.m` sticks.
+         const {del} = stubClient({
+           existing,
+           listEntries: (call) => call === 1 ? entries : [entries[2]],
+         });
+
+         const survived = await deployKnowledgeCatalog(models(DOCS), CTX, {
+           ...OPTS,
+           forceRemove: true,
+           propagationTries: 2,
+           propagationRetryMs: 0,
+         });
+
+         expect(survived.success).toBe(true);
+         expect(survived.deleted).toBe(3);
+         expect(del.mock.calls.map(c => c[3])).toEqual([
+           'old', 'old.metrics.m',
+         ]);
+       });
+
+  test('--force-remove falls back to explicit deleteEntry for all cascaded ' +
+           'children when polling fails',
+       async () => {
+         const {existing, entries} = parentedOldModel();
+         const {del: delOnErr, list: listOnErr} = stubClient({
+           existing,
+           listEntries: (call) => {
+             if (call > 1) throw new Error('listing unavailable');
+             return entries;
+           },
+         });
+
+         const onErr = await deployKnowledgeCatalog(models(DOCS), CTX, {
+           ...OPTS,
+           forceRemove: true,
+           propagationTries: 3,
+           propagationRetryMs: 0,
+         });
+
+         expect(onErr.success).toBe(true);
+         expect(onErr.deleted).toBe(3);
+         expect(listOnErr).toHaveBeenCalledTimes(2);
+         expect(delOnErr.mock.calls.map(c => c[3])).toEqual([
+           'old', 'old.entities.a', 'old.metrics.m',
+         ]);
+       });
+
+  test('--force-remove reports partial counts and stops before writes when ' +
+           'survivor cleanup fails',
+       async () => {
+         const {existing, entries} = parentedOldModel();
+         const {del, create} = stubClient({
+           existing,
+           listEntries: (call) => call === 1 ? entries : [entries[2]],
+           del: (id) =>
+               id === 'old.metrics.m' ? err(500, 'survivor boom') : ok({}),
+         });
+
+         const res = await deployKnowledgeCatalog(models(DOCS), CTX, {
+           ...OPTS,
+           forceRemove: true,
+           propagationTries: 2,
+           propagationRetryMs: 0,
+         });
+
+         expect(res.success).toBe(false);
+         // Anchor deleted (1) + old.entities.a confirmed cascaded (1).
+         expect(res.deleted).toBe(2);
+         expect(res.details).toBe(
+             "Deleting entry 'old.metrics.m' from removed model 'old' " +
+             'failed: survivor boom');
+         expect(del.mock.calls.map(c => c[3])).toEqual(['old', 'old.metrics.m']);
+         expect(create).not.toHaveBeenCalled();
+       });
+
+  test.each([
+    [
+      'project number resolved via CRM',
+      'dest',
+      entryName('old', '123456789'),
+      destProject,
+      ['old'],
+    ],
+    [
+      'matching numeric project on both anchor and parentEntry when CRM denies',
+      '123456789',
+      entryName('old', '123456789'),
+      () => err(403, 'denied'),
+      ['old'],
+    ],
+    [
+      'unresolvable numeric parentEntry when anchor uses project ID and ' +
+          'CRM denies (not skipped)',
+      'dest',
+      entryName('old', '123456789'),
+      () => err(403, 'denied'),
+      ['old', 'old.entities.a'],
+    ],
+    [
+      'different project ID (not skipped)',
+      'dest',
+      entryName('old', 'other-proj'),
+      destProject,
+      ['old', 'old.entities.a'],
+    ],
+    [
+      'different project number (not skipped)',
+      'dest',
+      entryName('old', '999999999'),
+      destProject,
+      ['old', 'old.entities.a'],
+    ],
+    [
+      'different entry group (not skipped)',
+      'dest',
+      'projects/dest/locations/us/entryGroups/other-eg/entries/old',
+      destProject,
+      ['old', 'old.entities.a'],
+    ],
+    [
+      'non-deleted parent entry (not skipped)',
+      'dest',
+      entryName('sales'),
+      destProject,
+      ['old', 'old.entities.a'],
+    ],
+  ])('--force-remove parentEntry cascade matching handles %s',
+     async (_name, existingProject, parentEntry, project, expectedDeletes) => {
+       const {del} = stubClient({
+         existing: [
+           {id: 'old', type: MODEL_TYPE},
+           {id: 'old.entities.a', type: ENTITY_TYPE, parentEntry},
+         ],
+         existingProject,
+         project,
+         cascadeOnDelete: true,
+       });
+
+       const result = await deployKnowledgeCatalog(
+           models(DOCS), CTX, {...OPTS, forceRemove: true});
+
+       expect(result.success).toBe(true);
+       expect(result.deleted).toBe(2);
+       expect(del.mock.calls.map(c => c[3])).toEqual(expectedDeletes);
+     });
+
+  test('--force-remove stops before deleting leftovers or counting unverified ' +
+           'cascaded children when link delete fails after anchor delete',
+       async () => {
+         const link =
+             linkEntry('old-a-to-b', ['old.entities.a', 'old.entities.b']);
+         const {del} = stubClient({
+           existing: [
+             {id: 'old', type: MODEL_TYPE},
+             {
+               id: 'old.entities.a',
+               type: ENTITY_TYPE,
+               parentEntry: entryName('old'),
+             },
+             {id: 'old.files.orphan', type: FILE_TYPE},
+           ],
+           links: () => ok([link]),
+           delLink: () => err(500, 'link boom'),
+           cascadeOnDelete: true,
+         });
+
+         const result = await deployKnowledgeCatalog(
+             models(DOCS), CTX, {...OPTS, forceRemove: true});
+
+         expect(result.success).toBe(false);
+         expect(result.deleted).toBe(1);
+         expect(del.mock.calls.map(c => c[3])).toEqual(['old']);
+         expect(result.details)
+             .toBe(
+                 'Deleting entry link \'old-a-to-b\' from removed model ' +
+                 '\'old\' failed: link boom');
        });
 
   test(
@@ -4564,6 +4937,102 @@ metrics:
       }]);
       expect([checkCatalogAspects(cleanGoogle, OPTS).error, checkCatalogAspects(cleanVanilla, OPTS).error])
           .toEqual([undefined, undefined]);
+    });
+  });
+
+  const ordersWithMetrics = () => doc(`entities:\n  - name: orders\n    source: ${TBL('orders')}\n    primary_key: [order_id]\n    fields: [{name: order_id, expression: {sql: o_id}}]\n    metrics: [{name: rev, expression: {sql: "SUM(order_id)"}}, {name: cnt, expression: {sql: "COUNT(order_id)"}}]\n  ${CUST}\n`);
+
+  test('0.3.0 --force-remove skips Dataplex-cascaded entities, entity metrics, and relationships', async () => {
+    await withOssie03('1', async () => {
+      const foreign = models([{
+        name: 'old_retail.yaml',
+        text: `version: "0.3.0.dev0/google"\nname: old_retail\nentities:\n  - name: orders\n    source: ${TBL('orders')}\n    primary_key: [order_id]\n    fields: [{name: order_id, expression: {sql: o_id}}, {name: parent_id, expression: {sql: o_parent_id}}]\n    metrics: [{name: rev, expression: {sql: "SUM(order_id)"}}, {name: cnt, expression: {sql: "COUNT(order_id)"}}]\nrelationships:\n  - {name: parent_order, from: orders, to: orders, from_columns: [parent_id], to_columns: [order_id]}\n`,
+      }]);
+      const foreignRes = generateCatalogResources(foreign[0].model, OPTS);
+      const replacement = doc(`entities:\n  ${CUST}\n`);
+      const {del: forceDel, delLink} = stubClient({
+        existing: foreignRes.entries.map(e => ({
+          id: entryIdOf(e.name),
+          type: e.entryType,
+          ...(e.parentEntry ? {parentEntry: e.parentEntry} : {}),
+        })),
+        links: name => ok(name.endsWith('/orders') ? foreignRes.entryLinks : []),
+        cascadeOnDelete: true,
+      });
+
+      const replaced = await deployKnowledgeCatalog(
+          replacement, CTX, {...OPTS, forceRemove: true});
+      expect(replaced).toMatchObject({
+        success: true,
+        deleted: foreignRes.entries.length,
+        unlinked: foreignRes.entryLinks.length,
+        created: 2,
+      });
+      // Only the foreign anchor is explicitly deleted; entities, 2-hop entity
+      // metrics, and relationship entries cascade.
+      expect(forceDel.mock.calls.map(c => c[3])).toEqual(['old_retail']);
+      expect(delLink).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  test('0.3.0 orphaned entity drop skips Dataplex-cascaded entity metrics', async () => {
+    await withOssie03('1', async () => {
+      const replacement = doc(`entities:\n  ${CUST}\n`);
+      const initial = generateCatalogResources(ordersWithMetrics()[0].model, OPTS);
+      const byId = new Map(initial.entries.map(e => [entryIdOf(e.name), e]));
+      const {del: orphanDel} = stubClient({
+        // Reverse order puts entity-scoped metrics before their parent entity.
+        existing: [...initial.entries].reverse().map(e => ({
+          id: entryIdOf(e.name),
+          type: e.entryType,
+          ...(e.parentEntry ? {parentEntry: e.parentEntry} : {}),
+        })),
+        lookup: id => byId.has(id) ? ok(byId.get(id)) : err(404, 'not found'),
+        cascadeOnDelete: true,
+      });
+
+      const pruned = await deployKnowledgeCatalog(replacement, CTX, OPTS);
+      expect(pruned).toMatchObject({success: true, deleted: 3});
+      expect(orphanDel.mock.calls.map(c => c[3])).toEqual([
+        'retail/entities/orders',
+      ]);
+    });
+  });
+
+  test('0.3.0 orphaned entity drop polls delayed cascade, falls back for survivors, and stops before marking finished on failure', async () => {
+    await withOssie03('1', async () => {
+      const replacement = doc(`entities:\n  ${CUST}\n`);
+      const initial = generateCatalogResources(ordersWithMetrics()[0].model, OPTS);
+      const byId = new Map(initial.entries.map(e => [entryIdOf(e.name), e]));
+      const revEntry = initial.entries.find(e => e.name.endsWith('/metrics/rev'))!;
+      const cntEntry = initial.entries.find(e => e.name.endsWith('/metrics/cnt'))!;
+      const {del, update, list} = stubClient({
+        listEntries: (call) =>
+            call === 1 ? initial.entries :
+            call === 2 ? [revEntry, cntEntry] : [revEntry],
+        lookup: id => byId.has(id) ? ok(byId.get(id)) : err(404, 'not found'),
+        del: id => id.endsWith('/metrics/rev') ? err(500, 'cleanup boom') : ok({}),
+      });
+
+      const res = await deployKnowledgeCatalog(replacement, CTX, {
+        ...OPTS,
+        propagationTries: 2,
+        propagationRetryMs: 0,
+      });
+      expect(res.success).toBe(false);
+      // Parent entity deleted + cnt confirmed cascaded on poll 2; rev failed.
+      expect(res.deleted).toBe(2);
+      expect(list).toHaveBeenCalledTimes(3);
+      expect(res.details).toBe(
+          "Deleting orphaned entry 'retail/entities/orders/metrics/rev' from " +
+          "model 'retail' failed: cleanup boom");
+      expect(del.mock.calls.map(c => c[3])).toEqual([
+        'retail/entities/orders',
+        'retail/entities/orders/metrics/rev',
+      ]);
+      const finishedUpdates = update.mock.calls.filter(
+          ([e]) => e.entrySource?.labels?.['kcmd-push-state'] === 'finished');
+      expect(finishedUpdates).toHaveLength(0);
     });
   });
 });
