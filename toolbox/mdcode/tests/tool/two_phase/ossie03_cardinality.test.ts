@@ -107,8 +107,7 @@ describe('0.3.0 cardinality CLI and runtime wiring', () => {
     })}});
     const spUkRes = await runPush({}, {validateOnly: true});
     mock.restore();
-    expect(spUkRes.code).toBe(1);
-    expect(spUkRes.errors).toEqual([expect.stringContaining('Knowledge Catalog cannot store')]);
+    expect([spUkRes.code, spUkRes.errors]).toEqual([0, []]);
 
     // --no-deployment still refuses uncovered OneToMany when a graph deployment is declared.
     writeScope(dir, {noModel: true, files: {'retail.yaml': modelYaml({
@@ -120,26 +119,24 @@ describe('0.3.0 cardinality CLI and runtime wiring', () => {
     expect(noDep.code).toBe(1);
     expect(noDep.errors.join('\n')).toContain("from_columns [\"alt_id\"] cover no primary or unique key of 'customers'");
 
-    // OneToOne with non-key from_columns passes BigQuery graph checks, warns once, and stops at KC cardinality refusal.
+    // OneToOne with non-key from_columns passes BigQuery graph checks and warns once.
     writeScope(dir, {noModel: true, files: {'retail.yaml': modelYaml({
       deployments: `  - {name: bq, target: ${BQ_GRAPH}}\n`,
       relationships: `  - {name: o2c, from: orders, to: customers, from_columns: [note], to_columns: [id], cardinality: OneToOne}\n`,
     })}});
     const otoRes = await runPush({}, {validateOnly: true});
     mock.restore();
-    expect(otoRes.code).toBe(1);
-    expect(otoRes.errors).toEqual([expect.stringContaining('Knowledge Catalog cannot store')]);
+    expect([otoRes.code, otoRes.errors]).toEqual([0, []]);
     expect(otoRes.warnings.filter(w => w.includes("cover no primary or unique key of 'orders'"))).toHaveLength(1);
 
-    // Catalog-only and AlloyDB-only pushes warn once when keyed, stay silent when keyless, and stop at KC cardinality refusal.
+    // Catalog-only and AlloyDB-only pushes warn once when keyed, stay silent when keyless, and succeed.
     for (const [deployments, table] of [[undefined, undefined], [`  - {name: alloy, target: ${ALLOY_DB}}\n`, alloyTable]] as const) {
       writeScope(dir, {noModel: true, files: {'retail.yaml': modelYaml({
         deployments, table, relationships: `  - {name: c2o, from: customers, to: orders, from_columns: [alt_id], to_columns: [customer_id], cardinality: OneToMany}\n`,
       })}});
       const kRes = await runPush({}, {validateOnly: true});
       mock.restore();
-      expect(kRes.code).toBe(1);
-      expect(kRes.errors).toEqual([expect.stringContaining('Knowledge Catalog cannot store')]);
+      expect([kRes.code, kRes.errors]).toEqual([0, []]);
       expect(kRes.warnings.filter(w => w.includes("cover no primary or unique key of 'customers'"))).toHaveLength(1);
 
       writeScope(dir, {noModel: true, files: {'retail.yaml': modelYaml({
@@ -148,8 +145,7 @@ describe('0.3.0 cardinality CLI and runtime wiring', () => {
       })}});
       const klRes = await runPush({}, {validateOnly: true});
       mock.restore();
-      expect(klRes.code).toBe(1);
-      expect(klRes.errors).toEqual([expect.stringContaining('Knowledge Catalog cannot store')]);
+      expect([klRes.code, klRes.errors]).toEqual([0, []]);
       expect(klRes.warnings.filter(w => w.includes('cover no primary'))).toEqual([]);
     }
   });
@@ -164,16 +160,14 @@ describe('0.3.0 cardinality CLI and runtime wiring', () => {
 
     const profRes = await runProfiles({});
     mock.restore();
-    expect(profRes.code).toBe(1);
-    expect(profRes.errs.join('\n')).toContain('Knowledge Catalog cannot store');
+    expect([profRes.code, profRes.errs]).toEqual([0, []]);
     expect(profRes.warns.filter(w => w.includes('from_columns ["alt_id"]'))).toHaveLength(1);
     expect(profRes.warns.filter(w => w.includes('from_columns ["email"]'))).toHaveLength(1);
 
     // Narrowed `kcmd profiles --profile prod` emits prod's overridden warning once and omits stale model-file warning.
     const profOnly = await runProfiles({profile: 'prod'});
     mock.restore();
-    expect(profOnly.code).toBe(1);
-    expect(profOnly.errs.join('\n')).toContain('Knowledge Catalog cannot store');
+    expect([profOnly.code, profOnly.errs]).toEqual([0, []]);
     expect(profOnly.warns.filter(w => w.includes('from_columns ["email"]'))).toHaveLength(1);
     expect(profOnly.warns.filter(w => w.includes('from_columns ["alt_id"]'))).toEqual([]);
 
@@ -188,22 +182,19 @@ describe('0.3.0 cardinality CLI and runtime wiring', () => {
       flavor: 'google', strict: true, fileName: 'retail.yaml',
       profileFiles: [{fileName: 'retail.profile.prod.yaml', content: offProf}],
     });
-    expect(imp.ok).toBe(false);
-    expect(imp.errors.join('\n')).toContain('Knowledge Catalog cannot store');
+    expect([imp.ok, imp.errors]).toEqual([true, []]);
     expect(imp.warnings.filter(w => w.includes('from_columns ["alt_id"]'))).toHaveLength(1);
     expect(imp.warnings.filter(w => w.includes('from_columns ["email"]'))).toHaveLength(1);
 
-    // Inherited off-graph join: `kcmd profiles --profile prod` reports it once even when prod has a push error of its own; full `kcmd profiles` prints it once under default.
+    // Inherited off-graph join: `kcmd profiles --profile prod` reports it once; full `kcmd profiles` prints it once under default.
     writeScope(dir, {noModel: true, files: {'retail.yaml': offModel, 'retail.profile.prod.yaml': prodYaml({table: alloyTable})}});
     const inhOnly = await runProfiles({profile: 'prod'});
     mock.restore();
-    expect(inhOnly.code).toBe(1);
-    expect(inhOnly.errs.join('\n')).toContain('Knowledge Catalog cannot store');
+    expect([inhOnly.code, inhOnly.errs]).toEqual([0, []]);
     expect(inhOnly.warns.filter(w => w.includes('from_columns ["alt_id"]'))).toHaveLength(1);
     const inhFull = await runProfiles({});
     mock.restore();
-    expect(inhFull.code).toBe(1);
-    expect(inhFull.errs.join('\n')).toContain('Knowledge Catalog cannot store');
+    expect([inhFull.code, inhFull.errs]).toEqual([0, []]);
     expect(inhFull.warns.filter(w => w.includes('from_columns ["alt_id"]'))).toHaveLength(1);
     expect(inhFull.warns.some(w => w.startsWith("  profile 'default': warning:") && w.includes('from_columns ["alt_id"]'))).toBe(true);
 

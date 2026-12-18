@@ -111,4 +111,72 @@ describe('anchor / parent grouping', () => {
           .toEqual([['a_metric', 'z_metric'], ['item_cnt']]);
     });
   });
+
+  test('0.3.0 reader orders extendedMetadata keys, ignores invalid/wrong-kind values, and ignores stored metadata on 0.2.0dev models', () => {
+    withOssie03('1', () => {
+      const TBL = (t: string) => `bigquery.googleapis.com/projects/p/datasets/d/tables/${t}`;
+      const model = loadModels(`version: "0.3.0.dev0/google"
+name: retail
+entities:
+  - name: orders
+    source: ${TBL('orders')}
+    primary_key: [id]
+    fields:
+      - {name: id, expression: {sql: o_id}}
+      - {name: amount, display_name: Amount, extended_metadata: {default_aggregation: sum, default_time_granularity: day, group_labels: [Rev], hidden: false}, expression: {sql: o_amt}}
+    metrics:
+      - {name: rev, display_name: Rev, extended_metadata: {desired_direction: higher_is_better, group_labels: [KPI], hidden: true}, expression: {sql: "SUM(amount)"}}
+relationships:
+  - {name: self_rel, from: orders, to: orders, from_columns: [id], to_columns: [id], cardinality: OneToOne}
+`).models[0];
+      const {entries} = generateCatalogResources(model, OPTS);
+      const ordersEntry = entries.find(e => e.name.endsWith('/entities/orders'))!;
+      ordersEntry.aspects!['dataplex-types.global.semantic-extended-metadata@Schema.amount'].data = {
+        displayName: 'Amount',
+        extendedMetadata: {
+          hidden: false,
+          group_labels: ['Rev'],
+          desired_direction: 'higher_is_better',
+          unknown_key: 1,
+          default_time_granularity: 'day',
+          default_aggregation: 'sum',
+        },
+      };
+      const metricEntry = entries.find(e => e.name.endsWith('/orders/metrics/rev'))!;
+      metricEntry.aspects!['dataplex-types.global.semantic-extended-metadata'].data = {
+        displayName: 'Rev',
+        extendedMetadata: {
+          hidden: true,
+          group_labels: ['KPI'],
+          default_aggregation: 'sum',
+          desired_direction: 'higher_is_better',
+        },
+      };
+      const relEntry = entries.find(e => e.name.endsWith('/relationships/self_rel'))!;
+      relEntry.aspects!['dataplex-types.global.semantic-relationship'].data!.cardinality = 'UNKNOWN';
+
+      const [rebuilt] = modelsFromCatalogResources(entries).models;
+      const amt = rebuilt.entities[0].fields[1];
+      expect(Object.keys(amt.extendedMetadata!)).toEqual([
+        'defaultAggregation', 'defaultTimeGranularity', 'groupLabels', 'hidden',
+      ]);
+      expect(amt.extendedMetadata).toEqual({
+        defaultAggregation: 'sum', defaultTimeGranularity: 'day', groupLabels: ['Rev'], hidden: false,
+      });
+      const rev = rebuilt.entities[0].metrics![0];
+      expect(Object.keys(rev.extendedMetadata!)).toEqual(['desiredDirection', 'groupLabels', 'hidden']);
+      expect(rebuilt.relationships[0].cardinality).toBeUndefined();
+
+      // 0.2.0dev anchor ignores stored cardinality and semantic-extended-metadata.
+      const v02Entries = structuredClone(entries);
+      v02Entries.find(e => e.name.endsWith('/entries/retail'))!
+          .aspects!['dataplex-types.global.semantic-model'].data!.specVersion = '0.2.0.dev0/google';
+      v02Entries.find(e => e.name.endsWith('/relationships/self_rel'))!
+          .aspects!['dataplex-types.global.semantic-relationship'].data!.cardinality = 'ONE_TO_MANY';
+      const [rebuilt02] = modelsFromCatalogResources(v02Entries).models;
+      expect(rebuilt02.relationships[0].cardinality).toBeUndefined();
+      expect(rebuilt02.entities[0].fields[1].displayName).toBeUndefined();
+      expect(rebuilt02.entities[0].fields[1].extendedMetadata).toBeUndefined();
+    });
+  });
 });

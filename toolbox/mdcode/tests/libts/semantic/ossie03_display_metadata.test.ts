@@ -252,7 +252,7 @@ describe('CLI smoke checks for 0.3.0 display_name and extended_metadata', () => 
     mock.restore();
   });
 
-  test('push --validate-only and kcmd profiles refuse unstorable metadata until b/595792432 and report invalid profile or field metadata', async () => {
+  test('push --validate-only and kcmd profiles accept display_name and extended_metadata and report invalid profile or field metadata', async () => {
     cwd = process.cwd();
     dir = fs.mkdtempSync(path.join(os.tmpdir(), 'kcmd-ossie03-meta-'));
     process.chdir(dir);
@@ -277,11 +277,8 @@ describe('CLI smoke checks for 0.3.0 display_name and extended_metadata', () => 
         {name: 'o_id', expression: {sql: 'o_id'}}, {name: 'amount', expression: {sql: 'o_amount'}},
       ]}],
     }));
-    expect([await push({validateOnly: true}), await profiles()]).toEqual([1, 1]);
-    expect(errs()).toContain("Knowledge Catalog cannot store these parts of model 'sales' yet");
-    expect(errs()).toContain("field 'orders.amount' sets 'display_name' and 'extended_metadata'");
-    expect(errs()).toContain("metric 'orders.entity_sales' sets 'display_name' and 'extended_metadata'");
-    expect(errs()).toContain("metric 'total_sales' sets 'display_name' and 'extended_metadata'");
+    expect([await push({validateOnly: true}), await profiles()]).toEqual([0, 0]);
+    expect(errs()).toBe('');
 
     fs.writeFileSync(path.join(eg, 'sales.profile.prod.yaml'), yaml.stringify({
       name: 'prod',

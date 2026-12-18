@@ -14,6 +14,8 @@ import {CatalogClient, Entry} from '../../src/libts/gcp/dataplex';
 import * as kc from '../../src/libts/semantic/deploy_knowledge_catalog';
 import {OverviewSidecar} from '../../src/libts/layouts/semantic-model';
 import {SemanticModel} from '../../src/libts/semantic/ir';
+import {modelsFromCatalogResources} from '../../src/libts/semantic/kc_converter';
+import {generateCatalogResources} from '../../src/libts/semantic/knowledge_catalog';
 import * as osi from '../../src/libts/semantic/osi_converter';
 import * as pullKc from '../../src/libts/semantic/pull_kc';
 import {catalogForm} from '../../src/libts/semantic/pull_update';
@@ -892,5 +894,56 @@ entities:
     expect(fs.readFileSync(sidecarPath, 'utf8')).toBe('Local edit.\n');
     expect(fs.readFileSync(conflictPath, 'utf8')).toBe('Lifetime value v3.\n');
     expect(record().files[sidecarRel].conflict).toBe(true);
+  }));
+
+  test('0.3.0 push then pull is a no-op when catalog returns extended_metadata keys in another order', () => withOssie03('1', async () => {
+    const yamlText = `version: "0.3.0.dev0/google"
+name: commerce
+entities:
+  - name: Customer
+    source: ${CUSTOMER_TABLE}
+    primary_key: [key]
+    fields:
+      - name: key
+        display_name: Customer Key
+        extended_metadata:
+          hidden: false
+          group_labels: [Keys, Core]
+          default_aggregation: none
+        expression: {sql: c_key, nonportable_dialects: [{dialect: BIGQUERY, expression: c_key}]}
+    metrics:
+      - name: ltv
+        display_name: Lifetime Value
+        extended_metadata:
+          hidden: true
+          group_labels: [Revenue]
+          desired_direction: higher_is_better
+        expression: {sql: "COUNT(key)", nonportable_dialects: [{dialect: BIGQUERY, expression: "COUNT(c_key)"}]}
+`;
+    const model = pulledForm(yamlText, '');
+    // Write the author's file with non-alphabetical extended_metadata key order.
+    fs.writeFileSync(path.join(dir, 'catalog.yaml'), 'scope: semantic-model.test-project.us.commerce_eg\n');
+    fs.mkdirSync(groupDir(), {recursive: true});
+    fs.writeFileSync(modelFile(), yamlText);
+    preflightLists([]); listsAfterPush(listing('t1'));
+    expect(await push({})).toBe(0);
+
+    // Reverse every extendedMetadata map's key order as KC might return it, then
+    // rebuild the catalog model through the real reader.
+    const {entries} = generateCatalogResources(model, SCOPE);
+    for (const entry of entries) {
+      for (const [key, aspect] of Object.entries(entry.aspects ?? {})) {
+        if (!key.includes('semantic-extended-metadata') || !aspect.data?.extendedMetadata) continue;
+        const rev = Object.entries(aspect.data.extendedMetadata).reverse();
+        aspect.data.extendedMetadata = Object.fromEntries(rev);
+      }
+    }
+    const [reorderedModel] = modelsFromCatalogResources(entries).models;
+    baseMocks();
+    catalogHolds(reorderedModel, listing('t1'));
+    const logSpy = spyOn(console, 'log').mockImplementation(() => {});
+    expect(await pull()).toBe(0);
+    expect(errors(logSpy)).toContain('0 new and 0 updated');
+    expect(fs.readFileSync(modelFile(), 'utf8')).toBe(yamlText);
   }));
 });

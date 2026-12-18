@@ -4796,7 +4796,7 @@ describe('deployKnowledgeCatalog: the size of an aspect', () => {
   });
 });
 
-describe('deployKnowledgeCatalog: 0.3.0 entity metrics, reconciliation and unstorable refusal', () => {
+describe('deployKnowledgeCatalog: 0.3.0 entity metrics, reconciliation, cardinality and extended metadata', () => {
   const TBL = (t: string) => `bigquery.googleapis.com/projects/p/datasets/d/tables/${t}`;
   const doc = (body: string) => models([{name: 'retail.yaml', text: `version: "0.3.0.dev0/google"\nname: retail\n${body}`}]);
   const CUST = `- {name: customers, source: ${TBL('customers')}, primary_key: [customer_id], fields: [{name: customer_id, expression: {sql: c_id}}]}`;
@@ -4891,10 +4891,9 @@ describe('deployKnowledgeCatalog: 0.3.0 entity metrics, reconciliation and unsto
     });
   });
 
-  test('checkCatalogAspects refuses 0.3.0 cardinality, display_name and extended_metadata before aspect sizes and passes DBT + vanilla GOOGLE blocks', async () => {
+  test('checkCatalogAspects and deployKnowledgeCatalog accept 0.3.0 cardinality, display_name and extended_metadata and delete removed extended metadata on update', async () => {
     await withOssie03('1', async () => {
-      const unstorable = doc(`ai_context: {instructions: ${JSON.stringify('x'.repeat(LIMIT))}}
-entities:
+      const fullDoc = doc(`entities:
   - name: orders
     source: ${TBL('orders')}
     primary_key: [id]
@@ -4914,29 +4913,80 @@ relationships:
 metrics:
   - {name: m_b, expression: {sql: "SUM(orders.amt)"}, display_name: M B, extended_metadata: {hidden: true}}
 `);
-      const checked = checkCatalogAspects(unstorable, OPTS);
-      expect(checked.error).toBe(
-          "Knowledge Catalog cannot store these parts of model 'retail' yet; change them to push: " +
-          "relationship 'r_otm' declares 'cardinality: OneToMany' (write it from 'orders' to 'customer' with no 'cardinality', swapping from_columns and to_columns wherever they are bound); " +
-          "relationship 'r_mto' declares 'cardinality: ManyToOne' (remove 'cardinality'); " +
-          "relationship 'r_oto' declares 'cardinality: OneToOne' (remove 'cardinality'); " +
-          "field 'orders.id' sets 'display_name' (remove it); field 'orders.amt' sets 'extended_metadata' (remove it); " +
-          "field 'orders.both' sets 'display_name' and 'extended_metadata' (remove them); " +
-          "metric 'orders.em_d' sets 'display_name' (remove it); metric 'orders.em_m' sets 'extended_metadata' (remove it); " +
-          "metric 'orders.em_b' sets 'display_name' and 'extended_metadata' (remove them); " +
-          "metric 'm_b' sets 'display_name' and 'extended_metadata' (remove them).");
+      expect(checkCatalogAspects(fullDoc, OPTS).error).toBeUndefined();
 
-      const {list, create} = stubClient();
-      expect(await deployKnowledgeCatalog(unstorable, CTX, OPTS)).toMatchObject({success: false, details: checked.error});
-      expect([list.mock.calls.length, create.mock.calls.length]).toEqual([0, 0]);
+      // Oversized aspect still fails checkCatalogAspects.
+      const oversized = doc(`ai_context: {instructions: ${JSON.stringify('x'.repeat(LIMIT))}}\nentities:\n  ${CUST}\n`);
+      expect(checkCatalogAspects(oversized, OPTS).error).toContain('too large to store in Knowledge Catalog');
 
-      const cleanGoogle = doc(`nonportable_extensions: [{vendor_name: DBT, data: {k: 1}}]\nentities:\n  ${CUST}\n`);
-      const cleanVanilla = models([{
-        name: 'v.yaml',
-        text: `version: "0.3.0.dev0"\nname: v\nnonportable_extensions:\n  - {vendor_name: DBT, data: {k: 1}}\n  - {vendor_name: GOOGLE, data: {profiles: [{name: prod, entities: [{name: e, source: ${TBL('e')}, fields: [{name: id, expression: {sql: id, nonportable_dialects: [{dialect: BIGQUERY, expression: id}]}}]}]}]}}\ndatasets:\n  - {name: e, source: ${TBL('e')}, primary_key: [id], fields: [{name: id, expression: {sql: id, nonportable_dialects: [{dialect: BIGQUERY, expression: id}]}}]}\n`,
-      }]);
-      expect([checkCatalogAspects(cleanGoogle, OPTS).error, checkCatalogAspects(cleanVanilla, OPTS).error])
-          .toEqual([undefined, undefined]);
+      // Initial push creates all entries with cardinality and semantic-extended-metadata.
+      const emitted = generateCatalogResources(fullDoc[0].model, OPTS);
+      const {create} = stubClient();
+      expect(await deployKnowledgeCatalog(fullDoc, CTX, OPTS)).toMatchObject({success: true});
+      expect(create.mock.calls.length).toBe(emitted.entries.length);
+
+      // Re-pushing unchanged entries skips all updates (even if KC returns extendedMetadata keys in another order).
+      mock.restore();
+      const storedEntries = structuredClone(emitted.entries);
+      const reorderedMetric = storedEntries.find(e => entryIdOf(e.name) === 'retail/entities/orders/metrics/em_b')!;
+      reorderedMetric.aspects!['dataplex-types.global.semantic-extended-metadata'].data = {
+        extendedMetadata: {hidden: false},
+        displayName: 'Em B',
+      };
+      const byId = new Map(storedEntries.map(e => [entryIdOf(e.name), e]));
+      const existing = storedEntries.map(e => ({
+        id: entryIdOf(e.name),
+        type: e.entryType,
+        ...(entryIdOf(e.name) === 'retail' ? {labels: FINISHED} : {}),
+      }));
+      const lookupStored = (id: string) => {
+        const e = byId.get(id)!;
+        return ok(id === 'retail' ? {...e, entrySource: {...e.entrySource, labels: FINISHED}} : e);
+      };
+      const unchangedStub = stubClient({
+        existing,
+        lookup: lookupStored,
+        links: name => ok(emitted.entryLinks.filter(l => l.entryReferences.some(r => r.name === name))),
+      });
+      expect(await deployKnowledgeCatalog(fullDoc, CTX, OPTS)).toMatchObject({success: true, created: 0, updated: 0});
+      expect([unchangedStub.create.mock.calls.length, unchangedStub.update.mock.calls.length]).toEqual([0, 0]);
+
+      // Removing display_name and extended_metadata triggers updates with semantic-extended-metadata in aspectKeys.
+      mock.restore();
+      const stripped = doc(`entities:
+  - name: orders
+    source: ${TBL('orders')}
+    primary_key: [id]
+    fields:
+      - {name: id, expression: {sql: o_id}}
+      - {name: amt, expression: {sql: o_amt}}
+      - {name: both, expression: {sql: o_both}}
+    metrics:
+      - {name: em_d, expression: {sql: "SUM(amt)"}}
+      - {name: em_m, expression: {sql: "COUNT(id)"}}
+      - {name: em_b, expression: {sql: "COUNT(id)"}}
+  - {name: customer, source: ${TBL('customer')}, primary_key: [id], fields: [{name: id, expression: {sql: c_id}}]}
+relationships:
+  - {name: r_otm, from: customer, to: orders, from_columns: [id], to_columns: [id], cardinality: OneToMany}
+  - {name: r_mto, from: orders, to: customer, from_columns: [id], to_columns: [id], cardinality: ManyToOne}
+  - {name: r_oto, from: orders, to: customer, from_columns: [id], to_columns: [id], cardinality: OneToOne}
+metrics:
+  - {name: m_b, expression: {sql: "SUM(orders.amt)"}}
+`);
+      const stripStub = stubClient({
+        existing,
+        create: () => err(409, 'exists'),
+        lookup: lookupStored,
+        links: name => ok(emitted.entryLinks.filter(l => l.entryReferences.some(r => r.name === name))),
+      });
+      expect(await deployKnowledgeCatalog(stripped, CTX, OPTS)).toMatchObject({success: true, updated: 5});
+      const updatedById = new Map(stripStub.update.mock.calls.map((c: any[]) => [entryIdOf(c[0].name), c[2]]));
+      expect(updatedById.get('retail/entities/orders')).toContain(
+          'dataplex-types.global.semantic-extended-metadata@*');
+      expect(updatedById.get('retail/metrics/m_b')).toContain(
+          'dataplex-types.global.semantic-extended-metadata');
+      expect(updatedById.get('retail/entities/orders/metrics/em_d')).toContain(
+          'dataplex-types.global.semantic-extended-metadata');
     });
   });
 

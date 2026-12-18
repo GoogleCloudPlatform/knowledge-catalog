@@ -535,9 +535,12 @@ describe('0.3.0 first-party flavor conversion (0.3.0.dev0 <-> 0.3.0.dev0/google)
       ],
       relationships: [{name: 'customers_to_orders', from: 'customers', to: 'orders', from_columns: ['id'], to_columns: ['cust_id'], cardinality: 'OneToMany'}],
     });
-    const blocked = await importSemanticModelYaml(withUnstorable, {flavor: 'ossie', strict: true});
-    expect(blocked.ok).toBe(false);
-    expect(blocked.errors.join('\n')).toContain('Knowledge Catalog cannot store');
+    const okStrict = await importSemanticModelYaml(withUnstorable, {flavor: 'ossie', strict: true});
+    expect([okStrict.ok, okStrict.errors]).toEqual([true, []]);
+    const strictOut = yaml.parse(okStrict.files[0].content);
+    expect(strictOut.relationships[0].cardinality).toBe('OneToMany');
+    expect(strictOut.datasets[0].fields[0].display_name).toBe('Customer ID');
+    expect(strictOut.datasets[0].fields[0].extended_metadata).toEqual({hidden: true});
 
     const tpUnstorable = toYaml({
       version: '0.3.0.dev0', name: 'retail',
@@ -552,8 +555,7 @@ describe('0.3.0 first-party flavor conversion (0.3.0.dev0 <-> 0.3.0.dev0/google)
       relationships: [{name: 'customers_to_orders', from: 'customers', to: 'orders', from_columns: ['id'], to_columns: ['cust_id'], cardinality: 'OneToMany'}],
     });
     const tpConv = await importSemanticModelYaml(tpUnstorable, {flavor: 'google', strict: false});
-    expect(tpConv.errors).toEqual([]);
-    expect(tpConv.warnings.join('\n')).toContain('Knowledge Catalog cannot store');
+    expect([tpConv.errors, tpConv.warnings]).toEqual([[], []]);
     const tpOut = yaml.parse(tpConv.files[0].content);
     expect(tpOut.relationships[0].cardinality).toBe('OneToMany');
     expect(tpOut.entities[0].fields[0].display_name).toBe('Customer ID');

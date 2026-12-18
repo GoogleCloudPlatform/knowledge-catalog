@@ -36,7 +36,7 @@ import type {Aspect, Entry} from '../gcp/dataplex';
 import type {OverviewSidecar} from '../layouts/semantic-model';
 
 import {blockDataProblem, keyText} from './block_data';
-import {Action, AiContext, Constraint, CustomExtension, DATA_TYPES, DataType, Entity, Field, FIELD_BINDING_KEYS, isOssie03Version, Metric, ProfileSpec, Relationship, SemanticModel} from './ir';
+import {Action, AiContext, Constraint, CustomExtension, DATA_TYPES, DataType, Entity, Field, FIELD_BINDING_KEYS, FIELD_DEFAULT_AGGREGATIONS, FIELD_DEFAULT_TIME_GRANULARITIES, FieldExtendedMetadata, isOssie03Version, Metric, METRIC_DESIRED_DIRECTIONS, MetricExtendedMetadata, ProfileSpec, Relationship, RelationshipCardinality, SemanticModel} from './ir';
 import {isActionEntry, readAction} from './kc_actions';
 import {isConstraintEntry, readConstraint} from './kc_constraints';
 import {entryIdOf} from './kc_ids';
@@ -436,6 +436,7 @@ function readFieldV2(
     ...objectPropertiesV2(
         entry, `Schema.${fd.name}`, fd.synonyms, fd.description,
         `field '${entity}.${fd.name}'`, read),
+    ...extendedMetadataProperties(entry, `Schema.${fd.name}`, 'field', read),
   });
 }
 
@@ -463,9 +464,16 @@ function readMetricV2(
     ...objectPropertiesV2(
         entry, '', data.synonyms, entry.entrySource?.description,
         where, read),
+    ...extendedMetadataProperties(entry, '', 'metric', read),
   });
 }
 
+
+const KC_TO_CARDINALITY: Record<string, RelationshipCardinality> = {
+  MANY_TO_ONE: 'ManyToOne',
+  ONE_TO_MANY: 'OneToMany',
+  ONE_TO_ONE: 'OneToOne',
+};
 
 // Rebuilds a relationship, and adds each named profile's join columns to
 // `profiles`. A name holds no '/', so the last segment of the entry id, after
@@ -488,6 +496,10 @@ function readRelationshipV2(
         {entity: data.source?.name, columns: stringList(data.source?.fields)},
     destination:
         {entity: data.target?.name, columns: stringList(data.target?.fields)},
+    cardinality: isOssie03Version(read.version) &&
+            typeof data.cardinality === 'string' ?
+        KC_TO_CARDINALITY[data.cardinality] :
+        undefined,
     ...objectPropertiesV2(
         entry, '', data.synonyms, entry.entrySource?.description,
         `relationship '${name}'`, read),
@@ -534,6 +546,56 @@ function objectPropertiesV2(
                     .customExtensions),
         where, read)),
   };
+}
+
+// A 0.3.0 field or metric's displayName and extendedMetadata, read from its
+// semantic-extended-metadata aspect at `path` (`Schema.<field>` for a field,
+// empty for a metric). Reads extendedMetadata keys in name order so the order
+// does not depend on how Knowledge Catalog returns the map.
+function extendedMetadataProperties<K extends 'field'|'metric'>(
+    entry: Entry, path: string, kind: K, read: BlockRead): {
+  displayName?: string;
+  extendedMetadata?: K extends 'field' ? FieldExtendedMetadata :
+                                         MetricExtendedMetadata;
+} {
+  if (!isOssie03Version(read.version)) return {};
+  const data = aspectDataOf(entry.aspects, 'semantic-extended-metadata', path);
+  const displayName =
+      typeof data.displayName === 'string' && data.displayName ?
+      data.displayName :
+      undefined;
+  const raw = data.extendedMetadata;
+  let extendedMetadata: Record<string, unknown>|undefined;
+  if (isRecord(raw)) {
+    const out: Record<string, unknown> = {};
+    for (const key of Object.keys(raw).sort()) {
+      const val = raw[key];
+      if (key === 'group_labels' && Array.isArray(val) &&
+          val.every((s): s is string => typeof s === 'string')) {
+        out.groupLabels = [...val];
+      } else if (key === 'hidden' && typeof val === 'boolean') {
+        out.hidden = val;
+      } else if (
+          kind === 'field' && key === 'default_aggregation' &&
+          (FIELD_DEFAULT_AGGREGATIONS as readonly unknown[]).includes(val)) {
+        out.defaultAggregation = val;
+      } else if (
+          kind === 'field' && key === 'default_time_granularity' &&
+          (FIELD_DEFAULT_TIME_GRANULARITIES as readonly unknown[])
+              .includes(val)) {
+        out.defaultTimeGranularity = val;
+      } else if (
+          kind === 'metric' && key === 'desired_direction' &&
+          (METRIC_DESIRED_DIRECTIONS as readonly unknown[]).includes(val)) {
+        out.desiredDirection = val;
+      }
+    }
+    if (Object.keys(out).length) extendedMetadata = out;
+  }
+  return compact({
+    displayName,
+    extendedMetadata: extendedMetadata as any,
+  });
 }
 
 

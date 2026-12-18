@@ -712,7 +712,7 @@ metrics:
              '12345678901234567000; fix or remove the block in Knowledge Catalog'));
        }));
 
-  test('with the 0.3 flag on, Google and vanilla 0.3.0 models round-trip entity metrics, sidecars, sql + dialects, field-name keys/joins, self-relationships and opposite directions',
+  test('with the 0.3 flag on, Google and vanilla 0.3.0 models round-trip entity metrics, sidecars, sql + dialects, field-name keys/joins, self-relationships, cardinality, display_name and extended_metadata',
        () => withOssie03('1', async () => {
          const both = (s: string, e: string) => `{sql: ${s}, nonportable_dialects: [{dialect: ANSI_SQL, expression: ${e}}]}`;
          const body = (key: 'entities'|'datasets') => `${key}:
@@ -720,8 +720,8 @@ metrics:
     source: ${TABLE('customers')}
     primary_key: [customer_id]
     fields:
-      - {name: customer_id, expression: ${both('c_id', 'c_id')}}
-      - {name: latest_order_id, expression: ${both('c_latest_oid', 'c_latest_oid')}}
+      - {name: customer_id, display_name: Customer ID, expression: ${both('c_id', 'c_id')}}
+      - {name: latest_order_id, extended_metadata: {hidden: false, group_labels: []}, expression: ${both('c_latest_oid', 'c_latest_oid')}}
   - name: orders
     source: ${TABLE('orders')}
     primary_key: [order_id]
@@ -729,15 +729,16 @@ metrics:
       - {name: order_id, expression: ${both('o_id', 'o_id')}}
       - {name: buyer_id, expression: {nonportable_dialects: [{dialect: ANSI_SQL, expression: o_cust_id}]}}
       - {name: parent_id, expression: ${both('o_parent_id', 'o_parent_id')}}
-      - {name: amount, expression: {sql: o_amount, nonportable_dialects: [{dialect: BIGQUERY, expression: o_amt_bq}, {dialect: ANSI_SQL, expression: o_amount}]}}
+      - {name: amount, display_name: Sales Amount, extended_metadata: {default_aggregation: sum, default_time_granularity: month, group_labels: [Revenue, ""], hidden: true}, expression: {sql: o_amount, nonportable_dialects: [{dialect: BIGQUERY, expression: o_amt_bq}, {dialect: ANSI_SQL, expression: o_amount}]}}
     metrics:
-      - {name: total_amount, datatype: Decimal, expression: {sql: "SUM(amount)", nonportable_dialects: [{dialect: BIGQUERY, expression: "SUM(orders.amount)"}]}}
+      - {name: total_amount, datatype: Decimal, display_name: Total Amount, extended_metadata: {desired_direction: higher_is_better, group_labels: [Revenue], hidden: false}, expression: {sql: "SUM(amount)", nonportable_dialects: [{dialect: BIGQUERY, expression: "SUM(orders.amount)"}]}}
 relationships:
-  - {name: customer_latest_order, from: customers, to: orders, from_columns: [latest_order_id], to_columns: [order_id]}
-  - {name: orders_to_customer, from: orders, to: customers, from_columns: [buyer_id], to_columns: [customer_id]}
+  - {name: customer_latest_order, from: customers, to: orders, from_columns: [latest_order_id], to_columns: [order_id], cardinality: OneToOne}
+  - {name: customer_orders, from: customers, to: orders, from_columns: [customer_id], to_columns: [buyer_id], cardinality: OneToMany}
+  - {name: orders_to_customer, from: orders, to: customers, from_columns: [buyer_id], to_columns: [customer_id], cardinality: ManyToOne}
   - {name: parent_order, from: orders, to: orders, from_columns: [parent_id], to_columns: [order_id]}
 metrics:
-  - {name: order_count, expression: {sql: "COUNT(orders.order_id)", nonportable_dialects: [{dialect: BIGQUERY, expression: "COUNT(orders.order_id)"}]}}
+  - {name: order_count, display_name: Order Count, extended_metadata: {desired_direction: neutral, group_labels: []}, expression: {sql: "COUNT(orders.order_id)", nonportable_dialects: [{dialect: BIGQUERY, expression: "COUNT(orders.order_id)"}]}}
 `;
          const prodAmt = `{sql: p_amount, nonportable_dialects: [{dialect: BIGQUERY, expression: p_amt_bq}, {dialect: ANSI_SQL, expression: p_amount}]}`;
          const prodCust = `{name: customers, source: ${TABLE('customers_prod')}, fields: [{name: customer_id, expression: ${both('pc_id', 'pc_id')}}, {name: latest_order_id, expression: ${both('pc_oid', 'pc_oid')}}]}`;
@@ -748,6 +749,25 @@ metrics:
          expect([g.pulled.warnings, g.pulled.overviews]).toEqual([[], gOv]);
          expect(g.pulled.models[0].entities[1].metrics?.map(m => m.name)).toEqual(['total_amount']);
          expect(g.pulled.models[0].profiles?.[0].metricsExclude).toEqual(['orders.total_amount']);
+         expect(g.pulled.models[0].relationships.map(r => [r.name, r.cardinality])).toEqual([
+           ['customer_latest_order', 'OneToOne'],
+           ['customer_orders', 'OneToMany'],
+           ['orders_to_customer', 'ManyToOne'],
+           ['parent_order', undefined],
+         ]);
+         expect(g.pulled.models[0].entities[1].fields[3].displayName).toBe('Sales Amount');
+         expect(g.pulled.models[0].entities[1].fields[3].extendedMetadata).toEqual({
+           defaultAggregation: 'sum', defaultTimeGranularity: 'month',
+           groupLabels: ['Revenue', ''], hidden: true,
+         });
+         expect(g.pulled.models[0].entities[1].metrics![0].displayName).toBe('Total Amount');
+         expect(g.pulled.models[0].entities[1].metrics![0].extendedMetadata).toEqual({
+           desiredDirection: 'higher_is_better', groupLabels: ['Revenue'], hidden: false,
+         });
+         expect(g.pulled.models[0].metrics[0].displayName).toBe('Order Count');
+         expect(g.pulled.models[0].metrics[0].extendedMetadata).toEqual({
+           desiredDirection: 'neutral', groupLabels: [],
+         });
 
          const vOv = new Map([['retail_v/entities/orders/metrics/total_amount', {content: 'Vanilla metric.\n'}]]);
          const V03_VANILLA = `version: "0.3.0.dev0"\nname: retail_v\nnonportable_extensions:\n  - vendor_name: GOOGLE\n    data:\n      profiles:\n        - name: prod\n          entities: [${prodCust}, {name: orders, source: ${TABLE('orders_prod')}, fields: ${prodFields}}]\n          relationships: [{name: orders_to_customer, from_columns: [buyer_id], to_columns: [customer_id]}]\n          metrics_exclude: [orders.total_amount]\n${body('datasets')}`;
@@ -793,6 +813,26 @@ metrics:
            ['semantic-relationship', ...OBJECT],
          ]);
          expect(lookupLinks).not.toHaveBeenCalled();
+
+         // With KCMD_OSSIE_0_3=1, pull also requests semantic-extended-metadata
+         // on entity and metric entries (never model or relationship entries).
+         mock.restore();
+         const entries03 = structuredClone(entries);
+         const anchor03 = entries03.find(e => entryIdOf(e.name) === 'shop')!;
+         Object.values(anchor03.aspects!).find(a => a.aspectType!.endsWith('/semantic-model'))!.data!.specVersion = '0.3.0.dev0/google';
+         const {lookup: lookup03} = stubClient(entries03, entries03);
+         await withOssie03('1', () => pullKnowledgeCatalog(cat, OPTS));
+         const read03 = new Map<string, string[]>(lookup03.mock.calls.map(
+             (c: any[]) => [entryIdOf(c[2]), c[3]?.aspects ?? []]));
+         expect([
+           'shop', 'shop/entities/orders', 'shop/metrics/revenue',
+           'shop/relationships/customer_orders'
+         ].map(id => read03.get(id)?.map(t => t.replace(prefix, '')))).toEqual([
+           ['semantic-model', ...OBJECT],
+           ['semantic-entity', 'schema', 'sql-expressions', ...OBJECT, 'semantic-extended-metadata'],
+           ['semantic-metric', 'sql-expressions', ...OBJECT, 'semantic-extended-metadata'],
+           ['semantic-relationship', ...OBJECT],
+         ]);
        });
 
   test(
