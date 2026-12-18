@@ -31,11 +31,11 @@
 
 import {loneColumn} from './graph_ddl';
 import {allMetrics, Entity, Field, isFieldBound, isOssie03Version, OSSIE_0_3_VERSION, OSSIE_SQL, ProfileSpec, SemanticModel, SqlDialect} from './ir';
-import {article, entityWord} from './loader';
+import {article, dialectLookupKey, entityWord, spannerDatabaseOf, writtenSource} from './loader';
 import {declaredName, lowerAscii, NameLookup, qualifierCaseMiss, QuotedMatch} from './names';
-import {ossieToBigQuery, OssieTranslateOptions} from './ossie_translate';
+import {OssieTarget, ossieToBigQuery, ossieToSpanner, OssieTranslateOptions} from './ossie_translate';
 import {ancestorsOf, declaredFieldNames} from './resolve_inheritance';
-import {fieldsByEntity, isBigQueryProfile, profileFieldsByEntity, sourcesDialect} from './resolve_profiles';
+import {fieldsByEntity, profileFieldsByEntity, profileTranspileTargets, sourcesDialect} from './resolve_profiles';
 import {columnReferences, entryQuotedMatch, sqlWithoutComments} from './sql_expr_utils';
 import {isReservedKeyword, isSimpleIdentifier} from './sql_identifiers';
 import {loadedSqlEngine, loadSqlEngine, mysqlForEngine, PolyglotEngine, SqlToken, sqlExpressionTree} from './sql_parser';
@@ -71,11 +71,18 @@ export type SqlTranspiler = (requests: TranspileRequest[], target: string) =>
     Promise<TranspileResponse[]>;
 
 export interface TranspileOptions {
-  target?: string;             // target dialect; default 'BIGQUERY'
+  // Target dialect; without it, 'BIGQUERY' (and 'SPANNER' in 0.3.0).
+  target?: string;
   transpiler?: SqlTranspiler;  // mechanism; default `polyglotTranspiler`
   // Whether to translate the field bindings of `profile` of `model`. Defaults
   // to every profile.
   translatesProfile?: (profile: ProfileSpec, model: SemanticModel) => boolean;
+  // Target dialects to translate into for `profile` of `model`, overriding
+  // `translatesProfile` and default targets when provided.
+  profileTargets?: (profile: ProfileSpec, model: SemanticModel) => readonly SqlDialect[];
+  // Source dialects read for Spanner databases (LoadOptions.sourceDialects),
+  // used to identify Spanner profiles in 0.3.0 `source.<column>` shadowing checks.
+  sourceDialects?: ReadonlyMap<string, string>;
 }
 
 export interface TranspileResult {
@@ -93,6 +100,7 @@ type TranspileNode = Pick<
 // applies the resulting SQL to the (cloned) IR node.
 interface Pending {
   request: TranspileRequest;
+  target: string;                 // target dialect for this request
   ctx: string;                    // human label for diagnostics
   accept: (sql: string) => void;  // writes the transpiled SQL into the clone
   ossieOpts?: OssieTranslateOptions;
@@ -226,22 +234,41 @@ function sourceToTranspile(
   return undefined;
 }
 
+/**
+ * Returns `{dialect: OSSIE_SQL, expression: node.sql}` when `node` should be
+ * translated to `SPANNER`, or `undefined` when it should be left untouched.
+ * Translates only top-level `sql`, skipping nodes with an existing `SPANNER`
+ * entry or an unquoted `ANSI_SQL` entry.
+ */
+export function sourceToTranspileSpanner(node: TranspileNode):
+    {dialect: string; expression: string}|undefined {
+  if (node.sql === undefined) return undefined;
+  if (node.dialects?.some(d => d.dialect === 'SPANNER')) return undefined;
+  const ansi = node.dialects?.find(d => d.dialect === 'ANSI_SQL');
+  if (ansi && !hasDoubleQuotedColumn(ansi.expression)) return undefined;
+  return {dialect: OSSIE_SQL, expression: node.sql};
+}
+
 type Ossie03Model = Pick<SemanticModel, 'entities'|'version'|'profiles'>;
 
-// Whether `field`'s effective BigQuery binding reads table column `col` alone.
+// Whether `field`'s effective `target` binding reads table column `col` alone.
 function fieldMatchesColumn(
-    field: TranspileNode, col: string, entityNames: string[]): boolean {
-  const bq = field.dialects?.find(d => d.dialect === DEFAULT_TARGET)?.expression;
+    field: TranspileNode, col: string, entityNames: string[],
+    target: OssieTarget = DEFAULT_TARGET): boolean {
+  const own = field.dialects?.find(d => d.dialect === target)?.expression;
   const ansi = field.dialects?.find(d => d.dialect === 'ANSI_SQL')?.expression;
-  const sql = bq ?? (ansi !== undefined && !hasDoubleQuotedColumn(ansi) ? ansi : undefined) ??
-      bigQueryTranslation(field, entityNames, {ossie03: true});
+  const sql = own ?? (ansi !== undefined && !hasDoubleQuotedColumn(ansi) ? ansi : undefined) ??
+      (target === 'SPANNER' ?
+          spannerTranslation(field, entityNames, {ossie03: true}) :
+          bigQueryTranslation(field, entityNames, {ossie03: true}));
   const lone = sql !== undefined ? loneColumn(sqlWithoutComments(sql)) : undefined;
   return lone !== undefined && lowerAscii(lone) === lowerAscii(col);
 }
 
 // Shared 0.3.0 translation context for `source.<column>` shadowing and `AGG(E.m)`.
 function createOssie03Context(
-    model: Ossie03Model, extraProfiles?: readonly ProfileSpec[]) {
+    model: Ossie03Model, extraProfiles?: readonly ProfileSpec[],
+    sourceDialects?: ReadonlyMap<string, string>, optimisticSpanner = false) {
   const entities = model.entities ?? [];
   const entityNames = entities.map(e => e.name);
   const entityLookup = new NameLookup(entityNames);
@@ -249,8 +276,11 @@ function createOssie03Context(
   const stub: SemanticModel = {name: '', relationships: [], metrics: [], ...model, entities};
   const fieldNamesByEntity = declaredFieldNames(stub);
   const resolved = fieldsByEntity(stub);
-  const bqProfiles = [...new Set([...(model.profiles ?? []), ...(extraProfiles ?? [])])]
-      .filter(p => isBigQueryProfile(p, model));
+  const profileInfo = [...new Set([...(model.profiles ?? []), ...(extraProfiles ?? [])])]
+      .map(p => ({p, ...profileTranspileTargets(p, model, sourceDialects)}));
+  const bqProfiles = profileInfo.filter(x => x.targets.includes('BIGQUERY')).map(x => x.p);
+  const spKnownProfiles = profileInfo.filter(x => x.targets.includes('SPANNER')).map(x => x.p);
+  const spUnreadProfiles = profileInfo.filter(x => x.unread.length > 0).map(x => x.p);
   const resolvedProfiles = new Map<ProfileSpec, Map<string, Map<string, Field>>>();
   const fieldsForProfile = (p: ProfileSpec) => {
     let byEntity = resolvedProfiles.get(p);
@@ -262,13 +292,19 @@ function createOssie03Context(
   };
 
   return {
-    entityMetricOpts(owner: Entity, metricName: string): OssieTranslateOptions {
+    entityMetricOpts(
+        owner: Entity, metricName: string,
+        target: OssieTarget = DEFAULT_TARGET): OssieTranslateOptions {
       const known = fieldNamesByEntity.get(owner.name)?.names ??
           new NameLookup((owner.fields ?? []).map(f => f.name));
       const hasSourceField = declaredName('source', false, known, 'anyCase') !== undefined;
       const qualifiedName = `${owner.name}.${metricName}`;
-      const activeProfiles = bqProfiles.filter(
-          p => p.metricsExclude !== '*' && !(p.metricsExclude ?? []).includes(qualifiedName));
+      const runsMetric = (p: ProfileSpec) =>
+          p.metricsExclude !== '*' && !(p.metricsExclude ?? []).includes(qualifiedName);
+      const activeKnown =
+          (target === 'SPANNER' ? spKnownProfiles : bqProfiles).filter(runsMetric);
+      const activeUnread =
+          target === 'SPANNER' ? spUnreadProfiles.filter(runsMetric) : [];
       const ownerResolved = resolved.get(owner.name);
       const ancestors = ancestorsOf(owner.name, entityByName);
       return {
@@ -279,21 +315,31 @@ function createOssie03Context(
             const fieldName = declaredName(col, false, known, 'anyCase');
             if (fieldName === undefined) return undefined;
             const lower = lowerAscii(fieldName);
-            const ownerOnBigQuery = sourcesDialect({entities: [owner]}) === DEFAULT_TARGET;
-            if (ownerOnBigQuery || activeProfiles.length === 0) {
+            const matches = (p: ProfileSpec) => {
+              const pf = fieldsForProfile(p).get(owner.name)?.get(fieldName);
+              return Boolean(pf && isFieldBound(pf) && fieldMatchesColumn(pf, col, entityNames, target));
+            };
+            const optimistic = optimisticSpanner && target === 'SPANNER';
+            const ownerSrc = writtenSource(owner).trim();
+            const ownerKey = ownerSrc ? dialectLookupKey(ownerSrc) : undefined;
+            const ownerLookedUp = owner.sourceDialect ?? (ownerKey ? sourceDialects?.get(ownerKey) : undefined);
+            const ownerDialect = sourcesDialect({entities: [{...owner, sourceDialect: ownerLookedUp}]});
+            const ownerOnTarget = target === 'BIGQUERY' ?
+                ownerDialect === 'BIGQUERY' :
+                ownerDialect === 'SPANNER' || (!optimistic && ownerDialect === null &&
+                    spannerDatabaseOf(ownerSrc) !== undefined && ownerLookedUp === undefined);
+            const hasActiveProfile = activeKnown.length > 0 || (optimistic && activeUnread.some(matches));
+            if (ownerOnTarget || !hasActiveProfile) {
               const resolvedField = ownerResolved?.get(fieldName);
               const modelFields = resolvedField ?
                   [resolvedField] :
                   [owner, ...ancestors].flatMap(x => (x.fields ?? []).filter(f => lowerAscii(f.name) === lower));
-              if (modelFields.some(f => !isFieldBound(f) || !fieldMatchesColumn(f, col, entityNames))) {
+              if (modelFields.some(f => !isFieldBound(f) || !fieldMatchesColumn(f, col, entityNames, target))) {
                 return fieldName;
               }
             }
-            for (const p of activeProfiles) {
-              const pf = fieldsForProfile(p).get(owner.name)?.get(fieldName);
-              if (!pf || !isFieldBound(pf) || !fieldMatchesColumn(pf, col, entityNames)) {
-                return fieldName;
-              }
+            for (const p of optimistic ? activeKnown : [...activeKnown, ...activeUnread]) {
+              if (!matches(p)) return fieldName;
             }
             return undefined;
           },
@@ -320,42 +366,40 @@ function createOssie03Context(
 }
 
 /**
- * Adds a translated `opts.target` dialect entry to every field, entity-scoped
- * or model-level metric, and profile field binding in `model` whose source is
- * 0.3.0 top-level `sql`, vendor-only SQL, or double-quoted `ANSI_SQL`,
- * returning a cloned model plus diagnostics.
- *
- * The input model is never mutated. When no node needs transpilation, the clone
- * is returned unchanged and the transpiler is not invoked. The
- * qualifier-preservation guard parses the transpiled output with
- * `columnReferences`, which requires the SQL parser to be loaded even when a
- * custom `opts.transpiler` is injected (`loadSqlEngine()` is awaited before
- * running the guard).
+ * Adds translated target-dialect entries to fields, metrics, and profile field
+ * bindings in `model`, returning a cloned model plus diagnostics. Without
+ * `opts.target`, defaults to `BIGQUERY` (and `SPANNER` from `sql` in 0.3.0),
+ * routing profile targets via `opts.profileTargets` when supplied.
  */
 export async function transpileModel(
     model: SemanticModel,
     opts: TranspileOptions = {}): Promise<TranspileResult> {
-  const target = opts.target ?? DEFAULT_TARGET;
   const transpiler = opts.transpiler ?? polyglotTranspiler;
   const clone: SemanticModel = structuredClone(model);
   const ossie03 = isOssie03Version(clone.version);
+  const defaultTargets: readonly string[] = !ossie03 || opts.target !== undefined ?
+      [opts.target ?? DEFAULT_TARGET] :
+      [DEFAULT_TARGET, 'SPANNER'];
   const entityNames = clone.entities.map(e => e.name);
   const word = entityWord(model);
   const warnings: string[] = [];
 
   await loadSqlEngine();
-  const ctx03 = ossie03 ? createOssie03Context(clone) : undefined;
+  const ctx03 = ossie03 ? createOssie03Context(clone, undefined, opts.sourceDialects) : undefined;
   const fieldOpts: OssieTranslateOptions|undefined =
       ossie03 ? {ossie03: true} : undefined;
   const pending: Pending[] = [];
   const add = (
-      node: TranspileNode, ctx: string,
+      node: TranspileNode, ctx: string, target: string,
       ossieOpts: OssieTranslateOptions|undefined = fieldOpts) => {
-    const source = sourceToTranspile(node, target, ossie03);
+    const source = ossie03 && target === 'SPANNER' ?
+        sourceToTranspileSpanner(node) :
+        sourceToTranspile(node, target, ossie03);
     if (!source) return;
     const id = String(pending.length);
     pending.push({
       request: {id, dialect: source.dialect, expression: source.expression},
+      target,
       ctx,
       ossieOpts,
       accept: (sql: string) => {
@@ -369,47 +413,71 @@ export async function transpileModel(
   };
 
   for (const e of clone.entities) {
-    for (const f of e.fields) add(f, `field '${e.name}.${f.name}'`);
+    for (const f of e.fields) {
+      for (const t of defaultTargets) add(f, `field '${e.name}.${f.name}'`, t);
+    }
   }
   for (const r of clone.relationships) {
     // Direct FK edges carry no expressions; only an association (junction
     // table) has edge-property fields, and only when hand-built IR supplies
     // them.
     for (const f of r.association?.fields ?? []) {
-      add(f, `relationship '${r.name}' field '${f.name}'`);
+      for (const t of defaultTargets) {
+        add(f, `relationship '${r.name}' field '${f.name}'`, t);
+      }
     }
   }
   for (const {metric: m, owner, qualifiedName} of allMetrics(clone)) {
-    add(m, `metric '${qualifiedName}'`,
-        ctx03 ? (owner ? ctx03.entityMetricOpts(owner, m.name) :
-                         ctx03.modelMetricOpts()) :
-                undefined);
+    for (const t of defaultTargets) {
+      add(m, `metric '${qualifiedName}'`, t,
+          ctx03 ? (owner ? ctx03.entityMetricOpts(owner, m.name, t === 'SPANNER' ? 'SPANNER' : DEFAULT_TARGET) :
+                           ctx03.modelMetricOpts()) :
+                  undefined);
+    }
   }
   for (const p of clone.profiles ?? []) {
-    if (opts.translatesProfile && !opts.translatesProfile(p, clone)) continue;
+    const pTargets = opts.profileTargets ?
+        opts.profileTargets(p, clone) :
+        opts.translatesProfile ?
+        (opts.translatesProfile(p, clone) ? defaultTargets : []) :
+        defaultTargets;
+    if (!pTargets.length) continue;
     for (const pe of p.entities) {
       for (const f of pe.fields ?? []) {
-        add(f, `profile '${p.name}': field '${pe.name}.${f.name}'`);
+        for (const t of pTargets) {
+          add(f, `profile '${p.name}': field '${pe.name}.${f.name}'`, t);
+        }
       }
     }
   }
 
   if (!pending.length) return {model: clone, warnings};
 
-  // kcmd's Ossie translator translates an OSSIE_SQL_2026 text to BigQuery,
-  // and the transpiler every other text.
+  // kcmd's Ossie translator translates an OSSIE_SQL_2026 text to BigQuery or
+  // Spanner, and the transpiler every other text.
   const isOssie = (p: Pending) =>
-      p.request.dialect === OSSIE_SQL && target === DEFAULT_TARGET;
-  const others = pending.filter(p => !isOssie(p)).map(p => p.request);
+      p.request.dialect === OSSIE_SQL &&
+      (p.target === DEFAULT_TARGET || p.target === 'SPANNER');
+  const othersByTarget = new Map<string, TranspileRequest[]>();
+  for (const p of pending) {
+    if (isOssie(p)) continue;
+    const list = othersByTarget.get(p.target);
+    if (list) list.push(p.request);
+    else othersByTarget.set(p.target, [p.request]);
+  }
+  const otherResponses: TranspileResponse[] = [];
+  for (const [t, reqs] of othersByTarget) {
+    otherResponses.push(...await transpiler(reqs, t));
+  }
   const responses = [
-    ...pending.filter(isOssie).map(p => ossieResponse(p.request, p.ossieOpts)),
-    ...others.length ? await transpiler(others, target) : [],
+    ...pending.filter(isOssie).map(
+        p => ossieResponse(p.request, p.target as OssieTarget, p.ossieOpts)),
+    ...otherResponses,
   ];
   const byId = new Map(responses.map(r => [r.id, r]));
-  const quotedMatch = entryQuotedMatch(clone.version, target);
 
   for (const p of pending) {
-    const {ctx, request} = p;
+    const {ctx, request, target} = p;
     const res = byId.get(request.id);
     if (!res || res.sql === undefined) {
       const reason = res?.error ?? 'no result returned';
@@ -418,15 +486,12 @@ export async function transpileModel(
               reason}); left untranslated`);
       continue;
     }
-    // Qualifier-preservation guard. The BigQuery emitter locates measures
-    // and strips qualifiers by matching `<Entity>.` via `declaredName` with
+    // Qualifier-preservation guard. The GoogleSQL emitters locate measures
+    // and strip qualifiers by matching `<Entity>.` via `declaredName` with
     // `entryQuotedMatch(version, target)` (exact case in 0.2.0dev; any ASCII
-    // case for 0.3.0 BigQuery). A transpiler that emits a quoted qualifier the
-    // emitter cannot match would drop or misplace the measure. The guard reads
-    // the OUTPUT with `columnReferences`, and refuses it when a column's
-    // qualifier spells an entity in another case without naming it. Reading the
-    // output, rather than the vendor input, avoids false positives from
-    // dialect-specific identifier quoting.
+    // case for 0.3.0 BigQuery and Spanner). A transpiler that emits a quoted
+    // qualifier the emitter cannot match would drop or misplace the measure.
+    const quotedMatch = entryQuotedMatch(clone.version, target);
     const miss = miscasedQualifier(res.sql, target, entityNames, word, quotedMatch);
     if (miss === undefined) {
       warnings.push(
@@ -469,13 +534,26 @@ function miscasedQualifier(
   return null;
 }
 
-/** Optional 0.3.0 model, metric, and profile context for `bigQueryTranslation`. */
+/** Optional 0.3.0 model, metric, and profile context for `bigQueryTranslation` and `spannerTranslation`. */
 export interface BigQueryTranslationContext {
   ossie03?: boolean;
   model?: Ossie03Model;
   owner?: Entity;
   metricName?: string;
   profiles?: readonly ProfileSpec[];
+  sourceDialects?: ReadonlyMap<string, string>;
+  optimisticSpanner?: boolean;
+}
+
+function metricOssieOpts(
+    target: OssieTarget, ctx?: BigQueryTranslationContext): OssieTranslateOptions {
+  if (ctx?.model && ctx.metricName !== undefined) {
+    const mCtx = createOssie03Context(
+        ctx.model, ctx.profiles, ctx.sourceDialects, ctx.optimisticSpanner);
+    return ctx.owner ? mCtx.entityMetricOpts(ctx.owner, ctx.metricName, target) :
+                       mCtx.modelMetricOpts();
+  }
+  return {ossie03: true};
 }
 
 /**
@@ -491,24 +569,39 @@ export function bigQueryTranslation(
   const engine = loadedSqlEngine();
   if (!source || !engine) return undefined;
   const request = {id: '', ...source};
-  let ossieOpts: OssieTranslateOptions|undefined;
-  if (ossie03 && source.dialect === OSSIE_SQL) {
-    if (ctx?.model && ctx.metricName !== undefined) {
-      const mCtx = createOssie03Context(ctx.model, ctx.profiles);
-      ossieOpts = ctx.owner ? mCtx.entityMetricOpts(ctx.owner, ctx.metricName) :
-                              mCtx.modelMetricOpts();
-    } else {
-      ossieOpts = {ossie03: true};
-    }
-  }
+  const ossieOpts = ossie03 && source.dialect === OSSIE_SQL ?
+      metricOssieOpts(DEFAULT_TARGET, ctx) :
+      undefined;
   const {sql} = source.dialect === OSSIE_SQL ?
-      ossieResponse(request, ossieOpts) :
+      ossieResponse(request, DEFAULT_TARGET, ossieOpts) :
       transpileWith(engine, request, polyglotDialect(DEFAULT_TARGET)!);
   if (sql === undefined) return undefined;
   const version = ctx?.model?.version ?? (ossie03 ? OSSIE_0_3_VERSION : undefined);
   return miscasedQualifier(
              sql, DEFAULT_TARGET, entityNames, 'entity',
              entryQuotedMatch(version, DEFAULT_TARGET)) ?
+      undefined :
+      sql;
+}
+
+/**
+ * The SPANNER text `transpileModel` gives `node` from its `sql` expression in
+ * a 0.3.0 model whose entities are `entityNames`, or undefined when it gives
+ * none. Undefined until `loadSqlEngine()` has loaded the engine.
+ */
+export function spannerTranslation(
+    node: TranspileNode, entityNames: string[],
+    ctx?: BigQueryTranslationContext): string|undefined {
+  if (ctx?.model && !isOssie03Version(ctx.model.version)) return undefined;
+  const source = sourceToTranspileSpanner(node);
+  if (!source || !loadedSqlEngine()) return undefined;
+  const {sql} = ossieResponse(
+      {id: '', ...source}, 'SPANNER', metricOssieOpts('SPANNER', ctx));
+  if (sql === undefined) return undefined;
+  const version = ctx?.model?.version ?? OSSIE_0_3_VERSION;
+  return miscasedQualifier(
+             sql, 'SPANNER', entityNames, 'entity',
+             entryQuotedMatch(version, 'SPANNER')) ?
       undefined :
       sql;
 }
@@ -526,8 +619,13 @@ export function translatesToBigQuery(
 
 // The answer of kcmd's Ossie translator to `r`, an OSSIE_SQL_2026 text.
 function ossieResponse(
-    r: TranspileRequest, opts?: OssieTranslateOptions): TranspileResponse {
-  return {id: r.id, ...ossieToBigQuery(r.expression, opts)};
+    r: TranspileRequest, target: OssieTarget = DEFAULT_TARGET,
+    opts?: OssieTranslateOptions): TranspileResponse {
+  return {
+    id: r.id,
+    ...(target === 'SPANNER' ? ossieToSpanner(r.expression, opts) :
+                               ossieToBigQuery(r.expression, opts)),
+  };
 }
 
 

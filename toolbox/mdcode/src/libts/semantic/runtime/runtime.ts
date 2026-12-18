@@ -121,10 +121,16 @@ export interface CreateRuntimeOptions {
    */
   proceed?: () => Promise<boolean>;
   /**
-   * What the import that the advice to add a BigQuery text suggests gives,
+   * What the import that the advice to add a translated text suggests gives,
    * by model document. Without it, the advice names the command alone.
    */
   transpileOutcomes?: TranspileOutcomes;
+  /**
+   * Verified Spanner database dialects read by the caller (keyed by
+   * `dialectLookupKey`). Spanner keys absent from this map stay assumed as
+   * `SPANNER` for runtime execution without triggering Spanner transpile advice.
+   */
+  spannerDialects?: ReadonlyMap<string, string>;
 }
 
 
@@ -208,12 +214,20 @@ export async function createSemanticRuntimes(options: CreateRuntimeOptions = {})
       labeled.map(f => f.text), new CatalogClient(ctx), {thirdParty: false});
   const {errors} = dialectErrors(labeled, lookup);
   if (errors.length) return {error: errors.join('\n')};
+  const assumedDialects = new Set<string>();
+  for (const key of lookup.dialects.keys()) {
+    if (!key.startsWith('spanner.googleapis.com/')) continue;
+    const verified = options.spannerDialects?.get(key);
+    if (verified !== undefined) lookup.dialects.set(key, verified);
+    else assumedDialects.add(key);
+  }
   // Runtime prints join-key warnings via bindingJoinKeyWarnings (skipping
   // graph-refused joins, which `kcmd profiles --print-store` refuses).
   const siblingProfiles = new Map(
       docs.map(doc => [doc.name, readProfileSpecs(filesByDoc.get(doc.name) ?? [])]));
   const load = {
     sourceDialects: lookup.dialects,
+    ...(assumedDialects.size ? {assumedDialects} : {}),
     siblingProfiles,
     transpileOutcomes: options.transpileOutcomes,
     joinKeysChecked: true,

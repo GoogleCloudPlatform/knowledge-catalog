@@ -10,14 +10,16 @@ import * as path from 'node:path';
 import * as yaml from 'yaml';
 
 import {ApiContext} from '../../../src/libts/gcp/context';
+import {SpannerClient} from '../../../src/libts/gcp/spanner';
 import {generatePropertyGraph} from '../../../src/libts/semantic/bigquery';
 import {importSemanticModelYaml} from '../../../src/libts/semantic/import_model';
-import {loadModels} from '../../../src/libts/semantic/loader';
-import {appliedProfileWarnings, applyProfile, applyProfileFile, loadProfileFile, profileForDocument, transpileAdvice, transpilesSomething} from '../../../src/libts/semantic/resolve_profiles';
+import {dialectLookupKey, loadModels} from '../../../src/libts/semantic/loader';
+import {appliedProfileWarnings, applyProfile, applyProfileFile, loadProfileFile, profileForDocument, transpileAdvice, transpilesSomething, validateProfileCompleteness} from '../../../src/libts/semantic/resolve_profiles';
 import {createSemanticRuntimes} from '../../../src/libts/semantic/runtime/runtime';
 import {loadSqlEngine} from '../../../src/libts/semantic/sql_parser';
-import {bigQueryTranslation, transpileModel} from '../../../src/libts/semantic/transpile';
-import {importModel, profiles as runProfilesCmd} from '../../../src/tool/commands';
+import {bigQueryTranslation, spannerTranslation, transpileModel} from '../../../src/libts/semantic/transpile';
+import {validateInlineDialects} from '../../../src/libts/semantic/validate';
+import {importModel, profiles as runProfilesCmd, skillsGenerate} from '../../../src/tool/commands';
 import {pinOssie03, withOssie03} from '../ossie03';
 import {CTX, runPush, writeScope} from '../../tool/two_phase/harness';
 
@@ -25,11 +27,19 @@ pinOssie03('1');
 beforeAll(loadSqlEngine);
 
 const BQ = (t: string) => `bigquery.googleapis.com/projects/p/datasets/d/tables/${t}`;
-const SP = (t: string) => `spanner.googleapis.com/projects/p/instances/i/databases/db/tables/${t}`;
+const SP = (t: string, db = 'db') => `spanner.googleapis.com/projects/p/instances/i/databases/${db}/tables/${t}`;
+const SP_GRAPH = 'spanner.googleapis.com/projects/p/instances/i/databases/db/graphs/g';
+const ALLOY = (t: string) => `alloydb.googleapis.com/projects/p/locations/us-central1/clusters/c/databases/db/schemas/public/tables/${t}`;
 const BQ_GRAPH = 'bigquery.googleapis.com/projects/p/datasets/d/propertyGraphs/g';
 
 const dExpr = (dialect: string, expression: string) => ({nonportable_dialects: [{dialect, expression}]});
 const bq = (e: string) => dExpr('BIGQUERY', e);
+const sp = (e: string) => dExpr('SPANNER', e);
+const spKey = (db = 'db') => dialectLookupKey(SP('t', db))!;
+const spDialects = (dialect: string, db = 'db') => new Map([[spKey(db), dialect]]);
+const readSp = (dialect: string, db = 'db') => async () => ({
+  dialects: spDialects(dialect, db), databases: new Map<string, string>(), failures: new Map(),
+});
 const fld = (name: string, expression?: Record<string, unknown>) =>
     expression ? {name, expression} : {name};
 const ent = (name: string, extra: Record<string, unknown> = {}) => ({
@@ -44,11 +54,13 @@ const doc = (flavor: 'ossie'|'google', overrides: Record<string, unknown> = {}) 
   ...overrides,
 });
 const toYaml = (o: Record<string, unknown>) => yaml.stringify(o, {lineWidth: 0});
-const bqEntry = (node: any) =>
-    node?.expression?.nonportable_dialects?.find((d: any) => d.dialect === 'BIGQUERY')?.expression;
+const dialectEntry = (node: any, dialect: string) =>
+    node?.expression?.nonportable_dialects?.find((d: any) => d.dialect === dialect)?.expression;
+const bqEntry = (node: any) => dialectEntry(node, 'BIGQUERY');
+const spEntry = (node: any) => dialectEntry(node, 'SPANNER');
 
 describe('0.3.0 --transpile across model, entity metrics, sibling and vanilla block profiles', () => {
-  test('adds BIGQUERY to nonportable_dialects from sql and vendor/quoted-ANSI, skips BIGQUERY/unquoted ANSI and Spanner', async () => {
+  test('adds BIGQUERY and SPANNER to nonportable_dialects from sql, BIGQUERY from vendor/quoted-ANSI, and skips existing/unquoted ANSI and unread Spanner profiles', async () => {
     const model = doc('google', {
       entities: [ent('orders', {
         fields: [
@@ -121,9 +133,13 @@ describe('0.3.0 --transpile across model, entity metrics, sibling and vanilla bl
     expect(bqEntry(fields.get('hours_elapsed')))
         .toBe('DATE_DIFF(DATE_TRUNC(end_at, HOUR), DATE_TRUNC(start_at, HOUR), HOUR)');
     expect(bqEntry(fields.get('sql_over_quoted_ansi'))).toBe('DATE_TRUNC(ts, DAY)');
+    expect(spEntry(fields.get('sql_over_quoted_ansi'))).toBe('DATE_TRUNC(ts, DAY)');
     expect(bqEntry(fields.get('sql_over_sf'))).toBe('LOWER(code)');
     expect(fields.get('sql_over_sf').expression.nonportable_dialects.map((d: any) => d.dialect))
-        .toEqual(['SNOWFLAKE', 'BIGQUERY']);
+        .toEqual(['SNOWFLAKE', 'BIGQUERY', 'SPANNER']);
+    expect(spEntry(fields.get('sf_only'))).toBeUndefined();
+    expect(spEntry(fields.get('quoted_ansi_only'))).toBeUndefined();
+    expect(spEntry(fields.get('plain_ansi'))).toBeUndefined();
     expect(bqEntry(fields.get('sf_only'))).toBe('IF(TRUE, o_id, 0)');
     expect(bqEntry(fields.get('quoted_ansi_only'))).toBe('`o_id`');
     expect(bqEntry(fields.get('plain_ansi'))).toBeUndefined();
@@ -135,7 +151,7 @@ describe('0.3.0 --transpile across model, entity metrics, sibling and vanilla bl
     expect(bqEntry(eMetrics.get('already_bq'))).toBe('COUNT(o_id)');
     expect(bqEntry(out.metrics[0])).toBe('SUM(orders.amount)');
 
-    // BigQuery sibling profile translated; Spanner sibling profile untouched verbatim.
+    // BigQuery sibling profile translated; unread Spanner sibling profile untouched verbatim.
     const prodOut = yaml.parse(res.files[1].content);
     expect(bqEntry(prodOut.entities[0].fields[1])).toBe('DATE_TRUNC(prod_date, ISOWEEK)');
     expect(prodOut.entities[0].fields[1].expression.sql).toBe("DATE_TRUNC('week', prod_date)");
@@ -716,14 +732,22 @@ describe('0.3.0 push/profiles --transpile advice and flag-off parity', () => {
     expect(spPush.errors.join('\n')).toContain("metric 'orders.total'");
     expect(spPush.errors.join('\n')).toContain("add one with 'kcmd import <file> --input first-party --flavor google --transpile'");
 
-    // 2. transpilesSomething uses isBigQueryProfile (rejecting Spanner, mixed
-    // BigQuery+Spanner, and abstract-entity profiles) and reads model.profiles.
+    // 2. transpilesSomething handles Spanner pre-lookup vs post-lookup, rejects
+    // mixed, abstract-only, and AlloyDB profiles, and reads model.profiles.
     const bqReady = loadModels(toYaml(doc('google'))).models[0];
     const spOnly = loadProfileFile(toYaml({
       name: 'sp',
       entities: [{name: 'orders', source: SP('orders_sp'), fields: [fld('id', {sql: 'o_id'}), fld('amount', {sql: 'o_amt'})]}],
     }), 'sp');
-    expect(transpilesSomething(bqReady, [spOnly])).toBe(false);
+    const alloyOnly = loadProfileFile(toYaml({
+      name: 'ad',
+      entities: [{name: 'orders', source: ALLOY('orders_ad'), fields: [fld('id', {sql: 'o_id'}), fld('amount', {sql: 'o_amt'})]}],
+    }), 'ad');
+    expect(transpilesSomething(bqReady, [alloyOnly])).toBe(false);
+    expect(transpilesSomething(bqReady, [spOnly])).toBe(true);
+    expect(transpilesSomething(bqReady, [spOnly], new Map())).toBe(false);
+    expect(transpilesSomething(bqReady, [spOnly], spDialects('POSTGRES'))).toBe(false);
+    expect(transpilesSomething(bqReady, [spOnly], spDialects('SPANNER'))).toBe(true);
     const logicalTwo = loadModels(toYaml({
       version: '0.3.0.dev0/google', name: 'retail',
       entities: [
@@ -796,6 +820,569 @@ describe('0.3.0 push/profiles --transpile advice and flag-off parity', () => {
           .toBe('EXTRACT(DAYOFWEEK FROM d)');
       expect(fields[2].expression.dialects.find((d: any) => d.dialect === 'BIGQUERY').expression)
           .toBe('DATE_DIFF(e, s, DAY)');
+      expect(fields[2].expression.dialects.find((d: any) => d.dialect === 'SPANNER')).toBeUndefined();
       expect(res.warnings.some(w => w.includes('Sunday as 1'))).toBe(true);
     }));
+});
+
+describe('0.3.0 Spanner --transpile, profiles, shadowing, advice, and CLI wiring', () => {
+  let dir = '';
+  let prevCwd = '';
+  beforeEach(() => {
+    prevCwd = process.cwd();
+    dir = fs.mkdtempSync(path.join(os.tmpdir(), 'kcmd-03-sp-'));
+    process.chdir(dir);
+  });
+  afterEach(() => {
+    mock.restore();
+    process.chdir(prevCwd);
+    fs.rmSync(dir, {recursive: true, force: true});
+  });
+
+  test('emits BIGQUERY then SPANNER on model sql, skips non-sql and existing SPANNER, and targets profiles by dialect', async () => {
+    const model = doc('google', {
+      entities: [ent('orders', {
+        fields: [
+          fld('id', {sql: 'o_id', ...bq('o_id'), ...sp('o_id')}),
+          fld('code3', {sql: 'LEFT(code, 3)'}),
+          fld('already_sp', {sql: 'RIGHT(code, 2)', ...sp('s_right')}),
+          fld('sf_only', dExpr('SNOWFLAKE', 'IFF(TRUE, o_id, 0)')),
+          fld('quoted_ansi', dExpr('ANSI_SQL', '"o_id"')),
+          fld('plain_ansi', {sql: 'UPPER(code)', ...dExpr('ANSI_SQL', 'code')}),
+          fld('amount', {sql: 'o_amt', ...bq('o_amt'), ...sp('o_amt')}),
+        ],
+        metrics: [
+          {name: 'total', expression: {sql: 'SUM(amount)'}},
+          {name: 'med', expression: {sql: 'MEDIAN(amount)'}},
+        ],
+      })],
+      metrics: [{name: 'm_direct', entity: 'orders', expression: {sql: 'SUM(orders.amount)'}}],
+    });
+    const mkProf = (name: string, source: string, extraFields: Record<string, unknown>[] = []) => ({
+      fileName: `retail.profile.${name}.yaml`,
+      content: toYaml({
+        name,
+        entities: [{
+          name: 'orders', source,
+          fields: [
+            fld('id', {sql: 'o_id'}), fld('amount', {sql: 'o_amt'}),
+            fld('code3', {sql: 'LEFT(code, 3)'}), ...extraFields,
+          ],
+          fields_exclude: ['already_sp', 'sf_only', 'quoted_ansi', 'plain_ansi'],
+        }],
+      }),
+    });
+    const spGsql = mkProf('sp_gsql', SP('orders_sp', 'db_gsql'));
+    const spPg = mkProf('sp_pg', SP('orders_pg', 'db_pg'));
+    const spUnread = mkProf('sp_unread', SP('orders_un', 'db_un'));
+    const spUnreadBound = {
+      fileName: 'retail.profile.sp_un_bound.yaml',
+      content: toYaml({
+        name: 'sp_un_bound',
+        entities: [{
+          name: 'orders', source: SP('orders_un2', 'db_un2'),
+          fields: [fld('id', sp('o_id')), fld('amount', sp('o_amt'))],
+          fields_exclude: ['code3', 'already_sp', 'sf_only', 'quoted_ansi', 'plain_ansi'],
+        }],
+      }),
+    };
+    const spUnreadUntranslatable = {
+      fileName: 'retail.profile.sp_un_cant.yaml',
+      content: toYaml({
+        name: 'sp_un_cant',
+        entities: [{
+          name: 'orders', source: SP('orders_un3', 'db_un3'),
+          fields: [fld('id', sp('o_id')), fld('amount', {sql: 'CURRENT_TIME'})],
+          fields_exclude: ['code3', 'already_sp', 'sf_only', 'quoted_ansi', 'plain_ansi'],
+        }],
+      }),
+    };
+    const alloy = mkProf('ad', ALLOY('orders_ad'));
+    const res = await importSemanticModelYaml(toYaml(model), {
+      flavor: 'google', strict: true, transpile: true,
+      profileFiles: [spGsql, spPg, spUnread, spUnreadBound, spUnreadUntranslatable, alloy],
+      readDialects: async () => ({
+        dialects: new Map([[spKey('db_gsql'), 'SPANNER'], [spKey('db_pg'), 'POSTGRES']]),
+        databases: new Map(), failures: new Map(),
+      }),
+    });
+    expect(res.errors).toEqual([]);
+    const out = yaml.parse(res.files[0].content);
+    const fields = new Map<string, any>(out.entities[0].fields.map((f: any) => [f.name, f]));
+    expect(fields.get('code3').expression.nonportable_dialects).toEqual([
+      {dialect: 'BIGQUERY', expression: 'LEFT(code, 3)'},
+      {dialect: 'SPANNER', expression: 'SUBSTRING(code, 1, 3)'},
+    ]);
+    expect(bqEntry(fields.get('already_sp'))).toBe('RIGHT(code, 2)');
+    expect(spEntry(fields.get('already_sp'))).toBe('s_right');
+    expect(spEntry(fields.get('sf_only'))).toBeUndefined();
+    expect(spEntry(fields.get('quoted_ansi'))).toBeUndefined();
+    expect(spEntry(fields.get('plain_ansi'))).toBeUndefined();
+    expect(res.warnings).toContain("field 'orders.code3': transpiled 'OSSIE_SQL_2026' -> 'SPANNER'");
+    expect(spEntry(out.entities[0].metrics[0])).toBe('SUM(amount)');
+    expect(bqEntry(out.entities[0].metrics[1])).toBe('APPROX_QUANTILES(amount, 100)[OFFSET(50)]');
+    expect(spEntry(out.entities[0].metrics[1])).toBeUndefined();
+    expect(spEntry(out.metrics[0])).toBe('SUM(orders.amount)');
+
+    // Model-level AGG(E.m) expands for Spanner (and refuses inner MEDIAN while emitting BIGQUERY).
+    const aggDoc = doc('ossie', {
+      datasets: [ent('orders', {
+        metrics: [
+          {name: 'total', expression: {sql: 'SUM(amount)'}},
+          {name: 'med', expression: {sql: 'MEDIAN(amount)'}},
+        ],
+      })],
+      metrics: [
+        {name: 'agg_ok', expression: {sql: 'AGG(orders.total)'}},
+        {name: 'agg_med', expression: {sql: 'AGG(orders.med)'}},
+      ],
+    });
+    const aggRes = await importSemanticModelYaml(toYaml(aggDoc), {flavor: 'google', strict: false, transpile: true});
+    expect(aggRes.errors).toEqual([]);
+    const aggOut = yaml.parse(aggRes.files[0].content);
+    expect(spEntry(aggOut.metrics[0])).toBe('(SUM(orders.amount))');
+    expect(bqEntry(aggOut.metrics[1])).toBe('(APPROX_QUANTILES(orders.amount, 100)[OFFSET(50)])');
+    expect(spEntry(aggOut.metrics[1])).toBeUndefined();
+
+    // Profile targeting: GoogleSQL gets SPANNER, PG/unread/AlloyDB untouched; unread warns only when a field translates to Spanner.
+    const byFile = new Map(res.files.map(f => [f.fileName, f.content]));
+    const spGsqlFields = yaml.parse(byFile.get('retail.profile.sp_gsql.yaml')!).entities[0].fields;
+    expect(spEntry(spGsqlFields[2])).toBe('SUBSTRING(code, 1, 3)');
+    expect(bqEntry(spGsqlFields[2])).toBeUndefined();
+    expect(byFile.get('retail.profile.sp_pg.yaml')).toBe(spPg.content);
+    expect(byFile.get('retail.profile.sp_unread.yaml')).toBe(spUnread.content);
+    expect(byFile.get('retail.profile.ad.yaml')).toBe(alloy.content);
+    expect(res.warnings.some(w => w.includes("profile 'sp_unread'") && w.includes('db_un') && w.includes('adds no SPANNER entry'))).toBe(true);
+    expect(res.warnings.some(w => w.includes("profile 'sp_un_bound'") && w.includes('adds no SPANNER entry'))).toBe(false);
+    expect(res.warnings.some(w => w.includes("profile 'sp_un_cant'") && w.includes('adds no SPANNER entry'))).toBe(false);
+
+    // Vanilla 0.3.0 GOOGLE-block Spanner GoogleSQL profile translated in place.
+    const vanilla = doc('ossie', {
+      nonportable_extensions: [{vendor_name: 'GOOGLE', data: {profiles: [{
+        name: 'sp',
+        entities: [{name: 'orders', source: SP('orders_sp'), fields: [fld('id', sp('o_id')), fld('amount', {sql: 'LEFT(a, 1)'})]}],
+      }]}}],
+      datasets: [ent('orders')],
+    });
+    const vRes = await importSemanticModelYaml(toYaml(vanilla), {
+      flavor: 'ossie', strict: true, transpile: true, readDialects: readSp('SPANNER'),
+    });
+    expect(vRes.errors).toEqual([]);
+    const vProf = yaml.parse(vRes.files[0].content).nonportable_extensions[0].data.profiles[0];
+    expect(spEntry(vProf.entities[0].fields[1])).toBe('SUBSTRING(a, 1, 1)');
+    expect(bqEntry(vProf.entities[0].fields[1])).toBeUndefined();
+  });
+
+  const spShadowCases: Array<{
+    label: string;
+    entities: Record<string, unknown>[];
+    profiles?: Record<string, unknown>[];
+    dialects?: Record<string, string>;
+    wantBq?: string;
+    wantSp?: string;
+  }> = [
+    {label: 'shadowed on Spanner only (BQ gross, SPANNER gross_sp)',
+     entities: [ent('orders', {
+       fields: [fld('id', {sql: 'o_id', ...bq('o_id'), ...sp('o_id')}),
+                fld('gross', {nonportable_dialects: [{dialect: 'BIGQUERY', expression: 'gross'}, {dialect: 'SPANNER', expression: 'gross_sp'}]})],
+       metrics: [{name: 'total', expression: {sql: 'SUM(source.gross)'}}],
+     })], wantBq: 'SUM(gross)'},
+    {label: 'shadowed on BigQuery only (BQ gross_bq, SPANNER gross)',
+     entities: [ent('orders', {
+       fields: [fld('id', {sql: 'o_id', ...bq('o_id'), ...sp('o_id')}),
+                fld('gross', {nonportable_dialects: [{dialect: 'BIGQUERY', expression: 'gross_bq'}, {dialect: 'SPANNER', expression: 'gross'}]})],
+       metrics: [{name: 'total', expression: {sql: 'SUM(source.gross)'}}],
+     })], wantSp: 'SUM(gross)'},
+    {label: 'logical entity unbound + known Spanner GoogleSQL profile binding gross',
+     entities: [{name: 'orders', primary_key: ['id'], fields: [fld('id'), fld('gross')],
+                 metrics: [{name: 'total', expression: {sql: 'SUM(source.gross)'}}]}],
+     profiles: [{name: 'sp', entities: [{name: 'orders', source: SP('o'), fields: [fld('id', sp('o_id')), fld('gross', sp('gross'))]}]}],
+     dialects: {db: 'SPANNER'}, wantSp: 'SUM(gross)'},
+    {label: 'BigQuery-bound entity (gross_bq) + known Spanner GoogleSQL profile binding gross',
+     entities: [ent('orders', {
+       fields: [fld('id', bq('o_id')), fld('gross', bq('gross_bq'))],
+       metrics: [{name: 'total', expression: {sql: 'SUM(source.gross)'}}],
+     })],
+     profiles: [{name: 'sp', entities: [{name: 'orders', source: SP('o'), fields: [fld('id', sp('o_id')), fld('gross', sp('gross'))]}]}],
+     dialects: {db: 'SPANNER'}, wantSp: 'SUM(gross)'},
+    {label: 'logical entity unbound + unread Spanner profile cannot unblock',
+     entities: [{name: 'orders', primary_key: ['id'], fields: [fld('id'), fld('gross')],
+                 metrics: [{name: 'total', expression: {sql: 'SUM(source.gross)'}}]}],
+     profiles: [{name: 'sp', entities: [{name: 'orders', source: SP('o'), fields: [fld('id', sp('o_id')), fld('gross', sp('gross'))]}]}]},
+    {label: 'bound entity + unread Spanner profile rebinding gross conservatively shadows',
+     entities: [ent('orders', {
+       fields: [fld('id', {sql: 'o_id', ...bq('o_id'), ...sp('o_id')}), fld('gross', {sql: 'gross'})],
+       metrics: [{name: 'total', expression: {sql: 'SUM(source.gross)'}}],
+     })],
+     profiles: [{name: 'sp', entities: [{name: 'orders', source: SP('o'), fields: [fld('id', sp('o_id')), fld('gross', sp('gross_other'))]}]}],
+     wantBq: 'SUM(gross)'},
+    {label: 'bound entity + known Spanner PostgreSQL profile rebinding gross does not shadow',
+     entities: [ent('orders', {
+       fields: [fld('id', {sql: 'o_id', ...bq('o_id'), ...sp('o_id')}), fld('gross', {sql: 'gross'})],
+       metrics: [{name: 'total', expression: {sql: 'SUM(source.gross)'}}],
+     })],
+     profiles: [{name: 'sp', entities: [{name: 'orders', source: SP('o'), fields: [fld('id', dExpr('POSTGRES', 'o_id')), fld('gross', dExpr('POSTGRES', 'gross_pg'))]}]}],
+     dialects: {db: 'POSTGRES'}, wantBq: 'SUM(gross)', wantSp: 'SUM(gross)'},
+    {label: 'unread Spanner profile excluding metric does not shadow',
+     entities: [ent('orders', {
+       fields: [fld('id', {sql: 'o_id', ...bq('o_id'), ...sp('o_id')}), fld('gross', {sql: 'gross'})],
+       metrics: [{name: 'total', expression: {sql: 'SUM(source.gross)'}}],
+     })],
+     profiles: [{name: 'sp', metrics_exclude: ['orders.total'], entities: [{name: 'orders', source: SP('o'), fields: [fld('id', sp('o_id')), fld('gross', sp('gross_other'))]}]}],
+     wantBq: 'SUM(gross)', wantSp: 'SUM(gross)'},
+  ];
+
+  test.each(spShadowCases)('Spanner source.<col>: $label', async ({entities, profiles, dialects, wantBq, wantSp}) => {
+    const map = new Map(Object.entries(dialects ?? {}).map(([db, d]) => [spKey(db), d]));
+    const res = await importSemanticModelYaml(toYaml(doc('google', {entities})), {
+      flavor: 'google', strict: true, transpile: true,
+      profileFiles: (profiles ?? []).map(p => ({fileName: `retail.profile.${p.name}.yaml`, content: toYaml(p)})),
+      readDialects: async () => ({dialects: map, databases: new Map(), failures: new Map()}),
+    });
+    const m = yaml.parse(res.files[0].content).entities.find((e: any) => e.name === 'orders').metrics[0];
+    expect(bqEntry(m)).toBe(wantBq);
+    expect(spEntry(m)).toBe(wantSp);
+  });
+
+  test('Spanner advice across loader tableWarning, validateInlineDialects, completeness (undeployed vs deployedToSpanner), and CLI entrypoints', async () => {
+    const cmd = "add one with 'kcmd import <file> --input first-party --flavor google --transpile'";
+    // 1. tableWarning & validateInlineDialects: advice on transpilable sql, none on vendor-only or MEDIAN or unread DB.
+    const spInlineYaml = toYaml(doc('google', {
+      entities: [{
+        name: 'orders', source: SP('orders'), primary_key: ['id'],
+        fields: [
+          fld('id', {sql: 'o_id', ...sp('o_id')}),
+          fld('code3', {sql: 'LEFT(code, 3)'}),
+          fld('sf_only', dExpr('SNOWFLAKE', 'IFF(TRUE, 1, 0)')),
+        ],
+        metrics: [
+          {name: 'total', expression: {sql: 'SUM(id)'}},
+          {name: 'med', expression: {sql: 'MEDIAN(id)'}},
+        ],
+      }],
+      metrics: [{name: 'rev', entity: 'orders', expression: {sql: 'SUM(orders.id)'}}],
+    }));
+    const loadedSp = loadModels(spInlineYaml, {sourceDialects: spDialects('SPANNER')});
+    expect(loadedSp.warnings.some(w => w.includes("field 'orders.code3'") && w.includes(`; give it one, or ${cmd}`))).toBe(true);
+    expect(loadedSp.warnings.some(w => w.includes("field 'orders.sf_only'") && w.endsWith("entity 'orders' cannot run it"))).toBe(true);
+    expect(loadedSp.warnings.some(w => w.includes("metric 'orders.total'") && w.includes(`; give it one, or ${cmd}`))).toBe(true);
+    expect(loadedSp.warnings.some(w => w.includes("metric 'orders.med'") && w.endsWith("entity 'orders' cannot run it"))).toBe(true);
+    expect(loadedSp.warnings.some(w => w.includes("metric 'rev'") && w.includes(`; give it one, or ${cmd}`))).toBe(true);
+    const loadedUnread = loadModels(spInlineYaml);
+    expect(loadedUnread.warnings.join('\n')).not.toContain('kcmd import');
+
+    const inlineErrs = validateInlineDialects(loadedSp.models[0], 'retail', {sourceDialects: spDialects('SPANNER')});
+    expect(inlineErrs.some(e => e.includes("field 'orders.code3'") && e.includes(cmd))).toBe(true);
+    expect(inlineErrs.some(e => e.includes("field 'orders.sf_only'") && !e.includes('kcmd import'))).toBe(true);
+    // `assumedDialects` withholds Spanner --transpile advice across loader expressionWarning, validateInlineDialects, and validateProfileCompleteness.
+    const assumed = new Set([spKey()]);
+    const loadedAssumed = loadModels(spInlineYaml, {dialect: 'SPANNER', sourceDialects: spDialects('SPANNER'), assumedDialects: assumed});
+    expect(loadedAssumed.warnings.some(w => w.includes("field 'orders.code3'") && w.endsWith('; give it one'))).toBe(true);
+    expect(loadedAssumed.warnings.some(w => w.includes("metric 'orders.total'") && w.endsWith('; give it one'))).toBe(true);
+    expect(loadedAssumed.warnings.join('\n')).not.toContain('kcmd import');
+    const inlineAssumed = validateInlineDialects(loadedSp.models[0], 'retail', {sourceDialects: spDialects('SPANNER'), assumedDialects: assumed});
+    expect(inlineAssumed.some(e => e.includes("field 'orders.code3'") && e.endsWith('; give it one.'))).toBe(true);
+    expect(inlineAssumed.join('\n')).not.toContain('kcmd import');
+
+    // 2. validateProfileCompleteness: undeployed Spanner profile advises --transpile; deployedToSpanner advises metrics_exclude for BOTH model & entity metrics.
+    const spProf = loadProfileFile(toYaml({
+      name: 'sp',
+      entities: [{name: 'orders', source: SP('orders_sp'), fields: [fld('id', sp('o_id')), fld('code3', {sql: 'LEFT(sp_code, 3)'})], fields_exclude: ['sf_only']}],
+    }), 'sp');
+    const undeployed = validateProfileCompleteness(loadedSp.models[0], spProf, [], {sourceDialects: spDialects('SPANNER')});
+    expect(undeployed.some(e => e.includes("field 'orders.code3'") && e.includes(cmd))).toBe(true);
+    expect(undeployed.some(e => e.includes("metric 'orders.total'") && e.includes(cmd))).toBe(true);
+    expect(undeployed.some(e => e.includes("metric 'rev'") && e.includes(cmd))).toBe(true);
+    const assumedComp = validateProfileCompleteness(loadedSp.models[0], spProf, [], {
+      sourceDialects: spDialects('SPANNER'), assumedDialects: assumed,
+    });
+    expect(assumedComp.some(e => e.includes("field 'orders.code3'") && e.endsWith('; give it one'))).toBe(true);
+    expect(assumedComp.some(e => e.includes("metric 'orders.total'"))).toBe(true);
+    expect(assumedComp.join('\n')).not.toContain('kcmd import');
+
+    const deployed = validateProfileCompleteness(loadedSp.models[0], spProf, [], {
+      sourceDialects: spDialects('SPANNER'), deployedToSpanner: true,
+    });
+    expect(deployed.some(e => e.includes("field 'orders.code3'") && e.includes(cmd))).toBe(true);
+    for (const q of ['orders.total', 'rev']) {
+      const line = deployed.find(e => e.includes(`metric '${q}'`))!;
+      expect(line).toContain("add it to 'metrics_exclude', since Spanner has no measures");
+      expect(line).not.toContain('kcmd import');
+    }
+
+    // 3. CLI end-to-end smoke: push, profiles (scopeTranspileOutcomes pre-lookup filter), import, createSemanticRuntimes.
+    const deployedYaml = toYaml(doc('google', {
+      deployments: [{name: 'sp_g', target: SP_GRAPH, profile: 'sp'}],
+      entities: [ent('orders', {
+        metrics: [{name: 'total', expression: {sql: 'SUM(amount)'}}],
+      })],
+      metrics: [{name: 'rev', entity: 'orders', expression: {sql: 'SUM(orders.amount)'}}],
+    }));
+    const spProfYaml = toYaml({
+      name: 'sp',
+      entities: [{name: 'orders', source: SP('orders_sp'), fields: [fld('id', {sql: 'o_id'}), fld('amount', {sql: 'o_amt'})]}],
+    });
+    writeScope(dir, {noModel: true, files: {'retail.yaml': deployedYaml, 'retail.profile.sp.yaml': spProfYaml}});
+    const pushRes = await runPush({}, {validateOnly: true});
+    expect(pushRes.code).toBe(1);
+    expect(pushRes.errors.some(e => e.includes("field 'orders.id'") && e.includes(cmd))).toBe(true);
+    expect(pushRes.errors.some(e => e.includes("metric 'orders.total'") && e.includes("since Spanner has no measures"))).toBe(true);
+    expect(pushRes.errors.some(e => e.includes("metric 'rev'") && e.includes("since Spanner has no measures"))).toBe(true);
+
+    // profiles & createSemanticRuntimes with Spanner GoogleSQL dialect lookup.
+    mock.restore();
+    spyOn(ApiContext, 'default').mockReturnValue(CTX);
+    spyOn(SpannerClient.prototype, 'getDatabase').mockResolvedValue(
+        {status: 200, result: {databaseDialect: 'GOOGLE_STANDARD_SQL'}} as any);
+    const profOut: string[] = [];
+    spyOn(console, 'log').mockImplementation((...a: unknown[]) => profOut.push(a.join(' ')));
+    spyOn(console, 'warn').mockImplementation((...a: unknown[]) => profOut.push(a.join(' ')));
+    spyOn(console, 'error').mockImplementation((...a: unknown[]) => profOut.push(a.join(' ')));
+    expect(await runProfilesCmd({})).toBe(1);
+    expect(profOut.join('\n')).toContain("since Spanner has no measures");
+    expect(profOut.join('\n')).toContain(cmd);
+
+    // Direct `createSemanticRuntimes` makes 0 `getDatabase` calls and withholds unverified Spanner advice.
+    const cleanProf = toYaml({
+      name: 'sp', metrics_exclude: '*',
+      entities: [{name: 'orders', source: SP('orders_sp'), fields: [fld('id', {sql: 'o_id'}), fld('amount', {sql: 'o_amt'})]}],
+    });
+    writeScope(dir, {noModel: true, files: {'retail.yaml': deployedYaml, 'retail.profile.sp.yaml': cleanProf}});
+    mock.restore();
+    const getDbSpy = spyOn(SpannerClient.prototype, 'getDatabase').mockResolvedValue(
+        {status: 200, result: {databaseDialect: 'GOOGLE_STANDARD_SQL'}} as any);
+    const rtWarns: string[] = [];
+    const rts = await createSemanticRuntimes({ctx: CTX, profile: 'sp', onWarning: w => rtWarns.push(w)});
+    expect('error' in rts).toBe(false);
+    expect(getDbSpy).not.toHaveBeenCalled();
+    expect(rtWarns.some(w => w.includes("field 'orders.id'") && w.endsWith("entity 'orders' cannot run it"))).toBe(true);
+    expect(rtWarns.join('\n')).not.toContain('kcmd import');
+
+    // `skillsGenerate` threads verified Spanner dialects (GoogleSQL advises; PG and unreadable withhold without IAM failure).
+    const spSkillModel = toYaml(doc('google', {
+      deployments: [{name: 'sp_g', target: SP_GRAPH, profile: 'sp'}],
+      entities: [{name: 'orders', primary_key: ['id'], fields: [fld('id'), fld('code3')]}],
+    }));
+    const spProfSql = toYaml({
+      name: 'sp',
+      entities: [{name: 'orders', source: SP('orders'), fields: [fld('id', sp('o_id')), fld('code3', {sql: 'LEFT(code, 3)'})]}],
+    });
+    const badProf = toYaml({
+      name: 'bad',
+      entities: [{name: 'orders', source: 'not_a_source', fields: [fld('id', sp('o_id')), fld('code3', sp('c'))]}],
+    });
+    writeScope(dir, {noModel: true, files: {
+      'retail.yaml': spSkillModel, 'retail.profile.sp.yaml': spProfSql, 'retail.profile.bad.yaml': badProf,
+    }});
+    for (const [label, resp, wantAdvice] of [
+      ['GoogleSQL', {status: 200, result: {databaseDialect: 'GOOGLE_STANDARD_SQL'}}, true],
+      ['PostgreSQL', {status: 200, result: {databaseDialect: 'POSTGRESQL'}}, false],
+      ['unreadable', {status: 403, message: 'denied'}, false],
+    ] as const) {
+      mock.restore();
+      spyOn(ApiContext, 'default').mockReturnValue(CTX);
+      spyOn(SpannerClient.prototype, 'getDatabase').mockResolvedValue(resp as any);
+      const out: string[] = [];
+      spyOn(console, 'log').mockImplementation((...a: unknown[]) => out.push(a.join(' ')));
+      spyOn(console, 'warn').mockImplementation((...a: unknown[]) => out.push(a.join(' ')));
+      spyOn(console, 'error').mockImplementation((...a: unknown[]) => out.push(a.join(' ')));
+      expect([label, await skillsGenerate({profile: 'sp', out: path.join(dir, `skills-${label}`), force: true})])
+          .toEqual([label, 0]);
+      const text = out.join('\n');
+      if (wantAdvice) {
+        expect(text).toContain(`${cmd} after fixing this:`);
+      } else {
+        expect(text).not.toContain('kcmd import');
+        if (label === 'PostgreSQL') {
+          expect(text).toContain('POSTGRES');
+          expect(text).not.toContain("no 'SPANNER'");
+        }
+      }
+    }
+
+    // `transpilesSomething` pre-lookup and `scopeTranspileOutcomes` on an unbound entity with `SUM(source.gross)` and a Spanner profile.
+    const r3ModelYaml = toYaml(doc('google', {
+      entities: [{
+        name: 'orders', primary_key: ['id'], fields: [fld('id'), fld('gross')],
+        metrics: [{name: 'total', expression: {sql: 'SUM(source.gross)'}}],
+      }],
+    }));
+    const r3SpProfYaml = toYaml({
+      name: 'sp',
+      entities: [{name: 'orders', source: SP('orders'), fields: [fld('id', sp('o_id')), fld('gross', sp('gross'))]}],
+    });
+    const r3BadProfYaml = toYaml({
+      name: 'bad',
+      entities: [{name: 'orders', source: 'not_a_source', fields: [fld('id', sp('o_id')), fld('gross', sp('gross'))]}],
+    });
+    expect(transpilesSomething(
+        loadModels(r3ModelYaml, {bindingOptional: true}).models[0],
+        [loadProfileFile(r3SpProfYaml, 'sp')])).toBe(true);
+    writeScope(dir, {noModel: true, files: {
+      'retail.yaml': r3ModelYaml, 'retail.profile.sp.yaml': r3SpProfYaml, 'retail.profile.bad.yaml': r3BadProfYaml,
+    }});
+    mock.restore();
+    spyOn(ApiContext, 'default').mockReturnValue(CTX);
+    spyOn(SpannerClient.prototype, 'getDatabase').mockResolvedValue(
+        {status: 200, result: {databaseDialect: 'GOOGLE_STANDARD_SQL'}} as any);
+    const r3Out: string[] = [];
+    spyOn(console, 'log').mockImplementation((...a: unknown[]) => r3Out.push(a.join(' ')));
+    spyOn(console, 'warn').mockImplementation((...a: unknown[]) => r3Out.push(a.join(' ')));
+    spyOn(console, 'error').mockImplementation((...a: unknown[]) => r3Out.push(a.join(' ')));
+    expect(await skillsGenerate({profile: 'sp', out: path.join(dir, 'skills-r3'), force: true})).toBe(0);
+    expect(r3Out.join('\n')).toContain(`${cmd} after fixing this:`);
+    // Also verify `profiles --print-store` emits `after fixing this:` on a Spanner-only model.
+    writeScope(dir, {noModel: true, files: {
+      'retail.yaml': spSkillModel, 'retail.profile.sp.yaml': spProfSql, 'retail.profile.bad.yaml': badProf,
+    }});
+    const psOut2: string[] = [];
+    spyOn(console, 'error').mockImplementation((...a: unknown[]) => psOut2.push(a.join(' ')));
+    expect(await runProfilesCmd({printStore: true})).toBe(1);
+    expect(psOut2.join('\n')).toContain(`${cmd} after fixing this:`);
+
+    // Spanner GoogleSQL entity with `SUM(source.gross)`, a sibling PG profile rebinding `gross`, and an invalid sibling profile.
+    const r3PgModel = toYaml(doc('google', {
+      entities: [{
+        name: 'orders', source: SP('orders', 'g_db'), primary_key: ['id'],
+        fields: [fld('id', sp('o_id')), fld('gross', sp('gross'))],
+        metrics: [{name: 'total', expression: {sql: 'SUM(source.gross)'}}],
+      }],
+    }));
+    const r3PgProf = toYaml({
+      name: 'pg',
+      entities: [{name: 'orders', source: SP('orders', 'pg_db'),
+        fields: [fld('id', dExpr('POSTGRES', 'o_id')), fld('gross', dExpr('POSTGRES', 'gross_pg'))]}],
+    });
+    expect(transpilesSomething(
+        loadModels(r3PgModel, {bindingOptional: true}).models[0],
+        [loadProfileFile(r3PgProf, 'pg')])).toBe(true);
+    writeScope(dir, {noModel: true, files: {
+      'retail.yaml': r3PgModel, 'retail.profile.pg.yaml': r3PgProf, 'retail.profile.bad.yaml': r3BadProfYaml,
+    }});
+    mock.restore();
+    spyOn(ApiContext, 'default').mockReturnValue(CTX);
+    spyOn(SpannerClient.prototype, 'getDatabase').mockImplementation(async (_p: string, _i: string, db: string) =>
+        ({status: 200, result: {databaseDialect: db === 'pg_db' ? 'POSTGRESQL' : 'GOOGLE_STANDARD_SQL'}}) as any);
+    const pgOut: string[] = [];
+    spyOn(console, 'log').mockImplementation((...a: unknown[]) => pgOut.push(a.join(' ')));
+    spyOn(console, 'warn').mockImplementation((...a: unknown[]) => pgOut.push(a.join(' ')));
+    spyOn(console, 'error').mockImplementation((...a: unknown[]) => pgOut.push(a.join(' ')));
+    expect(await skillsGenerate({out: path.join(dir, 'skills-pg-sib'), force: true})).toBe(0);
+    expect(pgOut.join('\n')).toContain(`${cmd} after fixing this:`);
+    pgOut.length = 0;
+    expect(await runProfilesCmd({printStore: true})).toBe(1);
+    expect(pgOut.join('\n')).toContain(`${cmd} after fixing this:`);
+
+    // Unread Spanner model entity shadowing `source.gross` still blocks SPANNER
+    // translation alongside a verified Spanner GoogleSQL sibling profile.
+    const unModel = toYaml(doc('google', {
+      entities: [{
+        name: 'orders', source: SP('orders', 'db_un'), primary_key: ['id'],
+        fields: [fld('id', sp('o_id')), fld('gross', sp('gross_other'))],
+        metrics: [{name: 'total', expression: {sql: 'SUM(source.gross)'}}],
+      }],
+    }));
+    const gsqlProf = toYaml({
+      name: 'sp',
+      entities: [{name: 'orders', source: SP('orders', 'g_db'),
+        fields: [fld('id', sp('o_id')), fld('gross', sp('gross'))]}],
+    });
+    mock.restore();
+    const unRes = await importSemanticModelYaml(unModel, {
+      flavor: 'google', strict: true, transpile: true,
+      profileFiles: [{fileName: 'retail.profile.sp.yaml', content: gsqlProf}],
+      readDialects: async () => ({
+        dialects: spDialects('SPANNER', 'g_db'),
+        databases: new Map<string, string>(),
+        failures: new Map([[spKey('db_un'), {reason: '403 permission denied', unread: true}]]),
+      }),
+    });
+    expect(unRes.errors).toEqual([]);
+    expect(unRes.warnings.join('\n')).toContain(
+        "could not transpile 'OSSIE_SQL_2026' -> 'SPANNER' (kcmd does not translate 'source.gross', because field 'gross' shadows column 'gross')");
+    const unTotal = loadModels(unRes.files[0].content, {bindingOptional: true}).models[0].entities[0].metrics![0];
+    expect(unTotal.dialects?.some(d => d.dialect === 'SPANNER')).toBeFalsy();
+
+    // Mirror case: Spanner PG model entity shadowing `source.gross` paired with
+    // a Spanner GoogleSQL sibling profile passes pre-lookup `transpilesSomething`
+    // and keeps `after fixing this:` in `skillsGenerate` and `--print-store`.
+    const pgOwnerModel = toYaml(doc('google', {
+      entities: [{
+        name: 'orders', source: SP('orders', 'pg_db'), primary_key: ['id'],
+        fields: [fld('id', dExpr('POSTGRES', 'o_id')), fld('gross', dExpr('POSTGRES', 'gross_pg'))],
+        metrics: [{name: 'total', expression: {sql: 'SUM(source.gross)'}}],
+      }],
+    }));
+    expect(transpilesSomething(
+        loadModels(pgOwnerModel, {bindingOptional: true}).models[0],
+        [loadProfileFile(gsqlProf, 'sp')])).toBe(true);
+    writeScope(dir, {noModel: true, files: {
+      'retail.yaml': pgOwnerModel, 'retail.profile.sp.yaml': gsqlProf, 'retail.profile.bad.yaml': r3BadProfYaml,
+    }});
+    spyOn(ApiContext, 'default').mockReturnValue(CTX);
+    spyOn(SpannerClient.prototype, 'getDatabase').mockImplementation(async (_p: string, _i: string, db: string) =>
+        ({status: 200, result: {databaseDialect: db === 'pg_db' ? 'POSTGRESQL' : 'GOOGLE_STANDARD_SQL'}}) as any);
+    const pgOwnerOut: string[] = [];
+    spyOn(console, 'log').mockImplementation((...a: unknown[]) => pgOwnerOut.push(a.join(' ')));
+    spyOn(console, 'warn').mockImplementation((...a: unknown[]) => pgOwnerOut.push(a.join(' ')));
+    spyOn(console, 'error').mockImplementation((...a: unknown[]) => pgOwnerOut.push(a.join(' ')));
+    expect(await skillsGenerate({profile: 'sp', out: path.join(dir, 'skills-pg-owner'), force: true})).toBe(0);
+    expect(pgOwnerOut.join('\n')).toContain(`${cmd} after fixing this:`);
+    pgOwnerOut.length = 0;
+    expect(await runProfilesCmd({profile: 'sp', printStore: true})).toBe(1);
+    expect(pgOwnerOut.join('\n')).toContain(`${cmd} after fixing this:`);
+
+    writeScope(dir, {noModel: true, files: {'retail.yaml': deployedYaml, 'retail.profile.sp.yaml': cleanProf}});
+    spyOn(console, 'log').mockImplementation(() => {});
+    spyOn(console, 'warn').mockImplementation(() => {});
+    expect(await importModel('catalog/EntryGroups/commerce_eg/retail.yaml', {
+      flavor: 'google', input: 'first-party', transpile: true,
+    })).toBe(0);
+    mock.restore();
+    const afterPush = await runPush({}, {validateOnly: true});
+    expect(afterPush.code).toBe(0);
+    expect([...afterPush.errors, ...afterPush.warnings].join('\n')).not.toContain('kcmd import');
+    expect(spannerTranslation(
+        loadModels(fs.readFileSync(path.join(dir, 'catalog/EntryGroups/commerce_eg/retail.yaml'), 'utf8')).models[0].entities[0].fields[0],
+        ['orders'])).toBeUndefined();
+
+    // Flag-off parity: with KCMD_OSSIE_0_3=0, `scopeTranspileOutcomes` does not override runtime's Spanner dialect for 0.2.0dev models.
+    const v02Model = toYaml({
+      version: '0.2.0.dev0/google',
+      semantic_model: [{
+        name: 'retail',
+        entities: [{
+          name: 'orders', source: BQ('orders'), primary_key: ['o_id'],
+          fields: [
+            {name: 'id', expression: {dialects: [{dialect: 'BIGQUERY', expression: 'o_id'}]}},
+            {name: 'sf', expression: {dialects: [{dialect: 'SNOWFLAKE', expression: 'IFF(TRUE, 1, 0)'}]}},
+          ],
+        }],
+      }],
+    });
+    const v02SpProf = toYaml({
+      name: 'sp',
+      entities: [{
+        name: 'orders', source: SP('orders'),
+        fields: [
+          {name: 'id', expression: {dialects: [{dialect: 'SPANNER', expression: 'o_id'}]}},
+          {name: 'sf', expression: {dialects: [{dialect: 'SNOWFLAKE', expression: 'IFF(TRUE, 1, 0)'}]}},
+        ],
+      }],
+    });
+    writeScope(dir, {noModel: true, files: {'retail.yaml': v02Model, 'retail.profile.sp.yaml': v02SpProf}});
+    mock.restore();
+    spyOn(ApiContext, 'default').mockReturnValue(CTX);
+    spyOn(SpannerClient.prototype, 'getDatabase').mockResolvedValue(
+        {status: 200, result: {databaseDialect: 'POSTGRESQL'}} as any);
+    const offOut: string[] = [];
+    spyOn(console, 'log').mockImplementation((...a: unknown[]) => offOut.push(a.join(' ')));
+    spyOn(console, 'warn').mockImplementation((...a: unknown[]) => offOut.push(a.join(' ')));
+    spyOn(console, 'error').mockImplementation((...a: unknown[]) => offOut.push(a.join(' ')));
+    expect(await withOssie03('0', () => skillsGenerate({
+      profile: 'sp', out: path.join(dir, 'skills-flag-off'), force: true,
+    }))).toBe(0);
+    expect(offOut.join('\n')).toContain("the SPANNER table of entity 'orders' cannot run it");
+    expect(offOut.join('\n')).not.toContain('POSTGRES');
+  });
 });

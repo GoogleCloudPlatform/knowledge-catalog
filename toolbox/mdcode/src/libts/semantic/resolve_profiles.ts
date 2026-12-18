@@ -28,15 +28,15 @@
 //     entity or a relationship; in 0.3.0, completeness forbids excluding key or
 //     join fields.
 
-import {graphDeploymentProfiles} from './deployment_target';
+import {deploymentTargetKey, graphDeploymentProfiles} from './deployment_target';
 import {ossie03FieldProblems, queryProblem, selfReferences} from './expression_checks';
 import {Action, allMetrics, checkedJoinSides, coversKey, Entity, expressionDialectFor, expressionForDialect, Field, FIELD_BINDING_KEYS, hasUsableKey, isFieldBound, isOssie03Version, Metric, OSSIE_SQL, ProfileEntityBinding, ProfileRelationshipBinding, ProfileSpec, Relationship, sameBinding, SemanticModel, SqlDialect} from './ir';
-import {article, cloudSqlTableOf, COMMA_ADVICE, databaseOf, DEFAULT_DIALECT, DIALECT_OF_ENTRY_TYPE, DIALECT_OF_FQN_PREFIX, dialectLookupKey, entitiesWord, entityAndMetricWarnings, entityWord, expressionDocOf, ExpressionForm, expressionFormFor, flavorOf, FormatVersion, googleBlockProfiles, inferMetricEntities, inheritedNoSqlProblems, joinKeyLoadWarnings, joinLengthMessage, listed, LoadOptions, loadSemanticModels, ModelDocument, modelDocumentError, modelFileKeysAt, noSqlReason, parseExecutor, parseFieldBinding, parseFieldExpression, parseSource, plural, readFieldExpression, rejectInvalidGoogleKeyEntries, SemanticModelError, skipBigQueryAggWarning, spannerDatabaseOf, thirdPartyEntryOf, validate03KeyEntries, writtenSource} from './loader';
+import {article, cloudSqlTableOf, COMMA_ADVICE, databaseOf, DEFAULT_DIALECT, DIALECT_OF_ENTRY_TYPE, DIALECT_OF_FQN_PREFIX, dialectLookupKey, entitiesWord, entityAndMetricWarnings, entityWord, expressionDocOf, ExpressionForm, expressionFormFor, flavorOf, FormatVersion, googleBlockProfiles, inferMetricEntities, inheritedNoSqlProblems, joinKeyLoadWarnings, joinLengthMessage, listed, LoadOptions, loadSemanticModels, ModelDocument, modelDocumentError, modelFileKeysAt, noSqlReason, parseExecutor, parseFieldBinding, parseFieldExpression, parseSource, plural, readFieldExpression, rejectInvalidGoogleKeyEntries, SemanticModelError, skipBigQueryAggWarning, spannerDatabaseOf, thirdPartyEntryOf, validate03KeyEntries, verifiedSourceDialects, writtenSource} from './loader';
 import {DeclaredNames, declaredName, fieldCaseErrors, isRegularOssieIdentifier, lowerAscii, qualifierCaseError, QuotedMatch, unquoteOssieIdentifier, upperQuotedSpellings} from './names';
 import {ancestorsOf, declaredConceptFields, declaredFieldNames, EntityFieldNames, InheritanceError, resolveInheritance} from './resolve_inheritance';
 import {columnReferences, columnsForSource, columnsWithoutDialect, entitiesReached, entryQuotedMatch, fieldsReadOn, holdsSubquery, isColumnName, selfReferenceMessage} from './sql_expr_utils';
 import {ossieColumns, SqlColumn} from './sql_parser';
-import {bigQueryTranslation} from './transpile';
+import {bigQueryTranslation, spannerTranslation} from './transpile';
 import {documentValue, yamlErrorMessage} from './yaml_options';
 
 // The implicit profile: the inline bindings already in the model document (the
@@ -527,7 +527,7 @@ export function loadProfileFile(
 export type DialectLoad =
     Pick<
         LoadOptions,
-        'sourceDialects'|'thirdPartyImport'|'fieldTextChecked'|
+        'sourceDialects'|'assumedDialects'|'thirdPartyImport'|'fieldTextChecked'|
         'joinKeysChecked'|'transpileOutcomes'|'siblingProfiles'|
         'messageFlavor'>&{
       sourceDatabases?: ReadonlyMap<string, string>;
@@ -540,12 +540,12 @@ export interface ApplyProfileOptions {
   // field takes, the source dialects it was given, whether the caller checks
   // each field's text on its table (LoadOptions.fieldTextChecked), whether it
   // checks join key coverage (LoadOptions.joinKeysChecked), and what
-  // the import the advice to add a BigQuery text suggests gives
+  // the import the advice to add a translated text suggests gives
   // (LoadOptions.transpileOutcomes).
   load?: Pick<
       LoadOptions,
-      'dialect'|'sourceDialects'|'fieldTextChecked'|'joinKeysChecked'|
-      'transpileOutcomes'|'siblingProfiles'>;
+      'dialect'|'sourceDialects'|'assumedDialects'|'fieldTextChecked'|
+      'joinKeysChecked'|'transpileOutcomes'|'siblingProfiles'>;
   // Collects the warnings a load gives for the values the profile sets.
   // applyProfile only; the other functions return them.
   warnings?: string[];
@@ -586,7 +586,8 @@ export function applyProfile(
       ...entityAndMetricWarnings(
           model, opts.load?.dialect ?? DEFAULT_DIALECT, undefined, undefined,
           opts.load?.transpileOutcomes, undefined,
-          [...(opts.load?.siblingProfiles?.get(model.name) ?? []), profile]),
+          [...(opts.load?.siblingProfiles?.get(model.name) ?? []), profile],
+          undefined, opts.load),
       ...(opts.load?.joinKeysChecked ? [] : joinKeyLoadWarnings(model)),
     ]);
     opts.warnings.push(...res.warnings.filter(w => !before.has(w)));
@@ -1047,7 +1048,7 @@ function warningsAfterProfile(
       profiles: readonly ProfileSpec[] = extraProfiles) => [
     ...entityAndMetricWarnings(
         m, preferred, checked, docName, opts.load?.transpileOutcomes, stated,
-        profiles, model),
+        profiles, model, opts.load),
     ...(joinKeysChecked ? [] : joinKeyLoadWarnings(m, docName)),
   ].map(w => prefix + w);
   const before = new Set(warningsOf(model, undefined, loadProfiles));
@@ -2036,10 +2037,15 @@ export function importCommand(
   return `kcmd import <file>${input} --flavor ${flavor} ${flags}`;
 }
 
-// Whether `profile` is a BigQuery profile of `model`: each accepted source it
-// states for a concrete entity of `model` is BigQuery or BigLake, and at least one is stated.
-export function isBigQueryProfile(
-    profile: ProfileSpec, model: Pick<SemanticModel, 'entities'>): boolean {
+// Target dialects to translate into for `profile` of `model`, matching its
+// accepted concrete sources: BIGQUERY for BigQuery/BigLake, SPANNER for Spanner
+// GoogleSQL, and none otherwise. When all stated sources are Spanner tables and
+// none is known non-GoogleSQL, `unread` lists the Spanner databases missing
+// from `sourceDialects`.
+export function profileTranspileTargets(
+    profile: ProfileSpec, model: Pick<SemanticModel, 'entities'>,
+    sourceDialects?: ReadonlyMap<string, string>):
+    {targets: readonly SqlDialect[]; unread: string[]} {
   const concrete = new Set((model.entities ?? []).filter(e => !e.abstract).map(e => e.name));
   const entities = profile.entities.flatMap(({name, source}) => {
     if (!concrete.has(name) || source === undefined) return [];
@@ -2047,38 +2053,86 @@ export function isBigQueryProfile(
       if (err instanceof SemanticModelError) return [];
       throw err;
     }
-    return [{authoredSource: source, dataSource: source}];
+    const key = dialectLookupKey(source.trim());
+    return [{authoredSource: source, dataSource: source, sourceDialect: key ? sourceDialects?.get(key) : undefined}];
   });
-  return sourcesDialect({entities}) === 'BIGQUERY';
-}
-
-// Whether `kcmd import --transpile` adds a BigQuery text to a field, entity- or
-// model-level metric of `model`, or a field bound by a BigQuery profile in
-// `profiles` while `model` or a profile binds a BigQuery table.
-export function transpilesSomething(
-    model: SemanticModel, profiles: ProfileSpec[] = []): boolean {
-  const is03 = isOssie03Version(model.version);
-  const allProfiles = is03 ? [...new Set([...(model.profiles ?? []), ...profiles])] : profiles;
-  const checkedProfiles = is03 ?
-      allProfiles.filter(p => isBigQueryProfile(p, model)) : profiles;
-  const onBigQuery = (e: Pick<Entity, 'abstract'|'authoredSource'|'dataSource'>) =>
-      sourcesDialect({entities: [e]}) === 'BIGQUERY';
-  const profileOnBigQuery = is03 ?
-      checkedProfiles.length > 0 :
-      profiles.some(p => p.entities.some(pe => onBigQuery({dataSource: pe.source ?? '', authoredSource: pe.source})));
-  if (!(model.entities ?? []).some(onBigQuery) && !profileOnBigQuery) {
-    return false;
+  const dialect = sourcesDialect({entities});
+  if (dialect === 'BIGQUERY' || dialect === 'SPANNER') return {targets: [dialect], unread: []};
+  if (entities.length > 0 && entities.every(e => spannerDatabaseOf(e.authoredSource.trim()) !== undefined &&
+      (e.sourceDialect === undefined || e.sourceDialect === 'SPANNER'))) {
+    return {
+      targets: [],
+      unread: [...new Set(entities.filter(e => e.sourceDialect === undefined)
+          .map(e => spannerDatabaseOf(e.authoredSource.trim())!))],
+    };
   }
-  const entityNames = (model.entities ?? []).map(e => e.name);
-  const baseCtx = {model, profiles: allProfiles};
-  return (model.entities ?? []).some(e => (e.fields ?? []).some(f => bigQueryTranslation(f, entityNames, baseCtx) !== undefined)) ||
-      allMetrics(model).some(({metric, owner}) =>
-          bigQueryTranslation(metric, entityNames, {...baseCtx, owner, metricName: metric.name}) !== undefined) ||
-      checkedProfiles.some(p => p.entities.some(pe => (pe.fields ?? []).some(
-          f => bigQueryTranslation(f, entityNames, baseCtx) !== undefined)));
+  return {targets: [], unread: []};
 }
 
-// What the import that the advice to add a BigQuery text suggests gives, by
+// Whether `profile` is a BigQuery profile of `model`: each accepted source it
+// states for a concrete entity of `model` is BigQuery or BigLake, and at least one is stated.
+export function isBigQueryProfile(
+    profile: ProfileSpec, model: Pick<SemanticModel, 'entities'>): boolean {
+  return profileTranspileTargets(profile, model).targets.includes('BIGQUERY');
+}
+
+// Whether `kcmd import --transpile` adds a translation in a dialect a table of
+// `model` or `profiles` runs: BigQuery when one binds a BigQuery table, or, in
+// 0.3.0, Spanner when one binds a Spanner GoogleSQL table (or an unread Spanner
+// table before lookup, when `sourceDialects` is undefined).
+export function transpilesSomething(
+    model: SemanticModel, profiles: ProfileSpec[] = [],
+    sourceDialects?: ReadonlyMap<string, string>): boolean {
+  const toEnt = (source: string|undefined) => {
+    const key = source ? dialectLookupKey(source.trim()) : undefined;
+    return {dataSource: source ?? '', authoredSource: source, sourceDialect: key ? sourceDialects?.get(key) : undefined};
+  };
+  const onBigQuery = (e: Pick<Entity, 'abstract'|'authoredSource'|'dataSource'|'sourceDialect'>) =>
+      sourcesDialect({entities: [e]}) === 'BIGQUERY';
+  const onSpanner = (e: Pick<Entity, 'abstract'|'authoredSource'|'dataSource'|'sourceDialect'>) => {
+    const src = writtenSource(e).trim();
+    const key = src ? dialectLookupKey(src) : undefined;
+    const lookedUp = e.sourceDialect ?? (key ? sourceDialects?.get(key) : undefined);
+    const d = sourcesDialect({entities: [{...e, sourceDialect: lookedUp}]});
+    return d === 'SPANNER' || (d === null && sourceDialects === undefined &&
+        spannerDatabaseOf(src) !== undefined && lookedUp === undefined);
+  };
+  const modelEntities = model.entities ?? [];
+  const ossie03 = isOssie03Version(model.version);
+  const allProfiles = ossie03 ? [...new Set([...(model.profiles ?? []), ...profiles])] : profiles;
+  const bqProfiles = ossie03 ? allProfiles.filter(p => isBigQueryProfile(p, model)) : profiles;
+  const spProfiles = ossie03 ? allProfiles.filter(p => {
+    const {targets, unread} = profileTranspileTargets(p, model, sourceDialects);
+    return targets.includes('SPANNER') || (sourceDialects === undefined && unread.length > 0);
+  }) : [];
+  const profileHasBigQuery = ossie03 ?
+      bqProfiles.length > 0 :
+      profiles.some(p => p.entities.some(pe => onBigQuery(toEnt(pe.source))));
+  const hasBigQuery = modelEntities.some(onBigQuery) || profileHasBigQuery;
+  const hasSpanner = ossie03 && (modelEntities.some(onSpanner) || spProfiles.length > 0);
+  if (!hasBigQuery && !hasSpanner) return false;
+  const entityNames = modelEntities.map(e => e.name);
+  const metrics = allMetrics(model);
+  const translates = (
+      fn: typeof bigQueryTranslation, checked: readonly ProfileSpec[],
+      ctx: {model: SemanticModel; profiles: ProfileSpec[]; sourceDialects?: ReadonlyMap<string, string>; optimisticSpanner?: boolean}) =>
+      modelEntities.some(e => (e.fields ?? []).some(f => fn(f, entityNames, ctx) !== undefined)) ||
+      metrics.some(({metric, owner}) =>
+          fn(metric, entityNames, {...ctx, owner, metricName: metric.name}) !== undefined) ||
+      checked.some(p => p.entities.some(pe => (pe.fields ?? []).some(f => fn(f, entityNames, ctx) !== undefined)));
+  if (hasBigQuery && translates(
+      bigQueryTranslation, bqProfiles, {model, profiles: allProfiles, sourceDialects})) {
+    return true;
+  }
+  if (hasSpanner && translates(
+      spannerTranslation, spProfiles,
+      {model, profiles: allProfiles, sourceDialects, optimisticSpanner: sourceDialects === undefined})) {
+    return true;
+  }
+  return false;
+}
+
+// What the import that the advice to add a translated text suggests gives, by
 // the name push's messages give its model document: null when it would write
 // its files, or the first error it would stop on. A command that may give the
 // advice runs that import first, writing nothing (see transpilesSomething).
@@ -2088,21 +2142,31 @@ export interface TranspileAdviceContext {
   owner?: Entity;
   metricName?: string;
   profiles?: readonly ProfileSpec[];
+  sourceDialects?: ReadonlyMap<string, string>;
 }
 
-// The advice to add a BigQuery text to `node` ("add one with '<command>'",
-// followed by the first blocking import error in `outcomes` when present), or
-// undefined when `bigQueryTranslation` produces none (including shadowed
-// `source.<column>` or unexpandable `AGG(...)` in 0.3.0).
+// The advice to add a `dialect` text (BIGQUERY, or SPANNER in 0.3.0) to `node`
+// ("add one with '<command>'", followed by the first blocking import error in
+// `outcomes` when present), or undefined when translation produces none.
 export function transpileAdvice(
     model: Pick<SemanticModel, 'entities'|'version'|'thirdPartyImport'|'profiles'>,
     document: string,
     node: Pick<Field, 'sql'|'dialects'|'expression'|'importedExpression'|'importedDialect'>,
-    outcomes?: TranspileOutcomes, ctx?: TranspileAdviceContext): string|undefined {
-  const hasSource = node.importedExpression !== undefined ||
-      (isOssie03Version(model.version) && node.sql !== undefined);
-  if (!hasSource || bigQueryTranslation(node, (model.entities ?? []).map(e => e.name), {model, ...ctx}) === undefined) {
-    return undefined;
+    outcomes?: TranspileOutcomes, ctx?: TranspileAdviceContext,
+    dialect: string = 'BIGQUERY'): string|undefined {
+  const ossie03 = isOssie03Version(model.version);
+  const entityNames = (model.entities ?? []).map(e => e.name);
+  if (dialect === 'SPANNER') {
+    if (!ossie03 || node.sql === undefined ||
+        spannerTranslation(node, entityNames, {model, ...ctx}) === undefined) {
+      return undefined;
+    }
+  } else {
+    const hasSource = node.importedExpression !== undefined ||
+        (ossie03 && node.sql !== undefined);
+    if (!hasSource || bigQueryTranslation(node, entityNames, {model, ...ctx}) === undefined) {
+      return undefined;
+    }
   }
   const command = `add one with '${importCommand('--transpile', model)}'`;
   const stop = outcomes?.get(document);
@@ -2110,12 +2174,14 @@ export function transpileAdvice(
 }
 
 // The advice suffix for a node lacking text in `dialect`: "; give it one", or
-// "; give it one, or <transpileAdvice>" when `dialect` is BIGQUERY.
+// "; give it one, or <transpileAdvice>" for BIGQUERY (or SPANNER in 0.3.0).
 export function importHint(
     f: Parameters<typeof transpileAdvice>[2], dialect: string,
     model: Parameters<typeof transpileAdvice>[0], document: string,
     outcomes?: TranspileOutcomes, ctx?: TranspileAdviceContext): string {
-  const advice = dialect === 'BIGQUERY' ? transpileAdvice(model, document, f, outcomes, ctx) : undefined;
+  const advice = dialect === 'BIGQUERY' || (dialect === 'SPANNER' && isOssie03Version(model.version)) ?
+      transpileAdvice(model, document, f, outcomes, ctx, dialect) :
+      undefined;
   return advice ? `; give it one, or ${advice}` : '; give it one';
 }
 
@@ -2287,6 +2353,9 @@ export interface CompletenessOptions extends DialectLoad {
   // leaves to validateInlineDialects' report, as fieldLabel and metricLabel
   // name them.
   onMissingTextChecked?: (reported: string[], deferred: string[]) => void;
+  // For 0.3.0 models, whether a deployment using this profile targets Spanner,
+  // which has no measures, so only excluding metrics passes.
+  deployedToSpanner?: boolean;
 }
 
 /**
@@ -2719,6 +2788,9 @@ export function validateProfileCompleteness(
   // For 0.3.0 models, undeployed profiles warn instead of refusing.
   if (dialect) {
     const ossie03 = isOssie03Version(baseModel.version);
+    const spannerVerified = dialect === 'SPANNER' && ossie03 && !(profiled.entities ?? []).some(
+        e => !e.abstract && !rejected.has(e.name) &&
+            Boolean(opts.assumedDialects?.has(dialectLookupKey(writtenSource(e).trim()) ?? '')));
     const refuses = !ossie03 || (opts.refusesMissingText ?? true);
     const defaultRefuses = !ossie03 || (opts.defaultRefusesMissingText ?? true);
     const missingDest = refuses ? errors : warnings;
@@ -2747,8 +2819,8 @@ export function validateProfileCompleteness(
                   dialect} or ANSI_SQL, and this profile's sources are ${
                   dialect}${
                   importHint(
-                      f, dialect, baseModel, document,
-                      opts.transpileOutcomes)}`);
+                      f, dialect === 'SPANNER' && !spannerVerified ? '' : dialect,
+                      baseModel, document, opts.transpileOutcomes)}`);
         }
       }
     }
@@ -2763,7 +2835,17 @@ export function validateProfileCompleteness(
         if (skipBigQueryAggWarning(m, owner !== undefined, [dialect])) {
           continue;
         }
-        const advice = dialect === 'BIGQUERY' ?
+        // A Spanner deployment refuses any metric the profile leaves in,
+        // so a text for it, written or imported, does not pass there.
+        if (is03 && opts.deployedToSpanner) {
+          missingItems.push(metricLabel(qualifiedName));
+          missingDest.push(
+              `${at}: metric '${qualifiedName}' has no expression for ${dialect} or ` +
+              `ANSI_SQL, and this profile's sources are ${dialect}; add it ` +
+              `to 'metrics_exclude', since Spanner has no measures`);
+          continue;
+        }
+        const advice = dialect === 'BIGQUERY' || spannerVerified ?
             transpileAdvice(baseModel, document, m, opts.transpileOutcomes, {
               owner,
               metricName: m.name,
@@ -2772,7 +2854,8 @@ export function validateProfileCompleteness(
                 ...(opts.siblingProfiles?.get(document) ?? []),
                 profile,
               ],
-            }) :
+              sourceDialects: verifiedSourceDialects(opts),
+            }, dialect) :
             undefined;
         // Advice that ends with an error comes last.
         const choices = advice === undefined ?
@@ -3155,12 +3238,21 @@ export function namedProfileErrors(
       const defaultRefusesMissingText = !isOssie03Version(logical.version) ||
           deployedByDoc === undefined ||
           profileDeployed(docDeployments, DEFAULT_PROFILE);
+      const spannerDeployments:
+          ReadonlyArray<{profile?: string; engine?: string; target?: string}>|undefined =
+              deployedByDoc !== undefined ? docDeployments : base.deployments;
+      const deployedToSpanner = !!spannerDeployments?.some(
+          dep => (dep.profile ?? DEFAULT_PROFILE) === p.name &&
+              (dep.engine === 'spanner' ||
+               (dep.target !== undefined &&
+                deploymentTargetKey(dep.target).startsWith('spanner/'))));
       errors.push(
           ...validateProfileCompleteness(logical, spec, profileWarnings, {
             ownSqlOnly,
             document: d.name,
             refusesMissingText,
             defaultRefusesMissingText,
+            deployedToSpanner,
             ...load,
             inlineItems: missingText &&
                 (missingText.inline.get(d.name) ?? new Set()),

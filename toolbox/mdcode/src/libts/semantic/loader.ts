@@ -17,7 +17,7 @@ import {deploymentTargetKey} from './deployment_target';
 import {Action, ActionParameter, AffectedConcept, AiContext, ALLOWED_DIALECTS, ALLOWED_DIALECTS_0_3, CARDINALITIES, checkedJoinSides, CONCEPT_OPERATIONS, Constraint, CONSTRAINT_SEVERITIES, coversKey, CustomExtension, DATA_TYPES, DataType, DialectExpression, Entity, Executor, Field, FIELD_DEFAULT_AGGREGATIONS, FIELD_DEFAULT_TIME_GRANULARITIES, FieldExtendedMetadata, Flavor, hasUsableKey, isFieldBound, isOssie03Version, Metric, METRIC_DESIRED_DIRECTIONS, MetricExtendedMetadata, normalizeDataType, OSSIE_0_3_VERSION, ossie03Enabled, OSSIE_SQL, ProfileSpec, Relationship, SemanticModel, SqlDialect, VIOLATION_EFFECTS,} from './ir';
 import {keyEntryIdentity, lowerAscii, NameKind, nameProblem, QuotedMatch, unquoteOssieIdentifier} from './names';
 import {DeclaredConcept, declaredConceptFields, declaredFieldNames} from './resolve_inheritance';
-import {DEFAULT_PROFILE, fieldsOnTables, importCommand, importHint, noTextFor, profileSpecOf, sourcesDialect, TableDialects, tableDialects, targetKeysFor, TranspileOutcomes} from './resolve_profiles';
+import {DEFAULT_PROFILE, fieldsOnTables, importCommand, importHint, noTextFor, profileSpecOf, sourcesDialect, TableDialects, tableDialects, targetKeysFor, transpileAdvice, TranspileOutcomes} from './resolve_profiles';
 import {columnsForSource, entitiesReached, entryQuotedMatch, withoutQualifier} from './sql_expr_utils';
 import {aggSourceCalls, holdsNoSql, holdsOssieSqlError, validateOssieSql, withoutComments} from './sql_parser';
 import {doubleQuotedNames, hasDoubleQuotedColumn} from './transpile';
@@ -38,6 +38,9 @@ export interface LoadOptions {
   // Spanner database's. Without this map such a source implies no dialect, as
   // dialectOfSources describes.
   sourceDialects?: ReadonlyMap<string, string>;
+  // Lookup keys in `sourceDialects` whose Spanner dialect was assumed rather
+  // than read from Spanner, so transpile advice withholds Spanner suggestions.
+  assumedDialects?: ReadonlySet<string>;
   // Turns `parseSource`'s rejection of an unaccepted table source form into a
   // warning so a caller can load a document whose sources have not all been
   // repointed yet.
@@ -2738,8 +2741,17 @@ const DOUBLE_QUOTES_AS_TEXT: Record<string, string> = {
 
 // A field or metric as a warning names it in `ctx`, in `model`, whose
 // document push's messages name `document`, with what the import the advice
-// to add a BigQuery text suggests gives in `outcomes`. A metric reads fields
+// to add a translated text suggests gives in `outcomes`. A metric reads fields
 // as `entity.field`.
+type AdviceDialects = Pick<LoadOptions, 'sourceDialects'|'assumedDialects'>;
+
+export function verifiedSourceDialects(
+    dialects?: AdviceDialects): ReadonlyMap<string, string>|undefined {
+  const {sourceDialects, assumedDialects} = dialects ?? {};
+  if (!sourceDialects || !assumedDialects?.size) return sourceDialects;
+  return new Map([...sourceDialects].filter(([k]) => !assumedDialects.has(k)));
+}
+
 interface Subject {
   ctx: string;
   metric: boolean;
@@ -2751,6 +2763,7 @@ interface Subject {
       'entities'|'version'|'messageFlavor'|'thirdPartyImport'|'profiles'>;
   document: string;
   outcomes?: TranspileOutcomes;
+  dialects?: AdviceDialects;
 }
 
 // The warning `item` gives on a table of `dialect`, in capitals, or undefined
@@ -2774,14 +2787,18 @@ function expressionWarning(
         Field,
         'sql'|'expression'|'dialects'|'stringForm'|'importedExpression'|
         'importedDialect'>,
-    subject: Subject, dialect: string, preferred: string): string|undefined {
+    subject: Subject, dialect: string, preferred: string,
+    assumed = false): string|undefined {
   if (skipBigQueryAggWarning(item, !!subject.entityMetric, [dialect])) {
     return undefined;
   }
   const {ctx} = subject;
-  const adviceCtx = subject.metric ?
-      {owner: subject.owner, metricName: subject.metricName} :
-      undefined;
+  const adviceCtx = subject.metric ? {
+    owner: subject.owner,
+    metricName: subject.metricName,
+    sourceDialects: verifiedSourceDialects(subject.dialects),
+  } : undefined;
+  const hintDialect = assumed && dialect === 'SPANNER' ? '' : preferred.toUpperCase();
   const dialects = item.dialects ?? [];
   if (!dialects.length) {
     if (item.sql === undefined || dialect !== preferred.toUpperCase()) {
@@ -2790,7 +2807,7 @@ function expressionWarning(
     return `${ctx}: no '${preferred}' or '${FALLBACK_DIALECT}' dialect, so a ${
                preferred} table cannot run its 'sql' expression${
         importHint(
-            item, preferred.toUpperCase(), subject.model, subject.document,
+            item, hintDialect, subject.model, subject.document,
             subject.outcomes, adviceCtx)}`;
   }
   if (dialects.some(d => d.dialect === dialect)) return undefined;
@@ -2834,7 +2851,7 @@ function expressionWarning(
   return `${ctx}: no '${preferred}' or '${FALLBACK_DIALECT}' dialect, so a ${
              preferred} table cannot run its '${vendor?.dialect}' expression${
       importHint(
-          item, preferred.toUpperCase(), subject.model, subject.document,
+          item, hintDialect, subject.model, subject.document,
           subject.outcomes, adviceCtx)}`;
 }
 
@@ -2857,19 +2874,28 @@ function tableWarning(
         'sql'|'expression'|'dialects'|'stringForm'|'importedExpression'|
         'importedDialect'>,
     subject: Subject, table: TableDialects, entity: string, preferred: string,
-    textChecked: boolean): string|undefined {
-  const w = table.unread ?
-      undefined :
-      expressionWarning(item, subject, table.name, preferred);
+    textChecked: boolean, entityKey?: string): string|undefined {
+  const assumed = Boolean(entityKey && subject.dialects?.assumedDialects?.has(entityKey));
+  const w = table.unread ? undefined : expressionWarning(item, subject, table.name, preferred, assumed);
   if (w || (textChecked && !table.unread && !table.guessed) ||
       !noTextFor(item, table.dialects) ||
       skipBigQueryAggWarning(item, !!subject.entityMetric, table.dialects)) {
     return w;
   }
   const own = table.dialects.map(d => `'${d}'`).join(', ');
+  const adviceCtx = subject.metric ? {
+    owner: subject.owner,
+    metricName: subject.metricName,
+    sourceDialects: verifiedSourceDialects(subject.dialects),
+  } : undefined;
+  const advice = !assumed && isOssie03Version(subject.model.version) &&
+          table.dialects.length === 1 && table.dialects[0] === 'SPANNER' ?
+      transpileAdvice(subject.model, subject.document, item, subject.outcomes, adviceCtx, 'SPANNER') :
+      undefined;
   return `${subject.ctx}: no ${own} or '${FALLBACK_DIALECT}' dialect, so the ${
              table.name} table of ${
-             entityWord(subject.model)} '${entity}' cannot run it`;
+             entityWord(subject.model)} '${entity}' cannot run it${
+             advice ? `; give it one, or ${advice}` : ''}`;
 }
 
 // The warning each field's expression gives on each entity whose table
@@ -2877,17 +2903,16 @@ function tableWarning(
 // inherits it, and named after that entity.
 function fieldWarnings(
     model: SemanticModel, preferred: string, textChecked: boolean,
-    document: string, outcomes?: TranspileOutcomes): string[] {
+    document: string, outcomes?: TranspileOutcomes,
+    dialects?: AdviceDialects): string[] {
   return fieldsOnTables(model, true)
       .map(({entity: e, field: f, table}) => tableWarning(
                f, {
                  ctx: `field '${e.name}.${f.name}'`,
-                 metric: false,
-                 model,
-                 document,
-                 outcomes,
+                 metric: false, model, document, outcomes, dialects,
                },
-               table, e.name, preferred, textChecked))
+               table, e.name, preferred, textChecked,
+               dialectLookupKey(writtenSource(e).trim())))
       .filter((w): w is string => w !== undefined);
 }
 
@@ -2908,7 +2933,8 @@ function metricWarning(
     adviceModel: Pick<
         SemanticModel, 'version'|'messageFlavor'|'thirdPartyImport'|'profiles'>&
     {entities: Entity[]} = model,
-    adviceOwner: Entity|undefined = owner): string|undefined {
+    adviceOwner: Entity|undefined = owner,
+    dialects?: AdviceDialects): string|undefined {
   const entities = model.entities;
   const subject: Subject = {
     ctx: owner ? `metric '${owner.name}.${metric.name}'` :
@@ -2920,6 +2946,7 @@ function metricWarning(
     model: adviceModel,
     document,
     outcomes,
+    dialects,
   };
   const names = owner ? [] : metricTableEntities(
       metric, entities.map(e => e.name), preferred, impliedDialect,
@@ -2928,13 +2955,16 @@ function metricWarning(
       entities.filter(e => names.includes(e.name))
           .sort((a, b) => names.indexOf(a.name) - names.indexOf(b.name));
   if (tables.some(e => runsDialect(e, preferred))) {
-    return expressionWarning(
-        metric, subject, preferred.toUpperCase(), preferred);
+    const assumed = tables.some(
+        e => runsDialect(e, preferred) &&
+            Boolean(subject.dialects?.assumedDialects?.has(dialectLookupKey(writtenSource(e).trim()) ?? '')));
+    return expressionWarning(metric, subject, preferred.toUpperCase(), preferred, assumed);
   }
   for (const e of tables) {
     const table = tableDialects(e, true);
-    const w = table &&
-        tableWarning(metric, subject, table, e.name, preferred, false);
+    const w = table && tableWarning(
+        metric, subject, table, e.name, preferred, false,
+        dialectLookupKey(writtenSource(e).trim()));
     if (w) return w;
   }
   return undefined;
@@ -3042,7 +3072,8 @@ export function entityAndMetricWarnings(
     outcomes?: TranspileOutcomes,
     profileStatedUniqueKeys?: ReadonlySet<string>,
     extraProfiles?: readonly ProfileSpec[],
-    adviceModel: SemanticModel = model): string[] {
+    adviceModel: SemanticModel = model,
+    dialects?: AdviceDialects): string[] {
   const entities = model.entities ?? [];
   const adviceEntities = adviceModel.entities ?? [];
   const adviceByName = new Map(adviceEntities.map(e => [e.name, e]));
@@ -3052,8 +3083,8 @@ export function entityAndMetricWarnings(
   const metricModel = {...model, entities};
   const metricAdviceModel = {...adviceModel, entities: adviceEntities, profiles};
   const out = modelUniqueKeyWarnings(model, profileStatedUniqueKeys);
-  out.push(
-      ...fieldWarnings(model, preferred, textChecked, document, outcomes));
+  out.push(...fieldWarnings(
+      model, preferred, textChecked, document, outcomes, dialects));
   const entityNames = entities.map(e => e.name);
   const impliedDialect = sourcesDialect(model);
   const excluded = new Set(model.excludedMetrics);
@@ -3063,7 +3094,7 @@ export function entityAndMetricWarnings(
       if (excluded.has(`${e.name}.${m.name}`)) continue;
       const w = metricWarning(
           m, metricModel, preferred, impliedDialect, document, outcomes, e,
-          metricAdviceModel, adviceOwner);
+          metricAdviceModel, adviceOwner, dialects);
       if (w) out.push(w);
     }
   }
@@ -3073,7 +3104,7 @@ export function entityAndMetricWarnings(
         m, entityNames, preferred, impliedDialect, messageVersion(model));
     const w = metricWarning(
         m, metricModel, preferred, impliedDialect, document, outcomes,
-        undefined, metricAdviceModel);
+        undefined, metricAdviceModel, undefined, dialects);
     if (w) out.push(w);
     if (mw) out.push(mw);
   }
@@ -3364,7 +3395,7 @@ function convertModel(
   warnings.push(...fieldWarnings(
       {name: m.name, version, messageFlavor, entities, relationships,
        metrics: [], thirdPartyImport: opts.thirdPartyImport},
-      dialect, !!opts.fieldTextChecked, document, opts.transpileOutcomes));
+      dialect, !!opts.fieldTextChecked, document, opts.transpileOutcomes, opts));
   const impliedDialect = sourcesDialect({entities});
   const metricProfiles = [
     ...(block.values.profiles ?? []),
@@ -3377,7 +3408,7 @@ function convertModel(
         mt => convertMetric(
             mt, version, messageFlavor, entities, warnings, dialect,
             impliedDialect, opts.thirdPartyImport, document,
-            opts.transpileOutcomes, owner, metricProfiles));
+            opts.transpileOutcomes, owner, metricProfiles, opts));
     rejectDuplicateNames(
         entityMetrics.map(mt => mt.name), 'metric name',
         `${word} '${owner.name}'`, true);
@@ -3387,7 +3418,7 @@ function convertModel(
       mt => convertMetric(
           mt, version, messageFlavor, entities, warnings, dialect,
           impliedDialect, opts.thirdPartyImport, document,
-          opts.transpileOutcomes, undefined, metricProfiles));
+          opts.transpileOutcomes, undefined, metricProfiles, opts));
   rejectDuplicateNames(
       metrics.map(mt => mt.name), 'metric name', `model '${m.name}'`, true);
 
@@ -3817,7 +3848,7 @@ function convertMetric(
     warnings: string[], dialect: string,
     impliedDialect: string|null|undefined, thirdPartyImport: boolean|undefined,
     document: string, outcomes?: TranspileOutcomes, owner?: Entity,
-    profiles?: ProfileSpec[]): Metric {
+    profiles?: ProfileSpec[], adviceDialects?: AdviceDialects): Metric {
   // Check an entity-scoped metric's name within its entity scope, as fields do.
   rejectInvalidName(
       'metric', mt.name,
@@ -3866,7 +3897,8 @@ function convertMetric(
         ...picked
       },
       {entities, version, messageFlavor, thirdPartyImport, profiles}, dialect,
-      impliedDialect, document, outcomes, owner);
+      impliedDialect, document, outcomes, owner, undefined, undefined,
+      adviceDialects);
   if (ew) warnings.push(ew);
   if (mw) warnings.push(mw);
   const metric: Metric = {name: mt.name, stringForm};

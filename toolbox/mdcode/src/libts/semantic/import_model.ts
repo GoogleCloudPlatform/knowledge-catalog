@@ -8,17 +8,17 @@ import {checkProfileFileName, ProfileFileError, profileNameError, profileParseEr
 import {checkCatalogAspects} from './deploy_knowledge_catalog';
 import {deploymentTargetError, targetProblem} from './deployment_target';
 import {ALLOWED_DIALECTS, ALLOWED_DIALECTS_0_3, isFieldBound, isOssie03Version, normalizeDataType, OSSIE_0_3_VERSION, ossie03Enabled, OSSIE_SQL, ProfileSpec, SemanticModel, SqlDialect} from './ir';
-import {article, bareNameParts, bareNameSegments, blockDataError, ConstructPlacement, dialectLookupKey, dottedPartProblem, entitiesWord, entityWord, extensionsKey, fillForm, FLAVOR_PLACEMENT, flavorOf, FormatVersion, fromDocument, GOOGLE_VENDOR, googleVersionOf, hasGoogleBlock, hasUnquotedWhitespace, isAcceptedSource, isGoogleCloudForm, isGoogleVendor, isImportVersion, isRecord, joinKeyLoadWarnings, keepsBlockProfiles, loadModels, metricTableEntities, modelAiContexts, NO_SPACE, noSqlReason, oldSourceForm, parseSource, rootModelVersion, SemanticModelError, TABLE_FORMS, THIRD_PARTY_SOURCE, writtenVersion} from './loader';
+import {article, bareNameParts, bareNameSegments, blockDataError, ConstructPlacement, dialectLookupKey, dottedPartProblem, entitiesWord, entityWord, extensionsKey, fillForm, FLAVOR_PLACEMENT, flavorOf, FormatVersion, fromDocument, GOOGLE_VENDOR, googleVersionOf, hasGoogleBlock, hasUnquotedWhitespace, isAcceptedSource, isGoogleCloudForm, isGoogleVendor, isImportVersion, isRecord, joinKeyLoadWarnings, keepsBlockProfiles, listed, loadModels, metricTableEntities, modelAiContexts, NO_SPACE, noSqlReason, oldSourceForm, parseSource, rootModelVersion, SemanticModelError, TABLE_FORMS, THIRD_PARTY_SOURCE, writtenVersion} from './loader';
 import {lowerAscii, MAX_ENTRY_DESCRIPTION, NameKind, NameLookup, nameProblem, unquoteOssieIdentifier, upperAscii} from './names';
 import {SerializedFile} from './osi_converter';
 import {sentence} from './parameters';
 import {updatedData} from './pull_update';
-import {declaredProfiles, DialectLoad, filterReportedInlineNoTextWarnings, isBigQueryProfile, loadProfileFile, missingTextRecord, namedProfileErrors, plainCopy, ProfileFiles, readerMessage, readProfileSpecs, resolveKeyOrJoinField, sourcesDialect, transpilesSomething, TranspileOutcomes} from './resolve_profiles';
+import {declaredProfiles, DialectLoad, filterReportedInlineNoTextWarnings, isBigQueryProfile, loadProfileFile, missingTextRecord, namedProfileErrors, plainCopy, ProfileFiles, profileTranspileTargets, readerMessage, readProfileSpecs, resolveKeyOrJoinField, sourcesDialect, transpilesSomething, TranspileOutcomes} from './resolve_profiles';
 import {dialectErrors, SourceDialects, sourcesToLookUp, tableFqnParts} from './source_dialect';
 import {OssieNode, ossieNodes, ossieReferences, ossieTree} from './ossie_parser';
 import {columnReferences, columnsForSource, entitiesReached, entryQuotedMatch, isColumnName, requalified, withoutQualifier} from './sql_expr_utils';
 import {loadSqlEngine, ossieColumns, soleColumn, validateOssieSql} from './sql_parser';
-import {hasDoubleQuotedColumn, transpileModel} from './transpile';
+import {hasDoubleQuotedColumn, spannerTranslation, transpileModel} from './transpile';
 import {localChecks, pruningLines, withProfileFiles, yamlChangedStatementErrors} from './validate';
 import {documentValue, YAML_OPTIONS, yamlErrorMessage} from './yaml_options';
 import {linkNodes, movedItems, nodeJson, parseForUpdate, spliced, updateText, wrappedRoot} from './yaml_update';
@@ -53,7 +53,7 @@ export interface ImportSemanticModelOptions {
    * the import it runs with no table's dialect read, as its own checks read.
    */
   readWithoutDialect?: boolean;
-  /** When true, translates vendor or double-quoted ANSI SQL to `BIGQUERY`. */
+  /** When true, adds `BIGQUERY` translations (and `SPANNER` from `sql` in 0.3.0). */
   transpile?: boolean;
   /**
    * When true, treats any third-party repair warning as a hard error, except
@@ -2950,24 +2950,21 @@ function moveConstructs(
 }
 
 /**
- * Loads `doc.root` into the `SemanticModel` IR, runs `transpileModel` to
- * translate 0.3.0 top-level `sql`, vendor-only, or double-quoted `ANSI_SQL`
- * expressions to `BIGQUERY`, and writes any newly added `BIGQUERY` entries
- * back onto `doc` (under `nonportable_dialects` in 0.3.0 and `dialects` in
- * 0.2.0dev), covering fields, entity-scoped and model-level metrics, and each
- * BigQuery profile (`isBigQueryProfile`) in the model's `GOOGLE` blocks.
- * Translates the BigQuery profiles among `profileFiles` the same way and
- * returns every file. A warning about a JSON profile file names the matching
- * file of `inputFiles`. The warnings use import's words (see messageFlavor).
+ * Loads `doc.root` into the `SemanticModel` IR, runs `transpileModel` to add
+ * `BIGQUERY` entries (and `SPANNER` entries from `sql` in 0.3.0), and writes
+ * new dialect entries back onto `doc` and matching `profileFiles` (routing
+ * 0.3.0 profiles through `profileTranspileTargets` with `sourceDialects`).
  */
 async function transpileDocument(
     doc: ImportDocument, profileFiles: SerializedFile[],
-    inputFiles = profileFiles): Promise<SerializedFile[]> {
+    inputFiles = profileFiles,
+    sourceDialects?: ReadonlyMap<string, string>): Promise<SerializedFile[]> {
   const ossie03 = isOssie03Version(doc.targetVersion);
   const loadOpts = {
     bindingOptional: true,
     warnUnacceptedSource: true,
     messageFlavor: messageFlavor(doc),
+    ...(ossie03 ? {sourceDialects} : {}),
   };
   let preLoaded: ReturnType<typeof fromDocument>;
   try {
@@ -2999,7 +2996,25 @@ async function transpileDocument(
     const transpiled = await transpileModel({
       ...m,
       profiles: [...(m.profiles ?? []), ...loaded.filter(p => p !== undefined)],
-    }, {translatesProfile: isBigQueryProfile});
+    }, ossie03 ? {
+      profileTargets: (p, model) => {
+        const {targets, unread} = profileTranspileTargets(p, model, sourceDialects);
+        // Only where a known dialect would add an entry to a field.
+        if (unread.length && p.entities.some(pe => pe.fields?.some(
+                f => spannerTranslation(f, model.entities.map(e => e.name), {ossie03: true}) !== undefined))) {
+          const one = unread.length === 1;
+          doc.warnings.push(
+              `profile '${p.name}': the SQL ${one ? 'dialect' : 'dialects'} ` +
+              `of Spanner ${one ? 'database' : 'databases'} ${
+                  listed(unread.map(db => `'${db}'`))} ${
+                  one ? 'is' : 'are'} unknown, since kcmd could not read ${
+                  one ? 'it' : 'them'}, so the import adds no SPANNER entry ` +
+              'to this profile');
+        }
+        return targets;
+      },
+      sourceDialects,
+    } : {translatesProfile: isBigQueryProfile});
     doc.warnings.push(...transpiled.warnings);
     const profile = (name: unknown) =>
         transpiled.model.profiles?.find(p => p.name === name);
@@ -3323,8 +3338,8 @@ function loadSemanticModel(doc: ImportDocument): SemanticModel|undefined {
  * `generateAdaptedFiles`.
  */
 async function generateConvertedFiles(
-    doc: ImportDocument,
-    opts: ImportSemanticModelOptions): Promise<SerializedFile[]> {
+    doc: ImportDocument, opts: ImportSemanticModelOptions,
+    sourceDialects?: ReadonlyMap<string, string>): Promise<SerializedFile[]> {
   if (doc.errors.length > 0) return [];
   const model = loadSemanticModel(doc);
   if (!model) return [];
@@ -3334,7 +3349,7 @@ async function generateConvertedFiles(
     validateOssieConversion(model, doc);
     if (doc.errors.length > 0) return [];
   }
-  return generateAdaptedFiles(doc, !!opts.transpile, profileFiles);
+  return generateAdaptedFiles(doc, !!opts.transpile, profileFiles, sourceDialects);
 }
 
 /**
@@ -3387,8 +3402,8 @@ function importProfileFileName(doc: ImportDocument, fileName: string): string {
  * steps do not change keeps its text.
  */
 async function generateAdaptedFiles(
-    doc: ImportDocument, transpile: boolean,
-    profileFiles: SerializedFile[] = []): Promise<SerializedFile[]> {
+    doc: ImportDocument, transpile: boolean, profileFiles: SerializedFile[] = [],
+    sourceDialects?: ReadonlyMap<string, string>): Promise<SerializedFile[]> {
   // 1. Adapt `doc` in place to the target output version (`0.2.0.dev0`,
   // `0.2.0.dev0/google`, `0.3.0.dev0`, or `0.3.0.dev0/google`). Each of
   // `profileFiles` goes under the model's name. A nameless
@@ -3409,16 +3424,13 @@ async function generateAdaptedFiles(
   }
 
   // 2. When `transpile` is enabled and no prior errors occurred, translate
-  // 0.3.0 top-level `sql`, vendor, or double-quoted `ANSI_SQL` expressions to
-  // `BIGQUERY`, in the model and in each BigQuery profile, in its GOOGLE
-  // blocks or among `profiles`.
-  // Without strict mode, the repair step's metric check then runs on the
-  // translated text, which can reach entities the input text did not. In
-  // strict mode, push's checks refuse a metric whose translated text reaches
-  // no entity or several.
+  // 0.3.0 top-level `sql`, vendor, or double-quoted `ANSI_SQL` expressions in
+  // the model and matching profiles (BigQuery in 0.2.0dev; BigQuery and
+  // Spanner in 0.3.0). Without strict mode, the repair step's metric check
+  // then runs on the translated text.
   if (transpile && doc.errors.length === 0) {
     profiles = await transpileDocument(
-        doc, profiles, sameFlavor ? profileFiles : profiles);
+        doc, profiles, sameFlavor ? profileFiles : profiles, sourceDialects);
     if (!doc.strict) filterMetrics(doc, keepsMetric);
   }
 
@@ -3453,10 +3465,10 @@ function writeDocument(
   return updateText(doc.text, doc.document, root, doc.links);
 }
 
-// Whether `kcmd import --transpile` gives a BigQuery text to the model file
-// `content` loaded with `options`, or to a field one of its profiles or
-// `profileFiles` binds (see transpilesSomething). A file that does not load
-// gives none, since push stops on the error first.
+// Whether `kcmd import --transpile` adds a BigQuery or Spanner text to the
+// model file `content` loaded with `options`, or to a field one of its
+// profiles or `profileFiles` binds (see transpilesSomething). A file that does
+// not load gives none, since push stops on the error first.
 function transpilesFile(
     content: string, profileFiles: SerializedFile[],
     options: Parameters<typeof loadModels>[1]): boolean {
@@ -3472,7 +3484,7 @@ function transpilesFile(
     ...readProfileSpecs(profileFiles.map(
         pf => ({name: parseProfileName(pf.fileName), text: pf.content}))),
   ];
-  return transpilesSomething(model, profiles);
+  return transpilesSomething(model, profiles, options?.sourceDialects ?? new Map());
 }
 
 /**
@@ -3748,8 +3760,9 @@ export async function importSemanticModelYaml(
       flavorOf(doc.inputVersion) !== flavorOf(doc.targetVersion) && doc.strict;
   const profileFiles = profileFilesRead(doc, opts);
   const files = shouldConvert ?
-      await generateConvertedFiles(doc, opts) :
-      await generateAdaptedFiles(doc, !!opts.transpile, profileFiles);
+      await generateConvertedFiles(doc, opts, load.sourceDialects) :
+      await generateAdaptedFiles(
+          doc, !!opts.transpile, profileFiles, load.sourceDialects);
 
   // 4. Check that each profile file the import writes parses, validate the
   // output files, and return the result.
