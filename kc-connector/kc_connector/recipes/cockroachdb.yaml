@@ -1,0 +1,116 @@
+# Copyright 2026 Google LLC
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+# Recipe template for the Knowledge Catalog connector, source: CockroachDB.
+#
+# A recipe tells the extractor how to reach CockroachDB and what to extract.
+# Copy this file, adjust the values marked CHANGE, and pass the copy to the
+# connector with --recipe.
+#
+# The host comes from the environment variable COCKROACHDB_HOST, the user and
+# the password from COCKROACHDB_USER and COCKROACHDB_PASSWORD. If one of them
+# is not set, the run stops before it connects. Never write a password into
+# this file.
+#
+# This file names no sink and has no transformers block. The connector sets
+# where the extractor writes, and refuses a recipe that has either.
+
+source:
+  type: cockroachdb
+  config:
+    # CHANGE the port if the cluster does not listen on 26257.
+    host_port: "${COCKROACHDB_HOST}:26257"
+    username: "${COCKROACHDB_USER}"
+    password: "${COCKROACHDB_PASSWORD}"
+    # CHANGE. Path of the CA certificate file for TLS. Remove the options block
+    # only for local testing without TLS.
+    options:
+      connect_args:
+        sslmode: verify-full
+        sslrootcert: /path/to/ca.crt
+
+    # ---- Identity in Knowledge Catalog --------------------------------------
+    # CHANGE. Required. Names the CockroachDB cluster. It is part of every
+    # entry ID (instance/shop-prod/...), so choose it once and keep it. It
+    # must match ^[a-z0-9][a-z0-9_-]{0,62}$ and is never the host name.
+    platform_instance: shop-prod
+    # Part of the extractor's identifiers during the extraction only. Nothing
+    # of it is recorded in Knowledge Catalog.
+    env: PROD
+
+    # ---- What to extract -----------------------------------------------------
+    # CHANGE (optional). Uncomment to extract this one database only. Without
+    # it, the extractor connects to initial_database, lists the databases of
+    # the cluster and extracts each one that database_pattern allows.
+    # database: shop
+    # The database that the extractor connects to for the list. The
+    # extractor's default is postgres, which CockroachDB creates in every
+    # cluster, as it creates defaultdb.
+    # initial_database: postgres
+    #
+    # The patterns are regular expressions. Each is matched from the start of
+    # the name and not to its end: "shop" also allows a database "shop_old".
+    # End a pattern with $ to match a whole name.
+    database_pattern:
+      # CHANGE (optional). The databases to extract, for example ["^shop$"].
+      allow:
+        - ".*"
+      # The database system holds CockroachDB's own metadata. The connector
+      # leaves it out in any case.
+      deny:
+        - "^system$"
+    schema_pattern:
+      allow:
+        - ".*"
+      # Keep these two names. They are CockroachDB's catalog, which the
+      # connector leaves out in any case; the extractor reads them if they
+      # are not denied here.
+      deny:
+        - "^information_schema$"
+        - "^crdb_internal$"
+    table_pattern:
+      # Matched against DATABASE.SCHEMA.TABLE, for example
+      # ["^shop\\.public\\.orders$"].
+      allow:
+        - ".*"
+      # CAUTION: the import deletes the entry of a table that was imported
+      # before and is filtered out now.
+      deny: []
+    view_pattern:
+      # Matched against DATABASE.SCHEMA.VIEW. A materialized view is a view
+      # here.
+      # CAUTION: the extractor lists a view among the tables too. To leave out
+      # a view, exclude it in BOTH table_pattern and view_pattern; leaving a
+      # view out only here imports it as a table and deletes any earlier view
+      # entry. Do not set include_views to false (the connector refuses it).
+      allow:
+        - ".*"
+      deny: []
+
+    # ---- Must stay false -----------------------------------------------------
+    # The extractor's default for the next two is true, so they must be set.
+    # The connector imports no stored procedures.
+    include_stored_procedures: false
+    # The connector imports no lineage.
+    include_view_lineage: false
+    profiling:
+      # Profiling reads the rows of every table.
+      enabled: false
+    stateful_ingestion:
+      # There is no server that keeps such a state; the import job handles
+      # deletions.
+      enabled: false
+
+# CHANGE (optional). A label in the extractor's output only.
+pipeline_name: kc-cockroachdb-shop-prod

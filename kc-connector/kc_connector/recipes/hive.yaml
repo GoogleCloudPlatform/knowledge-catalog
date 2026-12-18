@@ -1,0 +1,107 @@
+# Copyright 2026 Google LLC
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+# Recipe template for the Knowledge Catalog connector, source: Apache Hive
+# (HiveServer2).
+#
+# A recipe tells the extractor how to reach HiveServer2 to read its databases,
+# tables, views, and materialized views. Copy this file, adjust the values
+# marked CHANGE, and pass the copy to the connector with --recipe.
+#
+# Put HiveServer2 credentials in environment variables (${HIVE_USER},
+# ${HIVE_PASSWORD}) and never write passwords into this file.
+#
+# This file names no sink and has no transformers block. The connector sets
+# where the extractor writes, and refuses a recipe that has either.
+
+source:
+  type: hive
+  config:
+    # ---- Connection ---------------------------------------------------------
+    # CHANGE. Host and port of the HiveServer2 Thrift endpoint (default port
+    # 10000).
+    host_port: "hiveserver2.example.com:10000"
+    # Credentials from environment variables. Never write passwords into the
+    # recipe file.
+    username: "${HIVE_USER}"
+    password: "${HIVE_PASSWORD}"
+    # TLS and authenticated mode are enabled by default (via impyla
+    # `connect_args`). For Kerberos auth, install `kerberos`, run `kinit`, and
+    # set `auth_mechanism: GSSAPI`. For local development only, you may comment
+    # out credentials and set `auth_mechanism: NOSASL` / `use_ssl: false`.
+    options:
+      connect_args:
+        auth_mechanism: LDAP  # or PLAIN, GSSAPI
+        use_ssl: true
+        verify_cert: true
+        # ca_cert: /path/to/ca-bundle.pem
+    #
+    # Optional connector-only setting: host and port of the underlying Hive
+    # Metastore Thrift server (default port 9083) so entries receive
+    # hive_metastore: FQNs instead of custom:hive: FQNs. Loopback addresses
+    # (localhost, 127.0.0.1) omit fully qualified names. Stripped before calling
+    # the extractor.
+    # metastore_host_port: "hms.example.com:9083"
+
+    # ---- Identity in Knowledge Catalog --------------------------------------
+    # CHANGE. Required. Names this Hive cluster in Knowledge Catalog. It is
+    # part of every entry ID (instance/hive-prod/...), so choose it once and
+    # keep it. It must match ^[a-z0-9][a-z0-9_-]{0,62}$.
+    platform_instance: hive-prod
+    # Part of the extractor's identifiers during the extraction only. Nothing
+    # of it is recorded in Knowledge Catalog.
+    env: PROD
+
+    # ---- What to extract ----------------------------------------------------
+    database_pattern:
+      allow:
+        # CHANGE. Hive databases to extract, as regular expressions.
+        - "^sales$"
+      deny: []
+    table_pattern:
+      # Regular expressions on DATABASE.TABLE. CAUTION: the import deletes the
+      # entry of a table that was imported before and is filtered out now.
+      allow:
+        - ".*"
+      deny: []
+    view_pattern:
+      # Regular expressions on DATABASE.VIEW.
+      allow:
+        - ".*"
+      deny: []
+    include_tables: true
+    include_views: true
+
+    # ---- Required extractor settings ----------------------------------------
+    # Must stay false. Lowercasing alters case-sensitive identifiers.
+    convert_urns_to_lowercase: false
+
+    # ---- What the connector does not import ---------------------------------
+    # Must stay false. The connector imports no lineage and no view SQL.
+    include_view_lineage: false
+    emit_storage_lineage: false
+    profiling:
+      # Must stay false. Profiling is not imported and reads table data.
+      enabled: false
+    classification:
+      # Must stay false. Classification is not imported and reads table data.
+      enabled: false
+
+    stateful_ingestion:
+      # Must stay false. There is no server that keeps such a state; the
+      # import job handles deletions.
+      enabled: false
+
+# CHANGE (optional). A label in the extractor's output only.
+pipeline_name: kc-hive-hive-prod

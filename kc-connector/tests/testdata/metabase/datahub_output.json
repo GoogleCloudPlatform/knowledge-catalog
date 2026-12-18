@@ -1,0 +1,2907 @@
+[
+{
+    "entityType": "container",
+    "entityUrn": "urn:li:container:0feb55ae817c93d77e58fa5d22b2d080",
+    "changeType": "UPSERT",
+    "aspectName": "containerProperties",
+    "aspect": {
+        "json": {
+            "customProperties": {
+                "platform": "metabase",
+                "env": "PROD",
+                "collection_id": "4"
+            },
+            "name": "BI Connectors's Personal Collection",
+            "env": "PROD"
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1794419919699,
+        "runId": "metabase-2026_11_11-23_28_36-fibpi7",
+        "lastRunId": "no-run-id-provided"
+    }
+},
+{
+    "entityType": "container",
+    "entityUrn": "urn:li:container:0feb55ae817c93d77e58fa5d22b2d080",
+    "changeType": "UPSERT",
+    "aspectName": "status",
+    "aspect": {
+        "json": {
+            "removed": false
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1794419919700,
+        "runId": "metabase-2026_11_11-23_28_36-fibpi7",
+        "lastRunId": "no-run-id-provided"
+    }
+},
+{
+    "entityType": "container",
+    "entityUrn": "urn:li:container:0feb55ae817c93d77e58fa5d22b2d080",
+    "changeType": "UPSERT",
+    "aspectName": "dataPlatformInstance",
+    "aspect": {
+        "json": {
+            "platform": "urn:li:dataPlatform:metabase"
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1794419919700,
+        "runId": "metabase-2026_11_11-23_28_36-fibpi7",
+        "lastRunId": "no-run-id-provided"
+    }
+},
+{
+    "entityType": "container",
+    "entityUrn": "urn:li:container:0feb55ae817c93d77e58fa5d22b2d080",
+    "changeType": "UPSERT",
+    "aspectName": "subTypes",
+    "aspect": {
+        "json": {
+            "typeNames": [
+                "Metabase Collection"
+            ]
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1794419919701,
+        "runId": "metabase-2026_11_11-23_28_36-fibpi7",
+        "lastRunId": "no-run-id-provided"
+    }
+},
+{
+    "entityType": "container",
+    "entityUrn": "urn:li:container:0feb55ae817c93d77e58fa5d22b2d080",
+    "changeType": "UPSERT",
+    "aspectName": "browsePathsV2",
+    "aspect": {
+        "json": {
+            "path": []
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1794419919701,
+        "runId": "metabase-2026_11_11-23_28_36-fibpi7",
+        "lastRunId": "no-run-id-provided"
+    }
+},
+{
+    "entityType": "container",
+    "entityUrn": "urn:li:container:3997291dc44289fb81e2b695ae30404f",
+    "changeType": "UPSERT",
+    "aspectName": "containerProperties",
+    "aspect": {
+        "json": {
+            "customProperties": {
+                "platform": "metabase",
+                "env": "PROD",
+                "collection_id": "6"
+            },
+            "name": "Executive Reporting",
+            "description": "Board-level summaries and KPIs.",
+            "env": "PROD"
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1794419919702,
+        "runId": "metabase-2026_11_11-23_28_36-fibpi7",
+        "lastRunId": "no-run-id-provided"
+    }
+},
+{
+    "entityType": "container",
+    "entityUrn": "urn:li:container:3997291dc44289fb81e2b695ae30404f",
+    "changeType": "UPSERT",
+    "aspectName": "status",
+    "aspect": {
+        "json": {
+            "removed": false
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1794419919702,
+        "runId": "metabase-2026_11_11-23_28_36-fibpi7",
+        "lastRunId": "no-run-id-provided"
+    }
+},
+{
+    "entityType": "container",
+    "entityUrn": "urn:li:container:3997291dc44289fb81e2b695ae30404f",
+    "changeType": "UPSERT",
+    "aspectName": "dataPlatformInstance",
+    "aspect": {
+        "json": {
+            "platform": "urn:li:dataPlatform:metabase"
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1794419919702,
+        "runId": "metabase-2026_11_11-23_28_36-fibpi7",
+        "lastRunId": "no-run-id-provided"
+    }
+},
+{
+    "entityType": "container",
+    "entityUrn": "urn:li:container:3997291dc44289fb81e2b695ae30404f",
+    "changeType": "UPSERT",
+    "aspectName": "subTypes",
+    "aspect": {
+        "json": {
+            "typeNames": [
+                "Metabase Collection"
+            ]
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1794419919703,
+        "runId": "metabase-2026_11_11-23_28_36-fibpi7",
+        "lastRunId": "no-run-id-provided"
+    }
+},
+{
+    "entityType": "container",
+    "entityUrn": "urn:li:container:3997291dc44289fb81e2b695ae30404f",
+    "changeType": "UPSERT",
+    "aspectName": "browsePathsV2",
+    "aspect": {
+        "json": {
+            "path": []
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1794419919703,
+        "runId": "metabase-2026_11_11-23_28_36-fibpi7",
+        "lastRunId": "no-run-id-provided"
+    }
+},
+{
+    "entityType": "container",
+    "entityUrn": "urn:li:container:2b80326d49ba7464515d32d5c10284cd",
+    "changeType": "UPSERT",
+    "aspectName": "container",
+    "aspect": {
+        "json": {
+            "container": "urn:li:container:f3ff627afc79728d6bc3cd027b79414b"
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1794419919704,
+        "runId": "metabase-2026_11_11-23_28_36-fibpi7",
+        "lastRunId": "no-run-id-provided"
+    }
+},
+{
+    "entityType": "container",
+    "entityUrn": "urn:li:container:2b80326d49ba7464515d32d5c10284cd",
+    "changeType": "UPSERT",
+    "aspectName": "containerProperties",
+    "aspect": {
+        "json": {
+            "customProperties": {
+                "platform": "metabase",
+                "env": "PROD",
+                "collection_id": "7"
+            },
+            "name": "Q4 Regional",
+            "description": "Regional breakdown for the Q4 reporting cycle.",
+            "env": "PROD"
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1794419919704,
+        "runId": "metabase-2026_11_11-23_28_36-fibpi7",
+        "lastRunId": "no-run-id-provided"
+    }
+},
+{
+    "entityType": "container",
+    "entityUrn": "urn:li:container:2b80326d49ba7464515d32d5c10284cd",
+    "changeType": "UPSERT",
+    "aspectName": "status",
+    "aspect": {
+        "json": {
+            "removed": false
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1794419919705,
+        "runId": "metabase-2026_11_11-23_28_36-fibpi7",
+        "lastRunId": "no-run-id-provided"
+    }
+},
+{
+    "entityType": "container",
+    "entityUrn": "urn:li:container:2b80326d49ba7464515d32d5c10284cd",
+    "changeType": "UPSERT",
+    "aspectName": "dataPlatformInstance",
+    "aspect": {
+        "json": {
+            "platform": "urn:li:dataPlatform:metabase"
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1794419919705,
+        "runId": "metabase-2026_11_11-23_28_36-fibpi7",
+        "lastRunId": "no-run-id-provided"
+    }
+},
+{
+    "entityType": "container",
+    "entityUrn": "urn:li:container:2b80326d49ba7464515d32d5c10284cd",
+    "changeType": "UPSERT",
+    "aspectName": "subTypes",
+    "aspect": {
+        "json": {
+            "typeNames": [
+                "Metabase Collection"
+            ]
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1794419919705,
+        "runId": "metabase-2026_11_11-23_28_36-fibpi7",
+        "lastRunId": "no-run-id-provided"
+    }
+},
+{
+    "entityType": "container",
+    "entityUrn": "urn:li:container:2b80326d49ba7464515d32d5c10284cd",
+    "changeType": "UPSERT",
+    "aspectName": "browsePathsV2",
+    "aspect": {
+        "json": {
+            "path": [
+                {
+                    "id": "urn:li:container:f3ff627afc79728d6bc3cd027b79414b",
+                    "urn": "urn:li:container:f3ff627afc79728d6bc3cd027b79414b"
+                }
+            ]
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1794419919706,
+        "runId": "metabase-2026_11_11-23_28_36-fibpi7",
+        "lastRunId": "no-run-id-provided"
+    }
+},
+{
+    "entityType": "container",
+    "entityUrn": "urn:li:container:f3ff627afc79728d6bc3cd027b79414b",
+    "changeType": "UPSERT",
+    "aspectName": "containerProperties",
+    "aspect": {
+        "json": {
+            "customProperties": {
+                "platform": "metabase",
+                "env": "PROD",
+                "collection_id": "5"
+            },
+            "name": "Sales Analytics",
+            "description": "Revenue and order analysis for the retail business.",
+            "env": "PROD"
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1794419920801,
+        "runId": "metabase-2026_11_11-23_28_36-fibpi7",
+        "lastRunId": "no-run-id-provided"
+    }
+},
+{
+    "entityType": "container",
+    "entityUrn": "urn:li:container:f3ff627afc79728d6bc3cd027b79414b",
+    "changeType": "UPSERT",
+    "aspectName": "status",
+    "aspect": {
+        "json": {
+            "removed": false
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1794419920801,
+        "runId": "metabase-2026_11_11-23_28_36-fibpi7",
+        "lastRunId": "no-run-id-provided"
+    }
+},
+{
+    "entityType": "container",
+    "entityUrn": "urn:li:container:f3ff627afc79728d6bc3cd027b79414b",
+    "changeType": "UPSERT",
+    "aspectName": "dataPlatformInstance",
+    "aspect": {
+        "json": {
+            "platform": "urn:li:dataPlatform:metabase"
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1794419920801,
+        "runId": "metabase-2026_11_11-23_28_36-fibpi7",
+        "lastRunId": "no-run-id-provided"
+    }
+},
+{
+    "entityType": "container",
+    "entityUrn": "urn:li:container:f3ff627afc79728d6bc3cd027b79414b",
+    "changeType": "UPSERT",
+    "aspectName": "subTypes",
+    "aspect": {
+        "json": {
+            "typeNames": [
+                "Metabase Collection"
+            ]
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1794419920802,
+        "runId": "metabase-2026_11_11-23_28_36-fibpi7",
+        "lastRunId": "no-run-id-provided"
+    }
+},
+{
+    "entityType": "container",
+    "entityUrn": "urn:li:container:f3ff627afc79728d6bc3cd027b79414b",
+    "changeType": "UPSERT",
+    "aspectName": "browsePathsV2",
+    "aspect": {
+        "json": {
+            "path": []
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1794419920802,
+        "runId": "metabase-2026_11_11-23_28_36-fibpi7",
+        "lastRunId": "no-run-id-provided"
+    }
+},
+{
+    "entityType": "chart",
+    "entityUrn": "urn:li:chart:(metabase,46)",
+    "changeType": "UPSERT",
+    "aspectName": "chartInfo",
+    "aspect": {
+        "json": {
+            "customProperties": {
+                "Metrics": "",
+                "Filters": "",
+                "Dimensions": "customer_id, full_name, email, region, segment, signup_date",
+                "database_id": "2"
+            },
+            "title": "Customer Detail Table",
+            "description": "Customer list with segment and signup date.",
+            "lastModified": {
+                "created": {
+                    "time": 0,
+                    "actor": "urn:li:corpuser:unknown"
+                },
+                "lastModified": {
+                    "time": 1794418386755,
+                    "actor": "urn:li:corpuser:analytics.owner@example.com"
+                }
+            },
+            "chartUrl": "https://metabase.example.com/card/46",
+            "inputEdges": [
+                {
+                    "destinationUrn": "urn:li:dataset:(urn:li:dataPlatform:postgres,fivetran_source.retail_analytics.customers,PROD)",
+                    "lastModified": {
+                        "time": 1794418386755,
+                        "actor": "urn:li:corpuser:analytics.owner@example.com"
+                    }
+                }
+            ],
+            "type": "TABLE"
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1794419921609,
+        "runId": "metabase-2026_11_11-23_28_36-fibpi7",
+        "lastRunId": "no-run-id-provided"
+    }
+},
+{
+    "entityType": "chart",
+    "entityUrn": "urn:li:chart:(metabase,46)",
+    "changeType": "UPSERT",
+    "aspectName": "chartQuery",
+    "aspect": {
+        "json": {
+            "rawQuery": "SELECT customer_id, full_name, email, region, segment, signup_date FROM retail_analytics.customers ORDER BY customer_id",
+            "type": "SQL"
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1794419921610,
+        "runId": "metabase-2026_11_11-23_28_36-fibpi7",
+        "lastRunId": "no-run-id-provided"
+    }
+},
+{
+    "entityType": "chart",
+    "entityUrn": "urn:li:chart:(metabase,46)",
+    "changeType": "UPSERT",
+    "aspectName": "ownership",
+    "aspect": {
+        "json": {
+            "owners": [
+                {
+                    "owner": "urn:li:corpuser:analytics.owner@example.com",
+                    "type": "DATAOWNER"
+                }
+            ],
+            "ownerTypes": {},
+            "lastModified": {
+                "time": 0,
+                "actor": "urn:li:corpuser:unknown"
+            }
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1794419921611,
+        "runId": "metabase-2026_11_11-23_28_36-fibpi7",
+        "lastRunId": "no-run-id-provided"
+    }
+},
+{
+    "entityType": "chart",
+    "entityUrn": "urn:li:chart:(metabase,46)",
+    "changeType": "UPSERT",
+    "aspectName": "globalTags",
+    "aspect": {
+        "json": {
+            "tags": [
+                {
+                    "tag": "urn:li:tag:metabase_collection_sales_analytics"
+                }
+            ]
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1794419921611,
+        "runId": "metabase-2026_11_11-23_28_36-fibpi7",
+        "lastRunId": "no-run-id-provided"
+    }
+},
+{
+    "entityType": "chart",
+    "entityUrn": "urn:li:chart:(metabase,46)",
+    "changeType": "UPSERT",
+    "aspectName": "inputFields",
+    "aspect": {
+        "json": {
+            "fields": [
+                {
+                    "schemaFieldUrn": "urn:li:schemaField:(urn:li:dataset:(urn:li:dataPlatform:postgres,fivetran_source.retail_analytics.customers,PROD),customer_id)",
+                    "schemaField": {
+                        "fieldPath": "customer_id",
+                        "nullable": true,
+                        "description": "customer_id",
+                        "type": {
+                            "type": {
+                                "com.linkedin.schema.NumberType": {}
+                            }
+                        },
+                        "nativeDataType": "type/Integer",
+                        "recursive": false,
+                        "isPartOfKey": false
+                    }
+                },
+                {
+                    "schemaFieldUrn": "urn:li:schemaField:(urn:li:dataset:(urn:li:dataPlatform:postgres,fivetran_source.retail_analytics.customers,PROD),email)",
+                    "schemaField": {
+                        "fieldPath": "email",
+                        "nullable": true,
+                        "description": "email",
+                        "type": {
+                            "type": {
+                                "com.linkedin.schema.StringType": {}
+                            }
+                        },
+                        "nativeDataType": "type/Text",
+                        "recursive": false,
+                        "isPartOfKey": false
+                    }
+                },
+                {
+                    "schemaFieldUrn": "urn:li:schemaField:(urn:li:dataset:(urn:li:dataPlatform:postgres,fivetran_source.retail_analytics.customers,PROD),full_name)",
+                    "schemaField": {
+                        "fieldPath": "full_name",
+                        "nullable": true,
+                        "description": "full_name",
+                        "type": {
+                            "type": {
+                                "com.linkedin.schema.StringType": {}
+                            }
+                        },
+                        "nativeDataType": "type/Text",
+                        "recursive": false,
+                        "isPartOfKey": false
+                    }
+                },
+                {
+                    "schemaFieldUrn": "urn:li:schemaField:(urn:li:dataset:(urn:li:dataPlatform:postgres,fivetran_source.retail_analytics.customers,PROD),region)",
+                    "schemaField": {
+                        "fieldPath": "region",
+                        "nullable": true,
+                        "description": "region",
+                        "type": {
+                            "type": {
+                                "com.linkedin.schema.StringType": {}
+                            }
+                        },
+                        "nativeDataType": "type/Text",
+                        "recursive": false,
+                        "isPartOfKey": false
+                    }
+                },
+                {
+                    "schemaFieldUrn": "urn:li:schemaField:(urn:li:dataset:(urn:li:dataPlatform:postgres,fivetran_source.retail_analytics.customers,PROD),segment)",
+                    "schemaField": {
+                        "fieldPath": "segment",
+                        "nullable": true,
+                        "description": "segment",
+                        "type": {
+                            "type": {
+                                "com.linkedin.schema.StringType": {}
+                            }
+                        },
+                        "nativeDataType": "type/Text",
+                        "recursive": false,
+                        "isPartOfKey": false
+                    }
+                },
+                {
+                    "schemaFieldUrn": "urn:li:schemaField:(urn:li:dataset:(urn:li:dataPlatform:postgres,fivetran_source.retail_analytics.customers,PROD),signup_date)",
+                    "schemaField": {
+                        "fieldPath": "signup_date",
+                        "nullable": true,
+                        "description": "signup_date",
+                        "type": {
+                            "type": {
+                                "com.linkedin.schema.DateType": {}
+                            }
+                        },
+                        "nativeDataType": "type/Date",
+                        "recursive": false,
+                        "isPartOfKey": false
+                    }
+                }
+            ]
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1794419921611,
+        "runId": "metabase-2026_11_11-23_28_36-fibpi7",
+        "lastRunId": "no-run-id-provided"
+    }
+},
+{
+    "entityType": "chart",
+    "entityUrn": "urn:li:chart:(metabase,46)",
+    "changeType": "UPSERT",
+    "aspectName": "container",
+    "aspect": {
+        "json": {
+            "container": "urn:li:container:f3ff627afc79728d6bc3cd027b79414b"
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1794419921613,
+        "runId": "metabase-2026_11_11-23_28_36-fibpi7",
+        "lastRunId": "no-run-id-provided"
+    }
+},
+{
+    "entityType": "chart",
+    "entityUrn": "urn:li:chart:(metabase,46)",
+    "changeType": "UPSERT",
+    "aspectName": "browsePathsV2",
+    "aspect": {
+        "json": {
+            "path": [
+                {
+                    "id": "urn:li:container:f3ff627afc79728d6bc3cd027b79414b",
+                    "urn": "urn:li:container:f3ff627afc79728d6bc3cd027b79414b"
+                }
+            ]
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1794419921613,
+        "runId": "metabase-2026_11_11-23_28_36-fibpi7",
+        "lastRunId": "no-run-id-provided"
+    }
+},
+{
+    "entityType": "chart",
+    "entityUrn": "urn:li:chart:(metabase,49)",
+    "changeType": "UPSERT",
+    "aspectName": "chartInfo",
+    "aspect": {
+        "json": {
+            "customProperties": {
+                "Metrics": "Sum of distinct_customers",
+                "Filters": "",
+                "Dimensions": "",
+                "database_id": "2"
+            },
+            "title": "Distinct Customers",
+            "description": "Unique customers who placed an order.",
+            "lastModified": {
+                "created": {
+                    "time": 0,
+                    "actor": "urn:li:corpuser:unknown"
+                },
+                "lastModified": {
+                    "time": 1794419057636,
+                    "actor": "urn:li:corpuser:bi-connectors@example.com"
+                }
+            },
+            "chartUrl": "https://metabase.example.com/card/49",
+            "inputEdges": [
+                {
+                    "destinationUrn": "urn:li:dataset:(urn:li:dataPlatform:metabase,model.41,PROD)",
+                    "lastModified": {
+                        "time": 1794419057636,
+                        "actor": "urn:li:corpuser:bi-connectors@example.com"
+                    }
+                }
+            ],
+            "type": "TEXT"
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1794419922110,
+        "runId": "metabase-2026_11_11-23_28_36-fibpi7",
+        "lastRunId": "no-run-id-provided"
+    }
+},
+{
+    "entityType": "chart",
+    "entityUrn": "urn:li:chart:(metabase,49)",
+    "changeType": "UPSERT",
+    "aspectName": "ownership",
+    "aspect": {
+        "json": {
+            "owners": [
+                {
+                    "owner": "urn:li:corpuser:bi-connectors@example.com",
+                    "type": "DATAOWNER"
+                }
+            ],
+            "ownerTypes": {},
+            "lastModified": {
+                "time": 0,
+                "actor": "urn:li:corpuser:unknown"
+            }
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1794419922111,
+        "runId": "metabase-2026_11_11-23_28_36-fibpi7",
+        "lastRunId": "no-run-id-provided"
+    }
+},
+{
+    "entityType": "chart",
+    "entityUrn": "urn:li:chart:(metabase,49)",
+    "changeType": "UPSERT",
+    "aspectName": "globalTags",
+    "aspect": {
+        "json": {
+            "tags": [
+                {
+                    "tag": "urn:li:tag:metabase_collection_q4_regional"
+                }
+            ]
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1794419922112,
+        "runId": "metabase-2026_11_11-23_28_36-fibpi7",
+        "lastRunId": "no-run-id-provided"
+    }
+},
+{
+    "entityType": "chart",
+    "entityUrn": "urn:li:chart:(metabase,49)",
+    "changeType": "UPSERT",
+    "aspectName": "container",
+    "aspect": {
+        "json": {
+            "container": "urn:li:container:2b80326d49ba7464515d32d5c10284cd"
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1794419922112,
+        "runId": "metabase-2026_11_11-23_28_36-fibpi7",
+        "lastRunId": "no-run-id-provided"
+    }
+},
+{
+    "entityType": "chart",
+    "entityUrn": "urn:li:chart:(metabase,49)",
+    "changeType": "UPSERT",
+    "aspectName": "browsePathsV2",
+    "aspect": {
+        "json": {
+            "path": [
+                {
+                    "id": "urn:li:container:f3ff627afc79728d6bc3cd027b79414b",
+                    "urn": "urn:li:container:f3ff627afc79728d6bc3cd027b79414b"
+                },
+                {
+                    "id": "urn:li:container:2b80326d49ba7464515d32d5c10284cd",
+                    "urn": "urn:li:container:2b80326d49ba7464515d32d5c10284cd"
+                }
+            ]
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1794419922113,
+        "runId": "metabase-2026_11_11-23_28_36-fibpi7",
+        "lastRunId": "no-run-id-provided"
+    }
+},
+{
+    "entityType": "chart",
+    "entityUrn": "urn:li:chart:(metabase,47)",
+    "changeType": "UPSERT",
+    "aspectName": "chartInfo",
+    "aspect": {
+        "json": {
+            "customProperties": {
+                "Metrics": "Sum of gross_revenue",
+                "Filters": "",
+                "Dimensions": "",
+                "database_id": "2"
+            },
+            "title": "Gross Revenue",
+            "description": "Revenue before discounts.",
+            "lastModified": {
+                "created": {
+                    "time": 0,
+                    "actor": "urn:li:corpuser:unknown"
+                },
+                "lastModified": {
+                    "time": 1794419056546,
+                    "actor": "urn:li:corpuser:bi-connectors@example.com"
+                }
+            },
+            "chartUrl": "https://metabase.example.com/card/47",
+            "inputEdges": [
+                {
+                    "destinationUrn": "urn:li:dataset:(urn:li:dataPlatform:metabase,model.41,PROD)",
+                    "lastModified": {
+                        "time": 1794419056546,
+                        "actor": "urn:li:corpuser:bi-connectors@example.com"
+                    }
+                }
+            ],
+            "type": "TEXT"
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1794419922393,
+        "runId": "metabase-2026_11_11-23_28_36-fibpi7",
+        "lastRunId": "no-run-id-provided"
+    }
+},
+{
+    "entityType": "chart",
+    "entityUrn": "urn:li:chart:(metabase,47)",
+    "changeType": "UPSERT",
+    "aspectName": "ownership",
+    "aspect": {
+        "json": {
+            "owners": [
+                {
+                    "owner": "urn:li:corpuser:bi-connectors@example.com",
+                    "type": "DATAOWNER"
+                }
+            ],
+            "ownerTypes": {},
+            "lastModified": {
+                "time": 0,
+                "actor": "urn:li:corpuser:unknown"
+            }
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1794419922394,
+        "runId": "metabase-2026_11_11-23_28_36-fibpi7",
+        "lastRunId": "no-run-id-provided"
+    }
+},
+{
+    "entityType": "chart",
+    "entityUrn": "urn:li:chart:(metabase,47)",
+    "changeType": "UPSERT",
+    "aspectName": "globalTags",
+    "aspect": {
+        "json": {
+            "tags": [
+                {
+                    "tag": "urn:li:tag:metabase_collection_q4_regional"
+                }
+            ]
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1794419922395,
+        "runId": "metabase-2026_11_11-23_28_36-fibpi7",
+        "lastRunId": "no-run-id-provided"
+    }
+},
+{
+    "entityType": "chart",
+    "entityUrn": "urn:li:chart:(metabase,47)",
+    "changeType": "UPSERT",
+    "aspectName": "container",
+    "aspect": {
+        "json": {
+            "container": "urn:li:container:2b80326d49ba7464515d32d5c10284cd"
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1794419922395,
+        "runId": "metabase-2026_11_11-23_28_36-fibpi7",
+        "lastRunId": "no-run-id-provided"
+    }
+},
+{
+    "entityType": "chart",
+    "entityUrn": "urn:li:chart:(metabase,47)",
+    "changeType": "UPSERT",
+    "aspectName": "browsePathsV2",
+    "aspect": {
+        "json": {
+            "path": [
+                {
+                    "id": "urn:li:container:f3ff627afc79728d6bc3cd027b79414b",
+                    "urn": "urn:li:container:f3ff627afc79728d6bc3cd027b79414b"
+                },
+                {
+                    "id": "urn:li:container:2b80326d49ba7464515d32d5c10284cd",
+                    "urn": "urn:li:container:2b80326d49ba7464515d32d5c10284cd"
+                }
+            ]
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1794419922395,
+        "runId": "metabase-2026_11_11-23_28_36-fibpi7",
+        "lastRunId": "no-run-id-provided"
+    }
+},
+{
+    "entityType": "chart",
+    "entityUrn": "urn:li:chart:(metabase,42)",
+    "changeType": "UPSERT",
+    "aspectName": "chartInfo",
+    "aspect": {
+        "json": {
+            "customProperties": {
+                "Metrics": "",
+                "Filters": "",
+                "Dimensions": "month, net_revenue",
+                "database_id": "2"
+            },
+            "title": "Monthly Revenue Trend",
+            "description": "Net revenue by month across all regions.",
+            "lastModified": {
+                "created": {
+                    "time": 0,
+                    "actor": "urn:li:corpuser:unknown"
+                },
+                "lastModified": {
+                    "time": 1794385576394,
+                    "actor": "urn:li:corpuser:bi-connectors@example.com"
+                }
+            },
+            "chartUrl": "https://metabase.example.com/card/42",
+            "inputEdges": [
+                {
+                    "destinationUrn": "urn:li:dataset:(urn:li:dataPlatform:postgres,fivetran_source.retail_analytics.order_items,PROD)",
+                    "lastModified": {
+                        "time": 1794385576394,
+                        "actor": "urn:li:corpuser:bi-connectors@example.com"
+                    }
+                },
+                {
+                    "destinationUrn": "urn:li:dataset:(urn:li:dataPlatform:postgres,fivetran_source.retail_analytics.orders,PROD)",
+                    "lastModified": {
+                        "time": 1794385576394,
+                        "actor": "urn:li:corpuser:bi-connectors@example.com"
+                    }
+                }
+            ],
+            "type": "LINE"
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1794419922660,
+        "runId": "metabase-2026_11_11-23_28_36-fibpi7",
+        "lastRunId": "no-run-id-provided"
+    }
+},
+{
+    "entityType": "chart",
+    "entityUrn": "urn:li:chart:(metabase,42)",
+    "changeType": "UPSERT",
+    "aspectName": "chartQuery",
+    "aspect": {
+        "json": {
+            "rawQuery": "SELECT date_trunc('month', o.order_timestamp) AS month, SUM(oi.quantity * oi.unit_price * (1 - oi.discount_pct/100)) AS net_revenue FROM retail_analytics.orders o JOIN retail_analytics.order_items oi ON oi.order_id = o.order_id GROUP BY 1 ORDER BY 1",
+            "type": "SQL"
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1794419922662,
+        "runId": "metabase-2026_11_11-23_28_36-fibpi7",
+        "lastRunId": "no-run-id-provided"
+    }
+},
+{
+    "entityType": "chart",
+    "entityUrn": "urn:li:chart:(metabase,42)",
+    "changeType": "UPSERT",
+    "aspectName": "ownership",
+    "aspect": {
+        "json": {
+            "owners": [
+                {
+                    "owner": "urn:li:corpuser:bi-connectors@example.com",
+                    "type": "DATAOWNER"
+                }
+            ],
+            "ownerTypes": {},
+            "lastModified": {
+                "time": 0,
+                "actor": "urn:li:corpuser:unknown"
+            }
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1794419922662,
+        "runId": "metabase-2026_11_11-23_28_36-fibpi7",
+        "lastRunId": "no-run-id-provided"
+    }
+},
+{
+    "entityType": "chart",
+    "entityUrn": "urn:li:chart:(metabase,42)",
+    "changeType": "UPSERT",
+    "aspectName": "globalTags",
+    "aspect": {
+        "json": {
+            "tags": [
+                {
+                    "tag": "urn:li:tag:metabase_collection_sales_analytics"
+                }
+            ]
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1794419922663,
+        "runId": "metabase-2026_11_11-23_28_36-fibpi7",
+        "lastRunId": "no-run-id-provided"
+    }
+},
+{
+    "entityType": "chart",
+    "entityUrn": "urn:li:chart:(metabase,42)",
+    "changeType": "UPSERT",
+    "aspectName": "inputFields",
+    "aspect": {
+        "json": {
+            "fields": [
+                {
+                    "schemaFieldUrn": "urn:li:schemaField:(urn:li:dataset:(urn:li:dataPlatform:postgres,fivetran_source.retail_analytics.order_items,PROD),discount_pct)",
+                    "schemaField": {
+                        "fieldPath": "discount_pct",
+                        "nullable": true,
+                        "description": "net_revenue",
+                        "type": {
+                            "type": {
+                                "com.linkedin.schema.NumberType": {}
+                            }
+                        },
+                        "nativeDataType": "type/Decimal",
+                        "recursive": false,
+                        "isPartOfKey": false
+                    }
+                },
+                {
+                    "schemaFieldUrn": "urn:li:schemaField:(urn:li:dataset:(urn:li:dataPlatform:postgres,fivetran_source.retail_analytics.order_items,PROD),quantity)",
+                    "schemaField": {
+                        "fieldPath": "quantity",
+                        "nullable": true,
+                        "description": "net_revenue",
+                        "type": {
+                            "type": {
+                                "com.linkedin.schema.NumberType": {}
+                            }
+                        },
+                        "nativeDataType": "type/Decimal",
+                        "recursive": false,
+                        "isPartOfKey": false
+                    }
+                },
+                {
+                    "schemaFieldUrn": "urn:li:schemaField:(urn:li:dataset:(urn:li:dataPlatform:postgres,fivetran_source.retail_analytics.order_items,PROD),unit_price)",
+                    "schemaField": {
+                        "fieldPath": "unit_price",
+                        "nullable": true,
+                        "description": "net_revenue",
+                        "type": {
+                            "type": {
+                                "com.linkedin.schema.NumberType": {}
+                            }
+                        },
+                        "nativeDataType": "type/Decimal",
+                        "recursive": false,
+                        "isPartOfKey": false
+                    }
+                },
+                {
+                    "schemaFieldUrn": "urn:li:schemaField:(urn:li:dataset:(urn:li:dataPlatform:postgres,fivetran_source.retail_analytics.orders,PROD),order_timestamp)",
+                    "schemaField": {
+                        "fieldPath": "order_timestamp",
+                        "nullable": true,
+                        "description": "month",
+                        "type": {
+                            "type": {
+                                "com.linkedin.schema.DateType": {}
+                            }
+                        },
+                        "nativeDataType": "type/DateTime",
+                        "recursive": false,
+                        "isPartOfKey": false
+                    }
+                }
+            ]
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1794419922663,
+        "runId": "metabase-2026_11_11-23_28_36-fibpi7",
+        "lastRunId": "no-run-id-provided"
+    }
+},
+{
+    "entityType": "chart",
+    "entityUrn": "urn:li:chart:(metabase,42)",
+    "changeType": "UPSERT",
+    "aspectName": "container",
+    "aspect": {
+        "json": {
+            "container": "urn:li:container:f3ff627afc79728d6bc3cd027b79414b"
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1794419922665,
+        "runId": "metabase-2026_11_11-23_28_36-fibpi7",
+        "lastRunId": "no-run-id-provided"
+    }
+},
+{
+    "entityType": "chart",
+    "entityUrn": "urn:li:chart:(metabase,42)",
+    "changeType": "UPSERT",
+    "aspectName": "browsePathsV2",
+    "aspect": {
+        "json": {
+            "path": [
+                {
+                    "id": "urn:li:container:f3ff627afc79728d6bc3cd027b79414b",
+                    "urn": "urn:li:container:f3ff627afc79728d6bc3cd027b79414b"
+                }
+            ]
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1794419922665,
+        "runId": "metabase-2026_11_11-23_28_36-fibpi7",
+        "lastRunId": "no-run-id-provided"
+    }
+},
+{
+    "entityType": "chart",
+    "entityUrn": "urn:li:chart:(metabase,48)",
+    "changeType": "UPSERT",
+    "aspectName": "chartInfo",
+    "aspect": {
+        "json": {
+            "customProperties": {
+                "Metrics": "Sum of net_revenue",
+                "Filters": "",
+                "Dimensions": "",
+                "database_id": "2"
+            },
+            "title": "Net Revenue",
+            "description": "Revenue after line-level discounts.",
+            "lastModified": {
+                "created": {
+                    "time": 0,
+                    "actor": "urn:li:corpuser:unknown"
+                },
+                "lastModified": {
+                    "time": 1794419057074,
+                    "actor": "urn:li:corpuser:bi-connectors@example.com"
+                }
+            },
+            "chartUrl": "https://metabase.example.com/card/48",
+            "inputEdges": [
+                {
+                    "destinationUrn": "urn:li:dataset:(urn:li:dataPlatform:metabase,model.41,PROD)",
+                    "lastModified": {
+                        "time": 1794419057074,
+                        "actor": "urn:li:corpuser:bi-connectors@example.com"
+                    }
+                }
+            ],
+            "type": "TEXT"
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1794419922942,
+        "runId": "metabase-2026_11_11-23_28_36-fibpi7",
+        "lastRunId": "no-run-id-provided"
+    }
+},
+{
+    "entityType": "chart",
+    "entityUrn": "urn:li:chart:(metabase,48)",
+    "changeType": "UPSERT",
+    "aspectName": "ownership",
+    "aspect": {
+        "json": {
+            "owners": [
+                {
+                    "owner": "urn:li:corpuser:bi-connectors@example.com",
+                    "type": "DATAOWNER"
+                }
+            ],
+            "ownerTypes": {},
+            "lastModified": {
+                "time": 0,
+                "actor": "urn:li:corpuser:unknown"
+            }
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1794419922942,
+        "runId": "metabase-2026_11_11-23_28_36-fibpi7",
+        "lastRunId": "no-run-id-provided"
+    }
+},
+{
+    "entityType": "chart",
+    "entityUrn": "urn:li:chart:(metabase,48)",
+    "changeType": "UPSERT",
+    "aspectName": "globalTags",
+    "aspect": {
+        "json": {
+            "tags": [
+                {
+                    "tag": "urn:li:tag:metabase_collection_q4_regional"
+                }
+            ]
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1794419922943,
+        "runId": "metabase-2026_11_11-23_28_36-fibpi7",
+        "lastRunId": "no-run-id-provided"
+    }
+},
+{
+    "entityType": "chart",
+    "entityUrn": "urn:li:chart:(metabase,48)",
+    "changeType": "UPSERT",
+    "aspectName": "container",
+    "aspect": {
+        "json": {
+            "container": "urn:li:container:2b80326d49ba7464515d32d5c10284cd"
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1794419922943,
+        "runId": "metabase-2026_11_11-23_28_36-fibpi7",
+        "lastRunId": "no-run-id-provided"
+    }
+},
+{
+    "entityType": "chart",
+    "entityUrn": "urn:li:chart:(metabase,48)",
+    "changeType": "UPSERT",
+    "aspectName": "browsePathsV2",
+    "aspect": {
+        "json": {
+            "path": [
+                {
+                    "id": "urn:li:container:f3ff627afc79728d6bc3cd027b79414b",
+                    "urn": "urn:li:container:f3ff627afc79728d6bc3cd027b79414b"
+                },
+                {
+                    "id": "urn:li:container:2b80326d49ba7464515d32d5c10284cd",
+                    "urn": "urn:li:container:2b80326d49ba7464515d32d5c10284cd"
+                }
+            ]
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1794419922943,
+        "runId": "metabase-2026_11_11-23_28_36-fibpi7",
+        "lastRunId": "no-run-id-provided"
+    }
+},
+{
+    "entityType": "chart",
+    "entityUrn": "urn:li:chart:(metabase,43)",
+    "changeType": "UPSERT",
+    "aspectName": "chartInfo",
+    "aspect": {
+        "json": {
+            "customProperties": {
+                "Metrics": "",
+                "Filters": "",
+                "Dimensions": "region, gross_revenue",
+                "database_id": "2"
+            },
+            "title": "Regional Revenue Breakdown",
+            "description": "Gross revenue split by customer region.",
+            "lastModified": {
+                "created": {
+                    "time": 0,
+                    "actor": "urn:li:corpuser:unknown"
+                },
+                "lastModified": {
+                    "time": 1794385576921,
+                    "actor": "urn:li:corpuser:bi-connectors@example.com"
+                }
+            },
+            "chartUrl": "https://metabase.example.com/card/43",
+            "inputEdges": [
+                {
+                    "destinationUrn": "urn:li:dataset:(urn:li:dataPlatform:postgres,fivetran_source.retail_analytics.customers,PROD)",
+                    "lastModified": {
+                        "time": 1794385576921,
+                        "actor": "urn:li:corpuser:bi-connectors@example.com"
+                    }
+                },
+                {
+                    "destinationUrn": "urn:li:dataset:(urn:li:dataPlatform:postgres,fivetran_source.retail_analytics.order_items,PROD)",
+                    "lastModified": {
+                        "time": 1794385576921,
+                        "actor": "urn:li:corpuser:bi-connectors@example.com"
+                    }
+                },
+                {
+                    "destinationUrn": "urn:li:dataset:(urn:li:dataPlatform:postgres,fivetran_source.retail_analytics.orders,PROD)",
+                    "lastModified": {
+                        "time": 1794385576921,
+                        "actor": "urn:li:corpuser:bi-connectors@example.com"
+                    }
+                }
+            ],
+            "type": "BAR"
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1794419923209,
+        "runId": "metabase-2026_11_11-23_28_36-fibpi7",
+        "lastRunId": "no-run-id-provided"
+    }
+},
+{
+    "entityType": "chart",
+    "entityUrn": "urn:li:chart:(metabase,43)",
+    "changeType": "UPSERT",
+    "aspectName": "chartQuery",
+    "aspect": {
+        "json": {
+            "rawQuery": "SELECT c.region, SUM(oi.quantity * oi.unit_price) AS gross_revenue FROM retail_analytics.orders o JOIN retail_analytics.customers c ON c.customer_id = o.customer_id JOIN retail_analytics.order_items oi ON oi.order_id = o.order_id GROUP BY 1 ORDER BY 2 DESC",
+            "type": "SQL"
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1794419923210,
+        "runId": "metabase-2026_11_11-23_28_36-fibpi7",
+        "lastRunId": "no-run-id-provided"
+    }
+},
+{
+    "entityType": "chart",
+    "entityUrn": "urn:li:chart:(metabase,43)",
+    "changeType": "UPSERT",
+    "aspectName": "ownership",
+    "aspect": {
+        "json": {
+            "owners": [
+                {
+                    "owner": "urn:li:corpuser:bi-connectors@example.com",
+                    "type": "DATAOWNER"
+                }
+            ],
+            "ownerTypes": {},
+            "lastModified": {
+                "time": 0,
+                "actor": "urn:li:corpuser:unknown"
+            }
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1794419923211,
+        "runId": "metabase-2026_11_11-23_28_36-fibpi7",
+        "lastRunId": "no-run-id-provided"
+    }
+},
+{
+    "entityType": "chart",
+    "entityUrn": "urn:li:chart:(metabase,43)",
+    "changeType": "UPSERT",
+    "aspectName": "globalTags",
+    "aspect": {
+        "json": {
+            "tags": [
+                {
+                    "tag": "urn:li:tag:metabase_collection_sales_analytics"
+                }
+            ]
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1794419923211,
+        "runId": "metabase-2026_11_11-23_28_36-fibpi7",
+        "lastRunId": "no-run-id-provided"
+    }
+},
+{
+    "entityType": "chart",
+    "entityUrn": "urn:li:chart:(metabase,43)",
+    "changeType": "UPSERT",
+    "aspectName": "inputFields",
+    "aspect": {
+        "json": {
+            "fields": [
+                {
+                    "schemaFieldUrn": "urn:li:schemaField:(urn:li:dataset:(urn:li:dataPlatform:postgres,fivetran_source.retail_analytics.customers,PROD),region)",
+                    "schemaField": {
+                        "fieldPath": "region",
+                        "nullable": true,
+                        "description": "region",
+                        "type": {
+                            "type": {
+                                "com.linkedin.schema.StringType": {}
+                            }
+                        },
+                        "nativeDataType": "type/Text",
+                        "recursive": false,
+                        "isPartOfKey": false
+                    }
+                },
+                {
+                    "schemaFieldUrn": "urn:li:schemaField:(urn:li:dataset:(urn:li:dataPlatform:postgres,fivetran_source.retail_analytics.order_items,PROD),quantity)",
+                    "schemaField": {
+                        "fieldPath": "quantity",
+                        "nullable": true,
+                        "description": "gross_revenue",
+                        "type": {
+                            "type": {
+                                "com.linkedin.schema.NumberType": {}
+                            }
+                        },
+                        "nativeDataType": "type/Decimal",
+                        "recursive": false,
+                        "isPartOfKey": false
+                    }
+                },
+                {
+                    "schemaFieldUrn": "urn:li:schemaField:(urn:li:dataset:(urn:li:dataPlatform:postgres,fivetran_source.retail_analytics.order_items,PROD),unit_price)",
+                    "schemaField": {
+                        "fieldPath": "unit_price",
+                        "nullable": true,
+                        "description": "gross_revenue",
+                        "type": {
+                            "type": {
+                                "com.linkedin.schema.NumberType": {}
+                            }
+                        },
+                        "nativeDataType": "type/Decimal",
+                        "recursive": false,
+                        "isPartOfKey": false
+                    }
+                }
+            ]
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1794419923212,
+        "runId": "metabase-2026_11_11-23_28_36-fibpi7",
+        "lastRunId": "no-run-id-provided"
+    }
+},
+{
+    "entityType": "chart",
+    "entityUrn": "urn:li:chart:(metabase,43)",
+    "changeType": "UPSERT",
+    "aspectName": "container",
+    "aspect": {
+        "json": {
+            "container": "urn:li:container:f3ff627afc79728d6bc3cd027b79414b"
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1794419923213,
+        "runId": "metabase-2026_11_11-23_28_36-fibpi7",
+        "lastRunId": "no-run-id-provided"
+    }
+},
+{
+    "entityType": "chart",
+    "entityUrn": "urn:li:chart:(metabase,43)",
+    "changeType": "UPSERT",
+    "aspectName": "browsePathsV2",
+    "aspect": {
+        "json": {
+            "path": [
+                {
+                    "id": "urn:li:container:f3ff627afc79728d6bc3cd027b79414b",
+                    "urn": "urn:li:container:f3ff627afc79728d6bc3cd027b79414b"
+                }
+            ]
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1794419923213,
+        "runId": "metabase-2026_11_11-23_28_36-fibpi7",
+        "lastRunId": "no-run-id-provided"
+    }
+},
+{
+    "entityType": "chart",
+    "entityUrn": "urn:li:chart:(metabase,44)",
+    "changeType": "UPSERT",
+    "aspectName": "chartInfo",
+    "aspect": {
+        "json": {
+            "customProperties": {
+                "Metrics": "",
+                "Filters": "",
+                "Dimensions": "total_orders",
+                "database_id": "2"
+            },
+            "title": "Total Orders KPI",
+            "description": "Count of all orders. Scorecard tile for the executive dashboard.",
+            "lastModified": {
+                "created": {
+                    "time": 0,
+                    "actor": "urn:li:corpuser:unknown"
+                },
+                "lastModified": {
+                    "time": 1794385577483,
+                    "actor": "urn:li:corpuser:bi-connectors@example.com"
+                }
+            },
+            "chartUrl": "https://metabase.example.com/card/44",
+            "inputEdges": [
+                {
+                    "destinationUrn": "urn:li:dataset:(urn:li:dataPlatform:postgres,fivetran_source.retail_analytics.orders,PROD)",
+                    "lastModified": {
+                        "time": 1794385577483,
+                        "actor": "urn:li:corpuser:bi-connectors@example.com"
+                    }
+                }
+            ],
+            "type": "TEXT"
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1794419923718,
+        "runId": "metabase-2026_11_11-23_28_36-fibpi7",
+        "lastRunId": "no-run-id-provided"
+    }
+},
+{
+    "entityType": "chart",
+    "entityUrn": "urn:li:chart:(metabase,44)",
+    "changeType": "UPSERT",
+    "aspectName": "chartQuery",
+    "aspect": {
+        "json": {
+            "rawQuery": "SELECT COUNT(*) AS total_orders FROM retail_analytics.orders",
+            "type": "SQL"
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1794419923719,
+        "runId": "metabase-2026_11_11-23_28_36-fibpi7",
+        "lastRunId": "no-run-id-provided"
+    }
+},
+{
+    "entityType": "chart",
+    "entityUrn": "urn:li:chart:(metabase,44)",
+    "changeType": "UPSERT",
+    "aspectName": "ownership",
+    "aspect": {
+        "json": {
+            "owners": [
+                {
+                    "owner": "urn:li:corpuser:bi-connectors@example.com",
+                    "type": "DATAOWNER"
+                }
+            ],
+            "ownerTypes": {},
+            "lastModified": {
+                "time": 0,
+                "actor": "urn:li:corpuser:unknown"
+            }
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1794419923720,
+        "runId": "metabase-2026_11_11-23_28_36-fibpi7",
+        "lastRunId": "no-run-id-provided"
+    }
+},
+{
+    "entityType": "chart",
+    "entityUrn": "urn:li:chart:(metabase,44)",
+    "changeType": "UPSERT",
+    "aspectName": "globalTags",
+    "aspect": {
+        "json": {
+            "tags": [
+                {
+                    "tag": "urn:li:tag:metabase_collection_sales_analytics"
+                }
+            ]
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1794419923720,
+        "runId": "metabase-2026_11_11-23_28_36-fibpi7",
+        "lastRunId": "no-run-id-provided"
+    }
+},
+{
+    "entityType": "chart",
+    "entityUrn": "urn:li:chart:(metabase,44)",
+    "changeType": "UPSERT",
+    "aspectName": "container",
+    "aspect": {
+        "json": {
+            "container": "urn:li:container:f3ff627afc79728d6bc3cd027b79414b"
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1794419923721,
+        "runId": "metabase-2026_11_11-23_28_36-fibpi7",
+        "lastRunId": "no-run-id-provided"
+    }
+},
+{
+    "entityType": "chart",
+    "entityUrn": "urn:li:chart:(metabase,44)",
+    "changeType": "UPSERT",
+    "aspectName": "browsePathsV2",
+    "aspect": {
+        "json": {
+            "path": [
+                {
+                    "id": "urn:li:container:f3ff627afc79728d6bc3cd027b79414b",
+                    "urn": "urn:li:container:f3ff627afc79728d6bc3cd027b79414b"
+                }
+            ]
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1794419923721,
+        "runId": "metabase-2026_11_11-23_28_36-fibpi7",
+        "lastRunId": "no-run-id-provided"
+    }
+},
+{
+    "entityType": "dashboard",
+    "entityUrn": "urn:li:dashboard:(metabase,3)",
+    "changeType": "UPSERT",
+    "aspectName": "dashboardInfo",
+    "aspect": {
+        "json": {
+            "customProperties": {},
+            "title": "Executive Summary",
+            "description": "Top-level KPIs. Deliberately at root level, no parent collection.",
+            "charts": [],
+            "chartEdges": [
+                {
+                    "destinationUrn": "urn:li:chart:(metabase,44)",
+                    "lastModified": {
+                        "time": 1794418388328,
+                        "actor": "urn:li:corpuser:analytics.owner@example.com"
+                    }
+                },
+                {
+                    "destinationUrn": "urn:li:chart:(metabase,46)",
+                    "lastModified": {
+                        "time": 1794418388328,
+                        "actor": "urn:li:corpuser:analytics.owner@example.com"
+                    }
+                }
+            ],
+            "datasets": [],
+            "dashboards": [],
+            "lastModified": {
+                "created": {
+                    "time": 1794418388328,
+                    "actor": "urn:li:corpuser:analytics.owner@example.com"
+                },
+                "lastModified": {
+                    "time": 1794418388328,
+                    "actor": "urn:li:corpuser:analytics.owner@example.com"
+                }
+            },
+            "dashboardUrl": "https://metabase.example.com/dashboard/3"
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1794419924951,
+        "runId": "metabase-2026_11_11-23_28_36-fibpi7",
+        "lastRunId": "no-run-id-provided"
+    }
+},
+{
+    "entityType": "dashboard",
+    "entityUrn": "urn:li:dashboard:(metabase,3)",
+    "changeType": "UPSERT",
+    "aspectName": "ownership",
+    "aspect": {
+        "json": {
+            "owners": [
+                {
+                    "owner": "urn:li:corpuser:bi-connectors@example.com",
+                    "type": "DATAOWNER"
+                }
+            ],
+            "ownerTypes": {},
+            "lastModified": {
+                "time": 0,
+                "actor": "urn:li:corpuser:unknown"
+            }
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1794419924953,
+        "runId": "metabase-2026_11_11-23_28_36-fibpi7",
+        "lastRunId": "no-run-id-provided"
+    }
+},
+{
+    "entityType": "dashboard",
+    "entityUrn": "urn:li:dashboard:(metabase,2)",
+    "changeType": "UPSERT",
+    "aspectName": "dashboardInfo",
+    "aspect": {
+        "json": {
+            "customProperties": {},
+            "title": "Sales Performance Dashboard",
+            "description": "Revenue trend and regional breakdown for the sales team.",
+            "charts": [],
+            "chartEdges": [
+                {
+                    "destinationUrn": "urn:li:chart:(metabase,42)",
+                    "lastModified": {
+                        "time": 1794418157300,
+                        "actor": "urn:li:corpuser:bi-connectors@example.com"
+                    }
+                },
+                {
+                    "destinationUrn": "urn:li:chart:(metabase,43)",
+                    "lastModified": {
+                        "time": 1794418157300,
+                        "actor": "urn:li:corpuser:bi-connectors@example.com"
+                    }
+                }
+            ],
+            "datasets": [],
+            "dashboards": [],
+            "lastModified": {
+                "created": {
+                    "time": 1794418157300,
+                    "actor": "urn:li:corpuser:bi-connectors@example.com"
+                },
+                "lastModified": {
+                    "time": 1794418157300,
+                    "actor": "urn:li:corpuser:bi-connectors@example.com"
+                }
+            },
+            "dashboardUrl": "https://metabase.example.com/dashboard/2"
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1794419924954,
+        "runId": "metabase-2026_11_11-23_28_36-fibpi7",
+        "lastRunId": "no-run-id-provided"
+    }
+},
+{
+    "entityType": "dashboard",
+    "entityUrn": "urn:li:dashboard:(metabase,2)",
+    "changeType": "UPSERT",
+    "aspectName": "ownership",
+    "aspect": {
+        "json": {
+            "owners": [
+                {
+                    "owner": "urn:li:corpuser:bi-connectors@example.com",
+                    "type": "DATAOWNER"
+                }
+            ],
+            "ownerTypes": {},
+            "lastModified": {
+                "time": 0,
+                "actor": "urn:li:corpuser:unknown"
+            }
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1794419924955,
+        "runId": "metabase-2026_11_11-23_28_36-fibpi7",
+        "lastRunId": "no-run-id-provided"
+    }
+},
+{
+    "entityType": "dashboard",
+    "entityUrn": "urn:li:dashboard:(metabase,2)",
+    "changeType": "UPSERT",
+    "aspectName": "globalTags",
+    "aspect": {
+        "json": {
+            "tags": [
+                {
+                    "tag": "urn:li:tag:metabase_collection_sales_analytics"
+                }
+            ]
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1794419924955,
+        "runId": "metabase-2026_11_11-23_28_36-fibpi7",
+        "lastRunId": "no-run-id-provided"
+    }
+},
+{
+    "entityType": "dashboard",
+    "entityUrn": "urn:li:dashboard:(metabase,2)",
+    "changeType": "UPSERT",
+    "aspectName": "container",
+    "aspect": {
+        "json": {
+            "container": "urn:li:container:f3ff627afc79728d6bc3cd027b79414b"
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1794419924955,
+        "runId": "metabase-2026_11_11-23_28_36-fibpi7",
+        "lastRunId": "no-run-id-provided"
+    }
+},
+{
+    "entityType": "dashboard",
+    "entityUrn": "urn:li:dashboard:(metabase,2)",
+    "changeType": "UPSERT",
+    "aspectName": "browsePathsV2",
+    "aspect": {
+        "json": {
+            "path": [
+                {
+                    "id": "urn:li:container:f3ff627afc79728d6bc3cd027b79414b",
+                    "urn": "urn:li:container:f3ff627afc79728d6bc3cd027b79414b"
+                }
+            ]
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1794419924956,
+        "runId": "metabase-2026_11_11-23_28_36-fibpi7",
+        "lastRunId": "no-run-id-provided"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:metabase,model.41,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "datasetProperties",
+    "aspect": {
+        "json": {
+            "customProperties": {
+                "model_id": "41",
+                "display_type": "table",
+                "metabase_url": "https://metabase.example.com/model/41",
+                "query_type": "native",
+                "query": "SELECT date_trunc('month', o.order_timestamp) AS order_month, c.region, SUM(oi.quantity * oi.unit_price) AS gross_revenue, SUM(oi.quantity * oi.unit_price * (1 - oi.discount_pct/100)) AS net_revenue, COUNT(DISTINCT o.customer_id) AS distinct_customers FROM retail_analytics.orders o JOIN retail_analytics.order_items oi ON oi.order_id = o.order_id JOIN retail_analytics.customers c ON c.customer_id = o.customer_id GROUP BY 1, 2"
+            },
+            "name": "Monthly Revenue Summary",
+            "description": "Custom SQL aggregate: gross and net revenue plus distinct customers, by month and region.",
+            "tags": []
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1794419925292,
+        "runId": "metabase-2026_11_11-23_28_36-fibpi7",
+        "lastRunId": "no-run-id-provided"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:metabase,model.41,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "schemaMetadata",
+    "aspect": {
+        "json": {
+            "schemaName": "Monthly Revenue Summary",
+            "platform": "urn:li:dataPlatform:metabase",
+            "version": 0,
+            "created": {
+                "time": 0,
+                "actor": "urn:li:corpuser:unknown"
+            },
+            "lastModified": {
+                "time": 0,
+                "actor": "urn:li:corpuser:unknown"
+            },
+            "hash": "",
+            "platformSchema": {
+                "com.linkedin.schema.MySqlDDL": {
+                    "tableSchema": ""
+                }
+            },
+            "fields": [
+                {
+                    "fieldPath": "order_month",
+                    "nullable": true,
+                    "description": "",
+                    "type": {
+                        "type": {
+                            "com.linkedin.schema.DateType": {}
+                        }
+                    },
+                    "nativeDataType": "type/DateTime",
+                    "recursive": false,
+                    "isPartOfKey": false
+                },
+                {
+                    "fieldPath": "region",
+                    "nullable": true,
+                    "description": "",
+                    "type": {
+                        "type": {
+                            "com.linkedin.schema.StringType": {}
+                        }
+                    },
+                    "nativeDataType": "type/Text",
+                    "recursive": false,
+                    "isPartOfKey": false
+                },
+                {
+                    "fieldPath": "gross_revenue",
+                    "nullable": true,
+                    "description": "",
+                    "type": {
+                        "type": {
+                            "com.linkedin.schema.NumberType": {}
+                        }
+                    },
+                    "nativeDataType": "type/Decimal",
+                    "recursive": false,
+                    "isPartOfKey": false
+                },
+                {
+                    "fieldPath": "net_revenue",
+                    "nullable": true,
+                    "description": "",
+                    "type": {
+                        "type": {
+                            "com.linkedin.schema.NumberType": {}
+                        }
+                    },
+                    "nativeDataType": "type/Decimal",
+                    "recursive": false,
+                    "isPartOfKey": false
+                },
+                {
+                    "fieldPath": "distinct_customers",
+                    "nullable": true,
+                    "description": "",
+                    "type": {
+                        "type": {
+                            "com.linkedin.schema.NumberType": {}
+                        }
+                    },
+                    "nativeDataType": "type/BigInteger",
+                    "recursive": false,
+                    "isPartOfKey": false
+                }
+            ]
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1794419925294,
+        "runId": "metabase-2026_11_11-23_28_36-fibpi7",
+        "lastRunId": "no-run-id-provided"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:metabase,model.41,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "subTypes",
+    "aspect": {
+        "json": {
+            "typeNames": [
+                "Metabase Model",
+                "View"
+            ]
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1794419925295,
+        "runId": "metabase-2026_11_11-23_28_36-fibpi7",
+        "lastRunId": "no-run-id-provided"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:metabase,model.41,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "viewProperties",
+    "aspect": {
+        "json": {
+            "materialized": false,
+            "viewLogic": "SELECT date_trunc('month', o.order_timestamp) AS order_month, c.region, SUM(oi.quantity * oi.unit_price) AS gross_revenue, SUM(oi.quantity * oi.unit_price * (1 - oi.discount_pct/100)) AS net_revenue, COUNT(DISTINCT o.customer_id) AS distinct_customers FROM retail_analytics.orders o JOIN retail_analytics.order_items oi ON oi.order_id = o.order_id JOIN retail_analytics.customers c ON c.customer_id = o.customer_id GROUP BY 1, 2",
+            "viewLanguage": "SQL"
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1794419925296,
+        "runId": "metabase-2026_11_11-23_28_36-fibpi7",
+        "lastRunId": "no-run-id-provided"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:metabase,model.41,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "upstreamLineage",
+    "aspect": {
+        "json": {
+            "upstreams": [
+                {
+                    "auditStamp": {
+                        "time": 0,
+                        "actor": "urn:li:corpuser:unknown"
+                    },
+                    "dataset": "urn:li:dataset:(urn:li:dataPlatform:postgres,fivetran_source.retail_analytics.customers,PROD)",
+                    "type": "TRANSFORMED"
+                },
+                {
+                    "auditStamp": {
+                        "time": 0,
+                        "actor": "urn:li:corpuser:unknown"
+                    },
+                    "dataset": "urn:li:dataset:(urn:li:dataPlatform:postgres,fivetran_source.retail_analytics.order_items,PROD)",
+                    "type": "TRANSFORMED"
+                },
+                {
+                    "auditStamp": {
+                        "time": 0,
+                        "actor": "urn:li:corpuser:unknown"
+                    },
+                    "dataset": "urn:li:dataset:(urn:li:dataPlatform:postgres,fivetran_source.retail_analytics.orders,PROD)",
+                    "type": "TRANSFORMED"
+                }
+            ],
+            "fineGrainedLineages": [
+                {
+                    "upstreamType": "FIELD_SET",
+                    "upstreams": [
+                        "urn:li:schemaField:(urn:li:dataset:(urn:li:dataPlatform:postgres,fivetran_source.retail_analytics.orders,PROD),order_timestamp)"
+                    ],
+                    "downstreamType": "FIELD",
+                    "downstreams": [
+                        "urn:li:schemaField:(urn:li:dataset:(urn:li:dataPlatform:metabase,model.41,PROD),order_month)"
+                    ],
+                    "confidenceScore": 1.0
+                },
+                {
+                    "upstreamType": "FIELD_SET",
+                    "upstreams": [
+                        "urn:li:schemaField:(urn:li:dataset:(urn:li:dataPlatform:postgres,fivetran_source.retail_analytics.customers,PROD),region)"
+                    ],
+                    "downstreamType": "FIELD",
+                    "downstreams": [
+                        "urn:li:schemaField:(urn:li:dataset:(urn:li:dataPlatform:metabase,model.41,PROD),region)"
+                    ],
+                    "confidenceScore": 1.0
+                },
+                {
+                    "upstreamType": "FIELD_SET",
+                    "upstreams": [
+                        "urn:li:schemaField:(urn:li:dataset:(urn:li:dataPlatform:postgres,fivetran_source.retail_analytics.order_items,PROD),quantity)",
+                        "urn:li:schemaField:(urn:li:dataset:(urn:li:dataPlatform:postgres,fivetran_source.retail_analytics.order_items,PROD),unit_price)"
+                    ],
+                    "downstreamType": "FIELD",
+                    "downstreams": [
+                        "urn:li:schemaField:(urn:li:dataset:(urn:li:dataPlatform:metabase,model.41,PROD),gross_revenue)"
+                    ],
+                    "confidenceScore": 1.0
+                },
+                {
+                    "upstreamType": "FIELD_SET",
+                    "upstreams": [
+                        "urn:li:schemaField:(urn:li:dataset:(urn:li:dataPlatform:postgres,fivetran_source.retail_analytics.order_items,PROD),discount_pct)",
+                        "urn:li:schemaField:(urn:li:dataset:(urn:li:dataPlatform:postgres,fivetran_source.retail_analytics.order_items,PROD),quantity)",
+                        "urn:li:schemaField:(urn:li:dataset:(urn:li:dataPlatform:postgres,fivetran_source.retail_analytics.order_items,PROD),unit_price)"
+                    ],
+                    "downstreamType": "FIELD",
+                    "downstreams": [
+                        "urn:li:schemaField:(urn:li:dataset:(urn:li:dataPlatform:metabase,model.41,PROD),net_revenue)"
+                    ],
+                    "confidenceScore": 1.0
+                },
+                {
+                    "upstreamType": "FIELD_SET",
+                    "upstreams": [
+                        "urn:li:schemaField:(urn:li:dataset:(urn:li:dataPlatform:postgres,fivetran_source.retail_analytics.orders,PROD),customer_id)"
+                    ],
+                    "downstreamType": "FIELD",
+                    "downstreams": [
+                        "urn:li:schemaField:(urn:li:dataset:(urn:li:dataPlatform:metabase,model.41,PROD),distinct_customers)"
+                    ],
+                    "confidenceScore": 1.0
+                }
+            ]
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1794419925297,
+        "runId": "metabase-2026_11_11-23_28_36-fibpi7",
+        "lastRunId": "no-run-id-provided"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:metabase,model.41,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "ownership",
+    "aspect": {
+        "json": {
+            "owners": [
+                {
+                    "owner": "urn:li:corpuser:bi-connectors@example.com",
+                    "type": "DATAOWNER"
+                }
+            ],
+            "ownerTypes": {},
+            "lastModified": {
+                "time": 0,
+                "actor": "urn:li:corpuser:unknown"
+            }
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1794419925298,
+        "runId": "metabase-2026_11_11-23_28_36-fibpi7",
+        "lastRunId": "no-run-id-provided"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:metabase,model.41,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "globalTags",
+    "aspect": {
+        "json": {
+            "tags": [
+                {
+                    "tag": "urn:li:tag:metabase_collection_q4_regional"
+                }
+            ]
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1794419925299,
+        "runId": "metabase-2026_11_11-23_28_36-fibpi7",
+        "lastRunId": "no-run-id-provided"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:metabase,model.41,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "container",
+    "aspect": {
+        "json": {
+            "container": "urn:li:container:2b80326d49ba7464515d32d5c10284cd"
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1794419925299,
+        "runId": "metabase-2026_11_11-23_28_36-fibpi7",
+        "lastRunId": "no-run-id-provided"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:metabase,model.41,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "browsePathsV2",
+    "aspect": {
+        "json": {
+            "path": [
+                {
+                    "id": "urn:li:container:f3ff627afc79728d6bc3cd027b79414b",
+                    "urn": "urn:li:container:f3ff627afc79728d6bc3cd027b79414b"
+                },
+                {
+                    "id": "urn:li:container:2b80326d49ba7464515d32d5c10284cd",
+                    "urn": "urn:li:container:2b80326d49ba7464515d32d5c10284cd"
+                }
+            ]
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1794419925299,
+        "runId": "metabase-2026_11_11-23_28_36-fibpi7",
+        "lastRunId": "no-run-id-provided"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:metabase,model.40,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "datasetProperties",
+    "aspect": {
+        "json": {
+            "customProperties": {
+                "model_id": "40",
+                "display_type": "table",
+                "metabase_url": "https://metabase.example.com/model/40",
+                "query_type": "native",
+                "query": "SELECT o.order_id, o.order_timestamp, o.order_status, o.sales_channel, c.full_name, c.region, c.segment, p.product_name, p.category, oi.quantity, oi.unit_price, oi.discount_pct FROM retail_analytics.orders o JOIN retail_analytics.customers c ON c.customer_id = o.customer_id JOIN retail_analytics.order_items oi ON oi.order_id = o.order_id JOIN retail_analytics.products p ON p.product_id = oi.product_id"
+            },
+            "name": "Orders Joined Model",
+            "description": "Orders joined to customers, order items and products. The base model for revenue reporting.",
+            "tags": []
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1794419925314,
+        "runId": "metabase-2026_11_11-23_28_36-fibpi7",
+        "lastRunId": "no-run-id-provided"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:metabase,model.40,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "schemaMetadata",
+    "aspect": {
+        "json": {
+            "schemaName": "Orders Joined Model",
+            "platform": "urn:li:dataPlatform:metabase",
+            "version": 0,
+            "created": {
+                "time": 0,
+                "actor": "urn:li:corpuser:unknown"
+            },
+            "lastModified": {
+                "time": 0,
+                "actor": "urn:li:corpuser:unknown"
+            },
+            "hash": "",
+            "platformSchema": {
+                "com.linkedin.schema.MySqlDDL": {
+                    "tableSchema": ""
+                }
+            },
+            "fields": [
+                {
+                    "fieldPath": "order_id",
+                    "nullable": true,
+                    "description": "",
+                    "type": {
+                        "type": {
+                            "com.linkedin.schema.NumberType": {}
+                        }
+                    },
+                    "nativeDataType": "type/Integer",
+                    "recursive": false,
+                    "isPartOfKey": false
+                },
+                {
+                    "fieldPath": "order_timestamp",
+                    "nullable": true,
+                    "description": "",
+                    "type": {
+                        "type": {
+                            "com.linkedin.schema.DateType": {}
+                        }
+                    },
+                    "nativeDataType": "type/DateTime",
+                    "recursive": false,
+                    "isPartOfKey": false
+                },
+                {
+                    "fieldPath": "order_status",
+                    "nullable": true,
+                    "description": "",
+                    "type": {
+                        "type": {
+                            "com.linkedin.schema.StringType": {}
+                        }
+                    },
+                    "nativeDataType": "type/Text",
+                    "recursive": false,
+                    "isPartOfKey": false
+                },
+                {
+                    "fieldPath": "sales_channel",
+                    "nullable": true,
+                    "description": "",
+                    "type": {
+                        "type": {
+                            "com.linkedin.schema.StringType": {}
+                        }
+                    },
+                    "nativeDataType": "type/Text",
+                    "recursive": false,
+                    "isPartOfKey": false
+                },
+                {
+                    "fieldPath": "full_name",
+                    "nullable": true,
+                    "description": "",
+                    "type": {
+                        "type": {
+                            "com.linkedin.schema.StringType": {}
+                        }
+                    },
+                    "nativeDataType": "type/Text",
+                    "recursive": false,
+                    "isPartOfKey": false
+                },
+                {
+                    "fieldPath": "region",
+                    "nullable": true,
+                    "description": "",
+                    "type": {
+                        "type": {
+                            "com.linkedin.schema.StringType": {}
+                        }
+                    },
+                    "nativeDataType": "type/Text",
+                    "recursive": false,
+                    "isPartOfKey": false
+                },
+                {
+                    "fieldPath": "segment",
+                    "nullable": true,
+                    "description": "",
+                    "type": {
+                        "type": {
+                            "com.linkedin.schema.StringType": {}
+                        }
+                    },
+                    "nativeDataType": "type/Text",
+                    "recursive": false,
+                    "isPartOfKey": false
+                },
+                {
+                    "fieldPath": "product_name",
+                    "nullable": true,
+                    "description": "",
+                    "type": {
+                        "type": {
+                            "com.linkedin.schema.StringType": {}
+                        }
+                    },
+                    "nativeDataType": "type/Text",
+                    "recursive": false,
+                    "isPartOfKey": false
+                },
+                {
+                    "fieldPath": "category",
+                    "nullable": true,
+                    "description": "",
+                    "type": {
+                        "type": {
+                            "com.linkedin.schema.StringType": {}
+                        }
+                    },
+                    "nativeDataType": "type/Text",
+                    "recursive": false,
+                    "isPartOfKey": false
+                },
+                {
+                    "fieldPath": "quantity",
+                    "nullable": true,
+                    "description": "",
+                    "type": {
+                        "type": {
+                            "com.linkedin.schema.NumberType": {}
+                        }
+                    },
+                    "nativeDataType": "type/Integer",
+                    "recursive": false,
+                    "isPartOfKey": false
+                },
+                {
+                    "fieldPath": "unit_price",
+                    "nullable": true,
+                    "description": "",
+                    "type": {
+                        "type": {
+                            "com.linkedin.schema.NumberType": {}
+                        }
+                    },
+                    "nativeDataType": "type/Decimal",
+                    "recursive": false,
+                    "isPartOfKey": false
+                },
+                {
+                    "fieldPath": "discount_pct",
+                    "nullable": true,
+                    "description": "",
+                    "type": {
+                        "type": {
+                            "com.linkedin.schema.NumberType": {}
+                        }
+                    },
+                    "nativeDataType": "type/Decimal",
+                    "recursive": false,
+                    "isPartOfKey": false
+                }
+            ]
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1794419925315,
+        "runId": "metabase-2026_11_11-23_28_36-fibpi7",
+        "lastRunId": "no-run-id-provided"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:metabase,model.40,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "subTypes",
+    "aspect": {
+        "json": {
+            "typeNames": [
+                "Metabase Model",
+                "View"
+            ]
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1794419925317,
+        "runId": "metabase-2026_11_11-23_28_36-fibpi7",
+        "lastRunId": "no-run-id-provided"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:metabase,model.40,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "viewProperties",
+    "aspect": {
+        "json": {
+            "materialized": false,
+            "viewLogic": "SELECT o.order_id, o.order_timestamp, o.order_status, o.sales_channel, c.full_name, c.region, c.segment, p.product_name, p.category, oi.quantity, oi.unit_price, oi.discount_pct FROM retail_analytics.orders o JOIN retail_analytics.customers c ON c.customer_id = o.customer_id JOIN retail_analytics.order_items oi ON oi.order_id = o.order_id JOIN retail_analytics.products p ON p.product_id = oi.product_id",
+            "viewLanguage": "SQL"
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1794419925317,
+        "runId": "metabase-2026_11_11-23_28_36-fibpi7",
+        "lastRunId": "no-run-id-provided"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:metabase,model.40,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "upstreamLineage",
+    "aspect": {
+        "json": {
+            "upstreams": [
+                {
+                    "auditStamp": {
+                        "time": 0,
+                        "actor": "urn:li:corpuser:unknown"
+                    },
+                    "dataset": "urn:li:dataset:(urn:li:dataPlatform:postgres,fivetran_source.retail_analytics.customers,PROD)",
+                    "type": "TRANSFORMED"
+                },
+                {
+                    "auditStamp": {
+                        "time": 0,
+                        "actor": "urn:li:corpuser:unknown"
+                    },
+                    "dataset": "urn:li:dataset:(urn:li:dataPlatform:postgres,fivetran_source.retail_analytics.order_items,PROD)",
+                    "type": "TRANSFORMED"
+                },
+                {
+                    "auditStamp": {
+                        "time": 0,
+                        "actor": "urn:li:corpuser:unknown"
+                    },
+                    "dataset": "urn:li:dataset:(urn:li:dataPlatform:postgres,fivetran_source.retail_analytics.orders,PROD)",
+                    "type": "TRANSFORMED"
+                },
+                {
+                    "auditStamp": {
+                        "time": 0,
+                        "actor": "urn:li:corpuser:unknown"
+                    },
+                    "dataset": "urn:li:dataset:(urn:li:dataPlatform:postgres,fivetran_source.retail_analytics.products,PROD)",
+                    "type": "TRANSFORMED"
+                }
+            ],
+            "fineGrainedLineages": [
+                {
+                    "upstreamType": "FIELD_SET",
+                    "upstreams": [
+                        "urn:li:schemaField:(urn:li:dataset:(urn:li:dataPlatform:postgres,fivetran_source.retail_analytics.orders,PROD),order_id)"
+                    ],
+                    "downstreamType": "FIELD",
+                    "downstreams": [
+                        "urn:li:schemaField:(urn:li:dataset:(urn:li:dataPlatform:metabase,model.40,PROD),order_id)"
+                    ],
+                    "confidenceScore": 1.0
+                },
+                {
+                    "upstreamType": "FIELD_SET",
+                    "upstreams": [
+                        "urn:li:schemaField:(urn:li:dataset:(urn:li:dataPlatform:postgres,fivetran_source.retail_analytics.orders,PROD),order_timestamp)"
+                    ],
+                    "downstreamType": "FIELD",
+                    "downstreams": [
+                        "urn:li:schemaField:(urn:li:dataset:(urn:li:dataPlatform:metabase,model.40,PROD),order_timestamp)"
+                    ],
+                    "confidenceScore": 1.0
+                },
+                {
+                    "upstreamType": "FIELD_SET",
+                    "upstreams": [
+                        "urn:li:schemaField:(urn:li:dataset:(urn:li:dataPlatform:postgres,fivetran_source.retail_analytics.orders,PROD),order_status)"
+                    ],
+                    "downstreamType": "FIELD",
+                    "downstreams": [
+                        "urn:li:schemaField:(urn:li:dataset:(urn:li:dataPlatform:metabase,model.40,PROD),order_status)"
+                    ],
+                    "confidenceScore": 1.0
+                },
+                {
+                    "upstreamType": "FIELD_SET",
+                    "upstreams": [
+                        "urn:li:schemaField:(urn:li:dataset:(urn:li:dataPlatform:postgres,fivetran_source.retail_analytics.orders,PROD),sales_channel)"
+                    ],
+                    "downstreamType": "FIELD",
+                    "downstreams": [
+                        "urn:li:schemaField:(urn:li:dataset:(urn:li:dataPlatform:metabase,model.40,PROD),sales_channel)"
+                    ],
+                    "confidenceScore": 1.0
+                },
+                {
+                    "upstreamType": "FIELD_SET",
+                    "upstreams": [
+                        "urn:li:schemaField:(urn:li:dataset:(urn:li:dataPlatform:postgres,fivetran_source.retail_analytics.customers,PROD),full_name)"
+                    ],
+                    "downstreamType": "FIELD",
+                    "downstreams": [
+                        "urn:li:schemaField:(urn:li:dataset:(urn:li:dataPlatform:metabase,model.40,PROD),full_name)"
+                    ],
+                    "confidenceScore": 1.0
+                },
+                {
+                    "upstreamType": "FIELD_SET",
+                    "upstreams": [
+                        "urn:li:schemaField:(urn:li:dataset:(urn:li:dataPlatform:postgres,fivetran_source.retail_analytics.customers,PROD),region)"
+                    ],
+                    "downstreamType": "FIELD",
+                    "downstreams": [
+                        "urn:li:schemaField:(urn:li:dataset:(urn:li:dataPlatform:metabase,model.40,PROD),region)"
+                    ],
+                    "confidenceScore": 1.0
+                },
+                {
+                    "upstreamType": "FIELD_SET",
+                    "upstreams": [
+                        "urn:li:schemaField:(urn:li:dataset:(urn:li:dataPlatform:postgres,fivetran_source.retail_analytics.customers,PROD),segment)"
+                    ],
+                    "downstreamType": "FIELD",
+                    "downstreams": [
+                        "urn:li:schemaField:(urn:li:dataset:(urn:li:dataPlatform:metabase,model.40,PROD),segment)"
+                    ],
+                    "confidenceScore": 1.0
+                },
+                {
+                    "upstreamType": "FIELD_SET",
+                    "upstreams": [
+                        "urn:li:schemaField:(urn:li:dataset:(urn:li:dataPlatform:postgres,fivetran_source.retail_analytics.products,PROD),product_name)"
+                    ],
+                    "downstreamType": "FIELD",
+                    "downstreams": [
+                        "urn:li:schemaField:(urn:li:dataset:(urn:li:dataPlatform:metabase,model.40,PROD),product_name)"
+                    ],
+                    "confidenceScore": 1.0
+                },
+                {
+                    "upstreamType": "FIELD_SET",
+                    "upstreams": [
+                        "urn:li:schemaField:(urn:li:dataset:(urn:li:dataPlatform:postgres,fivetran_source.retail_analytics.products,PROD),category)"
+                    ],
+                    "downstreamType": "FIELD",
+                    "downstreams": [
+                        "urn:li:schemaField:(urn:li:dataset:(urn:li:dataPlatform:metabase,model.40,PROD),category)"
+                    ],
+                    "confidenceScore": 1.0
+                },
+                {
+                    "upstreamType": "FIELD_SET",
+                    "upstreams": [
+                        "urn:li:schemaField:(urn:li:dataset:(urn:li:dataPlatform:postgres,fivetran_source.retail_analytics.order_items,PROD),quantity)"
+                    ],
+                    "downstreamType": "FIELD",
+                    "downstreams": [
+                        "urn:li:schemaField:(urn:li:dataset:(urn:li:dataPlatform:metabase,model.40,PROD),quantity)"
+                    ],
+                    "confidenceScore": 1.0
+                },
+                {
+                    "upstreamType": "FIELD_SET",
+                    "upstreams": [
+                        "urn:li:schemaField:(urn:li:dataset:(urn:li:dataPlatform:postgres,fivetran_source.retail_analytics.order_items,PROD),unit_price)"
+                    ],
+                    "downstreamType": "FIELD",
+                    "downstreams": [
+                        "urn:li:schemaField:(urn:li:dataset:(urn:li:dataPlatform:metabase,model.40,PROD),unit_price)"
+                    ],
+                    "confidenceScore": 1.0
+                },
+                {
+                    "upstreamType": "FIELD_SET",
+                    "upstreams": [
+                        "urn:li:schemaField:(urn:li:dataset:(urn:li:dataPlatform:postgres,fivetran_source.retail_analytics.order_items,PROD),discount_pct)"
+                    ],
+                    "downstreamType": "FIELD",
+                    "downstreams": [
+                        "urn:li:schemaField:(urn:li:dataset:(urn:li:dataPlatform:metabase,model.40,PROD),discount_pct)"
+                    ],
+                    "confidenceScore": 1.0
+                }
+            ]
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1794419925318,
+        "runId": "metabase-2026_11_11-23_28_36-fibpi7",
+        "lastRunId": "no-run-id-provided"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:metabase,model.40,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "ownership",
+    "aspect": {
+        "json": {
+            "owners": [
+                {
+                    "owner": "urn:li:corpuser:bi-connectors@example.com",
+                    "type": "DATAOWNER"
+                }
+            ],
+            "ownerTypes": {},
+            "lastModified": {
+                "time": 0,
+                "actor": "urn:li:corpuser:unknown"
+            }
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1794419925319,
+        "runId": "metabase-2026_11_11-23_28_36-fibpi7",
+        "lastRunId": "no-run-id-provided"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:metabase,model.40,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "globalTags",
+    "aspect": {
+        "json": {
+            "tags": [
+                {
+                    "tag": "urn:li:tag:metabase_collection_sales_analytics"
+                }
+            ]
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1794419925319,
+        "runId": "metabase-2026_11_11-23_28_36-fibpi7",
+        "lastRunId": "no-run-id-provided"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:metabase,model.40,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "container",
+    "aspect": {
+        "json": {
+            "container": "urn:li:container:f3ff627afc79728d6bc3cd027b79414b"
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1794419925320,
+        "runId": "metabase-2026_11_11-23_28_36-fibpi7",
+        "lastRunId": "no-run-id-provided"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:metabase,model.40,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "browsePathsV2",
+    "aspect": {
+        "json": {
+            "path": [
+                {
+                    "id": "urn:li:container:f3ff627afc79728d6bc3cd027b79414b",
+                    "urn": "urn:li:container:f3ff627afc79728d6bc3cd027b79414b"
+                }
+            ]
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1794419925320,
+        "runId": "metabase-2026_11_11-23_28_36-fibpi7",
+        "lastRunId": "no-run-id-provided"
+    }
+},
+{
+    "entityType": "chart",
+    "entityUrn": "urn:li:chart:(metabase,42)",
+    "changeType": "UPSERT",
+    "aspectName": "status",
+    "aspect": {
+        "json": {
+            "removed": false
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1794419925320,
+        "runId": "metabase-2026_11_11-23_28_36-fibpi7",
+        "lastRunId": "no-run-id-provided"
+    }
+},
+{
+    "entityType": "chart",
+    "entityUrn": "urn:li:chart:(metabase,43)",
+    "changeType": "UPSERT",
+    "aspectName": "status",
+    "aspect": {
+        "json": {
+            "removed": false
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1794419925320,
+        "runId": "metabase-2026_11_11-23_28_36-fibpi7",
+        "lastRunId": "no-run-id-provided"
+    }
+},
+{
+    "entityType": "chart",
+    "entityUrn": "urn:li:chart:(metabase,44)",
+    "changeType": "UPSERT",
+    "aspectName": "status",
+    "aspect": {
+        "json": {
+            "removed": false
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1794419925321,
+        "runId": "metabase-2026_11_11-23_28_36-fibpi7",
+        "lastRunId": "no-run-id-provided"
+    }
+},
+{
+    "entityType": "chart",
+    "entityUrn": "urn:li:chart:(metabase,46)",
+    "changeType": "UPSERT",
+    "aspectName": "status",
+    "aspect": {
+        "json": {
+            "removed": false
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1794419925321,
+        "runId": "metabase-2026_11_11-23_28_36-fibpi7",
+        "lastRunId": "no-run-id-provided"
+    }
+},
+{
+    "entityType": "chart",
+    "entityUrn": "urn:li:chart:(metabase,47)",
+    "changeType": "UPSERT",
+    "aspectName": "status",
+    "aspect": {
+        "json": {
+            "removed": false
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1794419925321,
+        "runId": "metabase-2026_11_11-23_28_36-fibpi7",
+        "lastRunId": "no-run-id-provided"
+    }
+},
+{
+    "entityType": "chart",
+    "entityUrn": "urn:li:chart:(metabase,48)",
+    "changeType": "UPSERT",
+    "aspectName": "status",
+    "aspect": {
+        "json": {
+            "removed": false
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1794419925321,
+        "runId": "metabase-2026_11_11-23_28_36-fibpi7",
+        "lastRunId": "no-run-id-provided"
+    }
+},
+{
+    "entityType": "chart",
+    "entityUrn": "urn:li:chart:(metabase,49)",
+    "changeType": "UPSERT",
+    "aspectName": "status",
+    "aspect": {
+        "json": {
+            "removed": false
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1794419925321,
+        "runId": "metabase-2026_11_11-23_28_36-fibpi7",
+        "lastRunId": "no-run-id-provided"
+    }
+},
+{
+    "entityType": "dashboard",
+    "entityUrn": "urn:li:dashboard:(metabase,2)",
+    "changeType": "UPSERT",
+    "aspectName": "status",
+    "aspect": {
+        "json": {
+            "removed": false
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1794419925322,
+        "runId": "metabase-2026_11_11-23_28_36-fibpi7",
+        "lastRunId": "no-run-id-provided"
+    }
+},
+{
+    "entityType": "dashboard",
+    "entityUrn": "urn:li:dashboard:(metabase,3)",
+    "changeType": "UPSERT",
+    "aspectName": "status",
+    "aspect": {
+        "json": {
+            "removed": false
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1794419925322,
+        "runId": "metabase-2026_11_11-23_28_36-fibpi7",
+        "lastRunId": "no-run-id-provided"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:metabase,model.40,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "status",
+    "aspect": {
+        "json": {
+            "removed": false
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1794419925322,
+        "runId": "metabase-2026_11_11-23_28_36-fibpi7",
+        "lastRunId": "no-run-id-provided"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:metabase,model.41,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "status",
+    "aspect": {
+        "json": {
+            "removed": false
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1794419925322,
+        "runId": "metabase-2026_11_11-23_28_36-fibpi7",
+        "lastRunId": "no-run-id-provided"
+    }
+},
+{
+    "entityType": "tag",
+    "entityUrn": "urn:li:tag:metabase_collection_q4_regional",
+    "changeType": "UPSERT",
+    "aspectName": "tagKey",
+    "aspect": {
+        "json": {
+            "name": "metabase_collection_q4_regional"
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1794419925322,
+        "runId": "metabase-2026_11_11-23_28_36-fibpi7",
+        "lastRunId": "no-run-id-provided"
+    }
+},
+{
+    "entityType": "tag",
+    "entityUrn": "urn:li:tag:metabase_collection_sales_analytics",
+    "changeType": "UPSERT",
+    "aspectName": "tagKey",
+    "aspect": {
+        "json": {
+            "name": "metabase_collection_sales_analytics"
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1794419925323,
+        "runId": "metabase-2026_11_11-23_28_36-fibpi7",
+        "lastRunId": "no-run-id-provided"
+    }
+}
+]

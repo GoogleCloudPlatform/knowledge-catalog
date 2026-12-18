@@ -1,0 +1,78 @@
+# Copyright 2026 Google LLC
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+# Recipe template for the Knowledge Catalog connector, source: Apache Iceberg.
+#
+# A recipe tells the extractor how to reach an Apache Iceberg catalog (REST,
+# AWS Glue, Hive Metastore, or SQL) via PyIceberg. Copy this file, adjust the
+# values marked CHANGE, and pass the copy to the connector with --recipe.
+#
+# Put credentials in environment variables such as ICEBERG_CREDENTIAL or
+# ICEBERG_TOKEN (or use the ambient cloud credential chain for Glue/S3/GCS/ABS).
+# Never write secrets or tokens into this file.
+#
+# This file names no sink and has no transformers block. The connector sets
+# where the extractor writes, and refuses a recipe that has either.
+
+source:
+  type: iceberg
+  config:
+    # ---- Catalog connection -------------------------------------------------
+    # CHANGE. Required. Exactly one PyIceberg catalog entry. The example below
+    # connects to an Iceberg REST catalog; see PyIceberg documentation for
+    # Glue (`type: glue`), Hive (`type: hive`), or SQL (`type: sql`) catalogs.
+    catalog:
+      analytics:
+        type: rest
+        uri: https://iceberg-catalog.example.com
+        credential: "${ICEBERG_CREDENTIAL}"
+        # Optional: override warehouse location or storage client settings.
+        # warehouse: s3://acme-lake/warehouse
+
+    # ---- Identity in Knowledge Catalog --------------------------------------
+    # CHANGE. Required. Names this Iceberg catalog in Knowledge Catalog. It is
+    # part of every entry ID (instance/analytics-prod/...), so choose it once
+    # and keep it. It must match ^[a-z0-9][a-z0-9_-]{0,62}$.
+    platform_instance: analytics-prod
+    # Part of the extractor's identifiers during the extraction only. Nothing
+    # of it is recorded in Knowledge Catalog.
+    env: PROD
+
+    # ---- What to extract ----------------------------------------------------
+    namespace_pattern:
+      allow:
+        # CHANGE. Top-level namespaces to extract, as regular expressions.
+        - "^sales$"
+      deny: []
+    table_pattern:
+      # Regular expressions on NAMESPACE.TABLE. CAUTION: the import deletes the
+      # entry of a table that was imported before and is filtered out now.
+      allow:
+        - ".*"
+      deny: []
+    # Table property read for owner contacts. Defaults to `owner`.
+    user_ownership_property: owner
+
+    # ---- What the connector does not import ---------------------------------
+    profiling:
+      # Must stay false. Profiling reads Iceberg manifest files.
+      enabled: false
+
+    stateful_ingestion:
+      # Must stay false. There is no server that keeps such a state; the
+      # import job handles deletions.
+      enabled: false
+
+# CHANGE (optional). A label in the extractor's output only.
+pipeline_name: kc-iceberg-analytics-prod

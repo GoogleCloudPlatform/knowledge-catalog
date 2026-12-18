@@ -1,0 +1,169 @@
+# Copyright 2026 Google LLC
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+# Packaging of the Knowledge Catalog connector.
+#
+# One install brings the connector, the one DataHub version it was tested
+# with, and what the connector needs for Google Cloud credentials. Name the
+# source as an extra, for example `pip install '.[mongodb]'`: the extra adds
+# the client library that DataHub's source for it needs.
+
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "kc-connector"
+dynamic = ["version"]
+description = "Brings the metadata of a source system into Knowledge Catalog."
+readme = "README.md"
+license = "Apache-2.0"
+license-files = ["LICENSE"]
+# Python 3.10 reached EOL in Oct 2026; dnspython>=2.9.0 requires Python >=3.11,
+# and dnspython>=2.9.2 patches CVE-2026-114605 and CVE-2026-128089.
+requires-python = ">=3.11"
+dependencies = [
+    # Exactly one DataHub version. A new DataHub release can change its output
+    # without any error; change this pin together with DATAHUB_VERSION in
+    # kc_connector/core/datahub_runner.py, after every source was tested.
+    "acryl-datahub==1.7.0.17",
+    # For safe YAML pre-validation of recipe files.
+    "PyYAML>=6.0",
+    # For Application Default Credentials, with its HTTP transport.
+    "google-auth>=2.0",
+    "requests>=2.0",
+]
+
+[project.optional-dependencies]
+# One extra per source: DataHub's extra of the same name, at the same version.
+# DataHub's abs extra pins wcmatch<11.0.0 (wcmatch==10.2.1, GHSA-53pm-wgxf-c6qf,
+# fixed in 11.2). Pin base DataHub plus the direct abs runtime dependencies
+# with wcmatch>=11.2 so both pip and uv installs receive the patched version.
+abs = [
+    "acryl-datahub==1.7.0.17",
+    "azure-core>=1.38.0,<2.0.0",
+    "azure-identity>=1.21.0,<2.0.0",
+    "azure-storage-blob>=12.19.0,<13.0.0",
+    "azure-storage-file-datalake>=12.14.0,<13.0.0",
+    "cachetools<6.0.0",
+    "datasketches>=5.0.0,<6.0.0",
+    "more-itertools>=8.12.0,<11.0.0",
+    "parse>=1.19.0,<2.0.0",
+    "pyarrow>14.0.0,<24.0.0",
+    "smart-open[azure]>=5.2.1,<8.0.0",
+    "tableschema>=1.20.2,<2.0.0",
+    "ujson>=5.12.1,<6.0.0",
+    "wcmatch>=11.2,<14.0.0",
+]
+aerospike = ["acryl-datahub[aerospike]==1.7.0.17"]
+cassandra = ["acryl-datahub[cassandra]==1.7.0.17"]
+cockroachdb = ["acryl-datahub[cockroachdb]==1.7.0.17"]
+cube = ["acryl-datahub[cube]==1.7.0.17"]
+db2 = ["acryl-datahub[db2]==1.7.0.17"]
+# DataHub's delta-lake extra pins wcmatch<11.0.0 (wcmatch==10.2.1,
+# GHSA-53pm-wgxf-c6qf, fixed in 11.2). Pin base DataHub plus the direct
+# delta-lake runtime dependencies with wcmatch>=11.2 so both pip and uv
+# installs receive the patched version.
+delta-lake = [
+    "acryl-datahub==1.7.0.17",
+    "azure-core>=1.38.0,<2.0.0",
+    "azure-identity>=1.21.0,<2.0.0",
+    "azure-storage-blob>=12.19.0,<13.0.0",
+    "azure-storage-file-datalake>=12.14.0,<13.0.0",
+    "boto3>=1.35.0,<2.0.0",
+    "botocore!=1.23.0,<2.0.0",
+    "cachetools<6.0.0",
+    "deltalake>=0.6.3,!=0.6.4,!=0.18.0,<1.0.0",
+    "more-itertools>=8.12.0,<11.0.0",
+    "parse>=1.19.0,<2.0.0",
+    "pyarrow>14.0.0,<24.0.0",
+    "smart-open[azure,s3]>=5.2.1,<8.0.0",
+    "tableschema>=1.20.2,<2.0.0",
+    "ujson>=5.12.1,<6.0.0",
+    "wcmatch>=11.2,<14.0.0",
+]
+# DataHub's dlt extra only adds the optional dlt library, which the extractor
+# uses for run history; without it, it reads the pipelines' state from disk.
+# See docs/dlt.md.
+dlt = ["acryl-datahub==1.7.0.17"]
+flink = ["acryl-datahub[flink]==1.7.0.17"]
+glue = ["acryl-datahub[glue]==1.7.0.17"]
+grafana = ["acryl-datahub[grafana]==1.7.0.17"]
+hex = ["acryl-datahub[hex]==1.7.0.17"]
+hive = ["acryl-datahub[hive]==1.7.0.17"]
+# DataHub's hive-metastore extra also pins kerberos<2,>=1.3 (PYSEC-2017-49,
+# sdist-only C extension with no upstream fix). Omit kerberos here and
+# document it as an opt-in install for Kerberos-authenticated Thrift
+# endpoints; see docs/hive-metastore.md.
+hive-metastore = [
+    "acryl-datahub==1.7.0.17",
+    "cachetools<6.0.0",
+    "greenlet<4.0.0",
+    "psycopg2-binary<3.0.0",
+    "pure-sasl>=0.6.2,<1.0.0",
+    "pymetastore>=0.4.2,<1.0.0",
+    "pymysql[rsa]>=1.0.2,<2.0.0",
+    "sqlalchemy>=2.0.0,<2.1",
+    "sqlglot[c]==30.12.0",
+    "sqlparse>=0.6.0,<1.0.0",
+    "tenacity>=8.0.1,<9.0.0",
+    "thrift-sasl>=0.4.3,<1.0.0",
+]
+iceberg = ["acryl-datahub[iceberg]==1.7.0.17"]
+informix = ["acryl-datahub[informix]==1.7.0.17"]
+kafka = ["acryl-datahub[kafka]==1.7.0.17"]
+kinesis = ["acryl-datahub[kinesis]==1.7.0.17"]
+mariadb = ["acryl-datahub[mariadb]==1.7.0.17"]
+metabase = ["acryl-datahub[metabase]==1.7.0.17"]
+mongodb = ["acryl-datahub[mongodb]==1.7.0.17"]
+nifi = ["acryl-datahub[nifi]==1.7.0.17"]
+pulsar = ["acryl-datahub[pulsar]==1.7.0.17"]
+# DataHub's s3 extra pins wcmatch<11.0.0 (wcmatch==10.2.1, GHSA-53pm-wgxf-c6qf,
+# fixed in 11.2). Pin base DataHub plus the direct s3 runtime dependencies with
+# wcmatch>=11.2 so both pip and uv installs receive the patched version.
+s3 = [
+    "acryl-datahub==1.7.0.17",
+    "boto3>=1.35.0,<2.0.0",
+    "botocore!=1.23.0,<2.0.0",
+    "cachetools<6.0.0",
+    "datasketches>=5.0.0,<6.0.0",
+    "more-itertools>=8.12.0,<11.0.0",
+    "parse>=1.19.0,<2.0.0",
+    "pyarrow>14.0.0,<24.0.0",
+    "smart-open[s3]>=5.2.1,<8.0.0",
+    "tableschema>=1.20.2,<2.0.0",
+    "ujson>=5.12.1,<6.0.0",
+    "wcmatch>=11.2,<14.0.0",
+]
+superset = ["acryl-datahub[superset]==1.7.0.17"]
+tableau = ["acryl-datahub[tableau]==1.7.0.17"]
+tidb = ["acryl-datahub[tidb]==1.7.0.17"]
+timescaledb = ["acryl-datahub[timescaledb]==1.7.0.17"]
+
+[project.urls]
+Repository = "https://github.com/GoogleCloudPlatform/knowledge-catalog"
+Documentation = "https://github.com/GoogleCloudPlatform/knowledge-catalog/tree/main/kc-connector"
+Issues = "https://github.com/GoogleCloudPlatform/knowledge-catalog/issues"
+
+[project.scripts]
+kc-connector = "kc_connector.core.cli:main"
+
+[tool.setuptools.dynamic]
+version = { attr = "kc_connector.__version__" }
+
+[tool.setuptools.packages.find]
+include = ["kc_connector", "kc_connector.*"]
+
+[tool.setuptools.package-data]
+kc_connector = ["recipes/*.yaml"]

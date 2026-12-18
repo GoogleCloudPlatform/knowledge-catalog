@@ -1,0 +1,93 @@
+# Copyright 2026 Google LLC
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+# Recipe template for the Knowledge Catalog connector, source: AWS Glue Data
+# Catalog.
+#
+# A recipe tells the extractor which AWS region to scan for AWS Glue databases,
+# tables, and views. Copy this file, adjust the values marked CHANGE, and pass
+# the copy to the connector with --recipe.
+#
+# Credentials come from the standard AWS credential chain (environment
+# variables AWS_ACCESS_KEY_ID / AWS_SECRET_ACCESS_KEY / AWS_SESSION_TOKEN,
+# IAM role, or SSO profile). Never write AWS access keys into this file.
+#
+# This file names no sink and has no transformers block. The connector sets
+# where the extractor writes, and refuses a recipe that has either.
+
+source:
+  type: glue
+  config:
+    # CHANGE. Required. AWS region of the Glue Data Catalog to extract.
+    # Recorded in `source-metadata.region` on every entry and in Knowledge
+    # Catalog fully qualified names.
+    aws_region: us-east-1
+    # Uncomment to assume an IAM role instead of using the ambient identity:
+    # aws_role: "arn:aws:iam::123456789012:role/kc-glue-reader"
+
+    # ---- Identity in Knowledge Catalog --------------------------------------
+    # CHANGE. Required. Names this Glue Data Catalog in Knowledge Catalog. It
+    # is part of every entry ID (instance/analytics-prod/...), so choose it
+    # once and keep it. It must match ^[a-z0-9][a-z0-9_-]{0,62}$.
+    platform_instance: analytics-prod
+    # Part of the extractor's identifiers during the extraction only. Nothing
+    # of it is recorded in Knowledge Catalog.
+    env: PROD
+
+    # ---- What to extract ----------------------------------------------------
+    database_pattern:
+      allow:
+        # CHANGE. Databases to extract, as regular expressions.
+        - "^sales$"
+      deny: []
+    table_pattern:
+      # Regular expressions on DATABASE.TABLE. CAUTION: the import deletes the
+      # entry of a table or view that was imported before and is filtered out
+      # now.
+      allow:
+        - ".*"
+      deny: []
+    # Must stay true. Otherwise Delta tables registered by Spark arrive with a
+    # placeholder schema.
+    extract_delta_schema_from_parameters: true
+    # Must stay true. Lake Formation resource links would be imported under the
+    # link name with a copied schema.
+    ignore_resource_links: true
+    # CHANGE (optional). Set to true to extract Lake Formation tags attached to
+    # tables and views (requires lakeformation:GetResourceLFTags).
+    extract_lakeformation_tags: false
+
+    # ---- What the connector does not import ---------------------------------
+    # Must stay false. Glue jobs belong to the ETL category.
+    extract_transforms: false
+    # Must stay false. The connector imports no lineage and no view SQL.
+    include_view_lineage: false
+    emit_storage_lineage: false
+    # Must stay false. Column parameters are not imported.
+    extract_column_parameters: false
+    # Must stay false. Only tags attached to the Glue table itself are imported.
+    use_s3_bucket_tags: false
+    use_s3_object_tags: false
+    propagate_lakeformation_tags: false
+    profiling:
+      # Must stay false. Profiling reads table data.
+      enabled: false
+
+    stateful_ingestion:
+      # Must stay false. There is no server that keeps such a state; the
+      # import job handles deletions.
+      enabled: false
+
+# CHANGE (optional). A label in the extractor's output only.
+pipeline_name: kc-glue-analytics-prod

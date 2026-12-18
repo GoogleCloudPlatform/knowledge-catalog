@@ -1,0 +1,70 @@
+# Copyright 2026 Google LLC
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+# Recipe template for the Knowledge Catalog connector, source: Apache Flink.
+#
+# A recipe tells the extractor how to reach the REST API of a Flink cluster's
+# JobManager and what to extract. Copy this file, adjust the values marked
+# CHANGE, and pass the copy to the connector with --recipe.
+#
+# For a JobManager that needs a login, take the token or the password from an
+# environment variable, for example `token: "${FLINK_TOKEN}"` under
+# `connection`. Never write a credential into this file.
+#
+# This file names no sink and has no transformers block. The connector sets
+# where the extractor writes, and refuses a recipe that has either.
+
+source:
+  type: flink
+  config:
+    connection:
+      # CHANGE. The REST API of the JobManager. Its host and port are part of
+      # the fully qualified names of the entries.
+      rest_api_url: https://flink.example.com:8081
+      # Uncomment for a JobManager that needs a bearer token, and export
+      # FLINK_TOKEN before the run.
+      # token: "${FLINK_TOKEN}"
+
+    # ---- Identity in Knowledge Catalog --------------------------------------
+    # CHANGE. Required. Names the Flink cluster. It is part of every entry ID
+    # (instance/shop-flink/...), so choose it once and keep it. It must match
+    # ^[a-z0-9][a-z0-9_-]{0,62}$ and is never the host name.
+    platform_instance: shop-flink
+    # Part of the extractor's identifiers during the extraction only. Nothing
+    # of it is recorded in Knowledge Catalog.
+    env: PROD
+
+    # ---- What to extract -----------------------------------------------------
+    job_name_pattern:
+      # CAUTION: the import deletes the entries of a job that was imported
+      # before and is filtered out now, or that is no longer in one of the
+      # states that the extractor reads (its setting `include_job_states`,
+      # by default RUNNING, FINISHED, FAILED and CANCELED).
+      allow:
+        - ".*"
+    # Must be `vertex`: the tasks of a job are its vertices.
+    operator_granularity: vertex
+    # Must stay true (or be left out). The topics of Kafka sources and sinks
+    # are counted on the vertices that read and write them.
+    include_lineage: true
+    # The current execution of each job, for the job's run summary.
+    include_run_history: true
+
+    stateful_ingestion:
+      # Must stay false. There is no server that keeps such a state; the
+      # import job handles deletions.
+      enabled: false
+
+# CHANGE (optional). A label in the extractor's output only.
+pipeline_name: kc-flink-shop-flink

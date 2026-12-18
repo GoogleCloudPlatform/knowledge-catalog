@@ -1,0 +1,97 @@
+# Copyright 2026 Google LLC
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+# Recipe template for the Knowledge Catalog connector, source: Kafka.
+#
+# A recipe tells the extractor how to reach Kafka and Schema Registry and what
+# to extract. Copy this file, adjust the values marked CHANGE, and pass the
+# copy to the connector with --recipe.
+#
+# The password comes from the environment variable KAFKA_PASSWORD. Never write
+# a password or API secret into this file. If KAFKA_PASSWORD is not set, the
+# run stops before it connects.
+#
+# This file names no sink and has no transformers block. The connector sets
+# where the extractor writes, and refuses a recipe that has either.
+
+source:
+  type: kafka
+  config:
+    connection:
+      # CHANGE. One or more broker addresses (comma-separated). The first
+      # address is used in Knowledge Catalog fully qualified names (including
+      # loopback addresses).
+      bootstrap: "broker1.example.com:9092"
+      # CHANGE. Confluent-compatible Schema Registry URL (HTTPS by default;
+      # use http:// only for local testing). Remove if the cluster has no
+      # Schema Registry.
+      schema_registry_url: "https://schema-registry.example.com:8081"
+      consumer_config:
+        # CHANGE. SASL_SSL is the default for TLS listeners; set
+        # ssl.ca.location if using a custom CA certificate. Use SASL_PLAINTEXT
+        # only for local testing.
+        security.protocol: SASL_SSL
+        # ssl.ca.location: /path/to/ca.pem
+        # CHANGE. PLAIN, SCRAM-SHA-256, SCRAM-SHA-512, OAUTHBEARER, ...
+        sasl.mechanism: SCRAM-SHA-512
+        # CHANGE. Read-only Kafka principal with DESCRIBE and DESCRIBE_CONFIGS.
+        sasl.username: dh_reader
+        sasl.password: "${KAFKA_PASSWORD}"
+      # Uncomment if the Schema Registry requires authentication.
+      # schema_registry_config:
+      #   basic.auth.user.info: "${SCHEMA_REGISTRY_USER_INFO}"
+
+    # ---- Identity in Knowledge Catalog --------------------------------------
+    # CHANGE. Required. Names the Kafka cluster. It is part of every entry ID
+    # (cluster/shop-events/...), so choose it once and keep it. It must match
+    # ^[a-z0-9][a-z0-9_-]{0,62}$ and is never a host name.
+    platform_instance: shop-events
+    # Part of the extractor's identifiers during the extraction only. Nothing
+    # of it is recorded in Knowledge Catalog.
+    env: PROD
+
+    # ---- What to extract ----------------------------------------------------
+    topic_patterns:
+      allow:
+        # CHANGE. The topics to extract, as regular expressions.
+        - "^shop\\..*"
+      deny:
+        # Internal Kafka and Schema Registry topics.
+        - "^_.*"
+
+    # ---- Subject lookup -----------------------------------------------------
+    # Must stay true. Without it, the extractor matches subjects by topic-name
+    # prefix and can attach another topic's schema.
+    disable_topic_record_naming_strategy: true
+    # CHANGE (optional). Map `<topic>-value` or `<topic>-key` to a Schema
+    # Registry subject when topics use RecordNameStrategy.
+    topic_subject_map:
+      shop.inventory-value: com.example.shop.InventoryAdjusted
+
+    # ---- Message sampling and unsupported features (must stay disabled) -----
+    schema_resolution:
+      enabled: false
+    profiling:
+      enabled: false
+    ingest_schemas_as_entities: false
+    confluent_catalog:
+      enabled: false
+
+    stateful_ingestion:
+      # Must stay false. There is no server that keeps such a state; the
+      # import job handles deletions.
+      enabled: false
+
+# CHANGE (optional). A label in the extractor's output only.
+pipeline_name: kc-kafka-shop-events

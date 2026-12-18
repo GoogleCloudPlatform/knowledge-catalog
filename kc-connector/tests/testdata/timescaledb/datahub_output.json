@@ -1,0 +1,2480 @@
+[
+{
+    "entityType": "container",
+    "entityUrn": "urn:li:container:c1d893f627b81cfeea70cfda04e1ac98",
+    "changeType": "UPSERT",
+    "aspectName": "containerProperties",
+    "aspect": {
+        "json": {
+            "customProperties": {
+                "platform": "timescaledb",
+                "instance": "telemetry-prod",
+                "env": "PROD",
+                "database": "metrics"
+            },
+            "name": "metrics",
+            "env": "PROD"
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796889308552,
+        "runId": "timescaledb-2026_12_10-07_55_00-fw4xd4",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-timescaledb-telemetry-prod"
+    }
+},
+{
+    "entityType": "container",
+    "entityUrn": "urn:li:container:c1d893f627b81cfeea70cfda04e1ac98",
+    "changeType": "UPSERT",
+    "aspectName": "status",
+    "aspect": {
+        "json": {
+            "removed": false
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796889308553,
+        "runId": "timescaledb-2026_12_10-07_55_00-fw4xd4",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-timescaledb-telemetry-prod"
+    }
+},
+{
+    "entityType": "container",
+    "entityUrn": "urn:li:container:c1d893f627b81cfeea70cfda04e1ac98",
+    "changeType": "UPSERT",
+    "aspectName": "dataPlatformInstance",
+    "aspect": {
+        "json": {
+            "platform": "urn:li:dataPlatform:timescaledb",
+            "instance": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:timescaledb,telemetry-prod)"
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796889308553,
+        "runId": "timescaledb-2026_12_10-07_55_00-fw4xd4",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-timescaledb-telemetry-prod"
+    }
+},
+{
+    "entityType": "container",
+    "entityUrn": "urn:li:container:c1d893f627b81cfeea70cfda04e1ac98",
+    "changeType": "UPSERT",
+    "aspectName": "subTypes",
+    "aspect": {
+        "json": {
+            "typeNames": [
+                "Database"
+            ]
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796889308553,
+        "runId": "timescaledb-2026_12_10-07_55_00-fw4xd4",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-timescaledb-telemetry-prod"
+    }
+},
+{
+    "entityType": "container",
+    "entityUrn": "urn:li:container:c1d893f627b81cfeea70cfda04e1ac98",
+    "changeType": "UPSERT",
+    "aspectName": "browsePathsV2",
+    "aspect": {
+        "json": {
+            "path": [
+                {
+                    "id": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:timescaledb,telemetry-prod)",
+                    "urn": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:timescaledb,telemetry-prod)"
+                }
+            ]
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796889308554,
+        "runId": "timescaledb-2026_12_10-07_55_00-fw4xd4",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-timescaledb-telemetry-prod"
+    }
+},
+{
+    "entityType": "container",
+    "entityUrn": "urn:li:container:4bbff5c7a9f2548b498c78a98d969f7c",
+    "changeType": "UPSERT",
+    "aspectName": "container",
+    "aspect": {
+        "json": {
+            "container": "urn:li:container:c1d893f627b81cfeea70cfda04e1ac98"
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796889310264,
+        "runId": "timescaledb-2026_12_10-07_55_00-fw4xd4",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-timescaledb-telemetry-prod"
+    }
+},
+{
+    "entityType": "container",
+    "entityUrn": "urn:li:container:4bbff5c7a9f2548b498c78a98d969f7c",
+    "changeType": "UPSERT",
+    "aspectName": "containerProperties",
+    "aspect": {
+        "json": {
+            "customProperties": {
+                "platform": "timescaledb",
+                "instance": "telemetry-prod",
+                "env": "PROD",
+                "database": "metrics",
+                "schema": "analytics"
+            },
+            "name": "analytics",
+            "env": "PROD"
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796889310265,
+        "runId": "timescaledb-2026_12_10-07_55_00-fw4xd4",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-timescaledb-telemetry-prod"
+    }
+},
+{
+    "entityType": "container",
+    "entityUrn": "urn:li:container:4bbff5c7a9f2548b498c78a98d969f7c",
+    "changeType": "UPSERT",
+    "aspectName": "status",
+    "aspect": {
+        "json": {
+            "removed": false
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796889310265,
+        "runId": "timescaledb-2026_12_10-07_55_00-fw4xd4",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-timescaledb-telemetry-prod"
+    }
+},
+{
+    "entityType": "container",
+    "entityUrn": "urn:li:container:4bbff5c7a9f2548b498c78a98d969f7c",
+    "changeType": "UPSERT",
+    "aspectName": "dataPlatformInstance",
+    "aspect": {
+        "json": {
+            "platform": "urn:li:dataPlatform:timescaledb",
+            "instance": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:timescaledb,telemetry-prod)"
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796889310265,
+        "runId": "timescaledb-2026_12_10-07_55_00-fw4xd4",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-timescaledb-telemetry-prod"
+    }
+},
+{
+    "entityType": "container",
+    "entityUrn": "urn:li:container:4bbff5c7a9f2548b498c78a98d969f7c",
+    "changeType": "UPSERT",
+    "aspectName": "subTypes",
+    "aspect": {
+        "json": {
+            "typeNames": [
+                "Schema"
+            ]
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796889310265,
+        "runId": "timescaledb-2026_12_10-07_55_00-fw4xd4",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-timescaledb-telemetry-prod"
+    }
+},
+{
+    "entityType": "container",
+    "entityUrn": "urn:li:container:4bbff5c7a9f2548b498c78a98d969f7c",
+    "changeType": "UPSERT",
+    "aspectName": "browsePathsV2",
+    "aspect": {
+        "json": {
+            "path": [
+                {
+                    "id": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:timescaledb,telemetry-prod)",
+                    "urn": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:timescaledb,telemetry-prod)"
+                },
+                {
+                    "id": "urn:li:container:c1d893f627b81cfeea70cfda04e1ac98",
+                    "urn": "urn:li:container:c1d893f627b81cfeea70cfda04e1ac98"
+                }
+            ]
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796889310265,
+        "runId": "timescaledb-2026_12_10-07_55_00-fw4xd4",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-timescaledb-telemetry-prod"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:timescaledb,telemetry-prod.metrics.analytics.sites,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "container",
+    "aspect": {
+        "json": {
+            "container": "urn:li:container:4bbff5c7a9f2548b498c78a98d969f7c"
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796889311320,
+        "runId": "timescaledb-2026_12_10-07_55_00-fw4xd4",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-timescaledb-telemetry-prod"
+    }
+},
+{
+    "proposedSnapshot": {
+        "com.linkedin.pegasus2avro.metadata.snapshot.DatasetSnapshot": {
+            "urn": "urn:li:dataset:(urn:li:dataPlatform:timescaledb,telemetry-prod.metrics.analytics.sites,PROD)",
+            "aspects": [
+                {
+                    "com.linkedin.pegasus2avro.common.Status": {
+                        "removed": false
+                    }
+                },
+                {
+                    "com.linkedin.pegasus2avro.dataset.DatasetProperties": {
+                        "customProperties": {},
+                        "name": "sites",
+                        "tags": []
+                    }
+                },
+                {
+                    "com.linkedin.pegasus2avro.schema.SchemaMetadata": {
+                        "schemaName": "metrics.analytics.sites",
+                        "platform": "urn:li:dataPlatform:timescaledb",
+                        "version": 0,
+                        "created": {
+                            "time": 0,
+                            "actor": "urn:li:corpuser:unknown"
+                        },
+                        "lastModified": {
+                            "time": 0,
+                            "actor": "urn:li:corpuser:unknown"
+                        },
+                        "hash": "",
+                        "platformSchema": {
+                            "com.linkedin.pegasus2avro.schema.MySqlDDL": {
+                                "tableSchema": ""
+                            }
+                        },
+                        "fields": [
+                            {
+                                "fieldPath": "site_code",
+                                "nullable": false,
+                                "type": {
+                                    "type": {
+                                        "com.linkedin.pegasus2avro.schema.NumberType": {}
+                                    }
+                                },
+                                "nativeDataType": "SMALLINT",
+                                "recursive": false,
+                                "isPartOfKey": true
+                            },
+                            {
+                                "fieldPath": "name",
+                                "nullable": false,
+                                "type": {
+                                    "type": {
+                                        "com.linkedin.pegasus2avro.schema.StringType": {}
+                                    }
+                                },
+                                "nativeDataType": "TEXT",
+                                "recursive": false,
+                                "isPartOfKey": false
+                            },
+                            {
+                                "fieldPath": "timezone",
+                                "nullable": false,
+                                "type": {
+                                    "type": {
+                                        "com.linkedin.pegasus2avro.schema.StringType": {}
+                                    }
+                                },
+                                "nativeDataType": "TEXT",
+                                "recursive": false,
+                                "isPartOfKey": false
+                            },
+                            {
+                                "fieldPath": "opened_on",
+                                "nullable": true,
+                                "type": {
+                                    "type": {
+                                        "com.linkedin.pegasus2avro.schema.DateType": {}
+                                    }
+                                },
+                                "nativeDataType": "DATE",
+                                "recursive": false,
+                                "isPartOfKey": false
+                            }
+                        ]
+                    }
+                }
+            ]
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796889311321,
+        "runId": "timescaledb-2026_12_10-07_55_00-fw4xd4",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-timescaledb-telemetry-prod"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:timescaledb,telemetry-prod.metrics.analytics.sites,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "dataPlatformInstance",
+    "aspect": {
+        "json": {
+            "platform": "urn:li:dataPlatform:timescaledb",
+            "instance": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:timescaledb,telemetry-prod)"
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796889311322,
+        "runId": "timescaledb-2026_12_10-07_55_00-fw4xd4",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-timescaledb-telemetry-prod"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:timescaledb,telemetry-prod.metrics.analytics.sites,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "subTypes",
+    "aspect": {
+        "json": {
+            "typeNames": [
+                "Table"
+            ]
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796889311322,
+        "runId": "timescaledb-2026_12_10-07_55_00-fw4xd4",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-timescaledb-telemetry-prod"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:timescaledb,telemetry-prod.metrics.analytics.sites,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "browsePathsV2",
+    "aspect": {
+        "json": {
+            "path": [
+                {
+                    "id": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:timescaledb,telemetry-prod)",
+                    "urn": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:timescaledb,telemetry-prod)"
+                },
+                {
+                    "id": "urn:li:container:c1d893f627b81cfeea70cfda04e1ac98",
+                    "urn": "urn:li:container:c1d893f627b81cfeea70cfda04e1ac98"
+                },
+                {
+                    "id": "urn:li:container:4bbff5c7a9f2548b498c78a98d969f7c",
+                    "urn": "urn:li:container:4bbff5c7a9f2548b498c78a98d969f7c"
+                }
+            ]
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796889311322,
+        "runId": "timescaledb-2026_12_10-07_55_00-fw4xd4",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-timescaledb-telemetry-prod"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:timescaledb,telemetry-prod.metrics.analytics.alerts,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "container",
+    "aspect": {
+        "json": {
+            "container": "urn:li:container:4bbff5c7a9f2548b498c78a98d969f7c"
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796889312379,
+        "runId": "timescaledb-2026_12_10-07_55_00-fw4xd4",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-timescaledb-telemetry-prod"
+    }
+},
+{
+    "proposedSnapshot": {
+        "com.linkedin.pegasus2avro.metadata.snapshot.DatasetSnapshot": {
+            "urn": "urn:li:dataset:(urn:li:dataPlatform:timescaledb,telemetry-prod.metrics.analytics.alerts,PROD)",
+            "aspects": [
+                {
+                    "com.linkedin.pegasus2avro.common.Status": {
+                        "removed": false
+                    }
+                },
+                {
+                    "com.linkedin.pegasus2avro.dataset.DatasetProperties": {
+                        "customProperties": {
+                            "is_hypertable": "true",
+                            "num_dimensions": "1",
+                            "num_chunks": "3",
+                            "compression_enabled": "False",
+                            "dimension_0_column": "raised_at",
+                            "dimension_0_type": "timestamp with time zone",
+                            "dimension_0_interval": "7 days"
+                        },
+                        "name": "alerts",
+                        "description": "Alerts raised by the monitoring rules",
+                        "tags": []
+                    }
+                },
+                {
+                    "com.linkedin.pegasus2avro.schema.SchemaMetadata": {
+                        "schemaName": "metrics.analytics.alerts",
+                        "platform": "urn:li:dataPlatform:timescaledb",
+                        "version": 0,
+                        "created": {
+                            "time": 0,
+                            "actor": "urn:li:corpuser:unknown"
+                        },
+                        "lastModified": {
+                            "time": 0,
+                            "actor": "urn:li:corpuser:unknown"
+                        },
+                        "hash": "",
+                        "platformSchema": {
+                            "com.linkedin.pegasus2avro.schema.MySqlDDL": {
+                                "tableSchema": ""
+                            }
+                        },
+                        "fields": [
+                            {
+                                "fieldPath": "raised_at",
+                                "nullable": false,
+                                "type": {
+                                    "type": {
+                                        "com.linkedin.pegasus2avro.schema.TimeType": {}
+                                    }
+                                },
+                                "nativeDataType": "TIMESTAMP WITH TIME ZONE",
+                                "recursive": false,
+                                "isPartOfKey": false
+                            },
+                            {
+                                "fieldPath": "device_id",
+                                "nullable": false,
+                                "type": {
+                                    "type": {
+                                        "com.linkedin.pegasus2avro.schema.StringType": {}
+                                    }
+                                },
+                                "nativeDataType": "UUID",
+                                "recursive": false,
+                                "isPartOfKey": false
+                            },
+                            {
+                                "fieldPath": "severity",
+                                "nullable": false,
+                                "type": {
+                                    "type": {
+                                        "com.linkedin.pegasus2avro.schema.NumberType": {}
+                                    }
+                                },
+                                "nativeDataType": "SMALLINT",
+                                "recursive": false,
+                                "isPartOfKey": false
+                            },
+                            {
+                                "fieldPath": "rule_name",
+                                "nullable": false,
+                                "type": {
+                                    "type": {
+                                        "com.linkedin.pegasus2avro.schema.StringType": {}
+                                    }
+                                },
+                                "nativeDataType": "TEXT",
+                                "recursive": false,
+                                "isPartOfKey": false
+                            },
+                            {
+                                "fieldPath": "details",
+                                "nullable": true,
+                                "type": {
+                                    "type": {
+                                        "com.linkedin.pegasus2avro.schema.RecordType": {}
+                                    }
+                                },
+                                "nativeDataType": "JSONB",
+                                "recursive": false,
+                                "isPartOfKey": false
+                            },
+                            {
+                                "fieldPath": "acked",
+                                "nullable": false,
+                                "type": {
+                                    "type": {
+                                        "com.linkedin.pegasus2avro.schema.BooleanType": {}
+                                    }
+                                },
+                                "nativeDataType": "BOOLEAN",
+                                "recursive": false,
+                                "isPartOfKey": false
+                            }
+                        ]
+                    }
+                }
+            ]
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796889312380,
+        "runId": "timescaledb-2026_12_10-07_55_00-fw4xd4",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-timescaledb-telemetry-prod"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:timescaledb,telemetry-prod.metrics.analytics.alerts,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "dataPlatformInstance",
+    "aspect": {
+        "json": {
+            "platform": "urn:li:dataPlatform:timescaledb",
+            "instance": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:timescaledb,telemetry-prod)"
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796889312381,
+        "runId": "timescaledb-2026_12_10-07_55_00-fw4xd4",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-timescaledb-telemetry-prod"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:timescaledb,telemetry-prod.metrics.analytics.alerts,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "subTypes",
+    "aspect": {
+        "json": {
+            "typeNames": [
+                "Table"
+            ]
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796889312381,
+        "runId": "timescaledb-2026_12_10-07_55_00-fw4xd4",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-timescaledb-telemetry-prod"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:timescaledb,telemetry-prod.metrics.analytics.alerts,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "subTypes",
+    "aspect": {
+        "json": {
+            "typeNames": [
+                "Hypertable",
+                "Table"
+            ]
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796889312381,
+        "runId": "timescaledb-2026_12_10-07_55_00-fw4xd4",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-timescaledb-telemetry-prod"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:timescaledb,telemetry-prod.metrics.analytics.alerts,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "browsePathsV2",
+    "aspect": {
+        "json": {
+            "path": [
+                {
+                    "id": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:timescaledb,telemetry-prod)",
+                    "urn": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:timescaledb,telemetry-prod)"
+                },
+                {
+                    "id": "urn:li:container:c1d893f627b81cfeea70cfda04e1ac98",
+                    "urn": "urn:li:container:c1d893f627b81cfeea70cfda04e1ac98"
+                },
+                {
+                    "id": "urn:li:container:4bbff5c7a9f2548b498c78a98d969f7c",
+                    "urn": "urn:li:container:4bbff5c7a9f2548b498c78a98d969f7c"
+                }
+            ]
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796889312381,
+        "runId": "timescaledb-2026_12_10-07_55_00-fw4xd4",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-timescaledb-telemetry-prod"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:timescaledb,telemetry-prod.metrics.analytics.open_alerts,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "container",
+    "aspect": {
+        "json": {
+            "container": "urn:li:container:4bbff5c7a9f2548b498c78a98d969f7c"
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796889312806,
+        "runId": "timescaledb-2026_12_10-07_55_00-fw4xd4",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-timescaledb-telemetry-prod"
+    }
+},
+{
+    "proposedSnapshot": {
+        "com.linkedin.pegasus2avro.metadata.snapshot.DatasetSnapshot": {
+            "urn": "urn:li:dataset:(urn:li:dataPlatform:timescaledb,telemetry-prod.metrics.analytics.open_alerts,PROD)",
+            "aspects": [
+                {
+                    "com.linkedin.pegasus2avro.common.Status": {
+                        "removed": false
+                    }
+                },
+                {
+                    "com.linkedin.pegasus2avro.dataset.DatasetProperties": {
+                        "customProperties": {
+                            "is_view": "True",
+                            "view_definition": " SELECT raised_at,\n    device_id,\n    severity,\n    rule_name\n   FROM analytics.alerts a\n  WHERE (NOT acked);"
+                        },
+                        "name": "open_alerts",
+                        "tags": []
+                    }
+                },
+                {
+                    "com.linkedin.pegasus2avro.schema.SchemaMetadata": {
+                        "schemaName": "metrics.analytics.open_alerts",
+                        "platform": "urn:li:dataPlatform:timescaledb",
+                        "version": 0,
+                        "created": {
+                            "time": 0,
+                            "actor": "urn:li:corpuser:unknown"
+                        },
+                        "lastModified": {
+                            "time": 0,
+                            "actor": "urn:li:corpuser:unknown"
+                        },
+                        "hash": "",
+                        "platformSchema": {
+                            "com.linkedin.pegasus2avro.schema.MySqlDDL": {
+                                "tableSchema": ""
+                            }
+                        },
+                        "fields": [
+                            {
+                                "fieldPath": "raised_at",
+                                "nullable": true,
+                                "type": {
+                                    "type": {
+                                        "com.linkedin.pegasus2avro.schema.TimeType": {}
+                                    }
+                                },
+                                "nativeDataType": "TIMESTAMP WITH TIME ZONE",
+                                "recursive": false,
+                                "isPartOfKey": false
+                            },
+                            {
+                                "fieldPath": "device_id",
+                                "nullable": true,
+                                "type": {
+                                    "type": {
+                                        "com.linkedin.pegasus2avro.schema.StringType": {}
+                                    }
+                                },
+                                "nativeDataType": "UUID",
+                                "recursive": false,
+                                "isPartOfKey": false
+                            },
+                            {
+                                "fieldPath": "severity",
+                                "nullable": true,
+                                "type": {
+                                    "type": {
+                                        "com.linkedin.pegasus2avro.schema.NumberType": {}
+                                    }
+                                },
+                                "nativeDataType": "SMALLINT",
+                                "recursive": false,
+                                "isPartOfKey": false
+                            },
+                            {
+                                "fieldPath": "rule_name",
+                                "nullable": true,
+                                "type": {
+                                    "type": {
+                                        "com.linkedin.pegasus2avro.schema.StringType": {}
+                                    }
+                                },
+                                "nativeDataType": "TEXT",
+                                "recursive": false,
+                                "isPartOfKey": false
+                            }
+                        ]
+                    }
+                }
+            ]
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796889312807,
+        "runId": "timescaledb-2026_12_10-07_55_00-fw4xd4",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-timescaledb-telemetry-prod"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:timescaledb,telemetry-prod.metrics.analytics.open_alerts,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "dataPlatformInstance",
+    "aspect": {
+        "json": {
+            "platform": "urn:li:dataPlatform:timescaledb",
+            "instance": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:timescaledb,telemetry-prod)"
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796889312808,
+        "runId": "timescaledb-2026_12_10-07_55_00-fw4xd4",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-timescaledb-telemetry-prod"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:timescaledb,telemetry-prod.metrics.analytics.open_alerts,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "subTypes",
+    "aspect": {
+        "json": {
+            "typeNames": [
+                "View"
+            ]
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796889312808,
+        "runId": "timescaledb-2026_12_10-07_55_00-fw4xd4",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-timescaledb-telemetry-prod"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:timescaledb,telemetry-prod.metrics.analytics.open_alerts,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "viewProperties",
+    "aspect": {
+        "json": {
+            "materialized": false,
+            "viewLogic": " SELECT raised_at,\n    device_id,\n    severity,\n    rule_name\n   FROM analytics.alerts a\n  WHERE (NOT acked);",
+            "viewLanguage": "SQL"
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796889312808,
+        "runId": "timescaledb-2026_12_10-07_55_00-fw4xd4",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-timescaledb-telemetry-prod"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:timescaledb,telemetry-prod.metrics.analytics.open_alerts,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "browsePathsV2",
+    "aspect": {
+        "json": {
+            "path": [
+                {
+                    "id": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:timescaledb,telemetry-prod)",
+                    "urn": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:timescaledb,telemetry-prod)"
+                },
+                {
+                    "id": "urn:li:container:c1d893f627b81cfeea70cfda04e1ac98",
+                    "urn": "urn:li:container:c1d893f627b81cfeea70cfda04e1ac98"
+                },
+                {
+                    "id": "urn:li:container:4bbff5c7a9f2548b498c78a98d969f7c",
+                    "urn": "urn:li:container:4bbff5c7a9f2548b498c78a98d969f7c"
+                }
+            ]
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796889312809,
+        "runId": "timescaledb-2026_12_10-07_55_00-fw4xd4",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-timescaledb-telemetry-prod"
+    }
+},
+{
+    "entityType": "container",
+    "entityUrn": "urn:li:container:2b7fcd045d0a3738de36796f73e1b43d",
+    "changeType": "UPSERT",
+    "aspectName": "container",
+    "aspect": {
+        "json": {
+            "container": "urn:li:container:c1d893f627b81cfeea70cfda04e1ac98"
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796889314085,
+        "runId": "timescaledb-2026_12_10-07_55_00-fw4xd4",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-timescaledb-telemetry-prod"
+    }
+},
+{
+    "entityType": "container",
+    "entityUrn": "urn:li:container:2b7fcd045d0a3738de36796f73e1b43d",
+    "changeType": "UPSERT",
+    "aspectName": "containerProperties",
+    "aspect": {
+        "json": {
+            "customProperties": {
+                "platform": "timescaledb",
+                "instance": "telemetry-prod",
+                "env": "PROD",
+                "database": "metrics",
+                "schema": "public"
+            },
+            "name": "public",
+            "env": "PROD"
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796889314085,
+        "runId": "timescaledb-2026_12_10-07_55_00-fw4xd4",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-timescaledb-telemetry-prod"
+    }
+},
+{
+    "entityType": "container",
+    "entityUrn": "urn:li:container:2b7fcd045d0a3738de36796f73e1b43d",
+    "changeType": "UPSERT",
+    "aspectName": "status",
+    "aspect": {
+        "json": {
+            "removed": false
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796889314085,
+        "runId": "timescaledb-2026_12_10-07_55_00-fw4xd4",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-timescaledb-telemetry-prod"
+    }
+},
+{
+    "entityType": "container",
+    "entityUrn": "urn:li:container:2b7fcd045d0a3738de36796f73e1b43d",
+    "changeType": "UPSERT",
+    "aspectName": "dataPlatformInstance",
+    "aspect": {
+        "json": {
+            "platform": "urn:li:dataPlatform:timescaledb",
+            "instance": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:timescaledb,telemetry-prod)"
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796889314085,
+        "runId": "timescaledb-2026_12_10-07_55_00-fw4xd4",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-timescaledb-telemetry-prod"
+    }
+},
+{
+    "entityType": "container",
+    "entityUrn": "urn:li:container:2b7fcd045d0a3738de36796f73e1b43d",
+    "changeType": "UPSERT",
+    "aspectName": "subTypes",
+    "aspect": {
+        "json": {
+            "typeNames": [
+                "Schema"
+            ]
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796889314086,
+        "runId": "timescaledb-2026_12_10-07_55_00-fw4xd4",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-timescaledb-telemetry-prod"
+    }
+},
+{
+    "entityType": "container",
+    "entityUrn": "urn:li:container:2b7fcd045d0a3738de36796f73e1b43d",
+    "changeType": "UPSERT",
+    "aspectName": "browsePathsV2",
+    "aspect": {
+        "json": {
+            "path": [
+                {
+                    "id": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:timescaledb,telemetry-prod)",
+                    "urn": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:timescaledb,telemetry-prod)"
+                },
+                {
+                    "id": "urn:li:container:c1d893f627b81cfeea70cfda04e1ac98",
+                    "urn": "urn:li:container:c1d893f627b81cfeea70cfda04e1ac98"
+                }
+            ]
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796889314086,
+        "runId": "timescaledb-2026_12_10-07_55_00-fw4xd4",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-timescaledb-telemetry-prod"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:timescaledb,telemetry-prod.metrics.public.devices,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "container",
+    "aspect": {
+        "json": {
+            "container": "urn:li:container:2b7fcd045d0a3738de36796f73e1b43d"
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796889315141,
+        "runId": "timescaledb-2026_12_10-07_55_00-fw4xd4",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-timescaledb-telemetry-prod"
+    }
+},
+{
+    "proposedSnapshot": {
+        "com.linkedin.pegasus2avro.metadata.snapshot.DatasetSnapshot": {
+            "urn": "urn:li:dataset:(urn:li:dataPlatform:timescaledb,telemetry-prod.metrics.public.devices,PROD)",
+            "aspects": [
+                {
+                    "com.linkedin.pegasus2avro.common.Status": {
+                        "removed": false
+                    }
+                },
+                {
+                    "com.linkedin.pegasus2avro.dataset.DatasetProperties": {
+                        "customProperties": {},
+                        "name": "devices",
+                        "description": "One row per physical device in the fleet",
+                        "tags": []
+                    }
+                },
+                {
+                    "com.linkedin.pegasus2avro.schema.SchemaMetadata": {
+                        "schemaName": "metrics.public.devices",
+                        "platform": "urn:li:dataPlatform:timescaledb",
+                        "version": 0,
+                        "created": {
+                            "time": 0,
+                            "actor": "urn:li:corpuser:unknown"
+                        },
+                        "lastModified": {
+                            "time": 0,
+                            "actor": "urn:li:corpuser:unknown"
+                        },
+                        "hash": "",
+                        "platformSchema": {
+                            "com.linkedin.pegasus2avro.schema.MySqlDDL": {
+                                "tableSchema": ""
+                            }
+                        },
+                        "fields": [
+                            {
+                                "fieldPath": "device_id",
+                                "nullable": false,
+                                "description": "Stable identifier of the device",
+                                "type": {
+                                    "type": {
+                                        "com.linkedin.pegasus2avro.schema.StringType": {}
+                                    }
+                                },
+                                "nativeDataType": "UUID",
+                                "recursive": false,
+                                "isPartOfKey": true
+                            },
+                            {
+                                "fieldPath": "serial_no",
+                                "nullable": false,
+                                "description": "Manufacturer serial number",
+                                "type": {
+                                    "type": {
+                                        "com.linkedin.pegasus2avro.schema.StringType": {}
+                                    }
+                                },
+                                "nativeDataType": "VARCHAR(32)",
+                                "recursive": false,
+                                "isPartOfKey": false
+                            },
+                            {
+                                "fieldPath": "model",
+                                "nullable": false,
+                                "type": {
+                                    "type": {
+                                        "com.linkedin.pegasus2avro.schema.StringType": {}
+                                    }
+                                },
+                                "nativeDataType": "TEXT",
+                                "recursive": false,
+                                "isPartOfKey": false
+                            },
+                            {
+                                "fieldPath": "status",
+                                "nullable": false,
+                                "description": "Lifecycle state of the device",
+                                "type": {
+                                    "type": {
+                                        "com.linkedin.pegasus2avro.schema.EnumType": {}
+                                    }
+                                },
+                                "nativeDataType": "device_status",
+                                "recursive": false,
+                                "isPartOfKey": false
+                            },
+                            {
+                                "fieldPath": "firmware",
+                                "nullable": true,
+                                "type": {
+                                    "type": {
+                                        "com.linkedin.pegasus2avro.schema.StringType": {}
+                                    }
+                                },
+                                "nativeDataType": "CHAR(8)",
+                                "recursive": false,
+                                "isPartOfKey": false
+                            },
+                            {
+                                "fieldPath": "site_code",
+                                "nullable": true,
+                                "type": {
+                                    "type": {
+                                        "com.linkedin.pegasus2avro.schema.NumberType": {}
+                                    }
+                                },
+                                "nativeDataType": "SMALLINT",
+                                "recursive": false,
+                                "isPartOfKey": false
+                            },
+                            {
+                                "fieldPath": "ip_address",
+                                "nullable": true,
+                                "type": {
+                                    "type": {
+                                        "com.linkedin.pegasus2avro.schema.StringType": {}
+                                    }
+                                },
+                                "nativeDataType": "INET",
+                                "recursive": false,
+                                "isPartOfKey": false
+                            },
+                            {
+                                "fieldPath": "mac",
+                                "nullable": true,
+                                "type": {
+                                    "type": {
+                                        "com.linkedin.pegasus2avro.schema.StringType": {}
+                                    }
+                                },
+                                "nativeDataType": "MACADDR",
+                                "recursive": false,
+                                "isPartOfKey": false
+                            },
+                            {
+                                "fieldPath": "location",
+                                "nullable": true,
+                                "type": {
+                                    "type": {
+                                        "com.linkedin.pegasus2avro.schema.BytesType": {}
+                                    }
+                                },
+                                "nativeDataType": "POINT",
+                                "recursive": false,
+                                "isPartOfKey": false
+                            },
+                            {
+                                "fieldPath": "tags",
+                                "nullable": true,
+                                "type": {
+                                    "type": {
+                                        "com.linkedin.pegasus2avro.schema.ArrayType": {}
+                                    }
+                                },
+                                "nativeDataType": "TEXT[]",
+                                "recursive": false,
+                                "isPartOfKey": false
+                            },
+                            {
+                                "fieldPath": "attributes",
+                                "nullable": true,
+                                "description": "Free-form attributes reported by the device",
+                                "type": {
+                                    "type": {
+                                        "com.linkedin.pegasus2avro.schema.RecordType": {}
+                                    }
+                                },
+                                "nativeDataType": "JSONB",
+                                "recursive": false,
+                                "isPartOfKey": false
+                            },
+                            {
+                                "fieldPath": "raw_config",
+                                "nullable": true,
+                                "type": {
+                                    "type": {
+                                        "com.linkedin.pegasus2avro.schema.RecordType": {}
+                                    }
+                                },
+                                "nativeDataType": "JSON",
+                                "recursive": false,
+                                "isPartOfKey": false
+                            },
+                            {
+                                "fieldPath": "calibration",
+                                "nullable": true,
+                                "type": {
+                                    "type": {
+                                        "com.linkedin.pegasus2avro.schema.BytesType": {}
+                                    }
+                                },
+                                "nativeDataType": "BYTEA",
+                                "recursive": false,
+                                "isPartOfKey": false
+                            },
+                            {
+                                "fieldPath": "unit_cost",
+                                "nullable": true,
+                                "type": {
+                                    "type": {
+                                        "com.linkedin.pegasus2avro.schema.NumberType": {}
+                                    }
+                                },
+                                "nativeDataType": "NUMERIC(10, 2)",
+                                "recursive": false,
+                                "isPartOfKey": false
+                            },
+                            {
+                                "fieldPath": "battery_ratio",
+                                "nullable": true,
+                                "type": {
+                                    "type": {
+                                        "com.linkedin.pegasus2avro.schema.NumberType": {}
+                                    }
+                                },
+                                "nativeDataType": "REAL",
+                                "recursive": false,
+                                "isPartOfKey": false
+                            },
+                            {
+                                "fieldPath": "installed_on",
+                                "nullable": true,
+                                "type": {
+                                    "type": {
+                                        "com.linkedin.pegasus2avro.schema.DateType": {}
+                                    }
+                                },
+                                "nativeDataType": "DATE",
+                                "recursive": false,
+                                "isPartOfKey": false
+                            },
+                            {
+                                "fieldPath": "daily_window",
+                                "nullable": true,
+                                "type": {
+                                    "type": {
+                                        "com.linkedin.pegasus2avro.schema.TimeType": {}
+                                    }
+                                },
+                                "nativeDataType": "TIME WITHOUT TIME ZONE",
+                                "recursive": false,
+                                "isPartOfKey": false
+                            },
+                            {
+                                "fieldPath": "report_every",
+                                "nullable": true,
+                                "type": {
+                                    "type": {
+                                        "com.linkedin.pegasus2avro.schema.TimeType": {}
+                                    }
+                                },
+                                "nativeDataType": "INTERVAL",
+                                "recursive": false,
+                                "isPartOfKey": false
+                            },
+                            {
+                                "fieldPath": "is_metered",
+                                "nullable": false,
+                                "type": {
+                                    "type": {
+                                        "com.linkedin.pegasus2avro.schema.BooleanType": {}
+                                    }
+                                },
+                                "nativeDataType": "BOOLEAN",
+                                "recursive": false,
+                                "isPartOfKey": false
+                            },
+                            {
+                                "fieldPath": "created_at",
+                                "nullable": false,
+                                "type": {
+                                    "type": {
+                                        "com.linkedin.pegasus2avro.schema.TimeType": {}
+                                    }
+                                },
+                                "nativeDataType": "TIMESTAMP WITH TIME ZONE",
+                                "recursive": false,
+                                "isPartOfKey": false
+                            },
+                            {
+                                "fieldPath": "local_seen_at",
+                                "nullable": true,
+                                "type": {
+                                    "type": {
+                                        "com.linkedin.pegasus2avro.schema.TimeType": {}
+                                    }
+                                },
+                                "nativeDataType": "TIMESTAMP WITHOUT TIME ZONE",
+                                "recursive": false,
+                                "isPartOfKey": false
+                            }
+                        ]
+                    }
+                }
+            ]
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796889315142,
+        "runId": "timescaledb-2026_12_10-07_55_00-fw4xd4",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-timescaledb-telemetry-prod"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:timescaledb,telemetry-prod.metrics.public.devices,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "dataPlatformInstance",
+    "aspect": {
+        "json": {
+            "platform": "urn:li:dataPlatform:timescaledb",
+            "instance": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:timescaledb,telemetry-prod)"
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796889315144,
+        "runId": "timescaledb-2026_12_10-07_55_00-fw4xd4",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-timescaledb-telemetry-prod"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:timescaledb,telemetry-prod.metrics.public.devices,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "subTypes",
+    "aspect": {
+        "json": {
+            "typeNames": [
+                "Table"
+            ]
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796889315144,
+        "runId": "timescaledb-2026_12_10-07_55_00-fw4xd4",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-timescaledb-telemetry-prod"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:timescaledb,telemetry-prod.metrics.public.devices,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "browsePathsV2",
+    "aspect": {
+        "json": {
+            "path": [
+                {
+                    "id": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:timescaledb,telemetry-prod)",
+                    "urn": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:timescaledb,telemetry-prod)"
+                },
+                {
+                    "id": "urn:li:container:c1d893f627b81cfeea70cfda04e1ac98",
+                    "urn": "urn:li:container:c1d893f627b81cfeea70cfda04e1ac98"
+                },
+                {
+                    "id": "urn:li:container:2b7fcd045d0a3738de36796f73e1b43d",
+                    "urn": "urn:li:container:2b7fcd045d0a3738de36796f73e1b43d"
+                }
+            ]
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796889315145,
+        "runId": "timescaledb-2026_12_10-07_55_00-fw4xd4",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-timescaledb-telemetry-prod"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:timescaledb,telemetry-prod.metrics.public.readings,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "container",
+    "aspect": {
+        "json": {
+            "container": "urn:li:container:2b7fcd045d0a3738de36796f73e1b43d"
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796889316200,
+        "runId": "timescaledb-2026_12_10-07_55_00-fw4xd4",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-timescaledb-telemetry-prod"
+    }
+},
+{
+    "proposedSnapshot": {
+        "com.linkedin.pegasus2avro.metadata.snapshot.DatasetSnapshot": {
+            "urn": "urn:li:dataset:(urn:li:dataPlatform:timescaledb,telemetry-prod.metrics.public.readings,PROD)",
+            "aspects": [
+                {
+                    "com.linkedin.pegasus2avro.common.Status": {
+                        "removed": false
+                    }
+                },
+                {
+                    "com.linkedin.pegasus2avro.dataset.DatasetProperties": {
+                        "customProperties": {
+                            "is_hypertable": "true",
+                            "num_dimensions": "1",
+                            "num_chunks": "6",
+                            "compression_enabled": "True",
+                            "dimension_0_column": "time",
+                            "dimension_0_type": "timestamp with time zone",
+                            "dimension_0_interval": "1 day",
+                            "retention_period": "90 days"
+                        },
+                        "name": "readings",
+                        "description": "Sensor readings, one row per device and sample time",
+                        "tags": []
+                    }
+                },
+                {
+                    "com.linkedin.pegasus2avro.schema.SchemaMetadata": {
+                        "schemaName": "metrics.public.readings",
+                        "platform": "urn:li:dataPlatform:timescaledb",
+                        "version": 0,
+                        "created": {
+                            "time": 0,
+                            "actor": "urn:li:corpuser:unknown"
+                        },
+                        "lastModified": {
+                            "time": 0,
+                            "actor": "urn:li:corpuser:unknown"
+                        },
+                        "hash": "",
+                        "platformSchema": {
+                            "com.linkedin.pegasus2avro.schema.MySqlDDL": {
+                                "tableSchema": ""
+                            }
+                        },
+                        "fields": [
+                            {
+                                "fieldPath": "time",
+                                "nullable": false,
+                                "description": "Sample time; partitioning column of the hypertable",
+                                "type": {
+                                    "type": {
+                                        "com.linkedin.pegasus2avro.schema.TimeType": {}
+                                    }
+                                },
+                                "nativeDataType": "TIMESTAMP WITH TIME ZONE",
+                                "recursive": false,
+                                "isPartOfKey": false
+                            },
+                            {
+                                "fieldPath": "device_id",
+                                "nullable": false,
+                                "type": {
+                                    "type": {
+                                        "com.linkedin.pegasus2avro.schema.StringType": {}
+                                    }
+                                },
+                                "nativeDataType": "UUID",
+                                "recursive": false,
+                                "isPartOfKey": false
+                            },
+                            {
+                                "fieldPath": "temperature",
+                                "nullable": true,
+                                "description": "Temperature in degrees Celsius",
+                                "type": {
+                                    "type": {
+                                        "com.linkedin.pegasus2avro.schema.NumberType": {}
+                                    }
+                                },
+                                "nativeDataType": "DOUBLE PRECISION",
+                                "recursive": false,
+                                "isPartOfKey": false
+                            },
+                            {
+                                "fieldPath": "humidity",
+                                "nullable": true,
+                                "type": {
+                                    "type": {
+                                        "com.linkedin.pegasus2avro.schema.NumberType": {}
+                                    }
+                                },
+                                "nativeDataType": "DOUBLE PRECISION",
+                                "recursive": false,
+                                "isPartOfKey": false
+                            },
+                            {
+                                "fieldPath": "pressure_hpa",
+                                "nullable": true,
+                                "type": {
+                                    "type": {
+                                        "com.linkedin.pegasus2avro.schema.NumberType": {}
+                                    }
+                                },
+                                "nativeDataType": "NUMERIC(7, 2)",
+                                "recursive": false,
+                                "isPartOfKey": false
+                            },
+                            {
+                                "fieldPath": "battery_mv",
+                                "nullable": true,
+                                "type": {
+                                    "type": {
+                                        "com.linkedin.pegasus2avro.schema.NumberType": {}
+                                    }
+                                },
+                                "nativeDataType": "INTEGER",
+                                "recursive": false,
+                                "isPartOfKey": false
+                            },
+                            {
+                                "fieldPath": "error_code",
+                                "nullable": true,
+                                "type": {
+                                    "type": {
+                                        "com.linkedin.pegasus2avro.schema.NumberType": {}
+                                    }
+                                },
+                                "nativeDataType": "SMALLINT",
+                                "recursive": false,
+                                "isPartOfKey": false
+                            }
+                        ],
+                        "foreignKeys": [
+                            {
+                                "name": "readings_device_id_fkey",
+                                "foreignFields": [
+                                    "urn:li:schemaField:(urn:li:dataset:(urn:li:dataPlatform:timescaledb,telemetry-prod.metrics.public.devices,PROD),device_id)"
+                                ],
+                                "sourceFields": [
+                                    "urn:li:schemaField:(urn:li:dataset:(urn:li:dataPlatform:timescaledb,telemetry-prod.metrics.public.readings,PROD),device_id)"
+                                ],
+                                "foreignDataset": "urn:li:dataset:(urn:li:dataPlatform:timescaledb,telemetry-prod.metrics.public.devices,PROD)"
+                            }
+                        ]
+                    }
+                }
+            ]
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796889316202,
+        "runId": "timescaledb-2026_12_10-07_55_00-fw4xd4",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-timescaledb-telemetry-prod"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:timescaledb,telemetry-prod.metrics.public.readings,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "dataPlatformInstance",
+    "aspect": {
+        "json": {
+            "platform": "urn:li:dataPlatform:timescaledb",
+            "instance": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:timescaledb,telemetry-prod)"
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796889316203,
+        "runId": "timescaledb-2026_12_10-07_55_00-fw4xd4",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-timescaledb-telemetry-prod"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:timescaledb,telemetry-prod.metrics.public.readings,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "subTypes",
+    "aspect": {
+        "json": {
+            "typeNames": [
+                "Table"
+            ]
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796889316203,
+        "runId": "timescaledb-2026_12_10-07_55_00-fw4xd4",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-timescaledb-telemetry-prod"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:timescaledb,telemetry-prod.metrics.public.readings,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "subTypes",
+    "aspect": {
+        "json": {
+            "typeNames": [
+                "Hypertable",
+                "Table"
+            ]
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796889316204,
+        "runId": "timescaledb-2026_12_10-07_55_00-fw4xd4",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-timescaledb-telemetry-prod"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:timescaledb,telemetry-prod.metrics.public.readings,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "browsePathsV2",
+    "aspect": {
+        "json": {
+            "path": [
+                {
+                    "id": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:timescaledb,telemetry-prod)",
+                    "urn": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:timescaledb,telemetry-prod)"
+                },
+                {
+                    "id": "urn:li:container:c1d893f627b81cfeea70cfda04e1ac98",
+                    "urn": "urn:li:container:c1d893f627b81cfeea70cfda04e1ac98"
+                },
+                {
+                    "id": "urn:li:container:2b7fcd045d0a3738de36796f73e1b43d",
+                    "urn": "urn:li:container:2b7fcd045d0a3738de36796f73e1b43d"
+                }
+            ]
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796889316204,
+        "runId": "timescaledb-2026_12_10-07_55_00-fw4xd4",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-timescaledb-telemetry-prod"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:timescaledb,telemetry-prod.metrics.public.events.v2,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "container",
+    "aspect": {
+        "json": {
+            "container": "urn:li:container:2b7fcd045d0a3738de36796f73e1b43d"
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796889317257,
+        "runId": "timescaledb-2026_12_10-07_55_00-fw4xd4",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-timescaledb-telemetry-prod"
+    }
+},
+{
+    "proposedSnapshot": {
+        "com.linkedin.pegasus2avro.metadata.snapshot.DatasetSnapshot": {
+            "urn": "urn:li:dataset:(urn:li:dataPlatform:timescaledb,telemetry-prod.metrics.public.events.v2,PROD)",
+            "aspects": [
+                {
+                    "com.linkedin.pegasus2avro.common.Status": {
+                        "removed": false
+                    }
+                },
+                {
+                    "com.linkedin.pegasus2avro.dataset.DatasetProperties": {
+                        "customProperties": {},
+                        "name": "events.v2",
+                        "description": "Device lifecycle events, second format",
+                        "tags": []
+                    }
+                },
+                {
+                    "com.linkedin.pegasus2avro.schema.SchemaMetadata": {
+                        "schemaName": "metrics.public.events.v2",
+                        "platform": "urn:li:dataPlatform:timescaledb",
+                        "version": 0,
+                        "created": {
+                            "time": 0,
+                            "actor": "urn:li:corpuser:unknown"
+                        },
+                        "lastModified": {
+                            "time": 0,
+                            "actor": "urn:li:corpuser:unknown"
+                        },
+                        "hash": "",
+                        "platformSchema": {
+                            "com.linkedin.pegasus2avro.schema.MySqlDDL": {
+                                "tableSchema": ""
+                            }
+                        },
+                        "fields": [
+                            {
+                                "fieldPath": "event_id",
+                                "nullable": false,
+                                "type": {
+                                    "type": {
+                                        "com.linkedin.pegasus2avro.schema.NumberType": {}
+                                    }
+                                },
+                                "nativeDataType": "BIGINT",
+                                "recursive": false,
+                                "isPartOfKey": true
+                            },
+                            {
+                                "fieldPath": "event type",
+                                "nullable": false,
+                                "type": {
+                                    "type": {
+                                        "com.linkedin.pegasus2avro.schema.StringType": {}
+                                    }
+                                },
+                                "nativeDataType": "TEXT",
+                                "recursive": false,
+                                "isPartOfKey": false
+                            },
+                            {
+                                "fieldPath": "user@domain",
+                                "nullable": true,
+                                "type": {
+                                    "type": {
+                                        "com.linkedin.pegasus2avro.schema.StringType": {}
+                                    }
+                                },
+                                "nativeDataType": "TEXT",
+                                "recursive": false,
+                                "isPartOfKey": false
+                            },
+                            {
+                                "fieldPath": "payload",
+                                "nullable": true,
+                                "type": {
+                                    "type": {
+                                        "com.linkedin.pegasus2avro.schema.RecordType": {}
+                                    }
+                                },
+                                "nativeDataType": "JSONB",
+                                "recursive": false,
+                                "isPartOfKey": false
+                            },
+                            {
+                                "fieldPath": "occurred_at",
+                                "nullable": false,
+                                "type": {
+                                    "type": {
+                                        "com.linkedin.pegasus2avro.schema.TimeType": {}
+                                    }
+                                },
+                                "nativeDataType": "TIMESTAMP WITH TIME ZONE",
+                                "recursive": false,
+                                "isPartOfKey": false
+                            }
+                        ]
+                    }
+                }
+            ]
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796889317258,
+        "runId": "timescaledb-2026_12_10-07_55_00-fw4xd4",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-timescaledb-telemetry-prod"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:timescaledb,telemetry-prod.metrics.public.events.v2,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "dataPlatformInstance",
+    "aspect": {
+        "json": {
+            "platform": "urn:li:dataPlatform:timescaledb",
+            "instance": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:timescaledb,telemetry-prod)"
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796889317259,
+        "runId": "timescaledb-2026_12_10-07_55_00-fw4xd4",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-timescaledb-telemetry-prod"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:timescaledb,telemetry-prod.metrics.public.events.v2,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "subTypes",
+    "aspect": {
+        "json": {
+            "typeNames": [
+                "Table"
+            ]
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796889317259,
+        "runId": "timescaledb-2026_12_10-07_55_00-fw4xd4",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-timescaledb-telemetry-prod"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:timescaledb,telemetry-prod.metrics.public.events.v2,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "browsePathsV2",
+    "aspect": {
+        "json": {
+            "path": [
+                {
+                    "id": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:timescaledb,telemetry-prod)",
+                    "urn": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:timescaledb,telemetry-prod)"
+                },
+                {
+                    "id": "urn:li:container:c1d893f627b81cfeea70cfda04e1ac98",
+                    "urn": "urn:li:container:c1d893f627b81cfeea70cfda04e1ac98"
+                },
+                {
+                    "id": "urn:li:container:2b7fcd045d0a3738de36796f73e1b43d",
+                    "urn": "urn:li:container:2b7fcd045d0a3738de36796f73e1b43d"
+                }
+            ]
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796889317259,
+        "runId": "timescaledb-2026_12_10-07_55_00-fw4xd4",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-timescaledb-telemetry-prod"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:timescaledb,telemetry-prod.metrics.public.active_devices,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "container",
+    "aspect": {
+        "json": {
+            "container": "urn:li:container:2b7fcd045d0a3738de36796f73e1b43d"
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796889317682,
+        "runId": "timescaledb-2026_12_10-07_55_00-fw4xd4",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-timescaledb-telemetry-prod"
+    }
+},
+{
+    "proposedSnapshot": {
+        "com.linkedin.pegasus2avro.metadata.snapshot.DatasetSnapshot": {
+            "urn": "urn:li:dataset:(urn:li:dataPlatform:timescaledb,telemetry-prod.metrics.public.active_devices,PROD)",
+            "aspects": [
+                {
+                    "com.linkedin.pegasus2avro.common.Status": {
+                        "removed": false
+                    }
+                },
+                {
+                    "com.linkedin.pegasus2avro.dataset.DatasetProperties": {
+                        "customProperties": {
+                            "is_view": "True",
+                            "view_definition": " SELECT device_id,\n    serial_no,\n    model,\n    site_code,\n    created_at\n   FROM devices\n  WHERE (status = 'active'::device_status);"
+                        },
+                        "name": "active_devices",
+                        "description": "Devices that are currently in service",
+                        "tags": []
+                    }
+                },
+                {
+                    "com.linkedin.pegasus2avro.schema.SchemaMetadata": {
+                        "schemaName": "metrics.public.active_devices",
+                        "platform": "urn:li:dataPlatform:timescaledb",
+                        "version": 0,
+                        "created": {
+                            "time": 0,
+                            "actor": "urn:li:corpuser:unknown"
+                        },
+                        "lastModified": {
+                            "time": 0,
+                            "actor": "urn:li:corpuser:unknown"
+                        },
+                        "hash": "",
+                        "platformSchema": {
+                            "com.linkedin.pegasus2avro.schema.MySqlDDL": {
+                                "tableSchema": ""
+                            }
+                        },
+                        "fields": [
+                            {
+                                "fieldPath": "device_id",
+                                "nullable": true,
+                                "type": {
+                                    "type": {
+                                        "com.linkedin.pegasus2avro.schema.StringType": {}
+                                    }
+                                },
+                                "nativeDataType": "UUID",
+                                "recursive": false,
+                                "isPartOfKey": false
+                            },
+                            {
+                                "fieldPath": "serial_no",
+                                "nullable": true,
+                                "type": {
+                                    "type": {
+                                        "com.linkedin.pegasus2avro.schema.StringType": {}
+                                    }
+                                },
+                                "nativeDataType": "VARCHAR(32)",
+                                "recursive": false,
+                                "isPartOfKey": false
+                            },
+                            {
+                                "fieldPath": "model",
+                                "nullable": true,
+                                "type": {
+                                    "type": {
+                                        "com.linkedin.pegasus2avro.schema.StringType": {}
+                                    }
+                                },
+                                "nativeDataType": "TEXT",
+                                "recursive": false,
+                                "isPartOfKey": false
+                            },
+                            {
+                                "fieldPath": "site_code",
+                                "nullable": true,
+                                "type": {
+                                    "type": {
+                                        "com.linkedin.pegasus2avro.schema.NumberType": {}
+                                    }
+                                },
+                                "nativeDataType": "SMALLINT",
+                                "recursive": false,
+                                "isPartOfKey": false
+                            },
+                            {
+                                "fieldPath": "created_at",
+                                "nullable": true,
+                                "type": {
+                                    "type": {
+                                        "com.linkedin.pegasus2avro.schema.TimeType": {}
+                                    }
+                                },
+                                "nativeDataType": "TIMESTAMP WITH TIME ZONE",
+                                "recursive": false,
+                                "isPartOfKey": false
+                            }
+                        ]
+                    }
+                }
+            ]
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796889317683,
+        "runId": "timescaledb-2026_12_10-07_55_00-fw4xd4",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-timescaledb-telemetry-prod"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:timescaledb,telemetry-prod.metrics.public.active_devices,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "dataPlatformInstance",
+    "aspect": {
+        "json": {
+            "platform": "urn:li:dataPlatform:timescaledb",
+            "instance": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:timescaledb,telemetry-prod)"
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796889317684,
+        "runId": "timescaledb-2026_12_10-07_55_00-fw4xd4",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-timescaledb-telemetry-prod"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:timescaledb,telemetry-prod.metrics.public.active_devices,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "subTypes",
+    "aspect": {
+        "json": {
+            "typeNames": [
+                "View"
+            ]
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796889317684,
+        "runId": "timescaledb-2026_12_10-07_55_00-fw4xd4",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-timescaledb-telemetry-prod"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:timescaledb,telemetry-prod.metrics.public.active_devices,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "viewProperties",
+    "aspect": {
+        "json": {
+            "materialized": false,
+            "viewLogic": " SELECT device_id,\n    serial_no,\n    model,\n    site_code,\n    created_at\n   FROM devices\n  WHERE (status = 'active'::device_status);",
+            "viewLanguage": "SQL"
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796889317684,
+        "runId": "timescaledb-2026_12_10-07_55_00-fw4xd4",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-timescaledb-telemetry-prod"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:timescaledb,telemetry-prod.metrics.public.active_devices,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "browsePathsV2",
+    "aspect": {
+        "json": {
+            "path": [
+                {
+                    "id": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:timescaledb,telemetry-prod)",
+                    "urn": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:timescaledb,telemetry-prod)"
+                },
+                {
+                    "id": "urn:li:container:c1d893f627b81cfeea70cfda04e1ac98",
+                    "urn": "urn:li:container:c1d893f627b81cfeea70cfda04e1ac98"
+                },
+                {
+                    "id": "urn:li:container:2b7fcd045d0a3738de36796f73e1b43d",
+                    "urn": "urn:li:container:2b7fcd045d0a3738de36796f73e1b43d"
+                }
+            ]
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796889317685,
+        "runId": "timescaledb-2026_12_10-07_55_00-fw4xd4",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-timescaledb-telemetry-prod"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:timescaledb,telemetry-prod.metrics.public.hourly_readings,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "container",
+    "aspect": {
+        "json": {
+            "container": "urn:li:container:2b7fcd045d0a3738de36796f73e1b43d"
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796889318320,
+        "runId": "timescaledb-2026_12_10-07_55_00-fw4xd4",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-timescaledb-telemetry-prod"
+    }
+},
+{
+    "proposedSnapshot": {
+        "com.linkedin.pegasus2avro.metadata.snapshot.DatasetSnapshot": {
+            "urn": "urn:li:dataset:(urn:li:dataPlatform:timescaledb,telemetry-prod.metrics.public.hourly_readings,PROD)",
+            "aspects": [
+                {
+                    "com.linkedin.pegasus2avro.common.Status": {
+                        "removed": false
+                    }
+                },
+                {
+                    "com.linkedin.pegasus2avro.dataset.DatasetProperties": {
+                        "customProperties": {
+                            "is_continuous_aggregate": "true",
+                            "materialized": "true",
+                            "continuous_aggregate": "true",
+                            "materialized_only": "True",
+                            "compression_enabled": "False",
+                            "source_hypertable": "public.readings",
+                            "is_view": "True",
+                            "view_definition": " SELECT time_bucket('01:00:00'::interval, \"time\") AS bucket,\n    device_id,\n    avg(temperature) AS avg_temperature,\n    max(temperature) AS max_temperature,\n    avg(humidity) AS avg_humidity,\n    count(*) AS sample_count\n   FROM readings\n  GROUP BY (time_bucket('01:00:00'::interval, \"time\")), device_id;"
+                        },
+                        "name": "hourly_readings",
+                        "description": "Hourly average readings per device",
+                        "tags": []
+                    }
+                },
+                {
+                    "com.linkedin.pegasus2avro.schema.SchemaMetadata": {
+                        "schemaName": "metrics.public.hourly_readings",
+                        "platform": "urn:li:dataPlatform:timescaledb",
+                        "version": 0,
+                        "created": {
+                            "time": 0,
+                            "actor": "urn:li:corpuser:unknown"
+                        },
+                        "lastModified": {
+                            "time": 0,
+                            "actor": "urn:li:corpuser:unknown"
+                        },
+                        "hash": "",
+                        "platformSchema": {
+                            "com.linkedin.pegasus2avro.schema.MySqlDDL": {
+                                "tableSchema": ""
+                            }
+                        },
+                        "fields": [
+                            {
+                                "fieldPath": "bucket",
+                                "nullable": true,
+                                "type": {
+                                    "type": {
+                                        "com.linkedin.pegasus2avro.schema.TimeType": {}
+                                    }
+                                },
+                                "nativeDataType": "TIMESTAMP WITH TIME ZONE",
+                                "recursive": false,
+                                "isPartOfKey": false
+                            },
+                            {
+                                "fieldPath": "device_id",
+                                "nullable": true,
+                                "type": {
+                                    "type": {
+                                        "com.linkedin.pegasus2avro.schema.StringType": {}
+                                    }
+                                },
+                                "nativeDataType": "UUID",
+                                "recursive": false,
+                                "isPartOfKey": false
+                            },
+                            {
+                                "fieldPath": "avg_temperature",
+                                "nullable": true,
+                                "type": {
+                                    "type": {
+                                        "com.linkedin.pegasus2avro.schema.NumberType": {}
+                                    }
+                                },
+                                "nativeDataType": "DOUBLE PRECISION",
+                                "recursive": false,
+                                "isPartOfKey": false
+                            },
+                            {
+                                "fieldPath": "max_temperature",
+                                "nullable": true,
+                                "type": {
+                                    "type": {
+                                        "com.linkedin.pegasus2avro.schema.NumberType": {}
+                                    }
+                                },
+                                "nativeDataType": "DOUBLE PRECISION",
+                                "recursive": false,
+                                "isPartOfKey": false
+                            },
+                            {
+                                "fieldPath": "avg_humidity",
+                                "nullable": true,
+                                "type": {
+                                    "type": {
+                                        "com.linkedin.pegasus2avro.schema.NumberType": {}
+                                    }
+                                },
+                                "nativeDataType": "DOUBLE PRECISION",
+                                "recursive": false,
+                                "isPartOfKey": false
+                            },
+                            {
+                                "fieldPath": "sample_count",
+                                "nullable": true,
+                                "type": {
+                                    "type": {
+                                        "com.linkedin.pegasus2avro.schema.NumberType": {}
+                                    }
+                                },
+                                "nativeDataType": "BIGINT",
+                                "recursive": false,
+                                "isPartOfKey": false
+                            }
+                        ]
+                    }
+                }
+            ]
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796889318320,
+        "runId": "timescaledb-2026_12_10-07_55_00-fw4xd4",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-timescaledb-telemetry-prod"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:timescaledb,telemetry-prod.metrics.public.hourly_readings,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "dataPlatformInstance",
+    "aspect": {
+        "json": {
+            "platform": "urn:li:dataPlatform:timescaledb",
+            "instance": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:timescaledb,telemetry-prod)"
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796889318321,
+        "runId": "timescaledb-2026_12_10-07_55_00-fw4xd4",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-timescaledb-telemetry-prod"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:timescaledb,telemetry-prod.metrics.public.hourly_readings,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "subTypes",
+    "aspect": {
+        "json": {
+            "typeNames": [
+                "View"
+            ]
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796889318321,
+        "runId": "timescaledb-2026_12_10-07_55_00-fw4xd4",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-timescaledb-telemetry-prod"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:timescaledb,telemetry-prod.metrics.public.hourly_readings,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "viewProperties",
+    "aspect": {
+        "json": {
+            "materialized": false,
+            "viewLogic": " SELECT time_bucket('01:00:00'::interval, \"time\") AS bucket,\n    device_id,\n    avg(temperature) AS avg_temperature,\n    max(temperature) AS max_temperature,\n    avg(humidity) AS avg_humidity,\n    count(*) AS sample_count\n   FROM readings\n  GROUP BY (time_bucket('01:00:00'::interval, \"time\")), device_id;",
+            "viewLanguage": "SQL"
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796889318322,
+        "runId": "timescaledb-2026_12_10-07_55_00-fw4xd4",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-timescaledb-telemetry-prod"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:timescaledb,telemetry-prod.metrics.public.hourly_readings,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "subTypes",
+    "aspect": {
+        "json": {
+            "typeNames": [
+                "Continuous Aggregate",
+                "View"
+            ]
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796889318322,
+        "runId": "timescaledb-2026_12_10-07_55_00-fw4xd4",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-timescaledb-telemetry-prod"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:timescaledb,telemetry-prod.metrics.public.hourly_readings,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "browsePathsV2",
+    "aspect": {
+        "json": {
+            "path": [
+                {
+                    "id": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:timescaledb,telemetry-prod)",
+                    "urn": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:timescaledb,telemetry-prod)"
+                },
+                {
+                    "id": "urn:li:container:c1d893f627b81cfeea70cfda04e1ac98",
+                    "urn": "urn:li:container:c1d893f627b81cfeea70cfda04e1ac98"
+                },
+                {
+                    "id": "urn:li:container:2b7fcd045d0a3738de36796f73e1b43d",
+                    "urn": "urn:li:container:2b7fcd045d0a3738de36796f73e1b43d"
+                }
+            ]
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796889318322,
+        "runId": "timescaledb-2026_12_10-07_55_00-fw4xd4",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-timescaledb-telemetry-prod"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:timescaledb,telemetry-prod.metrics.public.device_models,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "container",
+    "aspect": {
+        "json": {
+            "container": "urn:li:container:2b7fcd045d0a3738de36796f73e1b43d"
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796889318323,
+        "runId": "timescaledb-2026_12_10-07_55_00-fw4xd4",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-timescaledb-telemetry-prod"
+    }
+},
+{
+    "proposedSnapshot": {
+        "com.linkedin.pegasus2avro.metadata.snapshot.DatasetSnapshot": {
+            "urn": "urn:li:dataset:(urn:li:dataPlatform:timescaledb,telemetry-prod.metrics.public.device_models,PROD)",
+            "aspects": [
+                {
+                    "com.linkedin.pegasus2avro.common.Status": {
+                        "removed": false
+                    }
+                },
+                {
+                    "com.linkedin.pegasus2avro.dataset.DatasetProperties": {
+                        "customProperties": {
+                            "is_view": "True",
+                            "view_definition": " SELECT model,\n    count(*) AS device_count,\n    min(installed_on) AS first_installed\n   FROM devices\n  GROUP BY model;"
+                        },
+                        "name": "device_models",
+                        "description": "Number of devices per model",
+                        "tags": []
+                    }
+                },
+                {
+                    "com.linkedin.pegasus2avro.schema.SchemaMetadata": {
+                        "schemaName": "metrics.public.device_models",
+                        "platform": "urn:li:dataPlatform:timescaledb",
+                        "version": 0,
+                        "created": {
+                            "time": 0,
+                            "actor": "urn:li:corpuser:unknown"
+                        },
+                        "lastModified": {
+                            "time": 0,
+                            "actor": "urn:li:corpuser:unknown"
+                        },
+                        "hash": "",
+                        "platformSchema": {
+                            "com.linkedin.pegasus2avro.schema.MySqlDDL": {
+                                "tableSchema": ""
+                            }
+                        },
+                        "fields": [
+                            {
+                                "fieldPath": "model",
+                                "nullable": true,
+                                "type": {
+                                    "type": {
+                                        "com.linkedin.pegasus2avro.schema.StringType": {}
+                                    }
+                                },
+                                "nativeDataType": "TEXT",
+                                "recursive": false,
+                                "isPartOfKey": false
+                            },
+                            {
+                                "fieldPath": "device_count",
+                                "nullable": true,
+                                "type": {
+                                    "type": {
+                                        "com.linkedin.pegasus2avro.schema.NumberType": {}
+                                    }
+                                },
+                                "nativeDataType": "BIGINT",
+                                "recursive": false,
+                                "isPartOfKey": false
+                            },
+                            {
+                                "fieldPath": "first_installed",
+                                "nullable": true,
+                                "type": {
+                                    "type": {
+                                        "com.linkedin.pegasus2avro.schema.DateType": {}
+                                    }
+                                },
+                                "nativeDataType": "DATE",
+                                "recursive": false,
+                                "isPartOfKey": false
+                            }
+                        ]
+                    }
+                }
+            ]
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796889318323,
+        "runId": "timescaledb-2026_12_10-07_55_00-fw4xd4",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-timescaledb-telemetry-prod"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:timescaledb,telemetry-prod.metrics.public.device_models,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "dataPlatformInstance",
+    "aspect": {
+        "json": {
+            "platform": "urn:li:dataPlatform:timescaledb",
+            "instance": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:timescaledb,telemetry-prod)"
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796889318324,
+        "runId": "timescaledb-2026_12_10-07_55_00-fw4xd4",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-timescaledb-telemetry-prod"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:timescaledb,telemetry-prod.metrics.public.device_models,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "subTypes",
+    "aspect": {
+        "json": {
+            "typeNames": [
+                "View"
+            ]
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796889318324,
+        "runId": "timescaledb-2026_12_10-07_55_00-fw4xd4",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-timescaledb-telemetry-prod"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:timescaledb,telemetry-prod.metrics.public.device_models,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "viewProperties",
+    "aspect": {
+        "json": {
+            "materialized": false,
+            "viewLogic": " SELECT model,\n    count(*) AS device_count,\n    min(installed_on) AS first_installed\n   FROM devices\n  GROUP BY model;",
+            "viewLanguage": "SQL"
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796889318324,
+        "runId": "timescaledb-2026_12_10-07_55_00-fw4xd4",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-timescaledb-telemetry-prod"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:timescaledb,telemetry-prod.metrics.public.device_models,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "browsePathsV2",
+    "aspect": {
+        "json": {
+            "path": [
+                {
+                    "id": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:timescaledb,telemetry-prod)",
+                    "urn": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:timescaledb,telemetry-prod)"
+                },
+                {
+                    "id": "urn:li:container:c1d893f627b81cfeea70cfda04e1ac98",
+                    "urn": "urn:li:container:c1d893f627b81cfeea70cfda04e1ac98"
+                },
+                {
+                    "id": "urn:li:container:2b7fcd045d0a3738de36796f73e1b43d",
+                    "urn": "urn:li:container:2b7fcd045d0a3738de36796f73e1b43d"
+                }
+            ]
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796889318324,
+        "runId": "timescaledb-2026_12_10-07_55_00-fw4xd4",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-timescaledb-telemetry-prod"
+    }
+}
+]
