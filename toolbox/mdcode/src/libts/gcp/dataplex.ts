@@ -487,11 +487,12 @@ export class CatalogClient extends api.ApiClient {
   }
 
   async deleteEntryLink(project: string, location: string, entryGroup: string,
-                        entryLinkId: string): Promise<api.ApiResult<EntryLink>> {
+                        entryLinkId: string,
+                        options?: api.RequestOptions): Promise<api.ApiResult<EntryLink>> {
     const name = `${
         catalogContainer(project, location, entryGroup)}/entryLinks/${
         entryLinkId}`;
-    return await this._delete<EntryLink>(name);
+    return await this._delete<EntryLink>(name, undefined, options);
   }
 
   // Returns every entry link that references `entry` (its full resource name),

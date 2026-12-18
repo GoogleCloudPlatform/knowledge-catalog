@@ -474,7 +474,8 @@ async function applyViaEntries(
     } else {
       continue;
     }
-    if (res.status !== 200) {
+    const isDelete = Boolean(del || deleteLink);
+    if (res.status !== 200 && !(isDelete && res.status === 404)) {
       console.error(`  ${changeLabel(change)}: HTTP ${res.status} ${res.message ?? ''}`);
       failed++;
       const name = changeEntryName(change);
@@ -883,6 +884,7 @@ async function reconcileLinks(
           target.location,
           target.groupId,
           id,
+          { retry: false },
         ),
       );
       if (del.timedOut) {
@@ -930,6 +932,7 @@ async function reconcileLinks(
               target.location,
               target.groupId,
               id,
+              { retry: false },
             ),
           baseDelayMs,
         );

@@ -112,7 +112,7 @@ export class ApiClient {
     return this._context;
   }
 
-  // Only reads retry: a write that 5xxs may still have landed on the server.
+  // Reads and idempotent deletes retry transient errors; POST/PATCH do not.
   async _get<T>(resourceName: string,
                  queryParams?: Record<string, any>,
                  options?: RequestOptions): Promise<ApiResult<T>> {
@@ -136,9 +136,11 @@ export class ApiClient {
   }
 
   async _delete<T>(resourceName: string,
-                   queryParams?: Record<string, any>): Promise<ApiResult<T>> {
+                   queryParams?: Record<string, any>,
+                   options?: RequestOptions): Promise<ApiResult<T>> {
     const url = `${this._endpoint}/${this._pathPrefix}/${resourceName}`;
-    return this._requestRetry('DELETE', url, queryParams);
+    return this._requestRetry('DELETE', url, queryParams, undefined,
+                              options?.retry !== false);
   }
 
   private async _requestRetry<T>(method: string,
