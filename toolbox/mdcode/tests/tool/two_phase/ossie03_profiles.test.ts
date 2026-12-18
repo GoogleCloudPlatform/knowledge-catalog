@@ -23,6 +23,8 @@ pinOssie03('1');
 const GRAPH_DEFAULT = 'bigquery.googleapis.com/projects/p/datasets/d/propertyGraphs/g_default';
 const GRAPH_PROD = 'bigquery.googleapis.com/projects/p/datasets/d/propertyGraphs/g_prod';
 const KEY_FIELD = '{name: key, expression: {nonportable_dialects: [{dialect: BIGQUERY, expression: c_key}]}}';
+const ADVICE_GOOGLE = "add one with 'kcmd import <file> --input first-party --flavor google --transpile'";
+const ADVICE_OSSIE = "add one with 'kcmd import <file> --input first-party --flavor ossie --transpile'";
 
 function modelYaml(fieldExpr: string, deployments: Array<{name: string; target: string; profile?: string}> = []): string {
   const deps = deployments.length ?
@@ -66,9 +68,8 @@ describe('0.3.0 deployment-scoped missing-text checks', () => {
       expect(cat.errors).toEqual([]);
       expect(cat.warnings.filter(w => w.includes('Customer.x'))).toEqual([
         "Warning: field 'Customer.x' in model 'commerce' (commerce) has no expression for " +
-        "BIGQUERY or ANSI_SQL, and the model file binds entity 'Customer' to a BIGQUERY source; give it one.",
+        `BIGQUERY or ANSI_SQL, and the model file binds entity 'Customer' to a BIGQUERY source; give it one, or ${ADVICE_GOOGLE}.`,
       ]);
-      expect(cat.warnings.join('\n')).not.toContain('kcmd import');
 
       writeScope(dir, {
         noModel: true,
@@ -76,8 +77,7 @@ describe('0.3.0 deployment-scoped missing-text checks', () => {
       });
       const dep = await runPush({}, {validateOnly: true});
       expect(dep.code).toBe(1);
-      expect(dep.errors.some(e => e.includes('Customer.x') && e.includes('give it one'))).toBe(true);
-      expect(dep.errors.join('\n')).not.toContain('kcmd import');
+      expect(dep.errors.some(e => e.includes('Customer.x') && e.includes(ADVICE_GOOGLE))).toBe(true);
     }
   });
 
@@ -156,9 +156,8 @@ describe('0.3.0 deployment-scoped missing-text checks', () => {
     const p = await runProfiles({});
     expect(p.code).toBe(0);
     expect(p.warns.some(w =>
-        w.includes("profile 'default': warning:") && w.includes('Customer.x') && w.includes('give it one')))
+        w.includes("profile 'default': warning:") && w.includes('Customer.x') && w.includes(ADVICE_GOOGLE)))
         .toBe(true);
-    expect(p.warns.join('\n')).not.toContain('kcmd import');
 
     const bqExpr = '{nonportable_dialects: [{dialect: BIGQUERY, expression: c_x}]}';
     writeScope(dir, {noModel: true, files: {
@@ -186,7 +185,7 @@ describe('0.3.0 deployment-scoped missing-text checks', () => {
       expect(ps.logs).toEqual([]);
       expect(ps.errs).toEqual([
         "Error: [commerce.profile.prod.yaml] profile 'prod': field 'Customer.x' has no expression for BIGQUERY or " +
-        "ANSI_SQL, and this profile's sources are BIGQUERY; give it one",
+        `ANSI_SQL, and this profile's sources are BIGQUERY; give it one, or ${ADVICE_GOOGLE}`,
       ]);
     }
   });
@@ -201,13 +200,17 @@ describe('0.3.0 deployment-scoped missing-text checks', () => {
   const SQL_ONLY_PROD =
       `name: prod\nentities:\n  - name: Customer\n    source: ${bqTable('customer', 'prod')}\n` +
       `    primary_key: [key]\n    fields:\n      - ${KEY_FIELD}\n      - {name: x, expression: {sql: c_y}}\n`;
-  // Push's missing-text warnings about prod, tagged with `label`.
-  const prodMissingText = (label: string) => [
-    `[${label}] profile 'prod': field 'Customer.x' has no expression for BIGQUERY or ANSI_SQL, and this ` +
-        `profile's sources are BIGQUERY; give it one`,
-    `[${label}] profile 'prod': metric 'n' has no expression for BIGQUERY or ANSI_SQL, and this profile's ` +
-        `sources are BIGQUERY; give it one, or add it to 'metrics_exclude'`,
-  ];
+  // Push's missing-text warnings about prod, tagged with `label` and optional blocking import error.
+  const prodMissingText = (label: string, stop?: string) => {
+    const advice = stop ? `${ADVICE_GOOGLE} after fixing this: ${stop}` : ADVICE_GOOGLE;
+    return [
+      `[${label}] profile 'prod': field 'Customer.x' has no expression for BIGQUERY or ANSI_SQL, and this ` +
+          `profile's sources are BIGQUERY; give it one, or ${advice}`,
+      `[${label}] profile 'prod': metric 'n' has no expression for BIGQUERY or ANSI_SQL, and this profile's ` +
+          `sources are BIGQUERY; ${stop ? `give it one, add it to 'metrics_exclude', or ${advice}` :
+              `give it one, ${advice}, or add it to 'metrics_exclude'`}`,
+    ];
+  };
   // The lines kcmd profiles prints under prod as warnings.
   const prodWarnings = (warns: string[]) => warns.filter(w => w.startsWith("  profile 'prod': warning: "));
 
@@ -234,19 +237,22 @@ describe('0.3.0 deployment-scoped missing-text checks', () => {
     }});
     const p = await runProfiles({});
     expect(p.code).toBe(1);
+    const keyErr = "[commerce.profile.prod.yaml] profile 'prod': entity 'Customer' states unique_keys, " +
+        "and the model file states none; a profile's keys must keep the model file's key shape";
     expect(prodWarnings(p.warns))
-        .toEqual(prodMissingText('commerce.profile.prod.yaml').map(w => `  profile 'prod': warning: ${w}`));
+        .toEqual(prodMissingText('commerce.profile.prod.yaml', keyErr).map(w => `  profile 'prod': warning: ${w}`));
     expect(p.errs).toEqual([
       '    push rejects:',
-      "      [commerce.profile.prod.yaml] profile 'prod': entity 'Customer' states unique_keys, and the model file " +
-      "states none; a profile's keys must keep the model file's key shape",
+      `      ${keyErr}`,
     ]);
   });
 
   test('kcmd profiles keeps an undeployed profile\'s load warnings when push stops before checking it', async () => {
-    for (const deployment of [
-      `{name: d9, target: ${GRAPH_PROD}, profile: staging}`,
-      `{name: d1, target: ${bqTable('not_a_graph')}}`,
+    for (const [deployment, stop] of [
+      [`{name: d9, target: ${GRAPH_PROD}, profile: staging}`,
+       "[commerce] model 'commerce': deployment 'd9' names unknown binding profile 'staging'; defined profiles: prod"],
+      [`{name: d1, target: ${bqTable('not_a_graph')}}`,
+       `Model 'commerce': deployment 'd1' targets '${bqTable('not_a_graph')}'`],
     ]) {
       writeScope(dir, {noModel: true, files: {
         'commerce.yaml': sqlOnlyModel('', `deployments:\n  - ${deployment}\n`),
@@ -256,8 +262,9 @@ describe('0.3.0 deployment-scoped missing-text checks', () => {
       mock.restore();
       expect(p.code).toBe(1);
       expect(prodWarnings(p.warns)).toEqual(["field 'Customer.x'", "metric 'n'"].map(item =>
-        `  profile 'prod': warning: [commerce] ${item}: no 'BIGQUERY' or 'ANSI_SQL' dialect, so a BIGQUERY table ` +
-        "cannot run its 'sql' expression; give it one"));
+        expect.stringContaining(
+            `  profile 'prod': warning: [commerce] ${item}: no 'BIGQUERY' or 'ANSI_SQL' dialect, so a BIGQUERY table ` +
+            `cannot run its 'sql' expression; give it one, or ${ADVICE_GOOGLE} after fixing this: ${stop}`)));
     }
   });
 
@@ -276,15 +283,17 @@ describe('0.3.0 deployment-scoped missing-text checks', () => {
     expect(narrowed.code).toBe(0);
     expect(prodWarnings(narrowed.warns)).toEqual([
       "  profile 'prod': warning: [commerce] field 'Customer.x': no 'BIGQUERY' or 'ANSI_SQL' dialect, so a " +
-      "BIGQUERY table cannot run its 'sql' expression; give it one",
+      `BIGQUERY table cannot run its 'sql' expression; give it one, or ${ADVICE_GOOGLE}`,
     ]);
   });
 
   // The lines of a kcmd profiles report about field x.
   const xLines = (p: {errs: string[]; warns: string[]}) => [...p.errs, ...p.warns].filter(l => l.includes("'Customer.x'"));
   // validateInlineDialects' message about the model file's field x.
-  const INLINE_X = "field 'Customer.x' in model 'commerce' (commerce) has no expression for BIGQUERY or ANSI_SQL, and " +
-      "the model file binds entity 'Customer' to a BIGQUERY source; give it one.";
+  const inlineX = (stop?: string) =>
+      "field 'Customer.x' in model 'commerce' (commerce) has no expression for BIGQUERY or ANSI_SQL, and " +
+      `the model file binds entity 'Customer' to a BIGQUERY source; give it one, or ${ADVICE_GOOGLE}${
+          stop ? ` after fixing this: ${stop}` : ''}.`;
 
   test('kcmd profiles --profile prints a field once when a deployment uses the model file\'s bindings', async () => {
     writeScope(dir, {noModel: true, files: {
@@ -293,7 +302,7 @@ describe('0.3.0 deployment-scoped missing-text checks', () => {
     }});
     const p = await runProfiles({profile: 'prod'});
     expect(p.code).toBe(1);
-    expect(xLines(p)).toEqual([`    ${INLINE_X}`]);
+    expect(xLines(p)).toEqual([`    ${inlineX()}`]);
   });
 
   test('kcmd profiles --profile reports a field left to the model file when the profile has its own error', async () => {
@@ -303,10 +312,11 @@ describe('0.3.0 deployment-scoped missing-text checks', () => {
     }});
     const p = await runProfiles({profile: 'prod'});
     expect(p.code).toBe(1);
-    expect(p.errs.join('\n')).toContain("field 'Customer.nosuch' in 'fields_exclude' is not in the logical model");
+    const badExcl = "[commerce.profile.prod.yaml] profile 'prod': field 'Customer.nosuch' in 'fields_exclude' is not in the logical model";
+    expect(p.errs.join('\n')).toContain(badExcl);
     expect(xLines(p)).toEqual([
       "  profile 'prod': warning: [commerce] field 'Customer.x': no 'BIGQUERY' or 'ANSI_SQL' dialect, so a BIGQUERY " +
-      "table cannot run its 'sql' expression; give it one",
+      `table cannot run its 'sql' expression; give it one, or ${ADVICE_GOOGLE} after fixing this: ${badExcl}`,
     ]);
   });
 
@@ -317,7 +327,9 @@ describe('0.3.0 deployment-scoped missing-text checks', () => {
     }});
     const p = await runProfiles({});
     expect(p.code).toBe(1);
-    expect(xLines(p)).toEqual([`  profile 'default': warning: ${INLINE_X}`]);
+    expect(xLines(p)).toEqual([
+      `  profile 'default': warning: ${inlineX("[commerce] model 'commerce': deployment 'd9' names unknown binding profile 'staging'; defined profiles: prod")}`,
+    ]);
   });
 
   test('kcmd profiles reports a field once when the model file binds tables in more than one database', async () => {
@@ -331,7 +343,9 @@ describe('0.3.0 deployment-scoped missing-text checks', () => {
     expect(p.code).toBe(1);
     expect(xLines(p)).toEqual([
       "  profile 'prod': warning: [commerce.profile.prod.yaml] profile 'prod': field 'Customer.x' has no expression " +
-      "for BIGQUERY or ANSI_SQL, and this profile's sources are BIGQUERY; give it one",
+      `for BIGQUERY or ANSI_SQL, and this profile's sources are BIGQUERY; give it one, or ${ADVICE_GOOGLE} after ` +
+      "fixing this: model 'commerce' (commerce) binds entities in more than one database ('Customer', 'Order'); " +
+      "bind the model file's entities to tables in one database",
     ]);
   });
 
@@ -353,7 +367,7 @@ describe('0.3.0 deployment-scoped missing-text checks', () => {
     expect(p.code).toBe(0);
     expect(prodWarnings(p.warns)).toEqual([
       "  profile 'prod': warning: [commerce] profile 'prod': field 'Customer.x' has no expression for BIGQUERY or " +
-      "ANSI_SQL, and this profile's sources are BIGQUERY; give it one",
+      `ANSI_SQL, and this profile's sources are BIGQUERY; give it one, or ${ADVICE_OSSIE}`,
     ]);
   });
 
@@ -1020,7 +1034,7 @@ describe('0.3.0 deployment-scoped missing-text checks', () => {
           '{nonportable_dialects: [{dialect: BIGQUERY, expression: c_y}]}'),
     });
     const missing = "[commerce.profile.prod.yaml] profile 'prod': metric 'm' has no expression for BIGQUERY " +
-        "or ANSI_SQL, and this profile's sources are BIGQUERY; give it one, or add it to 'metrics_exclude'";
+        `or ANSI_SQL, and this profile's sources are BIGQUERY; give it one, ${ADVICE_GOOGLE}, or add it to 'metrics_exclude'`;
     writeScope(dir, {noModel: true, files: files([])});
     const undeployed = await runPush({}, {validateOnly: true});
     expect(undeployed.code).toBe(0);
@@ -1042,7 +1056,7 @@ describe('0.3.0 deployment-scoped missing-text checks', () => {
     expect(res.code).toBe(0);
     expect(res.warnings.filter(w => w.includes('Customer.x'))).toEqual([
       "Warning: [commerce.profile.prod.yaml] profile 'prod': field 'Customer.x' has no expression for " +
-      "BIGQUERY or ANSI_SQL, and this profile's sources are BIGQUERY; give it one",
+      `BIGQUERY or ANSI_SQL, and this profile's sources are BIGQUERY; give it one, or ${ADVICE_GOOGLE}`,
     ]);
   });
 
@@ -1066,7 +1080,7 @@ describe('0.3.0 deployment-scoped missing-text checks', () => {
 
   test('push and import keep the model file\'s field warning when they stop before checking its text', async () => {
     const LOAD_X = "field 'Customer.x': no 'BIGQUERY' or 'ANSI_SQL' dialect, so a BIGQUERY table cannot run its 'sql' " +
-        'expression; give it one';
+        `expression; give it one, or ${ADVICE_GOOGLE}`;
     const scopes: Array<Record<string, string>> = [
       {'commerce.yaml': modelYaml('{sql: c_x}', [{name: 'd9', target: GRAPH_PROD, profile: 'staging'}])},
       {
@@ -1083,7 +1097,7 @@ describe('0.3.0 deployment-scoped missing-text checks', () => {
       const push = await runPush({}, {validateOnly: true});
       mock.restore();
       expect(push.code).toBe(1);
-      expect(push.warnings).toContain(`Warning: [commerce] ${LOAD_X}`);
+      expect(push.warnings.some(w => w.startsWith(`Warning: [commerce] ${LOAD_X} after fixing this: `))).toBe(true);
       const {'commerce.yaml': model, ...rest} = files;
       const imp = await importSemanticModelYaml(model, {
         flavor: 'google', strict: true, fileName: 'commerce.yaml',

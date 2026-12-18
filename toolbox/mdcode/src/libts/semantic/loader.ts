@@ -75,6 +75,9 @@ export interface LoadOptions {
   // the advice names when it would stop. Without it, the advice names the
   // command alone.
   transpileOutcomes?: TranspileOutcomes;
+  // Sibling profile specs per document name, for 0.3.0 `source.<column>`
+  // shadowing checks in transpile advice.
+  siblingProfiles?: ReadonlyMap<string, readonly ProfileSpec[]>;
 }
 
 export interface LoadResult {
@@ -2741,8 +2744,11 @@ interface Subject {
   ctx: string;
   metric: boolean;
   entityMetric?: boolean;
+  owner?: Entity;
+  metricName?: string;
   model: Pick<
-      SemanticModel, 'entities'|'version'|'messageFlavor'|'thirdPartyImport'>;
+      SemanticModel,
+      'entities'|'version'|'messageFlavor'|'thirdPartyImport'|'profiles'>;
   document: string;
   outcomes?: TranspileOutcomes;
 }
@@ -2773,6 +2779,9 @@ function expressionWarning(
     return undefined;
   }
   const {ctx} = subject;
+  const adviceCtx = subject.metric ?
+      {owner: subject.owner, metricName: subject.metricName} :
+      undefined;
   const dialects = item.dialects ?? [];
   if (!dialects.length) {
     if (item.sql === undefined || dialect !== preferred.toUpperCase()) {
@@ -2782,7 +2791,7 @@ function expressionWarning(
                preferred} table cannot run its 'sql' expression${
         importHint(
             item, preferred.toUpperCase(), subject.model, subject.document,
-            subject.outcomes)}`;
+            subject.outcomes, adviceCtx)}`;
   }
   if (dialects.some(d => d.dialect === dialect)) return undefined;
   const ansi = dialects.find(d => d.dialect === FALLBACK_DIALECT);
@@ -2826,7 +2835,7 @@ function expressionWarning(
              preferred} table cannot run its '${vendor?.dialect}' expression${
       importHint(
           item, preferred.toUpperCase(), subject.model, subject.document,
-          subject.outcomes)}`;
+          subject.outcomes, adviceCtx)}`;
 }
 
 // Whether `entity`'s table runs SQL in `dialect`. An abstract entity runs
@@ -2891,17 +2900,24 @@ function metricWarning(
         Metric,
         'name'|'authoredEntity'|'sql'|'expression'|'dialects'|'stringForm'|
         'importedExpression'|'importedDialect'>,
-    model: Pick<SemanticModel, 'version'|'messageFlavor'|'thirdPartyImport'>&
+    model: Pick<
+        SemanticModel, 'version'|'messageFlavor'|'thirdPartyImport'|'profiles'>&
     {entities: Entity[]},
     preferred: string, impliedDialect: string|null|undefined, document: string,
-    outcomes?: TranspileOutcomes, owner?: Entity): string|undefined {
+    outcomes?: TranspileOutcomes, owner?: Entity,
+    adviceModel: Pick<
+        SemanticModel, 'version'|'messageFlavor'|'thirdPartyImport'|'profiles'>&
+    {entities: Entity[]} = model,
+    adviceOwner: Entity|undefined = owner): string|undefined {
   const entities = model.entities;
   const subject: Subject = {
     ctx: owner ? `metric '${owner.name}.${metric.name}'` :
                  `metric '${metric.name}'`,
     metric: true,
     entityMetric: owner !== undefined,
-    model,
+    owner: adviceOwner,
+    metricName: metric.name,
+    model: adviceModel,
     document,
     outcomes,
   };
@@ -3024,8 +3040,17 @@ export function entityAndMetricWarnings(
     model: SemanticModel, preferred: string = DEFAULT_DIALECT,
     textChecked = false, document = model.name,
     outcomes?: TranspileOutcomes,
-    profileStatedUniqueKeys?: ReadonlySet<string>): string[] {
+    profileStatedUniqueKeys?: ReadonlySet<string>,
+    extraProfiles?: readonly ProfileSpec[],
+    adviceModel: SemanticModel = model): string[] {
   const entities = model.entities ?? [];
+  const adviceEntities = adviceModel.entities ?? [];
+  const adviceByName = new Map(adviceEntities.map(e => [e.name, e]));
+  const profiles = extraProfiles?.length ?
+      [...(adviceModel.profiles ?? []), ...extraProfiles] :
+      adviceModel.profiles;
+  const metricModel = {...model, entities};
+  const metricAdviceModel = {...adviceModel, entities: adviceEntities, profiles};
   const out = modelUniqueKeyWarnings(model, profileStatedUniqueKeys);
   out.push(
       ...fieldWarnings(model, preferred, textChecked, document, outcomes));
@@ -3033,11 +3058,12 @@ export function entityAndMetricWarnings(
   const impliedDialect = sourcesDialect(model);
   const excluded = new Set(model.excludedMetrics);
   for (const e of entities) {
+    const adviceOwner = adviceByName.get(e.name) ?? e;
     for (const m of e.metrics ?? []) {
       if (excluded.has(`${e.name}.${m.name}`)) continue;
       const w = metricWarning(
-          m, {...model, entities}, preferred, impliedDialect, document, outcomes,
-          e);
+          m, metricModel, preferred, impliedDialect, document, outcomes, e,
+          metricAdviceModel, adviceOwner);
       if (w) out.push(w);
     }
   }
@@ -3046,7 +3072,8 @@ export function entityAndMetricWarnings(
     const {warning: mw} = inferMetricEntities(
         m, entityNames, preferred, impliedDialect, messageVersion(model));
     const w = metricWarning(
-        m, {...model, entities}, preferred, impliedDialect, document, outcomes);
+        m, metricModel, preferred, impliedDialect, document, outcomes,
+        undefined, metricAdviceModel);
     if (w) out.push(w);
     if (mw) out.push(mw);
   }
@@ -3339,6 +3366,10 @@ function convertModel(
        metrics: [], thirdPartyImport: opts.thirdPartyImport},
       dialect, !!opts.fieldTextChecked, document, opts.transpileOutcomes));
   const impliedDialect = sourcesDialect({entities});
+  const metricProfiles = [
+    ...(block.values.profiles ?? []),
+    ...(opts.siblingProfiles?.get(document) ?? []),
+  ];
   m.datasets.forEach((ds, i) => {
     if (!ds.metrics?.length) return;
     const owner = entities[i];
@@ -3346,7 +3377,7 @@ function convertModel(
         mt => convertMetric(
             mt, version, messageFlavor, entities, warnings, dialect,
             impliedDialect, opts.thirdPartyImport, document,
-            opts.transpileOutcomes, owner));
+            opts.transpileOutcomes, owner, metricProfiles));
     rejectDuplicateNames(
         entityMetrics.map(mt => mt.name), 'metric name',
         `${word} '${owner.name}'`, true);
@@ -3356,7 +3387,7 @@ function convertModel(
       mt => convertMetric(
           mt, version, messageFlavor, entities, warnings, dialect,
           impliedDialect, opts.thirdPartyImport, document,
-          opts.transpileOutcomes));
+          opts.transpileOutcomes, undefined, metricProfiles));
   rejectDuplicateNames(
       metrics.map(mt => mt.name), 'metric name', `model '${m.name}'`, true);
 
@@ -3785,7 +3816,8 @@ function convertMetric(
     messageFlavor: FormatVersion|undefined, entities: Entity[],
     warnings: string[], dialect: string,
     impliedDialect: string|null|undefined, thirdPartyImport: boolean|undefined,
-    document: string, outcomes?: TranspileOutcomes, owner?: Entity): Metric {
+    document: string, outcomes?: TranspileOutcomes, owner?: Entity,
+    profiles?: ProfileSpec[]): Metric {
   // Check an entity-scoped metric's name within its entity scope, as fields do.
   rejectInvalidName(
       'metric', mt.name,
@@ -3833,7 +3865,7 @@ function convertMetric(
         stringForm,
         ...picked
       },
-      {entities, version, messageFlavor, thirdPartyImport}, dialect,
+      {entities, version, messageFlavor, thirdPartyImport, profiles}, dialect,
       impliedDialect, document, outcomes, owner);
   if (ew) warnings.push(ew);
   if (mw) warnings.push(mw);

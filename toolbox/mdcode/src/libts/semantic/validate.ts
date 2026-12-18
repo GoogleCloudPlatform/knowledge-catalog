@@ -26,7 +26,7 @@ import {article, databaseOf, entitiesWord, entityWord, expressionFormFor, extens
 import {declaredName, lowerAscii, MAX_BIGQUERY_DESCRIPTION, MAX_BIGQUERY_EXTENSION_VALUE, MAX_BIGQUERY_SYNONYM_COUNT, MAX_BIGQUERY_SYNONYM_LENGTH, MAX_ENTRY_DESCRIPTION, NameKind, NameLookup, nameProblem} from './names';
 import {bindScalar, followedBy, storeCodeFor, storeMessage} from './parameters';
 import {DeclaredConcept, declaredConceptFields, declaredFieldNames, EntityFieldNames, InheritanceError, resolveInheritance} from './resolve_inheritance';
-import {appliedProfileWarnings, applyProfile, AvailabilityReport, columnBinding, DeclaredProfiles, DEFAULT_PROFILE, DialectLoad, effectiveProfileJoin, effectiveProfileKeys, fieldLabel, hasStatedProfileJoin, importHint, inheritanceErrorOf, isHalfBoundProfileJoin, keyAndJoinFieldRoles, loadProfileFile, LocalCheckError, MissingTextRecord, missingTextRecord, namedProfileErrors, profileDeployed, ProfileFiles, profileKeyState, profileUncoveredJoinMessage, ProfileWarning, pruneUnavailable, reservedProfileNameError, resolvedEntities, sourcesDialect, targetKeysFor, transpileAdvice, TranspileOutcomes, undeclaredProfileError, unknownKeyOrJoinFieldErrors, unresolvedEntities} from './resolve_profiles';
+import {appliedProfileWarnings, applyProfile, AvailabilityReport, columnBinding, DeclaredProfiles, DEFAULT_PROFILE, DialectLoad, effectiveProfileJoin, effectiveProfileKeys, fieldLabel, hasStatedProfileJoin, importHint, inheritanceErrorOf, isHalfBoundProfileJoin, keyAndJoinFieldRoles, loadProfileFile, LocalCheckError, MissingTextRecord, missingTextRecord, namedProfileErrors, profileDeployed, ProfileFiles, profileKeyState, profileUncoveredJoinMessage, ProfileWarning, pruneUnavailable, readProfileSpecs, reservedProfileNameError, resolvedEntities, sourcesDialect, targetKeysFor, transpileAdvice, TranspileOutcomes, undeclaredProfileError, unknownKeyOrJoinFieldErrors, unresolvedEntities} from './resolve_profiles';
 import {fieldExpression as spannerFieldExpression, generateSpannerPropertyGraph} from './spanner';
 import {columnsForSource, entryQuotedMatch, isColumnName, measureAggregates, measureEntities, projectlessFunction, standInQualified, unusedName} from './sql_expr_utils';
 import {boundParameter, hashStartsComment, leadingDmlVerb, referencedParameters, SQL_CODE_DIALECTS} from './sql_identifiers';
@@ -96,7 +96,8 @@ export function validatePushRequirements(
         flaggedMetrics, opts.load));
     if (deployInfo.bigQuery.length > 0) {
       errors.push(...measurePlacementErrors(
-          model, document, flaggedMetrics, opts.transpileOutcomes));
+          model, document, flaggedMetrics, opts.transpileOutcomes,
+          opts.load?.siblingProfiles?.get(document)));
     }
 
     // An action reaches Knowledge Catalog only, so its checks are
@@ -412,9 +413,12 @@ function bigQueryMeasure(
 function measurePlacementErrors(
     model: SemanticModel, document: string,
     alreadyFlagged: ReadonlySet<string>,
-    outcomes?: TranspileOutcomes): string[] {
-  return placementProblems(model, document, alreadyFlagged, metric => {
-           const advice = transpileAdvice(model, document, metric, outcomes);
+    outcomes?: TranspileOutcomes,
+    profiles?: readonly ProfileSpec[]): string[] {
+  return placementProblems(model, document, alreadyFlagged, (metric, owner) => {
+           const advice = transpileAdvice(
+               model, document, metric, outcomes,
+               {owner, metricName: metric.name, profiles});
            return advice ? `, or ${advice}` : '';
          }).map(p => p.problem);
 }
@@ -2525,13 +2529,7 @@ export function withProfileFiles(base: LoadedModel, profileDocs: ProfileFiles):
   }
   const reserved = reservedProfileNameError(document, files);
   if (reserved) return {errors: [{error: reserved, document}]};
-  for (const p of files) {
-    try {
-      profiles.push(loadProfileFile(p.text, p.name, {skipActions: true}));
-    } catch (err) {
-      if (!(err instanceof SemanticModelError)) throw err;
-    }
-  }
+  profiles.push(...readProfileSpecs(files));
   return {document, model: profiles.length ? {...model, profiles} : model};
 }
 
@@ -2769,11 +2767,14 @@ async function deploymentPlan(
   };
   // The advice to add a BigQuery text names the model file's import outcome.
   const outcome = load.transpileOutcomes?.get(document);
+  const siblings = load.siblingProfiles?.get(document);
   const errors = [
     ...unprunedErrors,
     ...validatePushRequirements([narrowed], {
       fieldsPruned: true,
-      load,
+      load: siblings === undefined ?
+          load :
+          {...load, siblingProfiles: new Map([[narrowed.document, siblings]])},
       graphBinding: isGraphEngine(deployment.engine),
       transpileOutcomes: outcome === undefined ?
           undefined :

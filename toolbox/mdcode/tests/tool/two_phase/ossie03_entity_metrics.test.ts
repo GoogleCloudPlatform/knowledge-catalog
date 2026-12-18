@@ -273,13 +273,74 @@ describe('0.3.0 entity-scoped metrics CLI wiring', () => {
     const sqlOnly = await validatePush({
       'commerce.yaml': modelYaml({
         deployments: [{name: 'bq', target: bqGraph('g')}],
-        metrics: [{name: 'only_sql', expression: {sql: 'SUM(amount)'}}],
+        metrics: [
+          {name: 'only_sql', expression: {sql: 'SUM(amount)'}},
+          {name: 'shadowed_src', expression: {sql: 'SUM(source.amount)'}},
+        ],
       }),
     });
     expect(sqlOnly.code).toBe(1);
-    expect(sqlOnly.errors.join('\n')).toContain("metric 'orders.only_sql'");
-    expect(sqlOnly.errors.join('\n')).toContain("only a 'sql' expression");
-    expect(sqlOnly.errors.join('\n')).not.toContain('--transpile');
+    const onlySqlErr = sqlOnly.errors.find(e => e.startsWith("Error: metric 'orders.only_sql'"))!;
+    expect(onlySqlErr).toContain("only a 'sql' expression");
+    expect(onlySqlErr).toContain("add one with 'kcmd import <file> --input first-party --flavor google --transpile'");
+    expect(onlySqlErr).toContain("after fixing this: metric 'orders.shadowed_src'");
+    const shadowedErr = sqlOnly.errors.find(e => e.startsWith("Error: metric 'orders.shadowed_src'"))!;
+    expect(shadowedErr).toContain("only a 'sql' expression");
+    expect(shadowedErr).not.toContain('kcmd import');
+
+    // A deployed BigQuery profile that unshadows base-shadowed `source.amount`
+    // stops in `validateProfileCompleteness` without `--transpile` advice.
+    const unshadowedDep = await validatePush({
+      'commerce.yaml': modelYaml({
+        deployments: [{name: 'bq', target: bqGraph('g'), profile: 'prod'}],
+        metrics: [{name: 'shadowed_src', expression: {sql: 'SUM(source.amount)'}}],
+      }),
+      'commerce.profile.prod.yaml': YAML.stringify({
+        name: 'prod',
+        entities: [{
+          name: 'orders', source: bqTable('orders_prod'),
+          fields: [
+            {name: 'id', expression: BQ('o_id')},
+            {name: 'amount', expression: BQ('amount')},
+          ],
+        }],
+      }),
+    });
+    expect(unshadowedDep.code).toBe(1);
+    const compErr = unshadowedDep.errors.find(e => e.includes("profile 'prod': metric 'orders.shadowed_src'"))!;
+    expect(compErr).toContain('has no expression for BIGQUERY or ANSI_SQL');
+    expect(compErr).not.toContain('kcmd import');
+
+    // A default-profile BigQuery deployment with a shadowing sibling profile
+    // reaches `measurePlacementErrors` and withholds `--transpile` advice.
+    const siblingShadowDep = await validatePush({
+      'commerce.yaml': YAML.stringify({
+        version: GOOGLE, name: 'commerce',
+        deployments: [{name: 'bq', target: bqGraph('g')}],
+        entities: [{
+          name: 'orders', source: bqTable('orders'), primary_key: ['id'],
+          fields: [
+            {name: 'id', expression: {sql: 'o_id', ...BQ('o_id')}},
+            {name: 'gross', expression: {sql: 'gross', ...BQ('gross')}},
+          ],
+          metrics: [{name: 'raw_gross', expression: {sql: 'SUM(source.gross)'}}],
+        }],
+      }),
+      'commerce.profile.prod.yaml': YAML.stringify({
+        name: 'prod',
+        entities: [{
+          name: 'orders', source: bqTable('orders_prod'),
+          fields: [
+            {name: 'id', expression: BQ('o_id')},
+            {name: 'gross', expression: BQ('gross_usd')},
+          ],
+        }],
+      }),
+    });
+    expect(siblingShadowDep.code).toBe(1);
+    const placeErr = siblingShadowDep.errors.find(e => e.startsWith("Error: metric 'orders.raw_gross'"))!;
+    expect(placeErr).toContain("targets a BigQuery graph with only a 'sql' expression");
+    expect(placeErr).not.toContain('kcmd import');
 
     const bqAgg = await validatePush({
       'commerce.yaml': modelYaml({
@@ -312,7 +373,7 @@ describe('0.3.0 entity-scoped metrics CLI wiring', () => {
     expect(dup.errors.join('\n')).toContain("metrics 'orders.total' and 'customers.TOTAL' both become measure 'TOTAL'");
   });
 
-  test('push refuses sql-only fields on BigQuery (no import advice) and Spanner (give it one) and accepts 0.3.0 self-relationships', async () => {
+  test('push refuses sql-only fields on BigQuery (with --transpile advice) and Spanner (give it one) and accepts 0.3.0 self-relationships', async () => {
     const sqlOnly = (source: string, target: string) => YAML.stringify({
       version: GOOGLE, name: 'commerce',
       deployments: [{name: 'g', target}],
@@ -325,7 +386,7 @@ describe('0.3.0 entity-scoped metrics CLI wiring', () => {
     expect(bq.code).toBe(1);
     expect(bq.errors.join('\n')).toContain("field 'orders.id' in model 'commerce'");
     expect(bq.errors.join('\n')).toContain('has no expression for BIGQUERY or ANSI_SQL');
-    expect(bq.errors.join('\n')).not.toContain('import');
+    expect(bq.errors.join('\n')).toContain('--transpile');
 
     const sp = await validatePush({'commerce.yaml': sqlOnly(SP_ORDERS, spannerGraph('g'))});
     expect(sp.code).toBe(1);

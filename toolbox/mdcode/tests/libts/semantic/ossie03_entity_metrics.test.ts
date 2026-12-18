@@ -485,7 +485,8 @@ describe('leaves, descriptions, constraints, profiles, deployments, Spanner, and
       "metric 'orders.by_inherited' reaches 'orders.base_amt', which this profile excludes; add 'orders.by_inherited' to 'metrics_exclude'",
       "metric 'orders.sql_field' reaches 'orders.amount', which this profile excludes; add 'orders.sql_field' to 'metrics_exclude'",
       "metric 'orders.sql_quoted' reaches 'orders.amount', which this profile excludes; add 'orders.sql_quoted' to 'metrics_exclude'",
-      "metric 'orders.sql_only' has no expression for BIGQUERY or ANSI_SQL, and this profile's sources are BIGQUERY; give it one, or add it to 'metrics_exclude'",
+      "metric 'orders.sql_only' has no expression for BIGQUERY or ANSI_SQL, and this profile's sources are BIGQUERY; give it one, add one with 'kcmd import <file> --input first-party --flavor google --transpile', or add it to 'metrics_exclude'",
+      "metric 'orders.sql_source' has no expression for BIGQUERY or ANSI_SQL, and this profile's sources are BIGQUERY; give it one, or add it to 'metrics_exclude'",
     ]) {
       expect(compErrors.some(e => e.includes(expected)), expected).toBe(true);
     }

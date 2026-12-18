@@ -246,9 +246,8 @@ semantic_model:
       });
 
   // With the 0.3 flag on, a catalog-only push of a 0.3.0.dev0 vanilla model
-  // warns once (no duplicate load warning) and gives no --transpile advice
-  // until b/591942968 lands.
-  test('warns once without import advice for a 0.3.0.dev0 vanilla model with the 0.3 flag on', () =>
+  // warns once (no duplicate load warning) with --transpile advice.
+  test('warns once with import advice for a 0.3.0.dev0 vanilla model with the 0.3 flag on', () =>
     withOssie03('1', async () => {
       writeScope(dir, {noModel: true, files: {'commerce.yaml': `version: "0.3.0.dev0"
 name: commerce
@@ -260,22 +259,18 @@ datasets:
       - {name: key, expression: {nonportable_dialects: [{dialect: BIGQUERY, expression: c_key}]}}
       - {name: code, expression: {nonportable_dialects: [{dialect: SNOWFLAKE, expression: 'IFF(TRUE, c_key, 0)'}]}}
 `}});
-      const imports = spyOn(engine, 'importSemanticModelYaml');
       const first = await runPush({}, {validateOnly: true});
       expect(first.code).toBe(0);
       expect(first.errors).toEqual([]);
+      const advice = "add one with 'kcmd import <file> --input first-party --flavor ossie --transpile'";
       expect(first.warnings.filter(w => w.includes("Customer.code"))).toEqual([
         "Warning: field 'Customer.code' in model 'commerce' (commerce) has no expression for " +
-        "BIGQUERY or ANSI_SQL, and the model file binds dataset 'Customer' to a BIGQUERY source; give it one.",
+        `BIGQUERY or ANSI_SQL, and the model file binds dataset 'Customer' to a BIGQUERY source; give it one, or ${advice}.`,
       ]);
-      expect(first.warnings.join('\n')).not.toContain('kcmd import');
-      expect(imports).not.toHaveBeenCalled();
-      mock.restore();
-      // kcmd profiles does the same, and runs no import either.
+      // kcmd profiles does the same, running the import check once.
       const listed = await report(() => profiles({}));
-      expect(listed.runs).toBe(0);
-      expect(listed.lines.some(l => l.includes('Customer.code') && l.includes('give it one'))).toBe(true);
-      expect(listed.lines.join('\n')).not.toContain('kcmd import');
+      expect(listed.runs).toBe(1);
+      expect(listed.lines.some(l => l.includes('Customer.code') && l.includes(advice))).toBe(true);
     }));
 
   // An in-place third-party import that stops on a deployment target writes

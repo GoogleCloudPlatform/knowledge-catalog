@@ -32,7 +32,7 @@ import {SerializedFile, serializeModelFiles} from '../libts/semantic/osi_convert
 import {catalogForm, updatedText} from '../libts/semantic/pull_update';
 import {storeMessage} from '../libts/semantic/parameters';
 import * as pullKc from '../libts/semantic/pull_kc';
-import {DeclaredProfile, DeclaredProfiles, declaredProfiles, DEFAULT_PROFILE, DialectLoad, filterReportedInlineNoTextWarnings, importCommand, loadAlone, loadProfileFile, LocalCheckError, MissingTextChecked, MissingTextRecord, missingTextRecord, namedProfileErrors, noTextItem, profileBindingInput, profileDeployed, profileDialect, profileErrorMessage, profileForDocument, profileSources, ProfileWarning, pruneUnavailable, sourcesDialect, transpilesSomething,} from '../libts/semantic/resolve_profiles';
+import {DeclaredProfile, DeclaredProfiles, declaredProfiles, DEFAULT_PROFILE, DialectLoad, filterReportedInlineNoTextWarnings, importCommand, loadAlone, loadProfileFile, LocalCheckError, MissingTextChecked, MissingTextRecord, missingTextRecord, namedProfileErrors, noTextItem, profileBindingInput, profileDeployed, profileDialect, profileErrorMessage, profileForDocument, profileSources, ProfileWarning, pruneUnavailable, readProfileSpecs, sourcesDialect, transpilesSomething,} from '../libts/semantic/resolve_profiles';
 import {createSemanticRuntimes} from '../libts/semantic/runtime/runtime';
 import {profileTargets, storeLine} from '../libts/semantic/runtime/store';
 import {generateSkill, SkillPackage} from '../libts/semantic/skills';
@@ -514,9 +514,15 @@ async function dialectLoad(
   const load = {sourceDialects: read.dialects, sourceDatabases: read.databases};
   return {
     ...load,
+    siblingProfiles: loadSiblingProfiles(docs, profileDocs),
     transpileOutcomes:
         await transpileOutcomes(ctx, docs, profileDocs, layout, load, read),
   };
+}
+
+function loadSiblingProfiles(
+    docs: ReadonlyArray<{name: string}>, profileDocs: ProfileDocs): Map<string, ProfileSpec[]> {
+  return new Map(docs.map(doc => [doc.name, readProfileSpecs(profileDocsOrNone(profileDocs, doc.name))]));
 }
 
 // The model `doc` holds, loaded with `load`, when `kcmd import --transpile`
@@ -533,17 +539,7 @@ function transpilingModel(
     if (!(err instanceof SemanticModelError)) throw err;
   }
   if (!model) return undefined;
-  const profiles = [
-    ...model.profiles ?? [],
-    ...profileDocsOrNone(profileDocs, doc.name).flatMap(f => {
-      try {
-        return [loadProfileFile(f.text, f.name, {skipActions: true})];
-      } catch (err) {
-        if (!(err instanceof SemanticModelError)) throw err;
-        return [];
-      }
-    }),
-  ];
+  const profiles = [...model.profiles ?? [], ...readProfileSpecs(profileDocsOrNone(profileDocs, doc.name))];
   return transpilesSomething(model, profiles) ? model : undefined;
 }
 
@@ -1709,6 +1705,7 @@ async function printStore(
       const load = {
         sourceDialects: read.dialects,
         sourceDatabases: read.databases,
+        siblingProfiles: loadSiblingProfiles(docs, profileDocs),
         transpileOutcomes,
       };
       const {models} = loadSemanticModels(
@@ -2825,6 +2822,7 @@ async function pushRefusal(
       {dialects: new Map(), databases: new Map(), failures: new Map()};
   const load = {
     readWithoutDialect: true,
+    siblingProfiles: loadSiblingProfiles(docs, profileDocs),
     transpileOutcomes: await transpileOutcomes(
         ctx, docs, profileDocs, layout, {}, noDialects, true),
   };

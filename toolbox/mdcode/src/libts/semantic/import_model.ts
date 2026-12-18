@@ -13,7 +13,7 @@ import {lowerAscii, MAX_ENTRY_DESCRIPTION, NameKind, NameLookup, nameProblem, un
 import {SerializedFile} from './osi_converter';
 import {sentence} from './parameters';
 import {updatedData} from './pull_update';
-import {declaredProfiles, DialectLoad, filterReportedInlineNoTextWarnings, loadProfileFile, missingTextRecord, namedProfileErrors, plainCopy, ProfileFiles, readerMessage, resolveKeyOrJoinField, sourcesDialect, transpilesSomething, TranspileOutcomes} from './resolve_profiles';
+import {declaredProfiles, DialectLoad, filterReportedInlineNoTextWarnings, isBigQueryProfile, loadProfileFile, missingTextRecord, namedProfileErrors, plainCopy, ProfileFiles, readerMessage, readProfileSpecs, resolveKeyOrJoinField, sourcesDialect, transpilesSomething, TranspileOutcomes} from './resolve_profiles';
 import {dialectErrors, SourceDialects, sourcesToLookUp, tableFqnParts} from './source_dialect';
 import {OssieNode, ossieNodes, ossieReferences, ossieTree} from './ossie_parser';
 import {columnReferences, columnsForSource, entitiesReached, entryQuotedMatch, isColumnName, requalified, withoutQualifier} from './sql_expr_utils';
@@ -1453,12 +1453,6 @@ function parseImportDocument(
     } catch (err: any) {
       return err?.message ?? String(err);
     }
-  }
-  // Until 0.3.0 transpilation lands (b/591942968 PR 2), import refuses
-  // --transpile on 0.3.0 files.
-  if (is03 && opts.transpile) {
-    return `kcmd import does not support '--transpile' for '${
-        parsedDoc.version}' files yet.`;
   }
   // Import names the file it writes after the model.
   const modelName = (is03 ? parsedDoc : parsedDoc.semantic_model[0]).name;
@@ -2957,29 +2951,31 @@ function moveConstructs(
 
 /**
  * Loads `doc.root` into the `SemanticModel` IR, runs `transpileModel` to
- * translate vendor or double-quoted `ANSI_SQL` expressions to `BIGQUERY`, and
- * writes any newly added `BIGQUERY` dialect entries back onto `doc`, including
- * the field bindings of each BigQuery profile (`isBigQueryProfile`) in the
- * model's `GOOGLE` blocks. Translates the BigQuery profiles among
- * `profileFiles` the same way and returns every file. A warning about a JSON
- * profile file names the matching file of `inputFiles`. The warnings use
- * import's words (see messageFlavor).
+ * translate 0.3.0 top-level `sql`, vendor-only, or double-quoted `ANSI_SQL`
+ * expressions to `BIGQUERY`, and writes any newly added `BIGQUERY` entries
+ * back onto `doc` (under `nonportable_dialects` in 0.3.0 and `dialects` in
+ * 0.2.0dev), covering fields, entity-scoped and model-level metrics, and each
+ * BigQuery profile (`isBigQueryProfile`) in the model's `GOOGLE` blocks.
+ * Translates the BigQuery profiles among `profileFiles` the same way and
+ * returns every file. A warning about a JSON profile file names the matching
+ * file of `inputFiles`. The warnings use import's words (see messageFlavor).
  */
 async function transpileDocument(
     doc: ImportDocument, profileFiles: SerializedFile[],
     inputFiles = profileFiles): Promise<SerializedFile[]> {
+  const ossie03 = isOssie03Version(doc.targetVersion);
+  const loadOpts = {
+    bindingOptional: true,
+    warnUnacceptedSource: true,
+    messageFlavor: messageFlavor(doc),
+  };
   let preLoaded: ReturnType<typeof fromDocument>;
   try {
-    // fromDocument needs the YAML document of a 0.3.0 model with extension
-    // blocks. Import's in-memory edits can move what its document holds, so
-    // when b/591942968 enables this path for a 0.3.0 file, it must re-parse
-    // the edited root and pass that document. Until then the internal error
-    // stops it loudly.
-    preLoaded = fromDocument(doc.root, {
-      bindingOptional: true,
-      warnUnacceptedSource: true,
-      messageFlavor: messageFlavor(doc),
-    });
+    preLoaded = ossie03 ?
+        loadModels(
+            yaml.stringify(doc.root, {aliasDuplicateObjects: false, lineWidth: 0}),
+            loadOpts) :
+        fromDocument(doc.root, loadOpts);
   } catch (err) {
     if (!(err instanceof SemanticModelError)) throw err;
     return profileFiles;
@@ -3010,47 +3006,51 @@ async function transpileDocument(
     translatedFiles = profileFiles.map((pf, i) => {
       const p = loaded[i] && profile(loaded[i].name);
       const named = {...pf, fileName: inputFiles[i].fileName};
-      return p ? {...pf, content: withDialects(named, p, doc)} : pf;
+      return p ? {...pf, content: withDialects(named, p, doc, ossie03)} : pf;
     });
     for (const ds of doc.datasets) {
       const irEntity = transpiled.model.entities.find(e => e.name === ds.name);
       for (const f of asRecords(ds.fields)) {
-        syncNode(f, irEntity?.fields.find(x => x.name === f.name)?.dialects);
+        syncNode(
+            f, irEntity?.fields.find(x => x.name === f.name)?.dialects, ossie03);
+      }
+      if (ossie03) {
+        for (const mt of asRecords(ds.metrics)) {
+          syncNode(
+              mt, irEntity?.metrics?.find(x => x.name === mt.name)?.dialects,
+              true);
+        }
       }
     }
     for (const mt of doc.metrics) {
       syncNode(
-          mt, transpiled.model.metrics.find(x => x.name === mt.name)?.dialects);
+          mt, transpiled.model.metrics.find(x => x.name === mt.name)?.dialects,
+          ossie03);
     }
-    // A profile in a GOOGLE block is JSON text, so a block whose profiles
-    // gained an entry is written back as JSON in the block's own layout.
-    for (const block of asRecords(doc.model.custom_extensions)) {
-      const data = parseGoogleBlocks([block], doc.inputVersion)[0];
-      let changed = false;
-      for (const p of asRecords(data?.profiles)) {
-        changed = syncProfile(p, profile(p.name)) || changed;
+    if (ossie03) {
+      for (const block of asRecords(doc.model.nonportable_extensions)) {
+        if (!isGoogleVendor(block.vendor_name) || !isRecord(block.data)) continue;
+        for (const p of asRecords(block.data.profiles)) {
+          if (syncProfile(p, profile(p.name), true)) doc.modified = true;
+        }
       }
-      if (changed) {
-        block.data = updatedData(block.data, data) ?? JSON.stringify(data);
-        doc.modified = true;
+    } else {
+      // A profile in a GOOGLE block is JSON text, so a block whose profiles
+      // gained an entry is written back as JSON in the block's own layout.
+      for (const block of asRecords(doc.model.custom_extensions)) {
+        const data = parseGoogleBlocks([block], doc.inputVersion)[0];
+        let changed = false;
+        for (const p of asRecords(data?.profiles)) {
+          changed = syncProfile(p, profile(p.name)) || changed;
+        }
+        if (changed) {
+          block.data = updatedData(block.data, data) ?? JSON.stringify(data);
+          doc.modified = true;
+        }
       }
     }
   }
   return translatedFiles;
-}
-
-// Whether `profile` is a BigQuery profile of `model`, by the rule push's import
-// hint uses: each source push accepts that it states for a concrete entity of
-// `model` is a BigQuery or BigLake table, and it states at least one.
-function isBigQueryProfile(profile: ProfileSpec, model: SemanticModel): boolean {
-  const concrete =
-      new Set(model.entities.filter(e => !e.abstract).map(e => e.name));
-  const entities = profile.entities.flatMap(
-      ({name, source}) => concrete.has(name) && source !== undefined &&
-              sourceError(source, '') === undefined ?
-          [{authoredSource: source, dataSource: source}] :
-          []);
-  return sourcesDialect({entities}) === 'BIGQUERY';
 }
 
 /**
@@ -3060,8 +3060,22 @@ function isBigQueryProfile(profile: ProfileSpec, model: SemanticModel): boolean 
  */
 function syncDialects(
     rawNode: Record<string, any>,
-    irDialects: Array<{dialect: string; expression: string}>|undefined):
-    boolean {
+    irDialects: Array<{dialect: string; expression: string}>|undefined,
+    ossie03 = false): boolean {
+  if (ossie03) {
+    if (!isRecord(rawNode.expression) || !irDialects?.length) return false;
+    const dialects = rawNode.expression.nonportable_dialects;
+    const prevCount = asRecords(dialects).length;
+    if (irDialects.length <= prevCount) return false;
+    const added = irDialects.slice(prevCount).map(
+        d => ({dialect: d.dialect, expression: d.expression}));
+    if (Array.isArray(dialects)) {
+      dialects.push(...added);
+    } else {
+      rawNode.expression.nonportable_dialects = added;
+    }
+    return true;
+  }
   const dialects = rawNode.expression?.dialects;
   const prevCount = typeof rawNode.expression === 'string' ?
       1 :
@@ -3084,13 +3098,14 @@ function syncDialects(
  * entry in the translated `irProfile`, and returns whether any did.
  */
 function syncProfile(
-    p: Record<string, any>, irProfile: ProfileSpec|undefined): boolean {
+    p: Record<string, any>, irProfile: ProfileSpec|undefined,
+    ossie03 = false): boolean {
   let changed = false;
   for (const pe of asRecords(p.entities)) {
     const irEntity = irProfile?.entities.find(x => x.name === pe.name);
     for (const f of asRecords(pe.fields)) {
       const irField = irEntity?.fields?.find(x => x.name === f.name);
-      changed = syncDialects(f, irField?.dialects) || changed;
+      changed = syncDialects(f, irField?.dialects, ossie03) || changed;
     }
   }
   return changed;
@@ -3104,11 +3119,11 @@ function syncProfile(
  */
 function withDialects(
     {fileName, content}: SerializedFile, profile: ProfileSpec,
-    doc: ImportDocument): string {
+    doc: ImportDocument, ossie03 = false): string {
   const {document, text} = parseForUpdate(content);
   const root = plainCopy(documentValue(text, document)) as Record<string, any>;
   const links = linkNodes(root, document.contents);
-  if (!syncProfile(root, profile)) return content;
+  if (!syncProfile(root, profile, ossie03)) return content;
   if (text !== content) doc.warnings.push(`Converted '${fileName}' to YAML.`);
   return writeDocument({document, links, text}, root);
 }
@@ -3394,8 +3409,9 @@ async function generateAdaptedFiles(
   }
 
   // 2. When `transpile` is enabled and no prior errors occurred, translate
-  // vendor or double-quoted `ANSI_SQL` expressions to `BIGQUERY`, in the model
-  // and in each BigQuery profile, in its GOOGLE blocks or among `profiles`.
+  // 0.3.0 top-level `sql`, vendor, or double-quoted `ANSI_SQL` expressions to
+  // `BIGQUERY`, in the model and in each BigQuery profile, in its GOOGLE
+  // blocks or among `profiles`.
   // Without strict mode, the repair step's metric check then runs on the
   // translated text, which can reach entities the input text did not. In
   // strict mode, push's checks refuse a metric whose translated text reaches
@@ -3453,15 +3469,8 @@ function transpilesFile(
   if (!model) return false;
   const profiles = [
     ...model.profiles ?? [],
-    ...profileFiles.flatMap(pf => {
-      try {
-        return [loadProfileFile(
-            pf.content, parseProfileName(pf.fileName), {skipActions: true})];
-      } catch (err) {
-        if (!(err instanceof SemanticModelError)) throw err;
-        return [];
-      }
-    }),
+    ...readProfileSpecs(profileFiles.map(
+        pf => ({name: parseProfileName(pf.fileName), text: pf.content}))),
   ];
   return transpilesSomething(model, profiles);
 }
@@ -3525,7 +3534,12 @@ async function validateOutputDocument(
           flavorOf(doc.targetVersion) === 'google')) &&
         await overwrites());
   try {
-    const loadOptions = {...baseLoad, thirdPartyImport};
+    const parsedProfiles = readProfileSpecs(profileFiles.map(
+        pf => ({name: parseProfileName(pf.fileName), text: pf.content})));
+    const siblingProfiles = parsedProfiles.length ?
+        new Map([[document, parsedProfiles]]) :
+        undefined;
+    const loadOptions = {...baseLoad, thirdPartyImport, siblingProfiles};
     // The advice to add a BigQuery text names the first error the import it
     // suggests would stop on, so that import runs first when the advice may
     // be given.
@@ -3607,7 +3621,7 @@ async function validateOutputDocument(
       for (const {error} of namedProfileErrors(
                [model], new Map([[model.name, loaded.models[0]]]),
                () => profiles, declaredBy, doc.warnings,
-               {...load, transpileOutcomes,
+               {...load, transpileOutcomes, siblingProfiles,
                 messageFlavor: baseLoad.messageFlavor},
                // validateInlineDialects does not run here, so no profile
                // leaves a field to its report.
@@ -3638,6 +3652,7 @@ async function validateOutputDocument(
             ...load,
             thirdPartyImport,
             transpileOutcomes,
+            siblingProfiles,
             messageFlavor: baseLoad.messageFlavor,
           },
         },

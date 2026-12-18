@@ -528,7 +528,8 @@ export type DialectLoad =
     Pick<
         LoadOptions,
         'sourceDialects'|'thirdPartyImport'|'fieldTextChecked'|
-        'joinKeysChecked'|'transpileOutcomes'|'messageFlavor'>&{
+        'joinKeysChecked'|'transpileOutcomes'|'siblingProfiles'|
+        'messageFlavor'>&{
       sourceDatabases?: ReadonlyMap<string, string>;
       readWithoutDialect?: boolean;
     };
@@ -544,7 +545,7 @@ export interface ApplyProfileOptions {
   load?: Pick<
       LoadOptions,
       'dialect'|'sourceDialects'|'fieldTextChecked'|'joinKeysChecked'|
-      'transpileOutcomes'>;
+      'transpileOutcomes'|'siblingProfiles'>;
   // Collects the warnings a load gives for the values the profile sets.
   // applyProfile only; the other functions return them.
   warnings?: string[];
@@ -584,7 +585,8 @@ export function applyProfile(
     const before = new Set([
       ...entityAndMetricWarnings(
           model, opts.load?.dialect ?? DEFAULT_DIALECT, undefined, undefined,
-          opts.load?.transpileOutcomes),
+          opts.load?.transpileOutcomes, undefined,
+          [...(opts.load?.siblingProfiles?.get(model.name) ?? []), profile]),
       ...(opts.load?.joinKeysChecked ? [] : joinKeyLoadWarnings(model)),
     ]);
     opts.warnings.push(...res.warnings.filter(w => !before.has(w)));
@@ -749,6 +751,17 @@ export function profileBindingInput(
        label: files.find(f => f.name === declared.name)?.fileName ?? fallbackLabel};
 }
 
+/** Loads valid profile specs from `files` (without actions), skipping ones that fail to load. */
+export function readProfileSpecs(
+    files: ReadonlyArray<{name: string; text: string}>): ProfileSpec[] {
+  return files.flatMap(f => {
+    try { return [loadProfileFile(f.text, f.name, {skipActions: true})]; } catch (err) {
+      if (!(err instanceof SemanticModelError)) throw err;
+      return [];
+    }
+  });
+}
+
 /**
  * The profiles the model document `doc` declares: `files`, its profile files,
  * then the profiles a vanilla model carries in its GOOGLE block, by name, as
@@ -809,11 +822,18 @@ export function profileForDocument(
     return error ? {kind: 'error', error, stage: 'find'} :
                    {kind: 'missing', declared: profiles.map(p => p.name)};
   }
+  const effectiveLoad = load.siblingProfiles?.has(doc.name) ? load : {
+    ...load,
+    siblingProfiles: new Map([
+      ...(load.siblingProfiles ?? []),
+      [doc.name, profiles.flatMap(p => 'spec' in p ? [p.spec] : readProfileSpecs([p]))],
+    ]),
+  };
   const skipActions = !!opts.skipActions;
   const res = 'spec' in chosen ?
-      applyProfileToDocument(doc, chosen.spec, load, skipActions) :
+      applyProfileToDocument(doc, chosen.spec, effectiveLoad, skipActions) :
       applyProfileFileToDocument(
-          doc, chosen.text, profileName, load, skipActions);
+          doc, chosen.text, profileName, effectiveLoad, skipActions);
   return 'error' in res ? {kind: 'error', ...res} : {kind: 'file', ...res};
 }
 
@@ -1012,13 +1032,25 @@ function warningsAfterProfile(
   const checked = !!opts.load?.fieldTextChecked;
   const joinKeysChecked = !!opts.load?.joinKeysChecked;
   const docName = from?.document ?? model.name;
-  // The warnings name the model file's document as its load does.
-  const warningsOf = (m: SemanticModel, stated?: ReadonlySet<string>) => [
+  const loadProfiles = opts.load?.siblingProfiles?.get(docName) ?? [];
+  const extraProfiles = [
+    ...loadProfiles,
+    ...(profile ? [profile] : []),
+  ];
+  // The warnings name the model file's document as its load does. Use the
+  // unprofiled base `model` for transpile advice so a profile binding cannot
+  // mask shadowing in the model file. Compute `before` with `loadProfiles`
+  // (what `loadAlone` saw) so stale warnings that lost advice under `profile`
+  // are stripped cleanly.
+  const warningsOf = (
+      m: SemanticModel, stated?: ReadonlySet<string>,
+      profiles: readonly ProfileSpec[] = extraProfiles) => [
     ...entityAndMetricWarnings(
-        m, preferred, checked, docName, opts.load?.transpileOutcomes, stated),
+        m, preferred, checked, docName, opts.load?.transpileOutcomes, stated,
+        profiles, model),
     ...(joinKeysChecked ? [] : joinKeyLoadWarnings(m, docName)),
   ].map(w => prefix + w);
-  const before = new Set(warningsOf(model));
+  const before = new Set(warningsOf(model, undefined, loadProfiles));
   const kept = (from?.warnings ?? []).filter(w => !before.has(w));
   const baseUksByName = new Map((model.entities ?? []).map(e => [e.name, e.uniqueKeys]));
   const statedUnique = new Set(
@@ -2004,30 +2036,46 @@ export function importCommand(
   return `kcmd import <file>${input} --flavor ${flavor} ${flags}`;
 }
 
-// Whether `kcmd import --transpile` gives a BigQuery text to a field or metric
-// of `model`, or to a field one of `profiles` binds, while `model` or one of
-// `profiles` binds a BigQuery table: when the advice to add one may be given,
-// and so when the import it suggests is run first. Only a message about a
-// BigQuery table gives that advice.
+// Whether `profile` is a BigQuery profile of `model`: each accepted source it
+// states for a concrete entity of `model` is BigQuery or BigLake, and at least one is stated.
+export function isBigQueryProfile(
+    profile: ProfileSpec, model: Pick<SemanticModel, 'entities'>): boolean {
+  const concrete = new Set((model.entities ?? []).filter(e => !e.abstract).map(e => e.name));
+  const entities = profile.entities.flatMap(({name, source}) => {
+    if (!concrete.has(name) || source === undefined) return [];
+    try { parseSource(source, {}, ''); } catch (err) {
+      if (err instanceof SemanticModelError) return [];
+      throw err;
+    }
+    return [{authoredSource: source, dataSource: source}];
+  });
+  return sourcesDialect({entities}) === 'BIGQUERY';
+}
+
+// Whether `kcmd import --transpile` adds a BigQuery text to a field, entity- or
+// model-level metric of `model`, or a field bound by a BigQuery profile in
+// `profiles` while `model` or a profile binds a BigQuery table.
 export function transpilesSomething(
     model: SemanticModel, profiles: ProfileSpec[] = []): boolean {
-  if (isOssie03Version(model.version)) return false;
-  const onBigQuery =
-      (e: Pick<Entity, 'abstract'|'authoredSource'|'dataSource'>) =>
-          sourcesDialect({entities: [e]}) === 'BIGQUERY';
-  if (!(model.entities ?? []).some(onBigQuery) &&
-      !profiles.some(p => p.entities.some(pe => onBigQuery({
-        dataSource: pe.source ?? '',
-        authoredSource: pe.source,
-      })))) {
+  const is03 = isOssie03Version(model.version);
+  const allProfiles = is03 ? [...new Set([...(model.profiles ?? []), ...profiles])] : profiles;
+  const checkedProfiles = is03 ?
+      allProfiles.filter(p => isBigQueryProfile(p, model)) : profiles;
+  const onBigQuery = (e: Pick<Entity, 'abstract'|'authoredSource'|'dataSource'>) =>
+      sourcesDialect({entities: [e]}) === 'BIGQUERY';
+  const profileOnBigQuery = is03 ?
+      checkedProfiles.length > 0 :
+      profiles.some(p => p.entities.some(pe => onBigQuery({dataSource: pe.source ?? '', authoredSource: pe.source})));
+  if (!(model.entities ?? []).some(onBigQuery) && !profileOnBigQuery) {
     return false;
   }
   const entityNames = (model.entities ?? []).map(e => e.name);
-  return [
-    ...(model.entities ?? []).flatMap(e => e.fields ?? []),
-    ...model.metrics ?? [],
-    ...profiles.flatMap(p => p.entities.flatMap(pe => pe.fields ?? [])),
-  ].some(node => bigQueryTranslation(node, entityNames) !== undefined);
+  const baseCtx = {model, profiles: allProfiles};
+  return (model.entities ?? []).some(e => (e.fields ?? []).some(f => bigQueryTranslation(f, entityNames, baseCtx) !== undefined)) ||
+      allMetrics(model).some(({metric, owner}) =>
+          bigQueryTranslation(metric, entityNames, {...baseCtx, owner, metricName: metric.name}) !== undefined) ||
+      checkedProfiles.some(p => p.entities.some(pe => (pe.fields ?? []).some(
+          f => bigQueryTranslation(f, entityNames, baseCtx) !== undefined)));
 }
 
 // What the import that the advice to add a BigQuery text suggests gives, by
@@ -2036,44 +2084,38 @@ export function transpilesSomething(
 // advice runs that import first, writing nothing (see transpilesSomething).
 export type TranspileOutcomes = ReadonlyMap<string, string|null>;
 
-// The advice to add a BigQuery text to `node`, a field or metric of `model`,
-// whose document push's messages name `document`: "add one with
-// '<command>'" when import's translator gives `node` a BigQuery text, or
-// undefined when it gives none. When `outcomes` says the import that command
-// runs would stop, the advice goes on with the first error it would stop on,
-// in its own words.
+export interface TranspileAdviceContext {
+  owner?: Entity;
+  metricName?: string;
+  profiles?: readonly ProfileSpec[];
+}
+
+// The advice to add a BigQuery text to `node` ("add one with '<command>'",
+// followed by the first blocking import error in `outcomes` when present), or
+// undefined when `bigQueryTranslation` produces none (including shadowed
+// `source.<column>` or unexpandable `AGG(...)` in 0.3.0).
 export function transpileAdvice(
-    model: Pick<SemanticModel, 'entities'|'version'|'thirdPartyImport'>,
+    model: Pick<SemanticModel, 'entities'|'version'|'thirdPartyImport'|'profiles'>,
     document: string,
-    node: Pick<
-        Field,
-        'sql'|'dialects'|'expression'|'importedExpression'|'importedDialect'>,
-    outcomes?: TranspileOutcomes): string|undefined {
-  if (isOssie03Version(model.version)) return undefined;
-  if (!node.importedExpression ||
-      bigQueryTranslation(node, (model.entities ?? []).map(e => e.name)) ===
-          undefined) {
+    node: Pick<Field, 'sql'|'dialects'|'expression'|'importedExpression'|'importedDialect'>,
+    outcomes?: TranspileOutcomes, ctx?: TranspileAdviceContext): string|undefined {
+  const hasSource = node.importedExpression !== undefined ||
+      (isOssie03Version(model.version) && node.sql !== undefined);
+  if (!hasSource || bigQueryTranslation(node, (model.entities ?? []).map(e => e.name), {model, ...ctx}) === undefined) {
     return undefined;
   }
   const command = `add one with '${importCommand('--transpile', model)}'`;
   const stop = outcomes?.get(document);
-  // The message the advice ends adds its own period, so a multi-line error
-  // ends at its last line.
-  return stop ?
-      `${command} after fixing this: ${stop.trimEnd().replace(/\.$/, '')}` :
-      command;
+  return stop ? `${command} after fixing this: ${stop.trimEnd().replace(/\.$/, '')}` : command;
 }
 
-// The advice for `f`, a field or metric with no text in `dialect`: give it
-// one, or, when `dialect` is BIGQUERY, add one with import, as
-// transpileAdvice gives it.
+// The advice suffix for a node lacking text in `dialect`: "; give it one", or
+// "; give it one, or <transpileAdvice>" when `dialect` is BIGQUERY.
 export function importHint(
     f: Parameters<typeof transpileAdvice>[2], dialect: string,
     model: Parameters<typeof transpileAdvice>[0], document: string,
-    outcomes?: TranspileOutcomes): string {
-  const advice = dialect === 'BIGQUERY' ?
-      transpileAdvice(model, document, f, outcomes) :
-      undefined;
+    outcomes?: TranspileOutcomes, ctx?: TranspileAdviceContext): string {
+  const advice = dialect === 'BIGQUERY' ? transpileAdvice(model, document, f, outcomes, ctx) : undefined;
   return advice ? `; give it one, or ${advice}` : '; give it one';
 }
 
@@ -2722,8 +2764,15 @@ export function validateProfileCompleteness(
           continue;
         }
         const advice = dialect === 'BIGQUERY' ?
-            transpileAdvice(
-                baseModel, document, m, opts.transpileOutcomes) :
+            transpileAdvice(baseModel, document, m, opts.transpileOutcomes, {
+              owner,
+              metricName: m.name,
+              profiles: [
+                ...(baseModel.profiles ?? []),
+                ...(opts.siblingProfiles?.get(document) ?? []),
+                profile,
+              ],
+            }) :
             undefined;
         // Advice that ends with an error comes last.
         const choices = advice === undefined ?
@@ -3148,7 +3197,7 @@ export function namedProfileErrors(
 // broken hierarchy, which push reports elsewhere. Each entity is then resolved
 // with only its own ancestors, and one whose own ancestors do not resolve
 // keeps its declared fields.
-function fieldsByEntity(model: SemanticModel): Map<string, Map<string, Field>> {
+export function fieldsByEntity(model: SemanticModel): Map<string, Map<string, Field>> {
   let resolved: Entity[] = model.entities ?? [];
   if (resolved.some(e => e.extends?.length)) {
     try {
@@ -3168,6 +3217,12 @@ function fieldsByEntity(model: SemanticModel): Map<string, Map<string, Field>> {
       new Map(e.fields.filter(f => !excluded.has(f.name)).map(f => [f.name, f])),
     ];
   }));
+}
+
+/** Each entity's resolved fields after applying `profile`'s bindings to `model`. */
+export function profileFieldsByEntity(
+    model: SemanticModel, profile: ProfileSpec): Map<string, Map<string, Field>> {
+  return fieldsByEntity(applyBindings(model, profile, {noSqlAsWritten: true}).model);
 }
 
 // The entity `name` resolved with only its ancestors, or undefined when its

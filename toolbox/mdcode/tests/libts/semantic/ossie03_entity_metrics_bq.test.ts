@@ -12,7 +12,7 @@ import {placementProblems} from '../../../src/libts/semantic/expression_checks';
 import {parseLoneColumn} from '../../../src/libts/semantic/graph_ddl';
 import {loadModels} from '../../../src/libts/semantic/loader';
 import {NameLookup} from '../../../src/libts/semantic/names';
-import {applyProfile, pruneUnavailable, validateProfileCompleteness} from '../../../src/libts/semantic/resolve_profiles';
+import {applyProfile, loadProfileFile, pruneUnavailable, validateProfileCompleteness} from '../../../src/libts/semantic/resolve_profiles';
 import {bareFieldsSpliced, columnReferences, measureAggregates} from '../../../src/libts/semantic/sql_expr_utils';
 import {loadSqlEngine} from '../../../src/libts/semantic/sql_parser';
 import {validateDeployments, validatePushRequirements} from '../../../src/libts/semantic/validate';
@@ -377,28 +377,50 @@ describe('BigQuery measure lowering for entity-scoped metrics', () => {
 describe('BigQuery push checks for 0.3.0 entity-scoped metrics', () => {
   const bqDep = [{name: 'bq', target: BQ_GRAPH()}];
 
-  test('placementProblems refuses sql-only and vendor-only entity metrics with no --transpile advice, and skips AGG(source.m)', () => {
+  test('placementProblems refuses sql-only and vendor-only entity metrics with --transpile advice, withholds advice on shadowed source.<col>, and skips AGG(source.m)', () => {
+    const cmd = "add one with 'kcmd import <file> --input first-party --flavor google --transpile'";
     const sqlOnly = loadOne(doc({
       deployments: bqDep,
       entities: [ent('orders', {metrics: [
         {name: 'only_sql', expression: {sql: 'SUM(amount)'}},
         {name: 'only_sf', expression: {sql: 'SUM(amount)', nonportable_dialects: [{dialect: 'SNOWFLAKE', expression: 'SUM(amount)'}]}},
+        {name: 'shadowed_src', expression: {sql: 'SUM(source.amount)'}},
+        {name: 'unshadowed_src', expression: {sql: 'SUM(source.gross)'}},
         {name: 'src_agg', expression: {sql: 'AGG(source.revenue)'}},
         met('ok_bq', 'SUM(amount)'),
       ]})],
     }));
     const pushErrs = validatePushRequirements([{document: 'sales.yaml', model: sqlOnly}]);
     expect(pushErrs).toEqual([
-      "metric 'orders.only_sql' in model 'sales' (sales.yaml) targets a BigQuery graph with only a 'sql' expression; supply a 'BIGQUERY' or 'ANSI_SQL' expression.",
-      "metric 'orders.only_sf' in model 'sales' (sales.yaml) targets a BigQuery graph with only a 'SNOWFLAKE' expression; supply a 'BIGQUERY' or 'ANSI_SQL' expression.",
+      `metric 'orders.only_sql' in model 'sales' (sales.yaml) targets a BigQuery graph with only a 'sql' expression; supply a 'BIGQUERY' or 'ANSI_SQL' expression, or ${cmd}.`,
+      `metric 'orders.only_sf' in model 'sales' (sales.yaml) targets a BigQuery graph with only a 'SNOWFLAKE' expression; supply a 'BIGQUERY' or 'ANSI_SQL' expression, or ${cmd}.`,
+      "metric 'orders.shadowed_src' in model 'sales' (sales.yaml) targets a BigQuery graph with only a 'sql' expression; supply a 'BIGQUERY' or 'ANSI_SQL' expression.",
+      `metric 'orders.unshadowed_src' in model 'sales' (sales.yaml) targets a BigQuery graph with only a 'sql' expression; supply a 'BIGQUERY' or 'ANSI_SQL' expression, or ${cmd}.`,
     ]);
-    expect(pushErrs.join('\n')).not.toContain('--transpile');
+    // A sibling profile shadowing `source.gross` suppresses `--transpile` advice via `load.siblingProfiles`.
+    const withGross = loadOne(doc({
+      deployments: bqDep,
+      entities: [ent('orders', {
+        fields: [fld('id', 'o_id'), fld('amount', 'amount_usd'), fld('gross', 'gross')],
+        metrics: [{name: 'raw_gross', expression: {sql: 'SUM(source.gross)'}}],
+      })],
+    }));
+    const shadowProf = loadProfileFile(
+        `name: prod\nentities:\n  - name: orders\n    source: ${BQ_TABLE('orders_prod')}\n    fields:\n      - name: id\n        expression: {nonportable_dialects: [{dialect: BIGQUERY, expression: o_id}]}\n      - name: amount\n        expression: {nonportable_dialects: [{dialect: BIGQUERY, expression: amount_usd}]}\n      - name: gross\n        expression: {nonportable_dialects: [{dialect: BIGQUERY, expression: gross_usd}]}\n`,
+        'prod');
+    expect(validatePushRequirements([{document: 'sales.yaml', model: withGross}], {
+      load: {siblingProfiles: new Map([['sales.yaml', [shadowProf]]])},
+    })).toEqual([
+      "metric 'orders.raw_gross' in model 'sales' (sales.yaml) targets a BigQuery graph with only a 'sql' expression; supply a 'BIGQUERY' or 'ANSI_SQL' expression.",
+    ]);
     // AGG(source.revenue) is refused once by validateDeployments, not duplicated by placementProblems.
     const depErrs = validateDeployments(sqlOnly, 'sales.yaml', {});
     expect(depErrs).toEqual([
       "model 'sales' (sales.yaml) deployment 'bq' targets BigQuery, where metric 'orders.src_agg' calls AGG(source.revenue); every kcmd source is a table, which has no measures, so a graph deployment cannot run it.",
     ]);
-    expect(placementProblems(sqlOnly, 'sales.yaml', new Set(['orders.only_sql', 'orders.only_sf']))).toEqual([]);
+    expect(placementProblems(
+        sqlOnly, 'sales.yaml',
+        new Set(['orders.only_sql', 'orders.only_sf', 'orders.shadowed_src', 'orders.unshadowed_src']))).toEqual([]);
   });
 
   test('bigQueryMeasure refuses AGG(source.revenue), unsupported aggregates, and niladic-named bare fields outside aggregates', () => {

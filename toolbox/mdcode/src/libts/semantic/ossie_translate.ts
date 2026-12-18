@@ -9,8 +9,10 @@
 // literal NULL, constant folding where BigQuery takes only a literal, and the
 // window NULL placement Ossie requires. Anything else stays untranslated.
 
-import {isStackOverflow, ossieDatePart, OssieFrameBound, OssieNode, OssieSortItem, OssieSpan, OssieWindow, parseOssie, tokenizeOssie} from './ossie_parser';
+import {DeclaredNames, declaredName} from './names';
+import {isStackOverflow, ossieDatePart, OssieFrameBound, OssieIdentifier, OssieNode, OssieSortItem, OssieSpan, OssieWindow, parseOssie, tokenizeOssie} from './ossie_parser';
 import {backtick, quoteIdentifier} from './sql_identifiers';
+import {ossieSourceQualifierMatches} from './sql_parser';
 
 // The reminder for each form whose value can differ from the source's in a
 // way the author should check.
@@ -224,6 +226,11 @@ function unwrapped(node: OssieNode): OssieNode {
   return node;
 }
 
+function isNullLiteral(node: OssieNode): boolean {
+  const n = unwrapped(node);
+  return n.kind === 'literal' && n.type === 'null';
+}
+
 // The BigQuery type `node` visibly has, as a literal, a cast or a function
 // whose result type is fixed has one, or undefined. DATE_TRUNC and DATEADD
 // have the type of their date. A CASE, and a function of STAMPED other than
@@ -289,11 +296,13 @@ function stringLiteral(value: string): string {
 
 // The names a reference writes in backticks, in any letter case, besides those
 // quoteIdentifier quotes. kcmd's SQL reader cannot read them bare, such as
-// `date` before a dot, or BigQuery reads them bare as something else:
-// `current_datetime` as the function, and `match_recognize` as a keyword.
+// `date` before a dot, or BigQuery reads them bare as something else: niladic
+// datetime functions (`current_date`, `current_datetime`, `current_time`,
+// `current_timestamp`), and `match_recognize` as a keyword.
 const MISREAD = new Set([
-  'ALTER', 'APPROXIMATE', 'BOTH', 'CONNECT_BY_ROOT', 'CURRENT_DATETIME', 'DATE', 'DATETIME', 'DELETE', 'DROP',
-  'INSERT', 'LAMBDA', 'LEADING', 'MATCH_RECOGNIZE', 'MINUS', 'SAFE_CAST', 'TIMESTAMP', 'TRAILING',
+  'ALTER', 'APPROXIMATE', 'BOTH', 'CONNECT_BY_ROOT', 'CURRENT_DATE', 'CURRENT_DATETIME', 'CURRENT_TIME',
+  'CURRENT_TIMESTAMP', 'DATE', 'DATETIME', 'DELETE', 'DROP', 'INSERT', 'LAMBDA', 'LEADING', 'MATCH_RECOGNIZE',
+  'MINUS', 'SAFE_CAST', 'TIMESTAMP', 'TRAILING',
 ]);
 
 // --- Constants ------------------------------------------------------------------
@@ -455,19 +464,33 @@ function refuse(construct: string): never {
   throw new Untranslated(construct);
 }
 
+function formatPart(p: {name: string; quoted?: boolean}): string {
+  return p.quoted || MISREAD.has(p.name.toUpperCase()) ? backtick(p.name) : quoteIdentifier(p.name);
+}
+
+/** Options controlling Ossie 0.3.0 semantics and metric scoping in `ossieToBigQuery`. */
+export interface OssieTranslateOptions {
+  ossie03?: boolean;
+  sourceScope?: {hasSourceField: boolean; shadowedField: (column: string) => string|undefined};
+  expandAgg?: (entityPart: OssieIdentifier, metricPart: OssieIdentifier) =>
+      {entity: string; metric: string; sql: string; fields: DeclaredNames}|undefined;
+}
+
 /**
  * BigQuery's SQL for `text`, an OSSIE_SQL_2026 text, with the reminder of each
  * form it writes whose value can differ from the source's, or the message
  * saying why kcmd does not translate the text. Each comment of the text
  * follows the SQL as a block comment.
  */
-export function ossieToBigQuery(text: string): {sql: string; reminders: string[]}|{error: string} {
+export function ossieToBigQuery(
+    text: string,
+    opts: OssieTranslateOptions = {}): {sql: string; reminders: string[]}|{error: string} {
   const parsed = parseOssie(text);
   if ('error' in parsed) {
     return {error: `kcmd does not translate a text that Ossie's grammar does not read: ${parsed.error.message}`};
   }
   try {
-    const translator = new Translator(text);
+    const translator = new Translator(text, opts);
     const sql = translator.out(parsed.tree).sql;
     const read = tokenizeOssie(text);
     const comments = 'error' in read ? [] : read.comments.map(
@@ -484,8 +507,13 @@ export function ossieToBigQuery(text: string): {sql: string; reminders: string[]
 class Translator {
   // The reminders of the forms the translation writes.
   readonly reminders = new Set<Reminder>();
+  // Count of bare entity fields qualified while expanding an entity metric inside AGG.
+  private qualifiedFields = 0;
 
-  constructor(private readonly text: string) {}
+  constructor(
+      private readonly text: string,
+      private readonly opts: OssieTranslateOptions = {},
+      private readonly qualifyBare?: {entity: string; fields: DeclaredNames}) {}
 
   // The text at `span`, for a message.
   private written(span: OssieSpan): string {
@@ -497,8 +525,7 @@ class Translator {
     const not = (n: {not: boolean}) => n.not ? 'NOT ' : '';
     switch (node.kind) {
       case 'reference':
-        return atom(node.parts.map(p =>
-            p.quoted || MISREAD.has(p.name.toUpperCase()) ? backtick(p.name) : quoteIdentifier(p.name)).join('.'));
+        return this.reference(node);
       case 'literal':
         return atom(node.type === 'string' ? stringLiteral(node.value) : node.type === 'number' ? node.text : node.value);
       case 'typedLiteral':
@@ -565,8 +592,12 @@ class Translator {
         const what = `EXTRACT with part '${node.field.written}'`;
         const part = EXTRACT_PARTS[node.field.name.toUpperCase()] ?? refuse(what);
         this.refuseShortPartOfDate(what, part, [node.operand]);
+        const operand = this.out(node.operand).sql;
+        if (this.opts.ossie03 && part === 'DAYOFWEEK') {
+          return {sql: `MOD(EXTRACT(DAYOFWEEK FROM ${operand}) + 5, 7) + 1`, prec: ADD};
+        }
         if (PART_REMINDERS[part]) this.reminders.add(PART_REMINDERS[part]);
-        return atom(`EXTRACT(${part} FROM ${this.out(node.operand).sql})`);
+        return atom(`EXTRACT(${part} FROM ${operand})`);
       }
       case 'position':
         return atom(`STRPOS(${this.out(node.string).sql}, ${this.out(node.substring).sql})`);
@@ -591,12 +622,18 @@ class Translator {
   // visible DATE or DATETIME beside a value whose type is not visible, such as
   // a column, gets each value that is not visibly a DATETIME cast to DATETIME,
   // which BigQuery compares for a DATE, a DATETIME and a TIMESTAMP column alike.
-  private stamped(nodes: readonly OssieNode[], compared = false): Out[] {
+  // When `promoteDate` is set (0.3.0 DATEDIFF), a visible DATE paired with a
+  // visible DATETIME is cast to DATETIME so DATE_TRUNC accepts sub-day parts.
+  private stamped(
+      nodes: readonly OssieNode[], compared = false,
+      promoteDate = false): Out[] {
     const types = nodes.map(visibleType);
     // A literal NULL is no column.
     const unknown = nodes.some((n, i) => types[i] === undefined && unwrapped(n).kind !== 'literal');
     const to = types.includes('TIMESTAMP') ? 'TIMESTAMP' :
-        compared && unknown && types.some(t => t === 'DATE' || t === 'DATETIME') ? 'DATETIME' : undefined;
+        (compared && unknown && types.some(t => t === 'DATE' || t === 'DATETIME')) ||
+            (promoteDate && types.includes('DATE') && types.includes('DATETIME')) ?
+        'DATETIME' : undefined;
     return nodes.map((n, i) => to && types[i] !== to ? atom(`CAST(${this.out(n).sql} AS ${to})`) : this.out(n));
   }
 
@@ -634,11 +671,62 @@ class Translator {
     return atom(`${fn}(${x} AS ${type}${params.length ? `(${params.join(', ')})` : ''})`);
   }
 
+  private reference(node: Extract<OssieNode, {kind: 'reference'}>): Out {
+    if (this.qualifyBare) {
+      if (node.parts.length !== 1 ||
+          declaredName(node.parts[0].name, node.parts[0].quoted, this.qualifyBare.fields, 'upper') === undefined) {
+        refuse(`'${this.written(node)}'`);
+      }
+      this.qualifiedFields++;
+      return atom(`${formatPart({name: this.qualifyBare.entity})}.${formatPart(node.parts[0])}`);
+    }
+    if (this.opts.ossie03 && this.opts.sourceScope && node.parts.length > 1) {
+      const written = `'${this.written(node)}'`;
+      if (node.parts.length !== 2 || !ossieSourceQualifierMatches(node.parts[0])) refuse(written);
+      if (this.opts.sourceScope.hasSourceField) {
+        refuse(`${written}, because field 'source' takes precedence over the source qualifier`);
+      }
+      const shadow = this.opts.sourceScope.shadowedField(node.parts[1].name);
+      if (shadow !== undefined) {
+        refuse(`${written}, because field '${shadow}' shadows column '${node.parts[1].name}'`);
+      }
+      return atom(formatPart(node.parts[1]));
+    }
+    return atom(node.parts.map(formatPart).join('.'));
+  }
+
+  private expandAggCall(node: Call): Out {
+    const written = this.written(node);
+    const [arg] = node.args;
+    if (!this.opts.expandAgg || node.star || node.distinct || node.args.length !== 1 ||
+        node.filter || node.over || node.withinGroup || arg.kind !== 'reference' || arg.parts.length !== 2) {
+      refuse(written);
+    }
+    const target = this.opts.expandAgg(arg.parts[0], arg.parts[1]);
+    if (!target) refuse(`${written}, because it does not name an entity-scoped metric with 'sql'`);
+    const parsed = parseOssie(target.sql);
+    if ('error' in parsed) refuse(`${written} (${parsed.error.message})`);
+    const inner = new Translator(target.sql, {ossie03: true}, {entity: target.entity, fields: target.fields});
+    let sql: string;
+    try {
+      sql = inner.out(parsed.tree).sql;
+    } catch (e) {
+      if (e instanceof Untranslated) refuse(`${written} (${e.construct})`);
+      throw e;
+    }
+    if (!inner.qualifiedFields) {
+      refuse(`${written}, because metric '${target.entity}.${target.metric}' references no field of '${target.entity}'`);
+    }
+    for (const r of inner.reminders) this.reminders.add(r);
+    return atom(`(${sql})`);
+  }
+
   // `node`, a call of a function of FUNCTIONS or of TO_CHAR, with the clauses
   // its function takes.
   private call(node: Call): Out {
     const fn = node.name.written;
     const name = node.name.quoted ? '' : node.name.name.toUpperCase();
+    if (this.opts.ossie03 && name === 'AGG') return this.expandAggCall(node);
     const [fewest, most] = arity(name) ?? refuse(fn);
     const count = node.star ? 1 : node.args.length;
     if (count < fewest || count > most) refuse(`${fn} with ${count} argument${count === 1 ? '' : 's'}`);
@@ -660,9 +748,25 @@ class Translator {
     this.refuseShortPartOfDate(fn, name, node.args);
     this.remind(node, name);
     // TO_CHAR, TO_DATE and TO_TIMESTAMP with two arguments take a format.
-    const sql = PERCENTILES.has(name) ? this.percentile(node, name) :
-        name.startsWith('TO_') && node.args.length === 2 ? this.formatted(node, name) :
-        fill(FUNCTIONS[name], this.args(node, name));
+    if (PERCENTILES.has(name) || (name.startsWith('TO_') && node.args.length === 2)) {
+      const sql = PERCENTILES.has(name) ? this.percentile(node, name) : this.formatted(node, name);
+      return atom(node.over ? `${sql} ${this.window(node.over, name)}` : sql);
+    }
+    const args = this.args(node, name);
+    if (this.opts.ossie03 && name === 'DATE_PART' && args[0].sql === 'DAYOFWEEK') {
+      return {sql: `MOD(EXTRACT(DAYOFWEEK FROM ${args[1].sql}) + 5, 7) + 1`, prec: ADD};
+    }
+    if (this.opts.ossie03 && name === 'DATEDIFF') {
+      // Leave bare literal NULL unwrapped so BigQuery resolves its type from the
+      // sibling operand instead of typing DATE_TRUNC(NULL, part) as DATE.
+      // BigQuery accepts DATE_DIFF(NULL, NULL, part) for all 8 parts, including
+      // HOUR, MINUTE, and SECOND.
+      const trunc = (arg: Out, raw: OssieNode) =>
+          isNullLiteral(raw) ? arg.sql : `DATE_TRUNC(${arg.sql}, ${args[0].sql})`;
+      const sql = `DATE_DIFF(${trunc(args[2], node.args[2])}, ${trunc(args[1], node.args[1])}, ${args[0].sql})`;
+      return atom(sql);
+    }
+    const sql = fill(FUNCTIONS[name], args);
     return atom(node.over ? `${sql} ${this.window(node.over, name)}` : sql);
   }
 
@@ -671,9 +775,12 @@ class Translator {
   // casts to TIMESTAMP of STAMPED, and an aggregate's FILTER and DISTINCT.
   private args(node: Call, name: string): Out[] {
     const group = stampedPositions(name, node.args.length);
-    const stamped = this.stamped(group.map(i => node.args[i]), name === 'DATEDIFF');
+    const datediff = name === 'DATEDIFF';
+    const stamped = this.stamped(
+        group.map(i => node.args[i]), datediff, !!this.opts.ossie03 && datediff);
     const literal = LITERAL_ARGUMENTS[name];
-    const args = node.args.map((a, i) => i === 0 && PARTS[name] ? atom(this.part(node, PARTS[name])) :
+    const partNames = this.opts.ossie03 && name === 'DATEDIFF' ? PARTS.DATE_TRUNC : PARTS[name];
+    const args = node.args.map((a, i) => i === 0 && partNames ? atom(this.part(node, partNames)) :
         group.includes(i) ? stamped[group.indexOf(i)] :
         literal?.[0] === i ? atom(this.literal(a, `${node.name.written} with the ${literal[1]}`, literal[2], true)) :
         this.out(a));
@@ -716,7 +823,10 @@ class Translator {
     const name = node.name.name.toUpperCase();
     const what = `${node.name.written} with part '${word}'`;
     // DATE_PART is the other syntax of EXTRACT.
-    if (name === 'DATE_PART' && PART_REMINDERS[part]) this.reminders.add(PART_REMINDERS[part]);
+    if (name === 'DATE_PART' && PART_REMINDERS[part] &&
+        !(this.opts.ossie03 && part === 'DAYOFWEEK')) {
+      this.reminders.add(PART_REMINDERS[part]);
+    }
     // The dates of the call: DATEADD's third argument, and the second and any
     // third of the others.
     const dates = node.args.slice(name === 'DATEADD' ? 2 : 1);
@@ -736,7 +846,11 @@ class Translator {
   // DATE, since BigQuery takes no such part of a DATE. Every date counts,
   // since DATEDIFF casts a DATE beside a column to DATETIME.
   private refuseShortPartOfDate(what: string, part: string, dates: readonly OssieNode[]): void {
-    if (SHORT_PARTS.has(part) && dates.length && dates.every(d => visibleType(d) === 'DATE')) {
+    const allDate = this.opts.ossie03 ?
+        dates.some(d => visibleType(d) === 'DATE') &&
+            dates.every(d => visibleType(d) === 'DATE' || isNullLiteral(d)) :
+        dates.length > 0 && dates.every(d => visibleType(d) === 'DATE');
+    if (SHORT_PARTS.has(part) && allDate) {
       refuse(`${what} of a DATE, since BigQuery takes no part shorter than DAY there`);
     }
   }
