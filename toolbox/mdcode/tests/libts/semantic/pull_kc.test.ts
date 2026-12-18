@@ -817,9 +817,25 @@ metrics:
          // With KCMD_OSSIE_0_3=1, pull also requests semantic-extended-metadata
          // on entity and metric entries (never model or relationship entries).
          mock.restore();
-         const entries03 = structuredClone(entries);
-         const anchor03 = entries03.find(e => entryIdOf(e.name) === 'shop')!;
-         Object.values(anchor03.aspects!).find(a => a.aspectType!.endsWith('/semantic-model'))!.data!.specVersion = '0.3.0.dev0/google';
+         const {entries: entries03} = withOssie03('1', () => generateCatalogResources(
+             loadModels(`version: "0.3.0.dev0/google"
+name: shop
+entities:
+  - name: customer
+    source: ${TABLE('customer')}
+    primary_key: [id]
+    fields: [{name: id, expression: {sql: c_id}}]
+  - name: orders
+    source: ${TABLE('orders')}
+    primary_key: [id]
+    fields:
+      - {name: id, expression: {sql: o_id}}
+      - {name: cid, expression: {sql: o_cid}}
+relationships:
+  - {name: customer_orders, from: orders, to: customer, from_columns: [cid], to_columns: [id]}
+metrics:
+  - {name: revenue, expression: {sql: "COUNT(orders.id)"}}
+`).models[0], opts));
          const {lookup: lookup03} = stubClient(entries03, entries03);
          await withOssie03('1', () => pullKnowledgeCatalog(cat, OPTS));
          const read03 = new Map<string, string[]>(lookup03.mock.calls.map(
