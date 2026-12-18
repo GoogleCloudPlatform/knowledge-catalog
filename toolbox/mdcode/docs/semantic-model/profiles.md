@@ -25,6 +25,9 @@ from, never what the model means. Because every profile shares one model,
 `Customer`, `revenue`, and each relationship mean the same thing whichever
 profile serves them.
 
+[Build the standalone CLI](../../README.md#standalone-cli) to run the commands
+in this guide.
+
 ## Why a model gets more than one binding
 
 The same concept usually lives in more than one system, and a profile binds the

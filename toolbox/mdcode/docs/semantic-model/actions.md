@@ -45,6 +45,9 @@ accounts — from a name in your model through to an agent that can call it. A
 second example, a customer-service credit, comes in once the rules get harder to
 write.
 
+[Build the standalone CLI](../../README.md#standalone-cli) to run the commands
+in this guide.
+
 The commands here are `kcmd`, which reads a model, pushes it, and derives the
 tools an agent is handed under a binding profile. What the model states holds
 for any runtime that reads it, and the library `kcmd` is built on is the same
