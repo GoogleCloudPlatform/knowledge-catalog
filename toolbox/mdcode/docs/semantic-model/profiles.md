@@ -262,8 +262,8 @@ fields a profile binds. The chain runs as far as the model does:
   are physical columns rather than fields, so unbinding a field never removes
   them;
 - a metric is available when every field its expression references is bound and
-  the profile does not exclude it; a cross-entity metric also needs a
-  relationship connecting its entities;
+  the profile does not exclude it (joinability across entities is left to the
+  query engine);
 - an action is available when a binding supplies its `executor`. An action with
   no executor is declared and not performable here.
 

@@ -3656,9 +3656,8 @@ ${abstract ? '        abstract: true\n' : '        primary_key: [c_id]\n'}\
 
     // Each metric is reported once.
     test('leaves a metric another check reports to it', () => {
-      // The rule that a metric resolves to exactly one entity: two entities,
-      // or two that no relationship connects, so that pruning drops the
-      // metric first.
+      // The rule that a metric resolves to exactly one entity: two connected
+      // entities, or two with no relationship between them.
       // A metric whose aggregates read one entity each reads both too.
       const two =
           onBigQuery(anchored('STDDEV(purchase.amount + customer.c_id)'));
@@ -3852,6 +3851,19 @@ ${abstract ? '        abstract: true\n' : '        primary_key: [c_id]\n'}\
       expect(underOps('spanner', SUM, {metricsExclude: ['m', 'other']}))
           .toEqual([]);
       expect(underOps('spanner', SUM)).toEqual([
+        "model 'commerce' (commerce) deployment 'spanner' targets Spanner, " +
+            "which has no measures, and profile 'ops' leaves metric(s) 'm' " +
+            "available; name them in its 'metrics_exclude', or set it to \"*\".",
+      ]);
+      // A cross-entity metric with no direct relationship is not pruned away,
+      // so Spanner still requires listing it in metrics_exclude.
+      const cross = commerce({
+        deployments: deployment('spanner', 'ops'),
+        metric: '{ name: m, expression: "SUM(purchase.amount) / COUNT(customer.c_id)" }',
+      });
+      cross.relationships = [];
+      cross.profiles = [{name: 'ops', entities: [], relationships: []}];
+      expect(check(cross)).toEqual([
         "model 'commerce' (commerce) deployment 'spanner' targets Spanner, " +
             "which has no measures, and profile 'ops' leaves metric(s) 'm' " +
             "available; name them in its 'metrics_exclude', or set it to \"*\".",
