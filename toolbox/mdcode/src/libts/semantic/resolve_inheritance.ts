@@ -178,6 +178,23 @@ export function ancestorsOf(
   return ancestors;
 }
 
+// Transitive ancestors of every non-excluded entity (cycle-safe).
+export function keptAncestorNames(
+    entities: readonly Entity[], excluded: ReadonlySet<string>): Set<string> {
+  const byName = new Map(entities.map(e => [e.name, e]));
+  return new Set(
+      entities.filter(e => !excluded.has(e.name))
+          .flatMap(e => ancestorsOf(e.name, byName).map(a => a.name)));
+}
+
+// Non-excluded entities plus their transitive ancestors.
+export function survivingEntities(
+    entities: readonly Entity[], excluded: ReadonlySet<string>): Entity[] {
+  if (!excluded.size) return [...entities];
+  const kept = keptAncestorNames(entities, excluded);
+  return entities.filter(e => !excluded.has(e.name) || kept.has(e.name));
+}
+
 /**
  * Returns a clone of `model` with every entity's `extends` expanded to its full
  * transitive ancestor set and its `fields` flattened to include inherited
@@ -209,9 +226,13 @@ export function resolveInheritance(
   // ancestor).
   const directParents = new Map<string, string[]>();
   const ownFields = new Map<string, Field[]>();
+  const strippedFields = new Map<string, Set<string>>();
   for (const e of entities) {
     directParents.set(e.name, [...(e.extends ?? [])]);
     ownFields.set(e.name, [...e.fields]);
+    if (e.strippedFields?.length) {
+      strippedFields.set(e.name, new Set(e.strippedFields));
+    }
   }
 
   // Every entity's ancestors, nearest-first, computed once: the merge below
@@ -244,7 +265,7 @@ export function resolveInheritance(
                   `field names on ${article(word)} ${
                       word} must be unique ignoring case`);
         }
-        if (setsNothing(f) &&
+        if (setsNothing(f) && !strippedFields.get(anc)?.has(f.name) &&
             (ancestorNames.get(anc) ?? [])
                 .some(a => ownFields.get(a)?.some(g => g.name === f.name))) {
           continue;
@@ -285,15 +306,16 @@ export function resolveInheritance(
           chain ? mergeBinding(
                       mergeChain(
                           f.name, chain, ownFields, ancestorNames,
-                          targetDialect, into, ossie03),
-                      f) :
+                          strippedFields, targetDialect, into, ossie03),
+                      f, strippedFields.get(entity.name)?.has(f.name)) :
                   f);
     }
     for (const [name, chain] of declarers) {
       if (seenField.has(name)) continue;
       seenField.add(name);
       flattened.push(mergeChain(
-          name, chain, ownFields, ancestorNames, targetDialect, into, ossie03));
+          name, chain, ownFields, ancestorNames, strippedFields, targetDialect,
+          into, ossie03));
     }
     // A field the binding profile excludes on this entity is left off it.
     // Descendants read the snapshot of declared fields, so they still inherit
@@ -381,10 +403,10 @@ function localizeInheritedField(
 // declarations never end up on one field. When it carries none, its binding
 // properties (a lone `stringForm` or `importedDialect`) are ignored and
 // `base`'s binding stands.
-function mergeBinding(base: Field, over: Field): Field {
+function mergeBinding(base: Field, over: Field, clearBinding = false): Field {
   const merged: Field = structuredClone(base);
   const bound = isFieldBound(over);
-  if (bound) {
+  if (bound || clearBinding) {
     for (const k of FIELD_BINDING_KEYS) delete merged[k];
   }
   const binding = new Set<string>(FIELD_BINDING_KEYS);
@@ -407,14 +429,16 @@ function mergeBinding(base: Field, over: Field): Field {
 // `ossie03`, inherited fields stay unchanged.
 function mergeChain(
     name: string, chain: string[], ownFields: Map<string, Field[]>,
-    ancestorNames: Map<string, string[]>, targetDialect?: string, into?: string,
-    ossie03 = false): Field {
+    ancestorNames: Map<string, string[]>,
+    strippedFields: ReadonlyMap<string, ReadonlySet<string>>,
+    targetDialect?: string, into?: string, ossie03 = false): Field {
   const depth = (n: string) => (ancestorNames.get(n) ?? []).length;
   let merged: Field|undefined;
   for (const anc of [...chain].sort((a, b) => depth(a) - depth(b))) {
     const own = (ownFields.get(anc) ?? []).find(f => f.name === name)!;
     const local = localizeInheritedField(own, anc, targetDialect, into, ossie03);
-    merged = merged ? mergeBinding(merged, local) : local;
+    const clearBinding = strippedFields.get(anc)?.has(name) ?? false;
+    merged = merged ? mergeBinding(merged, local, clearBinding) : local;
   }
   return merged!;
 }

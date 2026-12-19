@@ -7,15 +7,17 @@
 import {beforeAll, describe, expect, spyOn, test} from 'bun:test';
 import * as yaml from 'yaml';
 
+import {expressionProblems, selfReferences} from '../../../src/libts/semantic/expression_checks';
 import {Field, isFieldBound, ProfileEntityBinding, ProfileSpec, SemanticModel} from '../../../src/libts/semantic/ir';
 import {generateCatalogResources} from '../../../src/libts/semantic/knowledge_catalog';
 import * as loader from '../../../src/libts/semantic/loader';
-import {fromDocument, loadModels, loadSemanticModels, SemanticModelError} from '../../../src/libts/semantic/loader';
+import {entityAndMetricWarnings, fromDocument, joinKeyLoadWarnings, loadModels, loadSemanticModels, SemanticModelError} from '../../../src/libts/semantic/loader';
 import {serializeModel} from '../../../src/libts/semantic/osi_converter';
 import {catalogForm} from '../../../src/libts/semantic/pull_update';
 import * as inheritance from '../../../src/libts/semantic/resolve_inheritance';
 import {resolveInheritance} from '../../../src/libts/semantic/resolve_inheritance';
-import {applyProfile, applyProfileFile, CompletenessOptions, loadProfileFile, profileForDocument, profileProblems, profileSpecOf, pruneUnavailable, sourcesDialect, validateProfileCompleteness, validateProfileConsistency} from '../../../src/libts/semantic/resolve_profiles';
+import {applyProfile, applyProfileFile, CompletenessOptions, loadProfileFile, profileForDocument, profileProblems, profileSpecOf, pruneUnavailable, sourcesDialect, TEST_ONLY, validateProfileCompleteness, validateProfileConsistency} from '../../../src/libts/semantic/resolve_profiles';
+const {applyBindings} = TEST_ONLY;
 import * as sqlUtils from '../../../src/libts/semantic/sql_expr_utils';
 import {loadSqlEngine} from '../../../src/libts/semantic/sql_parser';
 import {bindingJoinKeyWarnings, validatePushRequirements} from '../../../src/libts/semantic/validate';
@@ -6698,5 +6700,2599 @@ semantic_model:
         }],
         kcOpts);
     expect('model' in pullEmptyRes).toBe(true);
+  });
+});
+
+describe('entities_exclude binding and pruning', () => {
+  const BQ_TABLE = (t: string) =>
+      `bigquery.googleapis.com/projects/p/datasets/bq/tables/${t}`;
+  const SP_DB = 'spanner.googleapis.com/projects/p/instances/i/databases/ops';
+  const SP_TABLE = (t: string) => `${SP_DB}/tables/${t}`;
+  const SPANNER_LOAD = {sourceDialects: new Map([[SP_DB, 'SPANNER']])};
+  const ALLOY_DB = 'alloydb.googleapis.com/projects/p/locations/us/clusters/c/databases/d';
+  const ALLOY_TABLE = (t: string) => `${ALLOY_DB}/schemas/public/tables/${t}`;
+  const ALLOY_LOAD = {sourceDialects: new Map([[ALLOY_DB, 'POSTGRES']])};
+
+  function hierarchyModel(): SemanticModel {
+    const model = fromDocument({
+      version: '0.2.0.dev0/google',
+      semantic_model: [{
+        name: 'commerce',
+        entities: [
+          {
+            name: 'Base',
+            abstract: true,
+            fields: [{name: 'created_at', expression: 'created_at'}],
+          },
+          {
+            name: 'orders',
+            source: BQ_TABLE('orders'),
+            primary_key: ['order_id'],
+            unique_keys: [['order_code']],
+            fields: [
+              {name: 'order_id', expression: 'order_id'},
+              {name: 'order_code', expression: 'order_code'},
+              {name: 'amount', expression: 'amount'},
+            ],
+          },
+          {
+            name: 'fulfillments',
+            source: BQ_TABLE('fulfillments'),
+            primary_key: ['fulfillment_id'],
+            unique_keys: [['tracking_no']],
+            fields: [
+              {name: 'fulfillment_id', expression: 'fulfillment_id'},
+              {name: 'tracking_no', expression: 'tracking_no'},
+              {name: 'ship_cost', expression: 'ship_cost'},
+              {name: 'unbound_note'},
+            ],
+          },
+          {
+            name: 'GrandAccount',
+            extends: ['Base'],
+            source: BQ_TABLE('grand_accounts'),
+            primary_key: ['id'],
+            fields: [
+              {name: 'id', expression: 'id'},
+              {name: 'region', expression: 'region'},
+            ],
+          },
+          {
+            name: 'Account',
+            extends: ['GrandAccount'],
+            source: BQ_TABLE('accounts'),
+            primary_key: ['id'],
+            fields: [
+              {name: 'label', expression: 'label'},
+              {name: 'display_name', expression: "CONCAT('VIP: ', Account.label)"},
+            ],
+          },
+          {
+            name: 'VipAccount',
+            extends: ['Account'],
+            source: BQ_TABLE('vip_accounts'),
+            primary_key: ['id'],
+            fields: [{name: 'tier', expression: 'tier'}],
+          },
+          {
+            name: 'LegacyAccount',
+            extends: ['Base'],
+            source: BQ_TABLE('legacy_accounts'),
+            primary_key: ['id'],
+            fields: [{name: 'id', expression: 'id'}],
+          },
+          {
+            name: 'LegacyVip',
+            extends: ['LegacyAccount'],
+            source: BQ_TABLE('legacy_vips'),
+            primary_key: ['id'],
+            fields: [{name: 'code', expression: 'code'}],
+          },
+        ],
+        relationships: [
+          {
+            name: 'orders_to_vip',
+            from: 'orders',
+            to: 'VipAccount',
+            from_columns: ['order_id'],
+            to_columns: ['id'],
+          },
+          {
+            name: 'orders_to_fulfillments',
+            from: 'orders',
+            to: 'fulfillments',
+            from_columns: ['order_id'],
+            to_columns: ['fulfillment_id'],
+          },
+          {
+            name: 'orders_fulfillments_mn',
+            from: 'orders',
+            to: 'fulfillments',
+            from_columns: ['order_id'],
+            to_columns: ['fulfillment_id'],
+          },
+          {
+            name: 'orders_to_account',
+            from: 'orders',
+            to: 'Account',
+            from_columns: ['order_id'],
+            to_columns: ['id'],
+          },
+          {
+            name: 'fulfillments_to_legacy',
+            from: 'fulfillments',
+            to: 'LegacyVip',
+            from_columns: ['fulfillment_id'],
+            to_columns: ['id'],
+          },
+          {
+            name: 'fulfillments_self',
+            from: 'fulfillments',
+            to: 'fulfillments',
+            from_columns: ['fulfillment_id'],
+            to_columns: ['fulfillment_id'],
+          },
+        ],
+        metrics: [
+          {name: 'total_amount', entity: 'orders', expression: 'SUM(orders.amount)'},
+          {name: 'account_count', entity: 'Account', expression: 'COUNT(*)'},
+          {
+            name: 'net_revenue',
+            expression: 'SUM(orders.amount) - SUM(fulfillments.ship_cost)',
+          },
+          {
+            name: 'bq_only_cross',
+            expression: {
+              dialects: [{
+                dialect: 'BIGQUERY',
+                expression: 'SUM(orders.amount) - SUM(fulfillments.ship_cost)',
+              }],
+            },
+          },
+          {
+            name: 'two_excluded',
+            expression: 'SUM(fulfillments.ship_cost) + COUNT(LegacyVip.code)',
+          },
+          {
+            name: 'anchored_and_other_excluded',
+            entity: 'Account',
+            expression: 'COUNT(Account.label) + SUM(fulfillments.ship_cost)',
+          },
+        ],
+      }],
+    }).models[0];
+    model.relationships!.find(r => r.name === 'orders_fulfillments_mn')!.association = {
+      dataSource: 'p.bq.orders_fulfillments',
+      keys: [],
+      sourceColumns: ['order_id'],
+      destinationColumns: ['fulfillment_id'],
+    };
+    return model;
+  }
+
+  function spannerPartialProfile(): ProfileSpec {
+    return {
+      name: 'ops',
+      entities: [
+        {
+          name: 'orders',
+          source: SP_TABLE('Orders'),
+          primaryKey: ['OrderId'],
+          uniqueKeys: [['OrderCode']],
+          fields: [
+            {name: 'order_id', expression: 'OrderId'},
+            {name: 'order_code', expression: 'OrderCode'},
+            {name: 'amount', expression: 'Amount'},
+          ],
+        },
+        {
+          name: 'VipAccount',
+          source: SP_TABLE('VipAccounts'),
+          primaryKey: ['Id'],
+          fields: [
+            {name: 'created_at', expression: 'CreatedAt'},
+            {name: 'id', expression: 'Id'},
+            {name: 'region', expression: 'Region'},
+            {name: 'label', expression: 'Label'},
+            {name: 'tier', expression: 'Tier'},
+          ],
+        },
+      ],
+      entitiesExclude: ['fulfillments', 'GrandAccount', 'Account', 'LegacyAccount', 'LegacyVip'],
+      relationships: [
+        {name: 'orders_to_vip', fromColumns: ['OrderId'], toColumns: ['Id']},
+      ],
+    };
+  }
+
+  test('applyBindings clears physical bindings on excluded entities, records excludedEntities, and preserves parent fields', () => {
+    const base = hierarchyModel();
+    const beforeSnapshot = structuredClone(base);
+    const spec: ProfileSpec = {
+      ...spannerPartialProfile(),
+      // Overlap ('orders'), abstract ('Base'), and unknown ('ghost') must not
+      // be cleared or recorded in out.excludedEntities.
+      entitiesExclude: [
+        'fulfillments', 'GrandAccount', 'Account', 'LegacyAccount', 'LegacyVip',
+        'orders', 'Base', 'ghost',
+      ],
+    };
+
+    const {model: applied, errors} = applyBindings(base, spec, {load: SPANNER_LOAD});
+    expect(errors).toEqual([]);
+    expect(base).toEqual(beforeSnapshot);
+    expect(applied.excludedEntities).toEqual([
+      'fulfillments', 'GrandAccount', 'Account', 'LegacyAccount', 'LegacyVip',
+    ]);
+    expect(sourcesDialect(applied)).toBe('SPANNER');
+
+    const fulfillments = applied.entities.find(e => e.name === 'fulfillments')!;
+    expect(fulfillments.dataSource).toBe('');
+    expect(fulfillments.authoredSource).toBeUndefined();
+    expect(fulfillments.sourceDialect).toBeUndefined();
+    expect(fulfillments.keys).toEqual([]);
+    expect(fulfillments.uniqueKeys).toBeUndefined();
+    expect(fulfillments.fields.every(f => !isFieldBound(f))).toBe(true);
+
+    // Incident relationships have join columns and association dataSource cleared.
+    const ordersToFulfillments =
+        applied.relationships.find(r => r.name === 'orders_to_fulfillments')!;
+    expect(ordersToFulfillments.source.columns).toEqual([]);
+    expect(ordersToFulfillments.destination.columns).toEqual([]);
+    const assocRel = applied.relationships.find(r => r.association)!;
+    expect(assocRel.source.columns).toEqual([]);
+    expect(assocRel.destination.columns).toEqual([]);
+    expect(assocRel.association!.dataSource).toBe('');
+
+    // Overlapping 'orders' stays bound to Spanner.
+    const orders = applied.entities.find(e => e.name === 'orders')!;
+    expect(orders.authoredSource).toBe(SP_TABLE('Orders'));
+    expect(orders.keys).toEqual(['OrderId']);
+
+    // Excluded parent 'Account' strips physical column binding 'label' while
+    // keeping logical field-only expression 'display_name' for VipAccount.
+    const account = applied.entities.find(e => e.name === 'Account')!;
+    expect(account.dataSource).toBe('');
+    expect(isFieldBound(account.fields.find(f => f.name === 'label')!)).toBe(false);
+    expect(isFieldBound(account.fields.find(f => f.name === 'display_name')!)).toBe(true);
+    const resolvedVip = resolveInheritance(applied).model.entities
+        .find(e => e.name === 'VipAccount')!;
+    expect(resolvedVip.fields.map(f => f.name)).toContain('display_name');
+
+    // When VipAccount omits inherited physical column 'label' from excluded
+    // parent 'Account', completeness still points to 'Account's column binding,
+    // inheritance does not leak 'Account's default column, and pruning flags
+    // VipAccount.label as unbound (and cascading display_name as dropped).
+    const missingLabel: ProfileSpec = {
+      ...spannerPartialProfile(),
+      entities: spannerPartialProfile().entities.map(pe => pe.name === 'VipAccount' ?
+          {...pe, fields: pe.fields!.filter(f => f.name !== 'label')} : pe),
+      metricsExclude: '*',
+    };
+    const compErrors = validateProfileCompleteness(base, missingLabel, [], SPANNER_LOAD);
+    expect(compErrors).toContain(
+        "profile 'ops': field 'VipAccount.label' reads column 'label' through " +
+        "the expression it inherits from 'Account'; bind it in 'fields' for " +
+        "this profile, or leave it out in 'fields_exclude'");
+    expect(compErrors.some(e => e.includes('has no binding in the model file'))).toBe(false);
+    const {model: missingApplied} = applyBindings(base, missingLabel, {load: SPANNER_LOAD});
+    const missingVip = resolveInheritance(missingApplied).model.entities
+        .find(e => e.name === 'VipAccount')!;
+    expect(isFieldBound(missingVip.fields.find(f => f.name === 'label')!)).toBe(false);
+    const {report: missingReport} = pruneUnavailable(missingApplied, 'ops');
+    expect(missingReport.unboundFields).toContain('VipAccount.label');
+    expect(missingReport.droppedFields).toContainEqual({
+      name: 'VipAccount.display_name',
+      reason: 'reads VipAccount.label, which is unavailable',
+    });
+  });
+
+  test('pruneUnavailable drops excluded entities except kept ancestors, drops incident relationships and metrics, and reports coverage', () => {
+    const base = hierarchyModel();
+    const {model: applied} = applyBindings(base, spannerPartialProfile(), {load: SPANNER_LOAD});
+    const appliedSnapshot = structuredClone(applied);
+
+    const {model: pruned, report} = pruneUnavailable(applied, 'ops');
+
+    expect(applied).toEqual(appliedSnapshot);
+    expect(pruned.excludedEntities).toEqual(['GrandAccount', 'Account']);
+
+    // Base (abstract), GrandAccount & Account (ancestors of bound VipAccount),
+    // orders & VipAccount stay; fulfillments, LegacyAccount, LegacyVip drop.
+    expect(pruned.entities.map(e => e.name)).toEqual([
+      'Base', 'orders', 'GrandAccount', 'Account', 'VipAccount',
+    ]);
+    expect(report.droppedEntities).toEqual([
+      {name: 'fulfillments', reason: 'excluded'},
+      {name: 'GrandAccount', reason: 'excluded'},
+      {name: 'Account', reason: 'excluded'},
+      {name: 'LegacyAccount', reason: 'excluded'},
+      {name: 'LegacyVip', reason: 'excluded'},
+    ]);
+    // Excluded entities' unbound fields do not pollute unboundFields.
+    expect(report.unboundFields).toEqual([]);
+    expect(report.excludedFields).toEqual([]);
+    expect(report.droppedFields).toEqual([]);
+
+    // Label-only ancestors keep their fields for inheritance with empty table/keys.
+    const prunedAccount = pruned.entities.find(e => e.name === 'Account')!;
+    expect(prunedAccount.dataSource).toBe('');
+    expect(prunedAccount.keys).toEqual([]);
+    const resolvedVip = resolveInheritance(pruned).model.entities
+        .find(e => e.name === 'VipAccount')!;
+    expect(resolvedVip.fields.map(f => f.name)).toEqual(
+        expect.arrayContaining(['created_at', 'id', 'region', 'label', 'display_name', 'tier']));
+
+    // Only bound-to-bound relationship survives; FK, M:N, parent-targeting,
+    // two-excluded, and self-relationships on excluded entities are all dropped.
+    expect(pruned.relationships.map(r => r.name)).toEqual(['orders_to_vip']);
+    expect(report.droppedRelationships).toEqual([
+      {name: 'orders_to_fulfillments', reason: "references excluded entity 'fulfillments'"},
+      {name: 'orders_fulfillments_mn', reason: "references excluded entity 'fulfillments'"},
+      {name: 'orders_to_account', reason: "references excluded entity 'Account'"},
+      {name: 'fulfillments_to_legacy', reason: "references excluded entities 'fulfillments', 'LegacyVip'"},
+      {name: 'fulfillments_self', reason: "references excluded entity 'fulfillments'"},
+    ]);
+
+    // Only bound metric survives; anchored, cross-entity, non-matching-dialect,
+    // and multi-excluded metrics are all dropped.
+    expect(pruned.metrics.map(m => m.name)).toEqual(['total_amount']);
+    expect(report.droppedMetrics).toEqual([
+      {name: 'account_count', reason: "belongs to excluded entity 'Account'"},
+      {name: 'net_revenue', reason: "references excluded entity 'fulfillments'"},
+      {name: 'bq_only_cross', reason: "references excluded entity 'fulfillments'"},
+      {name: 'two_excluded', reason: "references excluded entities 'fulfillments', 'LegacyVip'"},
+      {name: 'anchored_and_other_excluded', reason: "references excluded entities 'Account', 'fulfillments'"},
+    ]);
+
+    // Offline (`dialect = null`) still drops cross-entity excluded metrics.
+    const {model: offlinePruned, report: offlineReport} =
+        pruneUnavailable(applied, 'ops', null);
+    expect(offlinePruned.metrics.map(m => m.name)).toEqual(['total_amount']);
+    expect(offlineReport.droppedMetrics).toEqual(report.droppedMetrics);
+    expect(offlineReport.warnings).toEqual([]);
+
+    // Re-pruning an already-pruned model with retained label-only ancestors is idempotent.
+    const {model: repruned} = pruneUnavailable(pruned, 'ops');
+    expect(repruned).toEqual(pruned);
+  });
+
+  test('pruneUnavailable drops 0.3.0 entity-scoped metrics on excluded leaves and label-only parents and suppresses loader warnings', () => {
+    withOssie03('1', () => {
+      const model = fromDocument({
+        version: '0.3.0.dev0/google',
+        name: 'crm',
+        entities: [
+          {
+            name: 'Account',
+            source: BQ_TABLE('accounts'),
+            primary_key: ['id'],
+            fields: [
+              {name: 'id', expression: {sql: 'id'}},
+              {name: 'balance', expression: {sql: 'balance'}},
+            ],
+            metrics: [
+              {name: 'avg_balance', expression: {sql: 'AVG(balance)'}},
+            ],
+          },
+          {
+            name: 'VipAccount',
+            extends: ['Account'],
+            source: BQ_TABLE('vip_accounts'),
+            primary_key: ['id'],
+            fields: [
+              {name: 'tier', expression: {sql: 'tier'}},
+              {name: 'bad_fk', expression: {sql: 'bad_fk'}},
+            ],
+            metrics: [
+              {
+                name: 'vip_balance',
+                expression: {
+                  sql: 'AVG(balance)',
+                  nonportable_dialects: [{dialect: 'SPANNER', expression: 'AVG(balance)'}],
+                },
+              },
+            ],
+          },
+          {
+            name: 'Fulfillment',
+            source: BQ_TABLE('fulfillments'),
+            primary_key: ['id'],
+            fields: [
+              {name: 'id', expression: {sql: 'id'}},
+              {name: 'cost', expression: {sql: 'cost'}},
+              {name: 'acct_code', expression: {sql: 'acct_code'}},
+            ],
+            metrics: [
+              {name: 'avg_cost', expression: {sql: 'AVG(cost)'}},
+              {name: 'explicit_excl', expression: {sql: 'SUM(cost)'}},
+            ],
+          },
+        ],
+        relationships: [
+          {
+            name: 'fulfillment_to_vip',
+            from: 'Fulfillment',
+            to: 'VipAccount',
+            from_columns: ['acct_code'],
+            to_columns: ['bad_fk'],
+          },
+        ],
+      }).models[0];
+
+      const spec: ProfileSpec = {
+        name: 'ops',
+        entities: [{
+          name: 'VipAccount',
+          source: SP_TABLE('VipAccounts'),
+          primaryKey: ['id'],
+          fields: [
+            {name: 'id', expression: 'Id', dialects: [{dialect: 'SPANNER', expression: 'Id'}]},
+            {name: 'balance', expression: 'Balance', dialects: [{dialect: 'SPANNER', expression: 'Balance'}]},
+            {name: 'tier', expression: 'Tier', dialects: [{dialect: 'SPANNER', expression: 'Tier'}]},
+            {name: 'bad_fk', expression: 'BadFk', dialects: [{dialect: 'SPANNER', expression: 'BadFk'}]},
+          ],
+        }],
+        entitiesExclude: ['Account', 'Fulfillment'],
+        relationships: [],
+        metricsExclude: ['Fulfillment.explicit_excl'],
+      };
+
+      const {model: applied} = applyBindings(model, spec, {load: SPANNER_LOAD});
+
+      expect(joinKeyLoadWarnings(applied, 'crm.yaml')).toEqual([]);
+
+      // Test direct calls before applyBindings clears sources/keys, with positive
+      // controls on VipAccount, to ensure loader.ts guards are mutation-sensitive.
+      const direct = structuredClone(model);
+      direct.entities.find(e => e.name === 'VipAccount')!.metrics!.push(
+          {name: 'vip_sql_only', sql: 'COUNT(*)', entity: 'VipAccount'});
+      direct.relationships.push(
+          {
+            name: 'vip_to_fulfillment',
+            source: {entity: 'VipAccount', columns: ['bad_fk']},
+            destination: {entity: 'Fulfillment', columns: ['acct_code']},
+          },
+          {
+            name: 'vip_to_vip_bad',
+            source: {entity: 'VipAccount', columns: ['bad_fk']},
+            destination: {entity: 'VipAccount', columns: ['bad_fk']},
+          });
+      direct.excludedEntities = ['Account', 'Fulfillment'];
+
+      const directWarnings =
+          entityAndMetricWarnings(direct, 'BIGQUERY', false, 'crm.yaml');
+      const transpile = ", or add one with 'kcmd import <file> --input first-party --flavor google --transpile'";
+      expect(directWarnings).toEqual([
+        `field 'VipAccount.tier': no 'BIGQUERY' or 'ANSI_SQL' dialect, so a BIGQUERY table cannot run its 'sql' expression; give it one${transpile}`,
+        `field 'VipAccount.bad_fk': no 'BIGQUERY' or 'ANSI_SQL' dialect, so a BIGQUERY table cannot run its 'sql' expression; give it one${transpile}`,
+        `field 'VipAccount.id': no 'BIGQUERY' or 'ANSI_SQL' dialect, so a BIGQUERY table cannot run its 'sql' expression; give it one${transpile}`,
+        `field 'VipAccount.balance': no 'BIGQUERY' or 'ANSI_SQL' dialect, so a BIGQUERY table cannot run its 'sql' expression; give it one${transpile}`,
+        `metric 'VipAccount.vip_balance': no 'BIGQUERY' or 'ANSI_SQL' dialect, so a BIGQUERY table cannot run its 'SPANNER' expression; give it one${transpile}`,
+        `metric 'VipAccount.vip_sql_only': no 'BIGQUERY' or 'ANSI_SQL' dialect, so a BIGQUERY table cannot run its 'sql' expression; give it one${transpile}`,
+      ]);
+      expect(joinKeyLoadWarnings(direct, 'crm.yaml')).toEqual([
+        "relationship 'vip_to_vip_bad' in model 'crm' (crm.yaml): its to_columns [\"bad_fk\"] cover no primary or unique key of 'VipAccount'; join on every field of one of its keys.",
+      ]);
+
+      const {model: pruned, report} = pruneUnavailable(applied, 'ops');
+
+      expect(pruned.entities.map(e => e.name)).toEqual(['Account', 'VipAccount']);
+      expect(pruned.excludedEntities).toEqual(['Account']);
+      // Label-only Account has its entity-scoped metrics cleared.
+      expect(pruned.entities.find(e => e.name === 'Account')!.metrics).toEqual([]);
+      expect(pruned.entities.find(e => e.name === 'VipAccount')!.metrics?.map(m => m.name))
+          .toEqual(['vip_balance']);
+      expect(report.droppedMetrics).toEqual([
+        {name: 'Account.avg_balance', reason: "belongs to excluded entity 'Account'"},
+        {name: 'Fulfillment.avg_cost', reason: "belongs to excluded entity 'Fulfillment'"},
+        {name: 'Fulfillment.explicit_excl', reason: 'excluded'},
+      ]);
+    });
+  });
+
+  test('pruneUnavailable and expressionProblems enforce 0.3.0 sql, quoted-matching, and field rules with excludedEntities', () => {
+    withOssie03('1', () => {
+      const model: SemanticModel = {
+        version: '0.3.0.dev0/google',
+        name: 'crm',
+        entities: [
+          {
+            name: 'Account',
+            dataSource: BQ_TABLE('accounts'),
+            keys: ['id'],
+            fields: [
+              {name: 'id', sql: 'id', dialects: [{dialect: 'BIGQUERY', expression: 'id'}]},
+              // Inherited un-overridden field with invalid qualified 0.3.0 sql.
+              {name: 'bad_inherited', sql: 'Account.bad_col'},
+              // Overridden on VipAccount, so excluded ancestor error is skipped.
+              {name: 'overridden', sql: 'Account.old_col'},
+            ],
+          },
+          {
+            name: 'VipAccount',
+            extends: ['Account'],
+            dataSource: BQ_TABLE('vip_accounts'),
+            keys: ['id'],
+            fields: [
+              {name: 'overridden', sql: 'new_col', dialects: [{dialect: 'SPANNER', expression: 'new_col'}]},
+              {name: 'ref_excl', dialects: [{dialect: 'SPANNER', expression: 'Fulfillment.cost'}]},
+            ],
+          },
+          {
+            name: 'Fulfillment',
+            dataSource: BQ_TABLE('fulfillments'),
+            keys: ['id'],
+            fields: [
+              {name: 'id', sql: 'Fulfillment.id'},
+              {name: 'cost', sql: 'cost'},
+            ],
+          },
+        ],
+        relationships: [],
+        metrics: [
+          {name: 'ossie_upper', sql: 'SUM(VipAccount.overridden) + SUM("FULFILLMENT".cost)'},
+          {name: 'ossie_three_part', sql: 'SUM(VipAccount.overridden) + SUM(Fulfillment.addr.cost)'},
+          {
+            name: 'ansi_exact',
+            dialects: [{dialect: 'ANSI_SQL', expression: 'SUM(VipAccount.overridden) + SUM(`Fulfillment`.cost)'}],
+          },
+          {
+            name: 'ansi_wrong_case',
+            dialects: [{dialect: 'ANSI_SQL', expression: 'SUM(VipAccount.overridden) + SUM(`FULFILLMENT`.cost)'}],
+          },
+          {
+            name: 'spanner_any_case',
+            dialects: [{dialect: 'SPANNER', expression: 'SUM(VipAccount.overridden) + SUM(`FULFILLMENT`.cost)'}],
+          },
+        ],
+      };
+
+      const spec: ProfileSpec = {
+        name: 'ops',
+        entities: [{
+          name: 'VipAccount',
+          source: SP_TABLE('VipAccounts'),
+          primaryKey: ['id'],
+          fields: [
+            {name: 'id', expression: 'Id', dialects: [{dialect: 'SPANNER', expression: 'Id'}]},
+            {name: 'overridden', expression: 'NewCol', dialects: [{dialect: 'SPANNER', expression: 'NewCol'}]},
+            {name: 'ref_excl', dialects: [{dialect: 'SPANNER', expression: 'Fulfillment.cost'}]},
+          ],
+        }],
+        entitiesExclude: ['Account', 'Fulfillment'],
+        relationships: [],
+      };
+
+      const {model: applied} = applyBindings(model, spec, {load: SPANNER_LOAD});
+
+      // Physical 0.3.0 field bindings on excluded parent 'Account' are stripped,
+      // so Account.bad_inherited does not leak onto VipAccount.
+      const probs = expressionProblems(applied, 'crm.yaml').map(p => p.problem);
+      expect(probs).toEqual([
+        "field 'VipAccount.ref_excl' in model 'crm' (crm.yaml) references entity 'Fulfillment' in its 'SPANNER' expression; a field expression may only read columns of its own entity's table.",
+        "metric 'ossie_three_part' in model 'crm' (crm.yaml): 'Fulfillment.addr.cost' in its 'sql' has more than two parts; a metric's 'sql' references fields as 'entity.field'.",
+        "metric 'ansi_wrong_case' in model 'crm' (crm.yaml): '`FULFILLMENT`.cost' uses qualifier 'FULFILLMENT', which differs in case from entity 'Fulfillment'.",
+      ]);
+
+      const {model: pruned, report} = pruneUnavailable(applied, 'ops');
+      expect(report.unboundFields).toContain('VipAccount.bad_inherited');
+      expect(report.droppedMetrics).toEqual([
+        {name: 'ossie_upper', reason: "references excluded entity 'Fulfillment'"},
+        {name: 'ansi_exact', reason: "references excluded entity 'Fulfillment'"},
+        {name: 'spanner_any_case', reason: "references excluded entity 'Fulfillment'"},
+      ]);
+      expect(pruned.metrics.map(m => m.name)).toEqual(['ossie_three_part', 'ansi_wrong_case']);
+    });
+  });
+
+  test('pruneUnavailable uses dataset/datasets wording for vanilla models and scrubs still-bound ancestors on direct calls', () => {
+    const model = fromDocument({
+      version: '0.2.0.dev0',
+      semantic_model: [{
+        name: 'sales',
+        datasets: [
+          {
+            name: 'orders',
+            source: SP_TABLE('Orders'),
+            primary_key: ['order_id'],
+            fields: [
+              {name: 'order_id', expression: {dialects: [{dialect: 'ANSI_SQL', expression: 'OrderId'}]}},
+              {name: 'amount', expression: {dialects: [{dialect: 'ANSI_SQL', expression: 'Amount'}]}},
+            ],
+          },
+          {
+            name: 'fulfillments',
+            source: BQ_TABLE('fulfillments'),
+            primary_key: ['fulfillment_id'],
+            fields: [
+              {name: 'fulfillment_id', expression: {dialects: [{dialect: 'ANSI_SQL', expression: 'fulfillment_id'}]}},
+              {name: 'cost', expression: {dialects: [{dialect: 'ANSI_SQL', expression: 'cost'}]}},
+            ],
+          },
+          {
+            name: 'shipments',
+            source: BQ_TABLE('shipments'),
+            primary_key: ['shipment_id'],
+            fields: [
+              {name: 'shipment_id', expression: {dialects: [{dialect: 'ANSI_SQL', expression: 'shipment_id'}]}},
+              {name: 'fee', expression: {dialects: [{dialect: 'ANSI_SQL', expression: 'fee'}]}},
+            ],
+          },
+        ],
+        relationships: [
+          {
+            name: 'orders_to_fulfillments',
+            from: 'orders',
+            to: 'fulfillments',
+            from_columns: ['order_id'],
+            to_columns: ['fulfillment_id'],
+          },
+          {
+            name: 'fulfillments_to_shipments',
+            from: 'fulfillments',
+            to: 'shipments',
+            from_columns: ['fulfillment_id'],
+            to_columns: ['shipment_id'],
+          },
+        ],
+        metrics: [
+          {
+            name: 'net',
+            expression: {dialects: [{dialect: 'ANSI_SQL', expression: 'SUM(orders.amount) - SUM(fulfillments.cost)'}]},
+          },
+          {
+            name: 'total_shipping',
+            expression: {dialects: [{dialect: 'ANSI_SQL', expression: 'SUM(fulfillments.cost) + SUM(shipments.fee)'}]},
+          },
+        ],
+      }],
+    }).models[0];
+    // Manually mark excludedEntities without running applyBindings first
+    // (fulfillments/shipments still carry BigQuery sources while orders is Spanner).
+    model.excludedEntities = ['fulfillments', 'shipments'];
+
+    const {model: pruned, report} = pruneUnavailable(model, 'ops');
+
+    expect(pruned.entities.map(e => e.name)).toEqual(['orders']);
+    expect(pruned.excludedEntities).toBeUndefined();
+    expect(report.droppedRelationships).toEqual([
+      {name: 'orders_to_fulfillments', reason: "references excluded dataset 'fulfillments'"},
+      {name: 'fulfillments_to_shipments', reason: "references excluded datasets 'fulfillments', 'shipments'"},
+    ]);
+    expect(report.droppedMetrics).toEqual([
+      {name: 'net', reason: "references excluded dataset 'fulfillments'"},
+      {name: 'total_shipping', reason: "references excluded datasets 'fulfillments', 'shipments'"},
+    ]);
+
+    // Direct call with a still-bound excluded ancestor plus abstract/unknown names.
+    const directHierarchy = hierarchyModel();
+    const acct = directHierarchy.entities.find(e => e.name === 'Account')!;
+    acct.sourceDialect = 'BIGQUERY';
+    acct.uniqueKeys = [['label']];
+    acct.excludedFields = ['label'];
+    directHierarchy.excludedEntities = ['Account', 'Base', 'ghost'];
+
+    const {model: directPruned, report: directReport} =
+        pruneUnavailable(directHierarchy, 'ops');
+
+    expect(directReport.droppedEntities).toEqual([{name: 'Account', reason: 'excluded'}]);
+    expect(directPruned.excludedEntities).toEqual(['Account']);
+    expect(directPruned.entities.map(e => e.name)).toContain('Base');
+    const keptAcct = directPruned.entities.find(e => e.name === 'Account')!;
+    expect(keptAcct.dataSource).toBe('');
+    expect(keptAcct.authoredSource).toBeUndefined();
+    expect(keptAcct.sourceDialect).toBeUndefined();
+    expect(keptAcct.keys).toEqual([]);
+    expect(keptAcct.uniqueKeys).toBeUndefined();
+    expect(keptAcct.excludedFields).toBeUndefined();
+  });
+
+  test('entityAndMetricWarnings skips excluded entities, their fields, anchored metrics, and cross-entity metrics', () => {
+    const model = fromDocument({
+      version: '0.2.0.dev0/google',
+      semantic_model: [{
+        name: 'sales',
+        entities: [
+          {
+            name: 'Order',
+            source: BQ_TABLE('orders'),
+            primary_key: ['order_id'],
+            fields: [
+              {name: 'order_id', expression: 'order_id'},
+              {name: 'amount', expression: 'amount'},
+            ],
+          },
+          {
+            name: 'Fulfillment',
+            source: BQ_TABLE('fulfillments'),
+            primary_key: ['fulfillment_id'],
+            fields: [
+              {name: 'fulfillment_id', expression: 'fulfillment_id'},
+              {name: 'cost', expression: {dialects: [{dialect: 'SNOWFLAKE', expression: 'cost'}]}},
+            ],
+          },
+        ],
+        metrics: [
+          {
+            name: 'net_revenue',
+            expression: {
+              dialects: [{dialect: 'BIGQUERY', expression: 'SUM(Order.amount) - SUM(Fulfillment.cost)'}],
+            },
+          },
+          {
+            name: 'order_total',
+            expression: {
+              dialects: [{dialect: 'BIGQUERY', expression: 'SUM(Order.amount)'}],
+            },
+          },
+          {
+            name: 'fulfillment_anchored_order_total',
+            entity: 'Fulfillment',
+            expression: {
+              dialects: [{dialect: 'BIGQUERY', expression: 'SUM(Order.amount)'}],
+            },
+          },
+        ],
+      }],
+    }).models[0];
+    const spec: ProfileSpec = {
+      name: 'ops',
+      entities: [{
+        name: 'Order',
+        source: SP_TABLE('Orders'),
+        primaryKey: ['OrderId'],
+        fields: [
+          {name: 'order_id', expression: 'OrderId', dialects: [{dialect: 'SPANNER', expression: 'OrderId'}]},
+          {name: 'amount', expression: 'Amount', dialects: [{dialect: 'SPANNER', expression: 'Amount'}]},
+        ],
+      }],
+      entitiesExclude: ['Fulfillment'],
+      relationships: [],
+    };
+    const {model: applied} = applyBindings(model, spec, {load: SPANNER_LOAD});
+    applied.metrics.push({
+      name: 'inferred_fulfillment_only',
+      entity: 'Fulfillment',
+      dialects: [{dialect: 'BIGQUERY', expression: 'COUNT(*)'}],
+    });
+
+    const warnings = entityAndMetricWarnings(applied, 'SPANNER', false, 'sales.yaml');
+
+    expect(warnings).toEqual([
+      "metric 'order_total': no 'SPANNER' or 'ANSI_SQL' dialect, so a SPANNER table cannot run its 'BIGQUERY' expression; give it one",
+    ]);
+
+    // Direct call before applyBindings clears Fulfillment's BigQuery source:
+    // Fulfillment's SNOWFLAKE-only field must not warn and its BigQuery source
+    // must not affect Order's implied dialect or unreferenced metric checks.
+    const direct = structuredClone(model);
+    const order = direct.entities.find(e => e.name === 'Order')!;
+    order.dataSource = `//${SP_TABLE('Orders')}`;
+    order.authoredSource = SP_TABLE('Orders');
+    order.sourceDialect = 'SPANNER';
+    order.fields = [
+      {name: 'order_id', expression: 'OrderId', dialects: [{dialect: 'SPANNER', expression: 'OrderId'}]},
+      {name: 'amount', expression: 'Amount', dialects: [{dialect: 'SPANNER', expression: 'Amount'}]},
+    ];
+    direct.excludedEntities = ['Fulfillment'];
+
+    expect(entityAndMetricWarnings(direct, 'SPANNER', false, 'sales.yaml')).toEqual([
+      "metric 'order_total': no 'SPANNER' or 'ANSI_SQL' dialect, so a SPANNER table cannot run its 'BIGQUERY' expression; give it one",
+    ]);
+
+    // Cross-entity ANSI_SQL metric in double-quoted base-dialect syntax also
+    // gets suppressed under a Spanner profile (even alongside another dialect
+    // entry that references Order).
+    const quotedCross = structuredClone(applied);
+    quotedCross.metrics = [
+      {
+        name: 'pg_net_revenue',
+        dialects: [{
+          dialect: 'ANSI_SQL',
+          expression: 'SUM("Order"."amount") - SUM("Fulfillment"."cost")',
+        }],
+      },
+      {
+        name: 'mixed_vendor_and_ansi',
+        dialects: [
+          {dialect: 'SNOWFLAKE', expression: 'SUM(Order.amount)'},
+          {dialect: 'ANSI_SQL', expression: 'SUM("Order"."amount") - SUM("Fulfillment"."cost")'},
+        ],
+      },
+    ];
+    expect(entityAndMetricWarnings(quotedCross, 'SPANNER', false, 'sales.yaml'))
+        .toEqual([]);
+  });
+
+  test('modelUniqueKeyWarnings skips unique keys on excluded entities', () => {
+    withOssie03('1', () => {
+      const m03 = fromDocument({
+        version: '0.3.0.dev0/google',
+        name: 'crm',
+        entities: [
+          {
+            name: 'Order',
+            source: BQ_TABLE('orders'),
+            primary_key: ['id'],
+            unique_keys: [['code'], ['code']],
+            fields: [
+              {name: 'id', expression: {sql: 'id'}},
+              {name: 'code', expression: {sql: 'code'}},
+            ],
+          },
+          {
+            name: 'Fulfillment',
+            source: BQ_TABLE('fulfillments'),
+            primary_key: ['id'],
+            unique_keys: [['ref'], ['ref']],
+            fields: [
+              {name: 'id', expression: {sql: 'id'}},
+              {name: 'ref', expression: {sql: 'ref'}},
+            ],
+          },
+        ],
+      }).models[0];
+      m03.excludedEntities = ['Fulfillment'];
+
+      const ukWarnings = loader.modelUniqueKeyWarnings(m03);
+
+      expect(ukWarnings).toEqual([
+        "entity 'Order': unique_keys entry 2 (code) restates unique_keys entry 1.",
+      ]);
+    });
+  });
+
+  test('pruneUnavailable drops own excluded fields on a kept parent whose only child is excluded', () => {
+    const parentKept = fromDocument({
+      version: '0.2.0.dev0/google',
+      semantic_model: [{
+        name: 'crm',
+        entities: [
+          {
+            name: 'Account',
+            source: BQ_TABLE('accounts'),
+            primary_key: ['id'],
+            fields: [
+              {name: 'id', expression: 'id'},
+              {name: 'secret', expression: 'secret'},
+            ],
+          },
+          {
+            name: 'VipAccount',
+            extends: ['Account'],
+            source: BQ_TABLE('vip_accounts'),
+            primary_key: ['id'],
+            fields: [{name: 'tier', expression: 'tier'}],
+          },
+        ],
+      }],
+    }).models[0];
+    const spec: ProfileSpec = {
+      name: 'ops',
+      entities: [{
+        name: 'Account',
+        source: SP_TABLE('Accounts'),
+        primaryKey: ['Id'],
+        fields: [{name: 'id', expression: 'Id', dialects: [{dialect: 'SPANNER', expression: 'Id'}]}],
+        fieldsExclude: ['secret'],
+      }],
+      entitiesExclude: ['VipAccount'],
+      relationships: [],
+    };
+
+    const {model: applied} = applyBindings(parentKept, spec, {load: SPANNER_LOAD});
+    // applyBindings strips Account.secret's binding when VipAccount is excluded,
+    // so neither loader warnings nor expressionProblems treat secret as active.
+    expect(entityAndMetricWarnings(applied, 'SPANNER', false, 'crm.yaml'))
+        .toEqual([]);
+    expect(expressionProblems(applied, 'crm.yaml', false, [], SPANNER_LOAD))
+        .toEqual([]);
+
+    const {model: pruned} = pruneUnavailable(applied, 'ops');
+
+    expect(pruned.entities.map(e => e.name)).toEqual(['Account']);
+    expect(pruned.excludedEntities).toBeUndefined();
+    expect(pruned.entities[0].fields.map(f => f.name)).toEqual(['id']);
+  });
+
+  test('pruneUnavailable keeps excluded concrete parents of abstract subtypes as label-only', () => {
+    const abstractChild = fromDocument({
+      version: '0.2.0.dev0/google',
+      semantic_model: [{
+        name: 'crm',
+        entities: [
+          {
+            name: 'Account',
+            source: BQ_TABLE('accounts'),
+            primary_key: ['id'],
+            fields: [{name: 'id', expression: 'id'}],
+          },
+          {
+            name: 'AbstractVip',
+            abstract: true,
+            extends: ['Account'],
+            fields: [{name: 'vip_tag'}],
+          },
+          {
+            name: 'GoldVip',
+            extends: ['AbstractVip'],
+            source: BQ_TABLE('gold_vips'),
+            primary_key: ['id'],
+            fields: [{name: 'gold_tier', expression: 'gold_tier'}],
+          },
+          {
+            name: 'Order',
+            source: BQ_TABLE('orders'),
+            primary_key: ['id'],
+            fields: [{name: 'id', expression: 'id'}],
+          },
+        ],
+      }],
+    }).models[0];
+    const specAbs: ProfileSpec = {
+      name: 'ops',
+      entities: [{
+        name: 'Order',
+        source: SP_TABLE('Orders'),
+        primaryKey: ['Id'],
+        fields: [{name: 'id', expression: 'Id', dialects: [{dialect: 'SPANNER', expression: 'Id'}]}],
+      }],
+      entitiesExclude: ['Account', 'GoldVip'],
+      relationships: [],
+    };
+
+    const {model: appliedAbs} = applyBindings(abstractChild, specAbs, {load: SPANNER_LOAD});
+    const {model: prunedAbs} = pruneUnavailable(appliedAbs, 'ops');
+
+    expect(prunedAbs.entities.map(e => e.name)).toEqual(['Account', 'AbstractVip', 'Order']);
+    expect(prunedAbs.excludedEntities).toEqual(['Account']);
+    expect(prunedAbs.entities.find(e => e.name === 'Account')!.dataSource).toBe('');
+    expect(() => resolveInheritance(prunedAbs)).not.toThrow();
+  });
+
+  test('pruneUnavailable marks excluded and inherited-unbound/derived fields unavailable on kept subtypes of an excluded parent', () => {
+    const model = fromDocument({
+      version: '0.2.0.dev0/google',
+      semantic_model: [{
+        name: 'crm',
+        entities: [
+          {
+            name: 'Account',
+            source: BQ_TABLE('accounts'),
+            primary_key: ['id'],
+            fields: [
+              {name: 'id', expression: 'id'},
+              {name: 'display_name', expression: 'display_name'},
+              {name: 'raw_secret'},
+              {name: 'derived_secret', expression: 'UPPER(Account.raw_secret)'},
+            ],
+          },
+          {
+            name: 'VipAccount',
+            extends: ['Account'],
+            source: BQ_TABLE('vip_accounts'),
+            primary_key: ['id'],
+            fields: [{name: 'tier', expression: 'tier'}],
+          },
+          {
+            name: 'Fulfillment',
+            source: BQ_TABLE('fulfillments'),
+            primary_key: ['id'],
+            fields: [{name: 'id', expression: 'id'}, {name: 'cost', expression: 'cost'}],
+          },
+        ],
+        metrics: [
+          {
+            name: 'vip_names',
+            entity: 'VipAccount',
+            expression: 'COUNT(display_name)',
+          },
+          {
+            name: 'quoted_fulfillment_cost',
+            expression: {
+              dialects: [{
+                dialect: 'ANSI_SQL',
+                expression: 'SUM(VipAccount.id) + SUM(`Fulfillment`.cost)',
+              }],
+            },
+          },
+        ],
+      }],
+    }).models[0];
+    const spec: ProfileSpec = {
+      name: 'ops',
+      entities: [{
+        name: 'VipAccount',
+        source: SP_TABLE('VipAccounts'),
+        primaryKey: ['Id'],
+        fields: [
+          {name: 'id', expression: 'Id', dialects: [{dialect: 'SPANNER', expression: 'Id'}]},
+          {name: 'tier', expression: 'Tier', dialects: [{dialect: 'SPANNER', expression: 'Tier'}]},
+        ],
+        fieldsExclude: ['display_name'],
+      }],
+      entitiesExclude: ['Account', 'Fulfillment'],
+      relationships: [],
+    };
+
+    // Omit SPANNER_LOAD so VipAccount's Spanner table dialect is unread (null).
+    const {model: applied} = applyBindings(model, spec);
+    const {model: pruned, report} = pruneUnavailable(applied, 'ops', null);
+
+    expect(report.excludedFields).toEqual(['VipAccount.display_name']);
+    expect(report.unboundFields).toEqual(['VipAccount.raw_secret', 'VipAccount.display_name']);
+    expect(pruned.entities.find(e => e.name === 'Account')!.fields.map(f => f.name))
+        .toEqual(['id', 'display_name', 'raw_secret', 'derived_secret']);
+    expect(pruned.entities.find(e => e.name === 'VipAccount')!.excludedFields)
+        .toEqual(['display_name', 'raw_secret']);
+    expect(resolveInheritance(pruned).model.entities
+               .find(e => e.name === 'VipAccount')!.fields.map(f => f.name))
+        .toEqual(['tier', 'id', 'derived_secret']);
+    // Under dialect=null with unread Spanner table, candidate dialects still parse
+    // backtick-quoted `Fulfillment`.cost and drop the metric.
+    expect(report.droppedMetrics).toEqual([
+      {name: 'quoted_fulfillment_cost', reason: "references excluded entity 'Fulfillment'"},
+    ]);
+
+    // With dialect='SPANNER', derived_secret (reads raw_secret) and vip_names drop too.
+    const {model: spPruned, report: spReport} = pruneUnavailable(applied, 'ops', 'SPANNER');
+    expect(spReport.droppedFields).toEqual([
+      {name: 'VipAccount.derived_secret', reason: 'reads VipAccount.raw_secret, which is unavailable'},
+    ]);
+    expect(resolveInheritance(spPruned).model.entities
+               .find(e => e.name === 'VipAccount')!.fields.map(f => f.name))
+        .toEqual(['tier', 'id']);
+    expect(spReport.droppedMetrics).toEqual([
+      {name: 'vip_names', reason: 'field VipAccount.display_name is unbound', field: 'VipAccount.display_name'},
+      {name: 'quoted_fulfillment_cost', reason: "references excluded entity 'Fulfillment'"},
+    ]);
+  });
+
+  test('pruneUnavailable and validateProfileCompleteness scan non-active dialects, double-quoted ANSI_SQL, and warn on unreadable fallback SQL', () => {
+    const model = fromDocument({
+      version: '0.2.0.dev0/google',
+      semantic_model: [{
+        name: 'sales',
+        entities: [
+          {
+            name: 'Order',
+            source: BQ_TABLE('orders'),
+            primary_key: ['order_id'],
+            fields: [
+              {name: 'order_id', expression: 'order_id'},
+              {name: 'amount', expression: 'amount'},
+            ],
+          },
+          {
+            name: 'Fulfillment',
+            source: BQ_TABLE('fulfillments'),
+            primary_key: ['fulfillment_id'],
+            fields: [
+              {name: 'fulfillment_id', expression: 'fulfillment_id'},
+              {name: 'cost', expression: 'cost'},
+            ],
+          },
+        ],
+        metrics: [
+          {
+            name: 'multi_dialect_cross',
+            expression: {
+              dialects: [
+                {dialect: 'SPANNER', expression: 'SUM(Order.amount)'},
+                {dialect: 'BIGQUERY', expression: 'SUM(Order.amount) - SUM(Fulfillment.cost)'},
+              ],
+            },
+          },
+          {
+            name: 'double_quoted_ansi',
+            expression: {
+              dialects: [{
+                dialect: 'ANSI_SQL',
+                expression: 'SUM("Order"."amount") - SUM("Fulfillment"."cost")',
+              }],
+            },
+          },
+          {
+            name: 'unread_anchored',
+            entity: 'Fulfillment',
+            expression: {
+              dialects: [{dialect: 'SPANNER', expression: 'SUM(cost +'}],
+            },
+          },
+        ],
+      }],
+    }).models[0];
+    model.metrics.push(
+        {
+          name: 'comment_and_bad_fallback',
+          dialects: [
+            {dialect: 'BIGQUERY', expression: '-- comment only'},
+            {dialect: 'SNOWFLAKE', expression: 'SUM(Order.amount +'},
+          ],
+        },
+        {
+          name: 'bad_fallback_excluded',
+          dialects: [
+            {dialect: 'SNOWFLAKE', expression: 'SUM(Fulfillment.cost +'},
+          ],
+        });
+    const spec: ProfileSpec = {
+      name: 'ops',
+      entities: [{
+        name: 'Order',
+        source: SP_TABLE('Orders'),
+        primaryKey: ['OrderId'],
+        fields: [
+          {name: 'order_id', expression: 'OrderId', dialects: [{dialect: 'SPANNER', expression: 'OrderId'}]},
+          {name: 'amount', expression: 'Amount', dialects: [{dialect: 'SPANNER', expression: 'Amount'}]},
+        ],
+      }],
+      entitiesExclude: ['Fulfillment'],
+      relationships: [],
+    };
+
+    const compWarnings: string[] = [];
+    const compErrors = validateProfileCompleteness(
+        model, spec, compWarnings, {sourceDialects: SPANNER_LOAD.sourceDialects});
+    expect(compErrors).toContain(
+        "profile 'ops': metric 'multi_dialect_cross' references excluded entity 'Fulfillment'; add 'multi_dialect_cross' to 'metrics_exclude'");
+    expect(compErrors).toContain(
+        "profile 'ops': metric 'double_quoted_ansi' references excluded entity 'Fulfillment'; add 'double_quoted_ansi' to 'metrics_exclude'");
+    expect(compErrors).toContain(
+        "profile 'ops': metric 'unread_anchored' belongs to excluded entity 'Fulfillment'; add 'unread_anchored' to 'metrics_exclude'");
+
+    const {model: applied} = applyBindings(model, spec, {load: SPANNER_LOAD});
+    const {model: spPruned, report: spReport} = pruneUnavailable(applied, 'ops', 'SPANNER');
+
+    expect(spPruned.metrics.map(m => m.name)).toEqual(['comment_and_bad_fallback']);
+    expect(spReport.droppedMetrics).toEqual([
+      {name: 'multi_dialect_cross', reason: "references excluded entity 'Fulfillment'"},
+      {name: 'double_quoted_ansi', reason: "references excluded entity 'Fulfillment'"},
+      {name: 'unread_anchored', reason: "belongs to excluded entity 'Fulfillment'"},
+      {name: 'bad_fallback_excluded', reason: "references excluded entity 'Fulfillment'"},
+    ]);
+    expect(spReport.warnings).toEqual([
+      "metric 'comment_and_bad_fallback': kcmd could not read its SQL, so the fields it reads were not checked",
+    ]);
+
+    // Offline (dialect = null): double-quoted ANSI_SQL still drops even when
+    // candidate dialects fail to parse it, and bad fallback SQL still warns.
+    const {model: nullPruned, report: nullReport} = pruneUnavailable(applied, 'ops', null);
+    expect(nullPruned.metrics.map(m => m.name)).toEqual(['comment_and_bad_fallback']);
+    expect(nullReport.droppedMetrics).toEqual(spReport.droppedMetrics);
+    expect(nullReport.warnings).toEqual(spReport.warnings);
+  });
+
+  test('applyBindings preserves base-model inferred excluded metric owner across dialect switches', () => {
+    // AlloyDB (Postgres) base -> BigQuery profile excluding fulfillments.
+    const pgBase = fromDocument({
+      version: '0.2.0.dev0/google',
+      semantic_model: [{
+        name: 'sales',
+        entities: [
+          {
+            name: 'Order',
+            source: ALLOY_TABLE('orders'),
+            primary_key: ['order_id'],
+            fields: [{name: 'order_id', expression: 'order_id'}, {name: 'amount', expression: 'amount'}],
+          },
+          {
+            name: 'Fulfillment',
+            source: ALLOY_TABLE('fulfillments'),
+            primary_key: ['id'],
+            fields: [{name: 'id', expression: 'id'}, {name: 'cost', expression: 'cost'}],
+          },
+        ],
+        metrics: [{
+          name: 'pg_cost',
+          expression: {dialects: [{dialect: 'ANSI_SQL', expression: 'SUM("Fulfillment"."cost")'}]},
+        }],
+      }],
+    }, ALLOY_LOAD).models[0];
+    expect(pgBase.metrics[0].entity).toBe('Fulfillment');
+
+    const bqSpec: ProfileSpec = {
+      name: 'analytics',
+      entities: [{
+        name: 'Order',
+        source: BQ_TABLE('orders'),
+        primaryKey: ['order_id'],
+        fields: [
+          {name: 'order_id', expression: 'order_id', dialects: [{dialect: 'BIGQUERY', expression: 'order_id'}]},
+          {name: 'amount', expression: 'amount', dialects: [{dialect: 'BIGQUERY', expression: 'amount'}]},
+        ],
+      }],
+      entitiesExclude: ['Fulfillment'],
+      relationships: [],
+    };
+    const {model: bqApplied} = applyBindings(pgBase, bqSpec);
+    expect(bqApplied.metrics[0].entity).toBe('Fulfillment');
+    expect(entityAndMetricWarnings(bqApplied, 'BIGQUERY', false, 'sales.yaml')).toEqual([]);
+    const {model: bqPruned, report: bqReport} = pruneUnavailable(bqApplied, 'analytics');
+    expect(bqPruned.metrics).toEqual([]);
+    expect(bqReport.droppedMetrics).toEqual([
+      {name: 'pg_cost', reason: "belongs to excluded entity 'Fulfillment'"},
+    ]);
+
+    // BigQuery base -> AlloyDB (Postgres) profile excluding fulfillments.
+    const bqBase = fromDocument({
+      version: '0.2.0.dev0/google',
+      semantic_model: [{
+        name: 'sales',
+        entities: [
+          {
+            name: 'Order',
+            source: BQ_TABLE('orders'),
+            primary_key: ['order_id'],
+            fields: [{name: 'order_id', expression: 'order_id'}],
+          },
+          {
+            name: 'Fulfillment',
+            source: BQ_TABLE('fulfillments'),
+            primary_key: ['id'],
+            fields: [{name: 'id', expression: 'id'}, {name: 'flags', expression: 'flags'}],
+          },
+        ],
+        metrics: [{
+          name: 'bq_bitmask',
+          expression: {dialects: [{dialect: 'ANSI_SQL', expression: 'SUM(Fulfillment.flags & 0x1)'}]},
+        }],
+      }],
+    }).models[0];
+    expect(bqBase.metrics[0].entity).toBe('Fulfillment');
+
+    const pgSpec: ProfileSpec = {
+      name: 'ops',
+      entities: [{
+        name: 'Order',
+        source: ALLOY_TABLE('orders'),
+        primaryKey: ['order_id'],
+        fields: [{name: 'order_id', expression: 'order_id', dialects: [{dialect: 'POSTGRES', expression: 'order_id'}]}],
+      }],
+      entitiesExclude: ['Fulfillment'],
+      relationships: [],
+    };
+    const {model: pgApplied} = applyBindings(bqBase, pgSpec, {load: ALLOY_LOAD});
+    expect(pgApplied.metrics[0].entity).toBe('Fulfillment');
+    const exprWarnings: string[] = [];
+    expect(expressionProblems(pgApplied, 'sales.yaml', false, exprWarnings, ALLOY_LOAD))
+        .toEqual([]);
+    expect(exprWarnings).toEqual([]);
+    const {model: pgPruned, report: pgReport} = pruneUnavailable(pgApplied, 'ops');
+    expect(pgPruned.metrics).toEqual([]);
+    expect(pgReport.droppedMetrics).toEqual([
+      {name: 'bq_bitmask', reason: "belongs to excluded entity 'Fulfillment'"},
+    ]);
+
+    // Cross-entity BigQuery ANSI_SQL metric (0x1 hex literal) + reserved-keyword
+    // excluded entity ('Date') are caught by both completeness and pruning.
+    const reservedAndCross = fromDocument({
+      version: '0.2.0.dev0/google',
+      semantic_model: [{
+        name: 'sales',
+        entities: [
+          {
+            name: 'Order',
+            source: BQ_TABLE('orders'),
+            primary_key: ['order_id'],
+            fields: [
+              {name: 'order_id', expression: 'order_id'},
+              {name: 'amount', expression: 'amount'},
+            ],
+          },
+          {
+            name: 'Fulfillment',
+            source: BQ_TABLE('fulfillments'),
+            primary_key: ['id'],
+            fields: [
+              {name: 'id', expression: 'id'},
+              {name: 'flags', expression: 'flags'},
+            ],
+          },
+          {
+            name: 'Date',
+            source: BQ_TABLE('dates'),
+            primary_key: ['id'],
+            fields: [
+              {name: 'id', expression: 'id'},
+              {name: 'factor', expression: 'factor'},
+            ],
+          },
+        ],
+        metrics: [
+          {
+            name: 'bq_cross_hex',
+            expression: {
+              dialects: [{
+                dialect: 'ANSI_SQL',
+                expression: 'SUM(Order.amount) + SUM(Fulfillment.flags & 0x1)',
+              }],
+            },
+          },
+          {
+            name: 'date_weighted',
+            expression: {
+              dialects: [{
+                dialect: 'BIGQUERY',
+                expression: 'SUM(Order.amount * Date.factor)',
+              }],
+            },
+          },
+        ],
+      }],
+    }).models[0];
+    const pgSpec2: ProfileSpec = {
+      name: 'ops',
+      entities: [{
+        name: 'Order',
+        source: ALLOY_TABLE('orders'),
+        primaryKey: ['order_id'],
+        fields: [
+          {name: 'order_id', expression: 'order_id', dialects: [{dialect: 'POSTGRES', expression: 'order_id'}]},
+          {name: 'amount', expression: 'amount', dialects: [{dialect: 'POSTGRES', expression: 'amount'}]},
+        ],
+      }],
+      entitiesExclude: ['Fulfillment', 'Date'],
+      relationships: [],
+    };
+    const crossCompErrors = validateProfileCompleteness(
+        reservedAndCross, pgSpec2, [], {sourceDialects: ALLOY_LOAD.sourceDialects});
+    expect(crossCompErrors).toContain(
+        "profile 'ops': metric 'bq_cross_hex' references excluded entity 'Fulfillment'; add 'bq_cross_hex' to 'metrics_exclude'");
+    expect(crossCompErrors).toContain(
+        "profile 'ops': metric 'date_weighted' references excluded entity 'Date'; add 'date_weighted' to 'metrics_exclude'");
+    const {model: crossApplied} = applyBindings(reservedAndCross, pgSpec2, {load: ALLOY_LOAD});
+    const {model: crossPruned, report: crossReport} = pruneUnavailable(crossApplied, 'ops');
+    expect(crossPruned.metrics).toEqual([]);
+    expect(crossReport.droppedMetrics).toEqual([
+      {name: 'bq_cross_hex', reason: "references excluded entity 'Fulfillment'"},
+      {name: 'date_weighted', reason: "references excluded entity 'Date'"},
+    ]);
+  });
+
+  test('expressionProblems skips overridden excluded-ancestor cycles but still validates un-overridden inherited fields', () => {
+    const model = fromDocument({
+      version: '0.2.0.dev0/google',
+      semantic_model: [{
+        name: 'crm',
+        entities: [
+          {
+            name: 'Account',
+            source: BQ_TABLE('accounts'),
+            primary_key: ['id'],
+            fields: [
+              {name: 'id', expression: 'id'},
+              {name: 'a', expression: {dialects: [{dialect: 'SPANNER', expression: 'Account.b'}]}},
+              {name: 'b', expression: {dialects: [{dialect: 'SPANNER', expression: 'Account.a'}]}},
+            ],
+          },
+          {
+            name: 'VipAccount',
+            extends: ['Account'],
+            source: BQ_TABLE('vip_accounts'),
+            primary_key: ['id'],
+            fields: [
+              {name: 'tier', expression: 'tier'},
+            ],
+          },
+        ],
+      }],
+    }).models[0];
+    const spec: ProfileSpec = {
+      name: 'ops',
+      entities: [{
+        name: 'VipAccount',
+        source: SP_TABLE('VipAccounts'),
+        primaryKey: ['Id'],
+        fields: [
+          {name: 'id', expression: 'Id', dialects: [{dialect: 'SPANNER', expression: 'Id'}]},
+          {name: 'a', expression: 'ColA', dialects: [{dialect: 'SPANNER', expression: 'ColA'}]},
+          {name: 'b', expression: 'ColB', dialects: [{dialect: 'SPANNER', expression: 'ColB'}]},
+          {name: 'tier', expression: 'Tier', dialects: [{dialect: 'SPANNER', expression: 'Tier'}]},
+        ],
+      }],
+      entitiesExclude: ['Account'],
+      relationships: [],
+    };
+
+    const {model: applied} = applyBindings(model, spec, {load: SPANNER_LOAD});
+    const {model: pruned} = pruneUnavailable(applied, 'ops');
+    const exprWarnings: string[] = [];
+    const problems = expressionProblems(
+        pruned, 'crm.yaml', true, exprWarnings, SPANNER_LOAD);
+
+    expect(pruned.excludedEntities).toEqual(['Account']);
+    expect(problems).toEqual([]);
+    expect(exprWarnings).toEqual([]);
+
+    // An un-overridden field on a retained excluded ancestor that VipAccount
+    // inherits is still checked (e.g., subquery rejection in the active dialect).
+    const withSubquery = structuredClone(pruned);
+    withSubquery.entities.find(e => e.name === 'Account')!.fields.push({
+      name: 'sneaky',
+      dialects: [{dialect: 'ANSI_SQL', expression: '(SELECT 1 FROM pii)'}],
+    });
+    const subProblems = expressionProblems(
+        withSubquery, 'crm.yaml', true, [], SPANNER_LOAD);
+    expect(subProblems.some(p => p.problem.includes("field 'Account.sneaky'") &&
+                                 p.problem.includes('subquery')))
+        .toBe(true);
+  });
+
+  test('diamond hierarchy with excluded join subtype resolves cleanly in completeness, selfReferences, and pruneUnavailable', () => {
+    const diamond = fromDocument({
+      version: '0.2.0.dev0/google',
+      semantic_model: [{
+        name: 'crm',
+        entities: [
+          {
+            name: 'Base',
+            source: BQ_TABLE('base'),
+            primary_key: ['id'],
+            fields: [
+              {name: 'id', expression: 'id'},
+              {name: 'secret'},
+            ],
+          },
+          {
+            name: 'Left',
+            extends: ['Base'],
+            source: BQ_TABLE('left_tbl'),
+            primary_key: ['id'],
+            fields: [
+              {name: 'left_val', expression: 'left_val'},
+            ],
+          },
+          {
+            name: 'Right',
+            extends: ['Base'],
+            source: BQ_TABLE('right_tbl'),
+            primary_key: ['id'],
+            fields: [
+              {name: 'right_val', expression: 'right_val'},
+            ],
+          },
+          {
+            name: 'Both',
+            extends: ['Left', 'Right'],
+            source: BQ_TABLE('both_tbl'),
+            primary_key: ['id'],
+            fields: [{name: 'both_val', expression: 'both_val'}],
+          },
+          {
+            name: 'Order',
+            source: BQ_TABLE('orders'),
+            primary_key: ['id'],
+            fields: [{name: 'id', expression: 'id'}],
+          },
+        ],
+      }],
+    }).models[0];
+    const spec: ProfileSpec = {
+      name: 'ops',
+      entities: [
+        {
+          name: 'Left',
+          source: SP_TABLE('LeftTbl'),
+          primaryKey: ['Id'],
+          fields: [
+            {name: 'id', expression: 'Id', dialects: [{dialect: 'SPANNER', expression: 'Id'}]},
+            {name: 'left_val', expression: 'LeftVal', dialects: [{dialect: 'SPANNER', expression: 'LeftVal'}]},
+          ],
+          fieldsExclude: ['secret'],
+        },
+        {
+          name: 'Right',
+          source: SP_TABLE('RightTbl'),
+          primaryKey: ['Id'],
+          fields: [
+            {name: 'id', expression: 'Id', dialects: [{dialect: 'SPANNER', expression: 'Id'}]},
+            {name: 'right_val', expression: 'RightVal', dialects: [{dialect: 'SPANNER', expression: 'RightVal'}]},
+          ],
+          fieldsExclude: ['secret'],
+        },
+        {
+          name: 'Order',
+          source: SP_TABLE('Orders'),
+          primaryKey: ['Id'],
+          fields: [
+            {name: 'id', expression: 'Id', dialects: [{dialect: 'SPANNER', expression: 'Id'}]},
+          ],
+        },
+      ],
+      entitiesExclude: ['Base', 'Both'],
+      relationships: [],
+    };
+
+    expect(validateProfileCompleteness(
+               diamond, spec, [], {sourceDialects: SPANNER_LOAD.sourceDialects}))
+        .toEqual([]);
+
+    const {model: applied} = applyBindings(diamond, spec, {load: SPANNER_LOAD});
+    // Without fieldsExclude on Right, pruneUnavailable still detects inherited
+    // unbound Base.secret on Right (Both does not break resolveInheritance).
+    const rightApplied = applied.entities.find(e => e.name === 'Right')!;
+    delete rightApplied.excludedFields;
+    const {report} = pruneUnavailable(applied, 'ops');
+    expect(report.unboundFields).toEqual(['Left.secret', 'Right.secret']);
+
+    // selfReferences and expressionProblems also isolate surviving entities so
+    // diamond collisions on dropped Both do not suppress checks on bound entities.
+    const cyclicApplied = structuredClone(applied);
+    cyclicApplied.entities.find(e => e.name === 'Base')!.fields.push(
+        {name: 'c1', expression: 'Base.c2', dialects: [{dialect: 'SPANNER', expression: 'Base.c2'}]},
+        {name: 'c2', expression: 'Base.c1', dialects: [{dialect: 'SPANNER', expression: 'Base.c1'}]});
+    const cycles = selfReferences(
+        cyclicApplied, 'SPANNER', new Set(['Base', 'Both']));
+    expect(cycles.length).toBeGreaterThan(0);
+    const diamondExprProblems = expressionProblems(
+        cyclicApplied, 'crm.yaml', false, [], SPANNER_LOAD);
+    expect(diamondExprProblems.some(p => p.problem.includes('names itself'))).toBe(true);
+
+    // 0.3.0 joinKeyLoadWarnings also isolates surviving entities on diamond models.
+    withOssie03('1', () => {
+      const m03 = fromDocument({
+        version: '0.3.0.dev0/google',
+        name: 'crm',
+        entities: [
+          {
+            name: 'Base',
+            source: BQ_TABLE('base'),
+            primary_key: ['id'],
+            fields: [{name: 'id', expression: {sql: 'id'}}],
+          },
+          {
+            name: 'Left',
+            extends: ['Base'],
+            source: BQ_TABLE('left_tbl'),
+            primary_key: ['id'],
+            fields: [
+              {name: 'left_fk', expression: {sql: 'left_fk'}},
+            ],
+          },
+          {
+            name: 'Right',
+            extends: ['Base'],
+            source: BQ_TABLE('right_tbl'),
+            primary_key: ['id'],
+            fields: [{name: 'right_col', expression: {sql: 'right_col'}}],
+          },
+          {
+            name: 'Both',
+            extends: ['Left', 'Right'],
+            source: BQ_TABLE('both_tbl'),
+            primary_key: ['id'],
+            fields: [{name: 'both_val', expression: {sql: 'both_val'}}],
+          },
+        ],
+        relationships: [{
+          name: 'left_to_right_bad',
+          from: 'Left',
+          to: 'Right',
+          from_columns: ['left_fk'],
+          to_columns: ['right_col'],
+        }],
+      }).models[0];
+      const spec03: ProfileSpec = {
+        name: 'ops',
+        entities: [
+          {
+            name: 'Left',
+            source: SP_TABLE('LeftTbl'),
+            primaryKey: ['id'],
+            fields: [
+              {name: 'id', expression: 'Id', dialects: [{dialect: 'SPANNER', expression: 'Id'}]},
+              {name: 'left_fk', expression: 'LeftFk', dialects: [{dialect: 'SPANNER', expression: 'LeftFk'}]},
+            ],
+          },
+          {
+            name: 'Right',
+            source: SP_TABLE('RightTbl'),
+            primaryKey: ['id'],
+            fields: [
+              {name: 'id', expression: 'Id', dialects: [{dialect: 'SPANNER', expression: 'Id'}]},
+              {name: 'right_col', expression: 'RightCol', dialects: [{dialect: 'SPANNER', expression: 'RightCol'}]},
+            ],
+          },
+        ],
+        entitiesExclude: ['Base', 'Both'],
+        relationships: [],
+      };
+      const {model: applied03} = applyBindings(m03, spec03, {load: SPANNER_LOAD});
+      expect(joinKeyLoadWarnings(applied03, 'crm.yaml')).toEqual([
+        "relationship 'left_to_right_bad' in model 'crm' (crm.yaml): its to_columns [\"right_col\"] cover no primary or unique key of 'Right'; join on every field of one of its keys.",
+      ]);
+    });
+  });
+
+  test('validateProfileConsistency preserves model-file join-key errors when the applied profile excludes a relationship endpoint', () => {
+    const model = fromDocument({
+      version: '0.2.0.dev0/google',
+      semantic_model: [{
+        name: 'sales',
+        entities: [
+          {
+            name: 'Order',
+            source: BQ_TABLE('orders'),
+            primary_key: ['order_id'],
+            fields: [{name: 'order_id', expression: 'order_id'}],
+          },
+          {
+            name: 'Fulfillment',
+            source: BQ_TABLE('fulfillments'),
+            primary_key: ['fulfillment_id'],
+            fields: [
+              {name: 'fulfillment_id', expression: 'fulfillment_id'},
+              {name: 'non_key', expression: 'non_key'},
+            ],
+          },
+        ],
+        relationships: [{
+          name: 'orders_to_fulfillments',
+          from: 'Order',
+          to: 'Fulfillment',
+          from_columns: ['order_id'],
+          to_columns: ['non_key'],
+        }],
+      }],
+    }).models[0];
+    const ops: ProfileSpec = {
+      name: 'ops',
+      entities: [{
+        name: 'Order',
+        source: SP_TABLE('Orders'),
+        primaryKey: ['OrderId'],
+        fields: [{name: 'order_id', expression: 'OrderId', dialects: [{dialect: 'SPANNER', expression: 'OrderId'}]}],
+      }],
+      entitiesExclude: ['Fulfillment'],
+      relationships: [],
+    };
+
+    const issues = validateProfileConsistency(model, [ops], 'ops');
+
+    expect(issues).toEqual([{
+      problem: "relationship 'orders_to_fulfillments': the model file joins on to_columns [\"non_key\"], which cover no primary or unique key of 'Fulfillment'",
+    }]);
+  });
+
+  test('empty entities_exclude and absent excludedEntities leave binding and pruning unchanged', () => {
+    const model = fromDocument({
+      version: '0.2.0.dev0/google',
+      semantic_model: [{
+        name: 'sales',
+        entities: [{
+          name: 'Order',
+          source: BQ_TABLE('orders'),
+          primary_key: ['order_id'],
+          fields: [{name: 'order_id', expression: 'order_id'}],
+        }],
+      }],
+    }).models[0];
+    const spec: ProfileSpec = {
+      name: 'ops',
+      entities: [{
+        name: 'Order',
+        source: SP_TABLE('Orders'),
+        primaryKey: ['OrderId'],
+        fields: [{name: 'order_id', expression: 'OrderId', dialects: [{dialect: 'SPANNER', expression: 'OrderId'}]}],
+      }],
+      entitiesExclude: [],
+      relationships: [],
+    };
+
+    const {model: applied} = applyBindings(model, spec, {load: SPANNER_LOAD});
+    const {model: pruned, report} = pruneUnavailable(applied, 'ops');
+
+    expect(applied.excludedEntities).toBeUndefined();
+    expect(pruned.entities.map(e => e.name)).toEqual(['Order']);
+    expect(report.droppedEntities).toEqual([]);
+    expect(report.droppedRelationships).toEqual([]);
+    expect(report.droppedMetrics).toEqual([]);
+  });
+
+  test('expressionProblems validates parent fields_exclude entries inherited un-overridden by active subtypes', () => {
+    withOssie03('1', () => {
+      const model: SemanticModel = {
+        version: '0.3.0.dev0/google',
+        name: 'crm',
+        entities: [
+          {
+            name: 'Account',
+            dataSource: BQ_TABLE('accounts'),
+            keys: ['id'],
+            excludedFields: ['bad_inherited', 'blank_inherited', 'overridden', 'child_excl'],
+            fields: [
+              {name: 'id', sql: 'id', dialects: [{dialect: 'BIGQUERY', expression: 'id'}]},
+              {name: 'bad_inherited', sql: 'Account.bad_col'},
+              {name: 'blank_inherited', sql: '   '},
+              {name: 'overridden', sql: 'Account.old_col'},
+              {name: 'child_excl', sql: 'Account.dropped_col'},
+            ],
+          },
+          {
+            name: 'VipAccount',
+            extends: ['Account'],
+            dataSource: BQ_TABLE('vip_accounts'),
+            keys: ['id'],
+            excludedFields: ['child_excl'],
+            fields: [
+              {name: 'overridden', sql: 'new_col', dialects: [{dialect: 'BIGQUERY', expression: 'new_col'}]},
+            ],
+          },
+        ],
+        relationships: [],
+        metrics: [],
+      };
+
+      const probs = expressionProblems(model, 'crm.yaml').map(p => p.problem);
+      expect(probs).toEqual([
+        "field 'Account.blank_inherited' in model 'crm' (crm.yaml): 'sql' of 'expression' is blank; write the field's SQL.",
+        "field 'Account.bad_inherited' in model 'crm' (crm.yaml) references 'Account.bad_col' in its 'sql'; a field's 'sql' takes unqualified column names; write struct paths in 'nonportable_dialects' instead of 'sql'.",
+      ]);
+    });
+  });
+
+  test('entityAndMetricWarnings, pruneUnavailable, and expressionProblems agree on reserved keywords, case-differing unparseable qualifiers, and 0.3.0 3-part paths', () => {
+    withOssie03('1', () => {
+      const alloyOrders = 'alloydb.googleapis.com/projects/p/locations/us-central1/clusters/c/databases/db/schemas/public/tables/orders';
+      const model: SemanticModel = {
+        version: '0.3.0.dev0/google',
+        name: 'sales',
+        entities: [
+          {
+            name: 'Orders',
+            dataSource: alloyOrders,
+            sourceDialect: 'ALLOYDB',
+            keys: ['id'],
+            fields: [
+              {name: 'id', dialects: [{dialect: 'ALLOYDB', expression: 'id'}]},
+              {name: 'amount', dialects: [{dialect: 'ALLOYDB', expression: 'amount'}]},
+            ],
+          },
+          {
+            name: 'Date',
+            dataSource: '',
+            keys: [],
+            fields: [{name: 'factor', sql: 'factor'}],
+          },
+          {
+            name: 'Fulfillment',
+            dataSource: '',
+            keys: [],
+            fields: [
+              {name: 'flags', sql: 'flags'},
+              {name: 'cost', sql: 'cost'},
+            ],
+          },
+        ],
+        excludedEntities: ['Date', 'Fulfillment'],
+        relationships: [],
+        metrics: [
+          // Reserved keyword excluded entity (no ALLOYDB entry).
+          {
+            name: 'date_weighted',
+            dialects: [{dialect: 'BIGQUERY', expression: 'SUM(Orders.amount * Date.factor)'}],
+          },
+          // Unquoted lowercase excluded entity in BigQuery-syntax ANSI_SQL that
+          // fails ALLOYDB & generic parsing.
+          {
+            name: 'bq_bitmask_lower',
+            dialects: [{dialect: 'ANSI_SQL', expression: 'SUM(Orders.amount) + SUM(fulfillment.flags & 0x1)'}],
+          },
+          // Unparseable vendor SQL with unquoted lowercase excluded entity.
+          {
+            name: 'broken_unquoted_lower',
+            dialects: [{dialect: 'BIGQUERY', expression: 'SUM(fulfillment.cost +'}],
+          },
+          // Unparseable ANSI_SQL with wrong-case QUOTED identifier stays exact.
+          {
+            name: 'broken_quoted_wrong_case',
+            dialects: [{dialect: 'ANSI_SQL', expression: 'SUM("fulfillment".cost +'}],
+          },
+          // 0.3.0 3-part sql path: not read as Fulfillment by ossieColumns, so
+          // warnings/errors/pruning stay aligned.
+          {
+            name: 'three_part_sql',
+            sql: 'SUM(Orders.amount) + SUM(Fulfillment.addr.cost)',
+          },
+        ],
+      };
+
+      const warnings = entityAndMetricWarnings(model, 'ALLOYDB', false, 'sales.yaml');
+      expect(warnings).toEqual([
+        "metric 'broken_quoted_wrong_case': expression could not be parsed; entity inference was skipped (set 'entity' on the metric, or backtick-quote a reserved qualifier, such as `Date`.amount)",
+        "metric 'three_part_sql': no 'ALLOYDB' or 'ANSI_SQL' dialect, so a ALLOYDB table cannot run its 'sql' expression; give it one",
+      ]);
+
+      const {model: pruned, report} = pruneUnavailable(model, 'ops');
+      expect(report.droppedMetrics).toEqual([
+        {name: 'date_weighted', reason: "references excluded entity 'Date'"},
+        {name: 'bq_bitmask_lower', reason: "references excluded entity 'Fulfillment'"},
+        {name: 'broken_unquoted_lower', reason: "references excluded entity 'Fulfillment'"},
+      ]);
+      expect(pruned.metrics.map(m => m.name))
+          .toEqual(['broken_quoted_wrong_case', 'three_part_sql']);
+
+      const exprWarnings: string[] = [];
+      const probs = expressionProblems(model, 'sales.yaml', false, exprWarnings)
+                        .map(p => p.problem);
+      expect(probs).toEqual([
+        "metric 'three_part_sql' in model 'sales' (sales.yaml): 'Fulfillment.addr.cost' in its 'sql' has more than two parts; a metric's 'sql' references fields as 'entity.field'.",
+      ]);
+      expect(exprWarnings).toEqual([
+        "metric 'broken_quoted_wrong_case' in model 'sales' (sales.yaml): kcmd could not read its SQL, so the fields it reads were not checked.",
+      ]);
+    });
+  });
+
+  test('pruneUnavailable drops 0.3.0 AGG(E.m) metrics and expressionProblems skips incident association fields', () => {
+    withOssie03('1', () => {
+      const model: SemanticModel = {
+        version: '0.3.0.dev0/google',
+        name: 'sales',
+        entities: [
+          {
+            name: 'orders',
+            dataSource: SP_TABLE('Orders'),
+            sourceDialect: 'SPANNER',
+            keys: ['order_id'],
+            fields: [
+              {name: 'order_id', dialects: [{dialect: 'SPANNER', expression: 'OrderId'}]},
+              {name: 'amount', dialects: [{dialect: 'SPANNER', expression: 'Amount'}]},
+            ],
+            metrics: [
+              {name: 'total_amount', sql: 'SUM(amount)'},
+            ],
+          },
+          {
+            name: 'fulfillments',
+            dataSource: '',
+            keys: [],
+            fields: [{name: 'cost'}],
+            metrics: [
+              {name: 'avg_cost', sql: 'AVG(cost)'},
+            ],
+          },
+        ],
+        excludedEntities: ['fulfillments'],
+        relationships: [{
+          name: 'orders_fulfillments_assoc',
+          source: {entity: 'orders', columns: []},
+          destination: {entity: 'fulfillments', columns: []},
+          association: {
+            dataSource: '',
+            keys: [],
+            sourceColumns: ['order_id'],
+            destinationColumns: ['fulfillment_id'],
+            fields: [{name: 'blank_edge_field', sql: '   '}],
+          },
+        }],
+        metrics: [
+          {name: 'net_agg', sql: 'AGG(orders.total_amount) - AGG(fulfillments.avg_cost)'},
+          {
+            name: 'quoted_agg_with_bq',
+            sql: 'AGG("FULFILLMENTS"."AVG_COST")',
+            dialects: [{dialect: 'BIGQUERY', expression: 'COUNT(*)'}],
+          },
+          {
+            name: 'agg_filter_excluded',
+            sql: 'AGG(orders.total_amount) FILTER (WHERE fulfillments.cost > 0)',
+          },
+          {
+            name: 'agg_over_excluded',
+            sql: 'AGG(orders.total_amount) OVER (PARTITION BY fulfillments.cost)',
+          },
+          {
+            name: 'agg_distinct_excluded',
+            sql: 'AGG(orders.total_amount) + AGG(DISTINCT fulfillments.avg_cost)',
+          },
+          {
+            name: 'agg_nested_excluded',
+            sql: 'AGG(orders.total_amount) + AGG(AGG(fulfillments.avg_cost))',
+          },
+          {name: 'orders_only', sql: 'SUM(orders.amount)'},
+        ],
+      };
+
+      expect(expressionProblems(model, 'sales.yaml')).toEqual([]);
+
+      const {model: pruned, report} = pruneUnavailable(model, 'ops');
+      expect(pruned.metrics.map(m => m.name)).toEqual(['orders_only']);
+      expect(report.droppedMetrics).toEqual([
+        {name: 'fulfillments.avg_cost', reason: "belongs to excluded entity 'fulfillments'"},
+        {name: 'net_agg', reason: "references excluded entity 'fulfillments'"},
+        {name: 'quoted_agg_with_bq', reason: "references excluded entity 'fulfillments'"},
+        {name: 'agg_filter_excluded', reason: "references excluded entity 'fulfillments'"},
+        {name: 'agg_over_excluded', reason: "references excluded entity 'fulfillments'"},
+        {name: 'agg_distinct_excluded', reason: "references excluded entity 'fulfillments'"},
+        {name: 'agg_nested_excluded', reason: "references excluded entity 'fulfillments'"},
+      ]);
+    });
+  });
+
+  test('stripPhysicalFieldBindings does not let ANSI_SQL or sql shadow a stripped active dialect, while keeping unshadowed dialects', () => {
+    const model = fromDocument({
+      version: '0.2.0.dev0/google',
+      semantic_model: [{
+        name: 'crm',
+        entities: [
+          {
+            name: 'Account',
+            source: BQ_TABLE('accounts'),
+            primary_key: ['id'],
+            fields: [
+              {name: 'id', expression: 'id'},
+              {
+                name: 'status',
+                expression: {
+                  dialects: [
+                    {dialect: 'BIGQUERY', expression: 'bq_status_col'},
+                    {dialect: 'ANSI_SQL', expression: "'default'"},
+                  ],
+                },
+              },
+              {
+                name: 'tag',
+                expression: {
+                  dialects: [
+                    {dialect: 'BIGQUERY', expression: 'bq_tag_col'},
+                    {dialect: 'ALLOYDB', expression: "'alloy_lit'"},
+                  ],
+                },
+              },
+            ],
+          },
+          {
+            name: 'VipAccount',
+            extends: ['Account'],
+            source: BQ_TABLE('vip_accounts'),
+            primary_key: ['id'],
+            fields: [{name: 'tier', expression: 'tier'}],
+          },
+        ],
+      }],
+    }).models[0];
+
+    // On BigQuery, BIGQUERY shadowed ANSI_SQL for `status` and was stripped for
+    // `tag`: neither may silently fall through or downgrade to missing-text.
+    const bqSpec: ProfileSpec = {
+      name: 'bq_ops',
+      entities: [{
+        name: 'VipAccount',
+        source: BQ_TABLE('vip_v2'),
+        primaryKey: ['id'],
+        fields: [
+          {name: 'id', expression: 'id'},
+          {name: 'tier', expression: 'tier'},
+        ],
+      }],
+      entitiesExclude: ['Account'],
+      relationships: [],
+    };
+    const {model: bqApplied} = applyBindings(model, bqSpec);
+    const bqAccount = bqApplied.entities.find(e => e.name === 'Account')!;
+    const bqStatus = bqAccount.fields.find(f => f.name === 'status')!;
+    expect(bqStatus.expression).toBeUndefined();
+    expect(bqStatus.dialects).toBeUndefined();
+    const bqTag = bqAccount.fields.find(f => f.name === 'tag')!;
+    expect(bqTag.dialects).toEqual([{dialect: 'ALLOYDB', expression: "'alloy_lit'"}]);
+
+    const bqErrors = validateProfileCompleteness(model, bqSpec);
+    expect(bqErrors).toEqual([
+      "profile 'bq_ops': field 'VipAccount.status' reads column 'bq_status_col' through the expression it inherits from 'Account'; bind it in 'fields' for this profile, or leave it out in 'fields_exclude'",
+      "profile 'bq_ops': field 'VipAccount.tag' reads column 'bq_tag_col' through the expression it inherits from 'Account'; bind it in 'fields' for this profile, or leave it out in 'fields_exclude'",
+    ]);
+
+    // On Spanner, BIGQUERY never shadowed ANSI_SQL for `status`, so ANSI_SQL
+    // survives cleanly; `tag` still has no Spanner/ANSI_SQL text.
+    const spSpec: ProfileSpec = {
+      name: 'sp_ops',
+      entities: [{
+        name: 'VipAccount',
+        source: SP_TABLE('VipAccounts'),
+        primaryKey: ['id'],
+        fields: [
+          {name: 'id', expression: 'Id', dialects: [{dialect: 'SPANNER', expression: 'Id'}]},
+          {name: 'tier', expression: 'Tier', dialects: [{dialect: 'SPANNER', expression: 'Tier'}]},
+        ],
+        fieldsExclude: ['tag'],
+      }],
+      entitiesExclude: ['Account'],
+      relationships: [],
+    };
+    const {model: spApplied} = applyBindings(model, spSpec, {load: SPANNER_LOAD});
+    const spStatus = spApplied.entities.find(e => e.name === 'Account')!
+                         .fields.find(f => f.name === 'status')!;
+    expect(spStatus.dialects).toEqual([{dialect: 'ANSI_SQL', expression: "'default'"}]);
+    expect(validateProfileCompleteness(
+               model, spSpec, [], {sourceDialects: SPANNER_LOAD.sourceDialects}))
+        .toEqual([]);
+
+    // On AlloyDB, `tag` keeps its clean ALLOYDB literal and passes cleanly.
+    const alloySpec: ProfileSpec = {
+      name: 'alloy_ops',
+      entities: [{
+        name: 'VipAccount',
+        source: ALLOY_TABLE('vip_accounts'),
+        primaryKey: ['id'],
+        fields: [
+          {name: 'id', expression: 'id', dialects: [{dialect: 'ALLOYDB', expression: 'id'}]},
+          {name: 'tier', expression: 'tier', dialects: [{dialect: 'ALLOYDB', expression: 'tier'}]},
+        ],
+      }],
+      entitiesExclude: ['Account'],
+      relationships: [],
+    };
+    expect(validateProfileCompleteness(model, alloySpec)).toEqual([]);
+
+    // 0.3.0 undeployed profile (refusesMissingText: false): stripped BIGQUERY
+    // nonportable dialect over `sql: "'default'"` must remain a hard error.
+    withOssie03('1', () => {
+      const m03 = fromDocument({
+        version: '0.3.0.dev0/google',
+        name: 'crm03',
+        entities: [
+          {
+            name: 'Account',
+            source: BQ_TABLE('accounts'),
+            primary_key: ['id'],
+            fields: [
+              {name: 'id', expression: {sql: 'id'}},
+              {
+                name: 'status',
+                expression: {
+                  sql: "'default'",
+                  nonportable_dialects: [{dialect: 'BIGQUERY', expression: 'bq_status_col'}],
+                },
+              },
+            ],
+          },
+          {
+            name: 'VipAccount',
+            extends: ['Account'],
+            source: BQ_TABLE('vip_accounts'),
+            primary_key: ['id'],
+            fields: [{name: 'tier', expression: {sql: 'tier'}}],
+          },
+        ],
+      }).models[0];
+      const spec03: ProfileSpec = {
+        name: 'bq_undeployed',
+        entities: [{
+          name: 'VipAccount',
+          source: BQ_TABLE('vip_v2'),
+          primaryKey: ['id'],
+          fields: [
+            {name: 'id', sql: 'id'},
+            {name: 'tier', sql: 'tier'},
+          ],
+        }],
+        entitiesExclude: ['Account'],
+        relationships: [],
+      };
+      const warnings03: string[] = [];
+      const errors03 = validateProfileCompleteness(
+          m03, spec03, warnings03, {refusesMissingText: false});
+      expect(errors03).toEqual([
+        "profile 'bq_undeployed': field 'VipAccount.status' reads column 'bq_status_col' through the expression it inherits from 'Account'; bind it in 'fields' for this profile, or leave it out in 'fields_exclude'",
+      ]);
+      expect(warnings03).toEqual([]);
+    });
+  });
+
+  test('double-quoted ANSI_SQL columns on excluded supertypes fail closed under unread dialects and dialect switches', () => {
+    const pgModel = fromDocument({
+      version: '0.2.0.dev0/google',
+      semantic_model: [{
+        name: 'crm',
+        entities: [
+          {
+            name: 'Account',
+            source: ALLOY_TABLE('accounts'),
+            primary_key: ['id'],
+            fields: [
+              {name: 'id', expression: 'id'},
+              {name: 'email', expression: 'UPPER("email_col")'},
+              {name: 'display', expression: 'UPPER(Account.id)'},
+            ],
+          },
+          {
+            name: 'VipAccount',
+            extends: ['Account'],
+            source: ALLOY_TABLE('vip_accounts'),
+            primary_key: ['id'],
+            fields: [{name: 'tier', expression: 'tier'}],
+          },
+        ],
+      }],
+    }, ALLOY_LOAD).models[0];
+
+    // 1. Postgres -> BigQuery dialect switch must strip `UPPER("email_col")`
+    //    instead of letting BigQuery read `"email_col"` as a string literal.
+    const bqSpec: ProfileSpec = {
+      name: 'bq_switch',
+      entities: [{
+        name: 'VipAccount',
+        source: BQ_TABLE('vip_bq'),
+        primaryKey: ['id'],
+        fields: [
+          {name: 'id', expression: 'id'},
+          {name: 'tier', expression: 'tier'},
+        ],
+      }],
+      entitiesExclude: ['Account'],
+      relationships: [],
+    };
+    const {model: bqApplied} = applyBindings(pgModel, bqSpec);
+    const bqAcct = bqApplied.entities.find(e => e.name === 'Account')!;
+    expect(bqAcct.fields.find(f => f.name === 'email')!.expression).toBeUndefined();
+    expect(bqAcct.fields.find(f => f.name === 'display')!.expression).toBe('UPPER(Account.id)');
+    expect(validateProfileCompleteness(pgModel, bqSpec)).toEqual([
+      "profile 'bq_switch': field 'VipAccount.email' reads column 'email_col' through the expression it inherits from 'Account'; bind it in 'fields' for this profile, or leave it out in 'fields_exclude'",
+    ]);
+
+    // 2. Unread dialect (`impliedDialect === null`, Spanner without sourceDialects)
+    //    must strip `UPPER("email_col")` while still preserving `UPPER(Account.id)`.
+    const unreadSpSpec: ProfileSpec = {
+      name: 'sp_unread',
+      entities: [{
+        name: 'VipAccount',
+        source: SP_TABLE('VipAccounts'),
+        primaryKey: ['id'],
+        fields: [
+          {name: 'id', expression: 'Id'},
+          {name: 'tier', expression: 'Tier'},
+        ],
+      }],
+      entitiesExclude: ['Account'],
+      relationships: [],
+    };
+    const {model: unreadApplied} = applyBindings(pgModel, unreadSpSpec);
+    const unreadAcct = unreadApplied.entities.find(e => e.name === 'Account')!;
+    expect(unreadAcct.fields.find(f => f.name === 'email')!.expression).toBeUndefined();
+    expect(unreadAcct.fields.find(f => f.name === 'display')!.expression).toBe('UPPER(Account.id)');
+    expect(validateProfileCompleteness(pgModel, unreadSpSpec)).toEqual([
+      "profile 'sp_unread': field 'VipAccount.email' reads column 'email_col' through the expression it inherits from 'Account'; bind it in 'fields' for this profile, or leave it out in 'fields_exclude'",
+    ]);
+  });
+
+  test('completeness handles omitted children, unparseable excluded-ancestor SQL, 3-level fallback, lowercase preferred, and association clearing', () => {
+    const model = fromDocument({
+      version: '0.2.0.dev0/google',
+      semantic_model: [{
+        name: 'crm',
+        entities: [
+          {
+            name: 'BaseAccount',
+            abstract: true,
+            fields: [
+              {name: 'id'},
+              {name: 'status', expression: "'base_lit'"},
+            ],
+          },
+          {
+            name: 'Account',
+            extends: ['BaseAccount'],
+            source: BQ_TABLE('accounts'),
+            primary_key: ['id'],
+            fields: [
+              {name: 'id', expression: 'id'},
+              {name: 'status', expression: 'acct_status_col'},
+              {name: 'weird', expression: 'a + ('},
+              {
+                name: 'kept_bq',
+                expression: {
+                  dialects: [
+                    {dialect: 'BIGQUERY', expression: "'bq_lit'"},
+                    {dialect: 'POSTGRES', expression: 'pg_col'},
+                  ],
+                },
+              },
+            ],
+          },
+          {
+            name: 'VipAccount',
+            extends: ['Account'],
+            source: BQ_TABLE('vip_accounts'),
+            primary_key: ['id'],
+            fields: [{name: 'tier', expression: 'tier'}],
+          },
+          {
+            name: 'Order',
+            source: BQ_TABLE('orders'),
+            primary_key: ['id'],
+            fields: [{name: 'id', expression: 'id'}],
+          },
+        ],
+      }],
+    }).models[0];
+    model.relationships = [{
+      name: 'acct_orders',
+      source: {entity: 'Account', columns: []},
+      destination: {entity: 'Order', columns: []},
+      association: {
+        dataSource: BQ_TABLE('acct_order_edges'),
+        keys: ['edge_id'],
+        sourceColumns: ['acct_id'],
+        destinationColumns: ['order_id'],
+        fields: [{name: 'role', expression: 'role_col', dialects: [{dialect: 'ANSI_SQL', expression: 'role_col'}]}],
+      },
+    }];
+
+    // 1. Omitted surviving child (`VipAccount` not listed) does not emit false
+    //    "has no binding in the model file" errors for excluded-ancestor fields.
+    const omittedChildSpec: ProfileSpec = {
+      name: 'missing_child',
+      entities: [{
+        name: 'Order',
+        source: BQ_TABLE('orders_v2'),
+        primaryKey: ['id'],
+        fields: [{name: 'id', expression: 'id'}],
+      }],
+      entitiesExclude: ['Account'],
+      relationships: [],
+    };
+    const omittedErrors = validateProfileCompleteness(model, omittedChildSpec);
+    expect(omittedErrors).toEqual([
+      "profile 'missing_child': entity 'VipAccount' has no source in this profile",
+    ]);
+
+    // 2. Bound surviving child catches both 3-level fallback (`Account.status`
+    //    overriding `BaseAccount.status`) and unparseable SQL (`Account.weird`)
+    //    without false "has no binding in the model file" messages.
+    const boundChildSpec: ProfileSpec = {
+      name: 'ops',
+      entities: [
+        {
+          name: 'VipAccount',
+          source: BQ_TABLE('vip_v2'),
+          primaryKey: ['id'],
+          fields: [
+            {name: 'id', expression: 'id'},
+            {name: 'tier', expression: 'tier'},
+          ],
+        },
+        {
+          name: 'Order',
+          source: BQ_TABLE('orders_v2'),
+          primaryKey: ['id'],
+          fields: [{name: 'id', expression: 'id'}],
+        },
+      ],
+      entitiesExclude: ['Account'],
+      relationships: [],
+    };
+    expect(validateProfileCompleteness(model, boundChildSpec)).toEqual([
+      "profile 'ops': field 'VipAccount.status' reads column 'acct_status_col' through the expression it inherits from 'Account'; bind it in 'fields' for this profile, or leave it out in 'fields_exclude'",
+      "profile 'ops': field 'VipAccount.weird' inherits an expression from 'Account' that could not be verified column-free; bind it in 'fields' for this profile, or leave it out in 'fields_exclude'",
+    ]);
+
+    // 3. Lowercase preferred dialect (`{load: {dialect: 'bigquery'}}`) keeps
+    //    BIGQUERY entry in `expression` (not `importedExpression`), and
+    //    incident association bindings are cleared completely.
+    const {model: applied} =
+        applyBindings(model, boundChildSpec, {load: {dialect: 'bigquery'}});
+    const keptBq = applied.entities.find(e => e.name === 'Account')!
+                       .fields.find(f => f.name === 'kept_bq')!;
+    expect(keptBq.expression).toBe("'bq_lit'");
+    expect(keptBq.importedExpression).toBeUndefined();
+    const assocRel = applied.relationships!.find(r => r.name === 'acct_orders')!;
+    expect(assocRel.association).toEqual({
+      dataSource: '',
+      keys: [],
+      sourceColumns: [],
+      destinationColumns: [],
+      fields: [{name: 'role'}],
+    });
+
+    // 4. In-memory Field without `dialects` strips shadowed active dialect +
+    //    fallback expression, while keeping an unshadowed literal expression.
+    const inMemModel = structuredClone(model);
+    const inMemAcct = inMemModel.entities.find(e => e.name === 'Account')!;
+    inMemAcct.fields.push(
+        {
+          name: 'inmem_shadowed',
+          expression: "'default'",
+          importedExpression: 'bq_col',
+          importedDialect: 'BIGQUERY',
+        },
+        {
+          name: 'inmem_other',
+          expression: "'default'",
+          importedExpression: 'pg_col',
+          importedDialect: 'POSTGRES',
+        });
+    const {model: inMemApplied} = applyBindings(inMemModel, boundChildSpec);
+    const appliedAcct = inMemApplied.entities.find(e => e.name === 'Account')!;
+    expect(appliedAcct.fields.find(f => f.name === 'inmem_shadowed'))
+        .toEqual({name: 'inmem_shadowed'});
+    expect(appliedAcct.fields.find(f => f.name === 'inmem_other'))
+        .toEqual({name: 'inmem_other', expression: "'default'"});
+  });
+
+  test('stripped physical override on excluded ancestor does not fall through to active or abstract grandparent', () => {
+    const model = fromDocument({
+      version: '0.2.0.dev0/google',
+      semantic_model: [{
+        name: 'crm',
+        entities: [
+          {
+            name: 'Grand',
+            source: BQ_TABLE('grand'),
+            primary_key: ['id'],
+            fields: [
+              {name: 'id', expression: 'id'},
+              {
+                name: 'status',
+                datatype: 'String',
+                description: 'Account lifecycle status',
+                expression: 'grand_status',
+              },
+            ],
+          },
+          {
+            name: 'AbsGrand',
+            abstract: true,
+            fields: [
+              {name: 'tier', datatype: 'String', expression: "'grand_lit'"},
+            ],
+          },
+          {
+            name: 'Account',
+            extends: ['Grand', 'AbsGrand'],
+            source: BQ_TABLE('accounts'),
+            primary_key: ['id'],
+            fields: [
+              {name: 'status', expression: 'acct_status'},
+              {name: 'tier', expression: 'acct_tier'},
+            ],
+          },
+          {
+            name: 'VipAccount',
+            extends: ['Account'],
+            source: BQ_TABLE('vip_accounts'),
+            primary_key: ['id'],
+            fields: [
+              {name: 'status_label', expression: "CONCAT('s:', VipAccount.status)"},
+            ],
+          },
+        ],
+        metrics: [
+          {name: 'vip_status_cnt', expression: 'COUNT(VipAccount.status)'},
+        ],
+      }],
+    }).models[0];
+
+    const omitProfile: ProfileSpec = {
+      name: 'ops',
+      entities: [
+        {
+          name: 'Grand',
+          source: BQ_TABLE('ops_grand'),
+          primaryKey: ['id'],
+          fields: [
+            {name: 'id', expression: 'id'},
+            {name: 'status', expression: 'ops_grand_status'},
+          ],
+        },
+        {
+          name: 'VipAccount',
+          source: BQ_TABLE('ops_vip'),
+          primaryKey: ['id'],
+          fields: [{name: 'id', expression: 'id'}],
+        },
+      ],
+      entitiesExclude: ['Account'],
+      relationships: [],
+    };
+
+    // Completeness blames Account's stripped columns (not Grand's active column
+    // and not silently inheriting AbsGrand's literal).
+    expect(validateProfileCompleteness(model, omitProfile)).toEqual([
+      "profile 'ops': field 'VipAccount.status' reads column 'acct_status' through the expression it inherits from 'Account'; bind it in 'fields' for this profile, or leave it out in 'fields_exclude'",
+      "profile 'ops': field 'VipAccount.tier' reads column 'acct_tier' through the expression it inherits from 'Account'; bind it in 'fields' for this profile, or leave it out in 'fields_exclude'",
+    ]);
+
+    // pruneUnavailable treats VipAccount.status and VipAccount.tier as unbound
+    // (does not resurrect Grand's ops_grand_status or AbsGrand's literal),
+    // cascades to VipAccount.status_label and vip_status_cnt, while keeping
+    // Grand.status intact on Grand itself.
+    const {model: applied} = applyBindings(model, omitProfile);
+    const {model: pruned, report} = pruneUnavailable(applied, 'ops');
+    expect(report.unboundFields).toEqual([
+      'VipAccount.status',
+      'VipAccount.tier',
+    ]);
+    expect(report.droppedMetrics).toEqual([{
+      name: 'vip_status_cnt',
+      reason: 'field VipAccount.status is unbound',
+      field: 'VipAccount.status',
+    }]);
+    const prunedVip = pruned.entities.find(e => e.name === 'VipAccount')!;
+    expect(prunedVip.excludedFields).toEqual(['status', 'tier']);
+    expect(prunedVip.fields.map(f => f.name)).toEqual(['id']);
+    const prunedGrand = pruned.entities.find(e => e.name === 'Grand')!;
+    expect(prunedGrand.fields.find(f => f.name === 'status')?.expression)
+        .toBe('ops_grand_status');
+
+    // Rebinding on VipAccount still preserves Grand's logical metadata.
+    const rebindProfile: ProfileSpec = {
+      ...omitProfile,
+      entities: [
+        omitProfile.entities[0],
+        {
+          ...omitProfile.entities[1],
+          fields: [
+            {name: 'id', expression: 'id'},
+            {name: 'status', expression: 'vip_status'},
+          ],
+          fieldsExclude: ['tier'],
+        },
+      ],
+    };
+    expect(validateProfileCompleteness(model, rebindProfile)).toEqual([]);
+    const resolvedRebound =
+        resolveInheritance(applyBindings(model, rebindProfile).model)
+            .model.entities.find(e => e.name === 'VipAccount')!
+            .fields.find(f => f.name === 'status')!;
+    expect(resolvedRebound.expression).toBe('vip_status');
+    expect(resolvedRebound.type).toBe('String');
+    expect(resolvedRebound.description).toBe('Account lifecycle status');
+  });
+
+  test('stripPhysicalFieldBindings drops column-free 0.3.0 sql when physical ANSI_SQL is stripped', () => {
+    withOssie03('1', () => {
+      const model = fromDocument({
+        version: '0.3.0.dev0/google',
+        name: 'crm',
+        entities: [
+          {
+            name: 'Account',
+            source: BQ_TABLE('accounts'),
+            primary_key: ['id'],
+            fields: [
+              {name: 'id', expression: {sql: 'id'}},
+              {
+                name: 'status',
+                expression: {
+                  sql: "'default'",
+                  nonportable_dialects: [
+                    {dialect: 'ANSI_SQL', expression: 'ansi_status_col'},
+                  ],
+                },
+              },
+              {
+                name: 'mixed_status',
+                expression: {
+                  sql: "'default'",
+                  nonportable_dialects: [
+                    {dialect: 'ANSI_SQL', expression: 'ansi_mixed_col'},
+                    {dialect: 'SPANNER', expression: "'sp_lit'"},
+                  ],
+                },
+              },
+            ],
+          },
+          {
+            name: 'VipAccount',
+            extends: ['Account'],
+            source: BQ_TABLE('vip_accounts'),
+            primary_key: ['id'],
+            fields: [],
+          },
+        ],
+      }).models[0];
+
+      const ops: ProfileSpec = {
+        name: 'ops',
+        entities: [{
+          name: 'VipAccount',
+          source: BQ_TABLE('ops_vip'),
+          primaryKey: ['id'],
+          fields: [
+            {
+              name: 'id',
+              dialects: [{dialect: 'BIGQUERY', expression: 'id'}],
+              expression: 'id',
+            },
+          ],
+        }],
+        entitiesExclude: ['Account'],
+        relationships: [],
+      };
+
+      const {model: applied} = applyBindings(model, ops);
+      const acct = applied.entities.find(e => e.name === 'Account')!;
+      expect(acct.fields.find(f => f.name === 'status')).toEqual({name: 'status'});
+      expect(acct.strippedFields).toEqual(['id', 'status']);
+      const mixed = acct.fields.find(f => f.name === 'mixed_status')!;
+      expect(mixed.sql).toBeUndefined();
+      expect(mixed.dialects).toEqual([{dialect: 'SPANNER', expression: "'sp_lit'"}]);
+
+      // Completeness flags both columns without misleading --transpile advice,
+      // even on undeployed profiles (`refusesMissingText: false`).
+      const warnings: string[] = [];
+      const errors = validateProfileCompleteness(
+          model, ops, warnings, {refusesMissingText: false});
+      expect(errors).toEqual([
+        "profile 'ops': field 'VipAccount.status' reads column 'ansi_status_col' through the expression it inherits from 'Account'; bind it in 'fields' for this profile, or leave it out in 'fields_exclude'",
+        "profile 'ops': field 'VipAccount.mixed_status' reads column 'ansi_mixed_col' through the expression it inherits from 'Account'; bind it in 'fields' for this profile, or leave it out in 'fields_exclude'",
+      ]);
+      expect(warnings).toEqual([]);
+
+      // pruneUnavailable drops VipAccount.status as unbound.
+      const {report} = pruneUnavailable(applied, 'ops');
+      expect(report.unboundFields).toEqual(['VipAccount.status']);
+    });
+  });
+
+  test('0.3.0 Unicode case-normal AGG(entity.metric) references to excluded entities are caught across completeness, pruning, and expressionProblems', () => {
+    withOssie03('1', () => {
+      const model: SemanticModel = {
+        version: '0.3.0.dev0/google',
+        name: 'sales',
+        entities: [
+          {
+            name: 'orders',
+            dataSource: BQ_TABLE('orders'),
+            keys: ['order_id'],
+            fields: [
+              {name: 'order_id', sql: 'order_id', dialects: [{dialect: 'BIGQUERY', expression: 'order_id'}]},
+              {name: 'amount', sql: 'amount', dialects: [{dialect: 'BIGQUERY', expression: 'amount'}]},
+            ],
+            metrics: [{
+              name: 'total_amount',
+              sql: 'SUM(amount)',
+              dialects: [{dialect: 'BIGQUERY', expression: 'SUM(amount)'}],
+            }],
+          },
+          {
+            name: 'fulfillments',
+            dataSource: BQ_TABLE('fulfillments'),
+            keys: ['fulfillment_id'],
+            fields: [
+              {name: 'fulfillment_id', sql: 'fulfillment_id', dialects: [{dialect: 'BIGQUERY', expression: 'fulfillment_id'}]},
+              {name: 'cost', sql: 'cost', dialects: [{dialect: 'BIGQUERY', expression: 'cost'}]},
+            ],
+            metrics: [{name: 'avg_cost', sql: 'AVG(cost)'}],
+          },
+        ],
+        relationships: [],
+        metrics: [
+          // U+017F (ſ) folds to ASCII 'S' under Ossie Unicode case-normal form.
+          {name: 'unicode_agg', sql: 'AGG(orders.total_amount) - AGG(fulfillment\u017f.avg_cost)'},
+        ],
+      };
+
+      const ops: ProfileSpec = {
+        name: 'ops',
+        entities: [{
+          name: 'orders',
+          source: BQ_TABLE('ops_orders'),
+          primaryKey: ['order_id'],
+          fields: [
+            {name: 'order_id', dialects: [{dialect: 'BIGQUERY', expression: 'order_id'}], expression: 'order_id'},
+            {name: 'amount', dialects: [{dialect: 'BIGQUERY', expression: 'amount'}], expression: 'amount'},
+          ],
+        }],
+        entitiesExclude: ['fulfillments'],
+        metricsExclude: ['fulfillments.avg_cost'],
+        relationships: [],
+      };
+
+      expect(validateProfileCompleteness(model, ops)).toEqual([
+        "profile 'ops': metric 'unicode_agg' references excluded entity 'fulfillments'; add 'unicode_agg' to 'metrics_exclude'",
+      ]);
+
+      const {model: applied} = applyBindings(model, ops);
+      expect(expressionProblems(applied, 'sales.yaml')).toEqual([]);
+      const {model: pruned, report} = pruneUnavailable(applied, 'ops');
+      expect(pruned.metrics).toEqual([]);
+      expect(report.droppedMetrics).toEqual([
+        {name: 'fulfillments.avg_cost', reason: 'excluded'},
+        {name: 'unicode_agg', reason: "references excluded entity 'fulfillments'"},
+      ]);
+    });
   });
 });

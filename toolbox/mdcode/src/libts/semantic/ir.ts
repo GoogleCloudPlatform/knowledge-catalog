@@ -123,6 +123,11 @@ export interface SemanticModel {
   profiles?: ProfileSpec[];
   // Named targets from `deployments:`, each naming the profile it deploys.
   deployments?: DeploymentSpec[];
+  // Concrete entities in `entities_exclude`. Stay in `entities` until pruning
+  // drops them or retains them as label-only ancestors (for non-excluded
+  // subtypes, including abstract ones); after pruning, holds only retained
+  // label-only ancestors. Set when a profile is applied; absent otherwise.
+  excludedEntities?: string[];
   // Metrics the binding profile in use names in `metrics_exclude`. They stay
   // in `metrics`, so a catalog push still publishes them; pruning drops them.
   // Set when a profile is applied; absent otherwise.
@@ -197,6 +202,11 @@ export interface Entity {
   // descendants still inherit the declarations, because a binding is a fact
   // about one table. Set when a profile is applied; absent otherwise.
   excludedFields?: string[];
+  // Fields whose physical binding on this excluded concrete ancestor was
+  // stripped when applying a profile (leaving them unbound), so descendants do
+  // not fall through to a grandparent's overridden binding. Set when a profile
+  // is applied; absent otherwise.
+  strippedFields?: string[];
 }
 
 /**

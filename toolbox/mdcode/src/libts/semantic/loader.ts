@@ -15,9 +15,9 @@ import * as z from 'zod';
 import {blockDataProblem, described, keyText, problemText} from './block_data';
 import {deploymentTargetKey} from './deployment_target';
 import {Action, ActionParameter, AffectedConcept, AiContext, ALLOWED_DIALECTS, ALLOWED_DIALECTS_0_3, CARDINALITIES, checkedJoinSides, CONCEPT_OPERATIONS, Constraint, CONSTRAINT_SEVERITIES, coversKey, CustomExtension, DATA_TYPES, DataType, DialectExpression, Entity, Executor, Field, FIELD_DEFAULT_AGGREGATIONS, FIELD_DEFAULT_TIME_GRANULARITIES, FieldExtendedMetadata, Flavor, hasUsableKey, isFieldBound, isOssie03Version, Metric, METRIC_DESIRED_DIRECTIONS, MetricExtendedMetadata, normalizeDataType, OSSIE_0_3_VERSION, ossie03Enabled, OSSIE_SQL, ProfileSpec, Relationship, SemanticModel, SqlDialect, VIOLATION_EFFECTS,} from './ir';
-import {keyEntryIdentity, lowerAscii, NameKind, nameProblem, QuotedMatch, unquoteOssieIdentifier} from './names';
-import {DeclaredConcept, declaredConceptFields, declaredFieldNames} from './resolve_inheritance';
-import {DEFAULT_PROFILE, fieldsOnTables, importCommand, importHint, noTextFor, profileSpecOf, sourcesDialect, TableDialects, tableDialects, targetKeysFor, transpileAdvice, TranspileOutcomes} from './resolve_profiles';
+import {keyEntryIdentity, lowerAscii, NameKind, NameLookup, nameProblem, QuotedMatch, unquoteOssieIdentifier} from './names';
+import {DeclaredConcept, declaredConceptFields, declaredFieldNames, survivingEntities} from './resolve_inheritance';
+import {DEFAULT_PROFILE, excludedMetricReason, fieldsOnTables, importCommand, importHint, noTextFor, possibleDialects, profileSpecOf, sourcesDialect, TableDialects, tableDialects, targetKeysFor, transpileAdvice, TranspileOutcomes} from './resolve_profiles';
 import {columnsForSource, entitiesReached, entryQuotedMatch, withoutQualifier} from './sql_expr_utils';
 import {aggSourceCalls, EntityMetricsIndex, entityMetricsIndex, holdsNoSql, holdsOssieSqlError, ossieAggMetricRefs, validateOssieSql, withoutComments} from './sql_parser';
 import {doubleQuotedNames, hasDoubleQuotedColumn} from './transpile';
@@ -2930,7 +2930,16 @@ function fieldWarnings(
     model: SemanticModel, preferred: string, textChecked: boolean,
     document: string, outcomes?: TranspileOutcomes,
     dialects?: AdviceDialects): string[] {
-  return fieldsOnTables(model, true)
+  const excludedEntities = model.excludedEntities?.length ?
+      new Set(model.excludedEntities) :
+      undefined;
+  const checked = excludedEntities ?
+      {...model, entities: survivingEntities(model.entities ?? [], excludedEntities)} :
+      model;
+  return fieldsOnTables(checked, true)
+      .filter(
+          ({entity, field}) => !excludedEntities?.has(entity.name) &&
+              !entity.excludedFields?.includes(field.name))
       .map(({entity: e, field: f, table}) => tableWarning(
                f, {
                  ctx: `field '${e.name}.${f.name}'`,
@@ -3102,20 +3111,24 @@ export function entityAndMetricWarnings(
     adviceModel: SemanticModel = model,
     dialects?: AdviceDialects): string[] {
   const entities = model.entities ?? [];
+  const excludedEntities = new Set(model.excludedEntities);
+  const activeEntities = excludedEntities.size ?
+      entities.filter(e => !excludedEntities.has(e.name)) :
+      entities;
   const adviceEntities = adviceModel.entities ?? [];
   const adviceByName = new Map(adviceEntities.map(e => [e.name, e]));
   const profiles = extraProfiles?.length ?
       [...(adviceModel.profiles ?? []), ...extraProfiles] :
       adviceModel.profiles;
-  const metricModel = {...model, entities};
+  const metricModel = {...model, entities: activeEntities};
   const metricAdviceModel = {...adviceModel, entities: adviceEntities, profiles};
   const out = modelUniqueKeyWarnings(model, profileStatedUniqueKeys);
   out.push(...fieldWarnings(
       model, preferred, textChecked, document, outcomes, dialects));
   const entityNames = entities.map(e => e.name);
-  const impliedDialect = sourcesDialect(model);
+  const impliedDialect = sourcesDialect({entities: activeEntities});
   const excluded = new Set(model.excludedMetrics);
-  for (const e of entities) {
+  for (const e of activeEntities) {
     const adviceOwner = adviceByName.get(e.name) ?? e;
     for (const m of e.metrics ?? []) {
       if (excluded.has(`${e.name}.${m.name}`)) continue;
@@ -3128,8 +3141,21 @@ export function entityAndMetricWarnings(
   const adviceEntityMetrics =
       isOssie03Version(model.version) ? entityMetricsIndex(adviceEntities) :
                                         undefined;
+  const excludedEntityLookup =
+      excludedEntities.size ? new NameLookup(excludedEntities) : undefined;
+  const fallbackCandidates = excludedEntityLookup && impliedDialect === null ?
+      possibleDialects(activeEntities) :
+      [];
   for (const m of model.metrics ?? []) {
     if (excluded.has(m.name)) continue;
+    const metricEntity = m.authoredEntity ?? m.entity;
+    if (excludedEntityLookup &&
+        excludedMetricReason(
+            m, metricEntity, [], [], false, impliedDialect, excludedEntities,
+            excludedEntityLookup, fallbackCandidates, model, undefined,
+            adviceEntityMetrics) !== undefined) {
+      continue;
+    }
     const {warning: mw} = inferMetricEntities(
         m, entityNames, preferred, impliedDialect, messageVersion(model));
     const w = metricWarning(
@@ -3157,15 +3183,22 @@ export function joinKeyLoadWarnings(
     model: SemanticModel, document = model.name,
     inheritanceResolved?: boolean): string[] {
   if (!isOssie03Version(model.version) || inheritanceResolved === false) return [];
+  const excludedEntities = new Set(model.excludedEntities);
   if (inheritanceResolved === undefined) {
-    try { declaredConceptFields(model); } catch { return []; }
+    const checked = excludedEntities.size ?
+        {...model, entities: survivingEntities(model.entities ?? [], excludedEntities)} :
+        model;
+    try { declaredConceptFields(checked); } catch { return []; }
   }
   const vanilla = flavorOf(model.version) === 'ossie';
   const fieldNames = declaredFieldNames(model);
   const byName = new Map((model.entities ?? []).map(e => [e.name, e]));
   const out: string[] = [];
   for (const rel of model.relationships ?? []) {
-    if (rel.association) continue;
+    if (rel.association || excludedEntities.has(rel.source.entity) ||
+        excludedEntities.has(rel.destination.entity)) {
+      continue;
+    }
     for (const {side} of checkedJoinSides(rel)) {
       const end = side === 'from' ? rel.source : rel.destination;
       const target = end.columns.length ? byName.get(end.entity) : undefined;
@@ -3338,10 +3371,13 @@ export function modelUniqueKeyWarnings(
   if (!isOssie03Version(model.version)) return [];
   const word = entityWord(model);
   const vanilla = flavorOf(model.version) === 'ossie';
-  return (model.entities ?? []).flatMap(e => uniqueKeyWarnings(
-      e.uniqueKeys,
-      `${profileStatedUniqueKeys?.has(e.name) ? 'entity' : word} '${e.name}'`,
-      vanilla));
+  const excludedEntities = new Set(model.excludedEntities);
+  return (model.entities ?? [])
+      .filter(e => !excludedEntities.has(e.name))
+      .flatMap(e => uniqueKeyWarnings(
+          e.uniqueKeys,
+          `${profileStatedUniqueKeys?.has(e.name) ? 'entity' : word} '${e.name}'`,
+          vanilla));
 }
 
 // Warns when two unique keys on one dataset list the same entries in any order
