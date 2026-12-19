@@ -25,7 +25,7 @@ import {storeLine} from '../../src/libts/semantic/runtime/store';
 import {validatePushRequirements} from '../../src/libts/semantic/validate';
 import {profiles, skillsGenerate} from '../../src/tool/commands';
 import {passGraphChecks, passSourceCheck} from '../libts/mocks';
-import {pinOssie03} from '../libts/ossie03';
+import {pinOssie03, withOssie03} from '../libts/ossie03';
 
 pinOssie03('0');
 
@@ -742,4 +742,121 @@ describe('demo/semantic-model/skill/', () => {
         expect(logs.join('\n'))
             .toContain('my-project/my-instance/semantic_skill_demo');
       });
+});
+
+describe('entities_exclude in createSemanticRuntimes and skills-generate', () => {
+  const BQ = (t: string) => `bigquery.googleapis.com/projects/acme-analytics/datasets/sales/tables/${t}`;
+  const THIRD_PARTY = 'projects/p/locations/us/entryGroups/ext/entries/sf_fulfillments';
+
+  test('omits excluded leaves, third-party sources, excluded metrics, and label-only ancestors while keeping inherited fields', () =>
+    withOssie03('1', async () => {
+      writeModel('commerce.yaml', `version: "0.3.0.dev0/google"
+name: commerce
+description: Orders and VIP accounts.
+deployments:
+  - name: ops
+    target: ${SPANNER}/databases/commerce/graphs/commerce
+    profile: ops
+entities:
+  - name: Account
+    source: ${BQ('accounts')}
+    primary_key: [account_id]
+    fields:
+      - {name: account_id, expression: {nonportable_dialects: [{dialect: ANSI_SQL, expression: account_id}]}}
+      - {name: display_name, expression: {nonportable_dialects: [{dialect: ANSI_SQL, expression: display_name}]}}
+      - {name: tier, expression: {nonportable_dialects: [{dialect: ANSI_SQL, expression: Tier}]}}
+  - name: VipAccount
+    extends: [Account]
+    source: ${BQ('vip_accounts')}
+    primary_key: [account_id]
+    fields:
+      - {name: account_id, expression: {nonportable_dialects: [{dialect: ANSI_SQL, expression: account_id}]}}
+      - {name: display_name, expression: {nonportable_dialects: [{dialect: ANSI_SQL, expression: display_name}]}}
+      - {name: concierge, expression: {nonportable_dialects: [{dialect: ANSI_SQL, expression: concierge}]}}
+  - name: fulfillments
+    source: ${THIRD_PARTY}
+    primary_key: [fulfillment_id]
+    fields:
+      - {name: fulfillment_id, expression: {nonportable_dialects: [{dialect: ANSI_SQL, expression: fulfillment_id}]}}
+      - {name: cost, expression: {nonportable_dialects: [{dialect: ANSI_SQL, expression: cost}]}}
+    metrics:
+      - {name: total_cost, expression: {nonportable_dialects: [{dialect: BIGQUERY, expression: "SUM(cost)"}]}}
+relationships:
+  - {name: vip_fulfillments, from: fulfillments, to: VipAccount, from_columns: [fulfillment_id], to_columns: [account_id]}
+  - {name: vip_self, from: VipAccount, to: VipAccount, from_columns: [account_id], to_columns: [account_id]}
+metrics:
+  - {name: combined_cost, expression: {nonportable_dialects: [{dialect: BIGQUERY, expression: "SUM(fulfillments.cost)"}]}}
+  - {name: vip_count, entity: VipAccount, expression: {nonportable_dialects: [{dialect: BIGQUERY, expression: "COUNT(VipAccount.account_id)"}]}}
+actions:
+  - name: update_concierge
+    description: Updates a VIP account concierge.
+    parameters:
+      - {name: account_id, type: STRING}
+      - {name: concierge, type: STRING}
+`);
+      writeModel('commerce.profile.ops.yaml', `name: ops
+entities:
+  - name: VipAccount
+    source: ${SPANNER}/databases/commerce/tables/VipAccounts
+    fields:
+      - {name: account_id, expression: {nonportable_dialects: [{dialect: ANSI_SQL, expression: AccountId}]}}
+      - {name: display_name, expression: {nonportable_dialects: [{dialect: ANSI_SQL, expression: DisplayName}]}}
+      - {name: concierge, expression: {nonportable_dialects: [{dialect: ANSI_SQL, expression: Concierge}]}}
+entities_exclude: [Account, fulfillments]
+actions:
+  - name: update_concierge
+    executor:
+      sql:
+        statements:
+          - UPDATE VipAccounts SET Concierge = @concierge WHERE AccountId = @account_id
+`);
+
+      const runtimes = await createSemanticRuntimes({path: dir, profile: 'ops', ctx: CTX});
+      if ('error' in runtimes) throw new Error(runtimes.error);
+      expect(runtimes).toHaveLength(1);
+      const rt = runtimes[0];
+      expect(rt.storeError).toBeUndefined();
+      expect(rt.model.entities.map(e => e.name)).toEqual(['VipAccount']);
+      expect(rt.model.entities[0].fields.map(f => f.name))
+          .toEqual(['account_id', 'display_name', 'concierge', 'tier']);
+      // Inherited field 'tier' was not rebound in ops, so Account's BigQuery
+      // physical binding does not leak onto VipAccount.
+      const inheritedTier = rt.model.entities[0].fields.find(f => f.name === 'tier')!;
+      expect(inheritedTier.expression).toBeUndefined();
+      expect(inheritedTier.dialects).toBeUndefined();
+      expect(inheritedTier.sql).toBeUndefined();
+      expect(rt.model.relationships.map(r => r.name)).toEqual(['vip_self']);
+      expect(rt.model.metrics.map(m => m.name)).toEqual(['vip_count']);
+      expect(rt.model.excludedEntities).toBeUndefined();
+      expect(rt.model.nonLeafEntities).toBeUndefined();
+
+      const outDir = path.join(dir, 'skills-out');
+      expect(await skillsGenerate({profile: 'ops', out: outDir})).toBe(0);
+      const skillMd = fs.readFileSync(path.join(outDir, 'commerce', 'SKILL.md'), 'utf8');
+      expect(skillMd).toContain('VipAccount -> table VipAccounts');
+      expect(skillMd).toContain('VipAccount.display_name');
+      expect(skillMd).not.toContain('VipAccount.tier');
+      expect(skillMd).toContain('VipAccount.concierge');
+      expect(skillMd).not.toContain('\nAccount -> table');
+      expect(skillMd).not.toContain('fulfillments');
+
+      // Negative control: a non-excluded third-party entity is still refused.
+      writeModel('commerce.profile.ops.yaml', `name: ops
+entities:
+  - name: VipAccount
+    source: ${SPANNER}/databases/commerce/tables/VipAccounts
+    fields:
+      - {name: account_id, expression: {nonportable_dialects: [{dialect: ANSI_SQL, expression: AccountId}]}}
+      - {name: display_name, expression: {nonportable_dialects: [{dialect: ANSI_SQL, expression: DisplayName}]}}
+      - {name: concierge, expression: {nonportable_dialects: [{dialect: ANSI_SQL, expression: Concierge}]}}
+  - name: fulfillments
+    source: ${THIRD_PARTY}
+    fields:
+      - {name: fulfillment_id, expression: {nonportable_dialects: [{dialect: ANSI_SQL, expression: fulfillment_id}]}}
+      - {name: cost, expression: {nonportable_dialects: [{dialect: ANSI_SQL, expression: cost}]}}
+entities_exclude: [Account]
+`);
+      expect(await createSemanticRuntimes({path: dir, profile: 'ops', ctx: CTX}))
+          .toEqual({error: expect.stringContaining("binds entity 'fulfillments' to third-party table")});
+    }));
 });

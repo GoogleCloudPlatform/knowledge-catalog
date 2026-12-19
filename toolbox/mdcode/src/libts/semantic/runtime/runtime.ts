@@ -24,8 +24,8 @@ import {Sources} from '../../source';
 import {SemanticModelSource} from '../../sources/semantic-model';
 import {isOssie03Version, ProfileSpec, SemanticModel} from '../ir';
 import {bindsThirdPartyTable, entityWord, loadSemanticModels, ModelDocument, SemanticModelError} from '../loader';
-import {resolveInheritance, ResolveResult} from '../resolve_inheritance';
-import {DeclaredProfile, declaredProfiles, DEFAULT_PROFILE, loadAlone, loadProfileFile, profileBindingInput, profileErrorMessage, profileForDocument, readProfileSpecs, reservedProfileNameError, TranspileOutcomes, undeclaredProfileError, unknownProfileMessage} from '../resolve_profiles';
+import {resolveInheritance, ResolveResult, survivingEntities} from '../resolve_inheritance';
+import {DeclaredProfile, declaredProfiles, DEFAULT_PROFILE, filterExcludedMetrics, loadAlone, loadProfileFile, profileBindingInput, profileErrorMessage, profileForDocument, readProfileSpecs, reservedProfileNameError, TranspileOutcomes, undeclaredProfileError, unknownProfileMessage} from '../resolve_profiles';
 import {dialectErrors, labeledFiles, sourceDialects} from '../source_dialect';
 import {loadSqlEngine} from '../sql_parser';
 import {bindingJoinKeyWarnings} from '../validate';
@@ -319,7 +319,9 @@ export async function createSemanticRuntimes(options: CreateRuntimeOptions = {})
 
   // kcmd has no engine that reads a third-party table.
   for (const {document, model} of models) {
-    const bound = (model.entities ?? []).find(bindsThirdPartyTable);
+    const excluded = new Set(model.excludedEntities ?? []);
+    const bound = (model.entities ?? []).find(
+        e => !excluded.has(e.name) && bindsThirdPartyTable(e));
     if (bound) {
       return {
         error: `[${document}] model '${model.name}' binds ${
@@ -351,11 +353,20 @@ export async function createSemanticRuntimes(options: CreateRuntimeOptions = {})
   const runtimes: SemanticRuntime[] = [];
   const alloyDb = new AlloyDbClient(ctx);
   for (const {document, model: authored} of models) {
-    // An excluded metric is not available under the profile.
+    const excludedEntities = new Set(authored.excludedEntities ?? []);
     const excludedMetrics = new Set(authored.excludedMetrics ?? []);
-    if (excludedMetrics.size) {
+    if (excludedEntities.size || excludedMetrics.size) {
       authored.metrics =
-          (authored.metrics ?? []).filter(m => !excludedMetrics.has(m.name));
+          filterExcludedMetrics(authored, excludedEntities, excludedMetrics);
+    }
+    if (excludedEntities.size) {
+      authored.entities =
+          survivingEntities(authored.entities ?? [], excludedEntities);
+      authored.relationships = (authored.relationships ?? []).filter(
+          r => !excludedEntities.has(r.source.entity) &&
+              !excludedEntities.has(r.destination.entity));
+    }
+    if (excludedMetrics.size) {
       for (const e of authored.entities ?? []) {
         if (e.metrics?.length) {
           e.metrics = e.metrics.filter(
@@ -391,6 +402,11 @@ export async function createSemanticRuntimes(options: CreateRuntimeOptions = {})
         error: `[${document}] model '${authored.name}': ${message}${
             message.endsWith('.') ? '' : '.'}`,
       };
+    }
+    if (excludedEntities.size) {
+      resolved.model.entities = (resolved.model.entities ?? []).filter(
+          e => !excludedEntities.has(e.name));
+      delete resolved.model.excludedEntities;
     }
     for (const w of resolved.warnings) warn(`Warning: ${w}`);
     // An AlloyDB database is reached through its cluster's primary instance.

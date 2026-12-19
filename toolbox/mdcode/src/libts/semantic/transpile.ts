@@ -35,7 +35,7 @@ import {article, dialectLookupKey, entityWord, spannerDatabaseOf, writtenSource}
 import {declaredName, lowerAscii, NameLookup, qualifierCaseMiss, QuotedMatch} from './names';
 import {OssieTarget, ossieToBigQuery, ossieToSpanner, OssieTranslateOptions} from './ossie_translate';
 import {ancestorsOf, declaredFieldNames} from './resolve_inheritance';
-import {fieldsByEntity, profileFieldsByEntity, profileTranspileTargets, sourcesDialect} from './resolve_profiles';
+import {excludedEntitiesOf, fieldsByEntity, profileFieldsByEntity, profileTranspileTargets, sourcesDialect} from './resolve_profiles';
 import {columnReferences, entryQuotedMatch, sqlWithoutComments} from './sql_expr_utils';
 import {isReservedKeyword, isSimpleIdentifier} from './sql_identifiers';
 import {loadedSqlEngine, loadSqlEngine, mysqlForEngine, PolyglotEngine, SqlToken, sqlExpressionTree} from './sql_parser';
@@ -300,7 +300,9 @@ function createOssie03Context(
       const hasSourceField = declaredName('source', false, known, 'anyCase') !== undefined;
       const qualifiedName = `${owner.name}.${metricName}`;
       const runsMetric = (p: ProfileSpec) =>
-          p.metricsExclude !== '*' && !(p.metricsExclude ?? []).includes(qualifiedName);
+          !excludedEntitiesOf(p, entityByName).has(owner.name) &&
+          p.metricsExclude !== '*' &&
+          !(p.metricsExclude ?? []).includes(qualifiedName);
       const activeKnown =
           (target === 'SPANNER' ? spKnownProfiles : bqProfiles).filter(runsMetric);
       const activeUnread =

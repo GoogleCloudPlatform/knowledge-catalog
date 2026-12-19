@@ -26,8 +26,8 @@
 import {AiContext, Association, Entity, expressionDialectFor, Field, isFieldBound, isOssie03Version, Metric, referencedSide, Relationship, SemanticModel, SqlDialect,} from './ir';
 import {entityWord, flavorOf} from './loader';
 import {NameLookup, QuotedMatch} from './names';
-import {declaredFieldNames, resolveInheritance} from './resolve_inheritance';
-import {resolveKeyOrJoinField} from './resolve_profiles';
+import {declaredFieldNames, resolveInheritance, survivingModel} from './resolve_inheritance';
+import {filterExcludedMetrics, resolveKeyOrJoinField} from './resolve_profiles';
 import {bareFieldsSpliced, entryQuotedMatch, fieldsNamed, isColumnName, selfReferenceMessage, withSiblingsSpliced} from './sql_expr_utils';
 import {backtick, isReservedKeyword, isSimpleIdentifier, NILADIC_DATETIME, quoteColumnIfReserved, quoteIdentifier, quoteIfReserved} from './sql_identifiers';
 import {sqlExpressionTree} from './sql_parser';
@@ -171,14 +171,15 @@ export function generateGraphDdl(
   // consumes the raw model, so its output is unaffected. An inherited field
   // that names a field of its ancestor names the subtype's field of that name,
   // and renders from its SQL (see fieldSql).
-  const resolved = resolveInheritance(model, undefined, {requalify: true});
+  const excludedNames = new Set(model.excludedEntities ?? []);
+  const inputModel = survivingModel(model, excludedNames);
+  const resolved = resolveInheritance(inputModel, undefined, {requalify: true});
   warnings.push(...resolved.warnings);
 
   // The IR requires entities/relationships/metrics, but be defensive against a
   // hand-built or partially-deserialized model rather than throwing on `.map`.
   const entities = resolved.model.entities ?? [];
   const relationships = resolved.model.relationships ?? [];
-  const metrics = resolved.model.metrics ?? [];
 
   // Knowledge Catalog is the only system an action or a constraint reaches
   // (kc_actions.ts, kc_constraints.ts), so this leg emits nothing for either.
@@ -203,12 +204,16 @@ export function generateGraphDdl(
   // parent's label already reaches every row of its descendants' tables, so a
   // node table of its own would add its rows to that label as well. Either
   // kind survives only as a LABEL on its descendants' node tables, which carry
-  // its flattened fields. resolveInheritance expanded each `extends` to the
-  // full ancestor set, so the parents are exactly the names some `extends`
-  // lists.
+  // its flattened fields. `parentNames` unions `extends` from unpruned
+  // `model.entities` (before `survivingModel` drops excluded subtypes) and
+  // `model.nonLeafEntities` (recorded by `pruneUnavailable`), so excluding or
+  // pruning subtypes does not promote a concrete supertype into a node table.
   const abstractNames =
       new Set(entities.filter(e => e.abstract).map(e => e.name));
-  const parentNames = new Set(entities.flatMap(e => e.extends ?? []));
+  const parentNames = new Set([
+    ...(model.entities ?? []).flatMap(e => e.extends ?? []),
+    ...(model.nonLeafEntities ?? []),
+  ]);
 
   // A graph node table requires a non-empty KEY: the entity's primary key
   // (nodeKey). An entity without one cannot form a valid node, so skip it and,
@@ -216,9 +221,10 @@ export function generateGraphDdl(
   // invalid DDL.
   const skipped = new Set<string>();
   const validEntities = entities.filter(entity => {
-    // An abstract entity or a parent has no node table by design, not for a
-    // defect, so skip it without a warning. A parent needs no KEY.
-    if (abstractNames.has(entity.name) || parentNames.has(entity.name)) {
+    // An abstract entity, a parent, or an excluded entity has no node table by
+    // design, not for a defect, so skip it without a warning.
+    if (abstractNames.has(entity.name) || parentNames.has(entity.name) ||
+        excludedNames.has(entity.name)) {
       skipped.add(entity.name);
       return false;
     }
@@ -259,14 +265,14 @@ export function generateGraphDdl(
             `subtypes, and ${engine.name} accepts OPTIONS only on a table's ` +
             `DEFAULT LABEL)`);
       }
-    } else if (abstractNames.has(name)) {
+    } else if (abstractNames.has(name) && !excludedNames.has(name)) {
       warnings.push(
-          `abstract entity '${name}' has no table, and no entity with a node ` +
+          `abstract ${word} '${name}' has no table, and no ${word} with a node ` +
           `table extends it, so it produces no graph element`);
-    } else if (parentNames.has(name)) {
+    } else if (parentNames.has(name) && !excludedNames.has(name)) {
       warnings.push(
-          `entity '${name}' is extended by another entity, so it has no node ` +
-          `table, and no entity with a node table extends it, so it produces ` +
+          `${word} '${name}' is extended by another ${word}, so it has no node ` +
+          `table, and no ${word} with a node table extends it, so it produces ` +
           `no graph element`);
     }
   }
@@ -280,15 +286,19 @@ export function generateGraphDdl(
   // entity dropped.
   if (!validEntities.length) {
     let reason: string;
-    if (!entities.length) {
+    if (!(model.entities ?? []).length) {
       reason = 'the model declares no entities';
-    } else if (entities.every(e => e.abstract)) {
+    } else if ((model.entities ?? []).every(e => e.abstract)) {
       reason =
           'every entity is abstract (a table-less supertype forms no node table)';
-    } else if (entities.every(
-                   e => abstractNames.has(e.name) || parentNames.has(e.name))) {
-      reason = 'every entity is abstract or extended by another entity (only ' +
-          'a concrete leaf forms a node table)';
+    } else if (!entities.length || entities.every(
+                   e => abstractNames.has(e.name) || parentNames.has(e.name) ||
+                       excludedNames.has(e.name))) {
+      reason = excludedNames.size ?
+          `every ${word} is abstract, extended by another ${word}, or excluded ` +
+              `(only a bound concrete leaf forms a node table)` :
+          `every ${word} is abstract or extended by another ${word} (only ` +
+              `a concrete leaf forms a node table)`;
     } else {
       const leaf =
           parentNames.size || abstractNames.size ? 'concrete leaf ' : '';
@@ -312,10 +322,16 @@ export function generateGraphDdl(
             'through' in sql ? [...through, ...sql.through] : through, entity,
             engine)
       };
-  const entityMetrics = entities.flatMap(
-      owner => (owner.metrics ?? []).map(metric => ({metric, owner})));
+  const excludedMetrics = new Set(model.excludedMetrics ?? []);
+  const activeMetrics =
+      filterExcludedMetrics(model, excludedNames, excludedMetrics);
+  const entityMetrics = entities
+      .filter(owner => !excludedNames.has(owner.name))
+      .flatMap(owner => (owner.metrics ?? [])
+          .filter(metric => !excludedMetrics.has(`${owner.name}.${metric.name}`))
+          .map(metric => ({metric, owner})));
   const measurePropertiesByEntity = engine.placeMetrics(
-      metrics, {
+      activeMetrics, {
         entityByName,
         skipped,
         parents: parentNames,
@@ -355,7 +371,7 @@ export function generateGraphDdl(
   // model as given, before resolution, because resolution leaves off the
   // fields a profile excludes on the entity itself, and an exclusion on an
   // entity with no node table excludes nothing from the graph.
-  const fieldNames = declaredFieldNames(model);
+  const fieldNames = declaredFieldNames(inputModel);
   const ancestorProperties = new Map<string, string[]>();
   for (const name of labelled) {
     const leaves = validEntities.filter(e => e.extends?.includes(name));
@@ -386,8 +402,9 @@ export function generateGraphDdl(
             // edge cannot resolve, so drop it too.
             const dangling = [
               ...new Set([rel.source.entity, rel.destination.entity]),
-            ].filter(n => skipped.has(n));
+            ].filter(n => skipped.has(n) || excludedNames.has(n));
             if (!dangling.length) return true;
+            if (dangling.some(n => excludedNames.has(n))) return false;
             warnings.push(
                 `relationship '${rel.name}': references skipped entity ` +
                 `${dangling.map(n => `'${n}'`).join(', ')}; edge omitted`);
