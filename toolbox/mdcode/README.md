@@ -133,6 +133,8 @@ else {
 ### CLI
 
 The package provides the `kcmd` CLI tool, which runs on Node.js 22.12 or later.
+[Build the standalone CLI](#standalone-cli) to run the Context Set example below
+or work with semantic models. The npm CLI does not support these scopes.
 
 ```bash
 # Initialize a new catalog snapshot for a bigquery dataset
@@ -204,6 +206,21 @@ kcmd push
 ```
 
 NOTE: The CLI uses `gcloud` to obtain authentication tokens, so ensure you are authenticated via `gcloud auth application-default login`.
+
+#### Standalone CLI
+
+From the root of a clone of this repository, run these commands. npm 12 does not
+run Bun's install script by default, so the third command runs it.
+
+```bash
+cd toolbox/mdcode
+npm ci
+node node_modules/bun/install.js
+npm run build:tool
+export PATH="$PWD/dist:$PATH"
+```
+
+Change to your catalog workspace in the same shell before you run the examples.
 
 #### Environment variables
 
