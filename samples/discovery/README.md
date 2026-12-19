@@ -30,7 +30,7 @@ Install the dependencies. It is recommended to create a Python Virtual Environme
 python3 -m venv /tmp/kcsearch  
 source /tmp/kcsearch/bin/activate  
 
-cd samples/discovery
+cd knowledge-catalog/samples/discovery
 pip3 install -r requirements.txt  
 ```
 
