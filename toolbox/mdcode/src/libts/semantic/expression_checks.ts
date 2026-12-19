@@ -2,12 +2,12 @@
 
 import {allMetrics, Entity, expressionDialectFor, expressionForDialect, Field, isOssie03Version, Metric, OSSIE_SQL, SemanticModel} from './ir';
 import {article, entitiesWord, entityWord, expressionFormFor, extensionsKey, flavorOf, googleVersionOf, inheritedNoSqlProblems, messageVersion, noSqlProblemOf, noSqlReason, skipBigQueryAggWarning, writtenSource} from './loader';
-import {declaredName, fieldCaseErrors, NameLookup, qualifierCaseError, QuotedMatch, referenceAsWritten, upperAscii} from './names';
+import {declaredName, fieldCaseErrors, NameLookup, ossieIdentifier, qualifierCaseError, QuotedMatch, referenceAsWritten, upperAscii, upperQuotedSpellings} from './names';
 import {declaredConceptFields, declaredFieldNames, EntityFieldNames, resolveInheritance} from './resolve_inheritance';
 import {boundDeclaration, DialectLoad, expressionSources, fieldsOnTables, firstEntityPerDatabase, noTextFor, possibleDialects, sourcesDialect, textsFor} from './resolve_profiles';
 import {columnsForSource, columnsWithoutDialect, entitiesReached, entryQuotedMatch, fieldsNamed, fieldsReadOn, holdsSubquery, measureEntities, selfReferenceMessage} from './sql_expr_utils';
 import {hashStartsComment} from './sql_identifiers';
-import {holdsOssieSqlError, isOssieAggSourceRef, ossieAggCalls, ossieColumns, ossieSourceQualifierMatches, SqlColumn} from './sql_parser';
+import {EntityMetricsIndex, entityMetricsIndex, holdsOssieSqlError, isOssieAggSourceRef, OssieAggCall, ossieAggCalls, ossieColumns, ossieMetricSql, ossieSourceQualifierMatches, SqlColumn} from './sql_parser';
 
 // A field of an entity, or a metric.
 export type ExpressionItem = {entity: string; field: string}|{metric: string};
@@ -107,8 +107,10 @@ function quotedSourceCase(qualifier: string, quoted: boolean|undefined):
 //        a graph push catches it even when pruning drops either side.
 //     7. Reject a text that holds a query, such as a subquery or a CTE, since
 //        a metric reads fields. The rules above leave such a text out.
-//     8. In 0.3.0, also reject any 3+-part path in `sql` (a metric's `sql`
-//        references fields as `<word>.field`).
+//     8. In 0.3.0, also check model-level `sql` for 3+-part paths (fields are
+//        written `<word>.field`), bare `AGG(<word>.metric)` calls against
+//        declared entity-scoped metrics (refusing modifiers and other `AGG`
+//        forms), and entity-scoped metrics referenced outside `AGG`.
 //   - For each field on each entity E:
 //     - In 0.3.0, delegate to ossie03FieldProblems: reject any qualified path
 //       in `sql`, any subquery/CTE, and any reference qualified by a declared
@@ -345,8 +347,12 @@ export function expressionProblems(
   const entityOfMetric =
       new Map((model.metrics ?? []).map(m => [m.name, m.entity]));
   const metricNames = new NameLookup(entityOfMetric.keys());
+  const entityMetrics =
+      ossie03 ? entityMetricsIndex(model.entities) : undefined;
   for (const metric of model.metrics ?? []) {
     const item = {metric: metric.name};
+    const where =
+        `metric '${metric.name}' in model '${model.name}' (${document})`;
     const authored = metric.authoredEntity;
     const anchor = authored ?? metric.entity;
     // Whether `written`, read where a field belongs, names another metric of
@@ -374,8 +380,7 @@ export function expressionProblems(
       if (!metricsRead.has(name)) {
         metricsRead.add(name);
         errors.push({item, problem:
-            `metric '${metric.name}' in model '${model.name}' (${
-                document}): '${name}' is a metric, and a metric over ` +
+            `${where}: '${name}' is a metric, and a metric over ` +
             `other metrics is not supported in this version; write the ` +
             `expression of '${name}' in its place.`});
       }
@@ -386,8 +391,15 @@ export function expressionProblems(
     const readable =
         sources.filter(s => noSqlReason(s.text, s.dialect) === undefined);
     const allColumns: SqlColumn[] = [];
-    const entryColumns:
-        Array<{columns: readonly SqlColumn[]; quotedMatch: QuotedMatch}> = [];
+    const entryColumns: Array<{
+      columns: readonly SqlColumn[];
+      quotedMatch: QuotedMatch;
+      reached?: string[];
+    }> = [];
+    const aggErrors = new Set<string>();
+    const bareEntityMetrics = new Set<string>();
+    let hasAggCalls = false;
+    let hasInvalidAgg = false;
     const longPaths: string[] = [];
     const unreadDialects: string[] = [];
     const queried: string[] = [];
@@ -400,18 +412,63 @@ export function expressionProblems(
         continue;
       }
       if (ossie03 && dialect === OSSIE_SQL) {
-        const parsed = ossieColumns(text);
+        const parsed = ossieMetricSql(text, entityMetrics!);
         if (!parsed) {
           unreadDialects.push(dialect);
           continue;
         }
-        // Model-scoped metric `sql` takes 2-part `dataset.field` names.
+        // Model-scoped metric `sql` takes 2-part `dataset.field` names and
+        // bare `AGG(dataset.metric)` calls.
         for (const path of parsed.long) {
           if (!longPaths.includes(path)) longPaths.push(path);
+        }
+        if (parsed.aggRefs.length > 0 || parsed.invalidAggCalls.length > 0) {
+          hasAggCalls = true;
+        }
+        for (const agg of parsed.invalidAggCalls) {
+          hasInvalidAgg = true;
+          const problem = modelAggError(
+              where, agg, word, entityMetrics!, fieldsByEntity, metricNames,
+              model.name);
+          if (!aggErrors.has(problem)) {
+            aggErrors.add(problem);
+            errors.push({item, problem});
+          }
+        }
+        for (const col of parsed.columns) {
+          if (col.qualifier === undefined) continue;
+          const entity = declaredName(
+              col.qualifier, col.quotedQualifier, entityLookup, 'upper');
+          if (entity === undefined ||
+              declaredName(col.name, col.quotedName, fieldsByEntity.get(entity)!.names, 'upper') !== undefined) {
+            continue;
+          }
+          const em = declaredName(
+              col.name, col.quotedName, entityMetrics!.metricsByEntity.get(entity) ?? [], 'upper');
+          if (em === undefined) continue;
+          const key = `${entity}.${em}`;
+          const host = col.forbidsAggHost;
+          const dedupe = `${key}\0${host ?? ''}`;
+          if (!bareEntityMetrics.has(dedupe)) {
+            bareEntityMetrics.add(dedupe);
+            const aggForm =
+                `AGG(${ossieIdentifier(entity)}.${ossieIdentifier(em)})`;
+            errors.push({
+              item,
+              problem: host ?
+                  `${where}: '${key}' is ${article(word)} ${
+                      word}-scoped metric; it is already aggregated and ` +
+                      `cannot be used inside ${host}. Use ${aggForm} outside ` +
+                      `${host}.` :
+                  `${where}: '${key}' is ${article(word)} ${
+                      word}-scoped metric; write ${aggForm}.`,
+            });
+          }
         }
         entryColumns.push({
           columns: parsed.columns,
           quotedMatch: entryQuotedMatch(model.version, dialect),
+          reached: parsed.reached,
         });
         allColumns.push(...parsed.columns);
         continue;
@@ -429,22 +486,20 @@ export function expressionProblems(
     addUnreadableWarning(
         `metric '${metric.name}'`, readable.length, unreadDialects);
     if (queried.length) {
-      errors.push({item, problem: queryProblem(
-          `metric '${metric.name}' in model '${model.name}' (${document})`,
-          queried, word, true) + '.'});
+      errors.push({item, problem: queryProblem(where, queried, word, true) + '.'});
     }
     for (const path of longPaths) {
       errors.push({
         item,
-        problem: `metric '${metric.name}' in model '${model.name}' (${
-            document}): '${path}' in its 'sql' has more than two parts; a ` +
+        problem: `${where}: '${path}' in its 'sql' has more than two parts; a ` +
             `metric's 'sql' references fields as '${word}.field'.`,
       });
     }
 
     const reached: string[] = [];
-    for (const {columns, quotedMatch} of entryColumns) {
-      for (const e of entitiesReached(columns, entityLookup, quotedMatch)) {
+    for (const entry of entryColumns) {
+      for (const e of entry.reached ??
+           entitiesReached(entry.columns, entityLookup, entry.quotedMatch)) {
         if (!reached.includes(e)) reached.push(e);
       }
     }
@@ -461,8 +516,8 @@ export function expressionProblems(
     } else if (
         !partial &&
         (!authored && unreadDialects.length === 0 && longPaths.length === 0 &&
-             allColumns.length === 0 ||
-         !authored && reached.length > 1)) {
+             !hasAggCalls && allColumns.length === 0 ||
+         !authored && !hasInvalidAgg && reached.length > 1)) {
       const version = messageVersion(model);
       const fixHint = version !== undefined && flavorOf(version) === 'ossie' ?
           `set 'entity' in a GOOGLE ${extensionsKey(version)} block on the ` +
@@ -470,8 +525,7 @@ export function expressionProblems(
           `'entity' on the metric) or scope its expression to one ${word}.` :
           `set 'entity' on the metric or scope its expression to one ${word}.`;
       errors.push({item, problem:
-          `metric '${metric.name}' in model '${model.name}' (${
-              document}) has no 'entity' anchor and its expression${
+          `${where} has no 'entity' anchor and its expression${
               reached.length === 0 ?
                   ` reaches no declared ${word}` :
                   ` reaches multiple ${entitiesWord(model)} (${
@@ -480,21 +534,15 @@ export function expressionProblems(
     }
 
     if (anchor !== undefined && !fieldsByEntity.has(anchor)) {
-      errors.push({item, problem:
-          `metric '${metric.name}' in model '${model.name}' (${
-              document}): ${word} '${
-              anchor}' is not declared in the model.`});
+      errors.push({item, problem: `${where}: ${word} '${anchor}' is not declared in the model.`});
     }
 
-    if (!partial && longPaths.length === 0 && authored !== undefined &&
-        fieldsByEntity.has(authored) && reached.length > 0 &&
-        !reached.includes(authored)) {
+    if (!partial && longPaths.length === 0 && !hasInvalidAgg &&
+        authored !== undefined && fieldsByEntity.has(authored) &&
+        reached.length > 0 && !reached.includes(authored)) {
       errors.push({item, problem:
-          `metric '${metric.name}' in model '${model.name}' (${
-              document}) is anchored to ${word} '${
-              authored}', but its expression only references ${
-              reached.map(e => `'${e}'`).join(', ')}; the anchor ` +
-          `contradicts the SQL.`});
+          `${where} is anchored to ${word} '${authored}', but its expression only references ${
+              reached.map(e => `'${e}'`).join(', ')}; the anchor contradicts the SQL.`});
     }
 
     if (!fieldsPruned) {
@@ -521,11 +569,14 @@ export function expressionProblems(
                   .map(c => c.quotedName));
           if (!quotings.size) continue;
           const readsNoMetric = [...quotings].filter(
-              q => !readsMetric(ref, q, entityName, quotedMatch));
+              q => !(ossie03 && quotedMatch === 'upper' &&
+                     declaredName(
+                         ref, q,
+                         entityMetrics!.metricsByEntity.get(entityName) ?? [],
+                         'upper') !== undefined) &&
+                  !readsMetric(ref, q, entityName, quotedMatch));
           if (readsNoMetric.length) {
             reportedRefs.add(ref);
-            const where = `metric '${metric.name}' in model '${
-                model.name}' (${document})`;
             // Every entry's way of writing the name, as for a field.
             const cased = [...new Set(entryColumns.flatMap(
                 e => fieldCaseErrors(
@@ -558,8 +609,6 @@ export function expressionProblems(
       const token = col.qualifier !== undefined ?
           `${col.qualifier}.${col.name}` :
           col.name;
-      const where =
-          `metric '${metric.name}' in model '${model.name}' (${document})`;
       const problem = col.qualifier === undefined ?
           (readsMetric(col.name, col.quotedName, undefined, quotedMatch) ?
                undefined :
@@ -889,6 +938,54 @@ function pathBack(
   return undefined;
 }
 
+// Explains why a non-nested `AGG` call in a 0.3.0 model-level metric's `sql`
+// is not a valid bare `AGG(entity.metric)` reference.
+function modelAggError(
+    where: string, agg: OssieAggCall, word: 'entity'|'dataset',
+    entityMetrics: EntityMetricsIndex,
+    fieldsByEntity: ReadonlyMap<string, EntityFieldNames>,
+    modelMetrics: NameLookup, modelName: string): string {
+  const scopedWord = `${article(word)} ${word}-scoped metric`;
+  const lead = `${where}: '${agg.written}'`;
+  if (agg.modifier) return `${lead} has ${agg.modifier}; AGG takes no modifiers.`;
+  const {call} = agg;
+  const [arg] = call.args;
+  if (!call.star && !call.distinct && call.args.length === 1 && arg.kind === 'reference') {
+    if (arg.parts.length === 1) {
+      const m = declaredName(arg.parts[0].name, arg.parts[0].quoted, modelMetrics, 'upper');
+      if (m !== undefined) {
+        return `${lead} calls AGG on model-level metric '${m}'; AGG takes only ${scopedWord} written as '${word}.metric'.`;
+      }
+    } else if (arg.parts.length === 2) {
+      const [ePart, mPart] = arg.parts;
+      const entity = declaredName(ePart.name, ePart.quoted, entityMetrics.entities, 'upper');
+      if (entity === undefined) {
+        const cased = ePart.quoted ? declaredName(ePart.name, false, entityMetrics.entities, 'anyCase') : undefined;
+        return cased !== undefined ?
+            `${lead} uses quoted qualifier '${ePart.name}'; in Ossie SQL, a quoted name matches ${word} '${cased}' only in upper case, so write ${upperQuotedSpellings(cased)}.` :
+            `${lead} references ${word} '${ePart.name}', which is not declared in model '${modelName}'; AGG takes ${scopedWord} written as '${word}.metric'.`;
+      }
+      const cased = mPart.quoted ?
+          declaredName(mPart.name, false, entityMetrics.metricsByEntity.get(entity)!, 'anyCase') :
+          undefined;
+      if (cased !== undefined) {
+        return `${lead} uses quoted metric name '${mPart.name}'; in Ossie SQL, a quoted name matches metric '${entity}.${cased}' only in upper case, so write ${upperQuotedSpellings(cased)}.`;
+      }
+      const field = fieldsByEntity.get(entity)?.names &&
+          declaredName(mPart.name, mPart.quoted, fieldsByEntity.get(entity)!.names, 'upper');
+      if (field !== undefined) {
+        return `${lead} calls AGG on field '${entity}.${field}'; AGG takes only ${scopedWord}.`;
+      }
+      const m = declaredName(mPart.name, mPart.quoted, modelMetrics, 'upper');
+      if (m !== undefined) {
+        return `${lead} calls AGG on model-level metric '${m}'; AGG takes only ${scopedWord}.`;
+      }
+      return `${lead} references '${entity}.${mPart.name}', which is not ${scopedWord} of ${word} '${entity}'.`;
+    }
+  }
+  return `${lead} is not valid in a model-level metric's 'sql'; AGG takes a single '${word}.metric' reference to ${scopedWord}.`;
+}
+
 // Checks the 0.3.0 entity-scoped metrics of `entity`. A declared or inherited
 // field named `source` shadows the `source` qualifier in `sql`, so
 // `source.<column>` and `AGG(source.<measure>)` are refused and no message
@@ -1133,6 +1230,9 @@ export function placementProblems(
     hint: (metric: Metric, owner?: Entity) => string = () => ''): ExpressionProblem[] {
   const problems: ExpressionProblem[] = [];
   const entityNames = new NameLookup((model.entities ?? []).map(e => e.name));
+  const entityMetrics = isOssie03Version(model.version) ?
+      entityMetricsIndex(model.entities) :
+      undefined;
   const word = entityWord(model);
   for (const {metric, owner, qualifiedName} of allMetrics(model)) {
     if (alreadyFlagged.has(qualifiedName)) continue;
@@ -1141,18 +1241,23 @@ export function placementProblems(
     // The text BigQuery runs: its `BIGQUERY` entry, else its `ANSI_SQL` one,
     // else `expression` for a metric held without a dialect list.
     const bqText = expressionForDialect(metric, 'BIGQUERY');
-    if (bqText === undefined &&
-        !skipBigQueryAggWarning(metric, owner !== undefined, ['BIGQUERY']) &&
-        (metric.importedExpression !== undefined ||
-         (isOssie03Version(model.version) && metric.sql !== undefined))) {
-      const kind = metric.importedExpression !== undefined ?
-          (metric.importedDialect ?? 'vendor') :
-          'sql';
-      problems.push({item, problem:
-          `${prefix} targets a BigQuery graph with only a '${kind}' ` +
-          `expression; supply a 'BIGQUERY' or 'ANSI_SQL' expression${
-              hint(metric, owner)}.`});
-      continue;
+    if (bqText === undefined) {
+      if (skipBigQueryAggWarning(
+              metric, owner ? 'entityMetric' : 'modelMetric', ['BIGQUERY'],
+              model.entities, entityMetrics)) {
+        continue;
+      }
+      if (metric.importedExpression !== undefined ||
+          (isOssie03Version(model.version) && metric.sql !== undefined)) {
+        const kind = metric.importedExpression !== undefined ?
+            (metric.importedDialect ?? 'vendor') :
+            'sql';
+        problems.push({item, problem:
+            `${prefix} targets a BigQuery graph with only a '${kind}' ` +
+            `expression; supply a 'BIGQUERY' or 'ANSI_SQL' expression${
+                hint(metric, owner)}.`});
+        continue;
+      }
     }
     if (owner !== undefined) continue;
     const placed = measureEntities(
