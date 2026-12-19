@@ -72,7 +72,13 @@ export function catalogForm(
     const [problem] = profileProblems(logical, {...profile, actions: []});
     if (problem) return {error: problem};
   }
-  const {entries} = generateCatalogResources(pushed.model, scope);
+  let entries;
+  try {
+    ({entries} = generateCatalogResources(pushed.model, scope));
+  } catch (err) {
+    if (!(err instanceof SemanticModelError)) throw err;
+    return {error: err.message};
+  }
   const [model] = modelsFromCatalogResources(entries).models;
   return model ? {model} : {error: `'${doc.name}' gives no model`};
 }

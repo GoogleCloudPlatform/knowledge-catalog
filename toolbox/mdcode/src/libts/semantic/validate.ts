@@ -26,7 +26,7 @@ import {article, databaseOf, dialectLookupKey, entitiesWord, entityWord, express
 import {declaredName, lowerAscii, MAX_BIGQUERY_DESCRIPTION, MAX_BIGQUERY_EXTENSION_VALUE, MAX_BIGQUERY_SYNONYM_COUNT, MAX_BIGQUERY_SYNONYM_LENGTH, MAX_ENTRY_DESCRIPTION, NameKind, NameLookup, nameProblem} from './names';
 import {bindScalar, followedBy, storeCodeFor, storeMessage} from './parameters';
 import {DeclaredConcept, declaredConceptFields, declaredFieldNames, EntityFieldNames, InheritanceError, resolveInheritance} from './resolve_inheritance';
-import {appliedProfileWarnings, applyProfile, AvailabilityReport, columnBinding, DeclaredProfiles, DEFAULT_PROFILE, DialectLoad, effectiveProfileJoin, effectiveProfileKeys, fieldLabel, hasStatedProfileJoin, importHint, inheritanceErrorOf, isHalfBoundProfileJoin, keyAndJoinFieldRoles, loadProfileFile, LocalCheckError, MissingTextRecord, missingTextRecord, namedProfileErrors, profileDeployed, ProfileFiles, profileKeyState, profileUncoveredJoinMessage, ProfileWarning, pruneUnavailable, readProfileSpecs, reservedProfileNameError, resolvedEntities, sourcesDialect, targetKeysFor, transpileAdvice, TranspileOutcomes, undeclaredProfileError, unknownKeyOrJoinFieldErrors, unresolvedEntities} from './resolve_profiles';
+import {appliedProfileWarnings, applyProfile, AvailabilityReport, columnBinding, DeclaredProfiles, DEFAULT_PROFILE, DialectLoad, effectiveProfileJoin, effectiveProfileKeys, excludedEntitiesOf, fieldLabel, hasStatedProfileJoin, importHint, inheritanceErrorOf, isHalfBoundProfileJoin, keyAndJoinFieldRoles, loadProfileFile, LocalCheckError, MissingTextRecord, missingTextRecord, namedProfileErrors, profileDeployed, ProfileFiles, profileKeyState, profileUncoveredJoinMessage, ProfileWarning, pruneUnavailable, readProfileSpecs, reservedProfileNameError, resolvedEntities, sourcesDialect, targetKeysFor, transpileAdvice, TranspileOutcomes, undeclaredProfileError, unknownKeyOrJoinFieldErrors, unresolvedEntities} from './resolve_profiles';
 import {fieldExpression as spannerFieldExpression, generateSpannerPropertyGraph} from './spanner';
 import {columnsForSource, entryQuotedMatch, isColumnName, measureAggregates, measureEntities, projectlessFunction, standInQualified, unusedName} from './sql_expr_utils';
 import {boundParameter, hashStartsComment, leadingDmlVerb, referencedParameters, SQL_CODE_DIALECTS} from './sql_identifiers';
@@ -60,6 +60,14 @@ export function validatePushRequirements(
   const errors: string[] = [];
   for (const {document, model} of models) {
     errors.push(...nameAndDescriptionErrors(model, document));
+    for (const p of model.profiles ?? []) {
+      if (p.name.toLowerCase() !== DEFAULT_PROFILE && p.entitiesExclude?.length) {
+        errors.push(
+            `model '${model.name}' (${document}): profile '${p.name}' uses ` +
+            `'entities_exclude', which is not yet supported for Knowledge ` +
+            `Catalog push`);
+      }
+    }
     const deployInfo = googleDeploymentTargets(model);
 
     // A model that targets a graph (BigQuery OR Spanner) must have every
@@ -2406,10 +2414,14 @@ export function bindingJoinKeyWarnings(
   const unknownAncestry = unresolvedEntities(model);
   const brokenHierarchy = inheritanceErrorOf(model) !== undefined;
   const byName = new Map((model.entities ?? []).map(e => [e.name, e]));
+  const excludedEntities = excludedEntitiesOf(profile.spec, byName);
   const pName = profile.spec.name;
   const out: string[] = [];
   for (const r of model.relationships ?? []) {
-    if (r.association) continue;
+    if (r.association || excludedEntities.has(r.source.entity) ||
+        excludedEntities.has(r.destination.entity)) {
+      continue;
+    }
     const pr = profile.spec.relationships.find(x => x.name === r.name);
     if (isHalfBoundProfileJoin(pr)) continue;
     for (const {side, required} of checkedJoinSides(r)) {

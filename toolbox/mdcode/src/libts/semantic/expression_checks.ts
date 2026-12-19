@@ -807,7 +807,8 @@ function fieldNoSqlProblems(
 // when all the texts that form it, in every dialect read, are written in that
 // one dialect.
 export function selfReferences(
-    model: SemanticModel, impliedDialect: string|null|undefined):
+    model: SemanticModel, impliedDialect: string|null|undefined,
+    excludedEntities?: ReadonlySet<string>):
     Array<
         {entity: string; cycle: string[]; texts: string[]; dialect?: string}> {
   if (isOssie03Version(model.version)) return [];
@@ -828,7 +829,7 @@ export function selfReferences(
   // The dialects each cycle's texts are written in, by its entity and fields.
   const written = new Map<string, Set<string>>();
   for (const e of model.entities ?? []) {
-    if (e.abstract) continue;
+    if (e.abstract || excludedEntities?.has(e.name)) continue;
     const resolved = resolvedByName.get(e.name) ?? e;
     for (const {cycle, dialect} of selfReferenceCycles(
              resolved, impliedDialect)) {

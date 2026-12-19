@@ -1108,6 +1108,7 @@ export interface ProfileRelationshipBinding {
 export interface ProfileSpec {
   name: string;
   entities: ProfileEntityBinding[];
+  entitiesExclude?: string[];  // non-abstract entities this profile leaves unbound
   relationships: ProfileRelationshipBinding[];
   metricsExclude?: '*'|string[];  // '*' means all of them, now and later
   // Actions are out of scope for preview. Hold what the loader already

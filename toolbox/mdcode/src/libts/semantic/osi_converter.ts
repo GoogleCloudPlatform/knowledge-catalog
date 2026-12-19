@@ -349,9 +349,9 @@ export function modelDocument(
 // Builds a sidecar profile document matching the schema `loadProfileFile` in
 // `resolve_profiles.ts` reads: a top-level mapping with no `version` or
 // `semantic_model` wrapper. Optional lists (`primary_key`, `unique_keys`,
-// `fields`, `fields_exclude`, `metrics_exclude`, `actions`) are written
-// whenever defined, even when empty, so a ProfileSpec that loadProfileFile read
-// comes back the same from this file.
+// `fields`, `fields_exclude`, `entities_exclude`, `metrics_exclude`, `actions`)
+// are written whenever defined, even when empty, so a ProfileSpec that
+// loadProfileFile read comes back the same from this file.
 function profileDocument(
     profile: ProfileSpec, version: FormatVersion,
     warnings: string[]): ProfileDoc {
@@ -401,6 +401,7 @@ function profileDocument(
           }),
           fields_exclude: pe.fieldsExclude,
         }))),
+    entities_exclude: profile.entitiesExclude,
     relationships: nonEmpty(
         profile.relationships.map(pr => compact({
                                     name: pr.name,

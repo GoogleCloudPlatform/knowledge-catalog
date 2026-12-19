@@ -2221,6 +2221,33 @@ describe('serializeModelFiles and profile sidecar files', () => {
       fs.rmSync(dir, {recursive: true, force: true});
     }
   });
+
+  test('round-trips entities_exclude in profile files (non-empty, empty, and omitted)', () => {
+    const model: SemanticModel = {
+      name: 'retail',
+      entities: [baseEntity],
+      relationships: [],
+      metrics: [],
+      profiles: [
+        {name: 'ops', entities: [], entitiesExclude: ['orders'], relationships: []},
+        {name: 'empty', entities: [], entitiesExclude: [], relationships: []},
+        {name: 'plain', entities: [], relationships: []},
+      ],
+    };
+
+    const res = serializeModelFiles(model);
+    expect(res.warnings).toEqual([]);
+    const byName = new Map(res.files.map(f => [f.fileName, f.content]));
+    expect(byName.get('retail.profile.ops.yaml')).toContain('entities_exclude:\n  - orders');
+    expect(byName.get('retail.profile.empty.yaml')).toContain('entities_exclude: []');
+    expect(byName.get('retail.profile.plain.yaml')).not.toContain('entities_exclude');
+    expect(loadProfileFile(byName.get('retail.profile.ops.yaml')!, 'ops').entitiesExclude)
+        .toEqual(['orders']);
+    expect(loadProfileFile(byName.get('retail.profile.empty.yaml')!, 'empty').entitiesExclude)
+        .toEqual([]);
+    expect(loadProfileFile(byName.get('retail.profile.plain.yaml')!, 'plain').entitiesExclude)
+        .toBeUndefined();
+  });
 });
 
 
