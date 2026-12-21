@@ -408,6 +408,9 @@ describe('third-party import reads a table source as a bare table name', () => {
   });
 
   // Nor does a rerun with a Spanner prefix count as advice that completes it.
+  // Without a prefix, a 4-part dotted table name stays service-neutral instead
+  // of blaming BigLake. With a BigLake prefix, BigLake's dotted-name diagnostic
+  // still fires.
   const FIVE = '"p"."i"."db"."ops"."my.orders"';
   for (const [form, text] of [['table source', tableSource('[p, i, db, ops, my.orders]')], ['string', `'${FIVE}'`]]) {
     test(`a five-part name with a dot gets no advice to run import again (${form})`, async () => {
@@ -415,6 +418,28 @@ describe('third-party import reads a table source as a bare table name', () => {
       expect(res.warnings.at(-1)).toBe(
           `dataset 'orders': source '${FIVE}' is not a valid GCP resource name; 'kcmd push' rejects the ` +
           `file until it is repointed. ${THIRD_PARTY}`);
+    });
+  }
+
+  const FOUR = '"acme"."retail"."public"."my.orders"';
+  const BIGLAKE_NS = 'biglake.googleapis.com/projects/acme/catalogs/retail/namespaces/public';
+  for (const [form, text] of [
+    ['table source', tableSource('[acme, retail, public, my.orders]')],
+    ['string', `'${FOUR}'`],
+  ]) {
+    test(`a four-part name with a dot without a prefix stays service-neutral (${form})`, async () => {
+      const res = await imported(model('ossie', text));
+      expect(res.errors).toEqual([]);
+      expect(res.warnings.at(-1)).toBe(
+          `dataset 'orders': source '${FOUR}' is not a valid GCP resource name; 'kcmd push' rejects the ` +
+          `file until it is repointed. ${THIRD_PARTY}`);
+      const biglake = await imported(model('ossie', text), {sourcePrefix: BIGLAKE_NS});
+      expect(biglake.errors).toEqual([]);
+      expect(biglake.warnings.at(-1)).toBe(
+          `dataset 'orders': source '${FOUR}' is not a valid GCP resource name; the quoted name 'my.orders' ` +
+          'is one table name, and a BigLake table name cannot hold a dot. Write the table\'s GCP resource ' +
+          "name instead, such as 'biglake.googleapis.com/projects/<project>/catalogs/<catalog>/namespaces/<namespace>/tables/<table>'. " +
+          `'kcmd push' rejects the file until it is repointed. ${THIRD_PARTY}`);
     });
   }
 
@@ -509,6 +534,10 @@ describe('third-party import reads a table source as a bare table name', () => {
      `is a table source whose 'identifier' entry 2 is not a string; ${LIST_PARTS}`, tableSource('[d, orders]')],
     ['an unknown key', '{kind: table, identifier: [d, orders], catalog: c}',
      "is a table source with unknown key 'catalog'; a table source takes only 'kind' and 'identifier', " +
+         `so remove it, or write ${NAMES}`,
+     tableSource('[d, orders]')],
+    ['a multiline unknown key', '{kind: table, identifier: [d, orders], "a\\nb": 1}',
+     'is a table source with unknown key "a\\nb"; a table source takes only \'kind\' and \'identifier\', ' +
          `so remove it, or write ${NAMES}`,
      tableSource('[d, orders]')],
     ['multiple unknown keys', '{kind: table, identifier: [d, orders], catalog: c, extra: 1}',

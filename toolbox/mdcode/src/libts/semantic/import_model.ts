@@ -287,7 +287,8 @@ function sourceWarning(
       spaced                   ? NO_SPACE :
       quoted                   ? NO_QUOTE :
                                  undefined;
-  const dotted = !bare || rerun || cannot ?
+  // Dotted-part diagnostics name a service, so run them only when prefix names one.
+  const dotted = !prefix || !bare || rerun || cannot ?
       undefined :
       kinds.map(k => ({
              form: k.form,
@@ -1816,26 +1817,17 @@ function foldedPart(source: string, prefix: ParsedSourcePrefix):
 /**
  * Qualifies a bare dot-separated table name `source` against `prefix` into a
  * GCP resource name when `prefix` supplies the missing hierarchy segments and
- * any overlapping segments agree, or returns `undefined` if `source` cannot be
- * qualified. Against an AlloyDB prefix, an unquoted segment is read in lower
- * case, as PostgreSQL reads it. With `ignoreCase`, every segment agrees in any
- * letter case.
- */
-function qualifyTableSource(
-    source: string, prefix: ParsedSourcePrefix, ignoreCase = false): string|
-    undefined {
-  return prefixCompletion(source, prefix, ignoreCase)?.qualified;
-}
-
-/**
- * How `prefix` completes the bare name `source`, as qualifyTableSource reads
- * it: the GCP resource name it writes, and the parts of `source`, as the
- * prefix's database reads them, that it writes into the table's name.
- * Undefined when `source` cannot be qualified.
+ * any overlapping segments agree. Against an AlloyDB prefix, an unquoted
+ * segment is read in lower case, as PostgreSQL reads it. With `ignoreCase`,
+ * every segment agrees in any letter case. With `oneName`, as in a 0.3.0 file,
+ * a quoted name with a dot is one name; under a Spanner prefix, if such a part
+ * would be written into the table's name, returns `{spannerDot}` instead, since
+ * no Spanner table or schema name holds a dot. Returns `undefined` when
+ * `source` cannot be qualified.
  */
 function prefixCompletion(
-    source: string, prefix: ParsedSourcePrefix, ignoreCase = false):
-    {qualified: string; names: string[]}|undefined {
+    source: string, prefix: ParsedSourcePrefix, ignoreCase = false,
+    oneName = false): {qualified: string}|{spannerDot: string}|undefined {
   const segs = sourceParts(source, prefix);
   if (!segs) return undefined;
   const read = (s: {text: string; quoted: boolean}) => readPart(prefix.base, s);
@@ -1860,7 +1852,11 @@ function prefixCompletion(
         `${prefix.base}/${prefix.child}/${rest[0]}/tables/${table}` :
         `${prefix.base}/tables/${table}`;
     if (oldSourceForm(qualified) === undefined && isAcceptedSource(qualified)) {
-      return {qualified, names};
+      if (oneName && prefix.base.startsWith('spanner.googleapis.com/')) {
+        const dot = names.find(p => p.includes('.'));
+        if (dot !== undefined) return {spannerDot: dot};
+      }
+      return {qualified};
     }
   }
   return undefined;
@@ -1901,7 +1897,7 @@ function prefixFor(
 // prefix tried is built from the parts as that kind reads them. With
 // `oneName`, as in a 0.3.0 file, a quoted name with a dot is one name, so a
 // Spanner prefix that would write it into the table's name does not complete
-// it (see spannerDottedPart).
+// it (see prefixCompletion).
 function completes(
     source: string, kinds: typeof SOURCE_PREFIX_PATTERNS,
     oneName = false): boolean {
@@ -1909,30 +1905,10 @@ function completes(
     const parts =
         prefixParts(source, kind.form).map(p => readPart(kind.form, p));
     const prefix = prefixFor(kind, parts);
-    return prefix !== undefined &&
-        qualifyTableSource(source, prefix) !== undefined &&
-        !(oneName && spannerDottedPart(source, prefix) !== undefined);
+    const completed =
+        prefix && prefixCompletion(source, prefix, false, oneName);
+    return completed !== undefined && 'qualified' in completed;
   });
-}
-
-// The first part of the bare name `source` that the Spanner `prefix` writes
-// into the table's name and that holds a dot, or undefined (see
-// prefixCompletion). Such a part was quoted, so it is one name, which no
-// Spanner table or schema name can be, though the prefix would write it as
-// '<schema>.<table>'. A part the prefix's containers match is not written
-// there, so a dot in it belongs to that container's name. The parts are read
-// as qualifyTableSource reads them, then with the containers matched in any
-// letter case, so a name the letter-case message would send back here is
-// refused for its dot first.
-function spannerDottedPart(
-    source: string, prefix: ParsedSourcePrefix): string|undefined {
-  if (!prefix.base.startsWith('spanner.googleapis.com/')) return undefined;
-  for (const ignoreCase of [false, true]) {
-    const part = prefixCompletion(source, prefix, ignoreCase)
-                     ?.names.find(p => p.includes('.'));
-    if (part !== undefined) return part;
-  }
-  return undefined;
 }
 
 /**
@@ -2441,17 +2417,23 @@ function repairDataset(ds: Record<string, any>, doc: ImportDocument): void {
       ds.source = trimmed;
       doc.modified = true;
     }
-    const qualified = doc.sourcePrefix ?
-        qualifyTableSource(trimmed, doc.sourcePrefix) :
+    const oneName = isOssie03Version(doc.inputVersion);
+    const exact = doc.sourcePrefix ?
+        prefixCompletion(trimmed, doc.sourcePrefix, false, oneName) :
+        undefined;
+    const qualified =
+        exact && 'qualified' in exact ? exact.qualified : undefined;
+    const fold = !exact && doc.sourcePrefix ?
+        prefixCompletion(trimmed, doc.sourcePrefix, true, oneName) :
         undefined;
     const parts = doc.entryTables ? sourceParts(trimmed) : undefined;
     // A 0.3.0 file reads a quoted name with a dot as one name, as it reads a
     // part of a table source (Ossie #704). No Spanner table or schema name
     // holds a dot, so under a Spanner prefix such a name in the table's place
     // names no table, though the prefix would write it as '<schema>.<table>'.
-    const spannerDot = isOssie03Version(doc.inputVersion) && doc.sourcePrefix ?
-        spannerDottedPart(trimmed, doc.sourcePrefix) :
-        undefined;
+    const spannerDot = exact && 'spannerDot' in exact ? exact.spannerDot :
+        fold && 'spannerDot' in fold                  ? fold.spannerDot :
+                                                        undefined;
     if (hasUnquotedWhitespace(trimmed)) {
       if (flavorOf(doc.targetVersion) === 'ossie') {
         // A strict import with '--flavor google' rejects the source too.
@@ -2492,8 +2474,7 @@ function repairDataset(ds: Record<string, any>, doc: ImportDocument): void {
     } else if (sourceError(trimmed, dsLabel) !== undefined) {
       // Why a prefix that nearly fits the name cannot complete it.
       const p = doc.sourcePrefix;
-      const caseOnly =
-          !!p && qualifyTableSource(trimmed, p, true) !== undefined;
+      const caseOnly = !!(fold && 'qualified' in fold);
       const folded = p && caseOnly ? foldedPart(trimmed, p) : undefined;
       let why: string|undefined;
       if (folded) {
@@ -2508,7 +2489,7 @@ function repairDataset(ds: Record<string, any>, doc: ImportDocument): void {
             `import cannot complete it; correct the letter case of the ` +
             `source or of '--source-prefix'.`;
       } else if (p?.child && sourceParts(trimmed, p)?.length === 1 &&
-                 completes(trimmed, prefixKinds(p))) {
+                 completes(trimmed, prefixKinds(p), oneName)) {
         // The container it lacks: a dataset, namespace or schema.
         const lacks = p.child.slice(0, -1);
         why = `names no ${lacks}, and neither does '--source-prefix', so ` +
@@ -2517,9 +2498,7 @@ function repairDataset(ds: Record<string, any>, doc: ImportDocument): void {
       }
       doc.warnOrError(
           why ? `${dsLabel}: source '${trimmed}' ${why}` :
-                sourceWarning(
-                    dsLabel, trimmed, doc.sourcePrefix,
-                    isOssie03Version(doc.inputVersion)));
+                sourceWarning(dsLabel, trimmed, doc.sourcePrefix, oneName));
     }
   }
   // A table source import wrote as a bare name and did not complete is
