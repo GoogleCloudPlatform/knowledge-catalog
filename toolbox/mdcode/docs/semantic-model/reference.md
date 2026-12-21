@@ -854,8 +854,8 @@ inherits and only rebinds is a `fieldExpressions[]` record in its
 entity that declares the field.
 
 `semantic-metric.entity` holds the metric's entity, declared or derived. Pull
-writes it back as `entity:`. `excludedInProfiles` follows the order of the
-model entry's `profiles` list.
+writes it back as `entity:`. `excludedInProfiles` (on both `semantic-entity` and
+`semantic-metric`) follows the order of the model entry's `profiles` list.
 
 Push writes each entry's whole `overview` aspect from the workspace and never
 reads it back. `examples` come from the model file's `ai_context.examples`.

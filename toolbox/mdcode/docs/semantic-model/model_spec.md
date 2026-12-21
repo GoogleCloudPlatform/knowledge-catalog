@@ -841,9 +841,9 @@ bindings for a model, so one logical model can deploy to several stores from one
 definition. A profile:
 
 - MUST set only physical-binding keys: `source`, `primary_key`, `unique_keys`,
-  `fields` and `fields_exclude` on an entity; `from_columns` and `to_columns` on
-  a relationship; `expression` on a field; `executor` on an action; and
-  `metrics_exclude`. Setting any logical key (a new field, a datatype, a
+  `fields` and `fields_exclude` on an entity; `entities_exclude` at profile
+  level; `from_columns` and `to_columns` on a relationship; `expression` on a
+  field; `executor` on an action; and `metrics_exclude`. Setting any logical key (a new field, a datatype, a
   relationship's endpoints, an action's `guards`, …) in a profile is an error —
   the logical model owns those.
 - binds by `name` at each level, including a field the entity inherits. It is an

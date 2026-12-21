@@ -111,4 +111,75 @@ describe('anchor / parent grouping', () => {
           .toEqual([['a_metric', 'z_metric'], ['item_cnt']]);
     });
   });
+
+  test('round-trips entities_exclude from semantic-entity.excludedInProfiles sorted by entity name without inferring from absent profiles[] or collapsing to "*"', () => {
+    withOssie03('1', () => {
+      const TBL = (t: string) => `bigquery.googleapis.com/projects/p/datasets/d/tables/${t}`;
+      const model = loadModels(`version: "0.3.0.dev0/google"
+name: retail
+entities:
+  - {name: zeta, source: ${TBL('zeta')}, primary_key: [id], fields: [{name: id, expression: {sql: id}}]}
+  - {name: orders, source: ${TBL('orders')}, primary_key: [id], fields: [{name: id, expression: {sql: id}}]}
+  - {name: alpha, source: ${TBL('alpha')}, primary_key: [id], fields: [{name: id, expression: {sql: id}}]}
+`).models[0];
+      model.profiles = [
+        loadProfileFile(
+            `name: spanner_ops\nentities:\n  - {name: orders, source: ${TBL('orders_sp')}, fields: [{name: id, expression: {sql: id}}]}\nentities_exclude: [zeta, alpha]\n`,
+            'spanner_ops'),
+        loadProfileFile(
+            `name: bq_full\nentities:\n  - {name: orders, source: ${TBL('orders_bq')}, fields: [{name: id, expression: {sql: id}}]}\n  - {name: alpha, source: ${TBL('alpha_bq')}, fields: [{name: id, expression: {sql: id}}]}\n  - {name: zeta, source: ${TBL('zeta_bq')}, fields: [{name: id, expression: {sql: id}}]}\n`,
+            'bq_full'),
+      ];
+      const {entries} = generateCatalogResources(model, OPTS);
+      const [pulled] = modelsFromCatalogResources(entries).models;
+      expect(pulled.profiles?.map(p => [p.name, p.entitiesExclude])).toEqual([
+        ['spanner_ops', ['alpha', 'zeta']],
+        ['bq_full', undefined],
+      ]);
+
+      // Corrupt/partial write: dropping alpha's profiles[] record for bq_full
+      // without setting excludedInProfiles must NOT fabricate entities_exclude.
+      const aspectKey = 'dataplex-types.global.semantic-entity';
+      const mutated = structuredClone(entries);
+      const alphaEntry = mutated.find(e => e.name.endsWith('/entities/alpha'))!;
+      alphaEntry.aspects![aspectKey].data!.profiles = [];
+      // Duplicate + unknown profile names in excludedInProfiles deduplicate and
+      // ignore undeclared profiles; excluding every entity never collapses to '*'.
+      alphaEntry.aspects![aspectKey].data!.excludedInProfiles = ['spanner_ops', 'spanner_ops', 'ghost'];
+      const ordersEntry = mutated.find(e => e.name.endsWith('/entities/orders'))!;
+      ordersEntry.aspects![aspectKey].data!.excludedInProfiles = ['spanner_ops'];
+      const [pulledMutated] = modelsFromCatalogResources(mutated).models;
+      expect(pulledMutated.profiles?.map(p => [p.name, p.entitiesExclude])).toEqual([
+        ['spanner_ops', ['alpha', 'orders', 'zeta']],
+        ['bq_full', undefined],
+      ]);
+    });
+
+    // Vanilla 0.3.0 GOOGLE-block profiles round-trip entities_exclude too.
+    withOssie03('1', () => {
+      const TBL = (t: string) => `bigquery.googleapis.com/projects/p/datasets/d/tables/${t}`;
+      const vanilla = loadModels(`version: "0.3.0.dev0"
+name: retail
+datasets:
+  - {name: orders, source: ${TBL('orders')}, primary_key: [id], fields: [{name: id, expression: {sql: id}}]}
+  - {name: fulfillments, source: ${TBL('fulfillments')}, primary_key: [id], fields: [{name: id, expression: {sql: id}}]}
+nonportable_extensions:
+  - vendor_name: GOOGLE
+    data:
+      profiles:
+        - name: ops
+          entities:
+            - {name: orders, source: ${TBL('orders_ops')}, fields: [{name: id, expression: {sql: id}}]}
+          entities_exclude: [fulfillments]
+`).models[0];
+      const {entries} = generateCatalogResources(vanilla, OPTS);
+      const [pulled] = modelsFromCatalogResources(entries).models;
+      expect(pulled.profiles).toEqual([{
+        name: 'ops',
+        entities: [{name: 'orders', source: TBL('orders_ops'), fields: [{name: 'id', sql: 'id', stringForm: false}]}],
+        entitiesExclude: ['fulfillments'],
+        relationships: [],
+      }]);
+    });
+  });
 });

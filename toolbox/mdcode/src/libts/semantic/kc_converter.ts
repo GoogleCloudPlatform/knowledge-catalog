@@ -298,6 +298,17 @@ function readModelV2(
   }));
   const entities = sortedEntities.map(
       (e, i) => readEntityV2(e, profiles, read, entityMetricGroups[i].entries));
+  const entityExclusions = sortedEntities.map((e, i) => ({
+    name: entities[i].name,
+    excludedIn:
+        stringList(aspectData(e, 'semantic-entity').excludedInProfiles),
+  }));
+  for (const profile of profiles.values()) {
+    const excluded = entityExclusions
+        .filter(e => e.excludedIn.includes(profile.name))
+        .map(e => e.name);
+    if (excluded.length) profile.entitiesExclude = excluded;
+  }
   const relationships = sortedByName(relationshipEntries)
                             .map(e => readRelationshipV2(e, profiles, read));
   const sortedMetrics = sortedByName(metricEntries);

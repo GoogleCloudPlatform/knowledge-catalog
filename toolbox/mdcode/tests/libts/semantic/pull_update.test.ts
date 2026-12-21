@@ -630,4 +630,38 @@ nonportable_extensions:
          expect(updatedText(local, base, apply(base, edits)))
              .toBe(apply(local, edits));
        });
+
+  test('preserves comments and updates entities_exclude surgically in a profile file', () => {
+    const local = `# Ops profile
+name: ops
+entities:
+  - name: orders   # bound table
+    source: bigquery.googleapis.com/projects/p/datasets/d/tables/orders_ops
+    fields:
+      - {name: id, expression: {sql: id}}
+entities_exclude:
+  - zeta   # not in ops
+  - alpha
+`;
+    const base = `name: ops
+entities:
+  - name: orders
+    source: bigquery.googleapis.com/projects/p/datasets/d/tables/orders_ops
+    fields:
+      - {name: id, expression: {sql: id}}
+entities_exclude:
+  - alpha
+  - zeta
+`;
+    const pulled = base.replace('  - zeta\n', '  - beta\n  - zeta\n');
+    // Unchanged catalog leaves local order and comments intact.
+    expect(updatedText(local, base, base)).toBe(local);
+    // Remote change updates entities_exclude while keeping entity comments intact.
+    const next = updatedText(local, base, pulled);
+    expect(next).toContain('# Ops profile');
+    expect(next).toContain('- name: orders   # bound table');
+    expect(next).toContain('- beta');
+    expect(next).toContain('- alpha');
+    expect(next).toContain('- zeta');
+  });
 });

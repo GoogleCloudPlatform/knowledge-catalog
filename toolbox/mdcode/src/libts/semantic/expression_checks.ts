@@ -4,7 +4,7 @@ import {allMetrics, Entity, expressionDialectFor, expressionForDialect, Field, i
 import {article, entitiesWord, entityWord, expressionFormFor, extensionsKey, flavorOf, googleVersionOf, inheritedNoSqlProblems, messageVersion, noSqlProblemOf, noSqlReason, skipBigQueryAggWarning, writtenSource} from './loader';
 import {declaredName, fieldCaseErrors, NameLookup, ossieIdentifier, qualifierCaseError, QuotedMatch, referenceAsWritten, upperAscii, upperQuotedSpellings} from './names';
 import {declaredConceptFields, declaredFieldNames, EntityFieldNames, resolveInheritance, survivingEntities} from './resolve_inheritance';
-import {boundDeclaration, DialectLoad, excludedMetricReason, expressionSources, fieldsOnTables, firstEntityPerDatabase, noTextFor, possibleDialects, sourcesDialect, textsFor} from './resolve_profiles';
+import {boundDeclaration, DialectLoad, excludedMetricReason, expressionSources, fieldsOnTables, filterExcludedMetrics, firstEntityPerDatabase, noTextFor, possibleDialects, sourcesDialect, textsFor} from './resolve_profiles';
 import {columnsForSource, columnsWithoutDialect, entitiesReached, entryQuotedMatch, fieldsNamed, fieldsReadOn, holdsSubquery, measureEntities, selfReferenceMessage} from './sql_expr_utils';
 import {hashStartsComment} from './sql_identifiers';
 import {EntityMetricsIndex, entityMetricsIndex, holdsOssieSqlError, isOssieAggSourceRef, OssieAggCall, ossieAggCalls, ossieColumns, ossieMetricSql, ossieSourceQualifierMatches, SqlColumn} from './sql_parser';
@@ -1334,13 +1334,26 @@ export function placementProblems(
     alreadyFlagged: ReadonlySet<string>,
     hint: (metric: Metric, owner?: Entity) => string = () => ''): ExpressionProblem[] {
   const problems: ExpressionProblem[] = [];
-  const entityNames = new NameLookup((model.entities ?? []).map(e => e.name));
+  const excludedEntities = new Set(model.excludedEntities ?? []);
+  const excludedMetrics = new Set(model.excludedMetrics ?? []);
+  const activeEntities = excludedEntities.size ?
+      (model.entities ?? []).filter(e => !excludedEntities.has(e.name)) :
+      (model.entities ?? []);
+  const entityNames = new NameLookup(activeEntities.map(e => e.name));
   const entityMetrics = isOssie03Version(model.version) ?
       entityMetricsIndex(model.entities) :
+      undefined;
+  const activeTopMetrics = excludedEntities.size || excludedMetrics.size ?
+      new Set(filterExcludedMetrics(model, excludedEntities, excludedMetrics)) :
       undefined;
   const word = entityWord(model);
   for (const {metric, owner, qualifiedName} of allMetrics(model)) {
     if (alreadyFlagged.has(qualifiedName)) continue;
+    if (owner ?
+            excludedEntities.has(owner.name) || excludedMetrics.has(qualifiedName) :
+            activeTopMetrics && !activeTopMetrics.has(metric)) {
+      continue;
+    }
     const item = {metric: qualifiedName};
     const prefix = `metric '${qualifiedName}' in model '${model.name}' (${document})`;
     // The text BigQuery runs: its `BIGQUERY` entry, else its `ANSI_SQL` one,

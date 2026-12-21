@@ -3093,7 +3093,7 @@ describe('kcmd profiles with entities_exclude', () => {
     }
   }
 
-  test('prints (excluded) sources, cannot answer entities/relationships/metrics, and model-level KC refusal until PR 4', () =>
+  test('prints (excluded) sources, cannot answer entities/relationships/metrics, and allows KC push', () =>
     withOssie03('1', async () => {
       write03Scope(`version: "0.3.0.dev0/google"
 name: commerce
@@ -3132,7 +3132,7 @@ entities_exclude: [fulfillments]
 `,
       });
       const code = await profiles({profile: 'ops'});
-      // Exits 1 while Knowledge Catalog push remains fail-closed on entities_exclude.
+      // Exits 1 because ops omits metrics_exclude for fulfillments metrics on Spanner.
       expect(code).toBe(1);
       const out = logs.join('\n');
       expect(out).toContain(`orders -> ${SP('Orders')}`);
@@ -3142,8 +3142,8 @@ entities_exclude: [fulfillments]
       expect(out).toContain("relationship order_fulfillments (references excluded entity 'fulfillments')");
       expect(out).toContain("metric fulfillments.total_cost (belongs to excluded entity 'fulfillments')");
       expect(out).toContain("metric net_revenue (references excluded entity 'fulfillments')");
-      expect(errs.join('\n')).toContain(
-          "profile 'ops' uses 'entities_exclude', which is not yet supported for Knowledge Catalog push");
+      expect(errs.join('\n')).not.toContain(
+          'not yet supported for Knowledge Catalog push');
     }));
 
   test('uses vanilla dataset wording for GOOGLE-block profiles with entities_exclude', () =>
@@ -3175,7 +3175,7 @@ nonportable_extensions:
                 - {name: order_id, expression: {nonportable_dialects: [{dialect: ANSI_SQL, expression: OrderId}]}}
           entities_exclude: [fulfillments]
 `);
-      expect(await profiles({profile: 'ops'})).toBe(1);
+      expect(await profiles({profile: 'ops'})).toBe(0);
       const out = logs.join('\n');
       expect(out).toContain('fulfillments -> (excluded)');
       expect(out).toContain('dataset fulfillments (excluded)');
