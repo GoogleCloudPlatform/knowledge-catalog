@@ -4515,9 +4515,15 @@ function schemaProblem(issue: SchemaIssue, input: SchemaInput): string {
     }
     case 'invalid_type':
       // A 0.3.0 dataset's `source` is a string; a mapping gets its own
-      // reason (see tableSourceProblem).
+      // reason (see tableSourceProblem). An abstract Google-flavor entity has
+      // no table, so the message advises removing `source`.
       if (input.ossie03 && isRecord(value) && issue.path.length === 3 &&
           issue.path[0] === 'datasets' && issue.path[2] === 'source') {
+        if (input.extended &&
+            (input.doc as any)?.datasets?.[issue.path[1] as number]
+                ?.abstract === true) {
+          return `${subject}: an abstract entity has no table; remove 'source'`;
+        }
         return `${at} ${tableSourceProblem(value)}`;
       }
       return takes(expected(issue.expected));

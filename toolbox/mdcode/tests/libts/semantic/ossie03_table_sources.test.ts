@@ -83,6 +83,30 @@ describe('the 0.3.0 load refuses a mapping source', () => {
     expect(loadError(model('google', `[${BQ_TABLE}]`)))
         .toBe("Semantic model load error: entity 'orders': 'source' is a list; it takes a string");
   });
+
+  test('an abstract Google-flavor entity with a mapping source advises removing source', () => {
+    const abstractModel = (written?: string) =>
+        'version: "0.3.0.dev0/google"\nname: retail\nentities:\n' +
+        '  - name: party\n    abstract: true\n' +
+        (written === undefined ? '' : `    source: ${written}\n`) +
+        '    fields:\n      - name: party_id\n        datatype: String\n';
+    for (const written of ['{kind: table, identifier: [p, d, party]}', '{kind: view, identifier: [party]}', '{}']) {
+      const err = loadError(abstractModel(written));
+      expect(err).toBe("Semantic model load error: entity 'party': an abstract entity has no table; remove 'source'");
+      expect(err).not.toContain('GCP resource name');
+    }
+    const loaded = loadModels(abstractModel());
+    expect(loaded.warnings).toEqual([]);
+    expect(loaded.models[0].entities[0].abstract).toBe(true);
+    expect(loaded.models[0].entities[0].authoredSource).toBeUndefined();
+    // Vanilla has no abstract entities, and abstract: false is concrete.
+    expect(loadError(model('ossie', '{kind: table, identifier: [p, d, orders]}')
+        .replace('  - name: orders\n', '  - name: orders\n    abstract: true\n')))
+        .toBe(`Semantic model load error: dataset 'orders': ${IS_TABLE}`);
+    expect(loadError(model('google', '{kind: table, identifier: [p, d, orders]}')
+        .replace('  - name: orders\n', '  - name: orders\n    abstract: false\n')))
+        .toBe(`Semantic model load error: entity 'orders': ${IS_TABLE}`);
+  });
 });
 
 describe('a 0.3.0 profile refuses a mapping source', () => {
