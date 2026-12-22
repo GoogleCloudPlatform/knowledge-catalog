@@ -16,9 +16,9 @@ import {generateCatalogResources} from '../../../src/libts/semantic/knowledge_ca
 import {fromDocument, LoadedModel, loadModels} from '../../../src/libts/semantic/loader';
 import {applyProfileFile, loadProfileFile} from '../../../src/libts/semantic/resolve_profiles';
 import {validatePushRequirements} from '../../../src/libts/semantic/validate';
-import {pinOssie03} from '../ossie03';
+import {pinOssie03, withOssie03} from '../ossie03';
 
-pinOssie03('0');
+pinOssie03('1');
 
 const FIXTURES = path.join(__dirname, 'fixtures');
 const OPTS = {
@@ -69,24 +69,27 @@ function yamlFenceFromActionsDoc(heading: string): string {
 // `actions` is a native extension key, so the document declares the extended
 // profile (see the version gating in loader.ts).
 function withActions(actions: any[], over: any = {}) {
-  return fromDocument(
-      {
-        version: '0.2.0.dev0/google',
-        semantic_model: [{
-          name: 'm',
-          datasets: [{
-            name: 'customer',
-            source: 'bigquery.googleapis.com/projects/p/datasets/d/tables/c',
-            primary_key: ['id'],
-            fields: [
-              {name: 'id', datatype: 'Integer', description: 'The account number.'},
-              {name: 'email', datatype: 'String'},
-            ],
-          }],
-          actions,
-          ...over,
-        }],
-      });
+  return fromDocument({
+    version: '0.3.0.dev0/google',
+    name: 'm',
+    entities: [{
+      name: 'customer',
+      source: 'bigquery.googleapis.com/projects/p/datasets/d/tables/c',
+      primary_key: ['id'],
+      fields: [
+        {
+          name: 'id',
+          datatype: 'Integer',
+          description: 'The account number.',
+          expression:
+              {nonportable_dialects: [{dialect: 'ANSI_SQL', expression: 'id'}]},
+        },
+        {name: 'email', datatype: 'String'},
+      ],
+    }],
+    actions,
+    ...over,
+  });
 }
 
 const MCP = {
@@ -164,38 +167,35 @@ describe('loader parses actions', () => {
   test(
       'a label and an ai_context are inherited or overridden the same way',
       () => {
-        const {models} = fromDocument(
-            {
-              version: '0.2.0.dev0/google',
-              semantic_model: [{
-                name: 'm',
-                datasets: [{
-                  name: 'customer',
-                  source: 'bigquery.googleapis.com/projects/p/datasets/d/tables/c',
-                  primary_key: ['id'],
-                  fields: [{
-                    name: 'id',
-                    datatype: 'Integer',
-                    label: 'Account number',
-                    ai_context: {synonyms: ['acct']},
-                  }],
-                }],
-                actions: [{
-                  name: 'A',
-                  parameters: [
-                    {name: 'a', concept: 'customer', field: 'id'},
-                    {
-                      name: 'b',
-                      concept: 'customer',
-                      field: 'id',
-                      label: 'Destination account',
-                      ai_context: {synonyms: ['payee']},
-                      description: 'Where it lands.',
-                    },
-                  ],
-                }],
-              }],
-            });
+        const {models} = fromDocument({
+          version: '0.3.0.dev0/google',
+          name: 'm',
+          entities: [{
+            name: 'customer',
+            source: 'bigquery.googleapis.com/projects/p/datasets/d/tables/c',
+            primary_key: ['id'],
+            fields: [{
+              name: 'id',
+              datatype: 'Integer',
+              label: 'Account number',
+              ai_context: {synonyms: ['acct']},
+            }],
+          }],
+          actions: [{
+            name: 'A',
+            parameters: [
+              {name: 'a', concept: 'customer', field: 'id'},
+              {
+                name: 'b',
+                concept: 'customer',
+                field: 'id',
+                label: 'Destination account',
+                ai_context: {synonyms: ['payee']},
+                description: 'Where it lands.',
+              },
+            ],
+          }],
+        });
         const [a, b] = models[0].actions![0].parameters;
         expect(a.label).toBe('Account number');
         expect(a.aiContext).toEqual({synonyms: ['acct']});
@@ -333,26 +333,28 @@ describe('loader parses actions', () => {
     // Deliberate: a parameter needs the logical definition, which an unbound
     // field has in full, so a logical-only model's actions are as usable as a
     // bound one's.
-    const {models, warnings} = fromDocument(
-        {
-          version: '0.2.0.dev0/google',
-          semantic_model: [{
-            name: 'm',
-            datasets: [{
-              name: 'customer',
-              source: 'bigquery.googleapis.com/projects/p/datasets/d/tables/c',
-              primary_key: ['id'],
-              fields: [
-                {name: 'id', datatype: 'Integer', expression: 'id'},
-                {name: 'notes', datatype: 'String', description: 'Free text.'},
-              ],
-            }],
-            actions: [{
-              name: 'A',
-              parameters: [{concept: 'customer', field: 'notes'}],
-            }],
-          }],
-        });
+    const {models, warnings} = fromDocument({
+      version: '0.3.0.dev0/google',
+      name: 'm',
+      entities: [{
+        name: 'customer',
+        source: 'bigquery.googleapis.com/projects/p/datasets/d/tables/c',
+        primary_key: ['id'],
+        fields: [
+          {
+            name: 'id',
+            datatype: 'Integer',
+            expression:
+                {nonportable_dialects: [{dialect: 'ANSI_SQL', expression: 'id'}]},
+          },
+          {name: 'notes', datatype: 'String', description: 'Free text.'},
+        ],
+      }],
+      actions: [{
+        name: 'A',
+        parameters: [{concept: 'customer', field: 'notes'}],
+      }],
+    });
     expect(models[0].actions![0].parameters[0]).toEqual({
       name: 'notes',
       type: 'String',
@@ -365,15 +367,20 @@ describe('loader parses actions', () => {
   });
 
   test('a model without actions leaves model.actions unset', () => {
-    const {models} = fromDocument(
-        {
-          version: '0.2.0.dev0/google',
-          semantic_model: [{
-            name: 'm',
-            datasets:
-                [{name: 'c', source: 'bigquery.googleapis.com/projects/p/datasets/d/tables/c', primary_key: ['id'], fields: []}]
-          }],
-        });
+    const {models} = fromDocument({
+      version: '0.3.0.dev0/google',
+      name: 'm',
+      entities: [{
+        name: 'c',
+        source: 'bigquery.googleapis.com/projects/p/datasets/d/tables/c',
+        primary_key: ['id'],
+        fields: [{
+          name: 'id',
+          expression:
+              {nonportable_dialects: [{dialect: 'ANSI_SQL', expression: 'id'}]},
+        }],
+      }],
+    });
     expect(models[0].actions).toBeUndefined();
   });
 
@@ -874,7 +881,7 @@ describe('validatePushRequirements gates actions', () => {
 
 
 describe('Knowledge Catalog publish/pull round trip', () => {
-  const model = loadFixtureModel('actions_place_order.yaml');
+  const model = loadFixtureModel('ossie03/actions_place_order.yaml');
   const ACTION_ENTRY_TYPE = '/entryTypes/semantic-action';
 
   test('each action is published as its own semantic-action entry', () => {
@@ -910,7 +917,11 @@ describe('Knowledge Catalog publish/pull round trip', () => {
         field: 'c_custkey',
         description: 'The customer\'s account number.',
       },
-      {name: 'quantity', type: 'Integer'},
+      {
+        name: 'quantity',
+        type: 'Integer',
+        description: 'Number of units to order.',
+      },
     ]);
     expect(data.instructions)
         .toBe('Resolve the buyer to a customer before calling.');
@@ -968,7 +979,11 @@ describe('Knowledge Catalog publish/pull round trip', () => {
         field: 'c_custkey',
         description: 'The customer\'s account number.',
       },
-      {name: 'quantity', type: 'Integer'},
+      {
+        name: 'quantity',
+        type: 'Integer',
+        description: 'Number of units to order.',
+      },
     ]);
 
     const {models, warnings} = modelsFromCatalogResources(entries);
@@ -1027,7 +1042,7 @@ describe('Knowledge Catalog publish/pull round trip', () => {
 // an action with neither a description nor instructions -- the cases where the
 // aspect either takes a different branch or omits fields.
 describe('Knowledge Catalog round trip across executor kinds', () => {
-  const model = loadFixtureModel('actions_executors.yaml');
+  const model = loadFixtureModel('ossie03/actions_executors.yaml');
   const ACTION_ENTRY_TYPE = '/entryTypes/semantic-action';
 
   function actionEntriesOf(m: SemanticModel) {
@@ -1156,35 +1171,33 @@ describe('an action parameter projected from an abstract entity', () => {
   test(
       'publishes with no warning, since the entity has an entry',
       () => {
-        const {models} = fromDocument(
+        const {models} = fromDocument({
+          version: '0.3.0.dev0/google',
+          name: 'm',
+          entities: [
             {
-              version: '0.2.0.dev0/google',
-              semantic_model: [{
-                name: 'm',
-                entities: [
-                  {
-                    name: 'party',
-                    abstract: true,
-                    fields: [{name: 'partyId', datatype: 'String'}],
-                  },
-                  {
-                    name: 'customer',
-                    source: 'bigquery.googleapis.com/projects/p/datasets/d/tables/c',
-                    primary_key: ['id'],
-                    fields: [{
-                      name: 'id',
-                      expression:
-                          {dialects: [{dialect: 'ANSI_SQL', expression: 'id'}]}
-                    }],
-                  },
-                ],
-                actions: [{
-                  name: 'Notify',
-                  executor: MCP,
-                  parameters: [{name: 'who', concept: 'party', field: 'partyId'}],
-                }],
+              name: 'party',
+              abstract: true,
+              fields: [{name: 'partyId', datatype: 'String'}],
+            },
+            {
+              name: 'customer',
+              source: 'bigquery.googleapis.com/projects/p/datasets/d/tables/c',
+              primary_key: ['id'],
+              fields: [{
+                name: 'id',
+                expression: {
+                  nonportable_dialects: [{dialect: 'ANSI_SQL', expression: 'id'}],
+                },
               }],
-            });
+            },
+          ],
+          actions: [{
+            name: 'Notify',
+            executor: MCP,
+            parameters: [{name: 'who', concept: 'party', field: 'partyId'}],
+          }],
+        });
         // Resolved against the ontology, which includes abstract entities.
         expect(models[0].actions![0].parameters[0].type).toBe('String');
 
@@ -1580,74 +1593,80 @@ describe('a lone projection is not blamed for a duplication', () => {
 });
 
 
+// docs/semantic-model/actions.md still authors 0.2.0.dev0/google examples until
+// the documentation migration runs, so these two checks pin KCMD_OSSIE_0_3=0.
 describe('docs/semantic-model/actions.md', () => {
   test('Section 1 of docs/semantic-model/actions.md loads, validates, and publishes', () => {
-    // Read straight out of the guide rather than copied in here: a duplicate
-    // would keep passing while the doc drifted, which is the one failure this
-    // test exists to catch.
-    const docYaml = yamlFenceFromActionsDoc('## 1. Declare the action');
-    const loaded = loadModels(docYaml);
-    expect(loaded.warnings).toEqual([]);
-    const model = loaded.models[0];
-    // The doc writes `source` in the one-key form and `target` in the two-key
-    // form, and both have to land as the same projected parameter.
-    expect(model.actions![0].parameters).toEqual([
-      {
-        name: 'source',
-        type: 'Integer',
-        concept: 'Account',
-        field: 'accountId',
-        description: 'The account the money leaves.',
-      },
-      {
-        name: 'target',
-        type: 'Integer',
-        concept: 'Account',
-        field: 'accountId',
-        description: 'The account the money goes to.',
-      },
-      {
-        name: 'amount',
-        type: 'Float',
-        description: 'How much money to move.',
-      },
-    ]);
-    expect(validatePushRequirements(
-               [{document: 'payments.yaml', model}]))
-        .toEqual([]);
-    const {warnings: kcWarnings} = generateCatalogResources(model, OPTS);
-    expect(kcWarnings.some(w => w.includes('parameter'))).toBe(false);
+    withOssie03('0', () => {
+      // Read straight out of the guide rather than copied in here: a duplicate
+      // would keep passing while the doc drifted, which is the one failure this
+      // test exists to catch.
+      const docYaml = yamlFenceFromActionsDoc('## 1. Declare the action');
+      const loaded = loadModels(docYaml);
+      expect(loaded.warnings).toEqual([]);
+      const model = loaded.models[0];
+      // The doc writes `source` in the one-key form and `target` in the two-key
+      // form, and both have to land as the same projected parameter.
+      expect(model.actions![0].parameters).toEqual([
+        {
+          name: 'source',
+          type: 'Integer',
+          concept: 'Account',
+          field: 'accountId',
+          description: 'The account the money leaves.',
+        },
+        {
+          name: 'target',
+          type: 'Integer',
+          concept: 'Account',
+          field: 'accountId',
+          description: 'The account the money goes to.',
+        },
+        {
+          name: 'amount',
+          type: 'Float',
+          description: 'How much money to move.',
+        },
+      ]);
+      expect(validatePushRequirements(
+                 [{document: 'payments.yaml', model}]))
+          .toEqual([]);
+      const {warnings: kcWarnings} = generateCatalogResources(model, OPTS);
+      expect(kcWarnings.some(w => w.includes('parameter'))).toBe(false);
 
-    // The `sql` profile the guide shows next, applied onto that same model.
-    const operationalYaml =
-        yamlFenceFromActionsDoc('## Carrying the write as DML');
-    const applied = applyProfileFile(model, operationalYaml, 'operational');
-    expect('error' in applied).toBe(false);
-    if ('error' in applied) return;
-    expect(applied.model.actions![0].executor).toEqual({
-      kind: 'sql',
-      sql: {
-        statements: [
-          'UPDATE account SET balance = balance - @amount WHERE account_id = @source',
-          'UPDATE account SET balance = balance + @amount WHERE account_id = @target',
-          'INSERT INTO transfer (transfer_id, amount, debited_account_id) VALUES (GENERATE_UUID(), @amount, @source)',
-        ],
-      },
+      // The `sql` profile the guide shows next, applied onto that same model.
+      const operationalYaml =
+          yamlFenceFromActionsDoc('## Carrying the write as DML');
+      const applied = applyProfileFile(model, operationalYaml, 'operational');
+      expect('error' in applied).toBe(false);
+      if ('error' in applied) return;
+      expect(applied.model.actions![0].executor).toEqual({
+        kind: 'sql',
+        sql: {
+          statements: [
+            'UPDATE account SET balance = balance - @amount WHERE account_id = @source',
+            'UPDATE account SET balance = balance + @amount WHERE account_id = @target',
+            'INSERT INTO transfer (transfer_id, amount, debited_account_id) VALUES (GENERATE_UUID(), @amount, @source)',
+          ],
+        },
+      });
+      expect(validatePushRequirements([
+        {document: 'payments.yaml', model: applied.model},
+      ])).toEqual([]);
     });
-    expect(validatePushRequirements([
-      {document: 'payments.yaml', model: applied.model},
-    ])).toEqual([]);
   });
 
   test('the guide teaches both spellings of a projection, and they agree', () => {
-    // Pins the claim under `A projected parameter takes its definition from a
-    // field`: the one-key and two-key forms load to the same parameter.
-    const docYaml = yamlFenceFromActionsDoc('## 1. Declare the action');
-    expect(docYaml).toContain('field: Account.accountId');
-    expect(docYaml).toContain('concept: Account');
-    const [source, target] =
-        loadModels(docYaml).models[0].actions![0].parameters;
-    expect([source.concept, source.field, source.type])
-        .toEqual([target.concept, target.field, target.type]);
+    withOssie03('0', () => {
+      // Pins the claim under `A projected parameter takes its definition from a
+      // field`: the one-key and two-key forms load to the same parameter.
+      const docYaml = yamlFenceFromActionsDoc('## 1. Declare the action');
+      expect(docYaml).toContain('field: Account.accountId');
+      expect(docYaml).toContain('concept: Account');
+      const [source, target] =
+          loadModels(docYaml).models[0].actions![0].parameters;
+      expect([source.concept, source.field, source.type])
+          .toEqual([target.concept, target.field, target.type]);
+    });
   });
 });

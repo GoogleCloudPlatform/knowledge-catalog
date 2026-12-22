@@ -26,7 +26,7 @@ import {serializeModel} from '../../../src/libts/semantic/osi_converter';
 import {validatePushRequirements} from '../../../src/libts/semantic/validate';
 import {pinOssie03} from '../ossie03';
 
-pinOssie03('0');
+pinOssie03('1');
 
 const FIXTURES = path.join(__dirname, 'fixtures');
 const OPTS = {
@@ -42,56 +42,53 @@ const MCP_EXECUTOR = {
 // Two entities and the edge between them, so a test can name a concept of each
 // kind. `affects` is passed through verbatim: a test names something that does
 // not exist by writing it, exactly as an author would.
-function withAffects(affects: any[]|undefined, version = '0.2.0.dev0/google') {
-  return fromDocument(
+function withAffects(affects: any[]|undefined, version = '0.3.0.dev0/google') {
+  return fromDocument({
+    version,
+    name: 'm',
+    datasets: [
       {
-        version,
-        semantic_model: [{
-          name: 'm',
-          datasets: [
-            {
-              name: 'orders',
-              source: 'bigquery.googleapis.com/projects/p/datasets/d/tables/o',
-              primary_key: ['id'],
-              fields: [
-                {
-                  name: 'id',
-                  expression:
-                      {dialects: [{dialect: 'ANSI_SQL', expression: 'id'}]},
-                },
-                {
-                  name: 'total',
-                  expression:
-                      {dialects: [{dialect: 'ANSI_SQL', expression: 'total'}]},
-                },
-              ],
-            },
-            {
-              name: 'customer',
-              source: 'bigquery.googleapis.com/projects/p/datasets/d/tables/c',
-              primary_key: ['cid'],
-              fields: [{
-                name: 'cid',
-                expression:
-                    {dialects: [{dialect: 'ANSI_SQL', expression: 'cid'}]},
-              }],
-            },
-          ],
-          relationships: [{
-            name: 'orders_to_customer',
-            from: 'orders',
-            to: 'customer',
-            from_columns: ['id'],
-            to_columns: ['cid'],
-          }],
-          actions: [{
-            name: 'PlaceOrder',
-            executor: MCP_EXECUTOR,
-            parameters: [{name: 'quantity', type: 'Integer'}],
-            ...(affects ? {affects} : {}),
-          }],
+        name: 'orders',
+        source: 'bigquery.googleapis.com/projects/p/datasets/d/tables/o',
+        primary_key: ['id'],
+        fields: [
+          {
+            name: 'id',
+            expression:
+                {nonportable_dialects: [{dialect: 'ANSI_SQL', expression: 'id'}]},
+          },
+          {
+            name: 'total',
+            expression:
+                {nonportable_dialects: [{dialect: 'ANSI_SQL', expression: 'total'}]},
+          },
+        ],
+      },
+      {
+        name: 'customer',
+        source: 'bigquery.googleapis.com/projects/p/datasets/d/tables/c',
+        primary_key: ['cid'],
+        fields: [{
+          name: 'cid',
+          expression:
+              {nonportable_dialects: [{dialect: 'ANSI_SQL', expression: 'cid'}]},
         }],
-      });
+      },
+    ],
+    relationships: [{
+      name: 'orders_to_customer',
+      from: 'orders',
+      to: 'customer',
+      from_columns: ['id'],
+      to_columns: ['cid'],
+    }],
+    actions: [{
+      name: 'PlaceOrder',
+      executor: MCP_EXECUTOR,
+      parameters: [{name: 'quantity', type: 'Integer'}],
+      ...(affects ? {affects} : {}),
+    }],
+  });
 }
 
 
@@ -232,7 +229,7 @@ describe('the loader rejects an entry that states no single fact', () => {
 
   test('affects is rejected under vanilla Ossie, as actions themselves are',
        () => {
-         expect(() => withAffects(['orders'], '0.2.0.dev0')).toThrow(/actions/);
+         expect(() => withAffects(['orders'], '0.3.0.dev0')).toThrow(/actions/);
        });
 });
 
@@ -460,7 +457,7 @@ describe('validatePushRequirements checks every affected concept', () => {
 describe('affects survives every round trip', () => {
   const model = (() => {
     const text = fs.readFileSync(
-        path.join(FIXTURES, 'actions_place_order.yaml'), 'utf8');
+        path.join(FIXTURES, 'ossie03', 'actions_place_order.yaml'), 'utf8');
     return loadModels(text).models[0];
   })();
 
@@ -496,7 +493,7 @@ describe('affects survives every round trip', () => {
   test('an authored record with no operation emits as a bare name', () => {
     const {models} = withAffects([{concept: 'orders'}]);
     const {yaml} = serializeModel(models[0]);
-    expect(yaml).toContain('affects:\n          - orders\n');
+    expect(yaml).toContain('affects:\n      - orders\n');
   });
 
   test('Knowledge Catalog publish -> pull', () => {

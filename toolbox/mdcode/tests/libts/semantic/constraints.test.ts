@@ -19,7 +19,7 @@ import {generateSpannerPropertyGraph} from '../../../src/libts/semantic/spanner'
 import {validatePushRequirements} from '../../../src/libts/semantic/validate';
 import {pinOssie03} from '../ossie03';
 
-pinOssie03('0');
+pinOssie03('1');
 
 const FIXTURES = path.join(__dirname, 'fixtures');
 const OPTS = {
@@ -35,25 +35,30 @@ function loadFixtureModel(name: string): SemanticModel {
 
 // A one-entity document with a constraints array, for focused loader tests.
 function withConstraints(constraints: any[], over: any = {}) {
-  return fromDocument(
-      {
-        version: '0.2.0.dev0/google',
-        semantic_model: [{
-          name: 'm',
-          datasets: [{
-            name: 'customer',
-            source: 'bigquery.googleapis.com/projects/p/datasets/d/tables/c',
-            primary_key: ['id'],
-            fields: [{
-              name: 'balance',
-              expression:
-                  {dialects: [{dialect: 'ANSI_SQL', expression: 'balance'}]},
-            }],
-          }],
-          constraints,
-          ...over,
-        }],
-      });
+  return fromDocument({
+    version: '0.3.0.dev0/google',
+    name: 'm',
+    entities: [{
+      name: 'customer',
+      source: 'bigquery.googleapis.com/projects/p/datasets/d/tables/c',
+      primary_key: ['id'],
+      fields: [
+        {
+          name: 'id',
+          expression:
+              {nonportable_dialects: [{dialect: 'ANSI_SQL', expression: 'id'}]},
+        },
+        {
+          name: 'balance',
+          expression: {
+            nonportable_dialects: [{dialect: 'ANSI_SQL', expression: 'balance'}],
+          },
+        },
+      ],
+    }],
+    constraints,
+    ...over,
+  });
 }
 
 
@@ -77,19 +82,20 @@ describe('loader parses constraints', () => {
   });
 
   test('a model without constraints leaves model.constraints unset', () => {
-    const {models} = fromDocument(
-        {
-          version: '0.2.0.dev0/google',
-          semantic_model: [{
-            name: 'm',
-            datasets: [{
-              name: 'customer',
-              source: 'bigquery.googleapis.com/projects/p/datasets/d/tables/c',
-              primary_key: ['id'],
-              fields: [],
-            }],
-          }],
-        });
+    const {models} = fromDocument({
+      version: '0.3.0.dev0/google',
+      name: 'm',
+      entities: [{
+        name: 'customer',
+        source: 'bigquery.googleapis.com/projects/p/datasets/d/tables/c',
+        primary_key: ['id'],
+        fields: [{
+          name: 'id',
+          expression:
+              {nonportable_dialects: [{dialect: 'ANSI_SQL', expression: 'id'}]},
+        }],
+      }],
+    });
     expect(models[0].constraints).toBeUndefined();
   });
 
@@ -146,7 +152,7 @@ describe('loader parses constraints', () => {
              judgment: 'The customer.balance must not go below zero.',
              on_violation: 'reject',
              expression: {
-               dialects: [
+               nonportable_dialects: [
                  {dialect: 'BIGQUERY', expression: 'customer.balance >= 0'},
                ],
              },
@@ -183,13 +189,17 @@ describe('loader parses constraints', () => {
         .toEqual({instructions: 'Explain the shortfall in currency terms.'});
   });
 
-  test('custom_extensions on a constraint is rejected', () => {
-    // A constraint is a native key of the extended profile, and that profile
-    // has no `custom_extensions` surface at all -- the native keys replace it.
+  test('nonportable_extensions on a constraint is rejected', () => {
+    // Constraints have no extension block surface under 0.3.0.dev0/google.
     expect(() => withConstraints([{
              name: 'C',
              judgment: 'The customer.balance must not go below zero.',
-             custom_extensions: [{vendor_name: 'ACME', data: '{}'}],
+             nonportable_extensions: [{vendor_name: 'ACME', data: {}}],
+           }])).toThrow(/nonportable_extensions/);
+    expect(() => withConstraints([{
+             name: 'C',
+             judgment: 'The customer.balance must not go below zero.',
+             custom_extensions: [{vendor_name: 'ACME', data: {}}],
            }])).toThrow(/custom_extensions/);
   });
 });
@@ -599,7 +609,7 @@ describe('validatePushRequirements gates constraints', () => {
 
 describe('OSI round trip', () => {
   test('constraints survive serialize -> reload', () => {
-    const model = loadFixtureModel('actions_place_order.yaml');
+    const model = loadFixtureModel('ossie03/actions_place_order.yaml');
     expect(model.constraints).toHaveLength(5);
     const {yaml} = serializeModel(model);
     expect(yaml).toContain('constraints:');
@@ -608,7 +618,7 @@ describe('OSI round trip', () => {
   });
 
   test('a model with no constraints emits no constraints key', () => {
-    const model = loadFixtureModel('actions_place_order.yaml');
+    const model = loadFixtureModel('ossie03/actions_place_order.yaml');
     const {yaml} = serializeModel({...model, constraints: undefined});
     expect(yaml).not.toContain('constraints:');
   });
@@ -616,7 +626,7 @@ describe('OSI round trip', () => {
 
 
 describe('Knowledge Catalog publish/pull round trip', () => {
-  const model = loadFixtureModel('actions_place_order.yaml');
+  const model = loadFixtureModel('ossie03/actions_place_order.yaml');
   const CONSTRAINT_ENTRY_TYPE = '/entryTypes/semantic-constraint';
   const CONSTRAINT_ASPECT = 'dest.global.semantic-constraint';
 
@@ -917,7 +927,7 @@ describe('judged constraints', () => {
       authoredSource:
           'bigquery.googleapis.com/projects/p/datasets/d/tables/credit',
       keys: ['id'],
-      fields: [{name: 'memo'}, {name: 'amount'}],
+      fields: [{name: 'id'}, {name: 'memo'}, {name: 'amount'}],
     }],
     relationships: [],
     metrics: [],
@@ -1000,7 +1010,7 @@ describe('judged constraints', () => {
 // failure mode worth guarding: an author who declared a rule and sees a clean
 // push has no way to learn it went nowhere.
 describe('a graph leg says what it dropped', () => {
-  const model = () => loadFixtureModel('actions_place_order.yaml');
+  const model = () => loadFixtureModel('ossie03/actions_place_order.yaml');
 
   for (const [backend, generate] of [
            ['BigQuery', generatePropertyGraph],
@@ -1023,7 +1033,7 @@ describe('a graph leg says what it dropped', () => {
 
   test('a model with neither is quiet about both', () => {
     const {warnings} = generatePropertyGraph(
-        loadFixtureModel('star_orders_customer.yaml'));
+        loadFixtureModel('ossie03/star_orders_customer.yaml'));
     expect(warnings.some(w => /reach Knowledge Catalog only/.test(w)))
         .toBe(false);
   });

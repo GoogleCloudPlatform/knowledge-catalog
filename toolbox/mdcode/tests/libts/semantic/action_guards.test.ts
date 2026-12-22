@@ -19,7 +19,7 @@ import {serializeModel} from '../../../src/libts/semantic/osi_converter';
 import {validatePushRequirements} from '../../../src/libts/semantic/validate';
 import {pinOssie03} from '../ossie03';
 
-pinOssie03('0');
+pinOssie03('1');
 
 const FIXTURES = path.join(__dirname, 'fixtures');
 const OPTS = {
@@ -36,37 +36,42 @@ const MCP_EXECUTOR = {
 // `guardOnFirst`. Used to check that being guarded by ONE action settles the
 // constraint for the whole model.
 function withTwoActions(guardOnFirst: string[]|undefined, constraints: any[]) {
-  return fromDocument(
+  return fromDocument({
+    version: '0.3.0.dev0/google',
+    name: 'm',
+    entities: [{
+      name: 'customer',
+      source: 'bigquery.googleapis.com/projects/p/datasets/d/tables/c',
+      primary_key: ['id'],
+      fields: [
+        {
+          name: 'id',
+          expression:
+              {nonportable_dialects: [{dialect: 'ANSI_SQL', expression: 'id'}]},
+        },
+        {
+          name: 'balance',
+          expression: {
+            nonportable_dialects: [{dialect: 'ANSI_SQL', expression: 'balance'}],
+          },
+        },
+      ],
+    }],
+    actions: [
       {
-        version: '0.2.0.dev0/google',
-        semantic_model: [{
-          name: 'm',
-          datasets: [{
-            name: 'customer',
-            source: 'bigquery.googleapis.com/projects/p/datasets/d/tables/c',
-            primary_key: ['id'],
-            fields: [{
-              name: 'balance',
-              expression:
-                  {dialects: [{dialect: 'ANSI_SQL', expression: 'balance'}]},
-            }],
-          }],
-          actions: [
-            {
-              name: 'PlaceOrder',
-              executor: MCP_EXECUTOR,
-              parameters: [{name: 'quantity', type: 'Integer'}],
-              ...(guardOnFirst ? {guards: guardOnFirst} : {}),
-            },
-            {
-              name: 'CancelOrder',
-              executor: MCP_EXECUTOR,
-              parameters: [{name: 'quantity', type: 'Integer'}],
-            },
-          ],
-          constraints,
-        }],
-      });
+        name: 'PlaceOrder',
+        executor: MCP_EXECUTOR,
+        parameters: [{name: 'quantity', type: 'Integer'}],
+        ...(guardOnFirst ? {guards: guardOnFirst} : {}),
+      },
+      {
+        name: 'CancelOrder',
+        executor: MCP_EXECUTOR,
+        parameters: [{name: 'quantity', type: 'Integer'}],
+      },
+    ],
+    constraints,
+  });
 }
 
 // One entity, one action, and whatever constraints a test needs. `guards` is
@@ -74,30 +79,35 @@ function withTwoActions(guardOnFirst: string[]|undefined, constraints: any[]) {
 function withGuards(
     guards: string[]|undefined, constraints: any[] = [],
     parameters: any[] = [{name: 'quantity', type: 'Integer'}]) {
-  return fromDocument(
-      {
-        version: '0.2.0.dev0/google',
-        semantic_model: [{
-          name: 'm',
-          datasets: [{
-            name: 'customer',
-            source: 'bigquery.googleapis.com/projects/p/datasets/d/tables/c',
-            primary_key: ['id'],
-            fields: [{
-              name: 'balance',
-              expression:
-                  {dialects: [{dialect: 'ANSI_SQL', expression: 'balance'}]},
-            }],
-          }],
-          actions: [{
-            name: 'PlaceOrder',
-            executor: MCP_EXECUTOR,
-            parameters,
-            ...(guards ? {guards} : {}),
-          }],
-          constraints,
-        }],
-      });
+  return fromDocument({
+    version: '0.3.0.dev0/google',
+    name: 'm',
+    entities: [{
+      name: 'customer',
+      source: 'bigquery.googleapis.com/projects/p/datasets/d/tables/c',
+      primary_key: ['id'],
+      fields: [
+        {
+          name: 'id',
+          expression:
+              {nonportable_dialects: [{dialect: 'ANSI_SQL', expression: 'id'}]},
+        },
+        {
+          name: 'balance',
+          expression: {
+            nonportable_dialects: [{dialect: 'ANSI_SQL', expression: 'balance'}],
+          },
+        },
+      ],
+    }],
+    actions: [{
+      name: 'PlaceOrder',
+      executor: MCP_EXECUTOR,
+      parameters,
+      ...(guards ? {guards} : {}),
+    }],
+    constraints,
+  });
 }
 
 
@@ -127,29 +137,36 @@ describe('loader parses an action\'s guards', () => {
       'guards are rejected under vanilla Ossie, as actions themselves are',
       () => {
         expect(
-            () => fromDocument(
-                {
-                  version: '0.2.0.dev0',
-                  semantic_model: [{
-                    name: 'm',
-                    datasets: [{
-                      name: 'c',
-                      source: 'bigquery.googleapis.com/projects/p/datasets/d/tables/c',
-                      primary_key: ['id'],
-                      fields: [{
-                        name: 'balance',
-                        expression: {
-                          dialects: [{dialect: 'ANSI_SQL', expression: 'balance'}]
-                        },
-                      }],
-                    }],
-                    actions: [{
-                      name: 'PlaceOrder',
-                      executor: MCP_EXECUTOR,
-                      guards: ['C'],
-                    }],
-                  }],
-                }))
+            () => fromDocument({
+              version: '0.3.0.dev0',
+              name: 'm',
+              datasets: [{
+                name: 'c',
+                source: 'bigquery.googleapis.com/projects/p/datasets/d/tables/c',
+                primary_key: ['id'],
+                fields: [
+                  {
+                    name: 'id',
+                    expression: {
+                      nonportable_dialects:
+                          [{dialect: 'ANSI_SQL', expression: 'id'}],
+                    },
+                  },
+                  {
+                    name: 'balance',
+                    expression: {
+                      nonportable_dialects:
+                          [{dialect: 'ANSI_SQL', expression: 'balance'}],
+                    },
+                  },
+                ],
+              }],
+              actions: [{
+                name: 'PlaceOrder',
+                executor: MCP_EXECUTOR,
+                guards: ['C'],
+              }],
+            }))
             .toThrow(/actions/);
       });
 });
@@ -219,7 +236,7 @@ describe('validatePushRequirements resolves every guard', () => {
 describe('guards survive every round trip', () => {
   const model = (() => {
     const text = fs.readFileSync(
-        path.join(FIXTURES, 'actions_place_order.yaml'), 'utf8');
+        path.join(FIXTURES, 'ossie03', 'actions_place_order.yaml'), 'utf8');
     return loadModels(text).models[0];
   })();
 
