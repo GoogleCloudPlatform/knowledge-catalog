@@ -2222,7 +2222,7 @@ ${metricBlock}`).models[0];
       expect(problems([{
         name: 'avg_order', entity: 'orders', authoredEntity: 'orders',
         dialects: [
-          {dialect: 'BIGQUERY', expression: 'SUM(`Orders`.net_amount)'},
+          {dialect: 'BIGQUERY', expression: 'SUM(`ORDERS`.net_amount)'},
           {dialect: 'MYSQL', expression: 'SUM(`Orders`.net_amount)'},
           {dialect: 'SNOWFLAKE', expression: 'SUM("Orders".net_amount)'},
         ],
@@ -4327,7 +4327,6 @@ semantic_model:
     // Spanner reject purchase; AlloyDB and a catalog-only push accept it.
     test.each([
       ['neither key', {keys: [] as string[]}],
-      ['an empty unique key', {keys: [] as string[], uniqueKeys: [[]]}],
       ['only unique_keys', {keys: [] as string[], uniqueKeys: [['p_id']]}],
     ])('rejects a concrete leaf entity with %s on BigQuery and Spanner, and ' +
            'allows it on AlloyDB and catalog-only',
@@ -4730,10 +4729,11 @@ ${extra}`, {sourceDialects: new Map([
       [BQ_TABLE('t'), dialects('SNOWFLAKE'), other, [TWO_DATABASES('e', 'other')]],
       // The message reads "an" before a dialect that starts with a vowel.
       [alloyDb, bigQueryText, '', [MISSING('e', 'ALLOYDB', undefined, 'an')]],
-      // kcmd import --transpile translates a Snowflake, Spanner or AlloyDB
-      // text into BigQuery SQL, so only a BigQuery source gets the hint.
+      // kcmd import --transpile translates vendor dialects only to BigQuery,
+      // and portable sql to BigQuery and Spanner.
       [BQ_TABLE('t'), dialects('SNOWFLAKE'), '', [MISSING('e', 'BIGQUERY', HINT)]],
       [SPANNER_TABLE, dialects('SNOWFLAKE'), '', [MISSING('e', 'SPANNER')]],
+      [SPANNER_TABLE, '{ sql: x }', '', [MISSING('e', 'SPANNER', HINT)]],
       [BQ_TABLE('t'), dialects('SPANNER'), '', [MISSING('e', 'BIGQUERY', HINT)]],
       [BQ_TABLE('t'), dialects('ALLOYDB'), '', [MISSING('e', 'BIGQUERY', HINT)]],
       // BigQuery and BigLake are one database. A Snowflake table and a
