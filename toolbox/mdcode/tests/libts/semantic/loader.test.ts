@@ -4,7 +4,7 @@
 // The loader reads the subset of an open, AI-first semantics format needed to
 // normalize a model into the IR. Each test names one behavior. Focused tests use
 // `fromDocument` with object literals; document-level tests parse raw YAML/JSON
-// text via `loadModels`. This file asserts only the IR — the BigQuery generator
+// text via `loadModels`. This file asserts only the IR. The BigQuery generator
 // is covered by `bigquery.test.ts` (unit) and `bigquery.e2e.test.ts` (file -> DDL).
 //
 
@@ -19,38 +19,54 @@ import { resolveInheritance } from '../../../src/libts/semantic/resolve_inherita
 import { loadProfileFile, validateProfileCompleteness, validateProfileConsistency } from '../../../src/libts/semantic/resolve_profiles';
 import { pinOssie03, withOssie03 } from '../ossie03';
 
-pinOssie03('0');
+pinOssie03('1');
 
-// Shorthand for the format's per-dialect expression object.
+const VANILLA = '0.3.0.dev0';
+const GOOGLE = '0.3.0.dev0/google';
+const FLAVORS = [VANILLA, GOOGLE] as const;
+const VANILLA_02 = '0.2.0.dev0';
+const GOOGLE_02 = '0.2.0.dev0/google';
+const test02 = (name: string, fn: () => void) => test(name, () => withOssie03('0', fn));
+
+// Shorthand for the 0.3.0 nonportable_dialects expression object.
 function expr(expression: string, dialect = 'BIGQUERY') {
+  return { nonportable_dialects: [{ dialect, expression }] };
+}
+
+function expr02(expression: string, dialect = 'BIGQUERY') {
   return { dialects: [{ dialect, expression }] };
 }
 
+function bqTable(name: string, dataset = 'd', project = 'p') {
+  return `bigquery.googleapis.com/projects/${project}/datasets/${dataset}/tables/${name}`;
+}
+
+function fieldEntry(name: string, expression = name, dialect = 'BIGQUERY') {
+  return { name, expression: expr(expression, dialect) };
+}
 
 describe('dataset source and primary key checks', () => {
   test('a query-like source is rejected', () => {
     expect(() => fromDocument({
-             version: '0.2.0.dev0',
-    semantic_model: [{
+      version: VANILLA,
       name: 'm',
-               datasets: [{
-                 name: 'a',
-                 source: 'SELECT 1 FROM t',
-                 primary_key: ['id'],
-                 fields: []
-               }]
-    }],
-           }))
-        .toThrow(
-            'dataset \'a\': source \'SELECT 1 FROM t\' looks like a SQL query; a query-valued source is not supported yet',
+      datasets: [{
+        name: 'a',
+        source: 'SELECT 1 FROM t',
+        primary_key: ['id'],
+        fields: [fieldEntry('id')],
+      }],
+    })).toThrow(
+      "dataset 'a': source 'SELECT 1 FROM t' looks like a SQL query; a query-valued source is not supported yet",
     );
   });
 
   // Only a graph needs a key, and its generator warns about a missing one.
   test('a dataset without a primary key loads with no warning', () => {
-    const { warnings } = fromDocument({ version: '0.2.0.dev0',
-      semantic_model: [{ name: 'm', datasets: [
-        { name: 'a', source: 'bigquery.googleapis.com/projects/p/datasets/d/tables/a', fields: [] }] }],
+    const { warnings } = fromDocument({
+      version: VANILLA,
+      name: 'm',
+      datasets: [{ name: 'a', source: bqTable('a'), fields: [] }],
     });
     expect(warnings).toEqual([]);
   });
@@ -60,12 +76,15 @@ describe('dataset source and primary key checks', () => {
 describe('per-dialect expressions collapse to a single string', () => {
   function metricDoc(dialectList: Array<{ dialect: string; expression: string }>) {
     return {
-      version: '0.2.0.dev0',
-      semantic_model: [{
-        name: 'm',
-        datasets: [{ name: 'orders', source: 'bigquery.googleapis.com/projects/p/datasets/d/tables/orders', primary_key: ['id'], fields: [] }],
-        metrics: [{ name: 'mx', expression: { dialects: dialectList } }],
+      version: VANILLA,
+      name: 'm',
+      datasets: [{
+        name: 'orders',
+        source: bqTable('orders'),
+        primary_key: ['id'],
+        fields: [fieldEntry('id'), fieldEntry('a'), fieldEntry('b')],
       }],
+      metrics: [{ name: 'mx', expression: { nonportable_dialects: dialectList } }],
     };
   }
 
@@ -100,57 +119,62 @@ describe('per-dialect expressions collapse to a single string', () => {
     expect(models[0].metrics[0].importedExpression).toBe('SUM(orders.a)');
     expect(models[0].metrics[0].importedDialect).toBe('SNOWFLAKE');
     expect(warnings).toContain(
-        "metric 'mx': no 'BIGQUERY' or 'ANSI_SQL' dialect, so a BIGQUERY " +
-        "table cannot run its 'SNOWFLAKE' expression; give it one, or add " +
-        "one with 'kcmd import <file> --input first-party --flavor ossie " +
-        "--transpile'");
+      "metric 'mx': no 'BIGQUERY' or 'ANSI_SQL' dialect, so a BIGQUERY " +
+      "table cannot run its 'SNOWFLAKE' expression; give it one, or add " +
+      "one with 'kcmd import <file> --input first-party --flavor ossie " +
+      "--transpile'",
+    );
   });
 
   test('an explicit dialect option overrides the default preference', () => {
     const { models } = fromDocument(metricDoc([
-      { dialect: 'SNOWFLAKE', expression: 'SF' },
-      { dialect: 'BIGQUERY', expression: 'BQ' },
+      { dialect: 'SNOWFLAKE', expression: 'SUM(orders.a)' },
+      { dialect: 'BIGQUERY', expression: 'SUM(orders.b)' },
     ]), { dialect: 'SNOWFLAKE' });
-    expect(models[0].metrics[0].expression).toBe('SF');
+    expect(models[0].metrics[0].expression).toBe('SUM(orders.a)');
   });
 
-  test('dialect names must match ALLOWED_DIALECTS casing in both flavors', () => {
+  test('dialect names must match ALLOWED_DIALECTS_0_3 casing in both flavors', () => {
     expect(() => fromDocument(metricDoc([
       { dialect: 'BigQuery', expression: 'SUM(orders.a)' },
     ]))).toThrow(/ANSI_SQL.*BIGQUERY/);
     expect(() => fromDocument({
-      version: '0.2.0.dev0/google',
-      semantic_model: [{
-        name: 'm',
-        datasets: [{
-          name: 'orders', source: 'bigquery.googleapis.com/projects/p/datasets/d/tables/orders', primary_key: ['id'],
-          fields: [{ name: 'a', expression: { dialects: [{ dialect: 'BigQuery', expression: 'orders.a' }] } }],
-        }],
+      version: GOOGLE,
+      name: 'm',
+      entities: [{
+        name: 'orders',
+        source: bqTable('orders'),
+        primary_key: ['id'],
+        fields: [
+          fieldEntry('id'),
+          { name: 'a', expression: { nonportable_dialects: [{ dialect: 'BigQuery', expression: 'a' }] } },
+        ],
       }],
     })).toThrow(/ANSI_SQL.*BIGQUERY/);
   });
 
   test('field expressions select their dialect independently of metrics', () => {
-    const { models } = fromDocument({ version: '0.2.0.dev0',
-      semantic_model: [{
-        name: 'm',
-        datasets: [{
-          name: 'orders', source: 'bigquery.googleapis.com/projects/p/datasets/d/tables/orders', primary_key: ['id'],
-          fields: [
-            { name: 'id', expression: expr('orders.id') },
-            { name: 'net', expression: {
-              dialects: [{ dialect: 'ANSI_SQL', expression: 'orders.gross - orders.tax' }] } },
-            { name: 'label', expression: {
-              dialects: [{ dialect: 'SNOWFLAKE', expression: "IFF(orders.ok, 'y', 'n')" }] } },
-          ],
-        }],
+    const { models } = fromDocument({
+      version: VANILLA,
+      name: 'm',
+      datasets: [{
+        name: 'orders',
+        source: bqTable('orders'),
+        primary_key: ['id'],
+        fields: [
+          { name: 'id', expression: expr('id') },
+          { name: 'net', expression: {
+            nonportable_dialects: [{ dialect: 'ANSI_SQL', expression: 'gross - tax' }] } },
+          { name: 'label', expression: {
+            nonportable_dialects: [{ dialect: 'SNOWFLAKE', expression: "IFF(ok, 'y', 'n')" }] } },
+        ],
       }],
     });
     const fields = models[0].entities[0].fields;
-    expect(fields[0].expression).toBe('orders.id');                  // BIGQUERY, no fallback
-    expect(fields[1].expression).toBe('orders.gross - orders.tax');  // ANSI_SQL fallback
-    expect(fields[2].expression).toBeUndefined();                    // no target/canonical form
-    expect(fields[2].importedExpression).toBe("IFF(orders.ok, 'y', 'n')");  // SNOWFLAKE, kept as imported
+    expect(fields[0].expression).toBe('id');                  // BIGQUERY, no fallback
+    expect(fields[1].expression).toBe('gross - tax');         // ANSI_SQL fallback
+    expect(fields[2].expression).toBeUndefined();             // no target/canonical form
+    expect(fields[2].importedExpression).toBe("IFF(ok, 'y', 'n')");  // SNOWFLAKE, kept as imported
     // The imported (vendor) dialect is recorded only for the vendor field, so the
     // transpile pass rewrites just that one.
     expect(fields[0].importedDialect).toBeUndefined();
@@ -161,7 +185,7 @@ describe('per-dialect expressions collapse to a single string', () => {
 
 
 describe('expression warnings judge each expression on the table that runs it', () => {
-  const BQ = 'bigquery.googleapis.com/projects/p/datasets/d/tables/t';
+  const BQ = bqTable('t');
   const LAKE = 'biglake.googleapis.com/projects/p/catalogs/c/namespaces/n/tables/t';
   const SPANNER_DB = 'spanner.googleapis.com/projects/p/instances/i/databases/db';
   const SPANNER = `${SPANNER_DB}/tables/t`;
@@ -183,20 +207,20 @@ describe('expression warnings judge each expression on the table that runs it', 
                              [SPANNER_DB, 'SPANNER']]),
   };
   const entity = (name: string, source: string|undefined, fields: object[], more = {}) =>
-      ({name, ...(source ? {source} : {}), primary_key: ['x'], fields, ...more});
+      ({name, ...(source ? {source} : {}), primary_key: ['f'], fields, ...more});
   // The field and metric warnings for entity 't' on `source`. Field 'f' and
-  // metric 'm' read x through `dialects`, a list of [dialect, text] pairs or
-  // a string for the string form. The load prefers `dialect`.
-  const warned = (source: string|undefined, dialects: Array<[string, string]>|string,
+  // metric 'm' read `dialects`, a list of [dialect, text] pairs. The load
+  // prefers `dialect`.
+  const warned = (source: string|undefined, dialects: Array<[string, string]>,
                   dialect?: string) => {
-    const sql = (text: (x: string) => string) => typeof dialects === 'string' ?
-        text(dialects) :
-        {dialects: dialects.map(([dialect, x]) => ({dialect, expression: text(x)}))};
-    return fromDocument({version: '0.2.0.dev0/google', semantic_model: [{
+    const sql = (text: (x: string) => string) =>
+        ({nonportable_dialects: dialects.map(([dialect, x]) => ({dialect, expression: text(x)}))});
+    return fromDocument({
+      version: GOOGLE,
       name: 'shop',
       entities: [entity('t', source, [{name: 'f', expression: sql(x => x)}])],
       metrics: [{name: 'm', entity: 't', expression: sql(x => `SUM(${x})`)}],
-    }]}, {...opts, dialect}).warnings.filter(w => /^(field|metric|note)/.test(w));
+    }, {...opts, dialect}).warnings.filter(w => /^(field|metric|note)/.test(w));
   };
   // A warning for field 'f', then the same for metric 'm'.
   const both = (text: string) => [`field 't.f': ${text}`, `metric 'm': ${text}`];
@@ -208,13 +232,12 @@ describe('expression warnings judge each expression on the table that runs it', 
       `${database} reads "${token}" in its 'ANSI_SQL' expression as text; `;
   // The double-quote warning on a table of `dialect`, in `database`, about
   // `token`.
-  const quotedIn = (database: string, dialect: string, token = 'x') => [
-    `field 't.f': ${readsX(database, token)}if you meant a column or a field, ` +
-        `give it a '${dialect}' expression that names a column alone, in ` +
-        `backticks if it needs quoting, and a field of the entity whose ` +
-        `fields list holds this expression as '<entity>.<field>'`,
-    `metric 'm': ${readsX(database, token)}if you meant a field, give it a '${
-        dialect}' expression that names it as '<entity>.<field>'`,
+  const quotedIn = (database: string, dialect: string, token = 'x', several = false) => [
+    `field 't.f': ${readsX(database, token)}if you meant ${several ? 'columns' : 'a column'}, ` +
+        `give it a '${dialect}' expression that names ${several ? 'each column' : 'the column'}, ` +
+        `in backticks if it needs quoting`,
+    `metric 'm': ${readsX(database, token)}if you meant ${several ? 'fields' : 'a field'}, give ` +
+        `it a '${dialect}' expression that names ${several ? 'each' : 'it'} as '<entity>.<field>'`,
   ];
   // The warning that the `table` table, which may run `dialects`, has no text
   // to run.
@@ -262,19 +285,15 @@ describe('expression warnings judge each expression on the table that runs it', 
     // ANSI_SQL runs on every table.
     ['a BigQuery table, ANSI_SQL text', BQ, [['ANSI_SQL', 'x']], []],
     ['a BigQuery table, a double-quoted name in ANSI_SQL', BQ, [['ANSI_SQL', '"x"']], quoted],
-    ['a BigQuery table, a double-quoted name in the string form', BQ, '"x"', quoted],
     // The warning names every double-quoted name, each once.
-    ['a BigQuery table, two double-quoted names', BQ, [['ANSI_SQL', '"f" || "y" || "f"']], [
-       quotedIn('BigQuery', 'BIGQUERY', 'f" and "y')[0],
-       `metric 'm': ${readsX('BigQuery', 'f" and "y')}if you meant fields, give it ` +
-           `a 'BIGQUERY' expression that names each as '<entity>.<field>'`,
-     ]],
+    ['a BigQuery table, two double-quoted names', BQ, [['ANSI_SQL', '"f" || "y" || "f"']],
+     quotedIn('BigQuery', 'BIGQUERY', 'f" and "y', true)],
     // A metric's advice names no field, even one its entity declares.
     ['a BigQuery table, a double-quoted name of a field of the metric\'s entity', BQ,
      [['ANSI_SQL', '"f"']], quotedIn('BigQuery', 'BIGQUERY', 'f')],
     ['a BigQuery table, a double-quoted name beside a BigQuery text', BQ,
      [['ANSI_SQL', '"x"'], ['BIGQUERY', 'x']], []],
-  ] as Array<[string, string|undefined, Array<[string, string]>|string, string[]]>)(
+  ] as Array<[string, string|undefined, Array<[string, string]>, string[]]>)(
       '%s', (_, source, dialects, expected) => {
         expect(warned(source, dialects)).toEqual(expected);
       });
@@ -287,18 +306,19 @@ describe('expression warnings judge each expression on the table that runs it', 
   // it, and a metric on the tables of the entities it reaches, or on any
   // table of the model when it reaches none.
   test('an inherited field and a metric are judged on the tables that run them', () => {
-    const {warnings} = fromDocument({version: '0.2.0.dev0/google', semantic_model: [{
+    const {warnings} = fromDocument({
+      version: GOOGLE,
       name: 'shop',
       entities: [
         entity('p', SPANNER, [{name: 'f', expression: expr('x', 'SPANNER')}]),
         entity('c', BQ, [], {extends: ['p']}),
-        entity('o', SPANNER, []),
+        entity('o', SPANNER, [{name: 'f', expression: expr('x', 'SPANNER')}]),
       ],
-      metrics: [{name: 'm', entity: 'o', expression: expr('SUM(o.x)', 'SPANNER')},
+      metrics: [{name: 'm', entity: 'o', expression: expr('SUM(o.f)', 'SPANNER')},
                 {name: 'n', expression: expr('COUNT(*)', 'SPANNER')},
-                {name: 'r', entity: 'o', expression: expr('SUM(o.x) - SUM(p.x)', 'SNOWFLAKE')},
-                {name: 'b', expression: expr('COUNT(c.x) + COUNT(o.x)', 'SPANNER')}],
-    }]}, opts);
+                {name: 'r', entity: 'o', expression: expr('SUM(o.f) - SUM(p.f)', 'SNOWFLAKE')},
+                {name: 'b', expression: expr('COUNT(c.f) + COUNT(o.f)', 'SPANNER')}],
+    }, opts);
     expect(warnings).toEqual([
       vendor('SPANNER')[0].replace("'t.f'", "'c.f'"),
       vendor('SPANNER')[1].replace("'m'", "'n'"),
@@ -311,41 +331,45 @@ describe('expression warnings judge each expression on the table that runs it', 
 
 
 describe('relationships map onto the direct-FK IR convention', () => {
-  const { models } = fromDocument({ version: '0.2.0.dev0',
-    semantic_model: [{
-      name: 'm',
-      datasets: [
-        { name: 'orders', source: 'bigquery.googleapis.com/projects/p/datasets/d/tables/orders', primary_key: ['order_id'], fields: [] },
-        { name: 'customers', source: 'bigquery.googleapis.com/projects/p/datasets/d/tables/customers', primary_key: ['customer_id'], fields: [] },
-      ],
-      relationships: [{
-        name: 'orders_customers', from: 'orders', to: 'customers',
-        from_columns: ['customer_id'], to_columns: ['customer_id'],
-      }],
+  const ds = (name: string, primary_key: string[]|undefined, fields: string[]) => ({
+    name,
+    source: bqTable(name),
+    ...(primary_key ? { primary_key } : {}),
+    fields: fields.map(f => fieldEntry(f)),
+  });
+  const { models } = fromDocument({
+    version: VANILLA,
+    name: 'm',
+    datasets: [
+      ds('orders', ['order_id'], ['order_id', 'customer_id']),
+      ds('customers', ['customer_id'], ['customer_id']),
+    ],
+    relationships: [{
+      name: 'orders_customers', from: 'orders', to: 'customers',
+      from_columns: ['customer_id'], to_columns: ['customer_id'],
     }],
   });
   const rel = models[0].relationships[0];
 
-  test('the source end carries the from_columns (the FK columns)', () => {
+  test('the source end carries the from_columns (the FK fields)', () => {
     expect(rel.source).toEqual({ entity: 'orders', columns: ['customer_id'] });
   });
 
-  test('the destination end carries the to_columns (the referenced key columns)', () => {
+  test('the destination end carries the to_columns (the referenced key fields)', () => {
     expect(rel.destination).toEqual({ entity: 'customers', columns: ['customer_id'] });
   });
 
-  test('a composite foreign key maps column-for-column', () => {
-    const { models } = fromDocument({ version: '0.2.0.dev0',
-      semantic_model: [{
-        name: 'm',
-        datasets: [
-          { name: 'sales', source: 'bigquery.googleapis.com/projects/p/datasets/d/tables/sales', primary_key: ['sale_id'], fields: [] },
-          { name: 'stores', source: 'bigquery.googleapis.com/projects/p/datasets/d/tables/stores', primary_key: ['region', 'store_no'], fields: [] },
-        ],
-        relationships: [{
-          name: 'sales_stores', from: 'sales', to: 'stores',
-          from_columns: ['region', 'store_no'], to_columns: ['region', 'store_no'],
-        }],
+  test('a composite foreign key maps field-for-field', () => {
+    const { models } = fromDocument({
+      version: VANILLA,
+      name: 'm',
+      datasets: [
+        ds('sales', ['sale_id'], ['sale_id', 'region', 'store_no']),
+        ds('stores', ['region', 'store_no'], ['region', 'store_no']),
+      ],
+      relationships: [{
+        name: 'sales_stores', from: 'sales', to: 'stores',
+        from_columns: ['region', 'store_no'], to_columns: ['region', 'store_no'],
       }],
     });
     const rel = models[0].relationships[0];
@@ -354,127 +378,121 @@ describe('relationships map onto the direct-FK IR convention', () => {
   });
 
   test('the source columns come from from_columns, not the from dataset PK', () => {
-    // The FK columns are taken straight from from_columns; the source entity's own
-    // primary key is looked up from the entity by downstream consumers, never
-    // duplicated onto the relationship (so a missing from-PK is irrelevant here).
-    const { models } = fromDocument({ version: '0.2.0.dev0',
-      semantic_model: [{
-        name: 'm',
-        datasets: [
-          { name: 'orders', source: 'bigquery.googleapis.com/projects/p/datasets/d/tables/orders', fields: [] },  // no primary_key
-          { name: 'customers', source: 'bigquery.googleapis.com/projects/p/datasets/d/tables/customers', primary_key: ['customer_id'], fields: [] },
-        ],
-        relationships: [{
-          name: 'r', from: 'orders', to: 'customers',
-          from_columns: ['customer_id'], to_columns: ['customer_id'],
-        }],
+    // The FK fields are taken straight from from_columns; the source entity's
+    // own primary key is looked up from the entity by downstream consumers,
+    // never duplicated onto the relationship.
+    const { models } = fromDocument({
+      version: VANILLA,
+      name: 'm',
+      datasets: [
+        ds('orders', undefined, ['customer_id']),  // no primary_key
+        ds('customers', ['customer_id'], ['customer_id']),
+      ],
+      relationships: [{
+        name: 'r', from: 'orders', to: 'customers',
+        from_columns: ['customer_id'], to_columns: ['customer_id'],
       }],
     });
     expect(models[0].relationships[0].source).toEqual({
-      entity: 'orders', columns: ['customer_id'] });
+      entity: 'orders', columns: ['customer_id'],
+    });
   });
 
   test('an unresolved to dataset is a hard error', () => {
-    expect(() => fromDocument({ version: '0.2.0.dev0',
-      semantic_model: [{
-        name: 'm',
-        datasets: [{ name: 'orders', source: 'bigquery.googleapis.com/projects/p/datasets/d/tables/orders', primary_key: ['order_id'], fields: [] }],
-        relationships: [{
-          name: 'r', from: 'orders', to: 'ghost',
-          from_columns: ['g_id'], to_columns: ['id'],
-        }],
+    expect(() => fromDocument({
+      version: VANILLA,
+      name: 'm',
+      datasets: [ds('orders', ['order_id'], ['order_id', 'g_id'])],
+      relationships: [{
+        name: 'r', from: 'orders', to: 'ghost',
+        from_columns: ['g_id'], to_columns: ['id'],
       }],
     })).toThrow(/'to' dataset 'ghost' is not defined/);
   });
 
   test('an unresolved from dataset is a hard error', () => {
-    expect(() => fromDocument({ version: '0.2.0.dev0',
-      semantic_model: [{
-        name: 'm',
-        datasets: [{ name: 'customers', source: 'bigquery.googleapis.com/projects/p/datasets/d/tables/customers', primary_key: ['customer_id'], fields: [] }],
-        relationships: [{
-          name: 'r', from: 'ghost', to: 'customers',
-          from_columns: ['c_id'], to_columns: ['customer_id'],
-        }],
+    expect(() => fromDocument({
+      version: VANILLA,
+      name: 'm',
+      datasets: [ds('customers', ['customer_id'], ['customer_id'])],
+      relationships: [{
+        name: 'r', from: 'ghost', to: 'customers',
+        from_columns: ['c_id'], to_columns: ['customer_id'],
       }],
     })).toThrow(/'from' dataset 'ghost' is not defined/);
   });
 
   test('mismatched from_columns/to_columns arity is a hard error', () => {
-    expect(() => fromDocument({ version: '0.2.0.dev0',
-      semantic_model: [{
-        name: 'm',
-        datasets: [
-          { name: 'orders', source: 'bigquery.googleapis.com/projects/p/datasets/d/tables/orders', primary_key: ['order_id'], fields: [] },
-          { name: 'customers', source: 'bigquery.googleapis.com/projects/p/datasets/d/tables/customers', primary_key: ['a', 'b'], fields: [] },
-        ],
-        relationships: [{
-          name: 'r', from: 'orders', to: 'customers',
-          from_columns: ['x', 'y'], to_columns: ['a'],
-        }],
+    expect(() => fromDocument({
+      version: VANILLA,
+      name: 'm',
+      datasets: [
+        ds('orders', ['order_id'], ['order_id', 'x', 'y']),
+        ds('customers', ['a', 'b'], ['a', 'b']),
+      ],
+      relationships: [{
+        name: 'r', from: 'orders', to: 'customers',
+        from_columns: ['x', 'y'], to_columns: ['a'],
       }],
     })).toThrow(/different lengths/);
   });
 });
 
-describe('abstract datasets and their source constraint', () => {
-  test('a non-abstract dataset with no source is a hard error', () => {
-    expect(() => fromDocument({ version: '0.2.0.dev0/google',
-      semantic_model: [{
-        name: 'm',
-        datasets: [{ name: 'orders', primary_key: ['id'], fields: [] }],
-      }],
+describe('abstract entities and their source constraint', () => {
+  test('a non-abstract entity with no source is a hard error', () => {
+    expect(() => fromDocument({
+      version: GOOGLE,
+      name: 'm',
+      entities: [{ name: 'orders', primary_key: ['id'], fields: [{ name: 'id' }] }],
     })).toThrow("entity 'orders': a non-abstract entity requires a source; set 'source', or " +
       "mark it 'abstract: true' if it has no table");
   });
 
-  test('an abstract dataset that also declares a source is a hard error', () => {
-    // abstract == no physical table; a source would be silently ignored by the
-    // BigQuery leg, dropping a table the author intended, so reject the combo.
-    expect(() => fromDocument({ version: '0.2.0.dev0/google',
-      semantic_model: [{
-        name: 'm',
-        datasets: [{
-          name: 'Party', source: 'bigquery.googleapis.com/projects/proj/datasets/ds/tables/party', abstract: true,
-          primary_key: ['id'], fields: [],
-        }],
+  test('an abstract entity that also declares a source is a hard error', () => {
+    // abstract means no physical table; reject abstract with source.
+    expect(() => fromDocument({
+      version: GOOGLE,
+      name: 'm',
+      entities: [{
+        name: 'Party',
+        source: bqTable('party', 'ds', 'proj'),
+        abstract: true,
+        fields: [],
       }],
     })).toThrow(/an abstract entity has no table/);
   });
 
-  test('an abstract dataset with no source loads and is marked abstract', () => {
-    const { models } = fromDocument({ version: '0.2.0.dev0/google',
-      semantic_model: [{
-        name: 'm',
-        datasets: [{ name: 'Party', abstract: true, fields: [] }],
-      }],
+  test('an abstract entity with no source loads and is marked abstract', () => {
+    const { models } = fromDocument({
+      version: GOOGLE,
+      name: 'm',
+      entities: [{ name: 'Party', abstract: true, fields: [] }],
     });
     expect(models[0].entities[0].abstract).toBe(true);
     expect(models[0].entities[0].dataSource).toBe('');
   });
 
-  test('an abstract dataset\'s fields need no expression under a graph leg', () => {
-    // The supertype has no table, so its fields carry no column -- they name
-    // the label its subtypes bind. The strict (graph-leg) schema must accept
-    // them even though a concrete dataset's field would require an expression.
-    const { models } = fromDocument({ version: '0.2.0.dev0/google',
-      semantic_model: [{
-        name: 'm',
-        datasets: [
-          {
-            name: 'Party', abstract: true, primary_key: ['id'],
-            fields: [{ name: 'id' }, { name: 'name' }],
-          },
-          {
-            name: 'Customer', extends: ['Party'], primary_key: ['id'],
-            source: 'bigquery.googleapis.com/projects/proj/datasets/ds/tables/customer',
-            fields: [
-              { name: 'id', expression: 'c_custkey' },
-              { name: 'name', expression: 'c_name' },
-            ],
-          },
-        ],
-      }],
+  test('an abstract entity\'s fields need no expression under a graph leg', () => {
+    const { models } = fromDocument({
+      version: GOOGLE,
+      name: 'm',
+      entities: [
+        {
+          name: 'Party',
+          abstract: true,
+          fields: [{ name: 'id' }, { name: 'name' }],
+        },
+        {
+          name: 'Customer',
+          extends: ['Party'],
+          primary_key: ['id'],
+          source: bqTable('customer', 'ds', 'proj'),
+          fields: [
+            fieldEntry('id', 'c_custkey', 'ANSI_SQL'),
+            fieldEntry('name', 'c_name', 'ANSI_SQL'),
+          ],
+        },
+      ],
     });
     const party = models[0].entities.find(e => e.name === 'Party')!;
     expect(party.abstract).toBe(true);
@@ -482,21 +500,17 @@ describe('abstract datasets and their source constraint', () => {
     expect(party.fields.every(f => f.expression === undefined)).toBe(true);
   });
 
-  test('a concrete dataset\'s expression-less field loads as unbound under a graph leg', () => {
-    // A field with no expression is unbound, not an error: the availability
-    // pass drops it (and whatever depends on it) before generation. The
-    // dataset's own `source` is a separate constraint and is still required.
-    // Google flavor: a plain vanilla document (no GOOGLE block) must bind
-    // every field, so leaving one unbound is a Google-flavor feature.
-    const { models } = fromDocument({ version: '0.2.0.dev0/google',
-      semantic_model: [{
-        name: 'm',
-        datasets: [{
-          name: 'orders',
-          primary_key: ['id'],
-          source: 'bigquery.googleapis.com/projects/proj/datasets/ds/tables/orders',
-          fields: [{ name: 'id', expression: 'o_id' }, { name: 'total' }],
-        }],
+  test('a concrete entity\'s expression-less field loads as unbound under a graph leg', () => {
+    // Google flavor lets a concrete entity leave fields unbound; vanilla
+    // requires every field to have an expression.
+    const { models } = fromDocument({
+      version: GOOGLE,
+      name: 'm',
+      entities: [{
+        name: 'orders',
+        primary_key: ['id'],
+        source: bqTable('orders', 'ds', 'proj'),
+        fields: [fieldEntry('id', 'o_id', 'ANSI_SQL'), { name: 'total' }],
       }],
     });
     const [id, total] = models[0].entities[0].fields;
@@ -508,134 +522,100 @@ describe('abstract datasets and their source constraint', () => {
 describe('a field or metric expression with no SQL is a load error', () => {
   // The model with its `notes` field written as `notesField`, followed by
   // `metrics`, when given.
-  const shop = (notesField: string, metrics = '') => `version: "0.2.0.dev0/google"
-semantic_model:
-  - name: shop
-    entities:
-      - name: orders
-        source: bigquery.googleapis.com/projects/p/datasets/d/tables/orders
-        primary_key: [order_id]
-        fields:
-          - {name: order_id, expression: order_id}
-          - {name: amount, expression: amount}
-          - ${notesField}
-    deployments:
-      - name: default
-        target: bigquery.googleapis.com/projects/p/datasets/d/propertyGraphs/shop
+  const shop = (notesField: string, metrics = '') => `version: "${GOOGLE}"
+name: shop
+entities:
+  - name: orders
+    source: bigquery.googleapis.com/projects/p/datasets/d/tables/orders
+    primary_key: [order_id]
+    fields:
+      - {name: order_id, expression: {nonportable_dialects: [{dialect: ANSI_SQL, expression: order_id}]}}
+      - {name: amount, expression: {nonportable_dialects: [{dialect: ANSI_SQL, expression: amount}]}}
+      - ${notesField}
+deployments:
+  - name: default
+    target: bigquery.googleapis.com/projects/p/datasets/d/propertyGraphs/shop
 ${metrics}`;
-  const fix =
-      "write the field's SQL, or remove 'expression' to leave the field unbound";
+  const fix = "write the field's SQL";
   const entries = (...list: string[]) =>
-      `{name: notes, expression: {dialects: [${list.join(', ')}]}}`;
+      `{name: notes, expression: {nonportable_dialects: [${list.join(', ')}]}}`;
 
-  test('an empty or whitespace string expression is rejected, naming the entity and field', () => {
+  test('an empty or whitespace sql expression is rejected, naming the entity and field', () => {
     for (const blank of ['""', '"   "', '"\\t\\n"']) {
-      expect(() => loadModels(shop(`{name: notes, expression: ${blank}}`)))
-          .toThrow(`field 'orders.notes': 'expression' is blank; ${fix}`);
+      expect(() => loadModels(shop(`{name: notes, expression: {sql: ${blank}}}`)))
+          .toThrow(`field 'orders.notes': 'sql' of 'expression' is blank; ${fix}`);
     }
+  });
+
+  test('a blank field expression on an abstract entity advises removing expression', () => {
+    const doc = `version: "${GOOGLE}"
+name: shop
+entities:
+  - name: base
+    abstract: true
+    fields:
+      - {name: notes, expression: {sql: " "}}
+`;
+    expect(() => loadModels(doc)).toThrow(
+      "field 'base.notes': 'sql' of 'expression' is blank; remove 'expression', since an abstract entity has no table",
+    );
   });
 
   test('a dialect entry with an empty expression is rejected, naming the entry', () => {
     const notes = entries(
-        '{dialect: ANSI_SQL, expression: notes}', '{dialect: BIGQUERY, expression: ""}');
+      '{dialect: ANSI_SQL, expression: notes}', '{dialect: BIGQUERY, expression: ""}');
     expect(() => loadModels(shop(notes)))
-        .toThrow(
-            `field 'orders.notes': the BIGQUERY entry of 'expression' is blank; ${fix}`);
+      .toThrow(`field 'orders.notes': the BIGQUERY entry of 'nonportable_dialects' is blank; ${fix}`);
   });
 
   test('a blank entry is rejected when the load dialect picks another entry', () => {
     const notes = entries(
-        '{dialect: BIGQUERY, expression: notes}', '{dialect: SNOWFLAKE, expression: ""}');
+      '{dialect: BIGQUERY, expression: notes}', '{dialect: SNOWFLAKE, expression: ""}');
     expect(() => loadModels(shop(notes)))
-        .toThrow("field 'orders.notes': the SNOWFLAKE entry of 'expression' is blank");
+      .toThrow("field 'orders.notes': the SNOWFLAKE entry of 'nonportable_dialects' is blank");
   });
 
   test('every blank entry of a field is named in one message', () => {
     const notes = entries(
-        '{dialect: BIGQUERY, expression: ""}', '{dialect: SPANNER, expression: " "}',
-        '{dialect: ANSI_SQL, expression: notes}');
-    expect(() => loadModels(shop(notes)))
-        .toThrow(
-            "field 'orders.notes': the BIGQUERY entry of 'expression' is blank " +
-            `and the SPANNER entry of 'expression' is blank; ${fix}`);
+      '{dialect: BIGQUERY, expression: ""}', '{dialect: SPANNER, expression: " "}',
+      '{dialect: ANSI_SQL, expression: notes}');
+    expect(() => loadModels(shop(notes))).toThrow(
+      "field 'orders.notes': the BIGQUERY entry of 'nonportable_dialects' is blank " +
+      `and the SPANNER entry of 'nonportable_dialects' is blank; ${fix}`,
+    );
   });
 
   test('an expression that is only a comment is rejected', () => {
     for (const comment of ['"-- todo"', '"/* todo */"', '"-- a\\n-- b"']) {
-      expect(() => loadModels(shop(`{name: notes, expression: ${comment}}`)))
-          .toThrow(`field 'orders.notes': 'expression' is only a comment; ${fix}`);
+      expect(() => loadModels(shop(`{name: notes, expression: {sql: ${comment}}}`)))
+          .toThrow(`field 'orders.notes': 'sql' of 'expression' is only a comment; ${fix}`);
     }
-    // BigQuery and MySQL read `#` as a comment.
-    for (const dialect of ['BIGQUERY', 'MYSQL']) {
+    // BigQuery, MySQL, and ANSI_SQL (read as BigQuery) treat `#` as a comment.
+    for (const dialect of ['BIGQUERY', 'MYSQL', 'ANSI_SQL']) {
       expect(() => loadModels(shop(entries(`{dialect: ${dialect}, expression: "# todo"}`))))
-          .toThrow(`field 'orders.notes': the ${dialect} entry of 'expression' is only a comment`);
+          .toThrow(`field 'orders.notes': the ${dialect} entry of 'nonportable_dialects' is only a comment`);
     }
-    expect(() => loadModels(shop('{name: notes, expression: "# todo"}')))
-        .toThrow("field 'orders.notes': 'expression' is only a comment");
-  });
-
-  test('an expression that is only its entity\'s qualifier is rejected', () => {
-    // The graph generators remove the qualifier, which would leave nothing.
-    for (const qualifier of ['"orders."', '"orders. /* todo */"', '"`orders`."']) {
-      expect(() => loadModels(shop(`{name: notes, expression: ${qualifier}}`)))
-          .toThrow(`field 'orders.notes': 'expression' is only the qualifier 'orders.'; ${fix}`);
-    }
-    for (const [dialect, text] of [['POSTGRES', 'orders.'], ['MYSQL', '# todo\\norders.']]) {
-      expect(() => loadModels(shop(entries(`{dialect: ${dialect}, expression: "${text}"}`))))
-          .toThrow(`field 'orders.notes': the ${dialect} entry of 'expression' is only the qualifier 'orders.'`);
-    }
-    expect(() => loadModels(shop('{name: notes, expression: "orders.notes"}'))).not.toThrow();
-  });
-
-  test('an inherited expression left with only the entity\'s qualifier is rejected', () => {
-    // Inheritance removes `base.` on `orders`, and the graph generators remove
-    // `orders.`.
-    const doc = `version: "0.2.0.dev0/google"
-semantic_model:
-  - name: shop
-    entities:
-      - name: base
-        source: bigquery.googleapis.com/projects/p/datasets/d/tables/base
-        primary_key: [id]
-        fields:
-          - {name: id, expression: id}
-          - {name: notes, expression: "base.orders."}
-      - name: orders
-        extends: [base]
-        source: bigquery.googleapis.com/projects/p/datasets/d/tables/orders
-        primary_key: [id]
-    deployments:
-      - name: default
-        target: bigquery.googleapis.com/projects/p/datasets/d/propertyGraphs/shop
-`;
-    expect(() => loadModels(doc))
-        .toThrow(
-            "model 'shop': entity 'orders' inherits field 'notes': read on " +
-            "'orders', 'expression' is only the qualifier 'orders.'; write the " +
-            "field's SQL");
-    expect(() => loadModels(doc.replace('base.orders.', 'base.notes'))).not.toThrow();
   });
 
   test('an inherited field is read as the document writes it, in any load dialect', () => {
     // PostgreSQL reads `#` as an operator, so `# path` holds SQL. A load in
     // the POSTGRES dialect makes it the field's `expression`.
-    const doc = `version: "0.2.0.dev0/google"
-semantic_model:
-  - name: shop
-    entities:
-      - name: base
-        source: bigquery.googleapis.com/projects/p/datasets/d/tables/base
-        primary_key: [id]
-        fields:
-          - {name: id, expression: id}
-          - name: points
-            expression:
-              dialects:
-                - {dialect: POSTGRES, expression: "# path"}
-      - name: orders
-        extends: [base]
-        source: bigquery.googleapis.com/projects/p/datasets/d/tables/orders
-        primary_key: [id]
+    const doc = `version: "${GOOGLE}"
+name: shop
+entities:
+  - name: base
+    source: bigquery.googleapis.com/projects/p/datasets/d/tables/base
+    primary_key: [id]
+    fields:
+      - {name: id, expression: {nonportable_dialects: [{dialect: POSTGRES, expression: id}]}}
+      - name: points
+        expression:
+          nonportable_dialects:
+            - {dialect: POSTGRES, expression: "# path"}
+  - name: orders
+    extends: [base]
+    source: bigquery.googleapis.com/projects/p/datasets/d/tables/orders
+    primary_key: [id]
 `;
     expect(() => loadModels(doc, {dialect: 'POSTGRES'})).not.toThrow();
     expect(() => loadModels(doc)).not.toThrow();
@@ -643,7 +623,7 @@ semantic_model:
 
   test('an expression with SQL and a comment loads as written', () => {
     const {models, warnings} =
-        loadModels(shop('{name: notes, expression: "notes -- free text"}'));
+        loadModels(shop(entries('{dialect: ANSI_SQL, expression: "notes -- free text"}')));
     expect(models[0].entities[0].fields[2].expression).toBe('notes -- free text');
     expect(warnings).toEqual([]);
   });
@@ -654,10 +634,11 @@ semantic_model:
     expect(notes.name).toBe('notes');
     expect(notes.expression).toBeUndefined();
     expect(notes.dialects).toBeUndefined();
+    expect(notes.sql).toBeUndefined();
   });
 
-  test('a field with an expression loads as before', () => {
-    const {models, warnings} = loadModels(shop('{name: notes, expression: " notes "}'));
+  test('a field with whitespace around its expression loads verbatim', () => {
+    const {models, warnings} = loadModels(shop(entries('{dialect: ANSI_SQL, expression: " notes "}')));
     const notes = models[0].entities[0].fields[2];
     expect(notes.expression).toBe(' notes ');
     expect(notes.dialects).toEqual([{dialect: 'ANSI_SQL', expression: ' notes '}]);
@@ -665,70 +646,71 @@ semantic_model:
   });
 
   test('a vanilla model rejects a blank dialect entry, and reports a string form as a string form', () => {
-    const vanilla = (notesExpression: string) => `version: "0.2.0.dev0"
-semantic_model:
-  - name: shop
-    datasets:
-      - name: orders
-        source: bigquery.googleapis.com/projects/p/datasets/d/tables/orders
-        primary_key: [order_id]
-        fields:
-          - {name: order_id, expression: {dialects: [{dialect: ANSI_SQL, expression: order_id}]}}
-          - {name: notes, expression: ${notesExpression}}
+    const vanilla = (notesExpression: string) => `version: "${VANILLA}"
+name: shop
+datasets:
+  - name: orders
+    source: bigquery.googleapis.com/projects/p/datasets/d/tables/orders
+    primary_key: [order_id]
+    fields:
+      - {name: order_id, expression: {nonportable_dialects: [{dialect: ANSI_SQL, expression: order_id}]}}
+      - {name: notes, expression: ${notesExpression}}
 `;
-    expect(() => loadModels(vanilla('{dialects: [{dialect: ANSI_SQL, expression: ""}]}')))
-        .toThrow("field 'orders.notes': the ANSI_SQL entry of 'expression' is blank");
-    // A vanilla document takes no string form, so that is the first thing to fix.
+    expect(() => loadModels(vanilla('{nonportable_dialects: [{dialect: ANSI_SQL, expression: ""}]}')))
+        .toThrow("field 'orders.notes': the ANSI_SQL entry of 'nonportable_dialects' is blank");
     expect(() => loadModels(vanilla('""')))
         .toThrow("does not support the bare-string 'expression' shorthand");
   });
 
   test('a metric expression with no SQL is rejected, naming the metric', () => {
     const withMetric = (expression: string) => shop(
-        '{name: notes, expression: notes}',
-        `    metrics:\n      - {name: total, entity: orders, expression: ${expression}}\n`);
+      entries('{dialect: ANSI_SQL, expression: notes}'),
+      `metrics:\n  - {name: total, entity: orders, expression: ${expression}}\n`,
+    );
     for (const [expression, problem] of [
-           ['""', "'expression' is blank"],
-           ['"  "', "'expression' is blank"],
-           ['"-- todo"', "'expression' is only a comment"],
-           ['{dialects: [{dialect: ANSI_SQL, expression: SUM(orders.amount)}, ' +
-                '{dialect: BIGQUERY, expression: ""}]}',
-            "the BIGQUERY entry of 'expression' is blank"],
-         ]) {
+      ['{sql: ""}', "'sql' of 'expression' is blank"],
+      ['{sql: "  "}', "'sql' of 'expression' is blank"],
+      ['{sql: "-- todo"}', "'sql' of 'expression' is only a comment"],
+      ['{nonportable_dialects: [{dialect: ANSI_SQL, expression: SUM(orders.amount)}, ' +
+        '{dialect: BIGQUERY, expression: ""}]}',
+       "the BIGQUERY entry of 'nonportable_dialects' is blank"],
+    ]) {
       expect(() => loadModels(withMetric(expression)))
           .toThrow(`metric 'total': ${problem}; write the metric's SQL`);
     }
-    expect(() => loadModels(withMetric('SUM(orders.amount)'))).not.toThrow();
+    expect(() => loadModels(withMetric('{sql: SUM(orders.amount)}'))).not.toThrow();
   });
 });
 
 
 describe('metrics infer their referenced entities from the expression', () => {
   test('a single referenced entity becomes the metric attach entity', () => {
-    const { models } = fromDocument({ version: '0.2.0.dev0',
-      semantic_model: [{
-        name: 'm',
-        datasets: [{ name: 'order_items', source: 'bigquery.googleapis.com/projects/p/datasets/d/tables/order_items', primary_key: ['id'], fields: [] }],
-        metrics: [{ name: 'total_revenue', expression: expr('SUM(order_items.amount)') }],
+    const { models } = fromDocument({
+      version: VANILLA,
+      name: 'm',
+      datasets: [{
+        name: 'order_items',
+        source: bqTable('order_items'),
+        primary_key: ['id'],
+        fields: [fieldEntry('id'), fieldEntry('amount')],
       }],
+      metrics: [{ name: 'total_revenue', expression: expr('SUM(order_items.amount)') }],
     });
     expect(models[0].metrics[0].entity).toBe('order_items');
   });
 
   test('a metric spanning multiple entities has no single attach entity', () => {
-    // A cross-entity metric references known entities but cannot hang off one
-    // node, so `entity` is left undefined -- not a missing-entity warning.
-    const { models, warnings } = fromDocument({ version: '0.2.0.dev0',
-      semantic_model: [{
-        name: 'm',
-        datasets: [
-          { name: 'orders', source: 'bigquery.googleapis.com/projects/p/datasets/d/tables/orders', primary_key: ['id'], fields: [] },
-          { name: 'customers', source: 'bigquery.googleapis.com/projects/p/datasets/d/tables/customers', primary_key: ['id'], fields: [] },
-        ],
-        metrics: [{
-          name: 'ratio',
-          expression: expr('SUM(orders.amount) / COUNT(customers.id)'),
-        }],
+    // A cross-entity metric references known entities without attaching to one.
+    const { models, warnings } = fromDocument({
+      version: VANILLA,
+      name: 'm',
+      datasets: [
+        { name: 'orders', source: bqTable('orders'), primary_key: ['id'], fields: [fieldEntry('id'), fieldEntry('amount')] },
+        { name: 'customers', source: bqTable('customers'), primary_key: ['id'], fields: [fieldEntry('id')] },
+      ],
+      metrics: [{
+        name: 'ratio',
+        expression: expr('SUM(orders.amount) / COUNT(customers.id)'),
       }],
     });
     expect(models[0].metrics[0].entity).toBeUndefined();
@@ -736,44 +718,43 @@ describe('metrics infer their referenced entities from the expression', () => {
   });
 
   test('a metric referencing no known entity warns', () => {
-    const { warnings } = fromDocument({ version: '0.2.0.dev0',
-      semantic_model: [{
-        name: 'm',
-        datasets: [{ name: 'order_items', source: 'bigquery.googleapis.com/projects/p/datasets/d/tables/order_items', primary_key: ['id'], fields: [] }],
-        metrics: [{ name: 'weird', expression: expr('SUM(unknown.x)') }],
-      }],
+    const { warnings } = fromDocument({
+      version: VANILLA,
+      name: 'm',
+      datasets: [{ name: 'order_items', source: bqTable('order_items'), primary_key: ['id'], fields: [fieldEntry('id')] }],
+      metrics: [{ name: 'weird', expression: expr('SUM(unknown.x)') }],
     });
     expect(warnings.some(w => w.includes('references no known dataset'))).toBe(true);
   });
 
   test('a qualifier inside a string literal is not counted as a reference', () => {
-    // 'customers.region' is data, not a column reference, so the metric must be
-    // attributed only to order_items.
-    const { models } = fromDocument({ version: '0.2.0.dev0',
-      semantic_model: [{
-        name: 'm',
-        datasets: [
-          { name: 'order_items', source: 'bigquery.googleapis.com/projects/p/datasets/d/tables/order_items', primary_key: ['id'], fields: [] },
-          { name: 'customers', source: 'bigquery.googleapis.com/projects/p/datasets/d/tables/customers', primary_key: ['id'], fields: [] },
-        ],
-        metrics: [{
-          name: 'tagged',
-          expression: expr("CONCAT(SUM(order_items.amount), 'customers.region')"),
-        }],
+    // 'customers.region' is data, so the metric attaches only to order_items.
+    const { models } = fromDocument({
+      version: VANILLA,
+      name: 'm',
+      datasets: [
+        { name: 'order_items', source: bqTable('order_items'), primary_key: ['id'], fields: [fieldEntry('id'), fieldEntry('amount')] },
+        { name: 'customers', source: bqTable('customers'), primary_key: ['id'], fields: [fieldEntry('id'), fieldEntry('region')] },
+      ],
+      metrics: [{
+        name: 'tagged',
+        expression: expr("CONCAT(SUM(order_items.amount), 'customers.region')"),
       }],
     });
     expect(models[0].metrics[0].entity).toBe('order_items');
   });
 
   test('a backtick-quoted entity qualifier is recognized (BigQuery quoting)', () => {
-    // BigQuery quotes identifiers with backticks; `orders`.amount must still be
-    // attributed to the orders entity, not dropped as unqualified.
-    const { models, warnings } = fromDocument({ version: '0.2.0.dev0',
-      semantic_model: [{
-        name: 'm',
-        datasets: [{ name: 'orders', source: 'bigquery.googleapis.com/projects/p/datasets/d/tables/orders', primary_key: ['id'], fields: [] }],
-        metrics: [{ name: 'rev', expression: expr('SUM(`orders`.amount)') }],
+    const { models, warnings } = fromDocument({
+      version: VANILLA,
+      name: 'm',
+      datasets: [{
+        name: 'orders',
+        source: bqTable('orders'),
+        primary_key: ['id'],
+        fields: [fieldEntry('id'), fieldEntry('amount')],
       }],
+      metrics: [{ name: 'rev', expression: expr('SUM(`orders`.amount)') }],
     });
     expect(models[0].metrics[0].entity).toBe('orders');
     expect(warnings.some(w => w.includes('references no known dataset'))).toBe(false);
@@ -782,34 +763,35 @@ describe('metrics infer their referenced entities from the expression', () => {
 
 
 describe('document-level handling', () => {
-  // A model with no version is Google flavor, and kcmd writes it as '0.2.0.dev0/google'.
+  // A model with no version is Google flavor, and kcmd writes it as '0.3.0.dev0/google'.
   test.each([
-    {shown: '0.2.0.dev0', version: '0.2.0.dev0', flavor: 'ossie', written: '0.2.0.dev0'},
-    {shown: '0.2.0.dev0/google', version: '0.2.0.dev0/google', flavor: 'google', written: '0.2.0.dev0/google'},
-    {shown: '(none)', version: undefined, flavor: 'google', written: '0.2.0.dev0/google'},
+    {shown: VANILLA, version: VANILLA, flavor: 'ossie', written: VANILLA},
+    {shown: GOOGLE, version: GOOGLE, flavor: 'google', written: GOOGLE},
+    {shown: '(none)', version: undefined, flavor: 'google', written: GOOGLE},
   ] as const)('version $shown is the $flavor flavor, written as $written', ({version, flavor, written}) => {
     expect(flavorOf(version)).toBe(flavor);
     expect(writtenVersion(flavor)).toBe(written);
-    expect(googleVersionOf(written)).toBe('0.2.0.dev0/google');
+    expect(googleVersionOf(written)).toBe(GOOGLE);
   });
 
-  test.each(['0.3.0.dev0/google', '0.4.0'])('an unknown version %s is a hard load error', version => {
+  test.each([GOOGLE_02, '0.4.0'])('an unknown version %s is a hard load error', version => {
     expect(() => fromDocument({
       version,
-      semantic_model: [{ name: 'm', datasets: [
-        { name: 'a', source: 'bigquery.googleapis.com/projects/p/datasets/d/tables/a', primary_key: ['id'], fields: [] }] }],
+      name: 'm',
+      datasets: [{ name: 'a', source: bqTable('a'), primary_key: ['id'], fields: [fieldEntry('id')] }],
     })).toThrow(new Error(
-        `Semantic model load error: version '${version}' is not supported by this kcmd; expected ` +
-        "'0.2.0.dev0' or '0.2.0.dev0/google'."));
+      `Semantic model load error: version '${version}' is not supported by this kcmd; expected ` +
+      `'${VANILLA}' or '${GOOGLE}'.`,
+    ));
   });
 
   const SCHEMA = "the document: 'semantic_model' is missing; it takes a list\nthe document: unknown keys " +
     "'name' and 'datasets'; it takes 'version' and 'semantic_model'\n";
-  test.each<[string, string, string?]>([
-    ['0.3.0.dev0', "version '0.3.0.dev0' is not supported by this kcmd; expected '0.2.0.dev0' or " +
-        "'0.2.0.dev0/google'. "],
-    ['0.2.0.dev0', SCHEMA],
-  ])('a %s file with its model at the document root is refused with advice to import it', (version, problem, flag = '0') => {
+  test.each<[string, string]>([
+    [VANILLA, `version '${VANILLA}' is not supported by this kcmd; expected '${VANILLA_02}' or ` +
+      `'${GOOGLE_02}'. `],
+    [VANILLA_02, SCHEMA],
+  ])('with KCMD_OSSIE_0_3=0, a %s file with its model at the document root is refused with advice to import it', (version, problem) => {
     const text = `version: "${version}"
 name: retail
 datasets:
@@ -818,14 +800,14 @@ datasets:
     primary_key: [id]
     fields: []
 `;
-    expect(withOssie03(flag, () => loadSemanticModels([{name: 'retail', text}])).error).toBe(
-        `Model document 'retail': Semantic model load error: ${problem}` +
-        "Run 'kcmd import <file> --flavor <ossie|google>' to convert it.");
+    expect(withOssie03('0', () => loadSemanticModels([{name: 'retail', text}])).error).toBe(
+      `Model document 'retail': Semantic model load error: ${problem}` +
+      "Run 'kcmd import <file> --flavor <ossie|google>' to convert it.",
+    );
   });
 
-  test('with KCMD_OSSIE_0_3=1, a 0.3.0.dev0 file loads at the document root and refuses a semantic_model list', () =>
-    withOssie03('1', () => {
-      const root = `version: "0.3.0.dev0"
+  test('a 0.3.0.dev0 file loads at the document root and refuses a semantic_model list', () => {
+    const root = `version: "${VANILLA}"
 name: retail
 datasets:
   - name: orders
@@ -835,19 +817,20 @@ datasets:
       - name: id
         expression: {sql: id}
 `;
-      const loaded = loadSemanticModels([{name: 'retail', text: root}]);
-      expect(loaded.error).toBeUndefined();
-      expect(loaded.models[0].model.version).toBe('0.3.0.dev0');
-      const wrapped = `version: "0.3.0.dev0"
+    const loaded = loadSemanticModels([{name: 'retail', text: root}]);
+    expect(loaded.error).toBeUndefined();
+    expect(loaded.models[0].model.version).toBe(VANILLA);
+    const wrapped = `version: "${VANILLA}"
 semantic_model:
   - name: retail
     datasets: []
 `;
-      expect(loadSemanticModels([{name: 'retail', text: wrapped}]).error).toBe(
-          "Model document 'retail': Semantic model load error: Document is a '0.3.0.dev0' file with a " +
-          "'semantic_model' list; such a file holds its model at the document root. Move the model's keys " +
-          "to the root in place of 'semantic_model'.");
-    }));
+    expect(loadSemanticModels([{name: 'retail', text: wrapped}]).error).toBe(
+      "Model document 'retail': Semantic model load error: Document is a '0.3.0.dev0' file with a " +
+      "'semantic_model' list; such a file holds its model at the document root. Move the model's keys " +
+      "to the root in place of 'semantic_model'.",
+    );
+  });
 
   test('the 0.3 flag is on only when KCMD_OSSIE_0_3 is 1', () => {
     for (const [value, on] of [
@@ -860,16 +843,16 @@ semantic_model:
   // With the 0.3 flag on, kcmd reads and writes only the 0.3.0 versions. The
   // 0.2.0.dev0 versions are then ones an older kcmd wrote.
   test.each([
-    ['0', '0.2.0.dev0', '0.2.0.dev0/google'],
-    ['1', '0.3.0.dev0', '0.3.0.dev0/google'],
+    ['0', VANILLA_02, GOOGLE_02],
+    ['1', VANILLA, GOOGLE],
   ])('with KCMD_OSSIE_0_3=%s, kcmd reads and writes only %s and %s', (flag, vanilla, google) =>
     withOssie03(flag, () => {
-      for (const v of ['0.2.0.dev0', '0.2.0.dev0/google', '0.3.0.dev0', '0.3.0.dev0/google', '0.4.0', '', '0.3.0.DEV0']) {
+      for (const v of [VANILLA_02, GOOGLE_02, VANILLA, GOOGLE, '0.4.0', '', '0.3.0.DEV0']) {
         const read = v === vanilla || v === google;
         expect([isFormatVersion(v), isStoredVersion(v), isImportVersion(v)]).toEqual([read, read, read]);
         expect(isOlderStoredVersion(v)).toBe(flag === '1' && v.startsWith('0.2.0.dev0'));
         expect(rootModelVersion({ version: v, name: 'm', datasets: [] }))
-          .toBe(flag === '0' && (v === vanilla || v === '0.3.0.dev0') ? v : undefined);
+          .toBe(flag === '0' && (v === vanilla || v === VANILLA) ? v : undefined);
       }
       expect<string[]>([writtenVersion('ossie'), writtenVersion('google')]).toEqual([vanilla, google]);
     }));
@@ -878,10 +861,13 @@ semantic_model:
   // on, a 0.2.0.dev0 file with its model at the root gets no advice to import
   // it, since import reads no 0.2.0.dev0 file.
   test.each([
-    ['0', '0.2.0.dev0', []],
-    ['1', '0.3.0.dev0', [
-      { version: '0.2.0.dev0/google', semantic_model: [{ name: 'm', entities: [] }] },
-      { version: '0.2.0.dev0', name: 'm', datasets: [] },
+    ['0', VANILLA_02, [
+      { version: GOOGLE, semantic_model: [{ name: 'm', entities: [] }] },
+      { version: '0.4.0', semantic_model: [{ name: 'm', datasets: [] }] },
+    ]],
+    ['1', VANILLA, [
+      { version: GOOGLE_02, semantic_model: [{ name: 'm', entities: [] }] },
+      { version: VANILLA_02, name: 'm', datasets: [] },
     ]],
   ])('with KCMD_OSSIE_0_3=%s, the version errors name the %s versions', (flag, accepted, refused) =>
     withOssie03(flag, () => {
@@ -898,55 +884,45 @@ semantic_model:
   test('a 0.3.0.dev0 document with no datasets, such as an Ossie ontology, is refused as holding no model', () => {
     const text = 'version: 0.3.0.dev0\nname: Flights\nontology:\n  concepts: []\n';
     expect(loadSemanticModels([{name: 'flights', text}]).error).toBe(
-        "Model document 'flights': Semantic model load error: the document has version '0.3.0.dev0' and " +
-        "no 'datasets', so it holds no Apache Ossie semantic model. kcmd reads no other Ossie document, " +
-        'such as an ontology or a mapping.');
+      "Model document 'flights': Semantic model load error: the document has version '0.3.0.dev0' and " +
+      "no 'datasets', so it holds no Apache Ossie semantic model. kcmd reads no other Ossie document, " +
+      'such as an ontology or a mapping.',
+    );
   });
 
   test('an unknown key is a hard load error (objects are strict)', () => {
     // Objects are `.strict()`: an unrecognized key is rejected rather than
     // silently dropped, so a typo cannot slip through unnoticed.
     expect(() => fromDocument({
-      version: '0.2.0.dev0',
-      semantic_model: [{
-        name: 'm',
-        datasets: [{
-          name: 'a', source: 'bigquery.googleapis.com/projects/p/datasets/d/tables/a', primary_key: ['id'],
-          fields: [{ name: 'id', expression: expr('a.id'), bogus: true }],
-        }],
+      version: VANILLA,
+      name: 'm',
+      datasets: [{
+        name: 'a',
+        source: bqTable('a'),
+        primary_key: ['id'],
+        fields: [{ name: 'id', expression: expr('id'), bogus: true }],
       }],
-    })).toThrow(/Semantic model load error/);
+    })).toThrow("field 'a.id': unknown key 'bogus'");
   });
 
   test('duplicate dataset names are a hard load error', () => {
-    expect(() => fromDocument({ version: '0.2.0.dev0',
-      semantic_model: [{
-        name: 'm',
-        datasets: [
-          { name: 'orders', source: 'bigquery.googleapis.com/projects/p/datasets/d/tables/a', primary_key: ['id'], fields: [] },
-          { name: 'orders', source: 'bigquery.googleapis.com/projects/p/datasets/d/tables/b', primary_key: ['id'], fields: [] },
-        ],
-      }],
+    expect(() => fromDocument({
+      version: VANILLA,
+      name: 'm',
+      datasets: [
+        { name: 'orders', source: bqTable('a'), primary_key: ['id'], fields: [fieldEntry('id')] },
+        { name: 'orders', source: bqTable('b'), primary_key: ['id'], fields: [fieldEntry('id')] },
+      ],
     })).toThrow(/duplicate dataset name 'orders'/);
   });
 
-  test('a document holds at most one semantic model', () => {
-    // The format allows one model per document; a second is rejected.
-    expect(() => fromDocument({ version: '0.2.0.dev0',
-      semantic_model: [
-        { name: 'first', datasets: [{ name: 'a', source: 'bigquery.googleapis.com/projects/p/datasets/d/tables/a', primary_key: ['id'], fields: [] }] },
-        { name: 'second', datasets: [{ name: 'b', source: 'bigquery.googleapis.com/projects/p/datasets/d/tables/b', primary_key: ['id'], fields: [] }] },
-      ],
-    })).toThrow(/a document declares one model; split 'second' into its own file/);
-  });
-
   test('model and metric descriptions carry through to the IR', () => {
-    const { models } = fromDocument({ version: '0.2.0.dev0',
-      semantic_model: [{
-        name: 'm', description: 'a sales model',
-        datasets: [{ name: 'orders', source: 'bigquery.googleapis.com/projects/p/datasets/d/tables/orders', primary_key: ['id'], fields: [] }],
-        metrics: [{ name: 'c', description: 'row count', expression: expr('COUNT(orders.id)') }],
-      }],
+    const { models } = fromDocument({
+      version: VANILLA,
+      name: 'm',
+      description: 'a sales model',
+      datasets: [{ name: 'orders', source: bqTable('orders'), primary_key: ['id'], fields: [fieldEntry('id')] }],
+      metrics: [{ name: 'c', description: 'row count', expression: expr('COUNT(orders.id)') }],
     });
     expect(models[0].description).toBe('a sales model');
     expect(models[0].metrics[0].description).toBe('row count');
@@ -954,22 +930,18 @@ semantic_model:
 
   test('JSON text loads identically to YAML (yaml.parse accepts JSON)', () => {
     const json = JSON.stringify({
-      version: '0.2.0.dev0',
-      semantic_model: [{
-        name: 'm',
-        datasets: [{ name: 'a', source: 'bigquery.googleapis.com/projects/proj/datasets/ds/tables/tbl', primary_key: ['id'], fields: [] }],
-      }],
+      version: VANILLA,
+      name: 'm',
+      datasets: [{ name: 'a', source: bqTable('tbl', 'ds', 'proj'), primary_key: ['id'], fields: [fieldEntry('id')] }],
     });
     const { models } = loadModels(json);
     expect(models[0].entities[0].dataSource).toBe('proj.ds.tbl');
   });
 
-  test('a document without semantic_model throws', () => {
-    expect(() => fromDocument({ version: '0.2.0.dev0', foo: 'bar' })).toThrow(/Semantic model load error/);
-  });
-
-  test('an empty semantic_model array throws (min one model required)', () => {
-    expect(() => fromDocument({ version: '0.2.0.dev0', semantic_model: [] })).toThrow(/Semantic model load error/);
+  test('a root document without required keys or with empty datasets throws', () => {
+    expect(() => fromDocument({ version: GOOGLE, foo: 'bar' })).toThrow("the document: unknown key 'foo'");
+    expect(() => fromDocument({ version: VANILLA, name: 'm', datasets: [] }))
+      .toThrow("model 'm': 'datasets' is an empty list; it takes at least one entry");
   });
 
   test('unparseable input throws', () => {
@@ -977,79 +949,94 @@ semantic_model:
   });
 
   test('an alias inside the value its anchor names throws, naming the alias', () => {
-    expect(() => loadModels('version: "0.2.0.dev0"\nx: &a {self: *a}\nsemantic_model: []\n')).toThrow(
-      "could not parse input: Alias '*a' at line 2, column 14 refers to a value that contains it");
+    expect(() => loadModels(`version: "${VANILLA}"\nx: &a {self: *a}\nname: m\ndatasets: []\n`)).toThrow(
+      "could not parse input: Alias '*a' at line 2, column 14 refers to a value that contains it",
+    );
   });
 });
 
 
 describe('richer IR fields carry through from the format', () => {
   test('field and metric datatype populate the IR type', () => {
-    const { models } = fromDocument({ version: '0.2.0.dev0',
-      semantic_model: [{
-        name: 'm',
-        datasets: [{
-          name: 'orders', source: 'bigquery.googleapis.com/projects/p/datasets/d/tables/orders', primary_key: ['id'],
-          fields: [{ name: 'amount', datatype: 'Decimal', expression: expr('orders.amount') }],
-        }],
-        metrics: [{ name: 'total', datatype: 'Decimal', expression: expr('SUM(orders.amount)') }],
+    const { models } = fromDocument({
+      version: VANILLA,
+      name: 'm',
+      datasets: [{
+        name: 'orders',
+        source: bqTable('orders'),
+        primary_key: ['id'],
+        fields: [
+          fieldEntry('id'),
+          { name: 'amount', datatype: 'Decimal', expression: expr('amount') },
+        ],
       }],
+      metrics: [{ name: 'total', datatype: 'Decimal', expression: expr('SUM(orders.amount)') }],
     });
-    expect(models[0].entities[0].fields[0].type).toBe('Decimal');
+    expect(models[0].entities[0].fields[1].type).toBe('Decimal');
     expect(models[0].metrics[0].type).toBe('Decimal');
   });
 
   test('an off-vocabulary datatype is rejected (closed, case-sensitive enum)', () => {
     // Lowercase 'date' is not in the vocabulary (only 'Date' is); the closed
     // enum makes this a hard parse error rather than a silently mis-typed field.
-    expect(() => fromDocument({ version: '0.2.0.dev0',
-      semantic_model: [{
-        name: 'm',
-        datasets: [{
-          name: 'orders', source: 'bigquery.googleapis.com/projects/p/datasets/d/tables/orders', primary_key: ['id'],
-          fields: [{ name: 'created', datatype: 'date', expression: expr('orders.created') }],
-        }],
+    expect(() => fromDocument({
+      version: VANILLA,
+      name: 'm',
+      datasets: [{
+        name: 'orders',
+        source: bqTable('orders'),
+        primary_key: ['id'],
+        fields: [
+          fieldEntry('id'),
+          { name: 'created', datatype: 'date', expression: expr('created') },
+        ],
       }],
-    })).toThrow(/Semantic model load error/);
+    })).toThrow(`field 'orders.created': datatype 'date' is not valid in a '${VANILLA}' document`);
   });
 
   test('a dataset unique_keys becomes Entity.uniqueKeys', () => {
-    const { models } = fromDocument({ version: '0.2.0.dev0',
-      semantic_model: [{
-        name: 'm',
-        datasets: [{
-          name: 'orders', source: 'bigquery.googleapis.com/projects/p/datasets/d/tables/orders', primary_key: ['id'],
-          unique_keys: [['sku', 'region'], ['external_id']],
-          fields: [],
-        }],
+    const { models } = fromDocument({
+      version: VANILLA,
+      name: 'm',
+      datasets: [{
+        name: 'orders',
+        source: bqTable('orders'),
+        primary_key: ['id'],
+        unique_keys: [['sku', 'region'], ['external_id']],
+        fields: [fieldEntry('id'), fieldEntry('sku'), fieldEntry('region'), fieldEntry('external_id')],
       }],
     });
     expect(models[0].entities[0].uniqueKeys).toEqual([['sku', 'region'], ['external_id']]);
   });
 
-  test('a malformed GOOGLE block is rejected, naming the model', () => {
-    expect(() => fromDocument({ version: '0.2.0.dev0',
-      semantic_model: [{
-        name: 'm',
-        custom_extensions: [{ vendor_name: 'GOOGLE', data: '{not json' }],
-        datasets: [{ name: 'a', source: 'bigquery.googleapis.com/projects/p/datasets/d/tables/a', primary_key: ['id'], fields: [] }],
-      }],
-    })).toThrow("model 'm': the 'data' of a GOOGLE custom_extensions block must be a JSON object.");
+  test('a non-mapping GOOGLE block data value is rejected, naming the model', () => {
+    expect(() => loadModels(JSON.stringify({
+      version: VANILLA,
+      name: 'm',
+      nonportable_extensions: [{ vendor_name: 'GOOGLE', data: '{not json' }],
+      datasets: [{ name: 'a', source: bqTable('a'), primary_key: ['id'], fields: [fieldEntry('id')] }],
+    }))).toThrow("model 'm': 'data' of entry 1 of 'nonportable_extensions' is '{not json'; it takes a mapping");
   });
 
   test('ai_context instructions and synonyms are structural, not folded into description', () => {
-    const { models } = fromDocument({ version: '0.2.0.dev0',
-      semantic_model: [{
-        name: 'm', description: 'a sales model',
-        ai_context: { instructions: 'Prefer net revenue.', synonyms: ['sales', 'commerce'] },
-        datasets: [{
-          name: 'orders', source: 'bigquery.googleapis.com/projects/p/datasets/d/tables/orders', primary_key: ['id'],
-          ai_context: { instructions: 'One row per order.', synonyms: ['purchases'] },
-          fields: [{
-            name: 'amount', expression: expr('orders.amount'),
+    const { models } = fromDocument({
+      version: VANILLA,
+      name: 'm',
+      description: 'a sales model',
+      ai_context: { instructions: 'Prefer net revenue.', synonyms: ['sales', 'commerce'] },
+      datasets: [{
+        name: 'orders',
+        source: bqTable('orders'),
+        primary_key: ['id'],
+        ai_context: { instructions: 'One row per order.', synonyms: ['purchases'] },
+        fields: [
+          fieldEntry('id'),
+          {
+            name: 'amount',
+            expression: expr('amount'),
             ai_context: { instructions: 'Gross, before tax.' },
-          }],
-        }],
+          },
+        ],
       }],
     });
     const model = models[0];
@@ -1066,93 +1053,108 @@ describe('richer IR fields carry through from the format', () => {
     expect(entity.aiContext?.synonyms).toEqual(['purchases']);
 
     // Field-level: instructions structural; no description text was supplied.
-    const field = entity.fields[0];
+    const field = entity.fields[1];
     expect(field.description).toBeUndefined();
     expect(field.aiContext?.instructions).toBe('Gross, before tax.');
   });
 });
 
 
-describe('Apache OSI v0.2.0.dev0 spec coverage', () => {
+describe('Apache Ossie v0.3.0.dev0 spec coverage', () => {
   const GRAPH = 'bigquery.googleapis.com/projects/proj/datasets/ds/propertyGraphs/g';
-  // A maximal document exercising every field the OSI core schema defines,
-  // including nested custom_extensions at every level and the required version
-  // const. It must load without throwing and without spurious warnings, and the
-  // supported semantics must land in the IR.
-  const doc = {
-    version: '0.2.0.dev0',
-    semantic_model: [{
-      name: 'sales',
-      description: 'Sales semantic model',
-      ai_context: { instructions: 'Prefer net.', synonyms: ['commerce'], examples: ['revenue by month'] },
-      custom_extensions: [{ vendor_name: 'GOOGLE', data: JSON.stringify({
-        deployments: [{ name: 'main', target: GRAPH }] }) }],
-      datasets: [
-        {
-          name: 'orders',
-          source: 'bigquery.googleapis.com/projects/proj/datasets/ds/tables/orders',
-          primary_key: ['order_id'],
-          unique_keys: [['external_id']],
-          description: 'One row per order',
-          ai_context: { instructions: 'Grain: order.', synonyms: ['purchases'] },
-          custom_extensions: [{ vendor_name: 'DBT', data: '{"model":"orders"}' }],
-          fields: [{
+  // A document exercising model, dataset, field, relationship, and metric
+  // fields from the Ossie 0.3.0 core schema, including nested
+  // nonportable_extensions. It loads without throwing or spurious warnings, and
+  // maps each field into the IR.
+  const docText = JSON.stringify({
+    version: VANILLA,
+    name: 'sales',
+    description: 'Sales semantic model',
+    ai_context: { instructions: 'Prefer net.', synonyms: ['commerce'], examples: ['revenue by month'] },
+    nonportable_extensions: [{ vendor_name: 'GOOGLE', data: {
+      deployments: [{ name: 'main', target: GRAPH }],
+    } }],
+    datasets: [
+      {
+        name: 'orders',
+        source: bqTable('orders', 'ds', 'proj'),
+        primary_key: ['order_id'],
+        unique_keys: [['external_id']],
+        description: 'One row per order',
+        ai_context: { instructions: 'Grain: order.', synonyms: ['purchases'] },
+        nonportable_extensions: [{ vendor_name: 'DBT', data: { model: 'orders' } }],
+        fields: [
+          fieldEntry('order_id'),
+          fieldEntry('external_id'),
+          fieldEntry('customer_id'),
+          {
             name: 'amount',
-            expression: { dialects: [{ dialect: 'BIGQUERY', expression: 'orders.amount' }] },
+            expression: { sql: 'amount', nonportable_dialects: [{ dialect: 'BIGQUERY', expression: 'amount' }] },
             dimension: { is_time: false },
             label: 'Order amount',
+            display_name: 'Amount',
             description: 'Gross amount',
             datatype: 'Decimal',
             ai_context: { instructions: 'Before tax.', synonyms: ['gross'] },
-            custom_extensions: [{ vendor_name: 'SNOWFLAKE', data: '{}' }],
-          }],
-        },
-        { name: 'customers', source: 'bigquery.googleapis.com/projects/proj/datasets/ds/tables/customers', primary_key: ['customer_id'], fields: [] },
-      ],
-      relationships: [{
-        name: 'orders_customers',
-        from: 'orders', to: 'customers',
-        from_columns: ['customer_id'], to_columns: ['customer_id'],
-        ai_context: { instructions: 'Each order has one customer.' },
-        custom_extensions: [{ vendor_name: 'COMMON', data: '{}' }],
-      }],
-      metrics: [{
-        name: 'total_amount',
-        expression: { dialects: [{ dialect: 'BIGQUERY', expression: 'SUM(orders.amount)' }] },
-        description: 'Total sales',
-        datatype: 'Decimal',
-        ai_context: { instructions: 'Sum of amounts.', synonyms: ['revenue'] },
-        custom_extensions: [{ vendor_name: 'GOODDATA', data: '{}' }],
-      }],
+            extended_metadata: { default_aggregation: 'sum' },
+            nonportable_extensions: [{ vendor_name: 'SNOWFLAKE', data: {} }],
+          },
+        ],
+      },
+      {
+        name: 'customers',
+        source: bqTable('customers', 'ds', 'proj'),
+        primary_key: ['customer_id'],
+        fields: [fieldEntry('customer_id')],
+      },
+    ],
+    relationships: [{
+      name: 'orders_customers',
+      from: 'orders',
+      to: 'customers',
+      from_columns: ['customer_id'],
+      to_columns: ['customer_id'],
+      cardinality: 'ManyToOne',
+      ai_context: { instructions: 'Each order has one customer.' },
+      nonportable_extensions: [{ vendor_name: 'COMMON', data: {} }],
     }],
-  };
-
-  test('a maximal spec document loads without throwing', () => {
-    expect(() => fromDocument(doc)).not.toThrow();
+    metrics: [{
+      name: 'total_amount',
+      expression: { sql: 'SUM(orders.amount)', nonportable_dialects: [{ dialect: 'BIGQUERY', expression: 'SUM(orders.amount)' }] },
+      description: 'Total sales',
+      display_name: 'Total Amount',
+      datatype: 'Decimal',
+      ai_context: { instructions: 'Sum of amounts.', synonyms: ['revenue'] },
+      extended_metadata: { desired_direction: 'higher_is_better' },
+      nonportable_extensions: [{ vendor_name: 'GOODDATA', data: {} }],
+    }],
   });
 
-  test('nested custom_extensions do not produce warnings (accepted, validated)', () => {
-    const { warnings } = fromDocument(doc);
-    // No vendor extension is acted upon at load time; all are accepted silently.
-    // No dialect fallbacks here either, so no notes.
+  test('a maximal spec document loads without throwing', () => {
+    expect(() => loadModels(docText)).not.toThrow();
+  });
+
+  test('nested nonportable_extensions do not produce warnings (accepted, validated)', () => {
+    const { warnings } = loadModels(docText);
     expect(warnings).toEqual([]);
   });
 
-  test('nested custom_extensions are preserved verbatim at every level', () => {
-    const { models } = fromDocument(doc);
+  test('nested nonportable_extensions are preserved verbatim at every level', () => {
+    const { models } = loadModels(docText);
     const m = models[0];
     // Model level: the GOOGLE block is read into the model and removed.
     expect(m.deployments).toEqual([{ name: 'main', target: GRAPH }]);
     expect(m.customExtensions).toBeUndefined();
-    // Dataset / field / relationship / metric levels: kept verbatim, data opaque.
-    expect(m.entities[0].customExtensions).toEqual([{ vendorName: 'DBT', data: '{"model":"orders"}' }]);
-    expect(m.entities[0].fields[0].customExtensions).toEqual([{ vendorName: 'SNOWFLAKE', data: '{}' }]);
-    expect(m.relationships[0].customExtensions).toEqual([{ vendorName: 'COMMON', data: '{}' }]);
-    expect(m.metrics[0].customExtensions).toEqual([{ vendorName: 'GOODDATA', data: '{}' }]);
+    // Dataset / field / relationship / metric levels: kept verbatim as mappings.
+    expect(m.entities[0].customExtensions).toEqual([{ vendorName: 'DBT', data: { model: 'orders' } }]);
+    const amount = m.entities[0].fields.find(f => f.name === 'amount')!;
+    expect(amount.customExtensions).toEqual([{ vendorName: 'SNOWFLAKE', data: {} }]);
+    expect(m.relationships[0].customExtensions).toEqual([{ vendorName: 'COMMON', data: {} }]);
+    expect(m.metrics[0].customExtensions).toEqual([{ vendorName: 'GOODDATA', data: {} }]);
   });
 
   test('every supported field maps into the IR', () => {
-    const { models } = fromDocument(doc);
+    const { models } = loadModels(docText);
     const m = models[0];
     expect(m.name).toBe('sales');
     expect(m.description).toBe('Sales semantic model');
@@ -1167,80 +1169,80 @@ describe('Apache OSI v0.2.0.dev0 spec coverage', () => {
     expect(orders.aiContext?.instructions).toBe('Grain: order.');
     expect(orders.aiContext?.synonyms).toEqual(['purchases']);
 
-    const amount = orders.fields[0];
-    expect(amount.expression).toBe('orders.amount');
+    const amount = orders.fields.find(f => f.name === 'amount')!;
+    expect(amount.sql).toBe('amount');
+    expect(amount.expression).toBe('amount');
     expect(amount.type).toBe('Decimal');
     expect(amount.label).toBe('Order amount');
+    expect(amount.displayName).toBe('Amount');
     expect(amount.description).toBe('Gross amount');
     expect(amount.dimension?.isTime).toBe(false);
     expect(isTimeDimension(amount)).toBe(false);
     expect(amount.aiContext?.instructions).toBe('Before tax.');
     expect(amount.aiContext?.synonyms).toEqual(['gross']);
+    expect(amount.extendedMetadata).toEqual({ defaultAggregation: 'sum' });
 
     const rel = m.relationships[0];
     expect(rel.source.entity).toBe('orders');
     expect(rel.destination.entity).toBe('customers');
+    expect(rel.cardinality).toBe('ManyToOne');
     expect(rel.aiContext?.instructions).toBe('Each order has one customer.');
 
     const metric = m.metrics[0];
+    expect(metric.sql).toBe('SUM(orders.amount)');
     expect(metric.expression).toBe('SUM(orders.amount)');
     expect(metric.type).toBe('Decimal');
+    expect(metric.displayName).toBe('Total Amount');
     expect(metric.entity).toBe('orders');
     expect(metric.aiContext?.instructions).toBe('Sum of amounts.');
     expect(metric.aiContext?.synonyms).toEqual(['revenue']);
+    expect(metric.extendedMetadata).toEqual({ desiredDirection: 'higher_is_better' });
   });
 
-  test('all ten allowed dialects and ten datatypes are accepted, while MDX, TABLEAU, MAQL, THOUGHTSPOT and TSQL are rejected', () => {
-    const dialects = ['ANSI_SQL', 'BIGQUERY', 'SPANNER', 'MYSQL', 'POSTGRES', 'ALLOYDB', 'SQLSERVER', 'SNOWFLAKE', 'DATABRICKS', 'OSSIE_SQL_2026'];
+  test('all nine nonportable dialects, sql, and ten datatypes are accepted, while OSSIE_SQL_2026 in nonportable_dialects and unknown dialects are rejected', () => {
+    const dialects = ['ANSI_SQL', 'BIGQUERY', 'SPANNER', 'MYSQL', 'POSTGRES', 'ALLOYDB', 'SQLSERVER', 'SNOWFLAKE', 'DATABRICKS'];
     const datatypes = [...DATA_TYPES];  // the loader accepts exactly the IR vocabulary
     const { models } = fromDocument({
-      version: '0.2.0.dev0',
-      semantic_model: [{
-        name: 'm',
-        datasets: [{
-          name: 'd', source: 'bigquery.googleapis.com/projects/p/datasets/d/tables/d', primary_key: ['id'],
-          fields: datatypes.map((dt, i) => ({
-            name: `f${i}`, datatype: dt,
-            expression: { dialects: [{ dialect: dialects[i % dialects.length], expression: `d.c${i}` }] },
-          })),
+      version: VANILLA,
+      name: 'm',
+      datasets: [{
+        name: 'd',
+        source: bqTable('d'),
+        primary_key: ['f0'],
+        fields: datatypes.map((dt, i) => ({
+          name: `f${i}`,
+          datatype: dt,
+          expression: i === dialects.length ?
+            { sql: `c${i}` } :
+            { nonportable_dialects: [{ dialect: dialects[i], expression: `c${i}` }] },
+        })),
+      }],
+    });
+    // Every value is accepted. `Opaque` loads as no type.
+    expect(models[0].entities[0].fields.map(f => f.type))
+      .toEqual(datatypes.map(dt => (dt === 'Opaque' ? undefined : dt)));
+
+    const fieldWithDialect = (dialect: string) => ({
+      version: VANILLA,
+      name: 'm',
+      datasets: [{
+        name: 'd',
+        source: bqTable('d'),
+        primary_key: ['f'],
+        fields: [{
+          name: 'f',
+          expression: { nonportable_dialects: [{ dialect, expression: 'c' }] },
         }],
       }],
     });
-    // Every value is accepted. `Opaque` means "a type this model cannot name",
-    // the same as leaving `datatype` out, so it loads as no type.
-    expect(models[0].entities[0].fields.map(f => f.type))
-        .toEqual(datatypes.map(dt => (dt === 'Opaque' ? undefined : dt)));
 
-    for (const nonSql of ['MDX', 'TABLEAU', 'MAQL', 'THOUGHTSPOT']) {
-      expect(() => fromDocument({
-        version: '0.2.0.dev0',
-        semantic_model: [{
-          name: 'm',
-          datasets: [{
-            name: 'd', source: 'bigquery.googleapis.com/projects/p/datasets/d/tables/d', primary_key: ['id'],
-            fields: [{
-              name: 'f',
-              expression: { dialects: [{ dialect: nonSql, expression: 'd.c' }] },
-            }],
-          }],
-        }],
-      })).toThrow(`Unknown dialect '${nonSql}'`);
+    expect(() => fromDocument(fieldWithDialect('OSSIE_SQL_2026')))
+      .toThrow("'OSSIE_SQL_2026' is not allowed in 'nonportable_dialects'");
+
+    for (const nonSql of ['MDX', 'TABLEAU', 'MAQL', 'THOUGHTSPOT', 'TSQL']) {
+      expect(() => fromDocument(fieldWithDialect(nonSql)))
+        .toThrow(`Unknown dialect '${nonSql}'`);
     }
-
-    // SQL Server is named SQLSERVER only; TSQL is not a synonym.
-    expect(() => fromDocument({
-      version: '0.2.0.dev0',
-      semantic_model: [{
-        name: 'm',
-        datasets: [{
-          name: 'd', source: 'bigquery.googleapis.com/projects/p/datasets/d/tables/d', primary_key: ['id'],
-          fields: [{
-            name: 'f',
-            expression: { dialects: [{ dialect: 'TSQL', expression: 'd.c' }] },
-          }],
-        }],
-      }],
-    })).toThrow(`Unknown dialect 'TSQL'`);
   });
 });
 
@@ -1253,8 +1255,8 @@ function fixture(name: string): string {
 }
 
 describe('gold fixtures parse from disk (real YAML files)', () => {
-  test('star_orders_customer.yaml: happy path (ai_context, time dimension, metrics)', () => {
-    const {models} = loadModels(fixture('star_orders_customer.yaml'));
+  test('ossie03/star_orders_customer.yaml: happy path (ai_context, time dimension, metrics)', () => {
+    const {models} = loadModels(fixture('ossie03/star_orders_customer.yaml'));
     expect(models).toHaveLength(1);
     const m = models[0];
     expect(m.name).toBe('sales');
@@ -1265,8 +1267,6 @@ describe('gold fixtures parse from disk (real YAML files)', () => {
 
     const orderdate = m.entities[0].fields.find(f => f.name === 'o_orderdate')!;
     expect(orderdate.aiContext?.synonyms).toEqual(['order date', 'date']);
-        // label and time-dimension role are structural now, not folded into
-        // text.
     expect(orderdate.label).toBe('Order Date');
     expect(orderdate.dimension?.isTime).toBe(true);
     expect(isTimeDimension(orderdate)).toBe(true);
@@ -1276,16 +1276,13 @@ describe('gold fixtures parse from disk (real YAML files)', () => {
     expect(revenue.expression).toBe('SUM(orders.o_totalprice)');
     expect(revenue.entity).toBe('orders');
     expect(revenue.aiContext?.synonyms).toEqual(['revenue', 'sales']);
-        // order_count is entity-scoped (COUNT(orders.o_orderkey)) -> attach
-        // entity inferred from the qualifier, so it is a valid single-entity
-        // measure.
     const count = m.metrics.find(mt => mt.name === 'order_count')!;
     expect(count.entity).toBe('orders');
     expect(count.expression).toBe('COUNT(orders.o_orderkey)');
   });
 
-  test('vendor_dialects.yaml: non-target dialects kept as imported_expression', () => {
-    const {models, warnings} = loadModels(fixture('vendor_dialects.yaml'));
+  test('ossie03/vendor_dialects.yaml: non-target dialects kept as imported_expression', () => {
+    const {models, warnings} = loadModels(fixture('ossie03/vendor_dialects.yaml'));
     const m = models[0];
     expect(m.name).toBe('vendor_sales');
 
@@ -1304,117 +1301,120 @@ describe('gold fixtures parse from disk (real YAML files)', () => {
     expect(control.expression).toBe('SUM(orders.o_totalprice)');
 
     expect(warnings).toContain(
-        "field 'orders.order_status_label': no 'BIGQUERY' or 'ANSI_SQL' " +
-        "dialect, so a BIGQUERY table cannot run its 'SNOWFLAKE' expression" +
-        "; give it one, or add one with 'kcmd import <file> --input " +
-        "first-party --flavor ossie --transpile'");
+      "field 'orders.order_status_label': no 'BIGQUERY' or 'ANSI_SQL' " +
+      "dialect, so a BIGQUERY table cannot run its 'SNOWFLAKE' expression" +
+      "; give it one, or add one with 'kcmd import <file> --input " +
+      "first-party --flavor ossie --transpile'",
+    );
   });
 
-  test('lineitem_databricks_ext.yaml: unique_keys and custom_extensions', () => {
-        const {models} = loadModels(fixture('lineitem_databricks_ext.yaml'));
-    const m = models[0];
-    const orders = m.entities.find(e => e.name === 'orders')!;
-    expect(orders.keys).toEqual([]);
-    expect(orders.uniqueKeys).toEqual([['o_orderkey']]);
+  test('ossie03/sales.yaml and ossie03/sales_vanilla.yaml: unique_keys and nonportable_extensions', () => {
+    const google = loadModels(fixture('ossie03/sales.yaml')).models[0];
+    const orders = google.entities.find(e => e.name === 'orders')!;
+    expect(orders.uniqueKeys).toEqual([['order_code']]);
+    expect(google.customExtensions).toEqual([{ vendorName: 'DBT', data: { owner: 'analytics', tags: ['core', 1] } }]);
+    expect(orders.fields.find(f => f.name === 'amount')!.customExtensions)
+      .toEqual([{ vendorName: 'DBT', data: { column: 'amount', verified: true } }]);
 
-        // custom_extensions are preserved verbatim at model / field /
-        // relationship / metric levels.
-    expect(m.customExtensions?.[0].vendorName).toBe('DATABRICKS');
-    const lineitem = m.entities.find(e => e.name === 'lineitem')!;
-    expect(lineitem.fields[0].customExtensions?.[0].vendorName).toBe('DATABRICKS');
-    expect(m.relationships[0].customExtensions?.[0].vendorName).toBe('DATABRICKS');
-    expect(m.metrics.find(mt => mt.name === 'revenue')!.customExtensions?.[0].data).toContain('currency');
+    const vanilla = loadModels(fixture('ossie03/sales_vanilla.yaml')).models[0];
+    expect(vanilla.customExtensions).toEqual([{ vendorName: 'DBT', data: { owner: 'analytics', tags: ['core', 1] } }]);
+    expect(vanilla.deployments?.map(d => d.name)).toEqual(['prod']);
+    expect(vanilla.profiles?.map(p => p.name)).toEqual(['prod']);
+    expect(vanilla.entities.find(e => e.name === 'customer')!.extends).toEqual(['party']);
+    expect(vanilla.relationships[0].description).toBe('Who placed the order.');
+    expect(vanilla.metrics.find(mt => mt.name === 'row_count')!.authoredEntity).toBe('orders');
   });
 
-  test('sales_google_ext.yaml: deployments + datatypes + unique_keys', () => {
-    const {models} = loadModels(fixture('sales_google_ext.yaml'));
+  test('ossie03/sales_google_ext.yaml: deployments + datatypes + unique_keys', () => {
+    const {models} = loadModels(fixture('ossie03/sales_google_ext.yaml'));
     const m = models[0];
     expect(m.customExtensions).toBeUndefined();
     expect(m.deployments).toEqual([{
       name: 'default',
       target:
-          'bigquery.googleapis.com/projects/demo/datasets/sales/propertyGraphs/sales_graph',
+        'bigquery.googleapis.com/projects/demo/datasets/sales/propertyGraphs/sales_graph',
     }]);
     const orders = m.entities[0];
     expect(orders.uniqueKeys).toEqual([['o_orderkey'], ['o_ordernumber']]);
     expect(orders.fields.map(f => f.type)).toEqual(['Integer', 'String', 'Date', 'Decimal']);
     expect(m.metrics[0].type).toBe('Decimal');
-        // Expressions are supplied in the BIGQUERY dialect (the default
-        // target), so they resolve directly as `expression` -- exercising
-        // pickDialect's target-dialect-present path, not the ANSI_SQL fallback.
-        // Nothing is left as an imported (needs-transpile) form.
+    // Expressions use BIGQUERY directly rather than the ANSI_SQL fallback.
     expect(m.metrics[0].expression).toBe('SUM(orders.o_totalprice)');
     expect(m.metrics[0].importedExpression).toBeUndefined();
     expect(orders.fields.every(f => f.expression && !f.importedExpression)).toBe(true);
   });
 
-  test('ossie/tpcds_semantic_model.yaml: the Apache reference example loads', () => {
-    // This copy writes the upstream example's bare table names as BigQuery resource names.
-    const { models, warnings } = loadModels(fixture('ossie/tpcds_semantic_model.yaml'));
-    expect(models).toHaveLength(1);
-    const m = models[0];
-    expect(m.name).toBe('tpcds_retail_model');
+  test('ossie03/tpcds_date_edge.yaml and ossie03/retail_vanilla.yaml load cleanly', () => {
+    const tpcds = loadModels(fixture('ossie03/tpcds_date_edge.yaml'));
+    expect(tpcds.models).toHaveLength(1);
+    expect(tpcds.warnings).toEqual([]);
+    const m = tpcds.models[0];
+    expect(m.name).toBe('tpcds_model');
     expect(m.entities).toHaveLength(5);
+    expect(m.entities[0].keys).toEqual(['ss_item_sk', 'ss_ticket_number']);
     expect(m.relationships).toHaveLength(4);
-    expect(m.metrics).toHaveLength(5);
+    expect(m.entities.find(e => e.name === 'date_dim')!.customExtensions)
+      .toEqual([{ vendorName: 'GOODDATA', data: { date_dimension: true, granularities: ['DAY', 'WEEK', 'MONTH', 'QUARTER', 'YEAR'] } }]);
 
-    // A cross-entity metric references more than one entity, so it has no
-    // single attach entity.
-    const clv = m.metrics.find(mt => mt.name === 'customer_lifetime_value')!;
-    expect(clv.entity).toBeUndefined();
-
-    // Every field and metric expression is ANSI_SQL -> resolves to a target
-    // expression, so nothing is left needing transpilation.
-    const needsTranspile = warnings.filter(w => w.includes('imported_expression'));
-    expect(needsTranspile).toEqual([]);
+    const retail = loadModels(fixture('ossie03/retail_vanilla.yaml')).models[0];
+    expect(retail.name).toBe('retail_vanilla');
+    const amount = retail.entities[0].fields.find(f => f.name === 'amount')!;
+    expect(amount.sql).toBe('o_amount');
+    expect(amount.expression).toBe('o_amount');
+    expect(amount.displayName).toBe('Sales Amount');
+    expect(amount.extendedMetadata).toEqual({ defaultAggregation: 'sum' });
+    expect(retail.entities[0].metrics?.[0].name).toBe('total_amount');
+    expect(retail.relationships[0].cardinality).toBe('ManyToOne');
   });
 });
 
 describe('duplicate names within a model are hard errors (uniqueness checks)', () => {
   test('duplicate field names within a dataset are a hard error', () => {
-    expect(() => fromDocument({ version: '0.2.0.dev0',
-      semantic_model: [{
-        name: 'm',
-        datasets: [{
-          name: 'orders', source: 'bigquery.googleapis.com/projects/p/datasets/d/tables/orders', primary_key: ['id'],
-          fields: [
-            { name: 'amount', expression: expr('orders.amount') },
-            { name: 'amount', expression: expr('orders.amount2') },
-          ],
-        }],
+    expect(() => fromDocument({
+      version: VANILLA,
+      name: 'm',
+      datasets: [{
+        name: 'orders',
+        source: bqTable('orders'),
+        primary_key: ['id'],
+        fields: [
+          fieldEntry('id'),
+          { name: 'amount', expression: expr('amount') },
+          { name: 'amount', expression: expr('amount2') },
+        ],
       }],
     })).toThrow(/duplicate field name 'amount'/);
   });
 
   test('duplicate metric names within a model are a hard error', () => {
-    expect(() => fromDocument({ version: '0.2.0.dev0',
-      semantic_model: [{
-        name: 'm',
-        datasets: [{ name: 'orders', source: 'bigquery.googleapis.com/projects/p/datasets/d/tables/orders', primary_key: ['id'],
-          fields: [{ name: 'amount', expression: expr('orders.amount') }] }],
-        metrics: [
-          { name: 'total', expression: expr('SUM(orders.amount)') },
-          { name: 'total', expression: expr('AVG(orders.amount)') },
-        ],
+    expect(() => fromDocument({
+      version: VANILLA,
+      name: 'm',
+      datasets: [{
+        name: 'orders',
+        source: bqTable('orders'),
+        primary_key: ['id'],
+        fields: [fieldEntry('id'), fieldEntry('amount')],
       }],
+      metrics: [
+        { name: 'total', expression: expr('SUM(orders.amount)') },
+        { name: 'total', expression: expr('AVG(orders.amount)') },
+      ],
     })).toThrow(/duplicate metric name 'total'/);
   });
 
   test('duplicate relationship names within a model are a hard error', () => {
-    expect(() => fromDocument({ version: '0.2.0.dev0',
-      semantic_model: [{
-        name: 'm',
-        datasets: [
-          { name: 'orders', source: 'bigquery.googleapis.com/projects/p/datasets/d/tables/orders', primary_key: ['o_id'],
-            fields: [{ name: 'c_id', expression: expr('orders.c_id') }] },
-          { name: 'customer', source: 'bigquery.googleapis.com/projects/p/datasets/d/tables/customer', primary_key: ['c_id'],
-            fields: [{ name: 'c_id', expression: expr('customer.c_id') }] },
-        ],
-        relationships: [
-          { name: 'o2c', from: 'orders', to: 'customer', from_columns: ['c_id'], to_columns: ['c_id'] },
-          { name: 'o2c', from: 'orders', to: 'customer', from_columns: ['c_id'], to_columns: ['c_id'] },
-        ],
-      }],
+    expect(() => fromDocument({
+      version: VANILLA,
+      name: 'm',
+      datasets: [
+        { name: 'orders', source: bqTable('orders'), primary_key: ['o_id'], fields: [fieldEntry('o_id'), fieldEntry('c_id')] },
+        { name: 'customer', source: bqTable('customer'), primary_key: ['c_id'], fields: [fieldEntry('c_id')] },
+      ],
+      relationships: [
+        { name: 'o2c', from: 'orders', to: 'customer', from_columns: ['c_id'], to_columns: ['c_id'] },
+        { name: 'o2c', from: 'orders', to: 'customer', from_columns: ['c_id'], to_columns: ['c_id'] },
+      ],
     })).toThrow(/duplicate relationship name 'o2c'/);
   });
 });
@@ -1423,16 +1423,17 @@ describe('duplicate names within a model are hard errors (uniqueness checks)', (
 describe('field label and time-dimension role align with the format models', () => {
   // Builds one field with the given extra props and returns its IR form.
   function field(props: Record<string, unknown>) {
-    const { models } = fromDocument({ version: '0.2.0.dev0',
-      semantic_model: [{
-        name: 'm',
-        datasets: [{
-          name: 'd', source: 'bigquery.googleapis.com/projects/p/datasets/d/tables/d', primary_key: ['id'],
-          fields: [{ name: 'f', expression: expr('d.f'), ...props }],
-        }],
+    const { models } = fromDocument({
+      version: VANILLA,
+      name: 'm',
+      datasets: [{
+        name: 'd',
+        source: bqTable('d'),
+        primary_key: ['id'],
+        fields: [fieldEntry('id'), { name: 'f', expression: expr('f'), ...props }],
       }],
     });
-    return models[0].entities[0].fields[0];
+    return models[0].entities[0].fields[1];
   }
 
   test('label is preserved structurally, separate from description', () => {
@@ -1483,13 +1484,14 @@ describe('authoring sugars: entities alias, bare-string expression, deployment_t
     'bigquery.googleapis.com/projects/p/datasets/d/propertyGraphs/g';
 
   test("'entities:' is an alias for 'datasets:'", () => {
-    const { models } = fromDocument({ version: '0.2.0.dev0/google',
-      semantic_model: [{
-        name: 'm',
-        entities: [
-          { name: 'a', source: 'bigquery.googleapis.com/projects/proj/datasets/ds/tables/tbl', primary_key: ['id'],
-            fields: [{ name: 'id', expression: expr('id') }] },
-        ],
+    const { models } = fromDocument({
+      version: GOOGLE,
+      name: 'm',
+      entities: [{
+        name: 'a',
+        source: bqTable('tbl', 'ds', 'proj'),
+        primary_key: ['id'],
+        fields: [fieldEntry('id')],
       }],
     });
     expect(models[0].entities.map(e => e.name)).toEqual(['a']);
@@ -1497,82 +1499,78 @@ describe('authoring sugars: entities alias, bare-string expression, deployment_t
   });
 
   test("declaring both 'entities' and 'datasets' is an error", () => {
-    expect(() => fromDocument({ version: '0.2.0.dev0/google',
-      semantic_model: [{
-        name: 'm',
-        entities: [{ name: 'a', source: 'bigquery.googleapis.com/projects/p/datasets/d/tables/s', fields: [] }],
-        datasets: [{ name: 'b', source: 'bigquery.googleapis.com/projects/p/datasets/d/tables/s', fields: [] }],
-      }],
+    expect(() => fromDocument({
+      version: GOOGLE,
+      name: 'm',
+      entities: [{ name: 'a', source: bqTable('s'), fields: [] }],
+      datasets: [{ name: 'b', source: bqTable('s'), fields: [] }],
     })).toThrow(/set either 'entities' or 'datasets', not both/);
   });
 
-  test("'entities:' is refused in 0.2.0.dev0", () => {
-    expect(() => fromDocument({ version: '0.2.0.dev0',
-      semantic_model: [{
-        name: 'm',
-        entities: [{ name: 'a', source: 'bigquery.googleapis.com/projects/p/datasets/d/tables/s', fields: [] }],
-      }],
+  test("'entities:' is refused in 0.3.0.dev0", () => {
+    expect(() => fromDocument({
+      version: VANILLA,
+      name: 'm',
+      entities: [{ name: 'a', source: bqTable('s'), fields: [] }],
     })).toThrow(new Error(
-        "Semantic model load error: model 'm': 'entities' is a '0.2.0.dev0/google' extension; use " +
-        "'datasets', or set the document version to '0.2.0.dev0/google'."));
+      `Semantic model load error: model 'm': 'entities' is a '${GOOGLE}' extension; use ` +
+      `'datasets', or set the document version to '${GOOGLE}'.`,
+    ));
   });
 
-  test('a bare-string expression expands to a one-entry ANSI_SQL list in 0.2.0.dev0/google and is rejected in 0.2.0.dev0', () => {
-    const { models, warnings } = fromDocument({ version: '0.2.0.dev0/google',
-      semantic_model: [{
+  test('a bare-string expression is rejected in both 0.3.0.dev0/google and 0.3.0.dev0', () => {
+    for (const version of FLAVORS) {
+      expect(() => fromDocument({
+        version,
         name: 'm',
-        datasets: [{
-          name: 'a', source: 'bigquery.googleapis.com/projects/proj/datasets/ds/tables/tbl', primary_key: ['id'],
+        [version === GOOGLE ? 'entities' : 'datasets']: [{
+          name: 'a',
+          source: bqTable('tbl', 'ds', 'proj'),
+          primary_key: ['id'],
           fields: [{ name: 'id', expression: 'id_col' }],
         }],
-      }],
-    });
-    const field = models[0].entities[0].fields[0];
-    expect(field.expression).toBe('id_col');
-    expect(field.stringForm).toBe(true);
-    expect(field.dialects).toEqual([{ dialect: 'ANSI_SQL', expression: 'id_col' }]);
-    expect(warnings.some(w => w.includes("no 'BIGQUERY' dialect"))).toBe(false);
-
-    expect(() => fromDocument({ version: '0.2.0.dev0',
-      semantic_model: [{
+      })).toThrow(
+        `field 'a.id': a '${version}' document does not support the bare-string 'expression' shorthand. ` +
+        "Write 'sql' for portable OSSIE_SQL_2026 text, or an 'ANSI_SQL' entry in 'nonportable_dialects' " +
+        'to keep what the bare string meant.',
+      );
+      expect(() => fromDocument({
+        version,
         name: 'm',
-        datasets: [{
-          name: 'a', source: 'bigquery.googleapis.com/projects/proj/datasets/ds/tables/tbl', primary_key: ['id'],
-          fields: [{ name: 'id', expression: 'id_col' }],
+        [version === GOOGLE ? 'entities' : 'datasets']: [{
+          name: 'a',
+          source: bqTable('tbl', 'ds', 'proj'),
+          primary_key: ['id'],
+          fields: [fieldEntry('id')],
         }],
-      }],
-    })).toThrow(/dialects:/);
+        metrics: [{ name: 'cnt', expression: 'COUNT(a.id)' }],
+      })).toThrow(
+        `metric 'cnt': a '${version}' document does not support the bare-string 'expression' shorthand.`,
+      );
+    }
   });
 
   test("a top-level 'deployment_target' is rejected with a migration pointer to 'deployments'", () => {
-    expect(() => fromDocument({ version: '0.2.0.dev0/google',
-      semantic_model: [{
-        name: 'm', deployment_target: TARGET,
-        datasets: [{ name: 'a', source: 'bigquery.googleapis.com/projects/p/datasets/d/tables/s', primary_key: ['id'],
-          fields: [{ name: 'id', expression: 'id' }] }],
-      }],
+    expect(() => fromDocument({
+      version: GOOGLE,
+      name: 'm',
+      deployment_target: TARGET,
+      entities: [{ name: 'a', source: bqTable('s'), primary_key: ['id'], fields: [fieldEntry('id')] }],
     })).toThrow("model 'm': 'deployment_target' is no longer supported; migrate to the named 'deployments' list");
   });
-
 });
 
 describe('a field is unbound exactly when it has no expression', () => {
-  // Google flavor throughout: a plain vanilla document (no GOOGLE block) must
-  // bind every field, so an unbound field is a Google-flavor feature.
+  // Google flavor throughout: a vanilla document must bind every field.
   test('an unbound field loads with no expression', () => {
-    // There is no separate flag: a field is unbound simply by carrying no
-    // expression. This holds on either leg -- a graph leg does not reject an
-    // unbound field; the availability pass drops it before generation.
-    const { models } = fromDocument({ version: '0.2.0.dev0/google',
-      semantic_model: [{
-        name: 'm',
-        datasets: [{
-          name: 'a', source: 'bigquery.googleapis.com/projects/p/datasets/d/tables/s', primary_key: ['id'],
-          fields: [
-            { name: 'id', expression: 'id' },
-            { name: 'credit' },
-          ],
-        }],
+    const { models } = fromDocument({
+      version: GOOGLE,
+      name: 'm',
+      entities: [{
+        name: 'a',
+        source: bqTable('s'),
+        primary_key: ['id'],
+        fields: [fieldEntry('id'), { name: 'credit' }],
       }],
     }, { bindingOptional: true });
     const [id, credit] = models[0].entities[0].fields;
@@ -1581,15 +1579,14 @@ describe('a field is unbound exactly when it has no expression', () => {
   });
 
   test('an expression-less field is not a load error under a graph leg', () => {
-    // A missing expression is an unbound field, not a validation failure: the
-    // availability pass prunes it (and any metric that reads it) before the
-    // graph is generated, so one logical model can serve stores that lack a
-    // given column.
-    const { models } = fromDocument({ version: '0.2.0.dev0/google',
-      semantic_model: [{
-        name: 'm',
-        datasets: [{ name: 'a', source: 'bigquery.googleapis.com/projects/p/datasets/d/tables/s', primary_key: ['id'],
-          fields: [{ name: 'id', expression: 'id' }, { name: 'credit' }] }],
+    const { models } = fromDocument({
+      version: GOOGLE,
+      name: 'm',
+      entities: [{
+        name: 'a',
+        source: bqTable('s'),
+        primary_key: ['id'],
+        fields: [fieldEntry('id'), { name: 'credit' }],
       }],
     });
     const credit = models[0].entities[0].fields.find(f => f.name === 'credit')!;
@@ -1600,29 +1597,23 @@ describe('a field is unbound exactly when it has no expression', () => {
 
 describe('a purely logical model loads only under bindingOptional', () => {
   // A logical-only model declares meaning (entities, fields, keys) with no
-  // physical binding: no dataset `source`, no field `expression`. It is the
-  // Knowledge-Catalog-only push case -- KC governs the logical layer and needs
-  // no table or column to point at. Google flavor: a plain vanilla document
-  // (no GOOGLE block) must bind both, whatever the push.
+  // physical binding. Google flavor only: vanilla requires bindings.
   const logicalOnly = {
-    version: '0.2.0.dev0/google',
-    semantic_model: [{
-      name: 'm',
-      datasets: [{
-        name: 'orders', primary_key: ['id'],
-        fields: [{ name: 'amount' }, { name: 'status' }],
-      }],
+    version: GOOGLE,
+    name: 'm',
+    entities: [{
+      name: 'orders',
+      primary_key: ['id'],
+      fields: [{ name: 'id' }, { name: 'amount' }, { name: 'status' }],
     }],
   };
 
   test('under bindingOptional it loads with an empty source and unbound fields', () => {
     const { models } = fromDocument(logicalOnly, { bindingOptional: true });
     const orders = models[0].entities[0];
-    // No source -> empty dataSource (the emitter tolerates this); the fields
-    // carry no expression because there is no binding.
     expect(orders.dataSource).toBe('');
     expect(orders.keys).toEqual(['id']);
-    expect(orders.fields.map(f => f.name)).toEqual(['amount', 'status']);
+    expect(orders.fields.map(f => f.name)).toEqual(['id', 'amount', 'status']);
     expect(orders.fields.every(f => f.expression === undefined)).toBe(true);
   });
 
@@ -1633,53 +1624,47 @@ describe('a purely logical model loads only under bindingOptional', () => {
     } catch (e: any) {
       message = String(e.message ?? e);
     }
-    // A non-abstract dataset in a graph leg still requires a source. The
-    // expression-less fields are unbound, not errors -- the availability pass
-    // drops them -- so only the missing-source check fires here.
     expect(message).toContain("entity 'orders': a non-abstract entity requires a source");
     expect(message).not.toContain("requires an expression");
   });
 
-  test('bindingOptional still rejects an abstract dataset that also names a source', () => {
-    expect(() => fromDocument({ version: '0.2.0.dev0/google',
-      semantic_model: [{
-        name: 'm',
-        datasets: [{ name: 'Party', abstract: true, source: 'bigquery.googleapis.com/projects/p/datasets/d/tables/party', fields: [] }],
-      }],
+  test('bindingOptional still rejects an abstract entity that also names a source', () => {
+    expect(() => fromDocument({
+      version: GOOGLE,
+      name: 'm',
+      entities: [{ name: 'Party', abstract: true, source: bqTable('party'), fields: [] }],
     }, { bindingOptional: true })).toThrow(/an abstract entity has no table/);
   });
 });
 
 // ---------------------------------------------------------------------------
 // Flavor rules (b/567743138). The two document versions are two flavors of one
-// format: '0.2.0.dev0' (vanilla Ossie, extensions only in custom_extensions)
-// and '0.2.0.dev0/google' (native extension keys). The tests below pin what
-// each flavor accepts and rejects, and what the IR records.
+// format: '0.3.0.dev0' (vanilla Ossie, extensions only in
+// nonportable_extensions) and '0.3.0.dev0/google' (native extension keys). The
+// tests below pin what each flavor accepts and rejects, and what the IR
+// records.
 // ---------------------------------------------------------------------------
 
-const VANILLA = '0.2.0.dev0';
-const GOOGLE = '0.2.0.dev0/google';
-const FLAVORS = [VANILLA, GOOGLE] as const;
 type Level = 'model'|'dataset'|'field'|'relationship'|'metric';
 const LEVELS: Level[] = ['model', 'dataset', 'field', 'relationship', 'metric'];
 
 function load(version: string, model: object, opts = {}) {
-  return fromDocument({ version, semantic_model: [model] }, opts);
+  return loadModels(JSON.stringify({ version, ...model }), opts);
 }
 
-// A small fully-bound model. `patch` is applied to the object at `level`, so a
-// test can place one key (ai_context, custom_extensions, ...) exactly there.
+// A small fully-bound 0.3.0 model. `patch` is applied to the object at `level`,
+// so a test can place one key (ai_context, nonportable_extensions, ...) there.
 function fullModel(level?: Level, patch: object = {}): any {
   const at = (l: Level) => (l === level ? patch : {});
   return {
     name: 'm', ...at('model'),
     datasets: [
-      { name: 'orders', source: 'bigquery.googleapis.com/projects/p/datasets/d/tables/orders', primary_key: ['id'], ...at('dataset'),
+      { name: 'orders', source: bqTable('orders'), primary_key: ['id'], ...at('dataset'),
         fields: [
-          { name: 'id', expression: expr('id') },
+          fieldEntry('id'),
           { name: 'customer_id', expression: expr('customer_id'), ...at('field') },
         ] },
-      { name: 'customers', source: 'bigquery.googleapis.com/projects/p/datasets/d/tables/customers', primary_key: ['id'], fields: [] },
+      { name: 'customers', source: bqTable('customers'), primary_key: ['id'], fields: [fieldEntry('id')] },
     ],
     relationships: [{
       name: 'orders_to_customers', from: 'orders', to: 'customers',
@@ -1703,7 +1688,7 @@ function irAt(m: any, level: Level): any {
 // A message about an entry of `entities` calls it an entity in a Google model
 // and a dataset in a vanilla one.
 describe('messages name an entity in the words of its flavor', () => {
-  const google = (data: object) => [{ vendor_name: 'GOOGLE', data: JSON.stringify(data) }];
+  const google = (data: object) => [{ vendor_name: 'GOOGLE', data }];
   const proto = () => JSON.parse('{"__proto__": 1}');
   // [mistake, edit of fullModel in each flavor, message with <e> for the word]
   const cases: Array<[string, (m: any, v: string) => void, string]> = [
@@ -1715,12 +1700,12 @@ describe('messages name an entity in the words of its flavor', () => {
       "<e> 'orders': duplicate field name 'id'; names must be unique."],
     ['a field name', m => { m.datasets[0].fields[1].name = 'customer id'; },
       "<e> 'orders': Field name 'customer id' is not valid; names must match " +
-      '^[A-Za-z_][A-Za-z0-9_]{0,299}$: a letter or underscore, then letters, digits or underscores.'],
+      '^[A-Za-z_][A-Za-z0-9_]{0,127}$: a letter or underscore, then letters, digits or underscores.'],
     ['a source', m => { m.datasets[0].source = 'bigquery.googleapis.com/projects/p/datasets/d'; },
       "<e> 'orders': source 'bigquery.googleapis.com/projects/p/datasets/d' is not a valid table reference."],
     ['a metric anchor', (m, v) => {
       if (v === GOOGLE) m.metrics[0].entity = 'ghost';
-      else m.metrics[0].custom_extensions = google({ entity: 'ghost' });
+      else m.metrics[0].nonportable_extensions = google({ entity: 'ghost' });
     }, "metric 'order_count': 'entity' names 'ghost', which is not <a e> in this model."],
     ['an ai_context member', (m, v) => {
       m.datasets[0].ai_context = v === GOOGLE ? { custom: proto() } : proto();
@@ -1739,10 +1724,15 @@ describe('messages name an entity in the words of its flavor', () => {
   }
 
   test('a GOOGLE block on an entity', () => {
-    expect(() => load(GOOGLE, fullModel('dataset', { custom_extensions: google({}) }))).toThrow(
-      "entity 'orders': a 'GOOGLE' custom_extensions block is not accepted in a " +
-      "'0.2.0.dev0/google' document. Everything it would carry is a native key in this flavor; " +
-      'write it as one.');
+    expect(() => load(GOOGLE, fullModel('dataset', { nonportable_extensions: google({ extends: ['customers'] }) }))).toThrow(
+      `entity 'orders': a 'GOOGLE' nonportable_extensions block is not accepted in a ` +
+      `'${GOOGLE}' document. Everything it would carry is a native key in this flavor; ` +
+      'write it as one.',
+    );
+    expect(() => load(GOOGLE, fullModel('dataset', { nonportable_extensions: google({}) }))).toThrow(
+      `entity 'orders': a 'GOOGLE' nonportable_extensions block is not accepted in a ` +
+      `'${GOOGLE}' document; remove it.`,
+    );
   });
 });
 
@@ -1750,9 +1740,9 @@ describe('a document holds exactly one semantic model', () => {
   test('one model loads', () => {
     for (const v of FLAVORS) expect(load(v, fullModel()).models).toHaveLength(1);
   });
-  test('an empty semantic_model list is rejected', () => {
-    expect(() => fromDocument({ version: VANILLA, semantic_model: [] }))
-      .toThrow(/semantic_model/);
+  test('an empty datasets list is rejected', () => {
+    expect(() => fromDocument({ version: VANILLA, name: 'm', datasets: [] }))
+      .toThrow("model 'm': 'datasets' is an empty list; it takes at least one entry");
   });
 });
 
@@ -1772,35 +1762,37 @@ describe('ai_context: custom members', () => {
 
   test('the vanilla and Google worked examples load to the same AiContext', () => {
     const vanilla = loadModels(`
-version: '0.2.0.dev0'
-semantic_model:
-  - name: m
-    datasets:
-      - name: orders
-        source: bigquery.googleapis.com/projects/p/datasets/d/tables/orders
-        primary_key: [id]
-        ai_context:
-          instructions: Use for net revenue
-          synonyms: [net_rev]
-          examples: ["What is net revenue?"]
-          dbt_meta: {owner: analytics}
-          priority: 3
+version: '${VANILLA}'
+name: m
+datasets:
+  - name: orders
+    source: bigquery.googleapis.com/projects/p/datasets/d/tables/orders
+    primary_key: [id]
+    fields:
+      - {name: id, expression: {sql: id}}
+    ai_context:
+      instructions: Use for net revenue
+      synonyms: [net_rev]
+      examples: ["What is net revenue?"]
+      dbt_meta: {owner: analytics}
+      priority: 3
 `);
     const google = loadModels(`
-version: '0.2.0.dev0/google'
-semantic_model:
-  - name: m
-    datasets:
-      - name: orders
-        source: bigquery.googleapis.com/projects/p/datasets/d/tables/orders
-        primary_key: [id]
-        ai_context:
-          instructions: Use for net revenue
-          synonyms: [net_rev]
-          examples: ["What is net revenue?"]
-          custom:
-            dbt_meta: {owner: analytics}
-            priority: 3
+version: '${GOOGLE}'
+name: m
+entities:
+  - name: orders
+    source: bigquery.googleapis.com/projects/p/datasets/d/tables/orders
+    primary_key: [id]
+    fields:
+      - {name: id, expression: {sql: id}}
+    ai_context:
+      instructions: Use for net revenue
+      synonyms: [net_rev]
+      examples: ["What is net revenue?"]
+      custom:
+        dbt_meta: {owner: analytics}
+        priority: 3
 `);
     expect(vanilla.models[0].entities[0].aiContext).toEqual(expected);
     expect(google.models[0].entities[0].aiContext).toEqual(expected);
@@ -1853,23 +1845,24 @@ semantic_model:
   test('a non-string example is rejected, not dropped, in both flavors', () => {
     for (const v of FLAVORS) {
       expect(() => load(v, fullModel('dataset', { ai_context: { examples: ['ok', 3] } })))
-        .toThrow(/examples/);
+        .toThrow("entry 2 of 'examples' of 'ai_context' is 3; it takes a string");
     }
   });
 
   test('YAML values with no JSON counterpart (!!timestamp, !!binary, !!set) stay text', () => {
     const { models } = loadModels(`
-version: '0.2.0.dev0'
-semantic_model:
-  - name: m
-    datasets:
-      - name: orders
-        source: bigquery.googleapis.com/projects/p/datasets/d/tables/orders
-        primary_key: [id]
-        ai_context:
-          reviewed: !!timestamp 2025-01-01
-          blob: !!binary aGk=
-          tags: !!set {a: null, b: null}
+version: '${VANILLA}'
+name: m
+datasets:
+  - name: orders
+    source: bigquery.googleapis.com/projects/p/datasets/d/tables/orders
+    primary_key: [id]
+    fields:
+      - {name: id, expression: {sql: id}}
+    ai_context:
+      reviewed: !!timestamp 2025-01-01
+      blob: !!binary aGk=
+      tags: !!set {a: null, b: null}
 `);
     expect(models[0].entities[0].aiContext).toEqual({
       additionalProperties: {
@@ -1888,16 +1881,16 @@ semantic_model:
   });
 });
 
-describe('custom_extensions: where each vendor block is accepted', () => {
-  const block = (vendor_name: string, data = '{}') => ({ vendor_name, data });
+describe('nonportable_extensions: where each vendor block is accepted', () => {
+  const block = (vendor_name: string, data: Record<string, unknown> = {}) => ({ vendor_name, data });
 
   test('a third-party block is carried at all five levels, in both flavors', () => {
     for (const v of FLAVORS) {
       for (const level of LEVELS) {
-        const m = load(v, fullModel(level, { custom_extensions: [block('ACME', '{"a":1}')] }))
+        const m = load(v, fullModel(level, { nonportable_extensions: [block('ACME', { a: 1 })] }))
           .models[0];
         expect(irAt(m, level).customExtensions)
-          .toEqual([{ vendorName: 'ACME', data: '{"a":1}' }]);
+          .toEqual([{ vendorName: 'ACME', data: { a: 1 } }]);
       }
     }
   });
@@ -1905,8 +1898,8 @@ describe('custom_extensions: where each vendor block is accepted', () => {
   test('Google: a GOOGLE block is rejected at every level, its vendor name in any case', () => {
     for (const level of LEVELS) {
       for (const vendor of ['GOOGLE', 'Google', 'google']) {
-        expect(() => load(GOOGLE, fullModel(level, { custom_extensions: [block(vendor)] })))
-          .toThrow(/'GOOGLE' custom_extensions block is not accepted/);
+        expect(() => load(GOOGLE, fullModel(level, { nonportable_extensions: [block(vendor)] })))
+          .toThrow(/'GOOGLE' nonportable_extensions block is not accepted/);
       }
     }
   });
@@ -1914,15 +1907,15 @@ describe('custom_extensions: where each vendor block is accepted', () => {
   // The format defines no field-level GOOGLE extension, so the message does not
   // send the author to a native key.
   test('Google: a GOOGLE block on a field says no field-level extension exists', () => {
-    expect(() => load(GOOGLE, fullModel('field', { custom_extensions: [block('GOOGLE')] })))
+    expect(() => load(GOOGLE, fullModel('field', { nonportable_extensions: [block('GOOGLE')] })))
       .toThrow(/not accepted on a field; the format defines no field-level GOOGLE extension/);
   });
 
   test('vanilla: a GOOGLE block is rejected on a field only', () => {
     for (const level of LEVELS) {
-      const run = () => load(VANILLA, fullModel(level, { custom_extensions: [block('GOOGLE')] }));
+      const run = () => load(VANILLA, fullModel(level, { nonportable_extensions: [block('GOOGLE')] }));
       if (level === 'field') {
-        expect(run).toThrow(/cannot carry a 'GOOGLE' custom_extensions block on a field/);
+        expect(run).toThrow(/cannot carry a 'GOOGLE' nonportable_extensions block on a field/);
       } else {
         expect(irAt(run().models[0], level).customExtensions).toBeUndefined();
       }
@@ -1931,11 +1924,11 @@ describe('custom_extensions: where each vendor block is accepted', () => {
 
   test('several blocks from one vendor are kept in order', () => {
     const m = load(VANILLA, fullModel('field', {
-      custom_extensions: [block('ACME', '{"n":1}'), block('ACME', '{"n":2}')],
+      nonportable_extensions: [block('ACME', { n: 1 }), block('ACME', { n: 2 })],
     })).models[0];
     expect(irAt(m, 'field').customExtensions).toEqual([
-      { vendorName: 'ACME', data: '{"n":1}' },
-      { vendorName: 'ACME', data: '{"n":2}' },
+      { vendorName: 'ACME', data: { n: 1 } },
+      { vendorName: 'ACME', data: { n: 2 } },
     ]);
   });
 });
@@ -1944,7 +1937,7 @@ describe('relationship description', () => {
   test('vanilla: a plain description is rejected, naming the GOOGLE-block form', () => {
     for (const description of ['d', 5]) {
       expect(() => load(VANILLA, fullModel('relationship', { description })))
-        .toThrow(/cannot carry a plain 'description'[\s\S]*vendor_name: GOOGLE/);
+        .toThrow(/cannot carry a plain 'description'[\s\S]*nonportable_extensions:[\s\S]*vendor_name: GOOGLE/);
     }
   });
   test('Google: a plain description loads', () => {
@@ -1953,7 +1946,7 @@ describe('relationship description', () => {
   });
   test('vanilla: a description inside a GOOGLE block loads', () => {
     const m = load(VANILLA, fullModel('relationship', {
-      custom_extensions: [{ vendor_name: 'GOOGLE', data: '{"description": "d"}' }],
+      nonportable_extensions: [{ vendor_name: 'GOOGLE', data: { description: 'd' } }],
     })).models[0];
     expect(m.relationships[0].description).toBe('d');
     expect(m.relationships[0].customExtensions).toBeUndefined();
@@ -1971,7 +1964,7 @@ describe('metric entity anchor', () => {
   });
   test('vanilla: an anchor is rejected with a pointer to the alternatives', () => {
     expect(() => load(VANILLA, countStar({ entity: 'orders' })))
-      .toThrow(/'entity' is a '0.2.0.dev0\/google' extension/);
+      .toThrow(/'entity' is a '0\.3\.0\.dev0\/google' extension/);
     // A metric reads fields, never columns.
     expect(() => load(VANILLA, countStar({ entity: 'orders' })))
       .toThrow(/takes its dataset from the fields it reads/);
@@ -1992,28 +1985,31 @@ describe('metric entity anchor', () => {
       .toThrow(/'entity' names 'nope', which is not an entity in this model/);
   });
   test('infers metric entity from the leading qualifier of a struct path', () => {
+    const bqYaml = (text: string) =>
+      `{ nonportable_dialects: [{ dialect: BIGQUERY, expression: ${JSON.stringify(text)} }] }`;
     for (const exprText of [
-           'COUNT(orders.shipping_address.city)',
-           'COUNT(`orders`.`shipping_address`.city)',
-           'COUNT(orders.`shipping_address`.city)',
-         ]) {
-      const yaml = `version: "0.2.0.dev0/google"
-semantic_model:
-  - name: sales
-    datasets:
-      - name: orders
-        source: bigquery.googleapis.com/projects/p/datasets/d/tables/orders
-        primary_key: [o_id]
-        fields:
-          - { name: shipping_address, expression: orders.shipping_address }
-      - name: shipping_address
-        source: bigquery.googleapis.com/projects/p/datasets/d/tables/shipping_address
-        primary_key: [addr_id]
-        fields:
-          - { name: city, expression: shipping_address.city }
-    metrics:
-      - name: city_count
-        expression: "${exprText}"
+      'COUNT(orders.shipping_address.city)',
+      'COUNT(`orders`.`shipping_address`.city)',
+      'COUNT(orders.`shipping_address`.city)',
+    ]) {
+      const yaml = `version: "${GOOGLE}"
+name: sales
+entities:
+  - name: orders
+    source: bigquery.googleapis.com/projects/p/datasets/d/tables/orders
+    primary_key: [o_id]
+    fields:
+      - { name: o_id, expression: ${bqYaml('o_id')} }
+      - { name: shipping_address, expression: ${bqYaml('shipping_address')} }
+  - name: shipping_address
+    source: bigquery.googleapis.com/projects/p/datasets/d/tables/shipping_address
+    primary_key: [addr_id]
+    fields:
+      - { name: addr_id, expression: ${bqYaml('addr_id')} }
+      - { name: city, expression: ${bqYaml('city')} }
+metrics:
+  - name: city_count
+    expression: ${bqYaml(exprText)}
 `;
       const { models, warnings } = loadModels(yaml);
       expect(models[0].metrics[0].entity).toBe('orders');
@@ -2021,42 +2017,45 @@ semantic_model:
     }
   });
   test('does not mistake a function namespace like NET.HOST for an entity qualifier, infers entity across dialect entries, and warns with fix hint when an expression cannot be parsed', () => {
-    const netYaml = `version: "0.2.0.dev0/google"
-semantic_model:
-  - name: sales
-    datasets:
-      - name: orders
-        source: bigquery.googleapis.com/projects/p/datasets/d/tables/orders
-        primary_key: [o_id]
-        fields:
-          - { name: url, expression: orders.url }
-          - { name: order_date, expression: orders.order_date }
-          - { name: flags, expression: orders.flags }
-      - name: NET
-        source: bigquery.googleapis.com/projects/p/datasets/d/tables/net
-        primary_key: [n_id]
-        fields:
-          - { name: HOST, expression: NET.HOST }
-    metrics:
-      - name: host_count
-        expression: "COUNT(DISTINCT NET.HOST(orders.url))"
-      - name: multi_dialect_count
-        expression:
-          dialects:
-            - { dialect: BIGQUERY, expression: "COUNT(*)" }
-            - { dialect: SNOWFLAKE, expression: "COUNT(orders.url)" }
-      - name: recent_count
-        expression: 'COUNTIF(orders.order_date >= DATE "2024-01-01")'
-      - name: flagged_sum
-        expression: "SUM(orders.flags & 0x1)"
-      - name: anchored_broken
-        entity: orders
-        expression: "SUM(orders.url"
-      - name: inferred_from_other_dialect
-        expression:
-          dialects:
-            - { dialect: BIGQUERY, expression: "COUNT(orders.url)" }
-            - { dialect: SNOWFLAKE, expression: "SUM(orders.url" }
+    const bqYaml = (text: string) =>
+      `{ nonportable_dialects: [{ dialect: BIGQUERY, expression: ${JSON.stringify(text)} }] }`;
+    const netYaml = `version: "${GOOGLE}"
+name: sales
+entities:
+  - name: orders
+    source: bigquery.googleapis.com/projects/p/datasets/d/tables/orders
+    primary_key: [o_id]
+    fields:
+      - { name: o_id, expression: ${bqYaml('o_id')} }
+      - { name: url, expression: ${bqYaml('url')} }
+      - { name: order_date, expression: ${bqYaml('order_date')} }
+      - { name: flags, expression: ${bqYaml('flags')} }
+  - name: NET
+    source: bigquery.googleapis.com/projects/p/datasets/d/tables/net
+    primary_key: [n_id]
+    fields:
+      - { name: n_id, expression: ${bqYaml('n_id')} }
+      - { name: HOST, expression: ${bqYaml('HOST')} }
+metrics:
+  - name: host_count
+    expression: ${bqYaml('COUNT(DISTINCT NET.HOST(orders.url))')}
+  - name: multi_dialect_count
+    expression:
+      nonportable_dialects:
+        - { dialect: BIGQUERY, expression: "COUNT(*)" }
+        - { dialect: SNOWFLAKE, expression: "COUNT(orders.url)" }
+  - name: recent_count
+    expression: ${bqYaml('COUNTIF(orders.order_date >= DATE "2024-01-01")')}
+  - name: flagged_sum
+    expression: ${bqYaml('SUM(orders.flags & 0x1)')}
+  - name: anchored_broken
+    entity: orders
+    expression: ${bqYaml('SUM(orders.url')}
+  - name: inferred_from_other_dialect
+    expression:
+      nonportable_dialects:
+        - { dialect: BIGQUERY, expression: "COUNT(orders.url)" }
+        - { dialect: SNOWFLAKE, expression: "SUM(orders.url" }
 `;
     const netLoaded = loadModels(netYaml);
     expect(netLoaded.models[0].metrics.map(m => m.entity)).toEqual([
@@ -2066,40 +2065,37 @@ semantic_model:
 
     const unparseable = load(GOOGLE, fullModel('metric', { expression: expr('SUM(orders.id') }));
     expect(unparseable.warnings).toContain(
-        "metric 'order_count': expression could not be parsed; entity inference was " +
-        "skipped (set 'entity' on the metric, or backtick-quote a reserved " +
-        "qualifier, such as `Date`.amount)");
+      "metric 'order_count': expression could not be parsed; entity inference was " +
+      "skipped (set 'entity' on the metric, or backtick-quote a reserved " +
+      "qualifier, such as `Date`.amount)",
+    );
     expect(unparseable.warnings.some(w => w.includes('references no known entity'))).toBe(false);
 
     const vanillaUnparseable = load(VANILLA, fullModel('metric', { expression: expr('SUM(orders.id') }));
     expect(vanillaUnparseable.warnings).toContain(
-        "metric 'order_count': expression could not be parsed; dataset inference was " +
-        "skipped (set 'entity' in a GOOGLE custom_extensions block on the metric, " +
-        "or use version '0.2.0.dev0/google' and set 'entity' on the metric, or " +
-        "backtick-quote a reserved qualifier, such as `Date`.amount)");
+      "metric 'order_count': expression could not be parsed; dataset inference was " +
+      "skipped (set 'entity' in a GOOGLE nonportable_extensions block on the metric, " +
+      `or use version '${GOOGLE}' and set 'entity' on the metric, or ` +
+      "backtick-quote a reserved qualifier, such as `Date`.amount)",
+    );
 
-    // Ossie's grammar reserves ORDER and quotes a name in double quotes.
-    const ossieUnparseable = load(GOOGLE, fullModel('metric', { expression: expr('SUM(Order.amount)', 'OSSIE_SQL_2026') }));
-    expect(ossieUnparseable.warnings).toContain(
-        "metric 'order_count': expression could not be parsed; entity inference was " +
-        "skipped (set 'entity' on the metric, or double-quote a reserved " +
-        'qualifier, such as "Order".amount)');
+    // Unparseable 0.3.0 OSSIE_SQL_2026 fails load validation directly.
+    expect(() => load(GOOGLE, fullModel('metric', { expression: { sql: 'SUM(Order.amount)' } })))
+        .toThrow("'sql' is not OSSIE_SQL_2026");
   });
 });
 
 describe('vanilla: GOOGLE blocks are read into the model', () => {
-  const google = (data: object|string) => ({
-    vendor_name: 'GOOGLE', data: typeof data === 'string' ? data : JSON.stringify(data),
-  });
-  const ACME = { vendor_name: 'ACME', data: '{"a":1}' };
+  const google = (data: unknown) => ({ vendor_name: 'GOOGLE', data });
+  const ACME = { vendor_name: 'ACME', data: { a: 1 } };
   const G = 'bigquery.googleapis.com/projects/acme/datasets/sales/propertyGraphs/retail';
-  const PROD = { name: 'prod', entities: [{ name: 'orders', source: 'bigquery.googleapis.com/projects/p/datasets/prod/tables/orders' }] };
+  const PROD = { name: 'prod', entities: [{ name: 'orders', source: bqTable('orders', 'prod') }] };
   const LABEL = {
     model: "model 'm'", dataset: "dataset 'orders'",
     relationship: "relationship 'orders_to_customers'", metric: "metric 'order_count'",
   } as const;
   const atLevel = (level: keyof typeof LABEL, ...blocks: object[]) =>
-    fullModel(level, { custom_extensions: blocks });
+    fullModel(level, { nonportable_extensions: blocks });
 
   // fullModel, with `orders` extending a `base_order` that declares a field,
   // and each key at its own level either in a GOOGLE block beside a
@@ -2107,8 +2103,12 @@ describe('vanilla: GOOGLE blocks are read into the model', () => {
   function retail(version: string): any {
     const m = fullModel();
     const vanilla = version === VANILLA;
-    m.datasets.push({ name: 'base_order', source: 'bigquery.googleapis.com/projects/p/datasets/d/tables/base_order', primary_key: ['id'],
-      fields: [{ name: 'placed_at', expression: expr('placed_at') }] });
+    m.datasets.push({
+      name: 'base_order',
+      source: bqTable('base_order'),
+      primary_key: ['id'],
+      fields: [fieldEntry('id'), fieldEntry('placed_at')],
+    });
     const keys: [any, object][] = [
       [m, { deployments: [{ name: 'bq_prod', target: G }] }],
       [m.datasets[0], { extends: ['base_order'] }],
@@ -2116,10 +2116,10 @@ describe('vanilla: GOOGLE blocks are read into the model', () => {
       [m.metrics[0], { entity: 'orders' }],
     ];
     for (const [o, key] of keys) {
-      if (vanilla) o.custom_extensions = [google(key), ACME];
+      if (vanilla) o.nonportable_extensions = [google(key), ACME];
       else Object.assign(o, key);
     }
-    if (vanilla) m.custom_extensions[0] = google({ profiles: [PROD], deployments: [{ name: 'bq_prod', target: G }] });
+    if (vanilla) m.nonportable_extensions[0] = google({ profiles: [PROD], deployments: [{ name: 'bq_prod', target: G }] });
     return m;
   }
 
@@ -2133,28 +2133,29 @@ describe('vanilla: GOOGLE blocks are read into the model', () => {
     expect(m.metrics[0].authoredEntity).toBe('orders');
     expect(m.metrics[0].entity).toBe('orders');
     for (const o of [m, m.entities[0], m.relationships[0], m.metrics[0]]) {
-      expect(o.customExtensions).toEqual([{ vendorName: 'ACME', data: '{"a":1}' }]);
+      expect(o.customExtensions).toEqual([{ vendorName: 'ACME', data: { a: 1 } }]);
     }
   });
 
   test('the keys load as the Google flavor loads them, and extends is read before inheritance resolves', () => {
     const vanilla = load(VANILLA, retail(VANILLA)).models[0];
-    const google = load(GOOGLE, retail(GOOGLE)).models[0];
+    const googleModel = load(GOOGLE, retail(GOOGLE)).models[0];
     const withoutBlocks = (o: any) => { const { customExtensions, ...rest } = o; return rest; };
     for (const key of ['entities', 'relationships', 'metrics'] as const) {
-      expect(vanilla[key].map(withoutBlocks)).toEqual(google[key].map(withoutBlocks));
+      expect(vanilla[key].map(withoutBlocks)).toEqual(googleModel[key].map(withoutBlocks));
     }
-    expect(vanilla.deployments).toEqual(google.deployments);
+    expect(vanilla.deployments).toEqual(googleModel.deployments);
     const fields = (m: any) => resolveInheritance(m).model.entities[0].fields.map((f: any) => f.name);
     expect(fields(vanilla)).toEqual(['id', 'customer_id', 'placed_at']);
-    expect(fields(vanilla)).toEqual(fields(google));
+    expect(fields(vanilla)).toEqual(fields(googleModel));
   });
 
-  test('data that is not a JSON object fails, naming the object', () => {
+  test('data that is not a mapping fails, naming the object', () => {
     for (const level of ['model', 'dataset', 'relationship', 'metric'] as const) {
-      for (const data of ['{not json', '[]', '"x"', 'null']) {
+      for (const data of ['{not json', [], 'x', null]) {
         expect(() => load(VANILLA, atLevel(level, google(data)))).toThrow(
-          `${LABEL[level]}: the 'data' of a GOOGLE custom_extensions block must be a JSON object.`);
+          new RegExp(`${LABEL[level]}: 'data' of entry 1 of 'nonportable_extensions' .*; it takes a mapping`),
+        );
       }
     }
   });
@@ -2169,43 +2170,47 @@ describe('vanilla: GOOGLE blocks are read into the model', () => {
     ] as const;
     for (const [level, key, takes] of cases) {
       expect(() => load(VANILLA, atLevel(level, google({ [key]: 'x' })))).toThrow(
-        `${LABEL[level]}: '${key}' is not a key a GOOGLE custom_extensions block takes on a ` +
-        `${level}; it takes ${takes}.`);
+        `${LABEL[level]}: '${key}' is not a key a GOOGLE nonportable_extensions block takes on a ` +
+        `${level}; it takes ${takes}.`,
+      );
     }
   });
 
   test('abstract fails, naming the dataset and the Google flavor', () => {
     expect(() => load(VANILLA, atLevel('dataset', google({ abstract: true })))).toThrow(
-      "dataset 'orders': a GOOGLE custom_extensions block cannot declare 'abstract' in a " +
-      "'0.2.0.dev0' document. An abstract dataset has no table, and every '0.2.0.dev0' " +
-      "dataset needs a 'source'. A model that needs an abstract entity uses '0.2.0.dev0/google'.");
+      `dataset 'orders': a GOOGLE nonportable_extensions block cannot declare 'abstract' in a ` +
+      `'${VANILLA}' document. An abstract dataset has no table, and every '${VANILLA}' ` +
+      `dataset needs a 'source'. A model that needs an abstract entity uses '${GOOGLE}'.`,
+    );
   });
 
   // An abstract dataset has no table, so it names no source and binds no
   // field. Its block is read before the bindings are checked.
   test('abstract on a dataset with no source and an unbound field fails the same way', () => {
     const m = fullModel();
-    m.datasets[0].custom_extensions = [google({ extends: ['Party'] })];
+    m.datasets[0].nonportable_extensions = [google({ extends: ['Party'] })];
     m.datasets.push({
       name: 'Party',
-      custom_extensions: [google({ abstract: true })],
+      nonportable_extensions: [google({ abstract: true })],
       fields: [{ name: 'id', datatype: 'String' }],
     });
     expect(() => load(VANILLA, m)).toThrow(
-      "dataset 'Party': a GOOGLE custom_extensions block cannot declare 'abstract' in a " +
-      "'0.2.0.dev0' document. An abstract dataset has no table, and every '0.2.0.dev0' " +
-      "dataset needs a 'source'. A model that needs an abstract entity uses '0.2.0.dev0/google'.");
+      `dataset 'Party': a GOOGLE nonportable_extensions block cannot declare 'abstract' in a ` +
+      `'${VANILLA}' document. An abstract dataset has no table, and every '${VANILLA}' ` +
+      `dataset needs a 'source'. A model that needs an abstract entity uses '${GOOGLE}'.`,
+    );
   });
 
   test("a model's deploymentTargets fails, naming deployments as its replacement", () => {
     expect(() => load(VANILLA, atLevel('model', google({ deploymentTargets: [G] })))).toThrow(
       "Semantic model load error: model 'm': 'deploymentTargets' is no longer supported; use " +
-      "'deployments' inside the GOOGLE custom_extensions block instead, for example " +
-      '{"deployments": [{"name": "default", "target": "<target>"}]}.');
+      "'deployments' inside the GOOGLE nonportable_extensions block instead, for example " +
+      'deployments: [{name: default, target: <target>}].',
+    );
   });
 
   test('a value the Google flavor rejects for the same key fails', () => {
-    const block = 'the GOOGLE custom_extensions block';
+    const block = 'the GOOGLE nonportable_extensions block';
     const cases = [
       ['model', { deployments: [{ name: 'a' }] }, "deployment 'a': 'target' is missing; it takes a string"],
       ['model', { deployments: [{ name: 'a', target: G, extra: 1 }] },
@@ -2241,9 +2246,9 @@ describe('vanilla: GOOGLE blocks are read into the model', () => {
         `model 'm': ${fileError(JSON.stringify(profile))}`);
     }
     expect(() => load(VANILLA, atLevel('model', google({ profiles: PROD })))).toThrow(
-      "model 'm': 'profiles' in a GOOGLE custom_extensions block must be a list.");
+      "model 'm': 'profiles' in a GOOGLE nonportable_extensions block must be a list.");
     expect(() => load(VANILLA, atLevel('model', google({ profiles: [{ entities: [] }] })))).toThrow(
-      "model 'm': each profile in a GOOGLE custom_extensions block must be a mapping with a 'name'.");
+      "model 'm': each profile in a GOOGLE nonportable_extensions block must be a mapping with a 'name'.");
     expect(() => load(VANILLA, atLevel('model', google({ profiles: [PROD, PROD] })))).toThrow(
       "model 'm': duplicate profile name 'prod'");
   });
@@ -2252,7 +2257,7 @@ describe('vanilla: GOOGLE blocks are read into the model', () => {
     const loadProfile = (name: string) => load(VANILLA, atLevel('model', google({ profiles: [{ name }] })));
     for (const name of ['', '1prod', 'a b', 'a/../b', 'x'.repeat(501)]) {
       expect(() => loadProfile(name)).toThrow(
-        `model 'm': profile name '${name}' in a GOOGLE custom_extensions block is not valid; a ` +
+        `model 'm': profile name '${name}' in a GOOGLE nonportable_extensions block is not valid; a ` +
         'profile name is a letter followed by up to 499 letters, digits, underscores and hyphens.');
     }
     for (const name of ['prod-eu_2', 'x'.repeat(500)]) {
@@ -2260,42 +2265,34 @@ describe('vanilla: GOOGLE blocks are read into the model', () => {
     }
     for (const name of ['default', 'Default']) {
       expect(() => loadProfile(name)).toThrow(
-        `model 'm': a profile in a GOOGLE custom_extensions block may not be named '${name}'; ` +
+        `model 'm': a profile in a GOOGLE nonportable_extensions block may not be named '${name}'; ` +
         "'default' names the model's inline bindings.");
     }
     expect(() => load(VANILLA, atLevel('model', google({ profiles: [{ name: 'Prod' }, { name: 'prod' }] }))))
-      .toThrow("model 'm': profiles 'Prod' and 'prod' in a GOOGLE custom_extensions block name the " +
+      .toThrow("model 'm': profiles 'Prod' and 'prod' in a GOOGLE nonportable_extensions block name the " +
         'same profile; profile names are unique ignoring case.');
   });
 
   test("a profile that sets 'version' or 'semantic_model' is told so without mention of a file", () => {
     for (const key of ['version', 'semantic_model']) {
       expect(() => load(VANILLA, atLevel('model', google({ profiles: [{ name: 'prod', [key]: VANILLA }] }))))
-        .toThrow(`model 'm': profile 'prod' in a GOOGLE custom_extensions block sets '${key}', which a ` +
+        .toThrow(`model 'm': profile 'prod' in a GOOGLE nonportable_extensions block sets '${key}', which a ` +
           'profile may not set.');
     }
   });
 
   test('a key two GOOGLE blocks on one object both set fails, naming the key', () => {
     expect(() => load(VANILLA, atLevel('metric', google({ entity: 'orders' }), google({ entity: 'orders' }))))
-      .toThrow("metric 'order_count': two GOOGLE custom_extensions blocks both set 'entity'; set it " +
+      .toThrow("metric 'order_count': two GOOGLE nonportable_extensions blocks both set 'entity'; set it " +
         'in one block.');
     expect(() => load(VANILLA, atLevel('dataset', google({ extends: ['customers'] }), google({ extends: ['customers'] }))))
-      .toThrow("dataset 'orders': two GOOGLE custom_extensions blocks both set 'extends'; set it in " +
+      .toThrow("dataset 'orders': two GOOGLE nonportable_extensions blocks both set 'extends'; set it in " +
         'one block, listing every parent there.');
-  });
-
-  test('a key one GOOGLE block sets twice fails, as a repeated YAML key does', () => {
-    expect(() => load(VANILLA, atLevel('metric', google('{"entity": "nope", "entity": "orders"}'))))
-      .toThrow("metric 'order_count': the 'data' of a GOOGLE custom_extensions block sets a key " +
-        'twice; set each key once.');
-    expect(() => load(VANILLA, atLevel('model', google('{"profiles": [{"name": "prod", "name": "dev"}]}'))))
-      .toThrow("model 'm': the 'data' of a GOOGLE custom_extensions block sets a key twice");
   });
 
   test("a metric's block entity fills authoredEntity and entity, so COUNT(*) gives no warning", () => {
     const { models, warnings } = load(VANILLA, fullModel('metric', {
-      expression: expr('COUNT(*)'), custom_extensions: [google({ entity: 'orders' })],
+      expression: expr('COUNT(*)'), nonportable_extensions: [google({ entity: 'orders' })],
     }));
     expect(models[0].metrics[0].authoredEntity).toBe('orders');
     expect(models[0].metrics[0].entity).toBe('orders');
@@ -2304,16 +2301,16 @@ describe('vanilla: GOOGLE blocks are read into the model', () => {
 
   test("the native anchor error offers the GOOGLE block", () => {
     expect(() => load(VANILLA, fullModel('metric', { entity: 'orders' }))).toThrow(
-      "To anchor it explicitly, set 'entity' in a GOOGLE custom_extensions block on the " +
-      "metric, or set the document version to '0.2.0.dev0/google'.");
+      `To anchor it explicitly, set 'entity' in a GOOGLE nonportable_extensions block on the ` +
+      `metric, or set the document version to '${GOOGLE}'.`);
   });
 
   test('a native extends or abstract key on a vanilla dataset fails, naming the dataset and the fix', () => {
     for (const ext of [['Party'], 'Party']) {
       expect(() => load(VANILLA, fullModel('dataset', { extends: ext }))).toThrow(
-        "dataset 'orders': 'extends' is a '0.2.0.dev0/google' extension. " +
-        "Set 'extends' in a GOOGLE custom_extensions block on the dataset, " +
-        "or set the document version to '0.2.0.dev0/google'.");
+        `dataset 'orders': 'extends' is a '${GOOGLE}' extension. ` +
+        `Set 'extends' in a GOOGLE nonportable_extensions block on the dataset, ` +
+        `or set the document version to '${GOOGLE}'.`);
     }
 
     const m = fullModel();
@@ -2323,10 +2320,10 @@ describe('vanilla: GOOGLE blocks are read into the model', () => {
       fields: [{ name: 'id', datatype: 'String' }],
     });
     expect(() => load(VANILLA, m)).toThrow(
-      "dataset 'Party': 'abstract' is a '0.2.0.dev0/google' extension. " +
-      "An abstract dataset has no table, and every '0.2.0.dev0' dataset " +
-      "needs a 'source'. A model that needs an abstract entity uses " +
-      "'0.2.0.dev0/google'.");
+      `dataset 'Party': 'abstract' is a '${GOOGLE}' extension. ` +
+      `An abstract dataset has no table, and every '${VANILLA}' dataset ` +
+      `needs a 'source'. A model that needs an abstract entity uses ` +
+      `'${GOOGLE}'.`);
 
     // Beside a source, any value gets this error and not the Google flavor's.
     // An extends on the same dataset does not hide it.
@@ -2338,7 +2335,7 @@ describe('vanilla: GOOGLE blocks are read into the model', () => {
         thrown = err.message;
       }
       expect(thrown).toContain(
-        "dataset 'orders': 'abstract' is a '0.2.0.dev0/google' extension.");
+        `dataset 'orders': 'abstract' is a '${GOOGLE}' extension.`);
       expect(thrown).not.toContain("remove 'source'");
     }
 
@@ -2355,9 +2352,9 @@ describe('vanilla: GOOGLE blocks are read into the model', () => {
     }
   });
 
-  test('a block profile, a block extends and a block anchor get the checks for an expression with no SQL', () => {
+  test('a block profile and a block anchor get the checks for an expression with no SQL', () => {
     // A block profile's binding is rejected as a profile file's is.
-    for (const expression of ['  ', '-- todo', 'orders.']) {
+    for (const expression of [{ sql: '  ' }, { sql: '-- todo' }, expr('')]) {
       const profile = { name: 'prod', entities: [{ name: 'orders', fields: [{ name: 'customer_id', expression }] }] };
       let fileError = '';
       try {
@@ -2369,82 +2366,82 @@ describe('vanilla: GOOGLE blocks are read into the model', () => {
       expect(() => load(VANILLA, atLevel('model', google({ profiles: [profile] })))).toThrow(
         `model 'm': ${fileError}`);
     }
-    // An inherited field is checked on the entity that extends its parent in a
-    // block, as it is with a native extends.
-    for (const [version, word] of [[VANILLA, 'dataset'], [GOOGLE, 'entity']] as const) {
-      const m = retail(version);
-      m.datasets[2].fields[0].expression = expr('base_order.orders.');
-      expect(() => load(version, m)).toThrow(
-        `model 'm': ${word} 'orders' inherits field 'placed_at': read on 'orders', the BIGQUERY entry of ` +
-        "'expression' is only the qualifier 'orders.'; write the field's SQL");
-    }
     // A metric anchored in its block still needs SQL.
     expect(() => load(VANILLA, fullModel('metric', {
-      expression: expr(' '), custom_extensions: [google({ entity: 'orders' })],
-    }))).toThrow("metric 'order_count': the BIGQUERY entry of 'expression' is blank; write the metric's SQL");
+      expression: expr(' '), nonportable_extensions: [google({ entity: 'orders' })],
+    }))).toThrow("metric 'order_count': the BIGQUERY entry of 'nonportable_dialects' is blank; write the metric's SQL");
   });
 
   test('profiles from the block get the checks profile files get', () => {
     const join = { name: 'orders_to_customers', from_columns: ['customer_id'], to_columns: ['id'] };
-    const prod = { name: 'prod', relationships: [join], entities: [
-      { name: 'orders', source: 'bigquery.googleapis.com/projects/p/datasets/prod/tables/orders', primary_key: ['id'],
-        fields: [{ name: 'id', expression: 'id' }, { name: 'customer_id', expression: 'customer_id' }] },
-      { name: 'customers', source: 'bigquery.googleapis.com/projects/p/datasets/prod/tables/customers', primary_key: ['id'] }] };
+    const prod = {
+      name: 'prod',
+      relationships: [join],
+      entities: [
+        { name: 'orders', source: bqTable('orders', 'prod'), primary_key: ['id'],
+          fields: [fieldEntry('id'), fieldEntry('customer_id')] },
+        { name: 'customers', source: bqTable('customers', 'prod'), primary_key: ['id'],
+          fields: [fieldEntry('id')] },
+      ],
+    };
     const dev = { name: 'dev', relationships: [{ ...join, to_columns: undefined }] };
     const vanilla = load(VANILLA, atLevel('model', google({ profiles: [prod, dev] }))).models[0];
-    const google_ = load(GOOGLE, fullModel()).models[0];
+    const googleModel = load(GOOGLE, fullModel()).models[0];
     const files = [prod, dev].map(p => loadProfileFile(JSON.stringify(p), p.name));
     expect(vanilla.profiles).toEqual(files);
     const checks = (m: any, specs: any[]) =>
       [...specs.map(p => validateProfileCompleteness(m, p)), validateProfileConsistency(m, specs)];
-    // The two flavors give the same messages, each in its own word for an
-    // entity.
+    // The two flavors give the same messages, each in its own word for an entity.
     const inVanillaWords = (checked: unknown) =>
       JSON.parse(JSON.stringify(checked).replaceAll("entity '", "dataset '"));
-    expect(checks(vanilla, vanilla.profiles!)).toEqual(inVanillaWords(checks(google_, files)));
+    expect(checks(vanilla, vanilla.profiles!)).toEqual(inVanillaWords(checks(googleModel, files)));
     expect(validateProfileCompleteness(vanilla, vanilla.profiles![0])).toEqual([]);
     expect(validateProfileCompleteness(vanilla, vanilla.profiles![1])).not.toEqual([]);
   });
 
   test('googleBlockProfiles reads the profiles without loading the rest of the model', () => {
-    const doc = (version: string, model: object) => JSON.stringify({ version, semantic_model: [model] });
+    const doc = (version: string, model: object) => JSON.stringify({ version, ...model });
     const unloadable = doc(VANILLA, {
-      name: 'm', custom_extensions: [{ ...google({ profiles: [PROD] }), vendor_name: 'google' }], datasets: [] });
-    expect(() => loadModels(unloadable)).toThrow();
+      name: 'm', nonportable_extensions: [{ ...google({ profiles: [PROD] }), vendor_name: 'google' }], datasets: [] });
+    expect(() => loadModels(unloadable))
+      .toThrow("model 'm': 'datasets' is an empty list; it takes at least one entry");
     expect(googleBlockProfiles(unloadable)).toEqual([loadProfileFile(JSON.stringify(PROD), 'prod')]);
     expect(googleBlockProfiles(doc(GOOGLE, fullModel()))).toEqual([]);
     // Text whose version cannot be read may be a vanilla model.
     expect(() => googleBlockProfiles('{not yaml')).toThrow(
       'Semantic model load error: could not parse input: ');
-    expect(() => googleBlockProfiles(doc(VANILLA, { name: 'm', custom_extensions: [google('[]')] })))
-      .toThrow("model 'm': the 'data' of a GOOGLE custom_extensions block must be a JSON object.");
+    // A 0.3.0 block whose data is not a mapping is skipped so the load reports it.
+    expect(googleBlockProfiles(doc(VANILLA, { name: 'm', nonportable_extensions: [google([])] }))).toEqual([]);
+    expect(() => googleBlockProfiles(doc(VANILLA, { name: 'm', nonportable_extensions: [google({ profiles: PROD })] })))
+      .toThrow("model 'm': 'profiles' in a GOOGLE nonportable_extensions block must be a list.");
   });
 
   test('googleBlockProfiles skips a block the load rejects for its shape', () => {
-    const beside = (block: object) => JSON.stringify({ version: VANILLA, semantic_model: [
-      fullModel('model', { custom_extensions: [google({ profiles: [PROD] }), block] })] });
+    const beside = (block: object) => JSON.stringify({
+      version: VANILLA,
+      ...fullModel('model', { nonportable_extensions: [google({ profiles: [PROD] }), block] }),
+    });
     for (const block of [
       { vendor_name: 'GOOGLE', data: 123 },
       { ...google({}), note: 'x' },
-      { vendor_name: 'GOOGLE', data: { entity: 'orders' } },
+      { vendor_name: 'GOOGLE', data: '{"entity": "orders"}' },
       { vendor_name: 'ACME', data: 123 },
     ]) {
-      expect(() => loadModels(beside(block))).toThrow('custom_extensions');
+      expect(() => loadModels(beside(block))).toThrow('nonportable_extensions');
       expect(googleBlockProfiles(beside(block)).map(p => p.name)).toEqual(['prod']);
     }
   });
 
   test('googleBlockProfiles reads the profiles in a GOOGLE block whose shape the load rejects', () => {
-    const doc = (exts: unknown) => JSON.stringify({ version: VANILLA, semantic_model: [
-      fullModel('model', { custom_extensions: exts })] });
+    const doc = (exts: unknown) => JSON.stringify({
+      version: VANILLA,
+      ...fullModel('model', { nonportable_extensions: exts }),
+    });
     for (const exts of [
-      [{ vendor_name: 'GOOGLE', data: { profiles: [PROD] } }],
       [{ ...google({ profiles: [PROD] }), note: 'x' }],
       google({ profiles: [PROD] }),
-      [{ vendor_name: 'GOOGLE', profiles: [PROD] }],
-      [{ vendor_name: 'GOOGLE', data: null, profiles: [PROD] }],
     ]) {
-      expect(() => loadModels(doc(exts))).toThrow('custom_extensions');
+      expect(() => loadModels(doc(exts))).toThrow('nonportable_extensions');
       expect(googleBlockProfiles(doc(exts)).map(p => p.name)).toEqual(['prod']);
     }
   });
@@ -2452,70 +2449,44 @@ describe('vanilla: GOOGLE blocks are read into the model', () => {
   // As a profile file is found beside a model file the load rejects, a key
   // other than `profiles` that the load rejects does not hide the profiles.
   test('googleBlockProfiles reads only the profiles of a GOOGLE block whose shape the load accepts', () => {
-    const doc = (exts: object[]) => JSON.stringify({ version: VANILLA, semantic_model: [
-      fullModel('model', { custom_extensions: exts })] });
+    const doc = (exts: object[]) => JSON.stringify({
+      version: VANILLA,
+      ...fullModel('model', { nonportable_extensions: exts }),
+    });
     for (const exts of [
       [google({ profiles: [PROD], deployments: [{ name: 'main' }] })],
       [google({ profiles: [PROD] }), google({ deployments: [{ name: 'main' }] })],
       [google({ profiles: [PROD], bogus: 1 })],
       [google({ profiles: [PROD], deploymentTargets: [G], deployments: [] })],
-      [google({ profiles: [PROD] }), google('{"deployments": [{"name": "a", "name": "b"}]}')],
-      [google(`{"x": 1, "profiles": ${JSON.stringify([PROD])}, "x": 2}`)],
     ]) {
       expect(() => loadModels(doc(exts))).toThrow("model 'm'");
       expect(googleBlockProfiles(doc(exts)).map(p => p.name)).toEqual(['prod']);
     }
   });
 
-  test('googleBlockProfiles rejects data that sets profiles twice or a key twice inside them, whatever the shape of its block', () => {
-    const doc = (block: object) => JSON.stringify({ version: VANILLA, semantic_model: [
-      fullModel('model', { custom_extensions: [block] })] });
-    for (const data of [
-      `{"profiles": ${JSON.stringify([PROD])}, "profiles": []}`,
-      `{"profiles": [{"name": "prod", "name": "dev"}]}`,
-    ]) {
-      for (const block of [google(data), { ...google(data), note: 'x' }]) {
-        expect(() => googleBlockProfiles(doc(block))).toThrow(
-          "model 'm': the 'data' of a GOOGLE custom_extensions block sets a key twice");
-      }
-    }
-  });
-
   test('googleBlockProfiles reads past a YAML error elsewhere in the text', () => {
     const text = (extra: string) => `version: "${VANILLA}"
-semantic_model:
-  - name: m
-${extra}    custom_extensions:
-      - vendor_name: GOOGLE
-        data: '${JSON.stringify({ profiles: [PROD] })}'
-`;
-    const text03 = (extra: string) => `version: "0.3.0.dev0"
 name: m
-${extra.replace(/^    /gm, '')}nonportable_extensions:
+${extra}nonportable_extensions:
   - vendor_name: GOOGLE
     data: ${JSON.stringify({ profiles: [PROD] })}
 `;
     for (const [extra, problem] of [
-      ['    description: a\n    description: b\n', 'Map keys must be unique'],
-      ['    description: *nope\n', 'Unresolved alias'],
+      ['description: a\ndescription: b\n', 'Map keys must be unique'],
+      ['description: *nope\n', 'Unresolved alias'],
     ]) {
       expect(() => loadModels(text(extra))).toThrow(problem);
       expect(googleBlockProfiles(text(extra)).map(p => p.name)).toEqual(['prod']);
-      // With the 0.3 flag on, a 0.3.0.dev0 model at the root keeps its profiles there.
-      expect(withOssie03('1', () => googleBlockProfiles(text03(extra)).map(p => p.name)))
-        .toEqual(['prod']);
     }
   });
 
-  // With the 0.3 flag on, the load reads the GOOGLE blocks of a 0.3.0.dev0
-  // root model, so push and kcmd profiles check the profiles in them.
-  test('googleBlockProfiles reads the profiles the load reads with the 0.3 flag on', () => withOssie03('1', () => {
+  test('googleBlockProfiles reads the profiles the load reads for a 0.3.0.dev0 root model', () => {
     const text = JSON.stringify({
-      version: '0.3.0.dev0',
+      version: VANILLA,
       name: 'm',
       datasets: [{
         name: 'orders',
-        source: 'bigquery.googleapis.com/projects/p/datasets/d/tables/orders',
+        source: bqTable('orders'),
         primary_key: ['id'],
         fields: [{ name: 'id', expression: { sql: 'id' } }],
       }],
@@ -2524,13 +2495,13 @@ ${extra.replace(/^    /gm, '')}nonportable_extensions:
     const { profiles } = loadModels(text).models[0];
     expect(profiles).toHaveLength(1);
     expect(googleBlockProfiles(text)).toEqual(profiles!);
-  }));
+  });
 
   // With the 0.3 flag on, the load refuses a 0.2.0.dev0 document, so its
   // blocks are not read, and text whose reading past a YAML error would be
   // ambiguous does not throw.
   test('googleBlockProfiles reads no GOOGLE block of a 0.2.0.dev0 file with the 0.3 flag on, also in text with a YAML error', () => {
-    const text = `version: "${VANILLA}"
+    const text = `version: "${VANILLA_02}"
 semantic_model:
   - name: m
     custom_extensions:
@@ -2538,29 +2509,15 @@ semantic_model:
         data: '${JSON.stringify({ profiles: [PROD] })}'
 `;
     for (const t of [text, `${text}semantic_model: []\n`]) {
-      expect(withOssie03('1', () => googleBlockProfiles(t))).toEqual([]);
+      expect(googleBlockProfiles(t)).toEqual([]);
     }
   });
 
-  // Which of the two values holds the profiles is not known.
-  test('googleBlockProfiles reports the YAML error for a document that sets semantic_model twice', () => {
-    const model = (exts: object[]) => JSON.stringify([{ name: 'm', custom_extensions: exts }]);
-    const text = (first: object[], second: object[]) =>
-      `version: "${VANILLA}"\nsemantic_model: ${model(first)}\nsemantic_model: ${model(second)}\n`;
-    const block = google({ profiles: [PROD] });
-    for (const [first, second] of [[[block], []], [[], [block]]]) {
-      expect(() => loadModels(text(first, second))).toThrow('Map keys must be unique');
-      expect(() => googleBlockProfiles(text(first, second))).toThrow(
-        'Semantic model load error: could not parse input: Map keys must be unique');
-    }
-  });
-
-  test('googleBlockProfiles reports the YAML error for a model that sets custom_extensions twice', () => {
+  test('googleBlockProfiles reports the YAML error for a model that sets nonportable_extensions twice', () => {
     const text = (first: object, second: object) => `version: "${VANILLA}"
-semantic_model:
-  - name: m
-    custom_extensions: ${JSON.stringify([first])}
-    custom_extensions: ${JSON.stringify([second])}
+name: m
+nonportable_extensions: ${JSON.stringify([first])}
+nonportable_extensions: ${JSON.stringify([second])}
 `;
     const block = google({ profiles: [PROD] });
     for (const [first, second] of [[block, ACME], [ACME, block]]) {
@@ -2572,13 +2529,12 @@ semantic_model:
 
   test('googleBlockProfiles reads only the profiles of each block in text with a YAML error', () => {
     const text = `version: "${VANILLA}"
-semantic_model:
-  - name: m
-    description: a
-    description: b
-    custom_extensions:
-      - vendor_name: GOOGLE
-        data: '${JSON.stringify({ profiles: [PROD], bogus: 1 })}'
+name: m
+description: a
+description: b
+nonportable_extensions:
+  - vendor_name: GOOGLE
+    data: ${JSON.stringify({ profiles: [PROD], bogus: 1 })}
 `;
     expect(() => loadModels(text)).toThrow('Map keys must be unique');
     expect(googleBlockProfiles(text).map(p => p.name)).toEqual(['prod']);
@@ -2586,12 +2542,11 @@ semantic_model:
 
   test('googleBlockProfiles reports the YAML error when it cuts the GOOGLE block short', () => {
     const text = `version: "${VANILLA}"
-semantic_model:
-  - name: m
-    custom_extensions:
-      - vendor_name: GOOGLE
-        data: '{"profiles": [
-    datasets: [
+name: m
+nonportable_extensions:
+  - vendor_name: GOOGLE
+    data: {"profiles": [
+datasets: [
 `;
     expect(() => loadModels(text)).toThrow('could not parse input');
     expect(() => googleBlockProfiles(text)).toThrow(
@@ -2599,26 +2554,19 @@ semantic_model:
   });
 
   describe('googleBlockProfiles in text that is not valid YAML', () => {
-    const data = (v: object) => `'${JSON.stringify(v)}'`;
-    const blockYaml = (d: string) => `      - vendor_name: GOOGLE\n        data: ${d}\n`;
+    const data = (v: object) => JSON.stringify(v);
+    const blockYaml = (d: string) => `  - vendor_name: GOOGLE\n    data: ${d}\n`;
     const PROD_BLOCK = blockYaml(data({ profiles: [PROD] }));
-    const section = (exts: string, extra = '') =>
-      `  - name: m\n${extra}    custom_extensions:\n${exts}`;
     const vanilla = (exts: string, extra = '') =>
-      `version: "${VANILLA}"\nsemantic_model:\n${section(exts, extra)}`;
+      `version: "${VANILLA}"\nname: m\n${extra}nonportable_extensions:\n${exts}`;
     const names = (text: string) => googleBlockProfiles(text).map(p => p.name);
     // A key set twice on the path to the blocks leaves the reading ambiguous.
     const ambiguous: [string, string, string][] = [
-      ['a repeated semantic_model section',
-        `version: "${VANILLA}"\nsemantic_model:\n${section(PROD_BLOCK)}semantic_model:\n${section(PROD_BLOCK)}`,
-        'Map keys must be unique'],
       ['a document written twice', vanilla(PROD_BLOCK).repeat(2), 'Map keys must be unique'],
-      ['a repeated custom_extensions section',
-        vanilla(`${PROD_BLOCK}    custom_extensions:\n${PROD_BLOCK}`), 'Map keys must be unique'],
-      ['a later semantic_model that is empty', `${vanilla(PROD_BLOCK)}semantic_model: []\n`,
-        'Map keys must be unique'],
+      ['a repeated nonportable_extensions section',
+        vanilla(`${PROD_BLOCK}nonportable_extensions:\n${PROD_BLOCK}`), 'Map keys must be unique'],
       ['a block that sets data twice, the profiles in the first',
-        vanilla(`${PROD_BLOCK}        data: '{}'\n`), 'Map keys must be unique'],
+        vanilla(`${PROD_BLOCK}    data: {}\n`), 'Map keys must be unique'],
     ];
     for (const [what, text, problem] of ambiguous) {
       test(`reports the YAML error past ${what}`, () => {
@@ -2631,11 +2579,10 @@ semantic_model:
     // A YAML error away from the blocks leaves them one reading.
     const cases: [string, string, string][] = [
       ['an alias whose anchor is not set, beside a key the block may not set',
-        vanilla(blockYaml(data({ profiles: [PROD], bogus: 1 })), '    description: *nope\n'),
+        vanilla(blockYaml(data({ profiles: [PROD], bogus: 1 })), 'description: *nope\n'),
         'Unresolved alias'],
-      ['a key set twice, beside data that sets another key twice',
-        vanilla(blockYaml(`'{"profiles": ${JSON.stringify([PROD])}, "x": 1, "x": 2}'`),
-          '    description: a\n    description: b\n'),
+      ['a key set twice, beside a key the block may not set',
+        vanilla(blockYaml(data({ profiles: [PROD], bogus: 1 })), 'description: a\ndescription: b\n'),
         'Map keys must be unique'],
     ];
     for (const [what, text, problem] of cases) {
@@ -2649,22 +2596,20 @@ semantic_model:
     // a merge key on the path to the blocks leaves the reading ambiguous.
     const aliasedKeys: [string, string][] = [
       ['a data key written as an alias', `version: "${VANILLA}"
-semantic_model:
-  - name: m
-    label: &k data
-    description: a
-    description: b
-    custom_extensions:
-      - vendor_name: GOOGLE
-        *k : ${data({ profiles: [PROD] })}
+name: m
+label: &k data
+description: a
+description: b
+nonportable_extensions:
+  - vendor_name: GOOGLE
+    *k : ${data({ profiles: [PROD] })}
 `],
-      ['a custom_extensions key written as an alias', `version: "${VANILLA}"
-semantic_model:
-  - name: m
-    label: &k custom_extensions
-    description: a
-    description: b
-    *k :
+      ['a nonportable_extensions key written as an alias', `version: "${VANILLA}"
+name: m
+label: &k nonportable_extensions
+description: a
+description: b
+*k :
 ${PROD_BLOCK}`],
       ['a block that takes its data from a merge key', `%YAML 1.1
 ---
@@ -2672,12 +2617,11 @@ base: &base
   vendor_name: GOOGLE
   data: ${data({ profiles: [PROD] })}
 version: "${VANILLA}"
-semantic_model:
-  - name: m
-    description: a
-    description: b
-    custom_extensions:
-      - <<: *base
+name: m
+description: a
+description: b
+nonportable_extensions:
+  - <<: *base
 `],
     ];
     for (const [what, text] of aliasedKeys) {
@@ -2691,25 +2635,24 @@ semantic_model:
     // Past a YAML error, merge keys on the path give the YAML error too,
     // whether or not the block's own `data` would win over the merged one.
     test('reports the YAML error for YAML 1.1 merge keys past a YAML error', () => {
-      const merged = (model: string) => `%YAML 1.1
+      const merged = (body: string) => `%YAML 1.1
 ---
 base: &base
-  custom_extensions:
+  nonportable_extensions:
     - vendor_name: GOOGLE
       data: ${data({ profiles: [PROD] })}
 data: &data
   data: ${data({ profiles: [PROD] })}
 version: "${VANILLA}"
-semantic_model:
-  - name: m
-    description: a
-    description: b
-${model}`;
-      for (const model of [
-        '    <<: *base\n',
-        `    custom_extensions:\n      - vendor_name: GOOGLE\n        <<: *data\n        data: '{}'\n`,
+name: m
+description: a
+description: b
+${body}`;
+      for (const body of [
+        '<<: *base\n',
+        `nonportable_extensions:\n  - vendor_name: GOOGLE\n    <<: *data\n    data: {}\n`,
       ]) {
-        expect(() => googleBlockProfiles(merged(model))).toThrow(
+        expect(() => googleBlockProfiles(merged(body))).toThrow(
           'Semantic model load error: could not parse input: Map keys must be unique');
       }
     });
@@ -2719,7 +2662,7 @@ ${model}`;
     test('reports the YAML error for blocks a load rejects', () => {
       const named = (name: string) => blockYaml(data({ profiles: [{ ...PROD, name }] }));
       for (const blocks of [named('Prod') + named('prod'), named('default')]) {
-        const text = vanilla(blocks, '    description: a\n    description: b\n');
+        const text = vanilla(blocks, 'description: a\ndescription: b\n');
         expect(() => loadModels(text)).toThrow('Map keys must be unique');
         expect(() => googleBlockProfiles(text)).toThrow(
           'Semantic model load error: could not parse input: Map keys must be unique');
@@ -2727,14 +2670,14 @@ ${model}`;
     });
 
     // The YAML error may have cut the block short or moved a line in it.
-    test('reports the YAML error when the error falls inside custom_extensions', () => {
+    test('reports the YAML error when the error falls inside nonportable_extensions', () => {
       const profile = (indent: string, name: string) =>
-        `${indent}- name: ${name}\n${indent}  entities: [{name: orders, source: "bigquery.googleapis.com/projects/p/datasets/${name}/tables/orders"}]\n`;
-      const block = (indent: string) => '      - vendor_name: GOOGLE\n        data:\n          profiles:\n' +
-        profile('            ', 'prod') + profile(indent, 'dev');
-      expect(names(vanilla(block('            ')))).toEqual(['prod', 'dev']);
-      expect(() => loadModels(vanilla(block('           ')))).toThrow('could not parse input');
-      expect(() => googleBlockProfiles(vanilla(block('           ')))).toThrow(
+        `${indent}- name: ${name}\n${indent}  entities: [{name: orders, source: "${bqTable('orders', name)}"}]\n`;
+      const block = (indent: string) => '  - vendor_name: GOOGLE\n    data:\n      profiles:\n' +
+        profile('        ', 'prod') + profile(indent, 'dev');
+      expect(names(vanilla(block('        ')))).toEqual(['prod', 'dev']);
+      expect(() => loadModels(vanilla(block('       ')))).toThrow('could not parse input');
+      expect(() => googleBlockProfiles(vanilla(block('       ')))).toThrow(
         'Semantic model load error: could not parse input: ');
     });
 
@@ -2743,7 +2686,7 @@ ${model}`;
     test('reports the YAML error for a vanilla model with more aliases than a load expands', () => {
       for (const version of [VANILLA, GOOGLE]) {
         const text = `version: "${version}"\nx: &a 1\nys:\n${'  - *a\n'.repeat(101)}` +
-          `semantic_model:\n${section(PROD_BLOCK)}`;
+          `name: m\nnonportable_extensions:\n${PROD_BLOCK}`;
         expect(() => loadModels(text)).toThrow('could not parse input: Excessive alias count');
         if (version === VANILLA) {
           expect(() => googleBlockProfiles(text)).toThrow(
@@ -2754,25 +2697,25 @@ ${model}`;
       }
     });
 
-    // A YAML error other than a key set twice can move custom_extensions out
+    // A YAML error other than a key set twice can move nonportable_extensions out
     // of the model, or cut it short where it ends.
     test('reports the YAML error when an error may move or cut the blocks', () => {
-      const head = `version: "${VANILLA}"\nsemantic_model:\n  - name: m\n`;
-      const exts = `    custom_extensions:\n${PROD_BLOCK}`;
-      const acme = '    custom_extensions:\n      - vendor_name: ACME\n        data: x\n';
+      const head = `version: "${VANILLA}"\nname: m\n`;
+      const exts = `nonportable_extensions:\n${PROD_BLOCK}`;
+      const acme = 'nonportable_extensions:\n  - vendor_name: ACME\n    data: {a: 1}\n';
       for (const [broken, fixed] of [
-        [head + '   description: x\n' + exts, head + '    description: x\n' + exts],
-        [head + '    label: y\n     description: x\n' + exts, head + '    label: y\n    description: x\n' + exts],
-        [head + '\tdescription: x\n' + exts, head + '    description: x\n' + exts],
-        [head + '    description: x\n    oops\n' + exts, head + '    description: x\n' + exts],
-        [head + '    description: |\n  bad\n' + exts, head + '    description: |\n      bad\n' + exts],
-        [head + exts.replace('custom_extensions:\n', 'custom_extensions:'), head + exts],
-        [head + '    custom_extensions:\n      - vendor_name: ACME\n\t        data: x\n' + PROD_BLOCK,
-          head + '    custom_extensions:\n      - vendor_name: ACME\n        data: x\n' + PROD_BLOCK],
-        [head + acme.replace('        data', '    \t    data') + PROD_BLOCK, head + acme + PROD_BLOCK],
-        [head + acme + "    '" + PROD_BLOCK.slice(4), head + acme + PROD_BLOCK],
-        [head + acme.replace('      - vendor_name: ACME', '  - vendor_name: ACME') + PROD_BLOCK, head + acme + PROD_BLOCK],
-        [head + exts + '    description: [x\n', head + exts + '    description: x\n'],
+        [head + ' description: x\n' + exts, head + 'description: x\n' + exts],
+        [head + 'label: y\n description: x\n' + exts, head + 'label: y\ndescription: x\n' + exts],
+        [head + '\tdescription: x\n' + exts, head + 'description: x\n' + exts],
+        [head + 'description: x\noops\n' + exts, head + 'description: x\n' + exts],
+        [head + 'description: |\nbad\n' + exts, head + 'description: |\n  bad\n' + exts],
+        [head + exts.replace('nonportable_extensions:\n', 'nonportable_extensions:'), head + exts],
+        [head + 'nonportable_extensions:\n  - vendor_name: ACME\n\t    data: {a: 1}\n' + PROD_BLOCK,
+          head + 'nonportable_extensions:\n  - vendor_name: ACME\n    data: {a: 1}\n' + PROD_BLOCK],
+        [head + acme.replace('    data', '  \t  data') + PROD_BLOCK, head + acme + PROD_BLOCK],
+        [head + acme + "'" + PROD_BLOCK, head + acme + PROD_BLOCK],
+        [head + acme.replace('  - vendor_name: ACME', ' - vendor_name: ACME') + PROD_BLOCK, head + acme + PROD_BLOCK],
+        [head + exts + 'description: [x\n', head + exts + 'description: x\n'],
       ]) {
         expect(names(fixed)).toEqual(['prod']);
         expect(() => loadModels(broken)).toThrow('could not parse input');
@@ -2785,8 +2728,8 @@ ${model}`;
     // blocks short, so it does not hide them wherever it is.
     test('finds the profile past a key set twice or an unset alias after the blocks', () => {
       const text = (extra: string) =>
-        `version: "${VANILLA}"\nsemantic_model:\n  - name: m\n    custom_extensions:\n${PROD_BLOCK}${extra}`;
-      for (const extra of ['    description: a\n    description: b\n', '    description: *nope\n']) {
+        `version: "${VANILLA}"\nname: m\nnonportable_extensions:\n${PROD_BLOCK}${extra}`;
+      for (const extra of ['description: a\ndescription: b\n', 'description: *nope\n']) {
         expect(() => loadModels(text(extra))).toThrow('could not parse input');
         expect(names(text(extra))).toEqual(['prod']);
       }
@@ -2796,7 +2739,7 @@ ${model}`;
     // error, whichever version it names.
     test('reports the YAML error for a document with more aliases than a load expands whose version cannot be read', () => {
       const aliases = `x: &a 1\nys:\n${'  - *a\n'.repeat(101)}`;
-      const rest = `semantic_model:\n${section(PROD_BLOCK)}`;
+      const rest = `name: m\nnonportable_extensions:\n${PROD_BLOCK}`;
       for (const head of [
         `version: "${GOOGLE}"\nversion: "${VANILLA}"\n`,
         `version: "${VANILLA}"\nversion: "${GOOGLE}"\n`,
@@ -2811,26 +2754,24 @@ ${model}`;
     // Only a key set twice leaves the text's structure as written. Any other
     // YAML error can move the blocks, cut them short or change the version.
     test('reports the YAML error past any YAML error other than a key set twice', () => {
-      const head = `version: "${VANILLA}"\nsemantic_model:\n  - name: m\n`;
-      const exts = `    custom_extensions:\n${PROD_BLOCK}`;
-      const dataset = '    datasets:\n      - name: d1\n';
+      const head = `version: "${VANILLA}"\nname: m\n`;
+      const exts = `nonportable_extensions:\n${PROD_BLOCK}`;
+      const dataset = 'datasets:\n  - name: d1\n';
       for (const [broken, fixed, profiles] of [
         // A syntax error ahead of the blocks.
-        [head + '    description: [x\n' + exts, head + '    description: [x]\n' + exts, ['prod']],
-        // A bad indent ahead of the blocks that moves a second model's blocks
-        // onto the first model.
-        [head + dataset + '       - name: m2\n' + exts, head + dataset + '  - name: m2\n' + exts, []],
+        [head + 'description: [x\n' + exts, head + 'description: [x]\n' + exts, ['prod']],
+        // A bad indent ahead of the blocks that moves a dataset's block.
+        [head + dataset + '   nonportable_extensions:\n' + PROD_BLOCK.replace(/^ {2}/gm, '     '),
+          head + dataset + '    nonportable_extensions:\n' + PROD_BLOCK.replace(/^ {2}/gm, '      '), []],
         // A tab ahead of the first block, so a GOOGLE block may be the data of
         // a third-party block or a block of its own.
-        [head + '    custom_extensions:\n    \t-\n        vendor_name: ACME\n        data:\n' +
-            PROD_BLOCK.replace(/^ {6}/gm, '        '),
-          head + '    custom_extensions:\n      -\n        vendor_name: ACME\n        data:\n' +
-            PROD_BLOCK.replace(/^ {6}/gm, '        '), []],
-        // custom_extensions left with no value, beside an earlier bad indent.
-        [head + dataset + '        source: bigquery.googleapis.com/projects/p/datasets/d/tables/t\n       primary_key: [id]\n' +
-            '    custom_extensions:\n' + PROD_BLOCK.replace(/^ {6}/gm, '  '),
-          head + dataset + '        source: bigquery.googleapis.com/projects/p/datasets/d/tables/t\n        primary_key: [id]\n' +
-            '    custom_extensions:\n' + PROD_BLOCK.replace(/^ {6}/gm, '  '), []],
+        [head + 'nonportable_extensions:\n  \t-\n    vendor_name: ACME\n    data:\n' +
+            PROD_BLOCK.replace(/^ {2}/gm, '      '),
+          head + 'nonportable_extensions:\n  -\n    vendor_name: ACME\n    data:\n' +
+            PROD_BLOCK.replace(/^ {2}/gm, '      '), []],
+        // A bad indent inside datasets ahead of nonportable_extensions.
+        [head + dataset + `    source: ${bqTable('t')}\n   primary_key: [id]\n` + exts,
+          head + dataset + `    source: ${bqTable('t')}\n    primary_key: [id]\n` + exts, ['prod']],
         // A second document.
         [head + exts + '---\nx: 1\n', head + exts, ['prod']],
       ] as [string, string, string[]][]) {
@@ -2845,15 +2786,15 @@ ${model}`;
     // seems to set, wherever it falls, so the document may be vanilla whatever
     // the version reads as.
     test('reports the YAML error when an error may change the version', () => {
-      const rest = `semantic_model:\n${section(PROD_BLOCK)}`;
+      const rest = `name: m\nnonportable_extensions:\n${PROD_BLOCK}`;
       const described = (quote: string) =>
-        `semantic_model:\n${section(PROD_BLOCK, `    description: ${quote}\n`)}`;
+        `name: m\ndescription: ${quote}\nnonportable_extensions:\n${PROD_BLOCK}`;
       const cases = [
         // A quote closed too early on the version leaves the rest of it, or a
         // second version, on the next line, as a key or inside a quote that a
         // later key leaves open.
-        [`version: "0.2.0"\n.dev0": "\n${rest}`, `version: "${VANILLA}"\nlabel: ""\n${rest}`],
-        [`version: "0.2.0"\nlabel: "\n  .dev0"\nx: "\n${rest}`,
+        [`version: "0.3.0"\n.dev0": "\n${rest}`, `version: "${VANILLA}"\nlabel: ""\n${rest}`],
+        [`version: "0.3.0"\nlabel: "\n  .dev0"\nx: "\n${rest}`,
           `version: "${VANILLA}"\nlabel: ""\nx: ""\n${rest}`],
         [`version: "${GOOGLE}"\nlabel: "\n  ${VANILLA}"\nx: "\n${rest}`,
           `version: "${VANILLA}"\nlabel: ""\nx: ""\n${rest}`],
@@ -2862,7 +2803,7 @@ ${model}`;
         [`version: "${VANILLA}#"\n${described('"')}`, `version: "${VANILLA}" # "\n${described('""')}`],
         [`version: '${VANILLA}#'\n${described("'")}`, `version: '${VANILLA}' # '\n${described("''")}`],
         [`version: "${VANILLA}'"\n${described("'")}`, `version: '${VANILLA}'\n${described("''")}`],
-        [`version: "0.2.0" #\r.dev0"\n${described('"')}`, `version: "${VANILLA}"\n${described('""')}`],
+        [`version: "0.3.0" #\r.dev0"\n${described('"')}`, `version: "${VANILLA}"\n${described('""')}`],
       ];
       for (const [broken, fixed] of cases) {
         expect(names(fixed)).toEqual(['prod']);
@@ -2877,12 +2818,11 @@ ${model}`;
 
     // A key written with no value sets it to null, as in text that parses.
     test('reads past a key set twice beside a key written with no value', () => {
-      const dup = '    description: a\n    description: b\n';
+      const dup = 'description: a\ndescription: b\n';
       expect(names(vanilla(
-        `      - { vendor_name: GOOGLE, data, profiles: ${JSON.stringify([PROD])} }\n`, dup)))
+        `  - { vendor_name: GOOGLE, data: ${data({ profiles: [PROD] })}, note }\n`, dup)))
         .toEqual(['prod']);
-      const noExts = `version: "${VANILLA}"\nsemantic_model:\n` +
-        '  - { name: m, description: a, description: b, custom_extensions }\n';
+      const noExts = `{ version: "${VANILLA}", name: m, description: a, description: b, nonportable_extensions }\n`;
       expect(() => loadModels(noExts)).toThrow('Map keys must be unique');
       expect(names(noExts)).toEqual([]);
     });
@@ -2891,10 +2831,10 @@ ${model}`;
     // cannot become a GOOGLE block when a key set twice is fixed. A root key
     // that is not a string leaves the version unread, in either flavor.
     test('reads past a block that is not a mapping, and not past a root key that is not a string', () => {
-      const dup = '    description: a\n    description: b\n';
-      expect(names(vanilla(`      - just text\n${PROD_BLOCK}`, dup))).toEqual(['prod']);
+      const dup = 'description: a\ndescription: b\n';
+      expect(names(vanilla(`  - just text\n${PROD_BLOCK}`, dup))).toEqual(['prod']);
       for (const version of [VANILLA, GOOGLE]) {
-        const text = `version: "${version}"\n2024: launch\nsemantic_model:\n${section(PROD_BLOCK, dup)}`;
+        const text = `version: "${version}"\n2024: launch\nname: m\n${dup}nonportable_extensions:\n${PROD_BLOCK}`;
         expect(() => googleBlockProfiles(text)).toThrow(
           'Semantic model load error: could not parse input: Map keys must be unique');
       }
@@ -2907,25 +2847,22 @@ ${model}`;
       const anchors = `p: &p ${JSON.stringify([PROD])}\np: &p ${JSON.stringify([DEV])}\n` +
         `n: &n prod\nn: &n dev\nb: &b {profiles: ${JSON.stringify([PROD])}}\n` +
         `b: &b {profiles: ${JSON.stringify([DEV])}}\n`;
-      const entities = '            entities: [{name: orders, source: bigquery.googleapis.com/projects/p/datasets/prod/tables/orders}]\n';
+      const entities = `          entities: [{name: orders, source: ${bqTable('orders', 'prod')}}]\n`;
       for (const [block, yaml11] of [
-        ['      - vendor_name: GOOGLE\n        data:\n          profiles: *p\n', false],
-        ['      - vendor_name: GOOGLE\n        profiles: [*p]\n', false],
-        ['      - vendor_name: GOOGLE\n        profiles:\n          - name: *n\n' + entities, false],
-        ['      - vendor_name: GOOGLE\n        data:\n          profiles:\n            - name: *n\n' +
-          entities.replace(/^ {12}/, '              '), false],
-        ['      - vendor_name: GOOGLE\n        data:\n          <<: *b\n', true],
+        ['  - vendor_name: GOOGLE\n    data:\n      profiles: *p\n', false],
+        ['  - vendor_name: GOOGLE\n    data:\n      profiles:\n        - name: *n\n' + entities, false],
+        ['  - vendor_name: GOOGLE\n    data:\n      <<: *b\n', true],
       ] as [string, boolean][]) {
         const text = `${yaml11 ? '%YAML 1.1\n---\n' : ''}version: "${VANILLA}"\n${anchors}` +
-          `semantic_model:\n${section(block)}`;
+          `name: m\nnonportable_extensions:\n${block}`;
         expect(() => loadModels(text)).toThrow('Map keys must be unique');
         expect(() => googleBlockProfiles(text)).toThrow(
           'Semantic model load error: could not parse input: Map keys must be unique');
       }
       // An alias whose anchor is not set inside a profile reads as null past
       // the error, and the fix gives it a value.
-      const unset = vanilla('      - vendor_name: GOOGLE\n        profiles:\n          - name: prod\n' +
-        '            entities: [{name: orders, source: *nope}]\n');
+      const unset = vanilla('  - vendor_name: GOOGLE\n    data:\n      profiles:\n        - name: prod\n' +
+        '          entities: [{name: orders, source: *nope}]\n');
       expect(() => googleBlockProfiles(unset)).toThrow('could not parse input: Unresolved alias');
     });
 
@@ -2934,25 +2871,25 @@ ${model}`;
     // order is read.
     test('reads the version past a key set twice only when it is set once', () => {
       const text = (first: string, last: string) =>
-        `version: "${first}"\nversion: "${last}"\nsemantic_model:\n${section(PROD_BLOCK)}`;
+        `version: "${first}"\nversion: "${last}"\nname: m\nnonportable_extensions:\n${PROD_BLOCK}`;
       for (const [first, last] of [[GOOGLE, VANILLA], [VANILLA, GOOGLE]]) {
         expect(() => googleBlockProfiles(text(first, last))).toThrow(
           'Semantic model load error: could not parse input: Map keys must be unique');
       }
-      const dup = '    description: a\n    description: b\n';
-      expect(names(`version: "${GOOGLE}"\nsemantic_model:\n${section(PROD_BLOCK, dup)}`)).toEqual([]);
+      const dup = 'description: a\ndescription: b\n';
+      expect(names(`version: "${GOOGLE}"\nname: m\n${dup}nonportable_extensions:\n${PROD_BLOCK}`)).toEqual([]);
     });
 
     test('reports the YAML error when the profiles are an alias whose anchor is not set', () => {
-      const text = vanilla('      - vendor_name: GOOGLE\n        data:\n          profiles: *nope\n');
+      const text = vanilla('  - vendor_name: GOOGLE\n    data:\n      profiles: *nope\n');
       expect(() => googleBlockProfiles(text)).toThrow('could not parse input: Unresolved alias');
     });
 
     // A block whose data the YAML error leaves unset cannot be read.
-    test('reports the YAML error when a block has no data and no profiles beside it', () => {
+    test('reports the YAML error when a block has no data', () => {
       for (const [block, problem] of [
-        ['      - vendor_name: GOOGLE\n        data: *nope\n', 'Unresolved alias'],
-        [`      - vendor_name: GOOGLE\n       data: ${data({ profiles: [PROD] })}\n`, ''],
+        ['  - vendor_name: GOOGLE\n    data: *nope\n', 'Unresolved alias'],
+        [`  - vendor_name: GOOGLE\n   data: ${data({ profiles: [PROD] })}\n`, ''],
       ]) {
         expect(() => loadModels(vanilla(block))).toThrow('could not parse input');
         expect(() => googleBlockProfiles(vanilla(block))).toThrow(
@@ -2960,29 +2897,14 @@ ${model}`;
       }
     });
 
-    // JSON.parse keeps the last of a repeated key, so such data cannot be read.
-    test('reports the YAML error when a block sets profiles twice or a key twice inside them', () => {
-      for (const d of [
-        `'{"profiles": [{"name": "prod", "name": "dev"}]}'`,
-        `'{"profiles": ${JSON.stringify([PROD])}, "profiles": []}'`,
-      ]) {
-        const text = vanilla(blockYaml(d), '    description: a\n    description: b\n');
-        expect(() => loadModels(text)).toThrow('Map keys must be unique');
-        expect(() => googleBlockProfiles(text)).toThrow(
-          'Semantic model load error: could not parse input: Map keys must be unique');
-      }
-    });
-
     // The lenient parse keeps the last of a repeated key too, so profiles
     // written as YAML that repeat a key cannot be read either.
     test('reports the YAML error when profiles written as YAML set a key twice', () => {
       for (const block of [
-        `      - vendor_name: GOOGLE\n        data:\n          profiles: ${JSON.stringify([PROD])}\n          profiles: []\n`,
-        '      - vendor_name: GOOGLE\n        data:\n          profiles:\n            - name: prod\n              name: dev\n',
-        '      - vendor_name: GOOGLE\n        data:\n          profiles:\n            - name: prod\n              entities:\n' +
-          '                - name: orders\n                  source: bigquery.googleapis.com/projects/p/datasets/a/tables/orders\n                  source: bigquery.googleapis.com/projects/p/datasets/b/tables/orders\n',
-        `      - vendor_name: GOOGLE\n        profiles: ${JSON.stringify([PROD])}\n        profiles: []\n`,
-        '      - vendor_name: GOOGLE\n        profiles:\n          - name: prod\n            name: dev\n',
+        `  - vendor_name: GOOGLE\n    data:\n      profiles: ${JSON.stringify([PROD])}\n      profiles: []\n`,
+        '  - vendor_name: GOOGLE\n    data:\n      profiles:\n        - name: prod\n          name: dev\n',
+        '  - vendor_name: GOOGLE\n    data:\n      profiles:\n        - name: prod\n          entities:\n' +
+          `            - name: orders\n              source: ${bqTable('orders', 'a')}\n              source: ${bqTable('orders', 'b')}\n`,
       ]) {
         expect(() => loadModels(vanilla(block))).toThrow('Map keys must be unique');
         expect(() => googleBlockProfiles(vanilla(block))).toThrow(
@@ -2993,9 +2915,9 @@ ${model}`;
     // A block whose vendor the YAML error leaves unknown cannot be read.
     test('reports the YAML error when a block\'s vendor_name is unset, not a string, or set twice', () => {
       for (const [block, problem] of [
-        [`      - vendor_name: *nope\n        data: ${data({ profiles: [PROD] })}\n`, 'Unresolved alias'],
-        [`      - vendor_name: GOOGLE\n         data: ${data({ profiles: [PROD] })}\n`, ''],
-        [`      - vendor_name: GOOGLE\n        vendor_name: ACME\n        data: ${data({ profiles: [PROD] })}\n`,
+        [`  - vendor_name: *nope\n    data: ${data({ profiles: [PROD] })}\n`, 'Unresolved alias'],
+        [`  - vendor_name: GOOGLE\n     data: ${data({ profiles: [PROD] })}\n`, ''],
+        [`  - vendor_name: GOOGLE\n    vendor_name: ACME\n    data: ${data({ profiles: [PROD] })}\n`,
           'Map keys must be unique'],
       ]) {
         expect(() => loadModels(vanilla(block))).toThrow('could not parse input');
@@ -3005,28 +2927,19 @@ ${model}`;
     });
   });
 
-  test('googleBlockProfiles reads a semantic_model written as one mapping', () => {
-    const text = JSON.stringify({ version: VANILLA, semantic_model: {
-      name: 'm', custom_extensions: [google({ profiles: [PROD] })] } });
-    expect(() => loadModels(text)).toThrow('semantic_model');
-    expect(googleBlockProfiles(text).map(p => p.name)).toEqual(['prod']);
-  });
-
   test('googleBlockProfiles reports the load error for an alias inside the value its anchor names', () => {
-    const text = (block: string) => `version: "${VANILLA}"
-semantic_model:
-  - name: m
-    custom_extensions:
-${block}`;
-    for (const [block, alias] of [
-      ['      - vendor_name: GOOGLE\n        profiles: &p\n          - name: prod\n            self: *p\n',
-        "'*p' at line 8, column 19"],
-      ['      - vendor_name: GOOGLE\n        data: &d\n          profiles:\n            - name: prod\n              self: *d\n',
-        "'*d' at line 9, column 21"],
-    ]) {
-      expect(() => googleBlockProfiles(text(block))).toThrow(
-        `Semantic model load error: could not parse input: Alias ${alias} refers to a value that contains it`);
-    }
+    const text = `version: "${VANILLA}"
+name: m
+nonportable_extensions:
+  - vendor_name: GOOGLE
+    data: &d
+      profiles:
+        - name: prod
+          self: *d
+`;
+    expect(() => googleBlockProfiles(text)).toThrow(
+      "Semantic model load error: could not parse input: Alias '*d' at line 8, column 17 refers to a value that contains it",
+    );
   });
 });
 
@@ -3068,12 +2981,12 @@ describe('what a vanilla document must bind', () => {
   const opts = { bindingOptional: true };
   const unbound: [string, (m: any) => void, RegExp][] = [
     ['a dataset with no source', m => { delete m.datasets[0].source; },
-      /dataset 'orders': a 0\.2\.0\.dev0 document requires 'source'\. Only 0\.2\.0\.dev0\/google lets a dataset leave it to a profile\./],
+      /dataset 'orders': a 0\.3\.0\.dev0 document requires 'source'\. Only 0\.3\.0\.dev0\/google lets a dataset leave it to a profile\./],
     ['a field with no expression', m => { delete m.datasets[0].fields[1].expression; },
-      /field 'orders\.customer_id': a 0\.2\.0\.dev0 document requires 'expression'\. Only 0\.2\.0\.dev0\/google lets a field leave it to a profile\./],
+      /field 'orders\.customer_id': a 0\.3\.0\.dev0 document requires 'expression'\. Only 0\.3\.0\.dev0\/google lets a field leave it to a profile\./],
     ['a relationship with no columns',
       m => { delete m.relationships[0].from_columns; delete m.relationships[0].to_columns; },
-      /relationship 'orders_to_customers': a 0\.2\.0\.dev0 document requires 'from_columns'\. Only 0\.2\.0\.dev0\/google lets a relationship leave it to a profile\./],
+      /relationship 'orders_to_customers': a 0\.3\.0\.dev0 document requires 'from_columns'\. Only 0\.3\.0\.dev0\/google lets a relationship leave it to a profile\./],
   ];
   for (const [name, unbind, message] of unbound) {
     test(`${name} is rejected in vanilla, with or without bindingOptional`, () => {
@@ -3082,7 +2995,7 @@ describe('what a vanilla document must bind', () => {
       expect(() => load(VANILLA, m, opts)).toThrow(message);
     });
     test(`${name} is still rejected when the document carries a GOOGLE block`, () => {
-      const m = fullModel('model', { custom_extensions: [{ vendor_name: 'GOOGLE', data: '{}' }] });
+      const m = fullModel('model', { nonportable_extensions: [{ vendor_name: 'GOOGLE', data: {} }] });
       unbind(m);
       expect(() => load(VANILLA, m, opts)).toThrow(message);
     });
@@ -3097,34 +3010,34 @@ describe('what a vanilla document must bind', () => {
   });
 });
 
-describe('closed objects: custom_extensions and dimension', () => {
-  // The message names the object, as its flavor calls it, and the key. A
-  // vanilla document writes an expression only as a mapping, and its lists
+describe('closed objects: nonportable_extensions and dimension', () => {
+  // The message names the object, as its flavor calls it, and the key. Both
+  // 0.3.0 flavors write an expression only as a mapping, and vanilla lists
   // leave out the keys only the Google flavor takes.
   const takes = (keys: string[]) =>
     `it takes ${keys.slice(0, -1).map(k => `'${k}'`).join(', ')} and '${keys.at(-1)}'`;
-  for (const [v, entity, expression, google] of [
-    [VANILLA, 'dataset', 'a mapping', false], [GOOGLE, 'entity', 'a string or a mapping', true]] as const) {
+  const fieldKeys = takes(['name', 'expression', 'datatype', 'description', 'label',
+    'display_name', 'dimension', 'ai_context', 'extended_metadata', 'nonportable_extensions']);
+  for (const [v, entity, google] of [
+    [VANILLA, 'dataset', false], [GOOGLE, 'entity', true]] as const) {
     const only = (...keys: string[]) => (google ? keys : []);
     test(`${v}: an unknown or empty key names its object and the key`, () => {
       for (const [level, patch, message] of [
         ['relationship', { through: 'OrderItem' }, "relationship 'orders_to_customers': unknown key 'through'; " +
-          takes(['name', 'from', 'to', 'from_columns', 'to_columns', ...only('description'), 'ai_context', 'custom_extensions'])],
+          takes(['name', 'from', 'to', 'from_columns', 'to_columns', 'cardinality', ...only('description'), 'ai_context', 'nonportable_extensions'])],
         ['dataset', { colour: 'red' }, `${entity} 'orders': unknown key 'colour'; ` + takes(['name', 'source', 'primary_key',
-          'unique_keys', 'description', 'ai_context', 'fields', 'custom_extensions', ...only('extends', 'abstract')])],
+          'unique_keys', 'description', 'ai_context', 'fields', 'metrics', 'nonportable_extensions', ...only('extends', 'abstract')])],
         ['metric', { colour: 'red' }, "metric 'order_count': unknown key 'colour'; " + takes(['name', 'expression',
-          'datatype', 'description', 'ai_context', 'custom_extensions', ...only('entity')])],
-        ['dataset', { custom_extensions: null }, `${entity} 'orders': 'custom_extensions' is empty; it takes a list`],
-        ['field', { colour: 'red', size: 3 }, "field 'orders.customer_id': unknown keys 'colour' and 'size'; it takes " +
-          "'name', 'expression', 'datatype', 'description', 'label', 'dimension', 'ai_context' and 'custom_extensions'"],
-        ['field', { '2)': null }, "field 'orders.customer_id': unknown key '2)'; it takes 'name', 'expression', " +
-          "'datatype', 'description', 'label', 'dimension', 'ai_context' and 'custom_extensions'. A comma ends an " +
+          'datatype', 'description', 'display_name', 'ai_context', 'extended_metadata', 'nonportable_extensions', ...only('entity')])],
+        ['dataset', { nonportable_extensions: null }, `${entity} 'orders': 'nonportable_extensions' is empty; it takes a list`],
+        ['field', { colour: 'red', size: 3 }, `field 'orders.customer_id': unknown keys 'colour' and 'size'; ${fieldKeys}`],
+        ['field', { '2)': null }, `field 'orders.customer_id': unknown key '2)'; ${fieldKeys}. A comma ends an ` +
           'entry of a flow mapping, so if the comma belongs to the text, quote the text.'],
         ['dataset', { name: undefined }, `${entity} number 1: 'name' is missing; it takes a string`],
         ['field', { name: undefined }, `field number 2 of ${entity} 'orders': 'name' is missing; it takes a string`],
         ['dataset', { primary_key: { id: 1 } }, `${entity} 'orders': 'primary_key' is a mapping; it takes a list`],
         ['dataset', { primary_key: 'id\nname' }, `${entity} 'orders': 'primary_key' is a string; it takes a list`],
-        ['metric', { expression: 5 }, `metric 'order_count': 'expression' is 5; it takes ${expression}`],
+        ['metric', { expression: 5 }, "metric 'order_count': 'expression' is 5; it takes a mapping"],
         ['field', { dimension: { is_time: 'yes' } }, "field 'orders.customer_id': 'is_time' of 'dimension' is 'yes'; it takes true or false"],
         ['relationship', { from_columns: '' }, "relationship 'orders_to_customers': 'from_columns' is ''; it takes a list"],
         ['relationship', { to_columns: undefined }, `relationship 'orders_to_customers': ${HALF_BOUND_JOIN_PROBLEM}`],
@@ -3140,8 +3053,8 @@ describe('closed objects: custom_extensions and dimension', () => {
       "model 'm': 'datasets' is an empty list; it takes at least one entry");
     expect(() => load(GOOGLE, { name: 'm', entites: [] })).toThrow(new Error(
       "Semantic model load error: model 'm': 'entities' is missing; it takes a list\n" +
-      "model 'm': unknown key 'entites'; it takes 'name', 'description', 'ai_context', 'entities', " +
-      "'relationships', 'metrics', 'custom_extensions', 'deployments', 'actions' and 'constraints'"));
+      "the document: unknown key 'entites'; it takes 'version', 'name', 'description', 'ai_context', 'entities', " +
+      "'relationships', 'metrics', 'nonportable_extensions', 'deployments', 'actions' and 'constraints'"));
     expect(() => load(GOOGLE, { ...fullModel(), constraints: [{ name: 'c', severity: 'HIGH', colour: 'red' }],
       actions: [{ name: 'close', executor: { mcp: { server: 's', tool: 't', extra: 1 } },
         parameters: [{ name: 'reason', colour: 'red' }] }] })).toThrow(
@@ -3153,15 +3066,15 @@ describe('closed objects: custom_extensions and dimension', () => {
       "and 'ai_context'");
   });
   for (const v of FLAVORS) {
-    test(`${v}: an unknown key inside a custom_extensions entry is rejected`, () => {
+    test(`${v}: an unknown key inside a nonportable_extensions entry is rejected`, () => {
       expect(() => load(v, fullModel('dataset', {
-        custom_extensions: [{ vendor_name: 'ACME', data: '{}', vendor: 'ACME' }],
-      }))).toThrow(/vendor/);
+        nonportable_extensions: [{ vendor_name: 'ACME', data: {}, vendor: 'ACME' }],
+      }))).toThrow("unknown key 'vendor' in entry 1 of 'nonportable_extensions'");
     });
     test(`${v}: an unknown key inside dimension is rejected`, () => {
       expect(() => load(v, fullModel('field', {
         dimension: { is_time: true, is_tme: true },
-      }))).toThrow(/is_tme/);
+      }))).toThrow("unknown key 'is_tme' in 'dimension'");
     });
   }
 });
@@ -3170,20 +3083,20 @@ describe('closed objects: custom_extensions and dimension', () => {
 describe('a custom ai_context member named __proto__', () => {
   const withCustom = (custom: string, version = GOOGLE) => {
     const body = version === GOOGLE ?
-        `    ai_context:\n      custom:\n${custom.replace(/^/gm, '        ')}\n` :
-        `    ai_context:\n${custom.replace(/^/gm, '      ')}\n`;
+      `ai_context:\n  custom:\n${custom.replace(/^/gm, '    ')}\n` :
+      `ai_context:\n${custom.replace(/^/gm, '  ')}\n`;
+    const listKey = version === GOOGLE ? 'entities' : 'datasets';
     return `version: "${version}"
-semantic_model:
-  - name: m
-${body}    datasets:
-      - name: d
-        source: bigquery.googleapis.com/projects/p/datasets/d/tables/t
-        primary_key: [id]
-        fields:
-          - name: id
-            expression:
-              dialects:
-                - { dialect: ANSI_SQL, expression: id }
+name: m
+${body}${listKey}:
+  - name: d
+    source: bigquery.googleapis.com/projects/p/datasets/d/tables/t
+    primary_key: [id]
+    fields:
+      - name: id
+        expression:
+          nonportable_dialects:
+            - { dialect: ANSI_SQL, expression: id }
 `;
   };
 
@@ -3213,19 +3126,17 @@ ${body}    datasets:
   test('the error names the dataset, relationship or metric too', () => {
     const doc = (patch: object) => ({
       version: GOOGLE,
-      semantic_model: [{
-        name: 'm',
-        datasets: [
-          {name: 'orders', source: 'bigquery.googleapis.com/projects/p/datasets/d/tables/o', primary_key: ['id'],
-           fields: [{name: 'id', expression: 'id'}, {name: 'cid', expression: 'cid'}]},
-          {name: 'customers', source: 'bigquery.googleapis.com/projects/p/datasets/d/tables/c', primary_key: ['id'],
-           fields: [{name: 'id', expression: 'id'}]},
-        ],
-        relationships: [{name: 'placed_by', from: 'orders', to: 'customers',
-                         from_columns: ['cid'], to_columns: ['id']}],
-        metrics: [{name: 'n', expression: 'COUNT(orders.id)'}],
-        ...patch,
-      }],
+      name: 'm',
+      entities: [
+        {name: 'orders', source: bqTable('o'), primary_key: ['id'],
+         fields: [fieldEntry('id'), fieldEntry('cid')]},
+        {name: 'customers', source: bqTable('c'), primary_key: ['id'],
+         fields: [fieldEntry('id')]},
+      ],
+      relationships: [{name: 'placed_by', from: 'orders', to: 'customers',
+                       from_columns: ['cid'], to_columns: ['id']}],
+      metrics: [{name: 'n', expression: expr('COUNT(orders.id)')}],
+      ...patch,
     });
     const proto = () => {
       const custom: Record<string, unknown> = {};
@@ -3233,13 +3144,13 @@ ${body}    datasets:
       return {custom};
     };
     const base = doc({});
-    (base.semantic_model[0].datasets[0] as any).ai_context = proto();
+    (base.entities[0] as any).ai_context = proto();
     expect(() => fromDocument(base)).toThrow("entity 'orders': custom ai_context member '__proto__'");
     const rel = doc({});
-    (rel.semantic_model[0].relationships[0] as any).ai_context = proto();
+    (rel.relationships[0] as any).ai_context = proto();
     expect(() => fromDocument(rel)).toThrow("relationship 'placed_by': custom ai_context member '__proto__'");
     const met = doc({});
-    (met.semantic_model[0].metrics[0] as any).ai_context = proto();
+    (met.metrics[0] as any).ai_context = proto();
     expect(() => fromDocument(met)).toThrow("metric 'n': custom ai_context member '__proto__'");
   });
 
@@ -3251,18 +3162,17 @@ ${body}    datasets:
 
   test('the error names the field whose member is __proto__', () => {
     const text = `version: "${GOOGLE}"
-semantic_model:
-  - name: m
-    datasets:
-      - name: d
-        source: bigquery.googleapis.com/projects/p/datasets/d/tables/t
-        primary_key: [id]
-        fields:
-          - name: id
-            expression: id
-            ai_context:
-              custom:
-                __proto__: 1
+name: m
+entities:
+  - name: d
+    source: bigquery.googleapis.com/projects/p/datasets/d/tables/t
+    primary_key: [id]
+    fields:
+      - name: id
+        expression: { sql: id }
+        ai_context:
+          custom:
+            __proto__: 1
 `;
     expect(() => loadModels(text))
         .toThrow("field 'd.id': custom ai_context member '__proto__' is not supported");
@@ -3270,16 +3180,15 @@ semantic_model:
 
   test('in the Google flavor a sibling __proto__ is an unrecognized key', () => {
     const text = `version: "${GOOGLE}"
-semantic_model:
-  - name: m
-    ai_context:
-      __proto__: 1
-    datasets:
-      - name: d
-        source: bigquery.googleapis.com/projects/p/datasets/d/tables/t
-        primary_key: [id]
-        fields:
-          - { name: id, expression: id }
+name: m
+ai_context:
+  __proto__: 1
+entities:
+  - name: d
+    source: bigquery.googleapis.com/projects/p/datasets/d/tables/t
+    primary_key: [id]
+    fields:
+      - { name: id, expression: { sql: id } }
 `;
     expect(() => loadModels(text))
         .toThrow("model 'm': ai_context has an unrecognized key '__proto__'.");
@@ -3298,22 +3207,25 @@ describe('per-engine expression lists', () => {
       const { models } = load(v, {
         name: 'm',
         datasets: [{
-          name: 'orders', source: 'bigquery.googleapis.com/projects/p/datasets/d/tables/orders', primary_key: ['id'],
-          fields: [{
-            name: 'net',
-            expression: {
-              dialects: [
-                { dialect: 'ANSI_SQL', expression: 'gross - tax' },
-                { dialect: 'BIGQUERY', expression: 'SAFE_SUBTRACT(gross, tax)' },
-                { dialect: 'SPANNER', expression: 'gross - COALESCE(tax, 0)' },
-              ],
+          name: 'orders', source: bqTable('orders'), primary_key: ['id'],
+          fields: [
+            fieldEntry('id'),
+            {
+              name: 'net',
+              expression: {
+                nonportable_dialects: [
+                  { dialect: 'ANSI_SQL', expression: 'gross - tax' },
+                  { dialect: 'BIGQUERY', expression: 'SAFE_SUBTRACT(gross, tax)' },
+                  { dialect: 'SPANNER', expression: 'gross - COALESCE(tax, 0)' },
+                ],
+              },
             },
-          }],
+          ],
         }],
         metrics: [{
           name: 'rev',
           expression: {
-            dialects: [
+            nonportable_dialects: [
               { dialect: 'SNOWFLAKE', expression: 'SUM(orders.net)' },
               { dialect: 'BIGQUERY', expression: 'SUM(orders.net)' },
               { dialect: 'POSTGRES', expression: 'SUM(orders.net)::numeric' },
@@ -3321,7 +3233,7 @@ describe('per-engine expression lists', () => {
           },
         }],
       });
-      const field = models[0].entities[0].fields[0];
+      const field = models[0].entities[0].fields[1];
       expect(field.stringForm).toBe(false);
       expect(field.dialects).toEqual([
         { dialect: 'ANSI_SQL', expression: 'gross - tax' },
@@ -3346,60 +3258,19 @@ describe('per-engine expression lists', () => {
       expect(() => load(v, {
         name: 'm',
         datasets: [{
-          name: 'orders', source: 'bigquery.googleapis.com/projects/p/datasets/d/tables/orders', primary_key: ['id'],
+          name: 'orders', source: bqTable('orders'), primary_key: ['id'],
           fields: [{
             name: 'id',
             expression: {
-              dialects: [
+              nonportable_dialects: [
                 { dialect: 'BIGQUERY', expression: 'id' },
                 { dialect: 'BIGQUERY', expression: 'o_id' },
               ],
             },
           }],
         }],
-      })).toThrow("Duplicate dialect 'BIGQUERY' in expression dialects.");
+      })).toThrow("Duplicate dialect 'BIGQUERY' in expression nonportable_dialects.");
     }
-  });
-
-  test('the short form in Google flavor loads as a one-entry ANSI_SQL list with stringForm:true and no BIGQUERY fallback warning, and is rejected in vanilla', () => {
-    const { models, warnings } = load(GOOGLE, {
-      name: 'm',
-      datasets: [{
-        name: 'orders', source: 'bigquery.googleapis.com/projects/p/datasets/d/tables/orders', primary_key: ['id'],
-        fields: [
-          { name: 'id', expression: 'o_id' },
-          { name: 'amount', expression: 'o_amount' },
-        ],
-      }],
-      metrics: [{ name: 'total', expression: 'SUM(orders.amount)' }],
-    });
-    const field = models[0].entities[0].fields[0];
-    expect(field.stringForm).toBe(true);
-    expect(field.dialects).toEqual([{ dialect: 'ANSI_SQL', expression: 'o_id' }]);
-    expect(field.expression).toBe('o_id');
-
-    const metric = models[0].metrics[0];
-    expect(metric.stringForm).toBe(true);
-    expect(metric.dialects).toEqual([{ dialect: 'ANSI_SQL', expression: 'SUM(orders.amount)' }]);
-    expect(metric.expression).toBe('SUM(orders.amount)');
-    expect(warnings.some(w => w.includes('BIGQUERY'))).toBe(false);
-
-    expect(() => load(VANILLA, {
-      name: 'm',
-      datasets: [{
-        name: 'orders', source: 'bigquery.googleapis.com/projects/p/datasets/d/tables/orders', primary_key: ['id'],
-        fields: [{ name: 'id', expression: 'o_id' }],
-      }],
-    })).toThrow(/dialects:\n\s+- dialect: ANSI_SQL\n\s+expression: "o_id"/);
-
-    expect(() => load(VANILLA, {
-      name: 'm',
-      datasets: [{
-        name: 'orders', source: 'bigquery.googleapis.com/projects/p/datasets/d/tables/orders', primary_key: ['id'],
-        fields: [{ name: 'id', expression: expr('o_id') }],
-      }],
-      metrics: [{ name: 'total', expression: 'SUM(orders.id)' }],
-    })).toThrow(/dialects:\n\s+- dialect: ANSI_SQL\n\s+expression: "SUM\(orders\.id\)"/);
   });
 
   test('an expression dialect entry with an extra key is rejected', () => {
@@ -3407,51 +3278,53 @@ describe('per-engine expression lists', () => {
       expect(() => load(v, {
         name: 'm',
         datasets: [{
-          name: 'orders', source: 'bigquery.googleapis.com/projects/p/datasets/d/tables/orders', primary_key: ['id'],
+          name: 'orders', source: bqTable('orders'), primary_key: ['id'],
           fields: [{
             name: 'id',
             expression: {
-              dialects: [
+              nonportable_dialects: [
                 { dialect: 'BIGQUERY', expression: 'id', note: 'extra' },
               ],
             },
           }],
         }],
       })).toThrow(
-          "field 'orders.id': unknown key 'note' in entry 1 of 'dialects' of 'expression'; it takes " +
-          "'dialect' and 'expression'");
+        "field 'orders.id': unknown key 'note' in entry 1 of 'nonportable_dialects' of 'expression'; it takes " +
+        "'dialect' and 'expression'",
+      );
     }
   });
 
   test('lowercase LoadOptions.dialect still picks the uppercase dialect entry', () => {
     const { models } = fromDocument({
       version: VANILLA,
-      semantic_model: [{
-        name: 'm',
-        datasets: [{
-          name: 'orders', source: 'bigquery.googleapis.com/projects/p/datasets/d/tables/orders', primary_key: ['id'],
-          fields: [{
+      name: 'm',
+      datasets: [{
+        name: 'orders', source: bqTable('orders'), primary_key: ['id'],
+        fields: [
+          fieldEntry('id'),
+          {
             name: 'net',
             expression: {
-              dialects: [
+              nonportable_dialects: [
                 { dialect: 'ANSI_SQL', expression: 'gross - tax' },
                 { dialect: 'BIGQUERY', expression: 'SAFE_SUBTRACT(gross, tax)' },
               ],
             },
-          }],
-        }],
+          },
+        ],
       }],
     }, { dialect: 'bigquery' });
-    expect(models[0].entities[0].fields[0].expression).toBe('SAFE_SUBTRACT(gross, tax)');
+    expect(models[0].entities[0].fields[1].expression).toBe('SAFE_SUBTRACT(gross, tax)');
   });
 });
 
 
 describe('strict entity sources', () => {
-  // Loads a Google-flavor model whose one dataset, orders, reads `source`.
+  // Loads a Google-flavor model whose one entity, orders, reads `source`.
   const loadSource = (source: string) => load(GOOGLE, {
     name: 'm',
-    datasets: [{ name: 'orders', source, primary_key: ['id'], fields: [] }],
+    entities: [{ name: 'orders', source, primary_key: ['id'], fields: [fieldEntry('id')] }],
   });
 
   test('a source with whitespace at either end is rejected', () => {
@@ -3468,8 +3341,7 @@ describe('strict entity sources', () => {
       'BigQuery.googleapis.com/projects/p/datasets/d/tables/t',
     ]) {
       for (const source of [name, `//${name}`]) {
-        const doc = { name: 'm', datasets: [{ name: 'orders', source, primary_key: ['id'], fields: [] }] };
-        expect(() => load(GOOGLE, doc))
+        expect(() => loadSource(source))
             .toThrow(/is not a valid table reference/);
       }
     }
@@ -3496,10 +3368,7 @@ describe('strict entity sources', () => {
 
   for (const [label, authored, expectedDataSource] of cases) {
     test(`a ${label} resource name loads and populates authoredSource and dataSource`, () => {
-      const { models } = load(GOOGLE, {
-        name: 'm',
-        datasets: [{ name: 'orders', source: authored, primary_key: ['id'], fields: [] }],
-      });
+      const { models } = loadSource(authored);
       const entity = models[0].entities[0];
       expect(entity.authoredSource).toBe(authored);
       expect(entity.dataSource).toBe(expectedDataSource);
@@ -3531,10 +3400,7 @@ describe('strict entity sources', () => {
       const form = kind === 'uri' ?
           "a resource URI; write its GCP resource name, without the leading '//'" :
           "a Knowledge Catalog name; write the table's GCP resource name";
-        expect(() => load(GOOGLE, {
-          name: 'm',
-          datasets: [{ name: 'orders', source: written, primary_key: ['id'], fields: [] }],
-          }))
+      expect(() => loadSource(written))
           .toThrow(
               `entity 'orders': source '${written}' is ${form}: '${name}'.`);
     }
@@ -3604,10 +3470,7 @@ describe('strict entity sources', () => {
     ] as const) {
       for (const source of sources) {
         expect(databaseOf(source)).toBeUndefined();
-        expect(() => load(GOOGLE, {
-          name: 'm',
-          datasets: [{ name: 'orders', source, primary_key: ['id'], fields: [] }],
-        })).toThrow(
+        expect(() => loadSource(source)).toThrow(
           `entity 'orders': source '${source}' is a ${service} resource; the ` +
           `preview does not support ${service} sources yet.`);
       }
@@ -3651,44 +3514,26 @@ describe('strict entity sources', () => {
       'spanner.googleapis.com/projects/p/instances/i/databases/db/graphs/g',
     ]) {
       expect(databaseOf(bad)).toBeUndefined();
-      expect(() => load(GOOGLE, {
-        name: 'm',
-        datasets: [{ name: 'orders', source: bad, primary_key: ['id'], fields: [] }],
-      })).toThrow(/is not a valid table reference/);
+      expect(() => loadSource(bad)).toThrow(/is not a valid table reference/);
     }
   });
 
   test('a four-segment Spanner or AlloyDB catalog name is rejected', () => {
-    expect(() => load(GOOGLE, {
-      name: 'm',
-      datasets: [{ name: 'orders', source: 'spanner:acme.inst.db.orders', primary_key: ['id'], fields: [] }],
-    })).toThrow(/is not a valid table reference/);
-
-    expect(() => load(GOOGLE, {
-      name: 'm',
-      datasets: [{ name: 'orders', source: 'alloydb:acme.cl.db.orders', primary_key: ['id'], fields: [] }],
-    })).toThrow(/is not a valid table reference/);
+    expect(() => loadSource('spanner:acme.inst.db.orders')).toThrow(/is not a valid table reference/);
+    expect(() => loadSource('alloydb:acme.cl.db.orders')).toThrow(/is not a valid table reference/);
   });
 
   test('the instance-based AlloyDB name is rejected with a migration hint in any spelling', () => {
     const legacy =
         'alloydb.googleapis.com/projects/acme/locations/us-central1/clusters/cl/instances/inst/databases/db/tables/orders';
-    const doc = {
-      name: 'm',
-      datasets: [{ name: 'orders', source: legacy, primary_key: ['id'], fields: [] }],
-    };
-    expect(() => load(GOOGLE, doc)).toThrow(
+    expect(() => loadSource(legacy)).toThrow(
         "uses the legacy instance-based AlloyDB URI. An AlloyDB database belongs to its " +
         "cluster and a table to a schema in it; write 'alloydb.googleapis.com/projects/acme/" +
         "locations/us-central1/clusters/cl/databases/db/schemas/<schema>/tables/orders'.");
 
     // Written as a name or a resource URI, it gets the same message.
-    const uriDoc = {
-      name: 'm',
-      datasets: [{ name: 'orders', source: `//${legacy}`, primary_key: ['id'], fields: [] }],
-    };
-    for (const d of [doc, uriDoc]) {
-      expect(() => load(GOOGLE, d)).toThrow('uses the legacy instance-based AlloyDB URI');
+    for (const source of [legacy, `//${legacy}`]) {
+      expect(() => loadSource(source)).toThrow('uses the legacy instance-based AlloyDB URI');
     }
   });
 
@@ -3704,10 +3549,7 @@ describe('strict entity sources', () => {
       'bigquery:p.d.`a.b`',
     ]) {
       expect(databaseOf(bad)).toBeUndefined();
-      expect(() => load(GOOGLE, {
-        name: 'm',
-        datasets: [{ name: 'orders', source: bad, primary_key: ['id'], fields: [] }],
-      })).toThrow(/is not a valid table reference/);
+      expect(() => loadSource(bad)).toThrow(/is not a valid table reference/);
     }
   });
 
@@ -3787,10 +3629,7 @@ describe('strict entity sources', () => {
       ['shop." orders"', 'bigquery.googleapis.com/projects/<project>/datasets/shop/tables/ orders'],
       ['acme.raw.orders', 'bigquery.googleapis.com/projects/acme/datasets/raw/tables/orders'],
     ]) {
-      expect(() => load(GOOGLE, {
-        name: 'm',
-        datasets: [{ name: 'orders', source: bare, primary_key: ['id'], fields: [] }],
-      })).toThrow(
+      expect(() => loadSource(bare)).toThrow(
         `entity 'orders': bare table name '${bare}' is not a valid source. ` +
         `Write the table's GCP resource name instead, for example:\n` +
         `  source: ${hint}\n` + VIA_IMPORT,
@@ -3802,19 +3641,13 @@ describe('strict entity sources', () => {
       'source: bigquery.googleapis.com/projects/acme/datasets/raw/tables/orders\n');
 
     // 3. Four-part bare table name suggests its BigLake resource name
-    expect(() => load(GOOGLE, {
-      name: 'm',
-      datasets: [{ name: 'orders', source: 'acme.lake.sales.orders', primary_key: ['id'], fields: [] }],
-    })).toThrow(
+    expect(() => loadSource('acme.lake.sales.orders')).toThrow(
       "entity 'orders': bare table name 'acme.lake.sales.orders' is not a valid source. Write its BigLake resource name instead:\n  source: biglake.googleapis.com/projects/acme/catalogs/lake/namespaces/sales/tables/orders\n" + VIA_IMPORT,
     );
 
     // 4. Overlong source (> 4000 characters)
     const overlong = `bigquery:acme.sales.${'a'.repeat(4000)}`;
-    expect(() => load(GOOGLE, {
-      name: 'm',
-      datasets: [{ name: 'orders', source: overlong, primary_key: ['id'], fields: [] }],
-    })).toThrow(/exceeds the 4000-character limit/);
+    expect(() => loadSource(overlong)).toThrow(/exceeds the 4000-character limit/);
 
     // 5. Unknown prefix, unsupported URI, or a BigLake name with no namespace
     // or database. The error lists every form.
@@ -3840,10 +3673,7 @@ describe('strict entity sources', () => {
   test('a bare name the hint cannot read gets the general error', () => {
     for (const bare of ['acme.us.inst.shop.orders', 'a..b', '.orders', 'orders.', 'a..b.c',
       'public."or"ders', 'public."orders', 'public."a""b"']) {
-      expect(() => load(GOOGLE, {
-        name: 'm',
-        datasets: [{ name: 'orders', source: bare, primary_key: ['id'], fields: [] }],
-      })).toThrow(`source '${bare}' is not a valid table reference`);
+      expect(() => loadSource(bare)).toThrow(`source '${bare}' is not a valid table reference`);
     }
     // A quoted name is one name, dots included, and the error says so.
     for (const [bare, name] of [['raw.`my.orders`', 'my.orders'], ['public."order.items"', 'order.items'],
@@ -3862,15 +3692,21 @@ describe('strict entity sources', () => {
 describe('deployments and inline profiles', () => {
   const BQ_TARGET = 'bigquery.googleapis.com/projects/acme/datasets/analytics/propertyGraphs/sales';
   const SPANNER_TARGET = 'spanner.googleapis.com/projects/acme/instances/test/databases/sales/graphs/sales';
+  const ordersList = () => [{
+    name: 'orders',
+    source: bqTable('orders', 'raw', 'acme'),
+    primary_key: ['id'],
+    fields: [fieldEntry('id')],
+  }];
 
-  test('a named deployments list loads onto model.deployments without folding into custom_extensions', () => {
+  test('a named deployments list loads onto model.deployments without folding into nonportable_extensions', () => {
     const { models } = load(GOOGLE, {
       name: 'sales',
       deployments: [
         { name: 'prod', target: BQ_TARGET },
         { name: 'staging', target: SPANNER_TARGET, profile: 'spanner_binding' },
       ],
-      datasets: [{ name: 'orders', source: 'bigquery.googleapis.com/projects/acme/datasets/raw/tables/orders', primary_key: ['id'], fields: [] }],
+      entities: ordersList(),
     });
     const m = models[0];
     expect(m.deployments).toEqual([
@@ -3888,7 +3724,7 @@ describe('deployments and inline profiles', () => {
         { name: 'prod', target: BQ_TARGET },
         { name: 'prod', target: SPANNER_TARGET },
       ],
-      datasets: [{ name: 'orders', source: 'bigquery.googleapis.com/projects/acme/datasets/raw/tables/orders', primary_key: ['id'], fields: [] }],
+      entities: ordersList(),
     })).toThrow("model 'sales': duplicate deployment name 'prod'");
   });
 
@@ -3899,7 +3735,7 @@ describe('deployments and inline profiles', () => {
         { name: 'prod', target: BQ_TARGET },
         { name: 'staging', target: BQ_TARGET },
       ],
-      datasets: [{ name: 'orders', source: 'bigquery.googleapis.com/projects/acme/datasets/raw/tables/orders', primary_key: ['id'], fields: [] }],
+      entities: ordersList(),
     })).toThrow(
       `model 'sales': deployments 'prod' and 'staging' target the same resource '${BQ_TARGET}'; each deployment must target a distinct resource`,
     );
@@ -3909,7 +3745,7 @@ describe('deployments and inline profiles', () => {
     const loads = (a: string, b: string) => () => load(GOOGLE, {
       name: 'sales',
       deployments: [{ name: 'prod', target: a }, { name: 'staging', target: b }],
-      datasets: [{ name: 'orders', source: 'bigquery.googleapis.com/projects/acme/datasets/raw/tables/orders', primary_key: ['id'], fields: [] }],
+      entities: ordersList(),
     });
     const ALLOYDB_TARGET = 'alloydb.googleapis.com/projects/acme/locations/us/clusters/c/databases/sales';
     for (const target of [SPANNER_TARGET, BQ_TARGET]) {
@@ -3929,58 +3765,39 @@ describe('deployments and inline profiles', () => {
 
     expect(() => load(GOOGLE, {
       name: 'sales',
-      deployments: [
-        { name: 'prod', target: '' },
-      ],
-      datasets: [{ name: 'orders', source: 'bigquery.googleapis.com/projects/acme/datasets/raw/tables/orders', primary_key: ['id'], fields: [] }],
+      deployments: [{ name: 'prod', target: '' }],
+      entities: ordersList(),
     })).toThrow("deployment 'prod': 'target' is empty; it takes a non-empty string");
   });
 
   test('a deployment entry with an unknown key or an empty name or profile is rejected', () => {
     expect(() => load(GOOGLE, {
       name: 'sales',
-      deployments: [
-        { name: 'prod', target: BQ_TARGET, profle: 'spanner_binding' },
-      ],
-      datasets: [{ name: 'orders', source: 'bigquery.googleapis.com/projects/acme/datasets/raw/tables/orders', primary_key: ['id'], fields: [] }],
+      deployments: [{ name: 'prod', target: BQ_TARGET, profle: 'spanner_binding' }],
+      entities: ordersList(),
     })).toThrow("deployment 'prod': unknown key 'profle'; it takes 'name', 'target' and 'profile'");
 
     expect(() => load(GOOGLE, {
       name: 'sales',
-      deployments: [
-        { name: '', target: BQ_TARGET },
-      ],
-      datasets: [{ name: 'orders', source: 'bigquery.googleapis.com/projects/acme/datasets/raw/tables/orders', primary_key: ['id'], fields: [] }],
+      deployments: [{ name: '', target: BQ_TARGET }],
+      entities: ordersList(),
     })).toThrow("Deployment name '' is not valid");
 
     expect(() => load(GOOGLE, {
       name: 'sales',
-      deployments: [
-        { name: 'prod', target: BQ_TARGET, profile: '' },
-      ],
-      datasets: [{ name: 'orders', source: 'bigquery.googleapis.com/projects/acme/datasets/raw/tables/orders', primary_key: ['id'], fields: [] }],
+      deployments: [{ name: 'prod', target: BQ_TARGET, profile: '' }],
+      entities: ordersList(),
     })).toThrow("deployment 'prod': 'profile' is empty; it takes a non-empty string");
   });
 
-  test(
-      'setting both deployment_target and deployments rejects deployment_target',
-      () => {
-    // The author already has the list, so the message says to drop the old
-    // key rather than add a list they already wrote.
+  test('setting both deployment_target and deployments rejects deployment_target', () => {
     expect(() => load(GOOGLE, {
       name: 'sales',
       deployment_target: BQ_TARGET,
       deployments: [{ name: 'prod', target: SPANNER_TARGET }],
-              datasets: [{
-                name: 'orders',
-                source:
-                    'bigquery.googleapis.com/projects/acme/datasets/raw/tables/orders',
-                primary_key: ['id'],
-                fields: []
-              }],
-            }))
-            .toThrow(
-                'model \'sales\': \'deployment_target\' is no longer supported; remove it, and list its target under \'deployments\' if it is not there already.',
+      entities: ordersList(),
+    })).toThrow(
+      "model 'sales': 'deployment_target' is no longer supported; remove it, and list its target under 'deployments' if it is not there already.",
     );
   });
 
@@ -3988,7 +3805,7 @@ describe('deployments and inline profiles', () => {
     expect(() => load(GOOGLE, {
       name: 'sales',
       deployment_target: `//${BQ_TARGET}`,
-      datasets: [{ name: 'orders', source: 'bigquery.googleapis.com/projects/acme/datasets/raw/tables/orders', primary_key: ['id'], fields: [] }],
+      entities: ordersList(),
     })).toThrow(
       `model 'sales': 'deployment_target' is no longer supported; migrate to the named 'deployments' list:\n` +
       `  deployments:\n` +
@@ -3999,7 +3816,7 @@ describe('deployments and inline profiles', () => {
     expect(() => load(GOOGLE, {
       name: 'sales',
       deployment_target: 123,
-      datasets: [{ name: 'orders', source: 'bigquery.googleapis.com/projects/acme/datasets/raw/tables/orders', primary_key: ['id'], fields: [] }],
+      entities: ordersList(),
     })).toThrow(
       `model 'sales': 'deployment_target' is no longer supported; migrate to the named 'deployments' list:\n` +
       `  deployments:\n` +
@@ -4010,60 +3827,57 @@ describe('deployments and inline profiles', () => {
     expect(() => load(VANILLA, {
       name: 'sales',
       deployment_target: BQ_TARGET,
-      datasets: [{ name: 'orders', source: 'bigquery.googleapis.com/projects/acme/datasets/raw/tables/orders', primary_key: ['id'], fields: [] }],
+      datasets: ordersList(),
     })).toThrow(
-      "model 'sales': 'deployment_target' is not in the open format ('0.2.0.dev0'); list " +
-      "'deployments' in a GOOGLE custom_extensions block on the model, or set version: " +
-      "'0.2.0.dev0/google' and use 'deployments:'",
+      `model 'sales': 'deployment_target' is not in the open format ('${VANILLA}'); list ` +
+      `'deployments' in a GOOGLE nonportable_extensions block on the model, or set version: ` +
+      `'${GOOGLE}' and use 'deployments:'`,
     );
 
     expect(() => load(VANILLA, {
       name: 'sales',
       deployments: [{ name: 'prod', target: BQ_TARGET }],
-      datasets: [{ name: 'orders', source: 'bigquery.googleapis.com/projects/acme/datasets/raw/tables/orders', primary_key: ['id'], fields: [] }],
+      datasets: ordersList(),
     })).toThrow(
-      "model 'sales': 'deployments' is not in the open format ('0.2.0.dev0'); list " +
-      "'deployments' in a GOOGLE custom_extensions block on the model, or set version: " +
-      "'0.2.0.dev0/google' and use 'deployments:'",
+      `model 'sales': 'deployments' is not in the open format ('${VANILLA}'); list ` +
+      `'deployments' in a GOOGLE nonportable_extensions block on the model, or set version: ` +
+      `'${GOOGLE}' and use 'deployments:'`,
     );
   });
 
   test('an inline profiles key is rejected in both flavors, naming the model and where profiles go', () => {
-    const datasets = [{ name: 'orders', source: 'bigquery.googleapis.com/projects/acme/datasets/raw/tables/orders', primary_key: ['id'], fields: [] }];
     expect(() => load(GOOGLE, {
       name: 'sales',
       profiles: {
-        bq: { datasets: [{ name: 'orders', source: 'bigquery.googleapis.com/projects/acme/datasets/raw/tables/orders' }] },
+        bq: { datasets: [{ name: 'orders', source: bqTable('orders', 'raw', 'acme') }] },
       },
-      datasets,
+      entities: ordersList(),
     })).toThrow(
-      "model 'sales': inline 'profiles' are not supported in a '0.2.0.dev0/google' document; write each binding profile in its own sidecar file 'sales.profile.<name>.yaml'.",
+      `model 'sales': inline 'profiles' are not supported in a '${GOOGLE}' document; write each binding profile in its own sidecar file 'sales.profile.<name>.yaml'.`,
     );
 
     expect(() => load(VANILLA, {
       name: 'sales',
-      profiles: [{ name: 'prod', entities: [{ name: 'orders', source: 'bigquery.googleapis.com/projects/acme/datasets/raw/tables/orders' }] }],
-      datasets,
+      profiles: [{ name: 'prod', entities: [{ name: 'orders', source: bqTable('orders', 'raw', 'acme') }] }],
+      datasets: ordersList(),
     })).toThrow(
-      "model 'sales': 'profiles' is not in the open format ('0.2.0.dev0'); " +
-      "list 'profiles' in a GOOGLE custom_extensions block on the model, " +
-      "or set version: '0.2.0.dev0/google' and write each binding profile " +
-      "in its own sidecar file 'sales.profile.<name>.yaml'.",
+      `model 'sales': 'profiles' is not in the open format ('${VANILLA}'); ` +
+      `list 'profiles' in a GOOGLE nonportable_extensions block on the model, ` +
+      `or set version: '${GOOGLE}' and write each binding profile ` +
+      `in its own sidecar file 'sales.profile.<name>.yaml'.`,
     );
 
     expect(() => load(VANILLA, {
       profiles: [{ name: 'prod' }],
-      datasets,
+      datasets: ordersList(),
     })).toThrow(
-      "model: 'profiles' is not in the open format ('0.2.0.dev0'); list " +
-      "'profiles' in a GOOGLE custom_extensions block on the model, or set " +
-      "version: '0.2.0.dev0/google' and write each binding profile in its " +
-      "own sidecar file '<model>.profile.<name>.yaml'.",
+      `model: 'profiles' is not in the open format ('${VANILLA}'); list ` +
+      `'profiles' in a GOOGLE nonportable_extensions block on the model, or set ` +
+      `version: '${GOOGLE}' and write each binding profile in its ` +
+      `own sidecar file '<model>.profile.<name>.yaml'.`,
     );
   });
 });
-
-
 
 
 // Each of these is an author's mistake, so a load reports it as an error
@@ -4071,53 +3885,31 @@ describe('deployments and inline profiles', () => {
 describe('deployment mistakes are reported, not thrown', () => {
   const G = 'bigquery.googleapis.com/projects/p/datasets/d/propertyGraphs/g';
   const doc = (version: string, extra: string, key = 'entities') => `version: "${version}"
-semantic_model:
-  - name: sales
-${extra}    ${key}:
-      - name: orders
-        source: bigquery.googleapis.com/projects/p/datasets/d/tables/orders
-        primary_key: [id]
-        fields:
-          - { name: id, expression: id }
+name: sales
+${extra}${key}:
+  - name: orders
+    source: bigquery.googleapis.com/projects/p/datasets/d/tables/orders
+    primary_key: [id]
+    fields:
+      - { name: id, expression: { sql: id } }
 `;
-  const GOOGLE = '0.2.0.dev0/google';
-  const both = `    deployment_target: ${G}\n    deployments:\n      - { name: a, target: "${G}" }\n`;
+  const both = `deployment_target: ${G}\ndeployments:\n  - { name: a, target: "${G}" }\n`;
   const cases: [string, string, string][] = [
-    [
-      'both keys', doc(GOOGLE, both),
-      'remove it, and list its target under \'deployments\' if it is not there already'
-    ],
-    [
-      'deployment_target in the open format',
-      doc('0.2.0.dev0', `    deployment_target: ${G}\n`, 'datasets'),
-      '\'deployment_target\' is not in the open format'
-    ],
-    [
-      'both keys in the open format', doc('0.2.0.dev0', both, 'datasets'),
-      '\'deployment_target\' is not in the open format'
-    ],
-    [
-      'deployment_target in the Google flavor',
-      doc(GOOGLE, `    deployment_target: ${G}\n`),
-      '\'deployment_target\' is no longer supported'
-    ],
-    [
-      'deployments in the open format',
-      doc('0.2.0.dev0',
-          `    deployments:\n      - { name: a, target: "${G}" }\n`,
-          'datasets'),
-      '\'deployments\' is not in the open format'
-    ],
-    [
-      'inline profiles in the Google flavor',
-      doc(GOOGLE, `    profiles:\n      - name: prod\n`),
-      'inline \'profiles\' are not supported'
-    ],
-    ['inline profiles in the open format',
-     doc('0.2.0.dev0', `    profiles:\n      - name: prod\n`, 'datasets'),
-      '\'profiles\' is not in the open format (\'0.2.0.dev0\')'
-    ],
-    ['two deployments with one target', doc(GOOGLE, `    deployments:\n      - { name: a, target: "${G}" }\n      - { name: b, target: "${G}" }\n`),
+    ['both keys', doc(GOOGLE, both),
+     "remove it, and list its target under 'deployments' if it is not there already"],
+    ['deployment_target in the open format', doc(VANILLA, `deployment_target: ${G}\n`, 'datasets'),
+     "'deployment_target' is not in the open format"],
+    ['both keys in the open format', doc(VANILLA, both, 'datasets'),
+     "'deployment_target' is not in the open format"],
+    ['deployment_target in the Google flavor', doc(GOOGLE, `deployment_target: ${G}\n`),
+     "'deployment_target' is no longer supported"],
+    ['deployments in the open format', doc(VANILLA, `deployments:\n  - { name: a, target: "${G}" }\n`, 'datasets'),
+     "'deployments' is not in the open format"],
+    ['inline profiles in the Google flavor', doc(GOOGLE, 'profiles:\n  - name: prod\n'),
+     "inline 'profiles' are not supported"],
+    ['inline profiles in the open format', doc(VANILLA, 'profiles:\n  - name: prod\n', 'datasets'),
+     `'profiles' is not in the open format ('${VANILLA}')`],
+    ['two deployments with one target', doc(GOOGLE, `deployments:\n  - { name: a, target: "${G}" }\n  - { name: b, target: "${G}" }\n`),
      'target the same resource'],
   ];
   for (const [label, text, message] of cases) {
@@ -4143,18 +3935,18 @@ describe('names are checked on load', () => {
       target: 'bigquery.googleapis.com/projects/p/datasets/d/propertyGraphs/g',
     }],
     datasets: [
-      { name: n.entity ?? 'orders', source: 'bigquery.googleapis.com/projects/p/datasets/d/tables/orders', primary_key: ['id'],
+      { name: n.entity ?? 'orders', source: bqTable('orders'), primary_key: ['id'],
         fields: [
-          { name: 'id', expression: 'id' },
-          { name: n.field ?? '_customer_id', expression: 'customer_id' },
+          fieldEntry('id'),
+          { name: n.field ?? '_customer_id', expression: expr('customer_id') },
         ] },
-      { name: 'customers', source: 'bigquery.googleapis.com/projects/p/datasets/d/tables/customers', primary_key: ['id'], fields: [] },
+      { name: 'customers', source: bqTable('customers'), primary_key: ['id'], fields: [fieldEntry('id')] },
     ],
     relationships: [{
       name: n.relationship ?? 'orders_to_customers', from: n.entity ?? 'orders',
       to: 'customers', from_columns: [n.field ?? '_customer_id'], to_columns: ['id'],
     }],
-    metrics: [{ name: n.metric ?? 'order_count', expression: `COUNT(${n.entity ?? 'orders'}.id)` }],
+    metrics: [{ name: n.metric ?? 'order_count', expression: expr(`COUNT(${n.entity ?? 'orders'}.id)`) }],
   });
 
   test('valid names load, with a hyphen in the model and deployment names and a leading underscore in a field', () => {
@@ -4175,32 +3967,38 @@ describe('names are checked on load', () => {
     }
   });
 
-  test('a name over its length limit is rejected', () => {
-    expect(() => load(GOOGLE, doc({ entity: 'e'.repeat(501) })))
-        .toThrow('is 501 characters long; names may be at most 500 characters.');
-    expect(() => load(GOOGLE, doc({ field: 'f'.repeat(301) })))
-        .toThrow('is 301 characters long; names may be at most 300 characters.');
-    expect(load(GOOGLE, doc({ entity: 'e'.repeat(500), field: 'f'.repeat(300) })).models)
-        .toHaveLength(1);
+  test('a name over its 0.3.0 length limit is rejected', () => {
+    expect(() => load(GOOGLE, doc({ entity: 'e'.repeat(129) })))
+      .toThrow('is 129 characters long; names may be at most 128 characters.');
+    expect(() => load(GOOGLE, doc({ field: 'f'.repeat(129) })))
+      .toThrow('is 129 characters long; names may be at most 128 characters.');
+    expect(() => load(GOOGLE, doc({ model: 'm'.repeat(501) })))
+      .toThrow('is 501 characters long; names may be at most 500 characters.');
+    expect(load(GOOGLE, doc({
+      model: 'm'.repeat(500),
+      deployment: 'd'.repeat(500),
+      entity: 'e'.repeat(128),
+      field: 'f'.repeat(128),
+    })).models).toHaveLength(1);
   });
 
   test('a deployment name in a vanilla GOOGLE block is checked on load', () => {
     const vanilla = {
       name: 'sales',
-      custom_extensions: [{
+      nonportable_extensions: [{
         vendor_name: 'GOOGLE',
-        data: JSON.stringify({deployments: [{
+        data: { deployments: [{
           name: 'prod,us',
           target: 'bigquery.googleapis.com/projects/p/datasets/d/propertyGraphs/g',
-        }]}),
+        }] },
       }],
       datasets: [{
-        name: 'orders', source: 'bigquery.googleapis.com/projects/p/datasets/d/tables/orders', primary_key: ['id'],
-        fields: [{name: 'id', expression: {dialects: [{dialect: 'ANSI_SQL', expression: 'id'}]}}],
+        name: 'orders', source: bqTable('orders'), primary_key: ['id'],
+        fields: [fieldEntry('id', 'id', 'ANSI_SQL')],
       }],
     };
     expect(() => load(VANILLA, vanilla))
-        .toThrow("model 'sales': Deployment name 'prod,us' is not valid");
+      .toThrow("model 'sales': Deployment name 'prod,us' is not valid");
   });
 
   test('a vanilla document is held to the same patterns', () => {
@@ -4213,48 +4011,48 @@ describe('names are checked on load', () => {
     const cases: Array<[Record<string, unknown>, string]> = [
       [
         {
-          datasets: [
-            { name: 'customers', source: 'bigquery.googleapis.com/projects/p/datasets/d/tables/customers', primary_key: ['id'],
-              fields: [
-                { name: 'customer_id', expression: 'customer_id' },
-                { name: 'customer_id', expression: 'customer_id_2' },
-              ] },
-          ],
+          datasets: [{
+            name: 'customers', source: bqTable('customers'), primary_key: ['customer_id'],
+            fields: [
+              fieldEntry('customer_id'),
+              fieldEntry('customer_id', 'customer_id_2'),
+            ],
+          }],
           relationships: [], metrics: [],
         },
-        "entity 'customers': duplicate field name 'customer_id'; names must be unique."
+        "entity 'customers': duplicate field name 'customer_id'; names must be unique.",
+      ],
+      [
+        {
+          datasets: [{
+            name: 'customers', source: bqTable('customers'), primary_key: ['customer_id'],
+            fields: [
+              fieldEntry('customer_id'),
+              fieldEntry('Customer_ID', 'customer_id_2'),
+            ],
+          }],
+          relationships: [], metrics: [],
+        },
+        "entity 'customers': duplicate field name 'Customer_ID' (case-insensitive collision with 'customer_id'); names must be unique.",
       ],
       [
         {
           datasets: [
-            { name: 'customers', source: 'bigquery.googleapis.com/projects/p/datasets/d/tables/customers', primary_key: ['id'],
-              fields: [
-                { name: 'customer_id', expression: 'customer_id' },
-                { name: 'Customer_ID', expression: 'customer_id_2' },
-              ] },
+            { name: 'orders', source: bqTable('orders'), primary_key: ['id'], fields: [fieldEntry('id')] },
+            { name: 'Orders', source: bqTable('orders2'), primary_key: ['id'], fields: [fieldEntry('id')] },
           ],
           relationships: [], metrics: [],
         },
-        "entity 'customers': duplicate field name 'Customer_ID' (case-insensitive collision with 'customer_id'); names must be unique."
-      ],
-      [
-        {
-          datasets: [
-            { name: 'orders', source: 'bigquery.googleapis.com/projects/p/datasets/d/tables/orders', primary_key: ['id'], fields: [] },
-            { name: 'Orders', source: 'bigquery.googleapis.com/projects/p/datasets/d/tables/orders2', primary_key: ['id'], fields: [] },
-          ],
-          relationships: [], metrics: [],
-        },
-        "model 'sales-analytics': duplicate entity name 'Orders' (case-insensitive collision with 'orders'); names must be unique."
+        "model 'sales-analytics': duplicate entity name 'Orders' (case-insensitive collision with 'orders'); names must be unique.",
       ],
       [
         {
           metrics: [
-            { name: 'order_count', expression: 'COUNT(orders.id)' },
-            { name: 'Order_Count', expression: 'COUNT(orders.id)' },
+            { name: 'order_count', expression: expr('COUNT(orders.id)') },
+            { name: 'Order_Count', expression: expr('COUNT(orders.id)') },
           ],
         },
-        "model 'sales-analytics': duplicate metric name 'Order_Count' (case-insensitive collision with 'order_count'); names must be unique."
+        "model 'sales-analytics': duplicate metric name 'Order_Count' (case-insensitive collision with 'order_count'); names must be unique.",
       ],
       [
         {
@@ -4263,7 +4061,7 @@ describe('names are checked on load', () => {
             { name: 'Orders_To_Customers', from: 'orders', to: 'customers', from_columns: ['_customer_id'], to_columns: ['id'] },
           ],
         },
-        "model 'sales-analytics': duplicate relationship name 'Orders_To_Customers' (case-insensitive collision with 'orders_to_customers'); names must be unique."
+        "model 'sales-analytics': duplicate relationship name 'Orders_To_Customers' (case-insensitive collision with 'orders_to_customers'); names must be unique.",
       ],
       [
         {
@@ -4272,32 +4070,288 @@ describe('names are checked on load', () => {
             { name: 'Prod-US', target: 'bigquery.googleapis.com/projects/p/datasets/d/propertyGraphs/g2' },
           ],
         },
-        "model 'sales-analytics': duplicate deployment name 'Prod-US' (case-insensitive collision with 'prod-us'); names must be unique."
+        "model 'sales-analytics': duplicate deployment name 'Prod-US' (case-insensitive collision with 'prod-us'); names must be unique.",
       ],
     ];
     for (const [over, want] of cases) {
-      expect(() => load(GOOGLE, {...doc(), ...over})).toThrow(want);
+      expect(() => load(GOOGLE, { ...doc(), ...over })).toThrow(want);
+    }
+  });
+});
+
+// ---------------------------------------------------------------------------
+// 0.2.0.dev0-only loader branches retained until b/595483453 removes 0.2.0dev.
+// ---------------------------------------------------------------------------
+describe('Ossie 0.2.0.dev0 compatibility branches (KCMD_OSSIE_0_3=0)', () => {
+  const load02 = (version: string, model: object, opts: LoadOptions = {}) =>
+    fromDocument({ version, semantic_model: [model] }, opts);
+  const google02 = (data: object|string) => ({
+    vendor_name: 'GOOGLE',
+    data: typeof data === 'string' ? data : JSON.stringify(data),
+  });
+  const base02 = (over: Record<string, unknown> = {}) => ({
+    name: 'm',
+    datasets: [{
+      name: 'orders',
+      source: bqTable('orders'),
+      primary_key: ['id'],
+      fields: [{ name: 'id', expression: expr02('id') }],
+    }],
+    ...over,
+  });
+
+  test02('semantic_model wrapper requires a single model and rejects missing, empty, or multiple models', () => {
+    expect(() => fromDocument({ version: VANILLA_02, foo: 'bar' }))
+      .toThrow("the document: 'semantic_model' is missing; it takes a list");
+    expect(() => fromDocument({ version: VANILLA_02, semantic_model: [] }))
+      .toThrow("the document: 'semantic_model' is an empty list; it takes at least one entry");
+    expect(() => fromDocument({
+      version: VANILLA_02,
+      semantic_model: [
+        { name: 'first', datasets: [{ name: 'a', source: bqTable('a'), primary_key: ['id'], fields: [] }] },
+        { name: 'second', datasets: [{ name: 'b', source: bqTable('b'), primary_key: ['id'], fields: [] }] },
+      ],
+    })).toThrow(/a document declares one model; split 'second' into its own file/);
+  });
+
+  test02('bare-string expressions expand in 0.2.0.dev0/google, reject in 0.2.0.dev0, and dialects accepts OSSIE_SQL_2026', () => {
+    const { models, warnings } = load02(GOOGLE_02, {
+      name: 'm',
+      datasets: [{
+        name: 'orders',
+        source: bqTable('orders'),
+        primary_key: ['id'],
+        fields: [{ name: 'id', expression: 'o_id' }, { name: 'amount', expression: 'o_amount' }],
+      }],
+      metrics: [{ name: 'total', expression: 'SUM(orders.amount)' }],
+    });
+    expect(models[0].entities[0].fields[0]).toMatchObject({
+      expression: 'o_id',
+      stringForm: true,
+      dialects: [{ dialect: 'ANSI_SQL', expression: 'o_id' }],
+    });
+    expect(models[0].metrics[0]).toMatchObject({
+      expression: 'SUM(orders.amount)',
+      stringForm: true,
+      dialects: [{ dialect: 'ANSI_SQL', expression: 'SUM(orders.amount)' }],
+    });
+    expect(warnings).toEqual([]);
+
+    // 0.2.0 double-quote warning in bare-string form uses 0.2.0 field wording.
+    const dq = load02(GOOGLE_02, {
+      name: 'm',
+      datasets: [{
+        name: 't',
+        source: bqTable('t'),
+        primary_key: ['x'],
+        fields: [{ name: 'f', expression: '"x"' }],
+      }],
+    });
+    expect(dq.warnings).toContain(
+      `field 't.f': BigQuery reads "x" in its 'ANSI_SQL' expression as text; ` +
+      "if you meant a column or a field, give it a 'BIGQUERY' expression that names a column alone, " +
+      'in backticks if it needs quoting, and a field of the entity whose fields list holds this ' +
+      "expression as '<entity>.<field>'",
+    );
+
+    // 0.2.0 blank/comment bare string offers removing expression to leave unbound.
+    for (const bad of ['""', '"  "', '"-- todo"', '"# todo"']) {
+      expect(() => loadModels(
+        `version: "${GOOGLE_02}"\nsemantic_model:\n  - name: m\n    entities:\n      - name: orders\n` +
+        `        source: ${bqTable('orders')}\n        primary_key: [id]\n        fields: [{name: notes, expression: ${bad}}]\n`,
+      )).toThrow("write the field's SQL, or remove 'expression' to leave the field unbound");
+    }
+
+    // 0.2.0 vanilla rejects bare strings with a dialects: hint (even when blank).
+    for (const raw of ['o_id', '']) {
+      expect(() => load02(VANILLA_02, {
+        name: 'm',
+        datasets: [{ name: 'orders', source: bqTable('orders'), primary_key: ['id'], fields: [{ name: 'id', expression: raw }] }],
+      })).toThrow(/dialects:\n\s+- dialect: ANSI_SQL/);
+    }
+    expect(() => load02(VANILLA_02, {
+      ...base02(),
+      metrics: [{ name: 'total', expression: 'SUM(orders.id)' }],
+    })).toThrow(/dialects:\n\s+- dialect: ANSI_SQL\n\s+expression: "SUM\(orders\.id\)"/);
+
+    // 0.2.0 dialects accepts OSSIE_SQL_2026 and uses exact-case quoting hint.
+    const ossie = load02(GOOGLE_02, {
+      ...base02(),
+      metrics: [{ name: 'order_count', expression: expr02('SUM(Order.amount)', 'OSSIE_SQL_2026') }],
+    });
+    expect(ossie.warnings).toContain(
+      "metric 'order_count': expression could not be parsed; entity inference was " +
+      "skipped (set 'entity' on the metric, or double-quote a reserved qualifier, such as \"Order\".amount)",
+    );
+  });
+
+  test02('entity qualifier-only and inherited qualifier-only field expressions are rejected in 0.2.0.dev0', () => {
+    for (const qualifier of ['orders.', 'orders. /* todo */', '`orders`.']) {
+      expect(() => load02(GOOGLE_02, {
+        name: 'shop',
+        entities: [{
+          name: 'orders',
+          source: bqTable('orders'),
+          primary_key: ['id'],
+          fields: [{ name: 'notes', expression: qualifier }],
+        }],
+      })).toThrow("field 'orders.notes': 'expression' is only the qualifier 'orders.'");
+    }
+    for (const [dialect, text] of [['POSTGRES', 'orders.'], ['MYSQL', '# todo\norders.']]) {
+      expect(() => load02(GOOGLE_02, {
+        name: 'shop',
+        entities: [{
+          name: 'orders',
+          source: bqTable('orders'),
+          primary_key: ['id'],
+          fields: [{ name: 'notes', expression: expr02(text, dialect) }],
+        }],
+      })).toThrow(`field 'orders.notes': the ${dialect} entry of 'expression' is only the qualifier 'orders.'`);
+    }
+
+    // A 0.2.0 block profile also rejects a qualifier-only field binding.
+    const qualProfile = { name: 'prod', entities: [{ name: 'orders', fields: [{ name: 'id', expression: 'orders.' }] }] };
+    expect(() => load02(VANILLA_02, base02({ custom_extensions: [google02({ profiles: [qualProfile] })] })))
+      .toThrow("model 'm': profile 'prod': entity 'orders': field 'id': 'expression' is only the qualifier 'orders.'; write the field's SQL");
+
+    // Inherited qualifier-only check runs for both native extends and vanilla GOOGLE block extends.
+    for (const [version, word] of [[GOOGLE_02, 'entity'], [VANILLA_02, 'dataset']] as const) {
+      const child = {
+        name: 'orders',
+        source: bqTable('orders'),
+        primary_key: ['id'],
+        fields: [{ name: 'id', expression: expr02('id') }],
+        ...(version === GOOGLE_02 ?
+          { extends: ['base'] } :
+          { custom_extensions: [google02({ extends: ['base'] })] }),
+      };
+      expect(() => load02(version, {
+        name: 'shop',
+        datasets: [
+          {
+            name: 'base',
+            source: bqTable('base'),
+            primary_key: ['id'],
+            fields: [
+              { name: 'id', expression: expr02('id') },
+              { name: 'notes', expression: expr02('base.orders.') },
+            ],
+          },
+          child,
+        ],
+      })).toThrow(
+        `model 'shop': ${word} 'orders' inherits field 'notes': read on 'orders', ` +
+        "the BIGQUERY entry of 'expression' is only the qualifier 'orders.'; write the field's SQL",
+      );
     }
   });
 
-  test('0.2.0dev keeps refusing display_name and extended_metadata as unknown keys', () => {
-    for (const version of [GOOGLE, VANILLA]) {
-      const base = doc() as any;
-      if (version === VANILLA) delete base.deployments;
-      for (const extra of [{display_name: 'Order ID'}, {extended_metadata: {hidden: true}}]) {
+  test02('custom_extensions JSON-string validation, duplicate JSON keys, deploymentTargets example, and Google-flavor message', () => {
+    for (const data of ['{not json', '[]', '"x"', 'null']) {
+      expect(() => load02(VANILLA_02, base02({ custom_extensions: [google02(data)] })))
+        .toThrow("model 'm': the 'data' of a GOOGLE custom_extensions block must be a JSON object.");
+    }
+    expect(() => load02(VANILLA_02, base02({
+      metrics: [{
+        name: 'order_count',
+        expression: expr02('COUNT(*)'),
+        custom_extensions: [google02('{"entity": "nope", "entity": "orders"}')],
+      }],
+    }))).toThrow("metric 'order_count': the 'data' of a GOOGLE custom_extensions block sets a key twice; set each key once.");
+
+    expect(() => load02(VANILLA_02, base02({
+      custom_extensions: [google02({ deploymentTargets: ['g'] })],
+    }))).toThrow('{"deployments": [{"name": "default", "target": "<target>"}]}.');
+
+    expect(() => load02(GOOGLE_02, base02({ custom_extensions: [google02({})] }))).toThrow(
+      `model 'm': a 'GOOGLE' custom_extensions block is not accepted in a '${GOOGLE_02}' document. ` +
+      'Everything it would carry is a native key in this flavor; write it as one.',
+    );
+  });
+
+  test02('googleBlockProfiles 0.2.0.dev0 paths: listedProfiles, setsAProfilesKeyTwice, and semantic_model forms', () => {
+    const PROD = { name: 'prod', entities: [{ name: 'orders', source: bqTable('orders', 'prod') }] };
+    const doc = (exts: unknown) => JSON.stringify({
+      version: VANILLA_02,
+      semantic_model: [base02({ custom_extensions: exts })],
+    });
+    // listedProfiles accepts YAML mapping data and profiles beside vendor_name.
+    for (const exts of [
+      [{ vendor_name: 'GOOGLE', data: { profiles: [PROD] } }],
+      [{ vendor_name: 'GOOGLE', profiles: [PROD] }],
+      [{ vendor_name: 'GOOGLE', data: null, profiles: [PROD] }],
+    ]) {
+      expect(() => loadModels(doc(exts))).toThrow('custom_extensions');
+      expect(googleBlockProfiles(doc(exts)).map(p => p.name)).toEqual(['prod']);
+    }
+    const dupOther = doc([google02(`{"x": 1, "profiles": ${JSON.stringify([PROD])}, "x": 2}`)]);
+    expect(() => loadModels(dupOther)).toThrow("model 'm'");
+    expect(googleBlockProfiles(dupOther).map(p => p.name)).toEqual(['prod']);
+    // Non-object JSON data throws in valid-shape 0.2.0 block.
+    expect(() => googleBlockProfiles(doc([google02('[]')])))
+      .toThrow("model 'm': the 'data' of a GOOGLE custom_extensions block must be a JSON object.");
+    // setsAProfilesKeyTwice rejects duplicate profiles or duplicate keys inside profiles.
+    for (const data of [
+      `{"profiles": ${JSON.stringify([PROD])}, "profiles": []}`,
+      '{"profiles": [{"name": "prod", "name": "dev"}]}',
+    ]) {
+      for (const block of [google02(data), { ...google02(data), note: 'x' }]) {
+        expect(() => googleBlockProfiles(doc([block])))
+          .toThrow("model 'm': the 'data' of a GOOGLE custom_extensions block sets a key twice");
+      }
+      const pastYaml = `version: "${VANILLA_02}"\nsemantic_model:\n  - name: m\n    description: a\n    description: b\n` +
+        `    custom_extensions:\n      - vendor_name: GOOGLE\n        data: '${data}'\n`;
+      expect(() => googleBlockProfiles(pastYaml))
+        .toThrow('Semantic model load error: could not parse input: Map keys must be unique');
+    }
+    // Single-mapping semantic_model loads profiles; repeated semantic_model throws YAML error.
+    const singleMap = JSON.stringify({
+      version: VANILLA_02,
+      semantic_model: { name: 'm', custom_extensions: [google02({ profiles: [PROD] })] },
+    });
+    expect(googleBlockProfiles(singleMap).map(p => p.name)).toEqual(['prod']);
+    const repeated = `version: "${VANILLA_02}"\nsemantic_model: []\nsemantic_model: []\n`;
+    expect(() => googleBlockProfiles(repeated))
+      .toThrow('Semantic model load error: could not parse input: Map keys must be unique');
+  });
+
+  test02('0.2.0.dev0 refuses display_name and extended_metadata and keeps 300/500 name limits', () => {
+    for (const version of [GOOGLE_02, VANILLA_02]) {
+      for (const extra of [{ display_name: 'Order ID' }, { extended_metadata: { hidden: true } }]) {
         const key = Object.keys(extra)[0];
-        expect(() => load(version, {
-          ...base,
+        expect(() => load02(version, {
+          name: 'sales',
           datasets: [{
-            name: 'orders', source: 'bigquery.googleapis.com/projects/p/datasets/d/tables/orders', primary_key: ['id'],
-            fields: [{name: 'id', expression: {dialects: [{dialect: 'ANSI_SQL', expression: 'id'}]}, ...extra}],
+            name: 'orders', source: bqTable('orders'), primary_key: ['id'],
+            fields: [{ name: 'id', expression: expr02('id', 'ANSI_SQL'), ...extra }],
           }],
         })).toThrow(`unknown key '${key}'; it takes 'name', 'expression', 'datatype', 'description', 'label', 'dimension', 'ai_context' and 'custom_extensions'`);
-        expect(() => load(version, {
-          ...base,
-          metrics: [{name: 'order_count', expression: {dialects: [{dialect: 'ANSI_SQL', expression: 'COUNT(orders.id)'}]}, ...extra}],
+        expect(() => load02(version, {
+          ...base02(),
+          metrics: [{ name: 'order_count', expression: expr02('COUNT(orders.id)', 'ANSI_SQL'), ...extra }],
         })).toThrow(`unknown key '${key}'`);
       }
     }
+    // 0.2.0 Google flavor reports 'a string or a mapping' on mistyped expression.
+    expect(() => load02(GOOGLE_02, {
+      ...base02(),
+      metrics: [{ name: 'n', expression: 5 }],
+    })).toThrow("metric 'n': 'expression' is 5; it takes a string or a mapping");
+    // 0.2.0 keeps 500-char entity and 300-char field limits.
+    expect(load02(GOOGLE_02, {
+      name: 'm',
+      entities: [{
+        name: 'e'.repeat(500), source: bqTable('t'), primary_key: ['id'],
+        fields: [{ name: 'f'.repeat(300), expression: 'f' }],
+      }],
+    }).models).toHaveLength(1);
+    expect(() => load02(GOOGLE_02, {
+      name: 'm',
+      entities: [{ name: 'e'.repeat(501), source: bqTable('t'), fields: [] }],
+    })).toThrow('is 501 characters long; names may be at most 500 characters.');
+    expect(() => load02(GOOGLE_02, {
+      name: 'm',
+      entities: [{ name: 'e', source: bqTable('t'), fields: [{ name: 'f'.repeat(301), expression: 'f' }] }],
+    })).toThrow('is 301 characters long; names may be at most 300 characters.');
   });
 });
