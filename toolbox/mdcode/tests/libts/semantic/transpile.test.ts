@@ -12,12 +12,16 @@ import {describe, expect, spyOn, test} from 'bun:test';
 import {Field, SemanticModel} from '../../../src/libts/semantic/ir';
 import * as sqlParser from '../../../src/libts/semantic/sql_parser';
 import {doubleQuotedNames, SqlTranspiler, transpileModel, TranspileRequest, translatesToBigQuery,} from '../../../src/libts/semantic/transpile';
+import {pinOssie03} from '../ossie03';
+
+pinOssie03('1');
 
 // Builds a one-entity, one-metric model whose interesting fields/metric carry
 // only an imported (vendor) form, so the pass has something to fill. Extra
 // entities/fields/metrics can be layered on by the caller.
 function baseModel(): SemanticModel {
   return {
+    version: '0.3.0.dev0/google',
     name: 'm',
     entities: [{
       name: 'orders',
@@ -47,6 +51,7 @@ function baseModel(): SemanticModel {
 // Builds a single-entity (`orders`) model with `fields` and no metrics.
 function modelWithFields(...fields: Field[]): SemanticModel {
   return {
+    version: '0.3.0.dev0/google',
     name: 'm',
     entities:
         [{name: 'orders', dataSource: 'p.d.orders', keys: ['id'], fields}],
@@ -109,6 +114,7 @@ describe('transpileModel', () => {
       return reqs.map(r => ({id: r.id, sql: r.expression}));
     };
     const allTarget: SemanticModel = {
+      version: '0.3.0.dev0/google',
       name: 'm',
       entities: [{
         name: 'e',
@@ -156,15 +162,23 @@ describe('transpileModel', () => {
       });
 
   test(
-      'rejects a rewrite that quotes an entity qualifier in another case (guard)',
+      'accepts re-cased quoted entity qualifier on 0.3.0 BigQuery and rejects it under exact-case dialects (guard)',
       async () => {
-        // A quoted qualifier names an entity only in its own case, so the
-        // emitter would miss `` `Orders`. ``; the guard must keep the text
-        // verbatim.
-        const {transpiler} = fakeTranspiler(() => 'SUM(`Orders`.amt)');
-        const {model, warnings} =
-            await transpileModel(baseModel(), {transpiler});
+        // Under 0.3.0, BigQuery uses anyCase quoted matching (GoogleSQL), so a
+        // backtick-quoted re-cased qualifier is accepted on BigQuery, while
+        // dialects with exact quoted matching (such as POSTGRES) reject it.
+        const {transpiler: bqTranspiler} =
+            fakeTranspiler(() => 'SUM(`Orders`.amt)');
+        const bq03 = await transpileModel(baseModel(), {transpiler: bqTranspiler});
+        expect(bq03.model.metrics[0].dialects).toEqual([
+          {dialect: 'BIGQUERY', expression: 'SUM(`Orders`.amt)'},
+        ]);
+        expect(bq03.warnings.some(w => w.includes('differs in case'))).toBe(false);
 
+        const {transpiler: pgTranspiler} =
+            fakeTranspiler(() => 'SUM("Orders".amt)');
+        const {model, warnings} = await transpileModel(
+            baseModel(), {transpiler: pgTranspiler, target: 'POSTGRES'});
         const rev = model.metrics[0];
         expect(rev.expression).toBeUndefined();
         expect(rev.dialects).toBeUndefined();
@@ -173,10 +187,29 @@ describe('transpileModel', () => {
                    w => w.includes(`metric 'rev'`) &&
                        w.includes("which differs in case from entity 'orders'")))
             .toBe(true);
-        // A 0.2.0.dev0 model calls an entity a dataset.
-        const vanilla = await transpileModel(
-            {...baseModel(), version: '0.2.0.dev0'}, {transpiler});
-        expect(vanilla.warnings).toContain(
+        // A vanilla 0.3.0.dev0 model calls an entity a dataset.
+        const vanilla03 = await transpileModel(
+            {...baseModel(), version: '0.3.0.dev0'},
+            {transpiler: pgTranspiler, target: 'POSTGRES'});
+        expect(vanilla03.warnings).toContain(
+            "metric 'rev': transpiled 'SNOWFLAKE' -> 'POSTGRES' but " +
+            '\'"Orders".amt\' uses qualifier \'Orders\', which differs in case ' +
+            "from dataset 'orders'; left untranslated");
+
+        // In 0.2.0.dev0, BigQuery uses exact quoted matching and rejects
+        // `` `Orders`. `` for both flavors.
+        const g02 = await transpileModel(
+            {...baseModel(), version: '0.2.0.dev0/google'},
+            {transpiler: bqTranspiler});
+        expect(g02.model.metrics[0].dialects).toBeUndefined();
+        expect(g02.warnings.some(
+                   w => w.includes(`metric 'rev'`) &&
+                       w.includes("which differs in case from entity 'orders'")))
+            .toBe(true);
+        const vanilla02 = await transpileModel(
+            {...baseModel(), version: '0.2.0.dev0'},
+            {transpiler: bqTranspiler});
+        expect(vanilla02.warnings).toContain(
             "metric 'rev': transpiled 'SNOWFLAKE' -> 'BIGQUERY' but " +
             "'`Orders`.amt' uses qualifier 'Orders', which differs in case " +
             "from dataset 'orders'; left untranslated");
@@ -195,6 +228,10 @@ describe('transpileModel', () => {
           'SUM(orders.amt)', 'SUM(Orders.amt)', 'SUM("Orders".amt)',
           'SUM(orders.amt) + SUM("Orders".tax)', "TO_CHAR(orders.d, 'YYYY')",
         ];
+        // Under 0.3.0, BigQuery matches quoted qualifiers case-insensitively.
+        expect(texts.map(e => translatesToBigQuery(node(e), ['orders'], {ossie03: true})))
+            .toEqual([true, true, true, true, false]);
+        // Under 0.2.0 (default when ossie03 is omitted), quoted qualifiers match exact case.
         expect(texts.map(e => translatesToBigQuery(node(e), ['orders'])))
             .toEqual([true, true, false, false, false]);
       });
@@ -209,6 +246,7 @@ describe('transpileModel', () => {
         // vanish and wrongly reject a perfectly good rewrite. The guard now
         // checks the output against itself, so the valid GoogleSQL is accepted.
         const model: SemanticModel = {
+          version: '0.3.0.dev0/google',
           name: 'm',
           entities: [{
             name: 'orders',
@@ -245,6 +283,7 @@ describe('transpileModel', () => {
 
   test('transpiles association (junction) edge-property fields', async () => {
     const withAssoc: SemanticModel = {
+      version: '0.3.0.dev0/google',
       name: 'm',
       entities: [
         {name: 'student', dataSource: 'p.d.student', keys: ['sid'], fields: []},
@@ -300,6 +339,7 @@ describe('transpileModel', () => {
         // dialect. The pass must still transpile it (as portable ANSI) rather
         // than passing `undefined` into the mechanism.
         const model: SemanticModel = {
+          version: '0.3.0.dev0/google',
           name: 'm',
           entities: [{
             name: 'orders',
@@ -332,6 +372,7 @@ describe('transpileModel', () => {
         // `?? 'ANSI_SQL'` would keep the empty string and the adapter would
         // report it unsupported; `|| 'ANSI_SQL'` (the fix) falls back to ANSI.
         const model: SemanticModel = {
+          version: '0.3.0.dev0/google',
           name: 'm',
           entities: [{
             name: 'orders',
@@ -376,6 +417,7 @@ describe('transpileModel', () => {
       'qualifier guard does not mistake a struct subfield for a re-cased entity qualifier',
       async () => {
         const m: SemanticModel = {
+          version: '0.3.0.dev0/google',
           name: 'sales',
           entities: [
             {
@@ -468,7 +510,7 @@ describe('transpileModel', () => {
                 name: 'amt',
                 expression: expr,
                 dialects: [{dialect: 'ANSI_SQL', expression: expr}],
-                stringForm: true,
+                stringForm: false,
               },
               {name: 'bare_ir', expression: expr});
           const {transpiler, seen} =
@@ -500,7 +542,7 @@ describe('transpileModel', () => {
                 name: 'plain',
                 expression: expr,
                 dialects: [{dialect: 'ANSI_SQL', expression: expr}],
-                stringForm: true,
+                stringForm: false,
               },
               {
                 name: 'already_bq',
@@ -517,8 +559,31 @@ describe('transpileModel', () => {
           expect(out.entities[0].fields[0].dialects).toEqual([
             {dialect: 'ANSI_SQL', expression: expr}
           ]);
-          expect(out.entities[0].fields[0].stringForm).toBe(true);
+          expect(out.entities[0].fields[0].stringForm).toBe(false);
         }
+
+        // 0.2.0-only: bare stringForm fields clear stringForm when BIGQUERY is
+        // added and keep stringForm: true when left untranslated (transpile.ts:422).
+        const m02: SemanticModel = {
+          ...modelWithFields(
+              {
+                name: 'quoted',
+                expression: '"orders"."order_amount"',
+                dialects: [{dialect: 'ANSI_SQL', expression: '"orders"."order_amount"'}],
+                stringForm: true,
+              },
+              {
+                name: 'plain',
+                expression: 'orders.order_amount',
+                dialects: [{dialect: 'ANSI_SQL', expression: 'orders.order_amount'}],
+                stringForm: true,
+              }),
+          version: '0.2.0.dev0/google',
+        };
+        const {transpiler: t02} = fakeTranspiler(() => '`orders`.`order_amount`');
+        const {model: out02} = await transpileModel(m02, {transpiler: t02});
+        expect(out02.entities[0].fields[0].stringForm).toBe(false);
+        expect(out02.entities[0].fields[1].stringForm).toBe(true);
       });
 });
 

@@ -7,9 +7,9 @@ import {expect, test} from 'bun:test';
 import * as yaml from 'yaml';
 
 import {importSemanticModelYaml} from '../../../src/libts/semantic/import_model';
-import {pinOssie03} from '../ossie03';
+import {pinOssie03, withOssie03} from '../ossie03';
 
-pinOssie03('0');
+pinOssie03('1');
 
 // How a generated file is written. Every file has a comment above each item
 // and after each line, a blank line above each item, and mixed quoting.
@@ -522,10 +522,72 @@ function check(input: string, output: string) {
 const BQ = 'bigquery.googleapis.com/projects/acme/datasets/sales/tables/orders';
 const CASE = "CASE WHEN status = 'open' THEN 1 ELSE 0 END";
 const sql = (expression: string, dialect = 'ANSI_SQL') =>
-    ({dialects: [{dialect, expression}]});
+    ({nonportable_dialects: [{dialect, expression}]});
 // The `ai_context` members a conversion moves, one of them empty.
 const CUSTOM = {team: {lead: 'ann'}, backup: {owner: {lead: 'ann'}}, notes: null};
 const vanilla = (): any => ({
+  version: '0.3.0.dev0',
+  name: 'retail',
+  description: 'Orders from the web store, the mobile app and the call centre.',
+  datasets: [{
+    name: 'orders',
+    source: BQ,
+    primary_key: ['order_id'],
+    description: 'Net revenue after refunds and discounts,\nin US dollars.',
+    fields: [
+      {name: 'order_id', datatype: 'Integer', expression: sql('order_id')},
+      {name: 'status', expression: sql(CASE)},
+    ],
+  }],
+  relationships: [],
+  metrics: [{name: 'order_count', expression: sql('COUNT(orders.order_id)')}],
+  ai_context: {instructions: 'Prefer net revenue', ...CUSTOM},
+});
+const google = (): any => {
+  const {version: _, datasets, relationships, metrics, ai_context: ai, ...head} =
+      vanilla();
+  const ai_context = {instructions: ai.instructions, custom: CUSTOM};
+  return {
+    version: '0.3.0.dev0/google',
+    ...head,
+    entities: datasets,
+    relationships,
+    metrics: [{
+      name: 'order_count',
+      entity: 'orders',
+      expression: sql('COUNT(orders.order_id)'),
+    }],
+    ai_context,
+  };
+};
+const ds = (m: any) => m.datasets ?? m.entities;
+const fields = (m: any) => ds(m)[0].fields;
+const changed = (model: () => any, change: (m: any) => void) => () => {
+  const m = model();
+  change(m);
+  return m;
+};
+const related = (model: () => any, relationship: object) => changed(model, m => {
+  ds(m).push({
+    name: 'customers', source: BQ.replace('orders', 'customers'),
+    primary_key: ['customer_id'],
+    fields: [{name: 'customer_id', expression: sql('customer_id')}],
+  });
+  fields(m).push({name: 'customer_id', expression: sql('customer_id')});
+  m.relationships = [{
+    name: 'placed_by', from: 'orders', to: 'customers',
+    from_columns: ['customer_id'], to_columns: ['customer_id'], ...relationship,
+  }];
+});
+const ROW_COUNT = {name: 'row_count', expression: sql('COUNT(*)')};
+const MDX = {dialect: 'MDX', expression: '[Orders]'};
+const STRICT = {strict: true, flavor: 'google'} as const;
+
+// 0.2.0.dev0 models for 0.2.0-only text-rewrite branches (extra model in
+// `semantic_model`, bare string expression wrapping and translation).
+const sql02 = (expression: string, dialect = 'ANSI_SQL') =>
+    ({dialects: [{dialect, expression}]});
+const vanilla02 = (): any => ({
   version: '0.2.0.dev0',
   semantic_model: [{
     name: 'retail',
@@ -536,22 +598,21 @@ const vanilla = (): any => ({
       primary_key: ['order_id'],
       description: 'Net revenue after refunds and discounts,\nin US dollars.',
       fields: [
-        {name: 'order_id', datatype: 'Integer', expression: sql('order_id')},
-        {name: 'status', expression: sql(CASE)},
+        {name: 'order_id', datatype: 'Integer', expression: sql02('order_id')},
+        {name: 'status', expression: sql02(CASE)},
       ],
     }],
     relationships: [],
-    metrics: [{name: 'order_count', expression: sql('COUNT(orders.order_id)')}],
+    metrics: [{name: 'order_count', expression: sql02('COUNT(orders.order_id)')}],
     ai_context: {instructions: 'Prefer net revenue', ...CUSTOM},
   }],
 });
-const google = (): any => {
-  const {datasets, ...model} = vanilla().semantic_model[0];
+const google02 = (): any => {
+  const {datasets, ...model} = vanilla02().semantic_model[0];
   for (const f of datasets[0].fields) {
     f.expression = f.expression.dialects[0].expression;
   }
   const {relationships, metrics, ai_context: ai, ...head} = model;
-  const ai_context = {instructions: ai.instructions, custom: CUSTOM};
   return {
     version: '0.2.0.dev0/google',
     semantic_model: [{
@@ -563,36 +624,13 @@ const google = (): any => {
         entity: 'orders',
         expression: 'COUNT(orders.order_id)',
       }],
-      ai_context,
+      ai_context: {instructions: ai.instructions, custom: CUSTOM},
     }],
   };
 };
-const ds = (m: any) =>
-    m.semantic_model[0].datasets ?? m.semantic_model[0].entities;
-const fields = (m: any) => ds(m)[0].fields;
-const changed = (model: () => any, change: (m: any) => void) => () => {
-  const m = model();
-  change(m);
-  return m;
-};
-const related = (model: () => any, relationship: object) => changed(model, m => {
-  const g = m.version.endsWith('google');
-  const expr = (e: string) => g ? e : sql(e);
-  ds(m).push({
-    name: 'customers', source: BQ.replace('orders', 'customers'),
-    primary_key: ['customer_id'],
-    fields: [{name: 'customer_id', expression: expr('customer_id')}],
-  });
-  fields(m).push({name: 'customer_id', expression: expr('customer_id')});
-  m.semantic_model[0].relationships = [{
-    name: 'placed_by', from: 'orders', to: 'customers',
-    from_columns: ['customer_id'], to_columns: ['customer_id'], ...relationship,
-  }];
-});
-const ROW_COUNT = {name: 'row_count', expression: sql('COUNT(*)')};
-const MDX = {dialect: 'MDX', expression: '[Orders]'};
-const STRICT = {strict: true, flavor: 'google'} as const;
-const CHANGES: Array<[string, () => any, object?]> = [
+
+// [label, model builder, import options, KCMD_OSSIE_0_3 flag ('1' default)]
+const CHANGES: Array<[string, () => any, object?, ('0'|'1')?]> = [
   ['a datatype rewritten', changed(vanilla, m => fields(m)[0].datatype = 'integer')],
   ['a source completed', changed(vanilla, m => ds(m)[0].source = 'orders'),
    {sourcePrefix: BQ.replace('/tables/orders', '')}],
@@ -600,45 +638,52 @@ const CHANGES: Array<[string, () => any, object?]> = [
   // above a metric that goes.
   ['a description cut', changed(vanilla, m => {
      ds(m)[0].description = `${'Orders. '.repeat(249)}Order.\n\nMore.`;
-     m.semantic_model[0].metrics[0].description = ds(m)[0].description;
-     m.semantic_model[0].metrics.push(ROW_COUNT);
+     m.metrics[0].description = ds(m)[0].description;
+     m.metrics.push(ROW_COUNT);
    })],
-  ['a first key removed', changed(google, m => {
+  ['a first key removed', changed(vanilla, m => {
      const {source, ...rest} = ds(m)[0];
      ds(m)[0] = {source: 'SELECT * FROM orders', ...rest};
-   })],
-  ['a query source removed', changed(google, m => ds(m)[0].source = 'SELECT * FROM orders')],
-  ['a last dialect removed', changed(vanilla, m => fields(m)[0].expression.dialects.push(MDX))],
-  ['a first dialect removed', changed(vanilla, m => fields(m)[0].expression.dialects.unshift(MDX))],
-  ['a first metric removed', changed(vanilla, m => m.semantic_model[0].metrics.unshift(ROW_COUNT))],
-  ['a last metric removed', changed(vanilla, m => m.semantic_model[0].metrics.push(ROW_COUNT))],
-  ['every metric removed', changed(vanilla, m => m.semantic_model[0].metrics = [ROW_COUNT])],
-  ['an extra model removed', changed(vanilla, m => m.semantic_model.push({name: 'other', datasets: []}))],
+   }), {flavor: 'google'}],
+  ['a query source removed', changed(vanilla, m => ds(m)[0].source = 'SELECT * FROM orders'),
+   {flavor: 'google'}],
+  ['a last dialect removed', changed(vanilla, m => fields(m)[0].expression.nonportable_dialects.push(MDX))],
+  ['a first dialect removed', changed(vanilla, m => fields(m)[0].expression.nonportable_dialects.unshift(MDX))],
+  ['a first metric removed', changed(vanilla, m => m.metrics.unshift(ROW_COUNT))],
+  ['a last metric removed', changed(vanilla, m => m.metrics.push(ROW_COUNT))],
+  ['every metric removed', changed(vanilla, m => m.metrics = [ROW_COUNT])],
+  // 0.2.0-only: pruning an extra model from `semantic_model` (import_model.ts:2707-2721).
+  ['an extra model removed', changed(vanilla02, m => m.semantic_model.push({name: 'other', datasets: []})),
+   undefined, '0'],
   ['a dialect entry added', changed(vanilla, m => fields(m)[0].expression = sql('NVL(order_id, 0)', 'snowflake')),
    {transpile: true}],
-  ['a dialect entry added after two', changed(vanilla, m => fields(m)[0].expression = {dialects: [
-     {dialect: 'POSTGRES', expression: 'CAST(order_id AS INTEGER)'},
+  ['a dialect entry added after two', changed(vanilla, m => fields(m)[0].expression = {nonportable_dialects: [
      {dialect: 'SNOWFLAKE', expression: 'NVL(order_id, 0)'},
+     {dialect: 'POSTGRES', expression: 'CAST(order_id AS INTEGER)'},
    ]}), {transpile: true}],
-  ['a string expression translated', changed(google, m => fields(m)[0].expression = '"orders"."order_id"'),
-   {transpile: true}],
-  ['a string expression wrapped', changed(vanilla, m => fields(m)[0].expression = 'order_id')],
-  ['a third-party file adapted to Google', changed(vanilla, m => m.semantic_model[0].ai_context.owner = 'analytics'),
+  // 0.2.0-only: translating a bare string expression to `{dialects}` (import_model.ts:3268-3277).
+  ['a string expression translated', changed(google02, m => m.semantic_model[0].entities[0].fields[0].expression = '"orders"."order_id"'),
+   {transpile: true}, '0'],
+  // 0.2.0-only: wrapping a bare string expression in vanilla (import_model.ts:2860-2876).
+  ['a string expression wrapped', changed(vanilla02, m => m.semantic_model[0].datasets[0].fields[0].expression = 'order_id'),
+   undefined, '0'],
+  ['a third-party file adapted to Google', changed(vanilla, m => m.ai_context.owner = 'analytics'),
    {flavor: 'google'}],
-  ['a relationship description moved', related(vanilla, {description: 'One customer.', custom_extensions: null})],
-  ['a conversion to Google', related(vanilla, {custom_extensions: [{vendor_name: 'GOOGLE', data: '{"description":"One customer."}'}]}),
+  ['a relationship description moved', related(vanilla, {description: 'One customer.', nonportable_extensions: null})],
+  ['a conversion to Google', related(vanilla, {nonportable_extensions: [{vendor_name: 'GOOGLE', data: {description: 'One customer.'}}]}),
    STRICT],
   // A string `ai_context` that ends in two line breaks, above the next key.
   ['a string ai_context converted to Google', changed(vanilla, m => {
-     const {ai_context, datasets, ...rest} = m.semantic_model[0];
-     m.semantic_model[0] = {
+     const {ai_context, datasets, ...rest} = m;
+     for (const k of Object.keys(m)) delete m[k];
+     Object.assign(m, {
        ...rest, ai_context: 'Prefer net revenue.\nAsk the data team first.\n\n', datasets,
-     };
+     });
    }), STRICT],
   ['a conversion to vanilla', google, {...STRICT, flavor: 'ossie'}],
   ['a conversion to vanilla with a profile file', google, {
      ...STRICT, flavor: 'ossie',
-     profileFiles: [{fileName: 'retail.profile.prod.yaml', content: `name: prod\nentities:\n  - name: orders\n    source: ${BQ}\n    primary_key: [order_id]\n    fields:\n      - {name: order_id, expression: order_id}\n      - {name: status, expression: "${CASE}"}\n`}],
+     profileFiles: [{fileName: 'retail.profile.prod.yaml', content: `name: prod\nentities:\n  - name: orders\n    source: ${BQ}\n    primary_key: [order_id]\n    fields:\n      - {name: order_id, expression: {nonportable_dialects: [{dialect: ANSI_SQL, expression: order_id}]}}\n      - {name: status, expression: {nonportable_dialects: [{dialect: ANSI_SQL, expression: "${CASE}"}]}}\n`}],
    }],
 ];
 const STYLES: Array<[string, Partial<Style>]> = [
@@ -661,61 +706,70 @@ const STYLES: Array<[string, Partial<Style>]> = [
   ['list items that end in a deeper comment, under a line of spaces', {deep: true}],
 ];
 
-// Re-imports `output`. A file with a GOOGLE block is written for kcmd.
-// The output imported again. A profile file the output holds is not passed
+// Re-imports `output`. A file with a GOOGLE block or a 0.3.0 Google-flavor
+// file is written for kcmd. A profile file the output holds is not passed
 // again, since push refuses one beside a vanilla model.
 const again = (output: string, opts: object = {}) => {
   const {profileFiles: _, ...rest} = opts as {profileFiles?: unknown};
+  const firstParty =
+      output.includes('GOOGLE') || output.includes('0.3.0.dev0/google');
   return importSemanticModelYaml(
-      output, {...rest, ...(output.includes('GOOGLE') ? {strict: true} : {})});
+      output, {...rest, ...(firstParty ? {strict: true} : {})});
 };
 
 test.each(CHANGES.flatMap(
-    ([change, model, opts]) => STYLES.map(([style, s]) => [
-      `${change}, ${style},`, write(model(), {...STYLE, ...s}), opts,
+    ([change, model, opts, flag = '1']) => STYLES.map(([style, s]) => [
+      `${change}, ${style},`, write(model(), {...STYLE, ...s}), opts, flag,
     ] as const)))(
-    '%s keeps the rest of the file as it was', async (_, input, opts) => {
-      const res = await importSemanticModelYaml(input, opts);
+    '%s keeps the rest of the file as it was', async (_, input, opts, flag) => {
+      const run = () => importSemanticModelYaml(input, opts);
+      const res = flag === '0' ? await withOssie03('0', run) : await run();
 
       expect(res.errors).toEqual([]);
+      expect(res.files[0].content).not.toBe(input);
       const {input: kept, output, problems} = check(input, res.files[0].content);
       expect(output).toEqual(kept);
       expect(problems).toEqual([]);
-      expect((await again(res.files[0].content, opts)).files[0].content)
-          .toBe(res.files[0].content);
+      const reimported = flag === '0' ?
+          await withOssie03('0', () => again(res.files[0].content, opts)) :
+          await again(res.files[0].content, opts);
+      expect(reimported.files[0].content).toBe(res.files[0].content);
       // The output holds what the same change makes of the input's value with
       // each string on one line.
-      const plain = await importSemanticModelYaml(
+      const runPlain = () => importSemanticModelYaml(
           yaml.stringify(yaml.parse(input), {
             defaultStringType: 'QUOTE_DOUBLE',
             doubleQuotedMinMultiLineLength: Infinity,
             lineWidth: 0,
           }),
           opts);
+      const plain = flag === '0' ? await withOssie03('0', runPlain) : await runPlain();
       expect(canonical(yaml.parse(res.files[0].content)))
           .toBe(canonical(yaml.parse(plain.files[0].content)));
     });
 
-test.each([...CHANGES, ['no change', google] as const].flatMap(
-    ([change, model, opts]) => [
-      [`${change}, pretty JSON,`, JSON.stringify(model(), null, 2), opts],
-      [`${change}, compact JSON,`, JSON.stringify(model()), opts],
+test.each([...CHANGES, ['no change', google, {strict: true}] as const].flatMap(
+    ([change, model, opts, flag = '1']) => [
+      [`${change}, pretty JSON,`, JSON.stringify(model(), null, 2), opts, flag],
+      [`${change}, compact JSON,`, JSON.stringify(model()), opts, flag],
     ] as const))(
-    '%s is written as YAML', async (_, input, opts) => {
+    '%s is written as YAML', async (_, input, opts, flag) => {
       const plain = yaml.stringify(JSON.parse(input));
       const named = {...opts, fileName: 'retail.json'};
+      const run = <T>(fn: () => Promise<T>) =>
+          flag === '0' ? withOssie03('0', fn) : fn();
 
-      const res = await importSemanticModelYaml(input, named);
+      const res = await run(() => importSemanticModelYaml(input, named));
 
       // The output holds what the same change makes of a YAML file, in the
       // input's key order, with no line of only spaces.
       expect(res.warnings).toContain("Converted 'retail.json' to YAML.");
-      const yamlRes = await importSemanticModelYaml(plain, opts);
+      const yamlRes = await run(() => importSemanticModelYaml(plain, opts));
       expect(JSON.stringify(yaml.parse(res.files[0].content)))
           .toBe(JSON.stringify(yaml.parse(yamlRes.files[0].content)));
       expect(res.files[0].content)
           .not.toMatch(/^\s|\n[ \t]+\n|:\n\s*(\[\]|\{\})|\n\s*-\s*\n/);
-      const reimport = await again(res.files[0].content, named);
+      const reimport = await run(() => again(res.files[0].content, named));
       expect(reimport.files[0].content).toBe(res.files[0].content);
       expect(reimport.warnings).not.toContain("Converted 'retail.json' to YAML.");
     });
