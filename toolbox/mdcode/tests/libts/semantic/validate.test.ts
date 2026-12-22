@@ -2222,7 +2222,7 @@ ${metricBlock}`).models[0];
       expect(problems([{
         name: 'avg_order', entity: 'orders', authoredEntity: 'orders',
         dialects: [
-          {dialect: 'BIGQUERY', expression: 'SUM(`ORDERS`.net_amount)'},
+          {dialect: 'BIGQUERY', expression: 'SUM(`oRdErS`.net_amount)'},
           {dialect: 'MYSQL', expression: 'SUM(`Orders`.net_amount)'},
           {dialect: 'SNOWFLAKE', expression: 'SUM("Orders".net_amount)'},
         ],
@@ -2291,7 +2291,7 @@ ${metricBlock}`).models[0];
       expect(validatePushRequirements([loaded(m)])).toEqual(problems);
     });
 
-    test('shows a quoted qualifier in another case in the quotes of an OSSIE_SQL_2026 text', () => {
+    test('refuses a qualified field sql entry and reports wrong-case quoted metric qualifiers in OSSIE_SQL_2026', () => {
       const m = model({
         entities: [{
           ...orders(),
