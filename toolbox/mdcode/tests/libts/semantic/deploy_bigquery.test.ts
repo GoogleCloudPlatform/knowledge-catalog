@@ -16,7 +16,7 @@ import {SemanticModel} from '../../../src/libts/semantic/ir';
 import {loadSemanticModels} from '../../../src/libts/semantic/loader';
 import {pinOssie03} from '../ossie03';
 
-pinOssie03('0');
+pinOssie03('1');
 
 const CTX = new ApiContext('test-project', 'us', 'test-token');
 
@@ -36,15 +36,16 @@ const BQ_URI =
 
 // A loader-valid model that declares a GOOGLE BigQuery Graph deployment target
 // (resolves to demo.sales.sales_graph), and the same model without one.
-const OSSIE =
-    fs.readFileSync(path.join(FIXTURES, 'sales_bq_graph_target.yaml'), 'utf8');
-const OSSIE_NO_TARGET =
-    fs.readFileSync(path.join(FIXTURES, 'sales_no_target.yaml'), 'utf8');
+const OSSIE = fs.readFileSync(
+    path.join(FIXTURES, 'ossie03', 'sales_bq_graph_target.yaml'), 'utf8');
+const OSSIE_NO_TARGET = fs.readFileSync(
+    path.join(FIXTURES, 'ossie03', 'sales_no_target.yaml'), 'utf8');
 // Derived from sales_google_ext.yaml with a (non-BigQuery) Dataplex URI target
 // to exercise the deploy leg's unparseable-target path while keeping the
 // fixture itself schema-valid.
 const OSSIE_DATAPLEX_ONLY =
-    fs.readFileSync(path.join(FIXTURES, 'sales_google_ext.yaml'), 'utf8')
+    fs.readFileSync(
+          path.join(FIXTURES, 'ossie03', 'sales_google_ext.yaml'), 'utf8')
         .replace(
             'bigquery.googleapis.com/projects/demo/datasets/sales/propertyGraphs/sales_graph',
             'projects/demo/locations/us/entryGroups/@bigquery/entries/sales_graph');
@@ -56,6 +57,7 @@ const OSSIE_BAD_TARGET =
 // A model carrying deployments.
 function modelWithDeployments(...targets: string[]): SemanticModel {
   return {
+    version: '0.3.0.dev0/google',
     name: 'm',
     entities: [],
     relationships: [],
@@ -92,8 +94,13 @@ describe('bigQueryGraphTargets', () => {
   });
 
   test('returns [] for a model with no deployments', () => {
-    const {targets} = bigQueryGraphTargets(
-        {name: 'm', entities: [], relationships: [], metrics: []});
+    const {targets} = bigQueryGraphTargets({
+      version: '0.3.0.dev0/google',
+      name: 'm',
+      entities: [],
+      relationships: [],
+      metrics: [],
+    });
     expect(targets).toEqual([]);
   });
 

@@ -1,0 +1,48 @@
+# Test fixture -- Apache Ossie 0.3.0 (0.3.0.dev0).
+#
+# Every identifier position a generator emits, exercised with a GoogleSQL
+# reserved keyword as the name, to pin that each is backtick-quoted so the DDL
+# is valid (a bare `AS Order` is a syntax error). Non-reserved names in the same
+# positions must stay bare.
+#
+# Each expression carries an ANSI_SQL entry beside its BIGQUERY one, because
+# the Spanner goldens share this model and a Spanner graph reads only SPANNER
+# or ANSI_SQL text.
+
+version: "0.3.0.dev0"
+name: reserved_words
+datasets:
+  # `Order` and `Group` are reserved: quoted node labels and REFERENCES.
+  - name: Order
+    source: bigquery.googleapis.com/projects/proj/datasets/ds/tables/orders
+    primary_key: [id]
+    fields:
+      - name: id
+        expression:
+          nonportable_dialects: [{ dialect: BIGQUERY, expression: order_id }, { dialect: ANSI_SQL, expression: order_id }]
+      - name: groupId
+        expression:
+          nonportable_dialects: [{ dialect: BIGQUERY, expression: group_fk }, { dialect: ANSI_SQL, expression: group_fk }]
+      # `order` is a reserved column: quoted on the left of `AS`.
+      - name: rank
+        expression:
+          nonportable_dialects: [{ dialect: BIGQUERY, expression: order }, { dialect: ANSI_SQL, expression: order }]
+  - name: Group
+    source: bigquery.googleapis.com/projects/proj/datasets/ds/tables/groups
+    primary_key: [id]
+    fields:
+      - name: id
+        expression:
+          nonportable_dialects: [{ dialect: BIGQUERY, expression: group_id }, { dialect: ANSI_SQL, expression: group_id }]
+relationships:
+  # `from` is a reserved edge label: quoted alias and REFERENCES targets.
+  - name: from
+    from: Order
+    to: Group
+    from_columns: [groupId]
+    to_columns: [id]
+metrics:
+  # `range` is a reserved measure name: quoted `AS` on the MEASURE.
+  - name: range
+    expression:
+      nonportable_dialects: [{ dialect: BIGQUERY, expression: COUNT(Order.id) }, { dialect: ANSI_SQL, expression: COUNT(Order.id) }]

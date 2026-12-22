@@ -9,7 +9,7 @@ import {SemanticModel} from '../../../src/libts/semantic/ir';
 import {loadModels} from '../../../src/libts/semantic/loader';
 import {pinOssie03} from '../ossie03';
 
-pinOssie03('0');
+pinOssie03('1');
 
 const BQ =
     'bigquery.googleapis.com/projects/acme/datasets/sales/propertyGraphs/retail';
@@ -25,17 +25,16 @@ function modelWith(
     deployments: Array<{name: string; target: string; profile?: string}>):
     SemanticModel {
   const entries = deployments.map(
-      d => `      - name: ${d.name}\n        target: "${d.target}"\n` +
-          (d.profile ? `        profile: ${d.profile}\n` : ''));
-  const text = `version: "0.2.0.dev0/google"
-semantic_model:
-  - name: retail
-    deployments:
-${entries.join('')}    entities:
-      - name: Order
-        primary_key: [id]
-        fields:
-          - { name: id }
+      d => `  - name: ${d.name}\n    target: "${d.target}"\n` +
+          (d.profile ? `    profile: ${d.profile}\n` : ''));
+  const text = `version: "0.3.0.dev0/google"
+name: retail
+deployments:
+${entries.join('')}entities:
+  - name: Order
+    primary_key: [id]
+    fields:
+      - { name: id }
 `;
   return loadModels(text, {bindingOptional: true}).models[0];
 }
