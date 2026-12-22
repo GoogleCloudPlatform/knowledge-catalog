@@ -879,8 +879,8 @@ entities:
     });
     const ambiguous = model({
       entities: [
-        ent('x', {fields: [{name: 'id', expression: 'id'}]}),
-        ent('y', {fields: [{name: 'id', expression: 'id'}]}),
+        ent('x', {keys: ['id'], fields: [{name: 'id', expression: 'id'}]}),
+        ent('y', {keys: ['id'], fields: [{name: 'id', expression: 'id'}]}),
         ent('z', {extends: ['x', 'y']}),
       ],
     });
@@ -1093,7 +1093,7 @@ describe('a relationship key check resolves declared fields', () => {
       names.map(name => ({name, expression: name}));
   const join = (toEntity: string, to: string[]) => ({
     name: 'placed_by',
-    source: {entity: 'orders', columns: to.map(c => `o_${c.replace(/`/g, '')}`)},
+    source: {entity: 'orders', columns: to.map(c => `o_${c.replace(/"/g, '')}`)},
     destination: {entity: toEntity, columns: to},
   });
   const orders: Entity = {
@@ -2472,6 +2472,8 @@ ${extraMetric}`;
             ...orders().fields,
             {name: 'taxed', expression: 'orders.missing_field * 1.1'},
             {name: 'gross', expression: 'orders.net_amount * 1.1'},
+            {name: 'sp_gross', dialects: [{dialect: 'SPANNER', expression: 'orders.net_amount * 1.1'}]},
+            {name: 'ansi_gross', dialects: [{dialect: 'ANSI_SQL', expression: 'orders.net_amount * 1.1'}]},
           ],
         }],
       });
@@ -2482,6 +2484,12 @@ ${extraMetric}`;
             "entity's table without qualifying them with 'orders.'.",
         "field 'orders.gross' in model 'm' (doc) references 'orders.net_amount' in " +
             "its 'BIGQUERY' expression; a field expression reads columns of its own " +
+            "entity's table without qualifying them with 'orders.'.",
+        "field 'orders.sp_gross' in model 'm' (doc) references 'orders.net_amount' in " +
+            "its 'SPANNER' expression; a field expression reads columns of its own " +
+            "entity's table without qualifying them with 'orders.'.",
+        "field 'orders.ansi_gross' in model 'm' (doc) references 'orders.net_amount' in " +
+            "its 'ANSI_SQL' expression; a field expression reads columns of its own " +
             "entity's table without qualifying them with 'orders.'.",
       ]);
     });
@@ -3466,8 +3474,7 @@ semantic_model:
 
   // A graph gives a node table only to a concrete leaf entity, so a BigQuery
   // or Spanner deployment of the model file's own bindings needs an
-  // expression for each of its fields, inherited ones included. A field that
-  // reads one with no expression, such as noted, is bound once that one is.
+  // expression for each of its fields, inherited ones included.
   test('names every field of a concrete leaf entity with no expression, on a graph deployment of the model file\'s own bindings', () => {
     const all = BQ + deployment('spanner') + deployment('alloydb');
     expect(check(commerce({unbound: true, deployments: all})))
