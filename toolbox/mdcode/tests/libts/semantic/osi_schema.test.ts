@@ -29,7 +29,7 @@ import { undeclaredProfileError } from '../../../src/libts/semantic/resolve_prof
 import { validateDeployments, validateInheritedColumns, validateInlineDialects, validatePushRequirements } from '../../../src/libts/semantic/validate';
 import { pinOssie03, withOssie03 } from '../ossie03';
 
-pinOssie03('0');
+pinOssie03('1');
 
 const fixturesDir = join(__dirname, 'fixtures');
 const docsDir = join(__dirname, '..', '..', '..', 'docs', 'semantic-model');
@@ -58,6 +58,11 @@ const profileDocumentOf = (validate: ValidateFunction) => ajv.getSchema(
 const GOOGLE = '0.2.0.dev0/google';
 const validateGoogle = validators.get(GOOGLE)!;
 const validateProfile = profileDocumentOf(validateGoogle);
+const GOOGLE_0_3 = googleVersionOf(OSSIE_0_3_VERSION);
+const validateGoogle03 = validators.get(GOOGLE_0_3)!;
+const validateProfile03 = profileDocumentOf(validateGoogle03);
+const google03 = validateGoogle03.schema as any;
+const ossie03 = validators.get(OSSIE_0_3_VERSION)!.schema as any;
 
 // Whether a model of `version` keeps its profiles in its GOOGLE blocks, as
 // keepsBlockProfiles tells the layout. It asks with the 0.3 flag in the state
@@ -159,10 +164,8 @@ describe('fixtures are valid for their declared OSI flavor', () => {
 });
 
 // Checks that the schema version constants stay in sync with writtenVersion.
-// The 0.3.0.dev0/google schema defines the target 0.3 document shape before
-// the loader and writer move off the semantic_model wrapper.
-test('each version string kcmd writes with the 0.3 flag on has a schema', () => {
-  const written = withOssie03('1', () => [writtenVersion('ossie'), writtenVersion('google')]);
+test('each version string kcmd writes has a schema', () => {
+  const written = [writtenVersion('ossie'), writtenVersion('google')];
   expect([...validators.keys()]).toEqual(expect.arrayContaining(written));
 });
 
@@ -270,70 +273,74 @@ const BAD_TARGET: Record<keyof typeof TARGET, string> = {
   alloydb: 'alloydb.googleapis.com/projects/p/locations/l/clusters/c/instances/x/databases/db',
 };
 
-// A small valid Google-flavor model: two entities, a relationship, a metric.
+const ansi03 = (expression: string) => ({
+  nonportable_dialects: [{ dialect: 'ANSI_SQL', expression }],
+});
+
+// A small valid 0.3.0 Google-flavor model: two entities, a relationship, a metric.
 function baseModel(): any {
   return {
+    version: GOOGLE_0_3,
     name: 'sales',
     entities: [
       { name: 'orders', source: SOURCE.bigquery, primary_key: ['id'],
         fields: [
-          { name: 'id', expression: 'id' },
-          { name: 'customer_id', expression: 'customer_id' },
+          { name: 'id', expression: ansi03('id') },
+          { name: 'customer_id', expression: ansi03('customer_id') },
         ] },
       { name: 'customers', source: SOURCE.bigquery.replace('orders', 'customers'),
-        primary_key: ['id'], fields: [{ name: 'id', expression: 'id' }] },
+        primary_key: ['id'], fields: [{ name: 'id', expression: ansi03('id') }] },
     ],
     relationships: [{
       name: 'orders_to_customers', from: 'orders', to: 'customers',
       from_columns: ['customer_id'], to_columns: ['id'],
     }],
-    metrics: [{ name: 'order_count', expression: 'COUNT(orders.id)' }],
+    metrics: [{ name: 'order_count', expression: ansi03('COUNT(orders.id)') }],
   };
 }
 
-// Every Google extension at once. `entities` holds the entities; a case can
-// rename the key to `datasets`.
+// Every Google extension at once in 0.3.0. `entities` holds the entities; a
+// case can rename the key to `datasets`.
 function fullModel(): any {
-  const ext = [{ vendor_name: 'DBT', data: '{"owner":"analytics"}' }];
+  const ext = [{ vendor_name: 'DBT', data: { owner: 'analytics' } }];
   return {
+    version: GOOGLE_0_3,
     name: 'sales-analytics',
     description: 'Orders and the people who place them.',
     ai_context: { instructions: 'Revenue is net.', custom: { priority: 3 } },
-    custom_extensions: ext,
+    nonportable_extensions: ext,
     deployments: [{ name: 'prod', target: TARGET.bigquery }],
     entities: [
       { name: 'party', abstract: true, fields: [{ name: 'id' }] },
       { name: 'customers', extends: ['party'], source: SOURCE.bigquery,
-        primary_key: ['id'], custom_extensions: ext,
-        fields: [{ name: 'id', expression: 'id' }] },
+        primary_key: ['id'], nonportable_extensions: ext,
+        fields: [{ name: 'id', expression: ansi03('id') }] },
       { name: 'orders', source: SOURCE.bigquery.replace('orders', 'o'),
         primary_key: ['id'],
         fields: [
-          { name: 'id', expression: 'id', datatype: 'integer',
-            custom_extensions: ext },
-          { name: 'customer_id', expression: {
-            dialects: [{ dialect: 'ANSI_SQL', expression: 'customer_id' }] } },
+          { name: 'id', expression: ansi03('id'), datatype: 'integer',
+            nonportable_extensions: ext },
+          { name: 'customer_id', expression: ansi03('customer_id') },
         ] },
     ],
     relationships: [{
       name: 'orders_to_customers', from: 'orders', to: 'customers',
       from_columns: ['customer_id'], to_columns: ['id'],
-      description: 'Who placed the order.', custom_extensions: ext,
+      description: 'Who placed the order.', nonportable_extensions: ext,
     }],
     metrics: [{
-      name: 'order_count', entity: 'orders', expression: 'COUNT(orders.id)',
-      custom_extensions: ext,
+      name: 'order_count', entity: 'orders', expression: ansi03('COUNT(orders.id)'),
+      nonportable_extensions: ext,
     }],
   };
 }
 
 // A document holding `model`, edited by `edit` when given.
-function docOf(model: any, edit?: (m: any, doc: any) => void): any {
-  const doc = { version: GOOGLE, semantic_model: [model] };
-  edit?.(model, doc);
-  return doc;
+function docOf(model: any, edit?: (m: any) => void): any {
+  edit?.(model);
+  return model;
 }
-const base = (edit?: (m: any, doc: any) => void) => docOf(baseModel(), edit);
+const base = (edit?: (m: any) => void) => docOf(baseModel(), edit);
 
 // A name of `length` characters that matches every name pattern.
 const nameOf = (length: number) => 'n'.repeat(length);
@@ -381,7 +388,7 @@ function sourceCases(withSource: (source: string) => any): Case[] {
   ];
 }
 
-// The key and join column cases. `build` is base or profile; both put the
+// The key and join column cases. `build` is base02 or profile02; both put the
 // key on entity 0 and the join columns on relationship 0.
 function columnCases(build: (edit: (d: any) => void) => any): Case[] {
   return ([
@@ -423,32 +430,14 @@ const MODEL_CASES: Case[] = [
   }), true],
 
   // Document shape.
-  ['both entities: and datasets:', base(m => { m.datasets = m.entities; }), false],
-  ['two models', base((m, d) => d.semantic_model.push(baseModel())), false],
-  ['vendor_name GOOGLE', base(m => {
-    m.custom_extensions = [{ vendor_name: 'GOOGLE', data: '{}' }];
-  }), false],
   ['an inline profiles: key', base(m => { m.profiles = [{ name: 'p' }]; }), false],
   ['a deployment_target: key', base(m => { m.deployment_target = TARGET.bigquery; }), false],
   ['an unknown key on an entity', base(m => { m.entities[0].colour = 'red'; }), false],
   ['an empty deployments list', base(m => { m.deployments = []; }), true],
-  ['an empty primary_key', base(m => { m.entities[0].primary_key = []; }), true],
-  ["an empty primary_key on a relationship's target",
-    base(m => { m.entities[1].primary_key = []; }), true,
-    "push needs a key on a relationship's target; the schema checks each entity alone"],
-  ['an empty primary_key on a concrete leaf entity a graph deploys', base(m => {
-    m.deployments = [{ name: 'prod', target: TARGET.bigquery }];
-    m.metrics = [];
-    m.entities[0].primary_key = [];
-  }), true,
-    'a graph deployment needs a primary_key on every concrete leaf entity; the schema checks each entity alone'],
 
   // Dialects and datatypes.
-  ['a dialect outside the list', base(m => {
-    m.metrics[0].expression = { dialects: [{ dialect: 'DUCKDB', expression: 'COUNT(orders.id)' }] };
-  }), false],
   ['a dialect in another case', base(m => {
-    m.metrics[0].expression = { dialects: [{ dialect: 'BigQuery', expression: 'COUNT(orders.id)' }] };
+    m.metrics[0].expression = { nonportable_dialects: [{ dialect: 'BigQuery', expression: 'COUNT(orders.id)' }] };
   }), false],
   ['a datatype in any case', base(m => { m.entities[0].fields[0].datatype = 'dateTIMEtz'; }), true],
   ['an unknown datatype', base(m => { m.entities[0].fields[0].datatype = 'Text'; }), false],
@@ -466,14 +455,12 @@ const MODEL_CASES: Case[] = [
   ...([
     ['source', (e: any) => { e.source = SOURCE.bigquery; }],
     ['primary_key', (e: any) => { e.primary_key = ['id']; }],
+    ['an empty primary_key', (e: any) => { e.primary_key = []; }],
     ['unique_keys', (e: any) => { e.unique_keys = [['id']]; }],
-    ['a field expression', (e: any) => { e.fields[0].expression = 'id'; }],
+    ['a field expression', (e: any) => { e.fields[0].expression = ansi03('id'); }],
   ] as const).map(([what, edit]): Case => [
     `an abstract entity with ${what}`,
     docOf(fullModel(), m => edit(m.entities[0])), false]),
-  ['an abstract entity with an empty primary_key',
-    docOf(fullModel(), m => { m.entities[0].primary_key = []; }), false,
-    'push refuses only a non-empty key on an abstract entity'],
 
   // Descriptions: the model, an entity, a metric and a relationship hold 2000.
   ...(['model', 'entity', 'metric', 'relationship'] as const).flatMap(kind =>
@@ -498,18 +485,8 @@ const MODEL_CASES: Case[] = [
   ] as const).map(([kind, valid]): Case => [
     `${kind} name with a hyphen`, base(m => rename(m, kind, 'sales-analytics')), valid]),
   ['field name starting with an underscore', base(m => {
-    m.entities[0].fields.push({ name: '_loaded_at', expression: '_loaded_at' });
+    m.entities[0].fields.push({ name: '_loaded_at', expression: ansi03('_loaded_at') });
   }), true],
-  ...[300, 301].map((n): Case => [
-    `field name of ${n} characters`,
-    base(m => { m.entities[0].fields.push({ name: nameOf(n), expression: 'x' }); }),
-    n === 300]),
-  ...(['model', 'entity', 'metric', 'relationship', 'deployment'] as const)
-    .flatMap(kind => [500, 501].map((n): Case => [
-      `${kind} name of ${n} characters`,
-      base(m => rename(m, kind, nameOf(n))), n === 500])),
-
-  ...columnCases(base),
 
   // Actions and their executors.
   ...([
@@ -575,7 +552,7 @@ const MODEL_CASES: Case[] = [
     return [
       [`${what}, with an entity with no source`,
         base(m => { deploy(m); delete m.entities[1].source; }), valid],
-      [`${what}, with a relationship with no join columns`, base(m => {
+      [`${what}, with a relationship with no join fields`, base(m => {
         deploy(m);
         delete m.relationships[0].from_columns;
         delete m.relationships[0].to_columns;
@@ -587,23 +564,23 @@ const MODEL_CASES: Case[] = [
     base(m => { m.deployments = [{ name: 'prod', target: TARGET.bigquery, profile }]; }), false]),
   // Rules about what a metric's SQL reads, which no JSON Schema can see.
   ['a metric reading a field with no expression', base(m => {
+    m.entities[0].source = SOURCE.alloydb;
+    m.entities[1].source = SOURCE.alloydb.replace('orders', 'customers');
     m.entities[0].fields.push({ name: 'amount' });
-    m.metrics.push({ name: 'revenue', expression: 'SUM(orders.amount)' });
-    m.deployments = [{ name: 'prod', target: TARGET.bigquery }];
+    m.metrics.push({ name: 'revenue', expression: ansi03('SUM(orders.amount)') });
+    m.deployments = [{ name: 'prod', target: TARGET.alloydb }];
   }), true, 'no JSON Schema can see which fields a metric reads'],
   ['a ratio metric on a BigQuery deployment', base(m => {
     m.metrics.push({ name: 'orders_per_customer',
-      expression: 'COUNT(orders.id) / COUNT(DISTINCT orders.customer_id)' });
+      expression: ansi03('COUNT(orders.id) / COUNT(DISTINCT orders.customer_id)') });
     m.deployments = [{ name: 'prod', target: TARGET.bigquery }];
   }), true],
   ['a STDDEV metric on a BigQuery deployment', base(m => {
-    m.metrics.push({ name: 'amount_spread', expression: 'STDDEV(orders.amount)' });
+    m.entities[0].fields.push({ name: 'amount', expression: ansi03('amount') });
+    m.metrics.push({ name: 'amount_spread', expression: ansi03('STDDEV(orders.amount)') });
     m.deployments = [{ name: 'prod', target: TARGET.bigquery }];
   }), true, 'no JSON Schema can see whether a metric can be a BigQuery measure'],
 
-  ['an action with custom_extensions', base(m => {
-    m.actions = [{ name: 'cancel_order', custom_extensions: [{ vendor_name: 'DBT', data: '{}' }] }];
-  }), false],
   // Action, parameter and constraint names and descriptions have no pattern,
   // so whitespace passes, but they may not be empty.
   ['an action with a whitespace-only name', base(m => { m.actions = [{ name: ' ' }]; }), true],
@@ -637,7 +614,7 @@ const MODEL_CASES: Case[] = [
 ];
 
 describeAgreement('the Google schema and the loader agree on model documents',
-  validateGoogle, loaderErrors, MODEL_CASES);
+  validateGoogle03, loaderErrors, MODEL_CASES);
 
 // ---------------------------------------------------------------------------
 // Agreement on profile files. Each case is the whole of a profile file. It is
@@ -648,20 +625,18 @@ describeAgreement('the Google schema and the loader agree on model documents',
 // ---------------------------------------------------------------------------
 
 // The logical model the profile files bind: no sources, no field expressions
-// and no join columns.
+// and no join fields.
 const profileModel = fromDocument({
-  version: GOOGLE,
-  semantic_model: [{
-    name: 'sales',
-    entities: [
-      { name: 'orders', primary_key: ['id'],
-        fields: [{ name: 'id' }, { name: 'customer_id' }, { name: 'amount' }] },
-      { name: 'customers', primary_key: ['id'], fields: [{ name: 'id' }] },
-    ],
-    relationships: [{ name: 'orders_to_customers', from: 'orders', to: 'customers' }],
-    metrics: [{ name: 'order_count', expression: 'COUNT(orders.id)' }],
-    actions: [{ name: 'cancel_order' }],
-  }],
+  version: GOOGLE_0_3,
+  name: 'sales',
+  entities: [
+    { name: 'orders', primary_key: ['id'],
+      fields: [{ name: 'id' }, { name: 'customer_id' }, { name: 'amount' }] },
+    { name: 'customers', primary_key: ['id'], fields: [{ name: 'id' }] },
+  ],
+  relationships: [{ name: 'orders_to_customers', from: 'orders', to: 'customers' }],
+  metrics: [{ name: 'order_count', expression: ansi03('COUNT(orders.id)') }],
+  actions: [{ name: 'cancel_order' }],
 }, { bindingOptional: true }).models[0];
 
 // Why push rejects the profile file `doc` when applying it to profileModel, or
@@ -694,12 +669,12 @@ function profile(edit?: (p: any) => void): any {
     entities: [
       { name: 'orders', source: SOURCE.bigquery, primary_key: ['id'],
         fields: [
-          { name: 'id', expression: 'id' },
-          { name: 'customer_id', expression: 'customer_id' },
-          { name: 'amount', expression: 'amount' },
+          { name: 'id', expression: ansi03('id') },
+          { name: 'customer_id', expression: ansi03('customer_id') },
+          { name: 'amount', expression: ansi03('amount') },
         ] },
       { name: 'customers', source: SOURCE.bigquery.replace('orders', 'customers'),
-        primary_key: ['id'], fields: [{ name: 'id', expression: 'id' }] },
+        primary_key: ['id'], fields: [{ name: 'id', expression: ansi03('id') }] },
     ],
     relationships: [
       { name: 'orders_to_customers', from_columns: ['customer_id'], to_columns: ['id'] },
@@ -715,8 +690,9 @@ const PROFILE_CASES: Case[] = [
   ...['default', 'Default', 'DEFAULT'].map((name): Case => [
     `profile name '${name}'`, profile(p => { p.name = name; }), false]),
   ['a profile name with a space', profile(p => { p.name = 'prod us'; }), false],
-  ['a version key', profile(p => { p.version = GOOGLE; }), false],
+  ['a version key', profile(p => { p.version = GOOGLE_0_3; }), false],
   ['an unknown key on an entity', profile(p => { p.entities[0].colour = 'red'; }), false],
+  ['a profile entity omitting primary_key', profile(p => { delete p.entities[1].primary_key; }), true],
 
   // Actions: a profile binds an executor and nothing else.
   ['an action executor binding', profile(p => {
@@ -749,14 +725,9 @@ const PROFILE_CASES: Case[] = [
   }), false],
   ['a field with no expression', profile(p => { p.entities[0].fields[2] = { name: 'amount' }; }), false],
   ['an entity with no source', profile(p => { delete p.entities[1].source; }), false],
-  ['a relationship with no join columns', profile(p => {
-    p.relationships[0] = { name: 'orders_to_customers' };
-  }), false],
   ['a relationship with only from_columns', profile(p => {
     delete p.relationships[0].to_columns;
   }), false],
-
-  ...columnCases(profile),
 
   // A profile reads from one database, so both entities take the form.
   ...sourceCases(source => profile(p => {
@@ -766,17 +737,178 @@ const PROFILE_CASES: Case[] = [
 ];
 
 describeAgreement('the Google schema and the loader agree on profile files',
-  validateProfile, profileErrors, PROFILE_CASES);
+  validateProfile03, profileErrors, PROFILE_CASES);
 
-// The schema cannot see the model file, so these cases check the schema alone.
-test('a profile entity with no primary_key, or an empty one, passes the schema', () => {
+// ---------------------------------------------------------------------------
+// Retained 0.2.0.dev0/google-only schema parity until b/595483453 removes the
+// 0.2.0 schemas and loader (loader.ts:144-145, 170-171, 198-205, 442-446;
+// resolve_profiles.ts:2276-2279).
+// ---------------------------------------------------------------------------
+
+function baseModel02(): any {
+  return {
+    name: 'sales',
+    entities: [
+      { name: 'orders', source: SOURCE.bigquery, primary_key: ['id'],
+        fields: [
+          { name: 'id', expression: 'id' },
+          { name: 'customer_id', expression: 'customer_id' },
+        ] },
+      { name: 'customers', source: SOURCE.bigquery.replace('orders', 'customers'),
+        primary_key: ['id'], fields: [{ name: 'id', expression: 'id' }] },
+    ],
+    relationships: [{
+      name: 'orders_to_customers', from: 'orders', to: 'customers',
+      from_columns: ['customer_id'], to_columns: ['id'],
+    }],
+    metrics: [{ name: 'order_count', expression: 'COUNT(orders.id)' }],
+  };
+}
+
+function fullModel02(): any {
+  const ext = [{ vendor_name: 'DBT', data: '{"owner":"analytics"}' }];
+  return {
+    name: 'sales-analytics',
+    description: 'Orders and the people who place them.',
+    ai_context: { instructions: 'Revenue is net.', custom: { priority: 3 } },
+    custom_extensions: ext,
+    deployments: [{ name: 'prod', target: TARGET.bigquery }],
+    entities: [
+      { name: 'party', abstract: true, fields: [{ name: 'id' }] },
+      { name: 'customers', extends: ['party'], source: SOURCE.bigquery,
+        primary_key: ['id'], custom_extensions: ext,
+        fields: [{ name: 'id', expression: 'id' }] },
+      { name: 'orders', source: SOURCE.bigquery.replace('orders', 'o'),
+        primary_key: ['id'],
+        fields: [
+          { name: 'id', expression: 'id', datatype: 'integer', custom_extensions: ext },
+          { name: 'customer_id', expression: {
+            dialects: [{ dialect: 'ANSI_SQL', expression: 'customer_id' }] } },
+        ] },
+    ],
+    relationships: [{
+      name: 'orders_to_customers', from: 'orders', to: 'customers',
+      from_columns: ['customer_id'], to_columns: ['id'],
+      description: 'Who placed the order.', custom_extensions: ext,
+    }],
+    metrics: [{
+      name: 'order_count', entity: 'orders', expression: 'COUNT(orders.id)',
+      custom_extensions: ext,
+    }],
+  };
+}
+
+function docOf02(model: any, edit?: (m: any, doc: any) => void): any {
+  const doc = { version: GOOGLE, semantic_model: [model] };
+  edit?.(model, doc);
+  return doc;
+}
+const base02 = (edit?: (m: any, doc: any) => void) => docOf02(baseModel02(), edit);
+
+const MODEL_CASES_02: Case[] = [
+  ['a minimal 0.2.0 model', base02(), true],
+  ['a full 0.2.0 model with entities:', docOf02(fullModel02()), true],
+  ['a full 0.2.0 model with datasets:', docOf02(fullModel02(), m => {
+    m.datasets = m.entities;
+    delete m.entities;
+  }), true],
+  ['both entities: and datasets:', base02(m => { m.datasets = m.entities; }), false],
+  ['two models', base02((_m, d) => d.semantic_model.push(baseModel02())), false],
+  ['vendor_name GOOGLE', base02(m => {
+    m.custom_extensions = [{ vendor_name: 'GOOGLE', data: '{}' }];
+  }), false],
+  ['an action with custom_extensions', base02(m => {
+    m.actions = [{ name: 'cancel_order', custom_extensions: [{ vendor_name: 'DBT', data: '{}' }] }];
+  }), false],
+  ['a dialect outside the list', base02(m => {
+    m.metrics[0].expression = { dialects: [{ dialect: 'DUCKDB', expression: 'COUNT(orders.id)' }] };
+  }), false],
+  ['a dialect in another case', base02(m => {
+    m.metrics[0].expression = { dialects: [{ dialect: 'BigQuery', expression: 'COUNT(orders.id)' }] };
+  }), false],
+  ['an empty primary_key', base02(m => { m.entities[0].primary_key = []; }), true],
+  ["an empty primary_key on a relationship's target",
+    base02(m => { m.entities[1].primary_key = []; }), true,
+    "push needs a key on a relationship's target; the schema checks each entity alone"],
+  ['an empty primary_key on a concrete leaf entity a graph deploys', base02(m => {
+    m.deployments = [{ name: 'prod', target: TARGET.bigquery }];
+    m.metrics = [];
+    m.entities[0].primary_key = [];
+  }), true,
+    'a graph deployment needs a primary_key on every concrete leaf entity; the schema checks each entity alone'],
+  ['an abstract entity with an empty primary_key',
+    docOf02(fullModel02(), m => { m.entities[0].primary_key = []; }), false,
+    'push refuses only a non-empty key on an abstract entity'],
+  ...[300, 301].map((n): Case => [
+    `field name of ${n} characters`,
+    base02(m => { m.entities[0].fields.push({ name: nameOf(n), expression: 'x' }); }),
+    n === 300]),
+  ...(['model', 'entity', 'metric', 'relationship', 'deployment'] as const)
+    .flatMap(kind => [500, 501].map((n): Case => [
+      `${kind} name of ${n} characters`,
+      base02(m => rename(m, kind, nameOf(n))), n === 500])),
+  ...columnCases(base02),
+];
+
+describeAgreement('the 0.2.0 Google schema and the loader agree on 0.2.0-only model rules',
+  validateGoogle, doc => withOssie03('0', () => loaderErrors(doc)), MODEL_CASES_02);
+
+const profileModel02 = withOssie03('0', () => fromDocument({
+  version: GOOGLE,
+  semantic_model: [{
+    name: 'sales',
+    entities: [
+      { name: 'orders', primary_key: ['id'],
+        fields: [{ name: 'id' }, { name: 'customer_id' }, { name: 'amount' }] },
+      { name: 'customers', primary_key: ['id'], fields: [{ name: 'id' }] },
+    ],
+    relationships: [{ name: 'orders_to_customers', from: 'orders', to: 'customers' }],
+    metrics: [{ name: 'order_count', expression: 'COUNT(orders.id)' }],
+    actions: [{ name: 'cancel_order' }],
+  }],
+}, { bindingOptional: true }).models[0]);
+
+function profile02(edit?: (p: any) => void): any {
+  const p = {
+    name: 'prod',
+    entities: [
+      { name: 'orders', source: SOURCE.bigquery, primary_key: ['id'],
+        fields: [
+          { name: 'id', expression: 'id' },
+          { name: 'customer_id', expression: 'customer_id' },
+          { name: 'amount', expression: 'amount' },
+        ] },
+      { name: 'customers', source: SOURCE.bigquery.replace('orders', 'customers'),
+        primary_key: ['id'], fields: [{ name: 'id', expression: 'id' }] },
+    ],
+    relationships: [
+      { name: 'orders_to_customers', from_columns: ['customer_id'], to_columns: ['id'] },
+    ],
+  };
+  edit?.(p);
+  return p;
+}
+
+const PROFILE_CASES_02: Case[] = [
+  ['a 0.2.0 profile binding the whole model', profile02(), true],
+  ['a relationship with no join columns', profile02(p => {
+    p.relationships[0] = { name: 'orders_to_customers' };
+  }), false],
+  ...columnCases(profile02),
+];
+
+describeAgreement('the 0.2.0 Google schema and the loader agree on 0.2.0-only profile rules',
+  validateProfile, doc => withOssie03('0', () => profileErrors(doc, profileModel02)), PROFILE_CASES_02);
+
+// The schema cannot see the model file, so these cases check the 0.2.0 schema alone.
+test('a 0.2.0 profile entity with no primary_key, or an empty one, passes the schema', () => {
   expect(schemaErrors(validateProfile,
-    profile(p => { delete p.entities[1].primary_key; }))).toBeUndefined();
+    profile02(p => { delete p.entities[1].primary_key; }))).toBeUndefined();
   expect(schemaErrors(validateProfile,
-    profile(p => { p.entities[1].primary_key = []; }))).toBeUndefined();
+    profile02(p => { p.entities[1].primary_key = []; }))).toBeUndefined();
 });
 
-test('the Google flavor rejects a GOOGLE custom_extensions block in any letter case', () => {
+test('the 0.2.0 Google flavor rejects a GOOGLE custom_extensions block in any letter case', () => {
   const { $id } = validators.get('0.2.0.dev0/google')!.schema as { $id: string };
   const validate = ajv.getSchema(`${$id}#/$defs/CustomExtension`)!;
   const valid = (vendor_name: string) => validate({ vendor_name, data: '{}' });
@@ -785,17 +917,11 @@ test('the Google flavor rejects a GOOGLE custom_extensions block in any letter c
 });
 
 // ---------------------------------------------------------------------------
-// The 0.3.0.dev0/google schema: flag-on agreement tables covering 0.3.0 model
-// and profile rules (document shape, expressions, `sql`, join lists, names,
-// key uniqueness and non-empty lists, extension blocks, model and entity-scoped
-// metrics, keys naming fields, cardinality, display_name, extended_metadata).
+// The 0.3.0.dev0/google schema: agreement tables covering 0.3.0 delta rules
+// (document shape, expressions, `sql`, join lists, names, key uniqueness and
+// non-empty lists, extension blocks, model and entity-scoped metrics, keys
+// naming fields, cardinality, display_name, extended_metadata).
 // ---------------------------------------------------------------------------
-
-const GOOGLE_0_3 = googleVersionOf(OSSIE_0_3_VERSION);
-const validateGoogle03 = validators.get(GOOGLE_0_3)!;
-const validateProfile03 = profileDocumentOf(validateGoogle03);
-const google03 = validateGoogle03.schema as any;
-const ossie03 = validators.get(OSSIE_0_3_VERSION)!.schema as any;
 
 test('the 0.3.0.dev0/google schema lists kcmd non-portable dialects without OSSIE_SQL_2026', () => {
   const nonportable = [...ALLOWED_DIALECTS].filter(d => d !== 'OSSIE_SQL_2026').sort();
@@ -834,7 +960,7 @@ const ext = (vendor_name = 'DBT', data: unknown = { owner: 'analytics' }) =>
   [{ vendor_name, data }];
 
 // The loadable 0.3.0 sales fixture with an action and a constraint, edited by
-// `edit` when given. Used by the flag-on agreement tables.
+// `edit` when given. Used by the 0.3.0 agreement tables.
 function sales03(edit?: (m: any) => void): any {
   const m = readFixture('ossie03/sales.yaml');
   m.actions = [{ name: 'cancel_order' }];
@@ -849,7 +975,7 @@ const salesAmount = (m: any) => m.entities[2].fields[4];
 // read expression text, and kcmd reads it as the Ossie spec says.
 const SQL_TEXT = 'the schema does not check sql text';
 
-// Agreement cases for b/591942402 constructs (run with KCMD_OSSIE_0_3=1).
+// Agreement cases for b/591942402 constructs.
 const GOOGLE_0_3_AGREEMENT_MODEL_CASES: Case[] = [
   ['a full 0.3.0 model (402 scope)', sales03(m => {
     for (const part of [m, salesOrders(m), salesAmount(m), m.relationships[0], m.metrics[0]]) {
@@ -1005,8 +1131,7 @@ const GOOGLE_0_3_AGREEMENT_MODEL_CASES: Case[] = [
 ];
 
 describeAgreement('the 0.3.0.dev0/google schema and the loader agree on model documents',
-  validateGoogle03, doc => withOssie03('1', () => loaderErrors(doc)),
-  GOOGLE_0_3_AGREEMENT_MODEL_CASES);
+  validateGoogle03, loaderErrors, GOOGLE_0_3_AGREEMENT_MODEL_CASES);
 
 // Profile agreement for 0.3.0 (b/591942402 constructs).
 function sales03Profile(edit?: (p: any) => void): any {
@@ -1051,7 +1176,7 @@ function profileErrors03(doc: any): string|undefined {
 }
 
 describeAgreement('the 0.3.0.dev0/google schema and the loader agree on profile files',
-  validateProfile03, doc => withOssie03('1', () => profileErrors03(doc)), [
+  validateProfile03, profileErrors03, [
     ['a profile binding the whole model', sales03Profile(), true],
     ['an Ossie table source object on an entity', sales03Profile(p => {
       p.entities[2].source = { kind: 'table', identifier: ['p', 'd', 't'] };
@@ -1161,14 +1286,14 @@ test('129-character names inside a 0.3.0 profile are rejected as absent from the
     sales03Profile(p => { p.entities.push({ name: longName, source: p.entities[1].source }); }),
   ];
   for (const doc of cases) {
-    expect(withOssie03('1', () => profileErrors03(doc))).toContain('is not in the logical model');
+    expect(profileErrors03(doc)).toContain('is not in the logical model');
   }
 });
 
 // The retail fixture with a model metric, an action and a constraint, edited
 // by `edit` when given. Exercises keys naming fields (b/591942817),
 // entity-scoped metrics (b/591942009), cardinality (b/591942403), and
-// display_name / extended_metadata (b/591942221) in flag-on agreement tables.
+// display_name / extended_metadata (b/591942221) in 0.3.0 agreement tables.
 function retail(edit?: (m: any) => void): any {
   const m = readFixture('ossie03/retail.yaml');
   m.metrics = [{ name: 'customer_count', expression: { sql: 'COUNT(DISTINCT orders.customer_id)' } }];
@@ -1277,7 +1402,7 @@ const GOOGLE_0_3_MODEL_CASES: Case[] = [
 ];
 
 describeAgreement('the 0.3.0.dev0/google schema and the loader agree on keys, entity metrics, and cardinality',
-  validateGoogle03, doc => withOssie03('1', () => loaderErrors(doc)), GOOGLE_0_3_MODEL_CASES);
+  validateGoogle03, loaderErrors, GOOGLE_0_3_MODEL_CASES);
 
 // The retail fixture with BIGQUERY dialect entries beside `sql`, for deployed
 // 0.3.0 schema and loader agreement cases.
@@ -1296,7 +1421,7 @@ function retail03(edit?: (m: any) => void): any {
 }
 
 describeAgreement('the 0.3.0.dev0/google schema and the loader agree on display_name and extended_metadata',
-  validateGoogle03, doc => withOssie03('1', () => loaderErrors(doc)), [
+  validateGoogle03, loaderErrors, [
     ['display_name and extended_metadata on field, model metric and entity-scoped metric', retail03(m => {
       amount(m).display_name = 'Sales Amount';
       amount(m).extended_metadata = {
@@ -1340,11 +1465,10 @@ function retailProfile03(edit?: (p: any) => void): any {
   });
 }
 
-const retailModel03 = withOssie03('1', () =>
-  fromDocument(retail03(), { bindingOptional: true }).models[0]);
+const retailModel03 = fromDocument(retail03(), { bindingOptional: true }).models[0];
 
 describeAgreement('the 0.3.0.dev0/google schema and the loader agree on profile field display_name and extended_metadata',
-  profileDocumentOf(validateGoogle03), doc => withOssie03('1', () => profileErrors(doc, retailModel03)), [
+  profileDocumentOf(validateGoogle03), doc => profileErrors(doc, retailModel03), [
     ['the retail profile file', retailProfile03(), true],
     ['display_name on a field', retailProfile03(p => { p.entities[0].fields[0].display_name = 'Id'; }), false],
     ['extended_metadata on a field', retailProfile03(p => {
@@ -1352,12 +1476,12 @@ describeAgreement('the 0.3.0.dev0/google schema and the loader agree on profile 
     }), false],
   ]);
 
-const retailModel03WithUniqueKey = withOssie03('1', () =>
-  fromDocument(retail03(m => { m.entities[0].unique_keys = [['order_id']]; }),
-    { bindingOptional: true }).models[0]);
+const retailModel03WithUniqueKey = fromDocument(
+  retail03(m => { m.entities[0].unique_keys = [['order_id']]; }),
+  { bindingOptional: true }).models[0];
 
 describeAgreement('the 0.3.0.dev0/google schema and the loader agree on profile keys, entity metrics, and cardinality',
-  validateProfile03, doc => withOssie03('1', () => profileErrors(doc, retailModel03WithUniqueKey)), [
+  validateProfile03, doc => profileErrors(doc, retailModel03WithUniqueKey), [
     ...KEY_LISTS.map(([list, set]): Case => [
       `${list} entry \`order_id\``, retailProfile03(p => { set(p, '`order_id`'); }), false]),
     ...KEY_LISTS.map(([list, set]): Case => [
