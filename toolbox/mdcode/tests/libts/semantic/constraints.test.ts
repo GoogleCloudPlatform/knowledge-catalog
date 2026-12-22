@@ -441,7 +441,7 @@ describe('validatePushRequirements gates constraints', () => {
   // of that gap rejected a valid constraint.
 
   // `extends` is flattened by the graph legs, which run AFTER this gate, so a
-  // subtype's own `fields` omit everything it inherits.
+  // subtype's own `fields` omit `balance`, which it inherits from `account`.
   function withInheritance(judgment: string): LoadedModel {
     const model: SemanticModel = {
       version: '0.3.0.dev0/google',
@@ -449,33 +449,26 @@ describe('validatePushRequirements gates constraints', () => {
       entities: [
         {
           name: 'account',
-          dataSource: 'p.d.a',
-          keys: ['id'],
-          fields: [
-            {
-              name: 'id',
-              expression: 'id',
-              dialects: [{dialect: 'ANSI_SQL', expression: 'id'}],
-            },
-            {
-              name: 'balance',
-              expression: 'balance',
-              dialects: [{dialect: 'ANSI_SQL', expression: 'balance'}],
-            },
-          ],
+          abstract: true,
+          dataSource: '',
+          keys: [],
+          fields: [{name: 'id'}, {name: 'balance'}],
         },
         {
           name: 'savings',
           dataSource: 'p.d.s',
           keys: ['id'],
-          fields: [],
+          fields: [{
+            name: 'id',
+            expression: 'id',
+            dialects: [{dialect: 'ANSI_SQL', expression: 'id'}],
+          }],
           extends: ['account'],
         },
       ],
       relationships: [],
       metrics: [],
       constraints: [{name: 'C', judgment, onViolation: 'reject'}],
-      deployments: [{name: 'default', target}],
     };
     return {document: 'doc', model};
   }
