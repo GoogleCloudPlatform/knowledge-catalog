@@ -7,7 +7,7 @@
 import {ApiResult} from '../gcp/api';
 import {catalogContainer, CatalogClient, Entry, FixOptions} from '../gcp/dataplex';
 
-import {ossie03Enabled} from './ir';
+import {ossie03Enabled, ossie03KcMetadataEnabled} from './ir';
 import {actionAspectTypes} from './kc_actions';
 import {constraintAspectTypes} from './kc_constraints';
 import {ACTION_TYPE_ID, CONSTRAINT_TYPE_ID} from './kc_custom_types';
@@ -168,7 +168,7 @@ export function semanticAspectTypes(entryType: string): string[]|undefined {
   const aspectType = (name: string) => `${typeBase}/aspectTypes/${name}`;
   const v2Types = V2_ASPECT_TYPES.get(t);
   if (v2Types) {
-    const extra = ossie03Enabled() &&
+    const extra = ossie03Enabled() && ossie03KcMetadataEnabled() &&
             (t === 'semantic-entity' || t === 'semantic-metric') ?
         ['semantic-extended-metadata'] :
         [];

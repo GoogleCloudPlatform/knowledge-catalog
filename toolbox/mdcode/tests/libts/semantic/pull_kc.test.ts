@@ -27,7 +27,7 @@ import {applyProfile, loadProfileFile} from '../../../src/libts/semantic/resolve
 import {generateSpannerPropertyGraph} from '../../../src/libts/semantic/spanner';
 import {loadSqlEngine} from '../../../src/libts/semantic/sql_parser';
 
-import {pinOssie03, withOssie03} from '../ossie03';
+import {pinOssie03, withOssie03, withOssie03KcMetadata} from '../ossie03';
 import {FIRST_GEN_OPTS, firstGenEntries} from './fixtures/first_gen_entries';
 
 pinOssie03('0');
@@ -712,8 +712,8 @@ metrics:
              '12345678901234567000; fix or remove the block in Knowledge Catalog'));
        }));
 
-  test('with the 0.3 flag on, Google and vanilla 0.3.0 models round-trip entity metrics, sidecars, sql + dialects, field-name keys/joins, self-relationships, cardinality, display_name and extended_metadata',
-       () => withOssie03('1', async () => {
+  test('with the 0.3 flag and KCMD_OSSIE_0_3_KC_METADATA on, Google and vanilla 0.3.0 models round-trip entity metrics, sidecars, sql + dialects, field-name keys/joins, self-relationships, cardinality, display_name and extended_metadata',
+       () => withOssie03('1', () => withOssie03KcMetadata('1', async () => {
          const both = (s: string, e: string) => `{sql: ${s}, nonportable_dialects: [{dialect: ANSI_SQL, expression: ${e}}]}`;
          const body = (key: 'entities'|'datasets') => `${key}:
   - name: customers
@@ -774,7 +774,7 @@ metrics:
          mock.restore();
          const v = await roundTrip(V03_VANILLA, {}, vOv);
          expect([v.pulled.warnings, v.pulled.overviews]).toEqual([[], vOv]);
-       }));
+       })));
 
   test('a third-party table\'s entry name pulls back exactly as written, and ' +
            'pushed again gives what its push gave',
@@ -814,9 +814,8 @@ metrics:
          ]);
          expect(lookupLinks).not.toHaveBeenCalled();
 
-         // With KCMD_OSSIE_0_3=1, pull also requests semantic-extended-metadata
-         // on entity and metric entries (never model or relationship entries).
-         mock.restore();
+         // With KCMD_OSSIE_0_3=1, pull requests semantic-extended-metadata only
+         // when KCMD_OSSIE_0_3_KC_METADATA=1, and refuses stored cardinality when off.
          const {entries: entries03} = withOssie03('1', () => generateCatalogResources(
              loadModels(`version: "0.3.0.dev0/google"
 name: shop
@@ -836,14 +835,38 @@ relationships:
 metrics:
   - {name: revenue, expression: {sql: "COUNT(orders.id)"}}
 `).models[0], opts));
+         const ids = [
+           'shop', 'shop/entities/orders', 'shop/metrics/revenue',
+           'shop/relationships/customer_orders',
+         ];
+         for (const flag of [undefined, '0'] as const) {
+           mock.restore();
+           const {lookup: lookupOff} = stubClient(entries03, entries03);
+           await withOssie03('1', () => withOssie03KcMetadata(flag, () => pullKnowledgeCatalog(cat, OPTS)));
+           const readOff = new Map<string, string[]>(lookupOff.mock.calls.map(
+               (c: any[]) => [entryIdOf(c[2]), c[3]?.aspects ?? []]));
+           expect(ids.map(id => readOff.get(id)?.map(t => t.replace(prefix, '')))).toEqual([
+             ['semantic-model', ...OBJECT],
+             ['semantic-entity', 'schema', 'sql-expressions', ...OBJECT],
+             ['semantic-metric', 'sql-expressions', ...OBJECT],
+             ['semantic-relationship', ...OBJECT],
+           ]);
+         }
+
+         mock.restore();
+         const withCard = structuredClone(entries03);
+         withCard.find(e => entryIdOf(e.name) === 'shop/relationships/customer_orders')!
+             .aspects!['types.global.semantic-relationship'].data!.cardinality = 'ONE_TO_MANY';
+         stubClient(withCard, withCard);
+         await expect(withOssie03('1', () => withOssie03KcMetadata(undefined, () => pullKnowledgeCatalog(cat, OPTS))))
+             .rejects.toThrow("relationship 'customer_orders': stored 'cardinality' (ONE_TO_MANY) is not supported by this kcmd yet");
+
+         mock.restore();
          const {lookup: lookup03} = stubClient(entries03, entries03);
-         await withOssie03('1', () => pullKnowledgeCatalog(cat, OPTS));
+         await withOssie03('1', () => withOssie03KcMetadata('1', () => pullKnowledgeCatalog(cat, OPTS)));
          const read03 = new Map<string, string[]>(lookup03.mock.calls.map(
              (c: any[]) => [entryIdOf(c[2]), c[3]?.aspects ?? []]));
-         expect([
-           'shop', 'shop/entities/orders', 'shop/metrics/revenue',
-           'shop/relationships/customer_orders'
-         ].map(id => read03.get(id)?.map(t => t.replace(prefix, '')))).toEqual([
+         expect(ids.map(id => read03.get(id)?.map(t => t.replace(prefix, '')))).toEqual([
            ['semantic-model', ...OBJECT],
            ['semantic-entity', 'schema', 'sql-expressions', ...OBJECT, 'semantic-extended-metadata'],
            ['semantic-metric', 'sql-expressions', ...OBJECT, 'semantic-extended-metadata'],

@@ -29,12 +29,13 @@
 // and sql-expressions. An entity entry has sql-expressions too when one of its
 // fields has an expression. Model, entity, metric and relationship entries
 // also carry guidelines, semantic-extensions and overview when the object has
-// content for them. In 0.3.0, a metric also carries semantic-extended-metadata
-// when it has display_name or extended_metadata. A field has no entry, so its
-// guidelines, semantic-extensions, overview and (in 0.3.0)
-// semantic-extended-metadata go on its entity's entry at the field's path.
-// `guidelines` holds the object's instructions and, in `data`, its custom
-// `ai_context` members.
+// content for them. In 0.3.0 with KCMD_OSSIE_0_3_KC_METADATA on, a metric also
+// carries semantic-extended-metadata when it has display_name or
+// extended_metadata, and a field carries semantic-extended-metadata at its path
+// on the entity entry. A field has no entry, so its guidelines,
+// semantic-extensions, and overview also go on its entity's entry at the
+// field's path. `guidelines` holds the object's instructions and, in `data`,
+// its custom `ai_context` members.
 //
 // Each relationship is an entry, `<model>/relationships/<name>`, that carries
 // semantic-relationship. A `semantic-link` entry link joins each ordered pair
@@ -48,7 +49,7 @@
 import type {Aspect, Entry, EntryLink} from '../gcp/dataplex';
 import type {OverviewSidecar} from '../layouts/semantic-model';
 
-import {AiContext, CustomExtension, DataType, DeploymentSpec, Entity, Field, FieldExtendedMetadata, isOssie03Version, Metric, MetricExtendedMetadata, ProfileSpec, Relationship, RelationshipCardinality, SemanticModel} from './ir';
+import {AiContext, CustomExtension, DataType, DeploymentSpec, Entity, Field, FieldExtendedMetadata, isOssie03Version, Metric, MetricExtendedMetadata, ossie03KcMetadataEnabled, ProfileSpec, Relationship, RelationshipCardinality, SemanticModel} from './ir';
 import {actionEntries} from './kc_actions';
 import {constraintEntries} from './kc_constraints';
 import {Namer, ownedEntryIdPrefixes, semanticLinkId} from './kc_ids';
@@ -371,7 +372,8 @@ function relationshipAspectData(
     target: endpoint(rel.destination),
     profiles: nonEmpty(profiles),
     synonyms: nonEmpty(rel.aiContext?.synonyms),
-    cardinality: isOssie03Version(model.version) && rel.cardinality ?
+    cardinality: isOssie03Version(model.version) &&
+            ossie03KcMetadataEnabled() && rel.cardinality ?
         CARDINALITY_TO_KC[rel.cardinality] :
         undefined,
   });
@@ -411,6 +413,59 @@ function unstorableMemberWarnings(model: SemanticModel): string[] {
     check(`relationship '${rel.name}'`, rel.aiContext);
   }
   return warnings;
+}
+
+/**
+ * Returns an error naming every 0.3.0 construct in `model` that Knowledge
+ * Catalog cannot store while `KCMD_OSSIE_0_3_KC_METADATA` is off, or undefined
+ * when the flag is on, the model uses none, or the model is not 0.3.0.
+ */
+export function unstorable03Error(model: SemanticModel): string|undefined {
+  if (!isOssie03Version(model.version) || ossie03KcMetadataEnabled()) {
+    return undefined;
+  }
+  const items: string[] = [];
+  for (const rel of model.relationships ?? []) {
+    if (rel.cardinality === undefined) continue;
+    if (rel.cardinality === 'OneToMany') {
+      items.push(
+          `relationship '${rel.name}' declares 'cardinality: OneToMany' ` +
+          `(write it from '${rel.destination.entity}' to '${
+              rel.source.entity}' with no 'cardinality', swapping ` +
+          `from_columns and to_columns wherever they are bound)`);
+    } else {
+      items.push(
+          `relationship '${rel.name}' declares 'cardinality: ${
+              rel.cardinality}' (remove 'cardinality')`);
+    }
+  }
+  const checkMeta = (
+      label: string,
+      obj: {displayName?: string; extendedMetadata?: unknown}) => {
+    const keys = [
+      ...(obj.displayName !== undefined ? [`'display_name'`] : []),
+      ...(obj.extendedMetadata !== undefined ? [`'extended_metadata'`] : []),
+    ];
+    if (!keys.length) return;
+    items.push(
+        `${label} sets ${keys.join(' and ')} ` +
+        `(remove ${keys.length > 1 ? 'them' : 'it'})`);
+  };
+  for (const entity of model.entities ?? []) {
+    for (const field of entity.fields ?? []) {
+      checkMeta(`field '${entity.name}.${field.name}'`, field);
+    }
+    for (const metric of entity.metrics ?? []) {
+      checkMeta(`metric '${entity.name}.${metric.name}'`, metric);
+    }
+  }
+  for (const metric of model.metrics ?? []) {
+    checkMeta(`metric '${metric.name}'`, metric);
+  }
+  return items.length ?
+      `Knowledge Catalog cannot store these parts of model '${
+          model.name}' yet; change them to push: ${items.join('; ')}.` :
+      undefined;
 }
 
 // Names the first number in `value` that JSON cannot hold as the document
@@ -505,14 +560,17 @@ function extensionsAspectData(
 
 // The semantic-extended-metadata aspect of a 0.3.0 field or metric: displayName
 // and extendedMetadata (with its file keys in name order). Undefined when the
-// model is not 0.3.0 or neither value is present.
+// model is not 0.3.0, KCMD_OSSIE_0_3_KC_METADATA is off, or neither value is
+// present.
 function extendedMetadataAspectData(
     object: {
       displayName?: string;
       extendedMetadata?: FieldExtendedMetadata|MetricExtendedMetadata;
     },
     version?: SemanticModel['version']): Record<string, any>|undefined {
-  if (!isOssie03Version(version)) return undefined;
+  if (!isOssie03Version(version) || !ossie03KcMetadataEnabled()) {
+    return undefined;
+  }
   const displayName = object.displayName || undefined;
   const raw = object.extendedMetadata;
   const entries: Array<[string, unknown]> = [];

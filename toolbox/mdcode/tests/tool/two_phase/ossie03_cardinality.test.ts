@@ -11,7 +11,7 @@ import {ApiContext} from '../../../src/libts/gcp/context';
 import {importSemanticModelYaml} from '../../../src/libts/semantic/import_model';
 import {createSemanticRuntimes} from '../../../src/libts/semantic/runtime/runtime';
 import {profiles} from '../../../src/tool/commands';
-import {pinOssie03} from '../../libts/ossie03';
+import {pinOssie03, withOssie03KcMetadata} from '../../libts/ossie03';
 import {bqTable, CTX, runPush, writeScope} from './harness';
 
 pinOssie03('1');
@@ -90,7 +90,8 @@ describe('0.3.0 cardinality CLI and runtime wiring', () => {
     expect([okPush.code, okPush.errors, okPush.warnings]).toEqual([0, [], []]);
     expect((await importSemanticModelYaml(opposite, {flavor: 'google', strict: true, fileName: 'retail.yaml'})).ok).toBe(true);
 
-    // BigQuery refuses OneToMany on unique key while Spanner passes graph and Knowledge Catalog checks.
+    // BigQuery refuses OneToMany on unique key while Spanner passes graph checks
+    // (refused by KC when KCMD_OSSIE_0_3_KC_METADATA is off, accepted when on).
     writeScope(dir, {noModel: true, files: {'retail.yaml': modelYaml({
       deployments: `  - {name: bq, target: ${BQ_GRAPH}}\n`, customersUk: '[[email]]',
       relationships: `  - {name: c2o, from: customers, to: orders, from_columns: [email], to_columns: [customer_id], cardinality: OneToMany}\n`,
@@ -101,13 +102,24 @@ describe('0.3.0 cardinality CLI and runtime wiring', () => {
     expect(bqUkRes.errors.join('\n')).toContain('from_columns ["email"]');
     expect(bqUkRes.errors.join('\n')).toContain('primary_key of the node it references through the join');
 
+    const expectKcStatus = (res: {code: number; errors: string[]}, on: boolean) => {
+      if (on) {
+        expect([res.code, res.errors]).toEqual([0, []]);
+      } else {
+        expect(res.code).toBe(1);
+        expect(res.errors).toEqual([expect.stringContaining('Knowledge Catalog cannot store')]);
+      }
+    };
+
     writeScope(dir, {noModel: true, files: {'retail.yaml': modelYaml({
       deployments: `  - {name: sp, target: ${SP_GRAPH}}\n`, table: spTable, customersUk: '[[email]]',
       relationships: `  - {name: c2o, from: customers, to: orders, from_columns: [email], to_columns: [customer_id], cardinality: OneToMany}\n`,
     })}});
-    const spUkRes = await runPush({}, {validateOnly: true});
-    mock.restore();
-    expect([spUkRes.code, spUkRes.errors]).toEqual([0, []]);
+    for (const flag of [undefined, '1'] as const) {
+      const spUkRes = await withOssie03KcMetadata(flag, () => runPush({}, {validateOnly: true}));
+      mock.restore();
+      expectKcStatus(spUkRes, flag === '1');
+    }
 
     // --no-deployment still refuses uncovered OneToMany when a graph deployment is declared.
     writeScope(dir, {noModel: true, files: {'retail.yaml': modelYaml({
@@ -124,29 +136,36 @@ describe('0.3.0 cardinality CLI and runtime wiring', () => {
       deployments: `  - {name: bq, target: ${BQ_GRAPH}}\n`,
       relationships: `  - {name: o2c, from: orders, to: customers, from_columns: [note], to_columns: [id], cardinality: OneToOne}\n`,
     })}});
-    const otoRes = await runPush({}, {validateOnly: true});
-    mock.restore();
-    expect([otoRes.code, otoRes.errors]).toEqual([0, []]);
-    expect(otoRes.warnings.filter(w => w.includes("cover no primary or unique key of 'orders'"))).toHaveLength(1);
+    for (const flag of [undefined, '1'] as const) {
+      const otoRes = await withOssie03KcMetadata(flag, () => runPush({}, {validateOnly: true}));
+      mock.restore();
+      expectKcStatus(otoRes, flag === '1');
+      expect(otoRes.warnings.filter(w => w.includes("cover no primary or unique key of 'orders'"))).toHaveLength(1);
+    }
 
-    // Catalog-only and AlloyDB-only pushes warn once when keyed, stay silent when keyless, and succeed.
+    // Catalog-only and AlloyDB-only pushes warn once when keyed, stay silent when keyless,
+    // and gate on KCMD_OSSIE_0_3_KC_METADATA.
     for (const [deployments, table] of [[undefined, undefined], [`  - {name: alloy, target: ${ALLOY_DB}}\n`, alloyTable]] as const) {
       writeScope(dir, {noModel: true, files: {'retail.yaml': modelYaml({
         deployments, table, relationships: `  - {name: c2o, from: customers, to: orders, from_columns: [alt_id], to_columns: [customer_id], cardinality: OneToMany}\n`,
       })}});
-      const kRes = await runPush({}, {validateOnly: true});
-      mock.restore();
-      expect([kRes.code, kRes.errors]).toEqual([0, []]);
-      expect(kRes.warnings.filter(w => w.includes("cover no primary or unique key of 'customers'"))).toHaveLength(1);
+      for (const flag of [undefined, '1'] as const) {
+        const kRes = await withOssie03KcMetadata(flag, () => runPush({}, {validateOnly: true}));
+        mock.restore();
+        expectKcStatus(kRes, flag === '1');
+        expect(kRes.warnings.filter(w => w.includes("cover no primary or unique key of 'customers'"))).toHaveLength(1);
+      }
 
       writeScope(dir, {noModel: true, files: {'retail.yaml': modelYaml({
         deployments, table, customersPk: null,
         relationships: `  - {name: c2o, from: customers, to: orders, from_columns: [alt_id], to_columns: [customer_id], cardinality: OneToMany}\n`,
       })}});
-      const klRes = await runPush({}, {validateOnly: true});
-      mock.restore();
-      expect([klRes.code, klRes.errors]).toEqual([0, []]);
-      expect(klRes.warnings.filter(w => w.includes('cover no primary'))).toEqual([]);
+      for (const flag of [undefined, '1'] as const) {
+        const klRes = await withOssie03KcMetadata(flag, () => runPush({}, {validateOnly: true}));
+        mock.restore();
+        expectKcStatus(klRes, flag === '1');
+        expect(klRes.warnings.filter(w => w.includes('cover no primary'))).toEqual([]);
+      }
     }
   });
 
@@ -158,18 +177,29 @@ describe('0.3.0 cardinality CLI and runtime wiring', () => {
     const offProf = prodYaml({table: alloyTable, relationships: `relationships:\n  - {name: c2o, from_columns: [email], to_columns: [customer_id]}\n`});
     writeScope(dir, {noModel: true, files: {'retail.yaml': offModel, 'retail.profile.prod.yaml': offProf}});
 
-    const profRes = await runProfiles({});
-    mock.restore();
-    expect([profRes.code, profRes.errs]).toEqual([0, []]);
-    expect(profRes.warns.filter(w => w.includes('from_columns ["alt_id"]'))).toHaveLength(1);
-    expect(profRes.warns.filter(w => w.includes('from_columns ["email"]'))).toHaveLength(1);
+    const expectProfilesStatus = (res: {code: number; errs: string[]}, on: boolean) => {
+      if (on) {
+        expect([res.code, res.errs]).toEqual([0, []]);
+      } else {
+        expect(res.code).toBe(1);
+        expect(res.errs.join('\n')).toContain('Knowledge Catalog cannot store');
+      }
+    };
 
-    // Narrowed `kcmd profiles --profile prod` emits prod's overridden warning once and omits stale model-file warning.
-    const profOnly = await runProfiles({profile: 'prod'});
-    mock.restore();
-    expect([profOnly.code, profOnly.errs]).toEqual([0, []]);
-    expect(profOnly.warns.filter(w => w.includes('from_columns ["email"]'))).toHaveLength(1);
-    expect(profOnly.warns.filter(w => w.includes('from_columns ["alt_id"]'))).toEqual([]);
+    for (const flag of [undefined, '1'] as const) {
+      const profRes = await withOssie03KcMetadata(flag, () => runProfiles({}));
+      mock.restore();
+      expectProfilesStatus(profRes, flag === '1');
+      expect(profRes.warns.filter(w => w.includes('from_columns ["alt_id"]'))).toHaveLength(1);
+      expect(profRes.warns.filter(w => w.includes('from_columns ["email"]'))).toHaveLength(1);
+
+      // Narrowed `kcmd profiles --profile prod` emits prod's overridden warning once and omits stale model-file warning.
+      const profOnly = await withOssie03KcMetadata(flag, () => runProfiles({profile: 'prod'}));
+      mock.restore();
+      expectProfilesStatus(profOnly, flag === '1');
+      expect(profOnly.warns.filter(w => w.includes('from_columns ["email"]'))).toHaveLength(1);
+      expect(profOnly.warns.filter(w => w.includes('from_columns ["alt_id"]'))).toEqual([]);
+    }
 
     // Active runtime on prod reports only prod's overridden warning, not the model file's replaced join.
     const rtWarns: string[] = [];
@@ -178,25 +208,34 @@ describe('0.3.0 cardinality CLI and runtime wiring', () => {
     expect(rtWarns.filter(w => w.includes('from_columns ["email"]'))).toHaveLength(1);
     expect(rtWarns.filter(w => w.includes('from_columns ["alt_id"]'))).toEqual([]);
 
-    const imp = await importSemanticModelYaml(offModel, {
-      flavor: 'google', strict: true, fileName: 'retail.yaml',
-      profileFiles: [{fileName: 'retail.profile.prod.yaml', content: offProf}],
-    });
-    expect([imp.ok, imp.errors]).toEqual([true, []]);
-    expect(imp.warnings.filter(w => w.includes('from_columns ["alt_id"]'))).toHaveLength(1);
-    expect(imp.warnings.filter(w => w.includes('from_columns ["email"]'))).toHaveLength(1);
+    for (const flag of [undefined, '1'] as const) {
+      const imp = await withOssie03KcMetadata(flag, () => importSemanticModelYaml(offModel, {
+        flavor: 'google', strict: true, fileName: 'retail.yaml',
+        profileFiles: [{fileName: 'retail.profile.prod.yaml', content: offProf}],
+      }));
+      if (flag === '1') {
+        expect([imp.ok, imp.errors]).toEqual([true, []]);
+      } else {
+        expect(imp.ok).toBe(false);
+        expect(imp.errors.join('\n')).toContain('Knowledge Catalog cannot store');
+      }
+      expect(imp.warnings.filter(w => w.includes('from_columns ["alt_id"]'))).toHaveLength(1);
+      expect(imp.warnings.filter(w => w.includes('from_columns ["email"]'))).toHaveLength(1);
+    }
 
     // Inherited off-graph join: `kcmd profiles --profile prod` reports it once; full `kcmd profiles` prints it once under default.
     writeScope(dir, {noModel: true, files: {'retail.yaml': offModel, 'retail.profile.prod.yaml': prodYaml({table: alloyTable})}});
-    const inhOnly = await runProfiles({profile: 'prod'});
-    mock.restore();
-    expect([inhOnly.code, inhOnly.errs]).toEqual([0, []]);
-    expect(inhOnly.warns.filter(w => w.includes('from_columns ["alt_id"]'))).toHaveLength(1);
-    const inhFull = await runProfiles({});
-    mock.restore();
-    expect([inhFull.code, inhFull.errs]).toEqual([0, []]);
-    expect(inhFull.warns.filter(w => w.includes('from_columns ["alt_id"]'))).toHaveLength(1);
-    expect(inhFull.warns.some(w => w.startsWith("  profile 'default': warning:") && w.includes('from_columns ["alt_id"]'))).toBe(true);
+    for (const flag of [undefined, '1'] as const) {
+      const inhOnly = await withOssie03KcMetadata(flag, () => runProfiles({profile: 'prod'}));
+      mock.restore();
+      expectProfilesStatus(inhOnly, flag === '1');
+      expect(inhOnly.warns.filter(w => w.includes('from_columns ["alt_id"]'))).toHaveLength(1);
+      const inhFull = await withOssie03KcMetadata(flag, () => runProfiles({}));
+      mock.restore();
+      expectProfilesStatus(inhFull, flag === '1');
+      expect(inhFull.warns.filter(w => w.includes('from_columns ["alt_id"]'))).toHaveLength(1);
+      expect(inhFull.warns.some(w => w.startsWith("  profile 'default': warning:") && w.includes('from_columns ["alt_id"]'))).toBe(true);
+    }
 
     const offModelWithUnbound = offModel.replace(
         '      - {name: alt_id, expression: {nonportable_dialects: [{dialect: ANSI_SQL, expression: c_alt}]}}\n',

@@ -4,7 +4,7 @@
 // checks, and aspect-key extraction for entries and entry links.
 
 import {Entry, EntryLink, EntryReference} from '../gcp/dataplex';
-import {ossie03Enabled} from './ir';
+import {ossie03Enabled, ossie03KcMetadataEnabled} from './ir';
 import {DEFAULT_TYPE_LOCATION, DEFAULT_TYPE_PROJECT, entryIdOf} from './kc_ids';
 import {KcResources} from './knowledge_catalog';
 
@@ -266,9 +266,9 @@ function systemTypeProjectAndLocation(
  *     model, entity, metric and relationship entries, so Dataplex removes the
  *     aspect when the object no longer has content for it.
  *   * Adds `<proj>.<loc>.sql-expressions` on entity and metric entries.
- *   * With the 0.3 flag on, adds `<proj>.<loc>.semantic-extended-metadata` on
- *     metric entries and `<proj>.<loc>.semantic-extended-metadata@*` on entity
- *     entries.
+ *   * With both the 0.3 flag and KCMD_OSSIE_0_3_KC_METADATA on, adds
+ *     `<proj>.<loc>.semantic-extended-metadata` on metric entries and
+ *     `<proj>.<loc>.semantic-extended-metadata@*` on entity entries.
  *   * Adds `<proj>.<loc>.<type>@*` for guidelines, semantic-extensions and
  *     overview on entity entries, so Dataplex writes each field's instance
  *     `entry` carries and removes the others. A field's own key is left out.
@@ -287,7 +287,7 @@ export function entryAspectKeys(
   if (isEntityEntry(entry) || isMetricEntry(entry)) {
     keys.add(`${proj}.${loc}.sql-expressions`);
   }
-  if (ossie03Enabled()) {
+  if (ossie03Enabled() && ossie03KcMetadataEnabled()) {
     if (isMetricEntry(entry)) {
       keys.add(`${proj}.${loc}.semantic-extended-metadata`);
     }

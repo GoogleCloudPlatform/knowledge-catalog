@@ -14,7 +14,7 @@ import {loadProfileFile} from '../../../src/libts/semantic/resolve_profiles';
 import {loadSqlEngine} from '../../../src/libts/semantic/sql_parser';
 import {validatePushRequirements} from '../../../src/libts/semantic/validate';
 import {importModel} from '../../../src/tool/commands';
-import {pinOssie03, withOssie03} from '../ossie03';
+import {pinOssie03, withOssie03, withOssie03KcMetadata} from '../ossie03';
 
 pinOssie03('1');
 beforeAll(loadSqlEngine);
@@ -521,8 +521,10 @@ describe('0.3.0 first-party flavor conversion (0.3.0.dev0 <-> 0.3.0.dev0/google)
     expect(loadProfileFile(backGoogle.files[1].content, 'prod'))
         .toEqual(loadProfileFile(prodProfile.content, 'prod'));
 
-    // First-party and third-party conversions accept and preserve 0.3.0
-    // cardinality, display_name, and extended_metadata cleanly.
+    // While KCMD_OSSIE_0_3_KC_METADATA is off, cardinality, display_name, and
+    // extended_metadata stop strict first-party conversion and warn on
+    // third-party conversion while preserving fields. With the flag on, both
+    // succeed cleanly.
     const withMetadata = toYaml({
       version: '0.3.0.dev0/google', name: 'retail',
       entities: [
@@ -535,13 +537,6 @@ describe('0.3.0 first-party flavor conversion (0.3.0.dev0 <-> 0.3.0.dev0/google)
       ],
       relationships: [{name: 'customers_to_orders', from: 'customers', to: 'orders', from_columns: ['id'], to_columns: ['cust_id'], cardinality: 'OneToMany'}],
     });
-    const okStrict = await importSemanticModelYaml(withMetadata, {flavor: 'ossie', strict: true});
-    expect([okStrict.ok, okStrict.errors]).toEqual([true, []]);
-    const strictOut = yaml.parse(okStrict.files[0].content);
-    expect(strictOut.relationships[0].cardinality).toBe('OneToMany');
-    expect(strictOut.datasets[0].fields[0].display_name).toBe('Customer ID');
-    expect(strictOut.datasets[0].fields[0].extended_metadata).toEqual({hidden: true});
-
     const tpWithMetadata = toYaml({
       version: '0.3.0.dev0', name: 'retail',
       datasets: [
@@ -554,14 +549,36 @@ describe('0.3.0 first-party flavor conversion (0.3.0.dev0 <-> 0.3.0.dev0/google)
       ],
       relationships: [{name: 'customers_to_orders', from: 'customers', to: 'orders', from_columns: ['id'], to_columns: ['cust_id'], cardinality: 'OneToMany'}],
     });
-    const tpConv = await importSemanticModelYaml(tpWithMetadata, {flavor: 'google', strict: false});
-    expect([tpConv.errors, tpConv.warnings]).toEqual([[], []]);
-    const tpOut = yaml.parse(tpConv.files[0].content);
-    expect(tpOut.relationships[0].cardinality).toBe('OneToMany');
-    expect(tpOut.entities[0].fields[0].display_name).toBe('Customer ID');
-    expect(tpOut.entities[0].fields[0].extended_metadata).toEqual({hidden: true});
-    expect(tpOut.entities[1].metrics[0].display_name).toBe('Order Total');
-    expect(tpOut.entities[1].metrics[0].extended_metadata).toEqual({desired_direction: 'higher_is_better'});
+
+    await withOssie03KcMetadata(undefined, async () => {
+      const blocked = await importSemanticModelYaml(withMetadata, {flavor: 'ossie', strict: true});
+      expect(blocked.ok).toBe(false);
+      expect(blocked.errors.join('\n')).toContain('Knowledge Catalog cannot store');
+      const tpBlocked = await importSemanticModelYaml(tpWithMetadata, {flavor: 'google', strict: false});
+      expect(tpBlocked.errors).toEqual([]);
+      expect(tpBlocked.warnings.join('\n')).toContain('Knowledge Catalog cannot store');
+      const tpBlockedOut = yaml.parse(tpBlocked.files[0].content);
+      expect(tpBlockedOut.relationships[0].cardinality).toBe('OneToMany');
+      expect(tpBlockedOut.entities[0].fields[0].display_name).toBe('Customer ID');
+    });
+
+    await withOssie03KcMetadata('1', async () => {
+      const okStrict = await importSemanticModelYaml(withMetadata, {flavor: 'ossie', strict: true});
+      expect([okStrict.ok, okStrict.errors]).toEqual([true, []]);
+      const strictOut = yaml.parse(okStrict.files[0].content);
+      expect(strictOut.relationships[0].cardinality).toBe('OneToMany');
+      expect(strictOut.datasets[0].fields[0].display_name).toBe('Customer ID');
+      expect(strictOut.datasets[0].fields[0].extended_metadata).toEqual({hidden: true});
+
+      const tpConv = await importSemanticModelYaml(tpWithMetadata, {flavor: 'google', strict: false});
+      expect([tpConv.errors, tpConv.warnings]).toEqual([[], []]);
+      const tpOut = yaml.parse(tpConv.files[0].content);
+      expect(tpOut.relationships[0].cardinality).toBe('OneToMany');
+      expect(tpOut.entities[0].fields[0].display_name).toBe('Customer ID');
+      expect(tpOut.entities[0].fields[0].extended_metadata).toEqual({hidden: true});
+      expect(tpOut.entities[1].metrics[0].display_name).toBe('Order Total');
+      expect(tpOut.entities[1].metrics[0].extended_metadata).toEqual({desired_direction: 'higher_is_better'});
+    });
   });
 
   test('refuses Google-only 0.3.0 constructs when converting to vanilla 0.3.0.dev0', async () => {

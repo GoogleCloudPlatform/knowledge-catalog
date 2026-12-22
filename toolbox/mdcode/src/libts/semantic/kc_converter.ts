@@ -36,7 +36,7 @@ import type {Aspect, Entry} from '../gcp/dataplex';
 import type {OverviewSidecar} from '../layouts/semantic-model';
 
 import {blockDataProblem, keyText} from './block_data';
-import {Action, AiContext, Constraint, CustomExtension, DATA_TYPES, DataType, Entity, Field, FIELD_BINDING_KEYS, FIELD_DEFAULT_AGGREGATIONS, FIELD_DEFAULT_TIME_GRANULARITIES, FieldExtendedMetadata, isOssie03Version, Metric, METRIC_DESIRED_DIRECTIONS, MetricExtendedMetadata, ProfileSpec, Relationship, RelationshipCardinality, SemanticModel} from './ir';
+import {Action, AiContext, Constraint, CustomExtension, DATA_TYPES, DataType, Entity, Field, FIELD_BINDING_KEYS, FIELD_DEFAULT_AGGREGATIONS, FIELD_DEFAULT_TIME_GRANULARITIES, FieldExtendedMetadata, isOssie03Version, Metric, METRIC_DESIRED_DIRECTIONS, MetricExtendedMetadata, ossie03KcMetadataEnabled, ProfileSpec, Relationship, RelationshipCardinality, SemanticModel} from './ir';
 import {isActionEntry, readAction} from './kc_actions';
 import {isConstraintEntry, readConstraint} from './kc_constraints';
 import {entryIdOf} from './kc_ids';
@@ -279,7 +279,8 @@ function readActionsAndConstraints(
 // Rebuilds a model from the second-generation types: its model entry and the
 // entity, metric and relationship entries under it, each kind sorted by name.
 // Throws for a stored extension block a 0.3.0 model cannot hold (see
-// storedBlocks).
+// storedBlocks), or for stored 0.3.0 cardinality while
+// KCMD_OSSIE_0_3_KC_METADATA is off.
 function readModelV2(
     anchor: Entry, name: string, entityEntries: Entry[], metricEntries: Entry[],
     relationshipEntries: Entry[],
@@ -490,16 +491,22 @@ function readRelationshipV2(
       toColumns: stringList(p.targetFields),
     });
   }
+  const cardinality = isOssie03Version(read.version) &&
+          typeof data.cardinality === 'string' ?
+      KC_TO_CARDINALITY.get(data.cardinality) :
+      undefined;
+  if (cardinality !== undefined && !ossie03KcMetadataEnabled()) {
+    throw new Error(
+        `relationship '${name}': stored 'cardinality' (${
+            data.cardinality}) is not supported by this kcmd yet`);
+  }
   return compact({
     name,
     source:
         {entity: data.source?.name, columns: stringList(data.source?.fields)},
     destination:
         {entity: data.target?.name, columns: stringList(data.target?.fields)},
-    cardinality: isOssie03Version(read.version) &&
-            typeof data.cardinality === 'string' ?
-        KC_TO_CARDINALITY.get(data.cardinality) :
-        undefined,
+    cardinality,
     ...objectPropertiesV2(
         entry, '', data.synonyms, entry.entrySource?.description,
         `relationship '${name}'`, read),
@@ -551,14 +558,16 @@ function objectPropertiesV2(
 // A 0.3.0 field or metric's displayName and extendedMetadata, read from its
 // semantic-extended-metadata aspect at `path` (`Schema.<field>` for a field,
 // empty for a metric). Reads extendedMetadata keys in name order so the order
-// does not depend on how Knowledge Catalog returns the map.
+// does not depend on how Knowledge Catalog returns the map. Returns {} when
+// the model is not 0.3.0 or KCMD_OSSIE_0_3_KC_METADATA is off (kc_read.ts
+// also omits semantic-extended-metadata from lookup aspect lists while off).
 function extendedMetadataProperties<K extends 'field'|'metric'>(
     entry: Entry, path: string, kind: K, read: BlockRead): {
   displayName?: string;
   extendedMetadata?: K extends 'field' ? FieldExtendedMetadata :
                                          MetricExtendedMetadata;
 } {
-  if (!isOssie03Version(read.version)) return {};
+  if (!isOssie03Version(read.version) || !ossie03KcMetadataEnabled()) return {};
   const data = aspectDataOf(entry.aspects, 'semantic-extended-metadata', path);
   const displayName =
       typeof data.displayName === 'string' && data.displayName ?

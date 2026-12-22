@@ -24,7 +24,7 @@ import {catalogFileDigests} from '../../src/libts/semantic/sync_state';
 import {readSyncStateDocument} from '../../src/libts/sync_state';
 import {pull, push} from '../../src/tool/commands';
 import {passCatalogPreflight, passGraphChecks, passSourceCheck} from '../libts/mocks';
-import {pinOssie03, withOssie03} from '../libts/ossie03';
+import {pinOssie03, withOssie03, withOssie03KcMetadata} from '../libts/ossie03';
 
 pinOssie03('0');
 
@@ -896,7 +896,7 @@ entities:
     expect(record().files[sidecarRel].conflict).toBe(true);
   }));
 
-  test('0.3.0 push then pull is a no-op when catalog returns extended_metadata keys in another order', () => withOssie03('1', async () => {
+  test('0.3.0 push then pull is a no-op when catalog returns extended_metadata keys in another order', () => withOssie03('1', () => withOssie03KcMetadata('1', async () => {
     const yamlText = `version: "0.3.0.dev0/google"
 name: commerce
 entities:
@@ -965,5 +965,5 @@ entities:
     listsAfterPush(listing('t4'));
     catalogHolds(reorderedModel, listing('t3'));
     expect(await push({})).toBe(0);
-  }));
+  })));
 });

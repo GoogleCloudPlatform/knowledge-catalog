@@ -191,6 +191,7 @@ function noCounts(): Counts {
 export interface EmittedModel {
   model: string;
   resources: kcEmit.KcResources;
+  unstorableError?: string;
 }
 
 /**
@@ -264,7 +265,7 @@ async function withPropagationRetry<T>(
  *      model exists in the target project.
  *   7. Returns the emitted resources, entry-group listing, warnings, and plan
  *      as `prepared` for `applyKnowledgeCatalog`.
- * Step 2 also checks every aspect's size.
+ * Step 2 also checks for unstorable 0.3.0 constructs and every aspect's size.
  */
 export async function preflightKnowledgeCatalog(
     models: LoadedModel[], ctx: context.ApiContext, opts: KcDeployOptions):
@@ -401,9 +402,9 @@ export async function deployEmittedModels(
  * Runs read-only preflight checks on already-emitted models.
  *
  * The method performs the following checks:
- *   1. Validates locally that `emitted` contains a single model and keeps every
- *      aspect size within its limit. Builds the plan that lists the model's
- *      entries and links.
+ *   1. Validates locally that `emitted` contains a single model, has no
+ *      unstorable 0.3.0 constructs, and keeps every aspect size within its
+ *      limit. Builds the plan that lists the model's entries and links.
  *   2. Reads the destination entry group, and stops when the read throws or
  *      finds no such group. Otherwise it lists the group's entries.
  *   3. Reads the model entry the listing holds, as storedVersionError does,
@@ -617,19 +618,24 @@ export const MAX_ASPECT_DATA_BYTES = 120 * 1024;
 const MAX_SCHEMA_ASPECT_DATA_BYTES = 2 * 1024 * 1024;
 
 /**
- * The emitter's warnings for `models`, and the first oversized aspect that
- * push's catalog leg cannot store. Calls no service.
+ * The emitter's warnings for `models`, and the first 0.3.0 construct or
+ * oversized aspect that push's catalog leg cannot store. Calls no service.
  */
 export function checkCatalogAspects(
     models: LoadedModel[],
     opts: KcDeployOptions): {error?: string; warnings: string[]} {
   const emit = emitModels(models, opts);
-  const error = emit.emitted.map(emittedAspectsError).find(Boolean);
+  const error =
+      emit.emitted.map(m => m.unstorableError).find(Boolean) ??
+      emit.emitted.map(emittedAspectsError).find(Boolean);
   return {error, warnings: emit.warnings};
 }
 
 // Why push cannot write what `model` emits, or undefined when it can.
+// While KCMD_OSSIE_0_3_KC_METADATA is off, unstorable 0.3.0 constructs are
+// checked before aspect sizes.
 function emittedAspectsError(model: EmittedModel): string|undefined {
+  if (model.unstorableError) return model.unstorableError;
   for (const entry of model.resources.entries) {
     const error = aspectDataError(entry.aspects, `entry '${entryId(entry)}'`);
     if (error) return error;
@@ -750,7 +756,12 @@ function emitModels(models: LoadedModel[], opts: KcDeployOptions):
       overviews: opts.overviews,
     });
     for (const w of resources.warnings) warnings.push(`[${model.name}] ${w}`);
-    emitted.push({model: model.name, resources});
+    const unstorableError = kcEmit.unstorable03Error(model);
+    emitted.push({
+      model: model.name,
+      resources,
+      ...(unstorableError ? {unstorableError} : {}),
+    });
   }
   return {emitted, warnings};
 }
