@@ -184,7 +184,6 @@ scenarios('push --no-deployment', [
             warnings: [quotedNote("profile 'prod': ")]},
            // A GOOGLE block profile's field gets the same warning.
            {google: {profiles: [{name: 'prod', entities: [noteIn('prod', '"c_note"').entities.Customer]}]},
-            entities: [noteAt(bqTable('customer'), 'c_note')],
             profiles: {}, flags: {validateOnly: true}, code: 0,
             warnings: [quotedNote("profile 'prod': ")]},
            // Push's error for the Snowflake-only note is prod's only message.

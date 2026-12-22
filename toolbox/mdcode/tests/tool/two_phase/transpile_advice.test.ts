@@ -56,8 +56,8 @@ const COMMAND = "add one with 'kcmd import <file> --input first-party --flavor g
 const warning = (subject: string, error: string) => `Warning: [commerce] ${
     subject}: no 'BIGQUERY' or 'ANSI_SQL' dialect, so a BIGQUERY table cannot run its ` +
     `'SNOWFLAKE' expression; give it one, or ${COMMAND} after fixing this: ${error}`;
-// The inline missing-text warning or error on a 0.3.0 field.
-const fieldAdvice = (level: 'Warning'|'Error', error: string) => `${level}: field 'Customer.code' ` +
+// The inline missing-text error on a 0.3.0 field.
+const fieldAdvice = (error: string) => `Error: field 'Customer.code' ` +
     `${MODEL} has no expression for BIGQUERY or ANSI_SQL, and the model file binds entity ` +
     `'Customer' to a BIGQUERY source; give it one, or ${COMMAND} after fixing this: ${error}.`;
 // A deployed profile binding whose only text reads another entity once translated.
@@ -119,7 +119,7 @@ describe('the advice to add a BigQuery text', () => {
     ['a field another field blocks',
      {deployments: ['g'],
       entities: [withCode({name: 'custom', expression: snowflake('MY_UDF(c_key)')})]},
-     fieldAdvice('Error', `field 'Customer.custom' ${MODEL} has no expression ` +
+     fieldAdvice(`field 'Customer.custom' ${MODEL} has no expression ` +
              "for BIGQUERY or ANSI_SQL, and the model file binds entity 'Customer' to a " +
              'BIGQUERY source; give it one'),
      {deployments: ['g'],
@@ -128,7 +128,7 @@ describe('the advice to add a BigQuery text', () => {
      {deployments: ['g'],
       entities: [withCode({name: 'custom', expression: snowflake('MY_UDF(c_key)')})],
       ...metric('SUM(IFF(TRUE, key, 0))', 'Customer')},
-     fieldAdvice('Error', `field 'Customer.custom' ${MODEL} has no expression ` +
+     fieldAdvice(`field 'Customer.custom' ${MODEL} has no expression ` +
              "for BIGQUERY or ANSI_SQL, and the model file binds entity 'Customer' to a " +
              'BIGQUERY source; give it one'),
      {deployments: ['g'],
@@ -141,7 +141,7 @@ describe('the advice to add a BigQuery text', () => {
         name: 'placed', from: 'Orders', to: 'Customer', from_columns: ['cust'],
         to_columns: ['c_name'],
       }]},
-     fieldAdvice('Error', `relationship 'placed' ${MODEL}: its to_columns ` +
+     fieldAdvice(`relationship 'placed' ${MODEL}: its to_columns ` +
              `["c_name"] cover no primary or unique key of 'Customer'; join on every ` +
              "field of one of its keys, and declare that key if 'Customer' has none"),
      {deployments: ['g'],
@@ -262,8 +262,9 @@ relationships:
           expect(fs.readFileSync(path.join(dir, VANILLA), 'utf8')).not.toContain('GOOGLE');
           expect(warnings).toContain(`Warning: ${SIBLING_WARNING}.`);
         }
-        fs.rmSync(path.join(dir, SIBLING));
+        if (error !== undefined) fs.rmSync(path.join(dir, SIBLING));
         expect(await importModel(VANILLA, suggested)).toBe(0);
+        if (error === undefined) fs.rmSync(path.join(dir, SIBLING));
         mock.restore();
         const after = await runPush({}, {validateOnly: true});
         expect(after.code).toBe(0);
