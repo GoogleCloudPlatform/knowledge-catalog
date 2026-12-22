@@ -179,6 +179,9 @@ describe('loader parses actions', () => {
               datatype: 'Integer',
               label: 'Account number',
               ai_context: {synonyms: ['acct']},
+              expression: {
+                nonportable_dialects: [{dialect: 'ANSI_SQL', expression: 'id'}],
+              },
             }],
           }],
           actions: [{
@@ -517,12 +520,18 @@ describe('validatePushRequirements gates actions', () => {
 
   function loaded(actions: any[]): LoadedModel {
     const model: SemanticModel = {
+      version: '0.3.0.dev0/google',
       name: 'm',
       entities: [{
         name: 'customer',
         dataSource: 'p.d.c',
         keys: ['id'],
-        fields: [{name: 'id', type: 'Integer'}],
+        fields: [{
+          name: 'id',
+          type: 'Integer',
+          expression: 'id',
+          dialects: [{dialect: 'ANSI_SQL', expression: 'id'}],
+        }],
       }],
       relationships: [],
       metrics: [],
@@ -775,23 +784,29 @@ describe('validatePushRequirements gates actions', () => {
        () => {
          const pgSource =
              'alloydb.googleapis.com/projects/p/locations/us-central1/clusters/c/databases/d/schemas/public/tables/orders';
-         const pgModel = (statement: string) => ({
+         const pgModel = (statement: string): LoadedModel => ({
            document: 'doc',
            model: {
+             version: '0.3.0.dev0/google',
              name: 'm',
              entities: [{
                name: 'orders',
                authoredSource: pgSource,
                dataSource: pgSource,
                keys: ['id'],
-               fields: [{name: 'id', type: 'Integer' as const}],
+               fields: [{
+                 name: 'id',
+                 type: 'Integer',
+                 expression: 'id',
+                 dialects: [{dialect: 'ANSI_SQL', expression: 'id'}],
+               }],
              }],
              relationships: [],
              metrics: [],
              actions: [{
                name: 'A',
-               executor: {kind: 'sql' as const, sql: {statements: [statement]}},
-               parameters: [{name: 'id', type: 'Integer' as const}],
+               executor: {kind: 'sql', sql: {statements: [statement]}},
+               parameters: [{name: 'id', type: 'Integer'}],
              }],
            },
          });
@@ -811,6 +826,7 @@ describe('validatePushRequirements gates actions', () => {
          expect(validatePushRequirements([{
            document: 'doc',
            model: {
+             version: '0.3.0.dev0/google',
              name: 'm',
              entities: [{
                name: 'customer',
@@ -1446,12 +1462,18 @@ describe('a published statement and a run read the verb the same way', () => {
     return {
       document: 'doc',
       model: {
+        version: '0.3.0.dev0/google',
         name: 'm',
         entities: [{
           name: 'customer',
           dataSource: 'p.d.c',
           keys: ['id'],
-          fields: [{name: 'id', type: 'Integer'}],
+          fields: [{
+            name: 'id',
+            type: 'Integer',
+            expression: 'id',
+            dialects: [{dialect: 'ANSI_SQL', expression: 'id'}],
+          }],
         }],
         relationships: [],
         metrics: [],
@@ -1461,7 +1483,7 @@ describe('a published statement and a run read the verb the same way', () => {
           parameters: [],
         }],
         deployments: [{name: 'default', target}],
-      } as SemanticModel,
+      },
     };
   }
 
@@ -1532,12 +1554,18 @@ describe('a lone projection is not blamed for a duplication', () => {
         const errs = validatePushRequirements([{
           document: 'doc',
           model: {
+            version: '0.3.0.dev0/google',
             name: 'm',
             entities: [{
               name: 'Account',
               dataSource: 'p.d.a',
               keys: ['accountId'],
-              fields: [{name: 'accountId', type: 'Integer'}],
+              fields: [{
+                name: 'accountId',
+                type: 'Integer',
+                expression: 'accountId',
+                dialects: [{dialect: 'ANSI_SQL', expression: 'accountId'}],
+              }],
             }],
             relationships: [],
             metrics: [],
@@ -1551,7 +1579,7 @@ describe('a lone projection is not blamed for a duplication', () => {
               ],
             }],
             deployments: [{name: 'default', target}],
-          } as SemanticModel,
+          },
         }]);
         expect(errs.length).toBe(1);
         expect(errs[0]).toContain('multiple parameters of type \'Integer\'');
@@ -1564,12 +1592,18 @@ describe('a lone projection is not blamed for a duplication', () => {
     const errs = validatePushRequirements([{
       document: 'doc',
       model: {
+        version: '0.3.0.dev0/google',
         name: 'm',
         entities: [{
           name: 'Account',
           dataSource: 'p.d.a',
           keys: ['accountId'],
-          fields: [{name: 'accountId', type: 'Integer'}],
+          fields: [{
+            name: 'accountId',
+            type: 'Integer',
+            expression: 'accountId',
+            dialects: [{dialect: 'ANSI_SQL', expression: 'accountId'}],
+          }],
         }],
         relationships: [],
         metrics: [],
@@ -1584,7 +1618,7 @@ describe('a lone projection is not blamed for a duplication', () => {
           ],
         }],
         deployments: [{name: 'default', target}],
-      } as SemanticModel,
+      },
     }]);
     expect(errs.length).toBe(1);
     expect(errs[0]).toContain(

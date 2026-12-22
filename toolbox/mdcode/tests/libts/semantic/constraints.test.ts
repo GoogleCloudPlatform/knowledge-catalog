@@ -211,12 +211,24 @@ describe('validatePushRequirements gates constraints', () => {
 
   function loaded(constraints: any[]): LoadedModel {
     const model: SemanticModel = {
+      version: '0.3.0.dev0/google',
       name: 'm',
       entities: [{
         name: 'customer',
         dataSource: 'p.d.c',
         keys: ['id'],
-        fields: [{name: 'balance'}],
+        fields: [
+          {
+            name: 'id',
+            expression: 'id',
+            dialects: [{dialect: 'ANSI_SQL', expression: 'id'}],
+          },
+          {
+            name: 'balance',
+            expression: 'balance',
+            dialects: [{dialect: 'ANSI_SQL', expression: 'balance'}],
+          },
+        ],
       }],
       relationships: [],
       metrics: [],
@@ -257,8 +269,9 @@ describe('validatePushRequirements gates constraints', () => {
       onViolation: 'reject',
     }]);
     m.model.entities = [
-      {name: 'orders', dataSource: 'p.d.o', keys: ['id']} as any,
+      {name: 'orders', dataSource: '', keys: [], fields: []},
     ];
+    m.model.deployments = undefined;
     expect(validatePushRequirements([m])).toEqual([]);
   });
 
@@ -313,8 +326,16 @@ describe('validatePushRequirements gates constraints', () => {
       judgment: 'Trace the balance through customer.OwnedBy before approving.',
       onViolation: 'warn',
     }]);
-    m.model.entities.push(
-        {name: 'owner', dataSource: 'p.d.w', keys: ['id'], fields: []});
+    m.model.entities.push({
+      name: 'owner',
+      dataSource: 'p.d.w',
+      keys: ['id'],
+      fields: [{
+        name: 'id',
+        expression: 'id',
+        dialects: [{dialect: 'ANSI_SQL', expression: 'id'}],
+      }],
+    });
     m.model.relationships = [{
       name: 'OwnedBy',
       source: {entity: 'customer', columns: ['id']},
@@ -335,6 +356,7 @@ describe('validatePushRequirements gates constraints', () => {
       name: 'total_owed',
       entity: 'customer',
       expression: 'SUM(customer.balance)',
+      dialects: [{dialect: 'ANSI_SQL', expression: 'SUM(customer.balance)'}],
     }];
     expect(validatePushRequirements([m])).toEqual([]);
   });
@@ -345,9 +367,16 @@ describe('validatePushRequirements gates constraints', () => {
       judgment: 'The write must respect customer.account.',
       onViolation: 'warn',
     }]);
-    m.model.entities.push(
-        {name: 'account', dataSource: 'p.d.a', keys: ['id'], fields: []} as
-        any);
+    m.model.entities.push({
+      name: 'account',
+      dataSource: 'p.d.a',
+      keys: ['id'],
+      fields: [{
+        name: 'id',
+        expression: 'id',
+        dialects: [{dialect: 'ANSI_SQL', expression: 'id'}],
+      }],
+    });
     expect(validatePushRequirements([m])).toEqual([]);
   });
 
@@ -358,8 +387,16 @@ describe('validatePushRequirements gates constraints', () => {
       judgment: 'The customer.blance must stay positive.',
       onViolation: 'warn',
     }]);
-    m.model.entities.push(
-        {name: 'owner', dataSource: 'p.d.w', keys: ['id'], fields: []});
+    m.model.entities.push({
+      name: 'owner',
+      dataSource: 'p.d.w',
+      keys: ['id'],
+      fields: [{
+        name: 'id',
+        expression: 'id',
+        dialects: [{dialect: 'ANSI_SQL', expression: 'id'}],
+      }],
+    });
     m.model.relationships = [{
       name: 'OwnedBy',
       source: {entity: 'customer', columns: ['id']},
@@ -369,6 +406,7 @@ describe('validatePushRequirements gates constraints', () => {
       name: 'total_owed',
       entity: 'customer',
       expression: 'SUM(customer.balance)',
+      dialects: [{dialect: 'ANSI_SQL', expression: 'SUM(customer.balance)'}],
     }];
     const errs = validatePushRequirements([m]);
     expect(errs.some(e => e.includes('declares no field \'blance\'')))
@@ -406,13 +444,25 @@ describe('validatePushRequirements gates constraints', () => {
   // subtype's own `fields` omit everything it inherits.
   function withInheritance(judgment: string): LoadedModel {
     const model: SemanticModel = {
+      version: '0.3.0.dev0/google',
       name: 'm',
       entities: [
         {
           name: 'account',
           dataSource: 'p.d.a',
           keys: ['id'],
-          fields: [{name: 'balance'}],
+          fields: [
+            {
+              name: 'id',
+              expression: 'id',
+              dialects: [{dialect: 'ANSI_SQL', expression: 'id'}],
+            },
+            {
+              name: 'balance',
+              expression: 'balance',
+              dialects: [{dialect: 'ANSI_SQL', expression: 'balance'}],
+            },
+          ],
         },
         {
           name: 'savings',
@@ -920,6 +970,7 @@ describe('Knowledge Catalog publish/pull round trip', () => {
 // the whole pipeline on a model built by hand rather than loaded.
 describe('judged constraints', () => {
   const judged: SemanticModel = {
+    version: '0.3.0.dev0/google',
     name: 'sales',
     entities: [{
       name: 'credit',
@@ -927,7 +978,23 @@ describe('judged constraints', () => {
       authoredSource:
           'bigquery.googleapis.com/projects/p/datasets/d/tables/credit',
       keys: ['id'],
-      fields: [{name: 'id'}, {name: 'memo'}, {name: 'amount'}],
+      fields: [
+        {
+          name: 'id',
+          expression: 'id',
+          dialects: [{dialect: 'ANSI_SQL', expression: 'id'}],
+        },
+        {
+          name: 'memo',
+          expression: 'memo',
+          dialects: [{dialect: 'ANSI_SQL', expression: 'memo'}],
+        },
+        {
+          name: 'amount',
+          expression: 'amount',
+          dialects: [{dialect: 'ANSI_SQL', expression: 'amount'}],
+        },
+      ],
     }],
     relationships: [],
     metrics: [],
@@ -996,11 +1063,15 @@ describe('judged constraints', () => {
   });
 
   test('the judgment survives serialize -> reload', () => {
-    const {yaml} = serializeModel(judged);
+    const {yaml, warnings} = serializeModel(judged);
+    expect(warnings).toEqual([]);
     expect(yaml).toContain('judgment:');
     // Never authored, and now never published either.
     expect(yaml).not.toContain('evaluation:');
-    expect(loadModels(yaml).models[0].constraints).toEqual(judged.constraints);
+    const reloaded = loadModels(yaml).models[0];
+    expect(reloaded.constraints).toEqual(judged.constraints);
+    expect(validatePushRequirements([{document: 'sales.yaml', model: reloaded}]))
+        .toEqual([]);
   });
 });
 

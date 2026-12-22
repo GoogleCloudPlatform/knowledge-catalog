@@ -178,12 +178,24 @@ describe('validatePushRequirements resolves every guard', () => {
 
   function loaded(guards: string[], constraintNames: string[]): LoadedModel {
     const model: SemanticModel = {
+      version: '0.3.0.dev0/google',
       name: 'm',
       entities: [{
         name: 'customer',
         dataSource: 'p.d.c',
         keys: ['id'],
-        fields: [{name: 'balance'}],
+        fields: [
+          {
+            name: 'id',
+            expression: 'id',
+            dialects: [{dialect: 'ANSI_SQL', expression: 'id'}],
+          },
+          {
+            name: 'balance',
+            expression: 'balance',
+            dialects: [{dialect: 'ANSI_SQL', expression: 'balance'}],
+          },
+        ],
       }],
       relationships: [],
       metrics: [],

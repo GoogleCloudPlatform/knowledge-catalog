@@ -242,13 +242,37 @@ describe('validatePushRequirements checks every affected concept', () => {
   // property of its own -- the three things an entry can name.
   function loaded(affects: any[]): LoadedModel {
     const model: SemanticModel = {
+      version: '0.3.0.dev0/google',
       name: 'm',
-      entities: [{
-        name: 'orders',
-        dataSource: 'p.d.o',
-        keys: ['id'],
-        fields: [{name: 'id'}, {name: 'total'}],
-      }, {name: 'customer', dataSource: 'p.d.c', keys: ['id'], fields: []}],
+      entities: [
+        {
+          name: 'orders',
+          dataSource: 'p.d.o',
+          keys: ['id'],
+          fields: [
+            {
+              name: 'id',
+              expression: 'id',
+              dialects: [{dialect: 'ANSI_SQL', expression: 'id'}],
+            },
+            {
+              name: 'total',
+              expression: 'total',
+              dialects: [{dialect: 'ANSI_SQL', expression: 'total'}],
+            },
+          ],
+        },
+        {
+          name: 'customer',
+          dataSource: 'p.d.c',
+          keys: ['id'],
+          fields: [{
+            name: 'id',
+            expression: 'id',
+            dialects: [{dialect: 'ANSI_SQL', expression: 'id'}],
+          }],
+        },
+      ],
       relationships: [
         {
           name: 'orders_to_customer',
@@ -264,7 +288,11 @@ describe('validatePushRequirements checks every affected concept', () => {
             keys: ['lid'],
             sourceColumns: ['oid'],
             destinationColumns: ['pid'],
-            fields: [{name: 'quantity'}],
+            fields: [{
+              name: 'quantity',
+              expression: 'quantity',
+              dialects: [{dialect: 'ANSI_SQL', expression: 'quantity'}],
+            }],
           },
         },
       ],
@@ -371,7 +399,11 @@ describe('validatePushRequirements checks every affected concept', () => {
       name: 'dual',
       dataSource: 'p.d.x',
       keys: ['id'],
-      fields: [{name: 'id'}],
+      fields: [{
+        name: 'id',
+        expression: 'id',
+        dialects: [{dialect: 'ANSI_SQL', expression: 'id'}],
+      }],
     });
     model.relationships!.push({
       name: 'dual',
@@ -428,7 +460,11 @@ describe('validatePushRequirements checks every affected concept', () => {
       extends: ['PriorityOrder'],
       dataSource: 'p.d.r',
       keys: ['id'],
-      fields: [{name: 'id'}],
+      fields: [{
+        name: 'id',
+        expression: 'id',
+        dialects: [{dialect: 'ANSI_SQL', expression: 'id'}],
+      }],
     });
     return m;
   }
