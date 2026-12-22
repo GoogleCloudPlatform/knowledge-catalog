@@ -1,0 +1,121 @@
+# Copyright 2026 Google LLC
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+# Recipe template for the Knowledge Catalog connector, source: Amazon Redshift.
+#
+# A recipe tells the extractor how to reach Amazon Redshift and what to
+# extract. Copy this file, adjust the values marked CHANGE, and pass the copy
+# to the connector with --recipe.
+#
+# The host and credentials come from environment variables: REDSHIFT_HOST_PORT
+# (in host:port form, default port 5439), REDSHIFT_USER, and REDSHIFT_PASSWORD.
+# Never write a password into this file. If an environment variable named here
+# is not set, the run stops before it connects.
+#
+# This file names no sink and has no transformers block. The connector sets
+# where the extractor writes, and refuses a recipe that has either.
+
+source:
+  type: redshift
+  config:
+    # Host and port of the Redshift cluster or Serverless workgroup, for
+    # example my-workgroup.123456789012.us-east-2.redshift-serverless.amazonaws.com:5439
+    # or my-cluster.abc123def456.us-east-2.redshift.amazonaws.com:5439.
+    host_port: "${REDSHIFT_HOST_PORT}"
+    # CHANGE. Required. Single database to extract.
+    database: analytics
+    # Read-only user with USAGE on schemas and SELECT on tables/views.
+    username: "${REDSHIFT_USER}"
+    password: "${REDSHIFT_PASSWORD}"
+    # CHANGE. Set to true for Redshift Serverless, false for provisioned
+    # clusters.
+    is_serverless: false
+
+    # ---- Identity in Knowledge Catalog --------------------------------------
+    # CHANGE. Required. Logical name for this Redshift deployment (use one
+    # platform_instance and entry group per database on the same cluster). It
+    # is part of every entry ID (instance/analytics-prod/...), so choose it
+    # once and keep it. It must match ^[a-z0-9][a-z0-9_-]{0,62}$ and is never
+    # a host name.
+    platform_instance: analytics-prod
+    # Part of the extractor's identifiers during the extraction only. Nothing
+    # of it is recorded in Knowledge Catalog.
+    env: PROD
+
+    # ---- What to extract -----------------------------------------------------
+    include_tables: true
+    include_views: true
+
+    # Match schema_pattern against fully qualified `<database>.<schema>` names
+    # to avoid DataHub's deprecation warning when schema_pattern is set.
+    match_fully_qualified_names: true
+    schema_pattern:
+      # CHANGE (optional). Fully qualified `<database>.<schema>` regexes.
+      allow:
+        - ".*"
+      # Skip Redshift built-in schemas.
+      deny:
+        - "^[^.]+\\.catalog_history$"
+        - "^[^.]+\\.information_schema$"
+        - "^[^.]+\\.pg_.*$"
+    table_pattern:
+      # Matched against DATABASE.SCHEMA.TABLE, for example ["^analytics\\.public\\."].
+      allow:
+        - ".*"
+      # CAUTION: the import deletes the entry of a table that was imported
+      # before and is filtered out now.
+      deny: []
+    view_pattern:
+      # Matched against DATABASE.SCHEMA.VIEW.
+      allow:
+        - ".*"
+      # CAUTION: the import deletes the entry of a view that was imported
+      # before and is filtered out now.
+      deny: []
+
+    # ---- Settings required by the connector ----------------------------------
+    # Must stay false. With true, datasetProperties arrives as JSON Patch
+    # records instead of full aspects.
+    patch_custom_properties: false
+    # Must stay false. The connector imports no lineage or view SQL queries.
+    include_table_lineage: false
+    include_view_lineage: false
+    include_copy_lineage: false
+    include_unload_lineage: false
+    include_share_lineage: false
+    include_table_rename_lineage: false
+    lineage_generate_queries: false
+    # Must stay false. The connector imports no usage statistics.
+    include_usage_statistics: false
+    include_query_usage_statistics: false
+    # Must stay false. Ownership is not imported by the database category.
+    extract_ownership: false
+    # Must stay false. Two objects differing only in case would collide.
+    convert_urns_to_lowercase: false
+
+    profiling:
+      # Must stay false. Profiling scans table rows and reads data values.
+      enabled: false
+
+    classification:
+      # Must stay false. Classification reads sample column values.
+      enabled: false
+
+    stateful_ingestion:
+      # Must stay false. There is no server that keeps such a state; the
+      # import job handles deletions.
+      enabled: false
+
+# CHANGE (optional). A label in the extractor's output only.
+pipeline_name: kc-redshift-analytics-prod

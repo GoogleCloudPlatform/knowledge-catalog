@@ -1062,6 +1062,7 @@ class NoDatahubUrnOrNameTest(unittest.TestCase):
       "hive",
       "hive-metastore",
       "iceberg",
+      "redshift",
       "s3",
   })
 

@@ -43,6 +43,7 @@ To change the connector or to add a source, see
 | `mongodb` | [MongoDB](docs/mongodb.md) |
 | `nifi` | [Apache NiFi](docs/nifi.md) |
 | `pulsar` | [Apache Pulsar](docs/pulsar.md) |
+| `redshift` | [Amazon Redshift](docs/redshift.md) |
 | `s3` | [Amazon S3](docs/s3.md) |
 | `superset` | [Apache Superset](docs/superset.md) |
 | `tableau` | [Tableau](docs/tableau.md) |
