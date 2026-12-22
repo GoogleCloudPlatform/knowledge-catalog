@@ -4,11 +4,12 @@
 // Mirrors bigquery.e2e.test.ts. For every fixture below, the complete generated
 // DDL plus the emitted warnings are compared byte-for-byte against a committed
 // `<fixture>.spanner.golden.sql`. The goldens are the reviewable "big picture":
-// open a `.yaml` next to its `.spanner.golden.sql` to see the full input and
-// output. Note the corpus is shared with the BigQuery suite, so the two goldens
-// side by side show exactly how the same model lowers to each backend --
-// including what Spanner drops (measures, per-element OPTIONS) and how it
-// references bare table names.
+// open `fixtures/ossie03/<fixture>.yaml` alongside its
+// `fixtures/<fixture>.spanner.golden.sql` to see the full input and output.
+// The corpus is shared with the BigQuery suite (which moves to `fixtures/ossie03/`
+// in a follow-up PR), so the two goldens side by side show how the same model
+// lowers to each backend, including what Spanner drops (measures, per-element
+// OPTIONS) and how it references bare table names.
 //
 //   Regenerate goldens after an intentional generator change:
 //     UPDATE_GOLDENS=1 npx bun test ./tests/libts/semantic/spanner.e2e.test.ts
