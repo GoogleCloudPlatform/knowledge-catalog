@@ -24,5 +24,5 @@ EDGE TABLES (
 );
 
 -- warnings --
--- metric 'total_revenue' is not emitted: Spanner Graph has no MEASURE, so model-level metrics have no home in it
--- metric 'order_count' is not emitted: Spanner Graph has no MEASURE, so model-level metrics have no home in it
+-- metric 'total_revenue' is not emitted: Spanner Graph has no MEASURE, so metrics have no home in it
+-- metric 'order_count' is not emitted: Spanner Graph has no MEASURE, so metrics have no home in it

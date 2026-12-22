@@ -1,0 +1,50 @@
+# Test fixture -- Apache Ossie 0.3.0 (0.3.0.dev0).
+#
+# One entity, many metrics: exercises lowering a metric into a derived operand
+# property plus a MEASURE over it (a BigQuery graph measure aggregates only an
+# exposed property, never a raw column or an inline expression):
+#   - total_amount   SUM over a column that is not a declared field; the column
+#                    is exposed as a bare property, then measured.
+#   - fulfilled      SUM over an inline expression; the expression is exposed
+#                    as `<expr> AS fulfilled_input`, then measured.
+#   - avg_fulfilled  same inline expression; reuses `fulfilled_input` without
+#                    emitting a second derived property.
+#   - n_status       COUNT(DISTINCT status) over an existing field; reuses the
+#                    field and preserves DISTINCT.
+#   - region         metric whose name equals its operand column; the measure
+#                    name is reserved first, so the operand uses `region_input`.
+#   - flagged        entity qualifier inside a string literal ('orders.note')
+#                    is preserved verbatim and not mistaken for a column ref.
+
+version: "0.3.0.dev0"
+name: lowering
+datasets:
+  - name: orders
+    source: bigquery.googleapis.com/projects/sqlgen-testing/datasets/demo/tables/orders
+    primary_key: [o_orderkey]
+    fields:
+      - name: o_orderkey
+        expression:
+          nonportable_dialects: [{ dialect: BIGQUERY, expression: o_orderkey }]
+      - name: status
+        expression:
+          nonportable_dialects: [{ dialect: BIGQUERY, expression: status }]
+metrics:
+  - name: total_amount
+    expression:
+      nonportable_dialects: [{ dialect: BIGQUERY, expression: SUM(orders.amount) }]
+  - name: fulfilled
+    expression:
+      nonportable_dialects: [{ dialect: BIGQUERY, expression: "SUM(IF(orders.status = 'F', orders.amount, 0))" }]
+  - name: avg_fulfilled
+    expression:
+      nonportable_dialects: [{ dialect: BIGQUERY, expression: "AVG(IF(orders.status = 'F', orders.amount, 0))" }]
+  - name: n_status
+    expression:
+      nonportable_dialects: [{ dialect: BIGQUERY, expression: COUNT(DISTINCT orders.status) }]
+  - name: region
+    expression:
+      nonportable_dialects: [{ dialect: BIGQUERY, expression: COUNT(orders.region) }]
+  - name: flagged
+    expression:
+      nonportable_dialects: [{ dialect: BIGQUERY, expression: "SUM(IF(CAST(orders.amount AS STRING) = 'orders.note', 0, orders.amount))" }]

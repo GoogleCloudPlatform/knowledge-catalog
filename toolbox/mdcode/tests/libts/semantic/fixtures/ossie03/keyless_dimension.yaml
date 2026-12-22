@@ -1,0 +1,33 @@
+# Test fixture -- Apache Ossie 0.3.0 (0.3.0.dev0).
+#
+# A graph node requires a KEY, and a relationship's `to_columns` must cover a
+# key of its target. `nokey` declares none, so push rejects the relationship to
+# it. If such a model reaches the generator anyway, the keyless node and the
+# edge to it are dropped with warnings.
+
+version: "0.3.0.dev0"
+name: mixed_keys
+datasets:
+  - name: facts
+    source: bigquery.googleapis.com/projects/sqlgen-testing/datasets/demo/tables/facts
+    primary_key: [id]
+    fields:
+      - name: id
+        expression:
+          nonportable_dialects: [{ dialect: BIGQUERY, expression: id }]
+      - name: nokey_id
+        expression:
+          nonportable_dialects: [{ dialect: BIGQUERY, expression: nokey_id }]
+  - name: nokey
+    source: bigquery.googleapis.com/projects/sqlgen-testing/datasets/demo/tables/nokey
+    # no primary_key: this dataset cannot become a graph node.
+    fields:
+      - name: nokey_id
+        expression:
+          nonportable_dialects: [{ dialect: BIGQUERY, expression: nokey_id }]
+relationships:
+  - name: facts_to_nokey
+    from: facts
+    to: nokey
+    from_columns: [nokey_id]
+    to_columns: [nokey_id]

@@ -16,7 +16,7 @@ import pkg from '../../package.json';
 import {pinOssie03} from '../libts/ossie03';
 import {msg} from './two_phase/harness';
 
-pinOssie03('0');
+pinOssie03('1');
 
 // bun test runs from the package root; fail loudly rather than silently
 // spawning nothing if that ever stops being true.
@@ -179,7 +179,7 @@ describe('kcmd import', () => {
 
   test('exits 0 when the command succeeds', () => {
     const fixture = path.join(
-        process.cwd(), 'tests', 'libts', 'semantic', 'fixtures',
+        process.cwd(), 'tests', 'libts', 'semantic', 'fixtures', 'ossie03',
         'measure_lowering.yaml');
     const {code, out} =
         run('import', fixture, '--flavor', 'ossie', '--out', 'out.yaml');

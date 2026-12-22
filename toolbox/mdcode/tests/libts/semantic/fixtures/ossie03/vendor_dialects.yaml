@@ -1,0 +1,116 @@
+# Test fixture -- Apache Ossie 0.3.0 (0.3.0.dev0).
+#
+# Exercises the vendor-dialect case: fields and metrics authored in non-target,
+# non-canonical dialects (SNOWFLAKE, DATABRICKS) that BigQuery does not accept
+# verbatim. Keys use ANSI_SQL; the vendor expressions carry only a vendor
+# variant, so the loader keeps the original as `importedExpression` (with
+# `importedDialect`) for a transpile pass to rewrite into GoogleSQL.
+#
+# Every transpiled GoogleSQL expression here was dry-run-validated against a
+# live BigQuery instance (`sqlgen-testing`). See the committed
+# `.transpiled.golden.sql` for the outputs.
+
+version: "0.3.0.dev0"
+name: vendor_sales
+description: Orders and customers with vendor-dialect expressions
+datasets:
+  - name: orders
+    source: bigquery.googleapis.com/projects/samples/datasets/tpch/tables/orders
+    primary_key: [o_orderkey]
+    description: One row per order
+    fields:
+      - name: o_orderkey
+        expression:
+          nonportable_dialects:
+            - dialect: ANSI_SQL
+              expression: o_orderkey
+      - name: o_custkey
+        expression:
+          nonportable_dialects:
+            - dialect: ANSI_SQL
+              expression: o_custkey
+      - name: o_orderstatus
+        expression:
+          nonportable_dialects:
+            - dialect: ANSI_SQL
+              expression: o_orderstatus
+      - name: o_totalprice
+        expression:
+          nonportable_dialects:
+            - dialect: ANSI_SQL
+              expression: o_totalprice
+      - name: order_status_label
+        description: Human-readable order status
+        expression:
+          nonportable_dialects:
+            - dialect: SNOWFLAKE
+              expression: "IFF(o_orderstatus = 'F', 'fulfilled', 'open')"
+      - name: clerk_name
+        expression:
+          nonportable_dialects:
+            - dialect: SNOWFLAKE
+              expression: "NVL(o_clerk, 'unknown')"
+      - name: comment_text
+        expression:
+          nonportable_dialects:
+            - dialect: DATABRICKS
+              expression: "o_comment::text"
+      - name: price_float
+        expression:
+          nonportable_dialects:
+            - dialect: DATABRICKS
+              expression: "o_totalprice::double"
+      - name: due_date
+        expression:
+          nonportable_dialects:
+            - dialect: SNOWFLAKE
+              expression: "DATEADD(day, 7, o_orderdate)"
+      - name: ship_days
+        expression:
+          nonportable_dialects:
+            - dialect: SNOWFLAKE
+              expression: "DATEDIFF(day, o_orderdate, o_shipdate)"
+  - name: customer
+    source: bigquery.googleapis.com/projects/samples/datasets/tpch/tables/customer
+    primary_key: [c_custkey]
+    fields:
+      - name: c_custkey
+        expression:
+          nonportable_dialects:
+            - dialect: ANSI_SQL
+              expression: c_custkey
+      - name: phone_is_numeric
+        expression:
+          nonportable_dialects:
+            - dialect: SNOWFLAKE
+              expression: "REGEXP_LIKE(c_phone, '[0-9]+')"
+      - name: is_auto_segment
+        expression:
+          nonportable_dialects:
+            - dialect: DATABRICKS
+              expression: "c_mktsegment ILIKE 'AUTO%'"
+relationships:
+  - name: orders_to_customer
+    from: orders
+    to: customer
+    from_columns: [o_custkey]
+    to_columns: [c_custkey]
+metrics:
+  - name: total_revenue
+    description: Total order revenue (portable control expression)
+    expression:
+      nonportable_dialects:
+        - dialect: ANSI_SQL
+          expression: SUM(orders.o_totalprice)
+  - name: fulfilled_revenue
+    description: Revenue from fulfilled orders
+    expression:
+      nonportable_dialects:
+        - dialect: SNOWFLAKE
+          expression: "SUM(IFF(orders.o_orderstatus = 'F', orders.o_totalprice, 0))"
+  - name: avg_price_known
+    description: Average order price, treating NULL as zero
+    expression:
+      nonportable_dialects:
+        - dialect: SNOWFLAKE
+          expression: "AVG(NVL(orders.o_totalprice, 0))"
