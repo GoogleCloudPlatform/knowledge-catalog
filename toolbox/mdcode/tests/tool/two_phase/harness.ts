@@ -34,18 +34,20 @@ export const bqTable = (name: string, dataset = 'd') =>
 export const spannerGraph = (name: string) =>
     `${SPANNER}/graphs/${name}`;
 
+export const ansi = (expression: string) =>
+    ({nonportable_dialects: [{dialect: 'ANSI_SQL', expression}]});
 // Entity Customer of the default scope, bound to table customer in dataset d.
 export const CUSTOMER = {
   name: 'Customer',
   source: bqTable('customer'),
   primary_key: ['key'],
-  fields: [{name: 'key', expression: 'c_key'}],
+  fields: [{name: 'key', expression: ansi('c_key')}],
 };
 // A metric with only Snowflake SQL.
 export const SNOWFLAKE_METRIC = {
   name: 'positive_keys',
   expression: {
-    dialects: [{
+    nonportable_dialects: [{
       dialect: 'SNOWFLAKE',
       expression: 'SUM(IFF(Customer.key > 0, 1, 0))',
     }],
@@ -59,7 +61,8 @@ export const boundTo = (dataset: string) =>
     boundAt(bqTable('customer', dataset));
 // Customer bound to table customer in dataset prod, keyed by an expression.
 export const EXPRESSION_KEY = {
-  ...CUSTOMER, source: bqTable('customer', 'prod'), primary_key: ['UPPER(c_key)'],
+  ...CUSTOMER, source: bqTable('customer', 'prod'),
+  fields: [{name: 'key', expression: ansi('UPPER(c_key)')}],
 };
 
 // A deployment, by default a BigQuery graph of its name in dataset d.
@@ -77,7 +80,8 @@ export interface Scope {
   relationships?: object[];
   metrics?: object[];
   actions?: object[];
-  // A vanilla model file's GOOGLE block data. The keys above are then ignored.
+  // A vanilla model file's GOOGLE block data. Only `entities` (as `datasets`)
+  // applies among the keys above.
   google?: object;
   // Profile files commerce.profile.<name>.yaml, by name.
   profiles?: Record<string, Profile>;
@@ -87,11 +91,9 @@ export interface Scope {
 }
 
 export function modelFile(s: Scope = {}): string {
-  const ansi = {dialects: [{dialect: 'ANSI_SQL', expression: 'c_key'}]};
   const model = s.google ? {
-    custom_extensions:
-        [{vendor_name: 'GOOGLE', data: JSON.stringify(s.google)}],
-    datasets: [{...CUSTOMER, fields: [{name: 'key', expression: ansi}]}],
+    nonportable_extensions: [{vendor_name: 'GOOGLE', data: s.google}],
+    datasets: s.entities ?? [CUSTOMER],
   } : {
     deployments: s.deployments?.length ?
         s.deployments.map(d => typeof d === 'string' ?
@@ -104,8 +106,9 @@ export function modelFile(s: Scope = {}): string {
     actions: s.actions,
   };
   return YAML.stringify({
-    version: s.google ? '0.2.0.dev0' : '0.2.0.dev0/google',
-    semantic_model: [{name: 'commerce', ...model}],
+    version: s.google ? '0.3.0.dev0' : '0.3.0.dev0/google',
+    name: 'commerce',
+    ...model,
   }, {lineWidth: 0});
 }
 

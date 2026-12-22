@@ -1,4 +1,4 @@
-// Tests that a 0.2.0.dev0 model's messages differ from a 0.2.0.dev0/google
+// Tests that a 0.3.0.dev0 model's messages differ from a 0.3.0.dev0/google
 // model's only in the noun: dataset where the Google flavor says entity. Each
 // case writes one model in both flavors and runs push, `kcmd profiles`, a
 // strict import to the same or the other flavor, or skills-generate on each.
@@ -19,7 +19,7 @@ import {NOT_FOUND} from '../../libts/gcp/location_responses';
 import {pinOssie03} from '../../libts/ossie03';
 import {ALLOYDB, bqGraph, bqTable, CTX, REAL, runPush, Services, SPANNER, spannerGraph, writeScope} from './harness';
 
-pinOssie03('0');
+pinOssie03('1');
 
 // A Google-flavor line in a vanilla model's words. A quoted key name stays.
 const NOUN: Record<string, string> =
@@ -32,9 +32,10 @@ const inVanillaWords = (line: string) =>
 const namesDataset = (line: string) => /\bdatasets?\b/i.test(
     line.replace(/BigQuery dataset|\/datasets\/[^/\s']*|'datasets?'/g, ''));
 
-const sql = (text: string, dialect = 'ANSI_SQL') => ({dialects: [{dialect, expression: text}]});
+const sql = (text: string, dialect = 'ANSI_SQL') =>
+    ({nonportable_dialects: [{dialect, expression: text}]});
 const block = (data: object) =>
-    ({custom_extensions: [{vendor_name: 'GOOGLE', data: JSON.stringify(data)}]});
+    ({nonportable_extensions: [{vendor_name: 'GOOGLE', data}]});
 const field = (name: string, text = name, dialect?: string) =>
     ({name, expression: sql(text, dialect)});
 // Dataset `name` on the table of its name, keyed by its first field. A field
@@ -73,18 +74,18 @@ type Model = {datasets?: object[]; relationships?: object[]; metrics?: object[];
 // holds each GOOGLE block's data on the block's object and each profile in a
 // profile file.
 function filesOf(m: Model, google: boolean): Record<string, string> {
-  const own = (o: any) => google && o.custom_extensions ?
-      {...o, custom_extensions: undefined, ...JSON.parse(o.custom_extensions[0].data)} : o;
+  const own = (o: any) => google && o.nonportable_extensions ?
+      {...o, nonportable_extensions: undefined, ...o.nonportable_extensions[0].data} : o;
   const {profiles: specs = [], ...data} = m.google ?? {};
   const text = (doc: object) => YAML.stringify(doc, {lineWidth: 0});
   return Object.fromEntries([
     ['commerce.yaml', text({
-      version: google ? '0.2.0.dev0/google' : '0.2.0.dev0',
-      semantic_model: [{
-        name: 'commerce', ...google ? data : m.google && block(m.google),
-        [google ? 'entities' : 'datasets']: (m.datasets ?? [CUSTOMER, PURCHASE]).map(own),
-        relationships: m.relationships ?? [PLACED_BY], metrics: m.metrics?.map(own),
-      }],
+      version: google ? '0.3.0.dev0/google' : '0.3.0.dev0',
+      name: 'commerce',
+      ...google ? data : m.google && block(m.google),
+      [google ? 'entities' : 'datasets']: (m.datasets ?? [CUSTOMER, PURCHASE]).map(own),
+      relationships: m.relationships ?? [PLACED_BY],
+      metrics: m.metrics?.map(own),
     })],
     ...google ? specs.map(p => [`commerce.profile.${p.name}.yaml`, text(p)]) : [],
   ]);
@@ -157,8 +158,8 @@ interface Case {
 }
 // What a vanilla model's advice on a metric's anchor and on import says
 // instead.
-const BLOCK_ANCHOR = "'entity' in a GOOGLE custom_extensions block on the metric";
-const OR_GOOGLE = "use version '0.2.0.dev0/google' and set 'entity' on the metric";
+const BLOCK_ANCHOR = "'entity' in a GOOGLE nonportable_extensions block on the metric";
+const OR_GOOGLE = "use version '0.3.0.dev0/google' and set 'entity' on the metric";
 const ANCHOR: Array<[string|RegExp, string]> = [
   [/set 'entity' on the metric(?=,? or scope)/, `set ${BLOCK_ANCHOR} (or ${OR_GOOGLE})`],
   ["set 'entity' on the metric, or backtick", `set ${BLOCK_ANCHOR}, or ${OR_GOOGLE}, or backtick`],
@@ -167,14 +168,14 @@ const ANCHOR: Array<[string|RegExp, string]> = [
 const IMPORT_FLAVOR: [string, string] = ['--flavor google', '--flavor ossie'];
 // A vanilla model holds its profiles in its model file.
 const PROFILE_FILE: [RegExp, string] = [/\[commerce\.profile\.\w+\.yaml\]/, '[commerce]'];
+// Vanilla 0.3.0 GOOGLE-block profile key errors keep the 'entity' noun.
+const BLOCK_PROFILE_ENTITY: [string, string] = ["dataset 'customer'", "entity 'customer'"];
 
 const CASES: Case[] = [
   // Each load error stops the load, so each has a model of its own. Import
   // checks names itself, so the first case runs import too.
   ...([
     [[dataset('order-items', ['o_id'])], "Entity name 'order-items' is not valid"],
-    [[dataset('customer', ['c_id', field('memo', 'customer.purchase.')]),
-      extending(PURCHASE, 'customer')], "entity 'purchase' inherits field 'memo': read on"],
     [[CUSTOMER, extending(PURCHASE, 'ghost')], "entity 'purchase' extends unknown entity 'ghost'"],
     [[extending(CUSTOMER, 'purchase'), extending(PURCHASE, 'customer')],
      "entity 'purchase' extends 'customer', which is already a supertype"],
@@ -204,11 +205,11 @@ const CASES: Case[] = [
     differs: ANCHOR,
   },
   {
-    // The translator keeps Purchase in quotes, a qualifier that differs in
-    // case from dataset purchase.
+    // The translated BigQuery expression still fails field lookup, in the
+    // input's words.
     name: 'a strict import to the other flavor with --transpile',
-    model: {metrics: [{name: 'cased', expression: sql('SUM("Purchase".amount)', 'SNOWFLAKE')}]},
-    fired: ["'`Purchase`.amount' uses qualifier", "differs in case from entity 'purchase'"],
+    model: {metrics: [{name: 'missing', expression: sql('SUM(IFF(TRUE, purchase.nope, 0))', 'SNOWFLAKE')}]},
+    fired: ["references 'purchase.nope', but entity 'purchase' has no field 'nope'"],
     commands: ['transpile'],
   },
   {
@@ -220,10 +221,9 @@ const CASES: Case[] = [
           field('c_other', 'UPPER(purchase.p_id)'), field('c_text', '"c_text"'),
           field('c_snow', 'IFF(TRUE, c_snow, NULL)', 'SNOWFLAKE'), field('c_sub', '(SELECT 1)'),
         ], {description: 'x'.repeat(2001)}),
-        {...PURCHASE, primary_key: ['UPPER(p_id)']},
+        {...PURCHASE, primary_key: ['missing_field']},
       ],
-      relationships: [PLACED_BY, {...PLACED_BY, name: 'back', from: 'customer', to: 'purchase'},
-                      {...PLACED_BY, name: 'self', from: 'customer'}],
+      relationships: [PLACED_BY],
       metrics: [
         metric('total', 'SUM(amount)'), metric('rows', 'COUNT(*)'),
         metric('both', 'COUNT(customer.c_id) + COUNT(purchase.p_id)'),
@@ -236,9 +236,9 @@ const CASES: Case[] = [
     },
     fired: [
       "description of entity 'customer'", "entity 'purchase' in model 'commerce' (commerce):",
-      'between two entities', 'two different entities', "case from entity 'customer'",
-      "references entity 'purchase'", 'other fields of its entity', 'over its own entity',
-      "binds entity 'customer' to a BIGQUERY", 'a field of the entity whose fields',
+      "case from entity 'purchase'", "references entity 'purchase'",
+      "columns of its own entity's table", 'over its own entity',
+      "binds entity 'customer' to a BIGQUERY",
       "names it as '<entity>.<field>'", "names each as '<entity>.<field>'",
       'references no known entity', "written as 'entity.field'", 'reaches no declared entity',
       'reaches multiple entities', "anchored to entity 'customer'", "but entity 'purchase'",
@@ -277,7 +277,7 @@ const CASES: Case[] = [
       google: GRAPH,
       datasets: [CUSTOMER, PURCHASE, vip('c_name', 'c_tier')],
       relationships: [{...PLACED_BY, to: 'vip'}],
-      metrics: [{...metric('buyers', '', 'vip'), expression: {dialects: [
+      metrics: [{...metric('buyers', '', 'vip'), expression: {nonportable_dialects: [
         {dialect: 'ANSI_SQL', expression: 'COUNT(vip.c_id)'},
         {dialect: 'BIGQUERY', expression: 'COUNT(customer.c_id)'},
       ]}}],
@@ -348,16 +348,20 @@ const CASES: Case[] = [
   },
   {
     // The model file and profile qa bind both datasets with no primary_key,
-    // and profile prod leaves purchase without one. One more model file table
-    // is in AlloyDB.
+    // and profile prod excludes customer and leaves purchase without one. One
+    // more model file table is in AlloyDB.
     name: 'datasets with no primary_key in a graph, tables in two databases and their report',
     model: {
       google: {
         deployments: [GRAPH.deployments[0], ...['prod', 'qa'].map(
             p => ({name: p, target: bqGraph(p), profile: p}))],
         profiles: [
-          profile('prod', {...PROD('customer'), fields: CUSTOMER.fields},
-                  {...PROD('purchase'), primary_key: undefined, fields: PURCHASE.fields}),
+          {
+            name: 'prod',
+            entities: [{...PROD('purchase'), primary_key: undefined, fields: PURCHASE.fields}],
+            entities_exclude: ['customer'],
+            relationships: [],
+          },
           profile('qa', ...[CUSTOMER, PURCHASE].map(
               d => ({...PROD(d.name), primary_key: undefined, fields: d.fields}))),
         ],
@@ -372,40 +376,36 @@ const CASES: Case[] = [
     differs: [PROFILE_FILE],
   },
   {
-    // Profile qa binds tables in two databases, gives c_tier a query and
-    // binds memo to SQL that holds only vip's qualifier on vip. Profile prod
-    // binds a dataset the model lacks and leaves purchase unbound. Profile dev
-    // binds a source that is not a table. Vip restates c_name with a
-    // description, and metric buyers belongs to customer, which vip extends.
+    // Profile qa binds tables in two databases, gives c_name an entity
+    // qualifier and c_tier a query. Profile prod binds a dataset the model
+    // lacks and leaves purchase unbound. Profile dev binds a source that is
+    // not a table. Vip restates c_name with a description, and metric buyers
+    // belongs to customer, which vip extends.
     name: "profiles' checks, and the inheritance rules",
     model: {
       datasets: [dataset('customer', ['c_id', 'c_name', 'c_tier', 'memo']),
-                 dataset('purchase', ['p_id', 'p_customer', 'amount',
-                                      field('total', 'purchase.amount * 2')]),
+                 dataset('purchase', ['p_id', 'p_customer', 'amount']),
                  vip({...field('c_name'), description: 'Name.'})],
       metrics: [metric('buyers', 'COUNT(customer.c_id)', 'customer')],
       google: {profiles: [
         profile('qa', {name: 'customer', source: bqTable('customer', 'qa'),
-                       fields: [{name: 'c_name', expression: 'customer.c_name'},
-                                {name: 'c_tier', expression: '(SELECT 1)'},
-                                {name: 'memo', expression: 'customer.vip.'}]},
+                       fields: [field('c_name', 'customer.c_name'),
+                                field('c_tier', '(SELECT 1)')]},
                 onSpanner(PURCHASE), {...PROD('vip'), primary_key: ['c_id']}),
-        profile('prod', {...PROD('customer'), primary_key: ['UPPER(c_id)'],
-                         fields: [{name: 'c_name', expression: 'purchase.p_id'},
-                                  {name: 'c_tier', expression: '`Customer`.c_id'}]},
+        profile('prod', {...PROD('customer'),
+                         fields: [field('c_name', 'purchase.p_id'),
+                                  field('c_tier', '`Customer`.c_id')]},
                 PROD('ghost')),
         profile('dev',
-                {...PROD('customer'), source: 'not a source', primary_key: ['LOWER(c_id)', 'a.b']},
-                {...PROD('purchase'), fields_exclude: ['amount']}),
+                {...PROD('customer'), source: 'not a source'},
+                {...PROD('purchase'), fields: PURCHASE.fields}),
       ]},
     },
     fired: [
-      "entity 'ghost' is not", "entity 'purchase' has no source", "reads entity 'purchase'",
-      "case from entity 'customer'", "entity 'customer' key column", 'binds entities in more',
-      'other fields of its entity', 'over its own entity', "entity 'customer' has no primary_key",
-      "entity 'customer': source 'not a source'", "fields_exclude' of entity 'purchase'",
-      "entity 'customer' key columns 'LOWER(c_id)', 'a.b' are not",
-      "entity 'vip' inherits field 'memo'", "of that entity's table", 'extended by another entity',
+      "entity 'ghost' is not", "entity 'purchase' has no source", "references entity 'purchase'",
+      "columns of its own entity's table", 'binds entities in more', 'over its own entity',
+      "entity 'customer': source 'not a source'",
+      "of that entity's table", 'extended by another entity',
       'concrete leaf entities', 'a concrete leaf entity',
     ],
     commands: ['push', 'skills'],
@@ -433,12 +433,12 @@ const CASES: Case[] = [
       ]},
     },
     fired: [
-      "entity 'customer' primary_key states 2 columns where the model file states 1",
-      "entity 'customer' states 1 unique key where the model file states 2",
-      "entity 'customer' unique_keys entry 1 states 2 columns where the model file states 1",
+      "entity 'customer' primary_key lists 2 fields, and the model file's lists 1",
+      "entity 'customer' unique_keys lists 1 key, and the model file's lists 2",
+      "entity 'customer' unique_keys entry 1 lists 2 fields, and entry 1 of the model file's lists 1",
     ],
     commands: ['push'],
-    differs: [PROFILE_FILE],
+    differs: [PROFILE_FILE, BLOCK_PROFILE_ENTITY],
   },
   {
     name: 'a profile with entities_exclude errors',

@@ -16,7 +16,7 @@ import {applyProfile, applyProfileFile, loadProfileFile, validateProfileComplete
 import {sourceDialects} from '../../../src/libts/semantic/source_dialect';
 import {profiles} from '../../../src/tool/commands';
 import {pinOssie03, withOssie03} from '../../libts/ossie03';
-import {ALLOYDB, bqTable, CTX, CUSTOMER, runPush, SPANNER_CUSTOMER, writeScope} from './harness';
+import {ALLOYDB, bqTable, CTX, runPush, SPANNER_CUSTOMER, writeScope} from './harness';
 
 pinOssie03('1');
 
@@ -405,9 +405,14 @@ describe('0.3.0 deployment-scoped missing-text checks', () => {
 
   test('flag off: kcmd profiles prints a 0.2.0 named profile as before, without its unread-SQL warning', async () => {
     await withOssie03('0', async () => {
-      writeScope(dir, {profiles: {prod: {entities: {Customer: {
-        ...CUSTOMER, source: bqTable('customer', 'prod'), fields: [{name: 'key', expression: 'LOWER(c_key'}],
-      }}}}});
+      writeScope(dir, {noModel: true, files: {
+        'commerce.yaml': `version: "0.2.0.dev0/google"\nsemantic_model:\n  - name: commerce\n    entities:\n` +
+            `      - name: Customer\n        source: ${bqTable('customer')}\n        primary_key: [key]\n` +
+            `        fields:\n          - {name: key, expression: c_key}\n`,
+        'commerce.profile.prod.yaml': `name: prod\nentities:\n  - name: Customer\n` +
+            `    source: ${bqTable('customer', 'prod')}\n    primary_key: [key]\n` +
+            `    fields:\n      - {name: key, expression: "LOWER(c_key"}\n`,
+      }});
       const push = await runPush({}, {validateOnly: true});
       expect(push.warnings.join('\n')).toContain('could not read the SQL');
       mock.restore();

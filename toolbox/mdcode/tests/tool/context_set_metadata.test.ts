@@ -23,7 +23,7 @@ import {passGraphChecks} from '../libts/mocks';
 import {pinOssie03} from '../libts/ossie03';
 import {CTX, kcResult, PREPARED, writeScope} from './two_phase/harness';
 
-pinOssie03('0');
+pinOssie03('1');
 
 const SEMANTIC_SCOPE = 'scope: semantic-model.test-project.us.commerce_eg\n';
 const ENTRY_GROUP_SCOPE = 'scope: entryGroup.test-project.us.commerce_eg\n';

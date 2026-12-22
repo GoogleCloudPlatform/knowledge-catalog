@@ -8,9 +8,9 @@ import {expect, test} from 'bun:test';
 import {typedDeployment} from '../../../src/tool/commands';
 
 import {pinOssie03} from '../../libts/ossie03';
-import {boundAt, boundTo, CUSTOMER, err, EXPRESSION_KEY, has, msg, PushRun, refused, scenarios, SPANNER_CUSTOMER, spannerGraph} from './harness';
+import {ansi, boundAt, boundTo, CUSTOMER, err, EXPRESSION_KEY, has, msg, PushRun, refused, scenarios, SPANNER_CUSTOMER, spannerGraph} from './harness';
 
-pinOssie03('0');
+pinOssie03('1');
 
 // A push that publishes the model file as written, with the profile files
 // `profiles` lists, and deploys nothing.
@@ -64,7 +64,7 @@ scenarios('the two-phase push path', [
   {
     name: '--deployment g1 fails before any network call when the unselected ' +
         'g2 has a target in no accepted form, names a profile the model does ' +
-        'not declare, or names a profile whose key column is an expression, ' +
+        'not declare, or names a profile whose key field is an expression, ' +
         "and with g2 selected that error prints beside another profile's error",
     deployments: ['g1', {name: 'g2', target: 'not-a-target'}],
     profiles: {prod: boundTo('prod')},
@@ -78,18 +78,18 @@ scenarios('the two-phase push path', [
       deployments: ['g1', {name: 'g2', profile: 'prod'}],
       profiles: {prod: {entities: {Customer: EXPRESSION_KEY}}},
       ...refused({deployment: ['g1']}, has(
-          "key column 'UPPER(c_key)' is not a physical column name")),
+          "key field 'Customer.key' reads 'UPPER(c_key)', which is not one column")),
     }, {
       deployments: [{name: 'g1', profile: 'p1'}, {name: 'g2', profile: 'prod'}],
       profiles: {
-        p1: {entities: {Customer: {...CUSTOMER, primary_key: undefined}}},
+        p1: {entities: {Customer: {...CUSTOMER, source: undefined}}},
         prod: {entities: {Customer: EXPRESSION_KEY}},
       },
       flags: {deployment: ['g1', 'g2']},
       code: 1,
       errors: [
-        has("profile 'p1': entity 'Customer' has no primary_key"),
-        has("profile 'prod': entity 'Customer' key column 'UPPER(c_key)'"),
+        has("profile 'p1': entity 'Customer' has no source"),
+        has("uses profile 'prod', under which key field 'Customer.key' reads 'UPPER(c_key)'"),
       ],
       noNetwork: true,
     }],
@@ -123,7 +123,7 @@ scenarios('the two-phase push path', [
     metrics: [{
       name: 'customers',
       entity: 'Customer',
-      expression: 'COUNT(Customer.key)',
+      expression: ansi('COUNT(Customer.key)'),
     }],
     code: 1,
     errors: [err(msg.spannerMetrics('sp'))],

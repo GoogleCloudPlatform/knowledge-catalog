@@ -6,9 +6,9 @@
 import {expect} from 'bun:test';
 
 import {pinOssie03} from '../../libts/ossie03';
-import {at, CUSTOMER, err, has, scenarios, SPANNER, SPANNER_CUSTOMER, spannerGraph, when} from './harness';
+import {ansi, at, CUSTOMER, err, has, scenarios, SPANNER, SPANNER_CUSTOMER, spannerGraph, when} from './harness';
 
-pinOssie03('0');
+pinOssie03('1');
 
 const BAD_NAME = has("deployment 'sp' targets Spanner graph 'my-graph', but");
 
@@ -18,15 +18,15 @@ const GRAPH = {
   deployments: [{name: 'sp', target: spannerGraph('g')}],
   entities: [{
     name: 'employee', source: `${SPANNER}/tables/employees`,
-    primary_key: ['id'], unique_keys: [['dept']],
-    fields: [{name: 'id', expression: 'id'}, {name: 'code', expression: 'dept'}],
+    primary_key: ['id'], unique_keys: [['code']],
+    fields: [{name: 'id', expression: ansi('id')}, {name: 'code', expression: ansi('dept')}],
   }, {
     name: 'purchase', source: `${SPANNER}/tables/Order`, primary_key: ['order'],
-    fields: [{name: 'order', expression: 'order'}, {name: 'code', expression: 'by'}],
+    fields: [{name: 'order', expression: ansi('order')}, {name: 'code', expression: ansi('by')}],
   }],
   relationships: [{
     name: 'placed_by', from: 'purchase', to: 'employee',
-    from_columns: ['by'], to_columns: ['dept'],
+    from_columns: ['code'], to_columns: ['code'],
   }],
 };
 // The queries of the graph check, by what they read.
@@ -111,9 +111,11 @@ scenarios('a Spanner graph', [
       // at its end, and the query follows it after a blank line.
       entities: [{
         ...GRAPH.entities[0],
-        fields: [{name: 'id', expression: 'id'},
-                 {name: 'code', expression: 'SUBSTR(id, 1, 3)'}],
+        unique_keys: undefined,
+        fields: [{name: 'id', expression: ansi('id')},
+                 {name: 'code', expression: ansi('SUBSTR(id, 1, 3)')}],
       }, GRAPH.entities[1]],
+      relationships: [],
       code: 1, nothingWritten: true,
       services: {
         executeQuery: when(

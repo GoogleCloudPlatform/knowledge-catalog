@@ -12,7 +12,7 @@ import {cloudSqlEntry} from '../../libts/mocks';
 import {pinOssie03} from '../../libts/ossie03';
 import {boundAt, bqTable, CUSTOMER, err, has, PushRun, REAL, scenarios, SPANNER_CUSTOMER} from './harness';
 
-pinOssie03('0');
+pinOssie03('1');
 
 const CLOUDSQL = 'cloudsql.googleapis.com/projects/test-project/locations/' +
     'us-central1/instances/shop/databases/sales/tables/customer';
