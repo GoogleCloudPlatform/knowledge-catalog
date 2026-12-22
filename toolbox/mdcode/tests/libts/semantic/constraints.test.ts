@@ -19,7 +19,7 @@ import {generateSpannerPropertyGraph} from '../../../src/libts/semantic/spanner'
 import {validatePushRequirements} from '../../../src/libts/semantic/validate';
 import {pinOssie03} from '../ossie03';
 
-pinOssie03('0');
+pinOssie03('1');
 
 const FIXTURES = path.join(__dirname, 'fixtures');
 const OPTS = {
@@ -35,25 +35,30 @@ function loadFixtureModel(name: string): SemanticModel {
 
 // A one-entity document with a constraints array, for focused loader tests.
 function withConstraints(constraints: any[], over: any = {}) {
-  return fromDocument(
-      {
-        version: '0.2.0.dev0/google',
-        semantic_model: [{
-          name: 'm',
-          datasets: [{
-            name: 'customer',
-            source: 'bigquery.googleapis.com/projects/p/datasets/d/tables/c',
-            primary_key: ['id'],
-            fields: [{
-              name: 'balance',
-              expression:
-                  {dialects: [{dialect: 'ANSI_SQL', expression: 'balance'}]},
-            }],
-          }],
-          constraints,
-          ...over,
-        }],
-      });
+  return fromDocument({
+    version: '0.3.0.dev0/google',
+    name: 'm',
+    entities: [{
+      name: 'customer',
+      source: 'bigquery.googleapis.com/projects/p/datasets/d/tables/c',
+      primary_key: ['id'],
+      fields: [
+        {
+          name: 'id',
+          expression:
+              {nonportable_dialects: [{dialect: 'ANSI_SQL', expression: 'id'}]},
+        },
+        {
+          name: 'balance',
+          expression: {
+            nonportable_dialects: [{dialect: 'ANSI_SQL', expression: 'balance'}],
+          },
+        },
+      ],
+    }],
+    constraints,
+    ...over,
+  });
 }
 
 
@@ -77,19 +82,20 @@ describe('loader parses constraints', () => {
   });
 
   test('a model without constraints leaves model.constraints unset', () => {
-    const {models} = fromDocument(
-        {
-          version: '0.2.0.dev0/google',
-          semantic_model: [{
-            name: 'm',
-            datasets: [{
-              name: 'customer',
-              source: 'bigquery.googleapis.com/projects/p/datasets/d/tables/c',
-              primary_key: ['id'],
-              fields: [],
-            }],
-          }],
-        });
+    const {models} = fromDocument({
+      version: '0.3.0.dev0/google',
+      name: 'm',
+      entities: [{
+        name: 'customer',
+        source: 'bigquery.googleapis.com/projects/p/datasets/d/tables/c',
+        primary_key: ['id'],
+        fields: [{
+          name: 'id',
+          expression:
+              {nonportable_dialects: [{dialect: 'ANSI_SQL', expression: 'id'}]},
+        }],
+      }],
+    });
     expect(models[0].constraints).toBeUndefined();
   });
 
@@ -146,7 +152,7 @@ describe('loader parses constraints', () => {
              judgment: 'The customer.balance must not go below zero.',
              on_violation: 'reject',
              expression: {
-               dialects: [
+               nonportable_dialects: [
                  {dialect: 'BIGQUERY', expression: 'customer.balance >= 0'},
                ],
              },
@@ -183,13 +189,17 @@ describe('loader parses constraints', () => {
         .toEqual({instructions: 'Explain the shortfall in currency terms.'});
   });
 
-  test('custom_extensions on a constraint is rejected', () => {
-    // A constraint is a native key of the extended profile, and that profile
-    // has no `custom_extensions` surface at all -- the native keys replace it.
+  test('nonportable_extensions and custom_extensions on a constraint are rejected', () => {
+    // Constraints have no extension block surface under 0.3.0.dev0/google.
     expect(() => withConstraints([{
              name: 'C',
              judgment: 'The customer.balance must not go below zero.',
-             custom_extensions: [{vendor_name: 'ACME', data: '{}'}],
+             nonportable_extensions: [{vendor_name: 'ACME', data: {}}],
+           }])).toThrow(/nonportable_extensions/);
+    expect(() => withConstraints([{
+             name: 'C',
+             judgment: 'The customer.balance must not go below zero.',
+             custom_extensions: [{vendor_name: 'ACME', data: {}}],
            }])).toThrow(/custom_extensions/);
   });
 });
@@ -201,12 +211,24 @@ describe('validatePushRequirements gates constraints', () => {
 
   function loaded(constraints: any[]): LoadedModel {
     const model: SemanticModel = {
+      version: '0.3.0.dev0/google',
       name: 'm',
       entities: [{
         name: 'customer',
         dataSource: 'p.d.c',
         keys: ['id'],
-        fields: [{name: 'balance'}],
+        fields: [
+          {
+            name: 'id',
+            expression: 'id',
+            dialects: [{dialect: 'ANSI_SQL', expression: 'id'}],
+          },
+          {
+            name: 'balance',
+            expression: 'balance',
+            dialects: [{dialect: 'ANSI_SQL', expression: 'balance'}],
+          },
+        ],
       }],
       relationships: [],
       metrics: [],
@@ -247,8 +269,9 @@ describe('validatePushRequirements gates constraints', () => {
       onViolation: 'reject',
     }]);
     m.model.entities = [
-      {name: 'orders', dataSource: 'p.d.o', keys: ['id']} as any,
+      {name: 'orders', dataSource: '', keys: [], fields: []},
     ];
+    m.model.deployments = undefined;
     expect(validatePushRequirements([m])).toEqual([]);
   });
 
@@ -303,8 +326,16 @@ describe('validatePushRequirements gates constraints', () => {
       judgment: 'Trace the balance through customer.OwnedBy before approving.',
       onViolation: 'warn',
     }]);
-    m.model.entities.push(
-        {name: 'owner', dataSource: 'p.d.w', keys: ['id'], fields: []});
+    m.model.entities.push({
+      name: 'owner',
+      dataSource: 'p.d.w',
+      keys: ['id'],
+      fields: [{
+        name: 'id',
+        expression: 'id',
+        dialects: [{dialect: 'ANSI_SQL', expression: 'id'}],
+      }],
+    });
     m.model.relationships = [{
       name: 'OwnedBy',
       source: {entity: 'customer', columns: ['id']},
@@ -325,6 +356,7 @@ describe('validatePushRequirements gates constraints', () => {
       name: 'total_owed',
       entity: 'customer',
       expression: 'SUM(customer.balance)',
+      dialects: [{dialect: 'ANSI_SQL', expression: 'SUM(customer.balance)'}],
     }];
     expect(validatePushRequirements([m])).toEqual([]);
   });
@@ -335,9 +367,16 @@ describe('validatePushRequirements gates constraints', () => {
       judgment: 'The write must respect customer.account.',
       onViolation: 'warn',
     }]);
-    m.model.entities.push(
-        {name: 'account', dataSource: 'p.d.a', keys: ['id'], fields: []} as
-        any);
+    m.model.entities.push({
+      name: 'account',
+      dataSource: 'p.d.a',
+      keys: ['id'],
+      fields: [{
+        name: 'id',
+        expression: 'id',
+        dialects: [{dialect: 'ANSI_SQL', expression: 'id'}],
+      }],
+    });
     expect(validatePushRequirements([m])).toEqual([]);
   });
 
@@ -348,8 +387,16 @@ describe('validatePushRequirements gates constraints', () => {
       judgment: 'The customer.blance must stay positive.',
       onViolation: 'warn',
     }]);
-    m.model.entities.push(
-        {name: 'owner', dataSource: 'p.d.w', keys: ['id'], fields: []});
+    m.model.entities.push({
+      name: 'owner',
+      dataSource: 'p.d.w',
+      keys: ['id'],
+      fields: [{
+        name: 'id',
+        expression: 'id',
+        dialects: [{dialect: 'ANSI_SQL', expression: 'id'}],
+      }],
+    });
     m.model.relationships = [{
       name: 'OwnedBy',
       source: {entity: 'customer', columns: ['id']},
@@ -359,6 +406,7 @@ describe('validatePushRequirements gates constraints', () => {
       name: 'total_owed',
       entity: 'customer',
       expression: 'SUM(customer.balance)',
+      dialects: [{dialect: 'ANSI_SQL', expression: 'SUM(customer.balance)'}],
     }];
     const errs = validatePushRequirements([m]);
     expect(errs.some(e => e.includes('declares no field \'blance\'')))
@@ -393,29 +441,34 @@ describe('validatePushRequirements gates constraints', () => {
   // of that gap rejected a valid constraint.
 
   // `extends` is flattened by the graph legs, which run AFTER this gate, so a
-  // subtype's own `fields` omit everything it inherits.
+  // subtype's own `fields` omit `balance`, which it inherits from `account`.
   function withInheritance(judgment: string): LoadedModel {
     const model: SemanticModel = {
+      version: '0.3.0.dev0/google',
       name: 'm',
       entities: [
         {
           name: 'account',
-          dataSource: 'p.d.a',
-          keys: ['id'],
-          fields: [{name: 'balance'}],
+          abstract: true,
+          dataSource: '',
+          keys: [],
+          fields: [{name: 'id'}, {name: 'balance'}],
         },
         {
           name: 'savings',
           dataSource: 'p.d.s',
           keys: ['id'],
-          fields: [],
+          fields: [{
+            name: 'id',
+            expression: 'id',
+            dialects: [{dialect: 'ANSI_SQL', expression: 'id'}],
+          }],
           extends: ['account'],
         },
       ],
       relationships: [],
       metrics: [],
       constraints: [{name: 'C', judgment, onViolation: 'reject'}],
-      deployments: [{name: 'default', target}],
     };
     return {document: 'doc', model};
   }
@@ -599,7 +652,7 @@ describe('validatePushRequirements gates constraints', () => {
 
 describe('OSI round trip', () => {
   test('constraints survive serialize -> reload', () => {
-    const model = loadFixtureModel('actions_place_order.yaml');
+    const model = loadFixtureModel('ossie03/actions_place_order.yaml');
     expect(model.constraints).toHaveLength(5);
     const {yaml} = serializeModel(model);
     expect(yaml).toContain('constraints:');
@@ -608,7 +661,7 @@ describe('OSI round trip', () => {
   });
 
   test('a model with no constraints emits no constraints key', () => {
-    const model = loadFixtureModel('actions_place_order.yaml');
+    const model = loadFixtureModel('ossie03/actions_place_order.yaml');
     const {yaml} = serializeModel({...model, constraints: undefined});
     expect(yaml).not.toContain('constraints:');
   });
@@ -616,7 +669,7 @@ describe('OSI round trip', () => {
 
 
 describe('Knowledge Catalog publish/pull round trip', () => {
-  const model = loadFixtureModel('actions_place_order.yaml');
+  const model = loadFixtureModel('ossie03/actions_place_order.yaml');
   const CONSTRAINT_ENTRY_TYPE = '/entryTypes/semantic-constraint';
   const CONSTRAINT_ASPECT = 'dest.global.semantic-constraint';
 
@@ -910,6 +963,7 @@ describe('Knowledge Catalog publish/pull round trip', () => {
 // the whole pipeline on a model built by hand rather than loaded.
 describe('judged constraints', () => {
   const judged: SemanticModel = {
+    version: '0.3.0.dev0/google',
     name: 'sales',
     entities: [{
       name: 'credit',
@@ -917,7 +971,23 @@ describe('judged constraints', () => {
       authoredSource:
           'bigquery.googleapis.com/projects/p/datasets/d/tables/credit',
       keys: ['id'],
-      fields: [{name: 'memo'}, {name: 'amount'}],
+      fields: [
+        {
+          name: 'id',
+          expression: 'id',
+          dialects: [{dialect: 'ANSI_SQL', expression: 'id'}],
+        },
+        {
+          name: 'memo',
+          expression: 'memo',
+          dialects: [{dialect: 'ANSI_SQL', expression: 'memo'}],
+        },
+        {
+          name: 'amount',
+          expression: 'amount',
+          dialects: [{dialect: 'ANSI_SQL', expression: 'amount'}],
+        },
+      ],
     }],
     relationships: [],
     metrics: [],
@@ -986,11 +1056,15 @@ describe('judged constraints', () => {
   });
 
   test('the judgment survives serialize -> reload', () => {
-    const {yaml} = serializeModel(judged);
+    const {yaml, warnings} = serializeModel(judged);
+    expect(warnings).toEqual([]);
     expect(yaml).toContain('judgment:');
     // Never authored, and now never published either.
     expect(yaml).not.toContain('evaluation:');
-    expect(loadModels(yaml).models[0].constraints).toEqual(judged.constraints);
+    const reloaded = loadModels(yaml).models[0];
+    expect(reloaded.constraints).toEqual(judged.constraints);
+    expect(validatePushRequirements([{document: 'sales.yaml', model: reloaded}]))
+        .toEqual([]);
   });
 });
 
@@ -1000,7 +1074,7 @@ describe('judged constraints', () => {
 // failure mode worth guarding: an author who declared a rule and sees a clean
 // push has no way to learn it went nowhere.
 describe('a graph leg says what it dropped', () => {
-  const model = () => loadFixtureModel('actions_place_order.yaml');
+  const model = () => loadFixtureModel('ossie03/actions_place_order.yaml');
 
   for (const [backend, generate] of [
            ['BigQuery', generatePropertyGraph],
@@ -1023,7 +1097,7 @@ describe('a graph leg says what it dropped', () => {
 
   test('a model with neither is quiet about both', () => {
     const {warnings} = generatePropertyGraph(
-        loadFixtureModel('star_orders_customer.yaml'));
+        loadFixtureModel('ossie03/star_orders_customer.yaml'));
     expect(warnings.some(w => /reach Knowledge Catalog only/.test(w)))
         .toBe(false);
   });

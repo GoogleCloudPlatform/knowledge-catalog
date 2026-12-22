@@ -452,20 +452,32 @@ describe('sourceDialects of a third-party table', () => {
 });
 
 describe('sourcesToLookUp', () => {
-  test('collects Cloud SQL resource names, and Spanner tables and third-party entry names written as a source, from YAML values, GOOGLE-block JSON and profile files, not from comments', () => {
-    const model = `version: "0.2.0.dev0/google"
-semantic_model:
-  - name: shop
-    # source: ${INSTANCE}/commented/databases/x/tables/y
-    entities:
-      - name: orders
-        source: ${MYSQL}
-      - name: items
-        source: bigquery.googleapis.com/projects/p/datasets/d/tables/items
-      - name: lines
-        source: ${SPANNER}/db/tables/lines
+  test('collects Cloud SQL resource names, and Spanner tables and third-party entry names written as a source, from YAML values, GOOGLE object and JSON blocks and profile files, not from comments', () => {
+    const model = `version: "0.3.0.dev0/google"
+name: shop
+# source: ${INSTANCE}/commented/databases/x/tables/y
+entities:
+  - name: orders
+    source: ${MYSQL}
+  - name: items
+    source: bigquery.googleapis.com/projects/p/datasets/d/tables/items
+  - name: lines
+    source: ${SPANNER}/db/tables/lines
 `;
-    const vanilla = `version: "0.2.0.dev0"
+    const vanilla = `version: "0.3.0.dev0"
+name: shop
+nonportable_extensions:
+  - vendor_name: GOOGLE
+    data:
+      profiles:
+        - name: ms
+          entities:
+            - name: orders
+              source: ${SQLSERVER}
+            - name: lines
+              source: ${THIRD_PARTY}
+`;
+    const legacyVanilla = `version: "0.2.0.dev0"
 semantic_model:
   - name: shop
     custom_extensions:
@@ -482,14 +494,16 @@ entities:
 `;
     expect(sourcesToLookUp([model, vanilla, profile]).sort())
         .toEqual([POSTGRES, MYSQL, SQLSERVER, THIRD_PARTY, `${SPANNER}/db/tables/lines`].sort());
+    expect(sourcesToLookUp([legacyVanilla]).sort()).toEqual([SQLSERVER, THIRD_PARTY].sort());
     // A file whose only source is a BigQuery table collects nothing from an
     // entry name under another key, as a `source` in a description's JSON, or
     // as a `source` inside ai_context, an action parameter's default or another
-    // vendor's block.
+    // vendor's block (object or JSON-encoded).
     expect(sourcesToLookUp([`source: bigquery.googleapis.com/projects/p/datasets/d/tables/t\n` +
         `description: '{"source": "${THIRD_PARTY}"}'\nsynonyms: ["${THIRD_PARTY}"]\n` +
         `ai_context: {custom: {lineage: [{source: ${THIRD_PARTY}}]}}\n` +
         `actions: [{name: a, parameters: [{name: p, default: {source: ${THIRD_PARTY}}}]}]\n` +
+        `nonportable_extensions: [{vendor_name: ACME, data: {source: ${THIRD_PARTY}}}]\n` +
         `custom_extensions: [{vendor_name: ACME, data: '{"source": "${THIRD_PARTY}"}'}]\n`]))
         .toEqual([]);
     // A file that does not parse collects nothing, even a name it holds.
