@@ -689,28 +689,18 @@ entities:
 
   // --print-store judges a profile file's text in the dialect push reads for
   // its tables: POSTGRES on a PostgreSQL-dialect Spanner database, and the
-  // dialect a third-party table's entry names. In 0.3.0, a deployed profile
-  // refuses missing dialect text and an undeployed profile warns. Both refuse
+  // dialect a third-party table's entry names. In 0.3.0, both commands refuse
+  // missing dialect text on a deployed profile; on an undeployed profile, push
+  // warns while --print-store discards warnings and both exit 0. Both refuse
   // an entry that gives no dialect or names no table. A database a script has
   // not created yet still gets its store.
   test('a profile file on a PostgreSQL-dialect Spanner database or a third-party table: --print-store agrees with push',
        async () => {
          const PG = SPANNER_DB.replace('/commerce', '/pg');
+         const GSQL = `${SPANNER_DB}2`;
          const ENTRY = 'projects/test-project/locations/us/entryGroups/sf/entries/o';
-         spyOn(SpannerClient.prototype, 'getDatabase').mockImplementation(
-             (async (_p: string, _i: string, db: string) => ({status: 200, result: {
-               databaseDialect: db === 'pg' ? 'POSTGRESQL' : 'GOOGLE_STANDARD_SQL'}})) as any);
-         for (const [source, dialect, fqn, deployOther, code, text] of [
-                  [ENTRY, 'DATABRICKS', 'snowflake:a.db.public.o', false, 0,
-                   'has no expression for SNOWFLAKE or ANSI_SQL'],
-                  [ENTRY, 'SNOWFLAKE', undefined, false, 1, undefined],
-                  [ENTRY, 'SNOWFLAKE', 'snowflake:a.db', false, 1, undefined],
-                  [`${PG}/tables/orders`, 'DATABRICKS', undefined, true, 1,
-                   'has no expression for POSTGRES or ANSI_SQL'],
-                  [`${PG}/tables/orders`, 'POSTGRES', undefined, false, 0,
-                   undefined]] as const) {
-           spyOn(CatalogClient.prototype, 'lookupEntry').mockResolvedValue(
-               {status: 200, result: {fullyQualifiedName: fqn}} as any);
+         const writeOtherScope = (
+             source: string, dialect: string, deployTarget?: string) => {
            fs.rmSync(path.join(dir, 'catalog'), {recursive: true, force: true});
            writeScope({
              'commerce.yaml': `version: "0.3.0.dev0/google"
@@ -718,7 +708,7 @@ name: commerce
 deployments:
   - name: prod
     target: ${SPANNER_DB}/graphs/commerce
-${deployOther ? `  - name: pg\n    target: ${PG}/graphs/commerce\n    profile: other\n` : ''}\
+${deployTarget ? `  - name: other_dep\n    target: ${deployTarget}\n    profile: other\n` : ''}\
 entities:
   - name: Order
     source: ${SPANNER_DB}/tables/Orders
@@ -734,11 +724,50 @@ entities:
     fields: [{ name: key, expression: {nonportable_dialects: [{dialect: ${dialect}, expression: o_id}]} }]
 `,
            });
+         };
+         spyOn(SpannerClient.prototype, 'getDatabase').mockImplementation(
+             (async (_p: string, _i: string, db: string) => ({status: 200, result: {
+               databaseDialect: db === 'pg' ? 'POSTGRESQL' : 'GOOGLE_STANDARD_SQL'}})) as any);
+         for (const [source, dialect, fqn, deployTarget, code, text] of [
+                  [ENTRY, 'DATABRICKS', 'snowflake:a.db.public.o', undefined, 0,
+                   'has no expression for SNOWFLAKE or ANSI_SQL'],
+                  [ENTRY, 'SNOWFLAKE', undefined, undefined, 1, undefined],
+                  [ENTRY, 'SNOWFLAKE', 'snowflake:a.db', undefined, 1, undefined],
+                  [`${GSQL}/tables/orders`, 'DATABRICKS', undefined,
+                   `${GSQL}/graphs/commerce`, 1,
+                   'has no expression for SPANNER or ANSI_SQL'],
+                  [`${GSQL}/tables/orders`, 'SPANNER', undefined,
+                   `${GSQL}/graphs/commerce`, 0, undefined],
+                  // Deploying `other` to `${PG}/graphs/commerce` triggers
+                  // `namedProfileErrors` before `spannerErrors` so both
+                  // commands prove they read `databaseDialect: 'POSTGRESQL'`
+                  // from `getDatabase`; Spanner rejects a property graph on a
+                  // PostgreSQL-dialect database once the expression is given.
+                  [`${PG}/tables/orders`, 'DATABRICKS', undefined,
+                   `${PG}/graphs/commerce`, 1,
+                   'has no expression for POSTGRES or ANSI_SQL'],
+                  [`${PG}/tables/orders`, 'POSTGRES', undefined, undefined, 0,
+                   undefined]] as const) {
+           spyOn(CatalogClient.prototype, 'lookupEntry').mockResolvedValue(
+               {status: 200, result: {fullyQualifiedName: fqn}} as any);
+           writeOtherScope(source, dialect, deployTarget);
            const r = await runAll();
            expect([r.push.code, r.printStore.code]).toEqual([code, code]);
            if (code) expect(r.printStore.out).toBe(r.push.out);
-           if (text) expect(r.push.out).toContain(text);
+           if (text) {
+             expect(r.push.out).toContain(text);
+             if (!code) {
+               expect(r.push.out).toContain('Warning:');
+               expect(r.printStore.out).not.toContain('Warning:');
+             }
+           } else if (!code) {
+             expect(r.push.out).not.toContain('has no expression for');
+           }
          }
+         // A deployed POSTGRES profile still gets its store when getDatabase
+         // returns 404 (a 200 GOOGLE_STANDARD_SQL response would refuse it).
+         writeOtherScope(
+             `${PG}/tables/orders`, 'POSTGRES', `${PG}/graphs/commerce`);
          spyOn(SpannerClient.prototype, 'getDatabase')
              .mockResolvedValue({status: 404, message: 'not found'} as any);
          expect(await profiles({printStore: true})).toBe(0);

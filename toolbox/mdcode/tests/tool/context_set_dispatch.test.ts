@@ -12,6 +12,7 @@ import {ApiContext} from '../../src/libts/gcp/context';
 import {CatalogClient, Entry, EntryLink} from '../../src/libts/gcp/dataplex';
 import {SplitLayout} from '../../src/libts/layouts/split';
 import * as kc from '../../src/libts/semantic/deploy_knowledge_catalog';
+import {SemanticModel} from '../../src/libts/semantic/ir';
 import {CUSTOM_TYPES} from '../../src/libts/semantic/kc_custom_types';
 import * as pullKc from '../../src/libts/semantic/pull_kc';
 import {CatalogSnapshot} from '../../src/libts/snapshot';
@@ -454,7 +455,7 @@ describe('context-set pull and push dispatch', () => {
          writeContextSetManifest();
          const egDir = path.join(dir, 'catalog', 'EntryGroups', 'cs');
          fs.mkdirSync(egDir, {recursive: true});
-         const model = {
+         const model: SemanticModel = {
            name: 'commerce',
            version: '0.3.0.dev0/google',
            relationships: [],
@@ -472,7 +473,7 @@ describe('context-set pull and push dispatch', () => {
                dialects: [{dialect: 'ANSI_SQL', expression: 'id'}],
              }],
            }],
-         } as any;
+         };
          const changed = {...model, description: 'From the catalog.'};
          spyOn(pullKc, 'pullKnowledgeCatalog').mockResolvedValue({
            models: [model], warnings: [], firstGeneration: [],
