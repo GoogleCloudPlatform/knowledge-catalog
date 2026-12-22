@@ -1,6 +1,6 @@
 # Test fixture -- Apache Ossie 0.3.0 (0.3.0.dev0).
 #
-# One entity, many metrics: exercises lowering a metric into a derived operand
+# One dataset, many metrics: exercises lowering a metric into a derived operand
 # property plus a MEASURE over it (a BigQuery graph measure aggregates only an
 # exposed property, never a raw column or an inline expression):
 #   - total_amount   SUM over a column that is not a declared field; the column
