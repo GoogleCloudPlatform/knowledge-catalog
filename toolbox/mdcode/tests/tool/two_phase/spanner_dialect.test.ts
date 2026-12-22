@@ -1,6 +1,6 @@
-// Tests that push reads each Spanner source database's dialect, holds a field
-// on a PostgreSQL-dialect table to POSTGRES or ANSI_SQL text, judges a
-// deployment's profile in that dialect, refuses a graph deployment on such a
+// Tests that push reads each Spanner source database's dialect, warns when a
+// field on a PostgreSQL-dialect table lacks POSTGRES or ANSI_SQL text, judges
+// a deployment's profile in that dialect, refuses a graph deployment on such a
 // database before any write, and holds the model file's own Spanner tables to
 // one database (src/tool/commands.ts, src/libts/semantic/source_dialect.ts,
 // src/libts/semantic/validate.ts).

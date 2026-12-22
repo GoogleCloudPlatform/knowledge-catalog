@@ -186,11 +186,11 @@ describe('the advice to add a BigQuery text', () => {
       });
 
   // A vanilla model file in the entry group, whose relationship description
-  // import moves into a GOOGLE block, and whose field code has only
-  // Snowflake SQL. A profile file sits beside it.
+  // import moves into a GOOGLE block when present, and whose field code has
+  // only Snowflake SQL. A profile file sits beside it.
   const VANILLA = 'catalog/EntryGroups/commerce_eg/commerce.yaml';
   const SIBLING = 'catalog/EntryGroups/commerce_eg/commerce.profile.prod.yaml';
-  const vanilla = () => writeScope(dir, {noModel: true, files: {
+  const vanilla = (withDescription = true) => writeScope(dir, {noModel: true, files: {
     'commerce.yaml': `version: "0.3.0.dev0"
 name: commerce
 datasets:
@@ -207,35 +207,42 @@ datasets:
       - {name: id, expression: {nonportable_dialects: [{dialect: BIGQUERY, expression: o_id}]}}
       - {name: cust, expression: {nonportable_dialects: [{dialect: BIGQUERY, expression: o_cust}]}}
 relationships:
-  - {name: placed, from: Orders, to: Customer, from_columns: [cust], to_columns: [key], description: d}
+  - {name: placed, from: Orders, to: Customer, from_columns: [cust], to_columns: [key]${withDescription ? ', description: d' : ''}}
 `,
     'commerce.profile.prod.yaml': 'name: prod\n',
   }});
   // A third-party import over its input that stops writes nothing, so its
   // advice names that import with --transpile. One that writes names the
-  // import of the file it writes, with the profile files beside it, and with
-  // --input first-party when that file has a GOOGLE block. Each runs the
-  // import engine once, and once more for the import its advice suggests.
+  // import of the file it writes, with the profile files beside it, and adds
+  // --input first-party when that file has a GOOGLE block or uses
+  // 0.3.0.dev0/google. Each runs the import engine once, and once more for the
+  // import its advice suggests.
+  const SIBLING_WARNING =
+      "Profile file 'commerce.profile.prod.yaml' sits beside 'commerce.yaml', which is a " +
+      '0.3.0.dev0 document; sibling profile files are Google-flavor only, and a ' +
+      '0.3.0.dev0 model keeps its profiles in its GOOGLE block';
   test.each([
-    ['an in-place import a leftover profile file stops', {flavor: 'ossie'}, 1, 'dataset',
+    ['an in-place import a leftover profile file stops', true, {flavor: 'ossie'}, 1, 'dataset',
      "'kcmd import <file> --flavor ossie --transpile'",
      `the import does not write ${SIBLING}, which would stay beside the model; pass --out ` +
          '<path> to write elsewhere, or first remove any the model no longer uses',
      {flavor: 'ossie', transpile: true}],
-    ['an import over its input beside a profile file', {flavor: 'ossie', out: VANILLA}, 0, 'dataset',
+    ['an import over its input beside a profile file', true, {flavor: 'ossie', out: VANILLA}, 0, 'dataset',
      "'kcmd import <file> --input first-party --flavor ossie --transpile'",
-     "Profile file 'commerce.profile.prod.yaml' sits beside 'commerce.yaml', which is a " +
-         '0.3.0.dev0 document; sibling profile files are Google-flavor only, and a ' +
-         '0.3.0.dev0 model keeps its profiles in its GOOGLE block',
+     SIBLING_WARNING,
      {flavor: 'ossie', input: 'first-party', transpile: true, out: VANILLA}],
-    ['an import over its input to Google flavor', {flavor: 'google', out: VANILLA}, 0, 'entity',
+    ['an import over its input that writes no GOOGLE block', false, {flavor: 'ossie', out: VANILLA}, 0, 'dataset',
+     "'kcmd import <file> --flavor ossie --transpile'",
+     undefined,
+     {flavor: 'ossie', transpile: true, out: VANILLA}],
+    ['an import over its input to Google flavor', true, {flavor: 'google', out: VANILLA}, 0, 'entity',
      "'kcmd import <file> --input first-party --flavor google --transpile'",
      "[commerce.profile.prod.yaml] profile 'prod': entity 'Customer' has no source in this profile",
      {flavor: 'google', input: 'first-party', transpile: true, out: VANILLA}],
-  ] as Array<[string, ImportCommandOptions, number, string, string, string, ImportCommandOptions]>)(
-      '%s names the command that works once the error is fixed',
-      async (_, options, code, word, command, error, suggested) => {
-        vanilla();
+  ] as Array<[string, boolean, ImportCommandOptions, number, string, string, string|undefined, ImportCommandOptions]>)(
+      '%s names the command that works once any blocking error is fixed',
+      async (_, withDescription, options, code, word, command, error, suggested) => {
+        vanilla(withDescription);
         spyOn(ApiContext, 'default').mockReturnValue(CTX);
         const warnings: string[] = [];
         spyOn(console, 'warn').mockImplementation((...a: unknown[]) => {
@@ -246,10 +253,15 @@ relationships:
         const imports = spyOn(engine, 'importSemanticModelYaml');
         expect(await importModel(VANILLA, options)).toBe(code);
         expect(imports).toHaveBeenCalledTimes(2);
+        const afterFixing = error === undefined ? '' : ` after fixing this: ${error}`;
         expect(warnings).toContain(
             `Warning: field 'Customer.code' ${MODEL} has no expression for BIGQUERY or ` +
             `ANSI_SQL, and the model file binds ${word} 'Customer' to a BIGQUERY source; ` +
-            `give it one, or add one with ${command} after fixing this: ${error}.`);
+            `give it one, or add one with ${command}${afterFixing}.`);
+        if (!withDescription) {
+          expect(fs.readFileSync(path.join(dir, VANILLA), 'utf8')).not.toContain('GOOGLE');
+          expect(warnings).toContain(`Warning: ${SIBLING_WARNING}.`);
+        }
         fs.rmSync(path.join(dir, SIBLING));
         expect(await importModel(VANILLA, suggested)).toBe(0);
         mock.restore();

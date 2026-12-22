@@ -168,7 +168,8 @@ const ANCHOR: Array<[string|RegExp, string]> = [
 const IMPORT_FLAVOR: [string, string] = ['--flavor google', '--flavor ossie'];
 // A vanilla model holds its profiles in its model file.
 const PROFILE_FILE: [RegExp, string] = [/\[commerce\.profile\.\w+\.yaml\]/, '[commerce]'];
-// Vanilla 0.3.0 GOOGLE-block profile key errors keep the 'entity' noun.
+// Vanilla 0.3.0 GOOGLE-block profiles use Google's 'entities' key and keep the
+// 'entity' noun in 0.3.0 key/join errors. See ossie03_key_fields.test.ts.
 const BLOCK_PROFILE_ENTITY: [string, string] = ["dataset 'customer'", "entity 'customer'"];
 
 const CASES: Case[] = [

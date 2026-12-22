@@ -1123,6 +1123,9 @@ test('0.2.0.dev0: excluded cross-entity field ref and AlloyDB dependent unbound 
         "only reference its own entity 'customers' or unqualified columns of its " +
         'backing table.',
       ]);
+      expect(excluded.fake.apply).not.toHaveBeenCalled();
+      expect(excluded.fake.calls.filter(c => c.startsWith('deploy '))).toEqual([]);
+      expect(excluded.fake.query.mock.calls.filter(c => c[3] !== true)).toEqual([]);
 
       writeScope(dir, {noModel: true, files: {
         'commerce.yaml': `version: "0.2.0.dev0/google"\nsemantic_model:\n  - name: commerce\n` +
