@@ -46,7 +46,7 @@ function withAffects(affects: any[]|undefined, version = '0.3.0.dev0/google') {
   return fromDocument({
     version,
     name: 'm',
-    datasets: [
+    [version.endsWith('/google') ? 'entities' : 'datasets']: [
       {
         name: 'orders',
         source: 'bigquery.googleapis.com/projects/p/datasets/d/tables/o',
