@@ -20,7 +20,7 @@ import {init, profiles, pull, push} from '../../src/tool/commands';
 import {passGraphChecks, passSourceCheck} from '../libts/mocks';
 import {pinOssie03} from '../libts/ossie03';
 
-pinOssie03('0');
+pinOssie03('1');
 
 const CTX = new ApiContext('proj', 'us', 'test-token');
 const GROUP = 'projects/proj/locations/us/entryGroups/cs';
@@ -33,14 +33,13 @@ function err(status: number, message: string): ApiResult<any> {
   return {status, message};
 }
 
-const MODEL_YAML = `version: "0.2.0.dev0/google"
-semantic_model:
-  - name: commerce
-    entities:
-      - name: Customer
-        primary_key: [id]
-        fields:
-          - { name: id, datatype: STRING }
+const MODEL_YAML = `version: "0.3.0.dev0/google"
+name: commerce
+entities:
+  - name: Customer
+    primary_key: [id]
+    fields:
+      - { name: id, datatype: STRING }
 `;
 
 let dir = '';
@@ -286,7 +285,25 @@ describe('context-set pull and push dispatch', () => {
          fs.writeFileSync(path.join(egDir, 'local_other.yaml'), MODEL_YAML);
 
          spyOn(pullKc, 'pullKnowledgeCatalog').mockResolvedValue({
-           models: [{name: 'remote_model', version: '0.2.0.dev0/google'} as any],
+           models: [{
+             name: 'remote_model',
+             version: '0.3.0.dev0/google',
+             entities: [{
+               name: 'Customer',
+               dataSource: 'proj.sales.customer',
+               authoredSource:
+                   'bigquery.googleapis.com/projects/proj/datasets/sales/tables/customer',
+               keys: ['id'],
+               fields: [{
+                 name: 'id',
+                 type: 'String',
+                 expression: 'id',
+                 dialects: [{dialect: 'ANSI_SQL', expression: 'id'}],
+               }],
+             }],
+             relationships: [],
+             metrics: [],
+           }],
            warnings: [],
            firstGeneration: [],
          });
@@ -438,8 +455,23 @@ describe('context-set pull and push dispatch', () => {
          const egDir = path.join(dir, 'catalog', 'EntryGroups', 'cs');
          fs.mkdirSync(egDir, {recursive: true});
          const model = {
-           name: 'commerce', version: '0.2.0.dev0/google', relationships: [],
-           metrics: [], entities: [{name: 'Customer', dataSource: '', keys: [], fields: []}],
+           name: 'commerce',
+           version: '0.3.0.dev0/google',
+           relationships: [],
+           metrics: [],
+           entities: [{
+             name: 'Customer',
+             dataSource: 'proj.sales.customer',
+             authoredSource:
+                 'bigquery.googleapis.com/projects/proj/datasets/sales/tables/customer',
+             keys: ['id'],
+             fields: [{
+               name: 'id',
+               type: 'String',
+               expression: 'id',
+               dialects: [{dialect: 'ANSI_SQL', expression: 'id'}],
+             }],
+           }],
          } as any;
          const changed = {...model, description: 'From the catalog.'};
          spyOn(pullKc, 'pullKnowledgeCatalog').mockResolvedValue({
@@ -625,17 +657,16 @@ describe('kcmd profiles --print-store in a context-set workspace', () => {
     const egDir = path.join(dir, 'catalog', 'EntryGroups', 'cs');
     fs.mkdirSync(egDir, {recursive: true});
     const bq = 'bigquery.googleapis.com/projects/proj/datasets/sales';
-    fs.writeFileSync(path.join(egDir, 'commerce.yaml'), `version: "0.2.0.dev0/google"
-semantic_model:
-  - name: commerce
-    deployments:
-      - { name: prod, target: ${bq}/propertyGraphs/commerce }
-    entities:
-      - name: Customer
-        source: ${bq}/tables/customer
-        primary_key: [id]
-        fields:
-          - { name: id, expression: id }
+    fs.writeFileSync(path.join(egDir, 'commerce.yaml'), `version: "0.3.0.dev0/google"
+name: commerce
+deployments:
+  - { name: prod, target: ${bq}/propertyGraphs/commerce }
+entities:
+  - name: Customer
+    source: ${bq}/tables/customer
+    primary_key: [id]
+    fields:
+      - { name: id, expression: { nonportable_dialects: [{ dialect: ANSI_SQL, expression: id }] } }
 `);
     const logs: string[] = [];
     spyOn(console, 'log').mockImplementation((...args: any[]) => {

@@ -9,7 +9,7 @@ Create an order for a customer
 | Name | Type | Required | What to pass |
 | --- | --- | --- | --- |
 | `customer` | integer | yes | The customer's account number. |
-| `quantity` | integer | yes | The quantity, as a whole number. |
+| `quantity` | integer | yes | Number of units to order. |
 
 ## How to call it
 
