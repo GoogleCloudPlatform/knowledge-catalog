@@ -50,7 +50,7 @@ import {AiContext, CustomExtension, DataType, DeploymentSpec, Entity, Field, isO
 import {actionEntries} from './kc_actions';
 import {constraintEntries} from './kc_constraints';
 import {Namer, ownedEntryIdPrefixes, semanticLinkId} from './kc_ids';
-import {entityWord, SemanticModelError, writtenVersion} from './loader';
+import {entityWord, writtenVersion} from './loader';
 import {nonEmpty} from './osi_converter';
 import {declaredFieldNames, EntityFieldNames} from './resolve_inheritance';
 import {DEFAULT_PROFILE, statesKey} from './resolve_profiles';
@@ -95,13 +95,6 @@ export interface KcResources {
  */
 export function generateCatalogResources(
     model: SemanticModel, opts: KcGenerateOptions): KcResources {
-  for (const p of namedProfiles(model)) {
-    if (p.entitiesExclude?.length) {
-      throw new SemanticModelError(
-          `profile '${p.name}': 'entities_exclude' is not yet supported for ` +
-          `Knowledge Catalog push`);
-    }
-  }
   const warnings: string[] = [];
   const entities = model.entities ?? [];
   const metrics = model.metrics ?? [];
@@ -602,9 +595,9 @@ function schemaAspectData(fields: Field[]): Record<string, any> {
 }
 
 // The semantic-entity aspect: the entity's source and keys as written, its
-// direct parents, whether it is abstract, its synonyms, and one record per
-// named profile that lists it, holding what that profile states. Anything
-// empty is left out.
+// direct parents, whether it is abstract, its synonyms, one record per named
+// profile that lists it, and the named profiles that exclude it. Anything empty
+// is left out.
 function entityAspectData(
     model: SemanticModel, entity: Entity): Record<string, any> {
   const profiles = namedProfiles(model).flatMap(p => {
@@ -617,6 +610,9 @@ function entityAspectData(
       ...keysData(bound.primaryKey, bound.uniqueKeys),
     })];
   });
+  const excludedIn = namedProfiles(model)
+                         .filter(p => p.entitiesExclude?.includes(entity.name))
+                         .map(p => p.name);
   return compact({
     source: entity.authoredSource ? {resource: entity.authoredSource} :
                                     undefined,
@@ -625,6 +621,7 @@ function entityAspectData(
     extends: nonEmpty(entity.extends),
     abstract: entity.abstract || undefined,
     synonyms: nonEmpty(entity.aiContext?.synonyms),
+    excludedInProfiles: nonEmpty(excludedIn),
   });
 }
 

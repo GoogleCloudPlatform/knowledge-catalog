@@ -1000,4 +1000,62 @@ metrics:
       ]);
     });
   });
+
+  test('emits semantic-entity.excludedInProfiles in profile declaration order and omits profiles/fieldExpressions on excluded entities and incident relationships', () => {
+    withOssie03('1', () => {
+      const model = load(`version: "0.3.0.dev0/google"
+name: retail
+entities:
+  - name: orders
+    source: ${TABLE('orders')}
+    primary_key: [order_id]
+    fields:
+      - {name: order_id, expression: {sql: o_id}}
+      - {name: customer_id, expression: {sql: o_cust_id}}
+  - name: customers
+    source: ${TABLE('customers')}
+    primary_key: [customer_id]
+    fields:
+      - {name: customer_id, expression: {sql: c_id}}
+  - name: policy_rule
+    fields:
+      - {name: rule_id}
+relationships:
+  - {name: orders_to_customer, from: orders, to: customers, from_columns: [customer_id], to_columns: [customer_id]}
+`);
+      model.profiles = [
+        loadProfileFile(
+            `name: spanner_ops\nentities:\n  - {name: orders, source: ${TABLE('orders_sp')}, fields: [{name: order_id, expression: {sql: s_id}}, {name: customer_id, expression: {sql: s_cid}}]}\nentities_exclude: [policy_rule, customers]\n`,
+            'spanner_ops'),
+        loadProfileFile(
+            `name: bq_analytics\nentities:\n  - {name: orders, source: ${TABLE('orders_bq')}, fields: [{name: order_id, expression: {sql: b_id}}, {name: customer_id, expression: {sql: b_cid}}]}\n  - {name: customers, source: ${TABLE('customers_bq')}, fields: [{name: customer_id, expression: {sql: bc_id}}]}\nentities_exclude: [policy_rule]\nrelationships:\n  - {name: orders_to_customer, from_columns: [customer_id], to_columns: [customer_id]}\n`,
+            'bq_analytics'),
+      ];
+      const out = generateCatalogResources(model, OPTS);
+      const byId = new Map(out.entries.map(e => [e.name.split('/entries/')[1], e]));
+
+      const ordersAspect = byId.get('retail/entities/orders')!.aspects![KEY('semantic-entity')].data!;
+      expect(ordersAspect.excludedInProfiles).toBeUndefined();
+      expect(ordersAspect.profiles.map((p: any) => p.name)).toEqual(['spanner_ops', 'bq_analytics']);
+
+      const customersAspect = byId.get('retail/entities/customers')!.aspects![KEY('semantic-entity')].data!;
+      expect(customersAspect.excludedInProfiles).toEqual(['spanner_ops']);
+      expect(customersAspect.profiles.map((p: any) => p.name)).toEqual(['bq_analytics']);
+      expect(byId.get('retail/entities/customers')!.aspects![KEY('sql-expressions')].data!.fieldExpressions
+          .map((r: any) => r.qualifier))
+          .toEqual([undefined, 'bq_analytics']);
+
+      // Logical-only entity excluded in every profile emits excludedInProfiles
+      // in profile declaration order (spanner_ops before bq_analytics), no
+      // profiles[] record, and keeps the model-level lacksKeys warning.
+      const policyAspect = byId.get('retail/entities/policy_rule')!.aspects![KEY('semantic-entity')].data!;
+      expect(policyAspect.excludedInProfiles).toEqual(['spanner_ops', 'bq_analytics']);
+      expect(policyAspect.profiles).toBeUndefined();
+      expect(out.warnings).toContain(
+          "entity 'policy_rule': no keys declared in the source model; declare primary_key or unique_keys in the model file to record a key in Knowledge Catalog");
+
+      const relAspect = byId.get('retail/relationships/orders_to_customer')!.aspects![KEY('semantic-relationship')].data!;
+      expect(relAspect.profiles.map((p: any) => p.name)).toEqual(['bq_analytics']);
+    });
+  });
 });

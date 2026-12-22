@@ -732,6 +732,21 @@ const PROFILE_CASES: Case[] = [
     p.actions = [{ name: 'cancel_order', description: 'Cancels an order.' }];
   }), false],
 
+  // entities_exclude: a list of unique concrete entity names without '*'.
+  ['entities_exclude naming an entity', profile(p => {
+    p.entities = [p.entities[0]];
+    p.entities_exclude = ['customers'];
+    p.relationships = [];
+  }), true],
+  ['empty entities_exclude', profile(p => { p.entities_exclude = []; }), true],
+  ["entities_exclude '*'", profile(p => { p.entities_exclude = '*'; }), false],
+  ["entities_exclude ['*']", profile(p => { p.entities_exclude = ['*']; }), false],
+  ['duplicate entities_exclude entries', profile(p => {
+    p.entities = [p.entities[0]];
+    p.entities_exclude = ['customers', 'customers'];
+    p.relationships = [];
+  }), false],
+
   // metrics_exclude: '*' alone, or a list of names without it.
   ...([
     ['*', true], [['order_count'], true], [['*'], false], [['order_count', '*'], false],
@@ -1149,6 +1164,16 @@ describeAgreement('the 0.3.0.dev0/google schema and the loader agree on profile 
           m.entities[1].name = field.name;
           m.relationships[0].to = field.name;
         }), n <= 128],
+        [`an entities_exclude entry of ${n} characters${suffix}`, declare(sales03Profile(p => {
+          if (n <= 128) {
+            p.entities = p.entities.filter((e: any) => e.name !== 'customer');
+            p.relationships = [];
+          }
+          p.entities_exclude = [field.name];
+        }), m => {
+          m.entities[1].name = field.name;
+          m.relationships[0].to = field.name;
+        }), n <= 128],
       ];
     }),
   ]);
@@ -1159,6 +1184,7 @@ test('129-character names inside a 0.3.0 profile are rejected as absent from the
     sales03Profile(p => { p.entities[2].fields.push({ name: longName, expression: { sql: 'amount' } }); }),
     sales03Profile(p => { p.entities[2].fields_exclude = [longName]; }),
     sales03Profile(p => { p.entities.push({ name: longName, source: p.entities[1].source }); }),
+    sales03Profile(p => { p.entities_exclude = [longName]; }),
   ];
   for (const doc of cases) {
     expect(withOssie03('1', () => profileErrors03(doc))).toContain('is not in the logical model');
@@ -1366,6 +1392,19 @@ describeAgreement('the 0.3.0.dev0/google schema and the loader agree on profile 
     ['metrics_exclude naming an entity-scoped metric', retailProfile03(p => {
       p.metrics_exclude = ['orders.total_amount'];
     }), true],
+    ['entities_exclude naming a concrete entity', retailProfile03(p => {
+      p.entities = [p.entities[0]];
+      p.entities_exclude = ['customer'];
+      p.relationships = [];
+    }), true],
+    ['empty entities_exclude', retailProfile03(p => { p.entities_exclude = []; }), true],
+    ["entities_exclude '*'", retailProfile03(p => { p.entities_exclude = '*'; }), false],
+    ["entities_exclude ['*']", retailProfile03(p => { p.entities_exclude = ['*']; }), false],
+    ['duplicate entities_exclude entries', retailProfile03(p => {
+      p.entities = [p.entities[0]];
+      p.entities_exclude = ['customer', 'customer'];
+      p.relationships = [];
+    }), false],
     ['a cardinality', retailProfile03(p => { p.relationships[0].cardinality = 'ManyToOne'; }), false],
   ]);
 

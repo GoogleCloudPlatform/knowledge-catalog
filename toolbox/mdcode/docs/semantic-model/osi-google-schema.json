@@ -998,6 +998,14 @@
             "$ref": "#/$defs/ProfileEntity"
           }
         },
+        "entities_exclude": {
+          "description": "Concrete entity names left unbound under this profile. Unlike metrics_exclude, '*' is not supported; list the entity names explicitly.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Identifier"
+          },
+          "uniqueItems": true
+        },
         "relationships": {
           "type": "array",
           "items": {

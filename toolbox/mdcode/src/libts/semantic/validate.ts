@@ -60,16 +60,6 @@ export function validatePushRequirements(
   const errors: string[] = [];
   for (const {document, model} of models) {
     errors.push(...nameAndDescriptionErrors(model, document));
-    if (!opts.fieldsPruned) {
-      for (const p of model.profiles ?? []) {
-        if (p.name.toLowerCase() !== DEFAULT_PROFILE && p.entitiesExclude?.length) {
-          errors.push(
-              `model '${model.name}' (${document}): profile '${p.name}' uses ` +
-              `'entities_exclude', which is not yet supported for Knowledge ` +
-              `Catalog push`);
-        }
-      }
-    }
     const deployInfo = googleDeploymentTargets(model);
 
     // A model that targets a graph (BigQuery OR Spanner) must have every
@@ -80,12 +70,16 @@ export function validatePushRequirements(
     // here rather than generate broken DDL. A model with no graph target
     // skips it.
     if (deployInfo.bigQuery.length + deployInfo.spanner.length > 0) {
+      const excluded = new Set(model.excludedEntities ?? []);
       for (const rel of model.relationships ?? []) {
         // An M:N edge binds through its junction table (association), so its
         // direct source/destination columns are empty by design -- the graph
         // generators render it from `rel.association`. Only a plain FK edge
         // needs direct join columns.
-        if (rel.association) continue;
+        if (rel.association || excluded.has(rel.source.entity) ||
+            excluded.has(rel.destination.entity)) {
+          continue;
+        }
         if (!rel.source.columns.length && !rel.destination.columns.length) {
           errors.push(
               `relationship '${rel.name}' in model '${model.name}' (${

@@ -187,6 +187,7 @@ leaves declaration alone.
 | A profile **may** set (physical binding) | A profile **may not** touch (logical, in the model) |
 |---|---|
 | an entity's `source` (its store URI) | which entities, fields, relationships, metrics, or actions exist, and what each means |
+| whether concrete entities are left unbound under this profile (`entities_exclude`) | |
 | a field's column or computation (its `expression`), for a field the entity declares or inherits | a field's `label`, `description`, `dimension`, `datatype` |
 | whether a field is bound at all under this profile (`fields_exclude`) | the graph shape (`from`/`to`) and the cardinality a relationship's join columns imply |
 | an entity's key columns (`primary_key`, `unique_keys`), which a named profile must state itself, keeping the model file's key shape, where the model file states them, and a profile a BigQuery or Spanner deployment uses must give every concrete leaf entity a `primary_key` | |
@@ -258,12 +259,13 @@ fields a profile binds. The chain runs as far as the model does:
 - a field is bound when the profile gives its column, or the model file gives
   it an expression that reads only other fields, and the profile does not
   exclude it;
-- an entity and a relationship are always available: their key and join columns
-  are physical columns rather than fields, so unbinding a field never removes
-  them;
-- a metric is available when every field its expression references is bound and
-  the profile does not exclude it (joinability across entities is left to the
-  query engine);
+- an entity is available unless the profile lists it in `entities_exclude`, and
+  a relationship is available unless either endpoint is excluded (unbinding a
+  field never removes an entity or relationship, since their key and join
+  columns are physical columns rather than fields);
+- a metric is available when its entity is available, every field its
+  expression references is bound, and the profile does not exclude it
+  (joinability across entities is left to the query engine);
 - an action is available when a binding supplies its `executor`. An action with
   no executor is declared and not performable here.
 
@@ -315,7 +317,7 @@ catalog/EntryGroups/commerce_eg/
 
 The `<name>` in the file name must match the `name:` inside the file, and
 `default` is reserved for the inline bindings. A profile file carries `name`,
-`entities`, `relationships`, `metrics_exclude` and `actions`, and names no
+`entities`, `entities_exclude`, `relationships`, `metrics_exclude` and `actions`, and names no
 deployment target. `kcmd push` deploys each deployment with the profile it
 names. `kcmd profiles --print-store` and `kcmd skills-generate`
 take a profile file's store from the deployments that name the profile in
@@ -559,18 +561,29 @@ and profile. The two bindings answer different parts of the same model:
 ## Merge rules
 
 - A profile carries `entities` with their `source`, key columns, `fields` and
-  `fields_exclude`; `relationships` with their `from_columns` and `to_columns`;
-  `metrics_exclude`; and `actions` with their `executor`. These merge onto the
+  `fields_exclude`; `entities_exclude`; `relationships` with their
+  `from_columns` and `to_columns`; `metrics_exclude`; and `actions` with their
+  `executor`. These merge onto the
   logical model **by `name`**. A profile never declares a relationship or a
-  metric: it binds a relationship's join columns and may leave metrics out, and
-  anything else about either lives once in the model. An entry that sets
-  anything else is rejected.
+  metric: it binds a relationship's join columns and may leave entities or
+  metrics out, and anything else about either lives once in the model. An entry
+  that sets anything else is rejected.
+- Every concrete (non-abstract) entity must appear in `entities` or
+  `entities_exclude`, never both, and at least one concrete leaf entity must
+  remain bound in `entities`. Unlike `metrics_exclude`, `entities_exclude` takes
+  explicit entity names (no `"*"`) and rejects abstract entities. Relationships
+  touching an excluded entity must be omitted from `relationships`, and metrics
+  anchored to or referencing an excluded entity must be listed in
+  `metrics_exclude`. An excluded concrete supertype with a bound subtype stays
+  as a label-only ancestor (its physical bindings stripped) and emits no node
+  table of its own.
 - A profile entity's `fields` may name a field the entity inherits as well as
   one it declares, and so may its `fields_exclude`. Each applies to this
   entity's table only, so an entity that extends it still has an excluded
   field. Where a profile binds a field on a concrete ancestor to a column, each
   concrete descendant restates or excludes that field too.
-- Every named profile must state each relationship's join columns itself. The
+- Every named profile must state join columns for each relationship whose
+  endpoints are both bound. The
   model file's join columns are the inline binding's, and do not stand in for a
   named profile's. In every binding, `to_columns` must contain every column of
   a primary or unique key of the target, a superset counting. On a BigQuery or
@@ -602,10 +615,11 @@ and profile. The two bindings answer different parts of the same model:
   `executor: null` withdraws it explicitly. Only an `mcp`, `rest` or `grpc`
   executor may be that default; a `sql` one is rejected in a model the profile
   names, and belongs in the profile itself.
-- Profiles are **binding-only**: a profile sets physical facets, may leave a
-  field unbound with `fields_exclude`, and may leave metrics out with
-  `metrics_exclude`. It cannot add entities, fields or metrics, change the
-  graph shape, or change what anything means.
+- Profiles are **binding-only**: a profile sets physical facets, may leave
+  concrete entities or fields unbound with `entities_exclude` and
+  `fields_exclude`, and may leave metrics out with `metrics_exclude`. It cannot
+  add entities, fields or metrics, change the graph shape, or change what
+  anything means.
 
 ## Command line
 
@@ -648,8 +662,10 @@ writes nothing.
 - **Incomplete profile** — a push checks every named profile of each model it
   deploys or publishes, whichever deployment it deploys: each profile file, and
   each profile a vanilla model carries in its `GOOGLE` block. A profile that
-  leaves an entity without a source or a relationship without join columns
-  fails the push.
+  leaves a concrete entity neither bound with a source nor listed in
+  `entities_exclude`, lists a relationship touching an excluded entity, leaves
+  a relationship between bound entities without join columns, or leaves no
+  concrete leaf entity bound fails the push.
 - **Keys and join columns** — every push checks the keys and join columns of
   the model file, each profile file and each `GOOGLE` block profile. The push
   fails when any binding of a relationship has `to_columns` that cover no key of
@@ -690,9 +706,8 @@ writes nothing.
   warning naming each field the binding leaves without an expression, and each
   field that reads one. A BigQuery or Spanner deployment that uses the model
   file's own bindings fails instead when such a field belongs to a concrete
-  leaf entity. A note names the fields the profile excludes and the
-  metrics and actions left unavailable. Entities and relationships stay available,
-  since their key and join columns are physical columns rather than fields. `kcmd profiles` lists each one with the reason that stops
+  leaf entity. A note names the entities and fields the profile excludes and the
+  relationships, metrics and actions left unavailable. `kcmd profiles` lists each one with the reason that stops
   it, so withheld coverage is stated rather than discovered later. Actions are
   listed apart, under `cannot run:` rather than `cannot answer:`: an action a
   binding drops is not a question it cannot answer, it is a write it cannot

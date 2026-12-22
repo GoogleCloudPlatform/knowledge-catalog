@@ -756,6 +756,102 @@ metrics:
          expect([v.pulled.warnings, v.pulled.overviews]).toEqual([[], vOv]);
        }));
 
+  test('entities_exclude round-trips through pullKnowledgeCatalog and file serialization in 0.2.0dev and 0.3.0 (Google and vanilla)',
+       async () => {
+         const V02_GOOGLE = `version: "0.2.0.dev0/google"
+semantic_model:
+  - name: shop_excl
+    entities:
+      - name: alpha
+        source: ${TABLE('alpha')}
+        primary_key: [id]
+        fields: [{name: id, expression: id}]
+      - name: orders
+        source: ${TABLE('orders')}
+        primary_key: [order_id]
+        fields: [{name: order_id, expression: order_id}]
+      - name: zeta
+        source: ${TABLE('zeta')}
+        primary_key: [id]
+        fields: [{name: id, expression: id}]
+`;
+         const V02_OPS = `name: ops
+entities:
+  - name: orders
+    source: ${TABLE('orders_ops')}
+    primary_key: [order_id]
+    fields: [{name: order_id, expression: order_id}]
+entities_exclude: [zeta, alpha]
+`;
+         const g02 = await roundTrip(V02_GOOGLE, {ops: V02_OPS});
+         expect(g02.pulled.models[0].profiles?.[0].entitiesExclude).toEqual(['alpha', 'zeta']);
+
+         mock.restore();
+         const V02_VANILLA = `version: "0.2.0.dev0"
+semantic_model:
+  - name: shop_excl_v
+    custom_extensions:
+      - ${GOOGLE({
+           profiles: [{
+             name: 'ops',
+             entities: [{
+               name: 'orders',
+               source: TABLE('orders_ops'),
+               primary_key: ['order_id'],
+               fields: [{name: 'order_id', expression: 'order_id'}],
+             }],
+             entities_exclude: ['fulfillments'],
+           }],
+         })}
+    datasets:
+      - name: fulfillments
+        source: ${TABLE('fulfillments')}
+        primary_key: [id]
+        fields: [{name: id, expression: ${ANSI('id')}}]
+      - name: orders
+        source: ${TABLE('orders')}
+        primary_key: [order_id]
+        fields: [{name: order_id, expression: ${ANSI('order_id')}}]
+`;
+         const v02 = await roundTrip(V02_VANILLA, {});
+         expect(v02.pulled.models[0].profiles?.[0].entitiesExclude).toEqual(['fulfillments']);
+
+         await withOssie03('1', async () => {
+           mock.restore();
+           const V03_GOOGLE = `version: "0.3.0.dev0/google"
+name: shop_excl_03
+entities:
+  - {name: fulfillments, source: ${TABLE('fulfillments')}, primary_key: [id], fields: [{name: id, expression: {sql: id}}]}
+  - {name: orders, source: ${TABLE('orders')}, primary_key: [order_id], fields: [{name: order_id, expression: {sql: order_id}}]}
+`;
+           const V03_OPS = `name: ops
+entities:
+  - {name: orders, source: ${TABLE('orders_ops')}, fields: [{name: order_id, expression: {sql: order_id}}]}
+entities_exclude: [fulfillments]
+`;
+           const g03 = await roundTrip(V03_GOOGLE, {ops: V03_OPS});
+           expect(g03.pulled.models[0].profiles?.[0].entitiesExclude).toEqual(['fulfillments']);
+
+           mock.restore();
+           const V03_VANILLA_EXCL = `version: "0.3.0.dev0"
+name: shop_excl_03v
+datasets:
+  - {name: fulfillments, source: ${TABLE('fulfillments')}, primary_key: [id], fields: [{name: id, expression: {sql: id}}]}
+  - {name: orders, source: ${TABLE('orders')}, primary_key: [order_id], fields: [{name: order_id, expression: {sql: order_id}}]}
+nonportable_extensions:
+  - vendor_name: GOOGLE
+    data:
+      profiles:
+        - name: ops
+          entities:
+            - {name: orders, source: ${TABLE('orders_ops')}, fields: [{name: order_id, expression: {sql: order_id}}]}
+          entities_exclude: [fulfillments]
+`;
+           const v03 = await roundTrip(V03_VANILLA_EXCL, {});
+           expect(v03.pulled.models[0].profiles?.[0].entitiesExclude).toEqual(['fulfillments']);
+         });
+       });
+
   test('a third-party table\'s entry name pulls back exactly as written, and ' +
            'pushed again gives what its push gave',
        async () => {

@@ -6610,7 +6610,7 @@ metrics_exclude: [net_rev, fulfillments.avg_cost]
         "profile 'bq': metric 'flagged_secret' reaches 'orders.secret', which this profile excludes; add 'flagged_secret' to 'metrics_exclude'");
   });
 
-  test('applies non-empty entities_exclude while keeping Knowledge Catalog push fail-closed', () => {
+  test('applies non-empty entities_exclude and emits excludedInProfiles for Knowledge Catalog push and pull', () => {
     const model = salesModel();
     const partial: ProfileSpec = {
       name: 'ops',
@@ -6653,12 +6653,11 @@ metrics_exclude: [net_rev, fulfillments.avg_cost]
         'ops');
     expect('error' in emptyFileRes).toBe(false);
 
-    // Knowledge Catalog push validation (without fieldsPruned), emitter, and
-    // pull catalogForm still fail closed on non-empty entities_exclude;
-    // deployment-side validation (fieldsPruned: true) allows the pruned model.
-    expect(validatePushRequirements([{document: 'sales.yaml', model: {...model, profiles: [partial]}}]))
-        .toContain(
-            "model 'sales' (sales.yaml): profile 'ops' uses 'entities_exclude', which is not yet supported for Knowledge Catalog push");
+    // Knowledge Catalog push validation, emitter, and pull catalogForm all
+    // accept non-empty entities_exclude and round-trip excludedInProfiles.
+    expect(validatePushRequirements([{document: 'sales.yaml', model: {...model, profiles: [partial]}}])
+               .filter(e => e.includes('entities_exclude')))
+        .toEqual([]);
     const prunedPartial = pruneUnavailable(applied, 'ops').model;
     expect(validatePushRequirements(
                [{document: 'sales.yaml', model: {...prunedPartial, profiles: [partial]}}],
@@ -6670,12 +6669,21 @@ metrics_exclude: [net_rev, fulfillments.avg_cost]
         .toEqual([]);
 
     const kcOpts = {project: 'dest-proj', location: 'us', entryGroup: 'eg'};
-    expect(() => generateCatalogResources({...model, profiles: [partial]}, kcOpts))
-        .toThrow(SemanticModelError);
-    expect(() => generateCatalogResources({...model, profiles: [partial]}, kcOpts))
-        .toThrow("profile 'ops': 'entities_exclude' is not yet supported for Knowledge Catalog push");
-    expect(generateCatalogResources({...model, profiles: [emptyExclude]}, kcOpts).entries.length)
-        .toBeGreaterThan(0);
+    const generated = generateCatalogResources({...model, profiles: [partial]}, kcOpts);
+    const aspectKey = 'dataplex-types.global.semantic-entity';
+    const fulfillmentsEntry =
+        generated.entries.find(e => e.name.endsWith('/entities/fulfillments'))!;
+    const ordersEntry =
+        generated.entries.find(e => e.name.endsWith('/entities/orders'))!;
+    expect(fulfillmentsEntry.aspects![aspectKey].data!.excludedInProfiles).toEqual(['ops']);
+    expect(fulfillmentsEntry.aspects![aspectKey].data!.profiles).toBeUndefined();
+    expect(ordersEntry.aspects![aspectKey].data!.excludedInProfiles).toBeUndefined();
+    const emptyGenerated = generateCatalogResources({...model, profiles: [emptyExclude]}, kcOpts);
+    expect(emptyGenerated.entries
+               .find(e => e.name.endsWith('/entities/fulfillments'))!
+               .aspects![aspectKey]
+               .data!.excludedInProfiles)
+        .toBeUndefined();
 
     const modelText = `version: "0.2.0.dev0/google"
 semantic_model:
@@ -6698,9 +6706,16 @@ semantic_model:
           text: `name: ops\nentities:\n  - name: orders\n    source: "${BQ_TABLE('ops_orders')}"\n    primary_key: [order_id]\nentities_exclude: [fulfillments]\n`,
         }],
         kcOpts);
-    expect(pullRes).toEqual({
-      error: "profile 'ops': 'entities_exclude' is not yet supported for Knowledge Catalog push",
-    });
+    expect('model' in pullRes && pullRes.model.profiles).toEqual([{
+      name: 'ops',
+      entities: [{
+        name: 'orders',
+        source: BQ_TABLE('ops_orders'),
+        primaryKey: ['order_id'],
+      }],
+      entitiesExclude: ['fulfillments'],
+      relationships: [],
+    }]);
     const pullEmptyRes = catalogForm(
         {name: 'sales.yaml', text: modelText},
         () => [{
@@ -6709,7 +6724,83 @@ semantic_model:
           text: `name: ops\nentities:\n  - name: orders\n    source: "${BQ_TABLE('ops_orders')}"\n    primary_key: [order_id]\nentities_exclude: []\n`,
         }],
         kcOpts);
-    expect('model' in pullEmptyRes).toBe(true);
+    expect('model' in pullEmptyRes && pullEmptyRes.model.profiles?.[0].entitiesExclude)
+        .toBeUndefined();
+  });
+
+  test('validatePushRequirements skips excluded-endpoint joins and excluded metrics on unpruned applied BigQuery models while still validating surviving ones', () => {
+    withOssie03('1', () => {
+      const base = loadModels(`version: "0.3.0.dev0/google"
+name: commerce
+deployments:
+  - {name: bq, target: "bigquery.googleapis.com/projects/p/datasets/bq/propertyGraphs/commerce"}
+entities:
+  - name: orders
+    source: ${BQ_TABLE('orders')}
+    primary_key: [order_id]
+    fields:
+      - {name: order_id, expression: {sql: order_id}}
+      - {name: cust_id, expression: {sql: cust_id}}
+      - {name: amount, expression: {sql: amount}}
+  - name: customers
+    source: ${BQ_TABLE('customers')}
+    primary_key: [cust_id]
+    fields:
+      - {name: cust_id, expression: {sql: cust_id}}
+  - name: fulfillments
+    source: ${BQ_TABLE('fulfillments')}
+    primary_key: [fulfillment_id]
+    fields:
+      - {name: fulfillment_id, expression: {sql: fulfillment_id}}
+      - {name: order_id, expression: {sql: order_id}}
+      - {name: cost, expression: {sql: cost}}
+    metrics:
+      - name: spanner_only_cost
+        expression: {nonportable_dialects: [{dialect: SPANNER, expression: "SUM(cost)"}]}
+relationships:
+  - {name: order_customer, from: orders, to: customers, from_columns: [cust_id], to_columns: [cust_id]}
+  - {name: order_fulfillments, from: fulfillments, to: orders, from_columns: [order_id], to_columns: [order_id]}
+metrics:
+  - name: cross_excluded
+    expression: {nonportable_dialects: [{dialect: BIGQUERY, expression: "SUM(orders.amount) - SUM(fulfillments.cost)"}]}
+`).models[0];
+      const partial: ProfileSpec = {
+        name: 'lite',
+        entities: [
+          {
+            name: 'orders',
+            source: BQ_TABLE('orders_lite'),
+            fields: [
+              {name: 'order_id', sql: 'order_id'},
+              {name: 'cust_id', sql: 'cust_id'},
+              {name: 'amount', sql: 'amount'},
+            ],
+          },
+          {
+            name: 'customers',
+            source: BQ_TABLE('customers_lite'),
+            fields: [{name: 'cust_id', sql: 'cust_id'}],
+          },
+        ],
+        entitiesExclude: ['fulfillments'],
+        relationships: [{name: 'order_customer', fromColumns: ['cust_id'], toColumns: ['cust_id']}],
+      };
+      const applied = applyProfile(base, partial);
+      expect(validatePushRequirements([{document: 'commerce.yaml', model: applied}])).toEqual([]);
+
+      // Surviving relationship without join fields and surviving unplaceable
+      // metric still fail validation.
+      const broken = structuredClone(applied);
+      broken.relationships[0].source.columns = [];
+      broken.relationships[0].destination.columns = [];
+      broken.metrics.push({
+        name: 'unanchored_const',
+        dialects: [{dialect: 'BIGQUERY', expression: 'COUNT(*)'}],
+      });
+      const errs = validatePushRequirements([{document: 'commerce.yaml', model: broken}]);
+      expect(errs.some(e => e.includes("relationship 'order_customer'") && e.includes('no join fields'))).toBe(true);
+      expect(errs.some(e => e.includes("metric 'unanchored_const'") && e.includes('does not resolve to a single entity'))).toBe(true);
+    });
   });
 });
 
