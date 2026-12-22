@@ -1061,6 +1061,14 @@ export async function push(options: PushOptions): Promise<number> {
     // directly to the OKF bundle leg.
     if (!splitWorkspace || layoutDocs.length > 0 ||
         deploymentFlags(options.deployment).named) {
+      const syncState = semanticSyncState(snapshot);
+      let downgrade: string|undefined;
+      try {
+        downgrade = syncState.downgradeRefusal('push', !!options.validateOnly);
+      } catch (err: any) {
+        return printErrors(String(err?.message || err));
+      }
+      if (downgrade) return printErrors(downgrade);
       // The bundle half's checks run before the model half writes, so a
       // bundle conflict stops the push before either half changes the
       // catalog.
@@ -1076,7 +1084,7 @@ export async function push(options: PushOptions): Promise<number> {
       return await pushInTwoPhases(
           options,
           {ctx, layout, source, docs: layoutDocs, profileDocs, contextSet},
-          finish, semanticSyncState(snapshot));
+          finish, syncState);
     }
     // The two-phase checks hold the length check; with no model to check,
     // it runs here.
@@ -2432,6 +2440,9 @@ async function pullSemanticModel(
   // (see createLayout), and a context-set passes split.semantic explicitly.
   const layout = modelLayout ?? (snapshot.layout as SemanticModelLayout);
   const source = snapshot.manifest.source as SemanticModelSource;
+  const syncState = semanticSyncState(snapshot);
+  const downgrade = syncState.downgradeRefusal('pull', !!options.dryRun);
+  if (downgrade) return {code: printErrors(downgrade), keptConflicts: false};
 
   console.log(
       options.dryRun ?
@@ -2457,7 +2468,7 @@ async function pullSemanticModel(
     // record now says so, so push re-creates the model from the local files
     // instead of refusing, and deleting them accepts the removal.
     if (!result.firstGeneration?.length && !options.dryRun &&
-        semanticSyncState(snapshot).recordNoModel()) {
+        syncState.recordNoModel()) {
       console.log(
           'The semantic model was removed from Knowledge Catalog since the ' +
           'last sync; your local files are kept. Push re-creates the model, ' +
@@ -2682,13 +2693,12 @@ async function pullSemanticModel(
   }
 
   for (const w of warnings) console.warn(`Warning: [${pulled.name}] ${w}`);
-  const updated =
+  const {files: updated, onWriteWarnings} =
       updatedFiles(layout, source, pulled.name, pulledFiles, options.dryRun);
   updated.push(...sidecars);
   // Each file the catalog and the local workspace both changed since the last
   // sync is kept, and so is each file only the workspace changed. Pull writes
   // the rest.
-  const syncState = semanticSyncState(snapshot);
   const catalogModel = {model: pulled, overviews: result.overviews};
   const planned = updated.flatMap(({fileName, content}) => {
     const target = pulledFileTarget(layout, pulled.name, fileName, true);
@@ -2729,6 +2739,10 @@ async function pullSemanticModel(
     }
     return false;
   });
+  for (const {fileName} of toWrite) {
+    const warning = onWriteWarnings.get(fileName);
+    if (warning) console.warn(warning);
+  }
   // What the plan decides for a file the catalog deleted replaces pull's
   // warning that the file is not in the catalog.
   const removedInCatalog: string[] = [];
@@ -2967,20 +2981,26 @@ function pulledModelFiles(layout: SemanticModelLayout, pulled: SemanticModel) {
 // what the catalog holds. One that is not valid UTF-8, which push refuses, is
 // written that way too, with a warning. The warning about a model file that
 // does not load gives the loader's advice to run `kcmd import` on it only
-// under `dryRun`, since a pull that writes replaces the file.
+// under `dryRun`, since a pull that writes replaces the file. When a local
+// model file loads cleanly but carries 0.3.0 features Knowledge Catalog cannot
+// store yet, the fallback merge warning is returned in `onWriteWarnings` so the
+// caller prints it only if `planPull` actually writes the file.
 function updatedFiles(
     layout: SemanticModelLayout, source: SemanticModelSource, model: string,
-    files: SerializedFile[], dryRun = false): SerializedFile[] {
+    files: SerializedFile[], dryRun = false):
+    {files: SerializedFile[]; onWriteWarnings: Map<string, string>} {
+  const onWriteWarnings = new Map<string, string>();
   const doc = layout.modelDocuments().find(
       d => layout.modelFile(d.name) === layout.modelPath(model));
-  if (!doc) return files;
+  if (!doc) return {files, onWriteWarnings};
   const modelFile = `${model}.yaml`;
   // Pull's text for each file, for the model file `text` and the profile
   // files `profiles` gives, or why they do not load, or the other model they
   // name.
-  const texts = (text: string, profiles: ProfileDocs):
-      Map<string, string>|{error: string}|{named: string} => {
-    const form = catalogForm({...doc, text}, profiles, source);
+  const texts = (text: string, profiles: ProfileDocs, allowUnstorable = false):
+      Map<string, string>|{error: string; unstorable?: true}|{named: string} => {
+    const form =
+        catalogForm({...doc, text}, profiles, source, {allowUnstorable});
     if ('error' in form) return form;
     if (form.model.name !== model) return {named: form.model.name};
     return new Map(pulledModelFiles(layout, form.model)
@@ -2990,10 +3010,14 @@ function updatedFiles(
   // pull replaces.
   const loadError = (error: string) =>
       dryRun ? error : withoutImportAdvice(error);
-  const why = (read: {error: string}|{named: string}) => 'error' in read ?
-      `does not load, so pull writes it from the catalog: ${
-          loadError(read.error)}` :
-      `names model '${read.named}', so pull writes it from the catalog.`;
+  const why = (read: {error: string; unstorable?: true}|{named: string}) =>
+      'error' in read ?
+          read.unstorable ?
+              `cannot be merged with the catalog, so pull writes it from the ` +
+                  `catalog: ${read.error}` :
+              `does not load, so pull writes it from the catalog: ${
+                  loadError(read.error)}` :
+          `names model '${read.named}', so pull writes it from the catalog.`;
   // `file` with its content in the local file at `localPath`, which holds
   // `text`, when `base`, pull's text for that file, differs from the
   // catalog's only where the local file changes. `read` gives pull's text for
@@ -3037,11 +3061,16 @@ function updatedFiles(
         text => texts(text, () => []));
   });
   if (!(own instanceof Map)) {
-    console.warn(
-        `Warning: local model file ${layout.modelPath(doc.name)} ${why(own)}`);
+    const warning =
+        `Warning: local model file ${layout.modelPath(doc.name)} ${why(own)}`;
+    if ('error' in own && own.unstorable) {
+      onWriteWarnings.set(modelFile, warning);
+    } else {
+      console.warn(warning);
+    }
   }
   const siblings = layout.localProfileFiles(doc.name);
-  return updated.map(file => {
+  const mergedFiles = updated.map(file => {
     const sibling = siblings.find(
         p => fileNameOf(layout, doc.name, p.path) === file.fileName);
     if (!sibling?.profileName) return file;
@@ -3061,12 +3090,16 @@ function updatedFiles(
     } catch (err: any) {
       return whole(why({error: err.message}));
     }
-    const beside = (text: string, profile = local) =>
-        texts(text, () => [profile]);
+    const beside = (text: string, profile = local, allowUnstorable = false) =>
+        texts(text, () => [profile], allowUnstorable);
     let base = beside(catalogModel.content);
     const fromCatalog = base instanceof Map;
     if (!(base instanceof Map)) {
-      const besideLocal = beside(doc.text);
+      // A profile file cannot hold unstorable 0.3.0 model metadata, so reading
+      // the profile's catalog form beside the local model file skips
+      // model-level unstorable checks while the final update still validates
+      // against `catalogModel.content`.
+      const besideLocal = beside(doc.text, local, true);
       // A vanilla local model file gives no profile file.
       if (!(besideLocal instanceof Map) || !besideLocal.has(file.fileName)) {
         return whole(why(base));
@@ -3077,6 +3110,7 @@ function updatedFiles(
         file, local.path, local.text, base.get(file.fileName)!,
         text => beside(catalogModel.content, {...local, text}), fromCatalog);
   });
+  return {files: mergedFiles, onWriteWarnings};
 }
 
 

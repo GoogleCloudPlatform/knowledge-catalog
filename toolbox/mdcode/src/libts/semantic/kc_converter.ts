@@ -36,7 +36,7 @@ import type {Aspect, Entry} from '../gcp/dataplex';
 import type {OverviewSidecar} from '../layouts/semantic-model';
 
 import {blockDataProblem, keyText} from './block_data';
-import {Action, AiContext, Constraint, CustomExtension, DATA_TYPES, DataType, Entity, Field, FIELD_BINDING_KEYS, FIELD_DEFAULT_AGGREGATIONS, FIELD_DEFAULT_TIME_GRANULARITIES, FieldExtendedMetadata, isOssie03Version, Metric, METRIC_DESIRED_DIRECTIONS, MetricExtendedMetadata, ossie03KcMetadataEnabled, ProfileSpec, Relationship, RelationshipCardinality, SemanticModel} from './ir';
+import {Action, AiContext, Constraint, CustomExtension, DATA_TYPES, DataType, Entity, Field, FIELD_BINDING_KEYS, FIELD_DEFAULT_AGGREGATIONS, FIELD_DEFAULT_TIME_GRANULARITIES, FieldExtendedMetadata, isOssie03Version, kcMetadataEnabled, Metric, METRIC_DESIRED_DIRECTIONS, MetricExtendedMetadata, ProfileSpec, Relationship, RelationshipCardinality, SemanticModel} from './ir';
 import {isActionEntry, readAction} from './kc_actions';
 import {isConstraintEntry, readConstraint} from './kc_constraints';
 import {entryIdOf} from './kc_ids';
@@ -476,6 +476,43 @@ const KC_TO_CARDINALITY = new Map<string, RelationshipCardinality>([
   ['ONE_TO_ONE', 'OneToOne'],
 ]);
 
+function storedCardinalityError(
+    name: string, version: string|undefined,
+    data: Record<string, any>): string|undefined {
+  if (!isOssie03Version(version) || kcMetadataEnabled()) {
+    return undefined;
+  }
+  if (typeof data.cardinality === 'string' &&
+      KC_TO_CARDINALITY.has(data.cardinality)) {
+    return `relationship '${name}': stored 'cardinality' (${
+        data.cardinality}) is not supported by this kcmd yet`;
+  }
+  return undefined;
+}
+
+/**
+ * Returns true when pushing over `anchor` must check stored
+ * `semantic-relationship` entries for unsupported `cardinality`.
+ */
+export function needsStoredCardinalityCheck(anchor: Entry): boolean {
+  if (kcMetadataEnabled()) return false;
+  const version = storedSpecVersion(anchor);
+  return typeof version === 'string' && isOssie03Version(version);
+}
+
+/**
+ * Returns an error when a stored 0.3.0 `semantic-relationship` entry holds
+ * a recognized `cardinality` while metadata storage (`kcMetadataEnabled()`)
+ * is off, or undefined otherwise.
+ */
+export function unsupportedStoredCardinalityError(
+    anchor: Entry, entry: Entry): string|undefined {
+  const version = storedSpecVersion(anchor);
+  if (typeof version !== 'string') return undefined;
+  return storedCardinalityError(
+      idOf(entry.name), version, aspectData(entry, 'semantic-relationship'));
+}
+
 // Rebuilds a relationship, and adds each named profile's join columns to
 // `profiles`. A name holds no '/', so the last segment of the entry id, after
 // `<model>/relationships/`, is the name as written.
@@ -491,15 +528,13 @@ function readRelationshipV2(
       toColumns: stringList(p.targetFields),
     });
   }
+  const unsupportedCardinality =
+      storedCardinalityError(name, read.version, data);
+  if (unsupportedCardinality) throw new Error(unsupportedCardinality);
   const cardinality = isOssie03Version(read.version) &&
           typeof data.cardinality === 'string' ?
       KC_TO_CARDINALITY.get(data.cardinality) :
       undefined;
-  if (cardinality !== undefined && !ossie03KcMetadataEnabled()) {
-    throw new Error(
-        `relationship '${name}': stored 'cardinality' (${
-            data.cardinality}) is not supported by this kcmd yet`);
-  }
   return compact({
     name,
     source:
@@ -559,15 +594,16 @@ function objectPropertiesV2(
 // semantic-extended-metadata aspect at `path` (`Schema.<field>` for a field,
 // empty for a metric). Reads extendedMetadata keys in name order so the order
 // does not depend on how Knowledge Catalog returns the map. Returns {} when
-// the model is not 0.3.0 or KCMD_OSSIE_0_3_KC_METADATA is off (kc_read.ts
-// also omits semantic-extended-metadata from lookup aspect lists while off).
+// the model is not 0.3.0 or metadata storage (`kcMetadataEnabled()`) is off
+// (kc_read.ts also omits semantic-extended-metadata from lookup aspect lists
+// while off).
 function extendedMetadataProperties<K extends 'field'|'metric'>(
     entry: Entry, path: string, kind: K, read: BlockRead): {
   displayName?: string;
   extendedMetadata?: K extends 'field' ? FieldExtendedMetadata :
                                          MetricExtendedMetadata;
 } {
-  if (!isOssie03Version(read.version) || !ossie03KcMetadataEnabled()) return {};
+  if (!isOssie03Version(read.version) || !kcMetadataEnabled()) return {};
   const data = aspectDataOf(entry.aspects, 'semantic-extended-metadata', path);
   const displayName =
       typeof data.displayName === 'string' && data.displayName ?

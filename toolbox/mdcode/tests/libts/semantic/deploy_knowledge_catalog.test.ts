@@ -5039,6 +5039,203 @@ metrics:
                 .aspects['dataplex-types.global.semantic-relationship'].data)
             .not.toHaveProperty('cardinality');
       });
+
+      // With KCMD_OSSIE_0_3_KC_METADATA off, a fresh push (no sync record)
+      // refuses before writing when a stored 0.3.0 semantic-relationship holds
+      // a recognized cardinality, ignores CARDINALITY_UNSPECIFIED, and ignores
+      // stored cardinality on a stored 0.2.0.dev0 model.
+      await withOssie03KcMetadata('0', async () => {
+        const plain03 = doc(`entities:
+  - name: orders
+    source: ${TBL('orders')}
+    primary_key: [id]
+    fields: [{name: id, expression: {sql: o_id}}]
+  - {name: customer, source: ${TBL('customer')}, primary_key: [id], fields: [{name: id, expression: {sql: c_id}}]}
+relationships:
+  - {name: r_otm, from: orders, to: customer, from_columns: [id], to_columns: [id]}
+`);
+        const storedWithCard = withOssie03KcMetadata('1', () => generateCatalogResources(
+            doc(`entities:
+  - name: orders
+    source: ${TBL('orders')}
+    primary_key: [id]
+    fields: [{name: id, expression: {sql: o_id}}]
+  - {name: customer, source: ${TBL('customer')}, primary_key: [id], fields: [{name: id, expression: {sql: c_id}}]}
+relationships:
+  - {name: r_otm, from: orders, to: customer, from_columns: [id], to_columns: [id], cardinality: OneToMany}
+`)[0].model,
+            OPTS));
+        const existingCard = storedWithCard.entries.map(e => ({
+          id: entryIdOf(e.name), type: e.entryType,
+          ...(e.parentEntry ? {parentEntry: e.parentEntry} : {}),
+        }));
+        const byId = new Map(storedWithCard.entries.map(e => [entryIdOf(e.name), e]));
+
+        mock.restore();
+        const refusedStub = stubClient({
+          existing: existingCard,
+          create: () => err(409, 'exists'),
+          lookup: name => {
+            const e = byId.get(entryIdOf(name));
+            return e ? ok(e) : err(404, 'missing');
+          },
+          links: name => ok(storedWithCard.entryLinks.filter(l => l.entryReferences.some(r => r.name === name))),
+        });
+        for (const validateOnly of [false, true]) {
+          const refused = await deployKnowledgeCatalog(
+              plain03, CTX, {...OPTS, validateOnly});
+          expect(refused.success).toBe(false);
+          expect(refused.details).toBe(
+              "relationship 'r_otm': stored 'cardinality' (ONE_TO_MANY) is not supported by this kcmd yet");
+        }
+        expect([
+          refusedStub.create.mock.calls.length,
+          refusedStub.update.mock.calls.length,
+          refusedStub.del.mock.calls.length,
+          refusedStub.getEntryType.mock.calls.length,
+          refusedStub.getAspectType.mock.calls.length,
+        ]).toEqual([0, 0, 0, 0, 0]);
+        // Relationship preflight requests only semantic-relationship, not overview/guidelines/extensions.
+        const relLookups = refusedStub.lookup.mock.calls.filter(
+            c => entryIdOf(c[2]) === 'retail/relationships/r_otm');
+        expect(relLookups.length).toBeGreaterThan(0);
+        for (const call of relLookups) {
+          expect(call[3]?.aspects).toEqual([
+            'projects/dataplex-types/locations/global/aspectTypes/semantic-relationship',
+          ]);
+        }
+
+        // Dropping or renaming a stored relationship holding cardinality still refuses.
+        const droppedRel03 = doc(`entities:
+  - name: orders
+    source: ${TBL('orders')}
+    primary_key: [id]
+    fields: [{name: id, expression: {sql: o_id}}]
+  - {name: customer, source: ${TBL('customer')}, primary_key: [id], fields: [{name: id, expression: {sql: c_id}}]}
+`);
+        for (const validateOnly of [false, true]) {
+          const dropped = await deployKnowledgeCatalog(
+              droppedRel03, CTX, {...OPTS, validateOnly});
+          expect(dropped.success).toBe(false);
+          expect(dropped.details).toBe(
+              "relationship 'r_otm': stored 'cardinality' (ONE_TO_MANY) is not supported by this kcmd yet");
+        }
+        expect([
+          refusedStub.create.mock.calls.length,
+          refusedStub.update.mock.calls.length,
+          refusedStub.del.mock.calls.length,
+        ]).toEqual([0, 0, 0]);
+
+        // Lookup HTTP 500 and thrown errors on a stored 0.3.0 relationship fail closed.
+        for (const [label, relLookup, expectedErr] of [
+          ['HTTP 500', () => err(500, 'backend failed'), 'backend failed'],
+          ['thrown error', () => { throw new Error('network reset'); }, 'network reset'],
+        ] as const) {
+          mock.restore();
+          const failStub = stubClient({
+            existing: existingCard,
+            create: () => err(409, 'exists'),
+            lookup: name => {
+              const id = entryIdOf(name);
+              if (id === 'retail/relationships/r_otm') return relLookup();
+              const e = byId.get(id);
+              return e ? ok(e) : err(404, 'missing');
+            },
+          });
+          for (const validateOnly of [false, true]) {
+            const failed = await deployKnowledgeCatalog(
+                plain03, CTX, {...OPTS, validateOnly});
+            expect(failed.success, `${label} validateOnly=${validateOnly}`).toBe(false);
+            expect(failed.details).toBe(
+                "push could not read the stored relationship entry 'retail/relationships/r_otm' " +
+                "of 'retail' in entry group 'eg', so it cannot check stored cardinality " +
+                `and wrote nothing for it: ${expectedErr}`);
+          }
+          expect([
+            failStub.create.mock.calls.length,
+            failStub.update.mock.calls.length,
+            failStub.del.mock.calls.length,
+          ]).toEqual([0, 0, 0]);
+        }
+
+        // With KCMD_OSSIE_0_3_KC_METADATA=1, dry-run preflight skips relationship lookups.
+        await withOssie03KcMetadata('1', async () => {
+          mock.restore();
+          const flagOnStub = stubClient({
+            existing: existingCard,
+            lookup: name => {
+              const e = byId.get(entryIdOf(name));
+              return e ? ok(e) : err(404, 'missing');
+            },
+            links: name => ok(storedWithCard.entryLinks.filter(l => l.entryReferences.some(r => r.name === name))),
+          });
+          const dryOn = await deployKnowledgeCatalog(
+              plain03, CTX, {...OPTS, validateOnly: true});
+          expect(dryOn.success).toBe(true);
+          expect(flagOnStub.lookup.mock.calls.map(c => entryIdOf(c[2]))).toEqual(['retail']);
+        });
+
+        // Unrecognized CARDINALITY_UNSPECIFIED does not refuse push.
+        const unspecRel = structuredClone(byId.get('retail/relationships/r_otm')!);
+        unspecRel.aspects!['dataplex-types.global.semantic-relationship'].data!.cardinality =
+            'CARDINALITY_UNSPECIFIED';
+        const byIdUnspec = new Map(byId);
+        byIdUnspec.set('retail/relationships/r_otm', unspecRel);
+        mock.restore();
+        stubClient({
+          existing: existingCard,
+          create: () => err(409, 'exists'),
+          lookup: name => {
+            const e = byIdUnspec.get(entryIdOf(name));
+            return e ? ok(e) : err(404, 'missing');
+          },
+          links: name => ok(storedWithCard.entryLinks.filter(l => l.entryReferences.some(r => r.name === name))),
+        });
+        expect((await deployKnowledgeCatalog(plain03, CTX, {...OPTS, validateOnly: true})).success).toBe(true);
+        expect((await deployKnowledgeCatalog(plain03, CTX, OPTS)).success).toBe(true);
+
+        // Stored 0.2.0.dev0 model anchor ignores stored cardinality on push with no relationship preflight read.
+        await withOssie03('0', async () => {
+          const plain02 = models([{
+            name: 'retail.yaml',
+            text: `version: "0.2.0.dev0/google"
+semantic_model:
+  - name: retail
+    entities:
+      - name: orders
+        source: ${TBL('orders')}
+        primary_key: [id]
+        fields: [{name: id, expression: {dialects: [{dialect: BIGQUERY, expression: o_id}]}}]
+      - name: customer
+        source: ${TBL('customer')}
+        primary_key: [id]
+        fields: [{name: id, expression: {dialects: [{dialect: BIGQUERY, expression: c_id}]}}]
+    relationships:
+      - {name: r_otm, from: orders, to: customer, from_columns: [id], to_columns: [id]}
+`,
+          }]);
+          const stored02 = generateCatalogResources(plain02[0].model, OPTS);
+          const rel02 = stored02.entries.find(e => entryIdOf(e.name) === 'retail/relationships/r_otm')!;
+          rel02.aspects!['dataplex-types.global.semantic-relationship'].data!.cardinality = 'ONE_TO_MANY';
+          const byId02 = new Map(stored02.entries.map(e => [entryIdOf(e.name), e]));
+          mock.restore();
+          const stub02 = stubClient({
+            existing: stored02.entries.map(e => ({
+              id: entryIdOf(e.name), type: e.entryType,
+              ...(e.parentEntry ? {parentEntry: e.parentEntry} : {}),
+            })),
+            create: () => err(409, 'exists'),
+            lookup: name => {
+              const e = byId02.get(entryIdOf(name));
+              return e ? ok(e) : err(404, 'missing');
+            },
+            links: name => ok(stored02.entryLinks.filter(l => l.entryReferences.some(r => r.name === name))),
+          });
+          expect((await deployKnowledgeCatalog(plain02, CTX, {...OPTS, validateOnly: true})).success).toBe(true);
+          expect(stub02.lookup.mock.calls.map(c => entryIdOf(c[2]))).toEqual(['retail']);
+          expect((await deployKnowledgeCatalog(plain02, CTX, OPTS)).success).toBe(true);
+        });
+      });
     });
   });
 

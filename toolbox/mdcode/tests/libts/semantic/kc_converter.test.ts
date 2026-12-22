@@ -10,8 +10,8 @@
 
 import {describe, expect, test} from 'bun:test';
 
-import {modelsFromCatalogResources} from '../../../src/libts/semantic/kc_converter';
-import {generateCatalogResources} from '../../../src/libts/semantic/knowledge_catalog';
+import {modelsFromCatalogResources, needsStoredCardinalityCheck} from '../../../src/libts/semantic/kc_converter';
+import {generateCatalogResources, unstorable03Error} from '../../../src/libts/semantic/knowledge_catalog';
 import {loadModels} from '../../../src/libts/semantic/loader';
 import {loadProfileFile} from '../../../src/libts/semantic/resolve_profiles';
 import {withOssie03, withOssie03KcMetadata} from '../ossie03';
@@ -243,15 +243,73 @@ relationships:
         });
       }
 
+      // With KCMD_OSSIE_0_3=0 and KCMD_OSSIE_0_3_KC_METADATA=1, kcMetadataEnabled()
+      // is false, so library emit, refusal, preflight, and read stay off too.
+      withOssie03('0', () => withOssie03KcMetadata('1', () => {
+        const emitted01 = generateCatalogResources(model, OPTS).entries;
+        const rel01 = emitted01.find(e => e.name.endsWith('/relationships/self_rel'))!;
+        expect(rel01.aspects!['dataplex-types.global.semantic-relationship'].data!.cardinality)
+            .toBeUndefined();
+        const ent01 = emitted01.find(e => e.name.endsWith('/entities/orders'))!;
+        expect(Object.keys(ent01.aspects!).some(k => k.includes('semantic-extended-metadata')))
+            .toBe(false);
+        expect(unstorable03Error(model)).toContain('cardinality');
+        const anchor03 = entries.find(e => e.name.endsWith('/entries/retail'))!;
+        expect(needsStoredCardinalityCheck(anchor03)).toBe(true);
+        const withCard = structuredClone(cleanEntries);
+        withCard.find(e => e.name.endsWith('/relationships/self_rel'))!
+            .aspects!['dataplex-types.global.semantic-relationship'].data!.cardinality = 'ONE_TO_ONE';
+        expect(() => modelsFromCatalogResources(withCard)).toThrow(
+            "relationship 'self_rel': stored 'cardinality' (ONE_TO_ONE) is not supported by this kcmd yet");
+        const [rebuilt01] = modelsFromCatalogResources(entriesWithoutCard).models;
+        expect(rebuilt01.entities[0].fields.find(f => f.name === 'amount')!.displayName)
+            .toBeUndefined();
+        expect(rebuilt01.metrics.find(m => m.name === 'total_rev')!.displayName)
+            .toBeUndefined();
+      }));
+
       // 0.2.0dev anchor ignores stored cardinality and semantic-extended-metadata regardless of flag.
-      const v02Entries = structuredClone(entries);
-      v02Entries.find(e => e.name.endsWith('/entries/retail'))!
-          .aspects!['dataplex-types.global.semantic-model'].data!.specVersion = '0.2.0.dev0/google';
+      const v02Entries = withOssie03('0', () => {
+        const v02Model = loadModels(`version: "0.2.0.dev0/google"
+semantic_model:
+  - name: retail_v02
+    entities:
+      - name: orders
+        source: ${TBL('orders')}
+        primary_key: [id]
+        fields:
+          - {name: id, expression: o_id}
+          - {name: amount, expression: o_amt}
+    metrics:
+      - {name: total_rev, expression: "SUM(orders.amount)"}
+    relationships:
+      - {name: self_rel, from: orders, to: orders, from_columns: [id], to_columns: [id]}
+`).models[0];
+        return generateCatalogResources(v02Model, OPTS).entries;
+      });
       v02Entries.find(e => e.name.endsWith('/relationships/self_rel'))!
           .aspects!['dataplex-types.global.semantic-relationship'].data!.cardinality = 'ONE_TO_MANY';
+      v02Entries.find(e => e.name.endsWith('/entities/orders'))!
+          .aspects!['dataplex-types.global.semantic-extended-metadata@Schema.amount'] = {
+            aspectType: 'projects/dataplex-types/locations/global/aspectTypes/semantic-extended-metadata',
+            data: {
+              displayName: 'Amount',
+              extendedMetadata: {default_aggregation: 'sum', hidden: false},
+            },
+          };
+      v02Entries.find(e => e.name.endsWith('/metrics/total_rev'))!
+          .aspects!['dataplex-types.global.semantic-extended-metadata'] = {
+            aspectType: 'projects/dataplex-types/locations/global/aspectTypes/semantic-extended-metadata',
+            data: {
+              displayName: 'Total Rev',
+              extendedMetadata: {desired_direction: 'higher_is_better'},
+            },
+          };
       for (const flag of [undefined, '0', '1'] as const) {
         withOssie03KcMetadata(flag, () => {
-          const [rebuilt02] = modelsFromCatalogResources(v02Entries).models;
+          const res02 = modelsFromCatalogResources(v02Entries);
+          expect(res02.warnings).toEqual([]);
+          const [rebuilt02] = res02.models;
           expect(rebuilt02.relationships[0].cardinality).toBeUndefined();
           const amt02 = rebuilt02.entities[0].fields.find(f => f.name === 'amount')!;
           expect(amt02.displayName).toBeUndefined();
@@ -259,9 +317,6 @@ relationships:
           const totalRev02 = rebuilt02.metrics.find(m => m.name === 'total_rev')!;
           expect(totalRev02.displayName).toBeUndefined();
           expect(totalRev02.extendedMetadata).toBeUndefined();
-          const rev02 = rebuilt02.metrics.find(m => m.name === 'rev')!;
-          expect(rev02.displayName).toBeUndefined();
-          expect(rev02.extendedMetadata).toBeUndefined();
         });
       }
     });

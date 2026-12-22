@@ -49,7 +49,7 @@
 import type {Aspect, Entry, EntryLink} from '../gcp/dataplex';
 import type {OverviewSidecar} from '../layouts/semantic-model';
 
-import {AiContext, CustomExtension, DataType, DeploymentSpec, Entity, Field, FieldExtendedMetadata, isOssie03Version, Metric, MetricExtendedMetadata, ossie03KcMetadataEnabled, ProfileSpec, Relationship, RelationshipCardinality, SemanticModel} from './ir';
+import {AiContext, CustomExtension, DataType, DeploymentSpec, Entity, Field, FieldExtendedMetadata, isOssie03Version, kcMetadataEnabled, Metric, MetricExtendedMetadata, ProfileSpec, Relationship, RelationshipCardinality, SemanticModel} from './ir';
 import {actionEntries} from './kc_actions';
 import {constraintEntries} from './kc_constraints';
 import {Namer, ownedEntryIdPrefixes, semanticLinkId} from './kc_ids';
@@ -373,7 +373,7 @@ function relationshipAspectData(
     profiles: nonEmpty(profiles),
     synonyms: nonEmpty(rel.aiContext?.synonyms),
     cardinality: isOssie03Version(model.version) &&
-            ossie03KcMetadataEnabled() && rel.cardinality ?
+            kcMetadataEnabled() && rel.cardinality ?
         CARDINALITY_TO_KC[rel.cardinality] :
         undefined,
   });
@@ -417,11 +417,11 @@ function unstorableMemberWarnings(model: SemanticModel): string[] {
 
 /**
  * Returns an error naming every 0.3.0 construct in `model` that Knowledge
- * Catalog cannot store while `KCMD_OSSIE_0_3_KC_METADATA` is off, or undefined
- * when the flag is on, the model uses none, or the model is not 0.3.0.
+ * Catalog cannot store while metadata storage (`kcMetadataEnabled()`) is off,
+ * or undefined when it is on, the model uses none, or the model is not 0.3.0.
  */
 export function unstorable03Error(model: SemanticModel): string|undefined {
-  if (!isOssie03Version(model.version) || ossie03KcMetadataEnabled()) {
+  if (!isOssie03Version(model.version) || kcMetadataEnabled()) {
     return undefined;
   }
   const items: string[] = [];
@@ -560,15 +560,15 @@ function extensionsAspectData(
 
 // The semantic-extended-metadata aspect of a 0.3.0 field or metric: displayName
 // and extendedMetadata (with its file keys in name order). Undefined when the
-// model is not 0.3.0, KCMD_OSSIE_0_3_KC_METADATA is off, or neither value is
-// present.
+// model is not 0.3.0, metadata storage (`kcMetadataEnabled()`) is off, or
+// neither value is present.
 function extendedMetadataAspectData(
     object: {
       displayName?: string;
       extendedMetadata?: FieldExtendedMetadata|MetricExtendedMetadata;
     },
     version?: SemanticModel['version']): Record<string, any>|undefined {
-  if (!isOssie03Version(version) || !ossie03KcMetadataEnabled()) {
+  if (!isOssie03Version(version) || !kcMetadataEnabled()) {
     return undefined;
   }
   const displayName = object.displayName || undefined;

@@ -48,6 +48,14 @@ export function ossie03KcMetadataEnabled(): boolean {
   return value === '1' || value !== '0' && OSSIE_0_3_KC_METADATA_DEFAULT;
 }
 
+/**
+ * Whether both Ossie 0.3.0 and Knowledge Catalog 0.3.0 metadata storage are
+ * enabled.
+ */
+export function kcMetadataEnabled(): boolean {
+  return ossie03Enabled() && ossie03KcMetadataEnabled();
+}
+
 /** Whether `version` is one of the Apache Ossie 0.3.0 versions. */
 export function isOssie03Version(version: string|undefined): boolean {
   return version === OSSIE_0_3_VERSION ||

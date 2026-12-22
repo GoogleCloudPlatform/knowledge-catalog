@@ -4,7 +4,7 @@
 // checks, and aspect-key extraction for entries and entry links.
 
 import {Entry, EntryLink, EntryReference} from '../gcp/dataplex';
-import {ossie03Enabled, ossie03KcMetadataEnabled} from './ir';
+import {kcMetadataEnabled} from './ir';
 import {DEFAULT_TYPE_LOCATION, DEFAULT_TYPE_PROJECT, entryIdOf} from './kc_ids';
 import {KcResources} from './knowledge_catalog';
 
@@ -287,7 +287,7 @@ export function entryAspectKeys(
   if (isEntityEntry(entry) || isMetricEntry(entry)) {
     keys.add(`${proj}.${loc}.sql-expressions`);
   }
-  if (ossie03Enabled() && ossie03KcMetadataEnabled()) {
+  if (kcMetadataEnabled()) {
     if (isMetricEntry(entry)) {
       keys.add(`${proj}.${loc}.semantic-extended-metadata`);
     }
