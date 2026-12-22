@@ -523,7 +523,7 @@ describe('0.3.0 first-party flavor conversion (0.3.0.dev0 <-> 0.3.0.dev0/google)
 
     // First-party and third-party conversions accept and preserve 0.3.0
     // cardinality, display_name, and extended_metadata cleanly.
-    const withUnstorable = toYaml({
+    const withMetadata = toYaml({
       version: '0.3.0.dev0/google', name: 'retail',
       entities: [
         ent('customers', {primary_key: ['id'], fields: [fld('id', both('c_id'), {display_name: 'Customer ID', extended_metadata: {hidden: true}})]}),
@@ -535,14 +535,14 @@ describe('0.3.0 first-party flavor conversion (0.3.0.dev0 <-> 0.3.0.dev0/google)
       ],
       relationships: [{name: 'customers_to_orders', from: 'customers', to: 'orders', from_columns: ['id'], to_columns: ['cust_id'], cardinality: 'OneToMany'}],
     });
-    const okStrict = await importSemanticModelYaml(withUnstorable, {flavor: 'ossie', strict: true});
+    const okStrict = await importSemanticModelYaml(withMetadata, {flavor: 'ossie', strict: true});
     expect([okStrict.ok, okStrict.errors]).toEqual([true, []]);
     const strictOut = yaml.parse(okStrict.files[0].content);
     expect(strictOut.relationships[0].cardinality).toBe('OneToMany');
     expect(strictOut.datasets[0].fields[0].display_name).toBe('Customer ID');
     expect(strictOut.datasets[0].fields[0].extended_metadata).toEqual({hidden: true});
 
-    const tpUnstorable = toYaml({
+    const tpWithMetadata = toYaml({
       version: '0.3.0.dev0', name: 'retail',
       datasets: [
         ent('customers', {primary_key: ['id'], fields: [fld('id', both('c_id'), {display_name: 'Customer ID', extended_metadata: {hidden: true}})]}),
@@ -554,7 +554,7 @@ describe('0.3.0 first-party flavor conversion (0.3.0.dev0 <-> 0.3.0.dev0/google)
       ],
       relationships: [{name: 'customers_to_orders', from: 'customers', to: 'orders', from_columns: ['id'], to_columns: ['cust_id'], cardinality: 'OneToMany'}],
     });
-    const tpConv = await importSemanticModelYaml(tpUnstorable, {flavor: 'google', strict: false});
+    const tpConv = await importSemanticModelYaml(tpWithMetadata, {flavor: 'google', strict: false});
     expect([tpConv.errors, tpConv.warnings]).toEqual([[], []]);
     const tpOut = yaml.parse(tpConv.files[0].content);
     expect(tpOut.relationships[0].cardinality).toBe('OneToMany');
