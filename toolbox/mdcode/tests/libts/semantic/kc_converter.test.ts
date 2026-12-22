@@ -188,7 +188,8 @@ relationships:
       const [rebuilt] = modelsFromCatalogResources(entries).models;
       expect(rebuilt.entities[0].fields[0].displayName).toBeUndefined();
       expect(rebuilt.entities[0].fields[0].extendedMetadata).toBeUndefined();
-      const amt = rebuilt.entities[0].fields[1];
+      const amt = rebuilt.entities[0].fields.find(f => f.name === 'amount')!;
+      expect(amt.displayName).toBe('Amount');
       expect(Object.keys(amt.extendedMetadata!)).toEqual([
         'defaultAggregation', 'defaultTimeGranularity', 'groupLabels', 'hidden',
       ]);
@@ -196,7 +197,11 @@ relationships:
         defaultAggregation: 'sum', defaultTimeGranularity: 'day', groupLabels: ['Rev'], hidden: false,
       });
       const rev = rebuilt.entities[0].metrics!.find(m => m.name === 'rev')!;
+      expect(rev.displayName).toBe('Rev');
       expect(Object.keys(rev.extendedMetadata!)).toEqual(['desiredDirection', 'groupLabels', 'hidden']);
+      const totalRev = rebuilt.metrics.find(m => m.name === 'total_rev')!;
+      expect(totalRev.displayName).toBe('Total Rev');
+      expect(totalRev.extendedMetadata).toEqual({desiredDirection: 'higher_is_better'});
       const badM = rebuilt.entities[0].metrics!.find(m => m.name === 'bad_m')!;
       expect(badM.displayName).toBeUndefined();
       expect(badM.extendedMetadata).toBeUndefined();
@@ -210,10 +215,15 @@ relationships:
           .aspects!['dataplex-types.global.semantic-relationship'].data!.cardinality = 'ONE_TO_MANY';
       const [rebuilt02] = modelsFromCatalogResources(v02Entries).models;
       expect(rebuilt02.relationships[0].cardinality).toBeUndefined();
-      expect(rebuilt02.entities[0].fields[1].displayName).toBeUndefined();
-      expect(rebuilt02.entities[0].fields[1].extendedMetadata).toBeUndefined();
-      expect(rebuilt02.metrics[0].displayName).toBeUndefined();
-      expect(rebuilt02.metrics[0].extendedMetadata).toBeUndefined();
+      const amt02 = rebuilt02.entities[0].fields.find(f => f.name === 'amount')!;
+      expect(amt02.displayName).toBeUndefined();
+      expect(amt02.extendedMetadata).toBeUndefined();
+      const totalRev02 = rebuilt02.metrics.find(m => m.name === 'total_rev')!;
+      expect(totalRev02.displayName).toBeUndefined();
+      expect(totalRev02.extendedMetadata).toBeUndefined();
+      const rev02 = rebuilt02.metrics.find(m => m.name === 'rev')!;
+      expect(rev02.displayName).toBeUndefined();
+      expect(rev02.extendedMetadata).toBeUndefined();
     });
   });
 });
