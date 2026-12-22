@@ -4951,7 +4951,7 @@ metrics:
       expect(await deployKnowledgeCatalog(fullDoc, CTX, OPTS)).toMatchObject({success: true, created: 0, updated: 0});
       expect([unchangedStub.create.mock.calls.length, unchangedStub.update.mock.calls.length]).toEqual([0, 0]);
 
-      // Removing display_name and extended_metadata triggers updates with semantic-extended-metadata in aspectKeys.
+      // Removing display_name, extended_metadata, and cardinality updates the affected entries.
       mock.restore();
       const stripped = doc(`entities:
   - name: orders
@@ -4969,7 +4969,7 @@ metrics:
 relationships:
   - {name: r_otm, from: customer, to: orders, from_columns: [id], to_columns: [id], cardinality: OneToMany}
   - {name: r_mto, from: orders, to: customer, from_columns: [id], to_columns: [id], cardinality: ManyToOne}
-  - {name: r_oto, from: orders, to: customer, from_columns: [id], to_columns: [id], cardinality: OneToOne}
+  - {name: r_oto, from: orders, to: customer, from_columns: [id], to_columns: [id]}
 metrics:
   - {name: m_b, expression: {sql: "SUM(orders.amt)"}}
 `);
@@ -4979,14 +4979,21 @@ metrics:
         lookup: lookupStored,
         links: name => ok(emitted.entryLinks.filter(l => l.entryReferences.some(r => r.name === name))),
       });
-      expect(await deployKnowledgeCatalog(stripped, CTX, OPTS)).toMatchObject({success: true, updated: 5});
+      expect(await deployKnowledgeCatalog(stripped, CTX, OPTS)).toMatchObject({success: true, updated: 6});
       const updatedById = new Map(stripStub.update.mock.calls.map((c: any[]) => [entryIdOf(c[0].name), c[2]]));
+      const updatedEntryById = new Map(stripStub.update.mock.calls.map((c: any[]) => [entryIdOf(c[0].name), c[0]]));
       expect(updatedById.get('retail/entities/orders')).toContain(
           'dataplex-types.global.semantic-extended-metadata@*');
       expect(updatedById.get('retail/metrics/m_b')).toContain(
           'dataplex-types.global.semantic-extended-metadata');
       expect(updatedById.get('retail/entities/orders/metrics/em_d')).toContain(
           'dataplex-types.global.semantic-extended-metadata');
+      expect(updatedById.get('retail/relationships/r_oto')).toContain(
+          'dataplex-types.global.semantic-relationship');
+      expect(
+          updatedEntryById.get('retail/relationships/r_oto')
+              .aspects['dataplex-types.global.semantic-relationship'].data)
+          .not.toHaveProperty('cardinality');
     });
   });
 

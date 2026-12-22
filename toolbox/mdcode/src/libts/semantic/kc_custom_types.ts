@@ -10,7 +10,8 @@
 // `sql-expressions` and `semantic-extended-metadata` aspects carry the rest.
 // The types listed in CUSTOM_TYPES below are the exceptions. Dataplex has no
 // built-in equivalent for them, so `kcmd init --semantic-model` creates them
-// in the destination project instead. Each record here is a request: please make this one built-in.
+// in the destination project instead. Each record here is a request: please
+// make this one built-in.
 //
 // TO MAKE ONE BUILT-IN. Publish an entry type and an aspect type under
 // `dataplex-types/global` with the same id and the same metadata template as
