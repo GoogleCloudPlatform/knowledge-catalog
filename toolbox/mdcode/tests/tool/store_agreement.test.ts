@@ -48,7 +48,7 @@ import {passCatalogPreflight, passGraphChecks, passSourceCheck} from '../libts/m
 import {pinOssie03} from '../libts/ossie03';
 import {msg} from './two_phase/harness';
 
-pinOssie03('0');
+pinOssie03('1');
 
 const CTX = new ApiContext('test-project', 'us', 'test-token');
 
@@ -61,8 +61,8 @@ const PROD_PROFILE = `name: prod
 entities:
   - name: Order
     source: ${SPANNER_DB}/tables/Orders
-    primary_key: [OrderId]
-    fields: [{ name: key, expression: OrderId }]
+    primary_key: [key]
+    fields: [{ name: key, expression: { nonportable_dialects: [{ dialect: ANSI_SQL, expression: OrderId }] } }]
 `;
 
 let dir = '';
@@ -152,18 +152,17 @@ afterEach(() => {
 // The control: one Spanner deployment, every source in its database.
 describe('control', () => {
   test('a Spanner model every command accepts', async () => {
-    writeScope({'commerce.yaml': `version: "0.2.0.dev0/google"
-semantic_model:
-  - name: commerce
-    deployments:
-      - name: prod
-        target: ${SPANNER_DB}/graphs/commerce
-    entities:
-      - name: Order
-        source: ${SPANNER_DB}/tables/Orders
-        primary_key: [key]
-        fields:
-          - { name: key, expression: OrderId }
+    writeScope({'commerce.yaml': `version: "0.3.0.dev0/google"
+name: commerce
+deployments:
+  - name: prod
+    target: ${SPANNER_DB}/graphs/commerce
+entities:
+  - name: Order
+    source: ${SPANNER_DB}/tables/Orders
+    primary_key: [key]
+    fields:
+      - { name: key, expression: { nonportable_dialects: [{ dialect: ANSI_SQL, expression: OrderId }] } }
 `});
     const r = await runAll();
     expect(codes(r)).toEqual({push: 0, report: 0, printStore: 0, skills: 0});
@@ -177,18 +176,17 @@ semantic_model:
 // such a model, and skills-generate still writes the skill.
 describe('a BigQuery model whose tables sit outside the graph dataset', () => {
   function bigQueryModel(source: string): string {
-    return `version: "0.2.0.dev0/google"
-semantic_model:
-  - name: commerce
-    deployments:
-      - name: prod
-        target: ${BQ('graphs')}/propertyGraphs/commerce
-    entities:
-      - name: Order
-        source: ${source}
-        primary_key: [key]
-        fields:
-          - { name: key, expression: order_id }
+    return `version: "0.3.0.dev0/google"
+name: commerce
+deployments:
+  - name: prod
+    target: ${BQ('graphs')}/propertyGraphs/commerce
+entities:
+  - name: Order
+    source: ${source}
+    primary_key: [key]
+    fields:
+      - { name: key, expression: { nonportable_dialects: [{ dialect: ANSI_SQL, expression: order_id }] } }
 `;
   }
 
@@ -225,18 +223,17 @@ describe('a BigQuery table name with $ or a non-ASCII letter', () => {
   for (const table of ['orders$20260101', 'bestellungen_ä']) {
     test(`'${table}' in the graph dataset: every command accepts it`,
          async () => {
-           writeScope({'commerce.yaml': `version: "0.2.0.dev0/google"
-semantic_model:
-  - name: commerce
-    deployments:
-      - name: prod
-        target: ${BQ('graphs')}/propertyGraphs/commerce
-    entities:
-      - name: Order
-        source: ${BQ('graphs')}/tables/${table}
-        primary_key: [key]
-        fields:
-          - { name: key, expression: order_id }
+           writeScope({'commerce.yaml': `version: "0.3.0.dev0/google"
+name: commerce
+deployments:
+  - name: prod
+    target: ${BQ('graphs')}/propertyGraphs/commerce
+entities:
+  - name: Order
+    source: ${BQ('graphs')}/tables/${table}
+    primary_key: [key]
+    fields:
+      - { name: key, expression: { nonportable_dialects: [{ dialect: ANSI_SQL, expression: order_id }] } }
 `});
            const r = await runAll();
            expect(codes(r))
@@ -251,19 +248,18 @@ semantic_model:
 // the runtime refuse it.
 describe('a deployment that names an undeclared profile', () => {
   test('push rejects it, so skills-generate does too', async () => {
-    writeScope({'commerce.yaml': `version: "0.2.0.dev0/google"
-semantic_model:
-  - name: commerce
-    deployments:
-      - name: prod
-        target: ${SPANNER_DB}/graphs/commerce
-        profile: prdo
-    entities:
-      - name: Order
-        source: ${SPANNER_DB}/tables/Orders
-        primary_key: [key]
-        fields:
-          - { name: key, expression: OrderId }
+    writeScope({'commerce.yaml': `version: "0.3.0.dev0/google"
+name: commerce
+deployments:
+  - name: prod
+    target: ${SPANNER_DB}/graphs/commerce
+    profile: prdo
+entities:
+  - name: Order
+    source: ${SPANNER_DB}/tables/Orders
+    primary_key: [key]
+    fields:
+      - { name: key, expression: { nonportable_dialects: [{ dialect: ANSI_SQL, expression: OrderId }] } }
 `});
     const r = await runAll();
     expect(r.push.code).toBe(1);
@@ -275,19 +271,18 @@ semantic_model:
   test('a typo for a declared profile file fails as push does',
        async () => {
          writeScope({
-           'commerce.yaml': `version: "0.2.0.dev0/google"
-semantic_model:
-  - name: commerce
-    deployments:
-      - name: prod
-        target: ${SPANNER_DB}/graphs/commerce
-        profile: prdo
-    entities:
-      - name: Order
-        source: ${SPANNER_DB}/tables/Orders
-        primary_key: [key]
-        fields:
-          - { name: key, expression: OrderId }
+           'commerce.yaml': `version: "0.3.0.dev0/google"
+name: commerce
+deployments:
+  - name: prod
+    target: ${SPANNER_DB}/graphs/commerce
+    profile: prdo
+entities:
+  - name: Order
+    source: ${SPANNER_DB}/tables/Orders
+    primary_key: [key]
+    fields:
+      - { name: key, expression: { nonportable_dialects: [{ dialect: ANSI_SQL, expression: OrderId }] } }
 `,
            'commerce.profile.prod.yaml': `name: prod
 entities:
@@ -310,19 +305,18 @@ describe('a vanilla GOOGLE block that lists a target twice', () => {
   test('beside a Spanner target, push rejects it, so skills-generate does too',
        async () => {
          const graph = `${BQ('graphs')}/propertyGraphs/commerce`;
-         writeScope({'commerce.yaml': `version: "0.2.0.dev0"
-semantic_model:
-  - name: commerce
-    custom_extensions:
-      - vendor_name: GOOGLE
-        data: '{"deployments": [{"name": "sp", "target": "${SPANNER_DB}/graphs/commerce"}, {"name": "a", "target": "${graph}"}, {"name": "b", "target": "${graph}"}]}'
-    datasets:
-      - name: Order
-        source: ${SPANNER_DB}/tables/Orders
-        primary_key: [key]
-        fields:
-          - name: key
-            expression: {dialects: [{dialect: ANSI_SQL, expression: OrderId}]}
+         writeScope({'commerce.yaml': `version: "0.3.0.dev0"
+name: commerce
+nonportable_extensions:
+  - vendor_name: GOOGLE
+    data: {"deployments": [{"name": "sp", "target": "${SPANNER_DB}/graphs/commerce"}, {"name": "a", "target": "${graph}"}, {"name": "b", "target": "${graph}"}]}
+datasets:
+  - name: Order
+    source: ${SPANNER_DB}/tables/Orders
+    primary_key: [key]
+    fields:
+      - name: key
+        expression: {nonportable_dialects: [{dialect: ANSI_SQL, expression: OrderId}]}
 `});
          const r = await runAll();
          expect(codes(r)).toEqual({push: 1, report: 1, printStore: 1, skills: 1});
@@ -337,19 +331,18 @@ semantic_model:
        async () => {
          const name = `${BQ('graphs')}/propertyGraphs/commerce`;
          const graph = `//${name}`;
-         writeScope({'commerce.yaml': `version: "0.2.0.dev0"
-semantic_model:
-  - name: commerce
-    custom_extensions:
-      - vendor_name: GOOGLE
-        data: '{"deployments": [{"name": "sp", "target": "${SPANNER_DB}/graphs/commerce"}, {"name": "uri", "target": "${graph}"}, {"name": "bq", "target": "${name}"}]}'
-    datasets:
-      - name: Order
-        source: ${SPANNER_DB}/tables/Orders
-        primary_key: [key]
-        fields:
-          - name: key
-            expression: {dialects: [{dialect: ANSI_SQL, expression: OrderId}]}
+         writeScope({'commerce.yaml': `version: "0.3.0.dev0"
+name: commerce
+nonportable_extensions:
+  - vendor_name: GOOGLE
+    data: {"deployments": [{"name": "sp", "target": "${SPANNER_DB}/graphs/commerce"}, {"name": "uri", "target": "${graph}"}, {"name": "bq", "target": "${name}"}]}
+datasets:
+  - name: Order
+    source: ${SPANNER_DB}/tables/Orders
+    primary_key: [key]
+    fields:
+      - name: key
+        expression: {nonportable_dialects: [{dialect: ANSI_SQL, expression: OrderId}]}
 `});
          const r = await runAll();
          expect(codes(r)).toEqual({push: 1, report: 1, printStore: 1, skills: 1});
@@ -366,19 +359,18 @@ semantic_model:
 describe('an entity that extends an unknown entity', () => {
   test('push rejects it, so skills-generate does too, naming the model',
        async () => {
-         writeScope({'commerce.yaml': `version: "0.2.0.dev0/google"
-semantic_model:
-  - name: commerce
-    deployments:
-      - name: prod
-        target: ${SPANNER_DB}/graphs/commerce
-    entities:
-      - name: Order
-        extends: [Missing]
-        source: ${SPANNER_DB}/tables/Orders
-        primary_key: [key]
-        fields:
-          - { name: key, expression: OrderId }
+         writeScope({'commerce.yaml': `version: "0.3.0.dev0/google"
+name: commerce
+deployments:
+  - name: prod
+    target: ${SPANNER_DB}/graphs/commerce
+entities:
+  - name: Order
+    extends: [Missing]
+    source: ${SPANNER_DB}/tables/Orders
+    primary_key: [key]
+    fields:
+      - { name: key, expression: { nonportable_dialects: [{ dialect: ANSI_SQL, expression: OrderId }] } }
 `});
          const r = await runAll();
          expect(codes(r)).toEqual({push: 1, report: 1, printStore: 1, skills: 1});
@@ -395,45 +387,44 @@ semantic_model:
 // each when it resolves inheritance, and so does the runtime.
 describe('an inheritance cycle or an ambiguous inherited field', () => {
   const cases: Array<[string, string, string]> = [
-    ['a cycle', `      - name: A
-        extends: [B]
-        source: ${SPANNER_DB}/tables/A
-        primary_key: [key]
-        fields:
-          - { name: key, expression: Id }
-      - name: B
-        extends: [A]
-        source: ${SPANNER_DB}/tables/B
-        primary_key: [key]
-        fields:
-          - { name: key, expression: Id }
+    ['a cycle', `  - name: A
+    extends: [B]
+    source: ${SPANNER_DB}/tables/A
+    primary_key: [key]
+    fields:
+      - { name: key, expression: { nonportable_dialects: [{ dialect: ANSI_SQL, expression: Id }] } }
+  - name: B
+    extends: [A]
+    source: ${SPANNER_DB}/tables/B
+    primary_key: [key]
+    fields:
+      - { name: key, expression: { nonportable_dialects: [{ dialect: ANSI_SQL, expression: Id }] } }
 `, "'extends' must not form a cycle"],
-    ['an ambiguous field', `      - name: P
-        abstract: true
-        fields:
-          - { name: f, datatype: string }
-      - name: Q
-        abstract: true
-        fields:
-          - { name: f, datatype: string }
-      - name: C
-        extends: [P, Q]
-        source: ${SPANNER_DB}/tables/C
-        primary_key: [key]
-        fields:
-          - { name: key, expression: Id }
-          - { name: f, expression: F }
+    ['an ambiguous field', `  - name: P
+    abstract: true
+    fields:
+      - { name: f, datatype: string }
+  - name: Q
+    abstract: true
+    fields:
+      - { name: f, datatype: string }
+  - name: C
+    extends: [P, Q]
+    source: ${SPANNER_DB}/tables/C
+    primary_key: [key]
+    fields:
+      - { name: key, expression: { nonportable_dialects: [{ dialect: ANSI_SQL, expression: Id }] } }
+      - { name: f, expression: { nonportable_dialects: [{ dialect: ANSI_SQL, expression: F }] } }
 `, "inherits field 'f' from 'P' and from 'Q'"],
   ];
   for (const [label, entities, message] of cases) {
     test(`${label}: push rejects it, so skills-generate does too`, async () => {
-      writeScope({'commerce.yaml': `version: "0.2.0.dev0/google"
-semantic_model:
-  - name: commerce
-    deployments:
-      - name: prod
-        target: ${SPANNER_DB}/graphs/commerce
-    entities:
+      writeScope({'commerce.yaml': `version: "0.3.0.dev0/google"
+name: commerce
+deployments:
+  - name: prod
+    target: ${SPANNER_DB}/graphs/commerce
+entities:
 ${entities}`});
       const r = await runAll();
       expect(codes(r)).toEqual({push: 1, report: 1, printStore: 1, skills: 1});
@@ -450,22 +441,24 @@ describe('documented divergences', () => {
   test('a Spanner deployment that names no profile, in a model with metrics: push and the report refuse, the runtime accepts it',
        async () => {
          writeScope({
-           'commerce.yaml': `version: "0.2.0.dev0/google"
-semantic_model:
-  - name: commerce
-    deployments:
-      - name: prod
-        target: ${SPANNER_DB}/graphs/commerce
-    entities:
-      - name: Order
-        source: ${SPANNER_DB}/tables/Orders
-        primary_key: [key]
-        fields:
-          - { name: key, expression: OrderId }
-    metrics:
-      - name: orders
-        entity: Order
-        expression: COUNT(Order.key)
+           'commerce.yaml': `version: "0.3.0.dev0/google"
+name: commerce
+deployments:
+  - name: prod
+    target: ${SPANNER_DB}/graphs/commerce
+entities:
+  - name: Order
+    source: ${SPANNER_DB}/tables/Orders
+    primary_key: [key]
+    fields:
+      - { name: key, expression: { nonportable_dialects: [{ dialect: ANSI_SQL, expression: OrderId }] } }
+metrics:
+  - name: orders
+    entity: Order
+    expression:
+      nonportable_dialects:
+        - dialect: ANSI_SQL
+          expression: COUNT(Order.key)
 `,
          });
          const r = await runAll();
@@ -476,20 +469,19 @@ semantic_model:
 
   test('Spanner beside BigQuery: push refuses BigQuery over a Spanner table, the runtime takes Spanner',
        async () => {
-         writeScope({'commerce.yaml': `version: "0.2.0.dev0/google"
-semantic_model:
-  - name: commerce
-    deployments:
-      - name: sp
-        target: ${SPANNER_DB}/graphs/commerce
-      - name: bq
-        target: ${BQ('graphs')}/propertyGraphs/commerce
-    entities:
-      - name: Order
-        source: ${SPANNER_DB}/tables/Orders
-        primary_key: [key]
-        fields:
-          - { name: key, expression: OrderId }
+         writeScope({'commerce.yaml': `version: "0.3.0.dev0/google"
+name: commerce
+deployments:
+  - name: sp
+    target: ${SPANNER_DB}/graphs/commerce
+  - name: bq
+    target: ${BQ('graphs')}/propertyGraphs/commerce
+entities:
+  - name: Order
+    source: ${SPANNER_DB}/tables/Orders
+    primary_key: [key]
+    fields:
+      - { name: key, expression: { nonportable_dialects: [{ dialect: ANSI_SQL, expression: OrderId }] } }
 `});
          const r = await runAll();
          expect(codes(r)).toEqual({push: 1, report: 1, printStore: 0, skills: 0});
@@ -501,19 +493,18 @@ semantic_model:
 
   test('a vanilla GOOGLE block with two Spanner targets: every command refuses',
        async () => {
-         writeScope({'commerce.yaml': `version: "0.2.0.dev0"
-semantic_model:
-  - name: commerce
-    custom_extensions:
-      - vendor_name: GOOGLE
-        data: '{"deployments": [{"name": "a", "target": "${SPANNER_DB}/graphs/a"}, {"name": "b", "target": "${SPANNER_DB}2/graphs/b"}]}'
-    datasets:
-      - name: Order
-        source: ${SPANNER_DB}/tables/Orders
-        primary_key: [key]
-        fields:
-          - name: key
-            expression: {dialects: [{dialect: ANSI_SQL, expression: OrderId}]}
+         writeScope({'commerce.yaml': `version: "0.3.0.dev0"
+name: commerce
+nonportable_extensions:
+  - vendor_name: GOOGLE
+    data: {"deployments": [{"name": "a", "target": "${SPANNER_DB}/graphs/a"}, {"name": "b", "target": "${SPANNER_DB}2/graphs/b"}]}
+datasets:
+  - name: Order
+    source: ${SPANNER_DB}/tables/Orders
+    primary_key: [key]
+    fields:
+      - name: key
+        expression: {nonportable_dialects: [{dialect: ANSI_SQL, expression: OrderId}]}
 `});
          const r = await runAll();
          expect(codes(r)).toEqual({push: 1, report: 1, printStore: 1, skills: 1});
@@ -521,21 +512,20 @@ semantic_model:
        });
 
   test('a duplicate target: the loader refuses it for every command', async () => {
-    writeScope({'commerce.yaml': `version: "0.2.0.dev0/google"
-semantic_model:
-  - name: commerce
-    deployments:
-      - name: a
-        target: ${SPANNER_DB}/graphs/commerce
-      - name: b
-        target: ${SPANNER_DB}/graphs/commerce
-        profile: prod
-    entities:
-      - name: Order
-        source: ${SPANNER_DB}/tables/Orders
-        primary_key: [key]
-        fields:
-          - { name: key, expression: OrderId }
+    writeScope({'commerce.yaml': `version: "0.3.0.dev0/google"
+name: commerce
+deployments:
+  - name: a
+    target: ${SPANNER_DB}/graphs/commerce
+  - name: b
+    target: ${SPANNER_DB}/graphs/commerce
+    profile: prod
+entities:
+  - name: Order
+    source: ${SPANNER_DB}/tables/Orders
+    primary_key: [key]
+    fields:
+      - { name: key, expression: { nonportable_dialects: [{ dialect: ANSI_SQL, expression: OrderId }] } }
 `});
     const r = await runAll();
     expect(codes(r)).toEqual({push: 1, report: 1, printStore: 1, skills: 1});
@@ -543,20 +533,19 @@ semantic_model:
 
   test('a malformed deployment beside a valid one for the same profile: every command refuses',
        async () => {
-         writeScope({'commerce.yaml': `version: "0.2.0.dev0/google"
-semantic_model:
-  - name: commerce
-    deployments:
-      - name: a
-        target: ${SPANNER_DB}/graphs/commerce
-      - name: b
-        target: ${SPANNER_DB}/propertyGraph/typo
-    entities:
-      - name: Order
-        source: ${SPANNER_DB}/tables/Orders
-        primary_key: [key]
-        fields:
-          - { name: key, expression: OrderId }
+         writeScope({'commerce.yaml': `version: "0.3.0.dev0/google"
+name: commerce
+deployments:
+  - name: a
+    target: ${SPANNER_DB}/graphs/commerce
+  - name: b
+    target: ${SPANNER_DB}/propertyGraph/typo
+entities:
+  - name: Order
+    source: ${SPANNER_DB}/tables/Orders
+    primary_key: [key]
+    fields:
+      - { name: key, expression: { nonportable_dialects: [{ dialect: ANSI_SQL, expression: OrderId }] } }
 `});
          const r = await runAll();
          expect(codes(r)).toEqual({push: 1, report: 1, printStore: 1, skills: 1});
@@ -566,21 +555,20 @@ semantic_model:
   // declared profile prod.
   function devAndProd(prodTarget: string): Record<string, string> {
     return {
-      'commerce.yaml': `version: "0.2.0.dev0/google"
-semantic_model:
-  - name: commerce
-    deployments:
-      - name: dev
-        target: ${SPANNER_DB}/graphs/commerce
-      - name: prod
-        target: ${prodTarget}
-        profile: prod
-    entities:
-      - name: Order
-        source: ${SPANNER_DB}/tables/Orders
-        primary_key: [key]
-        fields:
-          - { name: key, expression: OrderId }
+      'commerce.yaml': `version: "0.3.0.dev0/google"
+name: commerce
+deployments:
+  - name: dev
+    target: ${SPANNER_DB}/graphs/commerce
+  - name: prod
+    target: ${prodTarget}
+    profile: prod
+entities:
+  - name: Order
+    source: ${SPANNER_DB}/tables/Orders
+    primary_key: [key]
+    fields:
+      - { name: key, expression: { nonportable_dialects: [{ dialect: ANSI_SQL, expression: OrderId }] } }
 `,
       'commerce.profile.prod.yaml': `name: prod
 entities:
@@ -602,18 +590,17 @@ entities:
   test('a malformed deployment for default under a profile file: every command refuses',
        async () => {
          writeScope({
-           'commerce.yaml': `version: "0.2.0.dev0/google"
-semantic_model:
-  - name: commerce
-    deployments:
-      - name: dev
-        target: ${SPANNER_DB}/propertyGraph/typo
-    entities:
-      - name: Order
-        source: ${SPANNER_DB}/tables/Orders
-        primary_key: [key]
-        fields:
-          - { name: key, expression: OrderId }
+           'commerce.yaml': `version: "0.3.0.dev0/google"
+name: commerce
+deployments:
+  - name: dev
+    target: ${SPANNER_DB}/propertyGraph/typo
+entities:
+  - name: Order
+    source: ${SPANNER_DB}/tables/Orders
+    primary_key: [key]
+    fields:
+      - { name: key, expression: { nonportable_dialects: [{ dialect: ANSI_SQL, expression: OrderId }] } }
 `,
            'commerce.profile.prod.yaml': `name: prod
 entities:
@@ -634,18 +621,17 @@ entities:
   test('a profile file whose name does not match its file name: every command refuses',
        async () => {
          writeScope({
-           'commerce.yaml': `version: "0.2.0.dev0/google"
-semantic_model:
-  - name: commerce
-    deployments:
-      - name: prod
-        target: ${SPANNER_DB}/graphs/commerce
-    entities:
-      - name: Order
-        source: ${SPANNER_DB}/tables/Orders
-        primary_key: [key]
-        fields:
-          - { name: key, expression: OrderId }
+           'commerce.yaml': `version: "0.3.0.dev0/google"
+name: commerce
+deployments:
+  - name: prod
+    target: ${SPANNER_DB}/graphs/commerce
+entities:
+  - name: Order
+    source: ${SPANNER_DB}/tables/Orders
+    primary_key: [key]
+    fields:
+      - { name: key, expression: { nonportable_dialects: [{ dialect: ANSI_SQL, expression: OrderId }] } }
 `,
            'commerce.profile.prod.yaml': `name: prd
 entities:
@@ -674,18 +660,17 @@ entities:
   test('a profile file that does not apply: push and --print-store refuse it under default, skills-generate accepts it',
        async () => {
          writeScope({
-           'commerce.yaml': `version: "0.2.0.dev0/google"
-semantic_model:
-  - name: commerce
-    deployments:
-      - name: prod
-        target: ${SPANNER_DB}/graphs/commerce
-    entities:
-      - name: Order
-        source: ${SPANNER_DB}/tables/Orders
-        primary_key: [key]
-        fields:
-          - { name: key, expression: OrderId }
+           'commerce.yaml': `version: "0.3.0.dev0/google"
+name: commerce
+deployments:
+  - name: prod
+    target: ${SPANNER_DB}/graphs/commerce
+entities:
+  - name: Order
+    source: ${SPANNER_DB}/tables/Orders
+    primary_key: [key]
+    fields:
+      - { name: key, expression: { nonportable_dialects: [{ dialect: ANSI_SQL, expression: OrderId }] } }
 `,
            'commerce.profile.prod.yaml': `name: prod
 entities:
@@ -704,50 +689,85 @@ entities:
 
   // --print-store judges a profile file's text in the dialect push reads for
   // its tables: POSTGRES on a PostgreSQL-dialect Spanner database, and the
-  // dialect a third-party table's entry names. It refuses, as push does, an
-  // entry that gives no dialect or names no table. A database a script has
+  // dialect a third-party table's entry names. In 0.3.0, both commands refuse
+  // missing dialect text on a deployed profile; on an undeployed profile, push
+  // warns while --print-store discards warnings and both exit 0. Both refuse
+  // an entry that gives no dialect or names no table. A database a script has
   // not created yet still gets its store.
   test('a profile file on a PostgreSQL-dialect Spanner database or a third-party table: --print-store agrees with push',
        async () => {
          const PG = SPANNER_DB.replace('/commerce', '/pg');
+         const GSQL = `${SPANNER_DB}2`;
          const ENTRY = 'projects/test-project/locations/us/entryGroups/sf/entries/o';
-         spyOn(SpannerClient.prototype, 'getDatabase').mockImplementation(
-             (async (_p: string, _i: string, db: string) => ({status: 200, result: {
-               databaseDialect: db === 'pg' ? 'POSTGRESQL' : 'GOOGLE_STANDARD_SQL'}})) as any);
-         for (const [source, dialect, fqn, code] of [
-                  [ENTRY, 'DATABRICKS', 'snowflake:a.db.public.o', 1],
-                  [ENTRY, 'SNOWFLAKE', undefined, 1],
-                  [ENTRY, 'SNOWFLAKE', 'snowflake:a.db', 1],
-                  [`${PG}/tables/orders`, 'POSTGRES', undefined, 0]] as const) {
-           spyOn(CatalogClient.prototype, 'lookupEntry').mockResolvedValue(
-               {status: 200, result: {fullyQualifiedName: fqn}} as any);
+         const writeOtherScope = (
+             source: string, dialect: string, deployTarget?: string) => {
            fs.rmSync(path.join(dir, 'catalog'), {recursive: true, force: true});
            writeScope({
-             'commerce.yaml': `version: "0.2.0.dev0/google"
-semantic_model:
-  - name: commerce
-    deployments:
-      - name: prod
-        target: ${SPANNER_DB}/graphs/commerce
-    entities:
-      - name: Order
-        source: ${SPANNER_DB}/tables/Orders
-        primary_key: [key]
-        fields:
-          - { name: key, expression: OrderId }
+             'commerce.yaml': `version: "0.3.0.dev0/google"
+name: commerce
+deployments:
+  - name: prod
+    target: ${SPANNER_DB}/graphs/commerce
+${deployTarget ? `  - name: other_dep\n    target: ${deployTarget}\n    profile: other\n` : ''}\
+entities:
+  - name: Order
+    source: ${SPANNER_DB}/tables/Orders
+    primary_key: [key]
+    fields:
+      - { name: key, expression: { nonportable_dialects: [{ dialect: ANSI_SQL, expression: OrderId }] } }
 `,
              'commerce.profile.other.yaml': `name: other
 entities:
   - name: Order
     source: ${source}
-    primary_key: [o_id]
-    fields: [{ name: key, expression: {dialects: [{dialect: ${dialect}, expression: o_id}]} }]
+    primary_key: [key]
+    fields: [{ name: key, expression: {nonportable_dialects: [{dialect: ${dialect}, expression: o_id}]} }]
 `,
            });
+         };
+         spyOn(SpannerClient.prototype, 'getDatabase').mockImplementation(
+             (async (_p: string, _i: string, db: string) => ({status: 200, result: {
+               databaseDialect: db === 'pg' ? 'POSTGRESQL' : 'GOOGLE_STANDARD_SQL'}})) as any);
+         for (const [source, dialect, fqn, deployTarget, code, text] of [
+                  [ENTRY, 'DATABRICKS', 'snowflake:a.db.public.o', undefined, 0,
+                   'has no expression for SNOWFLAKE or ANSI_SQL'],
+                  [ENTRY, 'SNOWFLAKE', undefined, undefined, 1, undefined],
+                  [ENTRY, 'SNOWFLAKE', 'snowflake:a.db', undefined, 1, undefined],
+                  [`${GSQL}/tables/orders`, 'DATABRICKS', undefined,
+                   `${GSQL}/graphs/commerce`, 1,
+                   'has no expression for SPANNER or ANSI_SQL'],
+                  [`${GSQL}/tables/orders`, 'SPANNER', undefined,
+                   `${GSQL}/graphs/commerce`, 0, undefined],
+                  // Deploying `other` to `${PG}/graphs/commerce` triggers
+                  // `namedProfileErrors` before `spannerErrors` so both
+                  // commands prove they read `databaseDialect: 'POSTGRESQL'`
+                  // from `getDatabase`; Spanner rejects a property graph on a
+                  // PostgreSQL-dialect database once the expression is given.
+                  [`${PG}/tables/orders`, 'DATABRICKS', undefined,
+                   `${PG}/graphs/commerce`, 1,
+                   'has no expression for POSTGRES or ANSI_SQL'],
+                  [`${PG}/tables/orders`, 'POSTGRES', undefined, undefined, 0,
+                   undefined]] as const) {
+           spyOn(CatalogClient.prototype, 'lookupEntry').mockResolvedValue(
+               {status: 200, result: {fullyQualifiedName: fqn}} as any);
+           writeOtherScope(source, dialect, deployTarget);
            const r = await runAll();
            expect([r.push.code, r.printStore.code]).toEqual([code, code]);
            if (code) expect(r.printStore.out).toBe(r.push.out);
+           if (text) {
+             expect(r.push.out).toContain(text);
+             if (!code) {
+               expect(r.push.out).toContain('Warning:');
+               expect(r.printStore.out).not.toContain('Warning:');
+             }
+           } else if (!code) {
+             expect(r.push.out).not.toContain('has no expression for');
+           }
          }
+         // A deployed POSTGRES profile still gets its store when getDatabase
+         // returns 404 (a 200 GOOGLE_STANDARD_SQL response would refuse it).
+         writeOtherScope(
+             `${PG}/tables/orders`, 'POSTGRES', `${PG}/graphs/commerce`);
          spyOn(SpannerClient.prototype, 'getDatabase')
              .mockResolvedValue({status: 404, message: 'not found'} as any);
          expect(await profiles({printStore: true})).toBe(0);
@@ -756,18 +776,17 @@ entities:
   test('a profile file that sets a key a profile may not set: every command refuses',
        async () => {
          writeScope({
-           'commerce.yaml': `version: "0.2.0.dev0/google"
-semantic_model:
-  - name: commerce
-    deployments:
-      - name: prod
-        target: ${SPANNER_DB}/graphs/commerce
-    entities:
-      - name: Order
-        source: ${SPANNER_DB}/tables/Orders
-        primary_key: [key]
-        fields:
-          - { name: key, expression: OrderId }
+           'commerce.yaml': `version: "0.3.0.dev0/google"
+name: commerce
+deployments:
+  - name: prod
+    target: ${SPANNER_DB}/graphs/commerce
+entities:
+  - name: Order
+    source: ${SPANNER_DB}/tables/Orders
+    primary_key: [key]
+    fields:
+      - { name: key, expression: { nonportable_dialects: [{ dialect: ANSI_SQL, expression: OrderId }] } }
 `,
            'commerce.profile.prod.yaml': `name: prod
 bogus: 1
@@ -790,19 +809,18 @@ entities:
   test('a model file and a profile file that both fail to load: every command gives the model file error',
        async () => {
          writeScope({
-           'commerce.yaml': `version: "0.2.0.dev0/google"
-semantic_model:
-  - name: commerce
-    bogus_model_key: 1
-    deployments:
-      - name: prod
-        target: ${SPANNER_DB}/graphs/commerce
-    entities:
-      - name: Order
-        source: ${SPANNER_DB}/tables/Orders
-        primary_key: [key]
-        fields:
-          - { name: key, expression: OrderId }
+           'commerce.yaml': `version: "0.3.0.dev0/google"
+name: commerce
+bogus_model_key: 1
+deployments:
+  - name: prod
+    target: ${SPANNER_DB}/graphs/commerce
+entities:
+  - name: Order
+    source: ${SPANNER_DB}/tables/Orders
+    primary_key: [key]
+    fields:
+      - { name: key, expression: { nonportable_dialects: [{ dialect: ANSI_SQL, expression: OrderId }] } }
 `,
            'commerce.profile.prod.yaml': 'name: prod\nbogus: 1\n',
          });
@@ -817,18 +835,17 @@ semantic_model:
 
   test('a profile file that is not valid UTF-8: push refuses it, the runtime reads it',
        async () => {
-         writeScope({'commerce.yaml': `version: "0.2.0.dev0/google"
-semantic_model:
-  - name: commerce
-    deployments:
-      - name: prod
-        target: ${SPANNER_DB}/graphs/commerce
-    entities:
-      - name: Order
-        source: ${SPANNER_DB}/tables/Orders
-        primary_key: [key]
-        fields:
-          - { name: key, expression: OrderId }
+         writeScope({'commerce.yaml': `version: "0.3.0.dev0/google"
+name: commerce
+deployments:
+  - name: prod
+    target: ${SPANNER_DB}/graphs/commerce
+entities:
+  - name: Order
+    source: ${SPANNER_DB}/tables/Orders
+    primary_key: [key]
+    fields:
+      - { name: key, expression: { nonportable_dialects: [{ dialect: ANSI_SQL, expression: OrderId }] } }
 `});
          fs.writeFileSync(
              path.join(eg(), 'commerce.profile.prod.yaml'),
@@ -847,19 +864,18 @@ semantic_model:
 
   test('a deployment that names profile default: push and the runtime use it',
        async () => {
-         writeScope({'commerce.yaml': `version: "0.2.0.dev0/google"
-semantic_model:
-  - name: commerce
-    deployments:
-      - name: prod
-        target: ${SPANNER_DB}/graphs/commerce
-        profile: default
-    entities:
-      - name: Order
-        source: ${SPANNER_DB}/tables/Orders
-        primary_key: [key]
-        fields:
-          - { name: key, expression: OrderId }
+         writeScope({'commerce.yaml': `version: "0.3.0.dev0/google"
+name: commerce
+deployments:
+  - name: prod
+    target: ${SPANNER_DB}/graphs/commerce
+    profile: default
+entities:
+  - name: Order
+    source: ${SPANNER_DB}/tables/Orders
+    primary_key: [key]
+    fields:
+      - { name: key, expression: { nonportable_dialects: [{ dialect: ANSI_SQL, expression: OrderId }] } }
 `});
          const r = await runAll();
          expect(codes(r)).toEqual({push: 0, report: 0, printStore: 0, skills: 0});
@@ -869,18 +885,17 @@ semantic_model:
   test('a profile file no deployment uses: push accepts it, --print-store under it gives no store, skills-generate accepts it',
        async () => {
          writeScope({
-           'commerce.yaml': `version: "0.2.0.dev0/google"
-semantic_model:
-  - name: commerce
-    deployments:
-      - name: prod
-        target: ${SPANNER_DB}/graphs/commerce
-    entities:
-      - name: Order
-        source: ${SPANNER_DB}/tables/Orders
-        primary_key: [key]
-        fields:
-          - { name: key, expression: OrderId }
+           'commerce.yaml': `version: "0.3.0.dev0/google"
+name: commerce
+deployments:
+  - name: prod
+    target: ${SPANNER_DB}/graphs/commerce
+entities:
+  - name: Order
+    source: ${SPANNER_DB}/tables/Orders
+    primary_key: [key]
+    fields:
+      - { name: key, expression: { nonportable_dialects: [{ dialect: ANSI_SQL, expression: OrderId }] } }
 `,
            'commerce.profile.prod.yaml': PROD_PROFILE,
          });
@@ -890,14 +905,13 @@ semantic_model:
 
   test('a logical model with no deployments: push and skills-generate accept it',
        async () => {
-         writeScope({'commerce.yaml': `version: "0.2.0.dev0/google"
-semantic_model:
-  - name: commerce
-    entities:
-      - name: Order
-        primary_key: [key]
-        fields:
-          - { name: key }
+         writeScope({'commerce.yaml': `version: "0.3.0.dev0/google"
+name: commerce
+entities:
+  - name: Order
+    primary_key: [key]
+    fields:
+      - { name: key }
 `});
          const r = await runAll();
          expect(codes(r)).toEqual({push: 0, report: 0, printStore: 1, skills: 0});
@@ -909,19 +923,18 @@ semantic_model:
 describe('kcmd profiles: the report and --print-store on one profile', () => {
   test('the report names the target --print-store prints', async () => {
     writeScope({
-      'commerce.yaml': `version: "0.2.0.dev0/google"
-semantic_model:
-  - name: commerce
-    deployments:
-      - name: prod
-        target: ${SPANNER_DB}/graphs/commerce
-        profile: prod
-    entities:
-      - name: Order
-        source: ${SPANNER_DB}/tables/Orders
-        primary_key: [key]
-        fields:
-          - { name: key, expression: OrderId }
+      'commerce.yaml': `version: "0.3.0.dev0/google"
+name: commerce
+deployments:
+  - name: prod
+    target: ${SPANNER_DB}/graphs/commerce
+    profile: prod
+entities:
+  - name: Order
+    source: ${SPANNER_DB}/tables/Orders
+    primary_key: [key]
+    fields:
+      - { name: key, expression: { nonportable_dialects: [{ dialect: ANSI_SQL, expression: OrderId }] } }
 `,
       'commerce.profile.prod.yaml': PROD_PROFILE,
     });
@@ -943,18 +956,17 @@ describe('--print-store and skills-generate --name over several models', () => {
                      .mockResolvedValue({status: 200, result: []});
     const cluster =
         'alloydb.googleapis.com/projects/acme/locations/us-central1/clusters/main';
-    const alloy = (name: string) => `version: "0.2.0.dev0/google"
-semantic_model:
-  - name: ${name}
-    deployments:
-      - name: prod
-        target: ${cluster}/databases/${name}
-    entities:
-      - name: Order
-        source: ${cluster}/databases/${name}/schemas/public/tables/orders
-        primary_key: [key]
-        fields:
-          - { name: key, expression: order_id }
+    const alloy = (name: string) => `version: "0.3.0.dev0/google"
+name: ${name}
+deployments:
+  - name: prod
+    target: ${cluster}/databases/${name}
+entities:
+  - name: Order
+    source: ${cluster}/databases/${name}/schemas/public/tables/orders
+    primary_key: [key]
+    fields:
+      - { name: key, expression: { nonportable_dialects: [{ dialect: ANSI_SQL, expression: order_id }] } }
 `;
     writeScope({'a.yaml': alloy('a'), 'b.yaml': alloy('b')});
     logs = [];
@@ -987,20 +999,19 @@ describe('a vanilla model with GOOGLE blocks agrees with the Google flavor', () 
   function googleScope(deployments: Deployment[], extendsList?: string[]):
       Record<string, string> {
     const lines = deployments.map(
-        d => `      - name: ${d.name}\n        target: ${d.target}\n` +
-            (d.profile ? `        profile: ${d.profile}\n` : ''));
+        d => `  - name: ${d.name}\n    target: ${d.target}\n` +
+            (d.profile ? `    profile: ${d.profile}\n` : ''));
     return {
-      'commerce.yaml': `version: "0.2.0.dev0/google"
-semantic_model:
-  - name: commerce
-    deployments:
-${lines.join('')}    entities:
-      - name: Order
-${extendsList ? `        extends: [${extendsList.join(', ')}]\n` : ''}\
-        source: ${SPANNER_DB}/tables/Orders
-        primary_key: [key]
-        fields:
-          - { name: key, expression: OrderId }
+      'commerce.yaml': `version: "0.3.0.dev0/google"
+name: commerce
+deployments:
+${lines.join('')}entities:
+  - name: Order
+${extendsList ? `    extends: [${extendsList.join(', ')}]\n` : ''}\
+    source: ${SPANNER_DB}/tables/Orders
+    primary_key: [key]
+    fields:
+      - { name: key, expression: { nonportable_dialects: [{ dialect: ANSI_SQL, expression: OrderId }] } }
 `,
       'commerce.profile.prod.yaml': prodProfile,
     };
@@ -1014,25 +1025,24 @@ ${extendsList ? `        extends: [${extendsList.join(', ')}]\n` : ''}\
       deployments,
     });
     const dataset = extendsList ?
-        `        custom_extensions:
-          - vendor_name: GOOGLE
-            data: '${JSON.stringify({extends: extendsList})}'
+        `    nonportable_extensions:
+      - vendor_name: GOOGLE
+        data: ${JSON.stringify({extends: extendsList})}
 ` :
         '';
     return {
-      'commerce.yaml': `version: "0.2.0.dev0"
-semantic_model:
-  - name: commerce
-    custom_extensions:
-      - vendor_name: google
-        data: '${model}'
-    datasets:
-      - name: Order
-        source: ${SPANNER_DB}/tables/Orders
-        primary_key: [key]
-${dataset}        fields:
-          - name: key
-            expression: {dialects: [{dialect: ANSI_SQL, expression: OrderId}]}
+      'commerce.yaml': `version: "0.3.0.dev0"
+name: commerce
+nonportable_extensions:
+  - vendor_name: google
+    data: ${model}
+datasets:
+  - name: Order
+    source: ${SPANNER_DB}/tables/Orders
+    primary_key: [key]
+${dataset}    fields:
+      - name: key
+        expression: {nonportable_dialects: [{dialect: ANSI_SQL, expression: OrderId}]}
 `,
     };
   }
@@ -1062,9 +1072,7 @@ ${dataset}        fields:
          expect(codes(google))
              .toEqual({push: 0, report: 0, printStore: 0, skills: 0});
          expect(codes(vanilla)).toEqual(codes(google));
-         // The vanilla expression form adds a dialect warning on its own line.
-         expect(vanilla.printStore.out.split('\n').pop())
-             .toBe(google.printStore.out);
+         expect(vanilla.printStore.out).toBe(google.printStore.out);
          expect(google.printStore.out).toBe('acme-ops/prod/commerce');
        });
 
@@ -1076,8 +1084,7 @@ ${dataset}        fields:
              .toEqual({push: 0, report: 0, printStore: 0, skills: 0});
          expect(google.printStore.out).toBe('acme-ops/prod/commerce2');
          expect(codes(vanilla)).toEqual(codes(google));
-         expect(vanilla.printStore.out.split('\n').pop())
-             .toBe('acme-ops/prod/commerce2');
+         expect(vanilla.printStore.out).toBe('acme-ops/prod/commerce2');
        });
 
   test('a deployment for an undeclared profile: every runtime command refuses',

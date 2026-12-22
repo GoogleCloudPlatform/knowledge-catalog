@@ -31,12 +31,12 @@ import {SemanticRuntime} from '../../../src/libts/semantic/runtime/runtime';
 import {generateSkill, skillNameFor, whyNameIsInvalid} from '../../../src/libts/semantic/skills';
 import {pinOssie03} from '../ossie03';
 
-pinOssie03('0');
+pinOssie03('1');
 
 const FIXTURES = path.join(__dirname, 'fixtures');
 
 function loadFixtureModel(name: string): SemanticModel {
-  return loadModels(fs.readFileSync(path.join(FIXTURES, name), 'utf8'))
+  return loadModels(fs.readFileSync(path.join(FIXTURES, 'ossie03', name), 'utf8'))
       .models[0];
 }
 
@@ -282,8 +282,17 @@ describe('an action reference', () => {
         // drifting from the column.
         expect(reference).toContain(
             '| `customer` | integer | yes | The customer\'s account number. |');
-        expect(reference).toContain('| `quantity` | integer | yes |');
+        expect(reference).toContain(
+            '| `quantity` | integer | yes | Number of units to order. |');
       });
+
+  test('an undescribed scalar argument gets the fallback description', () => {
+    const singleParam = withAction(
+        model, {...RUNNABLE, parameters: [{name: 'quantity', type: 'Integer'}]});
+    const page = generate(rt(singleParam)).files['references/place-order.md'];
+    expect(page).toContain(
+        '| `quantity` | integer | yes | The quantity, as a whole number. |');
+  });
 
   test('carries the action\'s own guidance for a caller', () => {
     expect(reference).toContain(
