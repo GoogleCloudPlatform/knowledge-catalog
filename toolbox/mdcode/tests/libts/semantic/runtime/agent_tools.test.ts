@@ -396,6 +396,10 @@ describe('an entity whose fields await transpilation', () => {
         fields: entity.fields.map(field => ({
                                     ...field,
                                     expression: undefined,
+                                    dialects: [{
+                                      dialect: 'SNOWFLAKE',
+                                      expression: field.expression!,
+                                    }],
                                     importedExpression: field.expression,
                                     importedDialect: 'SNOWFLAKE',
                                   })),
@@ -425,7 +429,8 @@ describe('a column binding with a comment', () => {
     metrics: [],
     entities: [{
       name: 'orders',
-      dataSource: 'orders',
+      dataSource:
+          '//spanner.googleapis.com/projects/p/instances/i/databases/d/tables/orders',
       keys: ['id'],
       fields: [
         {
