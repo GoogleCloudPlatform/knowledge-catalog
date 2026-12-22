@@ -32,7 +32,7 @@
 import {deploymentTargetKey, graphDeploymentProfiles} from './deployment_target';
 import {ossie03FieldProblems, queryProblem, selfReferences} from './expression_checks';
 import {Action, allMetrics, checkedJoinSides, coversKey, Entity, expressionDialectFor, expressionForDialect, Field, FIELD_BINDING_KEYS, hasUsableKey, isFieldBound, isOssie03Version, Metric, OSSIE_SQL, ProfileEntityBinding, ProfileRelationshipBinding, ProfileSpec, Relationship, sameBinding, SemanticModel, SqlDialect} from './ir';
-import {article, cloudSqlTableOf, COMMA_ADVICE, databaseOf, DEFAULT_DIALECT, DIALECT_OF_ENTRY_TYPE, DIALECT_OF_FQN_PREFIX, dialectLookupKey, entitiesWord, entityAndMetricWarnings, entityWord, expressionDocOf, ExpressionForm, expressionFormFor, flavorOf, FormatVersion, googleBlockProfiles, inferMetricEntities, inheritedNoSqlProblems, joinKeyLoadWarnings, joinLengthMessage, listed, LoadOptions, loadSemanticModels, ModelDocument, modelDocumentError, modelFileKeysAt, noSqlReason, parseExecutor, parseFieldBinding, parseFieldExpression, parseSource, plural, readFieldExpression, rejectInvalidGoogleKeyEntries, SemanticModelError, skipBigQueryAggWarning, spannerDatabaseOf, thirdPartyEntryOf, validate03KeyEntries, verifiedSourceDialects, writtenSource} from './loader';
+import {article, cloudSqlTableOf, COMMA_ADVICE, databaseOf, DEFAULT_DIALECT, DIALECT_OF_ENTRY_TYPE, DIALECT_OF_FQN_PREFIX, dialectLookupKey, entitiesWord, entityAndMetricWarnings, entityWord, expressionDocOf, ExpressionForm, expressionFormFor, flavorOf, FormatVersion, googleBlockProfiles, inferMetricEntities, inheritedNoSqlProblems, isRecord, joinKeyLoadWarnings, joinLengthMessage, listed, LoadOptions, loadSemanticModels, ModelDocument, modelDocumentError, modelFileKeysAt, noSqlReason, parseExecutor, parseFieldBinding, parseFieldExpression, parseSource, plural, readFieldExpression, rejectInvalidGoogleKeyEntries, SemanticModelError, skipBigQueryAggWarning, spannerDatabaseOf, tableSourceProblem, thirdPartyEntryOf, validate03KeyEntries, verifiedSourceDialects, writtenSource} from './loader';
 import {DeclaredNames, declaredName, fieldCaseErrors, isRegularOssieIdentifier, lowerAscii, NameLookup, qualifierCaseError, QuotedMatch, unquoteOssieIdentifier, upperQuotedSpellings} from './names';
 import {ancestorsOf, declaredConceptFields, declaredFieldNames, EntityFieldNames, InheritanceError, keptAncestorNames, resolveInheritance, survivingModel} from './resolve_inheritance';
 import {columnReferences, columnsForSource, columnsWithoutDialect, entitiesReached, entryQuotedMatch, fieldsReadOn, holdsSubquery, isColumnName, qualifiedEntitiesIn, selfReferenceMessage} from './sql_expr_utils';
@@ -2387,6 +2387,12 @@ function profileEntity(
   const binding: ProfileEntityBinding = {name: e.name};
   if (e.source !== undefined) {
     if (typeof e.source !== 'string') {
+      // A 0.3.0 profile names a table as its model file does, so a mapping
+      // gets the model file's reason.
+      if (form === '0.3' && isRecord(e.source)) {
+        throw new SemanticModelError(
+            `${at} 'source' ${tableSourceProblem(e.source)}`);
+      }
       throw new SemanticModelError(`${at} 'source' must be a string`);
     }
     binding.source = e.source;

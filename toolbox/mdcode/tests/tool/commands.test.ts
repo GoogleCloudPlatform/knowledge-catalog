@@ -1987,6 +1987,62 @@ semantic_model:
          });
   }
 
+  // With the 0.3 flag on, a local 0.3.0 model or profile file that names a
+  // table with an Apache Ossie table source (Ossie #704) does not load, so
+  // pull writes it from the catalog and gives the load's reason. The file as
+  // pull writes it, with the table's GCP resource name, loads.
+  const IS_TABLE = "'source' is a table source ({kind: table}); kcmd takes " +
+      "the table's GCP resource name, without a leading '//', such as " +
+      "'bigquery.googleapis.com/projects/<project>/datasets/<dataset>/tables/<table>', " +
+      'or, for a table outside Google Cloud, the entry name of its Knowledge ' +
+      "Catalog entry ('projects/<p>/locations/<l>/entryGroups/<g>/entries/<id>')";
+  for (const [what, files, stored, file, warning] of [
+    ['model', {'commerce.yaml': VANILLA}, '0.3.0.dev0', 'commerce.yaml',
+     `${NO_LOAD}dataset 'Order': ${IS_TABLE}`],
+    ['profile', {
+      'commerce.yaml': MODEL.replaceAll('Order', 'Orders'),
+      'commerce.profile.prod.yaml': PROFILE.replaceAll('Order', 'Orders'),
+    }, '0.3.0.dev0/google', 'commerce.profile.prod.yaml',
+     `Warning: local profile file ${shown('commerce.profile.prod.yaml')} does ` +
+         `not load, so pull writes it from the catalog: profile 'prod': ` +
+         `entity 'Orders' ${IS_TABLE}`],
+  ] as const) {
+    test(`with the 0.3 flag on, writes a local 0.3.0 ${what} file with a ` +
+             'table source from the catalog, and keeps it with the resource name',
+         async () => {
+           await sqlParser.loadSqlEngine();
+           const {entries} = await pushed(files);
+           Object.values([...entries.values()].find(
+                             e => entryIdOf(e.name) === 'commerce')!.aspects!)
+               .find(a => a.aspectType!.endsWith('/semantic-model'))!
+               .data!.specVersion = stored;
+           expect(await withOssie03('1', () => pull({}))).toBe(0);
+           const pulledText = fs.readFileSync(local(file), 'utf8');
+           expect(pulledText).toContain(`source: ${TABLES}/orders\n`);
+           const warnings = () => (console.warn as Mock<any>).mock.calls.map(
+               c => c.join(' '));
+           // Each pull below reads the local file as an older copy, as after a
+           // push from another workspace.
+           const forget = () =>
+               fs.rmSync(path.join(dir, '.kcmd'), {recursive: true, force: true});
+
+           (console.warn as Mock<any>).mockClear();
+           forget();
+           fs.writeFileSync(local(file), pulledText.replace(
+               `source: ${TABLES}/orders\n`,
+               'source: {kind: table, identifier: [test-project, prod, orders]}\n'));
+           expect(await withOssie03('1', () => pull({}))).toBe(0);
+           expect(warnings()).toContain(warning);
+           expect(fs.readFileSync(local(file), 'utf8')).toBe(pulledText);
+
+           (console.warn as Mock<any>).mockClear();
+           forget();
+           expect(await withOssie03('1', () => pull({}))).toBe(0);
+           expect(warnings().join('\n')).not.toContain('does not load');
+           expect(fs.readFileSync(local(file), 'utf8')).toBe(pulledText);
+         });
+  }
+
   // With the 0.3 flag on, pull writes stored extension blocks as 0.3.0
   // mapping blocks, and stops on a stored block a 0.3.0 file cannot hold.
   const withBlocks = (...blocks: string[]) => VANILLA.replace(

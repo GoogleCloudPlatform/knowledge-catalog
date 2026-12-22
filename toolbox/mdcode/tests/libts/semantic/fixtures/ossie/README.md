@@ -22,12 +22,12 @@ first step, done in-process with ajv so it needs no Python/PyPI dependency.
 - License: Apache License 2.0.
 
 `ossie-schema.json` is the Apache Ossie 0.3.0.dev0 core JSON Schema, copied
-unmodified from the same project at commit c00b42c2c. `osi_schema.test.ts`
+unmodified from the same project at commit 3bae67a12. `osi_schema.test.ts`
 validates every `0.3.0.dev0` fixture against it. When the pinned commit moves,
 run Ossie's validator, `validation/validate.py`, on kcmd's vanilla output by
 hand. The validator needs Python, which kcmd's tests avoid.
 
-- Source: https://github.com/apache/ossie/blob/c00b42c2c3078631510bf31d03f07f609909fe62/core-spec/ossie-schema.json
+- Source: https://github.com/apache/ossie/blob/3bae67a129a67a3413a0a34fee1315bb4bdf3dd9/core-spec/ossie-schema.json
 - License: Apache License 2.0.
 
 These are test inputs only; they are not part of the shipped package.

@@ -4514,6 +4514,18 @@ function schemaProblem(issue: SchemaIssue, input: SchemaInput): string {
           noValue ? `. ${COMMA_ADVICE}` : ''}`;
     }
     case 'invalid_type':
+      // A 0.3.0 dataset's `source` is a string; a mapping gets its own
+      // reason (see tableSourceProblem). An abstract Google-flavor entity has
+      // no table, so the message advises removing `source`.
+      if (input.ossie03 && isRecord(value) && issue.path.length === 3 &&
+          issue.path[0] === 'datasets' && issue.path[2] === 'source') {
+        if (input.extended &&
+            (input.doc as any)?.datasets?.[issue.path[1] as number]
+                ?.abstract === true) {
+          return `${subject}: an abstract entity has no table; remove 'source'`;
+        }
+        return `${at} ${tableSourceProblem(value)}`;
+      }
       return takes(expected(issue.expected));
     case 'invalid_union': {
       // A vanilla document (and any 0.3.0 document) writes an expression only
@@ -5176,6 +5188,32 @@ export const ENTRY_NAME_FORM =
 // How a source names a table outside Google Cloud, as messages say it.
 export const THIRD_PARTY_SOURCE = 'A table outside Google Cloud is written ' +
     `as the entry name of its Knowledge Catalog entry, '${ENTRY_NAME_FORM}'.`;
+
+// The source forms parseSource accepts, as a 0.3.0 message that refuses a
+// mapping `source` names them.
+export const SOURCE_NAMES = "the table's GCP resource name, without a " +
+    `leading '//', such as '${TABLE_FORMS.bigquery}', or, for a table ` +
+    'outside Google Cloud, the entry name of its Knowledge Catalog entry ' +
+    `('${ENTRY_NAME_FORM}')`;
+
+// Why a 0.3.0 model or profile file refuses `source`, a mapping, in the words
+// that follow "'source' ". Apache Ossie 0.3.0 takes a source as a string or as
+// a table source, `{kind: table, identifier: [...]}` (Ossie #704), and a
+// consumer rejects a kind it does not support. A file kcmd reads names its
+// table only in a form parseSource accepts, so it takes no mapping; third-party
+// `kcmd import` reads a table source as the bare table name its parts form.
+export function tableSourceProblem(source: Record<string, unknown>): string {
+  const {kind} = source;
+  if (kind === 'table') {
+    return `is a table source ({kind: table}); kcmd takes ${SOURCE_NAMES}`;
+  }
+  const what = kind === undefined || kind === null ?
+      "is a mapping with no 'kind'" :
+      typeof kind === 'string' ?
+      `has kind ${keyText(kind)}, which kcmd does not support` :
+      `has a 'kind' that is ${described(kind)}, which kcmd does not support`;
+  return `${what}; write ${SOURCE_NAMES}`;
+}
 
 // The Knowledge Catalog entry of a table outside Google Cloud. Its entry group
 // is not a system one. `name` is the entry name the source writes.

@@ -874,6 +874,9 @@ const GOOGLE_0_3_AGREEMENT_MODEL_CASES: Case[] = [
     delete m.deployments[0].profile;
     delete m.entities[1].source;
   }), false],
+  ['an Ossie table source object on an entity', sales03(m => {
+    salesOrders(m).source = { kind: 'table', identifier: ['p', 'd', 't'] };
+  }), false],
 
   // Expressions.
   ['an expression with only nonportable_dialects', sales03(m => {
@@ -1050,6 +1053,9 @@ function profileErrors03(doc: any): string|undefined {
 describeAgreement('the 0.3.0.dev0/google schema and the loader agree on profile files',
   validateProfile03, doc => withOssie03('1', () => profileErrors03(doc)), [
     ['a profile binding the whole model', sales03Profile(), true],
+    ['an Ossie table source object on an entity', sales03Profile(p => {
+      p.entities[2].source = { kind: 'table', identifier: ['p', 'd', 't'] };
+    }), false],
     ['a bare-string field expression', sales03Profile(p => {
       p.entities[2].fields[0].expression = 'order_id';
     }), false],
@@ -1362,3 +1368,22 @@ describeAgreement('the 0.3.0.dev0/google schema and the loader agree on profile 
     }), true],
     ['a cardinality', retailProfile03(p => { p.relationships[0].cardinality = 'ManyToOne'; }), false],
   ]);
+
+test('the vendored 0.3.0.dev0 Ossie schema accepts table source objects and rejects invalid object sources', () => {
+  const validateOssie03 = validators.get(OSSIE_0_3_VERSION)!;
+  const docWithSource = (source: unknown) => ({
+    version: OSSIE_0_3_VERSION,
+    name: 'sales',
+    datasets: [{ name: 'orders', source }],
+  });
+  expect(schemaErrors(validateOssie03, docWithSource({ kind: 'table', identifier: ['p', 'd', 't'] })))
+    .toBeUndefined();
+  for (const bad of [
+    { kind: 'query', identifier: ['p', 'd', 't'] },
+    { kind: 'table', identifier: [] },
+    { kind: 'table', identifier: ['p', ''] },
+    { kind: 'table', identifier: ['p', 'd', 't'], extra: true },
+  ]) {
+    expect(schemaErrors(validateOssie03, docWithSource(bad))).toBeDefined();
+  }
+});
