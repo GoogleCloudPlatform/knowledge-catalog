@@ -19,6 +19,7 @@ entities:
     fields:
       - name: c_custkey
         datatype: Integer
+        description: Customer account identifier.
         expression:
           nonportable_dialects:
             - dialect: ANSI_SQL
@@ -44,7 +45,7 @@ actions:
         tool: place_order
     parameters:
       - {name: buyer, concept: customer, field: c_custkey}
-      - {name: quantity, type: Integer}
+      - {name: quantity, type: Integer, description: Number of units to order.}
     ai_context:
       instructions: "Resolve the buyer to a customer before calling."
   # REST executor, no instructions, a standalone Decimal alongside a
@@ -79,7 +80,7 @@ actions:
           - DELETE FROM orders WHERE o_orderkey = @supersedes
     parameters:
       - {name: buyer, concept: customer, field: c_custkey}
-      - {name: supersedes, type: Integer}
+      - {name: supersedes, type: Integer, description: Existing order key to cancel.}
     affects:
       - {concept: orders, operation: create}
       - {concept: orders, operation: delete}

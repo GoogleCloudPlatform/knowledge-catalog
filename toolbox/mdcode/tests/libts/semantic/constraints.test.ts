@@ -189,7 +189,7 @@ describe('loader parses constraints', () => {
         .toEqual({instructions: 'Explain the shortfall in currency terms.'});
   });
 
-  test('nonportable_extensions on a constraint is rejected', () => {
+  test('nonportable_extensions and custom_extensions on a constraint are rejected', () => {
     // Constraints have no extension block surface under 0.3.0.dev0/google.
     expect(() => withConstraints([{
              name: 'C',

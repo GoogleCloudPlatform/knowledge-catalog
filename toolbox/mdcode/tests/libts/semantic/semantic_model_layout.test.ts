@@ -367,6 +367,13 @@ describe('SemanticModelLayout profile file rules', () => {
     // A model with no sibling profile files is not checked.
     writeToGroup('other.yaml', MODEL('different'));
     expect(l.profileDocuments('other')).toEqual([]);
+    // 0.2.0.dev0/google documents declare the model name under semantic_model.
+    writeToGroup(
+        'retail.yaml',
+        'version: 0.2.0.dev0/google\nsemantic_model:\n  - name: sales\n');
+    const legacy = await layout('eg');
+    expect(() => withOssie03('0', () => legacy.profileDocuments('retail')))
+        .toThrow("'retail.yaml', which declares model 'sales'");
   });
 
   test('a model name the loader rejects is reported before the file names', async () => {
