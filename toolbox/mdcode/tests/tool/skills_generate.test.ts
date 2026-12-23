@@ -25,9 +25,6 @@ import {storeLine} from '../../src/libts/semantic/runtime/store';
 import {validatePushRequirements} from '../../src/libts/semantic/validate';
 import {profiles, skillsGenerate} from '../../src/tool/commands';
 import {passGraphChecks, passSourceCheck} from '../libts/mocks';
-import {pinOssie03} from '../libts/ossie03';
-
-pinOssie03('1');
 
 const CTX = new ApiContext('test-project', 'us', 'test-token');
 
@@ -94,7 +91,6 @@ afterEach(() => {
   mock.restore();
 });
 
-
 describe('kcmd skills-generate: what lands on disk', () => {
   test('the directory is named for the skill, not for the caller', async () => {
     writeModel('commerce.yaml', modelText('commerce', 'IssueCredit'));
@@ -123,7 +119,6 @@ describe('kcmd skills-generate: what lands on disk', () => {
   });
 });
 
-
 describe('kcmd skills-generate: a broken profile file', () => {
   test('is reported as an error, not thrown', async () => {
     writeModel('commerce.yaml', modelText('commerce', 'IssueCredit'));
@@ -132,7 +127,6 @@ describe('kcmd skills-generate: a broken profile file', () => {
     expect(logs.join('\n')).toContain('commerce.profile.prod.yaml');
   });
 });
-
 
 describe('kcmd skills-generate: a profile file', () => {
   // A profile file names no deployment target, so the skill says there is no
@@ -164,7 +158,6 @@ actions:
         'target');
   });
 });
-
 
 describe('kcmd skills-generate: --force replaces rather than layers', () => {
   test('a page for an action the model dropped is removed', async () => {
@@ -200,7 +193,6 @@ describe('kcmd skills-generate: --force replaces rather than layers', () => {
   });
 });
 
-
 describe('kcmd skills-generate: two models, one name', () => {
   test('a collision is refused rather than silently resolved', async () => {
     // A skill name is a lossy form of a model name. Writing both would leave
@@ -217,7 +209,6 @@ describe('kcmd skills-generate: two models, one name', () => {
     expect(fs.existsSync(path.join('skills', 'sales-orders'))).toBe(false);
   });
 });
-
 
 // The runtime's store is the one the deployments for the selected profile
 // name: those that name it in `profile`, or that name none for `default`.
@@ -564,7 +555,6 @@ actions:
          expect(skill).toContain('- Store: `acme-ops/prod/commerce`');
        });
 });
-
 
 describe('createSemanticRuntimes: a column binding is read in the store\'s SQL', () => {
   const CLUSTER =

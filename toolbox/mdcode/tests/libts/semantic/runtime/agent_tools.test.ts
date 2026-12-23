@@ -11,9 +11,6 @@ import {resolveInheritance} from '../../../../src/libts/semantic/resolve_inherit
 import {actionTools, modelTools, readableEntities} from '../../../../src/libts/semantic/runtime/agent_tools';
 import {dialectFor} from '../../../../src/libts/semantic/runtime/dialect';
 import {SemanticRuntime} from '../../../../src/libts/semantic/runtime/runtime';
-import {pinOssie03} from '../../ossie03';
-
-pinOssie03('1');
 
 const FIXTURES = path.join(__dirname, '..', 'fixtures', 'ossie03');
 
@@ -54,7 +51,6 @@ const RUNNABLE: Partial<Action> = {
   },
   guards: [],
 };
-
 
 describe('action tools', () => {
   const model = loadFixtureModel('actions_place_order.yaml');
@@ -146,7 +142,6 @@ describe('action tools', () => {
         expect(byName['memo'].required).toBe(false);
       });
 });
-
 
 describe('what counts as runnable under a profile', () => {
   const model = loadFixtureModel('actions_place_order.yaml');
@@ -252,7 +247,6 @@ describe('what counts as runnable under a profile', () => {
   });
 });
 
-
 describe('the shape of an entity key withholds no tool', () => {
   const model = loadFixtureModel('actions_place_order.yaml');
 
@@ -296,7 +290,6 @@ describe('the shape of an entity key withholds no tool', () => {
   });
 });
 
-
 describe('parameter formatting', () => {
   const model = loadFixtureModel('actions_place_order.yaml');
 
@@ -327,7 +320,6 @@ describe('parameter formatting', () => {
       });
 });
 
-
 describe('one name space for everything a model offers', () => {
   const model = loadFixtureModel('actions_place_order.yaml');
 
@@ -350,7 +342,6 @@ describe('one name space for everything a model offers', () => {
     expect(actions.map(t => t.name)).toEqual(['place_order']);
   });
 });
-
 
 describe('the instruction an agent is given comes from the model', () => {
   const model = loadFixtureModel('actions_place_order.yaml');
@@ -383,7 +374,6 @@ describe('the instruction an agent is given comes from the model', () => {
     expect(instruction).toContain('You work a returns desk.\n\nNever invent');
   });
 });
-
 
 describe('an entity whose fields await transpilation', () => {
   const model = loadFixtureModel('actions_place_order.yaml');
@@ -419,7 +409,6 @@ describe('an entity whose fields await transpilation', () => {
     expect(after.fields).toEqual(before.fields);
   });
 });
-
 
 describe('a column binding with a comment', () => {
   const model: SemanticModel = {
@@ -541,7 +530,6 @@ entities:
   });
 });
 
-
 test('a table whose own name holds a space is readable', () => {
   const {models} = loadModels(`version: "0.3.0.dev0/google"
 name: m
@@ -555,7 +543,6 @@ entities:
   expect(readableEntities(runtime, dialectFor(runtime.store)).map(r => r.table))
       .toEqual(['`order items`']);
 });
-
 
 describe('a Spanner table in a named schema', () => {
   test('is named with its schema', () => {

@@ -703,12 +703,11 @@ function keysData(
 // profile's name in `qualifier`. Returns undefined when there is no record.
 function fieldExpressionsData(
     model: SemanticModel, entity: Entity): Record<string, any>|undefined {
-  const ossie03 = isOssie03Version(model.version);
   const records =
-      (fields: ReadonlyArray<Pick<Field, 'name'|'sql'|'dialects'|'stringForm'>>,
+      (fields: ReadonlyArray<Pick<Field, 'name'|'sql'|'dialects'>>,
        qualifier?: string) =>
           fields.flatMap(
-              f => expressionRecords(f, ossie03).map(
+              f => expressionRecords(f).map(
                   r => compact({name: f.name, qualifier, ...r})));
   const fieldExpressions = [
     ...records(entity.fields),
@@ -725,8 +724,7 @@ function fieldExpressionsData(
 function metricAspects(
     model: SemanticModel, metric: Metric,
     ownerName?: string): Record<string, any> {
-  const expressions =
-      expressionRecords(metric, isOssie03Version(model.version));
+  const expressions = expressionRecords(metric);
   return compact({
     'semantic-metric': metricAspectData(model, metric, ownerName),
     ...objectAspects(metric, model.version),
@@ -756,23 +754,16 @@ function metricAspectData(
   });
 }
 
-// The records of one expression, in the order written. In 0.3.0, portable
-// `sql` is written first with no `dialect`, followed by each
-// `nonportable_dialects` entry. In 0.2.0dev, a plain string gives one record
-// with no `dialect`, so a pull can tell it from a dialect list.
+// The records of one expression, in the order written. Portable `sql` is
+// written first with no `dialect`, followed by each `nonportable_dialects`
+// entry.
 function expressionRecords(
-    {sql, dialects = [], stringForm}: Pick<
-        Field, 'sql'|'dialects'|'stringForm'>,
-    ossie03 = false): Array<{dialect?: string; sql: string}> {
-  if (ossie03) {
-    return [
-      ...(sql !== undefined ? [{sql}] : []),
-      ...dialects.map(d => ({dialect: d.dialect, sql: d.expression})),
-    ];
-  }
-  return stringForm ?
-      [{sql: dialects[0].expression}] :
-      dialects.map(d => ({dialect: d.dialect, sql: d.expression}));
+    {sql, dialects = []}: Pick<Field, 'sql'|'dialects'>):
+    Array<{dialect?: string; sql: string}> {
+  return [
+    ...(sql !== undefined ? [{sql}] : []),
+    ...dialects.map(d => ({dialect: d.dialect, sql: d.expression})),
+  ];
 }
 
 // The model's named profiles, in declaration order. The default profile has no

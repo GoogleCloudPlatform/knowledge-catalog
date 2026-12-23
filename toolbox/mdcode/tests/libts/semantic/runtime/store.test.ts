@@ -17,9 +17,6 @@ import {ApiContext} from '../../../../src/libts/gcp/context';
 import {SemanticModel} from '../../../../src/libts/semantic/ir';
 import {loadModels} from '../../../../src/libts/semantic/loader';
 import {AlloyDbDatabase, resolveStore, storeLine, withPrimaryInstance} from '../../../../src/libts/semantic/runtime/store';
-import {pinOssie03} from '../../ossie03';
-
-pinOssie03('1');
 
 // The store `model` runs against under `profile`, read with no declared
 // profile.
@@ -49,7 +46,6 @@ function bound(target: string, source: string): SemanticModel {
       `    fields:\n` +
       `      - {name: id, datatype: Integer, expression: {nonportable_dialects: [{dialect: ANSI_SQL, expression: id}]}}\n`);
 }
-
 
 describe('where a model says it lives', () => {
   test('the deployment target is the store, split into its parts', () => {
@@ -113,7 +109,6 @@ describe('where a model says it lives', () => {
     expect(store.error).toContain('no deployment target');
   });
 });
-
 
 describe('a binding that disagrees with the target', () => {
   // Push refuses a Spanner deployment that binds an entity to a table outside
@@ -187,7 +182,6 @@ describe('a binding that disagrees with the target', () => {
              .toEqual({error: expect.stringContaining(`binds 'Customer' to ${raw}`)});
        });
 });
-
 
 // A model may name more than one destination: the same graph published to
 // BigQuery for analysis and to Spanner for operations is one model deployed
@@ -317,7 +311,6 @@ describe('a model that declares more than one deployment target', () => {
              });
        });
 });
-
 
 // A model names its stores in `deployments:`, each for the profile it names or
 // for `default` when it names none. The runtime asks for one profile's store.
@@ -532,7 +525,6 @@ describe('the store a profile uses', () => {
   });
 });
 
-
 describe('an AlloyDB source', () => {
   const CLUSTER =
       'alloydb.googleapis.com/projects/p/locations/us-central1/clusters/c';
@@ -566,7 +558,6 @@ describe('an AlloyDB source', () => {
         .toContain("entity 'Customer' to a table outside that database");
   });
 });
-
 
 // A connection to an AlloyDB database goes through an instance, and a cluster
 // target names none. The cluster's primary instance is the one to use.

@@ -1,6 +1,6 @@
 // Unit tests for 0.3.0 entity-scoped metrics: IR, SQL helpers, loading,
 // expression checks (including opaque nonportable_dialects), leaf/constraint
-// rules, profiles, deployments, Spanner warnings, and KCMD_OSSIE_0_3=0 parity.
+// rules, profiles, deployments, and Spanner warnings.
 
 import {beforeAll, describe, expect, test} from 'bun:test';
 import * as fs from 'node:fs';
@@ -8,15 +8,13 @@ import * as path from 'node:path';
 
 import {expressionProblems} from '../../../src/libts/semantic/expression_checks';
 import {allMetrics, SemanticModel} from '../../../src/libts/semantic/ir';
-import {entityAndMetricWarnings, fromDocument, loadModels} from '../../../src/libts/semantic/loader';
+import {entityAndMetricWarnings, loadModels} from '../../../src/libts/semantic/loader';
 import {ossieTree} from '../../../src/libts/semantic/ossie_parser';
 import {applyProfile, loadProfileFile, profileProblems, pruneUnavailable, validateProfileCompleteness} from '../../../src/libts/semantic/resolve_profiles';
 import {generateSpannerPropertyGraph} from '../../../src/libts/semantic/spanner';
 import {aggSourceCalls, isOssieAggCall, loadSqlEngine, ossieAggCalls, ossieAggModifier, ossieColumns, ossieSourceQualifierMatches} from '../../../src/libts/semantic/sql_parser';
 import {validateDeployments, validatePushRequirements} from '../../../src/libts/semantic/validate';
-import {pinOssie03, withOssie03} from '../ossie03';
 
-pinOssie03('1');
 beforeAll(loadSqlEngine);
 
 const BQ_TABLE = (t: string) => `bigquery.googleapis.com/projects/p/datasets/d/tables/${t}`;
@@ -384,7 +382,7 @@ describe('entity-scoped metric sql reference, source, AGG, and opaque dialect ru
   });
 });
 
-describe('leaves, descriptions, constraints, profiles, deployments, Spanner, and flag-off parity', () => {
+describe('leaves, descriptions, constraints, profiles, deployments, and Spanner', () => {
   test('refuses non-leaf entity metrics, checks description length, and validates constraint refs', () => {
     const nonLeaf = loadOne(doc({
       entities: [
@@ -520,7 +518,7 @@ describe('leaves, descriptions, constraints, profiles, deployments, Spanner, and
     expect(undeployedWarns).toEqual(wantAlloy);
   });
 
-  test('BigQuery AGG(source.m) refusal, Spanner refusal and warnings, and KCMD_OSSIE_0_3=0 parity', () => {
+  test('BigQuery AGG(source.m) refusal and Spanner refusal and warnings', () => {
     const bqAgg = loadOne(doc({
       deployments: [{name: 'bq1', target: BQ_GRAPH('g1')}, {name: 'bq2', target: BQ_GRAPH('g2')}],
       entities: [
@@ -572,28 +570,5 @@ describe('leaves, descriptions, constraints, profiles, deployments, Spanner, and
       "metric 'orders.rev' is not emitted: Spanner Graph has no MEASURE, so metrics have no home in it",
       "metric 'all_rev' is not emitted: Spanner Graph has no MEASURE, so metrics have no home in it",
     ]);
-
-    withOssie03('0', () => {
-      expect(() => fromDocument({
-        version: '0.2.0.dev0/google',
-        semantic_model: [{name: 'commerce', entities: [{
-          name: 'orders', source: BQ_TABLE('orders'), primary_key: ['id'],
-          fields: [{name: 'id', expression: 'id'}], metrics: [{name: 'rev', expression: 'COUNT(id)'}],
-        }]}],
-      })).toThrow("unknown key 'metrics'");
-      const loaded = loadModels(JSON.stringify({
-        version: '0.2.0.dev0/google',
-        semantic_model: [{
-          name: 'commerce',
-          entities: [{name: 'orders', source: SP_TABLE('orders'), primary_key: ['id'], fields: [{name: 'id', expression: 'id'}]}],
-          metrics: [{name: 'all_rev', expression: 'COUNT(orders.id)'}],
-        }],
-      }));
-      expect([loaded.warnings, loaded.models[0].entities[0].metrics, expressionProblems(loaded.models[0], 'commerce.yaml')]).toEqual([[], undefined, []]);
-      expect(allMetrics(loaded.models[0]).map(m => m.qualifiedName)).toEqual(['all_rev']);
-      expect(generateSpannerPropertyGraph(loaded.models[0]).warnings).toEqual([
-        "metric 'all_rev' is not emitted: Spanner Graph has no MEASURE, so model-level metrics have no home in it",
-      ]);
-    });
   });
 });

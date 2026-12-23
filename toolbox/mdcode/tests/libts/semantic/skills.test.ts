@@ -29,9 +29,6 @@ import {Action, SemanticModel} from '../../../src/libts/semantic/ir';
 import {loadModels} from '../../../src/libts/semantic/loader';
 import {SemanticRuntime} from '../../../src/libts/semantic/runtime/runtime';
 import {generateSkill, skillNameFor, whyNameIsInvalid} from '../../../src/libts/semantic/skills';
-import {pinOssie03} from '../ossie03';
-
-pinOssie03('1');
 
 const FIXTURES = path.join(__dirname, 'fixtures');
 
@@ -96,7 +93,6 @@ function body(document: string): string {
   return document.replace(/^---\n[\s\S]*?\n---\n/, '');
 }
 
-
 describe('the skill name', () => {
   test('a model name becomes a name the spec accepts', () => {
     expect(skillNameFor('commerce')).toBe('commerce');
@@ -143,7 +139,6 @@ describe('the skill name', () => {
     expect(frontmatter(out.files['SKILL.md']).name).toBe(out.name);
   });
 });
-
 
 describe('SKILL.md frontmatter', () => {
   const model = loadFixtureModel('actions_place_order.yaml');
@@ -197,7 +192,6 @@ describe('SKILL.md frontmatter', () => {
     expect(skill).not.toContain('name: no\n');
   });
 });
-
 
 describe('SKILL.md is a router', () => {
   const model = loadFixtureModel('actions_place_order.yaml');
@@ -258,7 +252,6 @@ describe('SKILL.md is a router', () => {
   });
 });
 
-
 describe('an action reference', () => {
   const model = loadFixtureModel('actions_place_order.yaml');
   const out = generate(rt(withAction(model, RUNNABLE)));
@@ -314,7 +307,6 @@ describe('an action reference', () => {
       });
 });
 
-
 describe('the rules on a reference page', () => {
   const model = loadFixtureModel('actions_place_order.yaml');
   // Both a rule that stops the write and one that does not, so the page has
@@ -354,7 +346,6 @@ describe('the rules on a reference page', () => {
     expect(reference).not.toContain('PositiveQuantity');
   });
 });
-
 
 describe('when the runtime would refuse the call', () => {
   const model = loadFixtureModel('actions_place_order.yaml');
@@ -434,7 +425,6 @@ describe('when the runtime would refuse the call', () => {
   });
 });
 
-
 describe('what a key matching nothing costs', () => {
   const model = loadFixtureModel('actions_place_order.yaml');
 
@@ -473,7 +463,6 @@ describe('what a key matching nothing costs', () => {
     expect(out).not.toContain('costs you the call rather than the data');
   });
 });
-
 
 describe('the binding is one section', () => {
   const model = loadFixtureModel('actions_place_order.yaml');
@@ -577,7 +566,6 @@ describe('the binding is one section', () => {
   });
 });
 
-
 describe('text that would otherwise break the output', () => {
   const model = loadFixtureModel('actions_place_order.yaml');
 
@@ -666,7 +654,6 @@ describe('text that would otherwise break the output', () => {
     }
   });
 });
-
 
 // -- Golden corpus: the whole generated skill, reviewable as files. --
 //
@@ -760,7 +747,6 @@ describe('a description that does not fit', () => {
     expect(description).not.toContain(' more.');
   });
 });
-
 
 describe('golden skill: the fixture generates these exact files', () => {
   const model = loadFixtureModel('actions_place_order.yaml');

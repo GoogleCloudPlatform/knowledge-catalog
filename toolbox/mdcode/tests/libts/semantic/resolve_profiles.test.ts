@@ -7,7 +7,7 @@
 import {beforeAll, describe, expect, spyOn, test} from 'bun:test';
 import * as yaml from 'yaml';
 
-import {expressionProblems, selfReferences} from '../../../src/libts/semantic/expression_checks';
+import {expressionProblems} from '../../../src/libts/semantic/expression_checks';
 import {Field, isFieldBound, ProfileEntityBinding, ProfileSpec, SemanticModel} from '../../../src/libts/semantic/ir';
 import {generateCatalogResources} from '../../../src/libts/semantic/knowledge_catalog';
 import * as loader from '../../../src/libts/semantic/loader';
@@ -22,17 +22,10 @@ import * as sqlUtils from '../../../src/libts/semantic/sql_expr_utils';
 import {loadSqlEngine} from '../../../src/libts/semantic/sql_parser';
 import {bindingJoinKeyWarnings, validatePushRequirements} from '../../../src/libts/semantic/validate';
 import {YAML_OPTIONS} from '../../../src/libts/semantic/yaml_options';
-import {pinOssie03, withOssie03} from '../ossie03';
-
-pinOssie03('1');
 
 beforeAll(async () => {
   await loadSqlEngine();
 });
-
-// Runs a test under KCMD_OSSIE_0_3=0 for a 0.2.0.dev0-only branch in src/.
-const test02 = (name: string, fn: () => void) =>
-    test(name, () => withOssie03('0', fn));
 
 const ansiExpr = (expression: string) =>
     ({nonportable_dialects: [{dialect: 'ANSI_SQL', expression}]});
@@ -98,7 +91,6 @@ const applyProfileObj = (logical: any, profile: any, name: string) =>
     applyProfileFile(
         loadLogical(logical), yaml.stringify(profile, YAML_OPTIONS), name);
 
-
 // An action's executor is its only physical facet: the same operation is
 // performed by DML where the data is relational and by a call to whoever owns
 // the data where it is not. These build the smallest pair that shows a profile
@@ -154,7 +146,6 @@ function profileWithAction(action: any, name = 'analytical'): any {
 
 const actionOfModel = (m: SemanticModel, name: string) =>
     (m.actions ?? []).find(a => a.name === name)!;
-
 
 describe('an executor is a binding a profile supplies', () => {
   test('a profile binds an action the logical model leaves open', () => {
@@ -252,7 +243,6 @@ describe('an executor is a binding a profile supplies', () => {
   });
 });
 
-
 // A loaded IR model with one field left unbound, for the pruning pass.
 function irModel(version: SemanticModel['version'] = '0.3.0.dev0/google'): SemanticModel {
   return {
@@ -289,7 +279,6 @@ function irModel(version: SemanticModel['version'] = '0.3.0.dev0/google'): Seman
     ],
   };
 }
-const irModel02 = (): SemanticModel => irModel('0.2.0.dev0/google');
 
 const BQ = (t: string) => `bigquery.googleapis.com/projects/p/datasets/d/tables/${t}`;
 // A field whose expression is `expression`, by default the field's name.
@@ -317,26 +306,9 @@ function profile(over: Partial<ProfileSpec> = {}): ProfileSpec {
     ...over,
   };
 }
-function profile02(over: Partial<ProfileSpec> = {}): ProfileSpec {
-  return {
-    name: 'prod',
-    entities: [
-      {name: 'Customer', source: BQ('customer'), primaryKey: ['c_custkey'],
-       fields: [...CUSTOMER_COLUMNS, column('lifetimeValue', 'ltv')]},
-      {name: 'Order', source: BQ('orders'), primaryKey: ['o_orderkey'],
-       fields: [column('key', 'o_orderkey'), column('customerKey', 'o_custkey')]},
-    ],
-    relationships: [{name: 'PlacedBy', fromColumns: ['o_custkey'], toColumns: ['c_custkey']}],
-    ...over,
-  };
-}
 // profile's Customer binding with lifetimeValue excluded.
 const CUSTOMER_WITHOUT_LTV =
     {...profile().entities[0], fields: CUSTOMER_COLUMNS, fieldsExclude: ['lifetimeValue']};
-// Profile prod's error for Customer stating none of `keys` (0.2.0.dev0).
-const noKeys = (keys: string) =>
-    `profile 'prod': entity 'Customer' has no ${keys} in this profile; the ` +
-    "model file's keys are columns of its own table, so state this profile's keys";
 // Profile prod's error for `field`, written 'Entity.field', reading `column`
 // through its model file expression, or through the one it inherits from `owner`.
 const readsColumn = (field: string, column: string, owner?: string, keyOrJoin = false) =>
@@ -350,7 +322,6 @@ const fieldNames = (m: SemanticModel, entity: string) =>
 const metricNames = (m: SemanticModel) => (m.metrics ?? []).map(mt => mt.name);
 const relNames = (m: SemanticModel) => (m.relationships ?? []).map(r => r.name);
 const actionNames = (m: SemanticModel) => (m.actions ?? []).map(a => a.name);
-
 
 describe('pruneUnavailable drops what a binding cannot answer', () => {
   test('an unbound field is removed from its entity', () => {
@@ -375,68 +346,6 @@ describe('pruneUnavailable drops what a binding cannot answer', () => {
   test('a metric whose fields are all bound survives', () => {
     const {model} = pruneUnavailable(irModel(), 'operational');
     expect(metricNames(model)).toContain('order_count');
-  });
-
-  // 0.2.0.dev0 sibling-field dependency propagation (resolve_profiles.ts:4319-4321).
-  test02('a field that reads an unavailable field is unavailable too, transitively', () => {
-    // `discount` is unbound; `net_amount` reads it, `tax` reads `net_amount`,
-    // and `total_tax` reads `tax`. All three go with it.
-    const chain = (discount: Partial<Field>, excluded: string[] = []):
-        SemanticModel => ({
-          name: 'sales',
-          entities: [{
-            name: 'Order', dataSource: 'p.d.orders', keys: ['o_id'],
-            excludedFields: excluded,
-            fields: [
-              {name: 'gross_amount', expression: 'gross'},
-              {name: 'discount', ...discount},
-              {name: 'net_amount', expression: 'Order.gross_amount - Order.discount'},
-              {name: 'tax', expression: 'Order.net_amount * 0.08'},
-            ],
-          }],
-          relationships: [],
-          metrics: [
-            {name: 'total_tax', expression: 'SUM(Order.tax)', entity: 'Order'},
-            {name: 'gross', expression: 'SUM(Order.gross_amount)', entity: 'Order'},
-          ],
-        });
-    for (const m of [chain({}), chain({expression: 'disc'}, ['discount'])]) {
-      const {model, report} = pruneUnavailable(m, 'prod');
-      expect(fieldNames(model, 'Order')).toEqual(['gross_amount']);
-      expect(report.droppedFields).toEqual([
-        {name: 'Order.net_amount', reason: 'reads Order.discount, which is unavailable'},
-        {name: 'Order.tax', reason: 'reads Order.net_amount, which is unavailable'},
-      ]);
-      expect(metricNames(model)).toEqual(['gross']);
-      expect(report.droppedMetrics).toEqual([
-        {name: 'total_tax', reason: 'field Order.tax is unavailable', field: 'Order.tax'},
-      ]);
-    }
-  });
-
-  // 0.2.0.dev0 sibling-field dependency propagation (resolve_profiles.ts:4319-4321).
-  test02('an inherited field that reads an unavailable one is excluded on the leaf', () => {
-    // `y` reads `x`, which is unbound. The leaf inherits both and declares no
-    // line for either, so pruning marks both excluded there.
-    const m: SemanticModel = {
-      name: 'h',
-      entities: [
-        {name: 'P', dataSource: 'p.d.parent', keys: ['id'], fields: [
-          {name: 'id', expression: 'id'},
-          {name: 'x'},
-          {name: 'y', expression: 'P.x + 1'},
-        ]},
-        {name: 'C', dataSource: 'p.d.child', keys: ['id'], extends: ['P'], fields: []},
-      ],
-      relationships: [],
-      metrics: [],
-    };
-    const {model, report} = pruneUnavailable(m, 'prod');
-    expect(report.droppedFields.map(d => d.name)).toContain('C.y');
-    expect(model.entities.find(e => e.name === 'C')!.excludedFields)
-        .toEqual(['x', 'y']);
-    const resolved = resolveInheritance(model).model;
-    expect(fieldNames(resolved, 'C')).not.toContain('y');
   });
 
   test('an inherited unbound field is excluded on the subtype of a concrete parent', () => {
@@ -482,33 +391,6 @@ describe('pruneUnavailable drops what a binding cannot answer', () => {
     expect(model.entities.find(e => e.name === 'C')!.excludedFields)
         .toEqual(['email']);
     expect(fieldNames(resolveInheritance(model).model, 'C')).toEqual(['id']);
-  });
-
-  // 0.2.0.dev0 sibling-field dependency propagation (resolve_profiles.ts:4319-4321).
-  test02('a restated field that reads an unavailable one does not fall back to the ancestor', () => {
-    // C restates `y` to read its own `bonus`, which is unbound. Removing C's
-    // line alone would hand C the ancestor's `P.x + 1` again.
-    const m: SemanticModel = {
-      name: 'h',
-      entities: [
-        {name: 'P', dataSource: 'p.d.parent', keys: ['id'], fields: [
-          {name: 'id', expression: 'id'},
-          {name: 'x', expression: 'x'},
-          {name: 'y', expression: 'P.x + 1'},
-        ]},
-        {name: 'C', dataSource: 'p.d.child', keys: ['id'], extends: ['P'], fields: [
-          {name: 'bonus'},
-          {name: 'y', expression: 'C.x + C.bonus'},
-        ]},
-      ],
-      relationships: [],
-      metrics: [],
-    };
-    const {model, report} = pruneUnavailable(m, 'default');
-    expect(report.droppedFields).toEqual(
-        [{name: 'C.y', reason: 'reads C.bonus, which is unavailable'}]);
-    expect(fieldNames(resolveInheritance(model).model, 'C')).not.toContain('y');
-    expect(fieldNames(resolveInheritance(model).model, 'P')).toContain('y');
   });
 
   test('a metric is dropped when a text it can read reaches an unavailable field', () => {
@@ -570,26 +452,6 @@ describe('pruneUnavailable drops what a binding cannot answer', () => {
     const res = pruneUnavailable(multiHop, 'operational');
     expect(metricNames(res.model)).toEqual(['products_per_customer']);
     expect(res.report.droppedMetrics).toEqual([]);
-  });
-
-  // 0.2.0.dev0 sibling-field dependency propagation (resolve_profiles.ts:213-227, 4319-4321).
-  test02('an excluded field is not read for propagation', () => {
-    const m = irModel02();
-    m.entities[0].excludedFields = ['odd'];
-    m.entities[0].fields.push({name: 'odd', expression: 'a; b'});
-    const {report} = pruneUnavailable(m, 'operational');
-    expect(report.warnings).toEqual([]);
-  });
-
-  // 0.2.0.dev0 sibling-field dependency propagation (resolve_profiles.ts:213-227, 4319-4321).
-  test02('nothing is parsed for propagation when nothing is unbound', () => {
-    const m = irModel02();
-    m.entities[0].fields = m.entities[0].fields.map(
-        f => ({...f, expression: f.expression ?? 'ltv'}));
-    m.entities[0].fields.push({name: 'odd', expression: 'a; b'});
-    const {report} = pruneUnavailable(m, 'operational');
-    expect(report.droppedFields).toEqual([]);
-    expect(report.warnings).toEqual([]);
   });
 
   test('a metric is pruned on every text it carries when its sources name no one dialect', () => {
@@ -769,7 +631,6 @@ describe('pruneUnavailable drops what a binding cannot answer', () => {
   });
 });
 
-
 describe('an action a binding cannot perform is unavailable', () => {
   function irWithActions(): any {
     const m: any = irModel();
@@ -860,7 +721,6 @@ describe('an action a binding cannot perform is unavailable', () => {
     expect(report.droppedActions).toEqual([]);
   });
 });
-
 
 describe('applyProfileFile reads a profile file', () => {
   // A profile file in the sibling-file form: a top-level profile object.
@@ -1016,28 +876,7 @@ describe('applyProfileFile reads a profile file', () => {
           .toMatch(/which a profile may not set/);
     }
   });
-
-  // 0.2.0.dev0 semantic_model array wrapper allows >1 entry at schema level (loader.ts:1485-1495).
-  test02('a profile file against a document with two models is an error', () => {
-    const logical = {
-      semantic_model: [
-        {name: 'commerce', entities: [{name: 'Customer', primary_key: ['key'], fields: [{name: 'key'}]}]},
-        {name: 'other', entities: []},
-      ],
-    };
-    const res = profileForDocument(
-        {
-          name: 'sales.yaml',
-          text: yaml.stringify(
-              {version: '0.2.0.dev0/google', ...logical}, YAML_OPTIONS),
-        },
-        [{name: 'prod', text: 'name: prod\n'}],
-        'prod');
-    expect(res.kind === 'error' && res.error)
-        .toMatch(/a document declares one model/);
-  });
 });
-
 
 describe('loadProfileFile', () => {
   const TEXT = `name: prod
@@ -1074,10 +913,10 @@ actions:
     expect(orders.primaryKey).toEqual(['o_id']);
     expect(orders.uniqueKeys).toEqual([['o_ref']]);
     expect(orders.fields![0]).toEqual({
-      name: 'amount', sql: 'net_amount', stringForm: false,
+      name: 'amount', sql: 'net_amount',
     });
     expect(orders.fields![1]).toEqual({
-      name: 'region', expression: 'region_code', stringForm: false,
+      name: 'region', expression: 'region_code',
       dialects: [{dialect: 'BIGQUERY', expression: 'region_code'}],
     });
     expect(orders.fieldsExclude).toEqual(['legacy_code']);
@@ -1140,7 +979,6 @@ actions:
         .toThrow(/not a profile file/);
   });
 });
-
 
 describe('validateProfileCompleteness', () => {
   test('a complete profile passes', () => {
@@ -1231,19 +1069,6 @@ describe('validateProfileCompleteness', () => {
         .toContain('more than one database');
   });
 
-  // 0.2.0.dev0 physical-column join checks (resolve_profiles.ts:1874-1878, 3306-3321).
-  test02('a relationship with no, uneven or non-column join columns is reported', () => {
-    expect(validateProfileCompleteness(irModel02(), profile02({
-      relationships: [{name: 'PlacedBy', fromColumns: [], toColumns: []}],
-    })).join('\n')).toContain("relationship 'PlacedBy' has no join columns");
-    expect(validateProfileCompleteness(irModel02(), profile02({
-      relationships: [{name: 'PlacedBy', fromColumns: ['a', 'b'], toColumns: ['c']}],
-    })).join('\n')).toContain('from_columns (2) and to_columns (1) have different lengths');
-    expect(validateProfileCompleteness(irModel02(), profile02({
-      relationships: [{name: 'PlacedBy', fromColumns: ['LOWER(a)'], toColumns: ['c']}],
-    })).join('\n')).toContain('is not a physical column name');
-  });
-
   // In 0.3.0, omitting primary_key inherits Customer's model key (`key`), so
   // `key` must be bound in `fields` (not excluded), lifetimeValue is unbound,
   // and `name` reads a column of the model file's table.
@@ -1256,30 +1081,6 @@ describe('validateProfileCompleteness', () => {
       readsColumn('Customer.key', 'c_custkey', undefined, true),
       readsColumn('Customer.name', 'c_name'),
     ]);
-  });
-
-  // 0.2.0.dev0 sibling-field dependency propagation (resolve_profiles.ts:3688-3713, 4319-4342).
-  test02('a field depending on an excluded one must be excluded or rebound, transitively', () => {
-    const m = irModel02();
-    const customer = m.entities[0];
-    customer.fields.push({name: 'doubled', expression: 'Customer.name * 2'});
-    customer.fields.push({name: 'quadrupled', expression: 'Customer.doubled * 2'});
-    const excludingName = (...more: Field[]) => profile02({
-      entities: [{
-        ...profile02().entities[0], fieldsExclude: ['name'],
-        fields: [CUSTOMER_COLUMNS[0], column('lifetimeValue', 'ltv'), ...more],
-      }, profile02().entities[1]],
-      metricsExclude: '*',
-    });
-    const errors = validateProfileCompleteness(m, excludingName());
-    expect(errors.join('\n')).toContain(
-        "field 'Customer.doubled' depends on 'Customer.name'");
-    expect(errors.join('\n')).toContain(
-        "field 'Customer.quadrupled' depends on 'Customer.name'");
-    // quadrupled reads only fields, so the profile need not restate it.
-    expect(validateProfileCompleteness(
-               m, excludingName(column('doubled', 'raw_doubled'))))
-        .toEqual([]);
   });
 
   // The expression of metric avg_lifetime_value, anchored on Customer. A name
@@ -1333,32 +1134,6 @@ describe('validateProfileCompleteness', () => {
     expect(validateProfileCompleteness(
                m, profile({metricsExclude: ['avg_lifetime_value']})).join('\n'))
         .not.toContain('avg_lifetime_value');
-  });
-
-  // 0.2.0.dev0 sibling-field dependency propagation across two databases (resolve_profiles.ts:3688-3713, 4319-4342).
-  test02('with sources in two databases, the dependency rules read every text', () => {
-    const SPANNER = (t: string) =>
-        `spanner.googleapis.com/projects/p/instances/i/databases/db/tables/${t}`;
-    const named = (orders: string) => profile02({
-      entities: [
-        {
-          name: 'Customer', source: BQ('customer'), fieldsExclude: ['lifetimeValue'],
-          fields: [{
-            name: 'name',
-            dialects: [
-              {dialect: 'BIGQUERY', expression: 'c_name'},
-              {dialect: 'ANSI_SQL', expression: 'Customer.lifetimeValue'},
-            ],
-          }],
-        },
-        {name: 'Order', source: orders},
-      ],
-    });
-    const dependsOn = "field 'Customer.name' depends on 'Customer.lifetimeValue'";
-    expect(validateProfileCompleteness(irModel02(), named(BQ('orders'))).join('\n'))
-        .not.toContain(dependsOn);
-    expect(validateProfileCompleteness(irModel02(), named(SPANNER('orders'))).join('\n'))
-        .toContain(dependsOn);
   });
 
   test("an ANSI_SQL text is read as the profile's own SQL by every rule", () => {
@@ -1464,24 +1239,9 @@ describe('validateProfileCompleteness', () => {
   });
 });
 
-
 describe('validateProfileConsistency', () => {
   const p = (name: string, extra: Partial<ProfileSpec> = {}): ProfileSpec =>
       ({name, entities: [], relationships: [], ...extra});
-
-  // 0.2.0.dev0 keyless profile key flexibility and empty primary_key fallback (resolve_profiles.ts:3982-3987).
-  test02('profiles may state keys of different shapes for one entity', () => {
-    const m = irModel02();
-    m.entities[1].keys = [];
-    // d states an empty primary key, so its join is checked against the model
-    // file's key, the column `key`, which its to_columns cover.
-    expect(validateProfileConsistency(m, [
-      p('a', {entities: [{name: 'Order', primaryKey: ['id']}]}), p('b'),
-      p('c', {entities: [{name: 'Order', uniqueKeys: [['tenant', 'oid']]}]}),
-      p('d', {entities: [{name: 'Customer', primaryKey: []}],
-              relationships: [{name: 'PlacedBy', fromColumns: ['o_custkey'], toColumns: ['key']}]}),
-    ])).toEqual([]);
-  });
 
   test('cardinality may not vary by profile', () => {
     // PlacedBy's to_columns cover Customer's primary key in the model file;
@@ -1504,7 +1264,6 @@ describe('validateProfileConsistency', () => {
     ], undefined, {graphProfiles})).toEqual([]);
   });
 });
-
 
 describe('profile completeness: sources, keys, relationships and inheritance', () => {
   const base = profile;
@@ -1589,195 +1348,25 @@ describe('profile completeness: sources, keys, relationships and inheritance', (
     expect(() => validateProfileCompleteness(m, base())).not.toThrow();
   });
 
-  // 0.2.0.dev0 physical-column key-shape checks (resolve_profiles.ts:3250-3269, 4354-4404),
-  // plus the 0.2.0-vs-0.3.0 contrast test below.
-  describe('where the model file states keys, a profile states its own of the same shape (0.2.0.dev0)', () => {
-    const keep = "a profile's keys keep the model file's key shape";
-    const validateCustomerKeys = (
-        profileKeys: Partial<ProfileEntityBinding>,
-        modelKeys: {
-          keys?: string[];
-          uniqueKeys?: string[][];
-          version?: SemanticModel['version'];
-        } = {}) => {
-      const run = () => {
-        const is03 = modelKeys.version !== undefined;
-        const m = is03 ? irModel(modelKeys.version) : irModel02();
-        const baseSpec = is03 ? base : profile02;
-        if (modelKeys.keys !== undefined) m.entities[0].keys = modelKeys.keys;
-        m.entities[0].uniqueKeys = modelKeys.uniqueKeys ?? [['email'], ['phone']];
-        return validateProfileCompleteness(m, baseSpec({
-          entities: [{...baseSpec().entities[0], ...profileKeys}, baseSpec().entities[1]],
-        }));
-      };
-      return modelKeys.version === undefined ? withOssie03('0', run) : run();
+  test.each<SemanticModel['version']>([
+    '0.3.0.dev0/google',
+    '0.3.0.dev0',
+  ])('uses 0.3.0 field-based key-shape checks for %s models', version => {
+    const validateCustomerKeys = (profileKeys: Partial<ProfileEntityBinding>) => {
+      const m = irModel(version);
+      m.entities[0].uniqueKeys = [['email'], ['phone']];
+      return validateProfileCompleteness(m, base({
+        entities: [{...base().entities[0], ...profileKeys}, base().entities[1]],
+      }));
     };
-
-    test('passes when the profile keeps the same key shape with renamed columns', () => {
-      const errors = validateCustomerKeys(
-          {primaryKey: ['p_key'], uniqueKeys: [['p_email'], ['p_phone']]});
-
-      expect(errors).toEqual([]);
-    });
-
-    test.each<[string, Partial<ProfileEntityBinding>, string]>([
-      ['omitted unique_keys', {}, 'unique_keys'],
-      ['empty primary_key and unique_keys', {primaryKey: [], uniqueKeys: []},
-       'primary_key or unique_keys'],
-      ['empty inner unique_keys entry', {uniqueKeys: [[]]}, 'unique_keys'],
-    ])('reports missing keys without duplicating a shape error for %s',
-       (_case, profileKeys, missing) => {
-      const errors = validateCustomerKeys(profileKeys);
-
-      expect(errors).toEqual([noKeys(missing)]);
-    });
-
-    test('reports primary_key with too many columns', () => {
-      const errors = validateCustomerKeys({
-        primaryKey: ['p_key', 'p_email'],
-        uniqueKeys: [['p_email'], ['p_phone']],
-      });
-
-      expect(errors).toEqual([
-        `profile 'prod': entity 'Customer' primary_key states 2 columns where ` +
-        `the model file states 1; ${keep}, so state 1`,
-      ]);
-    });
-
-    test('reports too few unique keys, including trailing empty inner entries', () => {
-      const expected = [
-        `profile 'prod': entity 'Customer' states 1 unique key where the ` +
-        `model file states 2; ${keep}, so state 2`,
-      ];
-
-      expect(validateCustomerKeys({uniqueKeys: [['p_email']]})).toEqual(expected);
-      expect(validateCustomerKeys({uniqueKeys: [['p_email'], []]})).toEqual(expected);
-    });
-
-    test('reports too many unique keys', () => {
-      const errors = validateCustomerKeys(
-          {uniqueKeys: [['p_email'], ['p_phone'], ['p_key']]});
-
-      expect(errors).toEqual([
-        `profile 'prod': entity 'Customer' states 3 unique keys where the ` +
-        `model file states 2; ${keep}, so state 2`,
-      ]);
-    });
-
-    test('reports wrong column counts inside individual unique keys', () => {
-      const singleMismatch = validateCustomerKeys(
-          {uniqueKeys: [['p_email', 'p_phone'], ['p_phone']]});
-      const bothMismatch = validateCustomerKeys(
-          {uniqueKeys: [['p_email', 'p_phone'], ['p_phone', 'p_key']]});
-
-      expect(singleMismatch).toEqual([
-        `profile 'prod': entity 'Customer' unique_keys entry 1 states 2 columns ` +
-        `where the model file states 1; ${keep}, so state 1`,
-      ]);
-      expect(bothMismatch).toEqual([
-        `profile 'prod': entity 'Customer' unique_keys entry 1 states 2 columns ` +
-        `where the model file states 1; ${keep}, so state 1`,
-        `profile 'prod': entity 'Customer' unique_keys entry 2 states 2 columns ` +
-        `where the model file states 1; ${keep}, so state 1`,
-      ]);
-    });
-
-    test('reports the authored index when an empty unique key precedes a mismatch', () => {
-      const errors = validateCustomerKeys(
-          {uniqueKeys: [[], ['p_email', 'p_phone']]},
-          {uniqueKeys: [['email']]});
-
-      expect(errors).toEqual([
-        `profile 'prod': entity 'Customer' unique_keys entry 2 states 2 columns ` +
-        `where the model file states 1; ${keep}, so state 1`,
-      ]);
-    });
-
-    test('reports combined missing primary_key and key-shape mismatches', () => {
-      const missingPk =
-          validateCustomerKeys({primaryKey: [], uniqueKeys: [['p_email']]});
-      const bothShapeMismatch = validateCustomerKeys(
-          {primaryKey: ['p_key', 'p_email'], uniqueKeys: [['p_email']]});
-
-      expect(missingPk).toEqual([
-        noKeys('primary_key'),
-        `profile 'prod': entity 'Customer' states 1 unique key where the ` +
-        `model file states 2; ${keep}, so state 2`,
-      ]);
-      expect(bothShapeMismatch).toEqual([
-        `profile 'prod': entity 'Customer' primary_key states 2 columns where ` +
-        `the model file states 1; ${keep}, so state 1`,
-        `profile 'prod': entity 'Customer' states 1 unique key where the ` +
-        `model file states 2; ${keep}, so state 2`,
-      ]);
-    });
-
-    test('validates heterogeneous multi-column keys positionally and uses singular "1 column"', () => {
-      const modelKeys = {
-        keys: ['c_tenant', 'c_key'],
-        uniqueKeys: [['c_email', 'c_region'], ['c_phone']],
-      };
-
-      const matching = validateCustomerKeys(
-          {
-            primaryKey: ['p_tenant', 'p_key'],
-            uniqueKeys: [['p_email', 'p_region'], ['p_phone']],
-          },
-          modelKeys);
-      const reordered = validateCustomerKeys(
-          {
-            primaryKey: ['p_tenant', 'p_key'],
-            uniqueKeys: [['p_phone'], ['p_email', 'p_region']],
-          },
-          modelKeys);
-      const shrunk = validateCustomerKeys(
-          {primaryKey: ['p_key'], uniqueKeys: [['p_email'], ['p_phone']]},
-          modelKeys);
-
-      expect(matching).toEqual([]);
-      expect(reordered).toEqual([
-        `profile 'prod': entity 'Customer' unique_keys entry 1 states 1 column ` +
-        `where the model file states 2; ${keep}, so state 2`,
-        `profile 'prod': entity 'Customer' unique_keys entry 2 states 2 columns ` +
-        `where the model file states 1; ${keep}, so state 1`,
-      ]);
-      expect(shrunk).toEqual([
-        `profile 'prod': entity 'Customer' primary_key states 1 column where ` +
-        `the model file states 2; ${keep}, so state 2`,
-        `profile 'prod': entity 'Customer' unique_keys entry 1 states 1 column ` +
-        `where the model file states 2; ${keep}, so state 2`,
-      ]);
-    });
-
-    test('treats an empty model unique key as none', () => {
-      const errors = validateCustomerKeys({}, {uniqueKeys: [[]]});
-
-      expect(errors).toEqual([]);
-    });
-
-    test('allows any profile key shape when the model file states no keys', () => {
-      const errors = validateCustomerKeys(
-          {primaryKey: ['p_a', 'p_b'], uniqueKeys: [['p_email', 'p_region']]},
-          {keys: [], uniqueKeys: []});
-
-      expect(errors).toEqual([]);
-    });
-
-    test.each<SemanticModel['version']>([
-      '0.3.0.dev0/google',
-      '0.3.0.dev0',
-    ])('uses 0.3.0 field-based key-shape checks instead of 0.2.0dev column checks for %s models', version => {
-      const first = validateCustomerKeys(
-          {primaryKey: ['p_key', 'p_email'], uniqueKeys: [['p_email']]},
-          {version});
-      const second = validateCustomerKeys(
-          {uniqueKeys: [['p_email', 'p_phone'], ['p_phone']]},
-          {version});
-      for (const errs of [first, second]) {
-        expect(errs.some(e => e.includes('where the model file states'))).toBe(false);
-        expect(errs.some(e => e.includes("must keep the model file's key shape"))).toBe(true);
-      }
-    });
+    const first = validateCustomerKeys(
+        {primaryKey: ['p_key', 'p_email'], uniqueKeys: [['p_email']]});
+    const second = validateCustomerKeys(
+        {uniqueKeys: [['p_email', 'p_phone'], ['p_phone']]});
+    for (const errs of [first, second]) {
+      expect(errs.some(e => e.includes('where the model file states'))).toBe(false);
+      expect(errs.some(e => e.includes("must keep the model file's key shape"))).toBe(true);
+    }
   });
 
   test('association relationships are not checked for join fields', () => {
@@ -1794,17 +1383,6 @@ describe('profile completeness: sources, keys, relationships and inheritance', (
       entities: [CUSTOMER_WITHOUT_LTV, base().entities[1]], metricsExclude: '*',
     });
     expect(validateProfileCompleteness(irModel(), profile)).toEqual([]);
-  });
-
-  // 0.2.0.dev0 requires profiles to restate both join sides (resolve_profiles.ts:1874-1878, 3306-3309).
-  test02('a relationship side the profile leaves to the model file is rejected', () => {
-    for (const relationships of [
-      [{name: 'PlacedBy', fromColumns: ['o_cust'], toColumns: []}],
-      [],
-    ]) {
-      expect(validateProfileCompleteness(irModel02(), profile02({relationships})).join('\n'))
-          .toContain("relationship 'PlacedBy' has no join columns in this profile");
-    }
   });
 
   test('cardinality: a model file with no join fields is left out; a join on a unique key counts', () => {
@@ -1894,7 +1472,6 @@ entities:
       });
 });
 
-
 describe('profile overlay edges', () => {
   const BQ = (t: string) => `bigquery.googleapis.com/projects/p/datasets/d/tables/${t}`;
   const logical = () => ({
@@ -1964,7 +1541,7 @@ entities:
     const f = p.entities[0].fields![0];
     expect(f).toEqual({
       name: 'amount', importedExpression: 'amt', importedDialect: 'SPANNER',
-      dialects: [{dialect: 'SPANNER', expression: 'amt'}], stringForm: false,
+      dialects: [{dialect: 'SPANNER', expression: 'amt'}],
     });
     expect(isFieldBound(f)).toBe(true);
     expect(() => loadProfileFile(
@@ -1975,7 +1552,6 @@ entities:
             'takes at least one entry');
   });
 });
-
 
 describe('profile application: exclusions, duplicates and catalog names', () => {
   // vip extends customer; both have their own table.
@@ -2044,7 +1620,6 @@ describe('profile application: exclusions, duplicates and catalog names', () => 
   });
 });
 
-
 describe('completeness sees the model as the profile does', () => {
   const BQ = (t: string) => `bigquery.googleapis.com/projects/p/datasets/d/tables/${t}`;
   // vip extends customer; both have their own table.
@@ -2095,16 +1670,6 @@ describe('completeness sees the model as the profile does', () => {
       {name: 'customer', source: BQ('c'), fields: [ID, {name: 'email', expression: "'anon'"}]},
       {name: 'vip', source: BQ('v'), fields: [ID]},
     ]))).toEqual([]);
-  });
-
-  // 0.2.0.dev0 physical-column key check (resolve_profiles.ts:3234-3245).
-  test02('a profile key column must be a physical column name', () => {
-    const errors = validateProfileCompleteness(model(true, '0.2.0.dev0/google'), spec([
-      {name: 'customer', source: BQ('c'), primaryKey: ['LOWER(id)'], uniqueKeys: [['a.b']]},
-      {name: 'vip', source: BQ('v')},
-    ]));
-    expect(errors.join('\n')).toContain(
-        "entity 'customer' key columns 'LOWER(id)', 'a.b' are not physical column names");
   });
 
   test('only the accepted source forms are accepted', () => {
@@ -2275,7 +1840,6 @@ describe('completeness sees the model as the profile does', () => {
   });
 });
 
-
 describe('profile rules', () => {
   const BQ = (t: string) => `bigquery.googleapis.com/projects/p/datasets/d/tables/${t}`;
 
@@ -2306,175 +1870,6 @@ describe('profile rules', () => {
     const opts = {graphProfiles: new Set(['default', 'prod'])};
     expect(validateProfileConsistency(model(true), [prod], undefined, opts)).toEqual([]);
     expect(validateProfileConsistency(model(false), [prod], undefined, opts)).toEqual([]);
-  });
-
-  // 0.2.0.dev0 own-entity field references and field case checks (resolve_profiles.ts:3157-3189).
-  test02('a profile field expression may not read another entity or a missing field', () => {
-    const errors = validateProfileCompleteness(irModel02(), {
-      name: 'prod',
-      entities: [
-        {name: 'Customer', source: BQ('customer'),
-         fields: [{name: 'lifetimeValue',
-                   expression: 'Customer.lifetimeValu + Order.key + Customer.`NAME`'}]},
-        {name: 'Order', source: BQ('orders')},
-      ],
-      relationships: [{name: 'PlacedBy', fromColumns: ['o_custkey'], toColumns: ['c_custkey']}],
-    }).join('\n');
-    expect(errors).toContain("field 'Customer.lifetimeValue' reads entity 'Order'");
-    expect(errors).toContain("reads 'Customer.lifetimeValu', which is not a field of 'Customer'");
-    expect(errors).toContain(
-        "profile 'prod': field 'Customer.lifetimeValue': 'Customer.`NAME`' uses field name " +
-        "'NAME', which differs in case from field 'name'.");
-  });
-
-  // 0.2.0.dev0 field self-reference cycles (resolve_profiles.ts:3197-3212, expression_checks.ts:914).
-  test02('a profile field expression may not name its own field', () => {
-    const errors = validateProfileCompleteness(irModel02(), {
-      name: 'prod',
-      entities: [
-        {name: 'Customer', source: BQ('customer'),
-         fields: [{name: 'lifetimeValue', expression: 'Customer.lifetimeValue * 2'}]},
-        {name: 'Order', source: BQ('orders')},
-      ],
-      relationships: [{name: 'PlacedBy', fromColumns: ['o_custkey'], toColumns: ['c_custkey']}],
-    });
-    const named = errors.filter(e => e.includes('names itself'));
-    expect(named).toHaveLength(1);
-    expect(named[0]).toEndWith(
-        ": field 'Customer.lifetimeValue' names itself; a field expression " +
-        'may name other fields of its entity, but not itself, directly or ' +
-        'through other fields; to read the column of that name, write it ' +
-        "without the qualifier: 'lifetimeValue'");
-  });
-
-  // A field names itself only in the text the profile's database runs: its
-  // entry for the profile's dialect, else its ANSI_SQL one. Read as
-  // PostgreSQL, the ANSI_SQL entry here names `party.code`, but no AlloyDB
-  // table runs it.
-  test.each([
-    ['c_code', 0],
-    ["party.code || 'x'", 1],
-  ])('a profile field on AlloyDB tables names itself only in its ALLOYDB entry: %s', (alloydb, count) => {
-    const model: SemanticModel = {
-      name: 'm',
-      entities: [{name: 'party', dataSource: '', keys: ['id'],
-                  fields: [{name: 'id'}, {name: 'data'}, {name: 'code'}]}],
-      relationships: [],
-      metrics: [],
-    };
-    // 0.2.0.dev0 field self-reference cycles (resolve_profiles.ts:3197-3212, expression_checks.ts:914).
-    const errors = withOssie03('0', () => validateProfileCompleteness(model, {
-      name: 'prod',
-      entities: [{
-        name: 'party', primaryKey: ['id'],
-        source: 'alloydb.googleapis.com/projects/p/locations/l/clusters/c/databases/d/schemas/public/tables/party',
-        fields: [
-          {name: 'id', expression: 'id'},
-          {name: 'data', expression: 'data'},
-          {name: 'code', dialects: [
-            {dialect: 'ALLOYDB', expression: alloydb},
-            {dialect: 'ANSI_SQL', expression: 'party.data # party.code'},
-          ]},
-        ],
-      }],
-      relationships: [],
-    }));
-    expect(errors.filter(e => e.includes('names itself'))).toHaveLength(count);
-  });
-
-  // The fields the profile restates and those it inherits from the model file
-  // are read together, in the text the profile's database runs. A cycle the
-  // caller reports in the model file, through the same texts, is left out.
-  // With no lookup of the tables' dialect, no text is read.
-  const AD = (t: string) => `alloydb.googleapis.com/projects/p/locations/l/clusters/c/databases/d/schemas/public/tables/${t}`;
-  const SP = 'spanner.googleapis.com/projects/p/instances/i/databases/d/tables/party';
-  test.each<[string, Partial<Field>, Field, string, string[], CompletenessOptions]>([
-    ['an inherited ALLOYDB entry', {dialects: [
-      {dialect: 'BIGQUERY', expression: 'party.data'},
-      {dialect: 'ALLOYDB', expression: "party.code || 'x'"},
-    ]}, {name: 'data', expression: 'data'}, AD('party'), ["field 'party.code' names itself"], {}],
-    ['through a restated field', {expression: 'party.data'}, {name: 'data', expression: 'party.code'}, AD('party'), [
-      "field 'party.data' names itself through 'party.code'",
-      "field 'party.code' names itself through 'party.data'",
-    ], {}],
-    ['a model file cycle the caller reports', {expression: 'party.code'}, {name: 'data', expression: 'data'}, BQ('party'), [], {}],
-    ['a restated text beside the cycle the caller reports', {expression: 'party.code'}, {name: 'code', expression: 'party.code * 2'}, BQ('party'), [
-      "field 'party.code' names itself",
-    ], {}],
-    ['a cycle the caller reports in an AlloyDB text', {dialects: [
-      {dialect: 'BIGQUERY', expression: 'party.code + 1'},
-      {dialect: 'ALLOYDB', expression: "party.code || 'x'"},
-    ]}, {name: 'data', expression: 'data'}, AD('party'), [], {ownSqlOnly: {}}],
-    ['a cycle the caller reports in a BigQuery text', {dialects: [
-      {dialect: 'ALLOYDB', expression: "party.code || 'x'"},
-      {dialect: 'BIGQUERY', expression: 'party.code + 1'},
-    ]}, {name: 'data', expression: 'data'}, BQ('party'), [], {ownSqlOnly: {}}],
-    ['a cycle the caller reports in an ANSI_SQL text', {dialects: [
-      {dialect: 'ANSI_SQL', expression: 'party.code + 1'},
-    ]}, {name: 'data', expression: 'data'}, BQ('party'), [], {ownSqlOnly: {}}],
-    ['tables whose dialect no lookup read', {dialects: [
-      {dialect: 'SPANNER', expression: 'c_code'},
-      {dialect: 'ANSI_SQL', expression: 'party.code + 1'},
-    ]}, {name: 'data', expression: 'data'}, SP, [], {readWithoutDialect: true, ownSqlOnly: {dialect: 'SPANNER'}}],
-  ])('a field names itself under a profile: %s', (_, code, restated, source, expected, opts) => {
-    // A bare expression, as the loader reads it.
-    const bare = (name: string): Field =>
-        ({name, expression: name, dialects: [{dialect: 'ANSI_SQL', expression: name}]});
-    const model: SemanticModel = {
-      name: 'm',
-      entities: [{name: 'party', dataSource: '', keys: ['id'], fields: [
-        bare('id'),
-        bare('data'),
-        {name: 'code', ...code},
-      ]}],
-      relationships: [],
-      metrics: [],
-    };
-    // 0.2.0.dev0 field self-reference cycles (resolve_profiles.ts:3197-3212, expression_checks.ts:914).
-    const errors = withOssie03('0', () => validateProfileCompleteness(model, {
-      name: 'prod',
-      entities: [{name: 'party', primaryKey: ['id'], source, fields: [
-        {name: 'id', expression: 'id'},
-        restated,
-      ]}],
-      relationships: [],
-    }, [], {ownSqlOnly: {dialect: 'BIGQUERY'}, ...opts}));
-    expect(errors.filter(e => e.includes('names itself'))
-               .map(e => e.slice(0, e.indexOf(';'))))
-        .toEqual(expected.map(e => `profile 'prod': ${e}`));
-  });
-
-  // A binding no table of the profile runs forms no cycle: an abstract
-  // supertype's, or one a concrete supertype excludes, that the subtype
-  // restates.
-  test.each([true, false])('a supertype binding no table runs names nothing under a profile: abstract %p', abstract => {
-    const model: SemanticModel = {
-      name: 'm',
-      entities: [
-        {name: 'Party', dataSource: '', keys: abstract ? [] : ['id'], abstract, fields: [
-          {name: 'id', ...abstract ? {} : {expression: 'id'}},
-          {name: 'code', dialects: [
-            {dialect: 'BIGQUERY', expression: 'c_code'},
-            {dialect: 'ALLOYDB', expression: "Party.code || 'x'"},
-          ]},
-        ]},
-        {name: 'Customer', dataSource: '', keys: ['id'], extends: ['Party'],
-         fields: [{name: 'id', expression: 'id'}]},
-      ],
-      relationships: [],
-      metrics: [],
-    };
-    const customer = {name: 'Customer', primaryKey: ['id'], source: AD('customer'),
-                      fields: [{name: 'id', expression: 'id'}, {name: 'code', expression: 'c_code'}]};
-    const party = {name: 'Party', primaryKey: ['id'], source: AD('party'),
-                   fields: [{name: 'id', expression: 'id'}], fieldsExclude: ['code']};
-    // 0.2.0.dev0 field self-reference cycles (resolve_profiles.ts:3197-3212, expression_checks.ts:914).
-    const errors = withOssie03('0', () => validateProfileCompleteness(model, {
-      name: 'prod',
-      entities: abstract ? [customer] : [party, customer],
-      relationships: [],
-    }, [], {ownSqlOnly: {dialect: 'BIGQUERY'}}));
-    expect(errors.filter(e => e.includes('names itself'))).toEqual([]);
   });
 
   // Only the allowlisted dialects, each once.
@@ -2543,342 +1938,6 @@ describe('profile rules', () => {
         .toThrow(
             "profile 'prod': entity 'o': field 'a': the ANSI_SQL entry of " +
             "'nonportable_dialects' is only a comment; write the field's SQL");
-  });
-
-  // 0.2.0.dev0 inherited qualifier-only checks (resolve_profiles.ts:923-936, loader.ts:664-683).
-  test02('a profile binding may not leave an inheriting entity only its qualifier', () => {
-    const {models} = loadModels(`version: "0.2.0.dev0/google"
-semantic_model:
-  - name: shop
-    entities:
-      - name: base
-        source: bigquery.googleapis.com/projects/p/datasets/d/tables/base
-        primary_key: [id]
-        fields:
-          - {name: id, expression: id}
-          - {name: notes, expression: notes}
-      - name: orders
-        extends: [base]
-        source: bigquery.googleapis.com/projects/p/datasets/d/tables/orders
-        primary_key: [id]
-    deployments:
-      - name: default
-        target: bigquery.googleapis.com/projects/p/datasets/d/propertyGraphs/shop
-`);
-    const profile = (expression: string) =>
-        `name: prod\nentities:\n  - name: base\n    fields:\n      - {name: notes, expression: ${expression}}\n`;
-    expect(applyProfileFile(models[0], profile('"base.orders."'), 'prod')).toEqual({
-      error: "profile 'prod': entity 'orders' inherits field 'notes': read on " +
-          "'orders', 'expression' is only the qualifier 'orders.'; write the " +
-          "field's SQL",
-    });
-    expect(applyProfileFile(models[0], profile('"base.notes"'), 'prod'))
-        .not.toHaveProperty('error');
-  });
-
-  // 0.2.0.dev0 inherited qualifier-only checks (resolve_profiles.ts:3031-3039, loader.ts:664-683).
-  test02('completeness reports a profile binding that leaves an inheriting entity only its qualifier, as the apply does', () => {
-    const {models} = loadModels(`version: "0.2.0.dev0/google"
-semantic_model:
-  - name: shop
-    entities:
-      - name: base
-        source: bigquery.googleapis.com/projects/p/datasets/d/tables/base
-        primary_key: [id]
-        fields:
-          - {name: id, expression: id}
-          - {name: notes}
-      - name: orders
-        extends: [base]
-        source: bigquery.googleapis.com/projects/p/datasets/d/tables/orders
-        primary_key: [id]
-`);
-    const profile = (expression: string) => loadProfileFile(`name: prod
-entities:
-  - name: base
-    source: bigquery.googleapis.com/projects/p/datasets/prod/tables/base
-    primary_key: [id]
-    fields:
-      - {name: id, expression: id}
-      - {name: notes, expression: ${expression}}
-  - name: orders
-    source: bigquery.googleapis.com/projects/p/datasets/prod/tables/orders
-    primary_key: [id]
-    fields: [{name: id, expression: id}]
-`, 'prod');
-    expect(validateProfileCompleteness(models[0], profile('"base.orders."')))
-        .toEqual([
-          "profile 'prod': entity 'orders' inherits field 'notes': read on " +
-          "'orders', 'expression' is only the qualifier 'orders.'; write the " +
-          "field's SQL",
-        ]);
-    // orders inherits a binding that reads only fields.
-    expect(validateProfileCompleteness(models[0], profile('UPPER(base.id)')))
-        .toEqual([]);
-    // A binding the reader rejects is reported once, where the profile writes
-    // it, also when a profile built in memory gives it with no dialect list.
-    for (const notes of [
-           {name: 'notes', expression: '-- todo'},
-           {name: 'notes', importedExpression: '-- todo', importedDialect: 'POSTGRES'},
-         ]) {
-      expect(validateProfileCompleteness(models[0], {
-        name: 'prod',
-        relationships: [],
-        entities: [
-          keyedById('base', 'bigquery.googleapis.com/projects/p/datasets/prod/tables/base', notes),
-          keyedById('orders', 'bigquery.googleapis.com/projects/p/datasets/prod/tables/orders'),
-        ],
-      })).toEqual([expect.stringMatching(
-          /^profile 'prod': entity 'base': field 'notes': .* is only a comment; write the field's SQL$/)]);
-    }
-  });
-
-  // A field an entity binds itself is checked where it is declared, so the
-  // inherited check reads only the fields the entity takes from an ancestor.
-  // 0.2.0.dev0 inherited qualifier-only checks (resolve_profiles.ts:923-936, 3031-3039).
-  test02('the inherited check of the profile checks reads only what an entity inherits, and completeness lists every field', () => {
-    const BQ = (t: string) =>
-        `bigquery.googleapis.com/projects/p/datasets/d/tables/${t}`;
-    // A model built in memory skips the loader, so `own` holds no SQL.
-    const base: SemanticModel = {
-      name: 'shop',
-      relationships: [],
-      metrics: [],
-      entities: [
-        {
-          name: 'base',
-          dataSource: 'p.d.base',
-          keys: ['id'],
-          fields: [
-            {name: 'id', expression: 'id'},
-            {name: 'label', expression: 'label'},
-            {name: 'tag', expression: 'tag'},
-            {name: 'memo', expression: 'memo'},
-            // It holds no SQL where it is declared, which push reports.
-            {name: 'old', expression: '-- old'},
-          ],
-        },
-        {
-          name: 'orders',
-          extends: ['base'],
-          dataSource: 'p.d.orders',
-          keys: ['id'],
-          fields: [
-            {name: 'id', expression: 'id'},
-            {name: 'own', expression: '-- todo'},
-            {name: 'memo', expression: '/* todo */'},
-            // A line that binds nothing takes the ancestor's binding.
-            {name: 'tag'},
-          ],
-        },
-      ],
-    };
-    const profile = loadProfileFile(`name: prod
-entities:
-  - name: base
-    source: ${BQ('base')}
-    primary_key: [id]
-    fields:
-      - {name: id, expression: id}
-      - {name: label, expression: "base.orders."}
-      - {name: tag, expression: "base.orders."}
-      - {name: memo, expression: memo}
-  - name: orders
-    source: ${BQ('orders')}
-    primary_key: [id]
-    fields: [{name: id, expression: id}]
-`, 'prod');
-    const inherited = (field: string) =>
-        `profile 'prod': entity 'orders' inherits field '${field}': read on ` +
-        `'orders', 'expression' is only the qualifier 'orders.'; write the ` +
-        `field's SQL`;
-    // Fields the entity declares come first.
-    expect(() => applyProfile(base, profile)).toThrow(inherited('tag'));
-    expect(validateProfileCompleteness(base, profile))
-        .toEqual([inherited('tag'), inherited('label')]);
-  });
-
-  // A dialect list cannot hold an imported text with no imported dialect, or
-  // one marked BIGQUERY beside a target text. A model built in memory can
-  // also carry an imported text beside its dialect list. Push reads each such
-  // text.
-  // 0.2.0.dev0 inherited qualifier-only check in validatePushRequirements (expression_checks.ts:862-876).
-  test02('push reads an inherited imported text outside the dialect list', () => {
-    // Each imported text holds SQL on `base` and is only the qualifier
-    // `orders.` on `orders`. Each target text reads only a field, so `orders`
-    // may inherit it.
-    const shop: SemanticModel = {
-      name: 'shop',
-      relationships: [],
-      metrics: [],
-      entities: [
-        {
-          name: 'base',
-          dataSource: 'p.d.base',
-          keys: ['id'],
-          fields: [
-            {name: 'id', expression: 'id'},
-            {
-              name: 'loose',
-              expression: 'base.id',
-              importedExpression: 'base.orders.',
-            },
-            {
-              name: 'marked',
-              expression: 'base.id',
-              importedExpression: 'base.orders.',
-              importedDialect: 'BIGQUERY',
-            },
-            {
-              name: 'listed',
-              dialects: [{dialect: 'BIGQUERY', expression: 'base.id'}],
-              expression: 'base.id',
-              importedExpression: 'base.orders.',
-              importedDialect: 'POSTGRES',
-            },
-            // Its target text has no SQL where it is declared, which push
-            // reports there.
-            {
-              name: 'todo',
-              expression: '-- todo',
-              importedExpression: 'base.orders.',
-            },
-          ],
-        },
-        {
-          name: 'orders',
-          extends: ['base'],
-          dataSource: 'p.d.orders',
-          keys: ['id'],
-          fields: [{name: 'id', expression: 'id'}],
-        },
-      ],
-    };
-    const problem = (field: string) =>
-        `entity 'orders' inherits field '${field}': read on 'orders', ` +
-        (field === 'todo' ? `'expression' is only a comment and ` : '') +
-        `'importedExpression' is only the qualifier 'orders.'; write the ` +
-        `field's SQL`;
-    const fields = ['loose', 'marked', 'listed', 'todo'];
-    expect(validatePushRequirements(
-               [{document: 'shop.yaml', model: shop}]))
-        .toEqual([
-          "field 'base.todo' in model 'shop' (shop.yaml): 'expression' is " +
-              "only a comment; write the field's SQL, or remove 'expression' " +
-              'to leave the field unbound.',
-          ...fields.map(f => `model 'shop' (shop.yaml): ${problem(f)}.`),
-        ]);
-  });
-
-  // A load dialect other than BigQuery picks the target text from that
-  // dialect's entry. The entry already names the text, so it is not named
-  // again.
-  // 0.2.0.dev0 inherited qualifier-only check under non-default load dialect (resolve_profiles.ts:923-936, expression_checks.ts:862-876).
-  test02('the inherited check names a text once when the load dialect picks it from a dialect entry', () => {
-    const shop: SemanticModel = {
-      name: 'shop',
-      relationships: [],
-      metrics: [],
-      entities: [
-        {
-          name: 'base',
-          dataSource: 'p.d.base',
-          keys: ['id'],
-          fields: [{name: 'id', expression: 'id'}, {name: 'note'}],
-        },
-        {
-          name: 'orders',
-          extends: ['base'],
-          dataSource: 'p.d.orders',
-          keys: ['id'],
-          fields: [{name: 'id', expression: 'id'}],
-        },
-      ],
-    };
-    const note = {
-      name: 'note',
-      dialects: [{dialect: 'SPANNER' as const, expression: 'base.orders.'}],
-    };
-    const BQ = (t: string) =>
-        `bigquery.googleapis.com/projects/p/datasets/d/tables/${t}`;
-    const profile: ProfileSpec = {
-      name: 'prod',
-      relationships: [],
-      entities: [
-        {name: 'base', source: BQ('base'), fields: [note]},
-        {name: 'orders', source: BQ('orders')},
-      ],
-    };
-    const problem = "entity 'orders' inherits field 'note': read on " +
-        "'orders', the SPANNER entry of 'expression' is only the qualifier " +
-        "'orders.'; write the field's SQL";
-    expect(() => applyProfile(shop, profile, {load: {dialect: 'SPANNER'}}))
-        .toThrow(`profile 'prod': ${problem}`);
-    // Push reads the field as a load with the SPANNER dialect gives it.
-    const loaded = structuredClone(shop);
-    loaded.entities[0].fields[1] =
-        {...note, stringForm: false, expression: 'base.orders.'};
-    expect(validatePushRequirements(
-               [{document: 'shop.yaml', model: loaded}]))
-        .toEqual([`model 'shop' (shop.yaml): ${problem}.`]);
-  });
-
-  // In PostgreSQL `#` is an operator, so `base.orders.# pts` holds SQL on
-  // `orders`. A load in that dialect gives the field that text as its target
-  // text, which BigQuery would read as the qualifier `orders.` and a comment.
-  // 0.2.0.dev0 inherited qualifier-only check under Postgres `#` operator (resolve_profiles.ts:923-936, 3031-3039).
-  test02('the profile checks read an inherited field in its own dialects under any load dialect', () => {
-    const PG = (t: string) =>
-        `cloudsql.googleapis.com/projects/p/locations/us-central1/instances/inst/databases/db/schemas/public/tables/${t}`;
-    const pts = `
-            expression:
-              dialects:
-                - dialect: POSTGRES
-                  expression: "base.orders.# pts"`;
-    const modelText = (bound: boolean) => `version: "0.2.0.dev0/google"
-semantic_model:
-  - name: shop
-    entities:
-      - name: base
-        source: "${PG('base')}"
-        primary_key: [id]
-        fields:
-          - {name: id, expression: id}
-          - name: pts${bound ? pts : ''}
-      - name: orders
-        extends: [base]
-        source: "${PG('orders')}"
-        primary_key: [id]
-        fields:
-          - {name: id, expression: id}
-`;
-    const profileText = `name: prod
-entities:
-  - name: base
-    source: "${PG('base')}"
-    fields:
-      - name: pts${pts.replace(/\n {4}/g, '\n')}
-  - name: orders
-    source: "${PG('orders')}"
-`;
-    const load = (text: string) => loadSemanticModels(
-        [{name: 'shop.yaml', text}],
-        {dialect: 'POSTGRES', bindingOptional: true});
-    const applied = applyProfileFile(
-        load(modelText(false)).models[0].model, profileText, 'prod',
-        {load: {dialect: 'POSTGRES'}});
-    expect('error' in applied ? applied.error : undefined).toBeUndefined();
-    // The model file binds the field, and the profile binds only sources.
-    const bound = load(modelText(true));
-    expect(bound.error).toBeUndefined();
-    const sources: ProfileSpec = {
-      name: 'prod',
-      relationships: [],
-      entities: [keyedById('base', PG('base')), keyedById('orders', PG('orders'))],
-    };
-    expect(() => applyProfile(bound.models[0].model, sources)).not.toThrow();
-    expect(validateProfileCompleteness(bound.models[0].model, sources))
-        .toEqual([]);
   });
 
   // The warning would say kcmd could not read SQL that is not there.
@@ -3103,12 +2162,6 @@ entities:
     relationships: [],
   }) as any;
 
-  // 0.2.0.dev0 unknown-ancestry guard on own-entity field references (resolve_profiles.ts:3170-3171).
-  test02('does not call a field unknown on an entity whose own ancestors do not resolve', () => {
-    const spec = bindsAll([{name: 'e', expression: 'UPPER(E.a)'}]);
-    expect(validateProfileCompleteness(unknownAncestry([], '0.2.0.dev0/google'), spec)).toEqual([]);
-  });
-
   // Restating an inherited field by its name alone is not a binding, and push
   // reports that line once the hierarchy resolves. E.a still reads A's
   // binding, which reads a column.
@@ -3166,147 +2219,7 @@ entities:
     expect(dx).toMatchObject({expression: 'd_x', type: 'Decimal', description: 'the x'});
     expect(resolved.find(e => e.name === 'B')!.fields.map(f => f.name)).toEqual(['id']);
   });
-
-  // 0.2.0.dev0 inherited sibling-field dependency propagation (resolve_profiles.ts:3688-3713, 4319-4342).
-  test02('an inherited computed field depending on a field the subtype excludes must go too', () => {
-    const model: SemanticModel = {
-      name: 'm',
-      entities: [
-        {name: 'customer', dataSource: 'p.d.c', keys: ['id'], fields: [
-          {name: 'id', expression: 'id'}, {name: 'gross', expression: 'gross'},
-          {name: 'discount', expression: 'discount'},
-          {name: 'net', expression: 'customer.gross - customer.discount'},
-        ]},
-        {name: 'vip', extends: ['customer'], dataSource: 'p.d.v', keys: ['id'], fields: []},
-      ],
-      relationships: [],
-    } as any;
-    // net reads only fields, so the profile need not restate it.
-    const errors = validateProfileCompleteness(model, {
-      name: 'prod',
-      entities: [keyedById('customer', BQ('c'), column('gross'), column('discount')),
-                 {...keyedById('vip', BQ('v'), column('gross')), fieldsExclude: ['discount']}],
-      relationships: [],
-    });
-    expect(errors).toEqual([
-      "profile 'prod': field 'vip.net' depends on 'vip.discount', which this profile " +
-          "excludes; add 'net' to the 'fields_exclude' of entity 'vip', or rebind it",
-    ]);
-    // The name the message gives, in the list it names, clears it.
-    expect(validateProfileCompleteness(model, {
-      name: 'prod',
-      entities: [keyedById('customer', BQ('c'), column('gross'), column('discount')),
-                 {...keyedById('vip', BQ('v'), column('gross')), fieldsExclude: ['discount', 'net']}],
-      relationships: [],
-    })).toEqual([]);
-    // A field the profile binds in 'fields' moves from there.
-    expect(validateProfileCompleteness(model, {
-      name: 'prod',
-      entities: [keyedById('customer', BQ('c'), column('gross'), column('discount')),
-                 {...keyedById('vip', BQ('v'), column('gross'), column('net', 'vip.gross - vip.discount')),
-                  fieldsExclude: ['discount']}],
-      relationships: [],
-    })).toEqual([
-      "profile 'prod': field 'vip.net' depends on 'vip.discount', which this profile " +
-          "excludes; move 'net' from 'fields' to the 'fields_exclude' of entity 'vip', or " +
-          'rebind it',
-    ]);
-  });
-
-  // leaf extends root directly and through mid. Inheritance gives leaf the
-  // binding of the ancestor with the most ancestors, mid, though root is
-  // nearer by breadth. The check reads that binding.
-  // 0.2.0.dev0 inherited sibling-field dependency propagation (resolve_profiles.ts:213-241, 3688-3713, 4319-4342).
-  describe('an inherited field reads the binding inheritance keeps (0.2.0.dev0)', () => {
-    const model = (rootB: string, midB: string): SemanticModel => ({
-      name: 'm',
-      entities: [
-        {name: 'root', dataSource: 'p.d.r', keys: ['r_id'], fields: [
-          {name: 'r_id', expression: 'r_id'}, {name: 'a', expression: 'col_a'},
-          {name: 'b', expression: rootB},
-        ]},
-        {name: 'mid', extends: ['root'], dataSource: 'p.d.m', keys: ['m_id'],
-         fields: [{name: 'm_id', expression: 'm_id'}, {name: 'b', expression: midB}]},
-        {name: 'leaf', extends: ['root', 'mid'], dataSource: 'p.d.l',
-         keys: ['l_id'], fields: [{name: 'l_id', expression: 'l_id'}]},
-      ],
-      relationships: [],
-    } as any);
-    // The profile restates each field that reads a column. Each binding of b
-    // reads only fields, so leaf may inherit it.
-    const prod: ProfileSpec = {
-      name: 'prod',
-      entities: [
-        keyed('r_id')('root', BQ('r'), column('a', 'col_a')),
-        keyed('m_id')('mid', BQ('m'), column('r_id'), column('a', 'col_a')),
-        {...keyed('l_id')('leaf', BQ('l'), column('r_id'), column('m_id')), fieldsExclude: ['a']},
-      ],
-      relationships: [],
-    };
-
-    test02('and reports a dependency only that binding has', () => {
-      expect(validateProfileCompleteness(model('root.r_id + 1', 'mid.a + 1'), prod))
-          .toEqual([
-            "profile 'prod': field 'leaf.b' depends on 'leaf.a', which this " +
-                "profile excludes; add 'b' to the 'fields_exclude' of entity 'leaf', or " +
-                'rebind it',
-          ]);
-    });
-
-    test02('and does not report one only a nearer ancestor\'s binding has', () => {
-      expect(validateProfileCompleteness(model('root.a + 1', 'mid.r_id + 1'), prod))
-          .toEqual([]);
-    });
-
-    // Pruning reads the same binding. D inherits shout from X, whose
-    // binding reads email, which D leaves unbound.
-    test02('and pruning drops a field whose kept binding reads an unbound one', () => {
-      const diamond: SemanticModel = {
-        name: 'm',
-        entities: [
-          {name: 'A', dataSource: 'p.d.a', keys: ['id'], fields: [
-            {name: 'id', expression: 'id'}, {name: 'p'},
-            {name: 'shout', expression: 'UPPER(A.p)'},
-          ]},
-          {name: 'X', extends: ['A'], dataSource: 'p.d.x', keys: ['id'], fields: [
-            {name: 'email'}, {name: 'shout', expression: 'UPPER(X.email)'},
-          ]},
-          {name: 'D', extends: ['A', 'X'], dataSource: 'p.d.d', keys: ['id'],
-           fields: [{name: 'p', expression: 'p'}]},
-        ],
-        relationships: [],
-      } as any;
-      const {report} = pruneUnavailable(diamond, 'prod');
-      expect(report.droppedFields).toContainEqual(
-          {name: 'D.shout', reason: 'reads D.email, which is unavailable'});
-    });
-
-    // Here X binds email, and A leaves p unbound. D inherits shout from X,
-    // whose binding reads only email, so pruning keeps it.
-    test02('and pruning keeps a field whose kept binding reads only bound ones', () => {
-      const diamond: SemanticModel = {
-        name: 'm',
-        entities: [
-          {name: 'A', dataSource: 'p.d.a', keys: ['id'], fields: [
-            {name: 'id', expression: 'id'}, {name: 'p'},
-            {name: 'shout', expression: 'UPPER(A.p)'},
-          ]},
-          {name: 'X', extends: ['A'], dataSource: 'p.d.x', keys: ['id'], fields: [
-            {name: 'email', expression: 'email'},
-            {name: 'shout', expression: 'UPPER(X.email)'},
-          ]},
-          {name: 'D', extends: ['A', 'X'], dataSource: 'p.d.d', keys: ['id'],
-           fields: []},
-        ],
-        relationships: [],
-      } as any;
-      const {report} = pruneUnavailable(diamond, 'prod');
-      expect(report.droppedFields.map(f => f.name)).not.toContain('D.shout');
-      expect(report.droppedFields.map(f => f.name)).toContain('A.shout');
-    });
-  });
 });
-
 
 describe('profile completeness: dialects and struct paths', () => {
   const BQ = (t: string) => `bigquery.googleapis.com/projects/p/datasets/d/tables/${t}`;
@@ -3609,31 +2522,6 @@ metrics: [${metric}]
     model.entities[0].excludedFields = [entry];
     expect(pruneUnavailable(model, 'default').report.droppedMetrics.length)
         .toBe(reaches ? 1 : 0);
-  });
-
-  // 0.2.0.dev0 sibling-field dependency check on an in-memory field without a
-  // dialect list (resolve_profiles.ts:3688-3713, 4319-4342).
-  test02('a binding with no dialect list is judged by the text for its engine', () => {
-    const model: SemanticModel = {
-      name: 'shop',
-      entities: [{name: 'orders', dataSource: SP_DATA('Orders'), keys: ['id'],
-                  fields: [{name: 'id', expression: 'id'},
-                           {name: 'a', expression: 'a'},
-                           {name: 'b', expression: 'b'},
-                           {name: 'x'}]}],
-      relationships: [], metrics: [],
-    } as any;
-    const excluding = (field: string) => validateProfileCompleteness(model, {
-      name: 'p',
-      entities: [{
-        name: 'orders', source: SP('Orders'), fieldsExclude: [field],
-        fields: [{name: 'x', expression: 'orders.b',
-                  importedExpression: 'orders.a', importedDialect: 'SPANNER'}],
-      }],
-      relationships: [],
-    }, [], READ).join('\n');
-    expect(excluding('a')).toContain("field 'orders.x' depends on 'orders.a'");
-    expect(excluding('b')).not.toContain("field 'orders.x'");
   });
 
   // A source written as a GCP resource name counts as its database for the
@@ -4031,7 +2919,6 @@ entities:
   });
 });
 
-
 describe('excluding a field a subtype redeclares', () => {
   // A redeclaration sets `expression` and nothing else, so
   // excluding the field drops the whole line rather than leave a bare name.
@@ -4059,7 +2946,6 @@ describe('excluding a field a subtype redeclares', () => {
     expect(vip.excludedFields).toEqual(['name']);
   });
 });
-
 
 // A relationship's to_columns must cover a key of its target in every graph
 // binding, and a superset counts.
@@ -4110,51 +2996,8 @@ describe('a relationship joins on a key of its target', () => {
   });
 });
 
-
-describe('keys and joins: literal match (0.2.0.dev0) and junction tables', () => {
+describe('keys and joins: junction tables', () => {
   const BQ = (t: string) => `bigquery.googleapis.com/projects/p/datasets/d/tables/${t}`;
-  // 0.2.0.dev0 physical-column key/join comparison (resolve_profiles.ts:1562-1575, 3982-3987).
-  test02('a key named like a field does not cover a join on the field\'s column', () => {
-    const model = {
-      name: 'm',
-      entities: [
-        {name: 'customer', dataSource: BQ('c'), keys: ['key'],
-         fields: [{name: 'key', expression: 'c_key'}]},
-        {name: 'orders', dataSource: BQ('o'), keys: ['o_id'], fields: []},
-      ],
-      relationships: [{
-        name: 'placed_by',
-        source: {entity: 'orders', columns: ['cust']},
-        destination: {entity: 'customer', columns: ['c_key']},
-      }],
-    } as any;
-    // prod binds the key field to another column and joins on that column,
-    // without restating the primary key, which stays the column `key`.
-    const prod: ProfileSpec = {
-      name: 'prod',
-      entities: [{name: 'customer', source: BQ('c2'),
-                  fields: [{name: 'key', expression: 'c_custkey'}]}],
-      relationships: [{name: 'placed_by', fromColumns: ['o_cust'], toColumns: ['c_custkey']}],
-    };
-    const errors = validateProfileConsistency(model, [prod])
-                       .map(e => e.problem).join('\n');
-    expect(errors).toContain(
-        "the model file joins on to_columns [\"c_key\"], which cover no " +
-        "primary or unique key of 'customer'");
-    expect(errors).toContain(
-        "profile 'prod': relationship 'placed_by' joins on to_columns " +
-        "[\"c_custkey\"], which cover no primary or unique key of 'customer'");
-    // Joining on the key's own column passes in both bindings.
-    const onKey = {
-      ...model,
-      relationships: [{...model.relationships[0],
-                       destination: {entity: 'customer', columns: ['key']}}],
-    };
-    expect(validateProfileConsistency(onKey, [{
-      ...prod,
-      relationships: [{name: 'placed_by', fromColumns: ['o_cust'], toColumns: ['key']}],
-    }])).toEqual([]);
-  });
 
   test('a relationship through a junction table is not checked', () => {
     const model = {
@@ -4173,7 +3016,6 @@ describe('keys and joins: literal match (0.2.0.dev0) and junction tables', () =>
     expect(validateProfileConsistency(model, [], undefined, {graphProfiles: new Set(['default'])})).toEqual([]);
   });
 });
-
 
 describe('a profile applied to a model document', () => {
   const BQ = (t: string) => `bigquery.googleapis.com/projects/acme/datasets/raw/tables/${t}`;
@@ -4281,7 +3123,6 @@ entities:
   });
 });
 
-
 // A mistake in a model or profile document is a SemanticModelError, which is
 // what the callers report to the author. Anything else is a bug and surfaces
 // as itself.
@@ -4299,7 +3140,7 @@ describe('a document mistake versus a bug', () => {
   test('the readers throw a SemanticModelError for a mistake', () => {
     expect(() => loader.parseSource('orders', {}, "entity 'orders'"))
         .toThrow(SemanticModelError);
-    expect(() => loader.parseFieldExpression(7, "field 'a'", 'BIGQUERY', 'e', '0.3'))
+    expect(() => loader.parseFieldExpression(7, "field 'a'", 'BIGQUERY'))
         .toThrow(SemanticModelError);
     expect(() => loader.parseExecutor({mcp: {}}, "action 'a'"))
         .toThrow(SemanticModelError);
@@ -4398,7 +3239,7 @@ describe('what applying a profile keeps and replaces', () => {
     const applied = applyProfile(model(), {
       name: 'p', relationships: [],
       entities: [{name: 'orders', fields: [{
-        name: 'net', expression: 'c', stringForm: false,
+        name: 'net', expression: 'c',
         dialects: [{dialect: 'ANSI_SQL', expression: 'c'}],
       }]}],
     });
@@ -4525,7 +3366,6 @@ describe('applyProfile options', () => {
   });
 });
 
-
 describe('applyProfile and applyProfileFile', () => {
   const SHOP = `version: "0.3.0.dev0/google"
 name: shop
@@ -4586,28 +3426,6 @@ actions:
     const {models} = loadModels(model, {bindingOptional: true});
     return applyProfileFile(models[0], profile, 'prod');
   };
-
-  // 0.2.0.dev0 allows empty unique_keys: [] to clear model unique keys (resolve_profiles.ts:2085-2090, 2412).
-  test02('an empty unique_keys list clears the model file\'s', () => {
-    const shop02 = `version: "0.2.0.dev0/google"
-semantic_model:
-  - name: shop
-    entities:
-      - name: customer
-        source: "bigquery.googleapis.com/projects/acme/datasets/raw/tables/customer"
-        primary_key: [c_id]
-        unique_keys: [[c_email]]
-        fields: [{name: c_id, expression: c_id}]
-`;
-    const applied = viaApply(shop02, `name: prod
-entities:
-  - name: customer
-    unique_keys: []
-`);
-    if ('error' in applied) throw new Error(applied.error);
-    expect(applied.model.entities.find(e => e.name === 'customer')!.uniqueKeys)
-        .toBeUndefined();
-  });
 
   test('sources and keys', () => {
     const applied = viaApply(SHOP, `name: prod
@@ -4791,113 +3609,6 @@ actions:
     });
   });
 
-  // 0.2.0.dev0 sibling-field dependency completeness and pruning across profile
-  // dialects (resolve_profiles.ts:213-241, 3688-3713, 4319-4342).
-  describe("the completeness check and pruning read the profile's own dialect (0.2.0.dev0)", () => {
-    const model = `version: "0.2.0.dev0/google"
-semantic_model:
-  - name: sales
-    entities:
-      - name: orders
-        source: "bigquery.googleapis.com/projects/acme/datasets/raw/tables/orders"
-        primary_key: [order_id]
-        fields:
-          - {name: order_id, expression: o_id}
-          - {name: gross, expression: o_gross}
-          - {name: tax}
-          - {name: net}
-          - {name: code}
-          - {name: flag}
-`;
-    const SPANNER = (t: string) =>
-        `spanner.googleapis.com/projects/acme/instances/i/databases/db/tables/${t}`;
-    const profileOf = (source: string, net: string, rest = '') => `name: prod
-entities:
-  - name: orders
-    source: "${source}"
-    primary_key: [o_id]
-    fields:
-      - {name: order_id, expression: o_id}
-      - {name: gross, expression: o_gross}
-      - name: net
-        expression:
-          dialects:
-${net}${rest}    fields_exclude: [tax, code, flag]
-`;
-    const check = (profile: string) => {
-      const base = loadModels(model, {bindingOptional: true}).models[0];
-      const errors = validateProfileCompleteness(base, loadProfileFile(profile, 'prod'));
-      const applied = applyProfileFile(base, profile, 'prod');
-      if ('error' in applied) throw new Error(applied.error);
-      return {errors, applied: applied.model};
-    };
-
-    test02('a BigQuery profile reads the BIGQUERY text', () => {
-      const {errors, applied} = check(profileOf(
-          'bigquery.googleapis.com/projects/acme/datasets/prod/tables/orders',
-          '            - {dialect: BIGQUERY, expression: "orders.gross"}\n' +
-          '            - {dialect: ANSI_SQL, expression: "orders.gross - orders.tax"}\n'));
-      expect(errors).toEqual([]);
-      const {model: pruned, report} = pruneUnavailable(applied, 'prod');
-      expect(report.droppedFields).toEqual([]);
-      expect(pruned.entities[0].fields.map(f => f.name))
-          .toEqual(['order_id', 'gross', 'net']);
-    });
-
-    test02('a Spanner profile reads the SPANNER text', () => {
-      const {errors} = check(profileOf(
-          SPANNER('orders'),
-          '            - {dialect: SPANNER, expression: "orders.gross"}\n' +
-          '            - {dialect: BIGQUERY, expression: "orders.gross - orders.tax"}\n'));
-      expect(errors).toEqual([]);
-    });
-
-    test02('pruning reads only the text the profile\'s dialect selects', () => {
-      // The Spanner graph reads only the SPANNER text, so `net` stays.
-      const {applied} = check(profileOf(
-          SPANNER('orders'),
-          '            - {dialect: SPANNER, expression: "orders.gross"}\n' +
-          '            - {dialect: BIGQUERY, expression: "orders.gross - orders.tax"}\n'));
-      expect(pruneUnavailable(applied, 'prod').report.droppedFields).toEqual([]);
-      // No graph emits a field's vendor text, so pruning does not read it.
-      const vendor = check(profileOf(
-          'bigquery.googleapis.com/projects/acme/datasets/prod/tables/orders',
-          '            - {dialect: SNOWFLAKE, expression: "orders.gross - orders.tax"}\n'));
-      expect(pruneUnavailable(vendor.applied, 'prod').report.droppedFields)
-          .toEqual([]);
-    });
-
-    test02('with sources in two databases, every text counts', () => {
-      const {applied} = check(profileOf(
-          'bigquery.googleapis.com/projects/acme/datasets/prod/tables/orders',
-          '            - {dialect: BIGQUERY, expression: "orders.gross"}\n' +
-          '            - {dialect: ANSI_SQL, expression: "orders.gross - orders.tax"}\n'));
-      const twoDatabases = structuredClone(applied);
-      twoDatabases.entities.push({
-        name: 'customers', dataSource: `//${SPANNER('customers')}`, keys: ['id'],
-        fields: [{name: 'id', expression: 'id'}],
-      });
-      const {report} = pruneUnavailable(twoDatabases, 'prod');
-      expect(report.droppedFields.map(d => d.name)).toEqual(['orders.net']);
-    });
-
-    test02("an ANSI_SQL text is read as the profile's own SQL", () => {
-      // The generic parser cannot read a hex literal; the BigQuery one can.
-      const {applied} = check(profileOf(
-          'bigquery.googleapis.com/projects/acme/datasets/prod/tables/orders',
-          '            - {dialect: ANSI_SQL, expression: "orders.gross"}\n',
-          `      - name: flag
-        expression:
-          dialects:
-            - {dialect: ANSI_SQL, expression: "IF(orders.code = 0x1F, 1, 0)"}
-`).replace('fields_exclude: [tax, code, flag]', 'fields_exclude: [tax, code]'));
-      const {report} = pruneUnavailable(applied, 'prod');
-      expect(report.droppedFields).toEqual(
-          [{name: 'orders.flag', reason: 'reads orders.code, which is unavailable'}]);
-      expect(report.warnings).toEqual([]);
-    });
-  });
-
   test("the profile's source becomes the entity's authored source", () => {
     const base = loadModels(SHOP, {bindingOptional: true}).models[0];
     const spannerAccount =
@@ -4936,7 +3647,6 @@ entities:
           name: 'note',
           expression: 'a_note',
           dialects: [{dialect: 'ANSI_SQL', expression: 'a_note'}],
-          stringForm: false,
         }],
         fieldsExclude: ['balance'],
       }],
@@ -5199,122 +3909,6 @@ entities:
         ]);
   });
 
-  // 0.2.0.dev0 inherited qualifier-only checks (resolve_profiles.ts:3031-3039, expression_checks.ts:862-876).
-  test02('completeness reads a rejected binding with no SQL on each entity that inherits it, as push does', () => {
-    const shop = (note: Partial<Field>): SemanticModel => ({
-      name: 'shop',
-      relationships: [],
-      metrics: [],
-      entities: [
-        {
-          name: 'base',
-          dataSource: 'p.d.base',
-          keys: ['id'],
-          fields: [{name: 'id', expression: 'id'}, {name: 'note', ...note}],
-        },
-        {
-          name: 'orders',
-          extends: ['base'],
-          dataSource: 'p.d.orders',
-          keys: ['id'],
-          fields: [{name: 'id', expression: 'id'}],
-        },
-      ],
-    });
-    const BQ = (t: string) =>
-        `bigquery.googleapis.com/projects/p/datasets/d/tables/${t}`;
-    const profile = (note: Partial<Field>): ProfileSpec => ({
-      name: 'prod',
-      relationships: [],
-      entities: [
-        {name: 'base', source: BQ('base'), fields: [{name: 'note', ...note}]},
-        {name: 'orders', source: BQ('orders')},
-      ],
-    });
-    // The target text is only a comment, and the imported text is only the
-    // qualifier `orders.` on `orders`.
-    const note = {
-      dialects: [
-        {dialect: 'BIGQUERY' as const, expression: '-- t'},
-        {dialect: 'POSTGRES' as const, expression: 'base.orders.'},
-      ],
-    };
-    const own = "the BIGQUERY entry of 'expression' is only a comment";
-    const inherited = "entity 'orders' inherits field 'note': read on " +
-        `'orders', ${own} and the POSTGRES entry of 'expression' is only the ` +
-        "qualifier 'orders.'; write the field's SQL";
-    expect(validatePushRequirements(
-               [{document: 'shop.yaml', model: shop(note)}]))
-        .toEqual([
-          `field 'base.note' in model 'shop' (shop.yaml): ${own}; write ` +
-              "the field's SQL, or remove 'expression' to leave the field " +
-              'unbound.',
-          `model 'shop' (shop.yaml): ${inherited}.`,
-        ]);
-    expect(validateProfileCompleteness(shop({}), profile(note))
-               .filter(e => e.includes('note')))
-        .toEqual([
-          `profile 'prod': entity 'base': field 'note': ${own}; write the ` +
-              "field's SQL",
-          `profile 'prod': ${inherited}`,
-        ]);
-  });
-
-  // Only a binding the reader rejects for holding no SQL is read on each
-  // entity that inherits it, and it is read as applying it would give it.
-  // 0.2.0.dev0 inherited qualifier-only checks (resolve_profiles.ts:3031-3039).
-  test02('completeness reads on inheriting entities only a binding rejected for no SQL, as applying it would give it', () => {
-    const shop: SemanticModel = {
-      name: 'shop',
-      relationships: [],
-      metrics: [],
-      entities: [
-        {
-          name: 'base',
-          dataSource: 'p.d.base',
-          keys: ['id'],
-          fields: [{name: 'id', expression: 'id'}, {name: 'note'}],
-        },
-        {
-          name: 'orders',
-          extends: ['base'],
-          dataSource: 'p.d.orders',
-          keys: ['id'],
-          fields: [{name: 'id', expression: 'id'}],
-        },
-      ],
-    };
-    const BQ = (t: string) =>
-        `bigquery.googleapis.com/projects/p/datasets/d/tables/${t}`;
-    const profile = (note: Partial<Field>): ProfileSpec => ({
-      name: 'prod',
-      relationships: [],
-      entities: [
-        {name: 'base', source: BQ('base'), fields: [{name: 'note', ...note}]},
-        {name: 'orders', source: BQ('orders')},
-      ],
-    });
-    const note = (errors: string[]) => errors.filter(e => e.includes('note'));
-    // Rejected for a repeated dialect.
-    expect(note(validateProfileCompleteness(shop, profile({
-      dialects: [
-        {dialect: 'BIGQUERY', expression: '-- t'},
-        {dialect: 'BIGQUERY', expression: 'base.orders.'},
-      ],
-    })))).toEqual([
-      "profile 'prod': entity 'base': field 'note': Duplicate dialect " +
-          "'BIGQUERY' in expression dialects.",
-    ]);
-    // A binding with a dialect list applies only the texts in the list.
-    expect(note(validateProfileCompleteness(shop, profile({
-      dialects: [{dialect: 'BIGQUERY', expression: '-- t'}],
-      expression: 'base.orders.',
-    })))).toEqual([
-      "profile 'prod': entity 'base': field 'note': the BIGQUERY entry of " +
-          "'expression' is only a comment; write the field's SQL",
-    ]);
-  });
-
   test('a profile held in memory fails first where a profile file would', () => {
     const base = loadModels(SHOP, {bindingOptional: true}).models[0];
     const firstError = (spec: ProfileSpec, file: string) => {
@@ -5528,7 +4122,6 @@ actions:
     ]);
   });
 });
-
 
 describe('profile application: errors, warnings and order', () => {
   const BQ = (t: string) => `bigquery.googleapis.com/projects/acme/datasets/raw/tables/${t}`;
@@ -6140,96 +4733,6 @@ describe('entities_exclude parsing and validation', () => {
         'so the fields it reads were not checked');
   });
 
-  // 0.2.0.dev0 field self-reference cycles with entities_exclude (resolve_profiles.ts:3197-3212, expression_checks.ts:914).
-  test02('skips self-reference cycles on excluded leaf entities but keeps cycles inherited by bound children', () => {
-    const model = fromDocument({
-      version: '0.2.0.dev0/google',
-      semantic_model: [{
-        name: 'crm',
-        entities: [
-          {
-            name: 'Account',
-            source: BQ_TABLE('accounts'),
-            primary_key: ['id'],
-            fields: [
-              {name: 'id', expression: 'id'},
-              {
-                name: 'a',
-                expression: {
-                  dialects: [
-                    {dialect: 'BIGQUERY', expression: 'col_a'},
-                    {dialect: 'SPANNER', expression: 'Account.b + 1'},
-                  ],
-                },
-              },
-              {
-                name: 'b',
-                expression: {
-                  dialects: [
-                    {dialect: 'BIGQUERY', expression: 'col_b'},
-                    {dialect: 'SPANNER', expression: 'Account.a + 1'},
-                  ],
-                },
-              },
-            ],
-          },
-          {
-            name: 'VipAccount',
-            extends: ['Account'],
-            source: BQ_TABLE('vip_accounts'),
-            primary_key: ['id'],
-            fields: [{name: 'tier', expression: 'tier'}],
-          },
-          {
-            name: 'ExcludedLeaf',
-            source: BQ_TABLE('excluded_leaf'),
-            primary_key: ['id'],
-            fields: [
-              {name: 'id', expression: 'id'},
-              {
-                name: 'x',
-                expression: {
-                  dialects: [
-                    {dialect: 'BIGQUERY', expression: 'col_x'},
-                    {dialect: 'SPANNER', expression: 'ExcludedLeaf.y + 1'},
-                  ],
-                },
-              },
-              {
-                name: 'y',
-                expression: {
-                  dialects: [
-                    {dialect: 'BIGQUERY', expression: 'col_y'},
-                    {dialect: 'SPANNER', expression: 'ExcludedLeaf.x + 1'},
-                  ],
-                },
-              },
-            ],
-          },
-        ],
-      }],
-    }).models[0];
-
-    const spec: ProfileSpec = {
-      name: 'ops',
-      entities: [{
-        name: 'VipAccount',
-        source: SP_TABLE('VipAccounts'),
-        primaryKey: ['Id'],
-        fields: [
-          {name: 'id', expression: 'Id'},
-          {name: 'tier', expression: 'Tier'},
-        ],
-      }],
-      entitiesExclude: ['Account', 'ExcludedLeaf'],
-      relationships: [],
-    };
-    const errors = validateProfileCompleteness(model, spec, [], SPANNER_OPTS);
-    expect(errors.some(e => e.includes("field 'Account.a' names itself through 'Account.b'")))
-        .toBe(true);
-    expect(errors.some(e => e.includes('ExcludedLeaf'))).toBe(false);
-  });
-
   test('parses and validates entities_exclude in 0.3.0 models', () => {
     const model = fromDocument({
       version: '0.3.0.dev0/google',
@@ -6396,114 +4899,6 @@ metrics_exclude: [net_rev, fulfillments.avg_cost]
     // ossieColumns and expressionDialectFor quoted-matching rules.
     expect(validateProfileCompleteness(quotedModel, missingMetric))
         .toEqual(quotedExpected);
-  });
-
-  // 0.2.0.dev0 missing-dialect and Spanner transpile-advice path on excluded entities (resolve_profiles.ts:3561-3566, 3628, 3646).
-  test02('skips missing-dialect errors and transpile advice for 0.2.0dev metrics on excluded entities', () => {
-    const model = fromDocument({
-      version: '0.2.0.dev0/google',
-      semantic_model: [{
-        name: 'sales',
-        entities: [
-          {
-            name: 'orders', source: BQ_TABLE('orders'),
-            primary_key: ['order_id'], unique_keys: [['order_code']],
-            fields: [
-              {name: 'order_id', expression: 'order_id'},
-              {name: 'order_code', expression: 'order_code'},
-              {name: 'amount', expression: 'amount'},
-            ],
-          },
-          {
-            name: 'fulfillments', source: BQ_TABLE('fulfillments'),
-            primary_key: ['fulfillment_id'],
-            fields: [
-              {name: 'fulfillment_id', expression: 'fulfillment_id'},
-              {name: 'ship_cost', expression: {dialects: [{dialect: 'BIGQUERY', expression: 'ship_cost'}]}},
-            ],
-          },
-        ],
-        metrics: [
-          {name: 'total_amount', expression: 'SUM(orders.amount)'},
-          {name: 'fulfillment_count', entity: 'fulfillments', expression: 'COUNT(*)'},
-          {name: 'total_ship_cost', expression: 'SUM(fulfillments.ship_cost)'},
-          {name: 'net_revenue', expression: 'SUM(orders.amount) - SUM(fulfillments.ship_cost)'},
-        ],
-      }],
-    }, {bindingOptional: true}).models[0];
-    const withDialectOnly: SemanticModel = {
-      ...model,
-      metrics: [
-        ...(model.metrics ?? []),
-        {
-          name: 'bq_only_anchored',
-          entity: 'fulfillments',
-          authoredEntity: 'fulfillments',
-          dialects: [{dialect: 'BIGQUERY', expression: 'COUNT(*)'}],
-        },
-        {
-          name: 'bq_only_cross',
-          dialects: [{
-            dialect: 'BIGQUERY',
-            expression: 'SUM(orders.amount) - SUM(fulfillments.ship_cost)',
-          }],
-        },
-        {
-          name: 'sf_only_cross',
-          importedExpression: 'SUM(orders.amount) - SUM(fulfillments.ship_cost)',
-          importedDialect: 'SNOWFLAKE',
-          dialects: [{
-            dialect: 'SNOWFLAKE',
-            expression: 'SUM(orders.amount) - SUM(fulfillments.ship_cost)',
-          }],
-        },
-        {
-          name: 'sf_only_bound',
-          importedExpression: 'SUM(orders.amount)',
-          importedDialect: 'SNOWFLAKE',
-          dialects: [{dialect: 'SNOWFLAKE', expression: 'SUM(orders.amount)'}],
-        },
-      ],
-    };
-
-    const spannerSpec: ProfileSpec = {
-      name: 'ops',
-      entities: [{...spannerOrdersBinding(), primaryKey: ['OrderId'], uniqueKeys: [['OrderCode']]}],
-      entitiesExclude: ['fulfillments'],
-      relationships: [],
-    };
-    const spannerErrors = validateProfileCompleteness(
-        withDialectOnly, spannerSpec, [], SPANNER_OPTS);
-    expect(spannerErrors).toEqual([
-      "profile 'ops': metric 'sf_only_bound' has no expression for SPANNER or ANSI_SQL, and this profile's sources are SPANNER; give it one, or add it to 'metrics_exclude'",
-      "profile 'ops': metric 'fulfillment_count' belongs to excluded entity 'fulfillments'; add 'fulfillment_count' to 'metrics_exclude'",
-      "profile 'ops': metric 'total_ship_cost' belongs to excluded entity 'fulfillments'; add 'total_ship_cost' to 'metrics_exclude'",
-      "profile 'ops': metric 'net_revenue' references excluded entity 'fulfillments'; add 'net_revenue' to 'metrics_exclude'",
-      "profile 'ops': metric 'bq_only_anchored' belongs to excluded entity 'fulfillments'; add 'bq_only_anchored' to 'metrics_exclude'",
-      "profile 'ops': metric 'bq_only_cross' references excluded entity 'fulfillments'; add 'bq_only_cross' to 'metrics_exclude'",
-      "profile 'ops': metric 'sf_only_cross' references excluded entity 'fulfillments'; add 'sf_only_cross' to 'metrics_exclude'",
-    ]);
-
-    const bqSpec: ProfileSpec = {
-      name: 'bq_ops',
-      entities: [{
-        name: 'orders',
-        source: BQ_TABLE('ops_orders'),
-        primaryKey: ['order_id'],
-        fields: [
-          {name: 'order_id', expression: 'order_id'},
-          {name: 'amount', expression: 'amount'},
-        ],
-      }],
-      entitiesExclude: ['fulfillments'],
-      relationships: [],
-    };
-    const bqErrors = validateProfileCompleteness(withDialectOnly, bqSpec);
-    expect(bqErrors.filter(e => e.includes('sf_only_cross'))).toEqual([
-      "profile 'bq_ops': metric 'sf_only_cross' references excluded entity 'fulfillments'; add 'sf_only_cross' to 'metrics_exclude'",
-    ]);
-    expect(bqErrors.some(e => e.includes("metric 'sf_only_bound' has no expression for BIGQUERY")))
-        .toBe(true);
   });
 
   test('bindingJoinKeyWarnings skips 0.3.0 relationships touching excluded entities', () => {
@@ -7349,106 +5744,6 @@ describe('entities_exclude binding and pruning', () => {
     expect(() => resolveInheritance(prunedAbs)).not.toThrow();
   });
 
-  // 0.2.0.dev0 entity-qualified field expression preservation on excluded parents
-  // and sibling-field dependency pruning (resolve_profiles.ts:1629-1637, 4319-4342).
-  test02('pruneUnavailable marks excluded and inherited-unbound/derived fields unavailable on kept subtypes of an excluded parent', () => {
-    const model = fromDocument({
-      version: '0.2.0.dev0/google',
-      semantic_model: [{
-        name: 'crm',
-        entities: [
-          {
-            name: 'Account',
-            source: BQ_TABLE('accounts'),
-            primary_key: ['id'],
-            fields: [
-              {name: 'id', expression: 'id'},
-              {name: 'display_name', expression: 'display_name'},
-              {name: 'raw_secret'},
-              {name: 'derived_secret', expression: 'UPPER(Account.raw_secret)'},
-            ],
-          },
-          {
-            name: 'VipAccount',
-            extends: ['Account'],
-            source: BQ_TABLE('vip_accounts'),
-            primary_key: ['id'],
-            fields: [{name: 'tier', expression: 'tier'}],
-          },
-          {
-            name: 'Fulfillment',
-            source: BQ_TABLE('fulfillments'),
-            primary_key: ['id'],
-            fields: [{name: 'id', expression: 'id'}, {name: 'cost', expression: 'cost'}],
-          },
-        ],
-        metrics: [
-          {
-            name: 'vip_names',
-            entity: 'VipAccount',
-            expression: 'COUNT(display_name)',
-          },
-          {
-            name: 'quoted_fulfillment_cost',
-            expression: {
-              dialects: [{
-                dialect: 'ANSI_SQL',
-                expression: 'SUM(VipAccount.id) + SUM(`Fulfillment`.cost)',
-              }],
-            },
-          },
-        ],
-      }],
-    }).models[0];
-    const spec: ProfileSpec = {
-      name: 'ops',
-      entities: [{
-        name: 'VipAccount',
-        source: SP_TABLE('VipAccounts'),
-        primaryKey: ['Id'],
-        fields: [
-          {name: 'id', expression: 'Id', dialects: [{dialect: 'SPANNER', expression: 'Id'}]},
-          {name: 'tier', expression: 'Tier', dialects: [{dialect: 'SPANNER', expression: 'Tier'}]},
-        ],
-        fieldsExclude: ['display_name'],
-      }],
-      entitiesExclude: ['Account', 'Fulfillment'],
-      relationships: [],
-    };
-
-    // Omit SPANNER_LOAD so VipAccount's Spanner table dialect is unread (null).
-    const {model: applied} = applyBindings(model, spec);
-    const {model: pruned, report} = pruneUnavailable(applied, 'ops', null);
-
-    expect(report.excludedFields).toEqual(['VipAccount.display_name']);
-    expect(report.unboundFields).toEqual(['VipAccount.raw_secret', 'VipAccount.display_name']);
-    expect(pruned.entities.find(e => e.name === 'Account')!.fields.map(f => f.name))
-        .toEqual(['id', 'display_name', 'raw_secret', 'derived_secret']);
-    expect(pruned.entities.find(e => e.name === 'VipAccount')!.excludedFields)
-        .toEqual(['display_name', 'raw_secret']);
-    expect(resolveInheritance(pruned).model.entities
-               .find(e => e.name === 'VipAccount')!.fields.map(f => f.name))
-        .toEqual(['tier', 'id', 'derived_secret']);
-    // Under dialect=null with unread Spanner table, candidate dialects still parse
-    // backtick-quoted `Fulfillment`.cost and drop the metric.
-    expect(report.droppedMetrics).toEqual([
-      {name: 'quoted_fulfillment_cost', reason: "references excluded entity 'Fulfillment'"},
-    ]);
-
-    // With dialect='SPANNER', derived_secret (reads raw_secret) and vip_names drop too.
-    const {model: spPruned, report: spReport} = pruneUnavailable(applied, 'ops', 'SPANNER');
-    expect(spReport.droppedFields).toEqual([
-      {name: 'VipAccount.derived_secret', reason: 'reads VipAccount.raw_secret, which is unavailable'},
-    ]);
-    expect(resolveInheritance(spPruned).model.entities
-               .find(e => e.name === 'VipAccount')!.fields.map(f => f.name))
-        .toEqual(['tier', 'id']);
-    expect(spReport.droppedMetrics).toEqual([
-      {name: 'vip_names', reason: 'field VipAccount.display_name is unbound', field: 'VipAccount.display_name'},
-      {name: 'quoted_fulfillment_cost', reason: "references excluded entity 'Fulfillment'"},
-    ]);
-  });
-
   test('pruneUnavailable and validateProfileCompleteness scan non-active dialects, double-quoted ANSI_SQL, and warn on unreadable fallback SQL', () => {
     const model = fromDocument({
       version: '0.3.0.dev0/google',
@@ -7649,63 +5944,6 @@ describe('entities_exclude binding and pruning', () => {
     ]);
   });
 
-  // 0.2.0.dev0 self-reference cycles on excluded ancestors (expression_checks.ts:181, 909-914).
-  test02('expressionProblems skips overridden excluded-ancestor cycles (0.2.0.dev0)', () => {
-    const model = fromDocument({
-      version: '0.2.0.dev0/google',
-      semantic_model: [{
-        name: 'crm',
-        entities: [
-          {
-            name: 'Account',
-            source: BQ_TABLE('accounts'),
-            primary_key: ['id'],
-            fields: [
-              {name: 'id', expression: 'id'},
-              {name: 'a', expression: {dialects: [{dialect: 'SPANNER', expression: 'Account.b'}]}},
-              {name: 'b', expression: {dialects: [{dialect: 'SPANNER', expression: 'Account.a'}]}},
-            ],
-          },
-          {
-            name: 'VipAccount',
-            extends: ['Account'],
-            source: BQ_TABLE('vip_accounts'),
-            primary_key: ['id'],
-            fields: [
-              {name: 'tier', expression: 'tier'},
-            ],
-          },
-        ],
-      }],
-    }).models[0];
-    const spec: ProfileSpec = {
-      name: 'ops',
-      entities: [{
-        name: 'VipAccount',
-        source: SP_TABLE('VipAccounts'),
-        primaryKey: ['Id'],
-        fields: [
-          {name: 'id', expression: 'Id', dialects: [{dialect: 'SPANNER', expression: 'Id'}]},
-          {name: 'a', expression: 'ColA', dialects: [{dialect: 'SPANNER', expression: 'ColA'}]},
-          {name: 'b', expression: 'ColB', dialects: [{dialect: 'SPANNER', expression: 'ColB'}]},
-          {name: 'tier', expression: 'Tier', dialects: [{dialect: 'SPANNER', expression: 'Tier'}]},
-        ],
-      }],
-      entitiesExclude: ['Account'],
-      relationships: [],
-    };
-
-    const {model: applied} = applyBindings(model, spec, {load: SPANNER_LOAD});
-    const {model: pruned} = pruneUnavailable(applied, 'ops');
-    const exprWarnings: string[] = [];
-    const problems = expressionProblems(
-        pruned, 'crm.yaml', true, exprWarnings, SPANNER_LOAD);
-
-    expect(pruned.excludedEntities).toEqual(['Account']);
-    expect(problems).toEqual([]);
-    expect(exprWarnings).toEqual([]);
-  });
-
   test('expressionProblems still validates un-overridden inherited fields on excluded ancestors', () => {
     const model = fromDocument({
       version: '0.3.0.dev0/google',
@@ -7754,7 +5992,7 @@ describe('entities_exclude binding and pruning', () => {
         .toBe(true);
   });
 
-  test('diamond hierarchy with excluded join subtype resolves cleanly in completeness, selfReferences, and pruneUnavailable', () => {
+  test('diamond hierarchy with excluded join subtype resolves cleanly in completeness and pruneUnavailable', () => {
     const diamond = fromDocument({
       version: '0.3.0.dev0/google',
       name: 'crm',
@@ -7805,21 +6043,6 @@ describe('entities_exclude binding and pruning', () => {
     delete rightApplied.excludedFields;
     const {report} = pruneUnavailable(applied, 'ops');
     expect(report.unboundFields).toEqual(['Left.secret', 'Right.secret']);
-
-    // 0.2.0.dev0 selfReferences isolates surviving entities so diamond
-    // collisions on dropped Both do not suppress cycle checks (expression_checks.ts:181, 909-914).
-    withOssie03('0', () => {
-      const cyclicApplied = {...structuredClone(applied), version: '0.2.0.dev0/google' as const};
-      cyclicApplied.entities.find(e => e.name === 'Base')!.fields.push(
-          {name: 'c1', expression: 'Base.c2', dialects: [{dialect: 'SPANNER', expression: 'Base.c2'}]},
-          {name: 'c2', expression: 'Base.c1', dialects: [{dialect: 'SPANNER', expression: 'Base.c1'}]});
-      const cycles = selfReferences(
-          cyclicApplied, 'SPANNER', new Set(['Base', 'Both']));
-      expect(cycles.length).toBeGreaterThan(0);
-      const diamondExprProblems = expressionProblems(
-          cyclicApplied, 'crm.yaml', false, [], SPANNER_LOAD);
-      expect(diamondExprProblems.some(p => p.problem.includes('names itself'))).toBe(true);
-    });
 
     // 0.3.0 joinKeyLoadWarnings also isolates surviving entities on diamond models.
     const m03 = fromDocument({

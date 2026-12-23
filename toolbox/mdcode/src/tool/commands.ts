@@ -25,7 +25,7 @@ import * as kc from '../libts/semantic/deploy_knowledge_catalog';
 import * as deploySpannerLeg from '../libts/semantic/deploy_spanner';
 import {googleDeploymentTargets, graphDeploymentProfiles, parseDeploymentSelection, ResolvedDeployment, resolveModelDeployments, unnamedDeployments} from '../libts/semantic/deployment_target';
 import {importSemanticModelYaml, MODEL_INPUT_EXTENSION} from '../libts/semantic/import_model';
-import {allMetrics, isOssie03Version, ossie03Enabled, ProfileSpec, SemanticModel} from '../libts/semantic/ir';
+import {allMetrics, isOssie03Version, ProfileSpec, SemanticModel} from '../libts/semantic/ir';
 import {provisionCustomTypes} from '../libts/semantic/kc_custom_types';
 import {entityWord, flavorOf, listed, LoadedModel, loadModels, loadSemanticModels, modelUniqueKeyWarnings, plural, SemanticModelError, withoutImportAdvice, writtenSource} from '../libts/semantic/loader';
 import {SerializedFile, serializeModelFiles} from '../libts/semantic/osi_converter';
@@ -563,7 +563,7 @@ async function scopeTranspileOutcomes(
   const outcomes = await transpileOutcomes(
       ctx, docs, profileDocs, layout,
       {sourceDialects: read.dialects, sourceDatabases: read.databases}, read);
-  return {outcomes, spannerDialects: ossie03Enabled() ? read.dialects : undefined};
+  return {outcomes, spannerDialects: read.dialects};
 }
 
 // What `kcmd import <model file> --input first-party --flavor <its flavor>
@@ -3311,9 +3311,8 @@ function pulledFileTarget(
     const valid =
         /^(entities|metrics|relationships)\/[^/\\]+\.overview\.md$/.test(
             rest) ||
-        (ossie03Enabled() &&
-         /^entities\/(?!\.\/)[^/\\]+\/metrics\/[^/\\]+\.overview\.md$/.test(
-             rest));
+        /^entities\/(?!\.\/)[^/\\]+\/metrics\/[^/\\]+\.overview\.md$/.test(
+            rest);
     return fileName === `${model}.overview.md` ||
             (fileName.startsWith(`${model}/`) && valid) ?
         {path: localPath, write: writeFile} :

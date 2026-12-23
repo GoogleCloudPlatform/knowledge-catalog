@@ -477,14 +477,6 @@ nonportable_extensions:
             - name: lines
               source: ${THIRD_PARTY}
 `;
-    const legacyVanilla = `version: "0.2.0.dev0"
-semantic_model:
-  - name: shop
-    custom_extensions:
-      - vendor_name: GOOGLE
-        data: '${JSON.stringify({profiles: [{name: 'ms', entities: [
-          {name: 'orders', source: SQLSERVER}, {name: 'lines', source: THIRD_PARTY}]}]})}'
-`;
     const profile = `name: pg
 entities:
   - name: orders
@@ -494,7 +486,6 @@ entities:
 `;
     expect(sourcesToLookUp([model, vanilla, profile]).sort())
         .toEqual([POSTGRES, MYSQL, SQLSERVER, THIRD_PARTY, `${SPANNER}/db/tables/lines`].sort());
-    expect(sourcesToLookUp([legacyVanilla]).sort()).toEqual([SQLSERVER, THIRD_PARTY].sort());
     // A file whose only source is a BigQuery table collects nothing from an
     // entry name under another key, as a `source` in a description's JSON, or
     // as a `source` inside ai_context, an action parameter's default or another

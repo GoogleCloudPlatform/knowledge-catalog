@@ -14,9 +14,7 @@ import {importSemanticModelYaml} from '../../../src/libts/semantic/import_model'
 import {loadModels} from '../../../src/libts/semantic/loader';
 import {loadProfileFile} from '../../../src/libts/semantic/resolve_profiles';
 import {loadSqlEngine} from '../../../src/libts/semantic/sql_parser';
-import {pinOssie03, withOssie03} from '../ossie03';
 
-pinOssie03('1');
 beforeAll(loadSqlEngine);
 
 const BQ_PROJECT = 'bigquery.googleapis.com/projects/p';
@@ -130,13 +128,6 @@ describe('a 0.3.0 profile refuses a mapping source', () => {
     expect(loadError(block('{kind: table, identifier: [p, d, orders]}'))).toBe(
         `Semantic model load error: model 'retail': profile 'prod': entity 'orders' ${IS_TABLE}`);
     expect(loadModels(block(BQ_TABLE)).models[0].profiles?.[0].entities[0].source).toBe(BQ_TABLE);
-  });
-
-  test('flag off: a profile file keeps its message', () => {
-    withOssie03('0', () => {
-      expect(() => loadProfileFile(profile('{kind: table, identifier: [orders]}'), 'prod'))
-          .toThrow("profile 'prod': entity 'orders' 'source' must be a string");
-    });
   });
 });
 
@@ -467,14 +458,6 @@ describe('third-party import reads a table source as a bare table name', () => {
     });
   }
 
-  test('flag off: a quoted name with a dot keeps main\'s Spanner completion', async () => {
-    const doc = 'version: "0.2.0.dev0/google"\nsemantic_model:\n  - name: retail\n    entities:\n' +
-        `      - name: orders\n        source: '"my.orders"'\n        fields: [{name: order_id, expression: o_id}]\n`;
-    const res = await withOssie03('0', () => imported(doc, {sourcePrefix: SPANNER_DB}));
-    expect(res.warnings[0]).toBe(
-        `entity 'orders': rewrote bare source '"my.orders"' to '${SPANNER_DB}/tables/my.orders'.`);
-  });
-
   // An identifier whose bare name sourceParts does not read as a bare table
   // name lists no entries, matching the string bare-name path.
   test('a table source outside the bare-name path lists no entries', async () => {
@@ -649,15 +632,5 @@ describe('third-party import reads a table source as a bare table name', () => {
     expect(res.errors).toEqual([
       `Semantic model load error: entity 'orders': 'source' has kind 'view', which kcmd does not support; write ${NAMES}`,
     ]);
-  });
-
-  // With the flag off, a '0.3.0.dev0' file goes through main's conversion to
-  // '0.2.0.dev0', whose load refuses a mapping source as main's does.
-  test('flag off: import keeps main\'s conversion and message', async () => {
-    const res = await withOssie03('0', () => imported(model('ossie', tableSource('[d, orders]')), {sourcePrefix: BQ_PROJECT}));
-    expect(res.ok).toBe(false);
-    expect(res.errors[0].split('\n')[0])
-        .toBe("Semantic model load error: dataset 'orders': 'source' is a mapping; it takes a string");
-    expect(res.warnings.join('\n')).not.toContain('table source');
   });
 });

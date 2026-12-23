@@ -18,12 +18,9 @@
 // those again for each IN that stands in them outside other parentheses and
 // CASE.
 //
-// Under the 0.3 flag, KCMD_OSSIE_0_3, regular identifiers accept Unicode
-// letters, combining marks, and decimal digits (OssieExpression.g4:253), and a
-// syntax error shows each displayed code point as shownPoint writes it. With
-// the flag off, regular identifiers stay ASCII and errors keep main's format.
-
-import {ossie03Enabled} from './ir';
+// Regular identifiers accept Unicode letters, combining marks, and decimal
+// digits (OssieExpression.g4:253), and a syntax error shows each displayed
+// code point as shownPoint writes it.
 
 /** Where a part of a text is written, in code units, end exclusive. */
 export interface OssieSpan {
@@ -271,12 +268,11 @@ const OSSIE_03_IDENTIFIER = /[\p{L}_][\p{L}\p{Mn}\p{Mc}\p{Nd}_$]*/yu;
 /**
  * The tokens of `text`, an OSSIE_SQL_2026 text, without its spaces, and its
  * comments, each in text order, or where a character starts no token. A block
- * comment with no end is a `/` and a `*`, as the grammar reads it. With
- * `ossie03`, which the 0.3 flag sets, regular identifiers follow the Unicode
- * grammar rule and the error for a character where no token starts shows it as
- * shownPoint writes it.
+ * comment with no end is a `/` and a `*`, as the grammar reads it. Regular
+ * identifiers follow the Unicode grammar rule and the error for a character
+ * where no token starts shows it as shownPoint writes it.
  */
-export function tokenizeOssie(text: string, ossie03 = ossie03Enabled()):
+export function tokenizeOssie(text: string):
     {tokens: OssieToken[]; comments: OssieComment[]}|{error: OssieSyntaxError} {
   const tokens: OssieToken[] = [];
   const comments: OssieComment[] = [];
@@ -345,7 +341,7 @@ export function tokenizeOssie(text: string, ossie03 = ossie03Enabled()):
       push('number', i, end);
       i = end;
     } else {
-      const end = regularNameEnd(text, i, ossie03);
+      const end = regularNameEnd(text, i);
       if (end > i) {
         const upper = upperAscii(text.slice(i, end));
         if (KEYWORDS.has(upper)) push('keyword', i, end, upper);
@@ -359,11 +355,9 @@ export function tokenizeOssie(text: string, ossie03 = ossie03Enabled()):
         push('symbol', i, i + 1);
         i++;
       } else {
-        // With ossie03, the message shows the whole code point at `i`, so an
-        // emoji prints as itself (see shownPoint).
-        const shown = ossie03 ?
-            shownPoint(String.fromCodePoint(text.codePointAt(i)!)) :
-            c;
+        // The message shows the whole code point at `i`, so an emoji prints as
+        // itself (see shownPoint).
+        const shown = shownPoint(String.fromCodePoint(text.codePointAt(i)!));
         return {error: syntaxError(text, i, 'a token', `'${shown}'`)};
       }
     }
@@ -373,21 +367,13 @@ export function tokenizeOssie(text: string, ossie03 = ossie03Enabled()):
 
 /**
  * The end of the regular identifier that starts at offset `start` of `text`,
- * or `start` when none starts there. With `unicode` (KCMD_OSSIE_0_3 on),
- * matches `[\p{L}_][\p{L}\p{Mn}\p{Mc}\p{Nd}_$]*` (OssieExpression.g4:253);
- * otherwise matches ASCII `[A-Za-z_][A-Za-z0-9_$]*`.
+ * or `start` when none starts there. Matches
+ * `[\p{L}_][\p{L}\p{Mn}\p{Mc}\p{Nd}_$]*` (OssieExpression.g4:253).
  */
-function regularNameEnd(
-    text: string, start: number, unicode: boolean): number {
-  if (unicode) {
-    OSSIE_03_IDENTIFIER.lastIndex = start;
-    const match = OSSIE_03_IDENTIFIER.exec(text);
-    return match ? start + match[0].length : start;
-  }
-  if (!/[A-Za-z_]/.test(text[start] ?? '')) return start;
-  let end = start + 1;
-  while (/[A-Za-z0-9_$]/.test(text[end] ?? '')) end++;
-  return end;
+function regularNameEnd(text: string, start: number): number {
+  OSSIE_03_IDENTIFIER.lastIndex = start;
+  const match = OSSIE_03_IDENTIFIER.exec(text);
+  return match ? start + match[0].length : start;
 }
 
 /** Token `t`, a name, a quoted name or a keyword, as a name a text writes. */
@@ -403,32 +389,26 @@ function ossieIdentifier(t: OssieToken): OssieIdentifier {
 }
 
 // The most trees PARSES keeps, so a long import reads each text once without
-// holding every tree. PARSES_03 keeps what is read with the 0.3 flag on,
-// whose identifier rule and syntax errors differ, so a process that toggles
-// the flag gets each parse in the mode it asks for.
+// holding every tree.
 const MAX_CACHED_PARSES = 65536;
 const PARSES = new Map<string, {tree: OssieNode}|{error: OssieSyntaxError}>();
-const PARSES_03 =
-    new Map<string, {tree: OssieNode}|{error: OssieSyntaxError}>();
 
 /**
  * The tree of `text`, an OSSIE_SQL_2026 text, when the grammar reads all of
  * it as one expression, or else where it stops and what it expects there. A
- * text that holds no token is no expression. `ossie03` is as tokenizeOssie
- * takes it, and also formats each displayed code point of an unexpected token
- * with shownPoint.
+ * text that holds no token is no expression. Formats each displayed code point
+ * of an unexpected token with shownPoint.
  */
-export function parseOssie(text: string, ossie03 = ossie03Enabled()):
+export function parseOssie(text: string):
     {tree: OssieNode}|{error: OssieSyntaxError} {
-  const cache = ossie03 ? PARSES_03 : PARSES;
-  const cached = cache.get(text);
+  const cached = PARSES.get(text);
   if (cached) return cached;
-  const tokens = tokenizeOssie(text, ossie03);
+  const tokens = tokenizeOssie(text);
   const parsed = 'error' in tokens ?
       tokens :
-      new OssieParser(text, tokens.tokens, ossie03).parse();
-  if (cache.size >= MAX_CACHED_PARSES) cache.clear();
-  cache.set(text, parsed);
+      new OssieParser(text, tokens.tokens).parse();
+  if (PARSES.size >= MAX_CACHED_PARSES) PARSES.clear();
+  PARSES.set(text, parsed);
   return parsed;
 }
 
@@ -654,8 +634,7 @@ class OssieParser {
   private expected: string[] = [];
 
   constructor(
-      private readonly text: string, private readonly tokens: OssieToken[],
-      private readonly showPoints = false) {
+      private readonly text: string, private readonly tokens: OssieToken[]) {
     this.limit = tokens.length;
   }
 
@@ -677,14 +656,11 @@ class OssieParser {
       let found: string;
       if (!t) {
         found = THE_END;
-      } else if (this.showPoints) {
+      } else {
         const pts = [...t.written];
         const shown =
             (pts.length > 40 ? pts.slice(0, 37) : pts).map(shownPoint).join('');
         found = pts.length > 40 ? `'${shown}...'` : `'${shown}'`;
-      } else {
-        found = t.written.length > 40 ? `'${t.written.slice(0, 37)}...'` :
-                                        `'${t.written}'`;
       }
       return {
         error: syntaxError(

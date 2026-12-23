@@ -14,7 +14,7 @@
 // name as declaredName does.
 //
 
-import {Field, fieldBinding, isOssie03Version, OSSIE_SQL, ossie03Enabled} from './ir';
+import {Field, fieldBinding, isOssie03Version, OSSIE_SQL} from './ir';
 import {DeclaredNames, declaredName, QuotedMatch, upperAscii} from './names';
 import {OSSIE_RESERVED} from './ossie_parser';
 import {isSimpleIdentifier, quoteIfReserved} from './sql_identifiers';
@@ -26,9 +26,9 @@ import {SqlColumn, sqlColumns, SqlColumnsOptions, sqlExpressionTree, SqlToken, s
  * 0.3.0, `OSSIE_SQL_2026` returns `'upper'` (Ossie expression_language.md),
  * `BIGQUERY` and `SPANNER` return `'anyCase'` (GoogleSQL identifiers compare
  * case-insensitively even when backtick-quoted), and `ANSI_SQL` and all other
- * dialects keep kcmd's 0.2.0dev `'exact'` matching: `ANSI_SQL` entries are
- * engine-independent and engines disagree on quoted case, so kcmd does not
- * vary `ANSI_SQL` matching by `impliedDialect`.
+ * dialects use `'exact'` matching: `ANSI_SQL` entries are engine-independent
+ * and engines disagree on quoted case, so kcmd does not vary `ANSI_SQL`
+ * matching by `impliedDialect`.
  */
 export function entryQuotedMatch(
     version: string|undefined, dialect: string): QuotedMatch {
@@ -447,9 +447,7 @@ export function columnReferences(
     opts?: SqlColumnsOptions): ReadonlyArray<SqlColumn>|undefined {
   const upperDialect = dialect.toUpperCase();
   const key = `${opts?.includePath ? 'p\0' : ''}${upperDialect}\0${
-      opts?.bareGoogleSql ? '1' : '0'}${
-      upperDialect === OSSIE_SQL ? `\0${ossie03Enabled() ? '1' : '0'}` : ''}\0${
-      expression}`;
+      opts?.bareGoogleSql ? '1' : '0'}\0${expression}`;
   if (COLUMN_CACHE.has(key)) return COLUMN_CACHE.get(key);
   const cols = sqlColumns(expression, dialect, opts);
   if (COLUMN_CACHE.size >= MAX_COLUMN_CACHE_SIZE) {

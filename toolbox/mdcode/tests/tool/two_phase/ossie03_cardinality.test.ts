@@ -11,10 +11,8 @@ import {ApiContext} from '../../../src/libts/gcp/context';
 import {importSemanticModelYaml} from '../../../src/libts/semantic/import_model';
 import {createSemanticRuntimes} from '../../../src/libts/semantic/runtime/runtime';
 import {profiles} from '../../../src/tool/commands';
-import {pinOssie03, withOssie03KcMetadata} from '../../libts/ossie03';
+import {withOssie03KcMetadata} from '../../libts/ossie03';
 import {bqTable, CTX, runPush, writeScope} from './harness';
-
-pinOssie03('1');
 
 const BQ_GRAPH = 'bigquery.googleapis.com/projects/p/datasets/d/propertyGraphs/g';
 const SP_GRAPH = 'spanner.googleapis.com/projects/p/instances/i/databases/db/graphs/g';

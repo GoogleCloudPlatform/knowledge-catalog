@@ -4,13 +4,12 @@
 
 import {describe, expect, test} from 'bun:test';
 
-import {Field, SemanticModel} from '../../../src/libts/semantic/ir';
+import {SemanticModel} from '../../../src/libts/semantic/ir';
 import {declaredName} from '../../../src/libts/semantic/names';
 import {ossieToBigQuery, ossieToSpanner, OssieTranslateOptions} from '../../../src/libts/semantic/ossie_translate';
 import {columnReferences} from '../../../src/libts/semantic/sql_expr_utils';
 import {loadSqlEngine} from '../../../src/libts/semantic/sql_parser';
 import {bigQueryTranslation, spannerTranslation, transpileModel} from '../../../src/libts/semantic/transpile';
-import {withOssie03} from '../ossie03';
 
 // The reminder of each form whose value can differ from the source's.
 const REMINDER = {
@@ -420,36 +419,23 @@ describe('ossieToBigQuery (0.3.0 semantics)', () => {
         {error: expected} : {sql: expected, reminders: reminders.map(r => REMINDER[r])});
   });
 
-  test('flag off: ossieToBigQuery refuses Unicode regular identifiers when ossie03 is unset', () => {
-    expect(withOssie03('0', () => ossieToBigQuery('caf\u00E9'))).toEqual({
-      error: "kcmd does not translate a text that Ossie's grammar does not read: line 1, column 4: expected a token, found '\u00E9'",
-    });
-    expect(withOssie03('0', () => ossieToBigQuery('caf\u00E9', {ossie03: true}))).toEqual({
+  test('ossieToBigQuery accepts Unicode regular identifiers and refuses non-ASCII parts, formats, and quoted types', () => {
+    expect(ossieToBigQuery('caf\u00E9')).toEqual({
       sql: '`caf\u00E9`',
       reminders: [],
     });
-  });
-
-  test('flag off: ossieToBigQuery keeps main uppercasing for 0.2.0 non-ASCII parts, formats, and quoted types', () => {
-    const cases: Array<[string, {sql: string; reminders: string[]}, string]> = [
-      ["DATE_TRUNC('\u017Fecond', d)", {sql: 'DATE_TRUNC(d, SECOND)', reminders: []},
-       "kcmd does not translate DATE_TRUNC with part '\u017Fecond'"],
-      ["DATE_PART('\u017Fecond', d)", {sql: 'EXTRACT(SECOND FROM d)', reminders: [REMINDER.EXTRACT_SECOND]},
-       "kcmd does not translate DATE_PART with part '\u017Fecond'"],
-      ["TO_CHAR(d, 'm\u0131')", {sql: "FORMAT_TIMESTAMP('%M', d)", reminders: []},
+    const cases: Array<[string, string]> = [
+      ["DATE_TRUNC('\u017Fecond', d)", "kcmd does not translate DATE_TRUNC with part '\u017Fecond'"],
+      ["DATE_PART('\u017Fecond', d)", "kcmd does not translate DATE_PART with part '\u017Fecond'"],
+      ["TO_CHAR(d, 'm\u0131')",
        "kcmd does not translate TO_CHAR with 'm\u0131' in its format, which is not one of Ossie's format tokens"],
-      ['CAST(x AS "\u017Ftring")', {sql: 'CAST(x AS STRING)', reminders: []},
-       'kcmd does not translate CAST to "\u017Ftring"'],
+      ['CAST(x AS "\u017Ftring")', 'kcmd does not translate CAST to "\u017Ftring"'],
       ['LAG(x, CAST(1 AS "\u0131nt")) OVER (ORDER BY x)',
-       {sql: 'LAG(x, 1) OVER (ORDER BY x NULLS LAST)', reminders: []},
        'kcmd does not translate LAG with the offset CAST(1 AS "\u0131nt"), since BigQuery takes only a literal INT64 of 0 or more there'],
-      ['EXTRACT("\u017Fecond" FROM d)', {sql: 'EXTRACT(SECOND FROM d)', reminders: [REMINDER.EXTRACT_SECOND]},
-       'kcmd does not translate EXTRACT with part \'"\u017Fecond"\''],
+      ['EXTRACT("\u017Fecond" FROM d)', 'kcmd does not translate EXTRACT with part \'"\u017Fecond"\''],
     ];
-    for (const [expr, offExpected, onError] of cases) {
-      expect(withOssie03('0', () => ossieToBigQuery(expr))).toEqual(offExpected);
-      expect(withOssie03('0', () => ossieToBigQuery(expr, {ossie03: true}))).toEqual({error: onError});
-      expect(withOssie03('1', () => ossieToBigQuery(expr))).toEqual({error: onError});
+    for (const [expr, onError] of cases) {
+      expect(ossieToBigQuery(expr)).toEqual({error: onError});
     }
   });
 });
@@ -762,27 +748,29 @@ describe('ossieToSpanner (0.3.0 semantics)', () => {
   });
 });
 
-// A model with one entity, `orders`, whose field `code` has `dialects`.
-function ordersModel(dialects: Field['dialects']): SemanticModel {
+// A model with one entity, `orders`, whose field `code` has `sql`.
+function ordersModel(sql: string): SemanticModel {
   return {
+    version: '0.3.0.dev0/google',
     name: 'sales',
-    entities: [{name: 'orders', dataSource: 'p.d.orders', keys: ['id'], fields: [{name: 'code', dialects}]}],
+    entities: [{name: 'orders', dataSource: 'p.d.orders', keys: ['id'], fields: [{name: 'code', sql}]}],
     relationships: [],
     metrics: [],
   };
 }
 
 describe('the routing of OSSIE_SQL_2026 texts', () => {
-  const dialects: Field['dialects'] = [{dialect: 'OSSIE_SQL_2026', expression: 'SPLIT_PART(code_raw, \'-\', 2)'}];
-  const sql = 'SPLIT(code_raw, \'-\')[SAFE_ORDINAL(2)]';
+  const ossieSql = "SPLIT_PART(code_raw, '-', 2)";
+  const sql = "SPLIT(code_raw, '-')[SAFE_ORDINAL(2)]";
 
   test('transpileModel adds the Ossie translator\'s BIGQUERY entry and its reminders, without the transpiler', async () => {
-    const {model, warnings} = await transpileModel(ordersModel(dialects), {
+    const {model, warnings} = await transpileModel(ordersModel(ossieSql), {
+      target: 'BIGQUERY',
       transpiler: async () => {
         throw new Error('the transpiler is called');
       },
     });
-    expect(model.entities[0].fields[0].dialects).toEqual([...dialects, {dialect: 'BIGQUERY', expression: sql}]);
+    expect(model.entities[0].fields[0].dialects).toEqual([{dialect: 'BIGQUERY', expression: sql}]);
     expect(warnings).toEqual([
       'field \'orders.code\': transpiled \'OSSIE_SQL_2026\' -> \'BIGQUERY\'',
       `field 'orders.code': ${REMINDER.SPLIT_PART}`,
@@ -791,7 +779,7 @@ describe('the routing of OSSIE_SQL_2026 texts', () => {
 
   test('bigQueryTranslation and spannerTranslation give the Ossie translator\'s SQL', async () => {
     await loadSqlEngine();
-    expect(bigQueryTranslation({dialects}, ['orders'])).toBe(sql);
+    expect(bigQueryTranslation({sql: ossieSql}, ['orders'], {ossie03: true})).toBe(sql);
     expect(spannerTranslation({sql: 'LEFT(code_raw, 3)'}, ['orders'])).toBe('SUBSTRING(code_raw, 1, 3)');
   });
 });

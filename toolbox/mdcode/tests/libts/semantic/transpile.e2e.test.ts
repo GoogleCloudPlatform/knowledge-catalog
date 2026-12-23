@@ -24,9 +24,6 @@ import * as path from 'path';
 import {generatePropertyGraph} from '../../../src/libts/semantic/bigquery';
 import {loadModels} from '../../../src/libts/semantic/loader';
 import {transpileModel} from '../../../src/libts/semantic/transpile';
-import {pinOssie03} from '../ossie03';
-
-pinOssie03('1');
 
 const FIXTURES = path.join(__dirname, 'fixtures');
 const FIXTURE = 'vendor_dialects.yaml';

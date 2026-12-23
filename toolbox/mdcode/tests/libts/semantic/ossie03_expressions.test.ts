@@ -1,6 +1,6 @@
 // Unit tests for 0.3.0 expression checks: unqualified field `sql`, opaque
 // `nonportable_dialects`, disabled sibling-field mechanics, 3+-part metric
-// `sql` paths, dialect-specific quoted matching, and flag-off 0.2.0 parity.
+// `sql` paths, and dialect-specific quoted matching.
 
 import {beforeAll, describe, expect, test} from 'bun:test';
 
@@ -15,9 +15,6 @@ import {generateSpannerPropertyGraph} from '../../../src/libts/semantic/spanner'
 import {entryQuotedMatch} from '../../../src/libts/semantic/sql_expr_utils';
 import {loadSqlEngine, ossieColumns} from '../../../src/libts/semantic/sql_parser';
 import {validateDeployments, validateInheritedColumns} from '../../../src/libts/semantic/validate';
-import {pinOssie03, withOssie03} from '../ossie03';
-
-pinOssie03('1');
 
 const BQ_TABLE = 'bigquery.googleapis.com/projects/p/datasets/d/tables/orders';
 const BQ_CUST = 'bigquery.googleapis.com/projects/p/datasets/d/tables/customers';
@@ -427,14 +424,14 @@ describe('0.3.0 metric sql 3+-part paths and profile/import checks', () => {
 
 describe('0.3.0 entryQuotedMatch, expressionDialectFor, and ANSI_SQL exact matching', () => {
   test('entryQuotedMatch and expressionDialectFor cover all dialects and fallbacks', () => {
-    const dialects: Array<[SqlDialect, 'exact'|'upper'|'anyCase']> = [
+    const dialects: Array<[string, 'exact'|'upper'|'anyCase']> = [
       ['OSSIE_SQL_2026', 'upper'], ['BIGQUERY', 'anyCase'], ['SPANNER', 'anyCase'],
       ['ANSI_SQL', 'exact'], ['POSTGRES', 'exact'], ['ALLOYDB', 'exact'],
       ['MYSQL', 'exact'], ['SQLSERVER', 'exact'], ['SNOWFLAKE', 'exact'], ['DATABRICKS', 'exact'],
     ];
     for (const [d, expected] of dialects) {
-      expect([entryQuotedMatch('0.3.0.dev0', d), entryQuotedMatch('0.3.0.dev0/google', d), entryQuotedMatch('0.2.0.dev0/google', d), entryQuotedMatch(undefined, d)])
-          .toEqual([expected, expected, 'exact', 'exact']);
+      expect([entryQuotedMatch('0.3.0.dev0', d), entryQuotedMatch('0.3.0.dev0/google', d), entryQuotedMatch(undefined, d)])
+          .toEqual([expected, expected, 'exact']);
     }
     const dCases: Array<[Parameters<typeof expressionDialectFor>[0], SqlDialect, string]> = [
       [{dialects: [{dialect: 'BIGQUERY', expression: 'x'}]}, 'BIGQUERY', 'BIGQUERY'],
@@ -562,45 +559,13 @@ describe('0.3.0 entryQuotedMatch, expressionDialectFor, and ANSI_SQL exact match
       [{name: 'f', expression: '# 1'}, 'is only a comment'],
     ];
     for (const [field, expected] of cases) {
-      const prob = noSqlProblemOf(field, 'Orders', '0.3', true);
+      const prob = noSqlProblemOf(field, 'Orders', true);
       if (expected === undefined) expect(prob).toBeUndefined();
       else expect(prob).toContain(expected);
     }
     // Trailing-dot `sql` gets only the OSSIE_SQL_2026 syntax error, never a concatenated qualifier-only error.
-    const dotProb = noSqlProblemOf({sql: '"ORDERS".'}, 'Orders', '0.3', true);
+    const dotProb = noSqlProblemOf({sql: '"ORDERS".'}, 'Orders', true);
     expect(dotProb).toContain("'sql' is not OSSIE_SQL_2026");
     expect(dotProb).not.toContain('is only the qualifier');
-  });
-});
-
-describe('flag-off (KCMD_OSSIE_0_3=0) parity for 0.2.0.dev0 models', () => {
-  test('preserves 0.2.0 sibling splicing, self-reference cycles, inheritance localization, and exact matching', () => {
-    withOssie03('0', () => {
-      const m = loadModels(JSON.stringify({
-        version: '0.2.0.dev0/google',
-        semantic_model: [{
-          name: 'legacy',
-          entities: [
-            {name: 'Base', source: BQ_TABLE, primary_key: ['id'], fields: [
-              {name: 'id', expression: 'o_id'}, {name: 'amount', expression: 'o_amt'}, {name: 'dbl', expression: 'Base.amount * 2'},
-              {name: 'cyc_a', expression: 'Base.cyc_b + 1'}, {name: 'cyc_b', expression: 'Base.cyc_a + 1'},
-            ]},
-            {name: 'Child', extends: ['Base'], source: BQ_CUST, primary_key: ['id'], fields: [{name: 'id', expression: 'c_id'}, {name: 'amount', expression: 'c_amt'}]},
-          ],
-          metrics: [{name: 'rev', expression: 'SUM(Child.amount)'}],
-        }],
-      })).models[0];
-      expect(entryQuotedMatch(m.version, 'BIGQUERY')).toBe('exact');
-      expect(selfReferences(m, undefined).some(c => c.cycle.includes('cyc_a'))).toBe(true);
-      expect(resolveInheritance(m, undefined, {requalify: true}).model.entities.find(e => e.name === 'Child')!.fields.find(f => f.name === 'dbl')!.expression)
-          .toBe('Child.amount * 2');
-      const noCycles: SemanticModel = {...m, entities: m.entities.map(e => ({...e, fields: e.fields.filter(f => !f.name.startsWith('cyc_'))}))};
-      expect(generatePropertyGraph(noCycles, {project: 'p', dataset: 'd', graphName: 'g'}).ddl).toContain('c_amt * 2 AS dbl');
-      const withUnb: SemanticModel = {
-        ...noCycles,
-        entities: [{...noCycles.entities[0], fields: [{name: 'id', expression: 'o_id'}, {name: 'amount'}, {name: 'dbl', expression: 'Base.amount * 2'}]}],
-      };
-      expect(pruneUnavailable(withUnb, 'default').report.droppedFields.map(d => d.name)).toContain('Base.dbl');
-    });
   });
 });

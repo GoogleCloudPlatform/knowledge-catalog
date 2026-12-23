@@ -32,7 +32,7 @@
 import {deploymentTargetKey, graphDeploymentProfiles} from './deployment_target';
 import {ossie03FieldProblems, queryProblem, selfReferences} from './expression_checks';
 import {Action, allMetrics, checkedJoinSides, coversKey, Entity, expressionDialectFor, expressionForDialect, Field, FIELD_BINDING_KEYS, hasUsableKey, isFieldBound, isOssie03Version, Metric, OSSIE_SQL, ProfileEntityBinding, ProfileRelationshipBinding, ProfileSpec, Relationship, sameBinding, SemanticModel, SqlDialect} from './ir';
-import {article, cloudSqlTableOf, COMMA_ADVICE, databaseOf, DEFAULT_DIALECT, DIALECT_OF_ENTRY_TYPE, DIALECT_OF_FQN_PREFIX, dialectLookupKey, entitiesWord, entityAndMetricWarnings, entityWord, expressionDocOf, ExpressionForm, expressionFormFor, flavorOf, FormatVersion, googleBlockProfiles, inferMetricEntities, inheritedNoSqlProblems, isRecord, joinKeyLoadWarnings, joinLengthMessage, listed, LoadOptions, loadSemanticModels, ModelDocument, modelDocumentError, modelFileKeysAt, noSqlReason, parseExecutor, parseFieldBinding, parseFieldExpression, parseSource, plural, readFieldExpression, rejectInvalidGoogleKeyEntries, SemanticModelError, skipBigQueryAggWarning, spannerDatabaseOf, tableSourceProblem, thirdPartyEntryOf, validate03KeyEntries, verifiedSourceDialects, writtenSource} from './loader';
+import {article, cloudSqlTableOf, COMMA_ADVICE, databaseOf, DEFAULT_DIALECT, DIALECT_OF_ENTRY_TYPE, DIALECT_OF_FQN_PREFIX, dialectLookupKey, entitiesWord, entityAndMetricWarnings, entityWord, expressionDocOf, flavorOf, FormatVersion, googleBlockProfiles, inferMetricEntities, inheritedNoSqlProblems, isRecord, joinKeyLoadWarnings, joinLengthMessage, listed, LoadOptions, loadSemanticModels, ModelDocument, modelDocumentError, modelFileKeysAt, noSqlReason, parseExecutor, parseFieldBinding, parseFieldExpression, parseSource, plural, readFieldExpression, rejectInvalidGoogleKeyEntries, SemanticModelError, skipBigQueryAggWarning, spannerDatabaseOf, tableSourceProblem, thirdPartyEntryOf, validate03KeyEntries, verifiedSourceDialects, writtenSource} from './loader';
 import {DeclaredNames, declaredName, fieldCaseErrors, isRegularOssieIdentifier, lowerAscii, NameLookup, qualifierCaseError, QuotedMatch, unquoteOssieIdentifier, upperQuotedSpellings} from './names';
 import {ancestorsOf, declaredConceptFields, declaredFieldNames, EntityFieldNames, InheritanceError, keptAncestorNames, resolveInheritance, survivingModel} from './resolve_inheritance';
 import {columnReferences, columnsForSource, columnsWithoutDialect, entitiesReached, entryQuotedMatch, fieldsReadOn, holdsSubquery, isColumnName, qualifiedEntitiesIn, selfReferenceMessage} from './sql_expr_utils';
@@ -774,10 +774,9 @@ function dialectOf(
  * `metrics_exclude` list, or a `name` other than `profileName`. A field
  * expression and an action's executor are read by the loader's own readers, so
  * each follows the rules it follows in a model file. A source is kept as
- * written, and applyProfile reads it with the loader's reader too. A field
- * expression's short form means `ANSI_SQL` in either flavor. Actions are out of
- * scope for the preview, so nothing more is checked. With `skipActions`, the
- * profile's actions are not read.
+ * written, and applyProfile reads it with the loader's reader too. Actions are
+ * out of scope for the preview, so nothing more is checked. With
+ * `skipActions`, the profile's actions are not read.
  */
 export function loadProfileFile(
     text: string, profileName: string,
@@ -1362,8 +1361,7 @@ export function profileProblems(
   if (sql) problems.push(sql);
   const is03 = isOssie03Version(model.version);
   problems.push(...profileStructureErrors(
-      profile, expressionFormFor(model.version),
-      flavorOf(model.version) === 'ossie', word));
+      profile, flavorOf(model.version) === 'ossie', word));
   const actions = new Set((model.actions ?? []).map(a => a.name));
   for (const pa of profile.actions ?? []) {
     if (!actions.has(pa.name)) {
@@ -1703,7 +1701,6 @@ function stripPhysicalFieldBindings(
     if (finalKept.length !== field.dialects.length) {
       if (finalKept.length) field.dialects = finalKept;
       else delete field.dialects;
-      delete field.stringForm;
       const pref =
           finalKept.find(d => d.dialect.toUpperCase() === prefDialect)
               ?.expression ??
@@ -1724,13 +1721,11 @@ function stripPhysicalFieldBindings(
       if (!keepSql) delete field.sql;
     } else if (ossie03 && field.sql !== undefined && !keepSql) {
       delete field.sql;
-      delete field.stringForm;
     }
     return;
   }
   let shadowedFallback = false;
   let strippedAnsi = false;
-  let changed = false;
   if (field.importedExpression !== undefined) {
     const impDialect = field.importedDialect ?? 'ANSI_SQL';
     if (entryReadsPhysicalColumn(
@@ -1740,7 +1735,6 @@ function stripPhysicalFieldBindings(
       else if (shadowsTarget(impDialect)) shadowedFallback = true;
       delete field.importedExpression;
       delete field.importedDialect;
-      changed = true;
     }
   }
   if (field.expression !== undefined &&
@@ -1749,19 +1743,15 @@ function stripPhysicalFieldBindings(
            field.expression, 'ANSI_SQL', ansiDialects, ossie03, entityNames))) {
     shadowedFallback = true;
     delete field.expression;
-    changed = true;
   }
   if (ossie03 && field.sql !== undefined &&
       (shadowedFallback || strippedAnsi ||
        entryReadsPhysicalColumn(
            field.sql, OSSIE_SQL, ansiDialects, ossie03, entityNames))) {
     delete field.sql;
-    changed = true;
   }
   if (!isFieldBound(field)) {
     clearAll();
-  } else if (changed) {
-    delete field.stringForm;
   }
 }
 
@@ -1907,8 +1897,7 @@ function emptyUniqueKeyMessage(at: string, index: number): string {
 // violations in key or join lists. A profile file never has these; a profile
 // built in memory may.
 function profileStructureErrors(
-    profile: ProfileSpec, form: ExpressionForm = expressionFormFor(),
-    vanilla = false,
+    profile: ProfileSpec, vanilla = false,
     word: 'entity'|'dataset' = vanilla ? 'dataset' : 'entity'): string[] {
   const at = `profile '${profile.name}'`;
   const errors: string[] = [];
@@ -1945,36 +1934,33 @@ function profileStructureErrors(
   }
   for (const pe of profile.entities) {
     const where = `${at}: entity '${pe.name}'`;
-    if (form === '0.3') {
-      if (pe.primaryKey?.length === 0) {
-        errors.push(emptyKeyListMessage(where, 'primary_key'));
-      }
-      checkKey(pe.primaryKey, `${where} primary_key`);
-      if (pe.uniqueKeys?.length === 0) {
-        errors.push(emptyKeyListMessage(where, 'unique_keys'));
-      }
-      (pe.uniqueKeys ?? []).forEach((uk, i) => {
-        if (!uk.length) {
-          errors.push(emptyUniqueKeyMessage(where, i));
-          return;
-        }
-        checkKey(uk, `${where} unique_keys entry ${i + 1}`);
-      });
+    if (pe.primaryKey?.length === 0) {
+      errors.push(emptyKeyListMessage(where, 'primary_key'));
     }
+    checkKey(pe.primaryKey, `${where} primary_key`);
+    if (pe.uniqueKeys?.length === 0) {
+      errors.push(emptyKeyListMessage(where, 'unique_keys'));
+    }
+    (pe.uniqueKeys ?? []).forEach((uk, i) => {
+      if (!uk.length) {
+        errors.push(emptyUniqueKeyMessage(where, i));
+        return;
+      }
+      checkKey(uk, `${where} unique_keys entry ${i + 1}`);
+    });
     const bound = (pe.fields ?? []).map(f => f.name);
     const dupField = twice(bound);
     if (dupField) errors.push(`${where} 'fields' lists '${dupField}' twice`);
     for (const pf of pe.fields ?? []) {
       const fat = `${where}: field '${pf.name}'`;
       if (!isFieldBound(pf as Field)) {
-        errors.push(`${fat} has no 'expression'; bind it with one${
-            form === '0.3' ? '' : ", or list it in 'fields_exclude'"}`);
+        errors.push(`${fat} has no 'expression'; bind it with one`);
       }
       // Checked by the loader's reader, as a profile file's is. A binding
       // with no dialect list, which only a profile built in memory has, is
       // read as parseFieldBinding reads it.
-      if (expressionDocOf(pf, form) !== undefined) {
-        run(() => parseFieldBinding(pf, fat, DEFAULT_DIALECT, pe.name, form));
+      if (expressionDocOf(pf) !== undefined) {
+        run(() => parseFieldBinding(pf, fat, DEFAULT_DIALECT, pe.name));
       }
     }
     const both = (pe.fieldsExclude ?? []).find(n => bound.includes(n));
@@ -1986,7 +1972,7 @@ function profileStructureErrors(
   }
   const dupRel = twice(profile.relationships.map(r => r.name));
   if (dupRel) errors.push(`${at} 'relationships' lists '${dupRel}' twice`);
-  if (form === '0.3' && !vanilla) {
+  if (!vanilla) {
     for (const pr of profile.relationships) {
       run(() => rejectInvalidGoogleKeyEntries(pr.fromColumns, `${at}: relationship '${pr.name}' from_columns`));
       run(() => rejectInvalidGoogleKeyEntries(pr.toColumns, `${at}: relationship '${pr.name}' to_columns`));
@@ -2030,7 +2016,6 @@ function applyBindings(
   const out: SemanticModel = structuredClone(model);
   const word = entityWord(model);
   const load = opts.load ?? {};
-  const form = expressionFormFor(model.version);
   const preferred = load.dialect ?? DEFAULT_DIALECT;
   // A source or expression the loader's readers reject is left unapplied. A
   // rejected source is listed in `errors`. A rejected expression is not:
@@ -2101,13 +2086,11 @@ function applyBindings(
       // rejects only for holding no SQL is read as the schema accepts it.
       const where = `field '${e.name}.${pf.name}'`;
       const binding =
-          read(() => parseFieldBinding(pf, where, preferred, e.name, form),
-               false) ??
+          read(() => parseFieldBinding(pf, where, preferred, e.name), false) ??
           (opts.noSqlAsWritten ?
                read(
                    () => readFieldExpression(
-                       expressionDocOf(pf, form), where, preferred,
-                       () => undefined, form),
+                       expressionDocOf(pf), where, preferred, () => undefined),
                    false) :
                undefined);
       if (!binding) continue;
@@ -2120,7 +2103,7 @@ function applyBindings(
         e.fields.push(f);
       }
       for (const k of FIELD_BINDING_KEYS) delete f[k];
-      if (pf.dialects?.length || (form === '0.3' && pf.sql !== undefined)) {
+      if (pf.dialects?.length || pf.sql !== undefined) {
         Object.assign(f, binding);
       } else {
         // A profile built in memory may carry a binding with no dialect list,
@@ -2276,7 +2259,6 @@ function entitiesWithDescendants(model: SemanticModel): Set<string> {
 export function profileSpecOf(
     doc: any, profileName: string,
     opts?: {version?: FormatVersion}): ProfileSpec {
-  const form = expressionFormFor(opts?.version);
   const vanilla =
       opts?.version !== undefined && flavorOf(opts.version) === 'ossie';
   const where = `profile '${profileName}'`;
@@ -2309,7 +2291,7 @@ export function profileSpecOf(
   const spec: ProfileSpec = {
     name: profileName,
     entities: listOf(doc.entities, `${where} 'entities'`)
-                  .map(e => profileEntity(e, where, form, vanilla)),
+                  .map(e => profileEntity(e, where, vanilla)),
     relationships:
         listOf(doc.relationships, `${where} 'relationships'`).map(r => {
           requireKeys(
@@ -2320,19 +2302,17 @@ export function profileSpecOf(
           // here can only mean a side the profile leaves out.
           for (const key of ['from_columns', 'to_columns']) {
             if (Array.isArray(r[key]) && !r[key].length) {
-              throw new SemanticModelError(
-                  `${at} '${key}' lists no ${form === '0.3' ? 'field' : 'column'}`);
+              throw new SemanticModelError(`${at} '${key}' lists no field`);
             }
           }
-          // A side the profile leaves out is empty. In 0.2.0dev completeness
-          // rejects any missing side; in 0.3.0 omitting both inherits the
+          // A side the profile leaves out is empty. Omitting both inherits the
           // model file's join fields while stating only one is rejected.
           const binding: ProfileRelationshipBinding = {
             name: r.name,
             fromColumns: stringList(r.from_columns, `${at} 'from_columns'`),
             toColumns: stringList(r.to_columns, `${at} 'to_columns'`),
           };
-          if (form === '0.3' && !vanilla) {
+          if (!vanilla) {
             rejectInvalidGoogleKeyEntries(binding.fromColumns, `${at} from_columns`);
             rejectInvalidGoogleKeyEntries(binding.toColumns, `${at} to_columns`);
           }
@@ -2374,22 +2354,21 @@ export function profileSpecOf(
   }
   // A repeated name, a field with nothing to bind, a field both bound and
   // excluded, and "*" inside a list, judged as for a profile held in memory.
-  const problems = profileStructureErrors(spec, form, vanilla);
+  const problems = profileStructureErrors(spec, vanilla);
   if (problems.length) throw new SemanticModelError(problems[0]);
   return spec;
 }
 
 function profileEntity(
-    e: any, where: string, form: ExpressionForm = expressionFormFor(),
-    vanilla = false): ProfileEntityBinding {
+    e: any, where: string, vanilla = false): ProfileEntityBinding {
   requireKeys(e, PROFILE_ENTITY_KEYS, `${where}: entity`, ['datasets', 0]);
   const at = `${where}: entity '${e.name}'`;
   const binding: ProfileEntityBinding = {name: e.name};
   if (e.source !== undefined) {
     if (typeof e.source !== 'string') {
-      // A 0.3.0 profile names a table as its model file does, so a mapping
-      // gets the model file's reason.
-      if (form === '0.3' && isRecord(e.source)) {
+      // A profile names a table as its model file does, so a mapping gets the
+      // model file's reason.
+      if (isRecord(e.source)) {
         throw new SemanticModelError(
             `${at} 'source' ${tableSourceProblem(e.source)}`);
       }
@@ -2399,27 +2378,23 @@ function profileEntity(
   }
   if (e.primary_key !== undefined) {
     binding.primaryKey = stringList(e.primary_key, `${at} 'primary_key'`);
-    if (form === '0.3') {
-      if (!binding.primaryKey.length) {
-        throw new SemanticModelError(emptyKeyListMessage(at, 'primary_key'));
-      }
-      validate03KeyEntries(binding.primaryKey, `${at} primary_key`, vanilla);
+    if (!binding.primaryKey.length) {
+      throw new SemanticModelError(emptyKeyListMessage(at, 'primary_key'));
     }
+    validate03KeyEntries(binding.primaryKey, `${at} primary_key`, vanilla);
   }
   if (e.unique_keys !== undefined) {
     binding.uniqueKeys = listOf(e.unique_keys, `${at} 'unique_keys'`)
                              .map(k => stringList(k, `${at} 'unique_keys'`));
-    if (form === '0.3') {
-      if (!binding.uniqueKeys.length) {
-        throw new SemanticModelError(emptyKeyListMessage(at, 'unique_keys'));
-      }
-      binding.uniqueKeys.forEach((uk, i) => {
-        if (!uk.length) {
-          throw new SemanticModelError(emptyUniqueKeyMessage(at, i));
-        }
-        validate03KeyEntries(uk, `${at} unique_keys entry ${i + 1}`, vanilla);
-      });
+    if (!binding.uniqueKeys.length) {
+      throw new SemanticModelError(emptyKeyListMessage(at, 'unique_keys'));
     }
+    binding.uniqueKeys.forEach((uk, i) => {
+      if (!uk.length) {
+        throw new SemanticModelError(emptyUniqueKeyMessage(at, i));
+      }
+      validate03KeyEntries(uk, `${at} unique_keys entry ${i + 1}`, vanilla);
+    });
   }
   if (e.fields !== undefined) {
     binding.fields = listOf(e.fields, `${at} 'fields'`).map(f => {
@@ -2430,8 +2405,7 @@ function profileEntity(
           {name: f.name} :
           {
             name: f.name,
-            ...parseFieldExpression(
-                f.expression, fat, DEFAULT_DIALECT, e.name, form),
+            ...parseFieldExpression(f.expression, fat, DEFAULT_DIALECT),
           };
     });
   }

@@ -20,11 +20,9 @@
 // -> a destination.
 //
 // Fidelity is at the IR level, not byte-for-byte with a hand-authored file. The
-// loader keeps every entry in `dialects` and records `stringForm`, and also
-// picks a target/canonical `expression` + an `importedExpression` via
-// `pickDialect`:
-//   * this serializer writes `dialects` back out when present (or short-form
-//     bare strings in the Google flavor when `stringForm` is true), and falls
+// loader keeps every entry in `dialects`, and also picks a target/canonical
+// `expression` + an `importedExpression` via `pickDialect`:
+//   * this serializer writes `dialects` back out when present, and falls
 //     back to `expression` and `importedExpression` when `dialects` is absent.
 //   * comments and key ordering are not preserved.
 // What the loader DOES keep on the IR round-trips here: names, descriptions,
@@ -49,7 +47,7 @@
 import * as yaml from 'yaml';
 import {stringifyString} from 'yaml/util';
 
-import {Action, ActionParameter, AffectedConcept, AiContext, ALLOWED_DIALECTS, ALLOWED_DIALECTS_0_3, Constraint, CustomExtension, Entity, Executor, Field, FieldExtendedMetadata, isOssie03Version, Metric, MetricExtendedMetadata, ProfileSpec, Relationship, SemanticModel, SqlDialect} from './ir';
+import {Action, ActionParameter, AffectedConcept, AiContext, ALLOWED_DIALECTS, Constraint, CustomExtension, Entity, Executor, Field, FieldExtendedMetadata, isOssie03Version, Metric, MetricExtendedMetadata, ProfileSpec, Relationship, SemanticModel, SqlDialect} from './ir';
 import {entityWord, extensionsKey, FLAVOR_PLACEMENT, flavorOf, FormatVersion, isGoogleVendor, writtenSource, writtenVersion} from './loader';
 import {nameProblem} from './names';
 import {declaredConceptFields} from './resolve_inheritance';
@@ -60,15 +58,12 @@ import {DEFAULT_PROFILE} from './resolve_profiles';
 const GOOGLE_VENDOR = 'GOOGLE';
 
 // The dialect label for the IR's target/canonical `expression` when `dialects`
-// is absent and `stringForm` is not set. BIGQUERY is the loader's default
-// target dialect, so labeling the canonical form BIGQUERY makes the loader
-// re-pick it exactly on reload.
+// is absent. BIGQUERY is the loader's default target dialect, so labeling the
+// canonical form BIGQUERY makes the loader re-pick it exactly on reload.
 const CANONICAL_DIALECT = 'BIGQUERY';
 
 // Only dialect labels the loader accepts are ever written out.
 const ALLOWED_DIALECT_SET: ReadonlySet<string> = new Set(ALLOWED_DIALECTS);
-const ALLOWED_DIALECT_0_3_SET: ReadonlySet<string> =
-    new Set(ALLOWED_DIALECTS_0_3);
 
 export interface SerializedFile {
   fileName: string;
@@ -366,8 +361,7 @@ function profileDocument(
           fields: pe.fields?.map(pf => {
             const where = `profile '${profile.name}': entity '${
                 pe.name}': field '${pf.name}'`;
-            const expression = expressionDoc(
-                pf, version, where, warnings, /* profile= */ true);
+            const expression = expressionDoc(pf, version, where, warnings);
             // loadProfileFile rejects an entry with nothing to bind, and
             // (like a model load) any blank SQL text.
             const texts = typeof expression === 'string' ?
@@ -883,7 +877,7 @@ function relationshipDoc(
 
 // Renders a field or metric `expression` for the target flavor. The IR comes
 // from two sources:
-//   1. YAML loaded by `loader.ts`, which populates `dialects` and `stringForm`.
+//   1. YAML loaded by `loader.ts`, which populates `sql` and `dialects`.
 //   2. Models built by an OWL import, which leave `dialects` unset and only
 //      populate `expression` (plus optional `importedExpression`).
 function expressionDoc(
@@ -893,17 +887,13 @@ function expressionDoc(
       importedExpression?: string;
       importedDialect?: string;
       dialects?: Array<{dialect: SqlDialect; expression: string}>;
-      stringForm?: boolean;
     },
-    version: FormatVersion, where: string, warnings: string[],
-    profile = false):
+    version: FormatVersion, where: string, warnings: string[]):
     string|{dialects: Array<{dialect: string; expression: string}>}|
     {sql?: string; nonportable_dialects?: Array<{dialect: string; expression: string}>}|
     undefined {
   const ossie03 = isOssie03Version(version);
-  const isGoogleFlavor = profile || flavorOf(version) === 'google';
-  const allowStringForm = !ossie03 && isGoogleFlavor && Boolean(item.stringForm);
-  const allowedDialects = ossie03 ? ALLOWED_DIALECT_0_3_SET : ALLOWED_DIALECT_SET;
+  const allowedDialects = ALLOWED_DIALECT_SET;
   const finish = (entries: Array<{dialect: string; expression: string}>) => {
     if (!ossie03) return entries.length ? {dialects: entries} : undefined;
     const out: {
@@ -917,8 +907,7 @@ function expressionDoc(
         undefined;
   };
   // Path 1 (YAML round-trip): re-emit the original dialect list in authored
-  // order. In 0.2.0 Google flavor, `stringForm` emits the bare string back; in
-  // vanilla and in 0.3.0 bare strings are forbidden.
+  // order.
   if (item.dialects?.length) {
     const allowed: Array<{dialect: string; expression: string}> = [];
     for (const d of item.dialects) {
@@ -930,24 +919,16 @@ function expressionDoc(
             `the loader accepts and is not serialized`);
       }
     }
-    if (allowed.length) {
-      if (allowStringForm) return allowed[0].expression;
-      return finish(allowed);
-    }
+    if (allowed.length) return finish(allowed);
     if (ossie03) return finish([]);
   }
   // Path 2 (OWL import / fallback): `dialects` is absent, so synthesize it
   // from `expression` and `importedExpression`.
-  if (allowStringForm && item.expression !== undefined &&
-      item.importedExpression === undefined) {
-    return item.expression;
-  }
   const dialects: Array<{dialect: string; expression: string}> = [];
   if (item.expression !== undefined) {
-    // `loader.ts` wraps a bare-string expression as ANSI_SQL; otherwise label
-    // the canonical expression BIGQUERY so reload picks it back up.
+    // Label the canonical expression BIGQUERY so reload picks it back up.
     dialects.push({
-      dialect: item.stringForm ? 'ANSI_SQL' : CANONICAL_DIALECT,
+      dialect: CANONICAL_DIALECT,
       expression: item.expression,
     });
   }
@@ -1082,7 +1063,7 @@ function customExtensionsDoc(
     if (Object.keys(payload).length > 0) {
       kept.push({
         vendor_name: GOOGLE_VENDOR,
-        data: ossie03 ? {...payload} : JSON.stringify(payload),
+        data: {...payload},
       });
     }
     return nonEmpty(kept);

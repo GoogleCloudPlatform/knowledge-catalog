@@ -1,7 +1,7 @@
 // Push's checks of the SQL of each field and metric.
 
 import {allMetrics, Entity, expressionDialectFor, expressionForDialect, Field, isOssie03Version, Metric, OSSIE_SQL, SemanticModel} from './ir';
-import {article, entitiesWord, entityWord, expressionFormFor, extensionsKey, flavorOf, googleVersionOf, inheritedNoSqlProblems, messageVersion, noSqlProblemOf, noSqlReason, skipBigQueryAggWarning, writtenSource} from './loader';
+import {article, entitiesWord, entityWord, flavorOf, googleVersionOf, inheritedNoSqlProblems, messageVersion, noSqlProblemOf, noSqlReason, skipBigQueryAggWarning, writtenSource} from './loader';
 import {declaredName, fieldCaseErrors, NameLookup, ossieIdentifier, qualifierCaseError, QuotedMatch, referenceAsWritten, upperAscii, upperQuotedSpellings} from './names';
 import {declaredConceptFields, declaredFieldNames, EntityFieldNames, resolveInheritance, survivingEntities} from './resolve_inheritance';
 import {boundDeclaration, DialectLoad, excludedMetricReason, expressionSources, fieldsOnTables, firstEntityPerDatabase, noTextFor, possibleDialects, sourcesDialect, textsFor} from './resolve_profiles';
@@ -560,7 +560,7 @@ export function expressionProblems(
          !authored && !hasInvalidAgg && reached.length > 1)) {
       const version = messageVersion(model);
       const fixHint = version !== undefined && flavorOf(version) === 'ossie' ?
-          `set 'entity' in a GOOGLE ${extensionsKey(version)} block on the ` +
+          `set 'entity' in a GOOGLE nonportable_extensions block on the ` +
           `metric (or use version '${googleVersionOf(version)}' and set ` +
           `'entity' on the metric) or scope its expression to one ${word}.` :
           `set 'entity' on the metric or scope its expression to one ${word}.`;
@@ -819,7 +819,6 @@ function activeInheritedExcludedFields(
 
 function fieldNoSqlProblems(
     model: SemanticModel, document: string): ExpressionProblem[] {
-  const form = expressionFormFor(model.version);
   const where = `in model '${model.name}' (${document})`;
   const excluded = new Set(model.excludedEntities ?? []);
   const surviving = excluded.size ?
@@ -844,16 +843,13 @@ function fieldNoSqlProblems(
             f => !e.excludedFields?.includes(f.name) ||
                 activeExcluded?.has(f.name));
     for (const f of fields) {
-      const problem = noSqlProblemOf(f, e.name, form, true);
+      const problem = noSqlProblemOf(f, e.name, true);
       if (problem) {
         const suffix = holdsOssieSqlError(problem) ?
             '.' :
-            form === '0.3' ?
             e.abstract ?
             `; remove 'expression', since an abstract entity has no table.` :
-            `; write the field's SQL.` :
-            `; write the field's SQL, or remove 'expression' to leave the ` +
-                `field unbound.`;
+            `; write the field's SQL.`;
         errors.push({item: {entity: e.name, field: f.name}, problem:
             `field '${e.name}.${f.name}' ${where}: ${problem}${suffix}`});
       }
@@ -866,7 +862,7 @@ function fieldNoSqlProblems(
         inheritedNoSqlProblems(
             (surviving.entities ?? []).filter(e => !excluded.has(e.name)),
             concepts,
-            (f, entity) => noSqlProblemOf(f, entity, form, true),
+            (f, entity) => noSqlProblemOf(f, entity, true),
             entityWord(model)) :
         [];
     for (const problem of inherited) {
@@ -880,7 +876,7 @@ function fieldNoSqlProblems(
       continue;
     }
     for (const f of rel.association?.fields ?? []) {
-      const problem = noSqlProblemOf(f, rel.name, form, true);
+      const problem = noSqlProblemOf(f, rel.name, true);
       if (problem) {
         const suffix = holdsOssieSqlError(problem) ?
             '.' :
@@ -1251,8 +1247,7 @@ function metricNoSqlError(
     return `${where} has no SQL in 'expression'; write the metric's SQL.`;
   }
   const problem = noSqlProblemOf(
-      metric, undefined, expressionFormFor(model.version), false,
-      ownerName !== undefined);
+      metric, undefined, false, ownerName !== undefined);
   if (!problem) return undefined;
   return holdsOssieSqlError(problem) ?
       `${where}: ${problem}.` :
@@ -1377,8 +1372,7 @@ export function placementProblems(
               word}'s node table, so scope its expression to one ${word}.`});
     } else if (placed.length === 0) {
       const anchor = flavorOf(messageVersion(model)) === 'ossie' ?
-          `'entity' in a GOOGLE ${
-              extensionsKey(messageVersion(model))} block on the metric` :
+          `'entity' in a GOOGLE nonportable_extensions block on the metric` :
           `top-level 'entity'`;
       problems.push({item, problem:
           `${prefix} targets a BigQuery graph but does not resolve to a ` +
