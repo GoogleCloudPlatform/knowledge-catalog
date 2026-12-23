@@ -97,6 +97,7 @@ delta-lake = [
 # uses for run history; without it, it reads the pipelines' state from disk.
 # See docs/dlt.md.
 dlt = ["acryl-datahub==1.7.0.17"]
+elasticsearch = ["acryl-datahub[elasticsearch]==1.7.0.17"]
 flink = ["acryl-datahub[flink]==1.7.0.17"]
 glue = ["acryl-datahub[glue]==1.7.0.17"]
 grafana = ["acryl-datahub[grafana]==1.7.0.17"]

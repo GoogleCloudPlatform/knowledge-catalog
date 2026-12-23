@@ -1,0 +1,92 @@
+# Copyright 2026 Google LLC
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+# Recipe template for the Knowledge Catalog connector, source: Elasticsearch.
+#
+# A recipe tells the extractor how to reach Elasticsearch and what to extract.
+#
+# To use this template:
+#   1. Copy this file to recipe.yaml and review every value marked CHANGE.
+#   2. Set the environment variables ELASTICSEARCH_HOST (host:port, for example
+#      search.example.com:9200), ELASTICSEARCH_USER, and
+#      ELASTICSEARCH_PASSWORD. Never write a password or API key into this file.
+#      If any variable named here is not set, the connector stops before it
+#      connects.
+#   3. Dry run (writes the import file locally without changing Google Cloud):
+#        kc-connector run --recipe recipe.yaml \
+#          --entry-group projects/PROJECT/locations/LOCATION/entryGroups/ENTRY_GROUP
+#   4. Upload and start the import job by adding --bucket gs://BUCKET.
+#
+# Do not add a sink, a transformers block, a reporting block, or an API-server
+# block, and do not switch flags.set_system_metadata off: the connector handles
+# the extractor's output itself and refuses a recipe with any of these. See the
+# Extractor section of the README for details.
+
+source:
+  type: elasticsearch
+  config:
+    # ---- Connection --------------------------------------------------------
+    # CHANGE if your cluster listens on a non-default port or multiple hosts
+    # (comma-separated host:port list).
+    host: "${ELASTICSEARCH_HOST}"
+    # Never write a password or API key into this file. To authenticate with
+    # an Elasticsearch API key instead of basic auth, remove username/password
+    # and set api_key: "${ELASTICSEARCH_API_KEY}".
+    username: "${ELASTICSEARCH_USER}"
+    password: "${ELASTICSEARCH_PASSWORD}"
+    # CHANGE. Set verify_certs: true and ca_certs to your cluster CA bundle in
+    # production. Set use_ssl: false only for local or tunneled testing without
+    # TLS.
+    use_ssl: true
+    verify_certs: true
+    ca_certs: /path/to/ca.crt
+
+    # ---- Identity in Knowledge Catalog -------------------------------------
+    # CHANGE. Required. A name of your choice for this cluster. Do not use a
+    # host name: choose a name that stays the same when hosts change. It is
+    # part of every entry ID (instance/search-prod/...), so do not change it
+    # after the first import. It must match ^[a-z0-9][a-z0-9_-]{0,62}$
+    platform_instance: search-prod
+    # Used only in the extractor's own identifiers. It is not recorded in
+    # Knowledge Catalog.
+    env: PROD
+
+    # ---- What to extract ---------------------------------------------------
+    # Regular expressions matched against index names.
+    # CAUTION: narrowing this pattern deletes previously imported entries that
+    # no longer match.
+    index_pattern:
+      allow:
+        - ".*"
+      deny:
+        - "^_.*"
+        - "^\\..*"
+        - "^ilm-history.*"
+
+    # Must stay false. The connector imports indices and data streams, not
+    # index templates.
+    ingest_index_templates: false
+
+    # Must stay false. The connector imports mappings and index metadata only,
+    # not document profiles.
+    profiling:
+      enabled: false
+
+    stateful_ingestion:
+      # Must stay false. The import job of Knowledge Catalog handles
+      # deletions.
+      enabled: false
+
+# CHANGE if you like. A label that appears only in the extractor's output.
+pipeline_name: kc-elasticsearch-search-prod
