@@ -56,6 +56,7 @@ _SYSTEM_DATABASES = frozenset({
     "All",
     "Crashdumps",
     "DBC",
+    "Default",
     "dbc",
     "DemoNow_Monitor",
     "EXTUSER",

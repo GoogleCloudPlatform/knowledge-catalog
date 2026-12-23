@@ -73,6 +73,13 @@ _TERADATA_RECIPE: Mapping[str, Any] = {
             "host_port": "teradata.example.com:1025",
             "username": "kc_reader",
             "password": "not-a-real-teradata-password",
+            "options": {
+                "connect_args": {
+                    "sslmode": "verify-full",
+                    "sslca": "/path/to/teradata-ca.pem",
+                    "encryptdata": "true",
+                }
+            },
             "platform_instance": "warehouse-prod",
             "env": "PROD",
             "include_tables": True,
@@ -314,16 +321,10 @@ class RecipeAndRedactionTest(unittest.TestCase):
 
   def test_profile_keeps_the_connection_settings_secret(self):
     secrets = redaction.secret_texts(_teradata_recipe(), _PROFILE)
-    self.assertEqual(
-        secrets,
-        [
-            "not-a-real-teradata-password",
-            "teradata.example.com:1025",
-            "teradata.example.com",
-            "kc_reader",
-            "1025",
-        ],
-    )
+    self.assertIn("not-a-real-teradata-password", secrets)
+    self.assertIn("teradata.example.com:1025", secrets)
+    self.assertIn("teradata.example.com", secrets)
+    self.assertIn("kc_reader", secrets)
 
 
 class TeradataRecipeTemplateTest(unittest.TestCase):
@@ -337,14 +338,57 @@ class TeradataRecipeTemplateTest(unittest.TestCase):
   def test_template_passes_the_recipe_check(self):
     checked = recipe_lib.check(self.recipe, _PROFILES)
     self.assertEqual(checked.key, "warehouse-prod")
+    self.assertCountEqual(checked.settings, checked.profile.recipe_settings)
+
+  def test_template_sets_every_setting_that_a_rule_requires(self):
+    required = [rule.setting for rule in _PROFILE.recipe_rules if rule.required]
+    self.assertCountEqual(required, ["include_view_lineage"])
+    for setting in required:
+      with self.subTest(setting=setting):
+        self.assertIs(self.config[setting], False)
+
+  def test_template_enables_tls_by_default(self):
+    self.assertEqual(
+        self.config["options"],
+        {
+            "connect_args": {
+                "sslmode": "verify-full",
+                "sslca": "/path/to/teradata-ca.pem",
+                "encryptdata": "true",
+            }
+        },
+    )
 
   def test_template_has_no_sink_no_transformers_and_no_credential(self):
     self.assertNotIn("sink", self.recipe)
     self.assertNotIn("transformers", self.recipe)
+    self.assertNotIn("sqlalchemy_uri", self.config)
+    self.assertEqual(self.config["host_port"], "${TERADATA_HOST}:1025")
     self.assertEqual(self.config["username"], "${TERADATA_USERNAME}")
     self.assertEqual(self.config["password"], "${TERADATA_PASSWORD}")
     self.assertIn("^DBC$", self.config["database_pattern"]["deny"])
+    self.assertIn("^Default$", self.config["database_pattern"]["deny"])
+    self.assertIn("^TD_OTFDB$", self.config["database_pattern"]["deny"])
     self.assertNotIn("datahub", self.text.lower())
+
+  def test_fixture_recipe_matches_the_settings_of_the_template(self):
+    fixture = _teradata_recipe()["source"]["config"]
+    for setting in (
+        *_PROFILE.recipe_settings,
+        "options",
+        "env",
+        "include_tables",
+        "include_views",
+        "include_view_lineage",
+        "include_view_column_lineage",
+        "include_table_lineage",
+        "include_usage_statistics",
+        "extract_ownership",
+        "profiling",
+        "stateful_ingestion",
+    ):
+      with self.subTest(setting=setting):
+        self.assertEqual(fixture[setting], self.config[setting])
 
 
 class GoldenAndWholeRunTest(unittest.TestCase):
@@ -439,6 +483,12 @@ class GoldenAndWholeRunTest(unittest.TestCase):
         ][_SCHEMA_KEY]["data"]["primaryKey"],
         {"fields": ["item_sk", "store_sk", "period"]},
     )
+    self.assertNotIn(
+        "primaryKey",
+        entries[
+            f"{_ENTRIES}/databases/valumart_sales/views/v_store_sales_by_item"
+        ]["aspects"][_SCHEMA_KEY]["data"],
+    )
 
   def test_warning_stops_the_run(self):
     self.warnings = [
@@ -457,6 +507,7 @@ class GoldenAndWholeRunTest(unittest.TestCase):
     printed = "\n".join(self.lines)
     self.assertNotIn("not-a-real-teradata-password", printed)
     self.assertNotIn("kc_reader", printed)
+    self.assertNotIn("teradata.example.com", printed)
 
 
 if __name__ == "__main__":

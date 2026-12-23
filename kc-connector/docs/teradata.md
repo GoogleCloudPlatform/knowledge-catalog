@@ -28,11 +28,14 @@ this dependency means for versions, recipes, output, and network access, see
     GRANT SELECT ON DBC.ColumnsV TO kc_reader;
     GRANT SELECT ON DBC.IndicesV TO kc_reader;
     GRANT SELECT ON DBC.All_RI_ChildrenV TO kc_reader;
-    GRANT SELECT ON sales TO kc_reader;
+    GRANT SHOW ON sales TO kc_reader;
     ```
 
     The extractor lists the databases, tables, and views from `DBC` views and
-    reflects view columns with `HELP COLUMN`. It reads no table rows.
+    reflects view columns with `HELP COLUMN`. `GRANT SHOW` provides metadata
+    visibility without granting row-level `SELECT` access on tables (if a view
+    in your environment requires `SELECT` for `HELP COLUMN`, grant `SELECT`
+    narrowly on that view only). The extractor reads no table rows.
 
 ## Install the connector
 
@@ -55,11 +58,12 @@ pip install 'kc-connector[teradata]'
 1.  Edit the copy. The template explains every setting and marks the values to
     change with `CHANGE`.
 
-1.  Put the user name and the password into the environment variables
-    `TERADATA_USERNAME` and `TERADATA_PASSWORD`, where the template reads them.
-    Do not write a password into the recipe.
+1.  Put the host, user name, and password into the environment variables
+    `TERADATA_HOST`, `TERADATA_USERNAME`, and `TERADATA_PASSWORD`, where the
+    template reads them. Do not write a password into the recipe.
 
     ```bash
+    export TERADATA_HOST='teradata.example.com'
     export TERADATA_USERNAME='kc_reader'
     export TERADATA_PASSWORD='PASSWORD'
     ```
@@ -68,7 +72,8 @@ The following table describes the settings that you are most likely to change:
 
 | Setting | Description | Value in the template |
 | :-- | :-- | :-- |
-| `host_port` | Host and port of the Teradata system. Teradata listens on port 1025 by default. | `teradata.example.com:1025` |
+| `host_port` | Host and port of the Teradata system. Teradata listens on port 1025 by default. | `${TERADATA_HOST}:1025` |
+| `options.connect_args` | Active TLS settings (`sslmode: verify-full`, `sslca`, `encryptdata: "true"`). Point `sslca` to your server's CA PEM bundle. | `sslmode: verify-full`, `sslca: /path/to/teradata-ca.pem`, `encryptdata: "true"` |
 | `platform_instance` | Required. A name of your choice for the Teradata system. Do not use a host name: choose a name that stays the same when hosts change. It must match `^[a-z0-9][a-z0-9_-]{0,62}$`. It is part of every entry ID, so do not change it after the first import. | `warehouse-prod` |
 | `database_pattern.allow` | The databases to extract, as regular expressions | `^sales$` |
 | `database_pattern.deny` | The databases to leave out. The template lists common Teradata system databases. | `^DBC$`, `^Sys_Calendar$`, `^SystemFe$`, `^SysAdmin$`, ... |
@@ -135,16 +140,15 @@ generated` is the extractor's own.
 reading the recipe recipe.yaml
 recipe: source teradata, platform_instance warehouse-prod
 reading the target entry group projects/PROJECT/locations/LOCATION/entryGroups/ENTRY_GROUP
-credentials: gcloud account ACCOUNT
+credentials: Application Default Credentials
 target: 0 existing entries of the import job's entry types; none is of another source instance
 running the extraction
 Queries will not be generated, as neither lineage nor query usage statistics are enabled
 extraction: 109 records for 19 entities, no failure
-extractor output not used: 19 x browsePathsV2, 19 x dataPlatformInstance, 19 x status, 5 x viewProperties
+extractor output not used: 19 x browsePathsV2, 19 x status, 5 x viewProperties
 conversion: 20 entries
 deletion check: the import deletes none of the 0 existing entries
 wrote the import file NAME.jsonl (20 entries)
-kept the extractor's output as NAME.extractor.json
 uploading the import file to gs://BUCKET/teradata/warehouse-prod/TIMESTAMP/NAME.jsonl
 starting the import job JOB_ID
 to see the state of the import job, run:
@@ -307,11 +311,11 @@ connector imports the object without a description and sets
 ## Limitations
 
 *   **Tables with foreign key constraints fail in the extractor.** In the pinned
-    extractor version (`teradatasqlalchemy` + `acryl-datahub` 1.7.0.17),
-    reflecting a table that defines a standard or soft (`WITH NO CHECK OPTION`)
-    foreign key raises `TypeError: unhashable type: 'dict'` and reports the
-    warning `Error processing table`, which stops the run. To import the rest,
-    exclude affected tables with `table_pattern.deny`.
+    extractor version (`teradatasqlalchemy`), reflecting a table that defines a
+    standard or soft (`WITH NO CHECK OPTION`) foreign key raises
+    `TypeError: unhashable type: 'dict'` and reports the warning
+    `Error processing table`, which stops the run. To import the rest, exclude
+    affected tables with `table_pattern.deny`.
 *   **A broken view stops the run.** If a view references a dropped or
     inaccessible underlying object, the extractor fails `HELP COLUMN` and
     reports the warning `View processing error`, which stops the run. To import
