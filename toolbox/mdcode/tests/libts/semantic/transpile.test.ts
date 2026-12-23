@@ -195,6 +195,20 @@ describe('transpileModel', () => {
       });
 
   test(
+      'uses case-insensitive quoted qualifier matching for BigQuery when version is omitted',
+      async () => {
+        const input = baseModel();
+        delete input.version;
+        const {transpiler} = fakeTranspiler(() => 'SUM(`Orders`.amt)');
+        const {model, warnings} =
+            await transpileModel(input, {transpiler, target: 'BIGQUERY'});
+        expect(model.metrics[0].dialects).toEqual([
+          {dialect: 'BIGQUERY', expression: 'SUM(`Orders`.amt)'},
+        ]);
+        expect(warnings.some(w => w.includes('differs in case'))).toBe(false);
+      });
+
+  test(
       'translatesToBigQuery agrees with the default translator and the guard',
       async () => {
         await sqlParser.loadSqlEngine();
@@ -207,12 +221,9 @@ describe('transpileModel', () => {
           'SUM(orders.amt)', 'SUM(Orders.amt)', 'SUM("Orders".amt)',
           'SUM(orders.amt) + SUM("Orders".tax)', "TO_CHAR(orders.d, 'YYYY')",
         ];
-        // Under 0.3.0, BigQuery matches quoted qualifiers case-insensitively.
-        expect(texts.map(e => translatesToBigQuery(node(e), ['orders'], {ossie03: true})))
-            .toEqual([true, true, true, true, false]);
-        // Under 0.2.0 (default when ossie03 is omitted), quoted qualifiers match exact case.
+        // BigQuery matches quoted qualifiers case-insensitively.
         expect(texts.map(e => translatesToBigQuery(node(e), ['orders'])))
-            .toEqual([true, true, false, false, false]);
+            .toEqual([true, true, true, true, false]);
       });
 
   test(

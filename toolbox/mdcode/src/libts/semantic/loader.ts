@@ -2941,14 +2941,6 @@ export function unsupportedVersion(doc: unknown): string|undefined {
       undefined;
 }
 
-/**
- * Retained only until import_model.ts removes its call (b/595482949).
- */
-export function rootModelVersion(_doc: unknown): string|undefined {
-  return undefined;
-}
-
-
 // Rejects names that appear more than once within a scope. Uniqueness is
 // required for a valid graph: a duplicate dataset, field, metric, or
 // relationship name makes the generated nodes, properties, or edges ambiguous,

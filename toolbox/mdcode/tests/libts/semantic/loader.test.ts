@@ -14,7 +14,7 @@ import {join} from 'path';
 
 import { googleDeploymentTargets } from '../../../src/libts/semantic/deployment_target';
 import {DATA_TYPES, isTimeDimension} from '../../../src/libts/semantic/ir';
-import {bareNameSegments, databaseOf, flavorOf, fromDocument, googleBlockProfiles, googleVersionOf, HALF_BOUND_JOIN_PROBLEM, isFormatVersion, isImportVersion, isOlderStoredVersion, isStoredVersion, loadModels, LoadOptions, loadSemanticModels, rootModelVersion, writtenSource, writtenVersion} from '../../../src/libts/semantic/loader';
+import {bareNameSegments, databaseOf, flavorOf, fromDocument, googleBlockProfiles, googleVersionOf, HALF_BOUND_JOIN_PROBLEM, isFormatVersion, isImportVersion, isOlderStoredVersion, isStoredVersion, loadModels, LoadOptions, loadSemanticModels, writtenSource, writtenVersion} from '../../../src/libts/semantic/loader';
 import { resolveInheritance } from '../../../src/libts/semantic/resolve_inheritance';
 import { loadProfileFile, validateProfileCompleteness, validateProfileConsistency } from '../../../src/libts/semantic/resolve_profiles';
 
@@ -820,7 +820,6 @@ semantic_model:
       const read = v === VANILLA || v === GOOGLE;
       expect([isFormatVersion(v), isStoredVersion(v), isImportVersion(v)]).toEqual([read, read, read]);
       expect(isOlderStoredVersion(v)).toBe(v === VANILLA_02 || v === GOOGLE_02);
-      expect(rootModelVersion({ version: v, name: 'm', datasets: [] })).toBeUndefined();
     }
     expect<string[]>([writtenVersion('ossie'), writtenVersion('google')]).toEqual([VANILLA, GOOGLE]);
   });
