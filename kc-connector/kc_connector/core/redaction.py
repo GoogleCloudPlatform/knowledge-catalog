@@ -43,7 +43,7 @@ _MIN_CHARS = 4
 # at least this long to avoid masking common short words.
 _MIN_MULTILINE_LINE_CHARS = 8
 _USER_INFO_KEY_SUFFIXES = ("user.info", "user_info")
-_HOST_PORT_KEY_SUFFIXES = ("host_port",)
+_HOST_PORT_KEY_SUFFIXES = ("host_port", "_host", ".host")
 _JDBC_SECRET_KEY_MARKERS = (
     "PASS",
     "PWD",
@@ -80,6 +80,14 @@ _AUTH_HEADER_BASIC_RE = re.compile(
 )
 _STANDALONE_BASIC_RE = re.compile(
     r"\b(Basic)([ \t]+)([A-Za-z0-9+/=]{4,})", re.IGNORECASE
+)
+_AUTH_HEADER_APIKEY_RE = re.compile(
+    r"(\bAuthorization['\"]?[ \t]*[:=][ \t]*['\"]?ApiKey)([ \t]+)"
+    r"[^\s'\"`,;)}\]]+",
+    re.IGNORECASE,
+)
+_STANDALONE_APIKEY_RE = re.compile(
+    r"\b(ApiKey)([ \t]+)([A-Za-z0-9+/=]{4,})", re.IGNORECASE
 )
 _GOOGLE_OAUTH_TOKEN_RE = re.compile(
     r"(?<![A-Za-z0-9])ya29\.[A-Za-z0-9._~+/-]+=*"
@@ -189,7 +197,8 @@ def _is_user_info_key(key: Any) -> bool:
 
 def _is_host_port_key(key: Any) -> bool:
   """Returns whether `key` names a `host:port` connection setting."""
-  return str(key).lower().endswith(_HOST_PORT_KEY_SUFFIXES)
+  lower = str(key).lower()
+  return lower == "host" or lower.endswith(_HOST_PORT_KEY_SUFFIXES)
 
 
 def _collect(
@@ -467,6 +476,8 @@ def redact_bearer_tokens(text: str) -> str:
   text = _BEARER_TOKEN_RE.sub(rf"\1\2{MASK}", text)
   text = _AUTH_HEADER_BASIC_RE.sub(rf"\1\2{MASK}", text)
   text = _STANDALONE_BASIC_RE.sub(_replace_standalone_basic, text)
+  text = _AUTH_HEADER_APIKEY_RE.sub(rf"\1\2{MASK}", text)
+  text = _STANDALONE_APIKEY_RE.sub(_replace_standalone_basic, text)
   return _GOOGLE_OAUTH_TOKEN_RE.sub(MASK, text)
 
 

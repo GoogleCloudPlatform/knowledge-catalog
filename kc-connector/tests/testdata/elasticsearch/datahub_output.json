@@ -1,0 +1,436 @@
+[
+  {
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:elasticsearch,search-prod.products-v1,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "subTypes",
+    "aspect": {
+      "json": {
+        "typeNames": [
+          "Index"
+        ]
+      }
+    },
+    "systemMetadata": {
+      "runId": "es-golden-run-1",
+      "lastObserved": 1700000000000
+    }
+  },
+  {
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:elasticsearch,search-prod.products-v1,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "datasetProperties",
+    "aspect": {
+      "json": {
+        "customProperties": {
+          "aliases": "products",
+          "num_shards": "1",
+          "num_replicas": "0"
+        }
+      }
+    },
+    "systemMetadata": {
+      "runId": "es-golden-run-1",
+      "lastObserved": 1700000000000
+    }
+  },
+  {
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:elasticsearch,search-prod.products-v1,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "schemaMetadata",
+    "aspect": {
+      "json": {
+        "schemaName": "products-v1",
+        "platformSchema": {
+          "com.linkedin.schema.OtherSchema": {
+            "rawSchema": "{\"dynamic\": \"strict\", \"_meta\": {\"description\": \"Product catalog search index.\", \"columns\": {\"item_sk\": \"Unique item surrogate key.\", \"variants.sku\": \"Variant SKU code.\"}}, \"properties\": {\"item_sk\": {\"type\": \"long\"}, \"title\": {\"type\": \"text\", \"analyzer\": \"english\", \"fields\": {\"keyword\": {\"type\": \"keyword\"}}}, \"price\": {\"type\": \"scaled_float\", \"scaling_factor\": 100}, \"embedding\": {\"type\": \"dense_vector\", \"dims\": 384, \"index\": true, \"similarity\": \"cosine\", \"meta\": {\"description\": \"384-d unit vector.\"}}, \"variants\": {\"type\": \"nested\", \"properties\": {\"sku\": {\"type\": \"keyword\"}, \"in_stock\": {\"type\": \"boolean\"}}}, \"location\": {\"type\": \"geo_point\"}, \"created_at\": {\"type\": \"date\"}}}"
+          }
+        },
+        "fields": [
+          {
+            "fieldPath": "[version=2.0].[type=long].item_sk",
+            "nativeDataType": "long",
+            "nullable": true,
+            "type": {
+              "type": {
+                "com.linkedin.schema.NumberType": {}
+              }
+            }
+          },
+          {
+            "fieldPath": "[version=2.0].[type=text].title",
+            "nativeDataType": "text",
+            "nullable": true,
+            "type": {
+              "type": {
+                "com.linkedin.schema.StringType": {}
+              }
+            }
+          },
+          {
+            "fieldPath": "[version=2.0].[type=scaled_float].price",
+            "nativeDataType": "scaled_float",
+            "nullable": true,
+            "type": {
+              "type": {
+                "com.linkedin.schema.NumberType": {}
+              }
+            }
+          },
+          {
+            "fieldPath": "[version=2.0].[type=dense_vector].embedding",
+            "nativeDataType": "dense_vector",
+            "nullable": true,
+            "type": {
+              "type": {
+                "com.linkedin.schema.NullType": {}
+              }
+            }
+          },
+          {
+            "fieldPath": "[version=2.0].[type=properties].variants",
+            "nativeDataType": "properties",
+            "nullable": true,
+            "type": {
+              "type": {
+                "com.linkedin.schema.RecordType": {}
+              }
+            }
+          },
+          {
+            "fieldPath": "[version=2.0].[type=properties].variants.[type=keyword].sku",
+            "nativeDataType": "keyword",
+            "nullable": true,
+            "type": {
+              "type": {
+                "com.linkedin.schema.StringType": {}
+              }
+            }
+          },
+          {
+            "fieldPath": "[version=2.0].[type=properties].variants.[type=boolean].in_stock",
+            "nativeDataType": "boolean",
+            "nullable": true,
+            "type": {
+              "type": {
+                "com.linkedin.schema.BooleanType": {}
+              }
+            }
+          },
+          {
+            "fieldPath": "[version=2.0].[type=geo_point].location",
+            "nativeDataType": "geo_point",
+            "nullable": true,
+            "type": {
+              "type": {
+                "com.linkedin.schema.RecordType": {}
+              }
+            }
+          },
+          {
+            "fieldPath": "[version=2.0].[type=date].created_at",
+            "nativeDataType": "date",
+            "nullable": true,
+            "type": {
+              "type": {
+                "com.linkedin.schema.DateType": {}
+              }
+            }
+          }
+        ]
+      }
+    },
+    "systemMetadata": {
+      "runId": "es-golden-run-1",
+      "lastObserved": 1700000000000
+    }
+  },
+  {
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:elasticsearch,search-prod.products-v1,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "status",
+    "aspect": {
+      "json": {
+        "removed": false
+      }
+    },
+    "systemMetadata": {
+      "runId": "es-golden-run-1",
+      "lastObserved": 1700000000000
+    }
+  },
+  {
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:elasticsearch,search-prod.iot-sensor-readings,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "subTypes",
+    "aspect": {
+      "json": {
+        "typeNames": [
+          "Datastream"
+        ]
+      }
+    },
+    "systemMetadata": {
+      "runId": "es-golden-run-1",
+      "lastObserved": 1700000000000
+    }
+  },
+  {
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:elasticsearch,search-prod.iot-sensor-readings,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "datasetProperties",
+    "aspect": {
+      "json": {
+        "customProperties": {
+          "numPartitions": "3"
+        }
+      }
+    },
+    "systemMetadata": {
+      "runId": "es-golden-run-1",
+      "lastObserved": 1700000000000
+    }
+  },
+  {
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:elasticsearch,search-prod.iot-sensor-readings,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "schemaMetadata",
+    "aspect": {
+      "json": {
+        "schemaName": "iot-sensor-readings",
+        "fields": [
+          {
+            "fieldPath": "[version=2.0].[type=keyword].device_id",
+            "nativeDataType": "keyword",
+            "nullable": true,
+            "type": {
+              "type": {
+                "com.linkedin.schema.StringType": {}
+              }
+            }
+          },
+          {
+            "fieldPath": "[version=2.0].[type=double].temperature",
+            "nativeDataType": "double",
+            "nullable": true,
+            "type": {
+              "type": {
+                "com.linkedin.schema.NumberType": {}
+              }
+            }
+          }
+        ]
+      }
+    },
+    "systemMetadata": {
+      "runId": "es-golden-run-1",
+      "lastObserved": 1700000000000
+    }
+  },
+  {
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:elasticsearch,search-prod.iot-sensor-readings,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "status",
+    "aspect": {
+      "json": {
+        "removed": false
+      }
+    },
+    "systemMetadata": {
+      "runId": "es-golden-run-1",
+      "lastObserved": 1700000000000
+    }
+  },
+  {
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:elasticsearch,search-prod.café_ventes,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "subTypes",
+    "aspect": {
+      "json": {
+        "typeNames": [
+          "Index"
+        ]
+      }
+    },
+    "systemMetadata": {
+      "runId": "es-golden-run-1",
+      "lastObserved": 1700000000000
+    }
+  },
+  {
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:elasticsearch,search-prod.café_ventes,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "datasetProperties",
+    "aspect": {
+      "json": {
+        "customProperties": {
+          "num_shards": "1",
+          "num_replicas": "0"
+        }
+      }
+    },
+    "systemMetadata": {
+      "runId": "es-golden-run-1",
+      "lastObserved": 1700000000000
+    }
+  },
+  {
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:elasticsearch,search-prod.café_ventes,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "schemaMetadata",
+    "aspect": {
+      "json": {
+        "schemaName": "café_ventes",
+        "fields": [
+          {
+            "fieldPath": "[version=2.0].[type=keyword].order_id",
+            "nativeDataType": "keyword",
+            "nullable": true,
+            "type": {
+              "type": {
+                "com.linkedin.schema.StringType": {}
+              }
+            }
+          }
+        ]
+      }
+    },
+    "systemMetadata": {
+      "runId": "es-golden-run-1",
+      "lastObserved": 1700000000000
+    }
+  },
+  {
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:elasticsearch,search-prod.café_ventes,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "status",
+    "aspect": {
+      "json": {
+        "removed": false
+      }
+    },
+    "systemMetadata": {
+      "runId": "es-golden-run-1",
+      "lastObserved": 1700000000000
+    }
+  },
+  {
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:elasticsearch,search-prod..kibana_8.19,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "subTypes",
+    "aspect": {
+      "json": {
+        "typeNames": [
+          "Index"
+        ]
+      }
+    },
+    "systemMetadata": {
+      "runId": "es-golden-run-1",
+      "lastObserved": 1700000000000
+    }
+  },
+  {
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:elasticsearch,search-prod..kibana_8.19,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "schemaMetadata",
+    "aspect": {
+      "json": {
+        "schemaName": ".kibana_8.19",
+        "fields": [
+          {
+            "fieldPath": "[version=2.0].[type=keyword].id",
+            "nativeDataType": "keyword",
+            "nullable": true,
+            "type": {
+              "type": {
+                "com.linkedin.schema.StringType": {}
+              }
+            }
+          }
+        ]
+      }
+    },
+    "systemMetadata": {
+      "runId": "es-golden-run-1",
+      "lastObserved": 1700000000000
+    }
+  },
+  {
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:elasticsearch,search-prod.products-v1,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "dataPlatformInstance",
+    "aspect": {
+      "json": {
+        "platform": "urn:li:dataPlatform:elasticsearch",
+        "instance": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:elasticsearch,search-prod)"
+      }
+    },
+    "systemMetadata": {
+      "runId": "es-golden-run-1",
+      "lastObserved": 1700000000000
+    }
+  },
+  {
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:elasticsearch,search-prod.iot-sensor-readings,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "dataPlatformInstance",
+    "aspect": {
+      "json": {
+        "platform": "urn:li:dataPlatform:elasticsearch",
+        "instance": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:elasticsearch,search-prod)"
+      }
+    },
+    "systemMetadata": {
+      "runId": "es-golden-run-1",
+      "lastObserved": 1700000000000
+    }
+  },
+  {
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:elasticsearch,search-prod.café_ventes,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "dataPlatformInstance",
+    "aspect": {
+      "json": {
+        "platform": "urn:li:dataPlatform:elasticsearch",
+        "instance": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:elasticsearch,search-prod)"
+      }
+    },
+    "systemMetadata": {
+      "runId": "es-golden-run-1",
+      "lastObserved": 1700000000000
+    }
+  },
+  {
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:elasticsearch,search-prod..kibana_8.19,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "dataPlatformInstance",
+    "aspect": {
+      "json": {
+        "platform": "urn:li:dataPlatform:elasticsearch",
+        "instance": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:elasticsearch,search-prod)"
+      }
+    },
+    "systemMetadata": {
+      "runId": "es-golden-run-1",
+      "lastObserved": 1700000000000
+    }
+  }
+]

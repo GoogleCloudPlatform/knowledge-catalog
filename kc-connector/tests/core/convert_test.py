@@ -1058,7 +1058,6 @@ class NoDatahubUrnOrNameTest(unittest.TestCase):
   _SOURCES_WITHOUT_GOLDEN: frozenset[str] = frozenset({
       "abs",
       "delta-lake",
-      "elasticsearch",
       "glue",
       "hive",
       "hive-metastore",

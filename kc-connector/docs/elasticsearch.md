@@ -1,6 +1,5 @@
 # Import metadata from Elasticsearch
 
-
 Import Elasticsearch cluster metadata into Knowledge Catalog with the Knowledge
 Catalog connector. An import creates one entry for the cluster (the *source
 instance* in the [README](../README.md)) and one entry for each index or data
@@ -65,7 +64,7 @@ pip install 'kc-connector[elasticsearch]'
 | Setting | Purpose | Template default |
 | :-- | :-- | :-- |
 | `host` | Elasticsearch `host:port` (or comma-separated list of nodes). | `${ELASTICSEARCH_HOST}` |
-| `username`, `password` | Basic-auth credentials read from environment variables. Alternatively use `api_key` with `${ELASTICSEARCH_API_KEY}`. | `${ELASTICSEARCH_USER}`, `${ELASTICSEARCH_PASSWORD}` |
+| `username`, `password` | Basic-auth credentials read from environment variables. Alternatively use `api_key` with a base64-encoded `id:api_key` string (`${ELASTICSEARCH_API_KEY}`) or a 2-element list `["${ELASTICSEARCH_API_KEY_ID}", "${ELASTICSEARCH_API_KEY_SECRET}"]`. | `${ELASTICSEARCH_USER}`, `${ELASTICSEARCH_PASSWORD}` |
 | `use_ssl`, `verify_certs`, `ca_certs` | Enable TLS and verify server certificates with your CA bundle. Disable only for local or tunneled testing. | `true`, `true`, `/path/to/ca.crt` |
 | `platform_instance` | **Required.** Logical name for the cluster (not a host name). Must match `^[a-z0-9][a-z0-9_-]{0,62}$`. Embedded in every entry ID—do not change it after the first import. | `search-prod` |
 | `index_pattern.allow`, `index_pattern.deny` | Regular expressions selecting or excluding indices. | `.*`, `^_.*`, `^\..*`, `^ilm-history.*` |
@@ -137,13 +136,12 @@ Every entry carries a `source-metadata` aspect with `system: "ELASTICSEARCH"`,
 
 | Property | Level | Description |
 | :-- | :-- | :-- |
-| `schema_source` | Index / Data stream | Always `DECLARED` (from Elasticsearch index mappings). |
+| `schema_source` | Index / Data stream | `DECLARED`, when the entry has a `schema` aspect (from Elasticsearch index mappings). |
 | `aliases` | Index | Comma-separated alias names pointing to the index, when present. |
 | `num_shards` | Index | Configured primary shard count (`index.number_of_shards`). |
 | `num_replicas` | Index | Configured replica count (`index.number_of_replicas`). |
 | `num_partitions` | Data stream | Backing index count emitted for a data stream, when present. |
 | `dynamic_mapping` | Index / Data stream | Mapping `dynamic` setting (`strict`, `true`, `false`, `runtime`), when present. |
-| `owner` | Index / Data stream | Value of mapping `_meta.owner`, when present. |
 | `schema_fields_omitted` | Index / Data stream | Count (and names up to 4 KiB) of fields omitted due to Knowledge Catalog limits. |
 
 <!-- mdformat on -->
@@ -187,6 +185,8 @@ Knowledge Catalog's `metadataType`:
 *   Index templates (`ingest_index_templates` must remain `false`).
 *   Runtime fields, ingest pipelines, ILM/SLM policies, and cluster security
     roles/users.
+*   Index `_meta.owner` (not imported until the database category enables the
+    `contacts` aspect).
 *   System indices starting with `.`, `_`, or `ilm-history`.
 
 ## Entries that an import deletes
@@ -203,8 +203,8 @@ carefully before running.
     discovers indices through `GET /_alias`, which omits hidden data stream
     backing indices (`.ds-*`) by default in Elasticsearch 8. Non-hidden data
     stream indices are deduplicated into a single `DATA_STREAM` entry, though
-    the extractor's second `datasetProperties` emission for `numPartitions`
-    replaces `num_shards`/`num_replicas` on that entry.
+    the extractor's second properties emission for partition count replaces
+    shard and replica counts on that entry.
 *   **Indices without declared mapping properties.** The extractor emits no
     entity for an index whose mapping has an empty `properties` object.
 *   **The deletion check does not catch every loss.** See

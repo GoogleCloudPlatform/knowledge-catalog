@@ -34,7 +34,7 @@ extractor also stores the raw Elasticsearch mapping JSON in
 profile reads that mapping JSON when present to recover exact object vs.
 `nested` field types (which DataHub collapses to `properties`), vector
 metadata (`dims`, `similarity`, `index`), multi-fields (`fields`), `dynamic`
-mapping mode, `_meta.description`, `_meta.owner`, and per-field descriptions.
+mapping mode, `_meta.description`, and per-field descriptions.
 
 System indices (names starting with `.`, `_`, or `ilm-history`) are skipped
 defensively.
@@ -47,6 +47,7 @@ defensively.
 from collections.abc import Mapping, Sequence
 import dataclasses
 import json
+import math
 import re
 import types
 from typing import Any
@@ -71,7 +72,6 @@ _SEGMENT_RE = re.compile(r"^\[type=([^\]]+)\]\.(.*)$", re.DOTALL)
 # `source-metadata.properties` keys.
 _ALLOWED_CUSTOM_PROPERTIES: tuple[tuple[str, str], ...] = (
     ("aliases", "aliases"),
-    ("index_patterns", "index_patterns"),
     ("num_shards", "num_shards"),
     ("num_replicas", "num_replicas"),
     ("numPartitions", "num_partitions"),
@@ -223,7 +223,12 @@ def _index(
     entity: model.Entity,
 ) -> model.SourceObject | model.Skipped | model.Problem:
   """Maps a DataHub dataset entity to an Elasticsearch index or data stream."""
-  sub_types = entity.aspects.get("subTypes", {}).get("typeNames")
+  sub_types_aspect = entity.aspects.get("subTypes")
+  sub_types = (
+      sub_types_aspect.get("typeNames")
+      if isinstance(sub_types_aspect, Mapping)
+      else None
+  )
   if (
       not isinstance(sub_types, list)
       or len(sub_types) != 1
@@ -248,14 +253,16 @@ def _index(
     return model.Skipped(entity.urn, "system index")
 
   raw_mapping = _parse_raw_mapping(schema_aspect)
-  schema_or_error = _build_schema(schema_aspect.get("fields"), raw_mapping)
-  if isinstance(schema_or_error, str):
-    return model.Problem(entity.urn, schema_or_error)
+  schema_result = _build_schema(schema_aspect.get("fields"), raw_mapping)
+  if isinstance(schema_result, str):
+    return model.Problem(entity.urn, schema_result)
+  schema, omitted_without_schema = schema_result
 
+  dataset_properties = entity.aspects.get("datasetProperties")
   properties = _index_properties(
-      entity.aspects.get("datasetProperties", {}),
+      dataset_properties if isinstance(dataset_properties, Mapping) else {},
       raw_mapping,
-      has_schema=schema_or_error is not None,
+      has_schema=schema is not None,
   )
   description = _index_description(raw_mapping)
 
@@ -266,7 +273,8 @@ def _index(
       properties=properties,
       urn=entity.urn,
       parent_urn=None,
-      schema=schema_or_error,
+      schema=schema,
+      omitted_schema_fields=omitted_without_schema,
       description=description,
   )
 
@@ -323,16 +331,10 @@ def _index_properties(
   elif isinstance(dynamic, str) and dynamic.strip():
     properties["dynamic_mapping"] = dynamic.strip()
 
-  meta = raw_mapping.get("_meta")
-  if isinstance(meta, Mapping):
-    owner = meta.get("owner")
-    if isinstance(owner, str) and owner.strip():
-      properties["owner"] = owner.strip()
-
   return properties
 
 
-def _parse_v2_field_path(field_path: str) -> tuple[str, ...]:
+def _parse_v2_field_path(field_path: str) -> tuple[str, ...] | None:
   """Parses a DataHub `[version=2.0]` Elasticsearch `fieldPath` into segments.
 
   Example:
@@ -343,8 +345,8 @@ def _parse_v2_field_path(field_path: str) -> tuple[str, ...]:
     field_path: Raw DataHub schema field path string.
 
   Returns:
-    Tuple of unprefixed Elasticsearch field path segments, or empty tuple if
-    parsing fails.
+    Tuple of unprefixed Elasticsearch field path segments, or `None` if a
+    `[version=2.0].` path cannot be parsed.
   """
   if not field_path.startswith(_V2_PREFIX):
     return (field_path,) if field_path else ()
@@ -355,7 +357,7 @@ def _parse_v2_field_path(field_path: str) -> tuple[str, ...]:
     candidate = part if idx == 0 else f"[type={part}"
     match = _SEGMENT_RE.match(candidate)
     if match is None:
-      return ()
+      return None
     segments.append(match.group(2))
   return tuple(segments)
 
@@ -396,10 +398,7 @@ def _field_description(
   if isinstance(meta, Mapping):
     columns = meta.get("columns")
     if isinstance(columns, Mapping):
-      dotted = ".".join(segments)
-      col_desc = columns.get(dotted)
-      if not isinstance(col_desc, str) and len(segments) == 1:
-        col_desc = columns.get(segments[0])
+      col_desc = columns.get(".".join(segments))
       if isinstance(col_desc, str) and col_desc.strip():
         return col_desc.strip()
   if isinstance(datahub_desc, str) and datahub_desc.strip():
@@ -422,8 +421,10 @@ def _field_annotations(prop_def: Mapping[str, Any]) -> dict[str, str]:
   ):
     annotations["index"] = "true" if prop_def["index"] else "false"
   scaling_factor = prop_def.get("scaling_factor")
-  if isinstance(scaling_factor, (int, float)) and not isinstance(
-      scaling_factor, bool
+  if (
+      isinstance(scaling_factor, (int, float))
+      and not isinstance(scaling_factor, bool)
+      and math.isfinite(scaling_factor)
   ):
     annotations["scaling_factor"] = str(scaling_factor)
   analyzer = prop_def.get("analyzer")
@@ -439,12 +440,12 @@ def _field_annotations(prop_def: Mapping[str, Any]) -> dict[str, str]:
 
 def _build_schema(
     datahub_fields: Any, raw_mapping: Mapping[str, Any]
-) -> model.Schema | str | None:
+) -> tuple[model.Schema | None, tuple[str, ...]] | str:
   """Builds a Knowledge Catalog `Schema` from DataHub Elasticsearch fields."""
   if not isinstance(datahub_fields, list):
     return "the dataset's schema has no list of fields"
   if not datahub_fields:
-    return None
+    return (None, ())
 
   flat_fields: list[schema_tree.FlatField] = []
   for number, field in enumerate(datahub_fields, start=1):
@@ -459,6 +460,8 @@ def _build_schema(
       return f"{where} has no nativeDataType"
 
     segments = _parse_v2_field_path(raw_path)
+    if segments is None:
+      return f"{where} has an unparseable v2 fieldPath: {raw_path!r}"
     prop_def = _lookup_mapping_prop(raw_mapping, segments)
 
     # Recover true Elasticsearch type (`nested` vs `object`) when DataHub
@@ -493,10 +496,10 @@ def _build_schema(
     )
 
   nodes, omitted = schema_tree.build(flat_fields)
-  if not nodes and not omitted:
-    return None
+  if not nodes:
+    return (None, omitted)
   fields = tuple(_to_schema_field(node) for node in nodes)
-  return model.Schema(fields=fields, omitted_paths=omitted)
+  return (model.Schema(fields=fields, omitted_paths=omitted), ())
 
 
 def _to_schema_field(node: schema_tree.Node) -> model.SchemaField:

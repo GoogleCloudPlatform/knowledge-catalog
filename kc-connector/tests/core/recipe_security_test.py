@@ -53,7 +53,7 @@ def _find_insecure_defaults(node: Any, path: str = "") -> list[str]:
         }:
           findings.append(f"{child_path}: weak sslmode {value!r}")
         if (
-            key_lower in {"verify_ssl", "tls_enabled"}
+            key_lower in {"verify_ssl", "tls_enabled", "use_ssl", "verify_certs"}
             and value_lower == "false"
         ):
           findings.append(f"{child_path}: disabled TLS {value!r}")
@@ -67,7 +67,10 @@ def _find_insecure_defaults(node: Any, path: str = "") -> list[str]:
             ):
               findings.append(f"{child_path}: disabled TLS {value!r}")
       elif isinstance(value, bool):
-        if key_lower in {"verify_ssl", "tls_enabled"} and not value:
+        if (
+            key_lower in {"verify_ssl", "tls_enabled", "use_ssl", "verify_certs"}
+            and not value
+        ):
           findings.append(f"{child_path}: disabled TLS {value!r}")
       else:
         findings.extend(_find_insecure_defaults(value, child_path))
@@ -111,6 +114,10 @@ class AllRecipeTemplatesSecurityDefaultsTest(unittest.TestCase):
         {"connect_args": {"sslmode": "prefer"}},
         {"verify_ssl": False},
         {"verify_ssl": "false"},
+        {"use_ssl": False},
+        {"use_ssl": "false"},
+        {"verify_certs": False},
+        {"verify_certs": " False "},
         {"tls_enabled": False},
         {"tls_enabled": " False "},
         {"items": [{"tls_enabled": False}]},

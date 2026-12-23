@@ -30,11 +30,13 @@ from kc_connector.core import recipe as recipe_lib
 from kc_connector.profiles import elasticsearch
 import yaml
 
-_PROJECT = pathlib.Path(kc_connector.__file__).parent.parent
 _RECIPE_TEMPLATE = (
     pathlib.Path(kc_connector.__file__).parent
     / "recipes"
     / "elasticsearch.yaml"
+)
+_TESTDATA = (
+    pathlib.Path(__file__).resolve().parent.parent / "testdata" / "elasticsearch"
 )
 
 _TARGET = import_items.Target(
@@ -294,8 +296,8 @@ class ElasticsearchProfileTest(unittest.TestCase):
     self.assertEqual(props["num_shards"], "1")
     self.assertEqual(props["num_replicas"], "0")
     self.assertEqual(props["dynamic_mapping"], "strict")
-    self.assertEqual(props["owner"], "elena.xu.245@example.test")
     self.assertEqual(props["schema_fields_omitted"], "0")
+    self.assertNotIn("owner", props)
     self.assertNotIn("ignored_internal_key", props)
 
     # Check schema fields
@@ -447,6 +449,8 @@ class ElasticsearchProfileTest(unittest.TestCase):
     parsed = yaml.safe_load(text)
     checked = recipe_lib.check(parsed, profiles.by_source_type())
     self.assertEqual(checked.key, "search-prod")
+    self.assertIs(parsed["source"]["config"]["use_ssl"], True)
+    self.assertIs(parsed["source"]["config"]["verify_certs"], True)
 
     # Profiling enabled is refused
     bad_prof = yaml.safe_load(text)
@@ -465,6 +469,171 @@ class ElasticsearchProfileTest(unittest.TestCase):
     conversion = self.profile.convert((entity,), {})
     self.assertEqual(len(conversion.problems), 1)
     self.assertIn("Index Template", conversion.problems[0].message)
+
+  def test_golden_fixture_matches_expected_jsonl(self):
+    dh_out = entities_lib.read(_TESTDATA / "datahub_output.json")
+    converted = convert.convert(
+        self.profile,
+        "search-prod",
+        {"platform_instance": "search-prod"},
+        dh_out,
+        allow_empty=False,
+    )
+    target = import_items.Target(
+        project_number="123456789012",
+        location="us-central1",
+        entry_group="elasticsearch-search-prod",
+        project_id="my-project",
+    )
+    actual = (
+        "\n".join(
+            import_items.dumps(item)
+            for item in import_items.build(self.profile, converted, target)
+        )
+        + "\n"
+    )
+    expected = (_TESTDATA / "kc_import.golden.jsonl").read_text(
+        encoding="utf-8"
+    )
+    self.assertEqual(actual, expected)
+
+  def test_empty_fields_omits_schema_aspect_and_schema_source(self):
+    entity = _es_entity("empty_idx", fields=[])
+    output = entities_lib.DatahubOutput(
+        entities=(entity,),
+        records=1,
+        repeated_aspects=0,
+        run_id="r1",
+        last_observed_ms=1700000000000,
+    )
+    converted = convert.convert(
+        self.profile,
+        "valumart-elasticsearch",
+        {"platform_instance": "valumart-elasticsearch"},
+        output,
+        allow_empty=False,
+    )
+    items = import_items.build(self.profile, converted, _TARGET)
+    idx = items[1]["entry"]
+    self.assertNotIn("dataplex-types.global.schema", idx["aspects"])
+    props = idx["aspects"]["dataplex-connector-types.global.source-metadata"][
+        "data"
+    ]["properties"]
+    self.assertNotIn("schema_source", props)
+
+  def test_all_omitted_fields_omits_empty_schema_but_records_omitted_paths(
+      self,
+  ):
+    entity = _es_entity(
+        "only_at_fields",
+        fields=[
+            {
+                "fieldPath": "[version=2.0].[type=date].@timestamp",
+                "nativeDataType": "date",
+                "nullable": True,
+                "type": {"type": {"com.linkedin.schema.DateType": {}}},
+            },
+            {
+                "fieldPath": "[version=2.0].[type=keyword].@version",
+                "nativeDataType": "keyword",
+                "nullable": True,
+                "type": {"type": {"com.linkedin.schema.StringType": {}}},
+            },
+        ],
+    )
+    output = entities_lib.DatahubOutput(
+        entities=(entity,),
+        records=1,
+        repeated_aspects=0,
+        run_id="r1",
+        last_observed_ms=1700000000000,
+    )
+    converted = convert.convert(
+        self.profile,
+        "valumart-elasticsearch",
+        {"platform_instance": "valumart-elasticsearch"},
+        output,
+        allow_empty=False,
+    )
+    items = import_items.build(self.profile, converted, _TARGET)
+    idx = items[1]["entry"]
+    self.assertNotIn("dataplex-types.global.schema", idx["aspects"])
+    props = idx["aspects"]["dataplex-connector-types.global.source-metadata"][
+        "data"
+    ]["properties"]
+    self.assertNotIn("schema_source", props)
+    self.assertIn("2", props["schema_fields_omitted"])
+    self.assertIn("@timestamp", props["schema_fields_omitted"])
+
+  def test_unparseable_v2_field_path_returns_problem(self):
+    entity = _es_entity(
+        "bad_v2_path",
+        fields=[
+            {
+                "fieldPath": "[version=2.0].not_a_type_segment",
+                "nativeDataType": "keyword",
+                "nullable": True,
+                "type": {"type": {"com.linkedin.schema.StringType": {}}},
+            },
+        ],
+    )
+    conversion = self.profile.convert((entity,), {})
+    self.assertEqual(len(conversion.objects), 0)
+    self.assertEqual(len(conversion.problems), 1)
+    self.assertIn("unparseable v2 fieldPath", conversion.problems[0].message)
+
+  def test_defensive_guards_and_description_precedence(self):
+    bad_sub = model.Entity(
+        "urn:li:dataset:(urn:li:dataPlatform:elasticsearch,c.bad1,PROD)",
+        "dataset",
+        {
+            "subTypes": None,
+            "schemaMetadata": {"schemaName": "bad1", "fields": []},
+        },
+    )
+    bad_schema = model.Entity(
+        "urn:li:dataset:(urn:li:dataPlatform:elasticsearch,c.bad2,PROD)",
+        "dataset",
+        {"subTypes": {"typeNames": ["Index"]}, "schemaMetadata": None},
+    )
+    conv = self.profile.convert((bad_sub, bad_schema), {})
+    self.assertEqual(len(conv.problems), 2)
+
+    entity = _es_entity("malformed_raw")
+    entity.aspects["datasetProperties"] = None
+    entity.aspects["schemaMetadata"]["platformSchema"] = {
+        "com.linkedin.schema.OtherSchema": {"rawSchema": "{not-json"}
+    }
+    conv_ok = self.profile.convert((entity,), {})
+    self.assertEqual(len(conv_ok.objects), 1)
+    self.assertEqual(len(conv_ok.problems), 0)
+
+    prec = _es_entity(
+        "precedence_idx",
+        fields=[
+            {
+                "fieldPath": "[version=2.0].[type=scaled_float].amount",
+                "nativeDataType": "scaled_float",
+                "description": "from datahub",
+                "nullable": True,
+                "type": {"type": {"com.linkedin.schema.NumberType": {}}},
+            },
+        ],
+        raw_schema={
+            "_meta": {"columns": {"amount": "from _meta.columns"}},
+            "properties": {
+                "amount": {
+                    "type": "scaled_float",
+                    "scaling_factor": float("nan"),
+                    "meta": {"description": "from field meta"},
+                }
+            },
+        },
+    )
+    (obj,) = self.profile.convert((prec,), {}).objects
+    assert obj.schema is not None
+    self.assertEqual(obj.schema.fields[0].description, "from field meta")
+    self.assertEqual(obj.schema.fields[0].annotations, {})
 
 
 if __name__ == "__main__":

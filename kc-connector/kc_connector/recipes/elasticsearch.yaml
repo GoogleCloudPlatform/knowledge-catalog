@@ -42,7 +42,9 @@ source:
     host: "${ELASTICSEARCH_HOST}"
     # Never write a password or API key into this file. To authenticate with
     # an Elasticsearch API key instead of basic auth, remove username/password
-    # and set api_key: "${ELASTICSEARCH_API_KEY}".
+    # and set api_key to either a base64-encoded `id:api_key` string
+    # (`"${ELASTICSEARCH_API_KEY}"`) or a 2-element list
+    # (`["${ELASTICSEARCH_API_KEY_ID}", "${ELASTICSEARCH_API_KEY_SECRET}"]`).
     username: "${ELASTICSEARCH_USER}"
     password: "${ELASTICSEARCH_PASSWORD}"
     # CHANGE. Set verify_certs: true and ca_certs to your cluster CA bundle in
