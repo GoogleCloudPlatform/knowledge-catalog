@@ -8,6 +8,7 @@ NODE TABLES (
       ss_ticket_number,
       ss_customer_sk,
       ss_store_sk,
+      ss_sold_date_sk,
       ss_quantity OPTIONS(description="Quantity of items sold"),
       ss_sales_price OPTIONS(description="Sales price per unit"),
       ss_ext_sales_price OPTIONS(description="Extended sales price (quantity * price)"),
@@ -43,7 +44,9 @@ NODE TABLES (
   `sqlgen-testing.demo.date_dim` AS date_dim
     KEY(ss_sold_date_sk)
     OPTIONS(description="Date dimension with calendar attributes")
-    NO PROPERTIES
+    PROPERTIES(
+      ss_sold_date_sk
+    )
 )
 EDGE TABLES (
   `tpcds.public.store_sales` AS store_sales_to_date_dim
