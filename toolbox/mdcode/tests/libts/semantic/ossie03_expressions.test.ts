@@ -5,7 +5,7 @@
 import {beforeAll, describe, expect, test} from 'bun:test';
 
 import {generatePropertyGraph} from '../../../src/libts/semantic/bigquery';
-import {expressionProblems, ossie03FieldProblems, placementProblems, selfReferences} from '../../../src/libts/semantic/expression_checks';
+import {expressionProblems, ossie03FieldProblems, placementProblems} from '../../../src/libts/semantic/expression_checks';
 import {importSemanticModelYaml} from '../../../src/libts/semantic/import_model';
 import {expressionDialectFor, Field, SemanticModel, SqlDialect} from '../../../src/libts/semantic/ir';
 import {inferMetricEntities, loadModels, noSqlProblemOf} from '../../../src/libts/semantic/loader';
@@ -266,8 +266,8 @@ describe('0.3.0 field sql rules and opaque nonportable_dialects', () => {
   });
 });
 
-describe('0.3.0 disabled sibling-field mechanics', () => {
-  test('disables selfReferences, fieldDependencies, inheritance localization, and graph sibling splicing', () => {
+describe('0.3.0 field expressions without sibling-field mechanics', () => {
+  test('skips field-dependency pruning, inheritance localization, and graph sibling splicing', () => {
     const {model} = googleModel({
       entities: [
         {
@@ -286,15 +286,10 @@ describe('0.3.0 disabled sibling-field mechanics', () => {
       ],
       metrics: [{name: 'rev', expression: bq('SUM(Child.Amount)')}],
     });
-    expect([selfReferences(model, undefined), selfReferences(model, 'BIGQUERY')]).toEqual([[], []]);
-
-    for (const requalify of [false, true]) {
-      const childA = resolveInheritance(model, undefined, {requalify}).model.entities.find(e => e.name === 'Child')!.fields.find(f => f.name === 'a')!;
-      expect([childA.expression, childA.dialects![0].expression]).toEqual(['Base.b /* keep */ + 1', 'Base.b /* keep */ + 1']);
-    }
+    const childA = resolveInheritance(model).model.entities.find(e => e.name === 'Child')!.fields.find(f => f.name === 'a')!;
+    expect([childA.expression, childA.dialects![0].expression]).toEqual(['Base.b /* keep */ + 1', 'Base.b /* keep */ + 1']);
 
     const pruned = pruneUnavailable(model, 'default');
-    expect(pruned.report.droppedFields).toEqual([]);
     expect(pruned.model.entities.find(e => e.name === 'Base')!.excludedFields ?? []).not.toContain('uses_unb');
 
     const withAssoc: SemanticModel = {

@@ -143,9 +143,10 @@ interface MeasureLowering {
   // Each column a field reads whole under its own name -> that field. These
   // are the only fields a measure names (see newLowering).
   byColumn: NameMap<string>;
-  // The columns the table is known to have: its key columns and those the
-  // fields' SQL reads. A synthesized property name takes none of them, since
-  // a measure that named it would also name the column.
+  // Key entries and columns read by field SQL. Resolved key fields are already
+  // in `taken`. Unresolved key entries stay seeded here because unvalidated
+  // models emit them verbatim in KEY(...). A synthesized property name skips
+  // these entries so a measure does not collide with a column.
   columns: Names;
   operandToName: Map<string, string>;  // an operand's SQL on the node -> the
                                        // property exposing it
@@ -197,8 +198,7 @@ function newLowering(
     graphNames: Names): MeasureLowering {
   const taken = new Names();
   const byColumn = new NameMap<string>();
-  const columns =
-      new Names(nodeKey(entity).map(k => k.replace(/^`(.*)`$/, '$1')));
+  const columns = new Names(nodeKey(entity).map(k => k.replace(/^`(.*)`$/, '$1')));
   for (const f of entity.fields) {
     taken.add(f.name);
     const read = input.renderedFieldSql(entity, f);
@@ -208,7 +208,7 @@ function newLowering(
     for (const c of columnReferences(sql, 'BIGQUERY') ?? []) {
       columns.add(c.qualifier ?? c.name);
     }
-    const column = fieldLoneColumn(read.sql, input.ossie03);
+    const column = loneColumn(read.sql);
     if (column?.toLowerCase() === f.name.toLowerCase() &&
         !byColumn.has(column)) {
       byColumn.set(column, f.name);
@@ -346,7 +346,7 @@ function placeMetric(
   const standIn = owner ? undefined :
                           standInQualified(expression, entityName, quotedMatch);
   const written = standIn ? standIn.text : expression;
-  const shape = measureAggregates(written, 'BIGQUERY', Boolean(input.ossie03));
+  const shape = measureAggregates(written, 'BIGQUERY', true);
   if ('problem' in shape) {
     const shown = owner ?
         expression :
@@ -375,20 +375,16 @@ function placeMetric(
         agg.operand;
     let read: OperandRead;
     if (operand === '*') {
-      // In 0.2.0dev a key names a physical column, so a field of the same name
-      // does not stand in for it. In 0.3.0 a key names a field, resolved via
-      // resolveKeyOrJoinField and read via readFieldOperand so a reserved field
-      // name such as `order` reads that field's column.
+      // A key names a field, resolved via resolveKeyOrJoinField and read via
+      // readFieldOperand so a reserved field name such as `order` reads that
+      // field's column. In unvalidated generation where the key field is
+      // missing, fall back to the raw key entry to match keyFieldColumns.
       const key = nodeKey(entity)[0];
-      const field = input.ossie03 ?
-          (() => {
-            const name = resolveKeyOrJoinField(
-                key, input.fieldNames(entity), Boolean(input.vanilla));
-            return name === undefined ?
-                undefined :
-                entity.fields.find(f => f.name === name);
-          })() :
-          undefined;
+      const name = resolveKeyOrJoinField(
+          key, input.fieldNames(entity), Boolean(input.vanilla));
+      const field = name === undefined ?
+          undefined :
+          entity.fields.find(f => f.name === name);
       read = field ? readFieldOperand(entity, field, input) : {
         sql: isSimpleIdentifier(key) ? key : physicalColumn(key),
         column: key.replace(/^`(.*)`$/, '$1'),
@@ -433,29 +429,20 @@ function placeMetric(
 
   // The measure is the expression as written with each aggregate rewritten
   // over its operand's property. measureAggregates leaves no field, and so no
-  // qualifier, outside the aggregates. In 0.3.0 models, also backtick niladic
-  // datetime property names so GoogleSQL reads the property rather than the
-  // zero-argument datetime function.
-  const quoteOperand =
-      input.ossie03 ? quoteExpressionIdentifier : quoteIfReserved;
+  // qualifier, outside the aggregates. Backtick niladic datetime property names
+  // so GoogleSQL reads the property rather than the zero-argument datetime
+  // function.
   const body = replacedAggregates(
       written, shape.aggregates,
       (agg, i) => `${agg.fn}(${agg.distinct ? 'DISTINCT ' : ''}${
-          quoteOperand(exposeOperand(lowering, reads[i], metric.name))})`);
+          quoteExpressionIdentifier(
+              exposeOperand(lowering, reads[i], metric.name))})`);
 
   const opts = optionsClause(
       elementDescription(metric.description), metric.aiContext?.synonyms,
       aiExtensions(metric.aiContext));
   const measure = `MEASURE(${body}) AS ${quoteIfReserved(metric.name)}`;
   lowering.measures.push(opts ? `${measure} ${opts}` : measure);
-}
-
-// Keeps 0.2.0dev lone-column detection unchanged while using the stricter
-// 0.3.0 loneColumn check for 0.3.0 models.
-function fieldLoneColumn(sql: string, ossie03?: boolean): string|undefined {
-  if (ossie03) return loneColumn(sql);
-  const column = soleColumn(quoteColumnIfReserved(sql), 'BIGQUERY');
-  return column && column.qualifier === undefined ? column.name : undefined;
 }
 
 // What a metric's aggregate operand reads on `entity`'s node table: `sql`,
@@ -474,7 +461,7 @@ function readFieldOperand(
     entity: Entity, field: Field, input: MetricPlacementInput): OperandRead {
   const read = input.renderedFieldSql(entity, field);
   return 'sql' in read ?
-      {sql: read.sql, column: fieldLoneColumn(read.sql, input.ossie03)} :
+      {sql: read.sql, column: loneColumn(read.sql)} :
       {skip: `aggregates ${read.reads}`};
 }
 

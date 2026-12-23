@@ -36,10 +36,9 @@
 // case. A diamond is not the third case: two paths reaching ONE declaration
 // resolve to it, and an exact redeclaration of an inherited field rebinds it.
 
-import {Entity, Field, FIELD_BINDING_KEYS, FIELD_DEFINITION_KEYS, isFieldBound, isOssie03Version, SemanticModel} from './ir';
+import {Entity, Field, FIELD_BINDING_KEYS, FIELD_DEFINITION_KEYS, isFieldBound, SemanticModel} from './ir';
 import {article, entityWord} from './loader';
 import {NameLookup} from './names';
-import {requalified, sqlWithoutComments, withoutQualifier} from './sql_expr_utils';
 
 /**
  * Why inheritance cannot be resolved. `unknown-parent` can be a pruning
@@ -59,13 +58,6 @@ export interface ResolveResult {
   // Nothing produces a warning today: every problem resolution can find is an
   // error, and throws. Kept so callers that print warnings need not change.
   warnings: string[];
-}
-
-export interface ResolveOptions {
-  // Rename the ancestor's qualifier in an inherited expression to the
-  // inheriting entity's, rather than remove it, so the expression still names
-  // the fields it names on the ancestor (see localizeInheritedField).
-  requalify?: boolean;
 }
 
 /**
@@ -207,20 +199,11 @@ export function survivingModel(
  * Returns a clone of `model` with every entity's `extends` expanded to its full
  * transitive ancestor set and its `fields` flattened to include inherited
  * fields, less any a profile excludes on that entity. The input is never
- * mutated. An entity with no `extends` keeps its own fields, so a model with no
- * inheritance and no exclusions resolves to an equivalent model.
- * `targetDialect` is the SQL that an inherited field's target text and its
- * ANSI_SQL entries are read in to find their comments. It is BigQuery unless
- * given, as the graph generators read the target text. With
- * `options.requalify`, an inherited expression keeps naming the fields it
- * names on its ancestor, under the inheriting entity's qualifier.
- *
- * Reading an inherited field's SQL needs the SQL parser, so call
- * `loadSqlEngine()` first. Without it, this throws the parser's plain Error.
+ * mutated. Inherited field expressions stay unchanged. An entity with no
+ * `extends` keeps its own fields, so a model with no inheritance and no
+ * exclusions resolves to an equivalent model.
  */
-export function resolveInheritance(
-    model: SemanticModel, targetDialect?: string,
-    options: ResolveOptions = {}): ResolveResult {
+export function resolveInheritance(model: SemanticModel): ResolveResult {
   const clone: SemanticModel = structuredClone(model);
   const warnings: string[] = [];
   const entities = clone.entities ?? [];
@@ -290,10 +273,7 @@ export function resolveInheritance(
 
     // Own fields first, then every inherited field, each merged down its
     // declaring chain. A subtype's redeclaration of an inherited field merges
-    // over that chain too, contributing only its binding. With `requalify`,
-    // each inherited expression names this entity's fields.
-    const ossie03 = isOssie03Version(clone.version);
-    const into = options.requalify ? entity.name : undefined;
+    // over that chain too, contributing only its binding.
     const seenField = new Set<string>();
     const flattened: Field[] = [];
     for (const f of ownFields.get(entity.name) ?? []) {
@@ -314,7 +294,7 @@ export function resolveInheritance(
           chain ? mergeBinding(
                       mergeChain(
                           f.name, chain, ownFields, ancestorNames,
-                          strippedFields, targetDialect, into, ossie03),
+                          strippedFields),
                       f, strippedFields.get(entity.name)?.has(f.name)) :
                   f);
     }
@@ -322,8 +302,7 @@ export function resolveInheritance(
       if (seenField.has(name)) continue;
       seenField.add(name);
       flattened.push(mergeChain(
-          name, chain, ownFields, ancestorNames, strippedFields, targetDialect,
-          into, ossie03));
+          name, chain, ownFields, ancestorNames, strippedFields));
     }
     // A field the binding profile excludes on this entity is left off it.
     // Descendants read the snapshot of declared fields, so they still inherit
@@ -344,65 +323,6 @@ export function resolveInheritance(
   }
 
   return {model: clone, warnings: [...new Set(warnings)]};
-}
-
-// Clones an ancestor's field for a descendant, rewriting its expression to be
-// TABLE-LOCAL. A field expression written on the ancestor as `<Ancestor>.col`
-// names the ancestor's field `col`; inherited onto a
-// descendant -- whose backing table carries the same column, since inherited
-// fields must physically exist on the child -- it must reference the
-// DESCENDANT's column, so the ancestor's own-name qualifier is stripped.
-// Without this the descendant would render `<Ancestor>.col AS col` while the
-// ancestor renders `col`, and an emitter that reuses one label across both
-// tables (e.g. BigQuery's shared labels) would see two different definitions of
-// the same property and reject the graph.
-//
-// Given `into`, the descendant, the ancestor's qualifier is renamed to `into`'s
-// instead. `<Ancestor>.x` names the ancestor's field `x`, and the graph
-// renders such a name from that field's own SQL, so inherited it must name the
-// descendant's `x`, which may bind another column; stripped, it would read a
-// column `x` the descendant's table may not have. The graph
-// generators, and the checks that guard them, ask for this.
-//
-// This composes with (does not duplicate) the emitter's own qualifier
-// stripping: this pass normalizes an inherited expression INTO the child's
-// frame once here, and the emitter's table-local renderer then strips the
-// child's own qualifier uniformly for every field, reading each sibling it
-// names (see graph_ddl.renderFieldPropertyCore). Both find the qualifier with
-// the SQL parser (see sql_expr_utils.qualifiersIn).
-//
-// The text comes out without its comments, and the rest stays as written. The
-// target text is read in `targetDialect`, BigQuery unless given, and so are
-// the ANSI_SQL entries, which a database of that dialect runs as its own SQL.
-// The imported text is read in its imported dialect, and every other dialect
-// entry in its own, so a quoted qualifier (`"Person".name` in PostgreSQL) is
-// found as that dialect quotes it; renamed, it keeps its quotes. A vendor
-// entry that holds the same text as the target does not change how the target
-// is read. For 0.3.0 (`ossie03`), field expressions read backing-table columns
-// directly, so the clone is returned unchanged.
-function localizeInheritedField(
-    field: Field, ancestor: string, targetDialect?: string, into?: string,
-    ossie03 = false): Field {
-  const clone = structuredClone(field);
-  if (ossie03) return clone;
-  const local = (text: string, dialect?: string) => {
-    const bare = sqlWithoutComments(text, dialect);
-    return into === undefined ? withoutQualifier(bare, ancestor, dialect) :
-                                requalified(bare, ancestor, into, dialect);
-  };
-  if (clone.expression !== undefined) {
-    clone.expression = local(clone.expression, targetDialect);
-  }
-  if (clone.importedExpression !== undefined) {
-    clone.importedExpression =
-        local(clone.importedExpression, clone.importedDialect);
-  }
-  if (clone.dialects) {
-    const read = (d: string) => d === 'ANSI_SQL' ? targetDialect : d;
-    clone.dialects = clone.dialects.map(
-        d => ({...d, expression: local(d.expression, read(d.dialect))}));
-  }
-  return clone;
 }
 
 // `over` laid onto `base`: every property `over` sets wins, and every one it
@@ -428,23 +348,20 @@ function mergeBinding(base: Field, over: Field, clearBinding = false): Field {
 // The field `name` as inherited down `chain`, the ancestors that declare it.
 // The chain is folded in order of descent, root first: the root's declaration
 // is the definition, and each descendant's lays its binding over it.
-// Breadth-first
-// distance is not that order when two paths to the entity differ in length, so
-// the chain is sorted by how many ancestors each member has; requireOneChain
-// has already checked that every member descends from the next. In 0.2.0 every
-// expression is localized to the declaring ancestor's frame first, its target
-// text read in `targetDialect`, and moved onto `into` when given; with
-// `ossie03`, inherited fields stay unchanged.
+// Breadth-first distance is not that order when two paths to the entity differ
+// in length, so the chain is sorted by how many ancestors each member has.
+// requireOneChain checks beforehand that every member descends from the next.
+// Inherited field expressions stay unchanged because fields read backing-table
+// columns directly.
 function mergeChain(
     name: string, chain: string[], ownFields: Map<string, Field[]>,
     ancestorNames: Map<string, string[]>,
-    strippedFields: ReadonlyMap<string, ReadonlySet<string>>,
-    targetDialect?: string, into?: string, ossie03 = false): Field {
+    strippedFields: ReadonlyMap<string, ReadonlySet<string>>): Field {
   const depth = (n: string) => (ancestorNames.get(n) ?? []).length;
   let merged: Field|undefined;
   for (const anc of [...chain].sort((a, b) => depth(a) - depth(b))) {
     const own = (ownFields.get(anc) ?? []).find(f => f.name === name)!;
-    const local = localizeInheritedField(own, anc, targetDialect, into, ossie03);
+    const local = structuredClone(own);
     const clearBinding = strippedFields.get(anc)?.has(name) ?? false;
     merged = merged ? mergeBinding(merged, local, clearBinding) : local;
   }

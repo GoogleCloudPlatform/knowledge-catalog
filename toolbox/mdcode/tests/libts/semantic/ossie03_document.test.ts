@@ -9,7 +9,7 @@ import * as path from 'node:path';
 import {SemanticModelLayout} from '../../../src/libts/layouts/semantic-model';
 import {generatePropertyGraph} from '../../../src/libts/semantic/bigquery';
 import {convertOwlToOsi} from '../../../src/libts/semantic/converters/owl/convert';
-import {expressionProblems, placementProblems, selfReferences} from '../../../src/libts/semantic/expression_checks';
+import {expressionProblems, placementProblems} from '../../../src/libts/semantic/expression_checks';
 import {importSemanticModelYaml} from '../../../src/libts/semantic/import_model';
 import {ALLOWED_DIALECTS, sameBinding} from '../../../src/libts/semantic/ir';
 import {fromDocument, inferMetricEntities, loadModels, loadSemanticModels, metricTableEntities} from '../../../src/libts/semantic/loader';
@@ -144,7 +144,7 @@ describe('0.3.0 expressions (sql and nonportable_dialects)', () => {
       [{sql: 'orders.'}, "'sql' is not OSSIE_SQL_2026"],
       [{sql: '"ORDERS".'}, "'sql' is not OSSIE_SQL_2026"],
     ] as Array<[unknown, string]>) expect(() => loadModels(fieldWith(expr))).toThrow(expected);
-    // Opaque nonportable_dialects entries are not rejected by the 0.2.0dev qualifier-only check.
+    // Opaque nonportable_dialects entries accept a trailing-dot expression.
     expect(loadModels(fieldWith(bq('`ORDERS`.'))).models).toHaveLength(1);
     const oracle = () => loadModels(fieldWith({nonportable_dialects: [{dialect: 'ORACLE', expression: 'o_id'}]}));
     expect(oracle).toThrow(new RegExp(ALLOWED_DIALECTS.join('.*')));
@@ -229,7 +229,6 @@ describe('0.3.0 expressions (sql and nonportable_dialects)', () => {
     expect([probs.some(p => p.includes('m_ok')), probs.some(p => p.includes('m_bq_any'))]).toEqual([false, false]);
     expect(probs.some(p => p.includes('m_bad_anchor') && p.includes('"ORDER"'))).toBe(true);
     expect(probs.some(p => p.includes('m_bad_field') && p.includes('"AMOUNT"'))).toBe(true);
-    expect([selfReferences(model, undefined), selfReferences(model, 'BIGQUERY')]).toEqual([[], []]);
     expect(pruneUnavailable(model, 'default').report.droppedMetrics.map(d => d.name)).toContain('m_unbound');
 
     // In 0.3.0, inherited qualified field `sql` is refused and self-references do not apply.
@@ -243,9 +242,8 @@ describe('0.3.0 expressions (sql and nonportable_dialects)', () => {
     expect(inhProbs.some(p => p.includes('Base.a') && p.includes('unqualified column names'))).toBe(true);
     expect(inhProbs.some(p => p.includes('Child.b') && p.includes('unqualified column names'))).toBe(true);
     expect(inhProbs.some(p => p.includes('names itself'))).toBe(false);
-    expect(selfReferences(inh, undefined)).toEqual([]);
-    // In 0.3.0, inheritance keeps field expressions verbatim and nonportable_dialects is opaque, so Base's
-    // dialect entry is not rejected on Child by the 0.2.0dev inherited qualifier-only check.
+    // Inheritance keeps field expressions verbatim and nonportable_dialects is opaque, so Base's
+    // dialect entry stays accepted on Child.
     expect(loadModels(googleDoc({
       entities: [
         {name: 'Base', fields: [{name: 'bad', expression: bq('`CHILD`.')}]},

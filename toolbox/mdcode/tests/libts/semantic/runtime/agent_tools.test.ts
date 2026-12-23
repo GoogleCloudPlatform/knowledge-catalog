@@ -454,8 +454,7 @@ describe('a column binding with a comment', () => {
     // GoogleSQL reads `#` as a comment and PostgreSQL reads it as an operator,
     // so on an AlloyDB store `status # open or closed` names no single column.
     // An imported text is read in its own dialect, so the PostgreSQL
-    // `flags # 1` names no single column on any store. The runtime resolves
-    // inheritance in the store's SQL too.
+    // `flags # 1` names no single column on any store.
     const {models} = loadModels(`version: "0.3.0.dev0/google"
 name: m
 entities:
@@ -478,7 +477,7 @@ entities:
             .map(r => [r.entity.name, r.fields.map(f => f.column)]));
     expect(byEntity(rt(resolveInheritance(models[0]).model)))
         .toEqual({person: ['id', 'status'], customer: ['id', 'status']});
-    const alloyDb = rt(resolveInheritance(models[0], 'POSTGRES').model, {
+    const alloyDb = rt(resolveInheritance(models[0]).model, {
       store: {
         kind: 'alloydb',
         name: 'projects/p/locations/l/clusters/c/databases/d',
