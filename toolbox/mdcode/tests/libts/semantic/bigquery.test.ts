@@ -1634,9 +1634,8 @@ describe('inherited property rendering (shared-label consistency)', () => {
   // A supertype forms no node table, so each leaf renders every field it
   // carries, inherited or its own, from its own binding, under its own label
   // and under each supertype label. These tests pin that an unqualified
-  // inherited field renders under both labels in 0.3.0, that a subclass
-  // redefining an inherited field keeps its own definition, and that 0.2.0
-  // localizes a supertype-qualified field expression.
+  // inherited field renders under both labels and that a subclass redefining an
+  // inherited field keeps its own definition.
   function base(
       customerFields: Array<{name: string; expression?: string}>,
       personFields: Array<{name: string; expression?: string}>,

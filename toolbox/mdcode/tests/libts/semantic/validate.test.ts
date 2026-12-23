@@ -4397,7 +4397,6 @@ entities:
         droppedMetrics: [],
         droppedRelationships: [],
         droppedActions: [],
-        droppedFields: [],
         warnings: [],
         ...reportOver,
       },

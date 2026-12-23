@@ -5,9 +5,9 @@ import {describe, expect, test} from 'bun:test';
 import {declaredName, MAX_ENTRY_DESCRIPTION, NameKind, NameLookup, nameProblem, qualifierCaseError} from '../../../src/libts/semantic/names';
 
 const KINDS: NameKind[] =
-    ['model', 'profile', 'deployment', 'entity', 'metric', 'relationship', 'field'];
+    ['model', 'profile', 'deployment', 'entity', 'dataset', 'metric', 'relationship', 'field'];
 const WITH_HYPHEN: NameKind[] = ['model', 'profile', 'deployment'];
-const IN_SQL: NameKind[] = ['entity', 'metric', 'relationship'];
+const IN_SQL: NameKind[] = ['entity', 'dataset', 'metric', 'relationship'];
 
 describe('nameProblem', () => {
   test('each kind accepts a plain name and rejects a slash, a leading digit or a space', () => {
@@ -35,9 +35,9 @@ describe('nameProblem', () => {
     }
   });
 
-  test('a name may have 500 characters, a field name 300', () => {
+  test('a model, profile or deployment name may have 500 characters; SQL identifier names 128', () => {
     for (const kind of KINDS) {
-      const max = kind === 'field' ? 300 : 500;
+      const max = WITH_HYPHEN.includes(kind) ? 500 : 128;
       expect(nameProblem(kind, 'a'.repeat(max))).toBeUndefined();
       expect(nameProblem(kind, 'a'.repeat(max + 1)))
           .toContain(`is ${max + 1} characters long; names may be at most ${max} characters.`);
@@ -62,7 +62,7 @@ describe('nameProblem', () => {
         '^[A-Za-z][A-Za-z0-9_-]*$: a letter, then letters, digits, underscores or hyphens.');
     expect(nameProblem('field', 'order date')).toBe(
         "Field name 'order date' is not valid; names must match " +
-        '^[A-Za-z_][A-Za-z0-9_]{0,299}$: a letter or underscore, then letters, digits or ' +
+        '^[A-Za-z_][A-Za-z0-9_]{0,127}$: a letter or underscore, then letters, digits or ' +
         'underscores.');
   });
 

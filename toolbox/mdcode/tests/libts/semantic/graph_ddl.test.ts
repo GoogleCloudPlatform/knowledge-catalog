@@ -37,9 +37,8 @@ describe('each engine difference comes from the engine', () => {
         `<field options ${field.description}>`,
     // Other SQL than the field's own for `order_id` and `amount`, and none for
     // `notes`, so the expected DDL shows every place the graph reads a field's
-    // SQL: properties, and the filter that leaves out a field the engine has no
-    // SQL for. Key and join columns name columns, so they never read it, even
-    // where a field has their name.
+    // SQL: properties, key and join field resolution, and the filter that
+    // leaves out a field the engine has no SQL for.
     fieldExpression: field => {
       switch (field.name) {
         case 'order_id':
@@ -76,7 +75,7 @@ describe('each engine difference comes from the engine', () => {
         dataSource: 'p.d.customers',
         keys: ['customer_id'],
         fields: [
-          {name: 'customer_id', expression: 'CAST(customers.id AS STRING)'},
+          {name: 'customer_id', expression: 'cust_id'},
         ],
       },
     ],
@@ -99,7 +98,7 @@ describe('each engine difference comes from the engine', () => {
           destinationColumns: ['customer_id'],
           fields: [{
             name: 'message',
-            expression: 'gifted_to.card_text',
+            expression: 'card_text',
             description: 'Card text',
           }],
         },
@@ -121,7 +120,7 @@ describe('each engine difference comes from the engine', () => {
 CREATE OR REPLACE PROPERTY GRAPH <graph shop>
 NODE TABLES (
   <table p.d.orders> AS orders
-    KEY(order_id)
+    KEY(id)
     <options One row per order>
     PROPERTIES(
       id AS order_id,
@@ -131,22 +130,22 @@ NODE TABLES (
       <measure revenue>
     ),
   <table p.d.customers> AS customers
-    KEY(customer_id)
+    KEY(cust_id)
     PROPERTIES(
-      CAST(id AS STRING) AS customer_id
+      cust_id AS customer_id
     )
 )
 EDGE TABLES (
   <table p.d.orders> AS placed_by
-    KEY(order_id)
-    SOURCE KEY(order_id) REFERENCES orders(order_id)
-    DESTINATION KEY(customer_id) REFERENCES customers(customer_id)
+    KEY(id)
+    SOURCE KEY(id) REFERENCES orders(id)
+    DESTINATION KEY(customer_id) REFERENCES customers(cust_id)
     <options Who placed it>
     NO PROPERTIES,
   <table p.d.gifts> AS gifted_to
     KEY(gift_id)
-    SOURCE KEY(order_id) REFERENCES orders(order_id)
-    DESTINATION KEY(customer_id) REFERENCES customers(customer_id)
+    SOURCE KEY(order_id) REFERENCES orders(id)
+    DESTINATION KEY(customer_id) REFERENCES customers(cust_id)
     <options Who received it>
     PROPERTIES(
       card_text AS message <field options Card text>
@@ -154,7 +153,7 @@ EDGE TABLES (
   <table ghost> AS from_ghost
     KEY(customer_id)
     SOURCE KEY(customer_id) REFERENCES ghost(customer_id)
-    DESTINATION KEY(customer_id) REFERENCES customers(customer_id)
+    DESTINATION KEY(customer_id) REFERENCES customers(cust_id)
     NO PROPERTIES
 );
 `);
@@ -192,7 +191,7 @@ EDGE TABLES (
                extends: ['orders'],
                description: 'Orders sent as gifts',
                fields: [
-                 {name: 'customer_id', expression: 'gift_orders.buyer_id'},
+                 {name: 'customer_id', expression: 'buyer_id'},
                ],
              },
            ],
@@ -205,7 +204,7 @@ EDGE TABLES (
 CREATE OR REPLACE PROPERTY GRAPH <graph shop>
 NODE TABLES (
   <table p.d.gift_orders> AS gift_orders
-    KEY(order_id)
+    KEY(id)
     DEFAULT LABEL
     <options Orders sent as gifts>
     PROPERTIES(
@@ -231,17 +230,35 @@ NODE TABLES (
 
   test('warnings name the engine', () => {
     const {warnings} = generateGraphDdl(MODEL, MARKED);
-    // A key named like a field with a computed expression is still a column.
     expect(warnings.filter(w => w.includes('KEY/REFERENCES'))).toEqual([]);
     const computedKey = {
       ...MODEL,
-      entities: [MODEL.entities[0],
-                 {...MODEL.entities[1], keys: ['CAST(id AS STRING)']}],
+      entities: [MODEL.entities[0], {
+        ...MODEL.entities[1],
+        fields: [{name: 'customer_id', expression: 'CAST(id AS STRING)'}],
+      }],
     };
     expect(generateGraphDdl(computedKey, MARKED).warnings).toContain(
-        `entity 'customers': key or join column 'CAST(id AS STRING)' is not ` +
-        `a physical column name; a KEY/REFERENCES site requires a column, so ` +
-        `Marked will reject the generated DDL`);
+        `entity 'customers': key or join field 'customers.customer_id' reads ` +
+        `'CAST(id AS STRING)', which is not one column; a KEY/REFERENCES ` +
+        `site requires a column, so Marked will reject the generated DDL`);
+    const badJunction = {
+      ...MODEL,
+      relationships: [
+        ...MODEL.relationships.slice(0, 1),
+        {
+          ...MODEL.relationships[1],
+          association: {
+            ...MODEL.relationships[1].association!,
+            keys: ['CAST(id AS STRING)'],
+          },
+        },
+      ],
+    };
+    expect(generateGraphDdl(badJunction, MARKED).warnings).toContain(
+        `relationship 'gifted_to': key or join column 'CAST(id AS STRING)' ` +
+        `is not a physical column name; a KEY/REFERENCES site requires a ` +
+        `column, so Marked will reject the generated DDL`);
     expect(warnings).toContain(
         `1 action(s) reach Knowledge Catalog only; the Marked push deploys ` +
         `none of them.`);
@@ -279,7 +296,7 @@ NODE TABLES (
           name: 'member',
           dataSource: 'p.d.member',
           keys: ['customer_id'],
-          fields: [{name: 'customer_id', expression: 'member.customer_id'}],
+          fields: [{name: 'customer_id', expression: 'customer_id'}],
         },
         {
           name: 'vip',

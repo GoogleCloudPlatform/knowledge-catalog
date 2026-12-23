@@ -2468,8 +2468,7 @@ metrics: [{name: total_tax, entity: orders, expression: ${ansiYaml('SUM(orders.`
     expect(errors).not.toMatch(/reaches/);
     model.entities[0].excludedFields = ['bogus', 'TAX'];
     const {report} = pruneUnavailable(model, 'default');
-    expect([...report.droppedFields, ...report.droppedMetrics, ...report.excludedFields])
-        .toEqual([]);
+    expect([...report.droppedMetrics, ...report.excludedFields]).toEqual([]);
   });
 
   // Whether an entry names a field is decided the same way for an entity whose
@@ -5296,7 +5295,6 @@ describe('entities_exclude binding and pruning', () => {
     // Excluded entities' unbound fields do not pollute unboundFields.
     expect(report.unboundFields).toEqual([]);
     expect(report.excludedFields).toEqual([]);
-    expect(report.droppedFields).toEqual([]);
 
     // Label-only ancestors keep their fields for inheritance with empty table/keys.
     const prunedAccount = pruned.entities.find(e => e.name === 'Account')!;

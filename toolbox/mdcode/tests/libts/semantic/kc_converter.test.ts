@@ -10,7 +10,8 @@
 
 import {describe, expect, test} from 'bun:test';
 
-import {modelsFromCatalogResources} from '../../../src/libts/semantic/kc_converter';
+import type {Entry} from '../../../src/libts/gcp/dataplex';
+import {modelsFromCatalogResources, needsStoredCardinalityCheck, unsupportedStoredCardinalityError} from '../../../src/libts/semantic/kc_converter';
 import {generateCatalogResources} from '../../../src/libts/semantic/knowledge_catalog';
 import {loadModels} from '../../../src/libts/semantic/loader';
 import {loadProfileFile} from '../../../src/libts/semantic/resolve_profiles';
@@ -226,4 +227,55 @@ relationships:
       });
     }
   });
+});
+
+describe('stored cardinality checks', () => {
+  const anchor = (specVersion?: string): Entry => ({
+    name: 'projects/dest/locations/us/entryGroups/eg/entries/m',
+    entryType: 'projects/dataplex-types/locations/global/entryTypes/semantic-model',
+    aspects: specVersion === undefined ? {} : {
+      'dataplex-types.global.semantic-model': {
+        aspectType: 'projects/dataplex-types/locations/global/aspectTypes/semantic-model',
+        data: {specVersion},
+      },
+    },
+  });
+  const rel = (cardinality?: string): Entry => ({
+    name: 'projects/dest/locations/us/entryGroups/eg/entries/m/relationships/r',
+    entryType: 'projects/dataplex-types/locations/global/entryTypes/semantic-relationship',
+    aspects: {
+      'dataplex-types.global.semantic-relationship': {
+        aspectType: 'projects/dataplex-types/locations/global/aspectTypes/semantic-relationship',
+        data: cardinality === undefined ? {} : {cardinality},
+      },
+    },
+  });
+
+  test.each<[string|undefined, boolean]>([
+    [undefined, false],
+    ['0.2.0.dev0/google', false],
+    ['0.4.0', false],
+    ['0.3.0.dev0', true],
+    ['0.3.0.dev0/google', true],
+  ])('specVersion %s gates stored cardinality checks when metadata flag is off',
+     (specVersion, isStored) => {
+       const modelAnchor = anchor(specVersion);
+       withOssie03KcMetadata(undefined, () => {
+         expect(needsStoredCardinalityCheck(modelAnchor)).toBe(isStored);
+         for (const cardinality of ['ONE_TO_MANY', 'MANY_TO_ONE'] as const) {
+           expect(unsupportedStoredCardinalityError(modelAnchor, rel(cardinality)))
+               .toBe(isStored ?
+                   `relationship 'r': stored 'cardinality' (${cardinality}) is not supported by this kcmd yet` :
+                   undefined);
+         }
+         expect(unsupportedStoredCardinalityError(modelAnchor, rel())).toBeUndefined();
+       });
+       withOssie03KcMetadata('1', () => {
+         expect(needsStoredCardinalityCheck(modelAnchor)).toBe(false);
+         for (const cardinality of ['ONE_TO_MANY', 'MANY_TO_ONE', undefined] as const) {
+           expect(unsupportedStoredCardinalityError(modelAnchor, rel(cardinality)))
+               .toBeUndefined();
+         }
+       });
+     });
 });
