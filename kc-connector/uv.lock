@@ -199,6 +199,14 @@ timescaledb = [
     { name = "sqlglot", extra = ["c"] },
     { name = "sqlparse" },
 ]
+vertica = [
+    { name = "cachetools" },
+    { name = "greenlet" },
+    { name = "sqlalchemy" },
+    { name = "sqlalchemy-vertica-python" },
+    { name = "sqlglot", extra = ["c"] },
+    { name = "sqlparse" },
+]
 
 [[package]]
 name = "adlfs"
@@ -2565,6 +2573,9 @@ tidb = [
 timescaledb = [
     { name = "acryl-datahub", extra = ["timescaledb"] },
 ]
+vertica = [
+    { name = "acryl-datahub", extra = ["vertica"] },
+]
 
 [package.metadata]
 requires-dist = [
@@ -2597,6 +2608,7 @@ requires-dist = [
     { name = "acryl-datahub", extras = ["tableau"], marker = "extra == 'tableau'", specifier = "==1.7.0.17" },
     { name = "acryl-datahub", extras = ["tidb"], marker = "extra == 'tidb'", specifier = "==1.7.0.17" },
     { name = "acryl-datahub", extras = ["timescaledb"], marker = "extra == 'timescaledb'", specifier = "==1.7.0.17" },
+    { name = "acryl-datahub", extras = ["vertica"], marker = "extra == 'vertica'", specifier = "==1.7.0.17" },
     { name = "azure-core", marker = "extra == 'abs'", specifier = ">=1.38.0,<2.0.0" },
     { name = "azure-core", marker = "extra == 'delta-lake'", specifier = ">=1.38.0,<2.0.0" },
     { name = "azure-identity", marker = "extra == 'abs'", specifier = ">=1.21.0,<2.0.0" },
@@ -2651,7 +2663,7 @@ requires-dist = [
     { name = "wcmatch", marker = "extra == 'delta-lake'", specifier = ">=11.2,<14.0.0" },
     { name = "wcmatch", marker = "extra == 's3'", specifier = ">=11.2,<14.0.0" },
 ]
-provides-extras = ["abs", "aerospike", "cassandra", "cockroachdb", "cube", "db2", "delta-lake", "dlt", "flink", "glue", "grafana", "hex", "hive", "hive-metastore", "iceberg", "informix", "kafka", "kinesis", "mariadb", "metabase", "mongodb", "nifi", "pulsar", "s3", "superset", "tableau", "tidb", "timescaledb"]
+provides-extras = ["abs", "aerospike", "cassandra", "cockroachdb", "cube", "db2", "delta-lake", "dlt", "flink", "glue", "grafana", "hex", "hive", "hive-metastore", "iceberg", "informix", "kafka", "kinesis", "mariadb", "metabase", "mongodb", "nifi", "pulsar", "s3", "superset", "tableau", "tidb", "timescaledb", "vertica"]
 
 [[package]]
 name = "linear-tsv"
@@ -4545,6 +4557,18 @@ wheels = [
 ]
 
 [[package]]
+name = "sqlalchemy-vertica-python"
+version = "0.6.3"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "vertica-python" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/e0/fc/e52cac0df3d55a2b4d0b07d449ddf9600adcc35c5715b289e17114ad86c2/sqlalchemy-vertica-python-0.6.3.tar.gz", hash = "sha256:5cbebb9875e59366b9e3b4791ef7c2a8e45dbe460fd27687f3dc742dc058a024", size = 7237, upload-time = "2023-06-05T20:29:06.031Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/1b/7f/bc56d6d5dd40ead585529289505547f83322e1ba2cd4990bde534d2445c9/sqlalchemy_vertica_python-0.6.3-py3-none-any.whl", hash = "sha256:9f41c8d51f81bb00d9064cfe8facfda698667c105200f5d570d574696bcca4c9", size = 6747, upload-time = "2023-06-05T20:29:04.55Z" },
+]
+
+[[package]]
 name = "sqlglot"
 version = "30.12.0"
 source = { registry = "https://pypi.org/simple" }
@@ -4867,6 +4891,19 @@ source = { registry = "https://pypi.org/simple" }
 sdist = { url = "https://files.pythonhosted.org/packages/e3/05/b17359e1cefb4f909b5e40b1b90a496d987258916dbbf88e842c729f510e/urllib3-2.8.0.tar.gz", hash = "sha256:63bf2ead4c879426ebf22ef2a781eeb4aa3b4ae798a0435506f8687fd5bb9b63", size = 458972, upload-time = "2026-09-15T19:29:36.253Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/92/9d/c4e665119135114480843e7ab388fa94d8480650450e6f8e26b70d323a4c/urllib3-2.8.0-py3-none-any.whl", hash = "sha256:0cf3cae568d36aa9576b28dfb35f11328f1cb974ca7647d9475ebb86c75ac6e3", size = 135717, upload-time = "2026-09-15T19:29:34.577Z" },
+]
+
+[[package]]
+name = "vertica-python"
+version = "1.4.0"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "python-dateutil" },
+    { name = "six" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/29/25/a86f25e00bfeccf0cf22ac9a727d055d061d49e757dabadc37710f9b567c/vertica-python-1.4.0.tar.gz", hash = "sha256:542078ae2fedee694adedb04d81c6edc277b87ed7440302942107d86a0bcd445", size = 110416, upload-time = "2024-07-22T07:02:34.22Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/96/7e/adc6a46263a48e0270b0bc6ddab60c6a70766103f37ec4591ef78f0221db/vertica_python-1.4.0-py3-none-any.whl", hash = "sha256:50fecd7687f4b0b9f6dee6e2b35c195af2a4f702ece01bd12e080b51756e000b", size = 191824, upload-time = "2024-07-22T07:02:32.184Z" },
 ]
 
 [[package]]

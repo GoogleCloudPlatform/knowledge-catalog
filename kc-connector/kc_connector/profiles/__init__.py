@@ -52,6 +52,7 @@ from kc_connector.profiles import superset
 from kc_connector.profiles import tableau
 from kc_connector.profiles import tidb
 from kc_connector.profiles import timescaledb
+from kc_connector.profiles import vertica
 
 _PROFILES: tuple[model.Profile, ...] = (
     abs_profile.AbsProfile(),
@@ -82,6 +83,7 @@ _PROFILES: tuple[model.Profile, ...] = (
     tableau.TableauProfile(),
     tidb.TidbProfile(),
     timescaledb.TimescaleDbProfile(),
+    vertica.VerticaProfile(),
 )
 
 

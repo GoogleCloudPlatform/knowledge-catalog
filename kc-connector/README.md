@@ -48,6 +48,7 @@ To change the connector or to add a source, see
 | `tableau` | [Tableau](docs/tableau.md) |
 | `tidb` | [TiDB](docs/tidb.md) |
 | `timescaledb` | [TimescaleDB](docs/timescaledb.md) |
+| `vertica` | [Vertica](docs/vertica.md) |
 
 In the commands on this page, replace `SOURCE_NAME` with the value of the
 **Source name** column, written exactly as shown there. The source name is also
