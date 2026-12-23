@@ -27,7 +27,7 @@ import {pull, push} from '../../src/tool/commands';
 import {passCatalogPreflight, passGraphChecks, passSourceCheck} from '../libts/mocks';
 import {pinOssie03, withOssie03, withOssie03KcMetadata} from '../libts/ossie03';
 
-pinOssie03('0');
+pinOssie03('1');
 
 const CTX = new ApiContext('test-project', 'us', 'test-token');
 const GROUP = 'projects/test-project/locations/us/entryGroups/commerce_eg';
@@ -38,21 +38,20 @@ const CUSTOMER_TABLE =
 const SCOPE = {project: 'test-project', location: 'us', entryGroup: 'commerce_eg'};
 
 // A model file and its profile prod, which binds Customer to a table.
-const MODEL_YAML = `version: "0.2.0.dev0/google"
-semantic_model:
-  - name: commerce
-    entities:
-      - name: Customer
-        primary_key: [key]
-        fields:
-          - { name: key, label: Customer ID }
+const MODEL_YAML = `version: "0.3.0.dev0/google"
+name: commerce
+entities:
+  - name: Customer
+    primary_key: [key]
+    fields:
+      - { name: key, label: Customer ID }
 `;
 const PROD_PROFILE = `name: prod
 entities:
   - name: Customer
     source: ${CUSTOMER_TABLE}
-    primary_key: [cust_key]
-    fields: [{ name: key, expression: cust_key }]
+    primary_key: [key]
+    fields: [{ name: key, expression: { sql: cust_key } }]
 `;
 
 // The model as pull reads it back after a push of `modelYaml` and profile
@@ -80,7 +79,7 @@ beforeAll(async () => {
   await loadSqlEngine();
   MODEL = pulledForm(MODEL_YAML);
   CHANGED = pulledForm(MODEL_YAML.replace(
-      '      - name: Customer\n', '      - name: Customer\n        description: A buyer.\n'));
+      '  - name: Customer\n', '  - name: Customer\n    description: A buyer.\n'));
   REBOUND = pulledForm(MODEL_YAML, PROD_PROFILE.replaceAll('cust_key', 'cust_id'));
   UNPROFILED = pulledForm(MODEL_YAML, '');
 });
@@ -101,7 +100,7 @@ const digestOf = (model: SemanticModel, name = 'commerce.yaml') =>
     catalogFileDigests({model}, SCOPE).get(name);
 // Adds a description to Customer in a model file's text.
 const describedLocally = (text: string) =>
-    text.replace('- name: Customer\n', '- name: Customer\n        description: Mine.\n');
+    text.replace('  - name: Customer\n', '  - name: Customer\n    description: Mine.\n');
 const record = () =>
     readSyncStateDocument(dir, GROUP)?.['semanticModel'] as any;
 
@@ -803,15 +802,14 @@ describe('semantic push without a sync record', () => {
 });
 
 describe('a vanilla model', () => {
-  const VANILLA = `version: "0.2.0.dev0"
-semantic_model:
-  - name: commerce
-    datasets:
-      - name: Customer
-        source: ${CUSTOMER_TABLE}
-        primary_key: [key]
-        fields:
-          - { name: key, expression: { dialects: [{ dialect: ANSI_SQL, expression: c_key }] } }
+  const VANILLA = `version: "0.3.0.dev0"
+name: commerce
+datasets:
+  - name: Customer
+    source: ${CUSTOMER_TABLE}
+    primary_key: [key]
+    fields:
+      - { name: key, expression: { nonportable_dialects: [{ dialect: ANSI_SQL, expression: c_key }] } }
 `;
 
   test('records the same digests on pull and on the push of what it pulled', async () => {
@@ -828,6 +826,39 @@ semantic_model:
     expect(await push({})).toBe(0);
     expect(record().files).toEqual(pulled);
   });
+});
+
+describe('0.2.0.dev0 flag-off parity', () => {
+  // Flag-off branch (commands.ts:3314-3316): with KCMD_OSSIE_0_3=0,
+  // a 0.2.0.dev0/google model records matching pull/push digests and nested
+  // entity-metric overview sidecar paths are not written or tracked.
+  test('with KCMD_OSSIE_0_3=0, a 0.2.0.dev0/google model matches pull and push digests and ignores nested entity-metric overview paths',
+       () => withOssie03('0', async () => {
+         const m02 = pulledForm(`version: "0.2.0.dev0/google"
+semantic_model:
+  - name: commerce
+    entities:
+      - name: Customer
+        source: ${CUSTOMER_TABLE}
+        primary_key: [key]
+        fields: [{ name: key, expression: cust_key }]
+`, '');
+         const sid = 'commerce/entities/Customer/metrics/ltv';
+         const sidecarPath = path.join(groupDir(), `${sid}.overview.md`);
+         writeWorkspace(m02);
+         catalogHolds(m02, listing('t1'), new Map([[sid, {content: 'Nested.\n'}]]));
+         expect(await pull()).toBe(0);
+         expect(fs.existsSync(sidecarPath)).toBe(false);
+         const pulled = record().files;
+         expect(Object.keys(pulled)).toEqual([MODEL_PATH]);
+         expect(pulled[MODEL_PATH].remoteDigest).toBe(digestOf(m02));
+
+         baseMocks();
+         preflightLists(listing('t1'));
+         listsAfterPush(listing('t2'));
+         expect(await push({})).toBe(0);
+         expect(record().files).toEqual(pulled);
+       }));
 });
 
 describe('a 0.3.0 model with third-party extension blocks', () => {
@@ -849,7 +880,7 @@ entities:
   // Push stores each block's data as JSON text and pull reads it back, so the
   // file keeps its blocks and both record the same digests.
   test('records the same digests on pull and on the push of what it pulled, and the file ' +
-           'keeps its blocks', () => withOssie03('1', async () => {
+           'keeps its blocks', async () => {
     const model = pulledForm(V03, '');
     writeWorkspace(model);
     catalogHolds(model, listing('t1'));
@@ -866,9 +897,9 @@ entities:
     listsAfterPush(listing('t3'));
     expect(await push({})).toBe(0);
     expect(record().files).toEqual(pulled);
-  }));
+  });
 
-  test('0.3.0 push/pull no-op, catalog-only nested metric sidecar update, and both-side conflict', () => withOssie03('1', async () => {
+  test('0.3.0 push/pull no-op, catalog-only nested metric sidecar update, and both-side conflict', async () => {
     const model = pulledForm(`version: "0.3.0.dev0/google"\nname: commerce\nentities:\n  - {name: Customer, source: ${CUSTOMER_TABLE}, primary_key: [key], fields: [{name: key, expression: {sql: c_key, nonportable_dialects: [{dialect: BIGQUERY, expression: c_key}]}}], metrics: [{name: ltv, expression: {sql: "COUNT(key)", nonportable_dialects: [{dialect: BIGQUERY, expression: "COUNT(c_key)"}]}}]}\n`, '');
     const sid = 'commerce/entities/Customer/metrics/ltv';
     const sidecarPath = path.join(groupDir(), `${sid}.overview.md`);
@@ -901,9 +932,9 @@ entities:
     expect(fs.readFileSync(sidecarPath, 'utf8')).toBe('Local edit.\n');
     expect(fs.readFileSync(conflictPath, 'utf8')).toBe('Lifetime value v3.\n');
     expect(record().files[sidecarRel].conflict).toBe(true);
-  }));
+  });
 
-  test('0.3.0 push then pull is a no-op when catalog returns extended_metadata keys in another order', () => withOssie03('1', () => withOssie03KcMetadata('1', async () => {
+  test('0.3.0 push then pull is a no-op when catalog returns extended_metadata keys in another order', () => withOssie03KcMetadata('1', async () => {
     const yamlText = `version: "0.3.0.dev0/google"
 name: commerce
 entities:
@@ -973,14 +1004,26 @@ entities:
     catalogHolds(reorderedModel, listing('t3'));
     expect(await push({})).toBe(0);
     expect(record().kcMetadata).toBe(true);
-  })));
+  }));
 
-  test('flag-off sync record omits kcMetadata even when KCMD_OSSIE_0_3_KC_METADATA is on', async () => {
+  // Flag-off branch (ir.ts:55-57, sync_state.ts:349, 525-527, 566): with
+  // KCMD_OSSIE_0_3=0, sync records never set kcMetadata even when
+  // KCMD_OSSIE_0_3_KC_METADATA=1.
+  test('flag-off sync record omits kcMetadata even when KCMD_OSSIE_0_3_KC_METADATA is on', () => withOssie03('0', async () => {
+    const m02 = pulledForm(`version: "0.2.0.dev0/google"
+semantic_model:
+  - name: commerce
+    entities:
+      - name: Customer
+        source: ${CUSTOMER_TABLE}
+        primary_key: [key]
+        fields: [{ name: key, expression: cust_key }]
+`, '');
     for (const flag of [undefined, '0', '1'] as const) {
       await withOssie03KcMetadata(flag, async () => {
         baseMocks();
-        writeWorkspace();
-        catalogHolds(MODEL, listing('t1'));
+        writeWorkspace(m02);
+        catalogHolds(m02, listing('t1'));
         expect(await pull()).toBe(0);
         expect('kcMetadata' in record()).toBe(false);
 
@@ -996,9 +1039,9 @@ entities:
         expect('kcMetadata' in record()).toBe(false);
       });
     }
-  });
+  }));
 
-  test('recordNoModel preserves base.kcMetadata without setting it when absent', () => withOssie03('1', async () => {
+  test('recordNoModel preserves base.kcMetadata without setting it when absent', async () => {
     const plainYaml = `version: "0.3.0.dev0/google"
 name: commerce
 entities:
@@ -1041,9 +1084,9 @@ entities:
       expect(record().entries).toEqual({});
       expect('kcMetadata' in record()).toBe(false);
     });
-  }));
+  });
 
-  test('enabling KCMD_OSSIE_0_3_KC_METADATA bypasses timestamp fast-path on push', () => withOssie03('1', async () => {
+  test('enabling KCMD_OSSIE_0_3_KC_METADATA bypasses timestamp fast-path on push', async () => {
     const metaYaml = `version: "0.3.0.dev0/google"
 name: commerce
 entities:
@@ -1089,9 +1132,9 @@ entities:
       expect(errors(errSpy)).toContain(MODEL_PATH);
       expect('kcMetadata' in record()).toBe(false);
     });
-  }));
+  });
 
-  test('enabling KCMD_OSSIE_0_3_KC_METADATA allows push when catalog holds no metadata', () => withOssie03('1', async () => {
+  test('enabling KCMD_OSSIE_0_3_KC_METADATA allows push when catalog holds no metadata', async () => {
     const plainYaml = `version: "0.3.0.dev0/google"
 name: commerce
 entities:
@@ -1120,9 +1163,9 @@ entities:
       expect(apply).toHaveBeenCalledTimes(1);
       expect(record().kcMetadata).toBe(true);
     });
-  }));
+  });
 
-  test('enabling KCMD_OSSIE_0_3_KC_METADATA reports conflict on edited pull, sets kcMetadata while unresolved, and guards multi-file downgrade', () => withOssie03('1', async () => {
+  test('enabling KCMD_OSSIE_0_3_KC_METADATA reports conflict on edited pull, sets kcMetadata while unresolved, and guards multi-file downgrade', async () => {
     const metaYaml = `version: "0.3.0.dev0/google"
 name: commerce
 entities:
@@ -1245,9 +1288,9 @@ entities:
       expect(errors(pushErr)).toContain('Refusing to push:');
       expect(fs.readFileSync(modelFile(), 'utf8')).toBe(pulledModel);
     });
-  }));
+  });
 
-  test('disabling KCMD_OSSIE_0_3_KC_METADATA refuses pull and push upfront with zero RPCs, handles fresh failed pushes, and preserves KCMD_OSSIE_0_3=0 parity', () => withOssie03('1', async () => {
+  test('disabling KCMD_OSSIE_0_3_KC_METADATA refuses pull and push upfront with zero RPCs, handles fresh failed pushes, and preserves KCMD_OSSIE_0_3=0 parity', async () => {
     const metaYaml = `version: "0.3.0.dev0/google"
 name: commerce
 entities:
@@ -1434,8 +1477,9 @@ entities:
       });
     }
 
-    // With KCMD_OSSIE_0_3=0, downgradeRefusal short-circuits before reading
-    // .kcmd/sync-state.json, matching main on corrupt sync-state.json.
+    // With KCMD_OSSIE_0_3=0, downgradeRefusal (sync_state.ts:266)
+    // short-circuits before reading .kcmd/sync-state.json, matching main on
+    // corrupt sync-state.json.
     fs.writeFileSync(path.join(dir, '.kcmd', 'sync-state.json'), '{bad');
     await withOssie03('0', async () => {
       baseMocks();
@@ -1444,9 +1488,9 @@ entities:
       });
       expect(await pull({dryRun: true})).toBe(0);
     });
-  }));
+  });
 
-  test('flag-off pull keeps unstorable local metadata out of conflict copies, defers warnings on keep-local, and preserves sibling profile comments', () => withOssie03('1', async () => {
+  test('flag-off pull keeps unstorable local metadata out of conflict copies, defers warnings on keep-local, and preserves sibling profile comments', async () => {
     const legacyTable =
         'bigquery.googleapis.com/projects/test-project/datasets/d/tables/legacy';
     const plainYaml = `version: "0.3.0.dev0/google"
@@ -1560,9 +1604,9 @@ entities:
       expect(fs.readFileSync(profileFile(), 'utf8')).toContain('# Keep my prod comment.');
       expect(fs.readFileSync(profileFile(), 'utf8')).not.toContain('Legacy');
     });
-  }));
+  });
 
-  test('flag-off push over stored 0.3.0 cardinality refuses in preflight without writing pendingPush', () => withOssie03('1', async () => {
+  test('flag-off push over stored 0.3.0 cardinality refuses in preflight without writing pendingPush', async () => {
     const ordersTable =
         'bigquery.googleapis.com/projects/test-project/datasets/d/tables/orders';
     const cardYaml = `version: "0.3.0.dev0/google"
@@ -1648,9 +1692,9 @@ relationships:
       expect(record().pendingPush).toBeUndefined();
       expect(record().kcMetadata).toBe(true);
     });
-  }));
+  });
 
-  test('pushRefusal checks downgradeRefusal before pendingPush without reading the catalog', () => withOssie03('1', () => withOssie03KcMetadata('0', async () => {
+  test('pushRefusal checks downgradeRefusal before pendingPush without reading the catalog', () => withOssie03KcMetadata('0', async () => {
     writeSyncStateSection(dir, GROUP, 'semanticModel', {
       model: 'commerce',
       files: {},
@@ -1669,7 +1713,7 @@ relationships:
       expect(refusal).toContain('Upgrade kcmd to a version that supports it.');
     }
     expect(readCatalog).not.toHaveBeenCalled();
-  })));
+  }));
 
   test('rejects a non-boolean kcMetadata field in sync-state.json', () => {
     writeSyncStateSection(dir, GROUP, 'semanticModel', {
