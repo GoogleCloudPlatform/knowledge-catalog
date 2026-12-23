@@ -156,8 +156,8 @@ If a model declares no actions, the router table is replaced by:
 This model declares no actions, so there is nothing here to call. It describes what commerce means; it does not offer a way to change it.
 ```
 
-Only `SKILL.md` is written in that case — no `references/` directory is created
-— and `kcmd skills-generate` warns:
+Only `SKILL.md` is written in that case (no `references/` directory is created),
+and `kcmd skills-generate` warns:
 
 ```text
 Warning: [commerce] Model 'commerce' declares no actions, so the skill describes nothing an agent can do. Generated anyway.
@@ -180,7 +180,7 @@ Never invent an identifier. When you are given a name or a description where an 
 
 Actions take keys (`order_id`, `customer_id`), whereas users typically refer to
 records by name or date. Without a schema map in `SKILL.md`, an agent given a
-database command spends its first turns querying `INFORMATION_SCHEMA`—and if the
+database command spends its first turns querying `INFORMATION_SCHEMA`. If the
 map does not explicitly distinguish physical column names from logical model
 names, an agent writes `o.customerId` in SQL, hits a column-not-found error, and
 falls back to `INFORMATION_SCHEMA` anyway.
@@ -206,7 +206,7 @@ both the read entry point and the physical schema map:
 ```text
 Customer -> table Customer
   column customer_id (Integer) = Customer.customerId
-  column name (String) = Customer.name. The customer's display name, e.g. "Morgan Ellis".
+  column name (String) = Customer.name. The customer's display name, such as "Morgan Ellis".
   column email (String) = Customer.email
 Order -> table Orders
   column order_id (Integer) = Order.orderId. The order's number, which is how both the customer and the desk refer to it.
@@ -280,7 +280,7 @@ States the execution and outcome rules:
 ## Inside `references/<action>.md`
 
 Each action in `model.actions` generates one file in `references/<slug>.md`.
-Reference pages contain **only logical model facts**—no table names, column
+Reference pages contain **only logical model facts**: no table names, column
 names, SQL statements, or store coordinates ever appear on a reference page.
 
 ### Heading and tool name
@@ -296,8 +296,8 @@ the first line so the agent can match either spelling.
 
 ### `Arguments`
 
-Built from `action.parameters`. A parameter projected from an entity or
-relationship field (`{concept: Order, field: orderId}`) inherits that field's
+Built from `action.parameters`. A parameter projected from an entity field
+(`{concept: Order, field: orderId}`) inherits that field's
 scalar type and description unless overridden on the parameter; a standalone
 parameter (`{name: memo, type: String}`) uses its own `type`, `required`,
 `default`, and `description`:
@@ -442,13 +442,13 @@ shows the placeholder names, with `my-instance` as the primary instance.
 
 ## See also
 
-- [`actions.md`](actions.md) — declaring actions, parameters,
+- [`actions.md`](actions.md): declaring actions, parameters,
   `sql`/`mcp`/`rest`/`grpc` executors, `affects`, and judged constraints
   (`guards`).
-- [`profiles.md`](profiles.md) — separating logical models from `spanner`,
+- [`profiles.md`](profiles.md): separating logical models from `spanner`,
   `alloydb`, and `bigquery` binding profiles.
-- [`reference.md`](reference.md) — full YAML schema reference for semantic
+- [`reference.md`](reference.md): full YAML schema reference for semantic
   models.
-- [`demo/semantic-model/skill/`](../../demo/semantic-model/skill/README.md) —
+- [`demo/semantic-model/skill/`](../../demo/semantic-model/skill/README.md):
   end-to-end walkthrough of `commerce` (`IssueCredit`) under Spanner and AlloyDB
   profiles.

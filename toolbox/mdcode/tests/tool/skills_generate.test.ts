@@ -17,7 +17,7 @@ import * as path from 'node:path';
 import {AlloyDbClient} from '../../src/libts/gcp/alloydb';
 import {ApiContext} from '../../src/libts/gcp/context';
 import {loadSemanticModels} from '../../src/libts/semantic/loader';
-import {applyProfileFile} from '../../src/libts/semantic/resolve_profiles';
+import {applyProfileFile, loadProfileFile, validateProfileCompleteness} from '../../src/libts/semantic/resolve_profiles';
 import {readableEntities} from '../../src/libts/semantic/runtime/agent_tools';
 import {dialectFor} from '../../src/libts/semantic/runtime/dialect';
 import {createSemanticRuntimes} from '../../src/libts/semantic/runtime/runtime';
@@ -25,7 +25,7 @@ import {storeLine} from '../../src/libts/semantic/runtime/store';
 import {validatePushRequirements} from '../../src/libts/semantic/validate';
 import {profiles, skillsGenerate} from '../../src/tool/commands';
 import {passGraphChecks, passSourceCheck} from '../libts/mocks';
-import {pinOssie03, withOssie03} from '../libts/ossie03';
+import {pinOssie03} from '../libts/ossie03';
 
 pinOssie03('1');
 
@@ -670,11 +670,9 @@ describe('demo/semantic-model/skill/', () => {
   const entryGroupDir =
       path.join(demoDir, 'catalog', 'EntryGroups', 'commerce_demo');
 
-  // demo/semantic-model/skill stays on 0.2.0.dev0/google until b/595483211
-  // updates the demo files.
   test(
       'loads, validates, and runs skills-generate and profiles --print-store',
-      () => withOssie03('0', async () => {
+      async () => {
         passGraphChecks();
         passSourceCheck();
         spyOn(AlloyDbClient.prototype, 'listInstances').mockResolvedValue({
@@ -708,6 +706,9 @@ describe('demo/semantic-model/skill/', () => {
           const profileText = fs.readFileSync(
               path.join(entryGroupDir, `commerce.profile.${profileName}.yaml`),
               'utf8');
+          const profileSpec = loadProfileFile(profileText, profileName);
+          expect(validateProfileCompleteness(baseModel, profileSpec))
+              .toEqual([]);
           const applied = applyProfileFile(baseModel, profileText, profileName);
           expect('error' in applied).toBe(false);
           if ('error' in applied) return;
@@ -738,7 +739,7 @@ describe('demo/semantic-model/skill/', () => {
         expect(await profiles({profile: 'spanner', printStore: true})).toBe(0);
         expect(logs.join('\n'))
             .toContain('my-project/my-instance/semantic_skill_demo');
-      }));
+      });
 });
 
 describe('entities_exclude in createSemanticRuntimes and skills-generate', () => {

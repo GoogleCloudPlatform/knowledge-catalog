@@ -1,8 +1,8 @@
 # Modeling write operations
 
 Your semantic model already tells an agent what your data means and which
-questions it can ask. Ask that agent to *do* something — refund an order, move
-money between two accounts, close a dormant account — and the model has nothing
+questions it can ask. Ask that agent to *do* something (refund an order, move
+money between two accounts, close a dormant account), and the model has nothing
 to say. The write exists somewhere, as a service call or an endpoint or a few
 lines of DML, but it's visible only to whoever built the service around it. Your
 agent either can't reach it, or reaches it through a hand-written tool that your
@@ -15,7 +15,7 @@ the operation in the same place as the data it acts on, so an agent that
 discovers your model discovers what it can change there as well as what it can
 ask.
 
-One part of an action is physical — how the write actually happens. That part
+One part of an action is physical: how the write actually happens. That part
 lives in a field called the **executor**, which names an MCP tool, a REST
 endpoint, a gRPC method, or DML. Keeping it separate lets a binding profile
 supply it, so you write an action across two files. Your model names the
@@ -40,8 +40,8 @@ graph LR
 *Figure 1: your model and a binding profile combine into one bound model, which
 both reaches your store and supplies the tools an agent is handed.*
 
-The rest of this guide follows one action — moving money between two bank
-accounts — from a name in your model through to an agent that can call it. A
+The rest of this guide follows one action (moving money between two bank
+accounts) from a name in your model through to an agent that can call it. A
 second example, a customer-service credit, comes in once the rules get harder to
 write.
 
@@ -54,7 +54,7 @@ one a service would embed.
 
 Declare an action when the write already exists. Somewhere in your organization
 there's a service call, an endpoint, or some DML that moves this money or issues
-this credit. Declaring it as an action doesn't reimplement any of that — it
+this credit. Declaring it as an action doesn't reimplement any of that; it
 tells everything that reads your model that the operation is there, what it
 takes, and where it lives.
 
@@ -64,71 +64,70 @@ If the call should hand back an answer instead of changing something, you want a
 ## 1. Declare the action
 
 Start with the name and the parameters. They're the contract every later step
-builds on, and they live in your model and nowhere else — no profile can change
-them.
+builds on, and they live in your model and nowhere else, because no profile can
+change them.
 
 Actions sit at model level, beside your metrics. Each one carries a name, its
 parameters, and an executor. Treat that executor as a default, because it's the
 one part a binding profile can replace:
 
 ```yaml
-version: "0.2.0.dev0/google"    # `actions` is a kcmd extension key
-semantic_model:
-  - name: payments
-    entities:
-      - name: Account
-        description: A customer's money at this bank.
-        primary_key: [account_id]
-        source: bigquery.googleapis.com/projects/my-project/datasets/bank/tables/account
-        fields:
-          - { name: accountId,      datatype: Integer, expression: account_id }
-          - { name: name,           datatype: String,  expression: name }
-          - { name: balance,        datatype: Float,   expression: balance }
-          - { name: minimumBalance, datatype: Float,   expression: minimum_balance }
-          - { name: status,         datatype: String,  expression: status, description: "open, frozen or closed." }
-      - name: Transfer
-        description: One movement of money between two accounts.
-        primary_key: [transfer_id]
-        source: bigquery.googleapis.com/projects/my-project/datasets/bank/tables/transfer
-        fields:
-          - { name: transferId, datatype: String,  expression: transfer_id }
-          - { name: amount,     datatype: Float,   expression: amount }
-          - { name: debitedId,  datatype: Integer, expression: debited_account_id }
-    relationships:
-      - name: TransferDebits
-        from: Transfer
-        to: Account
-        from_columns: [debited_account_id]
-        to_columns: [account_id]
-    actions:
-      - name: TransferFunds
-        description: Move money from one account to another.
-        executor:                             # one kind only: mcp / rest / grpc / sql
-          mcp:
-            server: //agentregistry.googleapis.com/projects/acme-ops/locations/us-central1/mcpServers/payments
-            tool: transfer_funds
-        parameters:
-          - name: source
-            field: Account.accountId          # takes Account.accountId's type
-            description: The account the money leaves.
-          - name: target
-            concept: Account                  # the same projection, written in two keys
-            field: accountId
-            description: The account the money goes to.
-          - name: amount
-            type: Float                       # no field carries this one
-            description: How much money to move.
-        ai_context:
-          instructions: >-
-            Resolve both accounts before calling.
-    ai_context:                             # model level: true of every caller
+version: "0.3.0.dev0/google"    # `actions` is a kcmd extension key
+name: payments
+entities:
+  - name: Account
+    description: A customer's money at this bank.
+    primary_key: [accountId]
+    source: bigquery.googleapis.com/projects/my-project/datasets/bank/tables/account
+    fields:
+      - { name: accountId,      datatype: Integer, expression: { nonportable_dialects: [{ dialect: ANSI_SQL, expression: account_id }] } }
+      - { name: name,           datatype: String,  expression: { nonportable_dialects: [{ dialect: ANSI_SQL, expression: name }] } }
+      - { name: balance,        datatype: Float,   expression: { nonportable_dialects: [{ dialect: ANSI_SQL, expression: balance }] } }
+      - { name: minimumBalance, datatype: Float,   expression: { nonportable_dialects: [{ dialect: ANSI_SQL, expression: minimum_balance }] } }
+      - { name: status,         datatype: String,  expression: { nonportable_dialects: [{ dialect: ANSI_SQL, expression: status }] }, description: "open, frozen or closed." }
+  - name: Transfer
+    description: One movement of money between two accounts.
+    primary_key: [transferId]
+    source: bigquery.googleapis.com/projects/my-project/datasets/bank/tables/transfer
+    fields:
+      - { name: transferId, datatype: String,  expression: { nonportable_dialects: [{ dialect: ANSI_SQL, expression: transfer_id }] } }
+      - { name: amount,     datatype: Float,   expression: { nonportable_dialects: [{ dialect: ANSI_SQL, expression: amount }] } }
+      - { name: debitedId,  datatype: Integer, expression: { nonportable_dialects: [{ dialect: ANSI_SQL, expression: debited_account_id }] } }
+relationships:
+  - name: TransferDebits
+    from: Transfer
+    to: Account
+    from_columns: [debitedId]
+    to_columns: [accountId]
+actions:
+  - name: TransferFunds
+    description: Move money from one account to another.
+    executor:                             # one kind only: mcp / rest / grpc / sql
+      mcp:
+        server: //agentregistry.googleapis.com/projects/acme-ops/locations/us-central1/mcpServers/payments
+        tool: transfer_funds
+    parameters:
+      - name: source
+        field: Account.accountId          # takes Account.accountId's type
+        description: The account the money leaves.
+      - name: target
+        concept: Account                  # the same projection, written in two keys
+        field: accountId
+        description: The account the money goes to.
+      - name: amount
+        type: Float                       # no field carries this one
+        description: How much money to move.
+    ai_context:
       instructions: >-
-        Never move money between two accounts held by the same customer
-        without saying so in your answer.
+        Resolve both accounts before calling.
+ai_context:                             # model level: true of every caller
+  instructions: >-
+    Never move money between two accounts held by the same customer
+    without saying so in your answer.
 ```
 
-You author the rest of the model — the deployment target, the entity bindings,
-the relationships — the way you would for any model. See
+You author the rest of the model (the deployment target, the entity bindings,
+the relationships) the way you would for any model. See
 [Deploying a semantic model](README.md).
 
 Both `description` and `ai_context.instructions` travel through to the catalog,
@@ -139,7 +138,7 @@ the example does.
 
 ### Projecting a parameter from a field
 
-Every parameter carries one scalar value — the same kind of value a column
+Every parameter carries one scalar value, the same kind of value a column
 holds. What differs is where its definition comes from, and there are two ways
 to give it one: **project** it from a field of your ontology, or **declare** it
 on the spot.
@@ -166,7 +165,7 @@ The one-key form spells the projection the way a metric expression or a
 constraint judgment already spells a field, and is there for the same reason.
 A `field` that carries a dot is read as `Concept.field`, so a `field` with more
 than two parts is refused at load rather than read as half a reference, and so
-is a dotted `field` beside a `concept`, which would name the concept twice —
+is a dotted `field` beside a `concept`, which would name the concept twice;
 that one is refused with both of the forms above spelled out for you.
 
 Most projected parameters need no name of their own. Leave `name` out and the
@@ -181,8 +180,8 @@ Name it yourself when one action takes the same field twice, the way
 
 This shape holds however an entity is keyed. An `Account` identified by three
 columns takes three projected parameters, one per key field, each typed from
-the field it names — the same declaration a single-column key writes, three
-times.
+the field it names (the same declaration a single-column key writes, three
+times).
 
 #### A declared parameter carries its own type
 
@@ -190,7 +189,7 @@ times.
 free-text memo, a reason code your store never keeps. Give it a `type` and a
 description of your own. `type` takes a scalar datatype only, and naming an
 entity there is an error telling you to project the field you meant. `datatype`
-is accepted as a spelling of the same key — the one `fields:` already uses —
+is accepted as a spelling of the same key (the one `fields:` already uses),
 and stating both at once is refused rather than guessed at.
 
 A projected parameter can't restate its field's `type`. If the type is wrong,
@@ -202,19 +201,19 @@ metadata.
 
 Each parameter may also carry:
 
-- **`description`** — what the parameter means for this call. A projected
+- **`description`**: what the parameter means for this call. A projected
   parameter inherits the field's, and overriding it is how `source` and
   `target` above say different things while projecting one field. Required when
   two parameters on the same action project the same field or share a declared
-  type, because neither can tell an agent which argument is which on its own —
-  and the inherited wording does not count, since two parameters carrying one
+  type, because neither can tell an agent which argument is which on its own.
+  The inherited wording does not count, since two parameters carrying one
   field's description verbatim are as indistinguishable as two carrying none.
-- **`label`** and **`ai_context`** — inherited the same way, overridden the
+- **`label`** and **`ai_context`**: inherited the same way, overridden the
   same way.
-- **`default`** — a fallback value substituted when the caller omits the
+- **`default`**: a fallback value substituted when the caller omits the
   argument. Giving a parameter a default makes it optional; setting
   `required: true` alongside `default` is rejected.
-- **`required: false`** — marks a parameter optional with no fallback; an
+- **`required: false`**: marks a parameter optional with no fallback; an
   omitted call binds `NULL` in SQL.
 
 `default` and `required` are always yours to set, projected or not. A field
@@ -227,12 +226,12 @@ ways to make one optional.
 The executor tells a consumer where the operation lives. Pick one of these four
 kinds, and give any one executor a single kind only:
 
-- **`mcp`** — `{server, tool}`. A tool you've already registered in Agent
+- **`mcp`**: `{server, tool}`. A tool you've already registered in Agent
   Registry, named by the server's resource name and the tool's name within it.
-- **`rest`** — `{endpoint, method}`. An HTTP endpoint and the verb to call it
+- **`rest`**: `{endpoint, method}`. An HTTP endpoint and the verb to call it
   with.
-- **`grpc`** — `{service, method}`. A service and the method on it.
-- **`sql`** — `{statements}`. The write itself, carried in your model instead
+- **`grpc`**: `{service, method}`. A service and the method on it.
+- **`sql`**: `{statements}`. The write itself, carried in your model instead
   of named as a pointer to whoever performs it, and the only kind that needs a
   store to run against at all.
   See [carrying the write as DML](#carrying-the-write-as-dml).
@@ -241,7 +240,7 @@ Everything else your action declares is logical: what it takes, what gates it,
 what it changes. None of that changes when you deploy the same model somewhere
 else. The executor does, which is why it sits on the physical side with an
 entity's `source`, and why a [binding profile](profiles.md) can supply one or
-replace the one your model declares — for any of the four kinds. An action a
+replace the one your model declares for any of the four kinds. An action a
 profile says nothing about keeps the executor the model gave it.
 
 It changes for two different reasons. An `mcp`, `rest` or `grpc` executor is an
@@ -253,7 +252,7 @@ to write down. Only that last case turns on where the data lives.
 
 ### Actions declared but not performable
 
-An action with no executor anywhere — none in the model, none in any profile —
+An action with no executor anywhere (none in the model, none in any profile)
 is **declared but not performable**. It still says what it does, what it takes,
 what gates it and what it changes; the only thing missing is who carries the
 write out. Write one when nobody has wired the write up yet, or when another
@@ -262,8 +261,8 @@ team owns it and your model needs only to record that it exists.
 Nothing declares this state: it follows from the executor being absent, so the
 same action is performable under a profile that supplies one and not
 performable under a profile that supplies none or withdraws the model's with
-`executor: null`. A catalog-only push — `--no-deployment`,
-or a model with no deployments — publishes it like any other action, and
+`executor: null`. A catalog-only push (`--no-deployment`,
+or a model with no deployments) publishes it like any other action, and
 `kcmd profiles` lists it under `cannot run:` for each binding that supplies no
 executor for it.
 
@@ -272,30 +271,27 @@ executor for it.
 The first three kinds name a system that performs the write, which leaves the
 write itself opaque to your model: an `mcp` tool name says where the operation
 lives and nothing about what it touches. A `sql` executor carries the write
-instead, so what your action does becomes readable — and checkable — from the
+instead, so what your action does becomes readable and checkable from the
 bound model, and an agent or tool framework can
 [run it directly against your store](#7-hand-it-to-an-agent-kcmd-skills-generate)
 rather than handing the write to another system to perform.
 
 Statements are written in one database's own table and column names, in its own
 dialect, so a `sql` executor goes in that database's [binding
-profile](profiles.md) — beside the bindings for those same tables and columns —
+profile](profiles.md) (beside the bindings for those same tables and columns)
 rather than in the model it binds. Here it replaces the `mcp` executor the model
 declared for `TransferFunds`:
 
 ```yaml
-# payments.profile.operational.yaml — this store owns the rows, so it writes them
+# payments.profile.operational.yaml: this store owns the rows, so it writes them
 name: operational
 entities:
   - name: Account
     source: spanner.googleapis.com/projects/my-project/instances/my-instance/databases/bank/tables/account
-    primary_key: [account_id]
     fields:
-      - { name: accountId, expression: account_id }
-      - { name: balance,   expression: balance }
+      - { name: accountId, expression: { nonportable_dialects: [{ dialect: SPANNER, expression: account_id }] } }
+      - { name: balance,   expression: { nonportable_dialects: [{ dialect: SPANNER, expression: balance }] } }
       # ... and the model's remaining entities and fields, bound the same way
-relationships:
-  - { name: TransferDebits, from_columns: [debited_account_id], to_columns: [account_id] }
 actions:
   - name: TransferFunds
     executor:
@@ -310,12 +306,11 @@ Your model file then names the profile in a deployment:
 
 ```yaml
 # payments.yaml, beside the profile file
-semantic_model:
-  - name: payments
-    deployments:
-      - name: operational
-        profile: operational
-        target: spanner.googleapis.com/projects/my-project/instances/my-instance/databases/bank/graphs/payments
+name: payments
+deployments:
+  - name: operational
+    profile: operational
+    target: spanner.googleapis.com/projects/my-project/instances/my-instance/databases/bank/graphs/payments
 ```
 
 A profile restates each field whose model file expression reads a column, or
@@ -356,7 +351,7 @@ time rather than anything in your database.
 
 Push checks those names for you, against the store itself. Before anything is
 published, every statement in a `sql` executor is sent to the database the
-profile binds — Spanner plans it, BigQuery dry-runs it — which parses it,
+profile binds (Spanner plans it, BigQuery dry-runs it), which parses it,
 resolves every table and column, and type-checks every parameter without
 executing a row of it. A statement that says `accountId` where the column is
 `account_id` fails the push:
@@ -372,7 +367,7 @@ as written, so every table and column has to be the name the database uses.
 Everything between the store's name and the closing sentence is the store's own
 answer, which is why it can point at column 54. It also explains the suggestion:
 Spanner offers `account`, the table, because that is the nearest name in scope
-where the statement went wrong — BigQuery, dry-running the same mistake, answers
+where the statement went wrong; BigQuery, dry-running the same mistake, answers
 *Did you mean `account_id`?* instead. Take the diagnosis from the store you
 actually deploy to. That's also why the check is
 worth more than comparing your statements against the profile's bindings would
@@ -454,22 +449,22 @@ by a language model reading the attempted call.
 ### Naming a constraint as a guard
 
 An action's `guards` list is what puts a constraint to work. Declare the rule,
-then name it on the action — one line on the `TransferFunds` from section 1:
+then name it on the action (one line on the `TransferFunds` from section 1):
 
 ```yaml
-    constraints:
-      - name: TransferWithinAvailableBalance
-        judgment: >-
-          The amount argument of this call must not exceed Account.balance on
-          the source account. That balance is on record rather than stated in
-          the arguments, and nothing puts it in front of you.
-        on_violation: reject
-        description: >-
-          A transfer cannot move more than the source account holds. Lower the
-          amount, or choose another account.
-    actions:
-      - name: TransferFunds
-        guards: [TransferWithinAvailableBalance]
+constraints:
+  - name: TransferWithinAvailableBalance
+    judgment: >-
+      The amount argument of this call must not exceed Account.balance on
+      the source account. That balance is on record rather than stated in
+      the arguments, and nothing puts it in front of you.
+    on_violation: reject
+    description: >-
+      A transfer cannot move more than the source account holds. Lower the
+      amount, or choose another account.
+actions:
+  - name: TransferFunds
+    guards: [TransferWithinAvailableBalance]
 ```
 
 `guards` holds the names of constraints your model declares, and listing one
@@ -479,7 +474,7 @@ and leave `CloseAccount` alone.
 
 That rule is the honest shape of a balance check and it is also one nothing here
 enforces: the balance is a row, a judge is shown the arguments and no more, and
-a rule it cannot settle it reports as not holding — which under `reject` refuses
+a rule it cannot settle it reports as not holding, which under `reject` refuses
 every call. Declared this way it is a policy on record and a schema constraint
 waiting to be written, not a control. Keep reading with that in mind; [what a
 guard can see](#what-a-guard-can-see) explains why.
@@ -516,17 +511,17 @@ A judgment is a whole constraint body. Here is one, with the two fields that
 say what a breach does and how grave it is:
 
 ```yaml
-    constraints:
-      - name: CreditMemoNamesAServiceFailure
-        judgment: >-
-          LineItem.memo must name a specific, verifiable service failure on the
-          order: a late delivery, a damaged item, a shipping charge applied in
-          error. A memo that states only that the customer requested a credit
-          does not satisfy this rule.
-        description: >-
-          Say what went wrong with the order in the credit memo.
-        on_violation: warn
-        severity: low
+constraints:
+  - name: CreditMemoNamesAServiceFailure
+    judgment: >-
+      LineItem.memo must name a specific, verifiable service failure on the
+      order: a late delivery, a damaged item, a shipping charge applied in
+      error. A memo that states only that the customer requested a credit
+      does not satisfy this rule.
+    description: >-
+      Say what went wrong with the order in the credit memo.
+    on_violation: warn
+    severity: low
 ```
 
 Settling that rule is a model call, and one goes out for every guard on every
@@ -538,13 +533,13 @@ So write a judgment for a rule that has to weigh what a caller wrote, where
 nothing shorter would settle it. Two cases are worth keeping out. A threshold
 over the call's own arguments is the first: `amount <= 25` needs no reading at
 all, and a sentence buys you a model call and a verdict that can move.
-Leave it in whatever dispatches the call — the model has no home for it today,
+Leave it in whatever dispatches the call; the model has no home for it today,
 which is in [what is not modeled yet](#what-is-not-modeled-yet).
 
 A rule that turns on a stored value is the second. Nothing fetches that value
 for the judge, so the sentence gets settled against a figure the model supplied
 itself or refused for want of one. Write the rule down anyway if the model is
-where your policy lives, and enforce it in your schema — see
+where your policy lives, and enforce it in your schema; see
 [what a guard can see](#what-a-guard-can-see).
 
 Every constraint must state `on_violation`, and any of the three words will do.
@@ -555,16 +550,16 @@ that's too strong a consequence to inherit by silence.
 
 A guard is checked before the call, with the arguments bound and before any
 transaction opens. It sees one thing: the arguments it was handed. A rule about
-the arguments — whether the memo the caller wrote names a real service failure,
-say — is settled completely, because the arguments are the whole of what it
-reads.
+the arguments (for example, whether the memo the caller wrote names a real
+service failure) is settled completely, because the arguments are the whole of
+what it reads.
 
 Nothing settles a rule about a stored value the call doesn't carry. A judge is
 given the rule, the action and the arguments, and goes nowhere for anything
 else, so *the credit must not exceed the total of the order* has no total to
 compare against. The judge is instructed to treat a rule it cannot settle from
 the arguments as one that does not hold and to say in its reason what was
-missing — a safe failure, not a working check. Put that rule in your schema,
+missing (a safe failure, not a working check). Put that rule in your schema,
 where the store enforces it inside the transaction.
 
 Nothing settles a rule about the state a write *leaves behind*, either. "An
@@ -582,9 +577,9 @@ A language model reads your sentence at review time with the proposed write in
 front of it. That reader is the judge. Five habits make that reading
 consistent:
 
-1. **State what must be true of the data.** Write the condition — *the memo
-   must name a specific service failure*, and not the procedure, *check whether
-   the memo is specific*. Your sentence describes a clean write, and everything
+1. **State what must be true of the data.** Write the condition (*the memo
+   must name a specific service failure*), and not the procedure (*check whether
+   the memo is specific*). Your sentence describes a clean write, and everything
    about handling a breach lives elsewhere.
 2. **Name fields model-qualified.** Write `LineItem.memo` rather than "the
    memo". A push resolves every `Entity.field` token in the text against your
@@ -643,57 +638,57 @@ amount and the memo. Each rule becomes one constraint, and each states its own
 outcome in `on_violation`:
 
 ```yaml
-    constraints:
-      - name: CreditWithinOrderTotal              # rule 1
-        judgment: >-
-          The amount argument of this call must not exceed the total of the
-          Order it is applied to. That total is on record rather than stated in
-          the arguments, and nothing puts it in front of you. Read both as
-          dollars.
-        description: >-
-          A credit cannot exceed the total of the order it credits. Lower the
-          amount, or split it across the orders it actually covers.
-        on_violation: escalate
-        severity: high
+constraints:
+  - name: CreditWithinOrderTotal              # rule 1
+    judgment: >-
+      The amount argument of this call must not exceed the total of the
+      Order it is applied to. That total is on record rather than stated in
+      the arguments, and nothing puts it in front of you. Read both as
+      dollars.
+    description: >-
+      A credit cannot exceed the total of the order it credits. Lower the
+      amount, or split it across the orders it actually covers.
+    on_violation: escalate
+    severity: high
 
-      - name: CreditMemoNamesAServiceFailure      # rule 3
-        judgment: >-
-          LineItem.memo must name a specific, verifiable service failure on the
-          order: a late delivery, a damaged item, a shipping charge applied in
-          error. A memo that states only that the customer requested a credit
-          does not satisfy this rule.
-        description: >-
-          Say what went wrong with the order in the credit memo.
-        on_violation: warn
-        severity: low
+  - name: CreditMemoNamesAServiceFailure      # rule 3
+    judgment: >-
+      LineItem.memo must name a specific, verifiable service failure on the
+      order: a late delivery, a damaged item, a shipping charge applied in
+      error. A memo that states only that the customer requested a credit
+      does not satisfy this rule.
+    description: >-
+      Say what went wrong with the order in the credit memo.
+    on_violation: warn
+    severity: low
 
-      - name: CreditIsNotSplitToAvoidReview       # rule 4
-        judgment: >-
-          A credit must not appear to be one larger credit divided into parts
-          that each stay under the 25-dollar self-service limit. Read the
-          proposed amount together with the other credits already on the same
-          Order: several near-limit credits raised close together for related
-          reasons are one credit, whatever each memo says on its own.
-        description: >-
-          Raise this as a single credit for the full amount and send it for
-          supervisor review.
-        on_violation: reject
-        severity: critical
+  - name: CreditIsNotSplitToAvoidReview       # rule 4
+    judgment: >-
+      A credit must not appear to be one larger credit divided into parts
+      that each stay under the 25-dollar self-service limit. Read the
+      proposed amount together with the other credits already on the same
+      Order: several near-limit credits raised close together for related
+      reasons are one credit, whatever each memo says on its own.
+    description: >-
+      Raise this as a single credit for the full amount and send it for
+      supervisor review.
+    on_violation: reject
+    severity: critical
 
-    actions:
-      - name: IssueCredit
-        executor:
-          mcp:
-            server: //agentregistry.googleapis.com/projects/acme-ops/locations/us-central1/mcpServers/commerce
-            tool: issue_credit
-        parameters:
-          - { name: order,  concept: Order, field: orderId }
-          - { name: amount, type: Decimal }
-          - { name: memo,   type: String }
-        guards:
-          - CreditWithinOrderTotal
-          - CreditMemoNamesAServiceFailure
-          - CreditIsNotSplitToAvoidReview
+actions:
+  - name: IssueCredit
+    executor:
+      mcp:
+        server: //agentregistry.googleapis.com/projects/acme-ops/locations/us-central1/mcpServers/commerce
+        tool: issue_credit
+    parameters:
+      - { name: order,  concept: Order, field: orderId }
+      - { name: amount, type: Decimal }
+      - { name: memo,   type: String }
+    guards:
+      - CreditWithinOrderTotal
+      - CreditMemoNamesAServiceFailure
+      - CreditIsNotSplitToAvoidReview
 ```
 
 Each `on_violation` key carries one branch of what your policy describes in
@@ -706,8 +701,7 @@ else to put them but a policy document nothing links to.
 **Rule 1 is arithmetic against a row, and nothing here settles it.** It compares
 the amount argument against a number that lives in the database, and a judge
 sees the arguments only, so the rule is recorded in the model and enforced in
-your schema — see
-[what a guard can see](#what-a-guard-can-see). Rule 2 is the
+your schema; see [what a guard can see](#what-a-guard-can-see). Rule 2 is the
 same comparison against a literal rather than a row, and that difference is the
 whole reason it stays out of the model. Rule 4 reads on the credits already
 sitting on the order, so it is the same case as rule 1.
@@ -748,7 +742,7 @@ per-call gate lets it through, because each 9-dollar credit sits under the
 order's total on its own, and under the desk's 25-dollar ceiling too, and only
 reading the three together as one 27-dollar credit puts them over it.
 
-The bottom row of table 2 applies the strictest-outcome rule from section 2 —
+The bottom row of table 2 applies the strictest-outcome rule from section 2:
 an `escalate` with nothing stricter beside it holds the first call, and rule 4's
 `reject` decides the second.
 
@@ -809,7 +803,7 @@ do.
 ### What an entry may say
 
 `concept` takes an entity or a relationship, written the same way for either
-kind — your model already records which one it is. `TransferDebits` above is
+kind, because your model already records which one it is. `TransferDebits` above is
 the edge from the example model, and it sits in the list beside the two
 entities. Either way the name has to be one the same model declares.
 
@@ -835,11 +829,11 @@ bare form.
 **Status: nothing compares `affects` to what your executor does.** kcmd parses
 it, checks the concepts against your ontology, publishes it and reads it back,
 and no component reconciles the declaration with the statements or the tool
-call. Two things beyond those checks read it. Resolving your model through a
-binding profile drops any action affecting a concept the profile can't bind, so
-that action never reaches the catalog. Publishing an action whose affected
-concept has no entry in the same push warns you that the catalog now records a
-blast radius naming something it can't resolve.
+call. Beyond those checks, publishing an action whose affected concept has no
+entry in the same push warns you that the catalog now records a blast radius
+naming something it cannot resolve. Under a binding profile, pruning removes
+entities listed in `entities_exclude`, relationships touching them, and unbound
+or excluded fields, while dropping an action only when it has no `executor`.
 
 ## 4. Check it before pushing
 
@@ -860,8 +854,8 @@ kcmd push --validate-only
 Once your document parses, five checks run over every action, and a failure in
 any of them stops the push:
 
-- **Every parameter has a type the model can settle** — projected from a field,
-  or a scalar datatype you named. A `concept` the model doesn't declare, a
+- **Every parameter has a type the model can settle** (projected from a field,
+  or a scalar datatype you named). A `concept` the model doesn't declare, a
   `field` that concept doesn't have, a `type` sitting on a projected parameter,
   and a `type` naming an entity are four different mistakes and report as four
   different errors.
@@ -874,7 +868,7 @@ any of them stops the push:
   at least one statement for `sql`. Leave one blank and whatever picks the
   action up has nothing to call.
 - **Every name in `guards` is a constraint the model declares.** This is the
-  one that costs you silently — a guard naming a constraint that doesn't exist
+  one that costs you silently: a guard naming a constraint that doesn't exist
   gates nothing, so you believe the write is checked while nothing checks it.
 - **Every `affects` concept is an entity or relationship the model declares.**
   The list exists to answer *which actions change `Account`*. A typo is
@@ -905,21 +899,19 @@ which is neither an entity nor a relationship this model declares.
 
 `TransferWithinAvailableBalence` there misspells the
 `TransferWithinAvailableBalance` the model declares, and `Acount` misspells
-`Account` — the two typos a reader of the document would skim straight past.
+`Account`, the two typos a reader of the document would skim straight past.
 
 kcmd checks the rest of an `affects` entry just as strictly. Fields beside a
 `delete` are a hard error, and so is a field the concept doesn't declare. An
-operation outside `create` / `modify` / `delete` never gets this far — the
+operation outside `create` / `modify` / `delete` never gets this far; the
 vocabulary is closed, so your document doesn't parse at all.
 
-The two checks that read your ontology stand down when a binding profile
-resolves your model. Resolving drops entities and relationships the profile
-can't bind, so holding `affects` to the ontology there would fail your deploy
-over a concept the profile removed rather than one you mistyped. An undeclared
-concept and an undeclared field fall back to the warning the loader already
-gave. A catalog-only push reads the author's model whole, so it treats the same
-two as hard errors. Fields beside a `delete` read only the entry, so that one
-fails everywhere.
+Both checks that read your ontology run as hard errors on the unpruned model
+during every push. On the pruned profile pass, those ontology lookups stand
+down because pruning removes excluded entities, relationships touching them, and
+unbound or excluded fields (pruning drops an action only when it has no
+`executor`). Fields beside a `delete` read only the entry, so that check fails
+everywhere.
 
 ### What push holds a statement to
 
@@ -941,7 +933,7 @@ carries the write rather than a pointer to whoever performs it:
   BigQuery, GoogleSQL Spanner or MySQL, on the same line. It looks for these
   anywhere, inside a string too, and counts a `/*` even when `*/` closes it.
 - **Every `@name` a statement binds has to resolve** to a parameter your
-  action declares. Anything you write another way is left alone — a literal
+  action declares. Anything you write another way is left alone: a literal
   passes, and so does a SQL function. Nothing is interpolated into the
   statement text, so an argument can't become SQL.
 - **You choose where a new row's key comes from.** Write `GENERATE_UUID()`
@@ -1027,7 +1019,7 @@ that declares actions, and it provisions the entry type and its aspect type in
 your own project.
 
 Publishing an action needs the permission to attach its aspect, on top of the
-permissions any push needs — see
+permissions any push needs; see
 [Reference → Permissions](reference.md#permissions).
 
 ## 6. Pull it back
@@ -1046,7 +1038,7 @@ model survive that trip and which don't.
 
 You don't hand-write prompts or tool wrappers for each agent framework. Run
 `kcmd skills-generate` against your model and binding profile, and `kcmd`
-writes an [Agent Skill](https://agentskills.io) — a folder of Markdown files
+writes an [Agent Skill](https://agentskills.io), a folder of Markdown files
 that Claude Code, Gemini CLI, Cursor, and other skill-compatible agents load
 directly:
 
@@ -1062,12 +1054,12 @@ Wrote skills/payments/references/transfer-funds.md
 The generated skill splits into two layers so an agent only loads the detail of
 the action it actually needs:
 
-1. **`SKILL.md` (the router)** — loaded when the skill triggers. It carries the
+1. **`SKILL.md` (the router)**: loaded when the skill triggers. It carries the
    model's description, a table of actions pointing to `references/*.md`, how
    the model wants to be used (`ai_context.instructions`), how to read keys
    from the bound store (`Finding a record`), and the deployment details for the
    selected profile (`Running an action`).
-2. **`references/<action>.md` (one reference page per action)** — loaded on
+2. **`references/<action>.md` (one reference page per action)**: loaded on
    demand when the agent picks an action. For `TransferFunds`,
    `references/transfer-funds.md` carries:
 
@@ -1147,12 +1139,12 @@ the generated Agent Skill.*
 
 Two sections in `SKILL.md` come from the generator itself:
 
-- **The tool-contract rules in `How this model wants to be used`** — appended
+- **The tool-contract rules in `How this model wants to be used`**: appended
   after your model's `ai_context.instructions` so every skill states the same
   rules once: never invent an identifier, ask the caller or read the store when
   given a name instead of a key, repeat refusal reasons plainly, and always
   report warnings alongside a successful write.
-- **`Not runnable under this profile` in `Running an action`** — when an action
+- **`Not runnable under this profile` in `Running an action`**: when an action
   cannot be run under the selected profile, its reference page is still
   generated in full, and `SKILL.md` lists the action with the reason why:
   1. The profile supplies no executor (none declared, or withdrawn with
@@ -1175,7 +1167,7 @@ This is a prototype. Four things you might reasonably expect are absent.
   it says nothing about where a statement puts it. Push narrows this to the
   same-type case: the parameter types your action declares are sent with the
   statement, so the store rejects `WHERE region = @source` when `region` is a
-  string and `source` projects an integer — see
+  string and `source` projects an integer; see
   [statements use your database names](#statements-use-your-database-names).
   On BigQuery that holds only for a statement that reads no `Opaque` parameter.
   What survives is a wrong column of the right type. `WHERE branch_id = @source`
@@ -1184,7 +1176,7 @@ This is a prototype. Four things you might reasonably expect are absent.
   still owns which column each argument lands in.
 - **A deterministic check over the call's own arguments has no home.** A
   constraint is settled by a model reading it, so `amount <= 25` written as a
-  guard costs a model call and can come back differently twice — see
+  guard costs a model call and can come back differently twice; see
   [what a judgment costs](#what-a-judgment-costs). The place for a check like
   that is likely the action itself; until there is one, keep it in whatever
   dispatches the call, and whoever wrote the statement owns the correctness of
