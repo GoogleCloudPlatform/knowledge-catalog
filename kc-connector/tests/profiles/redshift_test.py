@@ -22,23 +22,38 @@ secret redaction, and full-run conversion.
 """
 
 from collections.abc import Mapping, Sequence
+import copy
 import json
 import pathlib
 import tempfile
 from typing import Any
 import unittest
 
+import yaml
+
+import kc_connector
 from kc_connector import profiles
 from kc_connector.categories import database
 from kc_connector.core import convert
 from kc_connector.core import entities
 from kc_connector.core import errors
+from kc_connector.core import gcp
 from kc_connector.core import import_items
 from kc_connector.core import model
 from kc_connector.core import recipe as recipe_lib
 from kc_connector.core import redaction
+from kc_connector.core import run as run_lib
 from kc_connector.profiles import redshift
 from tests import testing_support
+
+_RECIPES = pathlib.Path(kc_connector.__file__).resolve().parent / "recipes"
+_REDSHIFT_OUTPUT = testing_support.TESTDATA / "redshift" / "datahub_output.json"
+_REDSHIFT_GOLDEN = (
+    testing_support.TESTDATA / "redshift" / "kc_import.golden.jsonl"
+)
+_REDSHIFT_ENTRY_GROUP = gcp.EntryGroup(
+    testing_support.PROJECT, "us-central1", "redshift-analytics-prod"
+)
 
 _PROFILE = redshift.RedshiftProfile()
 _PROFILES = profiles.by_source_type()
@@ -542,6 +557,277 @@ class RecipeAndRedactionTest(unittest.TestCase):
         recipe["source"]["config"][setting] = True
         with self.assertRaises(errors.RefusalError):
           recipe_lib.check(recipe, _PROFILES)
+
+
+_GOLDEN_RECIPE: Mapping[str, Any] = {
+    "source": {
+        "type": "redshift",
+        "config": {
+            "host_port": _SERVERLESS_HOST_PORT,
+            "database": "analytics",
+            "username": "kc_reader",
+            "password": "not-a-real-redshift-password",
+            "is_serverless": True,
+            "platform_instance": _KEY,
+            "env": "PROD",
+            "include_tables": True,
+            "include_views": True,
+            "match_fully_qualified_names": True,
+            "schema_pattern": {
+                "allow": [".*"],
+                "deny": [
+                    "^[^.]+\\.catalog_history$",
+                    "^[^.]+\\.information_schema$",
+                    "^[^.]+\\.pg_.*$",
+                ],
+            },
+            "table_pattern": {"allow": [".*"], "deny": []},
+            "view_pattern": {"allow": [".*"], "deny": []},
+            "patch_custom_properties": False,
+            "include_table_lineage": False,
+            "include_view_lineage": False,
+            "include_copy_lineage": False,
+            "include_unload_lineage": False,
+            "include_share_lineage": False,
+            "include_table_rename_lineage": False,
+            "lineage_generate_queries": False,
+            "include_usage_statistics": False,
+            "include_query_usage_statistics": False,
+            "extract_ownership": False,
+            "convert_urns_to_lowercase": False,
+            "profiling": {"enabled": False},
+            "classification": {"enabled": False},
+            "stateful_ingestion": {"enabled": False},
+        },
+    },
+    "pipeline_name": "kc-redshift-analytics-prod",
+}
+
+
+def _golden_recipe() -> dict[str, Any]:
+  return copy.deepcopy(dict(_GOLDEN_RECIPE))
+
+
+class GoldenTest(unittest.TestCase):
+  """Golden-file checks against the sanitized real Redshift recording."""
+
+  def setUp(self):
+    super().setUp()
+    folder = tempfile.TemporaryDirectory()
+    self.addCleanup(folder.cleanup)
+    self.output = pathlib.Path(folder.name) / "kc_import.jsonl"
+    self.lines: list[str] = []
+
+  def _run(self, records: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
+    run_lib.run(
+        run_lib.Options(
+            recipe=pathlib.Path("recipe.yaml"),
+            entry_group=_REDSHIFT_ENTRY_GROUP,
+            output=self.output,
+        ),
+        testing_support.environment(
+            _golden_recipe(),
+            testing_support.FakeDatahub(records),
+            testing_support.google_cloud(),
+            self.lines,
+        ),
+    )
+    return [
+        json.loads(line)
+        for line in self.output.read_text(encoding="utf-8").splitlines()
+    ]
+
+  def test_import_file_equals_the_golden_file(self):
+    self._run(testing_support.records_of(_REDSHIFT_OUTPUT))
+
+    golden = _REDSHIFT_GOLDEN.read_bytes()
+    self.assertEqual(self.output.read_bytes(), golden)
+    golden_text = golden.decode("utf-8")
+    self.assertNotIn("urn:li:", golden_text)
+    self.assertNotIn("datahub", golden_text.lower())
+    self.assertNotIn("AUTO REFRESH", golden_text)
+    self.assertIn(
+        "left out by a rule of the profile: 1 x system schema", self.lines
+    )
+    self.assertIn(
+        "left out by a rule of the profile: 2 x column dist/sort key tag"
+        " materialized by DataHub",
+        self.lines,
+    )
+
+  def test_entries_and_special_cases_of_recorded_server(self):
+    items = self._run(testing_support.records_of(_REDSHIFT_OUTPUT))
+    edge = "instance/analytics-prod/databases/analytics/schemas/edge"
+    sales = "instance/analytics-prod/databases/analytics/schemas/sales"
+
+    got = [
+        (
+            import_items.entry_id_from_name(item["entry"]["name"]),
+            item["entry"]["entryType"].rsplit("/", 1)[-1],
+        )
+        for item in items
+    ]
+    self.assertEqual(
+        got,
+        [
+            ("instance/analytics-prod", "database-instance"),
+            ("instance/analytics-prod/databases/analytics", "database-database"),
+            (edge, "database-schema"),
+            (sales, "database-schema"),
+            (f"{edge}/tables/caf~C3~A9_ventes", "database-table"),
+            (f"{edge}/tables/type_coverage", "database-table"),
+            (f"{sales}/tables/web_sales", "database-table"),
+            (f"{edge}/views/v_broken", "database-view"),
+            (f"{sales}/views/mv_web_sales_by_site", "database-view"),
+            (f"{sales}/views/v_web_sales_by_item", "database-view"),
+        ],
+    )
+
+    by_id = {
+        import_items.entry_id_from_name(item["entry"]["name"]): item["entry"]
+        for item in items
+    }
+    mv = by_id[f"{sales}/views/mv_web_sales_by_site"]
+    self.assertEqual(
+        mv["aspects"]["dataplex-connector-types.global.source-metadata"][
+            "data"
+        ]["nativeType"],
+        redshift.MATERIALIZED_VIEW,
+    )
+    tc = by_id[f"{edge}/tables/type_coverage"]
+    self.assertEqual(
+        tc["aspects"]["dataplex-connector-types.global.source-metadata"][
+            "data"
+        ]["properties"]["dist_style"],
+        "KEY",
+    )
+    tc_fields = {
+        f["name"]: f
+        for f in tc["aspects"]["dataplex-types.global.schema"]["data"]["fields"]
+    }
+    self.assertEqual(
+        tc_fields["c_integer"]["annotations"],
+        {"dist_key": "true", "sort_key": "true"},
+    )
+    self.assertEqual(tc_fields["c_timestamptz"]["metadataType"], "DATETIME")
+    self.assertEqual(tc_fields["c_varbyte"]["metadataType"], "STRING")
+    self.assertEqual(tc_fields["c_geometry"]["metadataType"], "GEOSPATIAL")
+    self.assertEqual(tc_fields["c_super"]["metadataType"], "OTHER")
+    v_broken = by_id[f"{edge}/views/v_broken"]
+    self.assertEqual(
+        v_broken["aspects"]["dataplex-types.global.schema"]["data"]["fields"],
+        [],
+    )
+
+
+class RedshiftRecipeTemplateTest(unittest.TestCase):
+
+  def setUp(self):
+    super().setUp()
+    self.text = (_RECIPES / "redshift.yaml").read_text(encoding="utf-8")
+    self.recipe = yaml.safe_load(self.text)
+    self.config = self.recipe["source"]["config"]
+
+  def test_template_passes_the_recipe_check(self):
+    checked = recipe_lib.check(self.recipe, profiles.by_source_type())
+
+    self.assertEqual(checked.key, "analytics-prod")
+
+  def test_template_sets_every_setting_the_profile_reads(self):
+    checked = recipe_lib.check(self.recipe, profiles.by_source_type())
+
+    self.assertCountEqual(checked.settings, checked.profile.recipe_settings)
+
+  def test_template_sets_every_setting_that_a_rule_requires(self):
+    rules = profiles.by_source_type()["redshift"].recipe_rules
+    required = [rule.setting for rule in rules if rule.required]
+
+    for setting in required:
+      with self.subTest(setting=setting):
+        self.assertIs(self.config[setting], False)
+
+  def test_template_sets_every_setting_that_a_rule_checks(self):
+    for setting in (
+        "patch_custom_properties",
+        "include_table_lineage",
+        "include_view_lineage",
+        "include_copy_lineage",
+        "include_unload_lineage",
+        "include_share_lineage",
+        "include_table_rename_lineage",
+        "lineage_generate_queries",
+        "include_usage_statistics",
+        "include_query_usage_statistics",
+        "extract_ownership",
+        "convert_urns_to_lowercase",
+    ):
+      with self.subTest(setting=setting):
+        self.assertIs(self.config[setting], False)
+    self.assertIs(self.config["include_tables"], True)
+    self.assertIs(self.config["include_views"], True)
+    self.assertIs(self.config["is_serverless"], False)
+    self.assertIs(self.config["profiling"]["enabled"], False)
+    self.assertIs(self.config["classification"]["enabled"], False)
+    self.assertIs(self.config["stateful_ingestion"]["enabled"], False)
+    self.assertNotIn("domain", self.config)
+
+  def test_template_has_no_sink_no_transformers_and_no_credential(self):
+    self.assertNotIn("sink", self.recipe)
+    self.assertNotIn("transformers", self.recipe)
+    self.assertEqual(self.config["host_port"], "${REDSHIFT_HOST_PORT}")
+    self.assertEqual(self.config["username"], "${REDSHIFT_USER}")
+    self.assertEqual(self.config["password"], "${REDSHIFT_PASSWORD}")
+    self.assertIs(self.config["match_fully_qualified_names"], True)
+    self.assertEqual(
+        self.config["schema_pattern"]["deny"],
+        [
+            "^[^.]+\\.catalog_history$",
+            "^[^.]+\\.information_schema$",
+            "^[^.]+\\.pg_.*$",
+        ],
+    )
+    self.assertEqual(
+        self.config["table_pattern"], {"allow": [".*"], "deny": []}
+    )
+    self.assertEqual(self.config["view_pattern"], {"allow": [".*"], "deny": []})
+
+  def test_template_calls_the_extraction_library_the_extractor(self):
+    self.assertNotIn("datahub", self.text.lower())
+    self.assertIn(
+        "A recipe tells the extractor how to reach Amazon Redshift", self.text
+    )
+
+  def test_fixture_recipe_matches_the_settings_of_the_template(self):
+    fixture = _golden_recipe()["source"]["config"]
+
+    for setting in (
+        "platform_instance",
+        "database",
+        "env",
+        "include_tables",
+        "include_views",
+        "match_fully_qualified_names",
+        "schema_pattern",
+        "table_pattern",
+        "view_pattern",
+        "patch_custom_properties",
+        "include_table_lineage",
+        "include_view_lineage",
+        "include_copy_lineage",
+        "include_unload_lineage",
+        "include_share_lineage",
+        "include_table_rename_lineage",
+        "lineage_generate_queries",
+        "include_usage_statistics",
+        "include_query_usage_statistics",
+        "extract_ownership",
+        "convert_urns_to_lowercase",
+        "profiling",
+        "classification",
+        "stateful_ingestion",
+    ):
+      with self.subTest(setting=setting):
+        self.assertEqual(fixture[setting], self.config[setting])
 
 
 if __name__ == "__main__":

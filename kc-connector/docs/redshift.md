@@ -159,3 +159,17 @@ not match a standard AWS Redshift endpoint, `fullyQualifiedName` is omitted.
     `HLLSKETCH` map to `OTHER`.
 *   **`entrySource.resource`**: Uses project-prefixed hierarchy paths
     `projects/{project}/instances/{platform_instance}[/databases/{db}[/schemas/{schema}[/tables/{table}|/views/{view}]]]`.
+
+## Known limitations
+
+*   **Keys and stored procedures**: The extractor does not emit primary keys,
+    foreign keys, or stored procedures for Amazon Redshift. Distribution and
+    sort keys are imported as column annotations (`dist_key`, `sort_key`), and
+    distribution style is imported in `source-metadata.properties`.
+*   **View column comments**: Redshift column comments (`COMMENT ON COLUMN`) on
+    materialized views and late-binding views are not emitted by the extractor;
+    table and standard view descriptions and column comments are imported.
+*   **Custom DNS and VPC endpoints**: When `host_port` does not match a
+    standard AWS Redshift Provisioned or Serverless hostname, the connector
+    cannot determine the AWS region and omits `fullyQualifiedName` and
+    `source-metadata.region`.

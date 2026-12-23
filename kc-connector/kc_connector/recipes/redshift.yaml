@@ -58,7 +58,7 @@ source:
     include_views: true
 
     # Match schema_pattern against fully qualified `<database>.<schema>` names
-    # to avoid DataHub's deprecation warning when schema_pattern is set.
+    # to avoid the extractor's deprecation warning when schema_pattern is set.
     match_fully_qualified_names: true
     schema_pattern:
       # CHANGE (optional). Fully qualified `<database>.<schema>` regexes.
