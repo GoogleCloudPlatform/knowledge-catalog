@@ -148,6 +148,7 @@ s3 = [
 ]
 superset = ["acryl-datahub[superset]==1.7.0.17"]
 tableau = ["acryl-datahub[tableau]==1.7.0.17"]
+teradata = ["acryl-datahub[teradata]==1.7.0.17"]
 tidb = ["acryl-datahub[tidb]==1.7.0.17"]
 timescaledb = ["acryl-datahub[timescaledb]==1.7.0.17"]
 

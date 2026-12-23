@@ -1,0 +1,87 @@
+# Recipe template for the Knowledge Catalog connector, source: Teradata.
+#
+# A recipe tells the extractor how to reach Teradata and what to extract. Copy
+# this file, adjust the values marked CHANGE, and pass the copy to the
+# connector with --recipe.
+#
+# The user name and the password come from the environment variables
+# TERADATA_USERNAME and TERADATA_PASSWORD. Never write a password into this
+# file. If one of the variables is not set, the run stops before it connects.
+#
+# This file names no sink and has no transformers block. The connector sets
+# where the extractor writes, and refuses a recipe that has either.
+
+source:
+  type: teradata
+  config:
+    # CHANGE. Host and port of the Teradata Vantage / Teradata Database system.
+    # Teradata listens on port 1025 by default.
+    host_port: "teradata.example.com:1025"
+    username: "${TERADATA_USERNAME}"
+    password: "${TERADATA_PASSWORD}"
+
+    # ---- Identity in Knowledge Catalog --------------------------------------
+    # CHANGE. Required. Names the Teradata system. It is part of every entry ID
+    # (instance/warehouse-prod/...), so choose it once and keep it. It must
+    # match ^[a-z0-9][a-z0-9_-]{0,62}$ and is never the host name.
+    platform_instance: warehouse-prod
+    # Part of the extractor's identifiers during the extraction only. Nothing
+    # of it is recorded in Knowledge Catalog.
+    env: PROD
+
+    # ---- What to extract -----------------------------------------------------
+    database_pattern:
+      allow:
+        # CHANGE. The databases to extract, as regular expressions.
+        - "^sales$"
+      # The databases of Teradata itself. The connector leaves them out in any
+      # case; with these lines the extractor does not read them either.
+      deny:
+        - "^DBC$"
+        - "^Sys_Calendar$"
+        - "^SystemFe$"
+        - "^SysAdmin$"
+        - "^SYSLIB$"
+        - "^SYSUDTLIB$"
+        - "^TD_SYSFNLIB$"
+        - "^TD_SYSGPL$"
+        - "^TD_SYSXML$"
+        - "^SQLJ$"
+        - "^Crashdumps$"
+        - "^LockLogShredder$"
+        - "^dbcmngr$"
+        - "^tdwm$"
+    table_pattern:
+      # Regular expressions on DATABASE.TABLE, for example
+      # ["^sales\\.tmp_.*$"]. CAUTION: the import deletes the entry of a table
+      # that was imported before and is filtered out now.
+      deny: []
+    view_pattern:
+      # Regular expressions on DATABASE.VIEW. The same caution applies.
+      deny: []
+    include_tables: true
+    include_views: true
+
+    # ---- What the connector does not import ---------------------------------
+    # Must stay false. The connector imports no lineage; with it on, the
+    # extractor also writes the SQL of every view as a query.
+    include_view_lineage: false
+    # Must stay false. The connector imports no column-level lineage.
+    include_view_column_lineage: false
+    # Must stay false. The connector imports no table lineage from DBQL.
+    include_table_lineage: false
+    # Must stay false. The connector imports no usage statistics from DBQL.
+    include_usage_statistics: false
+    # Must stay false. Ownership aspects are not imported.
+    extract_ownership: false
+    profiling:
+      # Must stay false. Profiling reads the rows of every table.
+      enabled: false
+
+    stateful_ingestion:
+      # Must stay false. There is no server that keeps such a state; the
+      # import job handles deletions.
+      enabled: false
+
+# CHANGE (optional). A label in the extractor's output only.
+pipeline_name: kc-teradata-warehouse-prod

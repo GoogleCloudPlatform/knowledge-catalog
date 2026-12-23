@@ -50,6 +50,7 @@ from kc_connector.profiles import pulsar
 from kc_connector.profiles import s3
 from kc_connector.profiles import superset
 from kc_connector.profiles import tableau
+from kc_connector.profiles import teradata
 from kc_connector.profiles import tidb
 from kc_connector.profiles import timescaledb
 
@@ -80,6 +81,7 @@ _PROFILES: tuple[model.Profile, ...] = (
     s3.S3Profile(),
     superset.SupersetProfile(),
     tableau.TableauProfile(),
+    teradata.TeradataProfile(),
     tidb.TidbProfile(),
     timescaledb.TimescaleDbProfile(),
 )
