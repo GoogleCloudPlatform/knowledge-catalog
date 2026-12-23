@@ -104,7 +104,11 @@ def secret_texts(
   """
   printable = {
       profile.key_setting,
-      *profile.recipe_settings,
+      *(
+          setting
+          for setting in profile.recipe_settings
+          if not _is_host_port_key(setting)
+      ),
       *profile.printable_settings,
   }
   printable.update(rule.setting for rule in profile.recipe_rules)

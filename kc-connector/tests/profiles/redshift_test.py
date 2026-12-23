@@ -178,7 +178,14 @@ class TopLevelTest(unittest.TestCase):
     self.assertFalse(top.omit_fqn)
 
   def test_custom_dns_or_tunnel_omits_fqn(self):
-    for host_port in ("localhost:5439", "redshift.internal.example:5439", None):
+    for host_port in (
+        "localhost:5439",
+        "redshift.internal.example:5439",
+        "analytics-wg.123456789012.us-east-2.redshift-serverless.amazonaws.com:0",
+        "analytics-wg.123456789012.us-east-2.redshift-serverless.amazonaws.com:99999",
+        "analytics-wg.123456789012.us-east-2.redshift-serverless.amazonaws.com:05439",
+        None,
+    ):
       with self.subTest(host_port=host_port):
         top = _PROFILE.top_level(
             _KEY, {"platform_instance": _KEY, "host_port": host_port}
@@ -305,6 +312,77 @@ class ConvertTest(unittest.TestCase):
     self.assertEqual(
         table.properties, {"location": "s3://example-curated/events/"}
     )
+
+  def test_spectrum_v2_struct_and_array_field_paths_build_nested_tree(self):
+    ext_urn = (
+        "urn:li:dataset:(urn:li:dataPlatform:redshift,"
+        "analytics-prod.analytics.spectrum_ext.nested_events,PROD)"
+    )
+    cols = [
+        _column("event_id", "BIGINT", "NumberType", nullable=False),
+        _column(
+            "[version=2.0].[type=struct].payload",
+            "struct<user_id:bigint,tags:array<string>>",
+            "RecordType",
+        ),
+        _column(
+            "[version=2.0].[type=struct].payload.[type=number].user_id",
+            "bigint",
+            "NumberType",
+        ),
+        _column(
+            "[version=2.0].[type=struct].payload.[type=array].tags",
+            "array<string>",
+            "ArrayType",
+        ),
+        _column(
+            "[version=2.0].[type=array].items",
+            "array<struct<sku:string>>",
+            "ArrayType",
+        ),
+        _column(
+            "[version=2.0].[type=array].items.[type=struct].[type=string].sku",
+            "string",
+            "StringType",
+        ),
+    ]
+    ents = [
+        _container(_DB_URN, "analytics", "Database"),
+        _container(_SCHEMA_URN, "spectrum_ext", "Schema", parent=_DB_URN),
+        _dataset(
+            ext_urn,
+            "nested_events",
+            columns=cols,
+            datasetProperties={
+                "name": "nested_events",
+                "customProperties": {
+                    "table_type": "EXTERNAL_TABLE",
+                    "location": "s3://example-curated/nested_events/",
+                },
+            },
+        ),
+    ]
+
+    conversion = _PROFILE.convert(ents, _SETTINGS)
+    self.assertEqual(conversion.problems, ())
+    table = [o for o in conversion.objects if o.level == database.TABLE][0]
+    assert table.schema is not None
+    by_name = {f.name: f for f in table.schema.fields}
+    self.assertEqual(list(by_name), ["event_id", "payload", "items"])
+    for f in table.schema.fields:
+      self.assertNotIn("[version=2.0]", f.name)
+
+    payload = by_name["payload"]
+    self.assertEqual(payload.metadata_type, "STRUCT")
+    self.assertEqual([c.name for c in payload.fields], ["user_id", "tags"])
+    self.assertEqual(payload.fields[0].metadata_type, "NUMBER")
+    self.assertEqual(payload.fields[1].mode, "REPEATED")
+
+    items = by_name["items"]
+    self.assertEqual(items.mode, "REPEATED")
+    self.assertEqual(items.metadata_type, "STRUCT")
+    self.assertEqual([c.name for c in items.fields], ["sku"])
+    self.assertEqual(items.fields[0].metadata_type, "STRING")
 
   def test_redshift_type_mappings_fix_datahub_null_types(self):
     cols = [
@@ -507,6 +585,7 @@ class RecipeAndRedactionTest(unittest.TestCase):
                 "password": "not-a-real-redshift-password",
                 "is_serverless": True,
                 "platform_instance": _KEY,
+                "match_fully_qualified_names": True,
                 "patch_custom_properties": False,
                 "include_table_lineage": False,
                 "include_view_lineage": False,
@@ -533,6 +612,29 @@ class RecipeAndRedactionTest(unittest.TestCase):
     secrets = redaction.secret_texts(recipe, _PROFILE)
     self.assertIn("not-a-real-redshift-password", secrets)
     self.assertIn("kc_reader", secrets)
+    self.assertIn(_SERVERLESS_HOST_PORT, secrets)
+    self.assertIn(
+        "analytics-wg.123456789012.us-east-2.redshift-serverless.amazonaws.com",
+        secrets,
+    )
+    redacted = redaction.redact(
+        f"connection failed for {_SERVERLESS_HOST_PORT} user kc_reader",
+        secrets,
+    )
+    self.assertNotIn("123456789012", redacted)
+    self.assertNotIn("analytics-wg", redacted)
+    self.assertNotIn("kc_reader", redacted)
+
+  def test_refuses_match_fully_qualified_names_false_or_missing(self):
+    recipe = self._valid_recipe()
+    recipe["source"]["config"]["match_fully_qualified_names"] = False
+    with self.assertRaises(errors.RefusalError):
+      recipe_lib.check(recipe, _PROFILES)
+
+    recipe = self._valid_recipe()
+    del recipe["source"]["config"]["match_fully_qualified_names"]
+    with self.assertRaises(errors.RefusalError):
+      recipe_lib.check(recipe, _PROFILES)
 
   def test_refuses_patch_custom_properties_true(self):
     recipe = self._valid_recipe()
@@ -551,6 +653,8 @@ class RecipeAndRedactionTest(unittest.TestCase):
         "lineage_generate_queries",
         "include_query_usage_statistics",
         "include_usage_statistics",
+        "include_column_usage_stats",
+        "extract_column_level_lineage",
     ):
       with self.subTest(setting=setting):
         recipe = self._valid_recipe()
@@ -740,11 +844,11 @@ class RedshiftRecipeTemplateTest(unittest.TestCase):
 
   def test_template_sets_every_setting_that_a_rule_requires(self):
     rules = profiles.by_source_type()["redshift"].recipe_rules
-    required = [rule.setting for rule in rules if rule.required]
+    required = [rule for rule in rules if rule.required]
 
-    for setting in required:
-      with self.subTest(setting=setting):
-        self.assertIs(self.config[setting], False)
+    for rule in required:
+      with self.subTest(setting=rule.setting):
+        self.assertIn(self.config[rule.setting], rule.allowed)
 
   def test_template_sets_every_setting_that_a_rule_checks(self):
     for setting in (

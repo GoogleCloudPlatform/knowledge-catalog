@@ -59,7 +59,9 @@ the `source.type` in the source's recipe.
 The Knowledge Catalog API, `gcloud` commands, and IAM permissions use the name
 `dataplex`. Before you run the connector, do the following:
 
-*   Install Python 3.11 or later.
+*   Install Python 3.11 or later (3.11.5 or later when using
+    `uv sync --frozen` or extras that require a newer Python patch release; see
+    your source's page).
 *   Make sure that the machine can reach the source system and Google Cloud.
 *   Enable the required Google Cloud APIs in the target project:
     *   Knowledge Catalog API (`dataplex.googleapis.com`)

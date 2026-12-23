@@ -21,17 +21,23 @@ access, see [Extractor](../README.md#extractor) in the README.
 *   Make sure that the machine can reach the Redshift cluster or Serverless
     workgroup on port 5439 over TLS (ensure your IP or VPC egress CIDR is
     allowed in the Redshift security group).
-*   Create or choose a read-only Redshift database user with a password. Grant
-    it `USAGE` on the schemas you want to extract and `SELECT` on tables and
-    views (or catalog visibility on `svv_redshift_databases`, `svv_all_schemas`,
-    `svv_tables`, `svv_columns`, and `pg_class`/`pg_description`). The
-    extractor reads catalog metadata only; it reads no table rows and changes
-    nothing.
+*   Create or choose a read-only Redshift database user with a password and
+    metadata-only catalog visibility: grant `USAGE` on the schemas you want to
+    extract and visibility on Redshift system catalog views
+    (`svv_redshift_databases`, `svv_all_schemas`, `svv_tables`, `svv_columns`,
+    `svv_table_info`, `svv_mv_info`, `svv_external_*`, and
+    `pg_class`/`pg_description`). Note that `SELECT` on table rows is not
+    needed for metadata extraction; however, reading view definitions (for
+    example via `SELECT` on views or `SYSLOG ACCESS` / owner visibility) is
+    required if you want materialized views to classify as `MATERIALIZED_VIEW`
+    (see [Known limitations](#known-limitations)). The extractor reads catalog
+    metadata only; it reads no table rows and changes nothing.
 
 ## Install the connector
 
 Install the connector with the Amazon Redshift extra in an isolated, ephemeral
-Python virtual environment or container. For details, see
+Python virtual environment or container (requires Python 3.11.5 or later due to
+the patched `soupsieve>=4.0.0` dependency). For details, see
 [Install the connector](../README.md#install-the-connector) in the README.
 
 ```bash
@@ -169,6 +175,11 @@ not match a standard AWS Redshift endpoint, `fullyQualifiedName` is omitted.
 *   **View column comments**: Redshift column comments (`COMMENT ON COLUMN`) on
     materialized views and late-binding views are not emitted by the extractor;
     table and standard view descriptions and column comments are imported.
+*   **Materialized view classification without view-definition access**: The
+    extractor only emits `viewProperties` (including `materialized: true`) when
+    the Redshift user can read the view definition (`view.ddl`). If the user
+    lacks visibility into view definitions, materialized views silently classify
+    as `VIEW` instead of `MATERIALIZED_VIEW`.
 *   **Custom DNS and VPC endpoints**: When `host_port` does not match a
     standard AWS Redshift Provisioned or Serverless hostname, the connector
     cannot determine the AWS region and omits `fullyQualifiedName` and

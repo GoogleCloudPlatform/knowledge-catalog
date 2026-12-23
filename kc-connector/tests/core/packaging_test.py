@@ -95,6 +95,11 @@ class PackagingTest(unittest.TestCase):
                 any(r.startswith("wcmatch>=11.2") for r in reqs),
                 f"Expected patched wcmatch>=11.2 in {reqs!r}",
             )
+          if source_type == "redshift":
+            self.assertTrue(
+                any(r.startswith("soupsieve>=4.0.0") for r in reqs),
+                f"Expected patched soupsieve>=4.0.0 in {reqs!r}",
+            )
         else:
           self.assertEqual(
               reqs,

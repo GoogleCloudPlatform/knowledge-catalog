@@ -72,6 +72,7 @@ from typing import Any
 
 from kc_connector.categories import database
 from kc_connector.core import model
+from kc_connector.core import schema_tree
 from kc_connector.profiles import sql_common
 
 _DATASET = "dataset"
@@ -178,7 +179,13 @@ def _parse_redshift_endpoint(
   host, _, port = cleaned.rpartition(":")
   host = host.strip()
   port = port.strip()
-  if not host or not port.isdigit():
+  if (
+      not host
+      or not port.isascii()
+      or not port.isdigit()
+      or port.startswith("0")
+      or not (1 <= int(port) <= 65535)
+  ):
     return None
   match = _SERVERLESS_HOST_RE.fullmatch(host) or _PROVISIONED_HOST_RE.fullmatch(
       host
@@ -207,9 +214,11 @@ class RedshiftProfile(model.Profile):
   fqn_system = "redshift"
   key_setting = "platform_instance"
   # `host_port` is read only to derive `(clusterId, region, port)` for the
-  # predefined `redshift:` FQN and `source-metadata.region`. Credentials
-  # (`username`, `password`, `extra_client_options`, `options`) stay out of
-  # both lists so redaction masks them.
+  # predefined `redshift:` FQN and `source-metadata.region`. Because
+  # `core/redaction.py` redacts `*_host_port` keys unless listed in
+  # `printable_settings`, `host_port` (including Serverless AWS account IDs and
+  # private VPC DNS names) and credentials (`username`, `password`,
+  # `extra_client_options`, `options`) remain masked in error logs/tracebacks.
   recipe_settings = ("platform_instance", "host_port", "is_serverless")
   printable_settings = ("env", "database")
   instance_less_entity_types = frozenset({"tag"})
@@ -282,6 +291,31 @@ class RedshiftProfile(model.Profile):
           allowed=(False,),
           required=False,
           reason="the connector imports no usage statistics",
+      ),
+      model.RecipeRule(
+          setting="include_column_usage_stats",
+          allowed=(False,),
+          required=False,
+          reason=(
+              "the connector imports no usage statistics, and leaving this on"
+              " with include_usage_statistics disabled emits an extractor"
+              " warning"
+          ),
+      ),
+      model.RecipeRule(
+          setting="extract_column_level_lineage",
+          allowed=(False,),
+          required=False,
+          reason=_LINEAGE_OFF_REASON,
+      ),
+      model.RecipeRule(
+          setting="match_fully_qualified_names",
+          allowed=(True,),
+          required=True,
+          reason=(
+              "with false, DataHub emits a deprecation warning whenever"
+              " schema_pattern is set"
+          ),
       ),
       model.RecipeRule(
           setting="extract_ownership",
@@ -387,6 +421,8 @@ def _enrich_object(
 
   schema = obj.schema
   if schema is not None:
+    if _has_v2_field_paths(entity):
+      schema = _build_v2_schema(entity)
     col_annotations = _column_key_annotations(entity)
     if col_annotations:
       new_fields = tuple(
@@ -405,6 +441,190 @@ def _enrich_object(
       native_type=native_type,
       properties=properties,
       schema=schema,
+  )
+
+
+_V2_PREFIX = "[version=2.0]"
+_SCHEMA_TYPE_PREFIXES = (
+    "com.linkedin.pegasus2avro.schema.",
+    "com.linkedin.schema.",
+)
+_V2_METADATA_TYPES = types.MappingProxyType({
+    **sql_common.DEFAULT_METADATA_TYPES,
+    **_RULES.metadata_types,
+    "RecordType": "STRUCT",
+    "MapType": "OTHER",
+})
+_FIRST_WORD_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
+
+
+def _has_v2_field_paths(entity: model.Entity) -> bool:
+  """Returns whether any schema field uses DataHub v2 `[version=2.0]` paths."""
+  schema_meta = entity.aspects.get("schemaMetadata")
+  if not isinstance(schema_meta, Mapping):
+    return False
+  fields = schema_meta.get("fields")
+  if not isinstance(fields, list):
+    return False
+  return any(
+      isinstance(f, Mapping)
+      and isinstance(f.get("fieldPath"), str)
+      and f["fieldPath"].startswith(_V2_PREFIX)
+      for f in fields
+  )
+
+
+def _parse_v2_segments(raw_path: str) -> tuple[str, ...]:
+  """Extracts field name segments from a DataHub v2 path, dropping `[...]`."""
+  if not raw_path.startswith(_V2_PREFIX):
+    return (raw_path,)
+  depth = 0
+  current: list[str] = []
+  tokens: list[str] = []
+  for ch in raw_path:
+    if ch == "[":
+      depth += 1
+      current.append(ch)
+    elif ch == "]":
+      depth = max(0, depth - 1)
+      current.append(ch)
+    elif ch == "." and depth == 0:
+      tokens.append("".join(current))
+      current = []
+    else:
+      current.append(ch)
+  if current:
+    tokens.append("".join(current))
+  return tuple(
+      tok for tok in tokens if tok and not (tok.startswith("[") and tok.endswith("]"))
+  )
+
+
+@dataclasses.dataclass(frozen=True)
+class _V2FieldPayload:
+  data_type: str
+  type_class: str
+  metadata_type: str
+  mode: str
+  description: str | None
+
+
+def _v2_type_class(field: Mapping[str, Any]) -> str:
+  field_type = field.get("type")
+  if not isinstance(field_type, Mapping):
+    return ""
+  inner = field_type.get("type")
+  if not isinstance(inner, Mapping) or len(inner) != 1:
+    return ""
+  class_name = next(iter(inner))
+  if not isinstance(class_name, str):
+    return ""
+  for prefix in _SCHEMA_TYPE_PREFIXES:
+    if class_name.startswith(prefix):
+      return class_name[len(prefix) :]
+  return class_name
+
+
+def _v2_metadata_type(native_type: str, type_class: str) -> str:
+  if type_class == "ArrayType":
+    return "OTHER"
+  match = _FIRST_WORD_RE.match(native_type.strip())
+  if match is not None:
+    native_key = match.group(0).upper()
+    if native_key in _RULES.native_metadata_types:
+      return _RULES.native_metadata_types[native_key]
+  return _V2_METADATA_TYPES.get(type_class, "OTHER")
+
+
+def _build_v2_schema(entity: model.Entity) -> model.Schema:
+  """Builds a nested KC schema for Redshift Spectrum `struct`/`array` tables."""
+  raw_fields = entity.aspects["schemaMetadata"]["fields"]
+  flat_fields: list[schema_tree.FlatField] = []
+  for field in raw_fields:
+    if not isinstance(field, Mapping):
+      continue
+    raw_path = field.get("fieldPath")
+    if not isinstance(raw_path, str) or not raw_path:
+      continue
+    segments = _parse_v2_segments(raw_path)
+    type_class = _v2_type_class(field)
+    native = field.get("nativeDataType")
+    data_type = native if isinstance(native, str) and native else "OTHER"
+    metadata_type = _v2_metadata_type(data_type, type_class)
+    if type_class == "ArrayType":
+      mode = "REPEATED"
+    else:
+      mode = "NULLABLE" if field.get("nullable", True) else "REQUIRED"
+    desc = field.get("description")
+    description = desc if isinstance(desc, str) and desc else None
+    flat_fields.append(
+        schema_tree.FlatField(
+            segments=segments,
+            raw_path=raw_path,
+            payload=_V2FieldPayload(
+                data_type=data_type,
+                type_class=type_class,
+                metadata_type=metadata_type,
+                mode=mode,
+                description=description,
+            ),
+        )
+    )
+  nodes, omitted = schema_tree.build(flat_fields)
+  return model.Schema(
+      fields=_v2_nodes_to_schema_fields(nodes),
+      omitted_paths=omitted,
+  )
+
+
+def _v2_nodes_to_schema_fields(
+    nodes: Sequence[schema_tree.Node],
+) -> tuple[model.SchemaField, ...]:
+  if not nodes:
+    return ()
+  stack: list[tuple[schema_tree.Node, bool]] = [
+      (node, False) for node in reversed(nodes)
+  ]
+  built: list[model.SchemaField] = []
+  while stack:
+    node, expanded = stack.pop()
+    if expanded:
+      child_count = len(node.children)
+      children = tuple(built[-child_count:]) if child_count else ()
+      if child_count:
+        del built[-child_count:]
+      built.append(_one_v2_schema_field(node, children))
+    elif not node.children:
+      built.append(_one_v2_schema_field(node, ()))
+    else:
+      stack.append((node, True))
+      for child in reversed(node.children):
+        stack.append((child, False))
+  return tuple(built)
+
+
+def _one_v2_schema_field(
+    node: schema_tree.Node, children: tuple[model.SchemaField, ...]
+) -> model.SchemaField:
+  payload: _V2FieldPayload | None = node.payload
+  if payload is None:
+    return model.SchemaField(
+        name=node.name,
+        data_type="STRUCT",
+        metadata_type="STRUCT",
+        mode="NULLABLE",
+        annotations={},
+        fields=children,
+    )
+  metadata_type = "STRUCT" if children else payload.metadata_type
+  return model.SchemaField(
+      name=node.name,
+      data_type=payload.data_type,
+      metadata_type=metadata_type,
+      mode=payload.mode,
+      annotations={},
+      fields=children,
+      description=payload.description,
   )
 
 
