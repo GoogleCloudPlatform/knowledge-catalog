@@ -23,6 +23,12 @@
 //   - `pendingPush`: the last push stopped partway (or could not record what
 //     it wrote). The catalog may differ from the record because of that push,
 //     so push does not refuse on it, and pull keeps every locally changed file.
+//   - `kcMetadata`: both KCMD_OSSIE_0_3 and KCMD_OSSIE_0_3_KC_METADATA were
+//     enabled when `entries` and `remoteDigest` were recorded. When
+//     KCMD_OSSIE_0_3 is on, metadata storage is off, and `kcMetadata` is set,
+//     push and pull refuse upfront. When metadata storage turns on over a
+//     record without `kcMetadata`, push and pull bypass the entry-time
+//     fast-path so newly visible extended metadata is checked.
 //
 // Pull and push compare both sides, per file, the way the OKF bundle half
 // compares each entry:
@@ -62,7 +68,7 @@ import {
   SYNC_STATE_DIR,
   writeSyncStateSection,
 } from '../sync_state';
-import {SemanticModel} from './ir';
+import {kcMetadataEnabled, ossie03Enabled, SemanticModel} from './ir';
 import {modelsFromCatalogResources} from './kc_converter';
 import {semanticAspectTypes} from './kc_read';
 import {generateCatalogResources} from './knowledge_catalog';
@@ -97,6 +103,8 @@ export interface SemanticSyncRecord {
   files: Record<string, SemanticFileRecord>;
   /** The last push stopped partway, or could not record what it wrote. */
   pendingPush?: boolean;
+  /** Both KCMD_OSSIE_0_3 and KCMD_OSSIE_0_3_KC_METADATA were enabled when the record was written. */
+  kcMetadata?: boolean;
 }
 
 /** The model as the catalog holds it, as pull reads it. */
@@ -249,10 +257,28 @@ export class SemanticSyncState {
   }
 
   /**
+   * Why `push` or `pull` must refuse when `KCMD_OSSIE_0_3` is on, metadata
+   * storage is off, and this workspace was last synced with 0.3.0 Knowledge
+   * Catalog metadata support, or undefined otherwise. Short-circuits before
+   * reading sync state when `KCMD_OSSIE_0_3` is off or metadata storage is on.
+   */
+  downgradeRefusal(command: 'push' | 'pull', dryRun: boolean): string | undefined {
+    if (!ossie03Enabled() || kcMetadataEnabled()) return undefined;
+    const base = this.record;
+    if (!base?.kcMetadata) return undefined;
+    const action = dryRun ? `Dry run: ${command} would refuse` : `Refusing to ${command}`;
+    return `${action}: this workspace was last synced with 0.3.0 Knowledge ` +
+        `Catalog metadata support, which is not enabled in this kcmd run. ` +
+        `Upgrade kcmd to a version that supports it.`;
+  }
+
+  /**
    * Why push must not write, or undefined when the catalog holds, for every
-   * file, what it held at the last sync. `listed` is the entry group's
-   * listing; `readCatalog` reads the model as pull reads it, and runs only
-   * when an entry moved; `targetOf` maps a file name to its local path.
+   * file, what it held at the last sync. Refuses upfront via `downgradeRefusal`
+   * when `base.kcMetadata` is set and metadata storage is off. `listed` is the
+   * entry group's listing; `readCatalog` reads the model as pull reads it, and
+   * runs when an entry moved or `base.kcMetadata` differs from the active
+   * metadata flag; `targetOf` maps a file name to its local path.
    */
   async pushRefusal(
     listed: readonly Entry[],
@@ -261,11 +287,15 @@ export class SemanticSyncState {
     dryRun: boolean,
   ): Promise<string | undefined> {
     const base = this.record;
+    if (!base) return undefined;
+    const downgrade = this.downgradeRefusal('push', dryRun);
+    if (downgrade) return downgrade;
     // A push that stopped partway changed the catalog itself; pushing again
     // finishes it.
-    if (!base || base.pendingPush) return undefined;
+    if (base.pendingPush) return undefined;
+    const sameMetadataFlag = Boolean(base.kcMetadata) === kcMetadataEnabled();
     const moved = base.entries ? movedEntries(base.entries, entryTimes(listed)) : undefined;
-    if (moved && nothingMoved(moved)) return undefined;
+    if (sameMetadataFlag && moved && nothingMoved(moved)) return undefined;
     let catalog: CatalogModel | undefined;
     try {
       catalog = await readCatalog();
@@ -316,6 +346,7 @@ export class SemanticSyncState {
       model: pushed.model.name,
       ...(listed ? {entries: entryTimes(listed)} : {}),
       files: out,
+      ...(kcMetadataEnabled() ? {kcMetadata: true} : {}),
     });
   }
 
@@ -329,11 +360,15 @@ export class SemanticSyncState {
     const base = this.record;
     const out: SemanticSyncRecord['files'] = {...(base?.files ?? {})};
     for (const file of files) out[this.relative(file)] ??= {};
+    const kcMetadata = Boolean(base?.kcMetadata) || kcMetadataEnabled();
+    const entries =
+        base?.entries && Boolean(base.kcMetadata) === kcMetadata ? base.entries : undefined;
     this._write({
       model: base?.model ?? '',
-      ...(base?.entries ? {entries: base.entries} : {}),
+      ...(entries ? {entries} : {}),
       files: out,
       pendingPush: true,
+      ...(kcMetadata ? {kcMetadata: true} : {}),
     });
   }
 
@@ -354,7 +389,8 @@ export class SemanticSyncState {
       for (const f of files) actions.set(f.path, 'write');
       return {actions};
     }
-    const unmoved = !!base.entries && !!listed &&
+    const sameMetadataFlag = Boolean(base.kcMetadata) === kcMetadataEnabled();
+    const unmoved = sameMetadataFlag && !!base.entries && !!listed &&
         nothingMoved(movedEntries(base.entries, entryTimes(listed)));
     const live = unmoved ? undefined : catalogFileDigests(catalog, this._scope);
     for (const f of files) {
@@ -486,7 +522,12 @@ export class SemanticSyncState {
         this.removeConflictCopy(path.join(this._workspaceRoot, rel));
       }
     }
-    const entries = unresolved ? base?.entries : listed ? entryTimes(listed) : undefined;
+    const kcMetadata = unresolved ?
+        (Boolean(base?.kcMetadata) || kcMetadataEnabled()) :
+        kcMetadataEnabled();
+    const entries = unresolved ?
+        (Boolean(base?.kcMetadata) === kcMetadata ? base?.entries : undefined) :
+        listed ? entryTimes(listed) : undefined;
     // A push to finish is still pending only while pull kept a local change
     // or deletion that push has to publish. Once every file took the
     // catalog's version, the record describes the catalog again, and push
@@ -498,6 +539,7 @@ export class SemanticSyncState {
       ...(entries ? {entries} : {}),
       files: out,
       ...(base?.pendingPush && keptLocal ? {pendingPush: true} : {}),
+      ...(kcMetadata ? {kcMetadata: true} : {}),
     });
   }
 
@@ -517,7 +559,12 @@ export class SemanticSyncState {
       // catalog copy to merge.
       if (rec.conflict) this.removeConflictCopy(path.join(this._workspaceRoot, rel));
     }
-    this._write({model: base.model, entries: {}, files});
+    this._write({
+      model: base.model,
+      entries: {},
+      files,
+      ...(base.kcMetadata ? {kcMetadata: true} : {}),
+    });
     return true;
   }
 
@@ -640,6 +687,7 @@ function isRecord(value: unknown): value is SemanticSyncRecord {
   return (
     typeof r['model'] === 'string' &&
     (r['pendingPush'] === undefined || typeof r['pendingPush'] === 'boolean') &&
+    (r['kcMetadata'] === undefined || typeof r['kcMetadata'] === 'boolean') &&
     (entries === undefined ||
       (!!entries && typeof entries === 'object' && !Array.isArray(entries) &&
         Object.values(entries).every(t => typeof t === 'string'))) &&

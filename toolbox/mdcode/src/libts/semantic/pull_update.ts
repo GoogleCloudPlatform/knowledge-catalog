@@ -18,7 +18,7 @@ import * as yaml from 'yaml';
 
 import {SemanticModel} from './ir';
 import {modelsFromCatalogResources} from './kc_converter';
-import {generateCatalogResources} from './knowledge_catalog';
+import {generateCatalogResources, unstorable03Error} from './knowledge_catalog';
 import {isGoogleVendor, isRecord, loadSemanticModels, ModelDocument, SemanticModelError} from './loader';
 import {loadProfileFile, plainCopy, ProfileFiles, profileProblems} from './resolve_profiles';
 import {cutStatements, withProfileFiles} from './validate';
@@ -37,15 +37,17 @@ export interface CatalogScope {
  * and its profile files say. `profileDocs` gives the profile files. The model
  * and profile files load as push loads them, and their entries are built as
  * push builds them and read back as pull reads them. Returns `error` when a
- * file does not load, push would refuse a profile, or the catalog would hold
- * no model for it.
+ * file does not load, push would refuse a profile or an unstorable 0.3.0
+ * construct, or the catalog would hold no model for it.
  *
  * Reading an inherited field's SQL needs the SQL parser, so call
  * `loadSqlEngine()` first.
  */
 export function catalogForm(
     doc: ModelDocument, profileDocs: ProfileFiles,
-    scope: CatalogScope): {model: SemanticModel}|{error: string} {
+    scope: CatalogScope,
+    options?: {allowUnstorable?: boolean}):
+    {model: SemanticModel}|{error: string; unstorable?: true} {
   const loaded = loadSemanticModels([doc], {bindingOptional: true});
   if (loaded.error) return {error: loaded.error};
   if (loaded.models.length !== 1) {
@@ -71,6 +73,10 @@ export function catalogForm(
   for (const profile of logical.profiles ?? []) {
     const [problem] = profileProblems(logical, {...profile, actions: []});
     if (problem) return {error: problem};
+  }
+  if (!options?.allowUnstorable) {
+    const unstorable = unstorable03Error(pushed.model);
+    if (unstorable) return {error: unstorable, unstorable: true};
   }
   let entries;
   try {

@@ -31,6 +31,31 @@ export function ossie03Enabled(): boolean {
   return value === '1' || value !== '0' && OSSIE_0_3_DEFAULT;
 }
 
+// Whether Knowledge Catalog storage for 0.3.0 cardinality, display_name,
+// and extended_metadata is on when KCMD_OSSIE_0_3_KC_METADATA is neither
+// '0' nor '1'. Off until semantic-extended-metadata and
+// semantic-relationship.cardinality are deployed to production.
+const OSSIE_0_3_KC_METADATA_DEFAULT = false;
+
+/**
+ * Whether Knowledge Catalog storage for 0.3.0 `cardinality`, `display_name`,
+ * and `extended_metadata` is on. `KCMD_OSSIE_0_3_KC_METADATA` set to `'1'`
+ * turns it on and `'0'` turns it off. Any other value, or none, gives
+ * `OSSIE_0_3_KC_METADATA_DEFAULT`. Read at each call.
+ */
+export function ossie03KcMetadataEnabled(): boolean {
+  const value = process.env.KCMD_OSSIE_0_3_KC_METADATA;
+  return value === '1' || value !== '0' && OSSIE_0_3_KC_METADATA_DEFAULT;
+}
+
+/**
+ * Whether both Ossie 0.3.0 and Knowledge Catalog 0.3.0 metadata storage are
+ * enabled.
+ */
+export function kcMetadataEnabled(): boolean {
+  return ossie03Enabled() && ossie03KcMetadataEnabled();
+}
+
 /** Whether `version` is one of the Apache Ossie 0.3.0 versions. */
 export function isOssie03Version(version: string|undefined): boolean {
   return version === OSSIE_0_3_VERSION ||
@@ -638,8 +663,7 @@ export interface Relationship {
   source: RelationshipEnd;
   destination: RelationshipEnd;
   // Declared 0.3.0 cardinality; absent stays absent in the IR and means
-  // ManyToOne (see relationshipCardinality). Knowledge Catalog storage belongs
-  // to b/595792432.
+  // ManyToOne (see relationshipCardinality).
   cardinality?: RelationshipCardinality;
   // When present, this edge is a many-to-many backed by a junction table rather
   // than a direct foreign key on either endpoint. See Association.

@@ -10,11 +10,11 @@
 
 import {describe, expect, test} from 'bun:test';
 
-import {modelsFromCatalogResources} from '../../../src/libts/semantic/kc_converter';
-import {generateCatalogResources} from '../../../src/libts/semantic/knowledge_catalog';
+import {modelsFromCatalogResources, needsStoredCardinalityCheck} from '../../../src/libts/semantic/kc_converter';
+import {generateCatalogResources, unstorable03Error} from '../../../src/libts/semantic/knowledge_catalog';
 import {loadModels} from '../../../src/libts/semantic/loader';
 import {loadProfileFile} from '../../../src/libts/semantic/resolve_profiles';
-import {withOssie03} from '../ossie03';
+import {withOssie03, withOssie03KcMetadata} from '../ossie03';
 
 const OPTS = {
   project: 'dest',
@@ -109,6 +109,216 @@ describe('anchor / parent grouping', () => {
       const byName = new Map(multi.models.map(m => [m.name, m]));
       expect([byName.get('retail')!.entities.find(e => e.name === 'orders')!.metrics?.map(m => m.name), byName.get('other')!.entities[0].metrics?.map(m => m.name)])
           .toEqual([['a_metric', 'z_metric'], ['item_cnt']]);
+    });
+  });
+
+  test('0.3.0 reader gates stored cardinality and semantic-extended-metadata behind KCMD_OSSIE_0_3_KC_METADATA and ignores them on 0.2.0dev models', () => {
+    withOssie03('1', () => {
+      const TBL = (t: string) => `bigquery.googleapis.com/projects/p/datasets/d/tables/${t}`;
+      const model = loadModels(`version: "0.3.0.dev0/google"
+name: retail
+entities:
+  - name: orders
+    source: ${TBL('orders')}
+    primary_key: [id]
+    fields:
+      - {name: id, expression: {sql: o_id}}
+      - {name: amount, display_name: Amount, extended_metadata: {default_aggregation: sum, default_time_granularity: day, group_labels: [Rev], hidden: false}, expression: {sql: o_amt}}
+    metrics:
+      - {name: rev, display_name: Rev, extended_metadata: {desired_direction: higher_is_better, group_labels: [KPI], hidden: true}, expression: {sql: "SUM(amount)"}}
+      - {name: bad_m, expression: {sql: "COUNT(id)"}}
+metrics:
+  - {name: total_rev, display_name: Total Rev, extended_metadata: {desired_direction: higher_is_better}, expression: {sql: "SUM(orders.amount)"}}
+relationships:
+  - {name: self_rel, from: orders, to: orders, from_columns: [id], to_columns: [id], cardinality: OneToOne}
+`).models[0];
+      const {entries} = withOssie03KcMetadata('1', () => generateCatalogResources(model, OPTS));
+      const ordersEntry = entries.find(e => e.name.endsWith('/entities/orders'))!;
+      ordersEntry.aspects!['dataplex-types.global.semantic-extended-metadata@Schema.amount'].data = {
+        displayName: 'Amount',
+        extendedMetadata: {
+          hidden: false,
+          group_labels: ['Rev'],
+          desired_direction: 'higher_is_better',
+          unknown_key: 1,
+          default_time_granularity: 'day',
+          default_aggregation: 'sum',
+        },
+      };
+      // Invalid types/enums and empty displayName on a field are all ignored.
+      ordersEntry.aspects!['dataplex-types.global.semantic-extended-metadata@Schema.id'] = {
+        aspectType: 'projects/dataplex-types/locations/global/aspectTypes/semantic-extended-metadata',
+        data: {
+          displayName: '',
+          extendedMetadata: {
+            group_labels: ['ok', 1],
+            hidden: 'true',
+            default_aggregation: 'bad',
+            default_time_granularity: 'bad',
+          },
+        },
+      };
+      const metricEntry = entries.find(e => e.name.endsWith('/orders/metrics/rev'))!;
+      metricEntry.aspects!['dataplex-types.global.semantic-extended-metadata'].data = {
+        displayName: 'Rev',
+        extendedMetadata: {
+          hidden: true,
+          group_labels: ['KPI'],
+          default_aggregation: 'sum',
+          desired_direction: 'higher_is_better',
+        },
+      };
+      // Non-string displayName, non-array group_labels, invalid enum, and
+      // field-only default_time_granularity on a metric are ignored.
+      const badMetricEntry = entries.find(e => e.name.endsWith('/orders/metrics/bad_m'))!;
+      badMetricEntry.aspects!['dataplex-types.global.semantic-extended-metadata'] = {
+        aspectType: 'projects/dataplex-types/locations/global/aspectTypes/semantic-extended-metadata',
+        data: {
+          displayName: 42 as any,
+          extendedMetadata: {
+            group_labels: 'Revenue',
+            default_time_granularity: 'day',
+            desired_direction: 'bad',
+          },
+        },
+      };
+      const relEntry = entries.find(e => e.name.endsWith('/relationships/self_rel'))!;
+      relEntry.aspects!['dataplex-types.global.semantic-relationship'].data!.cardinality = 'toString';
+
+      withOssie03KcMetadata('1', () => {
+        const [rebuilt] = modelsFromCatalogResources(entries).models;
+        expect(rebuilt.entities[0].fields[0].displayName).toBeUndefined();
+        expect(rebuilt.entities[0].fields[0].extendedMetadata).toBeUndefined();
+        const amt = rebuilt.entities[0].fields.find(f => f.name === 'amount')!;
+        expect(amt.displayName).toBe('Amount');
+        expect(Object.keys(amt.extendedMetadata!)).toEqual([
+          'defaultAggregation', 'defaultTimeGranularity', 'groupLabels', 'hidden',
+        ]);
+        expect(amt.extendedMetadata).toEqual({
+          defaultAggregation: 'sum', defaultTimeGranularity: 'day', groupLabels: ['Rev'], hidden: false,
+        });
+        const rev = rebuilt.entities[0].metrics!.find(m => m.name === 'rev')!;
+        expect(rev.displayName).toBe('Rev');
+        expect(Object.keys(rev.extendedMetadata!)).toEqual(['desiredDirection', 'groupLabels', 'hidden']);
+        const totalRev = rebuilt.metrics.find(m => m.name === 'total_rev')!;
+        expect(totalRev.displayName).toBe('Total Rev');
+        expect(totalRev.extendedMetadata).toEqual({desiredDirection: 'higher_is_better'});
+        const badM = rebuilt.entities[0].metrics!.find(m => m.name === 'bad_m')!;
+        expect(badM.displayName).toBeUndefined();
+        expect(badM.extendedMetadata).toBeUndefined();
+        expect(rebuilt.relationships[0].cardinality).toBeUndefined();
+      });
+
+      // Flag off (unset and '0'): clean 0.3.0 entries (and unknown cardinality)
+      // succeed, stored recognized cardinality throws, and any
+      // semantic-extended-metadata aspect is ignored (kc_read.ts also omits it
+      // from lookup aspect lists while off).
+      const cleanEntries = withOssie03KcMetadata('0', () => generateCatalogResources(model, OPTS).entries);
+      const entriesWithoutCard = structuredClone(entries);
+      delete entriesWithoutCard.find(e => e.name.endsWith('/relationships/self_rel'))!
+          .aspects!['dataplex-types.global.semantic-relationship'].data!.cardinality;
+      for (const flag of [undefined, '0'] as const) {
+        withOssie03KcMetadata(flag, () => {
+          const cleanWithUnknown = structuredClone(cleanEntries);
+          cleanWithUnknown.find(e => e.name.endsWith('/relationships/self_rel'))!
+              .aspects!['dataplex-types.global.semantic-relationship'].data!.cardinality = 'CARDINALITY_UNSPECIFIED';
+          expect(modelsFromCatalogResources(cleanWithUnknown).models[0].relationships[0].cardinality).toBeUndefined();
+
+          const withCard = structuredClone(cleanEntries);
+          withCard.find(e => e.name.endsWith('/relationships/self_rel'))!
+              .aspects!['dataplex-types.global.semantic-relationship'].data!.cardinality = 'ONE_TO_ONE';
+          expect(() => modelsFromCatalogResources(withCard)).toThrow(
+              "relationship 'self_rel': stored 'cardinality' (ONE_TO_ONE) is not supported by this kcmd yet");
+
+          const [rebuiltOff] = modelsFromCatalogResources(entriesWithoutCard).models;
+          const amtOff = rebuiltOff.entities[0].fields.find(f => f.name === 'amount')!;
+          expect(amtOff.displayName).toBeUndefined();
+          expect(amtOff.extendedMetadata).toBeUndefined();
+          const revOff = rebuiltOff.entities[0].metrics!.find(m => m.name === 'rev')!;
+          expect(revOff.displayName).toBeUndefined();
+          expect(revOff.extendedMetadata).toBeUndefined();
+          const totalRevOff = rebuiltOff.metrics.find(m => m.name === 'total_rev')!;
+          expect(totalRevOff.displayName).toBeUndefined();
+          expect(totalRevOff.extendedMetadata).toBeUndefined();
+        });
+      }
+
+      // With KCMD_OSSIE_0_3=0 and KCMD_OSSIE_0_3_KC_METADATA=1, kcMetadataEnabled()
+      // is false, so library emit, refusal, preflight, and read stay off too.
+      withOssie03('0', () => withOssie03KcMetadata('1', () => {
+        const emitted01 = generateCatalogResources(model, OPTS).entries;
+        const rel01 = emitted01.find(e => e.name.endsWith('/relationships/self_rel'))!;
+        expect(rel01.aspects!['dataplex-types.global.semantic-relationship'].data!.cardinality)
+            .toBeUndefined();
+        const ent01 = emitted01.find(e => e.name.endsWith('/entities/orders'))!;
+        expect(Object.keys(ent01.aspects!).some(k => k.includes('semantic-extended-metadata')))
+            .toBe(false);
+        expect(unstorable03Error(model)).toContain('cardinality');
+        const anchor03 = entries.find(e => e.name.endsWith('/entries/retail'))!;
+        expect(needsStoredCardinalityCheck(anchor03)).toBe(true);
+        const withCard = structuredClone(cleanEntries);
+        withCard.find(e => e.name.endsWith('/relationships/self_rel'))!
+            .aspects!['dataplex-types.global.semantic-relationship'].data!.cardinality = 'ONE_TO_ONE';
+        expect(() => modelsFromCatalogResources(withCard)).toThrow(
+            "relationship 'self_rel': stored 'cardinality' (ONE_TO_ONE) is not supported by this kcmd yet");
+        const [rebuilt01] = modelsFromCatalogResources(entriesWithoutCard).models;
+        expect(rebuilt01.entities[0].fields.find(f => f.name === 'amount')!.displayName)
+            .toBeUndefined();
+        expect(rebuilt01.metrics.find(m => m.name === 'total_rev')!.displayName)
+            .toBeUndefined();
+      }));
+
+      // 0.2.0dev anchor ignores stored cardinality and semantic-extended-metadata regardless of flag.
+      const v02Entries = withOssie03('0', () => {
+        const v02Model = loadModels(`version: "0.2.0.dev0/google"
+semantic_model:
+  - name: retail_v02
+    entities:
+      - name: orders
+        source: ${TBL('orders')}
+        primary_key: [id]
+        fields:
+          - {name: id, expression: o_id}
+          - {name: amount, expression: o_amt}
+    metrics:
+      - {name: total_rev, expression: "SUM(orders.amount)"}
+    relationships:
+      - {name: self_rel, from: orders, to: orders, from_columns: [id], to_columns: [id]}
+`).models[0];
+        return generateCatalogResources(v02Model, OPTS).entries;
+      });
+      v02Entries.find(e => e.name.endsWith('/relationships/self_rel'))!
+          .aspects!['dataplex-types.global.semantic-relationship'].data!.cardinality = 'ONE_TO_MANY';
+      v02Entries.find(e => e.name.endsWith('/entities/orders'))!
+          .aspects!['dataplex-types.global.semantic-extended-metadata@Schema.amount'] = {
+            aspectType: 'projects/dataplex-types/locations/global/aspectTypes/semantic-extended-metadata',
+            data: {
+              displayName: 'Amount',
+              extendedMetadata: {default_aggregation: 'sum', hidden: false},
+            },
+          };
+      v02Entries.find(e => e.name.endsWith('/metrics/total_rev'))!
+          .aspects!['dataplex-types.global.semantic-extended-metadata'] = {
+            aspectType: 'projects/dataplex-types/locations/global/aspectTypes/semantic-extended-metadata',
+            data: {
+              displayName: 'Total Rev',
+              extendedMetadata: {desired_direction: 'higher_is_better'},
+            },
+          };
+      for (const flag of [undefined, '0', '1'] as const) {
+        withOssie03KcMetadata(flag, () => {
+          const res02 = modelsFromCatalogResources(v02Entries);
+          expect(res02.warnings).toEqual([]);
+          const [rebuilt02] = res02.models;
+          expect(rebuilt02.relationships[0].cardinality).toBeUndefined();
+          const amt02 = rebuilt02.entities[0].fields.find(f => f.name === 'amount')!;
+          expect(amt02.displayName).toBeUndefined();
+          expect(amt02.extendedMetadata).toBeUndefined();
+          const totalRev02 = rebuilt02.metrics.find(m => m.name === 'total_rev')!;
+          expect(totalRev02.displayName).toBeUndefined();
+          expect(totalRev02.extendedMetadata).toBeUndefined();
+        });
+      }
     });
   });
 });

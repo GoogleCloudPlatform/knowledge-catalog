@@ -11,12 +11,12 @@
 import {describe, expect, test} from 'bun:test';
 
 import type {OverviewSidecar} from '../../../src/libts/layouts/semantic-model';
-import {DataType, Entity, SemanticModel} from '../../../src/libts/semantic/ir';
+import {DataType, Entity, ossie03KcMetadataEnabled, SemanticModel} from '../../../src/libts/semantic/ir';
 import {semanticLinkId} from '../../../src/libts/semantic/kc_ids';
-import {generateCatalogResources, KcGenerateOptions} from '../../../src/libts/semantic/knowledge_catalog';
+import {generateCatalogResources, KcGenerateOptions, unstorable03Error} from '../../../src/libts/semantic/knowledge_catalog';
 import {loadModels} from '../../../src/libts/semantic/loader';
 import {applyProfileFile, loadProfileFile} from '../../../src/libts/semantic/resolve_profiles';
-import {pinOssie03, withOssie03} from '../ossie03';
+import {pinOssie03, withOssie03, withOssie03KcMetadata} from '../ossie03';
 
 pinOssie03('0');
 
@@ -998,6 +998,111 @@ metrics:
         refLink('customer_latest_order', 'source', 'customers'), refLink('customer_latest_order', 'target', 'orders'),
         refLink('parent_order', 'source', 'orders'),
       ]);
+    });
+  });
+
+  test('emits relationship cardinality and semantic-extended-metadata on fields and metrics when KCMD_OSSIE_0_3_KC_METADATA=1, omitting them when unset or off', () => {
+    for (const [value, on] of [
+      [undefined, false], ['', false], ['0', false], ['true', false], [' 1', false], ['1', true],
+    ] as const) {
+      expect(withOssie03KcMetadata(value, ossie03KcMetadataEnabled)).toBe(on);
+    }
+
+    withOssie03('1', () => {
+      const model = load(`version: "0.3.0.dev0/google"
+name: retail
+entities:
+  - name: orders
+    source: ${TABLE('orders')}
+    primary_key: [order_id]
+    fields:
+      - {name: order_id, expression: {sql: o_id}}
+      - {name: buyer_id, display_name: Buyer ID, expression: {sql: o_cust_id}}
+      - {name: order_date, datatype: Date, dimension: {is_time: true}, extended_metadata: {hidden: false, group_labels: [], default_time_granularity: auto}, expression: {sql: o_date}}
+      - {name: amount, display_name: Sales Amount, extended_metadata: {group_labels: [Revenue, ""], default_aggregation: sum}, expression: {sql: o_amount}}
+    metrics:
+      - {name: total_refunds, display_name: Total Refunds, extended_metadata: {hidden: true, desired_direction: lower_is_better, group_labels: [Revenue]}, expression: {sql: "SUM(amount)"}}
+      - {name: bare_metric, expression: {sql: "COUNT(order_id)"}}
+  - {name: customers, source: ${TABLE('customers')}, primary_key: [customer_id], fields: [{name: customer_id, expression: {sql: c_id}}]}
+relationships:
+  - {name: r_none, from: orders, to: customers, from_columns: [buyer_id], to_columns: [customer_id]}
+  - {name: r_mto, from: orders, to: customers, from_columns: [buyer_id], to_columns: [customer_id], cardinality: ManyToOne}
+  - {name: r_otm, from: customers, to: orders, from_columns: [customer_id], to_columns: [buyer_id], cardinality: OneToMany}
+  - {name: r_oto, from: orders, to: customers, from_columns: [buyer_id], to_columns: [customer_id], cardinality: OneToOne}
+metrics:
+  - {name: total_orders, display_name: Total Orders, expression: {sql: "COUNT(orders.order_id)"}}
+  - {name: net_sales, extended_metadata: {desired_direction: higher_is_better}, expression: {sql: "SUM(orders.amount)"}}
+  - {name: plain_count, expression: {sql: "COUNT(orders.order_id)"}}
+`);
+
+      // Flag off (unset and '0'): emitter omits cardinality and semantic-extended-metadata,
+      // and unstorable03Error refuses them without leaking the env var name.
+      for (const flag of [undefined, '0'] as const) {
+        withOssie03KcMetadata(flag, () => {
+          const off = generateCatalogResources(model, OPTS);
+          for (const e of off.entries) {
+            expect(Object.keys(e.aspects ?? {}).some(k => k.includes('semantic-extended-metadata'))).toBe(false);
+            const rel = e.aspects?.[KEY('semantic-relationship')]?.data;
+            if (rel) expect('cardinality' in rel).toBe(false);
+          }
+          const err = unstorable03Error(model);
+          expect(err).toContain("Knowledge Catalog cannot store these parts of model 'retail' yet");
+          expect(err).toContain("'cardinality: OneToMany'");
+          expect(err).toContain("'display_name'");
+          expect(err).toContain("'extended_metadata'");
+          expect(err).not.toContain('KCMD_OSSIE_0_3_KC_METADATA');
+        });
+      }
+
+      // Flag on: unstorable03Error returns undefined and emitter writes all aspects.
+      withOssie03KcMetadata('1', () => {
+        expect(unstorable03Error(model)).toBeUndefined();
+        const out = generateCatalogResources(model, OPTS);
+        const byId = new Map(out.entries.map(e => [e.name.split('/entries/')[1], e]));
+
+        // Relationship cardinality: mapped when declared, absent when omitted.
+        const relData = (n: string) => byId.get(`retail/relationships/${n}`)!.aspects![KEY('semantic-relationship')].data!;
+        expect('cardinality' in relData('r_none')).toBe(false);
+        expect([relData('r_mto').cardinality, relData('r_otm').cardinality, relData('r_oto').cardinality])
+            .toEqual(['MANY_TO_ONE', 'ONE_TO_MANY', 'ONE_TO_ONE']);
+
+        // Field semantic-extended-metadata at @Schema.<field>, omitted when unset.
+        const orders = byId.get('retail/entities/orders')!;
+        expect(orders.entrySource!.displayName).toBe('orders');
+        expect(orders.aspects![`${KEY('semantic-extended-metadata')}@Schema.order_id`]).toBeUndefined();
+        expect(orders.aspects![`${KEY('semantic-extended-metadata')}@Schema.buyer_id`].data)
+            .toEqual({displayName: 'Buyer ID'});
+        expect(orders.aspects![`${KEY('semantic-extended-metadata')}@Schema.order_date`].data)
+            .toEqual({extendedMetadata: {default_time_granularity: 'auto', group_labels: [], hidden: false}});
+        const amtMeta = orders.aspects![`${KEY('semantic-extended-metadata')}@Schema.amount`].data!;
+        expect(amtMeta).toEqual({
+          displayName: 'Sales Amount',
+          extendedMetadata: {default_aggregation: 'sum', group_labels: ['Revenue', '']},
+        });
+        expect(Object.keys(amtMeta.extendedMetadata)).toEqual(['default_aggregation', 'group_labels']);
+
+        // Entity-scoped and model-level metrics keep entrySource.displayName as name.
+        const refunds = byId.get('retail/entities/orders/metrics/total_refunds')!;
+        expect(refunds.entrySource!.displayName).toBe('total_refunds');
+        expect(refunds.aspects![KEY('semantic-extended-metadata')].data).toEqual({
+          displayName: 'Total Refunds',
+          extendedMetadata: {desired_direction: 'lower_is_better', group_labels: ['Revenue'], hidden: true},
+        });
+        expect(Object.keys(refunds.aspects![KEY('semantic-extended-metadata')].data!.extendedMetadata))
+            .toEqual(['desired_direction', 'group_labels', 'hidden']);
+        expect(byId.get('retail/entities/orders/metrics/bare_metric')!.aspects![KEY('semantic-extended-metadata')]).toBeUndefined();
+
+        expect(byId.get('retail/metrics/total_orders')!.entrySource!.displayName).toBe('total_orders');
+        expect(byId.get('retail/metrics/total_orders')!.aspects![KEY('semantic-extended-metadata')].data)
+            .toEqual({displayName: 'Total Orders'});
+        expect(byId.get('retail/metrics/net_sales')!.aspects![KEY('semantic-extended-metadata')].data)
+            .toEqual({extendedMetadata: {desired_direction: 'higher_is_better'}});
+        expect(byId.get('retail/metrics/plain_count')!.aspects![KEY('semantic-extended-metadata')]).toBeUndefined();
+        // Model, entity, and relationship entries never carry entry-level semantic-extended-metadata.
+        expect(byId.get('retail')!.aspects![KEY('semantic-extended-metadata')]).toBeUndefined();
+        expect(orders.aspects![KEY('semantic-extended-metadata')]).toBeUndefined();
+        expect(byId.get('retail/relationships/r_mto')!.aspects![KEY('semantic-extended-metadata')]).toBeUndefined();
+      });
     });
   });
 });

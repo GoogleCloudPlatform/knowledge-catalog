@@ -31,7 +31,11 @@ import {
   linkTypeId,
   sameLinkReferences,
 } from '../../../src/libts/semantic/kc_entries';
+import {semanticAspectTypes} from '../../../src/libts/semantic/kc_read';
 import {KcResources} from '../../../src/libts/semantic/knowledge_catalog';
+import {pinOssie03, withOssie03, withOssie03KcMetadata} from '../ossie03';
+
+pinOssie03('0');
 
 const MODEL_TYPE =
     'projects/dataplex-types/locations/global/entryTypes/semantic-model';
@@ -412,6 +416,44 @@ describe('entryAspectKeys', () => {
           'staging-types.us.overview@*',
         ]));
       });
+
+  test('entryAspectKeys and semanticAspectTypes include semantic-extended-metadata only when both KCMD_OSSIE_0_3=1 and KCMD_OSSIE_0_3_KC_METADATA=1', () => {
+    const entity = makeEntry('sales/entities/orders', ENTITY_TYPE);
+    const metric = makeEntry('sales/metrics/revenue', METRIC_TYPE);
+    const model = makeEntry('sales', MODEL_TYPE);
+    const rel = makeEntry('sales/relationships/o2c', RELATIONSHIP_TYPE);
+
+    // Omitted whenever either flag is off (including 0.3=0 with KC_METADATA=1, and 0.3=1 with KC_METADATA unset or '0').
+    for (const [f03, fMeta] of [
+      ['0', undefined], ['0', '0'], ['0', '1'], ['1', undefined], ['1', '0'],
+    ] as const) {
+      withOssie03(f03, () => withOssie03KcMetadata(fMeta, () => {
+        for (const e of [model, entity, metric, rel]) {
+          expect([...entryAspectKeys(e)].some(k => k.includes('semantic-extended-metadata'))).toBe(false);
+        }
+        for (const t of [MODEL_TYPE, ENTITY_TYPE, METRIC_TYPE, RELATIONSHIP_TYPE]) {
+          expect(semanticAspectTypes(t)!.some(a => a.endsWith('/semantic-extended-metadata'))).toBe(false);
+        }
+      }));
+    }
+
+    // Both flags on: entity gets @*, metric gets entry-level, model and relationship get neither.
+    withOssie03('1', () => withOssie03KcMetadata('1', () => {
+      expect(entryAspectKeys(entity).has('dataplex-types.global.semantic-extended-metadata@*')).toBe(true);
+      expect(entryAspectKeys(entity).has('dataplex-types.global.semantic-extended-metadata')).toBe(false);
+      expect(entryAspectKeys(metric).has('dataplex-types.global.semantic-extended-metadata')).toBe(true);
+      expect(entryAspectKeys(model).has('dataplex-types.global.semantic-extended-metadata')).toBe(false);
+      expect(entryAspectKeys(rel).has('dataplex-types.global.semantic-extended-metadata')).toBe(false);
+      expect(entryAspectKeys(entity, {systemTypeProject: 'staging-types', systemTypeLocation: 'us'})
+          .has('staging-types.us.semantic-extended-metadata@*')).toBe(true);
+
+      const ext = 'projects/dataplex-types/locations/global/aspectTypes/semantic-extended-metadata';
+      expect(semanticAspectTypes(ENTITY_TYPE)).toContain(ext);
+      expect(semanticAspectTypes(METRIC_TYPE)).toContain(ext);
+      expect(semanticAspectTypes(MODEL_TYPE)).not.toContain(ext);
+      expect(semanticAspectTypes(RELATIONSHIP_TYPE)).not.toContain(ext);
+    }));
+  });
 });
 
 describe('sameLinkReferences', () => {

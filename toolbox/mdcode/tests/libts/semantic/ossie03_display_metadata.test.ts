@@ -16,7 +16,7 @@ import {loadSqlEngine} from '../../../src/libts/semantic/sql_parser';
 import {validatePushRequirements} from '../../../src/libts/semantic/validate';
 import {profiles, push} from '../../../src/tool/commands';
 import {passCatalogPreflight, passGraphChecks, passSourceCheck, TEST_API_CONTEXT} from '../mocks';
-import {pinOssie03, withOssie03} from '../ossie03';
+import {pinOssie03, withOssie03, withOssie03KcMetadata} from '../ossie03';
 
 pinOssie03('1');
 beforeAll(loadSqlEngine);
@@ -252,7 +252,7 @@ describe('CLI smoke checks for 0.3.0 display_name and extended_metadata', () => 
     mock.restore();
   });
 
-  test('push --validate-only and kcmd profiles refuse unstorable metadata until b/595792432 and report invalid profile or field metadata', async () => {
+  test('push --validate-only and kcmd profiles refuse display_name and extended_metadata when KCMD_OSSIE_0_3_KC_METADATA is off, accept them when on, and report invalid metadata', async () => {
     cwd = process.cwd();
     dir = fs.mkdtempSync(path.join(os.tmpdir(), 'kcmd-ossie03-meta-'));
     process.chdir(dir);
@@ -277,11 +277,20 @@ describe('CLI smoke checks for 0.3.0 display_name and extended_metadata', () => 
         {name: 'o_id', expression: {sql: 'o_id'}}, {name: 'amount', expression: {sql: 'o_amount'}},
       ]}],
     }));
-    expect([await push({validateOnly: true}), await profiles()]).toEqual([1, 1]);
-    expect(errs()).toContain("Knowledge Catalog cannot store these parts of model 'sales' yet");
-    expect(errs()).toContain("field 'orders.amount' sets 'display_name' and 'extended_metadata'");
-    expect(errs()).toContain("metric 'orders.entity_sales' sets 'display_name' and 'extended_metadata'");
-    expect(errs()).toContain("metric 'total_sales' sets 'display_name' and 'extended_metadata'");
+    await withOssie03KcMetadata(undefined, async () => {
+      expect([await push({validateOnly: true}), await profiles()]).toEqual([1, 1]);
+      expect(errs()).toContain("Knowledge Catalog cannot store these parts of model 'sales' yet");
+      expect(errs()).toContain("field 'orders.amount' sets 'display_name' and 'extended_metadata'");
+      expect(errs()).toContain("metric 'orders.entity_sales' sets 'display_name' and 'extended_metadata'");
+      expect(errs()).toContain("metric 'total_sales' sets 'display_name' and 'extended_metadata'");
+      expect(errs()).not.toContain('KCMD_OSSIE_0_3_KC_METADATA');
+    });
+
+    await withOssie03KcMetadata('1', async () => {
+      errSpy.mockClear();
+      expect([await push({validateOnly: true}), await profiles()]).toEqual([0, 0]);
+      expect(errs()).toBe('');
+    });
 
     fs.writeFileSync(path.join(eg, 'sales.profile.prod.yaml'), yaml.stringify({
       name: 'prod',

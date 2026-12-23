@@ -24,7 +24,7 @@ import * as path from 'path';
 
 import {generateCatalogResources} from '../../../src/libts/semantic/knowledge_catalog';
 import {loadModels, LoadOptions} from '../../../src/libts/semantic/loader';
-import {pinOssie03, withOssie03} from '../ossie03';
+import {pinOssie03, withOssie03, withOssie03KcMetadata} from '../ossie03';
 
 pinOssie03('0');
 
@@ -94,6 +94,6 @@ describe(
       }
 
       test('ossie03/kc_retail.yaml', () => {
-        withOssie03('1', () => checkGolden('ossie03/kc_retail.yaml'));
+        withOssie03('1', () => withOssie03KcMetadata('1', () => checkGolden('ossie03/kc_retail.yaml')));
       });
     });

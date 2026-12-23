@@ -11,10 +11,10 @@
 // The `semantic-model`, `semantic-entity`, `semantic-metric` and
 // `semantic-relationship` entry and aspect types, the `semantic-link` entry
 // link and aspect types, and the other types this emitter references (the
-// `schema`, `guidelines`, `semantic-extensions`, `overview` and
-// `sql-expressions` aspect types and the `reference` entry link type) are
-// built-in system types under `dataplex-types/global`. This emitter references
-// them; it never provisions them.
+// `schema`, `guidelines`, `semantic-extensions`, `semantic-extended-metadata`,
+// `overview` and `sql-expressions` aspect types and the `reference` entry link
+// type) are built-in system types under `dataplex-types/global`. This emitter
+// references them; it never provisions them.
 //
 // An action (a write operation the model defines) and a constraint (an
 // invariant the model states) are published the same way: one entry each,
@@ -29,10 +29,13 @@
 // and sql-expressions. An entity entry has sql-expressions too when one of its
 // fields has an expression. Model, entity, metric and relationship entries
 // also carry guidelines, semantic-extensions and overview when the object has
-// content for them. A field has no entry, so its guidelines,
-// semantic-extensions and overview go on its entity's entry at the field's
-// path. `guidelines` holds the object's instructions and, in `data`, its
-// custom `ai_context` members.
+// content for them. In 0.3.0 with KCMD_OSSIE_0_3_KC_METADATA on, a metric also
+// carries semantic-extended-metadata when it has display_name or
+// extended_metadata, and a field carries semantic-extended-metadata at its path
+// on the entity entry. A field has no entry, so its guidelines,
+// semantic-extensions, and overview also go on its entity's entry at the
+// field's path. `guidelines` holds the object's instructions and, in `data`,
+// its custom `ai_context` members.
 //
 // Each relationship is an entry, `<model>/relationships/<name>`, that carries
 // semantic-relationship. A `semantic-link` entry link joins each ordered pair
@@ -46,7 +49,7 @@
 import type {Aspect, Entry, EntryLink} from '../gcp/dataplex';
 import type {OverviewSidecar} from '../layouts/semantic-model';
 
-import {AiContext, CustomExtension, DataType, DeploymentSpec, Entity, Field, isOssie03Version, Metric, ProfileSpec, Relationship, SemanticModel} from './ir';
+import {AiContext, CustomExtension, DataType, DeploymentSpec, Entity, Field, FieldExtendedMetadata, isOssie03Version, kcMetadataEnabled, Metric, MetricExtendedMetadata, ProfileSpec, Relationship, RelationshipCardinality, SemanticModel} from './ir';
 import {actionEntries} from './kc_actions';
 import {constraintEntries} from './kc_constraints';
 import {Namer, ownedEntryIdPrefixes, semanticLinkId} from './kc_ids';
@@ -344,6 +347,12 @@ function directedLink(
   };
 }
 
+const CARDINALITY_TO_KC: Record<RelationshipCardinality, string> = {
+  ManyToOne: 'MANY_TO_ONE',
+  OneToMany: 'ONE_TO_MANY',
+  OneToOne: 'ONE_TO_ONE',
+};
+
 // The semantic-relationship aspect, with join columns as written.
 function relationshipAspectData(
     model: SemanticModel, rel: Relationship): Record<string, any> {
@@ -363,6 +372,10 @@ function relationshipAspectData(
     target: endpoint(rel.destination),
     profiles: nonEmpty(profiles),
     synonyms: nonEmpty(rel.aiContext?.synonyms),
+    cardinality: isOssie03Version(model.version) &&
+            kcMetadataEnabled() && rel.cardinality ?
+        CARDINALITY_TO_KC[rel.cardinality] :
+        undefined,
   });
 }
 
@@ -404,11 +417,13 @@ function unstorableMemberWarnings(model: SemanticModel): string[] {
 
 /**
  * Returns an error naming every 0.3.0 construct in `model` that Knowledge
- * Catalog cannot store until b/595792432 lands, or undefined when the model
- * uses none or is not a 0.3.0 model.
+ * Catalog cannot store while metadata storage (`kcMetadataEnabled()`) is off,
+ * or undefined when it is on, the model uses none, or the model is not 0.3.0.
  */
 export function unstorable03Error(model: SemanticModel): string|undefined {
-  if (!isOssie03Version(model.version)) return undefined;
+  if (!isOssie03Version(model.version) || kcMetadataEnabled()) {
+    return undefined;
+  }
   const items: string[] = [];
   for (const rel of model.relationships ?? []) {
     if (rel.cardinality === undefined) continue;
@@ -543,6 +558,46 @@ function extensionsAspectData(
   return blocks.length ? {customExtensions: blocks} : undefined;
 }
 
+// The semantic-extended-metadata aspect of a 0.3.0 field or metric: displayName
+// and extendedMetadata (with its file keys in name order). Undefined when the
+// model is not 0.3.0, metadata storage (`kcMetadataEnabled()`) is off, or
+// neither value is present.
+function extendedMetadataAspectData(
+    object: {
+      displayName?: string;
+      extendedMetadata?: FieldExtendedMetadata|MetricExtendedMetadata;
+    },
+    version?: SemanticModel['version']): Record<string, any>|undefined {
+  if (!isOssie03Version(version) || !kcMetadataEnabled()) {
+    return undefined;
+  }
+  const displayName = object.displayName || undefined;
+  const raw = object.extendedMetadata;
+  const entries: Array<[string, unknown]> = [];
+  if (raw) {
+    if ('defaultAggregation' in raw && raw.defaultAggregation !== undefined) {
+      entries.push(['default_aggregation', raw.defaultAggregation]);
+    }
+    if ('defaultTimeGranularity' in raw &&
+        raw.defaultTimeGranularity !== undefined) {
+      entries.push(['default_time_granularity', raw.defaultTimeGranularity]);
+    }
+    if ('desiredDirection' in raw && raw.desiredDirection !== undefined) {
+      entries.push(['desired_direction', raw.desiredDirection]);
+    }
+    if (raw.groupLabels !== undefined) {
+      entries.push(['group_labels', [...raw.groupLabels]]);
+    }
+    if (raw.hidden !== undefined) {
+      entries.push(['hidden', raw.hidden]);
+    }
+  }
+  const extendedMetadata =
+      entries.length ? Object.fromEntries(entries) : undefined;
+  if (!displayName && !extendedMetadata) return undefined;
+  return compact({displayName, extendedMetadata});
+}
+
 // The semantic-model aspect.
 function modelAspectData(model: SemanticModel): Record<string, any> {
   const declared: DeploymentSpec[] = model.deployments ?? [];
@@ -572,8 +627,11 @@ function entityAspects(
     'schema': schemaAspectData(fields),
     ...objectAspects(entity, model.version),
     ...Object.assign(
-        {}, ...fields.map(
-                f => objectAspects(f, model.version, `@Schema.${f.name}`))),
+        {}, ...fields.map(f => compact({
+              ...objectAspects(f, model.version, `@Schema.${f.name}`),
+              [`semantic-extended-metadata@Schema.${f.name}`]:
+                  extendedMetadataAspectData(f, model.version),
+            }))),
     'sql-expressions': fieldExpressionsData(model, entity),
   });
 }
@@ -672,6 +730,8 @@ function metricAspects(
   return compact({
     'semantic-metric': metricAspectData(model, metric, ownerName),
     ...objectAspects(metric, model.version),
+    'semantic-extended-metadata':
+        extendedMetadataAspectData(metric, model.version),
     'sql-expressions': expressions.length ? {expressions} : undefined,
   });
 }
