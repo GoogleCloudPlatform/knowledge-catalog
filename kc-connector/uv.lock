@@ -123,6 +123,10 @@ iceberg = [
     { name = "pyiceberg", extra = ["adlfs", "dynamodb", "glue", "hive", "pyarrow", "s3fs", "snappy"] },
     { name = "sortedcontainers" },
 ]
+informatica = [
+    { name = "defusedxml" },
+    { name = "requests" },
+]
 informix = [
     { name = "jdk4py" },
     { name = "jpype1" },
@@ -2514,6 +2518,9 @@ hive-metastore = [
 iceberg = [
     { name = "acryl-datahub", extra = ["iceberg"] },
 ]
+informatica = [
+    { name = "acryl-datahub", extra = ["informatica"] },
+]
 informix = [
     { name = "acryl-datahub", extra = ["informix"] },
 ]
@@ -2585,6 +2592,7 @@ requires-dist = [
     { name = "acryl-datahub", extras = ["hex"], marker = "extra == 'hex'", specifier = "==1.7.0.17" },
     { name = "acryl-datahub", extras = ["hive"], marker = "extra == 'hive'", specifier = "==1.7.0.17" },
     { name = "acryl-datahub", extras = ["iceberg"], marker = "extra == 'iceberg'", specifier = "==1.7.0.17" },
+    { name = "acryl-datahub", extras = ["informatica"], marker = "extra == 'informatica'", specifier = "==1.7.0.17" },
     { name = "acryl-datahub", extras = ["informix"], marker = "extra == 'informix'", specifier = "==1.7.0.17" },
     { name = "acryl-datahub", extras = ["kafka"], marker = "extra == 'kafka'", specifier = "==1.7.0.17" },
     { name = "acryl-datahub", extras = ["kinesis"], marker = "extra == 'kinesis'", specifier = "==1.7.0.17" },
@@ -2651,7 +2659,7 @@ requires-dist = [
     { name = "wcmatch", marker = "extra == 'delta-lake'", specifier = ">=11.2,<14.0.0" },
     { name = "wcmatch", marker = "extra == 's3'", specifier = ">=11.2,<14.0.0" },
 ]
-provides-extras = ["abs", "aerospike", "cassandra", "cockroachdb", "cube", "db2", "delta-lake", "dlt", "flink", "glue", "grafana", "hex", "hive", "hive-metastore", "iceberg", "informix", "kafka", "kinesis", "mariadb", "metabase", "mongodb", "nifi", "pulsar", "s3", "superset", "tableau", "tidb", "timescaledb"]
+provides-extras = ["abs", "aerospike", "cassandra", "cockroachdb", "cube", "db2", "delta-lake", "dlt", "flink", "glue", "grafana", "hex", "hive", "hive-metastore", "iceberg", "informatica", "informix", "kafka", "kinesis", "mariadb", "metabase", "mongodb", "nifi", "pulsar", "s3", "superset", "tableau", "tidb", "timescaledb"]
 
 [[package]]
 name = "linear-tsv"

@@ -121,6 +121,7 @@ hive-metastore = [
     "thrift-sasl>=0.4.3,<1.0.0",
 ]
 iceberg = ["acryl-datahub[iceberg]==1.7.0.17"]
+informatica = ["acryl-datahub[informatica]==1.7.0.17"]
 informix = ["acryl-datahub[informix]==1.7.0.17"]
 kafka = ["acryl-datahub[kafka]==1.7.0.17"]
 kinesis = ["acryl-datahub[kinesis]==1.7.0.17"]
