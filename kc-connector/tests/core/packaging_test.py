@@ -55,10 +55,16 @@ _EXTRAS_WITHOUT_DATAHUB_EXTRA = frozenset({"dlt"})
 _EXTRAS_WITH_EXPLICIT_DEPS = frozenset({
     "abs",
     "delta-lake",
+    "fivetran",
     "hive-metastore",
     "s3",
 })
-_EXTRAS_WITH_PATCHED_WCMATCH = frozenset({"abs", "delta-lake", "s3"})
+_EXTRAS_WITH_PATCHED_WCMATCH = frozenset({
+    "abs",
+    "delta-lake",
+    "fivetran",
+    "s3",
+})
 
 
 def _dist_name(requirement: str) -> str:
