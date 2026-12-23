@@ -97,6 +97,35 @@ delta-lake = [
 # uses for run history; without it, it reads the pipelines' state from disk.
 # See docs/dlt.md.
 dlt = ["acryl-datahub==1.7.0.17"]
+# DataHub's fivetran extra pins wcmatch<11.0.0 (wcmatch==10.2.1,
+# GHSA-53pm-wgxf-c6qf, fixed in 11.2) and cryptography<51.0.0 (while other
+# extras resolve cryptography 51.x). Pin base DataHub plus the direct fivetran
+# runtime dependencies with wcmatch>=11.2,<14.0.0 and cryptography>=50.0.0
+# so both pip and uv installs resolve cleanly without the vulnerable wcmatch.
+fivetran = [
+    "acryl-datahub==1.7.0.17",
+    "cachetools<6.0.0",
+    "cryptography>=50.0.0,<52.0.0",
+    "databricks-sdk>=0.30.0,<1.0.0",
+    "databricks-sql-connector>=4.7.0,<5.0.0",
+    "databricks-sqlalchemy>=2.0.0,<3.0.0",
+    "google-cloud-bigquery>=3.14.0,<4.0.0",
+    "google-cloud-datacatalog>=1.5.0,<4.0.0",
+    "google-cloud-logging>=3.0.0,<4.0.0",
+    "google-cloud-resource-manager>=1.0.0,<2.0.0",
+    "greenlet<4.0.0",
+    "more-itertools>=8.12.0,<11.0.0",
+    "msal<2.0.0",
+    "pandas<3.0.0",
+    "parse>=1.19.0,<2.0.0",
+    "snowflake-connector-python>=4.7.3,<5.0.0",
+    "snowflake-sqlalchemy>=1.11.0,<2.0.0",
+    "sqlalchemy>=2.0.0,<2.1",
+    "sqlalchemy-bigquery>=1.5.0,<2.0.0",
+    "sqlglot[c]==30.12.0",
+    "tenacity>=8.0.1,<9.0.0",
+    "wcmatch>=11.2,<14.0.0",
+]
 flink = ["acryl-datahub[flink]==1.7.0.17"]
 glue = ["acryl-datahub[glue]==1.7.0.17"]
 grafana = ["acryl-datahub[grafana]==1.7.0.17"]
