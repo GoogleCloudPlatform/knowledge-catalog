@@ -16,9 +16,6 @@ import {generateCatalogResources} from '../../../src/libts/semantic/knowledge_ca
 import {fromDocument, LoadedModel, loadModels} from '../../../src/libts/semantic/loader';
 import {applyProfileFile, loadProfileFile} from '../../../src/libts/semantic/resolve_profiles';
 import {validatePushRequirements} from '../../../src/libts/semantic/validate';
-import {pinOssie03} from '../ossie03';
-
-pinOssie03('1');
 
 const FIXTURES = path.join(__dirname, 'fixtures');
 const OPTS = {
@@ -98,7 +95,6 @@ const MCP = {
     tool: 'place_order'
   },
 };
-
 
 describe('loader parses actions', () => {
   test('reads name, description, executor, and typed parameters', () => {
@@ -513,7 +509,6 @@ describe('loader parses actions', () => {
   });
 });
 
-
 describe('validatePushRequirements gates actions', () => {
   const target =
       'bigquery.googleapis.com/projects/p/datasets/d/propertyGraphs/g';
@@ -895,7 +890,6 @@ describe('validatePushRequirements gates actions', () => {
   });
 });
 
-
 describe('Knowledge Catalog publish/pull round trip', () => {
   const model = loadFixtureModel('ossie03/actions_place_order.yaml');
   const ACTION_ENTRY_TYPE = '/entryTypes/semantic-action';
@@ -1052,7 +1046,6 @@ describe('Knowledge Catalog publish/pull round trip', () => {
   });
 });
 
-
 // The round trip above covers one MCP action in detail. These cover the shapes
 // that differ: the other two executor kinds, an action with no parameters, and
 // an action with neither a description nor instructions -- the cases where the
@@ -1182,7 +1175,6 @@ describe('Knowledge Catalog round trip across executor kinds', () => {
   });
 });
 
-
 describe('an action parameter projected from an abstract entity', () => {
   test(
       'publishes with no warning, since the entity has an entry',
@@ -1222,7 +1214,6 @@ describe('an action parameter projected from an abstract entity', () => {
             .toEqual([]);
       });
 });
-
 
 describe('parameter description, required, and default', () => {
   test(
@@ -1449,7 +1440,6 @@ describe('parameter description, required, and default', () => {
   });
 });
 
-
 describe('a published statement and a run read the verb the same way', () => {
   // Valid DML statements can begin with leading whitespace, comments, or CTEs,
   // or use dialect-specific upsert forms (`INSERT OR UPDATE`). `kcmd push`
@@ -1539,7 +1529,6 @@ describe('a published statement and a run read the verb the same way', () => {
   });
 });
 
-
 describe('a lone projection is not blamed for a duplication', () => {
   const target =
       'bigquery.googleapis.com/projects/p/datasets/d/propertyGraphs/g';
@@ -1625,7 +1614,6 @@ describe('a lone projection is not blamed for a duplication', () => {
         'multiple parameters projected from \'Account.accountId\'');
   });
 });
-
 
 describe('docs/semantic-model/actions.md', () => {
   test('Section 1 of docs/semantic-model/actions.md loads, validates, and publishes', () => {

@@ -22,7 +22,7 @@ import {alloyDbTargets, graphDeploymentProfiles, isGraphEngine, ResolvedDeployme
 import {expressionProblems, ifResolvable, inlineDialectProblems, placementProblems, resolvableFieldNames} from './expression_checks';
 import {GraphElement, resolveKeyFieldColumn} from './graph_ddl';
 import {Action, ActionParameter, allMetrics, checkedJoinSides, Constraint, coversKey, DATA_TYPES, Entity, Executor, expressionDialectFor, expressionForDialect, Field, FIELD_DEFINITION_KEYS, hasUsableKey, isFieldBound, isOssie03Version, matchesKey, Metric, ProfileSpec, referencedSide, SemanticModel, SQL_EXECUTOR_VERBS} from './ir';
-import {article, databaseOf, dialectLookupKey, entitiesWord, entityWord, expressionFormFor, extensionsKey, flavorOf, HALF_BOUND_JOIN_PROBLEM, joinLengthProblem, listed, LoadedModel, plural, SemanticModelError, uncoveredJoinMessage, undefinedEndpointProblem, writtenSource} from './loader';
+import {article, databaseOf, dialectLookupKey, entitiesWord, entityWord, flavorOf, HALF_BOUND_JOIN_PROBLEM, joinLengthProblem, listed, LoadedModel, plural, SemanticModelError, uncoveredJoinMessage, undefinedEndpointProblem, writtenSource} from './loader';
 import {declaredName, lowerAscii, MAX_BIGQUERY_DESCRIPTION, MAX_BIGQUERY_EXTENSION_VALUE, MAX_BIGQUERY_SYNONYM_COUNT, MAX_BIGQUERY_SYNONYM_LENGTH, MAX_ENTRY_DESCRIPTION, NameKind, NameLookup, nameProblem} from './names';
 import {bindScalar, followedBy, storeCodeFor, storeMessage} from './parameters';
 import {DeclaredConcept, declaredConceptFields, declaredFieldNames, EntityFieldNames, InheritanceError, resolveInheritance, survivingModel} from './resolve_inheritance';
@@ -1538,11 +1538,7 @@ function writtenStatements(text: string): WrittenStatement[] {
     const seq = nodeAt(n, ...path);
     return yaml.isSeq(seq) ? seq.items : [];
   };
-  const actions = [
-    ...listAt(doc.contents, 'semantic_model')
-        .flatMap(m => listAt(m, 'actions')),
-    ...listAt(doc.contents, 'actions'),
-  ];
+  const actions = listAt(doc.contents, 'actions');
   // The collection that holds each node. A block collection's column is its
   // indent as the yaml library reads it, which an anchor or tag on its first
   // item does not move.
@@ -2031,15 +2027,14 @@ function inheritanceFailure(model: SemanticModel):
 }
 
 // The authored name of each property that defines a field rather than binds
-// it, for messages about a model of `version`.
-function authoredName(key: keyof Field, version: SemanticModel['version']):
-    string {
+// it.
+function authoredName(key: keyof Field): string {
   const names: Partial<Record<keyof Field, string>> = {
     type: 'datatype',
     displayName: 'display_name',
     aiContext: 'ai_context',
     extendedMetadata: 'extended_metadata',
-    customExtensions: extensionsKey(version),
+    customExtensions: 'nonportable_extensions',
   };
   return names[key] ?? key;
 }
@@ -2115,16 +2110,12 @@ function inheritanceRuleErrors(
         if (!inherited.has(field.name)) continue;
         const defined =
             FIELD_DEFINITION_KEYS.filter(k => field[k] !== undefined)
-                .map(k => `'${authoredName(k, model.version)}'`);
+                .map(k => `'${authoredName(k)}'`);
         if (defined.length) {
           errors.push(
-              expressionFormFor(model.version) === '0.3' ?
-                  `${where(entity.name)}: field '${field.name}' is inherited, ` +
-                      `so remove ${defined.join(', ')}; a subtype may only ` +
-                      `rebind an inherited field.` :
-                  `${where(entity.name)}: field '${field.name}' is inherited, ` +
-                      `so it may only be rebound to a column; remove ${
-                          defined.join(', ')}, which an ancestor defines.`);
+              `${where(entity.name)}: field '${field.name}' is inherited, ` +
+              `so remove ${defined.join(', ')}; a subtype may only ` +
+              `rebind an inherited field.`);
         }
         if (!isFieldBound(field)) {
           // A redeclaration sets `expression` and nothing else, so a line

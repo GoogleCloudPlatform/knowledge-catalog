@@ -14,9 +14,6 @@ import {ApiContext} from '../../../src/libts/gcp/context';
 import {bigQueryGraphTargets, deployBigQuery} from '../../../src/libts/semantic/deploy_bigquery';
 import {SemanticModel} from '../../../src/libts/semantic/ir';
 import {loadSemanticModels} from '../../../src/libts/semantic/loader';
-import {pinOssie03} from '../ossie03';
-
-pinOssie03('1');
 
 const CTX = new ApiContext('test-project', 'us', 'test-token');
 
@@ -65,7 +62,6 @@ function modelWithDeployments(...targets: string[]): SemanticModel {
     deployments: targets.map((target, i) => ({name: `d_${i}`, target})),
   };
 }
-
 
 describe('bigQueryGraphTargets', () => {
   test('parses a BigQuery Graph deployment target', () => {
@@ -138,7 +134,6 @@ describe('bigQueryGraphTargets', () => {
     expect(malformed).toEqual([hostTypo, scheme]);
   });
 });
-
 
 describe('deployBigQuery', () => {
   // Every execution path resolves the dataset location before submitting the

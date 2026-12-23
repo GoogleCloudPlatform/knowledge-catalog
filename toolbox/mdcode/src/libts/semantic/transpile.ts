@@ -1,15 +1,14 @@
 // Adds translated target-dialect SQL entries to a Semantic Model's expressions
 // by transpiling vendor SQL or ANSI_SQL that double-quotes column names.
 //
-// The loader (./loader) keeps every entry in `dialects` (and records
-// `stringForm`), while still picking a target/canonical `expression` valid
-// against the target (GoogleSQL/ANSI) and, when the source supplied a vendor
-// variant, the first vendor SQL in `importedExpression` (+ `importedDialect`).
-// When a node carries ONLY vendor entries (with no target or `ANSI_SQL` entry)
-// or carries an `ANSI_SQL` entry that quotes column names with double quotes
-// (which BigQuery reads as string literals), this pass translates that source
-// SQL into the target dialect, appends `{dialect: target, expression: sql}` to
-// `dialects`, and sets `stringForm` to `false`.
+// The loader (./loader) keeps every entry in `dialects`, while still picking a
+// target/canonical `expression` valid against the target (GoogleSQL/ANSI) and,
+// when the source supplied a vendor variant, the first vendor SQL in
+// `importedExpression` (+ `importedDialect`). When a node carries ONLY vendor
+// entries (with no target or `ANSI_SQL` entry) or carries an `ANSI_SQL` entry
+// that quotes column names with double quotes (which BigQuery reads as string
+// literals), this pass translates that source SQL into the target dialect and
+// appends `{dialect: target, expression: sql}` to `dialects`.
 //
 // It never overwrites an existing dialect entry or `expression`: a node that
 // already has a target-dialect entry, or an `ANSI_SQL` entry without
@@ -93,7 +92,7 @@ export interface TranspileResult {
 // A field, metric or profile field binding: what `transpileModel` reads and
 // writes on one node.
 type TranspileNode = Pick<
-    Field, 'sql'|'expression'|'dialects'|'stringForm'|'importedExpression'|
+    Field, 'sql'|'expression'|'dialects'|'importedExpression'|
     'importedDialect'>;
 
 // A pending rewrite: the imported expression to transpile plus a callback that
@@ -419,7 +418,6 @@ export async function transpileModel(
           ...(node.dialects ?? []),
           {dialect: target as SqlDialect, expression: sql},
         ];
-        node.stringForm = false;
       },
     });
   };

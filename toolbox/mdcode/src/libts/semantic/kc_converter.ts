@@ -366,8 +366,7 @@ function readEntityV2(
             name: f,
             ...expressionOf(
                 bound.filter(r => r.name === f),
-                `profile '${p.name}': entity '${name}': field '${f}'`,
-                read.version),
+                `profile '${p.name}': entity '${name}': field '${f}'`),
           }))),
       fieldsExclude: nonEmpty(stringList(p.excludedFields)),
     }));
@@ -386,7 +385,7 @@ function readEntityV2(
         asArray(aspectData(entry, 'schema').fields)
             .filter(fd => typeof fd?.name === 'string')
             .map(fd => readFieldV2(entry, name, fd, inline, read)),
-        inline, name, read.version),
+        inline, name),
     metrics: nonEmpty(metricEntries.map(e => readMetricV2(e, read, name))),
     ...objectPropertiesV2(
         entry, '', data.synonyms, entry.entrySource?.description,
@@ -399,8 +398,7 @@ function readEntityV2(
 // inherited field the entity only rebinds. Each keeps the place its records
 // give it.
 function withRebindings(
-    fields: Field[], records: any[], entity: string,
-    version?: SemanticModel['version']): Field[] {
+    fields: Field[], records: any[], entity: string): Field[] {
   const position = (name: string) => records.findIndex(r => r?.name === name);
   const out = [...fields];
   for (const name of new Set(records.map(r => r?.name))) {
@@ -409,8 +407,7 @@ function withRebindings(
     out.splice(at < 0 ? out.length : at, 0, {
       name,
       ...expressionOf(
-          records.filter(r => r?.name === name), `field '${entity}.${name}'`,
-          version),
+          records.filter(r => r?.name === name), `field '${entity}.${name}'`),
     });
   }
   return out;
@@ -427,7 +424,7 @@ function readFieldV2(
     name: fd.name,
     ...expressionOf(
         records.filter(r => r?.name === fd.name),
-        `field '${entity}.${fd.name}'`, read.version),
+        `field '${entity}.${fd.name}'`),
     type: dataTypeOf(fd.dataType),
     dimension: fd.semantic === 'DIMENSION' || isTime !== undefined ?
         compact(
@@ -457,8 +454,7 @@ function readMetricV2(
   return compact({
     name,
     ...expressionOf(
-        asArray(aspectData(entry, 'sql-expressions').expressions),
-        where, read.version),
+        asArray(aspectData(entry, 'sql-expressions').expressions), where),
     type: dataTypeOf(data.dataType),
     entity,
     authoredEntity: ownerName ? undefined : entity,
@@ -740,33 +736,22 @@ function jsonTextData(text: string, parsed: unknown):
 }
 
 
-// The expression `records` hold, read as the loader reads the form they
-// keep. In 0.3.0, a record with no dialect is portable `sql` and records with
-// a dialect are `nonportable_dialects` in stored order. In 0.2.0dev, a record
-// with no dialect is the string form, and records with one are a dialect list
-// in stored order. Empty when there is no record.
+// The expression `records` hold, read as the loader reads it. A record with no
+// dialect is portable `sql` and records with a dialect are
+// `nonportable_dialects` in stored order. Empty when there is no record.
 function expressionOf(
-    records: any[], where: string, version?: SemanticModel['version']):
+    records: any[], where: string):
     Partial<Pick<Field, (typeof FIELD_BINDING_KEYS)[number]>> {
   if (!records.length) return {};
-  if (isOssie03Version(version)) {
-    const portable = records.find(r => !r?.dialect);
-    const nonportable = records
-        .filter(r => r?.dialect)
-        .map(r => ({dialect: r.dialect, expression: r.sql}));
-    const doc = compact({
-      sql: portable?.sql,
-      nonportable_dialects: nonEmpty(nonportable),
-    });
-    return readFieldExpression(
-        doc, where, DEFAULT_DIALECT, () => undefined, '0.3');
-  }
-  const short = records.find(r => !r.dialect);
-  const doc = short ? short.sql : {
-    dialects: records.map(r => ({dialect: r.dialect, expression: r.sql})),
-  };
-  return readFieldExpression(
-      doc, where, DEFAULT_DIALECT, () => undefined, '0.2');
+  const portable = records.find(r => !r?.dialect);
+  const nonportable = records
+      .filter(r => r?.dialect)
+      .map(r => ({dialect: r.dialect, expression: r.sql}));
+  const doc = compact({
+    sql: portable?.sql,
+    nonportable_dialects: nonEmpty(nonportable),
+  });
+  return readFieldExpression(doc, where, DEFAULT_DIALECT, () => undefined);
 }
 
 

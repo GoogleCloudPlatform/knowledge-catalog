@@ -26,9 +26,7 @@ import * as path from 'path';
 
 import {generateCatalogResources} from '../../../src/libts/semantic/knowledge_catalog';
 import {loadModels, LoadOptions} from '../../../src/libts/semantic/loader';
-import {pinOssie03, withOssie03KcMetadata} from '../ossie03';
-
-pinOssie03('1');
+import {withOssie03KcMetadata} from '../ossie03';
 
 const FIXTURES = path.join(__dirname, 'fixtures');
 const OSSIE03_FIXTURES = path.join(FIXTURES, 'ossie03');
@@ -73,7 +71,6 @@ function render(fixture: string): string {
 const goldenPath = (fixture: string, goldenDir = FIXTURES) => path.join(
     goldenDir, fixture.replace(/\.yaml$/, '.knowledge_catalog.golden.json'));
 
-
 function checkGolden(fixture: string, goldenDir = FIXTURES): void {
   const actual = render(fixture);
   const golden = goldenPath(fixture, goldenDir);
@@ -87,7 +84,6 @@ function checkGolden(fixture: string, goldenDir = FIXTURES): void {
   }
   expect(actual).toBe(fs.readFileSync(golden, 'utf8'));
 }
-
 
 describe(
     'golden KC resources: each corpus fixture maps to its exact catalog entries',

@@ -8,7 +8,7 @@ import {checkProfileFileName, ProfileFileError, profileModelMismatchError, profi
 import {keyText} from './block_data';
 import {checkCatalogAspects} from './deploy_knowledge_catalog';
 import {deploymentTargetError, targetProblem} from './deployment_target';
-import {ALLOWED_DIALECTS, ALLOWED_DIALECTS_0_3, isFieldBound, isOssie03Version, normalizeDataType, OSSIE_0_3_VERSION, ossie03Enabled, OSSIE_SQL, ProfileSpec, SemanticModel, SqlDialect} from './ir';
+import {ALLOWED_DIALECTS, isFieldBound, isOssie03Version, normalizeDataType, OSSIE_0_3_VERSION, OSSIE_SQL, ProfileSpec, SemanticModel, SqlDialect} from './ir';
 import {article, bareNameParts, bareNameSegments, blockDataError, ConstructPlacement, dialectLookupKey, dottedPartProblem, entitiesWord, entityWord, extensionsKey, fillForm, FLAVOR_PLACEMENT, flavorOf, FormatVersion, fromDocument, GOOGLE_VENDOR, googleVersionOf, hasGoogleBlock, hasUnquotedWhitespace, isAcceptedSource, isGoogleCloudForm, isGoogleVendor, isImportVersion, isRecord, joinKeyLoadWarnings, keepsBlockProfiles, listed, loadModels, metricTableEntities, modelAiContexts, NO_SPACE, noSqlReason, oldSourceForm, parseSource, rootModelVersion, SemanticModelError, SOURCE_NAMES, TABLE_FORMS, tableSourceProblem, THIRD_PARTY_SOURCE, writtenVersion} from './loader';
 import {isRegularOssieIdentifier, lowerAscii, MAX_ENTRY_DESCRIPTION, NameKind, NameLookup, nameProblem, unquoteOssieIdentifier, upperAscii} from './names';
 import {SerializedFile} from './osi_converter';
@@ -320,7 +320,6 @@ function sourceError(source: string, ctx: string): string|undefined {
 }
 
 const ALLOWED_DIALECT_SET = new Set<string>(ALLOWED_DIALECTS);
-const ALLOWED_DIALECT_0_3_SET = new Set<string>(ALLOWED_DIALECTS_0_3);
 
 // Normalizes a dialect name for lookup: ASCII case-folding in 0.3.0, and
 // standard upper-casing in 0.2.0.dev0 for flag-off parity.
@@ -534,18 +533,12 @@ const SCHEMA_LINE =
  * Why import stops on `doc`, the value of its input. Undefined when nothing
  * stops it.
  *
- * Import stops on a '0.3.0.dev0' file with a `semantic_model` list when it
- * reads no wrapped file of that version (see isImportVersion). That is the
- * case with the 0.3 flag off. Under `--input first-party` (`strict`), it stops
- * on an Ossie file with its model at the document root. It also stops on a
- * GOOGLE block in a file with its model at the document root.
+ * Import stops on a 0.3.0 file with a `semantic_model` list. The
+ * `rootModelVersion` check below stays inactive until b/595482949 removes it.
  */
 function ossieFileError(doc: unknown, strict: boolean): string|undefined {
   if (isRecord(doc) && typeof doc.version === 'string' &&
-      'semantic_model' in doc &&
-      (ossie03Enabled() ? isOssie03Version(doc.version) :
-                          doc.version === OSSIE_0_3_VERSION &&
-                              !isImportVersion(doc.version))) {
+      'semantic_model' in doc && isOssie03Version(doc.version)) {
     return `Document is a '${doc.version}' file with a ` +
         `'semantic_model' list; such a file holds its model at the document ` +
         `root. Move the model's keys to the root in place of 'semantic_model'.`;
@@ -2048,7 +2041,7 @@ function normalizeExpressionDialects(
       obj.expression[key].length === 0) {
     return 'ok';
   }
-  const allowed = ossie03 ? ALLOWED_DIALECT_0_3_SET : ALLOWED_DIALECT_SET;
+  const allowed = ALLOWED_DIALECT_SET;
   const kept: unknown[] = [];
   for (const entry of obj.expression[key]) {
     if (!isRecord(entry) || typeof entry.dialect !== 'string') {
@@ -2220,7 +2213,7 @@ function unanchoredMetricProblem(
              d => !isRecord(d) ||
                  Object.keys(d).some(k => k !== 'dialect' && k !== 'expression') ||
                  typeof d.dialect !== 'string' ||
-                 !ALLOWED_DIALECT_0_3_SET.has(d.dialect) ||
+                 !ALLOWED_DIALECT_SET.has(d.dialect) ||
                  typeof d.expression !== 'string') ||
          new Set(npd.map(d => d.dialect)).size !== npd.length)) {
       return undefined;

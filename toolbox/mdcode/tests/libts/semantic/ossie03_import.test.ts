@@ -1,5 +1,5 @@
 // Tests for 0.3.0 third-party import, repairs, flavor conversion, unanchored
-// metric sql precedence, CLI wiring, and KCMD_OSSIE_0_3=0 parity.
+// metric sql precedence, and CLI wiring.
 
 import {afterEach, beforeAll, beforeEach, describe, expect, mock, spyOn, test} from 'bun:test';
 import * as fs from 'node:fs';
@@ -14,9 +14,8 @@ import {loadProfileFile} from '../../../src/libts/semantic/resolve_profiles';
 import {loadSqlEngine} from '../../../src/libts/semantic/sql_parser';
 import {validatePushRequirements} from '../../../src/libts/semantic/validate';
 import {importModel} from '../../../src/tool/commands';
-import {pinOssie03, withOssie03, withOssie03KcMetadata} from '../ossie03';
+import {withOssie03KcMetadata} from '../ossie03';
 
-pinOssie03('1');
 beforeAll(loadSqlEngine);
 
 const BQ = (t: string) => `bigquery.googleapis.com/projects/p/datasets/d/tables/${t}`;
@@ -779,7 +778,7 @@ describe('0.3.0 join-key coverage warnings on early-returning third-party import
   });
 });
 
-describe('0.3.0 CLI smoke tests and flag-off parity', () => {
+describe('0.3.0 CLI smoke tests', () => {
   let dir = '';
   let cwd = '';
   let cliErrors: string[] = [];
@@ -823,25 +822,4 @@ describe('0.3.0 CLI smoke tests and flag-off parity', () => {
     expect(await importModel(path.join(outV, 'retail.yaml'), {input: 'first-party', flavor: 'google', out: outBack})).toBe(0);
     expect(fs.readdirSync(outBack).sort()).toEqual(['retail.profile.prod.yaml', 'retail.yaml']);
   });
-
-  test('KCMD_OSSIE_0_3=0 keeps 0.2.0dev third-party google import and root 0.3.0 -> 0.2.0dev conversion unchanged', () =>
-      withOssie03('0', async () => {
-        const g02 = toYaml({
-          version: '0.2.0.dev0/google',
-          semantic_model: [{name: 'retail', entities: [{
-            name: 'orders', source: BQ('orders'), primary_key: ['o_id'],
-            fields: [{name: 'id', expression: {dialects: [{dialect: 'BIGQUERY', expression: 'o_id'}]}}],
-          }]}],
-        });
-        expect((await importSemanticModelYaml(g02, {flavor: 'google', strict: false})).ok).toBe(true);
-
-        const root03 = toYaml({
-          version: '0.3.0.dev0', name: 'retail',
-          datasets: [ent('orders', {fields: [fld('order_id', {sql: 'o_id'})]})],
-        });
-        const conv = await importSemanticModelYaml(root03, {flavor: 'ossie', strict: false});
-        expect(conv.ok).toBe(true);
-        const parsed = yaml.parse(conv.files[0].content);
-        expect([parsed.version, Array.isArray(parsed.semantic_model)]).toEqual(['0.2.0.dev0', true]);
-      }));
 });

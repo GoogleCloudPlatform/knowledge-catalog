@@ -409,8 +409,8 @@ function localizeInheritedField(
 // leaves unset comes from `base`. When `over` carries SQL, `base`'s binding is
 // dropped whole, so an expression and a dialect list from two different
 // declarations never end up on one field. When it carries none, its binding
-// properties (a lone `stringForm` or `importedDialect`) are ignored and
-// `base`'s binding stands.
+// properties (a lone `importedDialect`) are ignored and `base`'s binding
+// stands.
 function mergeBinding(base: Field, over: Field, clearBinding = false): Field {
   const merged: Field = structuredClone(base);
   const bound = isFieldBound(over);

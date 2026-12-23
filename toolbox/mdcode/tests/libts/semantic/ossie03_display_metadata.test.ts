@@ -16,9 +16,8 @@ import {loadSqlEngine} from '../../../src/libts/semantic/sql_parser';
 import {validatePushRequirements} from '../../../src/libts/semantic/validate';
 import {profiles, push} from '../../../src/tool/commands';
 import {passCatalogPreflight, passGraphChecks, passSourceCheck, TEST_API_CONTEXT} from '../mocks';
-import {pinOssie03, withOssie03, withOssie03KcMetadata} from '../ossie03';
+import {withOssie03KcMetadata} from '../ossie03';
 
-pinOssie03('1');
 beforeAll(loadSqlEngine);
 
 const BQ_TABLE = 'bigquery.googleapis.com/projects/p/datasets/d/tables/orders';
@@ -198,14 +197,6 @@ describe('0.3.0 display_name and extended_metadata on fields and metrics', () =>
         `${LOAD_ERR}model 'sales': profile 'prod': entity 'orders': field 'amount' sets 'extended_metadata', ${NOT_ALLOWED}`],
     ];
     for (const [label, run, expected] of cases) expect(errorOf(run), label).toBe(expected);
-
-    withOssie03('0', () => {
-      for (const extra of [{display_name: 'Amount'}, {extended_metadata: {hidden: true}}]) {
-        const key = Object.keys(extra)[0];
-        expect(errorOf(() => loadProfileFile(prof(extra, 'o_amount'), 'prod'))).toBe(
-            `profile 'prod': entity 'orders': field 'amount': unknown key '${key}'; it takes 'name' and 'expression'`);
-      }
-    });
 
     expect(errorOf(loadF({bogus: 1}))).toContain(
         "it takes 'name', 'expression', 'datatype', 'description', 'label', 'display_name', " +

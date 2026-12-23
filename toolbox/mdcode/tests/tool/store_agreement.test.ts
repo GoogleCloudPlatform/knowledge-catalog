@@ -45,10 +45,7 @@ import * as validateMod from '../../src/libts/semantic/validate';
 import {profiles, push, skillsGenerate} from '../../src/tool/commands';
 import {passCatalogPreflight, passGraphChecks, passSourceCheck} from '../libts/mocks';
 
-import {pinOssie03} from '../libts/ossie03';
 import {msg} from './two_phase/harness';
-
-pinOssie03('1');
 
 const CTX = new ApiContext('test-project', 'us', 'test-token');
 
@@ -148,7 +145,6 @@ afterEach(() => {
   mock.restore();
 });
 
-
 // The control: one Spanner deployment, every source in its database.
 describe('control', () => {
   test('a Spanner model every command accepts', async () => {
@@ -168,7 +164,6 @@ entities:
     expect(codes(r)).toEqual({push: 0, report: 0, printStore: 0, skills: 0});
   });
 });
-
 
 // A BigQuery graph lives in one dataset and may read tables in another, or a
 // BigLake table. Push accepts both, since all of BigQuery is one database.
@@ -215,7 +210,6 @@ entities:
        });
 });
 
-
 // A BigQuery table name may hold characters a dataset name may not, such as a
 // `$` or a letter outside ASCII. The loader accepts them. The table is still
 // in the graph's dataset, so the runtime gives that store.
@@ -242,7 +236,6 @@ entities:
          });
   }
 });
-
 
 // A deployment whose `profile` names no profile the model declares. Push and
 // the runtime refuse it.
@@ -296,7 +289,6 @@ entities:
          expect(r.skills.code).toBe(1);
        });
 });
-
 
 // A vanilla model's GOOGLE block deploys a BigQuery target twice beside a
 // Spanner target. The Spanner target alone would give a store, and the loader
@@ -353,7 +345,6 @@ datasets:
        });
 });
 
-
 // An entity extends one the model does not declare. The loader lets it
 // through, and push reports it when it resolves inheritance.
 describe('an entity that extends an unknown entity', () => {
@@ -381,7 +372,6 @@ entities:
          }
        });
 });
-
 
 // A cycle, and a field two unrelated ancestors both declare. Push reports
 // each when it resolves inheritance, and so does the runtime.
@@ -918,7 +908,6 @@ entities:
        });
 });
 
-
 // The report and --print-store describe one profile's store the same way.
 describe('kcmd profiles: the report and --print-store on one profile', () => {
   test('the report names the target --print-store prints', async () => {
@@ -946,7 +935,6 @@ entities:
         `target: ${SPANNER_DB}/graphs/commerce`);
   });
 });
-
 
 // --print-store and skills-generate --name refuse a scope of several models
 // before they look up any AlloyDB cluster in it.
@@ -984,7 +972,6 @@ entities:
     expect(list).toHaveBeenCalled();
   });
 });
-
 
 // A vanilla model carries its profiles, deployments and `extends` in GOOGLE
 // blocks. Each case writes the Google-flavor scope, with deployments and a

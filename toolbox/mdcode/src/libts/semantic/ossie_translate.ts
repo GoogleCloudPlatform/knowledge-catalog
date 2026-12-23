@@ -9,7 +9,6 @@
 // literal NULL, constant folding where BigQuery takes only a literal, and the
 // window NULL placement Ossie requires. Anything else stays untranslated.
 
-import {ossie03Enabled} from './ir';
 import {DeclaredNames, declaredName, lowerAscii, upperAscii} from './names';
 import {isStackOverflow, ossieDatePart, OssieFrameBound, OssieIdentifier, OssieNode, OssieSortItem, OssieSpan, OssieWindow, parseOssie, tokenizeOssie} from './ossie_parser';
 import {backtick, quoteIdentifier} from './sql_identifiers';
@@ -613,15 +612,14 @@ export interface OssieTranslateOptions {
 function ossieToSql(
     text: string, target: OssieTarget,
     opts: OssieTranslateOptions = {}): {sql: string; reminders: string[]}|{error: string} {
-  const ossie03 = opts.ossie03 ?? ossie03Enabled();
-  const parsed = parseOssie(text, ossie03);
+  const parsed = parseOssie(text);
   if ('error' in parsed) {
     return {error: `kcmd does not translate a text that Ossie's grammar does not read: ${parsed.error.message}`};
   }
   try {
-    const translator = new Translator(text, opts, undefined, target, ossie03);
+    const translator = new Translator(text, opts, undefined, target, opts.ossie03 ?? true);
     const sql = translator.out(parsed.tree).sql;
-    const read = tokenizeOssie(text, ossie03);
+    const read = tokenizeOssie(text);
     const comments = 'error' in read ? [] : read.comments.map(
         c => `/*${(c.line ? ` ${c.body.trim()} ` : c.body).replaceAll('/*', '/ *').replaceAll('*/', '* /')}*/`);
     return {
@@ -961,7 +959,7 @@ class Translator {
     }
     const target = this.opts.expandAgg(arg.parts[0], arg.parts[1]);
     if (!target) refuse(`${written}, because it does not name an entity-scoped metric with 'sql'`);
-    const parsed = parseOssie(target.sql, true);
+    const parsed = parseOssie(target.sql);
     if ('error' in parsed) refuse(`${written} (${parsed.error.message})`);
     const inner = new Translator(
         target.sql, {ossie03: true}, {entity: target.entity, fields: target.fields}, this.target, true);

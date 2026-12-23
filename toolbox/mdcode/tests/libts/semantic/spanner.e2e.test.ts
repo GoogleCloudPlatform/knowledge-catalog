@@ -20,9 +20,6 @@ import * as path from 'path';
 
 import {loadModels, LoadOptions} from '../../../src/libts/semantic/loader';
 import {generateSpannerPropertyGraph} from '../../../src/libts/semantic/spanner';
-import {pinOssie03} from '../ossie03';
-
-pinOssie03('1');
 
 const FIXTURES = path.join(__dirname, 'fixtures');
 
@@ -62,7 +59,6 @@ function render(fixture: string): string {
 const goldenPath = (fixture: string) =>
     path.join(FIXTURES, fixture.replace(/\.yaml$/, '.spanner.golden.sql'));
 
-
 describe(
     'golden DDL: each corpus fixture generates its exact expected Spanner property graph',
     () => {
@@ -82,7 +78,6 @@ describe(
         });
       }
     });
-
 
 describe('Spanner Graph drops what it cannot express', () => {
   test('model-level metrics are not emitted, and each is warned', () => {

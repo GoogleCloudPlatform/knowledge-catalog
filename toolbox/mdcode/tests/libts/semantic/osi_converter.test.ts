@@ -16,21 +16,13 @@ import * as yaml from 'yaml';
 
 import {SemanticModelLayout} from '../../../src/libts/layouts/semantic-model';
 import {checkCatalogAspects} from '../../../src/libts/semantic/deploy_knowledge_catalog';
-import {ActionParameter, ALLOWED_DIALECTS_0_3, CARDINALITIES, CustomExtension, Entity, Field, FIELD_DEFAULT_AGGREGATIONS, FIELD_DEFAULT_TIME_GRANULARITIES, Metric, METRIC_DESIRED_DIRECTIONS, ProfileSpec, Relationship, SemanticModel, SqlDialect} from '../../../src/libts/semantic/ir';
+import {ActionParameter, ALLOWED_DIALECTS, CARDINALITIES, CustomExtension, Entity, Field, FIELD_DEFAULT_AGGREGATIONS, FIELD_DEFAULT_TIME_GRANULARITIES, Metric, METRIC_DESIRED_DIRECTIONS, ProfileSpec, Relationship, SemanticModel, SqlDialect} from '../../../src/libts/semantic/ir';
 import {modelsFromCatalogResources} from '../../../src/libts/semantic/kc_converter';
 import {generateCatalogResources} from '../../../src/libts/semantic/knowledge_catalog';
 import {googleBlockProfiles, loadModels, loadSemanticModels, writtenVersion} from '../../../src/libts/semantic/loader';
 import {modelDocument, serializeModel, serializeModelFiles} from '../../../src/libts/semantic/osi_converter';
 import {declaredProfiles, loadProfileFile} from '../../../src/libts/semantic/resolve_profiles';
 import {localChecks, withProfileFiles} from '../../../src/libts/semantic/validate';
-import {pinOssie03, withOssie03} from '../ossie03';
-
-pinOssie03('1');
-
-// Runs a test under KCMD_OSSIE_0_3=0 for a 0.2.0.dev0-only branch in
-// osi_converter.ts.
-const test02 = (name: string, fn: () => void) =>
-    test(name, () => withOssie03('0', fn));
 
 const FIXTURES = path.join(__dirname, 'fixtures');
 const OSSIE03_FIXTURES = path.join(FIXTURES, 'ossie03');
@@ -59,7 +51,6 @@ function loadFixture(name: string): SemanticModel[] {
   const text = fs.readFileSync(path.join(OSSIE03_FIXTURES, name), 'utf8');
   return loadModels(text).models;
 }
-
 
 describe('loader and serialize round trip is IR-stable', () => {
   // Each 0.3.0 fixture exercises a slice of the format: relationships,
@@ -94,7 +85,6 @@ describe('loader and serialize round trip is IR-stable', () => {
     });
   }
 });
-
 
 describe('serialized document structure', () => {
   const model = loadFixture('star_orders_customer.yaml')[0];
@@ -176,7 +166,6 @@ describe('serialized document structure', () => {
     expect(loadModels(text).models[0].deployments).toEqual(withProfile.deployments);
   });
 });
-
 
 describe('expression, datatype, and dimension mapping', () => {
   test('an explicit datatype round-trips as datatype', () => {
@@ -276,7 +265,6 @@ describe('expression, datatype, and dimension mapping', () => {
     expect(reloaded.metrics[0].entity).toBe('orders');
   });
 });
-
 
 describe('lossy edges are flagged', () => {
   test(
@@ -399,7 +387,6 @@ describe('lossy edges are flagged', () => {
         expect(text).not.toContain('nonportable_extensions');
       });
 });
-
 
 describe('serialize flags loader-invalid reconstructions', () => {
   test('a model with no entities warns in the words of its flavor', () => {
@@ -540,7 +527,7 @@ describe('serialize flags loader-invalid reconstructions', () => {
     const doc = modelDocument(model);
     const fields = doc.entities[0].fields;
 
-    const allowed: ReadonlySet<string> = new Set(ALLOWED_DIALECTS_0_3);
+    const allowed: ReadonlySet<string> = new Set(ALLOWED_DIALECTS);
     for (const f of fields) {
       const labels = f.expression.nonportable_dialects.map(
           (d: {dialect: string}) => d.dialect);
@@ -549,7 +536,6 @@ describe('serialize flags loader-invalid reconstructions', () => {
     }
   });
 });
-
 
 // Golden corpus: exact serialized YAML for a small corpus so reviewers can
 // inspect each fixture beside its golden file.
@@ -620,7 +606,6 @@ describe(
         });
       }
     });
-
 
 describe(
     '0.3.0 fixtures round-trip in both flavors and validate against their schemas',
@@ -766,7 +751,6 @@ describe(
       }
     });
 
-
 describe('a projection is only emitted when it will supply a type', () => {
   test('a field carrying no datatype falls back and warns', () => {
     // Emitting a projection against an untyped field would drop the resolved
@@ -885,7 +869,6 @@ describe('a projection is only emitted when it will supply a type', () => {
             sql: 'key',
             expression: 'key',
             dialects: [{dialect: 'ANSI_SQL', expression: 'key'}],
-            stringForm: false,
           }],
         },
         [{name: 'payload', type: 'Opaque', required: true}]);
@@ -922,7 +905,6 @@ describe('a projection is only emitted when it will supply a type', () => {
         expect(param.type).toBeUndefined();
       });
 });
-
 
 describe('dual-flavor 0.3.0 model serialization', () => {
   const idField: Field = {name: 'id', sql: 'id'};
@@ -963,7 +945,7 @@ describe('dual-flavor 0.3.0 model serialization', () => {
     expect(fromVanilla.entities).toBeUndefined();
   });
 
-  test('never emits bare string expressions in 0.3.0 even when stringForm is set', () => {
+  test('never emits bare string expressions in 0.3.0', () => {
     const entity: Entity = {
       ...baseOrders,
       fields: [
@@ -971,10 +953,9 @@ describe('dual-flavor 0.3.0 model serialization', () => {
           ...idField,
           sql: undefined,
           expression: 'id',
-          stringForm: true,
           dialects: [{dialect: 'ANSI_SQL', expression: 'id'}],
         },
-        {name: 'doubled', expression: 'amount * 2', stringForm: true},
+        {name: 'doubled', expression: 'amount * 2'},
       ],
     };
     const base: SemanticModel = {...emptyModel, entities: [entity]};
@@ -987,7 +968,7 @@ describe('dual-flavor 0.3.0 model serialization', () => {
         nonportable_dialects: [{dialect: 'ANSI_SQL', expression: 'id'}],
       });
       expect(table.fields[1].expression).toEqual({
-        nonportable_dialects: [{dialect: 'ANSI_SQL', expression: 'amount * 2'}],
+        nonportable_dialects: [{dialect: 'BIGQUERY', expression: 'amount * 2'}],
       });
     }
   });
@@ -1003,7 +984,7 @@ describe('dual-flavor 0.3.0 model serialization', () => {
             dialects: [
               {dialect: 'POSTGRES', expression: 'SUM(orders.x)'},
               {dialect: badDialect, expression: 'SUM(orders.x)'},
-              {dialect: 'OSSIE_SQL_2026', expression: 'SUM(orders.x)'},
+              {dialect: 'OSSIE_SQL_2026' as unknown as SqlDialect, expression: 'SUM(orders.x)'},
               {dialect: 'ANSI_SQL', expression: 'SUM(orders.x)'},
             ],
           };
@@ -1222,7 +1203,6 @@ describe('dual-flavor 0.3.0 model serialization', () => {
             type: 'String',
             sql: 'id',
             expression: 'id',
-            stringForm: false,
             dialects: [{dialect: 'ANSI_SQL', expression: 'id'}],
           };
           const model: SemanticModel = {
@@ -1238,7 +1218,6 @@ describe('dual-flavor 0.3.0 model serialization', () => {
                   name: 'entity_total',
                   entity: 'orders',
                   sql: 'COUNT(id)',
-                  stringForm: false,
                   customExtensions: ext,
                 }],
               },
@@ -1262,7 +1241,6 @@ describe('dual-flavor 0.3.0 model serialization', () => {
               entity: 'orders',
               sql: 'COUNT(orders.id)',
               expression: 'COUNT(orders.id)',
-              stringForm: false,
               dialects: [
                 {dialect: 'ANSI_SQL', expression: 'COUNT(orders.id)'},
               ],
@@ -1382,7 +1360,7 @@ describe('dual-flavor 0.3.0 model serialization', () => {
       });
 
   test(
-      'warns when an imported expression has a dialect outside ALLOWED_DIALECTS_0_3',
+      'warns when an imported expression has a dialect outside ALLOWED_DIALECTS',
       () => {
         const model: SemanticModel = {
           ...emptyModel,
@@ -1439,7 +1417,7 @@ describe('dual-flavor 0.3.0 model serialization', () => {
             dialects: [
               {dialect: 'ANSI_SQL', expression: 'b'},
               {dialect: 'ORACLE' as SqlDialect, expression: 'B'},
-              {dialect: 'OSSIE_SQL_2026', expression: 'b'},
+              {dialect: 'OSSIE_SQL_2026' as unknown as SqlDialect, expression: 'b'},
             ],
           },
         ],
@@ -1550,7 +1528,6 @@ describe('dual-flavor 0.3.0 model serialization', () => {
   }
 });
 
-
 describe('serializeModelFiles and profile sidecar files', () => {
   const baseEntity: Entity = {
     name: 'orders',
@@ -1570,7 +1547,6 @@ describe('serializeModelFiles and profile sidecar files', () => {
       sql: 'id',
       expression: 'id',
       dialects: [{dialect: 'ANSI_SQL', expression: 'id'}],
-      stringForm: false,
     }],
   };
 
@@ -1586,14 +1562,12 @@ describe('serializeModelFiles and profile sidecar files', () => {
           {
             name: 'id',
             sql: 'order_id',
-            stringForm: false,
           },
           {
             name: 'total',
             expression: 'SAFE_CAST(total AS FLOAT64)',
             importedExpression: 'TRY_CAST(total AS DOUBLE)',
             importedDialect: 'SNOWFLAKE',
-            stringForm: false,
             dialects: [
               {
                 dialect: 'BIGQUERY',
@@ -1837,7 +1811,6 @@ describe('serializeModelFiles and profile sidecar files', () => {
             sql: 'id',
             expression: 'id',
             dialects: [{dialect: 'ANSI_SQL', expression: 'id'}],
-            stringForm: false,
           }],
           customExtensions: [{vendorName: 'ACME', data: {entity_meta: 1}}],
         };
@@ -1866,7 +1839,6 @@ describe('serializeModelFiles and profile sidecar files', () => {
               sql: 'COUNT(*)',
               expression: 'COUNT(*)',
               dialects: [{dialect: 'ANSI_SQL', expression: 'COUNT(*)'}],
-              stringForm: false,
               customExtensions:
                   [{vendorName: 'ACME', data: {metric_meta: 3}}],
             },
@@ -1877,7 +1849,6 @@ describe('serializeModelFiles and profile sidecar files', () => {
               sql: 'COUNT(orders.id)',
               expression: 'COUNT(orders.id)',
               dialects: [{dialect: 'ANSI_SQL', expression: 'COUNT(orders.id)'}],
-              stringForm: false,
             },
           ],
         };
@@ -2176,7 +2147,6 @@ describe('serializeModelFiles and profile sidecar files', () => {
             {
               name: 'empty_dialect',
               expression: '',
-              stringForm: false,
               dialects: [{dialect: 'ANSI_SQL', expression: ''}],
             },
             {name: 'spaces', expression: '   '},
@@ -2369,7 +2339,6 @@ describe('serializeModelFiles and profile sidecar files', () => {
   });
 });
 
-
 describe('Ossie 0.3.0 YAML writer', () => {
   const bqTable = (t: string) =>
       `bigquery.googleapis.com/projects/p/datasets/d/tables/${t}`;
@@ -2381,7 +2350,7 @@ describe('Ossie 0.3.0 YAML writer', () => {
     entities: [{
       name: 'orders', source: bqTable('orders_prod'), primaryKey: ['id'],
       fields: [{
-        name: 'id', sql: 'order_id', expression: 'order_id', stringForm: false,
+        name: 'id', sql: 'order_id', expression: 'order_id',
         dialects: [{dialect: 'BIGQUERY', expression: 'order_id'}],
       }],
     }],
@@ -2629,293 +2598,5 @@ describe('Ossie 0.3.0 YAML writer', () => {
         ]),
       ]);
     }
-  });
-});
-
-
-describe('0.2.0.dev0-only serialization branches (KCMD_OSSIE_0_3=0)', () => {
-  const bqTable = (t: string) =>
-      `bigquery.googleapis.com/projects/p/datasets/d/tables/${t}`;
-  const orders02: Entity = {
-    name: 'orders',
-    dataSource: 'p.d.orders',
-    authoredSource: bqTable('orders'),
-    keys: ['id'],
-    fields: [{
-      name: 'id',
-      expression: 'id',
-      dialects: [{dialect: 'ANSI_SQL', expression: 'id'}],
-      stringForm: false,
-    }],
-  };
-
-  // Covers 0.2.0.dev0 semantic_model wrapping (osi_converter.ts:343-346),
-  // dialects expressions (osi_converter.ts:908), and dataset custom_extensions
-  // (osi_converter.ts:572).
-  for (const fixture of GOLDEN_CORPUS) {
-    test02(`golden 0.2.0 OSI document: ${fixture}`, () => {
-      const text = fs.readFileSync(path.join(FIXTURES, fixture), 'utf8');
-      const models = loadModels(text).models;
-      const actual = models.map(m => serializeModel(m).yaml).join('---\n');
-      expectGolden(
-          actual,
-          path.join(FIXTURES, fixture.replace(/\.yaml$/, '.osi.golden.yaml')));
-    });
-  }
-
-  // Covers flag-off default version (osi_converter.ts:132-134, loader.ts:237-240)
-  // and semantic_model list wrapping (osi_converter.ts:343-346).
-  test02('defaults omitted version to 0.2.0.dev0/google and wraps in semantic_model', () => {
-    const base: SemanticModel = {
-      name: 'm',
-      entities: [orders02],
-      relationships: [],
-      metrics: [],
-    };
-    const fromUndefined = modelDocument(base);
-    const fromVanilla = modelDocument({...base, version: '0.2.0.dev0'});
-
-    expect(fromUndefined.version).toBe('0.2.0.dev0/google');
-    expect(fromUndefined.semantic_model).toHaveLength(1);
-    expect(fromUndefined.semantic_model[0].entities).toBeDefined();
-    expect(fromVanilla.version).toBe('0.2.0.dev0');
-    expect(fromVanilla.semantic_model).toHaveLength(1);
-    expect(fromVanilla.semantic_model[0].datasets).toBeDefined();
-  });
-
-  // Covers 0.2.0 expression branches: allowStringForm bare strings
-  // (osi_converter.ts:905, 934, 941-944), stringForm beside importedExpression
-  // (osi_converter.ts:941-942, 950), OSSIE_SQL_2026 in ALLOWED_DIALECT_SET
-  // (osi_converter.ts:69, 906), dialects output wrapper (osi_converter.ts:908),
-  // and Path 2 BIGQUERY fall-through when all dialects are unallowed
-  // (osi_converter.ts:937).
-  test02('serializes bare strings, dialects, OSSIE_SQL_2026, and BIGQUERY fallback in 0.2.0.dev0', () => {
-    const badDialect = 'ORACLE' as unknown as SqlDialect;
-    const base: SemanticModel = {
-      name: 'm',
-      entities: [{
-        ...orders02,
-        fields: [
-          {
-            name: 'id',
-            expression: 'id',
-            stringForm: true,
-            dialects: [{dialect: 'ANSI_SQL', expression: 'id'}],
-          },
-          {name: 'doubled', expression: 'amount * 2', stringForm: true},
-          {
-            name: 'amt',
-            expression: 'orders.amt',
-            stringForm: true,
-            importedExpression: 'NVL(orders.amt, 0)',
-            importedDialect: 'SNOWFLAKE',
-          },
-        ],
-      }],
-      relationships: [],
-      metrics: [
-        {
-          name: 'portable_02',
-          expression: 'COUNT(orders.id)',
-          dialects: [{dialect: 'OSSIE_SQL_2026', expression: 'COUNT(orders.id)'}],
-        },
-        {
-          name: 'fallback_metric',
-          expression: 'COUNT(orders.id)',
-          dialects: [{dialect: badDialect, expression: 'COUNT(orders.id)'}],
-        },
-      ],
-    };
-
-    const googleSm =
-        modelDocument({...base, version: '0.2.0.dev0/google'}).semantic_model[0];
-    const vanillaSm =
-        modelDocument({...base, version: '0.2.0.dev0'}).semantic_model[0];
-
-    expect(googleSm.entities[0].fields[0].expression).toBe('id');
-    expect(googleSm.entities[0].fields[1].expression).toBe('amount * 2');
-    expect(googleSm.entities[0].fields[2].expression).toEqual({
-      dialects: [
-        {dialect: 'ANSI_SQL', expression: 'orders.amt'},
-        {dialect: 'SNOWFLAKE', expression: 'NVL(orders.amt, 0)'},
-      ],
-    });
-    expect(vanillaSm.datasets[0].fields[0].expression).toEqual({
-      dialects: [{dialect: 'ANSI_SQL', expression: 'id'}],
-    });
-    expect(vanillaSm.datasets[0].fields[1].expression).toEqual({
-      dialects: [{dialect: 'ANSI_SQL', expression: 'amount * 2'}],
-    });
-    expect(googleSm.metrics[0].expression).toEqual({
-      dialects: [{dialect: 'OSSIE_SQL_2026', expression: 'COUNT(orders.id)'}],
-    });
-    expect(googleSm.metrics[1].expression).toEqual({
-      dialects: [{dialect: 'BIGQUERY', expression: 'COUNT(orders.id)'}],
-    });
-  });
-
-  // Covers 0.2.0 omission of 0.3.0 keys (osi_converter.ts:568-571, 612,
-  // 616-622, 657, 660-664, 874), custom_extensions naming across model,
-  // field, metric, and relationship levels (osi_converter.ts:487, 623, 665,
-  // 878, 1037-1039), exact-case GOOGLE check (osi_converter.ts:1060),
-  // JSON-string GOOGLE block encoding (osi_converter.ts:1085), and
-  // Google-flavor field warning without scope suffix (osi_converter.ts:1105).
-  test02('omits 0.3.0 keys and writes JSON-string custom_extensions in 0.2.0.dev0', () => {
-    for (const version of ['0.2.0.dev0/google', '0.2.0.dev0'] as const) {
-      const google = version.endsWith('/google');
-      const model: SemanticModel = {
-        name: 'm', version,
-        deployments: [{
-          name: 'prod',
-          target: 'bigquery.googleapis.com/projects/p/datasets/d/propertyGraphs/g',
-        }],
-        customExtensions: [{vendorName: 'google', data: '{"k":1}'}],
-        ...(google ? {
-          actions: [{
-            name: 'Close',
-            executor: {kind: 'mcp', mcp: {server: '//x/mcpServers/s', tool: 't'}},
-            parameters: [],
-            customExtensions: [{vendorName: 'DBT', data: '{}'}],
-          }],
-        } : {}),
-        entities: [{
-          ...orders02,
-          fields: [{
-            name: 'id', expression: 'id',
-            dialects: [{dialect: 'ANSI_SQL', expression: 'id'}],
-            displayName: 'Order ID',
-            extendedMetadata: {hidden: false, groupLabels: []},
-            customExtensions: [
-              {vendorName: 'ACME', data: '{"f":1}'},
-              ...(google ? [{vendorName: 'GOOGLE', data: '{"x":1}'}] : []),
-            ],
-          }],
-          metrics: [{name: 'cnt', expression: 'COUNT(id)'}],
-        }],
-        relationships: [{
-          name: 'self_ref', source: {entity: 'orders', columns: ['id']},
-          destination: {entity: 'orders', columns: ['id']},
-          description: 'Self ref',
-          cardinality: 'OneToOne',
-        }],
-        metrics: [{
-          name: 'total', expression: 'COUNT(orders.id)',
-          authoredEntity: 'orders',
-          dialects: [{dialect: 'ANSI_SQL', expression: 'COUNT(orders.id)'}],
-          displayName: 'Total',
-          extendedMetadata: {desiredDirection: 'higher_is_better'},
-        }],
-      };
-      const {yaml: out, warnings} = serializeModel(model);
-      expect(warnings).toEqual(google ? [
-        `field 'id': 1 GOOGLE custom_extension(s) have no representation under '0.2.0.dev0/google' and are not serialized`,
-        `action 'Close': 1 custom_extension(s) have no representation under '0.2.0.dev0/google' and are not serialized`,
-      ] : []);
-      const sm = yaml.parse(out).semantic_model[0];
-      const table = (sm.entities ?? sm.datasets)[0];
-      expect(table.metrics).toBeUndefined();
-      expect(table.fields[0].display_name).toBeUndefined();
-      expect(table.fields[0].extended_metadata).toBeUndefined();
-      expect(table.fields[0].custom_extensions).toEqual([
-        {vendor_name: 'ACME', data: '{"f":1}'},
-      ]);
-      expect(sm.relationships[0].cardinality).toBeUndefined();
-      expect(sm.metrics[0].display_name).toBeUndefined();
-      expect(sm.metrics[0].extended_metadata).toBeUndefined();
-      if (google) {
-        expect(sm.custom_extensions).toEqual([
-          {vendor_name: 'google', data: '{"k":1}'},
-        ]);
-      } else {
-        expect(sm.custom_extensions).toEqual([
-          {vendor_name: 'google', data: '{"k":1}'},
-          {
-            vendor_name: 'GOOGLE',
-            data: JSON.stringify({deployments: model.deployments}),
-          },
-        ]);
-        expect(sm.relationships[0].custom_extensions).toEqual([
-          {vendor_name: 'GOOGLE', data: '{"description":"Self ref"}'},
-        ]);
-        expect(sm.metrics[0].custom_extensions).toEqual([
-          {vendor_name: 'GOOGLE', data: '{"entity":"orders"}'},
-        ]);
-        // Reloading without the lowercase 'google' block verifies the
-        // synthesized JSON-string GOOGLE blocks round-trip through loadModels.
-        const roundTrip = serializeModel({
-          ...model,
-          customExtensions: [{vendorName: 'ACME', data: '{"k":1}'}],
-        });
-        expect(roundTrip.warnings).toEqual([]);
-        const reloaded = loadModels(roundTrip.yaml).models[0];
-        expect(reloaded.deployments).toEqual(model.deployments);
-        expect(reloaded.relationships[0].description).toBe('Self ref');
-        expect(reloaded.metrics[0].authoredEntity).toBe('orders');
-        expect(reloaded.customExtensions).toEqual([
-          {vendorName: 'ACME', data: '{"k":1}'},
-        ]);
-        expect(reloaded.entities[0].fields[0].customExtensions).toEqual([
-          {vendorName: 'ACME', data: '{"f":1}'},
-        ]);
-      }
-    }
-  });
-
-  // Covers 0.2.0 profile serialization: empty primary_key/unique_keys
-  // round-trip (osi_converter.ts:364-365), blank bare-string and dialects
-  // checks (osi_converter.ts:373, 380-381), and 0.2.0 expressionless warning
-  // mentioning fields_exclude (osi_converter.ts:389-394).
-  test02('preserves empty keys and emits 0.2.0 profile expression warnings', () => {
-    const emptyKeysProfile: ProfileSpec = {
-      name: 'staging',
-      entities: [{
-        name: 'orders',
-        primaryKey: [],
-        uniqueKeys: [],
-        fields: [],
-        fieldsExclude: [],
-      }],
-      relationships: [],
-    };
-    const warnProfile: ProfileSpec = {
-      name: 'broken',
-      entities: [{
-        name: 'orders',
-        fields: [
-          {name: 'missing'},
-          {
-            name: 'blank_str',
-            expression: '',
-            stringForm: true,
-            dialects: [{dialect: 'ANSI_SQL', expression: ''}],
-          },
-          {
-            name: 'blank_dialects',
-            expression: '   ',
-            stringForm: false,
-            dialects: [{dialect: 'ANSI_SQL', expression: '   '}],
-          },
-        ],
-      }],
-      relationships: [],
-    };
-    const model: SemanticModel = {
-      name: 'retail',
-      version: '0.2.0.dev0/google',
-      entities: [orders02],
-      relationships: [],
-      metrics: [],
-      profiles: [emptyKeysProfile, warnProfile],
-    };
-
-    const {files, warnings} = serializeModelFiles(model);
-
-    expect(loadProfileFile(files[1].content, 'staging')).toEqual(emptyKeysProfile);
-    expect(() => loadProfileFile(files[2].content, 'broken')).toThrow();
-    expect(warnings).toEqual([
-      `profile 'broken': entity 'orders': field 'missing': no expression; the profile file will not load until it is set or the field is listed in 'fields_exclude'.`,
-      `profile 'broken': entity 'orders': field 'blank_str': expression is blank; the profile file will not load until its SQL is written.`,
-      `profile 'broken': entity 'orders': field 'blank_dialects': expression is blank; the profile file will not load until its SQL is written.`,
-    ]);
   });
 });

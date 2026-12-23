@@ -228,17 +228,16 @@ describe('inherited-expression localization', () => {
     // Read with its comment, the apostrophe in `party's` opens a string that
     // the quote before `unknown` closes, and `Person.` inside it stays. An
     // ANSI_SQL text is read as BigQuery reads it, where `#` starts a comment.
-    const stringForm = (name: string, text: string): Field => ({
+    const ansiField = (name: string, text: string): Field => ({
       name,
       expression: text,
       dialects: [{dialect: 'ANSI_SQL', expression: text}],
-      stringForm: true,
     });
     const {model: r} = resolveInheritance(model([
       entity('Person', [], undefined, {
         fields: [
-          stringForm('name', "-- the party's name\nCOALESCE(Person.name, 'unknown')"),
-          stringForm('title', "# the party's title\nCOALESCE(Person.title, 'none')"),
+          ansiField('name', "-- the party's name\nCOALESCE(Person.name, 'unknown')"),
+          ansiField('title', "# the party's title\nCOALESCE(Person.title, 'none')"),
         ],
       }),
       entity('Customer', ['id'], ['Person']),
@@ -246,9 +245,9 @@ describe('inherited-expression localization', () => {
     const inherited = (name: string) =>
         entityOf(r, 'Customer').fields.find(f => f.name === name)!;
     expect(inherited('name')).toEqual(
-        stringForm('name', "COALESCE(name, 'unknown')"));
+        ansiField('name', "COALESCE(name, 'unknown')"));
     expect(inherited('title')).toEqual(
-        stringForm('title', "COALESCE(title, 'none')"));
+        ansiField('title', "COALESCE(title, 'none')"));
   });
 
   test('each text is read in its own dialect, even when a vendor entry holds the same text', () => {
@@ -478,22 +477,16 @@ describe('a field inherited from more than one ancestor', () => {
 
 
 describe('a redeclaration that carries no SQL', () => {
-  test('a lone stringForm or importedDialect keeps the parent\'s binding', () => {
-    const extras: Array<Partial<Field>> = [
-      {stringForm: true}, {importedDialect: 'SNOWFLAKE'},
-    ];
-    for (const extra of extras) {
-      const {model: r} = resolveInheritance(model([
-        entity('customer', [], undefined,
-               {fields: [{name: 'name', expression: 'c_name', type: 'String'}]}),
-        entity('vip', [], ['customer'], {fields: [{name: 'name', ...extra}]}),
-      ]));
-      const f = entityOf(r, 'vip').fields.find(x => x.name === 'name')!;
-      expect(f.expression).toBe('c_name');
-      expect(f.stringForm).toBeUndefined();
-      expect(f.importedDialect).toBeUndefined();
-      expect(f.dialects).toBeUndefined();
-    }
+  test('a lone importedDialect keeps the parent\'s binding', () => {
+    const {model: r} = resolveInheritance(model([
+      entity('customer', [], undefined,
+             {fields: [{name: 'name', expression: 'c_name', type: 'String'}]}),
+      entity('vip', [], ['customer'], {fields: [{name: 'name', importedDialect: 'SNOWFLAKE'}]}),
+    ]));
+    const f = entityOf(r, 'vip').fields.find(x => x.name === 'name')!;
+    expect(f.expression).toBe('c_name');
+    expect(f.importedDialect).toBeUndefined();
+    expect(f.dialects).toBeUndefined();
   });
 });
 
@@ -507,7 +500,7 @@ describe('a subtype rebinding an inherited field', () => {
     dimension: {isTime: false},
     description: "Customer's display name",
     aiContext: {instructions: 'Prefer the verified name'},
-    customExtensions: [{vendorName: 'ACME', data: '{"owner":"crm"}'}],
+    customExtensions: [{vendorName: 'ACME', data: {owner: 'crm'}}],
   };
 
   test('keeps its own binding and inherits every definition property', () => {
@@ -525,7 +518,7 @@ describe('a subtype rebinding an inherited field', () => {
     expect(merged.description).toBe("Customer's display name");
     expect(merged.aiContext).toEqual({instructions: 'Prefer the verified name'});
     expect(merged.customExtensions).toEqual(
-        [{vendorName: 'ACME', data: '{"owner":"crm"}'}]);
+        [{vendorName: 'ACME', data: {owner: 'crm'}}]);
   });
 
   test('a rebinding replaces the parent\'s whole binding, dialect list included', () => {

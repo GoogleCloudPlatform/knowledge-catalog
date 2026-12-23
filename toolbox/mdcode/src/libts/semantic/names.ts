@@ -7,7 +7,7 @@
 // - A model, profile or deployment name may contain a hyphen, as in
 //   `sales-analytics`: none of them appears in SQL or a graph query.
 // - An entity, dataset, metric or relationship name appears in expressions,
-//   the graph DDL and graph queries, so it may not. A 0.2.0.dev0 model calls an
+//   the graph DDL and graph queries, so it may not. A vanilla model calls an
 //   entity a dataset.
 // - A field name is a BigQuery column name, so it may begin with an underscore
 //   and is capped shorter.
@@ -179,11 +179,12 @@ export function upperQuotedSpellings(name: string): string {
 
 /**
  * How a quoted identifier matches a declared name:
- * - `'exact'`: matches only the declared spelling (0.2.0dev, and 0.3.0
- *   `ANSI_SQL` and non-GoogleSQL dialect entries).
- * - `'upper'`: matches only the ASCII upper-case spelling (0.3.0 `sql`).
- * - `'anyCase'`: matches in any ASCII letter case (0.3.0 `BIGQUERY` and
- *   `SPANNER` dialect entries).
+ * - `'exact'`: matches only the declared spelling (`ANSI_SQL` and
+ *   non-GoogleSQL dialect entries).
+ * - `'upper'`: matches only the ASCII upper-case spelling (`OSSIE_SQL_2026`
+ *   `sql`).
+ * - `'anyCase'`: matches in any ASCII letter case (`BIGQUERY` and `SPANNER`
+ *   dialect entries).
  */
 export type QuotedMatch = 'exact'|'upper'|'anyCase';
 
