@@ -3036,16 +3036,11 @@ function updatedFiles(
       return file;
     }
     if (base === file.content && fromCatalog) return {...file, content: text};
-    // When a GOOGLE block's `data` that keeps its layout would not read as
-    // the catalog's content, the file is changed with that `data` as the
-    // catalog holds it.
-    for (const content of new Set([true, false].map(
-             jsonLayout => updatedText(text, base, file.content, jsonLayout)))) {
-      const changed = read(content);
-      if (changed instanceof Map &&
-          changed.get(file.fileName) === file.content) {
-        return {...file, content};
-      }
+    const content = updatedText(text, base, file.content);
+    const changed = read(content);
+    if (changed instanceof Map &&
+        changed.get(file.fileName) === file.content) {
+      return {...file, content};
     }
     console.warn(
         `Warning: pull cannot change only the values that differ in ` +

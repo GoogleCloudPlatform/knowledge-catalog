@@ -156,7 +156,7 @@ if (ENABLE_SEMANTIC) {
           'Print each pushed destination\'s generated artifact in its native format (BigQuery/Spanner Graph SQL DDL, Knowledge Catalog entry plan); semantic-model push only')
       .option(
           '--transpile',
-          'No longer supported on push; use kcmd import --transpile to translate SQL dialects in a model and each profile whose tables are all in BigQuery or BigLake, or, in a 0.3.0 model, all in Spanner GoogleSQL')
+          'No longer supported on push; use kcmd import --transpile to translate SQL dialects in a model and each profile whose tables are all in BigQuery or BigLake, or all in Spanner GoogleSQL')
       .option(
           '--profile [name]',
           'No longer supported on push; declare a deployment with profile: prod under deployments: and run kcmd push --deployment <name>')
@@ -229,7 +229,7 @@ if (ENABLE_SEMANTIC) {
           'GCP resource name of the database whose tables complete each bare table name, such as bigquery.googleapis.com/projects/p/datasets/d, or the Knowledge Catalog entry group projects/p/locations/l/entryGroups/g whose table entries complete them by fullyQualifiedName')
       .option(
           '--transpile',
-          'Add a BigQuery translation beside SQL in another dialect when it can translate the text, and in a 0.3.0 model a Spanner GoogleSQL translation of each \'sql\' text too; the model file gets both, and each GOOGLE block profile or profile file the import writes gets the BigQuery one when all its tables are in BigQuery or BigLake, and the Spanner one when they are all in Spanner GoogleSQL; off by default')
+          'Add a BigQuery translation beside SQL in another dialect when it can translate the text, and a Spanner GoogleSQL translation of each \'sql\' text too; the model file gets both, and each GOOGLE block profile or profile file the import writes gets the BigQuery one when all its tables are in BigQuery or BigLake, and the Spanner one when they are all in Spanner GoogleSQL; off by default')
       .option(
           '--out <path>',
           'A .yaml file to write the one output file to, or a directory to write each output file into; defaults to the semantic-model layout')
