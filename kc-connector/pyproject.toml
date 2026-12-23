@@ -67,6 +67,7 @@ abs = [
     "wcmatch>=11.2,<14.0.0",
 ]
 aerospike = ["acryl-datahub[aerospike]==1.7.0.17"]
+azure-data-factory = ["acryl-datahub[azure-data-factory]==1.7.0.17"]
 cassandra = ["acryl-datahub[cassandra]==1.7.0.17"]
 cockroachdb = ["acryl-datahub[cockroachdb]==1.7.0.17"]
 cube = ["acryl-datahub[cube]==1.7.0.17"]

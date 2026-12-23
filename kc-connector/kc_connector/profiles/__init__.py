@@ -26,6 +26,7 @@ from collections.abc import Mapping
 from kc_connector.core import model
 from kc_connector.profiles import abs as abs_profile
 from kc_connector.profiles import aerospike
+from kc_connector.profiles import azure_data_factory
 from kc_connector.profiles import cassandra
 from kc_connector.profiles import cockroachdb
 from kc_connector.profiles import cube
@@ -56,6 +57,7 @@ from kc_connector.profiles import timescaledb
 _PROFILES: tuple[model.Profile, ...] = (
     abs_profile.AbsProfile(),
     aerospike.AerospikeProfile(),
+    azure_data_factory.AzureDataFactoryProfile(),
     cassandra.CassandraProfile(),
     cockroachdb.CockroachDbProfile(),
     cube.CubeProfile(),
