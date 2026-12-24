@@ -47,6 +47,7 @@ To change the connector or to add a source, see
 | `s3` | [Amazon S3](docs/s3.md) |
 | `superset` | [Apache Superset](docs/superset.md) |
 | `tableau` | [Tableau](docs/tableau.md) |
+| `teradata` | [Teradata](docs/teradata.md) |
 | `tidb` | [TiDB](docs/tidb.md) |
 | `timescaledb` | [TimescaleDB](docs/timescaledb.md) |
 
