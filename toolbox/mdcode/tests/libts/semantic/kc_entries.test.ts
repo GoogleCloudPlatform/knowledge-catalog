@@ -33,9 +33,7 @@ import {
 } from '../../../src/libts/semantic/kc_entries';
 import {semanticAspectTypes} from '../../../src/libts/semantic/kc_read';
 import {KcResources} from '../../../src/libts/semantic/knowledge_catalog';
-import {pinOssie03, withOssie03, withOssie03KcMetadata} from '../ossie03';
-
-pinOssie03('1');
+import {withOssie03KcMetadata} from '../ossie03';
 
 const MODEL_TYPE =
     'projects/dataplex-types/locations/global/entryTypes/semantic-model';
@@ -417,27 +415,25 @@ describe('entryAspectKeys', () => {
         ]));
       }));
 
-  test('entryAspectKeys and semanticAspectTypes include semantic-extended-metadata only when both KCMD_OSSIE_0_3=1 and KCMD_OSSIE_0_3_KC_METADATA=1', () => {
+  test('entryAspectKeys and semanticAspectTypes include semantic-extended-metadata only when KCMD_OSSIE_0_3_KC_METADATA=1', () => {
     const entity = makeEntry('sales/entities/orders', ENTITY_TYPE);
     const metric = makeEntry('sales/metrics/revenue', METRIC_TYPE);
     const model = makeEntry('sales', MODEL_TYPE);
     const rel = makeEntry('sales/relationships/o2c', RELATIONSHIP_TYPE);
 
-    // Omitted whenever either flag is off (including 0.3=0 with KC_METADATA=1, and 0.3=1 with KC_METADATA unset or '0').
-    for (const [f03, fMeta] of [
-      ['0', undefined], ['0', '0'], ['0', '1'], ['1', undefined], ['1', '0'],
-    ] as const) {
-      withOssie03(f03, () => withOssie03KcMetadata(fMeta, () => {
+    // Omitted when KC_METADATA is unset or '0'.
+    for (const fMeta of [undefined, '0'] as const) {
+      withOssie03KcMetadata(fMeta, () => {
         for (const e of [model, entity, metric, rel]) {
           expect([...entryAspectKeys(e)].some(k => k.includes('semantic-extended-metadata'))).toBe(false);
         }
         for (const t of [MODEL_TYPE, ENTITY_TYPE, METRIC_TYPE, RELATIONSHIP_TYPE]) {
           expect(semanticAspectTypes(t)!.some(a => a.endsWith('/semantic-extended-metadata'))).toBe(false);
         }
-      }));
+      });
     }
 
-    // Both flags on: entity gets @*, metric gets entry-level, model and relationship get neither.
+    // KC_METADATA=1: entity gets @*, metric gets entry-level, model and relationship get neither.
     withOssie03KcMetadata('1', () => {
       expect(entryAspectKeys(entity).has('dataplex-types.global.semantic-extended-metadata@*')).toBe(true);
       expect(entryAspectKeys(entity).has('dataplex-types.global.semantic-extended-metadata')).toBe(false);

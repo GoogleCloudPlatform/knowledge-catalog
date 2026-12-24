@@ -78,7 +78,7 @@ The following table describes the settings that you are most likely to change:
 | :-- | :-- | :-- |
 | `host_port` | The host and the port of the server, from `VERTICA_HOST`. | `${VERTICA_HOST}` |
 | `scheme` | The SQLAlchemy scheme of the driver (`vertica+vertica_python`). | `vertica+vertica_python` |
-| `database` | Required. The one database to extract. | `analytics` |
+| `database` | Single database to extract. Optional in the extractor (if omitted, Vertica connects to the user's default database); setting it explicitly is recommended so each recipe targets one named database. | `analytics` |
 | `options.connect_args` | TLS: `tlsmode: verify-full` verifies the server certificate and hostname against `tls_cafile`. `tls_cafile` is required under `verify-full` in `vertica-python` 1.4.0 (even for a public CA, point it to the system CA bundle such as `/etc/ssl/certs/ca-certificates.crt`) because `vertica-python` does not load default system certificates automatically. Set `tlsmode: disable` (and remove `tls_cafile`) only for local testing without TLS. | `tlsmode: verify-full` and `tls_cafile: /path/to/vertica-ca.pem`, marked `CHANGE` |
 | `platform_instance` | Required. A name of your choice for the database. Do not use a host name: choose a name that stays the same when hosts change. It must match `^[a-z0-9][a-z0-9_-]{0,62}$`. It is part of every entry ID, so do not change it after the first import. | `analytics-prod` |
 | `schema_pattern` | The schemas to extract and to leave out, as regular expressions on the schema name, matched with case (`ignoreCase: false`). | Allows `.*` and denies `^v_catalog$`, `^v_func$`, `^v_internal$`, `^v_monitor$`, `^v_temp_schema$`, and `^v_txtindex$` |
@@ -152,22 +152,23 @@ decides whether the run continues; see `--allow-empty` in
 ### Example output
 
 This example is the complete output of the second command for the database
-`analytics` with two schemas (`sales` and `reporting`), two tables, and two
-views, and an empty entry group. Names are placeholders.
+`valumart` with four schemas (`valumart_external_reference`,
+`valumart_mkt_reporting`, `valumart_reference`, and `zz_edge`), three tables,
+and two views, and an empty entry group. Names are placeholders.
 
 ```text
 reading the recipe recipe.yaml
-recipe: source vertica, platform_instance analytics-prod
+recipe: source vertica, platform_instance valumart-vertica
 reading the target entry group projects/PROJECT/locations/LOCATION/entryGroups/ENTRY_GROUP
 credentials: Application Default Credentials
 target: 0 existing entries of the import job's entry types; none is of another source instance
 running the extraction
-extraction: 48 records for 7 entities, no failure
-extractor output not used: 7 x browsePathsV2, 4 x ownership, 7 x status, 2 x viewProperties
-conversion: 8 entries
+extraction: 98 records for 10 entities, no failure
+extractor output not used: 10 x browsePathsV2, 5 x ownership, 10 x status, 2 x viewProperties
+conversion: 11 entries
 deletion check: the import deletes none of the 0 existing entries
-wrote the import file NAME.jsonl (8 entries)
-uploading the import file to gs://BUCKET/vertica/analytics-prod/TIMESTAMP/NAME.jsonl
+wrote the import file NAME.jsonl (11 entries)
+uploading the import file to gs://BUCKET/vertica/valumart-vertica/TIMESTAMP/NAME.jsonl
 starting the import job JOB_ID
 to see the state of the import job, run:
   gcloud dataplex metadata-jobs describe JOB_ID \
@@ -252,7 +253,7 @@ field has a `dataType` and a Knowledge Catalog type, `metadataType`. The
 | `TINYINT`, `SMALLINT`, `INT`, `INT8`, `INTEGER`, `BIGINT`, `DECIMAL`, `MONEY`, `NUMBER`, `NUMERIC`, `REAL`, `FLOAT`, `FLOAT8`, `DOUBLE` | `INTEGER`, `NUMERIC(p, s)`, `FLOAT` | `NUMBER` |
 | `BOOLEAN` | `BOOLEAN` | `BOOLEAN` |
 | `CHAR`, `VARCHAR`, `VARCHAR2`, `LONG VARCHAR`, `TEXT`, `UUID` | `CHAR(n)`, `VARCHAR(n)` | `STRING` |
-| `BINARY`, `VARBINARY`, `LONG VARBINARY`, `BYTEA`, `RAW` | `BLOB` | `STRING` |
+| `BINARY`, `VARBINARY`, `LONG VARBINARY`, `BYTEA`, `RAW` | `BINARY(n)`, `VARBINARY(n)`, `BLOB`, `BYTEA` | `STRING` |
 | `DATE`, `TIME`, `TIMETZ`, `TIME WITH TIMEZONE`, `DATETIME`, `SMALLDATETIME`, `TIMESTAMP`, `TIMESTAMPTZ`, `TIMESTAMP WITH TIMEZONE`, `INTERVAL` | `DATE`, `TIME`, `DATETIME`, `TIMESTAMP`, `TIMESTAMP WITH TIME ZONE`, `INTERVAL` | `DATETIME` |
 
 <!-- mdformat on -->

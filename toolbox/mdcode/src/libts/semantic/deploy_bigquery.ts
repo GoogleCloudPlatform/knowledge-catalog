@@ -269,11 +269,10 @@ export async function deployBigQuery(
     }
   }
 
-  // A parsed document always yields at least one model (the loader enforces
-  // `semantic_model` min 1), so modelsSeen is 0 only when no documents were
-  // found at all. validateOnly mutates nothing, so an empty workspace is a
-  // clean no-op there (exit 0); a real push treats "nothing to deploy" as a
-  // configuration error worth flagging.
+  // A parsed document always yields one model, so modelsSeen is 0 only when no
+  // documents were found at all. validateOnly mutates nothing, so an empty
+  // workspace is a clean no-op there (exit 0); a real push treats "nothing to
+  // deploy" as a configuration error worth flagging.
   if (!modelsSeen) {
     if (options.validateOnly) {
       warnings.push('No semantic model documents found; nothing to validate.');

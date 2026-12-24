@@ -1,6 +1,6 @@
 // Unit tests for 0.3.0 relationship cardinality and opposite-direction
 // relationships (b/591942403): schema/loader, join-key coverage, profiles,
-// BigQuery vs Spanner edge rules, golden DDL, and flag-off parity.
+// BigQuery vs Spanner edge rules, and golden DDL.
 
 import {beforeAll, describe, expect, test} from 'bun:test';
 import * as fs from 'node:fs';
@@ -14,9 +14,7 @@ import {applyProfile, loadProfileFile, namedProfileErrors, validateProfileConsis
 import {generateSpannerPropertyGraph} from '../../../src/libts/semantic/spanner';
 import {loadSqlEngine} from '../../../src/libts/semantic/sql_parser';
 import {bindingJoinKeyWarnings, modelFileJoinKeyProblems, validateDeployments, validatePushRequirements, validateSpannerGraph} from '../../../src/libts/semantic/validate';
-import {pinOssie03, withOssie03} from '../../libts/ossie03';
 
-pinOssie03('1');
 beforeAll(loadSqlEngine);
 
 const FIXTURES = path.join(__dirname, 'fixtures', 'ossie03');
@@ -123,14 +121,12 @@ describe('IR helpers and 0.3.0 cardinality loading', () => {
         `      - {name: customers, source: ${bqTbl('customers')}, primary_key: [c_id], fields: [{name: id, expression: c_id}]}\n` +
         `    relationships:\n      - {name: r, from: orders, to: customers, from_columns: [o_id], to_columns: [c_id], cardinality: ManyToOne}\n`;
     expect(() => load(v02)).toThrow("version '0.2.0.dev0/google' is not supported");
-    withOssie03('0', () => expect(() => load(v02)).toThrow("unknown key 'cardinality'"));
   });
 
-  test('profile file and GOOGLE-block profile setting cardinality fail with notAllowed (flag on) and unknown key (flag off)', () => {
+  test('profile file and GOOGLE-block profile setting cardinality fail with notAllowed', () => {
     const profileYaml = `name: prod\nentities:\n  - {name: orders, source: ${bqTbl('orders', 'prod')}}\n` +
         `relationships:\n  - {name: r, from_columns: [customer_id], to_columns: [id], cardinality: OneToMany}\n`;
     expect(() => loadProfileFile(profileYaml, 'prod')).toThrow("sets 'cardinality', which a profile may not set");
-    withOssie03('0', () => expect(() => loadProfileFile(profileYaml, 'prod')).toThrow("unknown key 'cardinality'"));
 
     expect(() => load(modelDoc({
       vanilla: true,
@@ -518,7 +514,7 @@ describe('BigQuery vs Spanner edge key rules, golden DDL, and opposite direction
     expect(errs[0]).toContain('INT64');
   });
 
-  test('opposite-direction and self-relationships are accepted in 0.3.0 and refused in 0.2.0dev', () => {
+  test('opposite-direction and self-relationships are accepted in 0.3.0', () => {
     const opp03 = load(modelDoc({
       relationships: [
         {name: 'o2c', from: 'orders', to: 'customers', from_columns: ['customer_id'], to_columns: ['id']},
@@ -531,36 +527,5 @@ describe('BigQuery vs Spanner edge key rules, golden DDL, and opposite direction
       relationships: [{name: 'self_r', from: 'customers', to: 'customers', from_columns: ['alt_id'], to_columns: ['id']}],
     })).models[0];
     expect(validatePushRequirements([{document: 'retail.yaml', model: self03}])).toEqual([]);
-
-    withOssie03('0', () => {
-      const v02 = (rels: unknown[], deps?: unknown[]) => ({
-        version: '0.2.0.dev0/google',
-        semantic_model: [{
-          name: 'retail', ...(deps ? {deployments: deps} : {}),
-          entities: [
-            {name: 'orders', source: bqTbl('orders'), primary_key: ['o_id'], fields: [{name: 'id', expression: 'o_id'}]},
-            {name: 'customers', source: bqTbl('customers'), primary_key: ['c_id'], unique_keys: [['c_email']], fields: [{name: 'id', expression: 'c_id'}]},
-          ],
-          relationships: rels,
-        }],
-      });
-      const self02 = load(v02([
-        {name: 'self_r', from: 'customers', to: 'customers', from_columns: ['c_alt'], to_columns: ['c_id']},
-      ])).models[0];
-      expect(validatePushRequirements([{document: 'retail.yaml', model: self02}]).join('\n'))
-          .toContain("runs from 'customers' to itself");
-      const opp02 = load(v02([
-        {name: 'o2c', from: 'orders', to: 'customers', from_columns: ['o_cid'], to_columns: ['c_id']},
-        {name: 'c2o', from: 'customers', to: 'orders', from_columns: ['c_id'], to_columns: ['o_id']},
-      ])).models[0];
-      expect(validatePushRequirements([{document: 'retail.yaml', model: opp02}]).join('\n'))
-          .toContain("runs the other way; keep the relationships between two entities in one direction.");
-      const uncov02 = load(v02([{name: 'o2c', from: 'orders', to: 'customers', from_columns: ['o_cid'], to_columns: ['c_other']}])).models[0];
-      expect(validatePushRequirements([{document: 'retail.yaml', model: uncov02}]).join('\n'))
-          .toContain("cover no primary or unique key of 'customers'; join on every column of one of its keys, and declare that key if 'customers' has none.");
-      const uk02 = load(v02([{name: 'o2c', from: 'orders', to: 'customers', from_columns: ['o_cid'], to_columns: ['c_email']}], [{name: 'bq', target: BQ_GRAPH}])).models[0];
-      expect(validateDeployments(uk02, 'retail.yaml', {}).join('\n'))
-          .toContain("a BigQuery graph edge must join on its target's primary_key columns, in any order, and not on a unique key or extra columns.");
-    });
   });
 });

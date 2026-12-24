@@ -38,35 +38,41 @@ name: alloydb
 entities:
   - name: Customer
     source: alloydb.googleapis.com/projects/my-project/locations/us-central1/clusters/my-cluster/databases/semantic_skill_demo/schemas/public/tables/customer
-    primary_key: [customer_id]
     fields:
-      - {name: customerId, expression: customer_id}
-      - {name: name, expression: name}
-      - {name: email, expression: email}
+      - name: customerId
+        expression: {nonportable_dialects: [{dialect: ALLOYDB, expression: customer_id}]}
+      - name: name
+        expression: {nonportable_dialects: [{dialect: ALLOYDB, expression: name}]}
+      - name: email
+        expression: {nonportable_dialects: [{dialect: ALLOYDB, expression: email}]}
 
   - name: Order
     source: alloydb.googleapis.com/projects/my-project/locations/us-central1/clusters/my-cluster/databases/semantic_skill_demo/schemas/public/tables/purchase_order
-    primary_key: [order_id]
     fields:
-      - {name: orderId, expression: order_id}
-      - {name: customerId, expression: customer_id}
-      - {name: placedOn, expression: placed_on}
-      - {name: total, expression: order_total}
-      - {name: status, expression: status}
+      - name: orderId
+        expression: {nonportable_dialects: [{dialect: ALLOYDB, expression: order_id}]}
+      - name: customerId
+        expression: {nonportable_dialects: [{dialect: ALLOYDB, expression: customer_id}]}
+      - name: placedOn
+        expression: {nonportable_dialects: [{dialect: ALLOYDB, expression: placed_on}]}
+      - name: total
+        expression: {nonportable_dialects: [{dialect: ALLOYDB, expression: order_total}]}
+      - name: status
+        expression: {nonportable_dialects: [{dialect: ALLOYDB, expression: status}]}
 
   - name: LineItem
     source: alloydb.googleapis.com/projects/my-project/locations/us-central1/clusters/my-cluster/databases/semantic_skill_demo/schemas/public/tables/order_line
-    primary_key: [line_item_id]
     fields:
-      - {name: lineItemId, expression: line_item_id}
-      - {name: orderId, expression: order_id}
-      - {name: type, expression: type}
-      - {name: amount, expression: amount}
-      - {name: memo, expression: memo}
-
-relationships:
-  - {name: PlacedBy, from_columns: [customer_id], to_columns: [customer_id]}
-  - {name: BelongsTo, from_columns: [order_id], to_columns: [order_id]}
+      - name: lineItemId
+        expression: {nonportable_dialects: [{dialect: ALLOYDB, expression: line_item_id}]}
+      - name: orderId
+        expression: {nonportable_dialects: [{dialect: ALLOYDB, expression: order_id}]}
+      - name: type
+        expression: {nonportable_dialects: [{dialect: ALLOYDB, expression: type}]}
+      - name: amount
+        expression: {nonportable_dialects: [{dialect: ALLOYDB, expression: amount}]}
+      - name: memo
+        expression: {nonportable_dialects: [{dialect: ALLOYDB, expression: memo}]}
 
 actions:
   - name: IssueCredit

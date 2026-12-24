@@ -1,31 +1,31 @@
 [
     {
         "entityType": "container",
-        "entityUrn": "urn:li:container:57133b5abd6b3d7895805c78c79743be",
+        "entityUrn": "urn:li:container:20c7900a70567aee4ef9d06692dfe4ab",
         "changeType": "UPSERT",
         "aspectName": "containerProperties",
         "aspect": {
             "json": {
                 "customProperties": {
                     "platform": "vertica",
-                    "instance": "analytics-prod",
+                    "instance": "valumart-vertica",
                     "env": "PROD",
-                    "database": "analytics"
+                    "database": "valumart"
                 },
-                "name": "analytics",
+                "name": "valumart",
                 "env": "PROD"
             }
         },
         "systemMetadata": {
-            "lastObserved": 1798000000000,
-            "runId": "vertica-golden-run",
+            "lastObserved": 1797493673045,
+            "runId": "vertica-2026_12_17-07_47_46-dwf5ob",
             "lastRunId": "no-run-id-provided",
-            "pipelineName": "kc-vertica-analytics-prod"
+            "pipelineName": "valumart-vertica"
         }
     },
     {
         "entityType": "container",
-        "entityUrn": "urn:li:container:57133b5abd6b3d7895805c78c79743be",
+        "entityUrn": "urn:li:container:20c7900a70567aee4ef9d06692dfe4ab",
         "changeType": "UPSERT",
         "aspectName": "status",
         "aspect": {
@@ -34,33 +34,33 @@
             }
         },
         "systemMetadata": {
-            "lastObserved": 1798000000000,
-            "runId": "vertica-golden-run",
+            "lastObserved": 1797493673046,
+            "runId": "vertica-2026_12_17-07_47_46-dwf5ob",
             "lastRunId": "no-run-id-provided",
-            "pipelineName": "kc-vertica-analytics-prod"
+            "pipelineName": "valumart-vertica"
         }
     },
     {
         "entityType": "container",
-        "entityUrn": "urn:li:container:57133b5abd6b3d7895805c78c79743be",
+        "entityUrn": "urn:li:container:20c7900a70567aee4ef9d06692dfe4ab",
         "changeType": "UPSERT",
         "aspectName": "dataPlatformInstance",
         "aspect": {
             "json": {
                 "platform": "urn:li:dataPlatform:vertica",
-                "instance": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:vertica,analytics-prod)"
+                "instance": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:vertica,valumart-vertica)"
             }
         },
         "systemMetadata": {
-            "lastObserved": 1798000000000,
-            "runId": "vertica-golden-run",
+            "lastObserved": 1797493673047,
+            "runId": "vertica-2026_12_17-07_47_46-dwf5ob",
             "lastRunId": "no-run-id-provided",
-            "pipelineName": "kc-vertica-analytics-prod"
+            "pipelineName": "valumart-vertica"
         }
     },
     {
         "entityType": "container",
-        "entityUrn": "urn:li:container:57133b5abd6b3d7895805c78c79743be",
+        "entityUrn": "urn:li:container:20c7900a70567aee4ef9d06692dfe4ab",
         "changeType": "UPSERT",
         "aspectName": "subTypes",
         "aspect": {
@@ -71,79 +71,79 @@
             }
         },
         "systemMetadata": {
-            "lastObserved": 1798000000000,
-            "runId": "vertica-golden-run",
+            "lastObserved": 1797493673047,
+            "runId": "vertica-2026_12_17-07_47_46-dwf5ob",
             "lastRunId": "no-run-id-provided",
-            "pipelineName": "kc-vertica-analytics-prod"
+            "pipelineName": "valumart-vertica"
         }
     },
     {
         "entityType": "container",
-        "entityUrn": "urn:li:container:57133b5abd6b3d7895805c78c79743be",
+        "entityUrn": "urn:li:container:20c7900a70567aee4ef9d06692dfe4ab",
         "changeType": "UPSERT",
         "aspectName": "browsePathsV2",
         "aspect": {
             "json": {
                 "path": [
                     {
-                        "id": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:vertica,analytics-prod)",
-                        "urn": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:vertica,analytics-prod)"
+                        "id": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:vertica,valumart-vertica)",
+                        "urn": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:vertica,valumart-vertica)"
                     }
                 ]
             }
         },
         "systemMetadata": {
-            "lastObserved": 1798000000000,
-            "runId": "vertica-golden-run",
+            "lastObserved": 1797493673048,
+            "runId": "vertica-2026_12_17-07_47_46-dwf5ob",
             "lastRunId": "no-run-id-provided",
-            "pipelineName": "kc-vertica-analytics-prod"
+            "pipelineName": "valumart-vertica"
         }
     },
     {
         "entityType": "container",
-        "entityUrn": "urn:li:container:5767805f24663406a3fc7852bf533185",
+        "entityUrn": "urn:li:container:774aad8aea293c9d61ae37963f11760e",
         "changeType": "UPSERT",
         "aspectName": "container",
         "aspect": {
             "json": {
-                "container": "urn:li:container:57133b5abd6b3d7895805c78c79743be"
+                "container": "urn:li:container:20c7900a70567aee4ef9d06692dfe4ab"
             }
         },
         "systemMetadata": {
-            "lastObserved": 1798000000000,
-            "runId": "vertica-golden-run",
+            "lastObserved": 1797493712272,
+            "runId": "vertica-2026_12_17-07_47_46-dwf5ob",
             "lastRunId": "no-run-id-provided",
-            "pipelineName": "kc-vertica-analytics-prod"
+            "pipelineName": "valumart-vertica"
         }
     },
     {
         "entityType": "container",
-        "entityUrn": "urn:li:container:5767805f24663406a3fc7852bf533185",
+        "entityUrn": "urn:li:container:774aad8aea293c9d61ae37963f11760e",
         "changeType": "UPSERT",
         "aspectName": "containerProperties",
         "aspect": {
             "json": {
                 "customProperties": {
                     "platform": "vertica",
-                    "instance": "analytics-prod",
+                    "instance": "valumart-vertica",
                     "env": "PROD",
-                    "database": "analytics",
-                    "schema": "sales"
+                    "database": "valumart",
+                    "schema": "valumart_external_reference"
                 },
-                "name": "sales",
+                "name": "valumart_external_reference",
                 "env": "PROD"
             }
         },
         "systemMetadata": {
-            "lastObserved": 1798000000000,
-            "runId": "vertica-golden-run",
+            "lastObserved": 1797493712273,
+            "runId": "vertica-2026_12_17-07_47_46-dwf5ob",
             "lastRunId": "no-run-id-provided",
-            "pipelineName": "kc-vertica-analytics-prod"
+            "pipelineName": "valumart-vertica"
         }
     },
     {
         "entityType": "container",
-        "entityUrn": "urn:li:container:5767805f24663406a3fc7852bf533185",
+        "entityUrn": "urn:li:container:774aad8aea293c9d61ae37963f11760e",
         "changeType": "UPSERT",
         "aspectName": "status",
         "aspect": {
@@ -152,33 +152,33 @@
             }
         },
         "systemMetadata": {
-            "lastObserved": 1798000000000,
-            "runId": "vertica-golden-run",
+            "lastObserved": 1797493712274,
+            "runId": "vertica-2026_12_17-07_47_46-dwf5ob",
             "lastRunId": "no-run-id-provided",
-            "pipelineName": "kc-vertica-analytics-prod"
+            "pipelineName": "valumart-vertica"
         }
     },
     {
         "entityType": "container",
-        "entityUrn": "urn:li:container:5767805f24663406a3fc7852bf533185",
+        "entityUrn": "urn:li:container:774aad8aea293c9d61ae37963f11760e",
         "changeType": "UPSERT",
         "aspectName": "dataPlatformInstance",
         "aspect": {
             "json": {
                 "platform": "urn:li:dataPlatform:vertica",
-                "instance": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:vertica,analytics-prod)"
+                "instance": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:vertica,valumart-vertica)"
             }
         },
         "systemMetadata": {
-            "lastObserved": 1798000000000,
-            "runId": "vertica-golden-run",
+            "lastObserved": 1797493712274,
+            "runId": "vertica-2026_12_17-07_47_46-dwf5ob",
             "lastRunId": "no-run-id-provided",
-            "pipelineName": "kc-vertica-analytics-prod"
+            "pipelineName": "valumart-vertica"
         }
     },
     {
         "entityType": "container",
-        "entityUrn": "urn:li:container:5767805f24663406a3fc7852bf533185",
+        "entityUrn": "urn:li:container:774aad8aea293c9d61ae37963f11760e",
         "changeType": "UPSERT",
         "aspectName": "subTypes",
         "aspect": {
@@ -189,41 +189,41 @@
             }
         },
         "systemMetadata": {
-            "lastObserved": 1798000000000,
-            "runId": "vertica-golden-run",
+            "lastObserved": 1797493712274,
+            "runId": "vertica-2026_12_17-07_47_46-dwf5ob",
             "lastRunId": "no-run-id-provided",
-            "pipelineName": "kc-vertica-analytics-prod"
+            "pipelineName": "valumart-vertica"
         }
     },
     {
         "entityType": "container",
-        "entityUrn": "urn:li:container:5767805f24663406a3fc7852bf533185",
+        "entityUrn": "urn:li:container:774aad8aea293c9d61ae37963f11760e",
         "changeType": "UPSERT",
         "aspectName": "browsePathsV2",
         "aspect": {
             "json": {
                 "path": [
                     {
-                        "id": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:vertica,analytics-prod)",
-                        "urn": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:vertica,analytics-prod)"
+                        "id": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:vertica,valumart-vertica)",
+                        "urn": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:vertica,valumart-vertica)"
                     },
                     {
-                        "id": "urn:li:container:57133b5abd6b3d7895805c78c79743be",
-                        "urn": "urn:li:container:57133b5abd6b3d7895805c78c79743be"
+                        "id": "urn:li:container:20c7900a70567aee4ef9d06692dfe4ab",
+                        "urn": "urn:li:container:20c7900a70567aee4ef9d06692dfe4ab"
                     }
                 ]
             }
         },
         "systemMetadata": {
-            "lastObserved": 1798000000000,
-            "runId": "vertica-golden-run",
+            "lastObserved": 1797493712275,
+            "runId": "vertica-2026_12_17-07_47_46-dwf5ob",
             "lastRunId": "no-run-id-provided",
-            "pipelineName": "kc-vertica-analytics-prod"
+            "pipelineName": "valumart-vertica"
         }
     },
     {
         "entityType": "dataset",
-        "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:vertica,analytics-prod.analytics.sales.store_sales,PROD)",
+        "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:vertica,valumart-vertica.valumart.valumart_external_reference.holiday_calendar,PROD)",
         "changeType": "UPSERT",
         "aspectName": "ownership",
         "aspect": {
@@ -242,209 +242,206 @@
             }
         },
         "systemMetadata": {
-            "lastObserved": 1798000000000,
-            "runId": "vertica-golden-run",
+            "lastObserved": 1797493713774,
+            "runId": "vertica-2026_12_17-07_47_46-dwf5ob",
             "lastRunId": "no-run-id-provided",
-            "pipelineName": "kc-vertica-analytics-prod"
+            "pipelineName": "valumart-vertica"
         }
     },
     {
         "entityType": "dataset",
-        "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:vertica,analytics-prod.analytics.sales.store_sales,PROD)",
+        "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:vertica,valumart-vertica.valumart.valumart_external_reference.holiday_calendar,PROD)",
         "changeType": "UPSERT",
         "aspectName": "container",
         "aspect": {
             "json": {
-                "container": "urn:li:container:5767805f24663406a3fc7852bf533185"
+                "container": "urn:li:container:774aad8aea293c9d61ae37963f11760e"
             }
         },
         "systemMetadata": {
-            "lastObserved": 1798000000000,
-            "runId": "vertica-golden-run",
+            "lastObserved": 1797493713775,
+            "runId": "vertica-2026_12_17-07_47_46-dwf5ob",
             "lastRunId": "no-run-id-provided",
-            "pipelineName": "kc-vertica-analytics-prod"
+            "pipelineName": "valumart-vertica"
         }
     },
     {
-        "proposedSnapshot": {
-            "com.linkedin.pegasus2avro.metadata.snapshot.DatasetSnapshot": {
-                "urn": "urn:li:dataset:(urn:li:dataPlatform:vertica,analytics-prod.analytics.sales.store_sales,PROD)",
-                "aspects": [
+        "entityType": "dataset",
+        "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:vertica,valumart-vertica.valumart.valumart_external_reference.holiday_calendar,PROD)",
+        "changeType": "UPSERT",
+        "aspectName": "status",
+        "aspect": {
+            "json": {
+                "removed": false
+            }
+        },
+        "systemMetadata": {
+            "lastObserved": 1797493713775,
+            "runId": "vertica-2026_12_17-07_47_46-dwf5ob",
+            "lastRunId": "no-run-id-provided",
+            "pipelineName": "valumart-vertica"
+        }
+    },
+    {
+        "entityType": "dataset",
+        "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:vertica,valumart-vertica.valumart.valumart_external_reference.holiday_calendar,PROD)",
+        "changeType": "UPSERT",
+        "aspectName": "datasetProperties",
+        "aspect": {
+            "json": {
+                "customProperties": {},
+                "name": "holiday_calendar",
+                "description": "Public holidays per region, aligned to date_dim.",
+                "tags": []
+            }
+        },
+        "systemMetadata": {
+            "lastObserved": 1797493713775,
+            "runId": "vertica-2026_12_17-07_47_46-dwf5ob",
+            "lastRunId": "no-run-id-provided",
+            "pipelineName": "valumart-vertica"
+        }
+    },
+    {
+        "entityType": "dataset",
+        "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:vertica,valumart-vertica.valumart.valumart_external_reference.holiday_calendar,PROD)",
+        "changeType": "UPSERT",
+        "aspectName": "schemaMetadata",
+        "aspect": {
+            "json": {
+                "schemaName": "valumart.valumart_external_reference.holiday_calendar",
+                "platform": "urn:li:dataPlatform:vertica",
+                "version": 0,
+                "created": {
+                    "time": 0,
+                    "actor": "urn:li:corpuser:unknown"
+                },
+                "lastModified": {
+                    "time": 0,
+                    "actor": "urn:li:corpuser:unknown"
+                },
+                "hash": "",
+                "platformSchema": {
+                    "com.linkedin.schema.MySqlDDL": {
+                        "tableSchema": ""
+                    }
+                },
+                "fields": [
                     {
-                        "com.linkedin.pegasus2avro.common.Status": {
-                            "removed": false
-                        }
+                        "fieldPath": "date_sk",
+                        "nullable": false,
+                        "type": {
+                            "type": {
+                                "com.linkedin.schema.NumberType": {}
+                            }
+                        },
+                        "nativeDataType": "INTEGER",
+                        "recursive": false,
+                        "isPartOfKey": true
                     },
                     {
-                        "com.linkedin.pegasus2avro.dataset.DatasetProperties": {
-                            "customProperties": {},
-                            "name": "store_sales",
-                            "description": "Daily store sales transactions.",
-                            "tags": []
-                        }
+                        "fieldPath": "region",
+                        "nullable": false,
+                        "type": {
+                            "type": {
+                                "com.linkedin.schema.StringType": {}
+                            }
+                        },
+                        "nativeDataType": "VARCHAR(40)",
+                        "recursive": false,
+                        "isPartOfKey": true
                     },
                     {
-                        "com.linkedin.pegasus2avro.schema.SchemaMetadata": {
-                            "schemaName": "analytics.sales.store_sales",
-                            "platform": "urn:li:dataPlatform:vertica",
-                            "version": 0,
-                            "created": {
-                                "time": 0,
-                                "actor": "urn:li:corpuser:unknown"
-                            },
-                            "lastModified": {
-                                "time": 0,
-                                "actor": "urn:li:corpuser:unknown"
-                            },
-                            "hash": "",
-                            "platformSchema": {
-                                "com.linkedin.pegasus2avro.schema.MySqlDDL": {
-                                    "tableSchema": ""
-                                }
-                            },
-                            "fields": [
-                                {
-                                    "fieldPath": "sale_id",
-                                    "nullable": false,
-                                    "type": {
-                                        "type": {
-                                            "com.linkedin.pegasus2avro.schema.NumberType": {}
-                                        }
-                                    },
-                                    "nativeDataType": "INTEGER",
-                                    "recursive": false,
-                                    "isPartOfKey": true
-                                },
-                                {
-                                    "fieldPath": "store_id",
-                                    "nullable": false,
-                                    "type": {
-                                        "type": {
-                                            "com.linkedin.pegasus2avro.schema.NumberType": {}
-                                        }
-                                    },
-                                    "nativeDataType": "INTEGER",
-                                    "recursive": false,
-                                    "isPartOfKey": true
-                                },
-                                {
-                                    "fieldPath": "amount",
-                                    "nullable": true,
-                                    "type": {
-                                        "type": {
-                                            "com.linkedin.pegasus2avro.schema.NumberType": {}
-                                        }
-                                    },
-                                    "nativeDataType": "NUMERIC(18, 2)",
-                                    "recursive": false,
-                                    "isPartOfKey": false
-                                },
-                                {
-                                    "fieldPath": "region",
-                                    "nullable": true,
-                                    "type": {
-                                        "type": {
-                                            "com.linkedin.pegasus2avro.schema.StringType": {}
-                                        }
-                                    },
-                                    "nativeDataType": "VARCHAR(64)",
-                                    "recursive": false,
-                                    "isPartOfKey": false
-                                },
-                                {
-                                    "fieldPath": "is_online",
-                                    "nullable": false,
-                                    "type": {
-                                        "type": {
-                                            "com.linkedin.pegasus2avro.schema.BooleanType": {}
-                                        }
-                                    },
-                                    "nativeDataType": "BOOLEAN",
-                                    "recursive": false,
-                                    "isPartOfKey": false
-                                },
-                                {
-                                    "fieldPath": "sale_date",
-                                    "nullable": false,
-                                    "type": {
-                                        "type": {
-                                            "com.linkedin.pegasus2avro.schema.DateType": {}
-                                        }
-                                    },
-                                    "nativeDataType": "DATE",
-                                    "recursive": false,
-                                    "isPartOfKey": false
-                                },
-                                {
-                                    "fieldPath": "created_at",
-                                    "nullable": true,
-                                    "type": {
-                                        "type": {
-                                            "com.linkedin.pegasus2avro.schema.TimeType": {}
-                                        }
-                                    },
-                                    "nativeDataType": "TIMESTAMP WITH TIME ZONE",
-                                    "recursive": false,
-                                    "isPartOfKey": false
-                                },
-                                {
-                                    "fieldPath": "retention_window",
-                                    "nullable": true,
-                                    "type": {
-                                        "type": {
-                                            "com.linkedin.pegasus2avro.schema.TimeType": {}
-                                        }
-                                    },
-                                    "nativeDataType": "INTERVAL",
-                                    "recursive": false,
-                                    "isPartOfKey": false
-                                },
-                                {
-                                    "fieldPath": "payload_hash",
-                                    "nullable": true,
-                                    "type": {
-                                        "type": {
-                                            "com.linkedin.pegasus2avro.schema.BytesType": {}
-                                        }
-                                    },
-                                    "nativeDataType": "BINARY(16)",
-                                    "recursive": false,
-                                    "isPartOfKey": false
-                                }
-                            ]
-                        }
+                        "fieldPath": "holiday_name",
+                        "nullable": true,
+                        "type": {
+                            "type": {
+                                "com.linkedin.schema.StringType": {}
+                            }
+                        },
+                        "nativeDataType": "VARCHAR(400)",
+                        "recursive": false,
+                        "isPartOfKey": false
+                    },
+                    {
+                        "fieldPath": "is_holiday",
+                        "nullable": false,
+                        "type": {
+                            "type": {
+                                "com.linkedin.schema.BooleanType": {}
+                            }
+                        },
+                        "nativeDataType": "BOOLEAN",
+                        "recursive": false,
+                        "isPartOfKey": false
+                    },
+                    {
+                        "fieldPath": "_source_system",
+                        "nullable": true,
+                        "type": {
+                            "type": {
+                                "com.linkedin.schema.StringType": {}
+                            }
+                        },
+                        "nativeDataType": "VARCHAR(160)",
+                        "recursive": false,
+                        "isPartOfKey": false
+                    },
+                    {
+                        "fieldPath": "_ingested_at",
+                        "nullable": true,
+                        "type": {
+                            "type": {
+                                "com.linkedin.schema.TimeType": {}
+                            }
+                        },
+                        "nativeDataType": "TIMESTAMP WITH TIME ZONE",
+                        "recursive": false,
+                        "isPartOfKey": false
+                    },
+                    {
+                        "fieldPath": "_edge_case_id",
+                        "nullable": true,
+                        "type": {
+                            "type": {
+                                "com.linkedin.schema.StringType": {}
+                            }
+                        },
+                        "nativeDataType": "VARCHAR(80)",
+                        "recursive": false,
+                        "isPartOfKey": false
                     }
                 ]
             }
         },
         "systemMetadata": {
-            "lastObserved": 1798000000000,
-            "runId": "vertica-golden-run",
+            "lastObserved": 1797493713776,
+            "runId": "vertica-2026_12_17-07_47_46-dwf5ob",
             "lastRunId": "no-run-id-provided",
-            "pipelineName": "kc-vertica-analytics-prod"
+            "pipelineName": "valumart-vertica"
         }
     },
     {
         "entityType": "dataset",
-        "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:vertica,analytics-prod.analytics.sales.store_sales,PROD)",
+        "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:vertica,valumart-vertica.valumart.valumart_external_reference.holiday_calendar,PROD)",
         "changeType": "UPSERT",
         "aspectName": "dataPlatformInstance",
         "aspect": {
             "json": {
                 "platform": "urn:li:dataPlatform:vertica",
-                "instance": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:vertica,analytics-prod)"
+                "instance": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:vertica,valumart-vertica)"
             }
         },
         "systemMetadata": {
-            "lastObserved": 1798000000000,
-            "runId": "vertica-golden-run",
+            "lastObserved": 1797493713778,
+            "runId": "vertica-2026_12_17-07_47_46-dwf5ob",
             "lastRunId": "no-run-id-provided",
-            "pipelineName": "kc-vertica-analytics-prod"
+            "pipelineName": "valumart-vertica"
         }
     },
     {
         "entityType": "dataset",
-        "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:vertica,analytics-prod.analytics.sales.store_sales,PROD)",
+        "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:vertica,valumart-vertica.valumart.valumart_external_reference.holiday_calendar,PROD)",
         "changeType": "UPSERT",
         "aspectName": "subTypes",
         "aspect": {
@@ -455,45 +452,167 @@
             }
         },
         "systemMetadata": {
-            "lastObserved": 1798000000000,
-            "runId": "vertica-golden-run",
+            "lastObserved": 1797493713778,
+            "runId": "vertica-2026_12_17-07_47_46-dwf5ob",
             "lastRunId": "no-run-id-provided",
-            "pipelineName": "kc-vertica-analytics-prod"
+            "pipelineName": "valumart-vertica"
         }
     },
     {
         "entityType": "dataset",
-        "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:vertica,analytics-prod.analytics.sales.store_sales,PROD)",
+        "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:vertica,valumart-vertica.valumart.valumart_external_reference.holiday_calendar,PROD)",
         "changeType": "UPSERT",
         "aspectName": "browsePathsV2",
         "aspect": {
             "json": {
                 "path": [
                     {
-                        "id": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:vertica,analytics-prod)",
-                        "urn": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:vertica,analytics-prod)"
+                        "id": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:vertica,valumart-vertica)",
+                        "urn": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:vertica,valumart-vertica)"
                     },
                     {
-                        "id": "urn:li:container:57133b5abd6b3d7895805c78c79743be",
-                        "urn": "urn:li:container:57133b5abd6b3d7895805c78c79743be"
+                        "id": "urn:li:container:20c7900a70567aee4ef9d06692dfe4ab",
+                        "urn": "urn:li:container:20c7900a70567aee4ef9d06692dfe4ab"
                     },
                     {
-                        "id": "urn:li:container:5767805f24663406a3fc7852bf533185",
-                        "urn": "urn:li:container:5767805f24663406a3fc7852bf533185"
+                        "id": "urn:li:container:774aad8aea293c9d61ae37963f11760e",
+                        "urn": "urn:li:container:774aad8aea293c9d61ae37963f11760e"
                     }
                 ]
             }
         },
         "systemMetadata": {
-            "lastObserved": 1798000000000,
-            "runId": "vertica-golden-run",
+            "lastObserved": 1797493713779,
+            "runId": "vertica-2026_12_17-07_47_46-dwf5ob",
             "lastRunId": "no-run-id-provided",
-            "pipelineName": "kc-vertica-analytics-prod"
+            "pipelineName": "valumart-vertica"
+        }
+    },
+    {
+        "entityType": "container",
+        "entityUrn": "urn:li:container:898a47b130ff4f9240fa850497747d54",
+        "changeType": "UPSERT",
+        "aspectName": "container",
+        "aspect": {
+            "json": {
+                "container": "urn:li:container:20c7900a70567aee4ef9d06692dfe4ab"
+            }
+        },
+        "systemMetadata": {
+            "lastObserved": 1797493776889,
+            "runId": "vertica-2026_12_17-07_47_46-dwf5ob",
+            "lastRunId": "no-run-id-provided",
+            "pipelineName": "valumart-vertica"
+        }
+    },
+    {
+        "entityType": "container",
+        "entityUrn": "urn:li:container:898a47b130ff4f9240fa850497747d54",
+        "changeType": "UPSERT",
+        "aspectName": "containerProperties",
+        "aspect": {
+            "json": {
+                "customProperties": {
+                    "platform": "vertica",
+                    "instance": "valumart-vertica",
+                    "env": "PROD",
+                    "database": "valumart",
+                    "schema": "valumart_mkt_reporting"
+                },
+                "name": "valumart_mkt_reporting",
+                "env": "PROD"
+            }
+        },
+        "systemMetadata": {
+            "lastObserved": 1797493776890,
+            "runId": "vertica-2026_12_17-07_47_46-dwf5ob",
+            "lastRunId": "no-run-id-provided",
+            "pipelineName": "valumart-vertica"
+        }
+    },
+    {
+        "entityType": "container",
+        "entityUrn": "urn:li:container:898a47b130ff4f9240fa850497747d54",
+        "changeType": "UPSERT",
+        "aspectName": "status",
+        "aspect": {
+            "json": {
+                "removed": false
+            }
+        },
+        "systemMetadata": {
+            "lastObserved": 1797493776890,
+            "runId": "vertica-2026_12_17-07_47_46-dwf5ob",
+            "lastRunId": "no-run-id-provided",
+            "pipelineName": "valumart-vertica"
+        }
+    },
+    {
+        "entityType": "container",
+        "entityUrn": "urn:li:container:898a47b130ff4f9240fa850497747d54",
+        "changeType": "UPSERT",
+        "aspectName": "dataPlatformInstance",
+        "aspect": {
+            "json": {
+                "platform": "urn:li:dataPlatform:vertica",
+                "instance": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:vertica,valumart-vertica)"
+            }
+        },
+        "systemMetadata": {
+            "lastObserved": 1797493776890,
+            "runId": "vertica-2026_12_17-07_47_46-dwf5ob",
+            "lastRunId": "no-run-id-provided",
+            "pipelineName": "valumart-vertica"
+        }
+    },
+    {
+        "entityType": "container",
+        "entityUrn": "urn:li:container:898a47b130ff4f9240fa850497747d54",
+        "changeType": "UPSERT",
+        "aspectName": "subTypes",
+        "aspect": {
+            "json": {
+                "typeNames": [
+                    "Schema"
+                ]
+            }
+        },
+        "systemMetadata": {
+            "lastObserved": 1797493776891,
+            "runId": "vertica-2026_12_17-07_47_46-dwf5ob",
+            "lastRunId": "no-run-id-provided",
+            "pipelineName": "valumart-vertica"
+        }
+    },
+    {
+        "entityType": "container",
+        "entityUrn": "urn:li:container:898a47b130ff4f9240fa850497747d54",
+        "changeType": "UPSERT",
+        "aspectName": "browsePathsV2",
+        "aspect": {
+            "json": {
+                "path": [
+                    {
+                        "id": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:vertica,valumart-vertica)",
+                        "urn": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:vertica,valumart-vertica)"
+                    },
+                    {
+                        "id": "urn:li:container:20c7900a70567aee4ef9d06692dfe4ab",
+                        "urn": "urn:li:container:20c7900a70567aee4ef9d06692dfe4ab"
+                    }
+                ]
+            }
+        },
+        "systemMetadata": {
+            "lastObserved": 1797493776892,
+            "runId": "vertica-2026_12_17-07_47_46-dwf5ob",
+            "lastRunId": "no-run-id-provided",
+            "pipelineName": "valumart-vertica"
         }
     },
     {
         "entityType": "dataset",
-        "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:vertica,analytics-prod.analytics.sales.café_ventes,PROD)",
+        "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:vertica,valumart-vertica.valumart.valumart_mkt_reporting.v_channel_roi,PROD)",
         "changeType": "UPSERT",
         "aspectName": "ownership",
         "aspect": {
@@ -512,149 +631,568 @@
             }
         },
         "systemMetadata": {
-            "lastObserved": 1798000000000,
-            "runId": "vertica-golden-run",
+            "lastObserved": 1797493781679,
+            "runId": "vertica-2026_12_17-07_47_46-dwf5ob",
             "lastRunId": "no-run-id-provided",
-            "pipelineName": "kc-vertica-analytics-prod"
+            "pipelineName": "valumart-vertica"
         }
     },
     {
         "entityType": "dataset",
-        "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:vertica,analytics-prod.analytics.sales.café_ventes,PROD)",
+        "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:vertica,valumart-vertica.valumart.valumart_mkt_reporting.v_channel_roi,PROD)",
         "changeType": "UPSERT",
         "aspectName": "container",
         "aspect": {
             "json": {
-                "container": "urn:li:container:5767805f24663406a3fc7852bf533185"
+                "container": "urn:li:container:898a47b130ff4f9240fa850497747d54"
             }
         },
         "systemMetadata": {
-            "lastObserved": 1798000000000,
-            "runId": "vertica-golden-run",
+            "lastObserved": 1797493781680,
+            "runId": "vertica-2026_12_17-07_47_46-dwf5ob",
             "lastRunId": "no-run-id-provided",
-            "pipelineName": "kc-vertica-analytics-prod"
+            "pipelineName": "valumart-vertica"
         }
     },
     {
-        "proposedSnapshot": {
-            "com.linkedin.pegasus2avro.metadata.snapshot.DatasetSnapshot": {
-                "urn": "urn:li:dataset:(urn:li:dataPlatform:vertica,analytics-prod.analytics.sales.café_ventes,PROD)",
-                "aspects": [
+        "entityType": "dataset",
+        "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:vertica,valumart-vertica.valumart.valumart_mkt_reporting.v_channel_roi,PROD)",
+        "changeType": "UPSERT",
+        "aspectName": "status",
+        "aspect": {
+            "json": {
+                "removed": false
+            }
+        },
+        "systemMetadata": {
+            "lastObserved": 1797493781680,
+            "runId": "vertica-2026_12_17-07_47_46-dwf5ob",
+            "lastRunId": "no-run-id-provided",
+            "pipelineName": "valumart-vertica"
+        }
+    },
+    {
+        "entityType": "dataset",
+        "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:vertica,valumart-vertica.valumart.valumart_mkt_reporting.v_channel_roi,PROD)",
+        "changeType": "UPSERT",
+        "aspectName": "datasetProperties",
+        "aspect": {
+            "json": {
+                "customProperties": {
+                    "is_view": "True",
+                    "view_definition": "SELECT coalesce(o.channel, 'unknown'::varchar(7)) AS channel, o.attribution_model, count(*) AS campaigns, sum(o.budget) AS total_budget, sum(o.revenue) AS total_revenue, sum(o.net_revenue) AS total_net_revenue, CASE WHEN (sum(o.budget) > 0::numeric(18,0)) THEN (sum(o.revenue) / sum(o.budget)) ELSE NULL::numeric(1,0) END AS roi FROM valumart_mkt_reporting.v_campaign_roi o GROUP BY coalesce(o.channel, 'unknown'::varchar(7)), o.attribution_model"
+                },
+                "name": "v_channel_roi",
+                "tags": []
+            }
+        },
+        "systemMetadata": {
+            "lastObserved": 1797493781681,
+            "runId": "vertica-2026_12_17-07_47_46-dwf5ob",
+            "lastRunId": "no-run-id-provided",
+            "pipelineName": "valumart-vertica"
+        }
+    },
+    {
+        "entityType": "dataset",
+        "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:vertica,valumart-vertica.valumart.valumart_mkt_reporting.v_channel_roi,PROD)",
+        "changeType": "UPSERT",
+        "aspectName": "schemaMetadata",
+        "aspect": {
+            "json": {
+                "schemaName": "valumart.valumart_mkt_reporting.v_channel_roi",
+                "platform": "urn:li:dataPlatform:vertica",
+                "version": 0,
+                "created": {
+                    "time": 0,
+                    "actor": "urn:li:corpuser:unknown"
+                },
+                "lastModified": {
+                    "time": 0,
+                    "actor": "urn:li:corpuser:unknown"
+                },
+                "hash": "",
+                "platformSchema": {
+                    "com.linkedin.schema.MySqlDDL": {
+                        "tableSchema": ""
+                    }
+                },
+                "fields": [
                     {
-                        "com.linkedin.pegasus2avro.common.Status": {
-                            "removed": false
-                        }
+                        "fieldPath": "channel",
+                        "nullable": true,
+                        "type": {
+                            "type": {
+                                "com.linkedin.schema.StringType": {}
+                            }
+                        },
+                        "nativeDataType": "VARCHAR(32)",
+                        "recursive": false,
+                        "isPartOfKey": false
                     },
                     {
-                        "com.linkedin.pegasus2avro.dataset.DatasetProperties": {
-                            "customProperties": {},
-                            "name": "café_ventes",
-                            "description": "Café sales with special characters.",
-                            "tags": []
-                        }
+                        "fieldPath": "attribution_model",
+                        "nullable": true,
+                        "type": {
+                            "type": {
+                                "com.linkedin.schema.StringType": {}
+                            }
+                        },
+                        "nativeDataType": "VARCHAR(44)",
+                        "recursive": false,
+                        "isPartOfKey": false
                     },
                     {
-                        "com.linkedin.pegasus2avro.schema.SchemaMetadata": {
-                            "schemaName": "analytics.sales.café_ventes",
-                            "platform": "urn:li:dataPlatform:vertica",
-                            "version": 0,
-                            "created": {
-                                "time": 0,
-                                "actor": "urn:li:corpuser:unknown"
-                            },
-                            "lastModified": {
-                                "time": 0,
-                                "actor": "urn:li:corpuser:unknown"
-                            },
-                            "hash": "",
-                            "platformSchema": {
-                                "com.linkedin.pegasus2avro.schema.MySqlDDL": {
-                                    "tableSchema": ""
-                                }
-                            },
-                            "fields": [
-                                {
-                                    "fieldPath": "id",
-                                    "nullable": false,
-                                    "type": {
-                                        "type": {
-                                            "com.linkedin.pegasus2avro.schema.NumberType": {}
-                                        }
-                                    },
-                                    "nativeDataType": "INTEGER",
-                                    "recursive": false,
-                                    "isPartOfKey": false
-                                },
-                                {
-                                    "fieldPath": "raw_blob",
-                                    "nullable": true,
-                                    "type": {
-                                        "type": {
-                                            "com.linkedin.pegasus2avro.schema.BytesType": {}
-                                        }
-                                    },
-                                    "nativeDataType": "BLOB",
-                                    "recursive": false,
-                                    "isPartOfKey": false
-                                },
-                                {
-                                    "fieldPath": "email@home",
-                                    "nullable": true,
-                                    "type": {
-                                        "type": {
-                                            "com.linkedin.pegasus2avro.schema.StringType": {}
-                                        }
-                                    },
-                                    "nativeDataType": "VARCHAR(120)",
-                                    "recursive": false,
-                                    "isPartOfKey": false
-                                },
-                                {
-                                    "fieldPath": "price*usd",
-                                    "nullable": true,
-                                    "type": {
-                                        "type": {
-                                            "com.linkedin.pegasus2avro.schema.NumberType": {}
-                                        }
-                                    },
-                                    "nativeDataType": "NUMERIC(10, 2)",
-                                    "recursive": false,
-                                    "isPartOfKey": false
-                                }
-                            ]
-                        }
+                        "fieldPath": "campaigns",
+                        "nullable": true,
+                        "type": {
+                            "type": {
+                                "com.linkedin.schema.NumberType": {}
+                            }
+                        },
+                        "nativeDataType": "INTEGER",
+                        "recursive": false,
+                        "isPartOfKey": false
+                    },
+                    {
+                        "fieldPath": "total_budget",
+                        "nullable": true,
+                        "type": {
+                            "type": {
+                                "com.linkedin.schema.NumberType": {}
+                            }
+                        },
+                        "nativeDataType": "NUMERIC(18, 2)",
+                        "recursive": false,
+                        "isPartOfKey": false
+                    },
+                    {
+                        "fieldPath": "total_revenue",
+                        "nullable": true,
+                        "type": {
+                            "type": {
+                                "com.linkedin.schema.NumberType": {}
+                            }
+                        },
+                        "nativeDataType": "NUMERIC(18, 2)",
+                        "recursive": false,
+                        "isPartOfKey": false
+                    },
+                    {
+                        "fieldPath": "total_net_revenue",
+                        "nullable": true,
+                        "type": {
+                            "type": {
+                                "com.linkedin.schema.NumberType": {}
+                            }
+                        },
+                        "nativeDataType": "NUMERIC(18, 2)",
+                        "recursive": false,
+                        "isPartOfKey": false
+                    },
+                    {
+                        "fieldPath": "roi",
+                        "nullable": true,
+                        "type": {
+                            "type": {
+                                "com.linkedin.schema.NumberType": {}
+                            }
+                        },
+                        "nativeDataType": "NUMERIC(38, 20)",
+                        "recursive": false,
+                        "isPartOfKey": false
                     }
                 ]
             }
         },
         "systemMetadata": {
-            "lastObserved": 1798000000000,
-            "runId": "vertica-golden-run",
+            "lastObserved": 1797493781682,
+            "runId": "vertica-2026_12_17-07_47_46-dwf5ob",
             "lastRunId": "no-run-id-provided",
-            "pipelineName": "kc-vertica-analytics-prod"
+            "pipelineName": "valumart-vertica"
         }
     },
     {
         "entityType": "dataset",
-        "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:vertica,analytics-prod.analytics.sales.café_ventes,PROD)",
+        "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:vertica,valumart-vertica.valumart.valumart_mkt_reporting.v_channel_roi,PROD)",
         "changeType": "UPSERT",
         "aspectName": "dataPlatformInstance",
         "aspect": {
             "json": {
                 "platform": "urn:li:dataPlatform:vertica",
-                "instance": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:vertica,analytics-prod)"
+                "instance": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:vertica,valumart-vertica)"
             }
         },
         "systemMetadata": {
-            "lastObserved": 1798000000000,
-            "runId": "vertica-golden-run",
+            "lastObserved": 1797493781683,
+            "runId": "vertica-2026_12_17-07_47_46-dwf5ob",
             "lastRunId": "no-run-id-provided",
-            "pipelineName": "kc-vertica-analytics-prod"
+            "pipelineName": "valumart-vertica"
         }
     },
     {
         "entityType": "dataset",
-        "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:vertica,analytics-prod.analytics.sales.café_ventes,PROD)",
+        "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:vertica,valumart-vertica.valumart.valumart_mkt_reporting.v_channel_roi,PROD)",
+        "changeType": "UPSERT",
+        "aspectName": "subTypes",
+        "aspect": {
+            "json": {
+                "typeNames": [
+                    "View"
+                ]
+            }
+        },
+        "systemMetadata": {
+            "lastObserved": 1797493781683,
+            "runId": "vertica-2026_12_17-07_47_46-dwf5ob",
+            "lastRunId": "no-run-id-provided",
+            "pipelineName": "valumart-vertica"
+        }
+    },
+    {
+        "entityType": "dataset",
+        "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:vertica,valumart-vertica.valumart.valumart_mkt_reporting.v_channel_roi,PROD)",
+        "changeType": "UPSERT",
+        "aspectName": "viewProperties",
+        "aspect": {
+            "json": {
+                "materialized": false,
+                "viewLogic": "SELECT coalesce(o.channel, 'unknown'::varchar(7)) AS channel, o.attribution_model, count(*) AS campaigns, sum(o.budget) AS total_budget, sum(o.revenue) AS total_revenue, sum(o.net_revenue) AS total_net_revenue, CASE WHEN (sum(o.budget) > 0::numeric(18,0)) THEN (sum(o.revenue) / sum(o.budget)) ELSE NULL::numeric(1,0) END AS roi FROM valumart_mkt_reporting.v_campaign_roi o GROUP BY coalesce(o.channel, 'unknown'::varchar(7)), o.attribution_model",
+                "viewLanguage": "SQL"
+            }
+        },
+        "systemMetadata": {
+            "lastObserved": 1797493781684,
+            "runId": "vertica-2026_12_17-07_47_46-dwf5ob",
+            "lastRunId": "no-run-id-provided",
+            "pipelineName": "valumart-vertica"
+        }
+    },
+    {
+        "entityType": "dataset",
+        "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:vertica,valumart-vertica.valumart.valumart_mkt_reporting.v_channel_roi,PROD)",
+        "changeType": "UPSERT",
+        "aspectName": "browsePathsV2",
+        "aspect": {
+            "json": {
+                "path": [
+                    {
+                        "id": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:vertica,valumart-vertica)",
+                        "urn": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:vertica,valumart-vertica)"
+                    },
+                    {
+                        "id": "urn:li:container:20c7900a70567aee4ef9d06692dfe4ab",
+                        "urn": "urn:li:container:20c7900a70567aee4ef9d06692dfe4ab"
+                    },
+                    {
+                        "id": "urn:li:container:898a47b130ff4f9240fa850497747d54",
+                        "urn": "urn:li:container:898a47b130ff4f9240fa850497747d54"
+                    }
+                ]
+            }
+        },
+        "systemMetadata": {
+            "lastObserved": 1797493781684,
+            "runId": "vertica-2026_12_17-07_47_46-dwf5ob",
+            "lastRunId": "no-run-id-provided",
+            "pipelineName": "valumart-vertica"
+        }
+    },
+    {
+        "entityType": "container",
+        "entityUrn": "urn:li:container:96752c68692e5051d5267814199b994e",
+        "changeType": "UPSERT",
+        "aspectName": "container",
+        "aspect": {
+            "json": {
+                "container": "urn:li:container:20c7900a70567aee4ef9d06692dfe4ab"
+            }
+        },
+        "systemMetadata": {
+            "lastObserved": 1797493803850,
+            "runId": "vertica-2026_12_17-07_47_46-dwf5ob",
+            "lastRunId": "no-run-id-provided",
+            "pipelineName": "valumart-vertica"
+        }
+    },
+    {
+        "entityType": "container",
+        "entityUrn": "urn:li:container:96752c68692e5051d5267814199b994e",
+        "changeType": "UPSERT",
+        "aspectName": "containerProperties",
+        "aspect": {
+            "json": {
+                "customProperties": {
+                    "platform": "vertica",
+                    "instance": "valumart-vertica",
+                    "env": "PROD",
+                    "database": "valumart",
+                    "schema": "valumart_reference"
+                },
+                "name": "valumart_reference",
+                "env": "PROD"
+            }
+        },
+        "systemMetadata": {
+            "lastObserved": 1797493803851,
+            "runId": "vertica-2026_12_17-07_47_46-dwf5ob",
+            "lastRunId": "no-run-id-provided",
+            "pipelineName": "valumart-vertica"
+        }
+    },
+    {
+        "entityType": "container",
+        "entityUrn": "urn:li:container:96752c68692e5051d5267814199b994e",
+        "changeType": "UPSERT",
+        "aspectName": "status",
+        "aspect": {
+            "json": {
+                "removed": false
+            }
+        },
+        "systemMetadata": {
+            "lastObserved": 1797493803852,
+            "runId": "vertica-2026_12_17-07_47_46-dwf5ob",
+            "lastRunId": "no-run-id-provided",
+            "pipelineName": "valumart-vertica"
+        }
+    },
+    {
+        "entityType": "container",
+        "entityUrn": "urn:li:container:96752c68692e5051d5267814199b994e",
+        "changeType": "UPSERT",
+        "aspectName": "dataPlatformInstance",
+        "aspect": {
+            "json": {
+                "platform": "urn:li:dataPlatform:vertica",
+                "instance": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:vertica,valumart-vertica)"
+            }
+        },
+        "systemMetadata": {
+            "lastObserved": 1797493803852,
+            "runId": "vertica-2026_12_17-07_47_46-dwf5ob",
+            "lastRunId": "no-run-id-provided",
+            "pipelineName": "valumart-vertica"
+        }
+    },
+    {
+        "entityType": "container",
+        "entityUrn": "urn:li:container:96752c68692e5051d5267814199b994e",
+        "changeType": "UPSERT",
+        "aspectName": "subTypes",
+        "aspect": {
+            "json": {
+                "typeNames": [
+                    "Schema"
+                ]
+            }
+        },
+        "systemMetadata": {
+            "lastObserved": 1797493803852,
+            "runId": "vertica-2026_12_17-07_47_46-dwf5ob",
+            "lastRunId": "no-run-id-provided",
+            "pipelineName": "valumart-vertica"
+        }
+    },
+    {
+        "entityType": "container",
+        "entityUrn": "urn:li:container:96752c68692e5051d5267814199b994e",
+        "changeType": "UPSERT",
+        "aspectName": "browsePathsV2",
+        "aspect": {
+            "json": {
+                "path": [
+                    {
+                        "id": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:vertica,valumart-vertica)",
+                        "urn": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:vertica,valumart-vertica)"
+                    },
+                    {
+                        "id": "urn:li:container:20c7900a70567aee4ef9d06692dfe4ab",
+                        "urn": "urn:li:container:20c7900a70567aee4ef9d06692dfe4ab"
+                    }
+                ]
+            }
+        },
+        "systemMetadata": {
+            "lastObserved": 1797493803853,
+            "runId": "vertica-2026_12_17-07_47_46-dwf5ob",
+            "lastRunId": "no-run-id-provided",
+            "pipelineName": "valumart-vertica"
+        }
+    },
+    {
+        "entityType": "dataset",
+        "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:vertica,valumart-vertica.valumart.valumart_reference.reason,PROD)",
+        "changeType": "UPSERT",
+        "aspectName": "ownership",
+        "aspect": {
+            "json": {
+                "owners": [
+                    {
+                        "owner": "urn:li:corpuser:dbadmin",
+                        "type": "DATAOWNER"
+                    }
+                ],
+                "ownerTypes": {},
+                "lastModified": {
+                    "time": 0,
+                    "actor": "urn:li:corpuser:unknown"
+                }
+            }
+        },
+        "systemMetadata": {
+            "lastObserved": 1797493805595,
+            "runId": "vertica-2026_12_17-07_47_46-dwf5ob",
+            "lastRunId": "no-run-id-provided",
+            "pipelineName": "valumart-vertica"
+        }
+    },
+    {
+        "entityType": "dataset",
+        "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:vertica,valumart-vertica.valumart.valumart_reference.reason,PROD)",
+        "changeType": "UPSERT",
+        "aspectName": "container",
+        "aspect": {
+            "json": {
+                "container": "urn:li:container:96752c68692e5051d5267814199b994e"
+            }
+        },
+        "systemMetadata": {
+            "lastObserved": 1797493805596,
+            "runId": "vertica-2026_12_17-07_47_46-dwf5ob",
+            "lastRunId": "no-run-id-provided",
+            "pipelineName": "valumart-vertica"
+        }
+    },
+    {
+        "entityType": "dataset",
+        "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:vertica,valumart-vertica.valumart.valumart_reference.reason,PROD)",
+        "changeType": "UPSERT",
+        "aspectName": "status",
+        "aspect": {
+            "json": {
+                "removed": false
+            }
+        },
+        "systemMetadata": {
+            "lastObserved": 1797493805596,
+            "runId": "vertica-2026_12_17-07_47_46-dwf5ob",
+            "lastRunId": "no-run-id-provided",
+            "pipelineName": "valumart-vertica"
+        }
+    },
+    {
+        "entityType": "dataset",
+        "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:vertica,valumart-vertica.valumart.valumart_reference.reason,PROD)",
+        "changeType": "UPSERT",
+        "aspectName": "datasetProperties",
+        "aspect": {
+            "json": {
+                "customProperties": {},
+                "name": "reason",
+                "description": "TPC-DS return reason dimension.",
+                "tags": []
+            }
+        },
+        "systemMetadata": {
+            "lastObserved": 1797493805597,
+            "runId": "vertica-2026_12_17-07_47_46-dwf5ob",
+            "lastRunId": "no-run-id-provided",
+            "pipelineName": "valumart-vertica"
+        }
+    },
+    {
+        "entityType": "dataset",
+        "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:vertica,valumart-vertica.valumart.valumart_reference.reason,PROD)",
+        "changeType": "UPSERT",
+        "aspectName": "schemaMetadata",
+        "aspect": {
+            "json": {
+                "schemaName": "valumart.valumart_reference.reason",
+                "platform": "urn:li:dataPlatform:vertica",
+                "version": 0,
+                "created": {
+                    "time": 0,
+                    "actor": "urn:li:corpuser:unknown"
+                },
+                "lastModified": {
+                    "time": 0,
+                    "actor": "urn:li:corpuser:unknown"
+                },
+                "hash": "",
+                "platformSchema": {
+                    "com.linkedin.schema.MySqlDDL": {
+                        "tableSchema": ""
+                    }
+                },
+                "fields": [
+                    {
+                        "fieldPath": "r_reason_sk",
+                        "nullable": false,
+                        "type": {
+                            "type": {
+                                "com.linkedin.schema.NumberType": {}
+                            }
+                        },
+                        "nativeDataType": "INTEGER",
+                        "recursive": false,
+                        "isPartOfKey": true
+                    },
+                    {
+                        "fieldPath": "r_reason_id",
+                        "nullable": true,
+                        "type": {
+                            "type": {
+                                "com.linkedin.schema.StringType": {}
+                            }
+                        },
+                        "nativeDataType": "VARCHAR(64)",
+                        "recursive": false,
+                        "isPartOfKey": false
+                    },
+                    {
+                        "fieldPath": "r_reason_desc",
+                        "nullable": true,
+                        "type": {
+                            "type": {
+                                "com.linkedin.schema.StringType": {}
+                            }
+                        },
+                        "nativeDataType": "VARCHAR(400)",
+                        "recursive": false,
+                        "isPartOfKey": false
+                    }
+                ]
+            }
+        },
+        "systemMetadata": {
+            "lastObserved": 1797493805598,
+            "runId": "vertica-2026_12_17-07_47_46-dwf5ob",
+            "lastRunId": "no-run-id-provided",
+            "pipelineName": "valumart-vertica"
+        }
+    },
+    {
+        "entityType": "dataset",
+        "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:vertica,valumart-vertica.valumart.valumart_reference.reason,PROD)",
+        "changeType": "UPSERT",
+        "aspectName": "dataPlatformInstance",
+        "aspect": {
+            "json": {
+                "platform": "urn:li:dataPlatform:vertica",
+                "instance": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:vertica,valumart-vertica)"
+            }
+        },
+        "systemMetadata": {
+            "lastObserved": 1797493805598,
+            "runId": "vertica-2026_12_17-07_47_46-dwf5ob",
+            "lastRunId": "no-run-id-provided",
+            "pipelineName": "valumart-vertica"
+        }
+    },
+    {
+        "entityType": "dataset",
+        "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:vertica,valumart-vertica.valumart.valumart_reference.reason,PROD)",
         "changeType": "UPSERT",
         "aspectName": "subTypes",
         "aspect": {
@@ -665,87 +1203,87 @@
             }
         },
         "systemMetadata": {
-            "lastObserved": 1798000000000,
-            "runId": "vertica-golden-run",
+            "lastObserved": 1797493805599,
+            "runId": "vertica-2026_12_17-07_47_46-dwf5ob",
             "lastRunId": "no-run-id-provided",
-            "pipelineName": "kc-vertica-analytics-prod"
+            "pipelineName": "valumart-vertica"
         }
     },
     {
         "entityType": "dataset",
-        "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:vertica,analytics-prod.analytics.sales.café_ventes,PROD)",
+        "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:vertica,valumart-vertica.valumart.valumart_reference.reason,PROD)",
         "changeType": "UPSERT",
         "aspectName": "browsePathsV2",
         "aspect": {
             "json": {
                 "path": [
                     {
-                        "id": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:vertica,analytics-prod)",
-                        "urn": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:vertica,analytics-prod)"
+                        "id": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:vertica,valumart-vertica)",
+                        "urn": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:vertica,valumart-vertica)"
                     },
                     {
-                        "id": "urn:li:container:57133b5abd6b3d7895805c78c79743be",
-                        "urn": "urn:li:container:57133b5abd6b3d7895805c78c79743be"
+                        "id": "urn:li:container:20c7900a70567aee4ef9d06692dfe4ab",
+                        "urn": "urn:li:container:20c7900a70567aee4ef9d06692dfe4ab"
                     },
                     {
-                        "id": "urn:li:container:5767805f24663406a3fc7852bf533185",
-                        "urn": "urn:li:container:5767805f24663406a3fc7852bf533185"
+                        "id": "urn:li:container:96752c68692e5051d5267814199b994e",
+                        "urn": "urn:li:container:96752c68692e5051d5267814199b994e"
                     }
                 ]
             }
         },
         "systemMetadata": {
-            "lastObserved": 1798000000000,
-            "runId": "vertica-golden-run",
+            "lastObserved": 1797493805600,
+            "runId": "vertica-2026_12_17-07_47_46-dwf5ob",
             "lastRunId": "no-run-id-provided",
-            "pipelineName": "kc-vertica-analytics-prod"
+            "pipelineName": "valumart-vertica"
         }
     },
     {
         "entityType": "container",
-        "entityUrn": "urn:li:container:638c955db27acc0a771262dfdc5c674d",
+        "entityUrn": "urn:li:container:b32245df0bf967bb01a28f479bd8e6bd",
         "changeType": "UPSERT",
         "aspectName": "container",
         "aspect": {
             "json": {
-                "container": "urn:li:container:57133b5abd6b3d7895805c78c79743be"
+                "container": "urn:li:container:20c7900a70567aee4ef9d06692dfe4ab"
             }
         },
         "systemMetadata": {
-            "lastObserved": 1798000000000,
-            "runId": "vertica-golden-run",
+            "lastObserved": 1797493850813,
+            "runId": "vertica-2026_12_17-07_47_46-dwf5ob",
             "lastRunId": "no-run-id-provided",
-            "pipelineName": "kc-vertica-analytics-prod"
+            "pipelineName": "valumart-vertica"
         }
     },
     {
         "entityType": "container",
-        "entityUrn": "urn:li:container:638c955db27acc0a771262dfdc5c674d",
+        "entityUrn": "urn:li:container:b32245df0bf967bb01a28f479bd8e6bd",
         "changeType": "UPSERT",
         "aspectName": "containerProperties",
         "aspect": {
             "json": {
                 "customProperties": {
                     "platform": "vertica",
-                    "instance": "analytics-prod",
+                    "instance": "valumart-vertica",
                     "env": "PROD",
-                    "database": "analytics",
-                    "schema": "reporting"
+                    "database": "valumart",
+                    "schema": "zz_edge"
                 },
-                "name": "reporting",
+                "name": "zz_edge",
                 "env": "PROD"
             }
         },
         "systemMetadata": {
-            "lastObserved": 1798000000000,
-            "runId": "vertica-golden-run",
+            "lastObserved": 1797493850814,
+            "runId": "vertica-2026_12_17-07_47_46-dwf5ob",
             "lastRunId": "no-run-id-provided",
-            "pipelineName": "kc-vertica-analytics-prod"
+            "pipelineName": "valumart-vertica"
         }
     },
     {
         "entityType": "container",
-        "entityUrn": "urn:li:container:638c955db27acc0a771262dfdc5c674d",
+        "entityUrn": "urn:li:container:b32245df0bf967bb01a28f479bd8e6bd",
         "changeType": "UPSERT",
         "aspectName": "status",
         "aspect": {
@@ -754,33 +1292,33 @@
             }
         },
         "systemMetadata": {
-            "lastObserved": 1798000000000,
-            "runId": "vertica-golden-run",
+            "lastObserved": 1797493850814,
+            "runId": "vertica-2026_12_17-07_47_46-dwf5ob",
             "lastRunId": "no-run-id-provided",
-            "pipelineName": "kc-vertica-analytics-prod"
+            "pipelineName": "valumart-vertica"
         }
     },
     {
         "entityType": "container",
-        "entityUrn": "urn:li:container:638c955db27acc0a771262dfdc5c674d",
+        "entityUrn": "urn:li:container:b32245df0bf967bb01a28f479bd8e6bd",
         "changeType": "UPSERT",
         "aspectName": "dataPlatformInstance",
         "aspect": {
             "json": {
                 "platform": "urn:li:dataPlatform:vertica",
-                "instance": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:vertica,analytics-prod)"
+                "instance": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:vertica,valumart-vertica)"
             }
         },
         "systemMetadata": {
-            "lastObserved": 1798000000000,
-            "runId": "vertica-golden-run",
+            "lastObserved": 1797493850814,
+            "runId": "vertica-2026_12_17-07_47_46-dwf5ob",
             "lastRunId": "no-run-id-provided",
-            "pipelineName": "kc-vertica-analytics-prod"
+            "pipelineName": "valumart-vertica"
         }
     },
     {
         "entityType": "container",
-        "entityUrn": "urn:li:container:638c955db27acc0a771262dfdc5c674d",
+        "entityUrn": "urn:li:container:b32245df0bf967bb01a28f479bd8e6bd",
         "changeType": "UPSERT",
         "aspectName": "subTypes",
         "aspect": {
@@ -791,41 +1329,41 @@
             }
         },
         "systemMetadata": {
-            "lastObserved": 1798000000000,
-            "runId": "vertica-golden-run",
+            "lastObserved": 1797493850815,
+            "runId": "vertica-2026_12_17-07_47_46-dwf5ob",
             "lastRunId": "no-run-id-provided",
-            "pipelineName": "kc-vertica-analytics-prod"
+            "pipelineName": "valumart-vertica"
         }
     },
     {
         "entityType": "container",
-        "entityUrn": "urn:li:container:638c955db27acc0a771262dfdc5c674d",
+        "entityUrn": "urn:li:container:b32245df0bf967bb01a28f479bd8e6bd",
         "changeType": "UPSERT",
         "aspectName": "browsePathsV2",
         "aspect": {
             "json": {
                 "path": [
                     {
-                        "id": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:vertica,analytics-prod)",
-                        "urn": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:vertica,analytics-prod)"
+                        "id": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:vertica,valumart-vertica)",
+                        "urn": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:vertica,valumart-vertica)"
                     },
                     {
-                        "id": "urn:li:container:57133b5abd6b3d7895805c78c79743be",
-                        "urn": "urn:li:container:57133b5abd6b3d7895805c78c79743be"
+                        "id": "urn:li:container:20c7900a70567aee4ef9d06692dfe4ab",
+                        "urn": "urn:li:container:20c7900a70567aee4ef9d06692dfe4ab"
                     }
                 ]
             }
         },
         "systemMetadata": {
-            "lastObserved": 1798000000000,
-            "runId": "vertica-golden-run",
+            "lastObserved": 1797493850815,
+            "runId": "vertica-2026_12_17-07_47_46-dwf5ob",
             "lastRunId": "no-run-id-provided",
-            "pipelineName": "kc-vertica-analytics-prod"
+            "pipelineName": "valumart-vertica"
         }
     },
     {
         "entityType": "dataset",
-        "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:vertica,analytics-prod.analytics.reporting.v_channel_roi,PROD)",
+        "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:vertica,valumart-vertica.valumart.zz_edge.café_ventes,PROD)",
         "changeType": "UPSERT",
         "aspectName": "ownership",
         "aspect": {
@@ -844,195 +1382,219 @@
             }
         },
         "systemMetadata": {
-            "lastObserved": 1798000000000,
-            "runId": "vertica-golden-run",
+            "lastObserved": 1797493855348,
+            "runId": "vertica-2026_12_17-07_47_46-dwf5ob",
             "lastRunId": "no-run-id-provided",
-            "pipelineName": "kc-vertica-analytics-prod"
+            "pipelineName": "valumart-vertica"
         }
     },
     {
         "entityType": "dataset",
-        "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:vertica,analytics-prod.analytics.reporting.v_channel_roi,PROD)",
+        "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:vertica,valumart-vertica.valumart.zz_edge.café_ventes,PROD)",
         "changeType": "UPSERT",
         "aspectName": "container",
         "aspect": {
             "json": {
-                "container": "urn:li:container:638c955db27acc0a771262dfdc5c674d"
+                "container": "urn:li:container:b32245df0bf967bb01a28f479bd8e6bd"
             }
         },
         "systemMetadata": {
-            "lastObserved": 1798000000000,
-            "runId": "vertica-golden-run",
+            "lastObserved": 1797493855349,
+            "runId": "vertica-2026_12_17-07_47_46-dwf5ob",
             "lastRunId": "no-run-id-provided",
-            "pipelineName": "kc-vertica-analytics-prod"
+            "pipelineName": "valumart-vertica"
         }
     },
     {
-        "proposedSnapshot": {
-            "com.linkedin.pegasus2avro.metadata.snapshot.DatasetSnapshot": {
-                "urn": "urn:li:dataset:(urn:li:dataPlatform:vertica,analytics-prod.analytics.reporting.v_channel_roi,PROD)",
-                "aspects": [
+        "entityType": "dataset",
+        "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:vertica,valumart-vertica.valumart.zz_edge.café_ventes,PROD)",
+        "changeType": "UPSERT",
+        "aspectName": "status",
+        "aspect": {
+            "json": {
+                "removed": false
+            }
+        },
+        "systemMetadata": {
+            "lastObserved": 1797493855349,
+            "runId": "vertica-2026_12_17-07_47_46-dwf5ob",
+            "lastRunId": "no-run-id-provided",
+            "pipelineName": "valumart-vertica"
+        }
+    },
+    {
+        "entityType": "dataset",
+        "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:vertica,valumart-vertica.valumart.zz_edge.café_ventes,PROD)",
+        "changeType": "UPSERT",
+        "aspectName": "datasetProperties",
+        "aspect": {
+            "json": {
+                "customProperties": {},
+                "name": "café_ventes",
+                "description": "EX-UNI-NAME: unicode, space and dot in names.",
+                "tags": []
+            }
+        },
+        "systemMetadata": {
+            "lastObserved": 1797493855350,
+            "runId": "vertica-2026_12_17-07_47_46-dwf5ob",
+            "lastRunId": "no-run-id-provided",
+            "pipelineName": "valumart-vertica"
+        }
+    },
+    {
+        "entityType": "dataset",
+        "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:vertica,valumart-vertica.valumart.zz_edge.café_ventes,PROD)",
+        "changeType": "UPSERT",
+        "aspectName": "schemaMetadata",
+        "aspect": {
+            "json": {
+                "schemaName": "valumart.zz_edge.café_ventes",
+                "platform": "urn:li:dataPlatform:vertica",
+                "version": 0,
+                "created": {
+                    "time": 0,
+                    "actor": "urn:li:corpuser:unknown"
+                },
+                "lastModified": {
+                    "time": 0,
+                    "actor": "urn:li:corpuser:unknown"
+                },
+                "hash": "",
+                "platformSchema": {
+                    "com.linkedin.schema.MySqlDDL": {
+                        "tableSchema": ""
+                    }
+                },
+                "fields": [
                     {
-                        "com.linkedin.pegasus2avro.common.Status": {
-                            "removed": false
-                        }
+                        "fieldPath": "id",
+                        "nullable": true,
+                        "type": {
+                            "type": {
+                                "com.linkedin.schema.NumberType": {}
+                            }
+                        },
+                        "nativeDataType": "INTEGER",
+                        "recursive": false,
+                        "isPartOfKey": false
                     },
                     {
-                        "com.linkedin.pegasus2avro.dataset.DatasetProperties": {
-                            "customProperties": {
-                                "is_view": "True",
-                                "view_definition": "SELECT channel, SUM(revenue) FROM sales.store_sales WHERE secret_flag = 'DO_NOT_IMPORT' GROUP BY 1"
-                            },
-                            "name": "v_channel_roi",
-                            "tags": []
-                        }
+                        "fieldPath": "col with space",
+                        "nullable": true,
+                        "type": {
+                            "type": {
+                                "com.linkedin.schema.StringType": {}
+                            }
+                        },
+                        "nativeDataType": "VARCHAR(20)",
+                        "recursive": false,
+                        "isPartOfKey": false
                     },
                     {
-                        "com.linkedin.pegasus2avro.schema.SchemaMetadata": {
-                            "schemaName": "analytics.reporting.v_channel_roi",
-                            "platform": "urn:li:dataPlatform:vertica",
-                            "version": 0,
-                            "created": {
-                                "time": 0,
-                                "actor": "urn:li:corpuser:unknown"
-                            },
-                            "lastModified": {
-                                "time": 0,
-                                "actor": "urn:li:corpuser:unknown"
-                            },
-                            "hash": "",
-                            "platformSchema": {
-                                "com.linkedin.pegasus2avro.schema.MySqlDDL": {
-                                    "tableSchema": ""
-                                }
-                            },
-                            "fields": [
-                                {
-                                    "fieldPath": "channel",
-                                    "nullable": true,
-                                    "type": {
-                                        "type": {
-                                            "com.linkedin.pegasus2avro.schema.StringType": {}
-                                        }
-                                    },
-                                    "nativeDataType": "VARCHAR(32)",
-                                    "recursive": false,
-                                    "isPartOfKey": false
-                                },
-                                {
-                                    "fieldPath": "total_revenue",
-                                    "nullable": true,
-                                    "type": {
-                                        "type": {
-                                            "com.linkedin.pegasus2avro.schema.NumberType": {}
-                                        }
-                                    },
-                                    "nativeDataType": "NUMERIC(18, 2)",
-                                    "recursive": false,
-                                    "isPartOfKey": false
-                                }
-                            ]
-                        }
+                        "fieldPath": "col.with.dot",
+                        "nullable": true,
+                        "type": {
+                            "type": {
+                                "com.linkedin.schema.StringType": {}
+                            }
+                        },
+                        "nativeDataType": "VARCHAR(20)",
+                        "recursive": false,
+                        "isPartOfKey": false
+                    },
+                    {
+                        "fieldPath": "日本_col",
+                        "nullable": true,
+                        "type": {
+                            "type": {
+                                "com.linkedin.schema.StringType": {}
+                            }
+                        },
+                        "nativeDataType": "VARCHAR(20)",
+                        "recursive": false,
+                        "isPartOfKey": false
                     }
                 ]
             }
         },
         "systemMetadata": {
-            "lastObserved": 1798000000000,
-            "runId": "vertica-golden-run",
+            "lastObserved": 1797493855351,
+            "runId": "vertica-2026_12_17-07_47_46-dwf5ob",
             "lastRunId": "no-run-id-provided",
-            "pipelineName": "kc-vertica-analytics-prod"
+            "pipelineName": "valumart-vertica"
         }
     },
     {
         "entityType": "dataset",
-        "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:vertica,analytics-prod.analytics.reporting.v_channel_roi,PROD)",
+        "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:vertica,valumart-vertica.valumart.zz_edge.café_ventes,PROD)",
         "changeType": "UPSERT",
         "aspectName": "dataPlatformInstance",
         "aspect": {
             "json": {
                 "platform": "urn:li:dataPlatform:vertica",
-                "instance": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:vertica,analytics-prod)"
+                "instance": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:vertica,valumart-vertica)"
             }
         },
         "systemMetadata": {
-            "lastObserved": 1798000000000,
-            "runId": "vertica-golden-run",
+            "lastObserved": 1797493855352,
+            "runId": "vertica-2026_12_17-07_47_46-dwf5ob",
             "lastRunId": "no-run-id-provided",
-            "pipelineName": "kc-vertica-analytics-prod"
+            "pipelineName": "valumart-vertica"
         }
     },
     {
         "entityType": "dataset",
-        "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:vertica,analytics-prod.analytics.reporting.v_channel_roi,PROD)",
+        "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:vertica,valumart-vertica.valumart.zz_edge.café_ventes,PROD)",
         "changeType": "UPSERT",
         "aspectName": "subTypes",
         "aspect": {
             "json": {
                 "typeNames": [
-                    "View"
+                    "Table"
                 ]
             }
         },
         "systemMetadata": {
-            "lastObserved": 1798000000000,
-            "runId": "vertica-golden-run",
+            "lastObserved": 1797493855352,
+            "runId": "vertica-2026_12_17-07_47_46-dwf5ob",
             "lastRunId": "no-run-id-provided",
-            "pipelineName": "kc-vertica-analytics-prod"
+            "pipelineName": "valumart-vertica"
         }
     },
     {
         "entityType": "dataset",
-        "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:vertica,analytics-prod.analytics.reporting.v_channel_roi,PROD)",
-        "changeType": "UPSERT",
-        "aspectName": "viewProperties",
-        "aspect": {
-            "json": {
-                "materialized": false,
-                "viewLogic": "SELECT channel, SUM(revenue) FROM sales.store_sales WHERE secret_flag = 'DO_NOT_IMPORT' GROUP BY 1",
-                "viewLanguage": "SQL"
-            }
-        },
-        "systemMetadata": {
-            "lastObserved": 1798000000000,
-            "runId": "vertica-golden-run",
-            "lastRunId": "no-run-id-provided",
-            "pipelineName": "kc-vertica-analytics-prod"
-        }
-    },
-    {
-        "entityType": "dataset",
-        "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:vertica,analytics-prod.analytics.reporting.v_channel_roi,PROD)",
+        "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:vertica,valumart-vertica.valumart.zz_edge.café_ventes,PROD)",
         "changeType": "UPSERT",
         "aspectName": "browsePathsV2",
         "aspect": {
             "json": {
                 "path": [
                     {
-                        "id": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:vertica,analytics-prod)",
-                        "urn": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:vertica,analytics-prod)"
+                        "id": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:vertica,valumart-vertica)",
+                        "urn": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:vertica,valumart-vertica)"
                     },
                     {
-                        "id": "urn:li:container:57133b5abd6b3d7895805c78c79743be",
-                        "urn": "urn:li:container:57133b5abd6b3d7895805c78c79743be"
+                        "id": "urn:li:container:20c7900a70567aee4ef9d06692dfe4ab",
+                        "urn": "urn:li:container:20c7900a70567aee4ef9d06692dfe4ab"
                     },
                     {
-                        "id": "urn:li:container:638c955db27acc0a771262dfdc5c674d",
-                        "urn": "urn:li:container:638c955db27acc0a771262dfdc5c674d"
+                        "id": "urn:li:container:b32245df0bf967bb01a28f479bd8e6bd",
+                        "urn": "urn:li:container:b32245df0bf967bb01a28f479bd8e6bd"
                     }
                 ]
             }
         },
         "systemMetadata": {
-            "lastObserved": 1798000000000,
-            "runId": "vertica-golden-run",
+            "lastObserved": 1797493855352,
+            "runId": "vertica-2026_12_17-07_47_46-dwf5ob",
             "lastRunId": "no-run-id-provided",
-            "pipelineName": "kc-vertica-analytics-prod"
+            "pipelineName": "valumart-vertica"
         }
     },
     {
         "entityType": "dataset",
-        "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:vertica,analytics-prod.analytics.reporting.v_empty,PROD)",
+        "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:vertica,valumart-vertica.valumart.zz_edge.v_broken,PROD)",
         "changeType": "UPSERT",
         "aspectName": "ownership",
         "aspect": {
@@ -1051,102 +1613,123 @@
             }
         },
         "systemMetadata": {
-            "lastObserved": 1798000000000,
-            "runId": "vertica-golden-run",
+            "lastObserved": 1797493881781,
+            "runId": "vertica-2026_12_17-07_47_46-dwf5ob",
             "lastRunId": "no-run-id-provided",
-            "pipelineName": "kc-vertica-analytics-prod"
+            "pipelineName": "valumart-vertica"
         }
     },
     {
         "entityType": "dataset",
-        "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:vertica,analytics-prod.analytics.reporting.v_empty,PROD)",
+        "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:vertica,valumart-vertica.valumart.zz_edge.v_broken,PROD)",
         "changeType": "UPSERT",
         "aspectName": "container",
         "aspect": {
             "json": {
-                "container": "urn:li:container:638c955db27acc0a771262dfdc5c674d"
+                "container": "urn:li:container:b32245df0bf967bb01a28f479bd8e6bd"
             }
         },
         "systemMetadata": {
-            "lastObserved": 1798000000000,
-            "runId": "vertica-golden-run",
+            "lastObserved": 1797493881782,
+            "runId": "vertica-2026_12_17-07_47_46-dwf5ob",
             "lastRunId": "no-run-id-provided",
-            "pipelineName": "kc-vertica-analytics-prod"
-        }
-    },
-    {
-        "proposedSnapshot": {
-            "com.linkedin.pegasus2avro.metadata.snapshot.DatasetSnapshot": {
-                "urn": "urn:li:dataset:(urn:li:dataPlatform:vertica,analytics-prod.analytics.reporting.v_empty,PROD)",
-                "aspects": [
-                    {
-                        "com.linkedin.pegasus2avro.common.Status": {
-                            "removed": false
-                        }
-                    },
-                    {
-                        "com.linkedin.pegasus2avro.dataset.DatasetProperties": {
-                            "customProperties": {
-                                "is_view": "True",
-                                "view_definition": "SELECT 1 WHERE 1 = 0"
-                            },
-                            "name": "v_empty",
-                            "tags": []
-                        }
-                    },
-                    {
-                        "com.linkedin.pegasus2avro.schema.SchemaMetadata": {
-                            "schemaName": "analytics.reporting.v_empty",
-                            "platform": "urn:li:dataPlatform:vertica",
-                            "version": 0,
-                            "created": {
-                                "time": 0,
-                                "actor": "urn:li:corpuser:unknown"
-                            },
-                            "lastModified": {
-                                "time": 0,
-                                "actor": "urn:li:corpuser:unknown"
-                            },
-                            "hash": "",
-                            "platformSchema": {
-                                "com.linkedin.pegasus2avro.schema.MySqlDDL": {
-                                    "tableSchema": ""
-                                }
-                            },
-                            "fields": []
-                        }
-                    }
-                ]
-            }
-        },
-        "systemMetadata": {
-            "lastObserved": 1798000000000,
-            "runId": "vertica-golden-run",
-            "lastRunId": "no-run-id-provided",
-            "pipelineName": "kc-vertica-analytics-prod"
+            "pipelineName": "valumart-vertica"
         }
     },
     {
         "entityType": "dataset",
-        "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:vertica,analytics-prod.analytics.reporting.v_empty,PROD)",
+        "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:vertica,valumart-vertica.valumart.zz_edge.v_broken,PROD)",
+        "changeType": "UPSERT",
+        "aspectName": "status",
+        "aspect": {
+            "json": {
+                "removed": false
+            }
+        },
+        "systemMetadata": {
+            "lastObserved": 1797493881783,
+            "runId": "vertica-2026_12_17-07_47_46-dwf5ob",
+            "lastRunId": "no-run-id-provided",
+            "pipelineName": "valumart-vertica"
+        }
+    },
+    {
+        "entityType": "dataset",
+        "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:vertica,valumart-vertica.valumart.zz_edge.v_broken,PROD)",
+        "changeType": "UPSERT",
+        "aspectName": "datasetProperties",
+        "aspect": {
+            "json": {
+                "customProperties": {
+                    "is_view": "True",
+                    "view_definition": "SELECT broken_view_source.id FROM zz_edge.broken_view_source"
+                },
+                "name": "v_broken",
+                "tags": []
+            }
+        },
+        "systemMetadata": {
+            "lastObserved": 1797493881783,
+            "runId": "vertica-2026_12_17-07_47_46-dwf5ob",
+            "lastRunId": "no-run-id-provided",
+            "pipelineName": "valumart-vertica"
+        }
+    },
+    {
+        "entityType": "dataset",
+        "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:vertica,valumart-vertica.valumart.zz_edge.v_broken,PROD)",
+        "changeType": "UPSERT",
+        "aspectName": "schemaMetadata",
+        "aspect": {
+            "json": {
+                "schemaName": "valumart.zz_edge.v_broken",
+                "platform": "urn:li:dataPlatform:vertica",
+                "version": 0,
+                "created": {
+                    "time": 0,
+                    "actor": "urn:li:corpuser:unknown"
+                },
+                "lastModified": {
+                    "time": 0,
+                    "actor": "urn:li:corpuser:unknown"
+                },
+                "hash": "",
+                "platformSchema": {
+                    "com.linkedin.schema.MySqlDDL": {
+                        "tableSchema": ""
+                    }
+                },
+                "fields": []
+            }
+        },
+        "systemMetadata": {
+            "lastObserved": 1797493881784,
+            "runId": "vertica-2026_12_17-07_47_46-dwf5ob",
+            "lastRunId": "no-run-id-provided",
+            "pipelineName": "valumart-vertica"
+        }
+    },
+    {
+        "entityType": "dataset",
+        "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:vertica,valumart-vertica.valumart.zz_edge.v_broken,PROD)",
         "changeType": "UPSERT",
         "aspectName": "dataPlatformInstance",
         "aspect": {
             "json": {
                 "platform": "urn:li:dataPlatform:vertica",
-                "instance": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:vertica,analytics-prod)"
+                "instance": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:vertica,valumart-vertica)"
             }
         },
         "systemMetadata": {
-            "lastObserved": 1798000000000,
-            "runId": "vertica-golden-run",
+            "lastObserved": 1797493881785,
+            "runId": "vertica-2026_12_17-07_47_46-dwf5ob",
             "lastRunId": "no-run-id-provided",
-            "pipelineName": "kc-vertica-analytics-prod"
+            "pipelineName": "valumart-vertica"
         }
     },
     {
         "entityType": "dataset",
-        "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:vertica,analytics-prod.analytics.reporting.v_empty,PROD)",
+        "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:vertica,valumart-vertica.valumart.zz_edge.v_broken,PROD)",
         "changeType": "UPSERT",
         "aspectName": "subTypes",
         "aspect": {
@@ -1157,214 +1740,92 @@
             }
         },
         "systemMetadata": {
-            "lastObserved": 1798000000000,
-            "runId": "vertica-golden-run",
+            "lastObserved": 1797493881785,
+            "runId": "vertica-2026_12_17-07_47_46-dwf5ob",
             "lastRunId": "no-run-id-provided",
-            "pipelineName": "kc-vertica-analytics-prod"
+            "pipelineName": "valumart-vertica"
         }
     },
     {
         "entityType": "dataset",
-        "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:vertica,analytics-prod.analytics.reporting.v_empty,PROD)",
+        "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:vertica,valumart-vertica.valumart.zz_edge.v_broken,PROD)",
         "changeType": "UPSERT",
         "aspectName": "viewProperties",
         "aspect": {
             "json": {
                 "materialized": false,
-                "viewLogic": "SELECT 1 WHERE 1 = 0",
+                "viewLogic": "SELECT broken_view_source.id FROM zz_edge.broken_view_source",
                 "viewLanguage": "SQL"
             }
         },
         "systemMetadata": {
-            "lastObserved": 1798000000000,
-            "runId": "vertica-golden-run",
+            "lastObserved": 1797493881786,
+            "runId": "vertica-2026_12_17-07_47_46-dwf5ob",
             "lastRunId": "no-run-id-provided",
-            "pipelineName": "kc-vertica-analytics-prod"
+            "pipelineName": "valumart-vertica"
         }
     },
     {
         "entityType": "dataset",
-        "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:vertica,analytics-prod.analytics.reporting.v_empty,PROD)",
+        "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:vertica,valumart-vertica.valumart.zz_edge.v_broken,PROD)",
         "changeType": "UPSERT",
         "aspectName": "browsePathsV2",
         "aspect": {
             "json": {
                 "path": [
                     {
-                        "id": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:vertica,analytics-prod)",
-                        "urn": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:vertica,analytics-prod)"
+                        "id": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:vertica,valumart-vertica)",
+                        "urn": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:vertica,valumart-vertica)"
                     },
                     {
-                        "id": "urn:li:container:57133b5abd6b3d7895805c78c79743be",
-                        "urn": "urn:li:container:57133b5abd6b3d7895805c78c79743be"
+                        "id": "urn:li:container:20c7900a70567aee4ef9d06692dfe4ab",
+                        "urn": "urn:li:container:20c7900a70567aee4ef9d06692dfe4ab"
                     },
                     {
-                        "id": "urn:li:container:638c955db27acc0a771262dfdc5c674d",
-                        "urn": "urn:li:container:638c955db27acc0a771262dfdc5c674d"
+                        "id": "urn:li:container:b32245df0bf967bb01a28f479bd8e6bd",
+                        "urn": "urn:li:container:b32245df0bf967bb01a28f479bd8e6bd"
                     }
                 ]
             }
         },
         "systemMetadata": {
-            "lastObserved": 1798000000000,
-            "runId": "vertica-golden-run",
+            "lastObserved": 1797493881787,
+            "runId": "vertica-2026_12_17-07_47_46-dwf5ob",
             "lastRunId": "no-run-id-provided",
-            "pipelineName": "kc-vertica-analytics-prod"
+            "pipelineName": "valumart-vertica"
         }
     },
     {
         "entityType": "container",
-        "entityUrn": "urn:li:container:de472c3ed20f69af4ce87c01a56a3a65",
-        "changeType": "UPSERT",
-        "aspectName": "container",
-        "aspect": {
-            "json": {
-                "container": "urn:li:container:57133b5abd6b3d7895805c78c79743be"
-            }
-        },
-        "systemMetadata": {
-            "lastObserved": 1798000000000,
-            "runId": "vertica-golden-run",
-            "lastRunId": "no-run-id-provided",
-            "pipelineName": "kc-vertica-analytics-prod"
-        }
-    },
-    {
-        "entityType": "container",
-        "entityUrn": "urn:li:container:de472c3ed20f69af4ce87c01a56a3a65",
+        "entityUrn": "urn:li:container:20c7900a70567aee4ef9d06692dfe4ab",
         "changeType": "UPSERT",
         "aspectName": "containerProperties",
         "aspect": {
             "json": {
                 "customProperties": {
                     "platform": "vertica",
-                    "instance": "analytics-prod",
+                    "instance": "valumart-vertica",
                     "env": "PROD",
-                    "database": "analytics",
-                    "schema": "empty_schema"
-                },
-                "name": "empty_schema",
-                "env": "PROD"
-            }
-        },
-        "systemMetadata": {
-            "lastObserved": 1798000000000,
-            "runId": "vertica-golden-run",
-            "lastRunId": "no-run-id-provided",
-            "pipelineName": "kc-vertica-analytics-prod"
-        }
-    },
-    {
-        "entityType": "container",
-        "entityUrn": "urn:li:container:de472c3ed20f69af4ce87c01a56a3a65",
-        "changeType": "UPSERT",
-        "aspectName": "status",
-        "aspect": {
-            "json": {
-                "removed": false
-            }
-        },
-        "systemMetadata": {
-            "lastObserved": 1798000000000,
-            "runId": "vertica-golden-run",
-            "lastRunId": "no-run-id-provided",
-            "pipelineName": "kc-vertica-analytics-prod"
-        }
-    },
-    {
-        "entityType": "container",
-        "entityUrn": "urn:li:container:de472c3ed20f69af4ce87c01a56a3a65",
-        "changeType": "UPSERT",
-        "aspectName": "dataPlatformInstance",
-        "aspect": {
-            "json": {
-                "platform": "urn:li:dataPlatform:vertica",
-                "instance": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:vertica,analytics-prod)"
-            }
-        },
-        "systemMetadata": {
-            "lastObserved": 1798000000000,
-            "runId": "vertica-golden-run",
-            "lastRunId": "no-run-id-provided",
-            "pipelineName": "kc-vertica-analytics-prod"
-        }
-    },
-    {
-        "entityType": "container",
-        "entityUrn": "urn:li:container:de472c3ed20f69af4ce87c01a56a3a65",
-        "changeType": "UPSERT",
-        "aspectName": "subTypes",
-        "aspect": {
-            "json": {
-                "typeNames": [
-                    "Schema"
-                ]
-            }
-        },
-        "systemMetadata": {
-            "lastObserved": 1798000000000,
-            "runId": "vertica-golden-run",
-            "lastRunId": "no-run-id-provided",
-            "pipelineName": "kc-vertica-analytics-prod"
-        }
-    },
-    {
-        "entityType": "container",
-        "entityUrn": "urn:li:container:de472c3ed20f69af4ce87c01a56a3a65",
-        "changeType": "UPSERT",
-        "aspectName": "browsePathsV2",
-        "aspect": {
-            "json": {
-                "path": [
-                    {
-                        "id": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:vertica,analytics-prod)",
-                        "urn": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:vertica,analytics-prod)"
-                    },
-                    {
-                        "id": "urn:li:container:57133b5abd6b3d7895805c78c79743be",
-                        "urn": "urn:li:container:57133b5abd6b3d7895805c78c79743be"
-                    }
-                ]
-            }
-        },
-        "systemMetadata": {
-            "lastObserved": 1798000000000,
-            "runId": "vertica-golden-run",
-            "lastRunId": "no-run-id-provided",
-            "pipelineName": "kc-vertica-analytics-prod"
-        }
-    },
-    {
-        "entityType": "container",
-        "entityUrn": "urn:li:container:57133b5abd6b3d7895805c78c79743be",
-        "changeType": "UPSERT",
-        "aspectName": "containerProperties",
-        "aspect": {
-            "json": {
-                "customProperties": {
-                    "platform": "vertica",
-                    "instance": "analytics-prod",
-                    "env": "PROD",
-                    "database": "analytics",
+                    "database": "valumart",
                     "cluster_type": "Enterprise",
-                    "cluster_size": "120 GB",
-                    "subcluster": " default_subcluster -- 120 GB |  ",
+                    "cluster_size": "63 GB",
+                    "subcluster": " ",
                     "communal_storage_path": ""
                 },
-                "name": "analytics",
+                "name": "valumart",
                 "env": "PROD"
             }
         },
         "systemMetadata": {
-            "lastObserved": 1798000000000,
-            "runId": "vertica-golden-run",
+            "lastObserved": 1797493882747,
+            "runId": "vertica-2026_12_17-07_47_46-dwf5ob",
             "lastRunId": "no-run-id-provided",
-            "pipelineName": "kc-vertica-analytics-prod"
+            "pipelineName": "valumart-vertica"
         }
     },
     {
         "entityType": "container",
-        "entityUrn": "urn:li:container:57133b5abd6b3d7895805c78c79743be",
+        "entityUrn": "urn:li:container:20c7900a70567aee4ef9d06692dfe4ab",
         "changeType": "UPSERT",
         "aspectName": "status",
         "aspect": {
@@ -1373,33 +1834,33 @@
             }
         },
         "systemMetadata": {
-            "lastObserved": 1798000000000,
-            "runId": "vertica-golden-run",
+            "lastObserved": 1797493882751,
+            "runId": "vertica-2026_12_17-07_47_46-dwf5ob",
             "lastRunId": "no-run-id-provided",
-            "pipelineName": "kc-vertica-analytics-prod"
+            "pipelineName": "valumart-vertica"
         }
     },
     {
         "entityType": "container",
-        "entityUrn": "urn:li:container:57133b5abd6b3d7895805c78c79743be",
+        "entityUrn": "urn:li:container:20c7900a70567aee4ef9d06692dfe4ab",
         "changeType": "UPSERT",
         "aspectName": "dataPlatformInstance",
         "aspect": {
             "json": {
                 "platform": "urn:li:dataPlatform:vertica",
-                "instance": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:vertica,analytics-prod)"
+                "instance": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:vertica,valumart-vertica)"
             }
         },
         "systemMetadata": {
-            "lastObserved": 1798000000000,
-            "runId": "vertica-golden-run",
+            "lastObserved": 1797493882753,
+            "runId": "vertica-2026_12_17-07_47_46-dwf5ob",
             "lastRunId": "no-run-id-provided",
-            "pipelineName": "kc-vertica-analytics-prod"
+            "pipelineName": "valumart-vertica"
         }
     },
     {
         "entityType": "container",
-        "entityUrn": "urn:li:container:57133b5abd6b3d7895805c78c79743be",
+        "entityUrn": "urn:li:container:20c7900a70567aee4ef9d06692dfe4ab",
         "changeType": "UPSERT",
         "aspectName": "subTypes",
         "aspect": {
@@ -1410,60 +1871,60 @@
             }
         },
         "systemMetadata": {
-            "lastObserved": 1798000000000,
-            "runId": "vertica-golden-run",
+            "lastObserved": 1797493882754,
+            "runId": "vertica-2026_12_17-07_47_46-dwf5ob",
             "lastRunId": "no-run-id-provided",
-            "pipelineName": "kc-vertica-analytics-prod"
+            "pipelineName": "valumart-vertica"
         }
     },
     {
         "entityType": "container",
-        "entityUrn": "urn:li:container:5767805f24663406a3fc7852bf533185",
+        "entityUrn": "urn:li:container:774aad8aea293c9d61ae37963f11760e",
         "changeType": "UPSERT",
         "aspectName": "container",
         "aspect": {
             "json": {
-                "container": "urn:li:container:57133b5abd6b3d7895805c78c79743be"
+                "container": "urn:li:container:20c7900a70567aee4ef9d06692dfe4ab"
             }
         },
         "systemMetadata": {
-            "lastObserved": 1798000000000,
-            "runId": "vertica-golden-run",
+            "lastObserved": 1797493920198,
+            "runId": "vertica-2026_12_17-07_47_46-dwf5ob",
             "lastRunId": "no-run-id-provided",
-            "pipelineName": "kc-vertica-analytics-prod"
+            "pipelineName": "valumart-vertica"
         }
     },
     {
         "entityType": "container",
-        "entityUrn": "urn:li:container:5767805f24663406a3fc7852bf533185",
+        "entityUrn": "urn:li:container:774aad8aea293c9d61ae37963f11760e",
         "changeType": "UPSERT",
         "aspectName": "containerProperties",
         "aspect": {
             "json": {
                 "customProperties": {
                     "platform": "vertica",
-                    "instance": "analytics-prod",
+                    "instance": "valumart-vertica",
                     "env": "PROD",
-                    "database": "analytics",
-                    "schema": "sales",
+                    "database": "valumart",
+                    "schema": "valumart_external_reference",
                     "projection_count": "2",
                     "udx_list": "",
                     "udx_language": ""
                 },
-                "name": "sales",
+                "name": "valumart_external_reference",
                 "env": "PROD"
             }
         },
         "systemMetadata": {
-            "lastObserved": 1798000000000,
-            "runId": "vertica-golden-run",
+            "lastObserved": 1797493920199,
+            "runId": "vertica-2026_12_17-07_47_46-dwf5ob",
             "lastRunId": "no-run-id-provided",
-            "pipelineName": "kc-vertica-analytics-prod"
+            "pipelineName": "valumart-vertica"
         }
     },
     {
         "entityType": "container",
-        "entityUrn": "urn:li:container:5767805f24663406a3fc7852bf533185",
+        "entityUrn": "urn:li:container:774aad8aea293c9d61ae37963f11760e",
         "changeType": "UPSERT",
         "aspectName": "status",
         "aspect": {
@@ -1472,33 +1933,33 @@
             }
         },
         "systemMetadata": {
-            "lastObserved": 1798000000000,
-            "runId": "vertica-golden-run",
+            "lastObserved": 1797493920199,
+            "runId": "vertica-2026_12_17-07_47_46-dwf5ob",
             "lastRunId": "no-run-id-provided",
-            "pipelineName": "kc-vertica-analytics-prod"
+            "pipelineName": "valumart-vertica"
         }
     },
     {
         "entityType": "container",
-        "entityUrn": "urn:li:container:5767805f24663406a3fc7852bf533185",
+        "entityUrn": "urn:li:container:774aad8aea293c9d61ae37963f11760e",
         "changeType": "UPSERT",
         "aspectName": "dataPlatformInstance",
         "aspect": {
             "json": {
                 "platform": "urn:li:dataPlatform:vertica",
-                "instance": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:vertica,analytics-prod)"
+                "instance": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:vertica,valumart-vertica)"
             }
         },
         "systemMetadata": {
-            "lastObserved": 1798000000000,
-            "runId": "vertica-golden-run",
+            "lastObserved": 1797493920200,
+            "runId": "vertica-2026_12_17-07_47_46-dwf5ob",
             "lastRunId": "no-run-id-provided",
-            "pipelineName": "kc-vertica-analytics-prod"
+            "pipelineName": "valumart-vertica"
         }
     },
     {
         "entityType": "container",
-        "entityUrn": "urn:li:container:5767805f24663406a3fc7852bf533185",
+        "entityUrn": "urn:li:container:774aad8aea293c9d61ae37963f11760e",
         "changeType": "UPSERT",
         "aspectName": "subTypes",
         "aspect": {
@@ -1509,60 +1970,60 @@
             }
         },
         "systemMetadata": {
-            "lastObserved": 1798000000000,
-            "runId": "vertica-golden-run",
+            "lastObserved": 1797493920200,
+            "runId": "vertica-2026_12_17-07_47_46-dwf5ob",
             "lastRunId": "no-run-id-provided",
-            "pipelineName": "kc-vertica-analytics-prod"
+            "pipelineName": "valumart-vertica"
         }
     },
     {
         "entityType": "container",
-        "entityUrn": "urn:li:container:638c955db27acc0a771262dfdc5c674d",
+        "entityUrn": "urn:li:container:898a47b130ff4f9240fa850497747d54",
         "changeType": "UPSERT",
         "aspectName": "container",
         "aspect": {
             "json": {
-                "container": "urn:li:container:57133b5abd6b3d7895805c78c79743be"
+                "container": "urn:li:container:20c7900a70567aee4ef9d06692dfe4ab"
             }
         },
         "systemMetadata": {
-            "lastObserved": 1798000000000,
-            "runId": "vertica-golden-run",
+            "lastObserved": 1797493979591,
+            "runId": "vertica-2026_12_17-07_47_46-dwf5ob",
             "lastRunId": "no-run-id-provided",
-            "pipelineName": "kc-vertica-analytics-prod"
+            "pipelineName": "valumart-vertica"
         }
     },
     {
         "entityType": "container",
-        "entityUrn": "urn:li:container:638c955db27acc0a771262dfdc5c674d",
+        "entityUrn": "urn:li:container:898a47b130ff4f9240fa850497747d54",
         "changeType": "UPSERT",
         "aspectName": "containerProperties",
         "aspect": {
             "json": {
                 "customProperties": {
                     "platform": "vertica",
-                    "instance": "analytics-prod",
+                    "instance": "valumart-vertica",
                     "env": "PROD",
-                    "database": "analytics",
-                    "schema": "reporting",
-                    "projection_count": "2",
+                    "database": "valumart",
+                    "schema": "valumart_mkt_reporting",
+                    "projection_count": "0",
                     "udx_list": "",
                     "udx_language": ""
                 },
-                "name": "reporting",
+                "name": "valumart_mkt_reporting",
                 "env": "PROD"
             }
         },
         "systemMetadata": {
-            "lastObserved": 1798000000000,
-            "runId": "vertica-golden-run",
+            "lastObserved": 1797493979591,
+            "runId": "vertica-2026_12_17-07_47_46-dwf5ob",
             "lastRunId": "no-run-id-provided",
-            "pipelineName": "kc-vertica-analytics-prod"
+            "pipelineName": "valumart-vertica"
         }
     },
     {
         "entityType": "container",
-        "entityUrn": "urn:li:container:638c955db27acc0a771262dfdc5c674d",
+        "entityUrn": "urn:li:container:898a47b130ff4f9240fa850497747d54",
         "changeType": "UPSERT",
         "aspectName": "status",
         "aspect": {
@@ -1571,33 +2032,33 @@
             }
         },
         "systemMetadata": {
-            "lastObserved": 1798000000000,
-            "runId": "vertica-golden-run",
+            "lastObserved": 1797493979592,
+            "runId": "vertica-2026_12_17-07_47_46-dwf5ob",
             "lastRunId": "no-run-id-provided",
-            "pipelineName": "kc-vertica-analytics-prod"
+            "pipelineName": "valumart-vertica"
         }
     },
     {
         "entityType": "container",
-        "entityUrn": "urn:li:container:638c955db27acc0a771262dfdc5c674d",
+        "entityUrn": "urn:li:container:898a47b130ff4f9240fa850497747d54",
         "changeType": "UPSERT",
         "aspectName": "dataPlatformInstance",
         "aspect": {
             "json": {
                 "platform": "urn:li:dataPlatform:vertica",
-                "instance": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:vertica,analytics-prod)"
+                "instance": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:vertica,valumart-vertica)"
             }
         },
         "systemMetadata": {
-            "lastObserved": 1798000000000,
-            "runId": "vertica-golden-run",
+            "lastObserved": 1797493979592,
+            "runId": "vertica-2026_12_17-07_47_46-dwf5ob",
             "lastRunId": "no-run-id-provided",
-            "pipelineName": "kc-vertica-analytics-prod"
+            "pipelineName": "valumart-vertica"
         }
     },
     {
         "entityType": "container",
-        "entityUrn": "urn:li:container:638c955db27acc0a771262dfdc5c674d",
+        "entityUrn": "urn:li:container:898a47b130ff4f9240fa850497747d54",
         "changeType": "UPSERT",
         "aspectName": "subTypes",
         "aspect": {
@@ -1608,60 +2069,60 @@
             }
         },
         "systemMetadata": {
-            "lastObserved": 1798000000000,
-            "runId": "vertica-golden-run",
+            "lastObserved": 1797493979593,
+            "runId": "vertica-2026_12_17-07_47_46-dwf5ob",
             "lastRunId": "no-run-id-provided",
-            "pipelineName": "kc-vertica-analytics-prod"
+            "pipelineName": "valumart-vertica"
         }
     },
     {
         "entityType": "container",
-        "entityUrn": "urn:li:container:de472c3ed20f69af4ce87c01a56a3a65",
+        "entityUrn": "urn:li:container:96752c68692e5051d5267814199b994e",
         "changeType": "UPSERT",
         "aspectName": "container",
         "aspect": {
             "json": {
-                "container": "urn:li:container:57133b5abd6b3d7895805c78c79743be"
+                "container": "urn:li:container:20c7900a70567aee4ef9d06692dfe4ab"
             }
         },
         "systemMetadata": {
-            "lastObserved": 1798000000000,
-            "runId": "vertica-golden-run",
+            "lastObserved": 1797494005734,
+            "runId": "vertica-2026_12_17-07_47_46-dwf5ob",
             "lastRunId": "no-run-id-provided",
-            "pipelineName": "kc-vertica-analytics-prod"
+            "pipelineName": "valumart-vertica"
         }
     },
     {
         "entityType": "container",
-        "entityUrn": "urn:li:container:de472c3ed20f69af4ce87c01a56a3a65",
+        "entityUrn": "urn:li:container:96752c68692e5051d5267814199b994e",
         "changeType": "UPSERT",
         "aspectName": "containerProperties",
         "aspect": {
             "json": {
                 "customProperties": {
                     "platform": "vertica",
-                    "instance": "analytics-prod",
+                    "instance": "valumart-vertica",
                     "env": "PROD",
-                    "database": "analytics",
-                    "schema": "empty_schema",
-                    "projection_count": "2",
+                    "database": "valumart",
+                    "schema": "valumart_reference",
+                    "projection_count": "1",
                     "udx_list": "",
                     "udx_language": ""
                 },
-                "name": "empty_schema",
+                "name": "valumart_reference",
                 "env": "PROD"
             }
         },
         "systemMetadata": {
-            "lastObserved": 1798000000000,
-            "runId": "vertica-golden-run",
+            "lastObserved": 1797494005735,
+            "runId": "vertica-2026_12_17-07_47_46-dwf5ob",
             "lastRunId": "no-run-id-provided",
-            "pipelineName": "kc-vertica-analytics-prod"
+            "pipelineName": "valumart-vertica"
         }
     },
     {
         "entityType": "container",
-        "entityUrn": "urn:li:container:de472c3ed20f69af4ce87c01a56a3a65",
+        "entityUrn": "urn:li:container:96752c68692e5051d5267814199b994e",
         "changeType": "UPSERT",
         "aspectName": "status",
         "aspect": {
@@ -1670,33 +2131,33 @@
             }
         },
         "systemMetadata": {
-            "lastObserved": 1798000000000,
-            "runId": "vertica-golden-run",
+            "lastObserved": 1797494005736,
+            "runId": "vertica-2026_12_17-07_47_46-dwf5ob",
             "lastRunId": "no-run-id-provided",
-            "pipelineName": "kc-vertica-analytics-prod"
+            "pipelineName": "valumart-vertica"
         }
     },
     {
         "entityType": "container",
-        "entityUrn": "urn:li:container:de472c3ed20f69af4ce87c01a56a3a65",
+        "entityUrn": "urn:li:container:96752c68692e5051d5267814199b994e",
         "changeType": "UPSERT",
         "aspectName": "dataPlatformInstance",
         "aspect": {
             "json": {
                 "platform": "urn:li:dataPlatform:vertica",
-                "instance": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:vertica,analytics-prod)"
+                "instance": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:vertica,valumart-vertica)"
             }
         },
         "systemMetadata": {
-            "lastObserved": 1798000000000,
-            "runId": "vertica-golden-run",
+            "lastObserved": 1797494005736,
+            "runId": "vertica-2026_12_17-07_47_46-dwf5ob",
             "lastRunId": "no-run-id-provided",
-            "pipelineName": "kc-vertica-analytics-prod"
+            "pipelineName": "valumart-vertica"
         }
     },
     {
         "entityType": "container",
-        "entityUrn": "urn:li:container:de472c3ed20f69af4ce87c01a56a3a65",
+        "entityUrn": "urn:li:container:96752c68692e5051d5267814199b994e",
         "changeType": "UPSERT",
         "aspectName": "subTypes",
         "aspect": {
@@ -1707,10 +2168,160 @@
             }
         },
         "systemMetadata": {
-            "lastObserved": 1798000000000,
-            "runId": "vertica-golden-run",
+            "lastObserved": 1797494005736,
+            "runId": "vertica-2026_12_17-07_47_46-dwf5ob",
             "lastRunId": "no-run-id-provided",
-            "pipelineName": "kc-vertica-analytics-prod"
+            "pipelineName": "valumart-vertica"
+        }
+    },
+    {
+        "entityType": "container",
+        "entityUrn": "urn:li:container:b32245df0bf967bb01a28f479bd8e6bd",
+        "changeType": "UPSERT",
+        "aspectName": "container",
+        "aspect": {
+            "json": {
+                "container": "urn:li:container:20c7900a70567aee4ef9d06692dfe4ab"
+            }
+        },
+        "systemMetadata": {
+            "lastObserved": 1797494042261,
+            "runId": "vertica-2026_12_17-07_47_46-dwf5ob",
+            "lastRunId": "no-run-id-provided",
+            "pipelineName": "valumart-vertica"
+        }
+    },
+    {
+        "entityType": "container",
+        "entityUrn": "urn:li:container:b32245df0bf967bb01a28f479bd8e6bd",
+        "changeType": "UPSERT",
+        "aspectName": "containerProperties",
+        "aspect": {
+            "json": {
+                "customProperties": {
+                    "platform": "vertica",
+                    "instance": "valumart-vertica",
+                    "env": "PROD",
+                    "database": "valumart",
+                    "schema": "zz_edge",
+                    "projection_count": "4",
+                    "udx_list": "",
+                    "udx_language": ""
+                },
+                "name": "zz_edge",
+                "env": "PROD"
+            }
+        },
+        "systemMetadata": {
+            "lastObserved": 1797494042262,
+            "runId": "vertica-2026_12_17-07_47_46-dwf5ob",
+            "lastRunId": "no-run-id-provided",
+            "pipelineName": "valumart-vertica"
+        }
+    },
+    {
+        "entityType": "container",
+        "entityUrn": "urn:li:container:b32245df0bf967bb01a28f479bd8e6bd",
+        "changeType": "UPSERT",
+        "aspectName": "status",
+        "aspect": {
+            "json": {
+                "removed": false
+            }
+        },
+        "systemMetadata": {
+            "lastObserved": 1797494042262,
+            "runId": "vertica-2026_12_17-07_47_46-dwf5ob",
+            "lastRunId": "no-run-id-provided",
+            "pipelineName": "valumart-vertica"
+        }
+    },
+    {
+        "entityType": "container",
+        "entityUrn": "urn:li:container:b32245df0bf967bb01a28f479bd8e6bd",
+        "changeType": "UPSERT",
+        "aspectName": "dataPlatformInstance",
+        "aspect": {
+            "json": {
+                "platform": "urn:li:dataPlatform:vertica",
+                "instance": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:vertica,valumart-vertica)"
+            }
+        },
+        "systemMetadata": {
+            "lastObserved": 1797494042263,
+            "runId": "vertica-2026_12_17-07_47_46-dwf5ob",
+            "lastRunId": "no-run-id-provided",
+            "pipelineName": "valumart-vertica"
+        }
+    },
+    {
+        "entityType": "container",
+        "entityUrn": "urn:li:container:b32245df0bf967bb01a28f479bd8e6bd",
+        "changeType": "UPSERT",
+        "aspectName": "subTypes",
+        "aspect": {
+            "json": {
+                "typeNames": [
+                    "Schema"
+                ]
+            }
+        },
+        "systemMetadata": {
+            "lastObserved": 1797494042263,
+            "runId": "vertica-2026_12_17-07_47_46-dwf5ob",
+            "lastRunId": "no-run-id-provided",
+            "pipelineName": "valumart-vertica"
+        }
+    },
+    {
+        "entityType": "dataset",
+        "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:vertica,valumart-vertica.valumart.valumart_external_reference.holiday_calendar,PROD)",
+        "changeType": "UPSERT",
+        "aspectName": "status",
+        "aspect": {
+            "json": {
+                "removed": false
+            }
+        },
+        "systemMetadata": {
+            "lastObserved": 1797494208412,
+            "runId": "vertica-2026_12_17-07_47_46-dwf5ob",
+            "lastRunId": "no-run-id-provided",
+            "pipelineName": "valumart-vertica"
+        }
+    },
+    {
+        "entityType": "dataset",
+        "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:vertica,valumart-vertica.valumart.valumart_reference.reason,PROD)",
+        "changeType": "UPSERT",
+        "aspectName": "status",
+        "aspect": {
+            "json": {
+                "removed": false
+            }
+        },
+        "systemMetadata": {
+            "lastObserved": 1797494208432,
+            "runId": "vertica-2026_12_17-07_47_46-dwf5ob",
+            "lastRunId": "no-run-id-provided",
+            "pipelineName": "valumart-vertica"
+        }
+    },
+    {
+        "entityType": "dataset",
+        "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:vertica,valumart-vertica.valumart.zz_edge.café_ventes,PROD)",
+        "changeType": "UPSERT",
+        "aspectName": "status",
+        "aspect": {
+            "json": {
+                "removed": false
+            }
+        },
+        "systemMetadata": {
+            "lastObserved": 1797494208444,
+            "runId": "vertica-2026_12_17-07_47_46-dwf5ob",
+            "lastRunId": "no-run-id-provided",
+            "pipelineName": "valumart-vertica"
         }
     }
 ]

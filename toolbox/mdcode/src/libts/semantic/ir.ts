@@ -12,24 +12,10 @@
 export type Flavor = 'ossie'|'google';
 
 /**
- * The Apache Ossie 0.3.0 version that kcmd reads and writes with the 0.3 flag
- * on. The Google flavor's version is this one followed by `/google`.
+ * The Apache Ossie 0.3.0 version that kcmd reads and writes. The Google
+ * flavor's version is this one followed by `/google`.
  */
 export const OSSIE_0_3_VERSION = '0.3.0.dev0';
-
-// Whether the 0.3 flag is on when KCMD_OSSIE_0_3 is neither '0' nor '1'.
-const OSSIE_0_3_DEFAULT = false;
-
-/**
- * Whether the 0.3 flag is on. With it on, kcmd reads and writes the Apache
- * Ossie 0.3.0 versions in place of the 0.2.0.dev0 ones. KCMD_OSSIE_0_3 set to
- * '1' turns it on and set to '0' turns it off. Any other value, or none, gives
- * OSSIE_0_3_DEFAULT. Read at each call.
- */
-export function ossie03Enabled(): boolean {
-  const value = process.env.KCMD_OSSIE_0_3;
-  return value === '1' || value !== '0' && OSSIE_0_3_DEFAULT;
-}
 
 // Whether Knowledge Catalog storage for 0.3.0 cardinality, display_name,
 // and extended_metadata is on when KCMD_OSSIE_0_3_KC_METADATA is neither
@@ -49,11 +35,10 @@ export function ossie03KcMetadataEnabled(): boolean {
 }
 
 /**
- * Whether both Ossie 0.3.0 and Knowledge Catalog 0.3.0 metadata storage are
- * enabled.
+ * Whether Knowledge Catalog 0.3.0 metadata storage is enabled.
  */
 export function kcMetadataEnabled(): boolean {
-  return ossie03Enabled() && ossie03KcMetadataEnabled();
+  return ossie03KcMetadataEnabled();
 }
 
 /** Whether `version` is one of the Apache Ossie 0.3.0 versions. */
@@ -89,18 +74,16 @@ export interface AiContext {
 
 /**
  * A vendor-scoped extension block, carried verbatim from the open format's
- * `custom_extensions` in a 0.2.0.dev0 model and `nonportable_extensions` in a
- * 0.3.0 model.
+ * `nonportable_extensions`.
  *
- * `data` is opaque to the IR and preserved as written: a vendor-serialized
- * string, typically JSON text, in a 0.2.0.dev0 model, and a mapping in a 0.3.0
- * model. A 0.3.0 round trip through Knowledge Catalog keeps every value, with
- * keys that look like array indexes first and -0 read back as 0. Consumers
- * that need typed views over specific vendors derive them from this field.
+ * `data` is opaque to the IR and preserved as the mapping written. A round trip
+ * through Knowledge Catalog keeps every value, with keys that look like array
+ * indexes first and -0 read back as 0. Consumers that need typed views over
+ * specific vendors derive them from this field.
  */
 export interface CustomExtension {
   vendorName: string;
-  data: string|Record<string, unknown>;
+  data: Record<string, unknown>;
 }
 
 /**
@@ -137,8 +120,7 @@ export interface SemanticModel {
   // Vendor extension blocks carried verbatim (round-trip fidelity).
   customExtensions?: CustomExtension[];
   // The version the document declared, which also gives its flavor.
-  version?: '0.2.0.dev0'|'0.2.0.dev0/google'|typeof OSSIE_0_3_VERSION|
-      `${typeof OSSIE_0_3_VERSION}/google`;
+  version?: typeof OSSIE_0_3_VERSION|`${typeof OSSIE_0_3_VERSION}/google`;
   // The flavor whose words messages about the model use, when it is not
   // `version`. The load sets it from LoadOptions.messageFlavor.
   messageFlavor?: SemanticModel['version'];
@@ -188,9 +170,9 @@ export interface Entity {
   // from its database. Set only when the load was given those dialects
   // (LoadOptions.sourceDialects).
   sourceDialect?: string;
-  keys: string[];  // grain / primary key (columns in 0.2.0dev, fields in 0.3.0)
+  keys: string[];  // grain / primary key (declared field names)
   // Additional uniqueness constraints beyond the primary key; each inner array
-  // is one unique column (0.2.0dev) or field (0.3.0) set (Schema uniqueConstraints).
+  // is one unique field set (Schema uniqueConstraints).
   uniqueKeys?: string[][];
   // Names of supertype entities this entity inherits from -- Apache Ossie's
   // `extends` (see ontology/ontology.md), the target of OWL `rdfs:subClassOf`.
@@ -221,7 +203,7 @@ export interface Entity {
   aiContext?: AiContext;
   fields: Field[];       // dimensions / attributes
   // Entity-scoped metrics declared on this entity in 0.3.0. Each metric sets
-  // `entity` to this entity's name. Absent on 0.2.0dev models.
+  // `entity` to this entity's name.
   metrics?: Metric[];
   customExtensions?: CustomExtension[];
   // Fields this entity does not expose under the binding profile in use:
@@ -253,19 +235,11 @@ export interface Dimension {
 export const ALLOWED_DIALECTS = [
   'ANSI_SQL', 'BIGQUERY', 'SPANNER', 'MYSQL',
   'POSTGRES', 'ALLOYDB', 'SQLSERVER', 'SNOWFLAKE', 'DATABRICKS',
-  'OSSIE_SQL_2026',
 ] as const;
 export type SqlDialect = (typeof ALLOWED_DIALECTS)[number];
 
-// The dialect Apache Ossie 0.3.0.dev0 writes its `sql` texts in.
-export const OSSIE_SQL: SqlDialect = 'OSSIE_SQL_2026';
-
-// Closed dialect list for 0.3.0 `nonportable_dialects`, without OSSIE_SQL_2026
-// (portable OSSIE_SQL_2026 text goes in top-level `sql`).
-export const ALLOWED_DIALECTS_0_3 = [
-  'ANSI_SQL', 'BIGQUERY', 'SPANNER', 'MYSQL',
-  'POSTGRES', 'ALLOYDB', 'SQLSERVER', 'SNOWFLAKE', 'DATABRICKS',
-] as const;
+// The dialect Apache Ossie 0.3.0 writes its top-level `sql` texts in.
+export const OSSIE_SQL = 'OSSIE_SQL_2026' as const;
 
 export interface DialectExpression {
   dialect: SqlDialect;
@@ -309,26 +283,22 @@ export interface MetricExtendedMetadata {
  * Fields describe the data; aggregates are expressed as model-level `Metric`s,
  * not fields.
  *
- * Expression fidelity: the format may supply an expression in several SQL
- * dialects (or as a single string in the Google flavor). The loader keeps every
- * entry in `dialects` in the order written and records `stringForm` (`true`
- * when authored as `expression: "<sql>"`, `false` when authored as a `dialects`
- * list). It also populates `expression` (the target-dialect text, or else the
- * `ANSI_SQL` one) and `importedExpression` (the first other vendor entry, with
- * its `importedDialect`) via `pickDialect`. A bound field sets at least one of
- * `expression`, `importedExpression` or a non-empty `dialects` (the loader sets
- * one of the first two whenever it writes the third). When only
- * `importedExpression` is present, `expression` awaits a transpile pass (see
- * ./transpile) that fills it from the imported form.
+ * Expression fidelity: the format supplies top-level `sql` (`OSSIE_SQL_2026`),
+ * `nonportable_dialects`, or both. The loader keeps every `nonportable_dialects`
+ * entry in `dialects` in the order written. It also populates `expression` (the
+ * target-dialect text, or else the `ANSI_SQL` one) and `importedExpression`
+ * (the first other vendor entry, with its `importedDialect`) via `pickDialect`.
+ * A bound field sets at least one of `sql`, `expression`, `importedExpression`,
+ * or a non-empty `dialects`. When only `importedExpression` or `sql` is
+ * present, `expression` awaits a transpile pass (see ./transpile) that fills it.
  */
 export interface Field {
   name: string;
-  sql?: string;                    // portable OSSIE_SQL_2026 text (0.3.0)
+  sql?: string;                    // portable OSSIE_SQL_2026 text
   expression?: string;             // the BIGQUERY text, else the ANSI_SQL one
   importedExpression?: string;     // original vendor SQL, verbatim
   importedDialect?: string;        // dialect of `importedExpression` (e.g. 'SNOWFLAKE')
-  dialects?: DialectExpression[];  // every entry, in the order written
-  stringForm?: boolean;            // true if authored as `expression: "<sql>"`
+  dialects?: DialectExpression[];  // every nonportable_dialects entry, in order
   // A field with NO physical column under the current binding is UNBOUND:
   // structurally absent, not null. There is no explicit flag -- a field is
   // unbound exactly when it carries no `expression`, no `importedExpression`
@@ -441,8 +411,7 @@ export function fieldBinding(
 // every property a field has; the check below fails to compile if a property
 // is added to Field without being placed in one list or the other.
 export const FIELD_BINDING_KEYS = [
-  'sql', 'expression', 'dialects', 'stringForm', 'importedExpression',
-  'importedDialect',
+  'sql', 'expression', 'dialects', 'importedExpression', 'importedDialect',
 ] as const satisfies ReadonlyArray<keyof Field>;
 export const FIELD_DEFINITION_KEYS = [
   'type', 'label', 'displayName', 'dimension', 'description', 'aiContext',
@@ -457,10 +426,10 @@ const everyFieldKeyListed: [UnlistedFieldKey] extends [never] ? true : never =
 void everyFieldKeyListed;
 
 /**
- * Whether a field is bound to a column under the current binding: it carries an
- * expression, an imported vendor expression, or a non-empty dialect list.
- * `stringForm` and `importedDialect` describe a binding and are not one on
- * their own. Inheritance, profile pruning and push validation use this test.
+ * Whether a field is bound to a column under the current binding: it carries
+ * `sql`, an expression, an imported vendor expression, or a non-empty dialect
+ * list. `importedDialect` describes a binding and is not one on its own.
+ * Inheritance, profile pruning and push validation use this test.
  * A graph generator asks a narrower question, whether the field has SQL for its
  * engine (see expressionForDialect), so a bound field can still be left out of
  * one engine's graph.
@@ -473,16 +442,15 @@ export function isFieldBound(
 }
 
 /**
- * Whether two field bindings carry the same `sql`, picked texts, `stringForm`
- * and dialect entries in order.
+ * Whether two field bindings carry the same `sql`, picked texts, and dialect
+ * entries in order.
  */
 export function sameBinding(
     a: Pick<Field, (typeof FIELD_BINDING_KEYS)[number]>,
     b: Pick<Field, (typeof FIELD_BINDING_KEYS)[number]>): boolean {
   if (a.sql !== b.sql || a.expression !== b.expression ||
       a.importedExpression !== b.importedExpression ||
-      a.importedDialect !== b.importedDialect ||
-      Boolean(a.stringForm) !== Boolean(b.stringForm)) {
+      a.importedDialect !== b.importedDialect) {
     return false;
   }
   const da = a.dialects ?? [];
@@ -564,10 +532,9 @@ export function allMetrics(
  * ManyToOne and OneToOne, `from_columns` for OneToMany or OneToOne's source
  * check) covers the primary key or a unique key. A key is covered when every
  * one of its entries is among `joinEntries`, so a superset of a key covers it,
- * since each row still matches at most one referenced row. Column names compare
- * as BigQuery compares them: ignoring case, and without the backticks that
- * only quote a name. In 0.3.0, callers map field names to canonical declared
- * names first (see resolveTargetKeys).
+ * since each row still matches at most one referenced row. Callers map field
+ * names to canonical declared names first (see resolveTargetKeys); entries
+ * compare ignoring case and surrounding backticks.
  */
 export function coversKey(
     joinEntries: string[], primaryKey: string[], uniqueKeys: string[][]):
@@ -583,8 +550,8 @@ export function coversKey(
  * edge as ambiguous when querying measures unless it joins on the `primary_key`
  * of the node it references through the join (`to` for ManyToOne and OneToOne,
  * `from` for OneToMany): a unique key, or a superset of the primary key, covers
- * a key (see coversKey) without matching it. Column names compare as in
- * coversKey (in 0.3.0, mapped field names).
+ * a key (see coversKey) without matching it. Mapped field names compare as in
+ * coversKey.
  */
 export function matchesKey(
     joinEntries: string[], primaryKey: string[]): boolean {
@@ -594,8 +561,7 @@ export function matchesKey(
       to.size === key.size && [...key].every(c => to.has(c));
 }
 
-// A key or join entry compared ignoring case, without backticks that quote a
-// 0.2.0dev column name.
+// A key or join entry compared ignoring case, without surrounding backticks.
 function columnKey(column: string): string {
   return column.replace(/^`(.*)`$/, '$1').toLowerCase();
 }
@@ -653,10 +619,10 @@ export function expressionDialectFor(
 /**
  * A relationship: a directed foreign-key edge in the semantic graph, from
  * `source` to `destination`. The join pairs the endpoints' entries positionally
- * (`source.columns[i] = destination.columns[i]`): physical columns (0.2.0dev)
- * or declared field names (0.3.0). `cardinality` (0.3.0 only; absent means
- * `ManyToOne`) determines which side's table backs the graph edge: `source`
- * for ManyToOne and OneToOne, and `destination` for OneToMany.
+ * (`source.columns[i] = destination.columns[i]`): declared field names.
+ * `cardinality` (absent means `ManyToOne`) determines which side's table backs
+ * the graph edge: `source` for ManyToOne and OneToOne, and `destination` for
+ * OneToMany.
  */
 export interface Relationship {
   name: string;
@@ -674,12 +640,12 @@ export interface Relationship {
 }
 
 /**
- * One endpoint of a relationship: the entity it attaches to and the columns
- * (0.2.0dev) or fields (0.3.0) that participate in the join.
+ * One endpoint of a relationship: the entity it attaches to and the fields
+ * that participate in the join.
  */
 export interface RelationshipEnd {
   entity: string;        // name-reference into SemanticModel.entities
-  columns: string[];     // join columns (0.2.0dev) or field names (0.3.0)
+  columns: string[];     // join field names
 }
 
 /**
@@ -727,8 +693,7 @@ export interface Metric {
                                 // entity-qualified fields
   importedExpression?: string;  // original vendor SQL, verbatim
   importedDialect?: string;     // dialect of `importedExpression`
-  dialects?: DialectExpression[];  // every entry, in the order written
-  stringForm?: boolean;            // true if authored as `expression: "<sql>"`
+  dialects?: DialectExpression[];  // every nonportable_dialects entry, in order
   // The single entity this metric attaches to -- the node it hangs off -- when
   // its expressions reference exactly one across all dialect entries (or when
   // the author states `entity` on the metric). NOT part of the open format
@@ -1113,7 +1078,7 @@ export interface Constraint {
   severity?: ConstraintSeverity;
   aiContext?: AiContext;
   // No `customExtensions`: the loader's constraint schema takes no
-  // `custom_extensions`, so no document can give a constraint one.
+  // `nonportable_extensions`, so no document can give a constraint one.
 }
 
 export interface DeploymentSpec {
@@ -1128,11 +1093,11 @@ export interface DeploymentSpec {
 export interface ProfileEntityBinding {
   name: string;
   source?: string;          // as the profile wrote it
-  primaryKey?: string[];    // physical column names (0.2.0dev) or field names (0.3.0)
+  primaryKey?: string[];    // field names
   uniqueKeys?: string[][];
   fields?: Array<Pick<
       Field,
-      'name'|'sql'|'expression'|'dialects'|'stringForm'|'importedExpression'|
+      'name'|'sql'|'expression'|'dialects'|'importedExpression'|
       'importedDialect'>>;
   fieldsExclude?: string[]; // fields this profile deliberately leaves unbound
 }

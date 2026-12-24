@@ -4,10 +4,7 @@
 import {expect} from 'bun:test';
 import * as YAML from 'yaml';
 
-import {pinOssie03} from '../../libts/ossie03';
 import {bqGraph, bqTable, err, REAL, scenarios} from './harness';
-
-pinOssie03('1');
 
 const VANILLA = '0.3.0.dev0';
 const GOOGLE = '0.3.0.dev0/google';

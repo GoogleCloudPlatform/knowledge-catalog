@@ -12,10 +12,7 @@ import {importSemanticModelYaml} from '../../../src/libts/semantic/import_model'
 import {allMetrics} from '../../../src/libts/semantic/ir';
 import {createSemanticRuntimes} from '../../../src/libts/semantic/runtime/runtime';
 import {profiles} from '../../../src/tool/commands';
-import {pinOssie03} from '../../libts/ossie03';
 import {bqGraph, bqTable, CTX, runPush, SPANNER, spannerGraph, writeScope} from './harness';
-
-pinOssie03('1');
 
 const GOOGLE = '0.3.0.dev0/google';
 const dial = (dialect: string, expression: string) => ({nonportable_dialects: [{dialect, expression}]});

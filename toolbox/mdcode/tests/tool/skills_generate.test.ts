@@ -17,7 +17,7 @@ import * as path from 'node:path';
 import {AlloyDbClient} from '../../src/libts/gcp/alloydb';
 import {ApiContext} from '../../src/libts/gcp/context';
 import {loadSemanticModels} from '../../src/libts/semantic/loader';
-import {applyProfileFile} from '../../src/libts/semantic/resolve_profiles';
+import {applyProfileFile, loadProfileFile, validateProfileCompleteness} from '../../src/libts/semantic/resolve_profiles';
 import {readableEntities} from '../../src/libts/semantic/runtime/agent_tools';
 import {dialectFor} from '../../src/libts/semantic/runtime/dialect';
 import {createSemanticRuntimes} from '../../src/libts/semantic/runtime/runtime';
@@ -25,9 +25,6 @@ import {storeLine} from '../../src/libts/semantic/runtime/store';
 import {validatePushRequirements} from '../../src/libts/semantic/validate';
 import {profiles, skillsGenerate} from '../../src/tool/commands';
 import {passGraphChecks, passSourceCheck} from '../libts/mocks';
-import {pinOssie03, withOssie03} from '../libts/ossie03';
-
-pinOssie03('1');
 
 const CTX = new ApiContext('test-project', 'us', 'test-token');
 
@@ -94,7 +91,6 @@ afterEach(() => {
   mock.restore();
 });
 
-
 describe('kcmd skills-generate: what lands on disk', () => {
   test('the directory is named for the skill, not for the caller', async () => {
     writeModel('commerce.yaml', modelText('commerce', 'IssueCredit'));
@@ -123,7 +119,6 @@ describe('kcmd skills-generate: what lands on disk', () => {
   });
 });
 
-
 describe('kcmd skills-generate: a broken profile file', () => {
   test('is reported as an error, not thrown', async () => {
     writeModel('commerce.yaml', modelText('commerce', 'IssueCredit'));
@@ -132,7 +127,6 @@ describe('kcmd skills-generate: a broken profile file', () => {
     expect(logs.join('\n')).toContain('commerce.profile.prod.yaml');
   });
 });
-
 
 describe('kcmd skills-generate: a profile file', () => {
   // A profile file names no deployment target, so the skill says there is no
@@ -164,7 +158,6 @@ actions:
         'target');
   });
 });
-
 
 describe('kcmd skills-generate: --force replaces rather than layers', () => {
   test('a page for an action the model dropped is removed', async () => {
@@ -200,7 +193,6 @@ describe('kcmd skills-generate: --force replaces rather than layers', () => {
   });
 });
 
-
 describe('kcmd skills-generate: two models, one name', () => {
   test('a collision is refused rather than silently resolved', async () => {
     // A skill name is a lossy form of a model name. Writing both would leave
@@ -217,7 +209,6 @@ describe('kcmd skills-generate: two models, one name', () => {
     expect(fs.existsSync(path.join('skills', 'sales-orders'))).toBe(false);
   });
 });
-
 
 // The runtime's store is the one the deployments for the selected profile
 // name: those that name it in `profile`, or that name none for `default`.
@@ -565,7 +556,6 @@ actions:
        });
 });
 
-
 describe('createSemanticRuntimes: a column binding is read in the store\'s SQL', () => {
   const CLUSTER =
       'alloydb.googleapis.com/projects/acme-ops/locations/us-central1/clusters/main';
@@ -670,11 +660,9 @@ describe('demo/semantic-model/skill/', () => {
   const entryGroupDir =
       path.join(demoDir, 'catalog', 'EntryGroups', 'commerce_demo');
 
-  // demo/semantic-model/skill stays on 0.2.0.dev0/google until b/595483211
-  // updates the demo files.
   test(
       'loads, validates, and runs skills-generate and profiles --print-store',
-      () => withOssie03('0', async () => {
+      async () => {
         passGraphChecks();
         passSourceCheck();
         spyOn(AlloyDbClient.prototype, 'listInstances').mockResolvedValue({
@@ -708,6 +696,9 @@ describe('demo/semantic-model/skill/', () => {
           const profileText = fs.readFileSync(
               path.join(entryGroupDir, `commerce.profile.${profileName}.yaml`),
               'utf8');
+          const profileSpec = loadProfileFile(profileText, profileName);
+          expect(validateProfileCompleteness(baseModel, profileSpec))
+              .toEqual([]);
           const applied = applyProfileFile(baseModel, profileText, profileName);
           expect('error' in applied).toBe(false);
           if ('error' in applied) return;
@@ -738,7 +729,7 @@ describe('demo/semantic-model/skill/', () => {
         expect(await profiles({profile: 'spanner', printStore: true})).toBe(0);
         expect(logs.join('\n'))
             .toContain('my-project/my-instance/semantic_skill_demo');
-      }));
+      });
 });
 
 describe('entities_exclude in createSemanticRuntimes and skills-generate', () => {

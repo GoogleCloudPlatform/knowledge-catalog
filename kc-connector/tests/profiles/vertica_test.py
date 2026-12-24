@@ -449,7 +449,7 @@ class ConvertAndImportItemsTest(unittest.TestCase):
         _column("c_date", "DATE", "DateType"),
         _column("c_time", "TIME", "TimeType"),
         _column("c_ts", "TIMESTAMP WITH TIME ZONE", "TimeType"),
-        _column("c_interval", "INTERVAL", "NullTypeClass"),
+        _column("c_interval", "INTERVAL", "NullType"),
     )
     entities = [
         _container(_DB_URN, "analytics", "Database"),
@@ -590,6 +590,8 @@ class GoldenAndOfflineRunTest(unittest.TestCase):
   def test_golden_import_file_matches_recorded_datahub_output(self):
     records = testing_support.records_of(_VERTICA_OUTPUT)
     recipe = _vertica_recipe()
+    recipe["source"]["config"]["platform_instance"] = "valumart-vertica"
+    recipe["source"]["config"]["database"] = "valumart"
     lines: list[str] = []
     env = testing_support.environment(
         recipe,
@@ -611,7 +613,7 @@ class GoldenAndOfflineRunTest(unittest.TestCase):
       actual = out_file.read_text(encoding="utf-8")
       expected = _VERTICA_GOLDEN.read_text(encoding="utf-8")
       self.assertEqual(actual, expected)
-      self.assertNotIn("DO_NOT_IMPORT", actual)
+      self.assertNotIn("SELECT ", actual)
       self.assertNotIn("urn:li:", actual)
       self.assertNotIn("datahub", actual.lower())
 

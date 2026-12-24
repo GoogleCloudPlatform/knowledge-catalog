@@ -7,9 +7,6 @@ import {expect, test} from 'bun:test';
 import * as yaml from 'yaml';
 
 import {importSemanticModelYaml} from '../../../src/libts/semantic/import_model';
-import {pinOssie03, withOssie03} from '../ossie03';
-
-pinOssie03('1');
 
 // How a generated file is written. Every file has a comment above each item
 // and after each line, a blank line above each item, and mixed quoting.
@@ -583,54 +580,8 @@ const ROW_COUNT = {name: 'row_count', expression: sql('COUNT(*)')};
 const MDX = {dialect: 'MDX', expression: '[Orders]'};
 const STRICT = {strict: true, flavor: 'google'} as const;
 
-// 0.2.0.dev0 models for 0.2.0-only text-rewrite branches (extra model in
-// `semantic_model`, bare string expression wrapping and translation).
-const sql02 = (expression: string, dialect = 'ANSI_SQL') =>
-    ({dialects: [{dialect, expression}]});
-const vanilla02 = (): any => ({
-  version: '0.2.0.dev0',
-  semantic_model: [{
-    name: 'retail',
-    description: 'Orders from the web store, the mobile app and the call centre.',
-    datasets: [{
-      name: 'orders',
-      source: BQ,
-      primary_key: ['order_id'],
-      description: 'Net revenue after refunds and discounts,\nin US dollars.',
-      fields: [
-        {name: 'order_id', datatype: 'Integer', expression: sql02('order_id')},
-        {name: 'status', expression: sql02(CASE)},
-      ],
-    }],
-    relationships: [],
-    metrics: [{name: 'order_count', expression: sql02('COUNT(orders.order_id)')}],
-    ai_context: {instructions: 'Prefer net revenue', ...CUSTOM},
-  }],
-});
-const google02 = (): any => {
-  const {datasets, ...model} = vanilla02().semantic_model[0];
-  for (const f of datasets[0].fields) {
-    f.expression = f.expression.dialects[0].expression;
-  }
-  const {relationships, metrics, ai_context: ai, ...head} = model;
-  return {
-    version: '0.2.0.dev0/google',
-    semantic_model: [{
-      ...head,
-      entities: datasets,
-      relationships,
-      metrics: [{
-        name: 'order_count',
-        entity: 'orders',
-        expression: 'COUNT(orders.order_id)',
-      }],
-      ai_context: {instructions: ai.instructions, custom: CUSTOM},
-    }],
-  };
-};
-
-// [label, model builder, import options, KCMD_OSSIE_0_3 flag ('1' default)]
-const CHANGES: Array<[string, () => any, object?, ('0'|'1')?]> = [
+// [label, model builder, import options]
+const CHANGES: Array<[string, () => any, object?]> = [
   ['a datatype rewritten', changed(vanilla, m => fields(m)[0].datatype = 'integer')],
   ['a source completed', changed(vanilla, m => ds(m)[0].source = 'orders'),
    {sourcePrefix: BQ.replace('/tables/orders', '')}],
@@ -652,21 +603,12 @@ const CHANGES: Array<[string, () => any, object?, ('0'|'1')?]> = [
   ['a first metric removed', changed(vanilla, m => m.metrics.unshift(ROW_COUNT))],
   ['a last metric removed', changed(vanilla, m => m.metrics.push(ROW_COUNT))],
   ['every metric removed', changed(vanilla, m => m.metrics = [ROW_COUNT])],
-  // 0.2.0-only: pruning an extra model from `semantic_model` (import_model.ts:2707-2721).
-  ['an extra model removed', changed(vanilla02, m => m.semantic_model.push({name: 'other', datasets: []})),
-   undefined, '0'],
   ['a dialect entry added', changed(vanilla, m => fields(m)[0].expression = sql('NVL(order_id, 0)', 'snowflake')),
    {transpile: true}],
   ['a dialect entry added after two', changed(vanilla, m => fields(m)[0].expression = {nonportable_dialects: [
      {dialect: 'SNOWFLAKE', expression: 'NVL(order_id, 0)'},
      {dialect: 'POSTGRES', expression: 'CAST(order_id AS INTEGER)'},
    ]}), {transpile: true}],
-  // 0.2.0-only: translating a bare string expression to `{dialects}` (import_model.ts:3268-3277).
-  ['a string expression translated', changed(google02, m => m.semantic_model[0].entities[0].fields[0].expression = '"orders"."order_id"'),
-   {transpile: true}, '0'],
-  // 0.2.0-only: wrapping a bare string expression in vanilla (import_model.ts:2860-2876).
-  ['a string expression wrapped', changed(vanilla02, m => m.semantic_model[0].datasets[0].fields[0].expression = 'order_id'),
-   undefined, '0'],
   ['a third-party file adapted to Google', changed(vanilla, m => m.ai_context.owner = 'analytics'),
    {flavor: 'google'}],
   ['a relationship description moved', related(vanilla, {description: 'One customer.', nonportable_extensions: null})],
@@ -718,58 +660,52 @@ const again = (output: string, opts: object = {}) => {
 };
 
 test.each(CHANGES.flatMap(
-    ([change, model, opts, flag = '1']) => STYLES.map(([style, s]) => [
-      `${change}, ${style},`, write(model(), {...STYLE, ...s}), opts, flag,
+    ([change, model, opts]) => STYLES.map(([style, s]) => [
+      `${change}, ${style},`, write(model(), {...STYLE, ...s}), opts,
     ] as const)))(
-    '%s keeps the rest of the file as it was', async (_, input, opts, flag) => {
-      const run = () => importSemanticModelYaml(input, opts);
-      const res = flag === '0' ? await withOssie03('0', run) : await run();
+    '%s keeps the rest of the file as it was', async (_, input, opts) => {
+      const res = await importSemanticModelYaml(input, opts);
 
       expect(res.errors).toEqual([]);
       expect(res.files[0].content).not.toBe(input);
       const {input: kept, output, problems} = check(input, res.files[0].content);
       expect(output).toEqual(kept);
       expect(problems).toEqual([]);
-      const reimported = flag === '0' ?
-          await withOssie03('0', () => again(res.files[0].content, opts)) :
-          await again(res.files[0].content, opts);
+      const reimported = await again(res.files[0].content, opts);
       expect(reimported.files[0].content).toBe(res.files[0].content);
       // The output holds what the same change makes of the input's value with
       // each string on one line.
-      const runPlain = () => importSemanticModelYaml(
+      const plain = await importSemanticModelYaml(
           yaml.stringify(yaml.parse(input), {
             defaultStringType: 'QUOTE_DOUBLE',
             doubleQuotedMinMultiLineLength: Infinity,
             lineWidth: 0,
           }),
           opts);
-      const plain = flag === '0' ? await withOssie03('0', runPlain) : await runPlain();
       expect(canonical(yaml.parse(res.files[0].content)))
           .toBe(canonical(yaml.parse(plain.files[0].content)));
     });
 
 test.each([...CHANGES, ['no change', google, {strict: true}] as const].flatMap(
-    ([change, model, opts, flag = '1']) => [
-      [`${change}, pretty JSON,`, JSON.stringify(model(), null, 2), opts, flag],
-      [`${change}, compact JSON,`, JSON.stringify(model()), opts, flag],
+    ([change, model, opts]) => [
+      [`${change}, pretty JSON,`, JSON.stringify(model(), null, 2), opts],
+      [`${change}, compact JSON,`, JSON.stringify(model()), opts],
     ] as const))(
-    '%s is written as YAML', async (_, input, opts, flag) => {
+    '%s is written as YAML', async (_, input, opts) => {
       const plain = yaml.stringify(JSON.parse(input));
       const named = {...opts, fileName: 'retail.json'};
-      const run = <T>(fn: () => Promise<T>) =>
-          flag === '0' ? withOssie03('0', fn) : fn();
 
-      const res = await run(() => importSemanticModelYaml(input, named));
+      const res = await importSemanticModelYaml(input, named);
 
       // The output holds what the same change makes of a YAML file, in the
       // input's key order, with no line of only spaces.
       expect(res.warnings).toContain("Converted 'retail.json' to YAML.");
-      const yamlRes = await run(() => importSemanticModelYaml(plain, opts));
+      const yamlRes = await importSemanticModelYaml(plain, opts);
       expect(JSON.stringify(yaml.parse(res.files[0].content)))
           .toBe(JSON.stringify(yaml.parse(yamlRes.files[0].content)));
       expect(res.files[0].content)
           .not.toMatch(/^\s|\n[ \t]+\n|:\n\s*(\[\]|\{\})|\n\s*-\s*\n/);
-      const reimport = await run(() => again(res.files[0].content, named));
+      const reimport = await again(res.files[0].content, named);
       expect(reimport.files[0].content).toBe(res.files[0].content);
       expect(reimport.warnings).not.toContain("Converted 'retail.json' to YAML.");
     });

@@ -4,13 +4,12 @@
 
 import {describe, expect, test} from 'bun:test';
 
-import {Field, SemanticModel} from '../../../src/libts/semantic/ir';
+import {SemanticModel} from '../../../src/libts/semantic/ir';
 import {declaredName} from '../../../src/libts/semantic/names';
 import {ossieToBigQuery, ossieToSpanner, OssieTranslateOptions} from '../../../src/libts/semantic/ossie_translate';
 import {columnReferences} from '../../../src/libts/semantic/sql_expr_utils';
 import {loadSqlEngine} from '../../../src/libts/semantic/sql_parser';
 import {bigQueryTranslation, spannerTranslation, transpileModel} from '../../../src/libts/semantic/transpile';
-import {withOssie03} from '../ossie03';
 
 // The reminder of each form whose value can differ from the source's.
 const REMINDER = {
@@ -19,7 +18,6 @@ const REMINDER = {
   REGEXP_EXTRACT: 'REGEXP_EXTRACT: BigQuery gives the match of a capturing group where the pattern has one, where the source gives the whole match; check the BIGQUERY entry.',
   VARCHAR: 'CAST to VARCHAR(n) or STRING(n): BigQuery cuts the text of any value to n characters, where the source raises an error, or TRY_CAST gives NULL, for a longer value that is not a string; check the BIGQUERY entry.',
   EXTRACT_SECOND: "EXTRACT(SECOND) and DATE_PART('second'): BigQuery gives whole seconds, where the source keeps the fraction; check the BIGQUERY entry.",
-  DAYOFWEEK: "EXTRACT(DAYOFWEEK) and DATE_PART('dayofweek'): BigQuery numbers the days from Sunday as 1 to Saturday as 7, where Snowflake and PostgreSQL count Sunday as 0 and Saturday as 6; check the BIGQUERY entry.",
   PERCENTILE: "MEDIAN, PERCENTILE_CONT and PERCENTILE_DISC without OVER: BigQuery's APPROX_QUANTILES gives an approximate value, where the source gives the exact one; check the BIGQUERY entry.",
 };
 
@@ -159,10 +157,11 @@ const ROWS: Row[] = [
    'EXTRACT(YEAR FROM d) + EXTRACT(QUARTER FROM d) + EXTRACT(MONTH FROM d) + EXTRACT(DAY FROM d) + EXTRACT(DAYOFYEAR FROM d)'],
   ['HOUR(ts) + MINUTE(ts) + SECOND(ts)', 'EXTRACT(HOUR FROM ts) + EXTRACT(MINUTE FROM ts) + EXTRACT(SECOND FROM ts)'],
   ['EXTRACT(week FROM d) + EXTRACT(MILLISECOND FROM ts)', 'EXTRACT(ISOWEEK FROM d) + EXTRACT(MILLISECOND FROM ts)'],
-  ['DATE_PART(\'year\', d) + DATE_PART(dayofweek, d)', 'EXTRACT(YEAR FROM d) + EXTRACT(DAYOFWEEK FROM d)', 'DAYOFWEEK'],
+  ['DATE_PART(\'year\', d) + DATE_PART(dayofweek, d)', 'EXTRACT(YEAR FROM d) + (MOD(EXTRACT(DAYOFWEEK FROM d) + 5, 7) + 1)'],
   ['DATE_TRUNC(\'month\', d) < DATE_TRUNC(week, d)', 'DATE_TRUNC(d, MONTH) < DATE_TRUNC(d, ISOWEEK)'],
   ['DATEADD(day, -7, d) < DATEADD(\'week\', 1, d)', 'DATE_ADD(d, INTERVAL -7 DAY) < DATE_ADD(d, INTERVAL 1 WEEK)'],
-  ['DATEDIFF(day, d, d) + DATEDIFF(week, d, d)', 'DATE_DIFF(d, d, DAY) + DATE_DIFF(d, d, ISOWEEK)'],
+  ['DATEDIFF(day, d, d) + DATEDIFF(week, d, d)',
+   'DATE_DIFF(DATE_TRUNC(d, DAY), DATE_TRUNC(d, DAY), DAY) + DATE_DIFF(DATE_TRUNC(d, ISOWEEK), DATE_TRUNC(d, ISOWEEK), ISOWEEK)'],
   ['TO_DATE(s) < CURRENT_DATE', 'CAST(s AS DATE) < CURRENT_DATE()'],
   ['TO_TIMESTAMP(s) < CURRENT_TIMESTAMP', 'CAST(s AS TIMESTAMP) < CURRENT_TIMESTAMP()'],
   ['TO_CHAR(d, \'YYYY-MM-DD\') || TO_CHAR(ts, \'DD Mon YYYY HH24:MI\')',
@@ -206,7 +205,6 @@ const ROWS: Row[] = [
    'CAST(ts AS DATETIME) BETWEEN CAST(DATE \'2024-01-01\' AS DATETIME) AND CAST(DATE \'2024-12-31\' AS DATETIME)'],
   ['CASE ts WHEN DATE \'2024-01-01\' THEN 1 ELSE 0 END',
    'CASE CAST(ts AS DATETIME) WHEN CAST(DATE \'2024-01-01\' AS DATETIME) THEN 1 ELSE 0 END'],
-  ['DATEDIFF(day, ts, CURRENT_DATE)', 'DATE_DIFF(CAST(CURRENT_DATE() AS DATETIME), CAST(ts AS DATETIME), DAY)'],
   ['CURRENT_TIMESTAMP > d', 'CURRENT_TIMESTAMP() > CAST(d AS TIMESTAMP)'],
   ['CAST(s AS TIMESTAMP) = TIMESTAMP \'2024-01-01 00:00:00\'', 'CAST(s AS TIMESTAMP) = TIMESTAMP \'2024-01-01 00:00:00\''],
   ['d BETWEEN DATE \'2024-01-01\' AND CURRENT_TIMESTAMP',
@@ -219,9 +217,8 @@ const ROWS: Row[] = [
   ['NULLIF(d, CURRENT_TIMESTAMP)', 'NULLIF(CAST(d AS TIMESTAMP), CURRENT_TIMESTAMP())'],
   ['GREATEST(d, CURRENT_TIMESTAMP) < LEAST(ts, CURRENT_TIMESTAMP)',
    'GREATEST(CAST(d AS TIMESTAMP), CURRENT_TIMESTAMP()) < LEAST(CAST(ts AS TIMESTAMP), CURRENT_TIMESTAMP())'],
-  ['DATEDIFF(hour, d, CURRENT_TIMESTAMP)', 'DATE_DIFF(CURRENT_TIMESTAMP(), CAST(d AS TIMESTAMP), HOUR)'],
   ['DATEDIFF(day, d, DATE_TRUNC(\'day\', CURRENT_TIMESTAMP)) + DATEDIFF(day, d, DATEADD(day, -7, CURRENT_TIMESTAMP))',
-   'DATE_DIFF(DATE_TRUNC(CURRENT_TIMESTAMP(), DAY), CAST(d AS TIMESTAMP), DAY) + DATE_DIFF(DATE_ADD(CURRENT_TIMESTAMP(), INTERVAL -7 DAY), CAST(d AS TIMESTAMP), DAY)'],
+   'DATE_DIFF(DATE_TRUNC(DATE_TRUNC(CURRENT_TIMESTAMP(), DAY), DAY), DATE_TRUNC(CAST(d AS TIMESTAMP), DAY), DAY) + DATE_DIFF(DATE_TRUNC(DATE_ADD(CURRENT_TIMESTAMP(), INTERVAL -7 DAY), DAY), DATE_TRUNC(CAST(d AS TIMESTAMP), DAY), DAY)'],
   ['DATEDIFF(month, d, CURRENT_TIMESTAMP)',
    'kcmd does not translate DATEDIFF with part \'month\' of a TIMESTAMP, since BigQuery takes no part longer than DAY there'],
   ['DATEADD(week, -1, CURRENT_TIMESTAMP)',
@@ -256,14 +253,13 @@ const ROWS: Row[] = [
   ['CAST(x AS VARCHAR(3)) || TRY_CAST(s AS STRING(2))', 'SUBSTRING(CAST(x AS STRING), 1, 3) || SUBSTRING(SAFE_CAST(s AS STRING), 1, 2)', 'VARCHAR'],
   ['EXTRACT(SECOND FROM ts)', 'EXTRACT(SECOND FROM ts)', 'EXTRACT_SECOND'],
   ['DATE_PART(\'second\', ts) + DATE_PART(second, ts)', 'EXTRACT(SECOND FROM ts) + EXTRACT(SECOND FROM ts)', 'EXTRACT_SECOND'],
-  ['EXTRACT(DAYOFWEEK FROM d)', 'EXTRACT(DAYOFWEEK FROM d)', 'DAYOFWEEK'],
-  ['DATE_PART(\'dayofweek\', d)', 'EXTRACT(DAYOFWEEK FROM d)', 'DAYOFWEEK'],
 
   // Texts kcmd does not translate.
   ['NOW()', 'kcmd does not translate NOW'],
   ['TO_CHAR(d, \'Q\')', 'kcmd does not translate TO_CHAR with \'Q\' in its format, which is not one of Ossie\'s format tokens'],
   ['TO_CHAR(d, s)', 'kcmd does not translate TO_CHAR with a format that is not a literal'],
   ['SUM(x, y)', 'kcmd does not translate SUM with 2 arguments'],
+  ['DATEDIFF(day, d)', 'kcmd does not translate DATEDIFF with 2 arguments'],
   ['LOWER(DISTINCT s)', 'kcmd does not translate LOWER with DISTINCT'],
   ['DATE_TRUNC(\'decade\', d)', 'kcmd does not translate DATE_TRUNC with part \'decade\''],
   ['EXTRACT(dow FROM d)', 'kcmd does not translate EXTRACT with part \'dow\''],
@@ -290,7 +286,6 @@ describe('ossieToBigQuery', () => {
 
 describe('ossieToBigQuery (0.3.0 semantics)', () => {
   const sourceOpts = (shadowed: string[] = [], hasSourceField = false): OssieTranslateOptions => ({
-    ossie03: true,
     sourceScope: {
       hasSourceField,
       shadowedField: col => shadowed.find(f => f.toLowerCase() === col.toLowerCase()),
@@ -313,7 +308,6 @@ describe('ossieToBigQuery (0.3.0 semantics)', () => {
     'orders.unknown_ref': {entity: 'orders', metric: 'unknown_ref', sql: 'SUM(missing)', fields: ['amount']},
   };
   const aggOpts: OssieTranslateOptions = {
-    ossie03: true,
     expandAgg: (e, m) => Object.values(aggMetrics).find(x =>
       declaredName(e.name, e.quoted, [x.entity], 'upper') === x.entity &&
       declaredName(m.name, m.quoted, [x.metric], 'upper') === x.metric),
@@ -322,52 +316,51 @@ describe('ossieToBigQuery (0.3.0 semantics)', () => {
   type Row03 = [string, OssieTranslateOptions, string, ...(keyof typeof REMINDER)[]];
   const ROWS_03: Row03[] = [
     // ISO DAYOFWEEK (Monday=1..Sunday=7), operator precedence, and no DAYOFWEEK reminder.
-    ['EXTRACT(DAYOFWEEK FROM d)', {ossie03: true}, 'MOD(EXTRACT(DAYOFWEEK FROM d) + 5, 7) + 1'],
-    ['DATE_PART(\'dayofweek\', d)', {ossie03: true}, 'MOD(EXTRACT(DAYOFWEEK FROM d) + 5, 7) + 1'],
-    ['DATE_PART(dayofweek, d)', {ossie03: true}, 'MOD(EXTRACT(DAYOFWEEK FROM d) + 5, 7) + 1'],
-    ['EXTRACT(DAYOFWEEK FROM d) * 2', {ossie03: true}, '(MOD(EXTRACT(DAYOFWEEK FROM d) + 5, 7) + 1) * 2'],
-    ['10 - DATE_PART(\'dayofweek\', d)', {ossie03: true}, '10 - (MOD(EXTRACT(DAYOFWEEK FROM d) + 5, 7) + 1)'],
-    ['-EXTRACT(DAYOFWEEK FROM d)', {ossie03: true}, '-(MOD(EXTRACT(DAYOFWEEK FROM d) + 5, 7) + 1)'],
-    ['EXTRACT(SECOND FROM ts)', {ossie03: true}, 'EXTRACT(SECOND FROM ts)', 'EXTRACT_SECOND'],
-    ['DATE_PART(\'second\', ts)', {ossie03: true}, 'EXTRACT(SECOND FROM ts)', 'EXTRACT_SECOND'],
+    ['EXTRACT(DAYOFWEEK FROM d)', {}, 'MOD(EXTRACT(DAYOFWEEK FROM d) + 5, 7) + 1'],
+    ['DATE_PART(\'dayofweek\', d)', {}, 'MOD(EXTRACT(DAYOFWEEK FROM d) + 5, 7) + 1'],
+    ['DATE_PART(dayofweek, d)', {}, 'MOD(EXTRACT(DAYOFWEEK FROM d) + 5, 7) + 1'],
+    ['EXTRACT(DAYOFWEEK FROM d) * 2', {}, '(MOD(EXTRACT(DAYOFWEEK FROM d) + 5, 7) + 1) * 2'],
+    ['10 - DATE_PART(\'dayofweek\', d)', {}, '10 - (MOD(EXTRACT(DAYOFWEEK FROM d) + 5, 7) + 1)'],
+    ['-EXTRACT(DAYOFWEEK FROM d)', {}, '-(MOD(EXTRACT(DAYOFWEEK FROM d) + 5, 7) + 1)'],
+    ['EXTRACT(SECOND FROM ts)', {}, 'EXTRACT(SECOND FROM ts)', 'EXTRACT_SECOND'],
+    ['DATE_PART(\'second\', ts)', {}, 'EXTRACT(SECOND FROM ts)', 'EXTRACT_SECOND'],
 
     // DATEDIFF with DATE_TRUNC across parts, timestamp/date rules preserved.
-    ['DATEDIFF(year, d, d)', {ossie03: true}, 'DATE_DIFF(DATE_TRUNC(d, YEAR), DATE_TRUNC(d, YEAR), YEAR)'],
-    ['DATEDIFF(quarter, d, d)', {ossie03: true}, 'DATE_DIFF(DATE_TRUNC(d, QUARTER), DATE_TRUNC(d, QUARTER), QUARTER)'],
-    ['DATEDIFF(month, d, d)', {ossie03: true}, 'DATE_DIFF(DATE_TRUNC(d, MONTH), DATE_TRUNC(d, MONTH), MONTH)'],
-    ['DATEDIFF(week, d, d)', {ossie03: true}, 'DATE_DIFF(DATE_TRUNC(d, ISOWEEK), DATE_TRUNC(d, ISOWEEK), ISOWEEK)'],
-    ['DATEDIFF(day, d, d)', {ossie03: true}, 'DATE_DIFF(DATE_TRUNC(d, DAY), DATE_TRUNC(d, DAY), DAY)'],
-    ['DATEDIFF(hour, ts, ts)', {ossie03: true}, 'DATE_DIFF(DATE_TRUNC(ts, HOUR), DATE_TRUNC(ts, HOUR), HOUR)'],
-    ['DATEDIFF(minute, ts, ts)', {ossie03: true}, 'DATE_DIFF(DATE_TRUNC(ts, MINUTE), DATE_TRUNC(ts, MINUTE), MINUTE)'],
-    ['DATEDIFF(second, ts, ts)', {ossie03: true}, 'DATE_DIFF(DATE_TRUNC(ts, SECOND), DATE_TRUNC(ts, SECOND), SECOND)'],
-    ['DATEDIFF(millisecond, ts, ts)', {ossie03: true},
+    ['DATEDIFF(year, d, d)', {}, 'DATE_DIFF(DATE_TRUNC(d, YEAR), DATE_TRUNC(d, YEAR), YEAR)'],
+    ['DATEDIFF(quarter, d, d)', {}, 'DATE_DIFF(DATE_TRUNC(d, QUARTER), DATE_TRUNC(d, QUARTER), QUARTER)'],
+    ['DATEDIFF(month, d, d)', {}, 'DATE_DIFF(DATE_TRUNC(d, MONTH), DATE_TRUNC(d, MONTH), MONTH)'],
+    ['DATEDIFF(week, d, d)', {}, 'DATE_DIFF(DATE_TRUNC(d, ISOWEEK), DATE_TRUNC(d, ISOWEEK), ISOWEEK)'],
+    ['DATEDIFF(day, d, d)', {}, 'DATE_DIFF(DATE_TRUNC(d, DAY), DATE_TRUNC(d, DAY), DAY)'],
+    ['DATEDIFF(hour, ts, ts)', {}, 'DATE_DIFF(DATE_TRUNC(ts, HOUR), DATE_TRUNC(ts, HOUR), HOUR)'],
+    ['DATEDIFF(minute, ts, ts)', {}, 'DATE_DIFF(DATE_TRUNC(ts, MINUTE), DATE_TRUNC(ts, MINUTE), MINUTE)'],
+    ['DATEDIFF(second, ts, ts)', {}, 'DATE_DIFF(DATE_TRUNC(ts, SECOND), DATE_TRUNC(ts, SECOND), SECOND)'],
+    ['DATEDIFF(millisecond, ts, ts)', {},
      'kcmd does not translate DATEDIFF with part \'millisecond\''],
-    ['DATEDIFF(millisecond, ts, ts)', {}, 'DATE_DIFF(ts, ts, MILLISECOND)'],
-    ['DATEDIFF(day, ts, CURRENT_DATE)', {ossie03: true},
+    ['DATEDIFF(day, ts, CURRENT_DATE)', {},
      'DATE_DIFF(DATE_TRUNC(CAST(CURRENT_DATE() AS DATETIME), DAY), DATE_TRUNC(CAST(ts AS DATETIME), DAY), DAY)'],
-    ['DATEDIFF(hour, d, CURRENT_TIMESTAMP)', {ossie03: true},
+    ['DATEDIFF(hour, d, CURRENT_TIMESTAMP)', {},
      'DATE_DIFF(DATE_TRUNC(CURRENT_TIMESTAMP(), HOUR), DATE_TRUNC(CAST(d AS TIMESTAMP), HOUR), HOUR)'],
-    ['DATEDIFF(month, d, CURRENT_TIMESTAMP)', {ossie03: true},
+    ['DATEDIFF(month, d, CURRENT_TIMESTAMP)', {},
      'kcmd does not translate DATEDIFF with part \'month\' of a TIMESTAMP, since BigQuery takes no part longer than DAY there'],
-    ['DATEDIFF(hour, DATE \'2024-01-01\', CURRENT_DATE)', {ossie03: true},
+    ['DATEDIFF(hour, DATE \'2024-01-01\', CURRENT_DATE)', {},
      'kcmd does not translate DATEDIFF with part \'hour\' of a DATE, since BigQuery takes no part shorter than DAY there'],
-    ['DATEDIFF(second, DATE \'2024-01-01\', NULL)', {ossie03: true},
+    ['DATEDIFF(second, DATE \'2024-01-01\', NULL)', {},
      'kcmd does not translate DATEDIFF with part \'second\' of a DATE, since BigQuery takes no part shorter than DAY there'],
-    ['DATEDIFF(hour, DATE \'2024-01-01\', TIMESTAMP_NTZ \'2024-01-02 10:00:00\')', {ossie03: true},
+    ['DATEDIFF(hour, DATE \'2024-01-01\', TIMESTAMP_NTZ \'2024-01-02 10:00:00\')', {},
      'DATE_DIFF(DATE_TRUNC(DATETIME \'2024-01-02 10:00:00\', HOUR), DATE_TRUNC(CAST(DATE \'2024-01-01\' AS DATETIME), HOUR), HOUR)'],
-    ['DATEDIFF(minute, CURRENT_DATE, CAST(created_at AS TIMESTAMP_NTZ))', {ossie03: true},
+    ['DATEDIFF(minute, CURRENT_DATE, CAST(created_at AS TIMESTAMP_NTZ))', {},
      'DATE_DIFF(DATE_TRUNC(CAST(created_at AS DATETIME), MINUTE), DATE_TRUNC(CAST(CURRENT_DATE() AS DATETIME), MINUTE), MINUTE)'],
-    ['DATEDIFF(day, d, NULL)', {ossie03: true}, 'DATE_DIFF(NULL, DATE_TRUNC(d, DAY), DAY)'],
-    ['DATEDIFF(hour, NULL, d)', {ossie03: true}, 'DATE_DIFF(DATE_TRUNC(d, HOUR), NULL, HOUR)'],
-    ['DATEDIFF(hour, NULL, NULL)', {ossie03: true}, 'DATE_DIFF(NULL, NULL, HOUR)'],
-    ['DATEDIFF(day, TIMESTAMP \'2024-01-01 00:00:00\', NULL)', {ossie03: true},
+    ['DATEDIFF(day, d, NULL)', {}, 'DATE_DIFF(NULL, DATE_TRUNC(d, DAY), DAY)'],
+    ['DATEDIFF(hour, NULL, d)', {}, 'DATE_DIFF(DATE_TRUNC(d, HOUR), NULL, HOUR)'],
+    ['DATEDIFF(hour, NULL, NULL)', {}, 'DATE_DIFF(NULL, NULL, HOUR)'],
+    ['DATEDIFF(day, TIMESTAMP \'2024-01-01 00:00:00\', NULL)', {},
      'DATE_DIFF(CAST(NULL AS TIMESTAMP), DATE_TRUNC(TIMESTAMP \'2024-01-01 00:00:00\', DAY), DAY)'],
 
     // ROUND, true division `/`, and window ORDER BY without NULLS pinned under 0.3.0.
-    ['ROUND(amount, 2) + x / y', {ossie03: true}, 'ROUND(amount, 2) + x / y'],
-    ['ROW_NUMBER() OVER (ORDER BY x) + RANK() OVER (ORDER BY x DESC)', {ossie03: true},
+    ['ROUND(amount, 2) + x / y', {}, 'ROUND(amount, 2) + x / y'],
+    ['ROW_NUMBER() OVER (ORDER BY x) + RANK() OVER (ORDER BY x DESC)', {},
      'ROW_NUMBER() OVER (ORDER BY x NULLS LAST) + RANK() OVER (ORDER BY x DESC NULLS FIRST)'],
-    ['SUM(x) OVER (ORDER BY x)', {ossie03: true}, 'SUM(x) OVER (ORDER BY x IS NULL, x)'],
+    ['SUM(x) OVER (ORDER BY x)', {}, 'SUM(x) OVER (ORDER BY x IS NULL, x)'],
 
     // Entity-scoped metric `source.<column>` rewrite and shadowing refusals.
     ['SUM(source.amount)', sourceOpts(), 'SUM(amount)'],
@@ -404,14 +397,14 @@ describe('ossieToBigQuery (0.3.0 semantics)', () => {
 
     // Unicode regular identifiers (#1085): backticked as column/qualifier names,
     // ASCII-only built-in matching, source qualifier folding, and AGG name folding.
-    ['caf\u00E9 + gr\u00F6\u00DFe', {ossie03: true}, '`caf\u00E9` + `gr\u00F6\u00DFe`'],
+    ['caf\u00E9 + gr\u00F6\u00DFe', {}, '`caf\u00E9` + `gr\u00F6\u00DFe`'],
     ['SUM(\u017Fource.caf\u00E9)', sourceOpts(), 'SUM(`caf\u00E9`)'],
     ['AGG(orders.sku_sum)', aggOpts, '(SUM(orders.sku))'],
     ['AGG(order\u017F.sku_\u017Fum)', aggOpts, '(SUM(orders.sku))'],
-    ['\u017Fum(x)', {ossie03: true}, 'kcmd does not translate \u017Fum'],
-    ['CAST(x AS \u0131nt)', {ossie03: true}, 'kcmd does not translate CAST to \u0131nt'],
-    ['EXTRACT(\u017Fecond FROM d)', {ossie03: true}, "kcmd does not translate EXTRACT with part '\u017Fecond'"],
-    ["TO_CHAR(d, 'm\u0131')", {ossie03: true},
+    ['\u017Fum(x)', {}, 'kcmd does not translate \u017Fum'],
+    ['CAST(x AS \u0131nt)', {}, 'kcmd does not translate CAST to \u0131nt'],
+    ['EXTRACT(\u017Fecond FROM d)', {}, "kcmd does not translate EXTRACT with part '\u017Fecond'"],
+    ["TO_CHAR(d, 'm\u0131')", {},
      "kcmd does not translate TO_CHAR with 'm\u0131' in its format, which is not one of Ossie's format tokens"],
   ];
 
@@ -420,36 +413,23 @@ describe('ossieToBigQuery (0.3.0 semantics)', () => {
         {error: expected} : {sql: expected, reminders: reminders.map(r => REMINDER[r])});
   });
 
-  test('flag off: ossieToBigQuery refuses Unicode regular identifiers when ossie03 is unset', () => {
-    expect(withOssie03('0', () => ossieToBigQuery('caf\u00E9'))).toEqual({
-      error: "kcmd does not translate a text that Ossie's grammar does not read: line 1, column 4: expected a token, found '\u00E9'",
-    });
-    expect(withOssie03('0', () => ossieToBigQuery('caf\u00E9', {ossie03: true}))).toEqual({
+  test('ossieToBigQuery accepts Unicode regular identifiers and refuses non-ASCII parts, formats, and quoted types', () => {
+    expect(ossieToBigQuery('caf\u00E9')).toEqual({
       sql: '`caf\u00E9`',
       reminders: [],
     });
-  });
-
-  test('flag off: ossieToBigQuery keeps main uppercasing for 0.2.0 non-ASCII parts, formats, and quoted types', () => {
-    const cases: Array<[string, {sql: string; reminders: string[]}, string]> = [
-      ["DATE_TRUNC('\u017Fecond', d)", {sql: 'DATE_TRUNC(d, SECOND)', reminders: []},
-       "kcmd does not translate DATE_TRUNC with part '\u017Fecond'"],
-      ["DATE_PART('\u017Fecond', d)", {sql: 'EXTRACT(SECOND FROM d)', reminders: [REMINDER.EXTRACT_SECOND]},
-       "kcmd does not translate DATE_PART with part '\u017Fecond'"],
-      ["TO_CHAR(d, 'm\u0131')", {sql: "FORMAT_TIMESTAMP('%M', d)", reminders: []},
+    const cases: Array<[string, string]> = [
+      ["DATE_TRUNC('\u017Fecond', d)", "kcmd does not translate DATE_TRUNC with part '\u017Fecond'"],
+      ["DATE_PART('\u017Fecond', d)", "kcmd does not translate DATE_PART with part '\u017Fecond'"],
+      ["TO_CHAR(d, 'm\u0131')",
        "kcmd does not translate TO_CHAR with 'm\u0131' in its format, which is not one of Ossie's format tokens"],
-      ['CAST(x AS "\u017Ftring")', {sql: 'CAST(x AS STRING)', reminders: []},
-       'kcmd does not translate CAST to "\u017Ftring"'],
+      ['CAST(x AS "\u017Ftring")', 'kcmd does not translate CAST to "\u017Ftring"'],
       ['LAG(x, CAST(1 AS "\u0131nt")) OVER (ORDER BY x)',
-       {sql: 'LAG(x, 1) OVER (ORDER BY x NULLS LAST)', reminders: []},
        'kcmd does not translate LAG with the offset CAST(1 AS "\u0131nt"), since BigQuery takes only a literal INT64 of 0 or more there'],
-      ['EXTRACT("\u017Fecond" FROM d)', {sql: 'EXTRACT(SECOND FROM d)', reminders: [REMINDER.EXTRACT_SECOND]},
-       'kcmd does not translate EXTRACT with part \'"\u017Fecond"\''],
+      ['EXTRACT("\u017Fecond" FROM d)', 'kcmd does not translate EXTRACT with part \'"\u017Fecond"\''],
     ];
-    for (const [expr, offExpected, onError] of cases) {
-      expect(withOssie03('0', () => ossieToBigQuery(expr))).toEqual(offExpected);
-      expect(withOssie03('0', () => ossieToBigQuery(expr, {ossie03: true}))).toEqual({error: onError});
-      expect(withOssie03('1', () => ossieToBigQuery(expr))).toEqual({error: onError});
+    for (const [expr, onError] of cases) {
+      expect(ossieToBigQuery(expr)).toEqual({error: onError});
     }
   });
 });
@@ -762,27 +742,29 @@ describe('ossieToSpanner (0.3.0 semantics)', () => {
   });
 });
 
-// A model with one entity, `orders`, whose field `code` has `dialects`.
-function ordersModel(dialects: Field['dialects']): SemanticModel {
+// A model with one entity, `orders`, whose field `code` has `sql`.
+function ordersModel(sql: string): SemanticModel {
   return {
+    version: '0.3.0.dev0/google',
     name: 'sales',
-    entities: [{name: 'orders', dataSource: 'p.d.orders', keys: ['id'], fields: [{name: 'code', dialects}]}],
+    entities: [{name: 'orders', dataSource: 'p.d.orders', keys: ['id'], fields: [{name: 'code', sql}]}],
     relationships: [],
     metrics: [],
   };
 }
 
 describe('the routing of OSSIE_SQL_2026 texts', () => {
-  const dialects: Field['dialects'] = [{dialect: 'OSSIE_SQL_2026', expression: 'SPLIT_PART(code_raw, \'-\', 2)'}];
-  const sql = 'SPLIT(code_raw, \'-\')[SAFE_ORDINAL(2)]';
+  const ossieSql = "SPLIT_PART(code_raw, '-', 2)";
+  const sql = "SPLIT(code_raw, '-')[SAFE_ORDINAL(2)]";
 
   test('transpileModel adds the Ossie translator\'s BIGQUERY entry and its reminders, without the transpiler', async () => {
-    const {model, warnings} = await transpileModel(ordersModel(dialects), {
+    const {model, warnings} = await transpileModel(ordersModel(ossieSql), {
+      target: 'BIGQUERY',
       transpiler: async () => {
         throw new Error('the transpiler is called');
       },
     });
-    expect(model.entities[0].fields[0].dialects).toEqual([...dialects, {dialect: 'BIGQUERY', expression: sql}]);
+    expect(model.entities[0].fields[0].dialects).toEqual([{dialect: 'BIGQUERY', expression: sql}]);
     expect(warnings).toEqual([
       'field \'orders.code\': transpiled \'OSSIE_SQL_2026\' -> \'BIGQUERY\'',
       `field 'orders.code': ${REMINDER.SPLIT_PART}`,
@@ -791,7 +773,7 @@ describe('the routing of OSSIE_SQL_2026 texts', () => {
 
   test('bigQueryTranslation and spannerTranslation give the Ossie translator\'s SQL', async () => {
     await loadSqlEngine();
-    expect(bigQueryTranslation({dialects}, ['orders'])).toBe(sql);
+    expect(bigQueryTranslation({sql: ossieSql}, ['orders'])).toBe(sql);
     expect(spannerTranslation({sql: 'LEFT(code_raw, 3)'}, ['orders'])).toBe('SUBSTRING(code_raw, 1, 3)');
   });
 });

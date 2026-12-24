@@ -3,9 +3,6 @@
 // (b/591942817 PR 2 of 2).
 
 import {beforeAll, describe, expect, test} from 'bun:test';
-import * as fs from 'node:fs';
-import * as path from 'node:path';
-
 import {fieldExpression as bqFieldExpr, generatePropertyGraph} from '../../../src/libts/semantic/bigquery';
 import {loneColumn, resolveKeyFieldColumn} from '../../../src/libts/semantic/graph_ddl';
 import {Entity, ProfileSpec, SemanticModel} from '../../../src/libts/semantic/ir';
@@ -15,12 +12,9 @@ import {applyProfile} from '../../../src/libts/semantic/resolve_profiles';
 import {fieldExpression as spFieldExpr, generateSpannerPropertyGraph} from '../../../src/libts/semantic/spanner';
 import {loadSqlEngine} from '../../../src/libts/semantic/sql_parser';
 import {validateDeployments, validatePushRequirements} from '../../../src/libts/semantic/validate';
-import {pinOssie03, withOssie03} from '../../libts/ossie03';
 
-pinOssie03('1');
 beforeAll(loadSqlEngine);
 
-const FIXTURES = path.join(__dirname, 'fixtures');
 const BQ_ORDERS = 'bigquery.googleapis.com/projects/p/datasets/d/tables/orders';
 const BQ_CUSTOMERS = 'bigquery.googleapis.com/projects/p/datasets/d/tables/customers';
 const BQ_GRAPH = 'bigquery.googleapis.com/projects/p/datasets/d/propertyGraphs/g';
@@ -567,7 +561,7 @@ describe('0.3.0 graph deployment key/join column validation', () => {
   });
 });
 
-describe('0.3.0 direct generator warnings, fixture DDL parity, and flag-off parity', () => {
+describe('0.3.0 direct generator warnings', () => {
   test('warns and falls back to raw entry for missing field, unbound, wrong dialect, and non-column', () => {
     const model: SemanticModel = {
       version: '0.3.0.dev0/google', name: 'warn_test', metrics: [],
@@ -596,91 +590,5 @@ describe('0.3.0 direct generator warnings, fixture DDL parity, and flag-off pari
         expect(res.warnings.some(w => w.includes(expected) && w.includes(`${engineName} will reject`))).toBe(true);
       }
     }
-  });
-
-  test('0.2.0dev golden fixtures converted to 0.3.0 field-named keys match BigQuery and Spanner goldens', () => {
-    const to03 = (model: SemanticModel): SemanticModel => {
-      const clone: SemanticModel = structuredClone(model);
-      clone.version = '0.3.0.dev0/google';
-      const colToField = new Map<string, Map<string, string>>();
-      for (const e of clone.entities) {
-        const m = new Map<string, string>();
-        for (const fld of e.fields) {
-          const expr = bqFieldExpr(fld) ?? spFieldExpr(fld);
-          const col = expr ? loneColumn(expr) : undefined;
-          if (col && !m.has(col.toLowerCase())) m.set(col.toLowerCase(), fld.name);
-        }
-        colToField.set(e.name, m);
-      }
-      const mapCol = (entity: string, c: string) =>
-          colToField.get(entity)?.get(c.replace(/^`|`$/g, '').toLowerCase()) ?? c;
-      for (const e of clone.entities) {
-        e.keys = e.keys.map(k => mapCol(e.name, k));
-        if (e.uniqueKeys) e.uniqueKeys = e.uniqueKeys.map(uk => uk.map(k => mapCol(e.name, k)));
-      }
-      for (const r of clone.relationships) {
-        r.source.columns = r.source.columns.map(c => mapCol(r.source.entity, c));
-        r.destination.columns = r.destination.columns.map(c => mapCol(r.destination.entity, c));
-      }
-      return clone;
-    };
-    const goldenDdl = (file: string) =>
-        fs.readFileSync(path.join(FIXTURES, file), 'utf8').split('\n\n-- warnings --\n')[0] + '\n';
-    const bqOpts = {project: 'sqlgen-testing', dataset: 'demo'};
-    for (const c of [
-      {yaml: 'star_orders_customer.yaml', bq: 'star_orders_customer.bigquery.golden.sql', sp: 'star_orders_customer.spanner.golden.sql'},
-      {yaml: 'sales_fanout.yaml', bq: 'sales_fanout.bigquery.golden.sql', sp: 'sales_fanout.spanner.golden.sql'},
-      {yaml: 'reserved_words.yaml', bq: 'reserved_words.bigquery.golden.sql', sp: 'reserved_words.spanner.golden.sql'},
-      {yaml: 'reserved_words_inherit.yaml', bq: 'reserved_words_inherit.bigquery.golden.sql', sp: 'reserved_words_inherit.spanner.golden.sql'},
-      {yaml: 'measure_lowering.yaml', bq: 'measure_lowering.bigquery.golden.sql'},
-    ]) {
-      const m03 = to03(withOssie03('0', () => loadModels(fs.readFileSync(path.join(FIXTURES, c.yaml), 'utf8')).models[0]));
-      if (c.bq) expect(generatePropertyGraph(m03, bqOpts).ddl).toBe(goldenDdl(c.bq));
-      if (c.sp) expect(generateSpannerPropertyGraph(m03).ddl).toBe(goldenDdl(c.sp));
-    }
-  });
-
-  test('flag-off (KCMD_OSSIE_0_3=0) keeps 0.2.0dev physical column behavior for DDL, COUNT(*), lowering, and validation', () => {
-    withOssie03('0', () => {
-      const model = loadModels(JSON.stringify({
-        version: '0.2.0.dev0/google',
-        semantic_model: [{
-          name: 'legacy', deployments: [{name: 'bq', target: BQ_GRAPH}],
-          entities: [
-            {name: 'orders', source: BQ_ORDERS, primary_key: ['o_id'],
-              fields: [f('o_id', 'CAST(raw_id AS STRING)'), f('cust', 'o_cid')]},
-            {name: 'customers', source: BQ_CUSTOMERS, primary_key: ['c_id'], fields: [f('cid', 'c_id')]},
-          ],
-          relationships: [{name: 'r', from: 'orders', to: 'customers', from_columns: ['o_cid'], to_columns: ['c_id']}],
-        }],
-      })).models[0];
-      model.metrics.push({name: 'n', entity: 'orders', expression: 'COUNT(*)'});
-      expect(validateDeployments(model, 'legacy.yaml', {})).toEqual([]);
-      const bq = generatePropertyGraph(model);
-      expect(keyClauses(bq.ddl)).toEqual([
-        'KEY(o_id)', 'KEY(c_id)', 'KEY(o_id)',
-        'SOURCE KEY(o_id) REFERENCES orders(o_id)', 'DESTINATION KEY(o_cid) REFERENCES customers(c_id)',
-      ]);
-      expect(bq.ddl).toContain('o_id AS n_input');
-      expect(bq.ddl).toContain('MEASURE(COUNT(n_input)) AS n');
-      expect(keyClauses(generateSpannerPropertyGraph(model).ddl)).toEqual(keyClauses(bq.ddl));
-
-      const lowerDdl = generatePropertyGraph(loadModels(JSON.stringify({
-        version: '0.2.0.dev0/google',
-        semantic_model: [{
-          name: 'legacy_lower',
-          entities: [{name: 'orders', source: BQ_ORDERS, primary_key: ['o_id'],
-            fields: [f('o_id', 'o_id'), f('amt', '+amt'), f('qualify', 'QUALIFY\n')]}],
-          metrics: [
-            {name: 'total', entity: 'orders', expression: 'SUM(orders.amt)'},
-            {name: 'q_sum', entity: 'orders', expression: 'SUM(orders.qualify)'},
-          ],
-        }],
-      })).models[0]).ddl;
-      expect(lowerDdl).toContain('+amt AS amt,\n');
-      expect(lowerDdl).toContain('MEASURE(SUM(amt)) AS total');
-      expect(lowerDdl).not.toContain('total_input');
-      expect(lowerDdl).toContain('QUALIFY\n AS q_sum_input');
-    });
   });
 });

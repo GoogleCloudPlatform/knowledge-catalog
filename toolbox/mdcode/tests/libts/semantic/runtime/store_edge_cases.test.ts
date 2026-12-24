@@ -11,9 +11,6 @@ import {SemanticModel} from '../../../../src/libts/semantic/ir';
 import {loadModels} from '../../../../src/libts/semantic/loader';
 import {undeclaredProfileError} from '../../../../src/libts/semantic/resolve_profiles';
 import {AlloyDbDatabase, resolveStore, withPrimaryInstance} from '../../../../src/libts/semantic/runtime/store';
-import {pinOssie03} from '../../ossie03';
-
-pinOssie03('1');
 
 // The store `model` runs against under `profile`, read with no declared
 // profile.
@@ -43,7 +40,6 @@ function deployed(entries: string, source = `${DB}/tables/Customer`):
       `    fields:\n` +
       `      - {name: id, datatype: Integer, expression: {nonportable_dialects: [{dialect: ANSI_SQL, expression: id}]}}\n`);
 }
-
 
 describe('deployments and the profiles they name', () => {
   // `profile: default` names the model file's own bindings, so resolveStore
@@ -76,7 +72,6 @@ describe('deployments and the profiles they name', () => {
         .toContain("in 'deployments' for profile 'default' (a, b)");
   });
 });
-
 
 describe('targets', () => {
   // Push checks the target of every deployment a model declares, so a target
@@ -118,7 +113,6 @@ describe('targets', () => {
         .toContain('declares no deployment target');
   });
 });
-
 
 describe('the AlloyDB instance listing', () => {
   const CTX = new ApiContext('test-project', 'us', 'test-token');

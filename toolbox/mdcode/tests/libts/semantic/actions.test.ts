@@ -16,9 +16,6 @@ import {generateCatalogResources} from '../../../src/libts/semantic/knowledge_ca
 import {fromDocument, LoadedModel, loadModels} from '../../../src/libts/semantic/loader';
 import {applyProfileFile, loadProfileFile} from '../../../src/libts/semantic/resolve_profiles';
 import {validatePushRequirements} from '../../../src/libts/semantic/validate';
-import {pinOssie03, withOssie03} from '../ossie03';
-
-pinOssie03('1');
 
 const FIXTURES = path.join(__dirname, 'fixtures');
 const OPTS = {
@@ -98,7 +95,6 @@ const MCP = {
     tool: 'place_order'
   },
 };
-
 
 describe('loader parses actions', () => {
   test('reads name, description, executor, and typed parameters', () => {
@@ -513,7 +509,6 @@ describe('loader parses actions', () => {
   });
 });
 
-
 describe('validatePushRequirements gates actions', () => {
   const target =
       'bigquery.googleapis.com/projects/p/datasets/d/propertyGraphs/g';
@@ -895,7 +890,6 @@ describe('validatePushRequirements gates actions', () => {
   });
 });
 
-
 describe('Knowledge Catalog publish/pull round trip', () => {
   const model = loadFixtureModel('ossie03/actions_place_order.yaml');
   const ACTION_ENTRY_TYPE = '/entryTypes/semantic-action';
@@ -1052,7 +1046,6 @@ describe('Knowledge Catalog publish/pull round trip', () => {
   });
 });
 
-
 // The round trip above covers one MCP action in detail. These cover the shapes
 // that differ: the other two executor kinds, an action with no parameters, and
 // an action with neither a description nor instructions -- the cases where the
@@ -1182,7 +1175,6 @@ describe('Knowledge Catalog round trip across executor kinds', () => {
   });
 });
 
-
 describe('an action parameter projected from an abstract entity', () => {
   test(
       'publishes with no warning, since the entity has an entry',
@@ -1222,7 +1214,6 @@ describe('an action parameter projected from an abstract entity', () => {
             .toEqual([]);
       });
 });
-
 
 describe('parameter description, required, and default', () => {
   test(
@@ -1449,7 +1440,6 @@ describe('parameter description, required, and default', () => {
   });
 });
 
-
 describe('a published statement and a run read the verb the same way', () => {
   // Valid DML statements can begin with leading whitespace, comments, or CTEs,
   // or use dialect-specific upsert forms (`INSERT OR UPDATE`). `kcmd push`
@@ -1539,7 +1529,6 @@ describe('a published statement and a run read the verb the same way', () => {
   });
 });
 
-
 describe('a lone projection is not blamed for a duplication', () => {
   const target =
       'bigquery.googleapis.com/projects/p/datasets/d/propertyGraphs/g';
@@ -1626,81 +1615,78 @@ describe('a lone projection is not blamed for a duplication', () => {
   });
 });
 
-
-// docs/semantic-model/actions.md still authors 0.2.0.dev0/google examples until
-// the documentation migration runs, so these two checks pin KCMD_OSSIE_0_3=0.
 describe('docs/semantic-model/actions.md', () => {
   test('Section 1 of docs/semantic-model/actions.md loads, validates, and publishes', () => {
-    withOssie03('0', () => {
-      // Read straight out of the guide rather than copied in here: a duplicate
-      // would keep passing while the doc drifted, which is the one failure this
-      // test exists to catch.
-      const docYaml = yamlFenceFromActionsDoc('## 1. Declare the action');
-      const loaded = loadModels(docYaml);
-      expect(loaded.warnings).toEqual([]);
-      const model = loaded.models[0];
-      // The doc writes `source` in the one-key form and `target` in the two-key
-      // form, and both have to land as the same projected parameter.
-      expect(model.actions![0].parameters).toEqual([
-        {
-          name: 'source',
-          type: 'Integer',
-          concept: 'Account',
-          field: 'accountId',
-          description: 'The account the money leaves.',
-        },
-        {
-          name: 'target',
-          type: 'Integer',
-          concept: 'Account',
-          field: 'accountId',
-          description: 'The account the money goes to.',
-        },
-        {
-          name: 'amount',
-          type: 'Float',
-          description: 'How much money to move.',
-        },
-      ]);
-      expect(validatePushRequirements(
-                 [{document: 'payments.yaml', model}]))
-          .toEqual([]);
-      const {warnings: kcWarnings} = generateCatalogResources(model, OPTS);
-      expect(kcWarnings.some(w => w.includes('parameter'))).toBe(false);
+    // Read straight out of the guide rather than copied in here: a duplicate
+    // would keep passing while the doc drifted, which is the one failure this
+    // test exists to catch.
+    const docYaml = yamlFenceFromActionsDoc('## 1. Declare the action');
+    const loaded = loadModels(docYaml);
+    expect(loaded.warnings).toEqual([]);
+    const model = loaded.models[0];
+    // The doc writes `source` in the one-key form and `target` in the two-key
+    // form, and both have to land as the same projected parameter.
+    expect(model.actions![0].parameters).toEqual([
+      {
+        name: 'source',
+        type: 'Integer',
+        concept: 'Account',
+        field: 'accountId',
+        description: 'The account the money leaves.',
+      },
+      {
+        name: 'target',
+        type: 'Integer',
+        concept: 'Account',
+        field: 'accountId',
+        description: 'The account the money goes to.',
+      },
+      {
+        name: 'amount',
+        type: 'Float',
+        description: 'How much money to move.',
+      },
+    ]);
+    expect(validatePushRequirements(
+               [{document: 'payments.yaml', model}]))
+        .toEqual([]);
+    const {warnings: kcWarnings} = generateCatalogResources(model, OPTS);
+    expect(kcWarnings.some(w => w.includes('parameter'))).toBe(false);
 
-      // The `sql` profile the guide shows next, applied onto that same model.
-      const operationalYaml =
-          yamlFenceFromActionsDoc('## Carrying the write as DML');
-      const applied = applyProfileFile(model, operationalYaml, 'operational');
-      expect('error' in applied).toBe(false);
-      if ('error' in applied) return;
-      expect(applied.model.actions![0].executor).toEqual({
-        kind: 'sql',
-        sql: {
-          statements: [
-            'UPDATE account SET balance = balance - @amount WHERE account_id = @source',
-            'UPDATE account SET balance = balance + @amount WHERE account_id = @target',
-            'INSERT INTO transfer (transfer_id, amount, debited_account_id) VALUES (GENERATE_UUID(), @amount, @source)',
-          ],
-        },
-      });
-      expect(validatePushRequirements([
-        {document: 'payments.yaml', model: applied.model},
-      ])).toEqual([]);
+    // The `sql` profile the guide shows next, applied onto that same model.
+    const operationalYaml =
+        yamlFenceFromActionsDoc('## Carrying the write as DML');
+    const applied = applyProfileFile(model, operationalYaml, 'operational');
+    expect('error' in applied).toBe(false);
+    if ('error' in applied) return;
+    expect(applied.warnings).toEqual([]);
+    expect(applied.model.actions![0].executor).toEqual({
+      kind: 'sql',
+      sql: {
+        statements: [
+          'UPDATE account SET balance = balance - @amount WHERE account_id = @source',
+          'UPDATE account SET balance = balance + @amount WHERE account_id = @target',
+          'INSERT INTO transfer (transfer_id, amount, debited_account_id) VALUES (GENERATE_UUID(), @amount, @source)',
+        ],
+      },
     });
+    // `validateProfileCompleteness` is intentionally omitted because the
+    // `## Carrying the write as DML` excerpt elides remaining entities and
+    // fields (`# ...`).
+    expect(validatePushRequirements([
+      {document: 'payments.yaml', model: applied.model},
+    ])).toEqual([]);
   });
 
   test('the guide teaches both spellings of a projection, and they agree', () => {
-    withOssie03('0', () => {
-      // Pins the claim under `A projected parameter takes its definition from a
-      // field`: the one-key and two-key forms load to the same parameter.
-      const docYaml = yamlFenceFromActionsDoc('## 1. Declare the action');
-      expect(docYaml).toContain('field: Account.accountId');
-      expect(docYaml).toContain('concept: Account');
-      const [source, target] =
-          loadModels(docYaml).models[0].actions![0].parameters;
-      expect([source.concept, source.field, source.type])
-          .toEqual([target.concept, target.field, target.type]);
-    });
+    // Pins the claim under `A projected parameter takes its definition from a
+    // field`: the one-key and two-key forms load to the same parameter.
+    const docYaml = yamlFenceFromActionsDoc('## 1. Declare the action');
+    expect(docYaml).toContain('field: Account.accountId');
+    expect(docYaml).toContain('concept: Account');
+    const [source, target] =
+        loadModels(docYaml).models[0].actions![0].parameters;
+    expect([source.concept, source.field, source.type])
+        .toEqual([target.concept, target.field, target.type]);
   });
 });

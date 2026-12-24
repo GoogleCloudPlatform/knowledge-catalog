@@ -30,8 +30,8 @@ Each recipe extracts one Vertica database. Every table and view sits under its
 schema, carries a `schema` aspect from SQLAlchemy and
 `sqlalchemy-vertica-python`, and carries a `sql-access` aspect with `dialect`
 set to `Vertica`. Built-in Vertica system schemas (`v_catalog`, `v_func`,
-`v_internal`, `v_monitor`, `v_txtindex`) are skipped defensively even if the
-recipe omits `schema_pattern.deny`.
+`v_internal`, `v_monitor`, `v_temp_schema`, `v_txtindex`) are skipped
+defensively even if the recipe omits `schema_pattern.deny`.
 
 Types follow Knowledge Catalog's managed Cloud SQL and AlloyDB connectors:
 every date, time, timestamp, and interval type maps to `DATETIME`, and binary
@@ -73,7 +73,7 @@ _RULES = sql_common.Rules(
     # map to STRING, matching Knowledge Catalog's managed Cloud SQL and AlloyDB
     # connectors and sibling database profiles. Date and time types map to
     # DATETIME through `DEFAULT_METADATA_TYPES`, and `INTERVAL` (which
-    # DataHub's SQLAlchemy base reports as NullTypeClass) maps via
+    # DataHub's SQLAlchemy base reports as `NullType`) maps via
     # `native_metadata_types`.
     metadata_types=types.MappingProxyType({"BytesType": "STRING"}),
     native_metadata_types=types.MappingProxyType({"INTERVAL": "DATETIME"}),

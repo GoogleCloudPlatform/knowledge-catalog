@@ -9,9 +9,6 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 
 import {filesAfter, formatOverviewSidecar, LayoutFiles, legacyProfileDirsIn, orphanProfilePathsIn, parseOverviewSidecar, SemanticModelLayout} from '../../../src/libts/layouts/semantic-model';
-import {pinOssie03, withOssie03} from '../ossie03';
-
-pinOssie03('1');
 
 let root: string;
 let catalogPath: string;
@@ -30,7 +27,6 @@ async function layout(entryGroup?: string): Promise<SemanticModelLayout> {
   await l.init();
   return l;
 }
-
 
 // Writes `file` into entry group `eg` under the test catalog.
 function writeToGroup(file: string, text: string): void {
@@ -103,7 +99,6 @@ describe('SemanticModelLayout write path', () => {
   });
 });
 
-
 describe('SemanticModelLayout profile discovery', () => {
   function writeModel(eg: string, name: string, text: string): void {
     const dir = path.join(catalogPath, 'EntryGroups', eg);
@@ -130,7 +125,6 @@ describe('SemanticModelLayout profile discovery', () => {
     expect(l.modelDocuments().map(d => d.name)).toEqual(['commerce']);
   });
 });
-
 
 describe('SemanticModelLayout sibling profile files', () => {
   const GOOGLE = 'version: 0.3.0.dev0/google\n';
@@ -239,18 +233,13 @@ describe('SemanticModelLayout sibling profile files', () => {
     expect(() => l.profileDocuments('retail')).toThrow(/reserved/);
   });
 
-  // A vanilla model keeps its profiles in its GOOGLE blocks under both flag
-  // states.
+  // A vanilla model keeps its profiles in its GOOGLE blocks.
   test('a sibling profile beside a vanilla model is an error', async () => {
     write('retail.yaml', 'version: 0.3.0.dev0\n');
     write('retail.profile.prod.yaml', 'name: prod\n');
     const l = await layout('eg');
     expect(() => l.profileDocuments('retail'))
         .toThrow(/which is a 0.3.0.dev0 document; sibling profile files are Google-flavor only/);
-    write('retail.yaml', 'version: 0.2.0.dev0\n');
-    const legacy = await layout('eg');
-    expect(() => withOssie03('0', () => legacy.profileDocuments('retail')))
-        .toThrow(/which is a 0.2.0.dev0 document; sibling profile files are Google-flavor only/);
   });
 
   // The load reports a version it refuses, so the layout reads the file.
@@ -345,7 +334,6 @@ describe('SemanticModelLayout sibling profile files', () => {
   });
 });
 
-
 describe('SemanticModelLayout profile file rules', () => {
   const MODEL = (name: string) =>
       `version: 0.3.0.dev0/google\nname: ${name}\n`;
@@ -367,13 +355,6 @@ describe('SemanticModelLayout profile file rules', () => {
     // A model with no sibling profile files is not checked.
     writeToGroup('other.yaml', MODEL('different'));
     expect(l.profileDocuments('other')).toEqual([]);
-    // 0.2.0.dev0/google documents declare the model name under semantic_model.
-    writeToGroup(
-        'retail.yaml',
-        'version: 0.2.0.dev0/google\nsemantic_model:\n  - name: sales\n');
-    const legacy = await layout('eg');
-    expect(() => withOssie03('0', () => legacy.profileDocuments('retail')))
-        .toThrow("'retail.yaml', which declares model 'sales'");
   });
 
   test('a model name the loader rejects is reported before the file names', async () => {
@@ -450,7 +431,6 @@ describe('SemanticModelLayout profile file rules', () => {
   });
 });
 
-
 describe('SemanticModelLayout profile names and orphans', () => {
 
   test('a profile file whose name has a dot is not a model and is an error', async () => {
@@ -508,7 +488,6 @@ describe('SemanticModelLayout profile names and orphans', () => {
   });
 });
 
-
 describe('SemanticModelLayout profile name rules', () => {
   const MODEL = 'version: 0.3.0.dev0/google\n';
 
@@ -558,7 +537,6 @@ describe('SemanticModelLayout profile name rules', () => {
             "'retail.yaml'; change it to 'prod'.");
   });
 });
-
 
 describe('SemanticModelLayout overview sidecars', () => {
   test('parseOverviewSidecar reads the frontmatter and trimmed body, and ' +
@@ -640,9 +618,5 @@ describe('SemanticModelLayout overview sidecars', () => {
            'retail/entities/x/metrics/rev', 'retail/metrics/m',
            'retail/relationships/r',
          ]));
-         withOssie03('0', () => expect(l.overviewSidecarPaths()).toEqual(expected([
-           'other', 'retail', 'retail/entities/x', 'retail/metrics/m',
-           'retail/relationships/r',
-         ])));
        });
 });

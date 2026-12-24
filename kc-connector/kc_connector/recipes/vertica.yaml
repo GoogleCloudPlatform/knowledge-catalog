@@ -33,7 +33,9 @@ source:
     host_port: "${VERTICA_HOST}"
     # SQLAlchemy dialect scheme for vertica-python.
     scheme: vertica+vertica_python
-    # CHANGE. Required. Single database to extract.
+    # CHANGE. Single database to extract (optional in the extractor; if
+    # omitted, it connects to the user's default Vertica database). Setting it
+    # explicitly is recommended so each recipe targets one named database.
     database: analytics
     # Read-only user with USAGE on schemas and SELECT on tables/views.
     username: "${VERTICA_USER}"

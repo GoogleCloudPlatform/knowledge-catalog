@@ -266,7 +266,7 @@ function systemTypeProjectAndLocation(
  *     model, entity, metric and relationship entries, so Dataplex removes the
  *     aspect when the object no longer has content for it.
  *   * Adds `<proj>.<loc>.sql-expressions` on entity and metric entries.
- *   * With both the 0.3 flag and KCMD_OSSIE_0_3_KC_METADATA on, adds
+ *   * With KCMD_OSSIE_0_3_KC_METADATA on, adds
  *     `<proj>.<loc>.semantic-extended-metadata` on metric entries and
  *     `<proj>.<loc>.semantic-extended-metadata@*` on entity entries.
  *   * Adds `<proj>.<loc>.<type>@*` for guidelines, semantic-extensions and

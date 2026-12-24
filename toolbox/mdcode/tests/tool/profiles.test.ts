@@ -18,9 +18,6 @@ import * as sqlParser from '../../src/libts/semantic/sql_parser';
 import {profiles, push} from '../../src/tool/commands';
 import {entryDenied} from '../libts/gcp/location_responses';
 import {passCatalogPreflight, passGraphChecks, passSourceCheck, stubCloudSqlEntry} from '../libts/mocks';
-import {pinOssie03, withOssie03} from '../libts/ossie03';
-
-pinOssie03('1');
 
 const ansi = (expression: string) =>
     `{ nonportable_dialects: [{ dialect: ANSI_SQL, expression: ${expression} }] }`;
@@ -152,7 +149,6 @@ afterEach(() => {
   dir = '';
   mock.restore();
 });
-
 
 // A profile file is applied to the model file loaded on its own, so the model
 // file must load by itself. The YAML merge loaded the merged text instead.
@@ -409,7 +405,6 @@ ${source}    primary_key: [key]
   }
 });
 
-
 describe('a runtime over a sibling profile file', () => {
   test('applies the profile to the model file', async () => {
     fs.writeFileSync(path.join(dir, 'catalog.yaml'), catalogYaml());
@@ -472,7 +467,6 @@ metrics_exclude: [order_count]
         .toEqual(['avg_lifetime_value']);
   });
 });
-
 
 describe('kcmd profiles', () => {
   test('reads a sibling profile file', async () => {
@@ -604,7 +598,6 @@ entities:
   }
 });
 
-
 // `kcmd profiles` runs the local checks a plain `kcmd push` runs, so an author
 // can tell from its report alone whether push accepts a profile.
 describe('kcmd profiles reports what push rejects', () => {
@@ -714,8 +707,6 @@ relationships:
   // A field that reads `expression`, by default the column `name`.
   const col = (name: string, expression = name) =>
       `{ name: ${name}, expression: ${ansi(expression)} }`;
-  const col02 = (name: string, expression = name) =>
-      `{ name: ${name}, expression: ${expression} }`;
   // A profile entity bound to its prod table, with key `key` and `fields`.
   const prodEntity = (name: string, key: string, ...fields: string[]) =>
       `  - name: ${name}\n    source: ${BQ('prod', name)}\n    primary_key: [${key}]\n` +
@@ -918,56 +909,6 @@ entities:
   const partiesProfile = () => `name: prod\nentities:\n` +
       prodEntity('party', 'id', col('id'), col('notes', 'p_notes')) +
       prodEntity('customer', 'id', col('id')) + '    fields_exclude: [notes]\n';
-
-  // 0.2.0-only inherited qualifier-stripping fixture: on `customer`,
-  // inheritance strips `party.` from `party.customer.` and leaves only
-  // `customer.` (resolve_profiles.ts:923-936, 3031-3039;
-  // expression_checks.ts:862-876; loader.ts:500-506).
-  const PARTIES_02 = `version: "0.2.0.dev0/google"
-semantic_model:
-  - name: commerce
-    entities:
-      - name: party
-        source: ${BQ('dev', 'party')}
-        primary_key: [id]
-        fields:
-          - { name: id, expression: id }
-          - { name: notes }
-      - name: customer
-        extends: [party]
-        source: ${BQ('dev', 'customer')}
-        primary_key: [id]
-        fields: [{ name: id, expression: id }]
-`;
-  const deploying02 = (model: string, ...profiles: string[]) => model.replace(
-      '  - name: commerce\n', p => `${p}    deployments:\n` + profiles.map(
-          d => `      - name: ${d}\n        target: ${GRAPH}_${d}\n` +
-              `        profile: ${d}\n`).join(''));
-  const partiesProfile02 = (exclude: boolean) => `name: prod\nentities:\n` +
-      prodEntity('party', 'id', col02('id'), col02('notes', '"party.customer."')) +
-      prodEntity('customer', 'id', col02('id')) + (exclude ? '    fields_exclude: [notes]\n' : '');
-  const NOTES_INHERITED = "entity 'customer' inherits field 'notes': read " +
-      "on 'customer', 'expression' is only the qualifier 'customer.'; write " +
-      "the field's SQL";
-
-  // A catalog-only push publishes every field, exclusions lifted. The check
-  // that an inherited field holds SQL still leaves out a field the profile
-  // excludes on the entity, as applying the profile does.
-  test('exits 0 when a profile file excludes an inherited field that holds no SQL on the entity', () =>
-    withOssie03('0', async () => {
-      writeScope({
-        'commerce.yaml': PARTIES_02,
-        'commerce.profile.prod.yaml': partiesProfile02(true),
-      });
-      expect(await pushResult()).toEqual({code: 0, errors: []});
-      expect(await profiles()).toBe(0);
-      expect(profileSection('prod')).toContain('      customer -> bigquery.googleapis.com/projects/acme/datasets/prod/tables/customer');
-      expect(errs).toEqual([]);
-      writeScope({'commerce.profile.prod.yaml': partiesProfile02(false)});
-      const {code, errors} = await pushResult();
-      expect(code).toBe(1);
-      expect(errors.join('\n')).toContain(NOTES_INHERITED);
-    }));
 
   // Each scope makes a plain push fail. A new check push gains needs only a
   // new row here.
@@ -1358,26 +1299,6 @@ semantic_model:
       expect(logs).toEqual(errors.map(e => `Error: ${e}`));
     });
 
-    // 0.2.0-only: inherited qualifier-stripping check in completeness and
-    // applyProfileSpec (resolve_profiles.ts:923-936, 3031-3039;
-    // expression_checks.ts:862-876; loader.ts:500-506).
-    test('when a profile file leaves an inherited field with no SQL', () =>
-      withOssie03('0', async () => {
-        writeScope({
-          'commerce.yaml': PARTIES_02,
-          'commerce.profile.prod.yaml': partiesProfile02(false),
-        });
-        const errors =
-            [`[commerce.profile.prod.yaml] profile 'prod': ${NOTES_INHERITED}`];
-        writeScope({'commerce.yaml': deploying02(PARTIES_02, 'prod')});
-        expect(await pushResult()).toEqual({code: 1, errors});
-        writeScope({'commerce.yaml': PARTIES_02});
-        expect(await pushResult()).toEqual({code: 1, errors});
-        expect(await profiles()).toBe(1);
-        expect(rejects(profileSection('prod'))).toEqual(errors);
-        expect(section(INLINE)).toEqual([]);
-      }));
-
     // The model file's customer restates each field it inherits whose
     // expression reads a column. Push reports a broken hierarchy alone.
     test('when the model file leaves a subtype reading its parent\'s column', async () => {
@@ -1466,67 +1387,6 @@ semantic_model:
       });
     });
 
-    // 0.2.0-only: sibling-field dependency check on inherited fields
-    // (resolve_profiles.ts:3676-3713, 4319-4321). In 0.3.0 field expressions
-    // read backing-table columns and fieldDependencies returns [].
-    describe('and reads the binding of an inherited field that inheritance keeps', () => {
-      const model = (rootB: string, midB: string) => `version: "0.2.0.dev0/google"
-semantic_model:
-  - name: commerce
-    entities:
-      - name: root
-        source: ${BQ('dev', 'root')}
-        primary_key: [r_id]
-        fields:
-          - { name: a, expression: col_a }
-          - { name: b, expression: "${rootB}" }
-      - name: mid
-        extends: [root]
-        source: ${BQ('dev', 'mid')}
-        primary_key: [m_id]
-        fields:
-          - { name: a, expression: mid_a }
-          - { name: b, expression: "${midB}" }
-      - name: leaf
-        extends: [root, mid]
-        source: ${BQ('dev', 'leaf')}
-        primary_key: [l_id]
-        fields:
-          - { name: a, expression: leaf_a }
-`;
-      const scope = (rootB: string, midB: string, deploy?: string) => ({
-        'commerce.yaml': deploy ? deploying02(model(rootB, midB), deploy) :
-                                  model(rootB, midB),
-        'commerce.profile.prod.yaml': `name: prod\nentities:\n` +
-            prodEntity('root', 'r_id', col02('a', 'col_a')) +
-            prodEntity('mid', 'm_id', col02('a', 'mid_a')) +
-            `${prodEntity('leaf', 'l_id')}    fields_exclude: [a]\n`,
-      });
-
-      test('when the kept binding reads the excluded field', () =>
-        withOssie03('0', async () => {
-          const errors = [
-            "[commerce.profile.prod.yaml] profile 'prod': field 'leaf.b' " +
-                "depends on 'leaf.a', which this profile excludes; add 'b' " +
-                "to the 'fields_exclude' of entity 'leaf', or rebind it",
-          ];
-          for (const deploy of [undefined, 'prod']) {
-            writeScope(scope('1', 'mid.a + 1', deploy));
-            expect({deploy, ...await pushResult()})
-                .toEqual({deploy, code: 1, errors});
-          }
-        }));
-
-      test('when only a nearer ancestor\'s binding reads it', () =>
-        withOssie03('0', async () => {
-          for (const deploy of [undefined, 'prod']) {
-            writeScope(scope('root.a + 1', '1', deploy));
-            expect({deploy, ...await pushResult()})
-                .toEqual({deploy, code: 0, errors: []});
-          }
-        }));
-    });
-
     // Profile b overrides purchase's key field while keeping the same key shape.
     test('and still pushes when they are complete', async () => {
       writeScope({
@@ -1556,57 +1416,6 @@ semantic_model:
         ],
       });
     });
-
-    // 0.2.0-only: empty unique_keys entry counts as none and a keyless model
-    // entity allows a profile key (loader.ts:1224-1226;
-    // resolve_profiles.ts:3250-3269). In 0.3.0 unique_keys: [[]] is rejected
-    // at load time.
-    test('and counts an empty unique key as none', () =>
-      withOssie03('0', async () => {
-        const model = `version: "0.2.0.dev0/google"
-semantic_model:
-  - name: commerce
-    entities:
-      - name: customer
-        source: ${BQ('dev', 'customer')}
-        primary_key: [c_id]
-        fields:
-          - { name: c_id, expression: c_id }
-      - name: purchase
-        source: ${BQ('dev', 'purchase')}
-        unique_keys: [[]]
-        fields:
-          - { name: p_id, expression: p_id }
-    relationships:
-      - name: placed_by
-        from: purchase
-        to: customer
-        from_columns: [p_customer]
-        to_columns: [c_id]
-`;
-        const profile = `name: a
-entities:
-  - name: customer
-    source: ${BQ('prod', 'customer')}
-    primary_key: [c_id]
-    fields: [{ name: c_id, expression: c_id }]
-  - name: purchase
-    source: ${BQ('prod', 'purchase')}
-    primary_key: [p_id]
-    fields: [{ name: p_id, expression: p_id }]
-relationships:
-  - name: placed_by
-    from_columns: [p_customer]
-    to_columns: [c_id]
-`;
-        for (const text of [model, deploying02(model, 'a')]) {
-          writeScope({
-            'commerce.yaml': text,
-            'commerce.profile.a.yaml': profile,
-          });
-          expect(await pushResult()).toEqual({code: 0, errors: []});
-        }
-      }));
 
     // Push warns about the SQL it cannot read in the model it deploys, so a
     // profile's check warns only about the SQL the profile writes.
@@ -1948,81 +1757,6 @@ ${shopExtends}    source: ${BQ('dev', 'shop')}
       expect(rejects(profileSection('prod'))).toEqual(bare.errors);
       expect(section(INLINE)).toEqual([]);
     });
-
-    // 0.2.0-only: inherited qualifier-stripping check (#516) runs after the
-    // hierarchy resolves (resolve_profiles.ts:923-936, 3031-3039;
-    // expression_checks.ts:862-876; loader.ts:500-506).
-    test('and reports an inherited field with no SQL once, after the hierarchy resolves', () =>
-      withOssie03('0', async () => {
-        const parties02 = (partner: boolean) => `version: "0.2.0.dev0/google"
-semantic_model:
-  - name: commerce
-    entities:
-      - name: party
-        abstract: true
-        fields:
-          - { name: code, datatype: String }
-      - name: customer
-        extends: [party]
-        source: ${BQ('dev', 'customer')}
-        primary_key: [c_id]
-        fields:
-          - { name: c_id, expression: c_id }
-          - { name: memo }
-      - name: vip
-        extends: [customer]
-        source: ${BQ('dev', 'vip')}
-        primary_key: [c_id]
-        fields:
-          - { name: c_id, expression: c_id }
-      - name: supplier
-        extends: [party]
-        source: ${BQ('dev', 'supplier')}
-        primary_key: [s_id]
-        fields:
-          - { name: s_id, expression: s_id }
-          - { name: code, expression: supplier.s_id }
-${partner ? `      - name: partner
-        extends: [customer, supplier]
-        source: ${BQ('dev', 'partner')}
-        primary_key: [p_id]
-        fields:
-          - { name: p_id, expression: p_id }
-          - { name: c_id, expression: c_id }
-          - { name: s_id, expression: s_id }
-` : ''}`;
-        const partnerProd02 = prodEntity('partner', 'p_id', col02('p_id'), col02('c_id'), col02('s_id'));
-        const prod = (partner: boolean) => `name: prod\nentities:\n` +
-            prodEntity('customer', 'c_id', col02('c_id'), col02('code', 'c_code'),
-                       col02('memo', '"customer.vip."')) +
-            prodEntity('vip', 'c_id', col02('c_id'), col02('code', 'c_code')) +
-            prodEntity('supplier', 's_id', col02('s_id')) + (partner ? partnerProd02 : '');
-        const inherited = "entity 'vip' inherits field 'memo': read on 'vip', " +
-            "'expression' is only the qualifier 'vip.'; write the field's SQL";
-        for (const deployed of [false, true]) {
-          writeScope({
-            'commerce.yaml': deployed ? deploying02(parties02(true), 'prod') : parties02(true),
-            'commerce.profile.prod.yaml': prod(true),
-          });
-          const {code, errors} = await pushResult();
-          expect({deployed, code, errors: errors.filter(e => e.includes("'memo'"))})
-              .toEqual({deployed, code: 1, errors: []});
-          expect({deployed, conflict: errors.filter(e => e.includes(
-                      "inherits field 'code' from 'customer' and from 'supplier'")).length})
-              .toEqual({deployed, conflict: 1});
-        }
-        const errors = [`[commerce.profile.prod.yaml] profile 'prod': ${inherited}`];
-        writeScope({
-          'commerce.yaml': deploying02(parties02(false), 'prod'),
-          'commerce.profile.prod.yaml': prod(false),
-        });
-        expect(await pushResult()).toEqual({code: 1, errors});
-        writeScope({'commerce.yaml': parties02(false)});
-        expect(await pushResult()).toEqual({code: 1, errors});
-        expect(await profiles()).toBe(1);
-        expect(rejects(profileSection('prod'))).toEqual(errors);
-        expect(section(INLINE)).toEqual([]);
-      }));
 
     // Push's own check of the SQL it reads stands down when the model file's
     // hierarchy does not resolve. The profile check then reads what the
@@ -2547,56 +2281,6 @@ relationships:
           .toEqual({code: 1, errors: [reads('m', 'purchase.note')]});
     });
 
-    // 0.2.0-only: transitive sibling-field dependency pruning cascades an
-    // unbound field through sibling fields to a metric
-    // (resolve_profiles.ts:213-241, 4319-4321; validate.ts:298-310).
-    test('rejects a 0.2.0 deployment whose metric reads a field depending on an unbound sibling', () =>
-      withOssie03('0', async () => {
-        writeScope({
-          'commerce.yaml': `version: "0.2.0.dev0/google"
-semantic_model:
-  - name: commerce
-    deployments:
-      - name: prod
-        target: ${GRAPH}_prod
-    entities:
-      - name: customer
-        source: ${BQ('dev', 'customer')}
-        primary_key: [c_id]
-        fields:
-          - { name: c_id, expression: c_id }
-      - name: purchase
-        source: ${BQ('dev', 'purchase')}
-        primary_key: [p_id]
-        fields:
-          - { name: p_id, expression: p_id }
-          - { name: tax }
-          - { name: net, expression: "purchase.tax + 1" }
-          - { name: total, expression: "purchase.net * 2" }
-    relationships:
-      - name: placed_by
-        from: purchase
-        to: customer
-        from_columns: [p_customer]
-        to_columns: [c_id]
-    metrics:
-      - { name: m, expression: "SUM(purchase.total)" }
-`,
-        });
-        expect(await pushResult()).toEqual({
-          code: 1,
-          errors: [
-            `${OWN}which leave field 'purchase.tax' without an expression; a ` +
-                'graph deployment needs every field of a concrete leaf entity ' +
-                'bound. Give the field an expression, or use a named profile ' +
-                "that lists it in 'fields_exclude'.",
-            `${OWN}under which metric 'm' reads field 'purchase.total', which ` +
-                'reads a field with no expression, directly or through other ' +
-                'fields; a deployment needs every field its metrics read bound.',
-          ],
-        });
-      }));
-
     // Deployed inline bindings refuse a field with no text for its entity's
     // source dialect; undeployed 0.3.0 inline bindings warn instead. A text
     // gets the transpile hint only when kcmd import --transpile can translate
@@ -3020,90 +2704,6 @@ metrics:
            expect(await pushResult()).toEqual({code: 0, errors: []});
            expect(await profiles()).toBe(0);
          });
-
-    // 0.2.0-only: a named profile may supply primary_key for a keyless model
-    // entity, and validateDeployments advises setting primary_key in the
-    // profile when it is absent (validate.ts:233-258;
-    // resolve_profiles.ts:3247-3269).
-    test('0.2.0 named profile may supply primary_key on a keyless model entity', () =>
-      withOssie03('0', async () => {
-        const keylessBase = `version: "0.2.0.dev0/google"
-semantic_model:
-  - name: commerce
-    entities:
-      - name: customer
-        source: ${BQ('dev', 'customer')}
-        primary_key: [c_id]
-        fields:
-          - { name: c_id, expression: c_id }
-      - name: purchase
-        source: ${BQ('dev', 'purchase')}
-        fields:
-          - { name: p_id, expression: p_id }
-    relationships:
-      - name: placed_by
-        from: purchase
-        to: customer
-        from_columns: [p_customer]
-        to_columns: [c_id]
-`;
-        const prof = `name: prod
-entities:
-  - name: customer
-    source: ${BQ('prod', 'customer')}
-    primary_key: [c_id]
-    fields: [{ name: c_id, expression: c_id }]
-  - name: purchase
-    source: ${BQ('prod', 'purchase')}
-    primary_key: [p_id]
-    fields: [{ name: p_id, expression: p_id }]
-relationships:
-  - name: placed_by
-    from_columns: [p_customer]
-    to_columns: [c_id]
-`;
-        const spannerModel = (text: string) => text
-            .replace(`${GRAPH}_prod`, `${SPANNER_DB}/graphs/commerce`)
-            .replaceAll(BQ('dev', ''), `${SPANNER_DB}/tables/`);
-        const spannerProf = (text: string) => text.replaceAll(
-            BQ('prod', ''), `${SPANNER_DB}/tables/`);
-        const namedKeyless = (engine: 'BigQuery'|'Spanner') =>
-            "model 'commerce' (commerce) deployment 'prod' targets " +
-            `${engine}, and profile 'prod' leaves entity 'purchase' ` +
-            `without a primary_key; a ${engine} graph deployment needs a ` +
-            'primary_key on every concrete leaf entity, so state ' +
-            "primary_key for the entity in profile 'prod'.";
-        for (const [model, profile] of [
-                 [deploying02(keylessBase, 'prod'), prof],
-                 [
-                   spannerModel(deploying02(keylessBase, 'prod')),
-                   spannerProf(prof),
-                 ],
-               ] as const) {
-          writeScope({
-            'commerce.yaml': model,
-            'commerce.profile.prod.yaml': profile,
-          });
-          expect(await pushResult()).toEqual({code: 0, errors: []});
-          expect(await profiles()).toBe(0);
-        }
-        const ukProfile = prof.replace(
-            '    primary_key: [p_id]\n', '    unique_keys: [[p_id]]\n');
-        for (const [engine, model, profile] of [
-                 ['BigQuery', deploying02(keylessBase, 'prod'), ukProfile],
-                 [
-                   'Spanner',
-                   spannerModel(deploying02(keylessBase, 'prod')),
-                   spannerProf(ukProfile),
-                 ],
-               ] as const) {
-          writeScope({
-            'commerce.yaml': model,
-            'commerce.profile.prod.yaml': profile,
-          });
-          await expectReport({default: [], prod: [namedKeyless(engine)]});
-        }
-      }));
   });
 });
 
@@ -3195,7 +2795,6 @@ entities:
   });
 });
 
-
 // A Cloud SQL table written as its resource name takes its dialect from its
 // Knowledge Catalog entry. `kcmd profiles` and push look it up once, before
 // anything loads, and check the model against that dialect.
@@ -3279,39 +2878,6 @@ entities:
     if ('error' in runtimes) throw new Error(runtimes.error);
     expect(warnings.join('\n')).not.toContain("metric 'revenue'");
   });
-
-  // 0.2.0-only: sibling-field pruning reads each field in the profile's
-  // dialect (resolve_profiles.ts:213-241, 4319-4321). Under SQLSERVER the
-  // DATABRICKS text of `net`, the only one that reads the unbound `discount`,
-  // is not evaluated, so `net` is not withheld.
-  test('the report reads each field in the dialect its catalog entry gives', () =>
-    withOssie03('0', async () => {
-      stubCloudSqlEntry(200, 'cloudsql-sqlserver-table');
-      fs.writeFileSync(path.join(dir, 'catalog.yaml'), catalogYaml());
-      const eg = path.join(dir, 'catalog', 'EntryGroups', 'commerce_eg');
-      fs.mkdirSync(eg, {recursive: true});
-      fs.writeFileSync(path.join(eg, 'commerce.yaml'), `version: "0.2.0.dev0/google"
-semantic_model:
-  - name: commerce
-    entities:
-      - name: Order
-        source: bigquery.googleapis.com/projects/acme/datasets/sales/tables/orders
-        primary_key: [key]
-        fields:
-          - { name: key, expression: o_key }
-          - { name: discount }
-          - name: net
-            expression:
-              dialects:
-                - { dialect: BIGQUERY, expression: o_net }
-                - { dialect: DATABRICKS, expression: o_amount - Order.discount }
-`);
-      fs.writeFileSync(path.join(eg, 'commerce.profile.prod.yaml'),
-                       `name: prod\nentities:\n  - name: Order\n    source: ${TABLE}\n`);
-      await profiles({profile: 'prod'});
-      expect(logs.join('\n')).toContain('field Order.discount (unbound)');
-      expect(logs.join('\n')).not.toContain('field Order.net (reads Order.discount');
-    }));
 
   // A model file whose own source is a Cloud SQL table is read in that table's
   // dialect too, so a field with only a BigQuery text fails the report.

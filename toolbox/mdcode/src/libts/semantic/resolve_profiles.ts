@@ -22,20 +22,19 @@
 //     applies the bindings with applyBindings.
 //   - pruneUnavailable runs over the loaded IR and drops excluded entities
 //     (keeping concrete supertypes of surviving subtypes as label-only
-//     ancestors), relationships touching excluded entities, unbound or excluded
-//     fields, fields that read them, and metrics whose expression reads any of
-//     them, returning the pruned model and a per-profile availability report.
-//     In 0.2.0dev, keys and join columns are physical columns rather than
-//     fields, so pruning fields alone does not remove an entity or a
-//     relationship; in 0.3.0, completeness forbids excluding key or join fields.
+//     ancestors), relationships touching excluded entities, only unbound or
+//     excluded fields, and metrics whose expression reads any of them. It
+//     returns the pruned model and a per-profile availability report, and
+//     records unread-SQL warnings only for metrics. Completeness forbids
+//     excluding key or join fields.
 
 import {deploymentTargetKey, graphDeploymentProfiles} from './deployment_target';
-import {ossie03FieldProblems, queryProblem, selfReferences} from './expression_checks';
-import {Action, allMetrics, checkedJoinSides, coversKey, Entity, expressionDialectFor, expressionForDialect, Field, FIELD_BINDING_KEYS, hasUsableKey, isFieldBound, isOssie03Version, Metric, OSSIE_SQL, ProfileEntityBinding, ProfileRelationshipBinding, ProfileSpec, Relationship, sameBinding, SemanticModel, SqlDialect} from './ir';
-import {article, cloudSqlTableOf, COMMA_ADVICE, databaseOf, DEFAULT_DIALECT, DIALECT_OF_ENTRY_TYPE, DIALECT_OF_FQN_PREFIX, dialectLookupKey, entitiesWord, entityAndMetricWarnings, entityWord, expressionDocOf, ExpressionForm, expressionFormFor, flavorOf, FormatVersion, googleBlockProfiles, inferMetricEntities, inheritedNoSqlProblems, isRecord, joinKeyLoadWarnings, joinLengthMessage, listed, LoadOptions, loadSemanticModels, ModelDocument, modelDocumentError, modelFileKeysAt, noSqlReason, parseExecutor, parseFieldBinding, parseFieldExpression, parseSource, plural, readFieldExpression, rejectInvalidGoogleKeyEntries, SemanticModelError, skipBigQueryAggWarning, spannerDatabaseOf, tableSourceProblem, thirdPartyEntryOf, validate03KeyEntries, verifiedSourceDialects, writtenSource} from './loader';
-import {DeclaredNames, declaredName, fieldCaseErrors, isRegularOssieIdentifier, lowerAscii, NameLookup, qualifierCaseError, QuotedMatch, unquoteOssieIdentifier, upperQuotedSpellings} from './names';
-import {ancestorsOf, declaredConceptFields, declaredFieldNames, EntityFieldNames, InheritanceError, keptAncestorNames, resolveInheritance, survivingModel} from './resolve_inheritance';
-import {columnReferences, columnsForSource, columnsWithoutDialect, entitiesReached, entryQuotedMatch, fieldsReadOn, holdsSubquery, isColumnName, qualifiedEntitiesIn, selfReferenceMessage} from './sql_expr_utils';
+import {ossie03FieldProblems} from './expression_checks';
+import {Action, allMetrics, checkedJoinSides, coversKey, Entity, expressionDialectFor, expressionForDialect, Field, FIELD_BINDING_KEYS, hasUsableKey, isFieldBound, Metric, OSSIE_SQL, ProfileEntityBinding, ProfileRelationshipBinding, ProfileSpec, Relationship, sameBinding, SemanticModel, SqlDialect} from './ir';
+import {article, cloudSqlTableOf, COMMA_ADVICE, databaseOf, DEFAULT_DIALECT, DIALECT_OF_ENTRY_TYPE, DIALECT_OF_FQN_PREFIX, dialectLookupKey, entitiesWord, entityAndMetricWarnings, entityWord, expressionDocOf, flavorOf, FormatVersion, googleBlockProfiles, inferMetricEntities, isRecord, joinKeyLoadWarnings, joinLengthMessage, listed, LoadOptions, loadSemanticModels, ModelDocument, modelDocumentError, modelFileKeysAt, noSqlReason, parseExecutor, parseFieldBinding, parseFieldExpression, parseSource, plural, readFieldExpression, rejectInvalidGoogleKeyEntries, SemanticModelError, skipBigQueryAggWarning, spannerDatabaseOf, tableSourceProblem, thirdPartyEntryOf, validate03KeyEntries, verifiedSourceDialects, writtenSource} from './loader';
+import {DeclaredNames, declaredName, isRegularOssieIdentifier, lowerAscii, NameLookup, QuotedMatch, unquoteOssieIdentifier, upperQuotedSpellings} from './names';
+import {ancestorsOf, declaredFieldNames, EntityFieldNames, InheritanceError, keptAncestorNames, resolveInheritance, survivingModel} from './resolve_inheritance';
+import {columnReferences, columnsForSource, columnsWithoutDialect, entitiesReached, entryQuotedMatch, fieldsReadOn, qualifiedEntitiesIn} from './sql_expr_utils';
 import {EntityMetricsIndex, entityMetricsIndex, loadedSqlEngine, ossieAggMetricRefs, ossieColumns, ossieMetricSql, SqlColumn} from './sql_parser';
 import {bigQueryTranslation, spannerTranslation} from './transpile';
 import {documentValue, yamlErrorMessage} from './yaml_options';
@@ -96,27 +95,23 @@ export interface AvailabilityReport {
   droppedRelationships: {name: string; reason: string}[];
   // An action this profile cannot perform: it binds no executor for it.
   droppedActions: {name: string; reason: string}[];
-  // A bound field that reads an unavailable field of its entity, directly or
-  // through other fields, so it cannot be computed either. "Entity.field".
-  droppedFields: {name: string; reason: string}[];
-  // A field or metric whose SQL the parser cannot read, so the fields that SQL
-  // reads were not checked. A metric is kept; a field is judged on what could
-  // be read.
+  // Unread-SQL warnings, recorded only for metrics. Each metric whose SQL the
+  // parser cannot read stays in the model without checking the fields that SQL
+  // reads.
   warnings: string[];
 }
 
 /**
  * Returns a clone of `model` reduced to what `profileName` can answer: excluded
  * concrete entities (except label-only ancestors of non-excluded entities,
- * including abstract subtypes) and relationships touching them dropped; unbound
- * and excluded fields taken off their entities, with every field that reads
- * one of them, directly or through other fields; every excluded metric, every
- * metric on an excluded entity or reading an unavailable field, and in 0.3.0
- * every model-level metric whose `sql` calls `AGG(entity.metric)` on an
+ * including abstract subtypes) and relationships touching them dropped; only
+ * unbound or excluded fields taken off their entities; every excluded metric,
+ * every metric on an excluded entity or reading an unavailable field, and in
+ * 0.3.0 every model-level metric whose `sql` calls `AGG(entity.metric)` on an
  * excluded or dropped entity-scoped metric dropped; and every action with no
  * executor dropped. A field counts whether the entity declares or inherits it.
- * What a field or metric reads comes from the text `dialect` evaluates (see
- * textsFor), while 0.3.0 `AGG(entity.metric)` dependencies always come from
+ * What a metric reads comes from the text `dialect` evaluates (see textsFor),
+ * while 0.3.0 `AGG(entity.metric)` dependencies always come from
  * `sql` even when a dialect entry is present (kcmd does not read `AGG` in
  * dialect entries). An omitted `dialect` is the dialect the model's sources
  * imply. When `dialect` is undefined, as when the sources are in systems of
@@ -126,7 +121,8 @@ export interface AvailabilityReport {
  * entities.
  * The input is never mutated. The report names each dropped block and the
  * unbound field (and AGG target, when cascaded) that stops it, so a caller can
- * state the withheld coverage. A model with nothing unbound resolves unchanged.
+ * state the withheld coverage. It records unread-SQL warnings only for metrics.
+ * A model with nothing unbound resolves unchanged.
  */
 export function pruneUnavailable(
     model: SemanticModel, profileName: string,
@@ -154,7 +150,6 @@ export function pruneUnavailable(
     droppedMetrics: [],
     droppedRelationships: [],
     droppedActions: [],
-    droppedFields: [],
     warnings: [],
   };
 
@@ -204,47 +199,6 @@ export function pruneUnavailable(
   }
   report.unboundFields = [...unbound];
 
-  // A field that reads an unavailable field of its entity is unavailable too,
-  // and so is every field and metric that reads it in turn. Each field's
-  // dependencies are read once, and only when something is unbound.
-  const unavailable = new Set(unbound);
-  const unreadable = new Set<string>();
-  const dependencies = new Map<string, string[]>();
-  if (unbound.size) {
-    for (const e of resolved) {
-      if (e.abstract || excludedEntities.has(e.name)) continue;
-      for (const f of e.fields ?? []) {
-        const key = `${e.name}.${f.name}`;
-        if (unbound.has(key)) continue;
-        dependencies.set(
-            key,
-            fieldDependencies(
-                clone, e.name, f.name, declared.get(e.name)?.names ?? [],
-                unreadable, dialect)
-                .map(dep => `${e.name}.${dep}`));
-      }
-    }
-  }
-  let grew = true;
-  while (grew) {
-    grew = false;
-    for (const [key, deps] of dependencies) {
-      if (unavailable.has(key)) continue;
-      const reached = deps.find(target => unavailable.has(target));
-      if (reached) {
-        unavailable.add(key);
-        report.droppedFields.push(
-            {name: key, reason: `reads ${reached}, which is unavailable`});
-        grew = true;
-      }
-    }
-  }
-  for (const what of unreadable) {
-    report.warnings.push(
-        `${what}: kcmd could not read its SQL, so the fields it reads were ` +
-        `not checked`);
-  }
-
   // Take unbound and excluded fields off the entities that declare them. (A
   // bound field whose value is null still emits a column -- unbound is not
   // null.) A declaration that a descendant inherits stays, so the descendant
@@ -257,14 +211,14 @@ export function pruneUnavailable(
     // ancestors for kept subtypes), so leave their field declarations intact.
     if (e.abstract || excludedEntities.has(e.name)) continue;
     // An inherited field that is unavailable on this entity is marked excluded
-    // here, whether it is unbound, excluded, or reads such a field. Removing
-    // this entity's line alone, or having none to remove, would let inheritance
-    // hand back the ancestor's definition and binding.
+    // here, whether it is unbound or excluded. Removing this entity's line
+    // alone, or having none to remove, would let inheritance hand back the
+    // ancestor's definition and binding.
     const inheritedUnavailable = [...declared.get(e.name)!.inherited].filter(
-        name => unavailable.has(`${e.name}.${name}`));
+        name => unbound.has(`${e.name}.${name}`));
     const excluded = new Set(e.excludedFields ?? []);
     const gone = (f: Field) => !isFieldBound(f) || excluded.has(f.name) ||
-        unavailable.has(`${e.name}.${f.name}`);
+        unbound.has(`${e.name}.${f.name}`);
     if (keptAncestors.has(e.name)) {
       const kept = (e.fields ?? []).filter(gone).map(f => f.name);
       if (kept.length) {
@@ -325,12 +279,11 @@ export function pruneUnavailable(
             `metric '${name}': kcmd could not read some of its SQL, so the ` +
                 `fields that SQL reads were not checked`);
   };
-  const ossie03 = isOssie03Version(clone.version);
   // Build before pruning filters entity.metrics so dropped entity-scoped
-  // metrics still resolve in model-level AGG(E.m) calls. In 0.3.0, `mt.sql` is
-  // the defining semantic dependency for AGG(E.m) cascading even when a
-  // dialect entry (such as BIGQUERY) holds the expanded aggregate.
-  const entityMetrics = ossie03 ? entityMetricsIndex(clone.entities) : undefined;
+  // metrics still resolve in model-level AGG(E.m) calls. `mt.sql` is the
+  // defining semantic dependency for AGG(E.m) cascading even when a dialect
+  // entry (such as BIGQUERY) holds the expanded aggregate.
+  const entityMetrics = entityMetricsIndex(clone.entities);
   const droppedEntityMetrics = new Map<string, {reason: string; field?: string}>();
   const dropEntityMetric = (qName: string, entry: {reason: string; field?: string}) => {
     droppedEntityMetrics.set(qName, entry);
@@ -358,11 +311,11 @@ export function pruneUnavailable(
       if (excludedMetrics.has(qName)) return dropEntityMetric(qName, {reason: 'excluded'});
       const {fields, unread, total} = entityMetricFields(
           mt, ownFields, clone.version, dialect);
-      const hit = [...unavailable].find(
+      const hit = [...unbound].find(
           key => fields.some(f => key === `${entity.name}.${f}`));
       if (hit) {
         return dropEntityMetric(qName, {
-          reason: `field ${hit} is ${unbound.has(hit) ? 'unbound' : 'unavailable'}`,
+          reason: `field ${hit} is unbound`,
           field: hit,
         });
       }
@@ -436,8 +389,8 @@ export function pruneUnavailable(
       }
     }
     const aggRefs = sqlAggRefs ??
-        (ossie03 && mt.sql && noSqlReason(mt.sql, OSSIE_SQL) === undefined ?
-             ossieAggMetricRefs(mt.sql, entityMetrics!) :
+        (mt.sql && noSqlReason(mt.sql, OSSIE_SQL) === undefined ?
+             ossieAggMetricRefs(mt.sql, entityMetrics) :
              []);
     const droppedAgg =
         aggRefs.find(r => droppedEntityMetrics.has(r.qualifiedName));
@@ -462,11 +415,11 @@ export function pruneUnavailable(
                   c),
           quotedMatch,
         })),
-        unavailable, declared);
+        unbound, declared);
     if (hit) {
       report.droppedMetrics.push({
         name: mt.name,
-        reason: `field ${hit} is ${unbound.has(hit) ? 'unbound' : 'unavailable'}`,
+        reason: `field ${hit} is unbound`,
         field: hit,
       });
       continue;
@@ -509,7 +462,7 @@ function readMetricColumns(
       aggRefs?: ReturnType<typeof ossieAggMetricRefs>;
       reached?: string[];
     }|undefined {
-  const isOssieSql = isOssie03Version(version) && s.dialect === OSSIE_SQL;
+  const isOssieSql = s.dialect === OSSIE_SQL;
   const ossie =
       isOssieSql && entityMetrics ? ossieMetricSql(s.text, entityMetrics) :
                                     undefined;
@@ -552,9 +505,7 @@ export function excludedMetricReason(
       metricEntity && excludedEntities.has(metricEntity) ? metricEntity :
                                                            undefined;
   const metricsIndex = entityMetrics ??
-      (isOssie03Version(model.version) && model.entities ?
-           entityMetricsIndex(model.entities) :
-           undefined);
+      (model.entities ? entityMetricsIndex(model.entities) : undefined);
   const seen = new Set(parsedPrimary.map(s => `${s.dialect}\0${s.text}`));
   const extraTexts = [
     ...(dialect ? textsOrSql(mt, dialect) : []),
@@ -591,7 +542,7 @@ export function excludedMetricReason(
       }
     }
   }
-  const ossieSqlExcluded = isOssie03Version(model.version) && mt.sql &&
+  const ossieSqlExcluded = mt.sql &&
           noSqlReason(mt.sql, OSSIE_SQL) === undefined ?
       (() => {
         const cols = ossieColumns(mt.sql)?.columns;
@@ -646,12 +597,10 @@ export function filterExcludedMetrics(
   if (!excludedEntities.size && !excludedMetrics.size) {
     return model.metrics ?? [];
   }
-  const entityMetrics = isOssie03Version(model.version) ?
-      entityMetricsIndex(model.entities) :
-      undefined;
+  const entityMetrics = entityMetricsIndex(model.entities);
   const kept = (model.metrics ?? []).filter(m => {
     if (excludedMetrics.has(m.name)) return false;
-    if (entityMetrics && excludedMetrics.size && m.sql &&
+    if (excludedMetrics.size && m.sql &&
         noSqlReason(m.sql, OSSIE_SQL) === undefined &&
         ossieAggMetricRefs(m.sql, entityMetrics)
             .some(r => excludedMetrics.has(r.qualifiedName))) {
@@ -704,8 +653,8 @@ function entityMetricFields(
   const fields: string[] = [];
   let unread = 0;
   for (const source of sources) {
-    const googleSql = isOssie03Version(version) &&
-        (source.dialect === 'BIGQUERY' || source.dialect === 'SPANNER');
+    const googleSql =
+        source.dialect === 'BIGQUERY' || source.dialect === 'SPANNER';
     const cols = source.dialect === OSSIE_SQL ?
         ossieColumns(source.text, true)?.columns :
         columnReferences(
@@ -774,10 +723,9 @@ function dialectOf(
  * `metrics_exclude` list, or a `name` other than `profileName`. A field
  * expression and an action's executor are read by the loader's own readers, so
  * each follows the rules it follows in a model file. A source is kept as
- * written, and applyProfile reads it with the loader's reader too. A field
- * expression's short form means `ANSI_SQL` in either flavor. Actions are out of
- * scope for the preview, so nothing more is checked. With `skipActions`, the
- * profile's actions are not read.
+ * written, and applyProfile reads it with the loader's reader too. Actions are
+ * out of scope for the preview, so nothing more is checked. With
+ * `skipActions`, the profile's actions are not read.
  */
 export function loadProfileFile(
     text: string, profileName: string,
@@ -916,23 +864,6 @@ function applyProfileSpec(
   const applied = applyBindings(model, profile, opts);
   if (applied.errors.length) {
     return {error: `profile '${profile.name}': ${applied.errors[0]}`};
-  }
-  // A field the profile binds is checked on each entity that inherits it, as
-  // a load checks a model file's. A model whose inheritance does not resolve
-  // is reported by validation instead.
-  if (!isOssie03Version(applied.model.version)) {
-    const excluded = new Set(applied.model.excludedEntities ?? []);
-    const surviving = survivingModel(applied.model, excluded);
-    let concepts;
-    try {
-      concepts = declaredConceptFields(surviving);
-    } catch (err) {
-      if (!(err instanceof InheritanceError)) throw err;
-    }
-    const inherited = concepts && inheritedNoSqlProblems(
-        (applied.model.entities ?? []).filter(e => !excluded.has(e.name)),
-        concepts, undefined, entityWord(applied.model))[0];
-    if (inherited) return {error: `profile '${profile.name}': ${inherited}`};
   }
   return {
     model: applied.model,
@@ -1360,10 +1291,8 @@ export function profileProblems(
   const problems: string[] = [];
   const sql = logicalSqlExecutorError(model, profile.name);
   if (sql) problems.push(sql);
-  const is03 = isOssie03Version(model.version);
   problems.push(...profileStructureErrors(
-      profile, expressionFormFor(model.version),
-      flavorOf(model.version) === 'ossie', word));
+      profile, flavorOf(model.version) === 'ossie', word));
   const actions = new Set((model.actions ?? []).map(a => a.name));
   for (const pa of profile.actions ?? []) {
     if (!actions.has(pa.name)) {
@@ -1384,10 +1313,8 @@ export function profileProblems(
           `bind it`);
       continue;
     }
-    if (is03) {
-      for (const p of keyShapeProblems(e, pe)) {
-        problems.push(`${at}: entity '${pe.name}' ${p}`);
-      }
+    for (const p of keyShapeProblems(e, pe)) {
+      problems.push(`${at}: entity '${pe.name}' ${p}`);
     }
     const declared = fieldNames.get(e.name)!.names;
     for (const pf of pe.fields ?? []) {
@@ -1443,14 +1370,12 @@ export function profileProblems(
     const metrics = new Set(all.map(m => m.qualifiedName));
     for (const name of profile.metricsExclude) {
       if (!metrics.has(name)) {
-        // In 0.3.0, match entity-scoped metrics of that name in any ASCII
-        // letter case so the message names their qualified form.
-        const scoped = isOssie03Version(model.version) ?
-            all.filter(
-                   m => m.owner &&
-                       lowerAscii(m.metric.name) === lowerAscii(name))
-                .map(m => `'${m.qualifiedName}'`) :
-            [];
+        // Match entity-scoped metrics of that name in any ASCII letter case so
+        // the message names their qualified form.
+        const scoped = all.filter(
+                              m => m.owner &&
+                                  lowerAscii(m.metric.name) === lowerAscii(name))
+                           .map(m => `'${m.qualifiedName}'`);
         problems.push(`${at}: metric '${
             name}' in 'metrics_exclude' is not in the logical model${
             scoped.length ?
@@ -1558,20 +1483,14 @@ export function resolveTargetKeys(
       {to: rTo, primaryKey: rPk, uniqueKeys: rUks} : undefined;
 }
 
-// Resolves join entries (from_columns or to_columns) and side keys for
-// coversKey/matchesKey: canonical field names in 0.3.0, physical column names
-// in 0.2.0dev. Undefined when any entry is invalid.
+// Resolves join entries (from_columns or to_columns) and side keys to canonical
+// field names for coversKey/matchesKey. Undefined when any entry is invalid.
 export function targetKeysFor(
     joinCols: string[], primaryKey: string[], uniqueKeys: string[][], target: string,
-    is03: boolean, fieldNames: ReadonlyMap<string, EntityFieldNames>|undefined,
+    _is03: boolean, fieldNames: ReadonlyMap<string, EntityFieldNames>|undefined,
     vanilla: boolean) {
-  if (is03) {
-    return fieldNames && resolveTargetKeys(
-        joinCols, primaryKey, uniqueKeys, fieldNames.get(target)?.names, vanilla);
-  }
-  return joinCols.every(isColumnName) && primaryKey.every(isColumnName) &&
-          uniqueKeys.flat().every(isColumnName) ?
-      {to: joinCols, primaryKey, uniqueKeys} : undefined;
+  return fieldNames && resolveTargetKeys(
+      joinCols, primaryKey, uniqueKeys, fieldNames.get(target)?.names, vanilla);
 }
 
 // Error fragment for a 0.3.0 key or join entry naming no field of `entityName`.
@@ -1623,51 +1542,44 @@ function clearEntityBinding(e: Entity): void {
   delete e.excludedFields;
 }
 
-// True when `text` in `readDialect` reads a physical table column rather than
-// a 0.2.0dev entity-qualified field expression or constant literal. Fails
-// closed when SQL cannot be parsed so a default binding cannot leak.
+// True when `text` in `readDialect` reads a physical table column rather than a
+// constant literal. Fails closed when SQL cannot be parsed so a default binding
+// cannot leak.
 function entryReadsPhysicalColumn(
     text: string, readDialect: string,
-    ansiDialects: ReadonlyArray<string|null|undefined>,
-    ossie03: boolean, entityNames: readonly string[]): boolean {
+    ansiDialects: ReadonlyArray<string|null|undefined>): boolean {
   if (readDialect !== OSSIE_SQL && !loadedSqlEngine()) return true;
-  const isPhysical = (c: {qualifier?: string; quotedQualifier?: boolean}) =>
-      ossie03 || c.qualifier === undefined ||
-      declaredName(c.qualifier, c.quotedQualifier, entityNames, 'exact') ===
-          undefined;
-  const colOpts = ossie03 ? {includePath: true} : undefined;
   if (readDialect !== 'ANSI_SQL') {
-    const cols = columnsForSource(text, readDialect, undefined, ossie03);
-    return cols === undefined || cols.some(isPhysical);
+    const cols = columnsForSource(text, readDialect, undefined, true);
+    return cols === undefined || cols.length > 0;
   }
   const checked = new Set<string|null|undefined>(ansiDialects);
   if (!checked.size) checked.add(undefined);
   for (const d of checked) {
     if (d === null || d === undefined) {
-      const cols = columnsForSource(text, 'ANSI_SQL', undefined, ossie03);
-      if (cols === undefined || cols.some(isPhysical)) return true;
+      const cols = columnsForSource(text, 'ANSI_SQL', undefined, true);
+      if (cols === undefined || cols.length > 0) return true;
       // columnsForSource(..., undefined) drops bare double-quoted identifiers
       // because BigQuery reads them as strings; when the dialect is unknown or
       // unread, fail closed since ANSI/Postgres/Spanner read them as columns.
-      const raw = columnReferences(text, 'ANSI_SQL', colOpts);
+      const raw = columnReferences(text, 'ANSI_SQL', {includePath: true});
       if (raw === undefined ||
           raw.some(c => c.qualifier === undefined && c.quotedName)) {
         return true;
       }
       continue;
     }
-    const cols = columnsForSource(text, 'ANSI_SQL', d, ossie03);
-    if (cols === undefined || cols.some(isPhysical)) return true;
+    const cols = columnsForSource(text, 'ANSI_SQL', d, true);
+    if (cols === undefined || cols.length > 0) return true;
   }
   return false;
 }
 
 // Strips physical table bindings from `field` on an excluded concrete supertype
-// while preserving logical definitions and field-only / literal expressions.
+// while preserving logical definitions and literal expressions.
 function stripPhysicalFieldBindings(
     field: Field, ansiDialects: ReadonlyArray<string|null|undefined>,
-    targetDialects: ReadonlySet<string>|undefined, preferred: string,
-    ossie03: boolean, entityNames: readonly string[]): void {
+    targetDialects: ReadonlySet<string>|undefined, preferred: string): void {
   const clearAll = () => {
     for (const k of FIELD_BINDING_KEYS) delete field[k];
   };
@@ -1681,8 +1593,7 @@ function stripPhysicalFieldBindings(
     let strippedAnsi = false;
     const kept: NonNullable<Field['dialects']> = [];
     for (const d of field.dialects) {
-      if (entryReadsPhysicalColumn(
-              d.expression, d.dialect, ansiDialects, ossie03, entityNames)) {
+      if (entryReadsPhysicalColumn(d.expression, d.dialect, ansiDialects)) {
         if (d.dialect.toUpperCase() === 'ANSI_SQL') strippedAnsi = true;
         else if (shadowsTarget(d.dialect)) shadowedFallback = true;
       } else {
@@ -1692,10 +1603,9 @@ function stripPhysicalFieldBindings(
     const finalKept = shadowedFallback ?
         kept.filter(d => d.dialect.toUpperCase() !== 'ANSI_SQL') :
         kept;
-    const keepSql = !shadowedFallback && !strippedAnsi && ossie03 &&
+    const keepSql = !shadowedFallback && !strippedAnsi &&
         field.sql !== undefined &&
-        !entryReadsPhysicalColumn(
-            field.sql, OSSIE_SQL, ansiDialects, ossie03, entityNames);
+        !entryReadsPhysicalColumn(field.sql, OSSIE_SQL, ansiDialects);
     if (!finalKept.length && !keepSql) {
       clearAll();
       return;
@@ -1703,7 +1613,6 @@ function stripPhysicalFieldBindings(
     if (finalKept.length !== field.dialects.length) {
       if (finalKept.length) field.dialects = finalKept;
       else delete field.dialects;
-      delete field.stringForm;
       const pref =
           finalKept.find(d => d.dialect.toUpperCase() === prefDialect)
               ?.expression ??
@@ -1722,46 +1631,36 @@ function stripPhysicalFieldBindings(
         delete field.importedDialect;
       }
       if (!keepSql) delete field.sql;
-    } else if (ossie03 && field.sql !== undefined && !keepSql) {
+    } else if (field.sql !== undefined && !keepSql) {
       delete field.sql;
-      delete field.stringForm;
     }
     return;
   }
   let shadowedFallback = false;
   let strippedAnsi = false;
-  let changed = false;
   if (field.importedExpression !== undefined) {
     const impDialect = field.importedDialect ?? 'ANSI_SQL';
     if (entryReadsPhysicalColumn(
-            field.importedExpression, impDialect, ansiDialects, ossie03,
-            entityNames)) {
+            field.importedExpression, impDialect, ansiDialects)) {
       if (impDialect.toUpperCase() === 'ANSI_SQL') strippedAnsi = true;
       else if (shadowsTarget(impDialect)) shadowedFallback = true;
       delete field.importedExpression;
       delete field.importedDialect;
-      changed = true;
     }
   }
   if (field.expression !== undefined &&
       (shadowedFallback ||
-       entryReadsPhysicalColumn(
-           field.expression, 'ANSI_SQL', ansiDialects, ossie03, entityNames))) {
+       entryReadsPhysicalColumn(field.expression, 'ANSI_SQL', ansiDialects))) {
     shadowedFallback = true;
     delete field.expression;
-    changed = true;
   }
-  if (ossie03 && field.sql !== undefined &&
+  if (field.sql !== undefined &&
       (shadowedFallback || strippedAnsi ||
-       entryReadsPhysicalColumn(
-           field.sql, OSSIE_SQL, ansiDialects, ossie03, entityNames))) {
+       entryReadsPhysicalColumn(field.sql, OSSIE_SQL, ansiDialects))) {
     delete field.sql;
-    changed = true;
   }
   if (!isFieldBound(field)) {
     clearAll();
-  } else if (changed) {
-    delete field.stringForm;
   }
 }
 
@@ -1847,17 +1746,16 @@ function keyShapeProblems(
 // profileProblems, then the join lists the profile states for each
 // relationship. One list without the other fails, and two lists must have equal
 // length. A relationship the profile gives neither list keeps the model file's
-// join lists (rejected by completeness in 0.2.0dev; inherited in 0.3.0).
+// join lists.
 function profileApplyError(
     model: SemanticModel, profile: ProfileSpec): string|undefined {
   const problems = profileProblems(model, profile);
   if (problems.length) return problems[0];
   const at = `profile '${profile.name}'`;
-  const ossie03 = isOssie03Version(model.version);
   for (const pr of profile.relationships) {
     const {name, fromColumns: from, toColumns: to} = pr;
     if (isHalfBoundProfileJoin(pr)) {
-      return `${at}: ${profileJoinMessage(name, ossie03, from.length ? 'from_columns' : 'to_columns')}`;
+      return `${at}: ${profileJoinMessage(name, from.length ? 'from_columns' : 'to_columns')}`;
     }
     if (from.length !== to.length) {
       return `${at}: ${joinLengthMessage(name, from.length, to.length)}`;
@@ -1869,13 +1767,7 @@ function profileApplyError(
 // The error for a relationship a named profile does not bind with both
 // 'from_columns' and 'to_columns'.
 function profileJoinMessage(
-    relationship: string, ossie03 = false,
-    stated?: 'from_columns'|'to_columns'): string {
-  if (!ossie03) {
-    return `relationship '${relationship}' has no join columns in this ` +
-        `profile; a named profile states both 'from_columns' and ` +
-        `'to_columns' itself`;
-  }
+    relationship: string, stated?: 'from_columns'|'to_columns'): string {
   if (stated) {
     const other = stated === 'from_columns' ? 'to_columns' : 'from_columns';
     return `relationship '${relationship}' sets '${stated}' without '${other}'; state both 'from_columns' and 'to_columns' together`;
@@ -1907,8 +1799,7 @@ function emptyUniqueKeyMessage(at: string, index: number): string {
 // violations in key or join lists. A profile file never has these; a profile
 // built in memory may.
 function profileStructureErrors(
-    profile: ProfileSpec, form: ExpressionForm = expressionFormFor(),
-    vanilla = false,
+    profile: ProfileSpec, vanilla = false,
     word: 'entity'|'dataset' = vanilla ? 'dataset' : 'entity'): string[] {
   const at = `profile '${profile.name}'`;
   const errors: string[] = [];
@@ -1945,36 +1836,33 @@ function profileStructureErrors(
   }
   for (const pe of profile.entities) {
     const where = `${at}: entity '${pe.name}'`;
-    if (form === '0.3') {
-      if (pe.primaryKey?.length === 0) {
-        errors.push(emptyKeyListMessage(where, 'primary_key'));
-      }
-      checkKey(pe.primaryKey, `${where} primary_key`);
-      if (pe.uniqueKeys?.length === 0) {
-        errors.push(emptyKeyListMessage(where, 'unique_keys'));
-      }
-      (pe.uniqueKeys ?? []).forEach((uk, i) => {
-        if (!uk.length) {
-          errors.push(emptyUniqueKeyMessage(where, i));
-          return;
-        }
-        checkKey(uk, `${where} unique_keys entry ${i + 1}`);
-      });
+    if (pe.primaryKey?.length === 0) {
+      errors.push(emptyKeyListMessage(where, 'primary_key'));
     }
+    checkKey(pe.primaryKey, `${where} primary_key`);
+    if (pe.uniqueKeys?.length === 0) {
+      errors.push(emptyKeyListMessage(where, 'unique_keys'));
+    }
+    (pe.uniqueKeys ?? []).forEach((uk, i) => {
+      if (!uk.length) {
+        errors.push(emptyUniqueKeyMessage(where, i));
+        return;
+      }
+      checkKey(uk, `${where} unique_keys entry ${i + 1}`);
+    });
     const bound = (pe.fields ?? []).map(f => f.name);
     const dupField = twice(bound);
     if (dupField) errors.push(`${where} 'fields' lists '${dupField}' twice`);
     for (const pf of pe.fields ?? []) {
       const fat = `${where}: field '${pf.name}'`;
       if (!isFieldBound(pf as Field)) {
-        errors.push(`${fat} has no 'expression'; bind it with one${
-            form === '0.3' ? '' : ", or list it in 'fields_exclude'"}`);
+        errors.push(`${fat} has no 'expression'; bind it with one`);
       }
       // Checked by the loader's reader, as a profile file's is. A binding
       // with no dialect list, which only a profile built in memory has, is
       // read as parseFieldBinding reads it.
-      if (expressionDocOf(pf, form) !== undefined) {
-        run(() => parseFieldBinding(pf, fat, DEFAULT_DIALECT, pe.name, form));
+      if (expressionDocOf(pf) !== undefined) {
+        run(() => parseFieldBinding(pf, fat, DEFAULT_DIALECT, pe.name));
       }
     }
     const both = (pe.fieldsExclude ?? []).find(n => bound.includes(n));
@@ -1986,7 +1874,7 @@ function profileStructureErrors(
   }
   const dupRel = twice(profile.relationships.map(r => r.name));
   if (dupRel) errors.push(`${at} 'relationships' lists '${dupRel}' twice`);
-  if (form === '0.3' && !vanilla) {
+  if (!vanilla) {
     for (const pr of profile.relationships) {
       run(() => rejectInvalidGoogleKeyEntries(pr.fromColumns, `${at}: relationship '${pr.name}' from_columns`));
       run(() => rejectInvalidGoogleKeyEntries(pr.toColumns, `${at}: relationship '${pr.name}' to_columns`));
@@ -2030,7 +1918,6 @@ function applyBindings(
   const out: SemanticModel = structuredClone(model);
   const word = entityWord(model);
   const load = opts.load ?? {};
-  const form = expressionFormFor(model.version);
   const preferred = load.dialect ?? DEFAULT_DIALECT;
   // A source or expression the loader's readers reject is left unapplied. A
   // rejected source is listed in `errors`. A rejected expression is not:
@@ -2101,13 +1988,11 @@ function applyBindings(
       // rejects only for holding no SQL is read as the schema accepts it.
       const where = `field '${e.name}.${pf.name}'`;
       const binding =
-          read(() => parseFieldBinding(pf, where, preferred, e.name, form),
-               false) ??
+          read(() => parseFieldBinding(pf, where, preferred, e.name), false) ??
           (opts.noSqlAsWritten ?
                read(
                    () => readFieldExpression(
-                       expressionDocOf(pf, form), where, preferred,
-                       () => undefined, form),
+                       expressionDocOf(pf), where, preferred, () => undefined),
                    false) :
                undefined);
       if (!binding) continue;
@@ -2120,7 +2005,7 @@ function applyBindings(
         e.fields.push(f);
       }
       for (const k of FIELD_BINDING_KEYS) delete f[k];
-      if (pf.dialects?.length || (form === '0.3' && pf.sql !== undefined)) {
+      if (pf.dialects?.length || pf.sql !== undefined) {
         Object.assign(f, binding);
       } else {
         // A profile built in memory may carry a binding with no dialect list,
@@ -2205,7 +2090,6 @@ function applyBindings(
   // none.
   const impliedDialect = sourcesDialect(out);
   if (excludedEntities.size) {
-    const ossie03 = isOssie03Version(out.version);
     const survivingConcrete = (out.entities ?? []).filter(
         e => !e.abstract && !excludedEntities.has(e.name));
     const targetDialects = impliedDialect ?
@@ -2232,7 +2116,7 @@ function applyBindings(
         for (const f of e.fields) {
           const wasBound = isFieldBound(f);
           stripPhysicalFieldBindings(
-              f, ansiDialects, targetDialects, preferred, ossie03, entityNames);
+              f, ansiDialects, targetDialects, preferred);
           if (wasBound && !isFieldBound(f)) stripped.push(f.name);
         }
         if (stripped.length) e.strippedFields = stripped;
@@ -2276,7 +2160,6 @@ function entitiesWithDescendants(model: SemanticModel): Set<string> {
 export function profileSpecOf(
     doc: any, profileName: string,
     opts?: {version?: FormatVersion}): ProfileSpec {
-  const form = expressionFormFor(opts?.version);
   const vanilla =
       opts?.version !== undefined && flavorOf(opts.version) === 'ossie';
   const where = `profile '${profileName}'`;
@@ -2309,7 +2192,7 @@ export function profileSpecOf(
   const spec: ProfileSpec = {
     name: profileName,
     entities: listOf(doc.entities, `${where} 'entities'`)
-                  .map(e => profileEntity(e, where, form, vanilla)),
+                  .map(e => profileEntity(e, where, vanilla)),
     relationships:
         listOf(doc.relationships, `${where} 'relationships'`).map(r => {
           requireKeys(
@@ -2320,19 +2203,17 @@ export function profileSpecOf(
           // here can only mean a side the profile leaves out.
           for (const key of ['from_columns', 'to_columns']) {
             if (Array.isArray(r[key]) && !r[key].length) {
-              throw new SemanticModelError(
-                  `${at} '${key}' lists no ${form === '0.3' ? 'field' : 'column'}`);
+              throw new SemanticModelError(`${at} '${key}' lists no field`);
             }
           }
-          // A side the profile leaves out is empty. In 0.2.0dev completeness
-          // rejects any missing side; in 0.3.0 omitting both inherits the
+          // A side the profile leaves out is empty. Omitting both inherits the
           // model file's join fields while stating only one is rejected.
           const binding: ProfileRelationshipBinding = {
             name: r.name,
             fromColumns: stringList(r.from_columns, `${at} 'from_columns'`),
             toColumns: stringList(r.to_columns, `${at} 'to_columns'`),
           };
-          if (form === '0.3' && !vanilla) {
+          if (!vanilla) {
             rejectInvalidGoogleKeyEntries(binding.fromColumns, `${at} from_columns`);
             rejectInvalidGoogleKeyEntries(binding.toColumns, `${at} to_columns`);
           }
@@ -2374,22 +2255,21 @@ export function profileSpecOf(
   }
   // A repeated name, a field with nothing to bind, a field both bound and
   // excluded, and "*" inside a list, judged as for a profile held in memory.
-  const problems = profileStructureErrors(spec, form, vanilla);
+  const problems = profileStructureErrors(spec, vanilla);
   if (problems.length) throw new SemanticModelError(problems[0]);
   return spec;
 }
 
 function profileEntity(
-    e: any, where: string, form: ExpressionForm = expressionFormFor(),
-    vanilla = false): ProfileEntityBinding {
+    e: any, where: string, vanilla = false): ProfileEntityBinding {
   requireKeys(e, PROFILE_ENTITY_KEYS, `${where}: entity`, ['datasets', 0]);
   const at = `${where}: entity '${e.name}'`;
   const binding: ProfileEntityBinding = {name: e.name};
   if (e.source !== undefined) {
     if (typeof e.source !== 'string') {
-      // A 0.3.0 profile names a table as its model file does, so a mapping
-      // gets the model file's reason.
-      if (form === '0.3' && isRecord(e.source)) {
+      // A profile names a table as its model file does, so a mapping gets the
+      // model file's reason.
+      if (isRecord(e.source)) {
         throw new SemanticModelError(
             `${at} 'source' ${tableSourceProblem(e.source)}`);
       }
@@ -2399,27 +2279,23 @@ function profileEntity(
   }
   if (e.primary_key !== undefined) {
     binding.primaryKey = stringList(e.primary_key, `${at} 'primary_key'`);
-    if (form === '0.3') {
-      if (!binding.primaryKey.length) {
-        throw new SemanticModelError(emptyKeyListMessage(at, 'primary_key'));
-      }
-      validate03KeyEntries(binding.primaryKey, `${at} primary_key`, vanilla);
+    if (!binding.primaryKey.length) {
+      throw new SemanticModelError(emptyKeyListMessage(at, 'primary_key'));
     }
+    validate03KeyEntries(binding.primaryKey, `${at} primary_key`, vanilla);
   }
   if (e.unique_keys !== undefined) {
     binding.uniqueKeys = listOf(e.unique_keys, `${at} 'unique_keys'`)
                              .map(k => stringList(k, `${at} 'unique_keys'`));
-    if (form === '0.3') {
-      if (!binding.uniqueKeys.length) {
-        throw new SemanticModelError(emptyKeyListMessage(at, 'unique_keys'));
-      }
-      binding.uniqueKeys.forEach((uk, i) => {
-        if (!uk.length) {
-          throw new SemanticModelError(emptyUniqueKeyMessage(at, i));
-        }
-        validate03KeyEntries(uk, `${at} unique_keys entry ${i + 1}`, vanilla);
-      });
+    if (!binding.uniqueKeys.length) {
+      throw new SemanticModelError(emptyKeyListMessage(at, 'unique_keys'));
     }
+    binding.uniqueKeys.forEach((uk, i) => {
+      if (!uk.length) {
+        throw new SemanticModelError(emptyUniqueKeyMessage(at, i));
+      }
+      validate03KeyEntries(uk, `${at} unique_keys entry ${i + 1}`, vanilla);
+    });
   }
   if (e.fields !== undefined) {
     binding.fields = listOf(e.fields, `${at} 'fields'`).map(f => {
@@ -2430,8 +2306,7 @@ function profileEntity(
           {name: f.name} :
           {
             name: f.name,
-            ...parseFieldExpression(
-                f.expression, fat, DEFAULT_DIALECT, e.name, form),
+            ...parseFieldExpression(f.expression, fat, DEFAULT_DIALECT),
           };
     });
   }
@@ -2524,7 +2399,7 @@ export function expressionSources(
 // otherwise the text the loader picked. With no known dialect, every text
 // counts, each read in the dialect it is written in. With a null dialect, which
 // no lookup read, the text the database runs is not known, and none counts.
-export function textsFor(
+function textsFor(
     f: Pick<
         Field,
         'sql'|'expression'|'dialects'|'importedExpression'|'importedDialect'>,
@@ -2682,10 +2557,6 @@ export function isBigQueryProfile(
 export function transpilesSomething(
     model: SemanticModel, profiles: ProfileSpec[] = [],
     sourceDialects?: ReadonlyMap<string, string>): boolean {
-  const toEnt = (source: string|undefined) => {
-    const key = source ? dialectLookupKey(source.trim()) : undefined;
-    return {dataSource: source ?? '', authoredSource: source, sourceDialect: key ? sourceDialects?.get(key) : undefined};
-  };
   const onBigQuery = (e: Pick<Entity, 'abstract'|'authoredSource'|'dataSource'|'sourceDialect'>) =>
       sourcesDialect({entities: [e]}) === 'BIGQUERY';
   const onSpanner = (e: Pick<Entity, 'abstract'|'authoredSource'|'dataSource'|'sourceDialect'>) => {
@@ -2697,18 +2568,14 @@ export function transpilesSomething(
         spannerDatabaseOf(src) !== undefined && lookedUp === undefined);
   };
   const modelEntities = model.entities ?? [];
-  const ossie03 = isOssie03Version(model.version);
-  const allProfiles = ossie03 ? [...new Set([...(model.profiles ?? []), ...profiles])] : profiles;
-  const bqProfiles = ossie03 ? allProfiles.filter(p => isBigQueryProfile(p, model)) : profiles;
-  const spProfiles = ossie03 ? allProfiles.filter(p => {
+  const allProfiles = [...new Set([...(model.profiles ?? []), ...profiles])];
+  const bqProfiles = allProfiles.filter(p => isBigQueryProfile(p, model));
+  const spProfiles = allProfiles.filter(p => {
     const {targets, unread} = profileTranspileTargets(p, model, sourceDialects);
     return targets.includes('SPANNER') || (sourceDialects === undefined && unread.length > 0);
-  }) : [];
-  const profileHasBigQuery = ossie03 ?
-      bqProfiles.length > 0 :
-      profiles.some(p => p.entities.some(pe => onBigQuery(toEnt(pe.source))));
-  const hasBigQuery = modelEntities.some(onBigQuery) || profileHasBigQuery;
-  const hasSpanner = ossie03 && (modelEntities.some(onSpanner) || spProfiles.length > 0);
+  });
+  const hasBigQuery = modelEntities.some(onBigQuery) || bqProfiles.length > 0;
+  const hasSpanner = modelEntities.some(onSpanner) || spProfiles.length > 0;
   if (!hasBigQuery && !hasSpanner) return false;
   const entityNames = modelEntities.map(e => e.name);
   const metrics = allMetrics(model);
@@ -2744,7 +2611,7 @@ export interface TranspileAdviceContext {
   sourceDialects?: ReadonlyMap<string, string>;
 }
 
-// The advice to add a `dialect` text (BIGQUERY, or SPANNER in 0.3.0) to `node`
+// The advice to add a `dialect` text (BIGQUERY or SPANNER) to `node`
 // ("add one with '<command>'", followed by the first blocking import error in
 // `outcomes` when present), or undefined when translation produces none.
 export function transpileAdvice(
@@ -2753,16 +2620,15 @@ export function transpileAdvice(
     node: Pick<Field, 'sql'|'dialects'|'expression'|'importedExpression'|'importedDialect'>,
     outcomes?: TranspileOutcomes, ctx?: TranspileAdviceContext,
     dialect: string = 'BIGQUERY'): string|undefined {
-  const ossie03 = isOssie03Version(model.version);
   const entityNames = (model.entities ?? []).map(e => e.name);
   if (dialect === 'SPANNER') {
-    if (!ossie03 || node.sql === undefined ||
+    if (node.sql === undefined ||
         spannerTranslation(node, entityNames, {model, ...ctx}) === undefined) {
       return undefined;
     }
   } else {
     const hasSource = node.importedExpression !== undefined ||
-        (ossie03 && node.sql !== undefined);
+        node.sql !== undefined;
     if (!hasSource || bigQueryTranslation(node, entityNames, {model, ...ctx}) === undefined) {
       return undefined;
     }
@@ -2773,12 +2639,12 @@ export function transpileAdvice(
 }
 
 // The advice suffix for a node lacking text in `dialect`: "; give it one", or
-// "; give it one, or <transpileAdvice>" for BIGQUERY (or SPANNER in 0.3.0).
+// "; give it one, or <transpileAdvice>" for BIGQUERY or SPANNER.
 export function importHint(
     f: Parameters<typeof transpileAdvice>[2], dialect: string,
     model: Parameters<typeof transpileAdvice>[0], document: string,
     outcomes?: TranspileOutcomes, ctx?: TranspileAdviceContext): string {
-  const advice = dialect === 'BIGQUERY' || (dialect === 'SPANNER' && isOssie03Version(model.version)) ?
+  const advice = dialect === 'BIGQUERY' || dialect === 'SPANNER' ?
       transpileAdvice(model, document, f, outcomes, ctx, dialect) :
       undefined;
   return advice ? `; give it one, or ${advice}` : '; give it one';
@@ -2926,25 +2792,22 @@ export interface CompletenessOptions extends DialectLoad {
   // about the model file's SQL is left out when the caller also warns about
   // each text this check cannot read: an entry in a dialect other than
   // ANSI_SQL, or an ANSI_SQL text when this profile's dialect is `dialect` or
-  // the caller cannot read it either. The caller also reports each field of
-  // the model file that names itself, read in `dialect`, and this check
-  // leaves that report out.
+  // the caller cannot read it either.
   ownSqlOnly?: {dialect?: string|null};
   // The model file's document, which push's messages that the advice to add a
   // BigQuery text quotes name. Defaults to the model's name.
   document?: string;
-  // For 0.3.0 models, whether missing target/ANSI_SQL text refuses (true when
-  // a deployment uses this profile) or warns (false on undeployed / catalog-only
-  // profiles). Ignored for 0.2.0dev, which always refuses.
+  // Whether missing target or ANSI_SQL text refuses (true when a deployment
+  // uses this profile) or warns (false on undeployed or catalog-only profiles).
   refusesMissingText?: boolean;
-  // For 0.3.0 models, whether the model file's own bindings refuse missing
-  // text (true when a deployment uses 'default'). Used to avoid suppressing
-  // a deployed profile's error when the model file only warns.
+  // Whether the model file's own bindings refuse missing text (true when a
+  // deployment uses 'default'). Used to avoid suppressing a deployed profile's
+  // error when the model file only warns.
   defaultRefusesMissingText?: boolean;
-  // For 0.3.0 models, the model file's fields validateInlineDialects reported
-  // in this run, as fieldLabel names them. When given, a field the profile
-  // binds as the model file does is left to that report only when it is
-  // listed here, and this check reports it otherwise.
+  // The model file's fields validateInlineDialects reported in this run, as
+  // fieldLabel names them. When given, a field the profile binds as the model
+  // file does is left to that report only when it is listed here, and this
+  // check reports it otherwise.
   inlineItems?: ReadonlySet<string>;
   // Called when the check has read each field and metric for a text this
   // profile's database runs, which it does only once the profile's sources
@@ -2952,35 +2815,32 @@ export interface CompletenessOptions extends DialectLoad {
   // leaves to validateInlineDialects' report, as fieldLabel and metricLabel
   // name them.
   onMissingTextChecked?: (reported: string[], deferred: string[]) => void;
-  // For 0.3.0 models, whether a deployment using this profile targets Spanner,
-  // which has no measures, so only excluding metrics passes.
+  // Whether a deployment using this profile targets Spanner, which has no
+  // measures, so only excluding metrics passes.
   deployedToSpanner?: boolean;
 }
 
 /**
  * Returns one message per reason `profile` cannot be deployed against
  * `baseModel`, or an empty list. Checks a single profile: nothing unknown,
- * every field it binds holding SQL on each entity that inherits it, every
- * concrete entity bound or excluded and all bound ones in one database, its
- * keys (physical columns stated per entity in 0.2.0dev; field names keeping
- * the model file's key shape and inherited when omitted in 0.3.0), every
- * relationship between bound entities bound (inherited when both join lists
- * are omitted in 0.3.0; none touching excluded entities listed), every field
- * the model file leaves unbound accounted for, every field whose expression
- * reads a column restated or excluded, and exclusions closed under dependency,
- * metrics included. The check that join columns cover a key of the target is in
- * validateProfileConsistency. An expression the SQL parser cannot read
- * is skipped by the rules that read references, with a message in `warnings`.
- * `opts` says what the caller checks itself, so that nothing is reported
- * twice.
+ * every field it binds holding SQL, every concrete entity bound or excluded
+ * and all bound ones in one database, its keys (field names keeping the model
+ * file's key shape and inherited when omitted), every relationship between
+ * bound entities bound (inherited when both join lists are omitted; none
+ * touching excluded entities listed), every field the model file leaves
+ * unbound accounted for, every field whose expression reads a column restated
+ * or excluded, and exclusions closed under dependency. The check that join
+ * columns cover a key of the target is in validateProfileConsistency. An
+ * expression the SQL parser cannot read is skipped by the rules that read
+ * references, with a message in `warnings`. `opts` says what the caller checks
+ * itself, so that nothing is reported twice.
  */
 export function validateProfileCompleteness(
     baseModel: SemanticModel, profile: ProfileSpec, warnings: string[] = [],
     opts: CompletenessOptions = {}): string[] {
   const document = opts.document ?? baseModel.name;
   const word = entityWord(baseModel);
-  const is03 = isOssie03Version(baseModel.version);
-  const vanilla = is03 && flavorOf(baseModel.version) === 'ossie';
+  const vanilla = flavorOf(baseModel.version) === 'ossie';
   const errors: string[] = [];
   // Each field or metric whose SQL the parser cannot read, reported once, by
   // the label fieldLabel or metricLabel gives it.
@@ -2996,11 +2856,10 @@ export function validateProfileCompleteness(
   // left off the entity that names it. Push reports a broken hierarchy in the
   // model file. A profile breaks the hierarchy itself when it binds a field on
   // two unrelated branches. That is reported here once the model file's
-  // hierarchy resolves. The rules below still run on a broken hierarchy, apart
-  // from the check that each inherited field holds SQL, which push also skips
-  // then. An entity whose own ancestors do not resolve shows only its declared
-  // fields, so the rules that need what it inherits leave it out. The model
-  // file's fields are read only to compare a field with its model file form.
+  // hierarchy resolves. The rules below still run on a broken hierarchy. An
+  // entity whose own ancestors do not resolve shows only its declared fields,
+  // so the rules that need what it inherits leave it out. The model file's
+  // fields are read only to compare a field with its model file form.
   const fieldsOf = fieldsByEntity(baseModel);
   // The names of the fields each entity declares or inherits, as
   // profileProblems reads them (see declaredFieldNames). A reference resolves
@@ -3022,20 +2881,6 @@ export function validateProfileCompleteness(
   const profiledError = inheritanceErrorOf(survivingProfiled);
   if (profiledError && !inheritanceErrorOf(baseModel)) {
     errors.push(`${at}: ${profiledError}`);
-  }
-  // A field the profile binds is checked on each entity that inherits it, as
-  // applyProfile checks it. A binding the reader rejects only for holding no
-  // SQL is reported where the profile writes it and left unapplied above.
-  // Applied here, it is also reported on an entity where its expression, read
-  // as a document writes it, has a further problem.
-  if (!profiledError && !is03) {
-    const asWritten = survivingView(
-        applyBindings(baseModel, profile, {noSqlAsWritten: true}).model);
-    const checked = inheritanceErrorOf(asWritten) ? survivingProfiled : asWritten;
-    const inherited = inheritedNoSqlProblems(
-        (checked.entities ?? []).filter(e => !excludedEntities.has(e.name)),
-        declaredConceptFields(checked), undefined, word);
-    errors.push(...inherited.map(p => `${at}: ${p}`));
   }
   const seenOf = fieldsByEntity(survivingProfiled);
   // Every concrete entity bound or excluded, all bound ones in one database.
@@ -3084,193 +2929,50 @@ export function validateProfileCompleteness(
   // The expressions of each entity the profile may bind.
   const readProfileEntry = (text: string, written: string) => ({
     columns: written === 'ANSI_SQL' && dialect === null ?
-        columnsWithoutDialect(text, candidates, is03)?.columns :
-        columnsForSource(text, written, dialect ?? undefined, is03),
+        columnsWithoutDialect(text, candidates, true)?.columns :
+        columnsForSource(text, written, dialect ?? undefined, true),
   });
   const entityNames = entities.map(x => x.name);
   for (const pe of profile.entities) {
     const e = byName.get(pe.name);
     if (!e || e.abstract) continue;
-    const known = fieldNamesOf.get(pe.name)!.names;
-    const others = entityNames.filter(n => n !== pe.name);
     for (const pf of pe.fields ?? []) {
-      if (is03) {
-        ossie03FieldProblems({
-          field: pf,
-          entityName: pe.name,
-          entityNames,
-          version: baseModel.version,
-          where: `${at}: field '${pe.name}.${pf.name}'`,
-          word,
-          sourcesRead: dialect,
-          candidates,
-          read: readProfileEntry,
-          skipAnsiWithoutDialect: !opts.readWithoutDialect,
-          onUnread: () => unreadable.add(fieldLabel(pe.name, pf.name)),
-          period: false,
-          errors,
-        });
-        continue;
-      }
-      // A profile field's expression may be anything the model file's could
-      // be: its own table's columns and its own entity's fields, never another
-      // entity's fields, with each quoted qualifier and field name in its
-      // declared case.
-      // A name after a dot is a struct path segment, such as `customer` in
-      // `details.customer.id`, and reads no entity.
-      // These rules check every text the profile wrote, since each must be a
-      // valid field expression wherever it runs; the dependency rules below
-      // read only the text the profile's dialect evaluates. An ANSI_SQL text
-      // is read as the profile's own SQL. When no lookup read its dialect, it
-      // is read with `readWithoutDialect` as columnsWithoutDialect reads it in
-      // the dialects the profile's tables may have, and not at all without.
-      // A text with no SQL is reported above, and has nothing to read. A text
-      // that holds a query is reported here, and its columns are not read. An
-      // ANSI_SQL text whose dialect no lookup read holds a query only when it
-      // holds one in each dialect the profile's tables may have.
-      const texts = expressionSources(pf).filter(
-          s => noSqlReason(
-                   s.text, s.dialect,
-                   s.dialect === OSSIE_SQL ? undefined : pe.name,
-                   entryQuotedMatch(baseModel.version, s.dialect)) ===
-              undefined);
-      const queried = texts.filter(
-          s => holdsSubquery(s.text, s.dialect, dialect, candidates));
-      if (queried.length) {
-        errors.push(`${at}: ${queryProblem(
-            `field '${pe.name}.${pf.name}'`, queried.map(s => s.dialect),
-            word)}`);
-      }
-      const readable = texts.filter(
-          s => !queried.includes(s) &&
-              !(s.dialect === 'ANSI_SQL' && dialect === null &&
-                !opts.readWithoutDialect));
-      for (const {text, dialect: written} of readable) {
-        const columns = written === 'ANSI_SQL' && dialect === null ?
-            columnsWithoutDialect(text, candidates)?.columns :
-            columnReferences(
-                text, written === 'ANSI_SQL' && dialect ? dialect : written);
-        if (!columns) {
-          unreadable.add(fieldLabel(pe.name, pf.name));
-          continue;
-        }
-        const quotedMatch = entryQuotedMatch(baseModel.version, written);
-        for (const other of others) {
-          if (fieldsReadOn(columns, other, undefined, quotedMatch).length) {
-            errors.push(
-                `${at}: field '${pe.name}.${pf.name}' reads ${word} '${
-                    other}'; a field expression reads only its own ${word}`);
-          }
-        }
-        errors.push(...new Set(columns.flatMap(
-            c => qualifierCaseError(
-                     `${at}: field '${pe.name}.${pf.name}'`, c,
-                     entities.map(x => x.name), word, quotedMatch) ??
-                [])));
-        for (const ref of fieldsReadOn(columns, pe.name, known, quotedMatch)) {
-          if (unknownAncestry.has(pe.name)) continue;
-          const unmatched = columns.some(
-              c => c.name === ref && c.qualifier !== undefined &&
-                  declaredName(
-                      c.qualifier, c.quotedQualifier, [pe.name],
-                      quotedMatch) !== undefined &&
-                  declaredName(c.name, c.quotedName, known, quotedMatch) ===
-                      undefined);
-          if (!unmatched) continue;
-          const where = `${at}: field '${pe.name}.${pf.name}'`;
-          const cased =
-              fieldCaseErrors(where, columns, pe.name, ref, known, quotedMatch);
-          errors.push(
-              ...(cased.length ? cased : [
-                   `${where} reads '${pe.name}.${ref}', which is not a ` +
-                   `field of '${pe.name}'`
-                 ]));
-        }
-      }
+      ossie03FieldProblems({
+        field: pf,
+        entityName: pe.name,
+        entityNames,
+        version: baseModel.version,
+        where: `${at}: field '${pe.name}.${pf.name}'`,
+        word,
+        sourcesRead: dialect,
+        candidates,
+        read: readProfileEntry,
+        skipAnsiWithoutDialect: !opts.readWithoutDialect,
+        onUnread: () => unreadable.add(fieldLabel(pe.name, pf.name)),
+        period: false,
+        errors,
+      });
     }
   }
-  // A field that names itself, among the fields the profile restates and
-  // those it inherits from the model file, read in the text the profile's
-  // database runs, as push reads a model file's fields (see selfReferences).
-  // A cycle the caller reports in the model file, through the same texts, is
-  // left out, and each other cycle is reported once.
-  if (!is03) {
-    const cycleKey =
-        ({entity, cycle, texts}: ReturnType<typeof selfReferences>[0]) =>
-            JSON.stringify({entity, cycle, texts});
-    const callerReports = new Set(
-        opts.ownSqlOnly ?
-            selfReferences(baseModel, opts.ownSqlOnly.dialect).map(cycleKey) :
-            []);
-    const cycles = new Set(
-        selfReferences(profiled, dialect, excludedEntities)
-            .filter(c => !callerReports.has(cycleKey(c)))
-            .map(c => `${at}: ${
-                     selfReferenceMessage(
-                         c.entity, c.cycle, '', c.dialect, word)}`));
-    errors.push(...cycles);
-  }
 
-  // Key entries are physical column names in 0.2.0dev and declared/inherited
-  // field names in 0.3.0.
-  const keyJoinRoles = is03 ?
-      keyAndJoinFieldRoles(
-          baseModel, fieldNamesOf, profile, unknownAncestry, vanilla) :
-      undefined;
+  // Key entries are declared or inherited field names.
+  const keyJoinRoles = keyAndJoinFieldRoles(
+      baseModel, fieldNamesOf, profile, unknownAncestry, vanilla);
   for (const pe of profile.entities) {
-    if (is03) {
-      const entity = byName.get(pe.name);
-      if (!entity || entity.abstract || unknownAncestry.has(pe.name)) continue;
-      const known = fieldNamesOf.get(pe.name)?.names;
-      const where = `${at}: entity '${pe.name}'`;
+    const entity = byName.get(pe.name);
+    if (!entity || entity.abstract || unknownAncestry.has(pe.name)) continue;
+    const known = fieldNamesOf.get(pe.name)?.names;
+    const where = `${at}: entity '${pe.name}'`;
+    errors.push(...unknownKeyOrJoinFieldErrors(
+        where, 'primary_key', pe.name, pe.primaryKey ?? [], known, vanilla));
+    for (const uk of pe.uniqueKeys ?? []) {
       errors.push(...unknownKeyOrJoinFieldErrors(
-          where, 'primary_key', pe.name, pe.primaryKey ?? [], known, vanilla));
-      for (const uk of pe.uniqueKeys ?? []) {
-        errors.push(...unknownKeyOrJoinFieldErrors(
-            where, 'unique_keys', pe.name, uk, known, vanilla));
-      }
-      continue;
-    }
-    const keyColumns = [...(pe.primaryKey ?? []), ...(pe.uniqueKeys ?? []).flat()];
-    const bad = keyColumns.filter(c => !isColumnName(c));
-    if (bad.length) {
-      const named = bad.map(c => `'${c}'`).join(', ');
-      errors.push(
-          bad.length === 1 ?
-              `${at}: ${word} '${pe.name}' key column ${named} is not a ` +
-                  `physical column name` :
-              `${at}: ${word} '${pe.name}' key columns ${named} are not ` +
-                  `physical column names`);
+          where, 'unique_keys', pe.name, uk, known, vanilla));
     }
   }
 
-  // The profile's own keys, where the model file states keys (0.2.0dev only;
-  // in 0.3.0 omitting a key list inherits the model file's). In 0.2.0dev the
-  // profile's keys keep the model file's key shape.
-  for (const e of is03 ? [] : entities) {
-    const pe = bindingOf.get(e.name);
-    if (!pe || e.abstract) continue;
-    const missing: string[] = [];
-    const modelUniqueKeys = nonEmptyKeys(e.uniqueKeys);
-    const profileUniqueKeys = indexedNonEmptyKeys(pe.uniqueKeys);
-    if (e.keys.length && !pe.primaryKey?.length) missing.push('primary_key');
-    if (modelUniqueKeys.length && !profileUniqueKeys.length) {
-      missing.push('unique_keys');
-    }
-    if (missing.length) {
-      errors.push(
-          `${at}: ${word} '${e.name}' has no ${missing.join(' or ')} in this ` +
-          `profile; the model file's keys are columns of its own table, so ` +
-          `state this profile's keys`);
-    }
-    errors.push(...keyShapeErrors(
-        `${at}: ${word} '${e.name}'`, e.keys, pe.primaryKey ?? [],
-        modelUniqueKeys, profileUniqueKeys));
-  }
-
-  // Every relationship between bound entities bound (profile-only in 0.2.0dev;
-  // inherited when both lists are omitted in 0.3.0). Relationships touching an
-  // excluded entity are omitted.
+  // Every relationship between bound entities is bound (inherited when both
+  // lists are omitted). Relationships touching an excluded entity are omitted.
   for (const r of baseModel.relationships ?? []) {
     if (excludedEntities.has(r.source.entity) ||
         excludedEntities.has(r.destination.entity)) {
@@ -3278,45 +2980,26 @@ export function validateProfileCompleteness(
     }
     const pr = profile.relationships.find(x => x.name === r.name);
     if (r.association) continue;
-    if (is03) {
-      if (isHalfBoundProfileJoin(pr)) {
-        errors.push(`${at}: ${profileJoinMessage(
-            r.name, true, pr!.fromColumns.length ? 'from_columns' : 'to_columns')}`);
-        continue;
-      }
-      const {fromColumns: from, toColumns: to} = effectiveProfileJoin(r, pr);
-      if (!from.length || !to.length) {
-        errors.push(`${at}: ${profileJoinMessage(r.name, true)}`);
-      } else if (from.length !== to.length) {
-        errors.push(`${at}: ${joinLengthMessage(r.name, from.length, to.length)}`);
-      } else if (hasStatedProfileJoin(pr)) {
-        for (const [slot, ent, list] of [
-               ['from_columns', r.source.entity, pr!.fromColumns],
-               ['to_columns', r.destination.entity, pr!.toColumns],
-             ] as const) {
-          if (byName.has(ent) && !unknownAncestry.has(ent)) {
-            errors.push(...unknownKeyOrJoinFieldErrors(
-                `${at}: relationship '${r.name}'`, slot, ent, list,
-                fieldNamesOf.get(ent)?.names, vanilla));
-          }
-        }
-      }
+    if (isHalfBoundProfileJoin(pr)) {
+      errors.push(`${at}: ${profileJoinMessage(
+          r.name, pr!.fromColumns.length ? 'from_columns' : 'to_columns')}`);
       continue;
     }
-    const from = pr?.fromColumns ?? [];
-    const to = pr?.toColumns ?? [];
+    const {fromColumns: from, toColumns: to} = effectiveProfileJoin(r, pr);
     if (!from.length || !to.length) {
       errors.push(`${at}: ${profileJoinMessage(r.name)}`);
     } else if (from.length !== to.length) {
-      errors.push(
-          `${at}: ${joinLengthMessage(r.name, from.length, to.length)}`);
-    } else {
-      const bad = [...from, ...to].filter(c => !isColumnName(c));
-      if (bad.length) {
-        errors.push(
-            `${at}: relationship '${r.name}' join column ${
-                bad.map(c => `'${c}'`).join(', ')} is not a physical ` +
-            `column name`);
+      errors.push(`${at}: ${joinLengthMessage(r.name, from.length, to.length)}`);
+    } else if (hasStatedProfileJoin(pr)) {
+      for (const [slot, ent, list] of [
+             ['from_columns', r.source.entity, pr!.fromColumns],
+             ['to_columns', r.destination.entity, pr!.toColumns],
+           ] as const) {
+        if (byName.has(ent) && !unknownAncestry.has(ent)) {
+          errors.push(...unknownKeyOrJoinFieldErrors(
+              `${at}: relationship '${r.name}'`, slot, ent, list,
+              fieldNamesOf.get(ent)?.names, vanilla));
+        }
       }
     }
   }
@@ -3348,16 +3031,15 @@ export function validateProfileCompleteness(
       const bound = boundDeclaration(baseModel, entityName, fieldName);
       if (bound && excludedEntities.has(bound.owner) &&
           !byName.get(bound.owner)?.abstract) {
-        const colOpts = is03 ? {includePath: true} : undefined;
         for (const s of expressionSources(bound.field)) {
           if (s.dialect !== 'ANSI_SQL') continue;
-          const raw = columnReferences(s.text, 'ANSI_SQL', colOpts);
+          const raw = columnReferences(s.text, 'ANSI_SQL', {includePath: true});
           const quoted =
               raw?.find(c => c.qualifier === undefined && c.quotedName);
           if (quoted) {
             return {
               owner: bound.owner,
-              column: is03 && quoted.path ? quoted.path : quoted.name,
+              column: quoted.path ?? quoted.name,
             };
           }
         }
@@ -3397,7 +3079,7 @@ export function validateProfileCompleteness(
     for (const name of pe?.fieldsExclude ?? []) {
       if (fieldNamesOf.get(e.name)?.names.has(name)) {
         excluded.add(`${e.name}.${name}`);
-        const keyRole = keyJoinRoles?.get(e.name)?.get(name);
+        const keyRole = keyJoinRoles.get(e.name)?.get(name);
         if (keyRole) {
           errors.push(
               `${at}: entity '${e.name}' excludes field '${name}', which ${
@@ -3422,7 +3104,7 @@ export function validateProfileCompleteness(
             fieldNamesOf.get(e.name)?.inherited.has(f.name)) &&
           !(!unknownProfiled.has(e.name) &&
             excludedBaseBinding(e.name, f.name))) {
-        const isKeyOrJoin = Boolean(keyJoinRoles?.get(e.name)?.has(f.name));
+        const isKeyOrJoin = Boolean(keyJoinRoles.get(e.name)?.has(f.name));
         errors.push(
             `${at}: field '${e.name}.${f.name}' has no binding in the model ` +
             `file; bind it in 'fields'${
@@ -3452,7 +3134,7 @@ export function validateProfileCompleteness(
           if (fellBack) {
             read = excludedInheritedColumn(e.name, name);
             if (!read) {
-              const isKeyOrJoin = Boolean(keyJoinRoles?.get(e.name)?.has(name));
+              const isKeyOrJoin = Boolean(keyJoinRoles.get(e.name)?.has(name));
               errors.push(
                   `${at}: field '${e.name}.${name}' inherits an expression ` +
                   `from '${baseBound.owner}' that could not be verified ` +
@@ -3495,7 +3177,7 @@ export function validateProfileCompleteness(
                   activeMissing.some(
                       d => textsOrSql(baseBound.field, d).length > 0)) {
                 const isKeyOrJoin =
-                    Boolean(keyJoinRoles?.get(e.name)?.has(name));
+                    Boolean(keyJoinRoles.get(e.name)?.has(name));
                 errors.push(
                     `${at}: field '${e.name}.${name}' inherits an expression ` +
                     `from '${baseBound.owner}' that could not be verified ` +
@@ -3513,7 +3195,7 @@ export function validateProfileCompleteness(
       const through = read.owner === e.name ?
           'its model file expression' :
           `the expression it inherits from '${read.owner}'`;
-      const isKeyOrJoin = Boolean(keyJoinRoles?.get(e.name)?.has(name));
+      const isKeyOrJoin = Boolean(keyJoinRoles.get(e.name)?.has(name));
       errors.push(
           `${at}: field '${e.name}.${name}' reads column '${read.column}' ` +
           `through ${through}; bind it in 'fields' for this profile${
@@ -3537,7 +3219,7 @@ export function validateProfileCompleteness(
             !columnsForSource(text.text, 'ANSI_SQL', opts.ownSqlOnly.dialect);
         if (!asWritten && !callerFails) readOtherwise.add(what);
       };
-  const entityMetrics = is03 && profile.metricsExclude !== '*' ?
+  const entityMetrics = profile.metricsExclude !== '*' ?
       entityMetricsIndex(entities) :
       undefined;
   const excludedEntityLookup =
@@ -3558,12 +3240,11 @@ export function validateProfileCompleteness(
   // profile's database can run, checked once its sources name one database.
   // For 0.3.0 models, undeployed profiles warn instead of refusing.
   if (dialect) {
-    const ossie03 = isOssie03Version(baseModel.version);
-    const spannerVerified = dialect === 'SPANNER' && ossie03 && !(profiled.entities ?? []).some(
+    const spannerVerified = dialect === 'SPANNER' && !(profiled.entities ?? []).some(
         e => !e.abstract && !rejected.has(e.name) && !excludedEntities.has(e.name) &&
             Boolean(opts.assumedDialects?.has(dialectLookupKey(writtenSource(e).trim()) ?? '')));
-    const refuses = !ossie03 || (opts.refusesMissingText ?? true);
-    const defaultRefuses = !ossie03 || (opts.defaultRefusesMissingText ?? true);
+    const refuses = opts.refusesMissingText ?? true;
+    const defaultRefuses = opts.defaultRefusesMissingText ?? true;
     const missingDest = refuses ? errors : warnings;
     const missingItems: string[] = [];
     const deferredItems: string[] = [];
@@ -3574,14 +3255,14 @@ export function validateProfileCompleteness(
       for (const f of seenOf.get(e.name)?.values() ?? []) {
         // validateInlineDialects reports a field inherited unchanged, unless
         // this profile is deployed (refuses) and the model file only warns,
-        // or, for 0.3.0, unless its report in this run leaves the field out.
+        // or its report in this run leaves the field out.
         const asInModelFile = fieldsOf.get(e.name)?.get(f.name);
         const label = fieldLabel(e.name, f.name);
         const reported = !!asInModelFile &&
             sameBinding(f, asInModelFile) &&
             sourcesDialect({entities: [e]}) === dialect &&
             !(refuses && !defaultRefuses) &&
-            (!ossie03 || !opts.inlineItems || opts.inlineItems.has(label));
+            (!opts.inlineItems || opts.inlineItems.has(label));
         if (!noTextFor(f, [dialect]) || reportedStrippedExcluded.has(label)) {
           continue;
         }
@@ -3602,17 +3283,15 @@ export function validateProfileCompleteness(
     if (profile.metricsExclude !== '*') {
       const excludedMetrics = new Set(profile.metricsExclude ?? []);
       const aggDependents = new Map<string, string[]>();
-      if (is03) {
-        for (const mt of baseModel.metrics ?? []) {
-          if (excludedMetrics.has(mt.name) || !mt.sql ||
-              noSqlReason(mt.sql, OSSIE_SQL) !== undefined) {
-            continue;
-          }
-          for (const ref of ossieAggMetricRefs(mt.sql, entityMetrics!)) {
-            const list = aggDependents.get(ref.qualifiedName) ?? [];
-            if (!list.includes(mt.name)) list.push(mt.name);
-            aggDependents.set(ref.qualifiedName, list);
-          }
+      for (const mt of baseModel.metrics ?? []) {
+        if (excludedMetrics.has(mt.name) || !mt.sql ||
+            noSqlReason(mt.sql, OSSIE_SQL) !== undefined) {
+          continue;
+        }
+        for (const ref of ossieAggMetricRefs(mt.sql, entityMetrics!)) {
+          const list = aggDependents.get(ref.qualifiedName) ?? [];
+          if (!list.includes(mt.name)) list.push(mt.name);
+          aggDependents.set(ref.qualifiedName, list);
         }
       }
       for (const {metric: m, owner, qualifiedName} of allMetrics(profiled)) {
@@ -3635,7 +3314,7 @@ export function validateProfileCompleteness(
                 deps.map(d => `'${d}'`).join(', ')} to 'metrics_exclude'`;
         // A Spanner deployment refuses any metric the profile leaves in,
         // so a text for it, written or imported, does not pass there.
-        if (is03 && opts.deployedToSpanner) {
+        if (opts.deployedToSpanner) {
           missingItems.push(metricLabel(qualifiedName));
           missingDest.push(
               `${at}: metric '${qualifiedName}' has no expression for ${dialect} or ` +
@@ -3671,52 +3350,10 @@ export function validateProfileCompleteness(
     opts.onMissingTextChecked?.(missingItems, deferredItems);
   }
 
-  // Each field that depends on an excluded one, and the excluded field it
-  // reaches.
-  const dangling = new Map<string, string>();
-  let grew = true;
-  while (grew) {
-    grew = false;
-    for (const e of entities) {
-      if (e.abstract || excludedEntities.has(e.name)) continue;
-      for (const f of seenOf.get(e.name)?.values() ?? []) {
-        const key = `${e.name}.${f.name}`;
-        if (excluded.has(key) || dangling.has(key)) continue;
-        // A field reads only its own entity's fields. An
-        // inherited field is read in the form its declaring ancestor wrote it,
-        // because inheritance strips the qualifier when it copies one down.
-        for (const dep of fieldDependencies(
-                 profiled, e.name, f.name,
-                 fieldNamesOf.get(e.name)?.names ?? [], unreadable, dialect,
-                 noteUnread)) {
-          const target = `${e.name}.${dep}`;
-          if (excluded.has(target) || dangling.has(target)) {
-            dangling.set(key, dangling.get(target) ?? target);
-            grew = true;
-            break;
-          }
-        }
-      }
-    }
-  }
-  for (const [field, reached] of dangling) {
-    const [entity, name] = field.split('.');
-    // A field the entity's binding lists in 'fields' cannot be in
-    // 'fields_exclude' too.
-    const bound =
-        bindingOf.get(entity)?.fields?.some(f => f.name === name) ?? false;
-    errors.push(
-        `${at}: field '${field}' depends on '${reached}', which this ` +
-        `profile excludes; ${bound ? 'move' : 'add'} '${name}' ${
-            bound ? "from 'fields' " : ''}to the 'fields_exclude' of ${word} ` +
-        `'${entity}', or rebind it`);
-  }
-  const why = (target: string) => excluded.has(target) ?
-      'which this profile excludes' :
-      `which depends on '${dangling.get(target)}', an excluded field`;
+  const why = 'which this profile excludes';
   if (profile.metricsExclude !== '*') {
     const metricExcluded = new Set(profile.metricsExclude ?? []);
-    const unavailableTargets = [...excluded, ...dangling.keys()];
+    const unavailableTargets = [...excluded];
     const unavailableEntityMetrics = new Map<string, string>();
     for (const e of profiled.entities ?? []) {
       if (excludedEntities.has(e.name)) {
@@ -3746,7 +3383,7 @@ export function validateProfileCompleteness(
         if (reached.length) {
           errors.push(
               `${at}: metric '${qName}' reaches ${
-                  reached.map(r => `'${r}', ${why(r)}`).join('; ')}; add '${
+                  reached.map(r => `'${r}', ${why}`).join('; ')}; add '${
                   qName}' to 'metrics_exclude'`);
           unavailableEntityMetrics.set(
               qName,
@@ -3802,7 +3439,7 @@ export function validateProfileCompleteness(
       // In 0.3.0, `m.sql` is the defining semantic dependency for AGG(E.m)
       // cascading even when a dialect entry holds the expanded aggregate.
       const aggRefs = sqlAggRefs ??
-          (is03 && m.sql && noSqlReason(m.sql, OSSIE_SQL) === undefined ?
+          (m.sql && noSqlReason(m.sql, OSSIE_SQL) === undefined ?
                ossieAggMetricRefs(m.sql, entityMetrics!) :
                []);
       const label = metricLabel(m.name);
@@ -3827,7 +3464,7 @@ export function validateProfileCompleteness(
         unreadable.add(label);
         noteUnread(label, m, text);
       }
-      const reached = [...excluded, ...dangling.keys()].filter(target => {
+      const reached = [...excluded].filter(target => {
         const [te, tf] = target.split('.');
         return read.some(
             ({columns, quotedMatch}) => fieldsReadOn(
@@ -3841,7 +3478,7 @@ export function validateProfileCompleteness(
                        .filter(q => unavailableEntityMetrics.has(q))),
       ];
       const parts = [
-        ...reached.map(r => `'${r}', ${why(r)}`),
+        ...reached.map(r => `'${r}', ${why}`),
         ...unavailableAggs.map(
             q => `'${q}' via AGG, ${unavailableEntityMetrics.get(q)!}`),
       ];
@@ -3881,11 +3518,11 @@ export function profileUncoveredJoinMessage(
 
 /**
  * Checks key coverage across bindings on the checked join sides (`to_columns`
- * for 0.2.0dev and 0.3.0 ManyToOne/OneToOne, `from_columns` for OneToMany and
- * advisory OneToOne). In 0.3.0, graph bindings refuse while non-graph bindings
- * and OneToOne's `from` side warn into `opts.warnings` (keyless entities stay
- * silent on warning sides). Skips profiles overriding neither join nor that
- * side's keys unless graph-deployed while the model file is not.
+ * for ManyToOne/OneToOne, `from_columns` for OneToMany and advisory OneToOne).
+ * Graph bindings refuse while non-graph bindings and OneToOne's `from` side
+ * warn into `opts.warnings` (keyless entities stay silent on warning sides).
+ * Skips profiles overriding neither join nor that side's keys unless
+ * graph-deployed while the model file is not.
  */
 export function validateProfileConsistency(
     baseModel: SemanticModel, profiles: ProfileSpec[],
@@ -3897,10 +3534,9 @@ export function validateProfileConsistency(
   const errors: Array<{problem: string; profile?: string}> = [];
   const entities = baseModel.entities ?? [];
   const byName = new Map(entities.map(e => [e.name, e]));
-  const is03 = isOssie03Version(baseModel.version);
-  const vanilla = is03 && flavorOf(baseModel.version) === 'ossie';
-  const fieldNamesOf = is03 ? declaredFieldNames(baseModel) : undefined;
-  const unknownAncestry = is03 ? unresolvedEntities(baseModel) : undefined;
+  const vanilla = flavorOf(baseModel.version) === 'ossie';
+  const fieldNamesOf = declaredFieldNames(baseModel);
+  const unknownAncestry = unresolvedEntities(baseModel);
   const graphProfiles: ReadonlySet<string> =
       opts?.graphProfiles ?? graphDeploymentProfiles(baseModel.deployments);
   const excludedByProfile =
@@ -3909,19 +3545,17 @@ export function validateProfileConsistency(
     if (r.association) continue;
     const appliedProfile = profiles.find(p => p.name === applied);
     const appliedJoin = appliedProfile?.relationships.find(x => x.name === r.name);
-    const sides = !is03 ? [{side: 'to' as const, required: true}] : checkedJoinSides(r);
-    for (const {side, required} of sides) {
+    for (const {side, required} of checkedJoinSides(r)) {
       const end = side === 'from' ? r.source : r.destination;
       const listName = side === 'from' ? 'from_columns' : 'to_columns';
       const target = byName.get(end.entity);
       if (!target || target.abstract) continue;
       const appliedTarget = appliedProfile?.entities.find(e => e.name === target.name);
-      const appliedOverrides = is03 ?
-          Boolean(hasStatedProfileJoin(appliedJoin) ||
-                  profileKeyState(target, appliedTarget).statesKeys) :
-          Boolean(appliedJoin?.toColumns.length);
-      const defaultIsError = !is03 || (required && graphProfiles.has(DEFAULT_PROFILE));
-      const appliedIsError = !is03 || (required && graphProfiles.has(applied ?? DEFAULT_PROFILE));
+      const appliedOverrides = Boolean(
+          hasStatedProfileJoin(appliedJoin) ||
+          profileKeyState(target, appliedTarget).statesKeys);
+      const defaultIsError = required && graphProfiles.has(DEFAULT_PROFILE);
+      const appliedIsError = required && graphProfiles.has(applied ?? DEFAULT_PROFILE);
       // Push's own key check reports this binding's join, so it is left out here.
       // When an off-graph profile inherits from a graph-deployed default, keep
       // checking the model file so its graph error is not masked. When the
@@ -3933,14 +3567,14 @@ export function validateProfileConsistency(
       const checkedByPush = applied === undefined || appliedExcludes ?
           undefined :
           appliedOverrides ? `profile '${applied}'` :
-          (!is03 || appliedIsError === defaultIsError) ? 'the model file' : undefined;
+          appliedIsError === defaultIsError ? 'the model file' : undefined;
       // `profile` is unset for the model file.
       const record =
           (who: string, cols: string[], pk: string[], uks: string[][],
            isError: boolean, profile?: string) => {
-            if (!cols.length || (is03 && unknownAncestry!.has(target.name))) return;
+            if (!cols.length || unknownAncestry.has(target.name)) return;
             const resolved = targetKeysFor(
-                cols, pk, uks, target.name, is03, fieldNamesOf, vanilla);
+                cols, pk, uks, target.name, true, fieldNamesOf, vanilla);
             if (!resolved || (!isError && !hasUsableKey(resolved.primaryKey, resolved.uniqueKeys))) {
               return;
             }
@@ -3962,29 +3596,20 @@ export function validateProfileConsistency(
             excluded.has(r.destination.entity)) {
           continue;
         }
+        if (p.name === applied) continue;
         const pr = p.relationships.find(x => x.name === r.name);
         const pe = p.entities.find(e => e.name === target.name);
-        if (is03) {
-          if (p.name === applied) continue;
-          const {invalid, statesKeys} = profileKeyState(target, pe);
-          const profileIsError = required && graphProfiles.has(p.name);
-          if (isHalfBoundProfileJoin(pr) || invalid ||
-              (!hasStatedProfileJoin(pr) && !statesKeys &&
-               !(profileIsError && !defaultIsError))) {
-            continue;
-          }
-          const effJoin = effectiveProfileJoin(r, pr);
-          const cols = side === 'from' ? effJoin.fromColumns : effJoin.toColumns;
-          const {primaryKey, uniqueKeys} = effectiveProfileKeys(target, pe);
-          record(`profile '${p.name}'`, cols, primaryKey, uniqueKeys, profileIsError, p.name);
+        const {invalid, statesKeys} = profileKeyState(target, pe);
+        const profileIsError = required && graphProfiles.has(p.name);
+        if (isHalfBoundProfileJoin(pr) || invalid ||
+            (!hasStatedProfileJoin(pr) && !statesKeys &&
+             !(profileIsError && !defaultIsError))) {
           continue;
         }
-        record(
-            `profile '${p.name}'`, pr?.toColumns ?? [],
-            pe?.primaryKey?.length ? pe.primaryKey : target.keys,
-            nonEmptyKeys(pe?.uniqueKeys).length ? pe!.uniqueKeys! :
-                                                  target.uniqueKeys ?? [],
-            true, p.name);
+        const effJoin = effectiveProfileJoin(r, pr);
+        const cols = side === 'from' ? effJoin.fromColumns : effJoin.toColumns;
+        const {primaryKey, uniqueKeys} = effectiveProfileKeys(target, pe);
+        record(`profile '${p.name}'`, cols, primaryKey, uniqueKeys, profileIsError, p.name);
       }
     }
   }
@@ -4105,10 +3730,9 @@ export function namedProfileErrors(
       specs.push(spec);
       const profileWarnings: string[] = [];
       const docDeployments = deployedByDoc?.get(d.name);
-      const refusesMissingText = !isOssie03Version(logical.version) ||
+      const refusesMissingText =
           deployedByDoc === undefined || profileDeployed(docDeployments, p.name);
-      const defaultRefusesMissingText = !isOssie03Version(logical.version) ||
-          deployedByDoc === undefined ||
+      const defaultRefusesMissingText = deployedByDoc === undefined ||
           profileDeployed(docDeployments, DEFAULT_PROFILE);
       const spannerDeployments:
           ReadonlyArray<{profile?: string; engine?: string; target?: string}>|undefined =
@@ -4274,71 +3898,27 @@ export function boundDeclaration(
 
 // The first column `entityName`'s binding of `field` reads, as written, and
 // the entity that declares it (see boundDeclaration), or undefined when that
-// entity is abstract. A column is a reference no entity name qualifies, read
-// in the texts a database of `dialect` runs (see textsOrSql). For a 0.3.0
-// model, whose field expressions read only their own table's columns, it
-// returns the first reference as written, qualified or not, without quotes
-// (keeping all parts of a struct path such as `Party.addr.nm`). With no dialect
-// known, an ANSI_SQL text gives only the columns BigQuery reads in it too (see
-// columnsForSource).
+// entity is abstract. Field expressions read only their own table's columns, so
+// this returns the first reference without quotes (keeping all parts of a
+// struct path such as `Party.addr.nm`) in the texts a database of `dialect`
+// runs (see textsOrSql). With no dialect known, an ANSI_SQL text gives only the
+// columns BigQuery reads in it too (see columnsForSource).
 export function columnBinding(
     model: SemanticModel, entityName: string, field: string,
     dialect?: string|null): {owner: string; column: string}|undefined {
   const byName = new Map((model.entities ?? []).map(e => [e.name, e]));
   const bound = boundDeclaration(model, entityName, field);
   if (!bound || byName.get(bound.owner)?.abstract) return undefined;
-  const ossie03 = isOssie03Version(model.version);
   for (const {text, dialect: read} of textsOrSql(bound.field, dialect)) {
-    const c = columnsForSource(text, read, dialect, ossie03)
-                  ?.find(c => ossie03 || c.qualifier === undefined ||
-                             declaredName(
-                                 c.qualifier, c.quotedQualifier,
-                                 [...byName.keys()], 'exact') === undefined);
+    const c = columnsForSource(text, read, dialect, true)?.[0];
     if (c) {
       return {
         owner: bound.owner,
-        column: ossie03 && c.path ? c.path :
-            c.qualifier           ? `${c.qualifier}.${c.name}` :
-                                    c.name,
+        column: c.path ?? (c.qualifier ? `${c.qualifier}.${c.name}` : c.name),
       };
     }
   }
   return undefined;
-}
-
-// The fields of its own entity that `field` reads on `entityName`, from the
-// texts a profile of `dialect` evaluates (see textsFor), each as `fields`
-// declares it when it names one of them (see fieldsReadOn), and as written
-// otherwise. The declaration read is the one boundDeclaration gives, read
-// with its entity's qualifier.
-function fieldDependencies(
-    model: SemanticModel, entityName: string, field: string,
-    fields: DeclaredNames, unreadable: Set<string>, dialect?: string|null,
-    onUnread?: (what: string, owner: Field,
-                text: {text: string; dialect: string}) => void): string[] {
-  // In 0.3.0, field expressions read backing-table columns and never depend on
-  // sibling fields.
-  if (isOssie03Version(model.version)) return [];
-  const bound = boundDeclaration(model, entityName, field);
-  if (!bound) return [];
-  const name = bound.owner;
-  const deps = new Set<string>();
-  for (const text of textsFor(bound.field, dialect)) {
-    // A text with no SQL has nothing to read.
-    if (noSqlReason(text.text, text.dialect, name, 'exact') !== undefined) {
-      continue;
-    }
-    const columns = columnReferences(text.text, text.dialect);
-    if (!columns) {
-      unreadable.add(fieldLabel(name, field));
-      onUnread?.(fieldLabel(name, field), bound.field, text);
-      continue;
-    }
-    for (const dep of fieldsReadOn(columns, name, fields, 'exact')) {
-      deps.add(dep);
-    }
-  }
-  return [...deps];
 }
 
 // Whether a primary key and unique keys state a key. An empty unique key
@@ -4346,55 +3926,6 @@ function fieldDependencies(
 export function statesKey(
     primaryKey: string[]|undefined, uniqueKeys: string[][]|undefined): boolean {
   return hasUsableKey(primaryKey ?? [], uniqueKeys ?? []);
-}
-
-// Errors where a named profile's stated keys differ in size from the model
-// file's: primary_key column count, unique_keys count, and each unique key's
-// column count in order. Missing keys are reported separately.
-function keyShapeErrors(
-    where: string, modelPrimaryKey: readonly string[],
-    profilePrimaryKey: readonly string[],
-    modelUniqueKeys: ReadonlyArray<readonly string[]>,
-    profileUniqueKeys:
-        ReadonlyArray<{columns: readonly string[]; index: number}>): string[] {
-  const errors: string[] = [];
-  const keep = "a profile's keys keep the model file's key shape";
-  const count = (n: number, noun: string) => `${n} ${noun}${n === 1 ? '' : 's'}`;
-  if (modelPrimaryKey.length && profilePrimaryKey.length &&
-      profilePrimaryKey.length !== modelPrimaryKey.length) {
-    errors.push(
-        `${where} primary_key states ` +
-        `${count(profilePrimaryKey.length, 'column')} where the model file ` +
-        `states ${modelPrimaryKey.length}; ${keep}, so state ` +
-        `${modelPrimaryKey.length}`);
-  }
-  if (!modelUniqueKeys.length || !profileUniqueKeys.length) return errors;
-  if (profileUniqueKeys.length !== modelUniqueKeys.length) {
-    errors.push(
-        `${where} states ${count(profileUniqueKeys.length, 'unique key')} ` +
-        `where the model file states ${modelUniqueKeys.length}; ${keep}, so ` +
-        `state ${modelUniqueKeys.length}`);
-    return errors;
-  }
-  for (let i = 0; i < modelUniqueKeys.length; i++) {
-    const {columns, index} = profileUniqueKeys[i];
-    if (columns.length !== modelUniqueKeys[i].length) {
-      errors.push(
-          `${where} unique_keys entry ${index + 1} states ` +
-          `${count(columns.length, 'column')} where the model file states ` +
-          `${modelUniqueKeys[i].length}; ${keep}, so state ` +
-          `${modelUniqueKeys[i].length}`);
-    }
-  }
-  return errors;
-}
-
-// Non-empty unique keys paired with their original index in `keys`.
-function indexedNonEmptyKeys(keys: ReadonlyArray<readonly string[]>|undefined):
-    Array<{columns: readonly string[]; index: number}> {
-  return (keys ?? [])
-      .map((columns, index) => ({columns, index}))
-      .filter(k => k.columns.length > 0);
 }
 
 // The unique keys in `keys` that hold a column. An empty unique key counts as

@@ -27,10 +27,8 @@ import {applyProfile, loadProfileFile} from '../../../src/libts/semantic/resolve
 import {generateSpannerPropertyGraph} from '../../../src/libts/semantic/spanner';
 import {loadSqlEngine} from '../../../src/libts/semantic/sql_parser';
 
-import {pinOssie03, withOssie03, withOssie03KcMetadata} from '../ossie03';
+import {withOssie03KcMetadata} from '../ossie03';
 import {FIRST_GEN_OPTS, firstGenEntries} from './fixtures/first_gen_entries';
-
-pinOssie03('1');
 
 const OPTS = {
   project: 'dest',
@@ -144,7 +142,6 @@ beforeAll(loadSqlEngine);
 afterEach(() => {
   mock.restore();
 });
-
 
 describe('pullKnowledgeCatalog: single-model invariant and robustness', () => {
   test(
@@ -263,11 +260,13 @@ describe('pullKnowledgeCatalog: single-model invariant and robustness', () => {
              .rejects.toThrow("the stored version '0.4.0' of model 'sales'");
        });
 
-  // With the 0.3 flag on, upgrading kcmd does not make a model stored in a
-  // 0.2.0.dev0 version readable, so pull advises only deleting it. A stored
-  // 0.4.0 model keeps the advice to upgrade.
+  // Upgrading kcmd does not make a model stored in a 0.2.0.dev0 version
+  // readable, so pull advises only deleting it. A stored 0.4.0 model keeps the
+  // advice to upgrade.
   test.each([
     ['0.2.0.dev0', 'If losing that model is acceptable, delete it in ' +
+         'Knowledge Catalog and push again.'],
+    ['0.2.0.dev0/google', 'If losing that model is acceptable, delete it in ' +
          'Knowledge Catalog and push again.'],
     ['0.4.0', 'Upgrade kcmd to a version that supports it.'],
   ])('a model stored with version %s stops the pull',
@@ -281,19 +280,6 @@ describe('pullKnowledgeCatalog: single-model invariant and robustness', () => {
                "group 'eg' is not supported by this kcmd, so pull wrote " +
                `nothing for it. ${advice}`));
      });
-
-  // Flag-off branch (loader.ts:209-218, kc_converter.ts:250-262): with
-  // KCMD_OSSIE_0_3=0, a stored 0.3.0.dev0 model is rejected with upgrade advice.
-  test('with KCMD_OSSIE_0_3=0, a model stored with version 0.3.0.dev0 stops the pull',
-       () => withOssie03('0', async () => {
-         const entries = storeVersion(entriesFor(SALES), '0.3.0.dev0');
-         stubClient(entries, entries);
-         await expect(pullKnowledgeCatalog(new CatalogClient({} as any), OPTS))
-             .rejects.toThrow(new Error(
-                 "the stored version '0.3.0.dev0' of model 'sales' in entry " +
-                 "group 'eg' is not supported by this kcmd, so pull wrote " +
-                 'nothing for it. Upgrade kcmd to a version that supports it.'));
-       }));
 
   test(
       'a child whose parentEntry does not resolve is kept (sole-anchor ' +
@@ -318,7 +304,6 @@ describe('pullKnowledgeCatalog: single-model invariant and robustness', () => {
         expect(lookup).toHaveBeenCalledTimes(3);
       });
 });
-
 
 describe('pullKnowledgeCatalog: a model an older kcmd pushed', () => {
   const isCopy = (e: Entry) => e.entryType.endsWith('/semantic-model-file');
@@ -362,7 +347,6 @@ describe('pullKnowledgeCatalog: a model an older kcmd pushed', () => {
                  'entry\'s kcmd-push-state label still says writing');
        });
 });
-
 
 describe('pullKnowledgeCatalog: second-generation models', () => {
   const TABLE = (t: string) =>
@@ -647,48 +631,6 @@ metrics:
   test('a vanilla model pulled and pushed again gives what its push gave',
        () => roundTrip(VANILLA, {}));
 
-  // 0.2.0.dev0 branches (loader.ts:198-211, knowledge_catalog.ts:555-557, 773-775,
-  // kc_converter.ts:666, 764-770, osi_converter.ts:343-346, 905, 1058, 1085):
-  // flag-off round-trips 0.2.0.dev0/google string custom_extensions, bare-string
-  // expressions, dialects lists, and vanilla 0.2.0.dev0 JSON-string GOOGLE blocks.
-  test('with KCMD_OSSIE_0_3=0, 0.2.0.dev0 Google and vanilla models round-trip string custom_extensions and expressions',
-       () => withOssie03('0', async () => {
-         const g02 = `version: "0.2.0.dev0/google"
-semantic_model:
-  - name: shop02
-    custom_extensions: [{vendor_name: LOOKER, data: 'not json at all'}]
-    entities:
-      - name: orders
-        source: ${TABLE('orders')}
-        primary_key: [id]
-        fields:
-          - {name: id, expression: id}
-          - {name: amt, expression: {dialects: [{dialect: BIGQUERY, expression: amt_bq}, {dialect: ANSI_SQL, expression: amt}]}}
-    metrics:
-      - {name: order_count, entity: orders, expression: COUNT(*)}
-`;
-         const {pulled: pg} = await roundTrip(g02, {});
-         expect(pg.models[0].customExtensions)
-             .toEqual([{vendorName: 'LOOKER', data: 'not json at all'}]);
-         expect(pg.models[0].entities[0].fields[0].stringForm).toBe(true);
-         expect(pg.models[0].entities[0].fields[1].stringForm).toBe(false);
-
-         mock.restore();
-         const v02 = `version: "0.2.0.dev0"
-semantic_model:
-  - name: store02
-    custom_extensions:
-      - {vendor_name: DBT, data: '{"n": 1}'}
-      - {vendor_name: GOOGLE, data: '${JSON.stringify({deployments: [{name: 'main', target: GRAPH('main')}]})}'}
-    datasets:
-      - name: orders
-        source: ${TABLE('orders')}
-        primary_key: [id]
-        fields: [{name: id, expression: {dialects: [{dialect: ANSI_SQL, expression: id}]}}]
-`;
-         await roundTrip(v02, {});
-       }));
-
   // A 0.3.0 model stores each third-party block's data as JSON text, which
   // pull reads back into the mapping, on the model, an entity, a field, a
   // relationship and a metric.
@@ -854,9 +796,9 @@ metrics:
          const {entries} = generateCatalogResources(loaded(), opts);
          // The aspect types read for the model, an entity, a metric and a
          // relationship, each named by its id in the type project. Pull
-         // requests semantic-extended-metadata only when both KCMD_OSSIE_0_3=1
-         // and KCMD_OSSIE_0_3_KC_METADATA=1, and refuses stored cardinality
-         // when KCMD_OSSIE_0_3_KC_METADATA is off.
+         // requests semantic-extended-metadata only when
+         // KCMD_OSSIE_0_3_KC_METADATA=1, and refuses stored cardinality when
+         // KCMD_OSSIE_0_3_KC_METADATA is off.
          const prefix = 'projects/types/locations/global/aspectTypes/';
          const OBJECT = ['guidelines', 'semantic-extensions', 'overview'];
          const ids = [
@@ -895,54 +837,6 @@ metrics:
            ['semantic-model', ...OBJECT],
            ['semantic-entity', 'schema', 'sql-expressions', ...OBJECT, 'semantic-extended-metadata'],
            ['semantic-metric', 'sql-expressions', ...OBJECT, 'semantic-extended-metadata'],
-           ['semantic-relationship', ...OBJECT],
-         ]);
-
-         // Flag-off branch (kc_read.ts:171-175): with KCMD_OSSIE_0_3=0,
-         // semantic-extended-metadata is omitted even when
-         // KCMD_OSSIE_0_3_KC_METADATA=1.
-         mock.restore();
-         const {entries: entries02} = withOssie03('0', () =>
-             generateCatalogResources(
-                 loadModels(`version: "0.2.0.dev0/google"
-semantic_model:
-  - name: shop
-    entities:
-      - name: customers
-        source: ${TABLE('customers')}
-        primary_key: [id]
-        fields: [{name: id, expression: id}]
-      - name: orders
-        source: ${TABLE('orders')}
-        primary_key: [id]
-        fields:
-          - {name: id, expression: id}
-          - {name: cust_id, expression: cust_id}
-          - {name: amount, expression: amount}
-    relationships:
-      - name: order_customer
-        from: orders
-        to: customers
-        from_columns: [cust_id]
-        to_columns: [id]
-    metrics:
-      - name: revenue
-        entity: orders
-        expression: SUM(orders.amount)
-`).models[0],
-                 opts));
-         const {lookup: lookupFlagOff} = stubClient(entries02, entries02);
-         await withOssie03('0', () => withOssie03KcMetadata('1', () => pullKnowledgeCatalog(cat, OPTS)));
-         const readFlagOff = new Map<string, string[]>(lookupFlagOff.mock.calls.map(
-             (c: any[]) => [entryIdOf(c[2]), c[3]?.aspects ?? []]));
-         const ids02 = [
-           'shop', 'shop/entities/customers', 'shop/metrics/revenue',
-           'shop/relationships/order_customer',
-         ];
-         expect(ids02.map(id => readFlagOff.get(id)?.map(t => t.replace(prefix, '')))).toEqual([
-           ['semantic-model', ...OBJECT],
-           ['semantic-entity', 'schema', 'sql-expressions', ...OBJECT],
-           ['semantic-metric', 'sql-expressions', ...OBJECT],
            ['semantic-relationship', ...OBJECT],
          ]);
        });
