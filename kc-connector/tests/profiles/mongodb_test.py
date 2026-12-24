@@ -635,6 +635,7 @@ class RecipeTest(unittest.TestCase):
             "mongodb://reader:not-a-real-password@localhost",
             "reader:not-a-real-password",
             "not-a-real-password",
+            "localhost",
         ],
     )
 
