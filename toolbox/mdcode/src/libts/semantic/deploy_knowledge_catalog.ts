@@ -70,7 +70,7 @@ import * as crm from '../gcp/crm';
 import {_typeRefToName, Aspect, CatalogClient, Entry, EntryLink} from '../gcp/dataplex';
 import type {OverviewSidecar} from '../layouts/semantic-model';
 
-import {modelNameOf, needsStoredCardinalityCheck, unsupportedSpecVersion, unsupportedStoredCardinalityError, unsupportedVersionMessage} from './kc_converter';
+import {modelNameOf, needsStoredMetadataCheck, unsupportedSpecVersion, unsupportedStoredMetadataError, unsupportedVersionMessage} from './kc_converter';
 import {collectCustomTypes, customTypeHome, PUSH_FINISHED, PUSH_STATE_LABEL, PUSH_WRITING} from './kc_custom_types';
 import {anchorId, collectEntityNames, collectOwnedEntries, entryAspectKeys, entryId, entryTypeId, isAnchorEntry, isDependentEntry, isEntryOwner, isLinkOwner, isModelLink, KcAnchor, linkId, linkTypeId, sameLinkReferences,} from './kc_entries';
 import {entryIdOf} from './kc_ids';
@@ -259,8 +259,9 @@ async function withPropagationRetry<T>(
  *   4. Reads the model entry the listing holds, as storedVersionError does,
  *      and fails when the read fails or the entry holds a specVersion this
  *      kcmd does not support. When KCMD_OSSIE_0_3_KC_METADATA is off and the
- *      stored model is 0.3.0, reads every listed relationship entry owned by
- *      the model and fails if any read fails or holds recognized cardinality.
+ *      stored model is 0.3.0, reads every listed relationship, entity, and
+ *      metric entry owned by the model and fails if any read fails or holds
+ *      recognized cardinality or semantic-extended-metadata.
  *   5. Fails if an unrecognized model's anchor entry is present without
  *      `--force-remove`.
  *   6. Verifies that every custom entry type and aspect type required by the
@@ -412,8 +413,8 @@ export async function deployEmittedModels(
  *   3. Reads the model entry the listing holds, as storedVersionError does,
  *      and fails when the read fails or the entry holds a specVersion this
  *      kcmd does not support. When KCMD_OSSIE_0_3_KC_METADATA is off and the
- *      stored model is 0.3.0, checks every owned listed relationship entry
- *      for stored cardinality.
+ *      stored model is 0.3.0, checks every owned listed relationship, entity,
+ *      and metric entry for stored cardinality or semantic-extended-metadata.
  *   4. Validates that the listing contains no foreign models unless
  *      `--force-remove` is set. When it refuses them, it reads each foreign
  *      model entry to name a version this kcmd does not support.
@@ -462,18 +463,18 @@ async function preflightEmittedModels(
   if (listing.error) return {result: result(false, listing.error)};
   const existing = listing.entries;
 
-  // 3. Check the version of the model entry the listing holds, and check
-  //    stored 0.3.0 relationships for unsupported cardinality before any
-  //    dry-run plan or catalog write.
+  // 3. Check the stored model version, and check stored 0.3.0 relationships,
+  //    entities, and metrics for unsupported metadata before any dry-run plan
+  //    or catalog write.
   const listedModel = listedModelEntry(model.resources, existing);
   if (listedModel) {
     const stored = await storedVersionError(
         cat, opts, model.resources.entries[0], listedModel);
     if (stored.error) return {result: result(false, stored.error)};
     if (stored.anchor) {
-      const cardinalityError = await storedCardinalityError(
+      const metadataError = await storedUnsupportedMetadataError(
           cat, opts, model.resources, existing, stored.anchor);
-      if (cardinalityError) return {result: result(false, cardinalityError)};
+      if (metadataError) return {result: result(false, metadataError)};
     }
   }
 
@@ -1174,37 +1175,52 @@ async function storedVersionError(
   return error ? {error} : {anchor: read.result};
 }
 
+const STORED_METADATA_CHECKS = new Map<
+    string, {aspect: string; noun: string; what: string}>([
+  ['semantic-relationship', {aspect: '/aspectTypes/semantic-relationship', noun: 'relationship', what: 'stored cardinality'}],
+  ['semantic-entity', {aspect: '/aspectTypes/semantic-extended-metadata', noun: 'entity', what: 'stored extended metadata'}],
+  ['semantic-metric', {aspect: '/aspectTypes/semantic-extended-metadata', noun: 'metric', what: 'stored extended metadata'}],
+]);
+
 /**
- * Checks every listed `semantic-relationship` entry owned by `resources` when
- * pushing over a stored 0.3.0 model with `KCMD_OSSIE_0_3_KC_METADATA` off.
- * Fails closed when any read fails or holds a recognized `cardinality`.
+ * Checks every listed relationship, entity, and metric entry owned by
+ * `resources` when pushing over a stored 0.3.0 model with
+ * `KCMD_OSSIE_0_3_KC_METADATA` off. Fails closed when any read fails or holds
+ * recognized `cardinality` or `semantic-extended-metadata`.
  */
-async function storedCardinalityError(
+async function storedUnsupportedMetadataError(
     cat: CatalogClient, opts: KcDeployOptions, resources: kcEmit.KcResources,
     existing: readonly Entry[], storedAnchor: Entry): Promise<string|undefined> {
-  if (!needsStoredCardinalityCheck(storedAnchor)) return undefined;
-  const relationships = collectOwnedEntries(resources, existing)
-      .filter(e => entryTypeId(e) === 'semantic-relationship')
+  if (!needsStoredMetadataCheck(storedAnchor)) return undefined;
+  const targets = collectOwnedEntries(resources, existing)
+      .filter(e => STORED_METADATA_CHECKS.has(entryTypeId(e)))
       .sort((a, b) => entryId(a) < entryId(b) ? -1 : entryId(a) > entryId(b) ? 1 : 0);
-  if (!relationships.length) return undefined;
+  if (!targets.length) return undefined;
   const model = modelNameOf(resources.entries[0]);
-  const reads = await mapConcurrent(relationships, READ_CONCURRENCY, rel =>
-      readEveryAspect(
-          cat, opts, rel,
-          semanticAspectTypes(rel.entryType)?.filter(
-              t => t.endsWith('/aspectTypes/semantic-relationship')) ?? [],
-          {keepSourceResource: true})
-          .catch((err: any) => thrownMessage(err)));
-  for (let i = 0; i < relationships.length; i++) {
+  const reads = await mapConcurrent(targets, READ_CONCURRENCY, entry => {
+    const check = STORED_METADATA_CHECKS.get(entryTypeId(entry))!;
+    const aspects = semanticAspectTypes(entry.entryType)?.filter(
+        t => t.endsWith(check.aspect)) ?? [];
+    // Call lookupEntry directly: preflight only reads the root relationship
+    // aspect or checks whether any semantic-extended-metadata aspect is
+    // attached, so the first 100 returned suffice without readEveryAspect's
+    // extra RPCs when schema is omitted.
+    return cat.lookupEntry(
+               opts.project, opts.location, entry.name, {aspects},
+               {keepSourceResource: true})
+        .catch((err: any) => thrownMessage(err));
+  });
+  for (let i = 0; i < targets.length; i++) {
     const read = reads[i];
     if (typeof read === 'string' || !isOkStatus(read) || !read.result) {
-      return `push could not read the stored relationship entry '${
-                 entryId(relationships[i])}' of '${model}' in entry group '${
-                 opts.entryGroup}', so it cannot check stored cardinality ` +
+      const check = STORED_METADATA_CHECKS.get(entryTypeId(targets[i]))!;
+      return `push could not read the stored ${check.noun} entry '${
+                 entryId(targets[i])}' of '${model}' in entry group '${
+                 opts.entryGroup}', so it cannot check ${check.what} ` +
           `and wrote nothing for it: ${
                  typeof read === 'string' ? read : errText(read)}`;
     }
-    const error = unsupportedStoredCardinalityError(storedAnchor, read.result);
+    const error = unsupportedStoredMetadataError(storedAnchor, read.result);
     if (error) return error;
   }
   return undefined;

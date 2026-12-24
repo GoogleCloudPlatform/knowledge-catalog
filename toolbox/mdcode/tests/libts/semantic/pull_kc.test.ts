@@ -795,28 +795,30 @@ metrics:
          const opts = {...OPTS, systemTypeProject: 'types'};
          const {entries} = generateCatalogResources(loaded(), opts);
          // The aspect types read for the model, an entity, a metric and a
-         // relationship, each named by its id in the type project. Pull
-         // requests semantic-extended-metadata only when
-         // KCMD_OSSIE_0_3_KC_METADATA=1, and refuses stored cardinality when
-         // KCMD_OSSIE_0_3_KC_METADATA is off.
+         // relationship, each named by its id in the type project. Pull always
+         // requests semantic-extended-metadata on entity and metric, refuses
+         // stored cardinality and semantic-extended-metadata when
+         // KCMD_OSSIE_0_3_KC_METADATA is off, and rejects invalid
+         // semantic-extended-metadata when on.
          const prefix = 'projects/types/locations/global/aspectTypes/';
          const OBJECT = ['guidelines', 'semantic-extensions', 'overview'];
+         const expectedAspects = [
+           ['semantic-model', ...OBJECT],
+           ['semantic-entity', 'schema', 'sql-expressions', ...OBJECT, 'semantic-extended-metadata'],
+           ['semantic-metric', 'sql-expressions', ...OBJECT, 'semantic-extended-metadata'],
+           ['semantic-relationship', ...OBJECT],
+         ];
          const ids = [
            'shop', 'shop/entities/orders', 'shop/metrics/revenue',
            'shop/relationships/customer_orders',
          ];
-         for (const flag of [undefined, '0'] as const) {
+         for (const flag of [undefined, '0', '1'] as const) {
            mock.restore();
-           const {lookup: lookupOff, lookupLinks} = stubClient(entries, entries);
+           const {lookup, lookupLinks} = stubClient(entries, entries);
            await withOssie03KcMetadata(flag, () => pullKnowledgeCatalog(cat, OPTS));
-           const readOff = new Map<string, string[]>(lookupOff.mock.calls.map(
+           const read = new Map<string, string[]>(lookup.mock.calls.map(
                (c: any[]) => [entryIdOf(c[2]), c[3]?.aspects ?? []]));
-           expect(ids.map(id => readOff.get(id)?.map(t => t.replace(prefix, '')))).toEqual([
-             ['semantic-model', ...OBJECT],
-             ['semantic-entity', 'schema', 'sql-expressions', ...OBJECT],
-             ['semantic-metric', 'sql-expressions', ...OBJECT],
-             ['semantic-relationship', ...OBJECT],
-           ]);
+           expect(ids.map(id => read.get(id)?.map(t => t.replace(prefix, '')))).toEqual(expectedAspects);
            expect(lookupLinks).not.toHaveBeenCalled();
          }
 
@@ -828,17 +830,41 @@ metrics:
          await expect(withOssie03KcMetadata(undefined, () => pullKnowledgeCatalog(cat, OPTS)))
              .rejects.toThrow("relationship 'customer_orders': stored 'cardinality' (ONE_TO_MANY) is not supported by this kcmd yet");
 
+         const metaBase = generateCatalogResources(loaded(`version: "0.3.0.dev0/google"
+name: m
+entities:
+  - name: orders
+    source: ${TABLE('orders')}
+    primary_key: [id]
+    fields: [{name: id, expression: {sql: o_id}}]
+    metrics: [{name: em, expression: {sql: "COUNT(id)"}}]
+metrics:
+  - {name: mm, expression: {sql: "COUNT(orders.id)"}}
+`, {}), opts).entries;
+         const extType = `${prefix}semantic-extended-metadata`;
+         for (const [entryId, key, expected] of [
+           ['m/entities/orders', 'types.global.semantic-extended-metadata@Schema.id', "field 'orders.id'"],
+           ['m/entities/orders/metrics/em', 'types.global.semantic-extended-metadata', "metric 'orders.em'"],
+           ['m/metrics/mm', 'types.global.semantic-extended-metadata', "metric 'mm'"],
+         ] as const) {
+           mock.restore();
+           const stored = structuredClone(metaBase);
+           stored.find(e => entryIdOf(e.name) === entryId)!.aspects![key] = {aspectType: extType, data: {displayName: 'X'}};
+           stubClient(stored, stored);
+           await expect(withOssie03KcMetadata(undefined, () => pullKnowledgeCatalog(cat, OPTS)))
+               .rejects.toThrow(`${expected}: stored 'semantic-extended-metadata' is not supported by this kcmd yet`);
+         }
+
          mock.restore();
-         const {lookup: lookup03} = stubClient(entries, entries);
-         await withOssie03KcMetadata('1', () => pullKnowledgeCatalog(cat, OPTS));
-         const read03 = new Map<string, string[]>(lookup03.mock.calls.map(
-             (c: any[]) => [entryIdOf(c[2]), c[3]?.aspects ?? []]));
-         expect(ids.map(id => read03.get(id)?.map(t => t.replace(prefix, '')))).toEqual([
-           ['semantic-model', ...OBJECT],
-           ['semantic-entity', 'schema', 'sql-expressions', ...OBJECT, 'semantic-extended-metadata'],
-           ['semantic-metric', 'sql-expressions', ...OBJECT, 'semantic-extended-metadata'],
-           ['semantic-relationship', ...OBJECT],
-         ]);
+         const invalid = structuredClone(metaBase);
+         invalid.find(e => entryIdOf(e.name) === 'm/entities/orders')!
+             .aspects!['types.global.semantic-extended-metadata@Schema.id'] = {
+               aspectType: extType,
+               data: {extendedMetadata: {extra: 1}},
+             };
+         stubClient(invalid, invalid);
+         await expect(withOssie03KcMetadata('1', () => pullKnowledgeCatalog(cat, OPTS)))
+             .rejects.toThrow("field 'orders.id': its stored 'extendedMetadata' has unsupported property 'extra'; fix or remove the aspect in Knowledge Catalog");
        });
 
   test(

@@ -276,8 +276,9 @@ function readActionsAndConstraints(
 // Rebuilds a model from the second-generation types: its model entry and the
 // entity, metric and relationship entries under it, each kind sorted by name.
 // Throws for a stored extension block a 0.3.0 model cannot hold (see
-// storedBlocks), or for stored 0.3.0 cardinality while
-// KCMD_OSSIE_0_3_KC_METADATA is off.
+// storedBlocks), for stored 0.3.0 cardinality or semantic-extended-metadata
+// while KCMD_OSSIE_0_3_KC_METADATA is off, or for an invalid stored
+// semantic-extended-metadata aspect.
 function readModelV2(
     anchor: Entry, name: string, entityEntries: Entry[], metricEntries: Entry[],
     relationshipEntries: Entry[],
@@ -348,6 +349,23 @@ function readEntityV2(
     entry: Entry, profiles: Map<string, ProfileSpec>, read: BlockRead,
     metricEntries: Entry[] = []): Entity {
   const name = idOf(entry.name);
+  const unsupportedMetadata =
+      storedExtendedMetadataError(entry, 'entity', read.version);
+  if (unsupportedMetadata) throw new Error(unsupportedMetadata);
+  const schemaFields = asArray(aspectData(entry, 'schema').fields)
+                           .filter(fd => typeof fd?.name === 'string');
+  if (kcMetadataEnabled()) {
+    const declared = new Set<string>(schemaFields.map(fd => fd.name));
+    for (const [path] of aspectsOf(entry.aspects, EXTENDED_METADATA_ASPECT)) {
+      const field = schemaFieldOf(path);
+      if (!field || !declared.has(field)) {
+        const at = path ? `path ${keyText(path)}` : 'the entry root';
+        throw extendedMetadataError(
+            entityLocation(read.version, name),
+            `'${EXTENDED_METADATA_ASPECT}' aspect at ${at} does not match a declared field`);
+      }
+    }
+  }
   const data = aspectData(entry, 'semantic-entity');
   const records =
       asArray(aspectData(entry, 'sql-expressions').fieldExpressions);
@@ -379,9 +397,7 @@ function readEntityV2(
     extends: nonEmpty(stringList(data.extends)),
     abstract: data.abstract === true || undefined,
     fields: withRebindings(
-        asArray(aspectData(entry, 'schema').fields)
-            .filter(fd => typeof fd?.name === 'string')
-            .map(fd => readFieldV2(entry, name, fd, inline, read)),
+        schemaFields.map(fd => readFieldV2(entry, name, fd, inline, read)),
         inline, name),
     metrics: nonEmpty(metricEntries.map(e => readMetricV2(e, read, name))),
     ...objectPropertiesV2(
@@ -417,11 +433,10 @@ function readFieldV2(
     entry: Entry, entity: string, fd: any, records: any[],
     read: BlockRead): Field {
   const isTime = fd.annotations?.is_time;
+  const where = fieldLocation(entity, fd.name);
   return compact({
     name: fd.name,
-    ...expressionOf(
-        records.filter(r => r?.name === fd.name),
-        `field '${entity}.${fd.name}'`),
+    ...expressionOf(records.filter(r => r?.name === fd.name), where),
     type: dataTypeOf(fd.dataType),
     dimension: fd.semantic === 'DIMENSION' || isTime !== undefined ?
         compact(
@@ -429,9 +444,8 @@ function readFieldV2(
         undefined,
     label: fd.annotations?.label || undefined,
     ...objectPropertiesV2(
-        entry, `Schema.${fd.name}`, fd.synonyms, fd.description,
-        `field '${entity}.${fd.name}'`, read),
-    ...extendedMetadataProperties(entry, `Schema.${fd.name}`, 'field'),
+        entry, `Schema.${fd.name}`, fd.synonyms, fd.description, where, read),
+    ...extendedMetadataProperties(entry, `Schema.${fd.name}`, 'field', where),
   });
 }
 
@@ -443,8 +457,19 @@ function readFieldV2(
 function readMetricV2(
     entry: Entry, read: BlockRead, ownerName?: string): Metric {
   const name = idOf(entry.name);
-  const where =
-      ownerName ? `metric '${ownerName}.${name}'` : `metric '${name}'`;
+  const where = metricLocation(name, ownerName);
+  const unsupportedMetadata =
+      storedExtendedMetadataError(entry, 'metric', read.version, ownerName);
+  if (unsupportedMetadata) throw new Error(unsupportedMetadata);
+  if (kcMetadataEnabled()) {
+    for (const [path] of aspectsOf(entry.aspects, EXTENDED_METADATA_ASPECT)) {
+      if (path !== '') {
+        throw extendedMetadataError(
+            where,
+            `'${EXTENDED_METADATA_ASPECT}' aspect at path ${keyText(path)} is not at the entry root`);
+      }
+    }
+  }
   const data = aspectData(entry, 'semantic-metric');
   const entity = ownerName ??
       (typeof data.entity === 'string' ? data.entity : undefined);
@@ -458,7 +483,7 @@ function readMetricV2(
     ...objectPropertiesV2(
         entry, '', data.synonyms, entry.entrySource?.description,
         where, read),
-    ...extendedMetadataProperties(entry, '', 'metric'),
+    ...extendedMetadataProperties(entry, '', 'metric', where),
   });
 }
 
@@ -482,29 +507,86 @@ function storedCardinalityError(
   return undefined;
 }
 
+const EXTENDED_METADATA_ASPECT = 'semantic-extended-metadata';
+const ENTITY_METRIC_ID_RE = /^[^/]+\/entities\/([^/]+)\/metrics\/([^/]+)$/;
+
+const schemaFieldOf = (path: string): string|undefined =>
+    path.startsWith('Schema.') && path.length > 'Schema.'.length ?
+    path.slice('Schema.'.length) :
+    undefined;
+
+const entityLocation = (
+    version: SemanticModel['version']|undefined, entity: string): string =>
+    `${entityWord(version)} ${keyText(entity)}`;
+const fieldLocation = (entity: string, field: string): string =>
+    `field ${keyText(`${entity}.${field}`)}`;
+const metricLocation = (name: string, owner?: string): string =>
+    `metric ${keyText(owner ? `${owner}.${name}` : name)}`;
+
+const extendedMetadataError = (where: string, why: string): Error => new Error(
+    `${where}: its stored ${why}; fix or remove the aspect in Knowledge Catalog`);
+
+function extendedMetadataLocation(
+    entry: Entry, kind: 'entity'|'metric', path: string,
+    version?: SemanticModel['version'], ownerName?: string): string {
+  if (kind === 'entity') {
+    const entity = idOf(entry.name);
+    const field = schemaFieldOf(path);
+    if (field) return fieldLocation(entity, field);
+    const base = entityLocation(version, entity);
+    return path === '' ? base : `${base} (path ${keyText(path)})`;
+  }
+  const match = ownerName === undefined ?
+      ENTITY_METRIC_ID_RE.exec(entryIdOf(entry.name)) :
+      null;
+  const owner = ownerName ?? match?.[1];
+  const name = match?.[2] ?? idOf(entry.name);
+  const base = metricLocation(name, owner);
+  return path === '' ? base : `${base} (path ${keyText(path)})`;
+}
+
+function storedExtendedMetadataError(
+    entry: Entry, kind: 'entity'|'metric',
+    version?: SemanticModel['version'], ownerName?: string): string|undefined {
+  if (kcMetadataEnabled()) return undefined;
+  const [first] = aspectsOf(entry.aspects, EXTENDED_METADATA_ASPECT);
+  if (!first) return undefined;
+  const where =
+      extendedMetadataLocation(entry, kind, first[0], version, ownerName);
+  return `${where}: stored '${EXTENDED_METADATA_ASPECT}' is not supported by ` +
+      `this kcmd yet`;
+}
+
 /**
- * Returns true when pushing over `anchor` must check stored
- * `semantic-relationship` entries for unsupported `cardinality`.
+ * Returns true when pushing over `anchor` must check stored entries for
+ * unsupported `cardinality` or `semantic-extended-metadata`.
  */
-export function needsStoredCardinalityCheck(anchor: Entry): boolean {
+export function needsStoredMetadataCheck(anchor: Entry): boolean {
   if (kcMetadataEnabled()) return false;
   const version = storedSpecVersion(anchor);
   return typeof version === 'string' && isStoredVersion(version);
 }
 
 /**
- * Returns an error when a stored 0.3.0 `semantic-relationship` entry holds
- * a recognized `cardinality` while metadata storage (`kcMetadataEnabled()`)
- * is off, or undefined otherwise.
+ * Returns an error when a stored 0.3.0 entry holds a recognized `cardinality`
+ * or an attached `semantic-extended-metadata` aspect while metadata storage
+ * (`kcMetadataEnabled()`) is off.
  */
-export function unsupportedStoredCardinalityError(
+export function unsupportedStoredMetadataError(
     anchor: Entry, entry: Entry): string|undefined {
-  const version = storedSpecVersion(anchor);
-  if (typeof version !== 'string' || !isStoredVersion(version)) {
-    return undefined;
+  if (!needsStoredMetadataCheck(anchor)) return undefined;
+  const version = storedSpecVersion(anchor) as SemanticModel['version'];
+  switch (semanticType(entry)) {
+    case 'semantic-relationship':
+      return storedCardinalityError(
+          idOf(entry.name), aspectData(entry, 'semantic-relationship'));
+    case 'semantic-entity':
+      return storedExtendedMetadataError(entry, 'entity', version);
+    case 'semantic-metric':
+      return storedExtendedMetadataError(entry, 'metric', version);
+    default:
+      return undefined;
   }
-  return storedCardinalityError(
-      idOf(entry.name), aspectData(entry, 'semantic-relationship'));
 }
 
 // Rebuilds a relationship, and adds each named profile's join columns to
@@ -582,51 +664,89 @@ function objectPropertiesV2(
   };
 }
 
-// A field or metric's displayName and extendedMetadata, read from its
+// Reads a field or metric's displayName and extendedMetadata from its
 // semantic-extended-metadata aspect at `path` (`Schema.<field>` for a field,
-// empty for a metric). Reads extendedMetadata keys in name order so the order
-// does not depend on how Knowledge Catalog returns the map. Returns {} when
-// metadata storage (`kcMetadataEnabled()`) is off (kc_read.ts also omits
-// semantic-extended-metadata from lookup aspect lists while off).
+// empty for a metric). Checks keys in sorted order so errors and output stay
+// deterministic. Throws on non-object `data`, unknown keys, wrong-kind keys,
+// wrong value types, or unsupported enum values. Callers call
+// storedExtendedMetadataError first.
 function extendedMetadataProperties<K extends 'field'|'metric'>(
-    entry: Entry, path: string, kind: K): {
+    entry: Entry, path: string, kind: K, where: string): {
   displayName?: string;
   extendedMetadata?: K extends 'field' ? FieldExtendedMetadata :
                                          MetricExtendedMetadata;
 } {
   if (!kcMetadataEnabled()) return {};
-  const data = aspectDataOf(entry.aspects, 'semantic-extended-metadata', path);
-  const displayName =
-      typeof data.displayName === 'string' && data.displayName ?
-      data.displayName :
-      undefined;
-  const raw = data.extendedMetadata;
-  let extendedMetadata: Record<string, unknown>|undefined;
-  if (isRecord(raw)) {
-    const out: Record<string, unknown> = {};
-    for (const key of Object.keys(raw).sort()) {
-      const val = raw[key];
-      if (key === 'group_labels' && Array.isArray(val) &&
-          val.every((s): s is string => typeof s === 'string')) {
-        out.groupLabels = [...val];
-      } else if (key === 'hidden' && typeof val === 'boolean') {
-        out.hidden = val;
-      } else if (
-          kind === 'field' && key === 'default_aggregation' &&
-          (FIELD_DEFAULT_AGGREGATIONS as readonly unknown[]).includes(val)) {
-        out.defaultAggregation = val;
-      } else if (
-          kind === 'field' && key === 'default_time_granularity' &&
-          (FIELD_DEFAULT_TIME_GRANULARITIES as readonly unknown[])
-              .includes(val)) {
-        out.defaultTimeGranularity = val;
-      } else if (
-          kind === 'metric' && key === 'desired_direction' &&
-          (METRIC_DESIRED_DIRECTIONS as readonly unknown[]).includes(val)) {
-        out.desiredDirection = val;
-      }
+  const aspect = aspectOf(entry.aspects, EXTENDED_METADATA_ASPECT, path);
+  if (!aspect || aspect.data === undefined) return {};
+  const stop = (why: string) => extendedMetadataError(where, why);
+  const data: unknown = aspect.data;
+  if (!isRecord(data)) {
+    throw stop(`'${EXTENDED_METADATA_ASPECT}' aspect data is not an object`);
+  }
+  const propStop = (prop: string, why: string) =>
+      stop(`'extendedMetadata' property '${prop}' ${why}`);
+  const readEnum = (
+      prop: string, val: unknown, want: 'field'|'metric',
+      allowed: readonly string[]) => {
+    if (kind !== want) throw propStop(prop, `applies only to a ${want}`);
+    if (typeof val !== 'string') throw propStop(prop, 'must be a string');
+    if (!allowed.includes(val)) {
+      throw propStop(prop, `has unsupported value ${keyText(val)}`);
     }
-    if (Object.keys(out).length) extendedMetadata = out;
+    return val;
+  };
+  let displayName: string|undefined;
+  let extendedMetadata: Record<string, unknown>|undefined;
+  for (const key of Object.keys(data).sort()) {
+    const val = data[key];
+    if (key === 'displayName') {
+      if (typeof val !== 'string') {
+        throw stop(`'${EXTENDED_METADATA_ASPECT}' property 'displayName' must be a string`);
+      }
+      // Treat '' as absent to match loader.ts and knowledge_catalog.ts.
+      displayName = val || undefined;
+    } else if (key === 'extendedMetadata') {
+      if (!isRecord(val)) {
+        throw stop(`'${EXTENDED_METADATA_ASPECT}' property 'extendedMetadata' must be an object`);
+      }
+      const out: Record<string, unknown> = {};
+      for (const prop of Object.keys(val).sort()) {
+        const propVal = val[prop];
+        switch (prop) {
+          case 'group_labels':
+            if (!Array.isArray(propVal) ||
+                !propVal.every((s): s is string => typeof s === 'string')) {
+              throw propStop(prop, 'must be a list of strings');
+            }
+            out.groupLabels = [...propVal];
+            break;
+          case 'hidden':
+            if (typeof propVal !== 'boolean') {
+              throw propStop(prop, 'must be a boolean');
+            }
+            out.hidden = propVal;
+            break;
+          case 'default_aggregation':
+            out.defaultAggregation =
+                readEnum(prop, propVal, 'field', FIELD_DEFAULT_AGGREGATIONS);
+            break;
+          case 'default_time_granularity':
+            out.defaultTimeGranularity = readEnum(
+                prop, propVal, 'field', FIELD_DEFAULT_TIME_GRANULARITIES);
+            break;
+          case 'desired_direction':
+            out.desiredDirection =
+                readEnum(prop, propVal, 'metric', METRIC_DESIRED_DIRECTIONS);
+            break;
+          default:
+            throw stop(`'extendedMetadata' has unsupported property ${keyText(prop)}`);
+        }
+      }
+      if (Object.keys(out).length) extendedMetadata = out;
+    } else {
+      throw stop(`'${EXTENDED_METADATA_ASPECT}' aspect has unsupported property ${keyText(key)}`);
+    }
   }
   return compact({
     displayName,
@@ -816,24 +936,48 @@ function aspectData(entry: Entry, type: string): Record<string, any> {
 }
 
 
-// The `data` payload of an aspect of the given bare type from an aspect map,
-// matched by the aspect key's `.<type>` suffix or the aspectType's
-// `/aspectTypes/<type>` suffix (robust to whichever system-type
-// project/location the emitter used). Only the aspect at `path` matches, which
-// is the entry itself when `path` is empty and a field for `Schema.<field>`.
-// Returns an empty object when the aspect is absent.
+// Every `[path, aspect]` matching bare `type`, matched by the key's `.<type>`
+// suffix or `aspectType`'s `/aspectTypes/<type>` suffix, sorted by path then
+// key.
+function aspectsOf(
+    aspects: Record<string, Aspect>|undefined,
+    type: string): Array<[string, Aspect]> {
+  const out: Array<[string, Aspect, string]> = [];
+  for (const [key, aspect] of Object.entries(aspects ?? {})) {
+    const at = key.indexOf('@');
+    const ref = at < 0 ? key : key.slice(0, at);
+    const keyPath = at < 0 ? '' : key.slice(at + 1);
+    if (ref.endsWith(`.${type}`) ||
+        aspect.aspectType?.endsWith(`/aspectTypes/${type}`)) {
+      out.push([aspect.path || keyPath, aspect, key]);
+    }
+  }
+  return out
+      .sort(
+          (a, b) => a[0] < b[0] ? -1 :
+              a[0] > b[0]       ? 1 :
+              a[2] < b[2]       ? -1 :
+              a[2] > b[2]       ? 1 :
+                                  0)
+      .map(([path, aspect]) => [path, aspect]);
+}
+
+
+// The aspect of bare `type` at `path` (empty for the entry root,
+// `Schema.<field>` for a field), or undefined when absent.
+function aspectOf(
+    aspects: Record<string, Aspect>|undefined, type: string,
+    path = ''): Aspect|undefined {
+  return aspectsOf(aspects, type).find(([p]) => p === path)?.[1];
+}
+
+
+// The `data` payload of an aspect of bare `type` at `path`, or an empty object
+// when the aspect is absent.
 function aspectDataOf(
     aspects: Record<string, Aspect>|undefined, type: string,
     path = ''): Record<string, any> {
-  for (const [key, aspect] of Object.entries(aspects ?? {})) {
-    const [ref, keyPath = ''] = key.split('@');
-    if ((aspect.path || keyPath) !== path) continue;
-    if (ref.endsWith(`.${type}`) ||
-        aspect.aspectType?.endsWith(`/aspectTypes/${type}`)) {
-      return aspect.data ?? {};
-    }
-  }
-  return {};
+  return aspectOf(aspects, type, path)?.data ?? {};
 }
 
 

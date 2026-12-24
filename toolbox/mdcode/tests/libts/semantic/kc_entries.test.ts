@@ -415,21 +415,23 @@ describe('entryAspectKeys', () => {
         ]));
       }));
 
-  test('entryAspectKeys and semanticAspectTypes include semantic-extended-metadata only when KCMD_OSSIE_0_3_KC_METADATA=1', () => {
+  test('entryAspectKeys gates semantic-extended-metadata behind KCMD_OSSIE_0_3_KC_METADATA while semanticAspectTypes always requests it on entity and metric', () => {
     const entity = makeEntry('sales/entities/orders', ENTITY_TYPE);
     const metric = makeEntry('sales/metrics/revenue', METRIC_TYPE);
     const model = makeEntry('sales', MODEL_TYPE);
     const rel = makeEntry('sales/relationships/o2c', RELATIONSHIP_TYPE);
+    const ext = 'projects/dataplex-types/locations/global/aspectTypes/semantic-extended-metadata';
 
-    // Omitted when KC_METADATA is unset or '0'.
+    // Flag off (unset and '0'): entryAspectKeys omits it; semanticAspectTypes includes it on entity and metric only.
     for (const fMeta of [undefined, '0'] as const) {
       withOssie03KcMetadata(fMeta, () => {
         for (const e of [model, entity, metric, rel]) {
           expect([...entryAspectKeys(e)].some(k => k.includes('semantic-extended-metadata'))).toBe(false);
         }
-        for (const t of [MODEL_TYPE, ENTITY_TYPE, METRIC_TYPE, RELATIONSHIP_TYPE]) {
-          expect(semanticAspectTypes(t)!.some(a => a.endsWith('/semantic-extended-metadata'))).toBe(false);
-        }
+        expect(semanticAspectTypes(ENTITY_TYPE)).toContain(ext);
+        expect(semanticAspectTypes(METRIC_TYPE)).toContain(ext);
+        expect(semanticAspectTypes(MODEL_TYPE)).not.toContain(ext);
+        expect(semanticAspectTypes(RELATIONSHIP_TYPE)).not.toContain(ext);
       });
     }
 
@@ -443,7 +445,6 @@ describe('entryAspectKeys', () => {
       expect(entryAspectKeys(entity, {systemTypeProject: 'staging-types', systemTypeLocation: 'us'})
           .has('staging-types.us.semantic-extended-metadata@*')).toBe(true);
 
-      const ext = 'projects/dataplex-types/locations/global/aspectTypes/semantic-extended-metadata';
       expect(semanticAspectTypes(ENTITY_TYPE)).toContain(ext);
       expect(semanticAspectTypes(METRIC_TYPE)).toContain(ext);
       expect(semanticAspectTypes(MODEL_TYPE)).not.toContain(ext);

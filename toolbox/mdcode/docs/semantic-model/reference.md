@@ -766,10 +766,11 @@ Knowledge Catalog does not store those three keys yet. `kcmd push`,
 `kcmd profiles`, and `kcmd import --input first-party` reject models that
 declare them. Default third-party `kcmd import` warns and writes the output
 file, and `kcmd skills-generate` and `kcmd profiles --print-store` skip the
-Knowledge Catalog aspect check. `kcmd pull` reads no `display_name` or
-`extended_metadata` from Knowledge Catalog. `kcmd pull` and an overwrite
-`kcmd push` over a stored 0.3.0 model reject any stored 0.3.0
-`semantic-relationship` entry carrying a recognized `cardinality`.
+Knowledge Catalog aspect check. `kcmd pull` and an overwrite `kcmd push` over a
+stored 0.3.0 model reject any stored 0.3.0 `semantic-relationship` entry
+carrying a recognized `cardinality`. They also reject any stored 0.3.0
+`semantic-entity` or `semantic-metric` entry carrying
+`semantic-extended-metadata`.
 `entities_exclude` has no Knowledge Catalog storage yet.
 `kcmd push` (including `--deployment` and `--no-deployment`) and
 `kcmd import --input first-party` (with or without `--transpile`, writing no
@@ -974,10 +975,11 @@ opens. A `[` or `{` closed by the wrong kind of bracket keeps YAML's position.
   `kcmd push`, `kcmd profiles`, and `kcmd import --input first-party` reject
   models that declare them. Default third-party `kcmd import` warns and writes
   the output file, and `kcmd skills-generate` and `kcmd profiles --print-store`
-  skip the Knowledge Catalog aspect check. `kcmd pull` reads no `display_name`
-  or `extended_metadata` from Knowledge Catalog. `kcmd pull` and an overwrite
+  skip the Knowledge Catalog aspect check. `kcmd pull` and an overwrite
   `kcmd push` over a stored 0.3.0 model reject any stored 0.3.0
-  `semantic-relationship` entry carrying a recognized `cardinality`.
+  `semantic-relationship` entry carrying a recognized `cardinality`. They also
+  reject any stored 0.3.0 `semantic-entity` or `semantic-metric` entry carrying
+  `semantic-extended-metadata`.
   `entities_exclude` has no Knowledge Catalog storage yet. `kcmd push`
   (including `--deployment` and
   `--no-deployment`) and `kcmd import --input first-party` (with or without
@@ -1423,9 +1425,10 @@ and each aspect type attached, so a push needs, on the destination entry group:
   `dataplex.entries.list` and `dataplex.entries.get`: push creates or updates
   the model's entries. It deletes orphaned entries. It reads the model entry
   with the aspect types of its own entry type, to check the model's version.
-  When overwriting a stored 0.3.0 model, it also reads each stored
-  `semantic-relationship` entry owned by that model to check for unsupported
-  stored `cardinality`.
+  When overwriting a stored 0.3.0 model, it also reads each owned
+  `semantic-relationship` entry to check for unsupported stored `cardinality`,
+  and each owned `semantic-entity` and `semantic-metric` entry to check for
+  unsupported stored `semantic-extended-metadata`.
   When it refuses an entry group that holds another model, it reads that
   model's entry the same way, to name its version. It reads each entry the
   model defines that the catalog already holds, to skip the unchanged ones.
@@ -1468,7 +1471,7 @@ and each aspect type attached, so a push needs, on the destination entry group:
 
 `--validate-only` writes nothing, so of this list it needs only
 `dataplex.entries.list`, `dataplex.entries.get` for the reads of model entries,
-stored 0.3.0 relationship entries, and the link lookups,
+stored 0.3.0 relationship, entity, and metric entries, and the link lookups,
 `dataplex.entryLinks.get` for the link reads, and the reads of the custom types
 above.
 
