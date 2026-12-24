@@ -332,12 +332,12 @@ describe('model-level metric AGG(entity.metric) rules in 0.3.0 sql', () => {
     expect(measureEntities('AGG(orders.total) / COUNT(customers.id)', ['orders', 'customers'], undefined, 'anyCase'))
         .toEqual(['orders', 'customers']);
 
-    for (const [sql, order] of [
-      ['AGG(orders.total) / COUNT(customers.id)', 'orders, customers'],
-      ['COUNT(customers.id) / AGG(orders.total)', 'customers, orders'],
-      ['AGG(orders.total) + AGG(customers.rev)', 'orders, customers'],
-    ] as const) {
-      expect(withMetric(met('m', sql)).errors[0], sql).toContain(`reaches multiple entities (${order})`);
+    for (const sql of [
+      'AGG(orders.total) / COUNT(customers.id)',
+      'COUNT(customers.id) / AGG(orders.total)',
+      'AGG(orders.total) + AGG(customers.rev)',
+    ]) {
+      expect(withMetric(met('m', sql)).errors, sql).toEqual([]);
       expect(withMetric(met('m', sql, {entity: 'orders'})).errors, `${sql} anchored`).toEqual([]);
     }
     expect(withMetric(met('m', 'AGG(orders.total)', {entity: 'customers'})).errors).toEqual([

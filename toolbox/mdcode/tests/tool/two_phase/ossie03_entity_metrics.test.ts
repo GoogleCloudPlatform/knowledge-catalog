@@ -664,10 +664,7 @@ describe('0.3.0 entity-scoped metrics CLI wiring', () => {
     });
     expect((await importSemanticModelYaml(importDoc('AGG(orders.total_amount)'), {strict: true})).ok).toBe(true);
     const multi = await importSemanticModelYaml(importDoc('COUNT(customers.id) / AGG(orders.total_amount)'), {strict: true});
-    expect(multi.ok).toBe(false);
-    expect(multi.errors).toEqual([
-      "metric 'm': its expression reaches multiple entities (customers, orders); set 'entity' on the metric, or scope its expression to one entity.",
-    ]);
+    expect([multi.ok, multi.errors]).toEqual([true, []]);
     for (const [sql, want] of [
       ['AGG(*)', "'AGG(*)' is not valid"],
       ['AGG(orders.total_amount) FILTER (WHERE customers.id > 0)', 'has a FILTER clause; AGG takes no modifiers.'],

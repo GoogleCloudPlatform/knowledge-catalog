@@ -178,7 +178,9 @@ source asks for a table. On an abstract entity, each asks to remove the
 fields take no expression.
 From a file another product wrote, import removes what kcmd's spec does not
 accept, and reports each removal: a model-level metric with no anchor whose
-expression reaches no entity or several, an entry in a dialect kcmd does not
+expression reaches no entity or whose `sql` uses an aggregate with `FILTER`
+that reads an entity while its arguments read none, an entry in a dialect kcmd
+does not
 accept, an `OSSIE_SQL_2026` entry inside `nonportable_dialects` (portable
 `OSSIE_SQL_2026` text belongs in top-level `sql`), a metric left with no `sql`
 and no entry in a supported SQL dialect, and a `source` that is a query. It also
@@ -861,13 +863,14 @@ inherits and only rebinds is a `fieldExpressions[]` record in its
 `overview`, and `semantic-extensions` aspects sit
 at `Schema.<field>` on the entity that declares the field.
 
-`semantic-metric.entity` holds the metric's entity, declared or derived. Pull
-writes entity-scoped metrics (`<model>/entities/<entity>/metrics/<metric>`)
+`semantic-metric.entity` holds the metric's entity, declared or derived; push
+omits it for an unanchored model-level metric that spans multiple entities.
+Pull writes entity-scoped metrics (`<model>/entities/<entity>/metrics/<metric>`)
 under their entity's `metrics:` list without an `entity:` key, and writes
 model-level metrics (`<model>/metrics/<metric>`) at the document root with
 `entity:` (inside a `GOOGLE` `nonportable_extensions` block under vanilla
-`0.3.0.dev0`). `excludedInProfiles` follows the order of the model entry's
-`profiles` list.
+`0.3.0.dev0`), omitting `entity:` when `semantic-metric.entity` is absent.
+`excludedInProfiles` follows the order of the model entry's `profiles` list.
 
 Push writes each entry's whole `overview` aspect from the workspace and never
 reads it back. `examples` come from the model file's `ai_context.examples`.

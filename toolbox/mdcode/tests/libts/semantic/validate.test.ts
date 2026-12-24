@@ -1565,7 +1565,7 @@ describe('field and metric expression references', () => {
   });
 
   describe('metrics', () => {
-    test('rejects an unanchored metric that reaches no entity or multiple entities on BigQuery, Spanner, and pruned pushes', () => {
+    test('rejects an unanchored metric that reaches no entity and accepts one reaching multiple entities without a BigQuery target', () => {
       const noEntity = (target: string) => model(
           {
             entities: [orders()],
@@ -1590,9 +1590,8 @@ describe('field and metric expression references', () => {
         }],
       });
       expect(validatePushRequirements(
-                 [loaded(multiEntity)], {fieldsPruned: true})
-                 .join('\n'))
-          .toContain('reaches multiple entities (orders, customer)');
+                 [loaded(multiEntity)], {fieldsPruned: true}))
+          .toEqual([]);
 
       const vanillaNoEntity = model({
         version: '0.3.0.dev0',

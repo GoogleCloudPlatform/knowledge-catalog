@@ -1,12 +1,12 @@
 // Push's checks of the SQL of each field and metric.
 
 import {allMetrics, Entity, expressionDialectFor, expressionForDialect, Field, Metric, OSSIE_SQL, SemanticModel} from './ir';
-import {article, entitiesWord, entityWord, flavorOf, googleVersionOf, messageVersion, noSqlProblemOf, noSqlReason, skipBigQueryAggWarning, writtenSource} from './loader';
+import {article, entitiesWord, entityWord, flavorOf, googleVersionOf, messageVersion, noSqlProblemOf, noSqlReason, plural, skipBigQueryAggWarning, writtenSource} from './loader';
 import {declaredName, fieldCaseErrors, NameLookup, ossieIdentifier, qualifierCaseError, QuotedMatch, referenceAsWritten, upperAscii, upperQuotedSpellings} from './names';
 import {declaredFieldNames, EntityFieldNames, resolveInheritance, survivingEntities} from './resolve_inheritance';
 import {boundDeclaration, DialectLoad, excludedMetricReason, expressionSources, fieldsOnTables, firstEntityPerDatabase, noTextFor, possibleDialects, sourcesDialect} from './resolve_profiles';
 import {columnsForSource, columnsWithoutDialect, entitiesReached, entryQuotedMatch, fieldsReadOn, holdsSubquery, measureEntities} from './sql_expr_utils';
-import {EntityMetricsIndex, entityMetricsIndex, holdsOssieSqlError, isOssieAggSourceRef, OssieAggCall, ossieAggCalls, ossieColumns, ossieMetricSql, ossieSourceQualifierMatches, SqlColumn} from './sql_parser';
+import {EntityMetricsIndex, entityMetricsIndex, holdsOssieSqlError, isOssieAggSourceRef, OssieAggCall, ossieAggCalls, OssieAggregateFilter, ossieColumns, ossieMetricSql, ossieSourceQualifierMatches, SqlColumn} from './sql_parser';
 
 // A field of an entity, or a metric.
 export type ExpressionItem = {entity: string; field: string}|{metric: string};
@@ -87,6 +87,22 @@ function quotedSourceCase(qualifier: string, quoted: boolean|undefined):
       upperAscii(qualifier) === 'SOURCE';
 }
 
+// Refusal for an unanchored aggregate `FILTER` whose arguments read no entity.
+export function emptyArgFilterMessage(
+    filter: Pick<OssieAggregateFilter, 'call'|'filterEntities'|'filterHasAgg'>,
+    word: 'entity'|'dataset', leafEntities: ReadonlySet<string>): string {
+  const expand = filter.filterHasAgg ? ' with any AGG(...) call expanded' : '';
+  if (filter.filterEntities.length > 1) {
+    return `${filter.call} with FILTER has no home ${word} because a FILTER clause does not determine the home ` +
+        `${word}, and a FILTER predicate may read only one ${word}; scope the FILTER predicate to one concrete ` +
+        `leaf ${word}${expand} and define ${article(word)} ${word}-scoped metric on it.`;
+  }
+  const target = filter.filterEntities[0];
+  const onTarget = leafEntities.has(target) ? `'${target}'` : `a concrete leaf ${word}`;
+  return `${filter.call} with FILTER has no home ${word} because a FILTER clause does not determine the home ` +
+      `${word}; define ${article(word)} ${word}-scoped metric on ${onTarget}${expand}.`;
+}
+
 // Push's checks of the SQL of each field and metric of `model`, written in
 // `document`, each problem with the field or metric it is about:
 //   - Reject a field or a metric with no SQL, as the loader does, since a
@@ -95,11 +111,14 @@ function quotedSourceCase(qualifier: string, quoted: boolean|undefined):
 // The rules below run when inheritance resolved cleanly:
 //   - For each metric:
 //     1. Unless it has no SQL, reject a metric with no `authoredEntity` when
-//        its expressions, read together, reach no entity or more than one.
+//        its expressions, read together, reach no entity.
 //     2. Reject when `authoredEntity ?? entity` does not name a declared
 //        entity (runs on every push).
 //     3. When `authoredEntity` is set and the expressions reference at least
-//        one entity, at least one of those must be `authoredEntity`.
+//        one entity outside `FILTER` clauses on empty-argument aggregates
+//        (`homeReached.length > 0`), at least one referenced entity must be
+//        `authoredEntity`. Otherwise an anchored mismatch reports only the
+//        `FILTER` error.
 //     4. For every referenced entity, every field it is referenced with must
 //        be declared or inherited on that entity (gated on `!fieldsPruned`,
 //        and run before pruning).
@@ -116,7 +135,8 @@ function quotedSourceCase(qualifier: string, quoted: boolean|undefined):
 //     8. In 0.3.0, also check model-level `sql` for 3+-part paths (fields are
 //        written `<word>.field`), bare `AGG(<word>.metric)` calls against
 //        declared entity-scoped metrics (refusing modifiers and other `AGG`
-//        forms), and entity-scoped metrics referenced outside `AGG`.
+//        forms), aggregate `FILTER` clauses reading another entity or lacking a
+//        home entity, and entity-scoped metrics referenced outside `AGG`.
 //   - For each field on each entity E, delegate to ossie03FieldProblems: reject
 //     any qualified path in `sql`, any subquery/CTE, and any reference
 //     qualified by a declared entity in BIGQUERY, SPANNER, or ANSI_SQL entries.
@@ -259,6 +279,14 @@ export function expressionProblems(
       new Map((model.metrics ?? []).map(m => [m.name, m.entity]));
   const metricNames = new NameLookup(entityOfMetric.keys());
   const entityMetrics = entityMetricsIndex(model.entities);
+  const extended = new Set([
+    ...(model.entities ?? []).flatMap(e => e.extends ?? []),
+    ...(model.nonLeafEntities ?? []),
+  ]);
+  const leafEntities = new Set(
+      (model.entities ?? [])
+          .filter(e => !e.abstract && !extended.has(e.name))
+          .map(e => e.name));
   for (const metric of model.metrics ?? []) {
     const item = {metric: metric.name};
     const where =
@@ -312,7 +340,9 @@ export function expressionProblems(
       columns: readonly SqlColumn[];
       quotedMatch: QuotedMatch;
       reached?: string[];
+      homeReached?: string[];
     }> = [];
+    const filterCalls: OssieAggregateFilter[] = [];
     const aggErrors = new Set<string>();
     const bareEntityMetrics = new Set<string>();
     let hasAggCalls = false;
@@ -382,10 +412,12 @@ export function expressionProblems(
             });
           }
         }
+        filterCalls.push(...parsed.filterCalls);
         entryColumns.push({
           columns: parsed.columns,
           quotedMatch: entryQuotedMatch(model.version, dialect),
           reached: parsed.reached,
+          homeReached: parsed.homeReached,
         });
         allColumns.push(...parsed.columns);
         continue;
@@ -414,10 +446,42 @@ export function expressionProblems(
     }
 
     const reached: string[] = [];
+    const homeReached: string[] = [];
     for (const entry of entryColumns) {
-      for (const e of entry.reached ??
-           entitiesReached(entry.columns, entityLookup, entry.quotedMatch)) {
+      const entryReached = entry.reached ??
+          entitiesReached(entry.columns, entityLookup, entry.quotedMatch);
+      for (const e of entryReached) {
         if (!reached.includes(e)) reached.push(e);
+      }
+      for (const e of entry.homeReached ?? entryReached) {
+        if (!homeReached.includes(e)) homeReached.push(e);
+      }
+    }
+
+    const filterErrors = new Set<string>();
+    const quoted = (names: string[]) => names.map(e => `'${e}'`).join(', ');
+    for (const fc of filterCalls) {
+      let problem: string|undefined;
+      if (fc.argEntities.length > 0) {
+        const extra = fc.filterEntities.filter(e => !fc.argEntities.includes(e));
+        if (extra.length) {
+          problem = `${where}: FILTER on ${fc.call} reads ${plural(extra.length, word, entitiesWord(model))} ` +
+              `${quoted(extra)}, whereas the aggregate reads ${quoted(fc.argEntities)}; a FILTER predicate may read ` +
+              `only fields of the same ${word} as the aggregate's arguments.`;
+        }
+      } else if (authored === undefined) {
+        problem = `${where}: ${emptyArgFilterMessage(fc, word, leafEntities)}`;
+      } else if (fieldsByEntity.has(authored)) {
+        const extra = fc.filterEntities.filter(e => e !== authored);
+        if (extra.length) {
+          problem = `${where}: FILTER on ${fc.call} reads ${plural(extra.length, word, entitiesWord(model))} ` +
+              `${quoted(extra)}, whereas the metric is anchored to '${authored}'; a FILTER predicate may read only ` +
+              `fields of '${authored}'.`;
+        }
+      }
+      if (problem && !filterErrors.has(problem)) {
+        filterErrors.add(problem);
+        errors.push({item, problem});
       }
     }
 
@@ -431,10 +495,8 @@ export function expressionProblems(
     if (noSql) {
       errors.push({item, problem: noSql});
     } else if (
-        !partial &&
-        (!authored && unreadDialects.length === 0 && longPaths.length === 0 &&
-             !hasAggCalls && allColumns.length === 0 ||
-         !authored && !hasInvalidAgg && reached.length > 1)) {
+        !partial && !authored && unreadDialects.length === 0 &&
+        longPaths.length === 0 && !hasAggCalls && allColumns.length === 0) {
       const version = messageVersion(model);
       const fixHint = version !== undefined && flavorOf(version) === 'ossie' ?
           `set 'entity' in a GOOGLE nonportable_extensions block on the ` +
@@ -442,12 +504,9 @@ export function expressionProblems(
           `'entity' on the metric) or scope its expression to one ${word}.` :
           `set 'entity' on the metric or scope its expression to one ${word}.`;
       errors.push({item, problem:
-          `${where} has no 'entity' anchor and its expression${
-              reached.length === 0 ?
-                  ` reaches no declared ${word}` :
-                  ` reaches multiple ${entitiesWord(model)} (${
-                      reached.join(', ')})`}, ` +
-          `so it does not resolve to a single ${word}; ${fixHint}`});
+          `${where} has no 'entity' anchor and its expression reaches no ` +
+          `declared ${word}, so it does not resolve to a single ${word}; ${
+              fixHint}`});
     }
 
     if (anchor !== undefined && !fieldsByEntity.has(anchor)) {
@@ -456,7 +515,7 @@ export function expressionProblems(
 
     if (!partial && longPaths.length === 0 && !hasInvalidAgg &&
         authored !== undefined && fieldsByEntity.has(authored) &&
-        reached.length > 0 && !reached.includes(authored)) {
+        homeReached.length > 0 && !reached.includes(authored)) {
       errors.push({item, problem:
           `${where} is anchored to ${word} '${authored}', but its expression only references ${
               reached.map(e => `'${e}'`).join(', ')}; the anchor contradicts the SQL.`});

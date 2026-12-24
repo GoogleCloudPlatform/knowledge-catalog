@@ -224,7 +224,6 @@ const CASES: Case[] = [
       relationships: [PLACED_BY],
       metrics: [
         metric('total', 'SUM(amount)'), metric('rows', 'COUNT(*)'),
-        metric('both', 'COUNT(customer.c_id) + COUNT(purchase.p_id)'),
         metric('wrong_anchor', 'SUM(purchase.amount)', 'customer'),
         metric('no_field', 'SUM(purchase.nope)'), metric('no_qualifier', 'SUM(x.amount)'),
         metric('wrong_case', 'SUM(`Purchase`.amount)'), metric('quoted', 'COUNT("c_id")', 'customer'),
@@ -239,7 +238,7 @@ const CASES: Case[] = [
       "binds entity 'customer' to a BIGQUERY",
       "names it as '<entity>.<field>'", "names each as '<entity>.<field>'",
       'references no known entity', "written as 'entity.field'", 'reaches no declared entity',
-      'reaches multiple entities', "anchored to entity 'customer'", "but entity 'purchase'",
+      "anchored to entity 'customer'", "but entity 'purchase'",
       'not a declared entity', "on entity 'purchase'", "metric 'rows': its expression reaches",
     ],
     commands: ['push', 'import'],
