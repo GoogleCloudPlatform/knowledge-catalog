@@ -38,7 +38,8 @@ source:
     host_port: "${REDSHIFT_HOST_PORT}"
     # CHANGE. Required. Single database to extract.
     database: analytics
-    # Read-only user with USAGE on schemas and SELECT on tables/views.
+    # Read-only user with USAGE on schemas and metadata catalog visibility
+    # (see docs/redshift.md; SELECT on table rows is not required).
     username: "${REDSHIFT_USER}"
     password: "${REDSHIFT_PASSWORD}"
     # CHANGE. Set to true for Redshift Serverless, false for provisioned
