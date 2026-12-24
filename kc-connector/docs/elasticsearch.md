@@ -171,10 +171,11 @@ Knowledge Catalog's `metadataType`:
 *   **Nested mappings.** Object and `nested` fields are reconstructed into a
     nested field tree up to 32 levels deep and 10,000 total fields per index.
 *   **Field annotations & descriptions.** When available in the raw mapping, the
-    connector records structural annotations (`dims`, `similarity`, `index` for
-    `dense_vector`; `scaling_factor` for `scaled_float`; `analyzer` for `text`;
-    `sub_fields` for multi-fields) and reads field descriptions from per-field
-    `meta.description` or index-level `_meta.columns`.
+    connector records structural annotations (`dims` and `index` for
+    `dense_vector`; `similarity` when set on a field; `scaling_factor` for
+    `scaled_float`; `analyzer` for `text`; `sub_fields` for multi-fields) and
+    reads field descriptions from per-field `meta.description` or index-level
+    `_meta.columns`.
 *   **Omitted fields.** Fields whose names contain `@` or `*`, are empty, exceed
     depth 32, or exceed 10,000 fields per index are omitted and counted in
     `schema_fields_omitted`.

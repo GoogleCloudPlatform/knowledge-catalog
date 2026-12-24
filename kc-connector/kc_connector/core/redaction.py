@@ -242,13 +242,16 @@ def _collect(
 
 
 def _host_port_secrets(value: str) -> Sequence[str]:
-  """Returns the host and numeric port parts of a `host:port` setting value."""
-  if "://" in value or ":" not in value:
+  """Returns the host and numeric port parts of a `host[:port]` setting value."""
+  if "://" in value or (":" not in value and "," not in value):
     return ()
   secrets: list[str] = []
   for item in value.split(","):
     token = item.strip()
-    if not token or ":" not in token:
+    if not token:
+      continue
+    if ":" not in token:
+      secrets.append(token)
       continue
     if token.startswith("["):
       host, sep, rest = token[1:].partition("]")
@@ -464,14 +467,14 @@ def _replace_standalone_basic(match: re.Match[str]) -> str:
 
 
 def redact_bearer_tokens(text: str) -> str:
-  """Masks HTTP Bearer/Basic auth credentials and Google OAuth tokens in `text`.
+  """Masks HTTP Bearer/Basic/ApiKey credentials and Google OAuth tokens.
 
   Args:
     text: Text that may contain HTTP authorization headers or access tokens.
 
   Returns:
-    The text with Bearer/Basic credentials and `ya29.*` tokens replaced by
-    `***`.
+    The text with Bearer/Basic/ApiKey credentials and `ya29.*` tokens replaced
+    by `***`.
   """
   text = _BEARER_TOKEN_RE.sub(rf"\1\2{MASK}", text)
   text = _AUTH_HEADER_BASIC_RE.sub(rf"\1\2{MASK}", text)
