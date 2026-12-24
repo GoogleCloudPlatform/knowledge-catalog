@@ -77,7 +77,7 @@ _TERADATA_RECIPE: Mapping[str, Any] = {
                 "connect_args": {
                     "sslmode": "verify-full",
                     "sslca": "/path/to/teradata-ca.pem",
-                    "encryptdata": "true",
+                    "encryptdata": True,
                 }
             },
             "platform_instance": "warehouse-prod",
@@ -325,6 +325,10 @@ class RecipeAndRedactionTest(unittest.TestCase):
     self.assertIn("teradata.example.com:1025", secrets)
     self.assertIn("teradata.example.com", secrets)
     self.assertIn("kc_reader", secrets)
+    self.assertIn("/path/to/teradata-ca.pem", secrets)
+    self.assertNotIn("true", secrets)
+    self.assertNotIn(_KEY, secrets)
+    self.assertNotIn("PROD", secrets)
 
 
 class TeradataRecipeTemplateTest(unittest.TestCase):
@@ -354,7 +358,7 @@ class TeradataRecipeTemplateTest(unittest.TestCase):
             "connect_args": {
                 "sslmode": "verify-full",
                 "sslca": "/path/to/teradata-ca.pem",
-                "encryptdata": "true",
+                "encryptdata": True,
             }
         },
     )

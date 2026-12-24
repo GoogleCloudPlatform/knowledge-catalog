@@ -38,14 +38,20 @@ source:
 
     # ---- TLS / encryption ---------------------------------------------------
     # Active TLS with full certificate verification and encrypted data transfer.
+    # In teradatasqlalchemy, `:1025` in `host_port` sets `dbs_port` (the non-TLS
+    # port), whereas `sslmode: verify-full` connects over HTTPS/TLS on
+    # `https_port` (default 443; set `https_port` under `options.connect_args`
+    # if your Teradata TLS gateway uses a non-default port).
     # CHANGE sslca to the PEM certificate authority bundle for your Teradata
-    # server. For local or tunneled non-TLS development instances only, remove
-    # `sslmode` / `sslca` or set `sslmode: disable`.
+    # server. For local or tunneled non-TLS development instances only, set
+    # `sslmode: disable` and remove `sslca` (optionally keeping
+    # `encryptdata: true`); removing `sslmode` alone falls back to `PREFER`, not
+    # `DISABLE`.
     options:
       connect_args:
         sslmode: verify-full
         sslca: /path/to/teradata-ca.pem
-        encryptdata: "true"
+        encryptdata: true
 
     # ---- Identity in Knowledge Catalog --------------------------------------
     # CHANGE. Required. Names the Teradata system. It is part of every entry ID

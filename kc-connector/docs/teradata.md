@@ -72,8 +72,8 @@ The following table describes the settings that you are most likely to change:
 
 | Setting | Description | Value in the template |
 | :-- | :-- | :-- |
-| `host_port` | Host and port of the Teradata system. Teradata listens on port 1025 by default. | `${TERADATA_HOST}:1025` |
-| `options.connect_args` | Active TLS settings (`sslmode: verify-full`, `sslca`, `encryptdata: "true"`). Point `sslca` to your server's CA PEM bundle. | `sslmode: verify-full`, `sslca: /path/to/teradata-ca.pem`, `encryptdata: "true"` |
+| `host_port` | Host and `dbs_port` (non-TLS port, default `1025`) of the Teradata system. When `sslmode: verify-full` is active, `teradatasqlalchemy` connects over HTTPS/TLS on `https_port` (default `443`, configurable in `options.connect_args`). | `${TERADATA_HOST}:1025` |
+| `options.connect_args` | Active TLS settings (`sslmode: verify-full`, `sslca`, `encryptdata: true`). Point `sslca` to your server's CA PEM bundle, and set `https_port` if TLS uses a port other than `443`. For local non-TLS dev instances only, set `sslmode: disable` and remove `sslca` (omitting `sslmode` falls back to `PREFER`). | `sslmode: verify-full`, `sslca: /path/to/teradata-ca.pem`, `encryptdata: true` |
 | `platform_instance` | Required. A name of your choice for the Teradata system. Do not use a host name: choose a name that stays the same when hosts change. It must match `^[a-z0-9][a-z0-9_-]{0,62}$`. It is part of every entry ID, so do not change it after the first import. | `warehouse-prod` |
 | `database_pattern.allow` | The databases to extract, as regular expressions | `^sales$` |
 | `database_pattern.deny` | The databases to leave out. The template lists common Teradata system databases. | `^DBC$`, `^Sys_Calendar$`, `^SystemFe$`, `^SysAdmin$`, ... |
