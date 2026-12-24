@@ -12,3 +12,4 @@
 /kc-connector/ @sumedhdk22 @barshes-crypto @sapank-sys @harmonisha-wq @eeshadutta1408
 /.github/workflows/kc-connector-ci.yml @sumedhdk22 @barshes-crypto @sapank-sys @harmonisha-wq @eeshadutta1408
 /.github/workflows/kc-connector-sca.yml @sumedhdk22 @barshes-crypto @sapank-sys @harmonisha-wq @eeshadutta1408
+/.github/workflows/kc-connector-release.yml @sumedhdk22 @barshes-crypto @sapank-sys @harmonisha-wq @eeshadutta1408

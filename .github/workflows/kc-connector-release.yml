@@ -1,0 +1,275 @@
+# Copyright 2026 Google LLC
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+# Publishes the kc-connector package to PyPI through the OSS Exit Gate.
+#
+# Run it by hand from main after bumping __version__ in
+# kc-connector/kc_connector/__init__.py.
+#
+# The build job has no cloud access: it checks the version, tests, builds the
+# wheel and the source archive, and verifies them. The publish job holds the
+# identity token and runs no project code: it uploads the built files to the
+# Exit Gate's Artifact Registry repository, then uploads a manifest that asks
+# the Exit Gate to publish that version to PyPI. No PyPI credential is stored
+# in this repository.
+
+name: Release kc-connector to PyPI
+
+on:
+  workflow_dispatch:
+    inputs:
+      expected_version:
+        description: 'Must equal __version__ in kc-connector/kc_connector/__init__.py (e.g. 1.0.0)'
+        required: true
+        type: string
+
+permissions: {}
+
+concurrency:
+  group: release-kc-connector
+  cancel-in-progress: false
+
+env:
+  EG_PROJECT: knowledge-catalog
+  PYPI_NAME: kc-connector
+
+jobs:
+  build:
+    name: Check, test and build
+    if: github.repository == 'GoogleCloudPlatform/knowledge-catalog' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: kc-connector
+    permissions:
+      actions: read
+      contents: read
+    outputs:
+      version: ${{ steps.check.outputs.version }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+
+      - name: Check version and that it is not already on PyPI
+        id: check
+        env:
+          EXPECTED_VERSION: ${{ inputs.expected_version }}
+        run: |
+          VERSION="$(python -c 'import kc_connector; print(kc_connector.__version__)')"
+          if ! printf '%s' "${VERSION}" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$'; then
+            echo "Error: __version__ '${VERSION}' is not a final release of the form X.Y.Z." >&2
+            exit 1
+          fi
+          if [ "${EXPECTED_VERSION}" != "${VERSION}" ]; then
+            echo "Error: expected_version '${EXPECTED_VERSION}' does not match __version__ '${VERSION}'." >&2
+            exit 1
+          fi
+          CODE="$(curl -sS --max-time 30 -o /dev/null -w '%{http_code}' "https://pypi.org/pypi/${PYPI_NAME}/${VERSION}/json")"
+          if [ "${CODE}" = "200" ]; then
+            echo "Error: ${PYPI_NAME} ${VERSION} is already on PyPI. Bump __version__ on main first." >&2
+            exit 1
+          fi
+          if [ "${CODE}" != "404" ]; then
+            echo "Error: unexpected HTTP ${CODE} from PyPI." >&2
+            exit 1
+          fi
+          echo "version=${VERSION}" >> "${GITHUB_OUTPUT}"
+
+      # Both workflows only run when their paths change, so the release commit
+      # itself may have no run. The latest run on main is the state of main; a
+      # run still in progress fails this check, so wait for it and retry.
+      - name: Check that CI and the dependency scan last passed on main
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          for WORKFLOW in kc-connector-ci.yml kc-connector-sca.yml; do
+            STATE="$(gh api \
+              "repos/${GITHUB_REPOSITORY}/actions/workflows/${WORKFLOW}/runs?branch=main&per_page=50" \
+              --jq '[.workflow_runs[] | select(.event != "pull_request")][0] | "\(.status // "none"):\(.conclusion // "none")"')"
+            if [ "${STATE}" != "completed:success" ]; then
+              echo "Error: the latest ${WORKFLOW} run on main is '${STATE}', not 'completed:success'." >&2
+              exit 1
+            fi
+            echo "${WORKFLOW}: latest run on main passed."
+          done
+
+      - name: Check uv.lock is in sync with pyproject.toml
+        run: uv lock --check
+
+      - name: Run unit tests
+        run: |
+          python -m pip install "PyYAML==6.0.5"
+          python -m unittest discover -s tests -p '*_test.py'
+
+      - name: Build wheel and source archive
+        run: |
+          python -m pip install "build==1.6.1" "twine==7.0.0"
+          python -m build
+          python -m twine check --strict dist/*
+
+      - name: Verify the built files
+        env:
+          VERSION: ${{ steps.check.outputs.version }}
+        run: |
+          python - <<'EOF'
+          import email
+          import os
+          import pathlib
+          import tarfile
+          import zipfile
+
+          name = os.environ["PYPI_NAME"]
+          version = os.environ["VERSION"]
+          stem = f"{name.replace('-', '_')}-{version}"
+          found = sorted(p.name for p in pathlib.Path("dist").iterdir())
+          wanted = sorted([f"{stem}-py3-none-any.whl", f"{stem}.tar.gz"])
+          assert found == wanted, f"dist/ holds {found}, expected {wanted}"
+
+          with zipfile.ZipFile(f"dist/{stem}-py3-none-any.whl") as wheel:
+            files = wheel.namelist()
+            meta = email.message_from_bytes(wheel.read(f"{stem}.dist-info/METADATA"))
+          assert meta["Name"] == name, f"wheel is named {meta['Name']!r}"
+          assert meta["Version"] == version, f"wheel has version {meta['Version']!r}"
+          assert any(
+              f.startswith(f"{stem}.dist-info/") and f.endswith("/LICENSE") for f in files
+          ), "LICENSE missing from the wheel"
+          recipes = [
+              f for f in files
+              if f.startswith("kc_connector/recipes/") and f.endswith(".yaml")
+          ]
+          assert recipes, "no recipes packaged in the wheel"
+
+          with tarfile.open(f"dist/{stem}.tar.gz") as sdist:
+            info = email.message_from_bytes(
+                sdist.extractfile(f"{stem}/PKG-INFO").read()
+            )
+          assert (info["Name"], info["Version"]) == (name, version), (
+              f"source archive is {info['Name']!r} {info['Version']!r}"
+          )
+          print(f"Verified {name} {version}: {len(recipes)} recipes packaged.")
+          EOF
+
+      - name: Smoke-test the built wheel
+        env:
+          VERSION: ${{ steps.check.outputs.version }}
+        run: |
+          python -m venv "${RUNNER_TEMP}/smoke"
+          "${RUNNER_TEMP}/smoke/bin/pip" install --no-deps dist/*.whl
+          cd "${RUNNER_TEMP}"
+          INSTALLED="$("${RUNNER_TEMP}/smoke/bin/python" -P -c 'import kc_connector; print(kc_connector.__version__)')"
+          if [ "${INSTALLED}" != "${VERSION}" ]; then
+            echo "Error: the installed wheel reports version '${INSTALLED}', expected '${VERSION}'." >&2
+            exit 1
+          fi
+          "${RUNNER_TEMP}/smoke/bin/kc-connector" --version
+
+      - name: Hand the built files to the publish job
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: kc-connector-dist
+          path: kc-connector/dist/
+          if-no-files-found: error
+          retention-days: 7
+
+  publish:
+    name: Upload and trigger OSS Exit Gate
+    needs: build
+    if: github.repository == 'GoogleCloudPlatform/knowledge-catalog' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      VERSION: ${{ needs.build.outputs.version }}
+      AR_REPOSITORY: knowledge-catalog--pypi
+    steps:
+      - name: Fetch the built files
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: kc-connector-dist
+          path: dist
+
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
+
+      - name: Install the upload tools
+        run: python -m pip install "twine==7.0.0" "keyring==25.7.0" "keyrings.google-artifactregistry-auth==1.1.2"
+
+      - name: Authenticate with OSS Exit Gate (WIF)
+        uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3.0.0
+        with:
+          workload_identity_provider: 'projects/305452601764/locations/global/workloadIdentityPools/builders/providers/github'
+
+      - name: Setup gcloud CLI
+        uses: google-github-actions/setup-gcloud@aa5489c8933f4cc7a4f7d45035b3b1440c9c10db # v3.0.1
+
+      # A run that failed after its upload leaves the files in Artifact
+      # Registry, and uploading the same version again is refused. Deleting
+      # the staged version first lets a retry go through with fresh files.
+      - name: Remove files staged by an earlier failed run
+        run: |
+          if gcloud artifacts versions describe "${VERSION}" \
+              --package="${PYPI_NAME}" --repository="${AR_REPOSITORY}" \
+              --project=oss-exit-gate-prod --location=us > /dev/null 2>&1; then
+            echo "Deleting ${PYPI_NAME} ${VERSION} staged by an earlier run."
+            gcloud artifacts versions delete "${VERSION}" \
+              --package="${PYPI_NAME}" --repository="${AR_REPOSITORY}" \
+              --project=oss-exit-gate-prod --location=us --quiet
+          else
+            echo "Nothing staged for ${PYPI_NAME} ${VERSION}."
+          fi
+
+      - name: Upload to Artifact Registry
+        run: |
+          python -m twine upload --non-interactive \
+            --repository-url "https://us-python.pkg.dev/oss-exit-gate-prod/${AR_REPOSITORY}" \
+            dist/*
+
+      - name: Upload the manifest to trigger OSS Exit Gate
+        env:
+          RUN_ID: ${{ github.run_id }}
+          RUN_ATTEMPT: ${{ github.run_attempt }}
+        run: |
+          MANIFEST="manifest-${VERSION}-${RUN_ID}-${RUN_ATTEMPT}.json"
+          export MANIFEST_PATH="${RUNNER_TEMP}/${MANIFEST}"
+          python - <<'EOF'
+          import json
+          import os
+
+          manifest = {
+              "publish_all": False,
+              "publishing_groups": [
+                  {"packages": [{"name": os.environ["PYPI_NAME"], "version": os.environ["VERSION"]}]}
+              ],
+          }
+          with open(os.environ["MANIFEST_PATH"], "w") as f:
+            f.write(json.dumps(manifest, indent=2) + "\n")
+          EOF
+          gcloud storage cp "${MANIFEST_PATH}" \
+            "gs://oss-exit-gate-prod-projects-bucket/${EG_PROJECT}/pypi/manifests/${MANIFEST}"
+          echo "Manifest ${MANIFEST} uploaded; OSS Exit Gate release triggered for ${PYPI_NAME} ${VERSION}."
