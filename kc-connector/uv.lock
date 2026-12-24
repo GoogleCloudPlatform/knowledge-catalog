@@ -59,6 +59,10 @@ wheels = [
 aerospike = [
     { name = "aerospike" },
 ]
+azure-data-factory = [
+    { name = "azure-identity" },
+    { name = "azure-mgmt-datafactory" },
+]
 cassandra = [
     { name = "cachetools" },
     { name = "cassandra-driver" },
@@ -568,6 +572,32 @@ dependencies = [
 sdist = { url = "https://files.pythonhosted.org/packages/d9/39/c0fe0bf8ebcae3dfbd2490718a0a427b5c625f6b81dadad022c38a2f0cc7/azure_identity-1.27.1.tar.gz", hash = "sha256:27f2bab0b12b159128ea9d8c3b4afeb4b15254f042d8935f031f953b27454e23", size = 335193, upload-time = "2026-12-01T18:06:44.605Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/63/d9/30dc4648e8655a1c8bc8961f03e26bb486970a87feb48e8fff0e63630deb/azure_identity-1.27.1-py3-none-any.whl", hash = "sha256:a6b87817ee08c59e79bc082698b247ab26ee9db368322437acb623fb29b21b13", size = 204086, upload-time = "2026-12-01T18:06:46.773Z" },
+]
+
+[[package]]
+name = "azure-mgmt-core"
+version = "1.6.0"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "azure-core" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/3e/99/fa9e7551313d8c7099c89ebf3b03cd31beb12e1b498d575aa19bb59a5d04/azure_mgmt_core-1.6.0.tar.gz", hash = "sha256:b26232af857b021e61d813d9f4ae530465255cb10b3dde945ad3743f7a58e79c", size = 30818, upload-time = "2025-07-03T02:02:24.093Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/a0/26/c79f962fd3172b577b6f38685724de58b6b4337a51d3aad316a43a4558c6/azure_mgmt_core-1.6.0-py3-none-any.whl", hash = "sha256:0460d11e85c408b71c727ee1981f74432bc641bb25dfcf1bb4e90a49e776dbc4", size = 29310, upload-time = "2025-07-03T02:02:25.203Z" },
+]
+
+[[package]]
+name = "azure-mgmt-datafactory"
+version = "9.3.0"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "azure-mgmt-core" },
+    { name = "isodate" },
+    { name = "typing-extensions" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/e8/5e/c28a8a50885185a9a06ff659594fec24f1a840622f21883b376358dd1188/azure_mgmt_datafactory-9.3.0.tar.gz", hash = "sha256:f5fdd5cd416f0ed71dfedf05dc7677b8f0e52f3428fd5b17b04c9200dd8d36b3", size = 494270, upload-time = "2026-03-11T07:52:35.206Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/33/35/ea6a784652119a7373a730d0eb87d5c0b7d153721d7e23c8e9b76547aca4/azure_mgmt_datafactory-9.3.0-py3-none-any.whl", hash = "sha256:fddb855a27e3f7b78328f184df146d71e433e1dfb9cc4923ea503c53813f0504", size = 570055, upload-time = "2026-03-11T07:52:37.337Z" },
 ]
 
 [[package]]
@@ -2448,6 +2478,9 @@ abs = [
 aerospike = [
     { name = "acryl-datahub", extra = ["aerospike"] },
 ]
+azure-data-factory = [
+    { name = "acryl-datahub", extra = ["azure-data-factory"] },
+]
 cassandra = [
     { name = "acryl-datahub", extra = ["cassandra"] },
 ]
@@ -2575,6 +2608,7 @@ requires-dist = [
     { name = "acryl-datahub", marker = "extra == 'hive-metastore'", specifier = "==1.7.0.17" },
     { name = "acryl-datahub", marker = "extra == 's3'", specifier = "==1.7.0.17" },
     { name = "acryl-datahub", extras = ["aerospike"], marker = "extra == 'aerospike'", specifier = "==1.7.0.17" },
+    { name = "acryl-datahub", extras = ["azure-data-factory"], marker = "extra == 'azure-data-factory'", specifier = "==1.7.0.17" },
     { name = "acryl-datahub", extras = ["cassandra"], marker = "extra == 'cassandra'", specifier = "==1.7.0.17" },
     { name = "acryl-datahub", extras = ["cockroachdb"], marker = "extra == 'cockroachdb'", specifier = "==1.7.0.17" },
     { name = "acryl-datahub", extras = ["cube"], marker = "extra == 'cube'", specifier = "==1.7.0.17" },
@@ -2651,7 +2685,7 @@ requires-dist = [
     { name = "wcmatch", marker = "extra == 'delta-lake'", specifier = ">=11.2,<14.0.0" },
     { name = "wcmatch", marker = "extra == 's3'", specifier = ">=11.2,<14.0.0" },
 ]
-provides-extras = ["abs", "aerospike", "cassandra", "cockroachdb", "cube", "db2", "delta-lake", "dlt", "flink", "glue", "grafana", "hex", "hive", "hive-metastore", "iceberg", "informix", "kafka", "kinesis", "mariadb", "metabase", "mongodb", "nifi", "pulsar", "s3", "superset", "tableau", "tidb", "timescaledb"]
+provides-extras = ["abs", "aerospike", "azure-data-factory", "cassandra", "cockroachdb", "cube", "db2", "delta-lake", "dlt", "flink", "glue", "grafana", "hex", "hive", "hive-metastore", "iceberg", "informix", "kafka", "kinesis", "mariadb", "metabase", "mongodb", "nifi", "pulsar", "s3", "superset", "tableau", "tidb", "timescaledb"]
 
 [[package]]
 name = "linear-tsv"

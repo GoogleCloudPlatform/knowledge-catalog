@@ -1,0 +1,3657 @@
+[
+  {
+    "entityType": "container",
+    "entityUrn": "urn:li:container:fc935102fb69e015c0602bb90bba8455",
+    "changeType": "UPSERT",
+    "aspectName": "containerProperties",
+    "aspect": {
+      "json": {
+        "customProperties": {
+          "platform": "azure-data-factory",
+          "instance": "shop-adf",
+          "env": "PROD",
+          "resource_group": "rg-data",
+          "factory_name": "shop-adf-prod",
+          "azure_resource_id": "/subscriptions/00000000-1111-2222-3333-444444444444/resourceGroups/rg-data/providers/Microsoft.DataFactory/factories/shop-adf-prod",
+          "location": "centralus",
+          "tag:managed-by": "platform-team",
+          "tag:initiative": "catalog-sync",
+          "tag:system": "azure-data-factory",
+          "provisioning_state": "Succeeded"
+        },
+        "externalUrl": "https://adf.azure.com/en/home?factory=/subscriptions/00000000-1111-2222-3333-444444444444/resourceGroups/rg-data/providers/Microsoft.DataFactory/factories/shop-adf-prod",
+        "name": "shop-adf-prod",
+        "description": "Azure Data Factory: shop-adf-prod",
+        "env": "PROD"
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1798020250930,
+      "runId": "azure-data-factory-2026_12_23-10_04_05-80bb0w",
+      "lastRunId": "no-run-id-provided",
+      "pipelineName": "kc-adf-probe"
+    }
+  },
+  {
+    "entityType": "container",
+    "entityUrn": "urn:li:container:fc935102fb69e015c0602bb90bba8455",
+    "changeType": "UPSERT",
+    "aspectName": "dataPlatformInstance",
+    "aspect": {
+      "json": {
+        "platform": "urn:li:dataPlatform:azure-data-factory",
+        "instance": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:azure-data-factory,shop-adf)"
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1798020250931,
+      "runId": "azure-data-factory-2026_12_23-10_04_05-80bb0w",
+      "lastRunId": "no-run-id-provided",
+      "pipelineName": "kc-adf-probe"
+    }
+  },
+  {
+    "entityType": "container",
+    "entityUrn": "urn:li:container:fc935102fb69e015c0602bb90bba8455",
+    "changeType": "UPSERT",
+    "aspectName": "subTypes",
+    "aspect": {
+      "json": {
+        "typeNames": [
+          "Data Factory"
+        ]
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1798020250931,
+      "runId": "azure-data-factory-2026_12_23-10_04_05-80bb0w",
+      "lastRunId": "no-run-id-provided",
+      "pipelineName": "kc-adf-probe"
+    }
+  },
+  {
+    "entityType": "container",
+    "entityUrn": "urn:li:container:fc935102fb69e015c0602bb90bba8455",
+    "changeType": "UPSERT",
+    "aspectName": "browsePathsV2",
+    "aspect": {
+      "json": {
+        "path": [
+          {
+            "id": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:azure-data-factory,shop-adf)",
+            "urn": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:azure-data-factory,shop-adf)"
+          }
+        ]
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1798020250932,
+      "runId": "azure-data-factory-2026_12_23-10_04_05-80bb0w",
+      "lastRunId": "no-run-id-provided",
+      "pipelineName": "kc-adf-probe"
+    }
+  },
+  {
+    "entityType": "dataFlow",
+    "entityUrn": "urn:li:dataFlow:(azure-data-factory,shop-adf.shop-adf-prod.pl_copy_reference,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "dataPlatformInstance",
+    "aspect": {
+      "json": {
+        "platform": "urn:li:dataPlatform:azure-data-factory",
+        "instance": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:azure-data-factory,shop-adf)"
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1798020250933,
+      "runId": "azure-data-factory-2026_12_23-10_04_05-80bb0w",
+      "lastRunId": "no-run-id-provided",
+      "pipelineName": "kc-adf-probe"
+    }
+  },
+  {
+    "entityType": "dataFlow",
+    "entityUrn": "urn:li:dataFlow:(azure-data-factory,shop-adf.shop-adf-prod.pl_copy_reference,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "dataFlowInfo",
+    "aspect": {
+      "json": {
+        "customProperties": {
+          "factory_name": "shop-adf-prod",
+          "azure_resource_id": "/subscriptions/00000000-1111-2222-3333-444444444444/resourceGroups/rg-data/providers/Microsoft.DataFactory/factories/shop-adf-prod/pipelines/pl_copy_reference",
+          "folder": "shop/reference",
+          "annotations": "managed-by=platform-team, system=azure-data-factory, flow=E22, owner=etl-owner@example.test"
+        },
+        "externalUrl": "https://adf.azure.com/en/authoring/pipeline/pl_copy_reference?factory=/subscriptions/00000000-1111-2222-3333-444444444444/resourceGroups/rg-data/providers/Microsoft.DataFactory/factories/shop-adf-prod",
+        "name": "pl_copy_reference",
+        "description": "SYS-59, edge E22: copy shop_core.item and shop_core.store from the BigQuery hub to Azure Blob Storage edi-raw/reference/<table>/ as Parquet. Top-level Copy activities (no ForEach) so the extractor resolves both lineage pairs; each clears its folder first.",
+        "env": "PROD"
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1798020250933,
+      "runId": "azure-data-factory-2026_12_23-10_04_05-80bb0w",
+      "lastRunId": "no-run-id-provided",
+      "pipelineName": "kc-adf-probe"
+    }
+  },
+  {
+    "entityType": "dataFlow",
+    "entityUrn": "urn:li:dataFlow:(azure-data-factory,shop-adf.shop-adf-prod.pl_copy_reference,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "container",
+    "aspect": {
+      "json": {
+        "container": "urn:li:container:fc935102fb69e015c0602bb90bba8455"
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1798020250934,
+      "runId": "azure-data-factory-2026_12_23-10_04_05-80bb0w",
+      "lastRunId": "no-run-id-provided",
+      "pipelineName": "kc-adf-probe"
+    }
+  },
+  {
+    "entityType": "dataFlow",
+    "entityUrn": "urn:li:dataFlow:(azure-data-factory,shop-adf.shop-adf-prod.pl_copy_reference,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "browsePathsV2",
+    "aspect": {
+      "json": {
+        "path": [
+          {
+            "id": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:azure-data-factory,shop-adf)",
+            "urn": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:azure-data-factory,shop-adf)"
+          },
+          {
+            "id": "urn:li:container:fc935102fb69e015c0602bb90bba8455",
+            "urn": "urn:li:container:fc935102fb69e015c0602bb90bba8455"
+          }
+        ]
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1798020250934,
+      "runId": "azure-data-factory-2026_12_23-10_04_05-80bb0w",
+      "lastRunId": "no-run-id-provided",
+      "pipelineName": "kc-adf-probe"
+    }
+  },
+  {
+    "entityType": "dataJob",
+    "entityUrn": "urn:li:dataJob:(urn:li:dataFlow:(azure-data-factory,shop-adf.shop-adf-prod.pl_copy_reference,PROD),clear_reference_item)",
+    "changeType": "UPSERT",
+    "aspectName": "dataPlatformInstance",
+    "aspect": {
+      "json": {
+        "platform": "urn:li:dataPlatform:azure-data-factory",
+        "instance": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:azure-data-factory,shop-adf)"
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1798020250935,
+      "runId": "azure-data-factory-2026_12_23-10_04_05-80bb0w",
+      "lastRunId": "no-run-id-provided",
+      "pipelineName": "kc-adf-probe"
+    }
+  },
+  {
+    "entityType": "dataJob",
+    "entityUrn": "urn:li:dataJob:(urn:li:dataFlow:(azure-data-factory,shop-adf.shop-adf-prod.pl_copy_reference,PROD),clear_reference_item)",
+    "changeType": "UPSERT",
+    "aspectName": "dataJobInfo",
+    "aspect": {
+      "json": {
+        "customProperties": {
+          "activity_type": "Delete"
+        },
+        "externalUrl": "https://adf.azure.com/en/authoring/pipeline/pl_copy_reference?factory=/subscriptions/00000000-1111-2222-3333-444444444444/resourceGroups/rg-data/providers/Microsoft.DataFactory/factories/shop-adf-prod",
+        "name": "clear_reference_item",
+        "type": {
+          "string": "COMMAND"
+        },
+        "flowUrn": "urn:li:dataFlow:(azure-data-factory,shop-adf.shop-adf-prod.pl_copy_reference,PROD)",
+        "env": "PROD"
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1798020250935,
+      "runId": "azure-data-factory-2026_12_23-10_04_05-80bb0w",
+      "lastRunId": "no-run-id-provided",
+      "pipelineName": "kc-adf-probe"
+    }
+  },
+  {
+    "entityType": "dataJob",
+    "entityUrn": "urn:li:dataJob:(urn:li:dataFlow:(azure-data-factory,shop-adf.shop-adf-prod.pl_copy_reference,PROD),clear_reference_item)",
+    "changeType": "UPSERT",
+    "aspectName": "subTypes",
+    "aspect": {
+      "json": {
+        "typeNames": [
+          "Delete Activity"
+        ]
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1798020250935,
+      "runId": "azure-data-factory-2026_12_23-10_04_05-80bb0w",
+      "lastRunId": "no-run-id-provided",
+      "pipelineName": "kc-adf-probe"
+    }
+  },
+  {
+    "entityType": "dataJob",
+    "entityUrn": "urn:li:dataJob:(urn:li:dataFlow:(azure-data-factory,shop-adf.shop-adf-prod.pl_copy_reference,PROD),clear_reference_item)",
+    "changeType": "UPSERT",
+    "aspectName": "browsePathsV2",
+    "aspect": {
+      "json": {
+        "path": [
+          {
+            "id": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:azure-data-factory,shop-adf)",
+            "urn": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:azure-data-factory,shop-adf)"
+          },
+          {
+            "id": "urn:li:container:fc935102fb69e015c0602bb90bba8455",
+            "urn": "urn:li:container:fc935102fb69e015c0602bb90bba8455"
+          },
+          {
+            "id": "urn:li:dataFlow:(azure-data-factory,shop-adf.shop-adf-prod.pl_copy_reference,PROD)",
+            "urn": "urn:li:dataFlow:(azure-data-factory,shop-adf.shop-adf-prod.pl_copy_reference,PROD)"
+          }
+        ]
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1798020250935,
+      "runId": "azure-data-factory-2026_12_23-10_04_05-80bb0w",
+      "lastRunId": "no-run-id-provided",
+      "pipelineName": "kc-adf-probe"
+    }
+  },
+  {
+    "entityType": "dataJob",
+    "entityUrn": "urn:li:dataJob:(urn:li:dataFlow:(azure-data-factory,shop-adf.shop-adf-prod.pl_copy_reference,PROD),copy_item)",
+    "changeType": "UPSERT",
+    "aspectName": "dataPlatformInstance",
+    "aspect": {
+      "json": {
+        "platform": "urn:li:dataPlatform:azure-data-factory",
+        "instance": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:azure-data-factory,shop-adf)"
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1798020250936,
+      "runId": "azure-data-factory-2026_12_23-10_04_05-80bb0w",
+      "lastRunId": "no-run-id-provided",
+      "pipelineName": "kc-adf-probe"
+    }
+  },
+  {
+    "entityType": "dataJob",
+    "entityUrn": "urn:li:dataJob:(urn:li:dataFlow:(azure-data-factory,shop-adf.shop-adf-prod.pl_copy_reference,PROD),copy_item)",
+    "changeType": "UPSERT",
+    "aspectName": "dataJobInfo",
+    "aspect": {
+      "json": {
+        "customProperties": {
+          "activity_type": "Copy"
+        },
+        "externalUrl": "https://adf.azure.com/en/authoring/pipeline/pl_copy_reference?factory=/subscriptions/00000000-1111-2222-3333-444444444444/resourceGroups/rg-data/providers/Microsoft.DataFactory/factories/shop-adf-prod",
+        "name": "copy_item",
+        "type": {
+          "string": "COMMAND"
+        },
+        "flowUrn": "urn:li:dataFlow:(azure-data-factory,shop-adf.shop-adf-prod.pl_copy_reference,PROD)",
+        "env": "PROD"
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1798020250936,
+      "runId": "azure-data-factory-2026_12_23-10_04_05-80bb0w",
+      "lastRunId": "no-run-id-provided",
+      "pipelineName": "kc-adf-probe"
+    }
+  },
+  {
+    "entityType": "dataJob",
+    "entityUrn": "urn:li:dataJob:(urn:li:dataFlow:(azure-data-factory,shop-adf.shop-adf-prod.pl_copy_reference,PROD),copy_item)",
+    "changeType": "UPSERT",
+    "aspectName": "subTypes",
+    "aspect": {
+      "json": {
+        "typeNames": [
+          "Copy Activity"
+        ]
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1798020250937,
+      "runId": "azure-data-factory-2026_12_23-10_04_05-80bb0w",
+      "lastRunId": "no-run-id-provided",
+      "pipelineName": "kc-adf-probe"
+    }
+  },
+  {
+    "entityType": "dataJob",
+    "entityUrn": "urn:li:dataJob:(urn:li:dataFlow:(azure-data-factory,shop-adf.shop-adf-prod.pl_copy_reference,PROD),copy_item)",
+    "changeType": "UPSERT",
+    "aspectName": "dataJobInputOutput",
+    "aspect": {
+      "json": {
+        "inputDatasets": [],
+        "outputDatasets": [
+          "urn:li:dataset:(urn:li:dataPlatform:abs,edi-raw/reference/item,PROD)"
+        ]
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1798020250937,
+      "runId": "azure-data-factory-2026_12_23-10_04_05-80bb0w",
+      "lastRunId": "no-run-id-provided",
+      "pipelineName": "kc-adf-probe"
+    }
+  },
+  {
+    "entityType": "dataJob",
+    "entityUrn": "urn:li:dataJob:(urn:li:dataFlow:(azure-data-factory,shop-adf.shop-adf-prod.pl_copy_reference,PROD),copy_item)",
+    "changeType": "UPSERT",
+    "aspectName": "browsePathsV2",
+    "aspect": {
+      "json": {
+        "path": [
+          {
+            "id": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:azure-data-factory,shop-adf)",
+            "urn": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:azure-data-factory,shop-adf)"
+          },
+          {
+            "id": "urn:li:container:fc935102fb69e015c0602bb90bba8455",
+            "urn": "urn:li:container:fc935102fb69e015c0602bb90bba8455"
+          },
+          {
+            "id": "urn:li:dataFlow:(azure-data-factory,shop-adf.shop-adf-prod.pl_copy_reference,PROD)",
+            "urn": "urn:li:dataFlow:(azure-data-factory,shop-adf.shop-adf-prod.pl_copy_reference,PROD)"
+          }
+        ]
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1798020250937,
+      "runId": "azure-data-factory-2026_12_23-10_04_05-80bb0w",
+      "lastRunId": "no-run-id-provided",
+      "pipelineName": "kc-adf-probe"
+    }
+  },
+  {
+    "entityType": "dataJob",
+    "entityUrn": "urn:li:dataJob:(urn:li:dataFlow:(azure-data-factory,shop-adf.shop-adf-prod.pl_copy_reference,PROD),clear_reference_store)",
+    "changeType": "UPSERT",
+    "aspectName": "dataPlatformInstance",
+    "aspect": {
+      "json": {
+        "platform": "urn:li:dataPlatform:azure-data-factory",
+        "instance": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:azure-data-factory,shop-adf)"
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1798020250938,
+      "runId": "azure-data-factory-2026_12_23-10_04_05-80bb0w",
+      "lastRunId": "no-run-id-provided",
+      "pipelineName": "kc-adf-probe"
+    }
+  },
+  {
+    "entityType": "dataJob",
+    "entityUrn": "urn:li:dataJob:(urn:li:dataFlow:(azure-data-factory,shop-adf.shop-adf-prod.pl_copy_reference,PROD),clear_reference_store)",
+    "changeType": "UPSERT",
+    "aspectName": "dataJobInfo",
+    "aspect": {
+      "json": {
+        "customProperties": {
+          "activity_type": "Delete"
+        },
+        "externalUrl": "https://adf.azure.com/en/authoring/pipeline/pl_copy_reference?factory=/subscriptions/00000000-1111-2222-3333-444444444444/resourceGroups/rg-data/providers/Microsoft.DataFactory/factories/shop-adf-prod",
+        "name": "clear_reference_store",
+        "type": {
+          "string": "COMMAND"
+        },
+        "flowUrn": "urn:li:dataFlow:(azure-data-factory,shop-adf.shop-adf-prod.pl_copy_reference,PROD)",
+        "env": "PROD"
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1798020250938,
+      "runId": "azure-data-factory-2026_12_23-10_04_05-80bb0w",
+      "lastRunId": "no-run-id-provided",
+      "pipelineName": "kc-adf-probe"
+    }
+  },
+  {
+    "entityType": "dataJob",
+    "entityUrn": "urn:li:dataJob:(urn:li:dataFlow:(azure-data-factory,shop-adf.shop-adf-prod.pl_copy_reference,PROD),clear_reference_store)",
+    "changeType": "UPSERT",
+    "aspectName": "subTypes",
+    "aspect": {
+      "json": {
+        "typeNames": [
+          "Delete Activity"
+        ]
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1798020250939,
+      "runId": "azure-data-factory-2026_12_23-10_04_05-80bb0w",
+      "lastRunId": "no-run-id-provided",
+      "pipelineName": "kc-adf-probe"
+    }
+  },
+  {
+    "entityType": "dataJob",
+    "entityUrn": "urn:li:dataJob:(urn:li:dataFlow:(azure-data-factory,shop-adf.shop-adf-prod.pl_copy_reference,PROD),clear_reference_store)",
+    "changeType": "UPSERT",
+    "aspectName": "browsePathsV2",
+    "aspect": {
+      "json": {
+        "path": [
+          {
+            "id": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:azure-data-factory,shop-adf)",
+            "urn": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:azure-data-factory,shop-adf)"
+          },
+          {
+            "id": "urn:li:container:fc935102fb69e015c0602bb90bba8455",
+            "urn": "urn:li:container:fc935102fb69e015c0602bb90bba8455"
+          },
+          {
+            "id": "urn:li:dataFlow:(azure-data-factory,shop-adf.shop-adf-prod.pl_copy_reference,PROD)",
+            "urn": "urn:li:dataFlow:(azure-data-factory,shop-adf.shop-adf-prod.pl_copy_reference,PROD)"
+          }
+        ]
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1798020250939,
+      "runId": "azure-data-factory-2026_12_23-10_04_05-80bb0w",
+      "lastRunId": "no-run-id-provided",
+      "pipelineName": "kc-adf-probe"
+    }
+  },
+  {
+    "entityType": "dataJob",
+    "entityUrn": "urn:li:dataJob:(urn:li:dataFlow:(azure-data-factory,shop-adf.shop-adf-prod.pl_copy_reference,PROD),copy_store)",
+    "changeType": "UPSERT",
+    "aspectName": "dataPlatformInstance",
+    "aspect": {
+      "json": {
+        "platform": "urn:li:dataPlatform:azure-data-factory",
+        "instance": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:azure-data-factory,shop-adf)"
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1798020250939,
+      "runId": "azure-data-factory-2026_12_23-10_04_05-80bb0w",
+      "lastRunId": "no-run-id-provided",
+      "pipelineName": "kc-adf-probe"
+    }
+  },
+  {
+    "entityType": "dataJob",
+    "entityUrn": "urn:li:dataJob:(urn:li:dataFlow:(azure-data-factory,shop-adf.shop-adf-prod.pl_copy_reference,PROD),copy_store)",
+    "changeType": "UPSERT",
+    "aspectName": "dataJobInfo",
+    "aspect": {
+      "json": {
+        "customProperties": {
+          "activity_type": "Copy"
+        },
+        "externalUrl": "https://adf.azure.com/en/authoring/pipeline/pl_copy_reference?factory=/subscriptions/00000000-1111-2222-3333-444444444444/resourceGroups/rg-data/providers/Microsoft.DataFactory/factories/shop-adf-prod",
+        "name": "copy_store",
+        "type": {
+          "string": "COMMAND"
+        },
+        "flowUrn": "urn:li:dataFlow:(azure-data-factory,shop-adf.shop-adf-prod.pl_copy_reference,PROD)",
+        "env": "PROD"
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1798020250940,
+      "runId": "azure-data-factory-2026_12_23-10_04_05-80bb0w",
+      "lastRunId": "no-run-id-provided",
+      "pipelineName": "kc-adf-probe"
+    }
+  },
+  {
+    "entityType": "dataJob",
+    "entityUrn": "urn:li:dataJob:(urn:li:dataFlow:(azure-data-factory,shop-adf.shop-adf-prod.pl_copy_reference,PROD),copy_store)",
+    "changeType": "UPSERT",
+    "aspectName": "subTypes",
+    "aspect": {
+      "json": {
+        "typeNames": [
+          "Copy Activity"
+        ]
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1798020250940,
+      "runId": "azure-data-factory-2026_12_23-10_04_05-80bb0w",
+      "lastRunId": "no-run-id-provided",
+      "pipelineName": "kc-adf-probe"
+    }
+  },
+  {
+    "entityType": "dataJob",
+    "entityUrn": "urn:li:dataJob:(urn:li:dataFlow:(azure-data-factory,shop-adf.shop-adf-prod.pl_copy_reference,PROD),copy_store)",
+    "changeType": "UPSERT",
+    "aspectName": "dataJobInputOutput",
+    "aspect": {
+      "json": {
+        "inputDatasets": [],
+        "outputDatasets": [
+          "urn:li:dataset:(urn:li:dataPlatform:abs,edi-raw/reference/store,PROD)"
+        ]
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1798020250940,
+      "runId": "azure-data-factory-2026_12_23-10_04_05-80bb0w",
+      "lastRunId": "no-run-id-provided",
+      "pipelineName": "kc-adf-probe"
+    }
+  },
+  {
+    "entityType": "dataJob",
+    "entityUrn": "urn:li:dataJob:(urn:li:dataFlow:(azure-data-factory,shop-adf.shop-adf-prod.pl_copy_reference,PROD),copy_store)",
+    "changeType": "UPSERT",
+    "aspectName": "browsePathsV2",
+    "aspect": {
+      "json": {
+        "path": [
+          {
+            "id": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:azure-data-factory,shop-adf)",
+            "urn": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:azure-data-factory,shop-adf)"
+          },
+          {
+            "id": "urn:li:container:fc935102fb69e015c0602bb90bba8455",
+            "urn": "urn:li:container:fc935102fb69e015c0602bb90bba8455"
+          },
+          {
+            "id": "urn:li:dataFlow:(azure-data-factory,shop-adf.shop-adf-prod.pl_copy_reference,PROD)",
+            "urn": "urn:li:dataFlow:(azure-data-factory,shop-adf.shop-adf-prod.pl_copy_reference,PROD)"
+          }
+        ]
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1798020250940,
+      "runId": "azure-data-factory-2026_12_23-10_04_05-80bb0w",
+      "lastRunId": "no-run-id-provided",
+      "pipelineName": "kc-adf-probe"
+    }
+  },
+  {
+    "entityType": "dataFlow",
+    "entityUrn": "urn:li:dataFlow:(azure-data-factory,shop-adf.shop-adf-prod.pl_curate_reference,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "dataPlatformInstance",
+    "aspect": {
+      "json": {
+        "platform": "urn:li:dataPlatform:azure-data-factory",
+        "instance": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:azure-data-factory,shop-adf)"
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1798020250941,
+      "runId": "azure-data-factory-2026_12_23-10_04_05-80bb0w",
+      "lastRunId": "no-run-id-provided",
+      "pipelineName": "kc-adf-probe"
+    }
+  },
+  {
+    "entityType": "dataFlow",
+    "entityUrn": "urn:li:dataFlow:(azure-data-factory,shop-adf.shop-adf-prod.pl_curate_reference,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "dataFlowInfo",
+    "aspect": {
+      "json": {
+        "customProperties": {
+          "factory_name": "shop-adf-prod",
+          "azure_resource_id": "/subscriptions/00000000-1111-2222-3333-444444444444/resourceGroups/rg-data/providers/Microsoft.DataFactory/factories/shop-adf-prod/pipelines/pl_curate_reference",
+          "folder": "shop/reference",
+          "annotations": "managed-by=platform-team, system=azure-data-factory, owner=etl-owner@example.test"
+        },
+        "externalUrl": "https://adf.azure.com/en/authoring/pipeline/pl_curate_reference?factory=/subscriptions/00000000-1111-2222-3333-444444444444/resourceGroups/rg-data/providers/Microsoft.DataFactory/factories/shop-adf-prod",
+        "name": "pl_curate_reference",
+        "description": "SYS-59: copy Azure Blob Storage's D1 item and store folders (edi-raw) to edi-curated/adf/ file by file, and E22's reference/store/ to edi-curated/adf/store_renamed/ with s_store_name renamed store_name, so its column lineage is not the identity (ETL-CLL-1). Each copy clears its folder first.",
+        "env": "PROD"
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1798020250941,
+      "runId": "azure-data-factory-2026_12_23-10_04_05-80bb0w",
+      "lastRunId": "no-run-id-provided",
+      "pipelineName": "kc-adf-probe"
+    }
+  },
+  {
+    "entityType": "dataFlow",
+    "entityUrn": "urn:li:dataFlow:(azure-data-factory,shop-adf.shop-adf-prod.pl_curate_reference,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "container",
+    "aspect": {
+      "json": {
+        "container": "urn:li:container:fc935102fb69e015c0602bb90bba8455"
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1798020250942,
+      "runId": "azure-data-factory-2026_12_23-10_04_05-80bb0w",
+      "lastRunId": "no-run-id-provided",
+      "pipelineName": "kc-adf-probe"
+    }
+  },
+  {
+    "entityType": "dataFlow",
+    "entityUrn": "urn:li:dataFlow:(azure-data-factory,shop-adf.shop-adf-prod.pl_curate_reference,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "browsePathsV2",
+    "aspect": {
+      "json": {
+        "path": [
+          {
+            "id": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:azure-data-factory,shop-adf)",
+            "urn": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:azure-data-factory,shop-adf)"
+          },
+          {
+            "id": "urn:li:container:fc935102fb69e015c0602bb90bba8455",
+            "urn": "urn:li:container:fc935102fb69e015c0602bb90bba8455"
+          }
+        ]
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1798020250942,
+      "runId": "azure-data-factory-2026_12_23-10_04_05-80bb0w",
+      "lastRunId": "no-run-id-provided",
+      "pipelineName": "kc-adf-probe"
+    }
+  },
+  {
+    "entityType": "dataJob",
+    "entityUrn": "urn:li:dataJob:(urn:li:dataFlow:(azure-data-factory,shop-adf.shop-adf-prod.pl_curate_reference,PROD),clear_curated_item)",
+    "changeType": "UPSERT",
+    "aspectName": "dataPlatformInstance",
+    "aspect": {
+      "json": {
+        "platform": "urn:li:dataPlatform:azure-data-factory",
+        "instance": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:azure-data-factory,shop-adf)"
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1798020250942,
+      "runId": "azure-data-factory-2026_12_23-10_04_05-80bb0w",
+      "lastRunId": "no-run-id-provided",
+      "pipelineName": "kc-adf-probe"
+    }
+  },
+  {
+    "entityType": "dataJob",
+    "entityUrn": "urn:li:dataJob:(urn:li:dataFlow:(azure-data-factory,shop-adf.shop-adf-prod.pl_curate_reference,PROD),clear_curated_item)",
+    "changeType": "UPSERT",
+    "aspectName": "dataJobInfo",
+    "aspect": {
+      "json": {
+        "customProperties": {
+          "activity_type": "Delete"
+        },
+        "externalUrl": "https://adf.azure.com/en/authoring/pipeline/pl_curate_reference?factory=/subscriptions/00000000-1111-2222-3333-444444444444/resourceGroups/rg-data/providers/Microsoft.DataFactory/factories/shop-adf-prod",
+        "name": "clear_curated_item",
+        "type": {
+          "string": "COMMAND"
+        },
+        "flowUrn": "urn:li:dataFlow:(azure-data-factory,shop-adf.shop-adf-prod.pl_curate_reference,PROD)",
+        "env": "PROD"
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1798020250943,
+      "runId": "azure-data-factory-2026_12_23-10_04_05-80bb0w",
+      "lastRunId": "no-run-id-provided",
+      "pipelineName": "kc-adf-probe"
+    }
+  },
+  {
+    "entityType": "dataJob",
+    "entityUrn": "urn:li:dataJob:(urn:li:dataFlow:(azure-data-factory,shop-adf.shop-adf-prod.pl_curate_reference,PROD),clear_curated_item)",
+    "changeType": "UPSERT",
+    "aspectName": "subTypes",
+    "aspect": {
+      "json": {
+        "typeNames": [
+          "Delete Activity"
+        ]
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1798020250943,
+      "runId": "azure-data-factory-2026_12_23-10_04_05-80bb0w",
+      "lastRunId": "no-run-id-provided",
+      "pipelineName": "kc-adf-probe"
+    }
+  },
+  {
+    "entityType": "dataJob",
+    "entityUrn": "urn:li:dataJob:(urn:li:dataFlow:(azure-data-factory,shop-adf.shop-adf-prod.pl_curate_reference,PROD),clear_curated_item)",
+    "changeType": "UPSERT",
+    "aspectName": "browsePathsV2",
+    "aspect": {
+      "json": {
+        "path": [
+          {
+            "id": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:azure-data-factory,shop-adf)",
+            "urn": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:azure-data-factory,shop-adf)"
+          },
+          {
+            "id": "urn:li:container:fc935102fb69e015c0602bb90bba8455",
+            "urn": "urn:li:container:fc935102fb69e015c0602bb90bba8455"
+          },
+          {
+            "id": "urn:li:dataFlow:(azure-data-factory,shop-adf.shop-adf-prod.pl_curate_reference,PROD)",
+            "urn": "urn:li:dataFlow:(azure-data-factory,shop-adf.shop-adf-prod.pl_curate_reference,PROD)"
+          }
+        ]
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1798020250943,
+      "runId": "azure-data-factory-2026_12_23-10_04_05-80bb0w",
+      "lastRunId": "no-run-id-provided",
+      "pipelineName": "kc-adf-probe"
+    }
+  },
+  {
+    "entityType": "dataJob",
+    "entityUrn": "urn:li:dataJob:(urn:li:dataFlow:(azure-data-factory,shop-adf.shop-adf-prod.pl_curate_reference,PROD),copy_item_curated)",
+    "changeType": "UPSERT",
+    "aspectName": "dataPlatformInstance",
+    "aspect": {
+      "json": {
+        "platform": "urn:li:dataPlatform:azure-data-factory",
+        "instance": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:azure-data-factory,shop-adf)"
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1798020250944,
+      "runId": "azure-data-factory-2026_12_23-10_04_05-80bb0w",
+      "lastRunId": "no-run-id-provided",
+      "pipelineName": "kc-adf-probe"
+    }
+  },
+  {
+    "entityType": "dataJob",
+    "entityUrn": "urn:li:dataJob:(urn:li:dataFlow:(azure-data-factory,shop-adf.shop-adf-prod.pl_curate_reference,PROD),copy_item_curated)",
+    "changeType": "UPSERT",
+    "aspectName": "dataJobInfo",
+    "aspect": {
+      "json": {
+        "customProperties": {
+          "activity_type": "Copy"
+        },
+        "externalUrl": "https://adf.azure.com/en/authoring/pipeline/pl_curate_reference?factory=/subscriptions/00000000-1111-2222-3333-444444444444/resourceGroups/rg-data/providers/Microsoft.DataFactory/factories/shop-adf-prod",
+        "name": "copy_item_curated",
+        "type": {
+          "string": "COMMAND"
+        },
+        "flowUrn": "urn:li:dataFlow:(azure-data-factory,shop-adf.shop-adf-prod.pl_curate_reference,PROD)",
+        "env": "PROD"
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1798020250944,
+      "runId": "azure-data-factory-2026_12_23-10_04_05-80bb0w",
+      "lastRunId": "no-run-id-provided",
+      "pipelineName": "kc-adf-probe"
+    }
+  },
+  {
+    "entityType": "dataJob",
+    "entityUrn": "urn:li:dataJob:(urn:li:dataFlow:(azure-data-factory,shop-adf.shop-adf-prod.pl_curate_reference,PROD),copy_item_curated)",
+    "changeType": "UPSERT",
+    "aspectName": "subTypes",
+    "aspect": {
+      "json": {
+        "typeNames": [
+          "Copy Activity"
+        ]
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1798020250945,
+      "runId": "azure-data-factory-2026_12_23-10_04_05-80bb0w",
+      "lastRunId": "no-run-id-provided",
+      "pipelineName": "kc-adf-probe"
+    }
+  },
+  {
+    "entityType": "dataJob",
+    "entityUrn": "urn:li:dataJob:(urn:li:dataFlow:(azure-data-factory,shop-adf.shop-adf-prod.pl_curate_reference,PROD),copy_item_curated)",
+    "changeType": "UPSERT",
+    "aspectName": "dataJobInputOutput",
+    "aspect": {
+      "json": {
+        "inputDatasets": [
+          "urn:li:dataset:(urn:li:dataPlatform:abs,edi-raw/item,PROD)"
+        ],
+        "outputDatasets": [
+          "urn:li:dataset:(urn:li:dataPlatform:abs,edi-curated/adf/item,PROD)"
+        ]
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1798020250945,
+      "runId": "azure-data-factory-2026_12_23-10_04_05-80bb0w",
+      "lastRunId": "no-run-id-provided",
+      "pipelineName": "kc-adf-probe"
+    }
+  },
+  {
+    "entityType": "dataJob",
+    "entityUrn": "urn:li:dataJob:(urn:li:dataFlow:(azure-data-factory,shop-adf.shop-adf-prod.pl_curate_reference,PROD),copy_item_curated)",
+    "changeType": "UPSERT",
+    "aspectName": "browsePathsV2",
+    "aspect": {
+      "json": {
+        "path": [
+          {
+            "id": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:azure-data-factory,shop-adf)",
+            "urn": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:azure-data-factory,shop-adf)"
+          },
+          {
+            "id": "urn:li:container:fc935102fb69e015c0602bb90bba8455",
+            "urn": "urn:li:container:fc935102fb69e015c0602bb90bba8455"
+          },
+          {
+            "id": "urn:li:dataFlow:(azure-data-factory,shop-adf.shop-adf-prod.pl_curate_reference,PROD)",
+            "urn": "urn:li:dataFlow:(azure-data-factory,shop-adf.shop-adf-prod.pl_curate_reference,PROD)"
+          }
+        ]
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1798020250945,
+      "runId": "azure-data-factory-2026_12_23-10_04_05-80bb0w",
+      "lastRunId": "no-run-id-provided",
+      "pipelineName": "kc-adf-probe"
+    }
+  },
+  {
+    "entityType": "dataJob",
+    "entityUrn": "urn:li:dataJob:(urn:li:dataFlow:(azure-data-factory,shop-adf.shop-adf-prod.pl_curate_reference,PROD),clear_curated_store)",
+    "changeType": "UPSERT",
+    "aspectName": "dataPlatformInstance",
+    "aspect": {
+      "json": {
+        "platform": "urn:li:dataPlatform:azure-data-factory",
+        "instance": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:azure-data-factory,shop-adf)"
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1798020250946,
+      "runId": "azure-data-factory-2026_12_23-10_04_05-80bb0w",
+      "lastRunId": "no-run-id-provided",
+      "pipelineName": "kc-adf-probe"
+    }
+  },
+  {
+    "entityType": "dataJob",
+    "entityUrn": "urn:li:dataJob:(urn:li:dataFlow:(azure-data-factory,shop-adf.shop-adf-prod.pl_curate_reference,PROD),clear_curated_store)",
+    "changeType": "UPSERT",
+    "aspectName": "dataJobInfo",
+    "aspect": {
+      "json": {
+        "customProperties": {
+          "activity_type": "Delete"
+        },
+        "externalUrl": "https://adf.azure.com/en/authoring/pipeline/pl_curate_reference?factory=/subscriptions/00000000-1111-2222-3333-444444444444/resourceGroups/rg-data/providers/Microsoft.DataFactory/factories/shop-adf-prod",
+        "name": "clear_curated_store",
+        "type": {
+          "string": "COMMAND"
+        },
+        "flowUrn": "urn:li:dataFlow:(azure-data-factory,shop-adf.shop-adf-prod.pl_curate_reference,PROD)",
+        "env": "PROD"
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1798020250946,
+      "runId": "azure-data-factory-2026_12_23-10_04_05-80bb0w",
+      "lastRunId": "no-run-id-provided",
+      "pipelineName": "kc-adf-probe"
+    }
+  },
+  {
+    "entityType": "dataJob",
+    "entityUrn": "urn:li:dataJob:(urn:li:dataFlow:(azure-data-factory,shop-adf.shop-adf-prod.pl_curate_reference,PROD),clear_curated_store)",
+    "changeType": "UPSERT",
+    "aspectName": "subTypes",
+    "aspect": {
+      "json": {
+        "typeNames": [
+          "Delete Activity"
+        ]
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1798020250946,
+      "runId": "azure-data-factory-2026_12_23-10_04_05-80bb0w",
+      "lastRunId": "no-run-id-provided",
+      "pipelineName": "kc-adf-probe"
+    }
+  },
+  {
+    "entityType": "dataJob",
+    "entityUrn": "urn:li:dataJob:(urn:li:dataFlow:(azure-data-factory,shop-adf.shop-adf-prod.pl_curate_reference,PROD),clear_curated_store)",
+    "changeType": "UPSERT",
+    "aspectName": "browsePathsV2",
+    "aspect": {
+      "json": {
+        "path": [
+          {
+            "id": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:azure-data-factory,shop-adf)",
+            "urn": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:azure-data-factory,shop-adf)"
+          },
+          {
+            "id": "urn:li:container:fc935102fb69e015c0602bb90bba8455",
+            "urn": "urn:li:container:fc935102fb69e015c0602bb90bba8455"
+          },
+          {
+            "id": "urn:li:dataFlow:(azure-data-factory,shop-adf.shop-adf-prod.pl_curate_reference,PROD)",
+            "urn": "urn:li:dataFlow:(azure-data-factory,shop-adf.shop-adf-prod.pl_curate_reference,PROD)"
+          }
+        ]
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1798020250947,
+      "runId": "azure-data-factory-2026_12_23-10_04_05-80bb0w",
+      "lastRunId": "no-run-id-provided",
+      "pipelineName": "kc-adf-probe"
+    }
+  },
+  {
+    "entityType": "dataJob",
+    "entityUrn": "urn:li:dataJob:(urn:li:dataFlow:(azure-data-factory,shop-adf.shop-adf-prod.pl_curate_reference,PROD),copy_store_curated)",
+    "changeType": "UPSERT",
+    "aspectName": "dataPlatformInstance",
+    "aspect": {
+      "json": {
+        "platform": "urn:li:dataPlatform:azure-data-factory",
+        "instance": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:azure-data-factory,shop-adf)"
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1798020250947,
+      "runId": "azure-data-factory-2026_12_23-10_04_05-80bb0w",
+      "lastRunId": "no-run-id-provided",
+      "pipelineName": "kc-adf-probe"
+    }
+  },
+  {
+    "entityType": "dataJob",
+    "entityUrn": "urn:li:dataJob:(urn:li:dataFlow:(azure-data-factory,shop-adf.shop-adf-prod.pl_curate_reference,PROD),copy_store_curated)",
+    "changeType": "UPSERT",
+    "aspectName": "dataJobInfo",
+    "aspect": {
+      "json": {
+        "customProperties": {
+          "activity_type": "Copy"
+        },
+        "externalUrl": "https://adf.azure.com/en/authoring/pipeline/pl_curate_reference?factory=/subscriptions/00000000-1111-2222-3333-444444444444/resourceGroups/rg-data/providers/Microsoft.DataFactory/factories/shop-adf-prod",
+        "name": "copy_store_curated",
+        "type": {
+          "string": "COMMAND"
+        },
+        "flowUrn": "urn:li:dataFlow:(azure-data-factory,shop-adf.shop-adf-prod.pl_curate_reference,PROD)",
+        "env": "PROD"
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1798020250947,
+      "runId": "azure-data-factory-2026_12_23-10_04_05-80bb0w",
+      "lastRunId": "no-run-id-provided",
+      "pipelineName": "kc-adf-probe"
+    }
+  },
+  {
+    "entityType": "dataJob",
+    "entityUrn": "urn:li:dataJob:(urn:li:dataFlow:(azure-data-factory,shop-adf.shop-adf-prod.pl_curate_reference,PROD),copy_store_curated)",
+    "changeType": "UPSERT",
+    "aspectName": "subTypes",
+    "aspect": {
+      "json": {
+        "typeNames": [
+          "Copy Activity"
+        ]
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1798020250948,
+      "runId": "azure-data-factory-2026_12_23-10_04_05-80bb0w",
+      "lastRunId": "no-run-id-provided",
+      "pipelineName": "kc-adf-probe"
+    }
+  },
+  {
+    "entityType": "dataJob",
+    "entityUrn": "urn:li:dataJob:(urn:li:dataFlow:(azure-data-factory,shop-adf.shop-adf-prod.pl_curate_reference,PROD),copy_store_curated)",
+    "changeType": "UPSERT",
+    "aspectName": "dataJobInputOutput",
+    "aspect": {
+      "json": {
+        "inputDatasets": [
+          "urn:li:dataset:(urn:li:dataPlatform:abs,edi-raw/store,PROD)"
+        ],
+        "outputDatasets": [
+          "urn:li:dataset:(urn:li:dataPlatform:abs,edi-curated/adf/store,PROD)"
+        ]
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1798020250948,
+      "runId": "azure-data-factory-2026_12_23-10_04_05-80bb0w",
+      "lastRunId": "no-run-id-provided",
+      "pipelineName": "kc-adf-probe"
+    }
+  },
+  {
+    "entityType": "dataJob",
+    "entityUrn": "urn:li:dataJob:(urn:li:dataFlow:(azure-data-factory,shop-adf.shop-adf-prod.pl_curate_reference,PROD),copy_store_curated)",
+    "changeType": "UPSERT",
+    "aspectName": "browsePathsV2",
+    "aspect": {
+      "json": {
+        "path": [
+          {
+            "id": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:azure-data-factory,shop-adf)",
+            "urn": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:azure-data-factory,shop-adf)"
+          },
+          {
+            "id": "urn:li:container:fc935102fb69e015c0602bb90bba8455",
+            "urn": "urn:li:container:fc935102fb69e015c0602bb90bba8455"
+          },
+          {
+            "id": "urn:li:dataFlow:(azure-data-factory,shop-adf.shop-adf-prod.pl_curate_reference,PROD)",
+            "urn": "urn:li:dataFlow:(azure-data-factory,shop-adf.shop-adf-prod.pl_curate_reference,PROD)"
+          }
+        ]
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1798020250948,
+      "runId": "azure-data-factory-2026_12_23-10_04_05-80bb0w",
+      "lastRunId": "no-run-id-provided",
+      "pipelineName": "kc-adf-probe"
+    }
+  },
+  {
+    "entityType": "dataJob",
+    "entityUrn": "urn:li:dataJob:(urn:li:dataFlow:(azure-data-factory,shop-adf.shop-adf-prod.pl_curate_reference,PROD),clear_store_renamed)",
+    "changeType": "UPSERT",
+    "aspectName": "dataPlatformInstance",
+    "aspect": {
+      "json": {
+        "platform": "urn:li:dataPlatform:azure-data-factory",
+        "instance": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:azure-data-factory,shop-adf)"
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1798020250950,
+      "runId": "azure-data-factory-2026_12_23-10_04_05-80bb0w",
+      "lastRunId": "no-run-id-provided",
+      "pipelineName": "kc-adf-probe"
+    }
+  },
+  {
+    "entityType": "dataJob",
+    "entityUrn": "urn:li:dataJob:(urn:li:dataFlow:(azure-data-factory,shop-adf.shop-adf-prod.pl_curate_reference,PROD),clear_store_renamed)",
+    "changeType": "UPSERT",
+    "aspectName": "dataJobInfo",
+    "aspect": {
+      "json": {
+        "customProperties": {
+          "activity_type": "Delete"
+        },
+        "externalUrl": "https://adf.azure.com/en/authoring/pipeline/pl_curate_reference?factory=/subscriptions/00000000-1111-2222-3333-444444444444/resourceGroups/rg-data/providers/Microsoft.DataFactory/factories/shop-adf-prod",
+        "name": "clear_store_renamed",
+        "type": {
+          "string": "COMMAND"
+        },
+        "flowUrn": "urn:li:dataFlow:(azure-data-factory,shop-adf.shop-adf-prod.pl_curate_reference,PROD)",
+        "env": "PROD"
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1798020250951,
+      "runId": "azure-data-factory-2026_12_23-10_04_05-80bb0w",
+      "lastRunId": "no-run-id-provided",
+      "pipelineName": "kc-adf-probe"
+    }
+  },
+  {
+    "entityType": "dataJob",
+    "entityUrn": "urn:li:dataJob:(urn:li:dataFlow:(azure-data-factory,shop-adf.shop-adf-prod.pl_curate_reference,PROD),clear_store_renamed)",
+    "changeType": "UPSERT",
+    "aspectName": "subTypes",
+    "aspect": {
+      "json": {
+        "typeNames": [
+          "Delete Activity"
+        ]
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1798020250951,
+      "runId": "azure-data-factory-2026_12_23-10_04_05-80bb0w",
+      "lastRunId": "no-run-id-provided",
+      "pipelineName": "kc-adf-probe"
+    }
+  },
+  {
+    "entityType": "dataJob",
+    "entityUrn": "urn:li:dataJob:(urn:li:dataFlow:(azure-data-factory,shop-adf.shop-adf-prod.pl_curate_reference,PROD),clear_store_renamed)",
+    "changeType": "UPSERT",
+    "aspectName": "browsePathsV2",
+    "aspect": {
+      "json": {
+        "path": [
+          {
+            "id": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:azure-data-factory,shop-adf)",
+            "urn": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:azure-data-factory,shop-adf)"
+          },
+          {
+            "id": "urn:li:container:fc935102fb69e015c0602bb90bba8455",
+            "urn": "urn:li:container:fc935102fb69e015c0602bb90bba8455"
+          },
+          {
+            "id": "urn:li:dataFlow:(azure-data-factory,shop-adf.shop-adf-prod.pl_curate_reference,PROD)",
+            "urn": "urn:li:dataFlow:(azure-data-factory,shop-adf.shop-adf-prod.pl_curate_reference,PROD)"
+          }
+        ]
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1798020250951,
+      "runId": "azure-data-factory-2026_12_23-10_04_05-80bb0w",
+      "lastRunId": "no-run-id-provided",
+      "pipelineName": "kc-adf-probe"
+    }
+  },
+  {
+    "entityType": "dataJob",
+    "entityUrn": "urn:li:dataJob:(urn:li:dataFlow:(azure-data-factory,shop-adf.shop-adf-prod.pl_curate_reference,PROD),copy_store_renamed)",
+    "changeType": "UPSERT",
+    "aspectName": "dataPlatformInstance",
+    "aspect": {
+      "json": {
+        "platform": "urn:li:dataPlatform:azure-data-factory",
+        "instance": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:azure-data-factory,shop-adf)"
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1798020250952,
+      "runId": "azure-data-factory-2026_12_23-10_04_05-80bb0w",
+      "lastRunId": "no-run-id-provided",
+      "pipelineName": "kc-adf-probe"
+    }
+  },
+  {
+    "entityType": "dataJob",
+    "entityUrn": "urn:li:dataJob:(urn:li:dataFlow:(azure-data-factory,shop-adf.shop-adf-prod.pl_curate_reference,PROD),copy_store_renamed)",
+    "changeType": "UPSERT",
+    "aspectName": "dataJobInfo",
+    "aspect": {
+      "json": {
+        "customProperties": {
+          "activity_type": "Copy"
+        },
+        "externalUrl": "https://adf.azure.com/en/authoring/pipeline/pl_curate_reference?factory=/subscriptions/00000000-1111-2222-3333-444444444444/resourceGroups/rg-data/providers/Microsoft.DataFactory/factories/shop-adf-prod",
+        "name": "copy_store_renamed",
+        "type": {
+          "string": "COMMAND"
+        },
+        "flowUrn": "urn:li:dataFlow:(azure-data-factory,shop-adf.shop-adf-prod.pl_curate_reference,PROD)",
+        "env": "PROD"
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1798020250952,
+      "runId": "azure-data-factory-2026_12_23-10_04_05-80bb0w",
+      "lastRunId": "no-run-id-provided",
+      "pipelineName": "kc-adf-probe"
+    }
+  },
+  {
+    "entityType": "dataJob",
+    "entityUrn": "urn:li:dataJob:(urn:li:dataFlow:(azure-data-factory,shop-adf.shop-adf-prod.pl_curate_reference,PROD),copy_store_renamed)",
+    "changeType": "UPSERT",
+    "aspectName": "subTypes",
+    "aspect": {
+      "json": {
+        "typeNames": [
+          "Copy Activity"
+        ]
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1798020250953,
+      "runId": "azure-data-factory-2026_12_23-10_04_05-80bb0w",
+      "lastRunId": "no-run-id-provided",
+      "pipelineName": "kc-adf-probe"
+    }
+  },
+  {
+    "entityType": "dataJob",
+    "entityUrn": "urn:li:dataJob:(urn:li:dataFlow:(azure-data-factory,shop-adf.shop-adf-prod.pl_curate_reference,PROD),copy_store_renamed)",
+    "changeType": "UPSERT",
+    "aspectName": "dataJobInputOutput",
+    "aspect": {
+      "json": {
+        "inputDatasets": [
+          "urn:li:dataset:(urn:li:dataPlatform:abs,edi-raw/reference/store,PROD)"
+        ],
+        "outputDatasets": [
+          "urn:li:dataset:(urn:li:dataPlatform:abs,edi-curated/adf/store_renamed,PROD)"
+        ],
+        "fineGrainedLineages": [
+          {
+            "upstreamType": "FIELD_SET",
+            "upstreams": [
+              "urn:li:schemaField:(urn:li:dataset:(urn:li:dataPlatform:abs,edi-raw/reference/store,PROD),s_store_sk)"
+            ],
+            "downstreamType": "FIELD",
+            "downstreams": [
+              "urn:li:schemaField:(urn:li:dataset:(urn:li:dataPlatform:abs,edi-curated/adf/store_renamed,PROD),s_store_sk)"
+            ],
+            "transformOperation": "COPY",
+            "confidenceScore": 1.0
+          },
+          {
+            "upstreamType": "FIELD_SET",
+            "upstreams": [
+              "urn:li:schemaField:(urn:li:dataset:(urn:li:dataPlatform:abs,edi-raw/reference/store,PROD),s_store_id)"
+            ],
+            "downstreamType": "FIELD",
+            "downstreams": [
+              "urn:li:schemaField:(urn:li:dataset:(urn:li:dataPlatform:abs,edi-curated/adf/store_renamed,PROD),s_store_id)"
+            ],
+            "transformOperation": "COPY",
+            "confidenceScore": 1.0
+          },
+          {
+            "upstreamType": "FIELD_SET",
+            "upstreams": [
+              "urn:li:schemaField:(urn:li:dataset:(urn:li:dataPlatform:abs,edi-raw/reference/store,PROD),s_rec_start_date)"
+            ],
+            "downstreamType": "FIELD",
+            "downstreams": [
+              "urn:li:schemaField:(urn:li:dataset:(urn:li:dataPlatform:abs,edi-curated/adf/store_renamed,PROD),s_rec_start_date)"
+            ],
+            "transformOperation": "COPY",
+            "confidenceScore": 1.0
+          },
+          {
+            "upstreamType": "FIELD_SET",
+            "upstreams": [
+              "urn:li:schemaField:(urn:li:dataset:(urn:li:dataPlatform:abs,edi-raw/reference/store,PROD),s_rec_end_date)"
+            ],
+            "downstreamType": "FIELD",
+            "downstreams": [
+              "urn:li:schemaField:(urn:li:dataset:(urn:li:dataPlatform:abs,edi-curated/adf/store_renamed,PROD),s_rec_end_date)"
+            ],
+            "transformOperation": "COPY",
+            "confidenceScore": 1.0
+          },
+          {
+            "upstreamType": "FIELD_SET",
+            "upstreams": [
+              "urn:li:schemaField:(urn:li:dataset:(urn:li:dataPlatform:abs,edi-raw/reference/store,PROD),s_closed_date_sk)"
+            ],
+            "downstreamType": "FIELD",
+            "downstreams": [
+              "urn:li:schemaField:(urn:li:dataset:(urn:li:dataPlatform:abs,edi-curated/adf/store_renamed,PROD),s_closed_date_sk)"
+            ],
+            "transformOperation": "COPY",
+            "confidenceScore": 1.0
+          },
+          {
+            "upstreamType": "FIELD_SET",
+            "upstreams": [
+              "urn:li:schemaField:(urn:li:dataset:(urn:li:dataPlatform:abs,edi-raw/reference/store,PROD),s_store_name)"
+            ],
+            "downstreamType": "FIELD",
+            "downstreams": [
+              "urn:li:schemaField:(urn:li:dataset:(urn:li:dataPlatform:abs,edi-curated/adf/store_renamed,PROD),store_name)"
+            ],
+            "transformOperation": "COPY",
+            "confidenceScore": 1.0
+          },
+          {
+            "upstreamType": "FIELD_SET",
+            "upstreams": [
+              "urn:li:schemaField:(urn:li:dataset:(urn:li:dataPlatform:abs,edi-raw/reference/store,PROD),s_number_employees)"
+            ],
+            "downstreamType": "FIELD",
+            "downstreams": [
+              "urn:li:schemaField:(urn:li:dataset:(urn:li:dataPlatform:abs,edi-curated/adf/store_renamed,PROD),s_number_employees)"
+            ],
+            "transformOperation": "COPY",
+            "confidenceScore": 1.0
+          },
+          {
+            "upstreamType": "FIELD_SET",
+            "upstreams": [
+              "urn:li:schemaField:(urn:li:dataset:(urn:li:dataPlatform:abs,edi-raw/reference/store,PROD),s_floor_space)"
+            ],
+            "downstreamType": "FIELD",
+            "downstreams": [
+              "urn:li:schemaField:(urn:li:dataset:(urn:li:dataPlatform:abs,edi-curated/adf/store_renamed,PROD),s_floor_space)"
+            ],
+            "transformOperation": "COPY",
+            "confidenceScore": 1.0
+          },
+          {
+            "upstreamType": "FIELD_SET",
+            "upstreams": [
+              "urn:li:schemaField:(urn:li:dataset:(urn:li:dataPlatform:abs,edi-raw/reference/store,PROD),s_hours)"
+            ],
+            "downstreamType": "FIELD",
+            "downstreams": [
+              "urn:li:schemaField:(urn:li:dataset:(urn:li:dataPlatform:abs,edi-curated/adf/store_renamed,PROD),s_hours)"
+            ],
+            "transformOperation": "COPY",
+            "confidenceScore": 1.0
+          },
+          {
+            "upstreamType": "FIELD_SET",
+            "upstreams": [
+              "urn:li:schemaField:(urn:li:dataset:(urn:li:dataPlatform:abs,edi-raw/reference/store,PROD),s_manager)"
+            ],
+            "downstreamType": "FIELD",
+            "downstreams": [
+              "urn:li:schemaField:(urn:li:dataset:(urn:li:dataPlatform:abs,edi-curated/adf/store_renamed,PROD),s_manager)"
+            ],
+            "transformOperation": "COPY",
+            "confidenceScore": 1.0
+          },
+          {
+            "upstreamType": "FIELD_SET",
+            "upstreams": [
+              "urn:li:schemaField:(urn:li:dataset:(urn:li:dataPlatform:abs,edi-raw/reference/store,PROD),s_market_id)"
+            ],
+            "downstreamType": "FIELD",
+            "downstreams": [
+              "urn:li:schemaField:(urn:li:dataset:(urn:li:dataPlatform:abs,edi-curated/adf/store_renamed,PROD),s_market_id)"
+            ],
+            "transformOperation": "COPY",
+            "confidenceScore": 1.0
+          },
+          {
+            "upstreamType": "FIELD_SET",
+            "upstreams": [
+              "urn:li:schemaField:(urn:li:dataset:(urn:li:dataPlatform:abs,edi-raw/reference/store,PROD),s_geography_class)"
+            ],
+            "downstreamType": "FIELD",
+            "downstreams": [
+              "urn:li:schemaField:(urn:li:dataset:(urn:li:dataPlatform:abs,edi-curated/adf/store_renamed,PROD),s_geography_class)"
+            ],
+            "transformOperation": "COPY",
+            "confidenceScore": 1.0
+          },
+          {
+            "upstreamType": "FIELD_SET",
+            "upstreams": [
+              "urn:li:schemaField:(urn:li:dataset:(urn:li:dataPlatform:abs,edi-raw/reference/store,PROD),s_market_desc)"
+            ],
+            "downstreamType": "FIELD",
+            "downstreams": [
+              "urn:li:schemaField:(urn:li:dataset:(urn:li:dataPlatform:abs,edi-curated/adf/store_renamed,PROD),s_market_desc)"
+            ],
+            "transformOperation": "COPY",
+            "confidenceScore": 1.0
+          },
+          {
+            "upstreamType": "FIELD_SET",
+            "upstreams": [
+              "urn:li:schemaField:(urn:li:dataset:(urn:li:dataPlatform:abs,edi-raw/reference/store,PROD),s_market_manager)"
+            ],
+            "downstreamType": "FIELD",
+            "downstreams": [
+              "urn:li:schemaField:(urn:li:dataset:(urn:li:dataPlatform:abs,edi-curated/adf/store_renamed,PROD),s_market_manager)"
+            ],
+            "transformOperation": "COPY",
+            "confidenceScore": 1.0
+          },
+          {
+            "upstreamType": "FIELD_SET",
+            "upstreams": [
+              "urn:li:schemaField:(urn:li:dataset:(urn:li:dataPlatform:abs,edi-raw/reference/store,PROD),s_division_id)"
+            ],
+            "downstreamType": "FIELD",
+            "downstreams": [
+              "urn:li:schemaField:(urn:li:dataset:(urn:li:dataPlatform:abs,edi-curated/adf/store_renamed,PROD),s_division_id)"
+            ],
+            "transformOperation": "COPY",
+            "confidenceScore": 1.0
+          },
+          {
+            "upstreamType": "FIELD_SET",
+            "upstreams": [
+              "urn:li:schemaField:(urn:li:dataset:(urn:li:dataPlatform:abs,edi-raw/reference/store,PROD),s_division_name)"
+            ],
+            "downstreamType": "FIELD",
+            "downstreams": [
+              "urn:li:schemaField:(urn:li:dataset:(urn:li:dataPlatform:abs,edi-curated/adf/store_renamed,PROD),s_division_name)"
+            ],
+            "transformOperation": "COPY",
+            "confidenceScore": 1.0
+          },
+          {
+            "upstreamType": "FIELD_SET",
+            "upstreams": [
+              "urn:li:schemaField:(urn:li:dataset:(urn:li:dataPlatform:abs,edi-raw/reference/store,PROD),s_company_id)"
+            ],
+            "downstreamType": "FIELD",
+            "downstreams": [
+              "urn:li:schemaField:(urn:li:dataset:(urn:li:dataPlatform:abs,edi-curated/adf/store_renamed,PROD),s_company_id)"
+            ],
+            "transformOperation": "COPY",
+            "confidenceScore": 1.0
+          },
+          {
+            "upstreamType": "FIELD_SET",
+            "upstreams": [
+              "urn:li:schemaField:(urn:li:dataset:(urn:li:dataPlatform:abs,edi-raw/reference/store,PROD),s_company_name)"
+            ],
+            "downstreamType": "FIELD",
+            "downstreams": [
+              "urn:li:schemaField:(urn:li:dataset:(urn:li:dataPlatform:abs,edi-curated/adf/store_renamed,PROD),s_company_name)"
+            ],
+            "transformOperation": "COPY",
+            "confidenceScore": 1.0
+          },
+          {
+            "upstreamType": "FIELD_SET",
+            "upstreams": [
+              "urn:li:schemaField:(urn:li:dataset:(urn:li:dataPlatform:abs,edi-raw/reference/store,PROD),s_street_number)"
+            ],
+            "downstreamType": "FIELD",
+            "downstreams": [
+              "urn:li:schemaField:(urn:li:dataset:(urn:li:dataPlatform:abs,edi-curated/adf/store_renamed,PROD),s_street_number)"
+            ],
+            "transformOperation": "COPY",
+            "confidenceScore": 1.0
+          },
+          {
+            "upstreamType": "FIELD_SET",
+            "upstreams": [
+              "urn:li:schemaField:(urn:li:dataset:(urn:li:dataPlatform:abs,edi-raw/reference/store,PROD),s_street_name)"
+            ],
+            "downstreamType": "FIELD",
+            "downstreams": [
+              "urn:li:schemaField:(urn:li:dataset:(urn:li:dataPlatform:abs,edi-curated/adf/store_renamed,PROD),s_street_name)"
+            ],
+            "transformOperation": "COPY",
+            "confidenceScore": 1.0
+          },
+          {
+            "upstreamType": "FIELD_SET",
+            "upstreams": [
+              "urn:li:schemaField:(urn:li:dataset:(urn:li:dataPlatform:abs,edi-raw/reference/store,PROD),s_street_type)"
+            ],
+            "downstreamType": "FIELD",
+            "downstreams": [
+              "urn:li:schemaField:(urn:li:dataset:(urn:li:dataPlatform:abs,edi-curated/adf/store_renamed,PROD),s_street_type)"
+            ],
+            "transformOperation": "COPY",
+            "confidenceScore": 1.0
+          },
+          {
+            "upstreamType": "FIELD_SET",
+            "upstreams": [
+              "urn:li:schemaField:(urn:li:dataset:(urn:li:dataPlatform:abs,edi-raw/reference/store,PROD),s_suite_number)"
+            ],
+            "downstreamType": "FIELD",
+            "downstreams": [
+              "urn:li:schemaField:(urn:li:dataset:(urn:li:dataPlatform:abs,edi-curated/adf/store_renamed,PROD),s_suite_number)"
+            ],
+            "transformOperation": "COPY",
+            "confidenceScore": 1.0
+          },
+          {
+            "upstreamType": "FIELD_SET",
+            "upstreams": [
+              "urn:li:schemaField:(urn:li:dataset:(urn:li:dataPlatform:abs,edi-raw/reference/store,PROD),s_city)"
+            ],
+            "downstreamType": "FIELD",
+            "downstreams": [
+              "urn:li:schemaField:(urn:li:dataset:(urn:li:dataPlatform:abs,edi-curated/adf/store_renamed,PROD),s_city)"
+            ],
+            "transformOperation": "COPY",
+            "confidenceScore": 1.0
+          },
+          {
+            "upstreamType": "FIELD_SET",
+            "upstreams": [
+              "urn:li:schemaField:(urn:li:dataset:(urn:li:dataPlatform:abs,edi-raw/reference/store,PROD),s_county)"
+            ],
+            "downstreamType": "FIELD",
+            "downstreams": [
+              "urn:li:schemaField:(urn:li:dataset:(urn:li:dataPlatform:abs,edi-curated/adf/store_renamed,PROD),s_county)"
+            ],
+            "transformOperation": "COPY",
+            "confidenceScore": 1.0
+          },
+          {
+            "upstreamType": "FIELD_SET",
+            "upstreams": [
+              "urn:li:schemaField:(urn:li:dataset:(urn:li:dataPlatform:abs,edi-raw/reference/store,PROD),s_state)"
+            ],
+            "downstreamType": "FIELD",
+            "downstreams": [
+              "urn:li:schemaField:(urn:li:dataset:(urn:li:dataPlatform:abs,edi-curated/adf/store_renamed,PROD),s_state)"
+            ],
+            "transformOperation": "COPY",
+            "confidenceScore": 1.0
+          },
+          {
+            "upstreamType": "FIELD_SET",
+            "upstreams": [
+              "urn:li:schemaField:(urn:li:dataset:(urn:li:dataPlatform:abs,edi-raw/reference/store,PROD),s_zip)"
+            ],
+            "downstreamType": "FIELD",
+            "downstreams": [
+              "urn:li:schemaField:(urn:li:dataset:(urn:li:dataPlatform:abs,edi-curated/adf/store_renamed,PROD),s_zip)"
+            ],
+            "transformOperation": "COPY",
+            "confidenceScore": 1.0
+          },
+          {
+            "upstreamType": "FIELD_SET",
+            "upstreams": [
+              "urn:li:schemaField:(urn:li:dataset:(urn:li:dataPlatform:abs,edi-raw/reference/store,PROD),s_country)"
+            ],
+            "downstreamType": "FIELD",
+            "downstreams": [
+              "urn:li:schemaField:(urn:li:dataset:(urn:li:dataPlatform:abs,edi-curated/adf/store_renamed,PROD),s_country)"
+            ],
+            "transformOperation": "COPY",
+            "confidenceScore": 1.0
+          },
+          {
+            "upstreamType": "FIELD_SET",
+            "upstreams": [
+              "urn:li:schemaField:(urn:li:dataset:(urn:li:dataPlatform:abs,edi-raw/reference/store,PROD),s_gmt_offset)"
+            ],
+            "downstreamType": "FIELD",
+            "downstreams": [
+              "urn:li:schemaField:(urn:li:dataset:(urn:li:dataPlatform:abs,edi-curated/adf/store_renamed,PROD),s_gmt_offset)"
+            ],
+            "transformOperation": "COPY",
+            "confidenceScore": 1.0
+          },
+          {
+            "upstreamType": "FIELD_SET",
+            "upstreams": [
+              "urn:li:schemaField:(urn:li:dataset:(urn:li:dataPlatform:abs,edi-raw/reference/store,PROD),s_tax_percentage)"
+            ],
+            "downstreamType": "FIELD",
+            "downstreams": [
+              "urn:li:schemaField:(urn:li:dataset:(urn:li:dataPlatform:abs,edi-curated/adf/store_renamed,PROD),s_tax_percentage)"
+            ],
+            "transformOperation": "COPY",
+            "confidenceScore": 1.0
+          }
+        ]
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1798020250953,
+      "runId": "azure-data-factory-2026_12_23-10_04_05-80bb0w",
+      "lastRunId": "no-run-id-provided",
+      "pipelineName": "kc-adf-probe"
+    }
+  },
+  {
+    "entityType": "dataJob",
+    "entityUrn": "urn:li:dataJob:(urn:li:dataFlow:(azure-data-factory,shop-adf.shop-adf-prod.pl_curate_reference,PROD),copy_store_renamed)",
+    "changeType": "UPSERT",
+    "aspectName": "browsePathsV2",
+    "aspect": {
+      "json": {
+        "path": [
+          {
+            "id": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:azure-data-factory,shop-adf)",
+            "urn": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:azure-data-factory,shop-adf)"
+          },
+          {
+            "id": "urn:li:container:fc935102fb69e015c0602bb90bba8455",
+            "urn": "urn:li:container:fc935102fb69e015c0602bb90bba8455"
+          },
+          {
+            "id": "urn:li:dataFlow:(azure-data-factory,shop-adf.shop-adf-prod.pl_curate_reference,PROD)",
+            "urn": "urn:li:dataFlow:(azure-data-factory,shop-adf.shop-adf-prod.pl_curate_reference,PROD)"
+          }
+        ]
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1798020250955,
+      "runId": "azure-data-factory-2026_12_23-10_04_05-80bb0w",
+      "lastRunId": "no-run-id-provided",
+      "pipelineName": "kc-adf-probe"
+    }
+  },
+  {
+    "entityType": "dataFlow",
+    "entityUrn": "urn:li:dataFlow:(azure-data-factory,shop-adf.shop-adf-prod.zz_edge_failed_copy,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "dataPlatformInstance",
+    "aspect": {
+      "json": {
+        "platform": "urn:li:dataPlatform:azure-data-factory",
+        "instance": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:azure-data-factory,shop-adf)"
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1798020250956,
+      "runId": "azure-data-factory-2026_12_23-10_04_05-80bb0w",
+      "lastRunId": "no-run-id-provided",
+      "pipelineName": "kc-adf-probe"
+    }
+  },
+  {
+    "entityType": "dataFlow",
+    "entityUrn": "urn:li:dataFlow:(azure-data-factory,shop-adf.shop-adf-prod.zz_edge_failed_copy,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "dataFlowInfo",
+    "aspect": {
+      "json": {
+        "customProperties": {
+          "factory_name": "shop-adf-prod",
+          "azure_resource_id": "/subscriptions/00000000-1111-2222-3333-444444444444/resourceGroups/rg-data/providers/Microsoft.DataFactory/factories/shop-adf-prod/pipelines/zz_edge_failed_copy",
+          "folder": "zz_edge",
+          "annotations": "managed-by=platform-team, system=azure-data-factory, edge-case, owner=etl-owner@example.test"
+        },
+        "externalUrl": "https://adf.azure.com/en/authoring/pipeline/zz_edge_failed_copy?factory=/subscriptions/00000000-1111-2222-3333-444444444444/resourceGroups/rg-data/providers/Microsoft.DataFactory/factories/shop-adf-prod",
+        "name": "zz_edge_failed_copy",
+        "description": "EX-PIPE-FAIL: copies edi-curated/adf/zz_edge/does_not_exist/missing.parquet, which does not exist, so every run fails",
+        "env": "PROD"
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1798020250957,
+      "runId": "azure-data-factory-2026_12_23-10_04_05-80bb0w",
+      "lastRunId": "no-run-id-provided",
+      "pipelineName": "kc-adf-probe"
+    }
+  },
+  {
+    "entityType": "dataFlow",
+    "entityUrn": "urn:li:dataFlow:(azure-data-factory,shop-adf.shop-adf-prod.zz_edge_failed_copy,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "container",
+    "aspect": {
+      "json": {
+        "container": "urn:li:container:fc935102fb69e015c0602bb90bba8455"
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1798020250957,
+      "runId": "azure-data-factory-2026_12_23-10_04_05-80bb0w",
+      "lastRunId": "no-run-id-provided",
+      "pipelineName": "kc-adf-probe"
+    }
+  },
+  {
+    "entityType": "dataFlow",
+    "entityUrn": "urn:li:dataFlow:(azure-data-factory,shop-adf.shop-adf-prod.zz_edge_failed_copy,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "browsePathsV2",
+    "aspect": {
+      "json": {
+        "path": [
+          {
+            "id": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:azure-data-factory,shop-adf)",
+            "urn": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:azure-data-factory,shop-adf)"
+          },
+          {
+            "id": "urn:li:container:fc935102fb69e015c0602bb90bba8455",
+            "urn": "urn:li:container:fc935102fb69e015c0602bb90bba8455"
+          }
+        ]
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1798020250957,
+      "runId": "azure-data-factory-2026_12_23-10_04_05-80bb0w",
+      "lastRunId": "no-run-id-provided",
+      "pipelineName": "kc-adf-probe"
+    }
+  },
+  {
+    "entityType": "dataJob",
+    "entityUrn": "urn:li:dataJob:(urn:li:dataFlow:(azure-data-factory,shop-adf.shop-adf-prod.zz_edge_failed_copy,PROD),copy_missing_file)",
+    "changeType": "UPSERT",
+    "aspectName": "dataPlatformInstance",
+    "aspect": {
+      "json": {
+        "platform": "urn:li:dataPlatform:azure-data-factory",
+        "instance": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:azure-data-factory,shop-adf)"
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1798020250958,
+      "runId": "azure-data-factory-2026_12_23-10_04_05-80bb0w",
+      "lastRunId": "no-run-id-provided",
+      "pipelineName": "kc-adf-probe"
+    }
+  },
+  {
+    "entityType": "dataJob",
+    "entityUrn": "urn:li:dataJob:(urn:li:dataFlow:(azure-data-factory,shop-adf.shop-adf-prod.zz_edge_failed_copy,PROD),copy_missing_file)",
+    "changeType": "UPSERT",
+    "aspectName": "dataJobInfo",
+    "aspect": {
+      "json": {
+        "customProperties": {
+          "activity_type": "Copy"
+        },
+        "externalUrl": "https://adf.azure.com/en/authoring/pipeline/zz_edge_failed_copy?factory=/subscriptions/00000000-1111-2222-3333-444444444444/resourceGroups/rg-data/providers/Microsoft.DataFactory/factories/shop-adf-prod",
+        "name": "copy_missing_file",
+        "type": {
+          "string": "COMMAND"
+        },
+        "flowUrn": "urn:li:dataFlow:(azure-data-factory,shop-adf.shop-adf-prod.zz_edge_failed_copy,PROD)",
+        "env": "PROD"
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1798020250958,
+      "runId": "azure-data-factory-2026_12_23-10_04_05-80bb0w",
+      "lastRunId": "no-run-id-provided",
+      "pipelineName": "kc-adf-probe"
+    }
+  },
+  {
+    "entityType": "dataJob",
+    "entityUrn": "urn:li:dataJob:(urn:li:dataFlow:(azure-data-factory,shop-adf.shop-adf-prod.zz_edge_failed_copy,PROD),copy_missing_file)",
+    "changeType": "UPSERT",
+    "aspectName": "subTypes",
+    "aspect": {
+      "json": {
+        "typeNames": [
+          "Copy Activity"
+        ]
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1798020250959,
+      "runId": "azure-data-factory-2026_12_23-10_04_05-80bb0w",
+      "lastRunId": "no-run-id-provided",
+      "pipelineName": "kc-adf-probe"
+    }
+  },
+  {
+    "entityType": "dataJob",
+    "entityUrn": "urn:li:dataJob:(urn:li:dataFlow:(azure-data-factory,shop-adf.shop-adf-prod.zz_edge_failed_copy,PROD),copy_missing_file)",
+    "changeType": "UPSERT",
+    "aspectName": "dataJobInputOutput",
+    "aspect": {
+      "json": {
+        "inputDatasets": [
+          "urn:li:dataset:(urn:li:dataPlatform:abs,edi-curated/adf/zz_edge/does_not_exist/missing.parquet,PROD)"
+        ],
+        "outputDatasets": [
+          "urn:li:dataset:(urn:li:dataPlatform:abs,edi-curated/adf/zz_edge/failed_copy,PROD)"
+        ]
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1798020250959,
+      "runId": "azure-data-factory-2026_12_23-10_04_05-80bb0w",
+      "lastRunId": "no-run-id-provided",
+      "pipelineName": "kc-adf-probe"
+    }
+  },
+  {
+    "entityType": "dataJob",
+    "entityUrn": "urn:li:dataJob:(urn:li:dataFlow:(azure-data-factory,shop-adf.shop-adf-prod.zz_edge_failed_copy,PROD),copy_missing_file)",
+    "changeType": "UPSERT",
+    "aspectName": "browsePathsV2",
+    "aspect": {
+      "json": {
+        "path": [
+          {
+            "id": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:azure-data-factory,shop-adf)",
+            "urn": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:azure-data-factory,shop-adf)"
+          },
+          {
+            "id": "urn:li:container:fc935102fb69e015c0602bb90bba8455",
+            "urn": "urn:li:container:fc935102fb69e015c0602bb90bba8455"
+          },
+          {
+            "id": "urn:li:dataFlow:(azure-data-factory,shop-adf.shop-adf-prod.zz_edge_failed_copy,PROD)",
+            "urn": "urn:li:dataFlow:(azure-data-factory,shop-adf.shop-adf-prod.zz_edge_failed_copy,PROD)"
+          }
+        ]
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1798020250959,
+      "runId": "azure-data-factory-2026_12_23-10_04_05-80bb0w",
+      "lastRunId": "no-run-id-provided",
+      "pipelineName": "kc-adf-probe"
+    }
+  },
+  {
+    "entityType": "dataFlow",
+    "entityUrn": "urn:li:dataFlow:(azure-data-factory,shop-adf.shop-adf-prod.zz_edge_paused,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "dataPlatformInstance",
+    "aspect": {
+      "json": {
+        "platform": "urn:li:dataPlatform:azure-data-factory",
+        "instance": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:azure-data-factory,shop-adf)"
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1798020250960,
+      "runId": "azure-data-factory-2026_12_23-10_04_05-80bb0w",
+      "lastRunId": "no-run-id-provided",
+      "pipelineName": "kc-adf-probe"
+    }
+  },
+  {
+    "entityType": "dataFlow",
+    "entityUrn": "urn:li:dataFlow:(azure-data-factory,shop-adf.shop-adf-prod.zz_edge_paused,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "dataFlowInfo",
+    "aspect": {
+      "json": {
+        "customProperties": {
+          "factory_name": "shop-adf-prod",
+          "azure_resource_id": "/subscriptions/00000000-1111-2222-3333-444444444444/resourceGroups/rg-data/providers/Microsoft.DataFactory/factories/shop-adf-prod/pipelines/zz_edge_paused",
+          "folder": "zz_edge",
+          "annotations": "managed-by=platform-team, system=azure-data-factory, edge-case, owner=etl-owner@example.test",
+          "triggers": "tr_zz_edge_paused"
+        },
+        "externalUrl": "https://adf.azure.com/en/authoring/pipeline/zz_edge_paused?factory=/subscriptions/00000000-1111-2222-3333-444444444444/resourceGroups/rg-data/providers/Microsoft.DataFactory/factories/shop-adf-prod",
+        "name": "zz_edge_paused",
+        "description": "EX-PIPE-FAIL / ETL-RUN-2: paused. Its only activity is deactivated (state Inactive) and its daily schedule trigger tr_zz_edge_paused is never started; ADF has no switch to disable a whole pipeline",
+        "env": "PROD"
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1798020250960,
+      "runId": "azure-data-factory-2026_12_23-10_04_05-80bb0w",
+      "lastRunId": "no-run-id-provided",
+      "pipelineName": "kc-adf-probe"
+    }
+  },
+  {
+    "entityType": "dataFlow",
+    "entityUrn": "urn:li:dataFlow:(azure-data-factory,shop-adf.shop-adf-prod.zz_edge_paused,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "container",
+    "aspect": {
+      "json": {
+        "container": "urn:li:container:fc935102fb69e015c0602bb90bba8455"
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1798020250960,
+      "runId": "azure-data-factory-2026_12_23-10_04_05-80bb0w",
+      "lastRunId": "no-run-id-provided",
+      "pipelineName": "kc-adf-probe"
+    }
+  },
+  {
+    "entityType": "dataFlow",
+    "entityUrn": "urn:li:dataFlow:(azure-data-factory,shop-adf.shop-adf-prod.zz_edge_paused,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "browsePathsV2",
+    "aspect": {
+      "json": {
+        "path": [
+          {
+            "id": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:azure-data-factory,shop-adf)",
+            "urn": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:azure-data-factory,shop-adf)"
+          },
+          {
+            "id": "urn:li:container:fc935102fb69e015c0602bb90bba8455",
+            "urn": "urn:li:container:fc935102fb69e015c0602bb90bba8455"
+          }
+        ]
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1798020250961,
+      "runId": "azure-data-factory-2026_12_23-10_04_05-80bb0w",
+      "lastRunId": "no-run-id-provided",
+      "pipelineName": "kc-adf-probe"
+    }
+  },
+  {
+    "entityType": "dataJob",
+    "entityUrn": "urn:li:dataJob:(urn:li:dataFlow:(azure-data-factory,shop-adf.shop-adf-prod.zz_edge_paused,PROD),copy_store_paused)",
+    "changeType": "UPSERT",
+    "aspectName": "dataPlatformInstance",
+    "aspect": {
+      "json": {
+        "platform": "urn:li:dataPlatform:azure-data-factory",
+        "instance": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:azure-data-factory,shop-adf)"
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1798020250961,
+      "runId": "azure-data-factory-2026_12_23-10_04_05-80bb0w",
+      "lastRunId": "no-run-id-provided",
+      "pipelineName": "kc-adf-probe"
+    }
+  },
+  {
+    "entityType": "dataJob",
+    "entityUrn": "urn:li:dataJob:(urn:li:dataFlow:(azure-data-factory,shop-adf.shop-adf-prod.zz_edge_paused,PROD),copy_store_paused)",
+    "changeType": "UPSERT",
+    "aspectName": "dataJobInfo",
+    "aspect": {
+      "json": {
+        "customProperties": {
+          "activity_type": "Copy"
+        },
+        "externalUrl": "https://adf.azure.com/en/authoring/pipeline/zz_edge_paused?factory=/subscriptions/00000000-1111-2222-3333-444444444444/resourceGroups/rg-data/providers/Microsoft.DataFactory/factories/shop-adf-prod",
+        "name": "copy_store_paused",
+        "type": {
+          "string": "COMMAND"
+        },
+        "flowUrn": "urn:li:dataFlow:(azure-data-factory,shop-adf.shop-adf-prod.zz_edge_paused,PROD)",
+        "env": "PROD"
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1798020250961,
+      "runId": "azure-data-factory-2026_12_23-10_04_05-80bb0w",
+      "lastRunId": "no-run-id-provided",
+      "pipelineName": "kc-adf-probe"
+    }
+  },
+  {
+    "entityType": "dataJob",
+    "entityUrn": "urn:li:dataJob:(urn:li:dataFlow:(azure-data-factory,shop-adf.shop-adf-prod.zz_edge_paused,PROD),copy_store_paused)",
+    "changeType": "UPSERT",
+    "aspectName": "subTypes",
+    "aspect": {
+      "json": {
+        "typeNames": [
+          "Copy Activity"
+        ]
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1798020250962,
+      "runId": "azure-data-factory-2026_12_23-10_04_05-80bb0w",
+      "lastRunId": "no-run-id-provided",
+      "pipelineName": "kc-adf-probe"
+    }
+  },
+  {
+    "entityType": "dataJob",
+    "entityUrn": "urn:li:dataJob:(urn:li:dataFlow:(azure-data-factory,shop-adf.shop-adf-prod.zz_edge_paused,PROD),copy_store_paused)",
+    "changeType": "UPSERT",
+    "aspectName": "dataJobInputOutput",
+    "aspect": {
+      "json": {
+        "inputDatasets": [
+          "urn:li:dataset:(urn:li:dataPlatform:abs,edi-raw/store,PROD)"
+        ],
+        "outputDatasets": [
+          "urn:li:dataset:(urn:li:dataPlatform:abs,edi-curated/adf/zz_edge/paused,PROD)"
+        ]
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1798020250962,
+      "runId": "azure-data-factory-2026_12_23-10_04_05-80bb0w",
+      "lastRunId": "no-run-id-provided",
+      "pipelineName": "kc-adf-probe"
+    }
+  },
+  {
+    "entityType": "dataJob",
+    "entityUrn": "urn:li:dataJob:(urn:li:dataFlow:(azure-data-factory,shop-adf.shop-adf-prod.zz_edge_paused,PROD),copy_store_paused)",
+    "changeType": "UPSERT",
+    "aspectName": "browsePathsV2",
+    "aspect": {
+      "json": {
+        "path": [
+          {
+            "id": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:azure-data-factory,shop-adf)",
+            "urn": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:azure-data-factory,shop-adf)"
+          },
+          {
+            "id": "urn:li:container:fc935102fb69e015c0602bb90bba8455",
+            "urn": "urn:li:container:fc935102fb69e015c0602bb90bba8455"
+          },
+          {
+            "id": "urn:li:dataFlow:(azure-data-factory,shop-adf.shop-adf-prod.zz_edge_paused,PROD)",
+            "urn": "urn:li:dataFlow:(azure-data-factory,shop-adf.shop-adf-prod.zz_edge_paused,PROD)"
+          }
+        ]
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1798020250962,
+      "runId": "azure-data-factory-2026_12_23-10_04_05-80bb0w",
+      "lastRunId": "no-run-id-provided",
+      "pipelineName": "kc-adf-probe"
+    }
+  },
+  {
+    "entityType": "dataProcessInstance",
+    "entityUrn": "urn:li:dataProcessInstance:3389d9e3739f32a4a2ca0d1913d31126",
+    "changeType": "UPSERT",
+    "aspectName": "dataProcessInstanceProperties",
+    "aspect": {
+      "json": {
+        "customProperties": {
+          "run_id": "28f5ff30-052a-4a90-8fdc-90202983fc3e",
+          "status": "Failed",
+          "message": "Operation on target clear_curated_store failed: Failed to execute delete activity with data source 'AzureBlobStorage' and error 'The required Blob is missing. Folder path: edi-curated/adf/store/.'. For details, please reference log file here: .",
+          "invoked_by": "Manual",
+          "invoked_by_type": "Manual"
+        },
+        "externalUrl": "https://adf.azure.com/en/monitoring/pipelineruns/28f5ff30-052a-4a90-8fdc-90202983fc3e?factory=/subscriptions/00000000-1111-2222-3333-444444444444/resourceGroups/rg-data/providers/Microsoft.DataFactory/factories/shop-adf-prod",
+        "name": "28f5ff30-052a-4a90-8fdc-90202983fc3e",
+        "type": "BATCH_SCHEDULED",
+        "created": {
+          "time": 1797930602344,
+          "actor": "urn:li:corpuser:datahub"
+        }
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1798020253589,
+      "runId": "azure-data-factory-2026_12_23-10_04_05-80bb0w",
+      "lastRunId": "no-run-id-provided",
+      "pipelineName": "kc-adf-probe"
+    }
+  },
+  {
+    "entityType": "dataProcessInstance",
+    "entityUrn": "urn:li:dataProcessInstance:3389d9e3739f32a4a2ca0d1913d31126",
+    "changeType": "UPSERT",
+    "aspectName": "dataProcessInstanceRelationships",
+    "aspect": {
+      "json": {
+        "parentTemplate": "urn:li:dataFlow:(azure-data-factory,shop-adf.shop-adf-prod.pl_curate_reference,PROD)",
+        "upstreamInstances": []
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1798020253590,
+      "runId": "azure-data-factory-2026_12_23-10_04_05-80bb0w",
+      "lastRunId": "no-run-id-provided",
+      "pipelineName": "kc-adf-probe"
+    }
+  },
+  {
+    "entityType": "dataProcessInstance",
+    "entityUrn": "urn:li:dataProcessInstance:3389d9e3739f32a4a2ca0d1913d31126",
+    "changeType": "UPSERT",
+    "aspectName": "dataPlatformInstance",
+    "aspect": {
+      "json": {
+        "platform": "urn:li:dataPlatform:azure-data-factory",
+        "instance": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:azure-data-factory,shop-adf)"
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1798020253590,
+      "runId": "azure-data-factory-2026_12_23-10_04_05-80bb0w",
+      "lastRunId": "no-run-id-provided",
+      "pipelineName": "kc-adf-probe"
+    }
+  },
+  {
+    "entityType": "dataProcessInstance",
+    "entityUrn": "urn:li:dataProcessInstance:3389d9e3739f32a4a2ca0d1913d31126",
+    "changeType": "UPSERT",
+    "aspectName": "dataProcessInstanceRunEvent",
+    "aspect": {
+      "json": {
+        "timestampMillis": 1797930602344,
+        "partitionSpec": {
+          "partition": "FULL_TABLE_SNAPSHOT",
+          "type": "FULL_TABLE"
+        },
+        "status": "STARTED"
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1798020253591,
+      "runId": "azure-data-factory-2026_12_23-10_04_05-80bb0w",
+      "lastRunId": "no-run-id-provided",
+      "pipelineName": "kc-adf-probe"
+    }
+  },
+  {
+    "entityType": "dataProcessInstance",
+    "entityUrn": "urn:li:dataProcessInstance:3389d9e3739f32a4a2ca0d1913d31126",
+    "changeType": "UPSERT",
+    "aspectName": "dataProcessInstanceRunEvent",
+    "aspect": {
+      "json": {
+        "timestampMillis": 1797930734920,
+        "partitionSpec": {
+          "partition": "FULL_TABLE_SNAPSHOT",
+          "type": "FULL_TABLE"
+        },
+        "status": "COMPLETE",
+        "result": {
+          "type": "FAILURE",
+          "nativeResultType": "Failed"
+        }
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1798020253591,
+      "runId": "azure-data-factory-2026_12_23-10_04_05-80bb0w",
+      "lastRunId": "no-run-id-provided",
+      "pipelineName": "kc-adf-probe"
+    }
+  },
+  {
+    "entityType": "dataProcessInstance",
+    "entityUrn": "urn:li:dataProcessInstance:ad6e066d7d04525db0fe492a18a7d632",
+    "changeType": "UPSERT",
+    "aspectName": "dataProcessInstanceProperties",
+    "aspect": {
+      "json": {
+        "customProperties": {
+          "activity_run_id": "73f74d6d-5665-4cba-8256-cc2c9b8878ae",
+          "status": "Failed",
+          "activity_type": "Copy",
+          "pipeline_run_id": "2350e2c4-1b18-4682-a329-cf2ea40a532c",
+          "duration_ms": "14896",
+          "error": "Failure happened on 'Source' side. 'Type=Microsoft.DI.Connector.GoogleBigQuery.ExceptionUtils.GoogleBigQueryConnectorException,Message=Cannot execute <ExecuteQueryInternalAsync>b__0 after 5 tries, ErrorCode: InternalError,Source=Microsoft.DI.Connector.GoogleBigQuery.1.0.2.0,''Type=Apache.Arrow.Adbc.AdbcException,Message=Cannot execute <ExecuteQueryInternalAsync>b__0 after 5 tries,Source=Microsoft.DI.Connector.GoogleBigQuery.1.0.2.0,''Type=Google.GoogleApiException,Message=The service bigquery ha"
+        },
+        "externalUrl": "https://adf.azure.com/en/monitoring/pipelineruns/2350e2c4-1b18-4682-a329-cf2ea40a532c?factory=/subscriptions/00000000-1111-2222-3333-444444444444/resourceGroups/rg-data/providers/Microsoft.DataFactory/factories/shop-adf-prod",
+        "name": "73f74d6d-5665-4cba-8256-cc2c9b8878ae",
+        "type": "BATCH_SCHEDULED",
+        "created": {
+          "time": 1797933369565,
+          "actor": "urn:li:corpuser:datahub"
+        }
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1798020262036,
+      "runId": "azure-data-factory-2026_12_23-10_04_05-80bb0w",
+      "lastRunId": "no-run-id-provided",
+      "pipelineName": "kc-adf-probe"
+    }
+  },
+  {
+    "entityType": "dataProcessInstance",
+    "entityUrn": "urn:li:dataProcessInstance:ad6e066d7d04525db0fe492a18a7d632",
+    "changeType": "UPSERT",
+    "aspectName": "dataProcessInstanceRelationships",
+    "aspect": {
+      "json": {
+        "parentTemplate": "urn:li:dataJob:(urn:li:dataFlow:(azure-data-factory,shop-adf.shop-adf-prod.zz_edge_failed_copy,PROD),copy_missing_table)",
+        "upstreamInstances": []
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1798020262036,
+      "runId": "azure-data-factory-2026_12_23-10_04_05-80bb0w",
+      "lastRunId": "no-run-id-provided",
+      "pipelineName": "kc-adf-probe"
+    }
+  },
+  {
+    "entityType": "dataProcessInstance",
+    "entityUrn": "urn:li:dataProcessInstance:ad6e066d7d04525db0fe492a18a7d632",
+    "changeType": "UPSERT",
+    "aspectName": "dataPlatformInstance",
+    "aspect": {
+      "json": {
+        "platform": "urn:li:dataPlatform:azure-data-factory",
+        "instance": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:azure-data-factory,shop-adf)"
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1798020262036,
+      "runId": "azure-data-factory-2026_12_23-10_04_05-80bb0w",
+      "lastRunId": "no-run-id-provided",
+      "pipelineName": "kc-adf-probe"
+    }
+  },
+  {
+    "entityType": "dataProcessInstance",
+    "entityUrn": "urn:li:dataProcessInstance:ad6e066d7d04525db0fe492a18a7d632",
+    "changeType": "UPSERT",
+    "aspectName": "dataProcessInstanceRunEvent",
+    "aspect": {
+      "json": {
+        "timestampMillis": 1797933369565,
+        "partitionSpec": {
+          "partition": "FULL_TABLE_SNAPSHOT",
+          "type": "FULL_TABLE"
+        },
+        "status": "STARTED"
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1798020262037,
+      "runId": "azure-data-factory-2026_12_23-10_04_05-80bb0w",
+      "lastRunId": "no-run-id-provided",
+      "pipelineName": "kc-adf-probe"
+    }
+  },
+  {
+    "entityType": "dataProcessInstance",
+    "entityUrn": "urn:li:dataProcessInstance:ad6e066d7d04525db0fe492a18a7d632",
+    "changeType": "UPSERT",
+    "aspectName": "dataProcessInstanceRunEvent",
+    "aspect": {
+      "json": {
+        "timestampMillis": 1797933384462,
+        "partitionSpec": {
+          "partition": "FULL_TABLE_SNAPSHOT",
+          "type": "FULL_TABLE"
+        },
+        "status": "COMPLETE",
+        "result": {
+          "type": "FAILURE",
+          "nativeResultType": "Failed"
+        }
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1798020262037,
+      "runId": "azure-data-factory-2026_12_23-10_04_05-80bb0w",
+      "lastRunId": "no-run-id-provided",
+      "pipelineName": "kc-adf-probe"
+    }
+  },
+  {
+    "entityType": "dataProcessInstance",
+    "entityUrn": "urn:li:dataProcessInstance:25564d8dd6e77f98121390e39beccd45",
+    "changeType": "UPSERT",
+    "aspectName": "dataProcessInstanceProperties",
+    "aspect": {
+      "json": {
+        "customProperties": {
+          "run_id": "a4d96514-8c0e-497c-90da-61fdcb353eb9",
+          "status": "Succeeded",
+          "invoked_by": "Manual",
+          "invoked_by_type": "Manual"
+        },
+        "externalUrl": "https://adf.azure.com/en/monitoring/pipelineruns/a4d96514-8c0e-497c-90da-61fdcb353eb9?factory=/subscriptions/00000000-1111-2222-3333-444444444444/resourceGroups/rg-data/providers/Microsoft.DataFactory/factories/shop-adf-prod",
+        "name": "a4d96514-8c0e-497c-90da-61fdcb353eb9",
+        "type": "BATCH_SCHEDULED",
+        "created": {
+          "time": 1797989776499,
+          "actor": "urn:li:corpuser:datahub"
+        }
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1798020262867,
+      "runId": "azure-data-factory-2026_12_23-10_04_05-80bb0w",
+      "lastRunId": "no-run-id-provided",
+      "pipelineName": "kc-adf-probe"
+    }
+  },
+  {
+    "entityType": "dataProcessInstance",
+    "entityUrn": "urn:li:dataProcessInstance:25564d8dd6e77f98121390e39beccd45",
+    "changeType": "UPSERT",
+    "aspectName": "dataProcessInstanceRelationships",
+    "aspect": {
+      "json": {
+        "parentTemplate": "urn:li:dataFlow:(azure-data-factory,shop-adf.shop-adf-prod.pl_copy_reference,PROD)",
+        "upstreamInstances": []
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1798020262868,
+      "runId": "azure-data-factory-2026_12_23-10_04_05-80bb0w",
+      "lastRunId": "no-run-id-provided",
+      "pipelineName": "kc-adf-probe"
+    }
+  },
+  {
+    "entityType": "dataProcessInstance",
+    "entityUrn": "urn:li:dataProcessInstance:25564d8dd6e77f98121390e39beccd45",
+    "changeType": "UPSERT",
+    "aspectName": "dataPlatformInstance",
+    "aspect": {
+      "json": {
+        "platform": "urn:li:dataPlatform:azure-data-factory",
+        "instance": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:azure-data-factory,shop-adf)"
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1798020262868,
+      "runId": "azure-data-factory-2026_12_23-10_04_05-80bb0w",
+      "lastRunId": "no-run-id-provided",
+      "pipelineName": "kc-adf-probe"
+    }
+  },
+  {
+    "entityType": "dataProcessInstance",
+    "entityUrn": "urn:li:dataProcessInstance:25564d8dd6e77f98121390e39beccd45",
+    "changeType": "UPSERT",
+    "aspectName": "dataProcessInstanceRunEvent",
+    "aspect": {
+      "json": {
+        "timestampMillis": 1797989776499,
+        "partitionSpec": {
+          "partition": "FULL_TABLE_SNAPSHOT",
+          "type": "FULL_TABLE"
+        },
+        "status": "STARTED"
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1798020262869,
+      "runId": "azure-data-factory-2026_12_23-10_04_05-80bb0w",
+      "lastRunId": "no-run-id-provided",
+      "pipelineName": "kc-adf-probe"
+    }
+  },
+  {
+    "entityType": "dataProcessInstance",
+    "entityUrn": "urn:li:dataProcessInstance:25564d8dd6e77f98121390e39beccd45",
+    "changeType": "UPSERT",
+    "aspectName": "dataProcessInstanceRunEvent",
+    "aspect": {
+      "json": {
+        "timestampMillis": 1797989820443,
+        "partitionSpec": {
+          "partition": "FULL_TABLE_SNAPSHOT",
+          "type": "FULL_TABLE"
+        },
+        "status": "COMPLETE",
+        "result": {
+          "type": "SUCCESS",
+          "nativeResultType": "Succeeded"
+        }
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1798020262869,
+      "runId": "azure-data-factory-2026_12_23-10_04_05-80bb0w",
+      "lastRunId": "no-run-id-provided",
+      "pipelineName": "kc-adf-probe"
+    }
+  },
+  {
+    "entityType": "dataProcessInstance",
+    "entityUrn": "urn:li:dataProcessInstance:aea018e4cb783930e85a829c3a1e2eb3",
+    "changeType": "UPSERT",
+    "aspectName": "dataProcessInstanceProperties",
+    "aspect": {
+      "json": {
+        "customProperties": {
+          "run_id": "5307fe2e-86d4-47cd-9832-467ec4a7b45f",
+          "status": "Failed",
+          "message": "Operation on target copy_missing_file failed: ErrorCode=UserErrorSourceBlobNotExist,'Type=Microsoft.DataTransfer.Common.Shared.HybridDeliveryException,Message=The required Blob is missing. Please contact Blob Storage team if you need further support. ContainerName: https://shopstorageprod.blob.core.windows.net/edi-curated, path: adf/zz_edge/does_not_exist/missing.parquet.,Source=Microsoft.DataTransfer.ClientLibrary,''Type=Microsoft.WindowsAzure.Storage.StorageException,Message=The remote server ",
+          "invoked_by": "Manual",
+          "invoked_by_type": "Manual"
+        },
+        "externalUrl": "https://adf.azure.com/en/monitoring/pipelineruns/5307fe2e-86d4-47cd-9832-467ec4a7b45f?factory=/subscriptions/00000000-1111-2222-3333-444444444444/resourceGroups/rg-data/providers/Microsoft.DataFactory/factories/shop-adf-prod",
+        "name": "5307fe2e-86d4-47cd-9832-467ec4a7b45f",
+        "type": "BATCH_SCHEDULED",
+        "created": {
+          "time": 1797989926719,
+          "actor": "urn:li:corpuser:datahub"
+        }
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1798020263443,
+      "runId": "azure-data-factory-2026_12_23-10_04_05-80bb0w",
+      "lastRunId": "no-run-id-provided",
+      "pipelineName": "kc-adf-probe"
+    }
+  },
+  {
+    "entityType": "dataProcessInstance",
+    "entityUrn": "urn:li:dataProcessInstance:aea018e4cb783930e85a829c3a1e2eb3",
+    "changeType": "UPSERT",
+    "aspectName": "dataProcessInstanceRelationships",
+    "aspect": {
+      "json": {
+        "parentTemplate": "urn:li:dataFlow:(azure-data-factory,shop-adf.shop-adf-prod.zz_edge_failed_copy,PROD)",
+        "upstreamInstances": []
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1798020263444,
+      "runId": "azure-data-factory-2026_12_23-10_04_05-80bb0w",
+      "lastRunId": "no-run-id-provided",
+      "pipelineName": "kc-adf-probe"
+    }
+  },
+  {
+    "entityType": "dataProcessInstance",
+    "entityUrn": "urn:li:dataProcessInstance:aea018e4cb783930e85a829c3a1e2eb3",
+    "changeType": "UPSERT",
+    "aspectName": "dataPlatformInstance",
+    "aspect": {
+      "json": {
+        "platform": "urn:li:dataPlatform:azure-data-factory",
+        "instance": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:azure-data-factory,shop-adf)"
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1798020263444,
+      "runId": "azure-data-factory-2026_12_23-10_04_05-80bb0w",
+      "lastRunId": "no-run-id-provided",
+      "pipelineName": "kc-adf-probe"
+    }
+  },
+  {
+    "entityType": "dataProcessInstance",
+    "entityUrn": "urn:li:dataProcessInstance:aea018e4cb783930e85a829c3a1e2eb3",
+    "changeType": "UPSERT",
+    "aspectName": "dataProcessInstanceRunEvent",
+    "aspect": {
+      "json": {
+        "timestampMillis": 1797989926719,
+        "partitionSpec": {
+          "partition": "FULL_TABLE_SNAPSHOT",
+          "type": "FULL_TABLE"
+        },
+        "status": "STARTED"
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1798020263445,
+      "runId": "azure-data-factory-2026_12_23-10_04_05-80bb0w",
+      "lastRunId": "no-run-id-provided",
+      "pipelineName": "kc-adf-probe"
+    }
+  },
+  {
+    "entityType": "dataProcessInstance",
+    "entityUrn": "urn:li:dataProcessInstance:aea018e4cb783930e85a829c3a1e2eb3",
+    "changeType": "UPSERT",
+    "aspectName": "dataProcessInstanceRunEvent",
+    "aspect": {
+      "json": {
+        "timestampMillis": 1797990025070,
+        "partitionSpec": {
+          "partition": "FULL_TABLE_SNAPSHOT",
+          "type": "FULL_TABLE"
+        },
+        "status": "COMPLETE",
+        "result": {
+          "type": "FAILURE",
+          "nativeResultType": "Failed"
+        }
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1798020263445,
+      "runId": "azure-data-factory-2026_12_23-10_04_05-80bb0w",
+      "lastRunId": "no-run-id-provided",
+      "pipelineName": "kc-adf-probe"
+    }
+  },
+  {
+    "entityType": "dataProcessInstance",
+    "entityUrn": "urn:li:dataProcessInstance:8c500f372733c0648196128d2ffde40a",
+    "changeType": "UPSERT",
+    "aspectName": "dataProcessInstanceProperties",
+    "aspect": {
+      "json": {
+        "customProperties": {
+          "run_id": "bb7f28c4-6b13-44a1-9d92-62cbc4b18a7f",
+          "status": "Succeeded",
+          "invoked_by": "Manual",
+          "invoked_by_type": "Manual"
+        },
+        "externalUrl": "https://adf.azure.com/en/monitoring/pipelineruns/bb7f28c4-6b13-44a1-9d92-62cbc4b18a7f?factory=/subscriptions/00000000-1111-2222-3333-444444444444/resourceGroups/rg-data/providers/Microsoft.DataFactory/factories/shop-adf-prod",
+        "name": "bb7f28c4-6b13-44a1-9d92-62cbc4b18a7f",
+        "type": "BATCH_SCHEDULED",
+        "created": {
+          "time": 1797990089042,
+          "actor": "urn:li:corpuser:datahub"
+        }
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1798020264247,
+      "runId": "azure-data-factory-2026_12_23-10_04_05-80bb0w",
+      "lastRunId": "no-run-id-provided",
+      "pipelineName": "kc-adf-probe"
+    }
+  },
+  {
+    "entityType": "dataProcessInstance",
+    "entityUrn": "urn:li:dataProcessInstance:8c500f372733c0648196128d2ffde40a",
+    "changeType": "UPSERT",
+    "aspectName": "dataProcessInstanceRelationships",
+    "aspect": {
+      "json": {
+        "parentTemplate": "urn:li:dataFlow:(azure-data-factory,shop-adf.shop-adf-prod.pl_copy_reference,PROD)",
+        "upstreamInstances": []
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1798020264248,
+      "runId": "azure-data-factory-2026_12_23-10_04_05-80bb0w",
+      "lastRunId": "no-run-id-provided",
+      "pipelineName": "kc-adf-probe"
+    }
+  },
+  {
+    "entityType": "dataProcessInstance",
+    "entityUrn": "urn:li:dataProcessInstance:8c500f372733c0648196128d2ffde40a",
+    "changeType": "UPSERT",
+    "aspectName": "dataPlatformInstance",
+    "aspect": {
+      "json": {
+        "platform": "urn:li:dataPlatform:azure-data-factory",
+        "instance": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:azure-data-factory,shop-adf)"
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1798020264248,
+      "runId": "azure-data-factory-2026_12_23-10_04_05-80bb0w",
+      "lastRunId": "no-run-id-provided",
+      "pipelineName": "kc-adf-probe"
+    }
+  },
+  {
+    "entityType": "dataProcessInstance",
+    "entityUrn": "urn:li:dataProcessInstance:8c500f372733c0648196128d2ffde40a",
+    "changeType": "UPSERT",
+    "aspectName": "dataProcessInstanceRunEvent",
+    "aspect": {
+      "json": {
+        "timestampMillis": 1797990089042,
+        "partitionSpec": {
+          "partition": "FULL_TABLE_SNAPSHOT",
+          "type": "FULL_TABLE"
+        },
+        "status": "STARTED"
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1798020264248,
+      "runId": "azure-data-factory-2026_12_23-10_04_05-80bb0w",
+      "lastRunId": "no-run-id-provided",
+      "pipelineName": "kc-adf-probe"
+    }
+  },
+  {
+    "entityType": "dataProcessInstance",
+    "entityUrn": "urn:li:dataProcessInstance:8c500f372733c0648196128d2ffde40a",
+    "changeType": "UPSERT",
+    "aspectName": "dataProcessInstanceRunEvent",
+    "aspect": {
+      "json": {
+        "timestampMillis": 1797990126687,
+        "partitionSpec": {
+          "partition": "FULL_TABLE_SNAPSHOT",
+          "type": "FULL_TABLE"
+        },
+        "status": "COMPLETE",
+        "result": {
+          "type": "SUCCESS",
+          "nativeResultType": "Succeeded"
+        }
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1798020264249,
+      "runId": "azure-data-factory-2026_12_23-10_04_05-80bb0w",
+      "lastRunId": "no-run-id-provided",
+      "pipelineName": "kc-adf-probe"
+    }
+  },
+  {
+    "entityType": "dataProcessInstance",
+    "entityUrn": "urn:li:dataProcessInstance:6b4cbf56621ce1f1d230ac0e48a1a0b2",
+    "changeType": "UPSERT",
+    "aspectName": "dataProcessInstanceProperties",
+    "aspect": {
+      "json": {
+        "customProperties": {
+          "activity_run_id": "f19e7242-6a18-4f3a-bf49-54a5b2db3367",
+          "status": "Succeeded",
+          "activity_type": "Copy",
+          "pipeline_run_id": "bb7f28c4-6b13-44a1-9d92-62cbc4b18a7f",
+          "duration_ms": "23241"
+        },
+        "externalUrl": "https://adf.azure.com/en/monitoring/pipelineruns/bb7f28c4-6b13-44a1-9d92-62cbc4b18a7f?factory=/subscriptions/00000000-1111-2222-3333-444444444444/resourceGroups/rg-data/providers/Microsoft.DataFactory/factories/shop-adf-prod",
+        "name": "f19e7242-6a18-4f3a-bf49-54a5b2db3367",
+        "type": "BATCH_SCHEDULED",
+        "created": {
+          "time": 1797990100965,
+          "actor": "urn:li:corpuser:datahub"
+        }
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1798020264258,
+      "runId": "azure-data-factory-2026_12_23-10_04_05-80bb0w",
+      "lastRunId": "no-run-id-provided",
+      "pipelineName": "kc-adf-probe"
+    }
+  },
+  {
+    "entityType": "dataProcessInstance",
+    "entityUrn": "urn:li:dataProcessInstance:6b4cbf56621ce1f1d230ac0e48a1a0b2",
+    "changeType": "UPSERT",
+    "aspectName": "dataProcessInstanceRelationships",
+    "aspect": {
+      "json": {
+        "parentTemplate": "urn:li:dataJob:(urn:li:dataFlow:(azure-data-factory,shop-adf.shop-adf-prod.pl_copy_reference,PROD),copy_item)",
+        "upstreamInstances": []
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1798020264258,
+      "runId": "azure-data-factory-2026_12_23-10_04_05-80bb0w",
+      "lastRunId": "no-run-id-provided",
+      "pipelineName": "kc-adf-probe"
+    }
+  },
+  {
+    "entityType": "dataProcessInstance",
+    "entityUrn": "urn:li:dataProcessInstance:6b4cbf56621ce1f1d230ac0e48a1a0b2",
+    "changeType": "UPSERT",
+    "aspectName": "dataPlatformInstance",
+    "aspect": {
+      "json": {
+        "platform": "urn:li:dataPlatform:azure-data-factory",
+        "instance": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:azure-data-factory,shop-adf)"
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1798020264259,
+      "runId": "azure-data-factory-2026_12_23-10_04_05-80bb0w",
+      "lastRunId": "no-run-id-provided",
+      "pipelineName": "kc-adf-probe"
+    }
+  },
+  {
+    "entityType": "dataProcessInstance",
+    "entityUrn": "urn:li:dataProcessInstance:6b4cbf56621ce1f1d230ac0e48a1a0b2",
+    "changeType": "UPSERT",
+    "aspectName": "dataProcessInstanceRunEvent",
+    "aspect": {
+      "json": {
+        "timestampMillis": 1797990100965,
+        "partitionSpec": {
+          "partition": "FULL_TABLE_SNAPSHOT",
+          "type": "FULL_TABLE"
+        },
+        "status": "STARTED"
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1798020264259,
+      "runId": "azure-data-factory-2026_12_23-10_04_05-80bb0w",
+      "lastRunId": "no-run-id-provided",
+      "pipelineName": "kc-adf-probe"
+    }
+  },
+  {
+    "entityType": "dataProcessInstance",
+    "entityUrn": "urn:li:dataProcessInstance:6b4cbf56621ce1f1d230ac0e48a1a0b2",
+    "changeType": "UPSERT",
+    "aspectName": "dataProcessInstanceRunEvent",
+    "aspect": {
+      "json": {
+        "timestampMillis": 1797990124207,
+        "partitionSpec": {
+          "partition": "FULL_TABLE_SNAPSHOT",
+          "type": "FULL_TABLE"
+        },
+        "status": "COMPLETE",
+        "result": {
+          "type": "SUCCESS",
+          "nativeResultType": "Succeeded"
+        }
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1798020264259,
+      "runId": "azure-data-factory-2026_12_23-10_04_05-80bb0w",
+      "lastRunId": "no-run-id-provided",
+      "pipelineName": "kc-adf-probe"
+    }
+  },
+  {
+    "entityType": "dataProcessInstance",
+    "entityUrn": "urn:li:dataProcessInstance:3f5767d90a0a5e561cea34abe287a0d5",
+    "changeType": "UPSERT",
+    "aspectName": "dataProcessInstanceProperties",
+    "aspect": {
+      "json": {
+        "customProperties": {
+          "run_id": "bb54acab-49ba-4d51-9be3-5bf2a93b7e9a",
+          "status": "Succeeded",
+          "invoked_by": "Manual",
+          "invoked_by_type": "Manual"
+        },
+        "externalUrl": "https://adf.azure.com/en/monitoring/pipelineruns/bb54acab-49ba-4d51-9be3-5bf2a93b7e9a?factory=/subscriptions/00000000-1111-2222-3333-444444444444/resourceGroups/rg-data/providers/Microsoft.DataFactory/factories/shop-adf-prod",
+        "name": "bb54acab-49ba-4d51-9be3-5bf2a93b7e9a",
+        "type": "BATCH_SCHEDULED",
+        "created": {
+          "time": 1797990139122,
+          "actor": "urn:li:corpuser:datahub"
+        }
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1798020264556,
+      "runId": "azure-data-factory-2026_12_23-10_04_05-80bb0w",
+      "lastRunId": "no-run-id-provided",
+      "pipelineName": "kc-adf-probe"
+    }
+  },
+  {
+    "entityType": "dataProcessInstance",
+    "entityUrn": "urn:li:dataProcessInstance:3f5767d90a0a5e561cea34abe287a0d5",
+    "changeType": "UPSERT",
+    "aspectName": "dataProcessInstanceRelationships",
+    "aspect": {
+      "json": {
+        "parentTemplate": "urn:li:dataFlow:(azure-data-factory,shop-adf.shop-adf-prod.pl_curate_reference,PROD)",
+        "upstreamInstances": []
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1798020264557,
+      "runId": "azure-data-factory-2026_12_23-10_04_05-80bb0w",
+      "lastRunId": "no-run-id-provided",
+      "pipelineName": "kc-adf-probe"
+    }
+  },
+  {
+    "entityType": "dataProcessInstance",
+    "entityUrn": "urn:li:dataProcessInstance:3f5767d90a0a5e561cea34abe287a0d5",
+    "changeType": "UPSERT",
+    "aspectName": "dataPlatformInstance",
+    "aspect": {
+      "json": {
+        "platform": "urn:li:dataPlatform:azure-data-factory",
+        "instance": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:azure-data-factory,shop-adf)"
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1798020264557,
+      "runId": "azure-data-factory-2026_12_23-10_04_05-80bb0w",
+      "lastRunId": "no-run-id-provided",
+      "pipelineName": "kc-adf-probe"
+    }
+  },
+  {
+    "entityType": "dataProcessInstance",
+    "entityUrn": "urn:li:dataProcessInstance:3f5767d90a0a5e561cea34abe287a0d5",
+    "changeType": "UPSERT",
+    "aspectName": "dataProcessInstanceRunEvent",
+    "aspect": {
+      "json": {
+        "timestampMillis": 1797990139122,
+        "partitionSpec": {
+          "partition": "FULL_TABLE_SNAPSHOT",
+          "type": "FULL_TABLE"
+        },
+        "status": "STARTED"
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1798020264558,
+      "runId": "azure-data-factory-2026_12_23-10_04_05-80bb0w",
+      "lastRunId": "no-run-id-provided",
+      "pipelineName": "kc-adf-probe"
+    }
+  },
+  {
+    "entityType": "dataProcessInstance",
+    "entityUrn": "urn:li:dataProcessInstance:3f5767d90a0a5e561cea34abe287a0d5",
+    "changeType": "UPSERT",
+    "aspectName": "dataProcessInstanceRunEvent",
+    "aspect": {
+      "json": {
+        "timestampMillis": 1797990174354,
+        "partitionSpec": {
+          "partition": "FULL_TABLE_SNAPSHOT",
+          "type": "FULL_TABLE"
+        },
+        "status": "COMPLETE",
+        "result": {
+          "type": "SUCCESS",
+          "nativeResultType": "Succeeded"
+        }
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1798020264558,
+      "runId": "azure-data-factory-2026_12_23-10_04_05-80bb0w",
+      "lastRunId": "no-run-id-provided",
+      "pipelineName": "kc-adf-probe"
+    }
+  },
+  {
+    "entityType": "dataProcessInstance",
+    "entityUrn": "urn:li:dataProcessInstance:64501c09628a54d13a3b069feb3e3d48",
+    "changeType": "UPSERT",
+    "aspectName": "dataProcessInstanceProperties",
+    "aspect": {
+      "json": {
+        "customProperties": {
+          "activity_run_id": "4b0c1b7f-1fa8-4145-b8c6-120f4d22f1f9",
+          "status": "Succeeded",
+          "activity_type": "Copy",
+          "pipeline_run_id": "bb54acab-49ba-4d51-9be3-5bf2a93b7e9a",
+          "duration_ms": "21077"
+        },
+        "externalUrl": "https://adf.azure.com/en/monitoring/pipelineruns/bb54acab-49ba-4d51-9be3-5bf2a93b7e9a?factory=/subscriptions/00000000-1111-2222-3333-444444444444/resourceGroups/rg-data/providers/Microsoft.DataFactory/factories/shop-adf-prod",
+        "name": "4b0c1b7f-1fa8-4145-b8c6-120f4d22f1f9",
+        "type": "BATCH_SCHEDULED",
+        "created": {
+          "time": 1797990151961,
+          "actor": "urn:li:corpuser:datahub"
+        }
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1798020264569,
+      "runId": "azure-data-factory-2026_12_23-10_04_05-80bb0w",
+      "lastRunId": "no-run-id-provided",
+      "pipelineName": "kc-adf-probe"
+    }
+  },
+  {
+    "entityType": "dataProcessInstance",
+    "entityUrn": "urn:li:dataProcessInstance:64501c09628a54d13a3b069feb3e3d48",
+    "changeType": "UPSERT",
+    "aspectName": "dataProcessInstanceRelationships",
+    "aspect": {
+      "json": {
+        "parentTemplate": "urn:li:dataJob:(urn:li:dataFlow:(azure-data-factory,shop-adf.shop-adf-prod.pl_curate_reference,PROD),copy_store_renamed)",
+        "upstreamInstances": []
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1798020264569,
+      "runId": "azure-data-factory-2026_12_23-10_04_05-80bb0w",
+      "lastRunId": "no-run-id-provided",
+      "pipelineName": "kc-adf-probe"
+    }
+  },
+  {
+    "entityType": "dataProcessInstance",
+    "entityUrn": "urn:li:dataProcessInstance:64501c09628a54d13a3b069feb3e3d48",
+    "changeType": "UPSERT",
+    "aspectName": "dataPlatformInstance",
+    "aspect": {
+      "json": {
+        "platform": "urn:li:dataPlatform:azure-data-factory",
+        "instance": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:azure-data-factory,shop-adf)"
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1798020264570,
+      "runId": "azure-data-factory-2026_12_23-10_04_05-80bb0w",
+      "lastRunId": "no-run-id-provided",
+      "pipelineName": "kc-adf-probe"
+    }
+  },
+  {
+    "entityType": "dataProcessInstance",
+    "entityUrn": "urn:li:dataProcessInstance:64501c09628a54d13a3b069feb3e3d48",
+    "changeType": "UPSERT",
+    "aspectName": "dataProcessInstanceRunEvent",
+    "aspect": {
+      "json": {
+        "timestampMillis": 1797990151961,
+        "partitionSpec": {
+          "partition": "FULL_TABLE_SNAPSHOT",
+          "type": "FULL_TABLE"
+        },
+        "status": "STARTED"
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1798020264570,
+      "runId": "azure-data-factory-2026_12_23-10_04_05-80bb0w",
+      "lastRunId": "no-run-id-provided",
+      "pipelineName": "kc-adf-probe"
+    }
+  },
+  {
+    "entityType": "dataProcessInstance",
+    "entityUrn": "urn:li:dataProcessInstance:64501c09628a54d13a3b069feb3e3d48",
+    "changeType": "UPSERT",
+    "aspectName": "dataProcessInstanceRunEvent",
+    "aspect": {
+      "json": {
+        "timestampMillis": 1797990173039,
+        "partitionSpec": {
+          "partition": "FULL_TABLE_SNAPSHOT",
+          "type": "FULL_TABLE"
+        },
+        "status": "COMPLETE",
+        "result": {
+          "type": "SUCCESS",
+          "nativeResultType": "Succeeded"
+        }
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1798020264570,
+      "runId": "azure-data-factory-2026_12_23-10_04_05-80bb0w",
+      "lastRunId": "no-run-id-provided",
+      "pipelineName": "kc-adf-probe"
+    }
+  },
+  {
+    "entityType": "dataProcessInstance",
+    "entityUrn": "urn:li:dataProcessInstance:caee22f3d1d3496c15d5218ececd3fde",
+    "changeType": "UPSERT",
+    "aspectName": "dataProcessInstanceProperties",
+    "aspect": {
+      "json": {
+        "customProperties": {
+          "run_id": "2d5a514a-635a-467c-ae37-2f6c065f7a16",
+          "status": "Failed",
+          "message": "Operation on target copy_missing_file failed: ErrorCode=UserErrorSourceBlobNotExist,'Type=Microsoft.DataTransfer.Common.Shared.HybridDeliveryException,Message=The required Blob is missing. Please contact Blob Storage team if you need further support. ContainerName: https://shopstorageprod.blob.core.windows.net/edi-curated, path: adf/zz_edge/does_not_exist/missing.parquet.,Source=Microsoft.DataTransfer.ClientLibrary,''Type=Microsoft.WindowsAzure.Storage.StorageException,Message=The remote server ",
+          "invoked_by": "Manual",
+          "invoked_by_type": "Manual"
+        },
+        "externalUrl": "https://adf.azure.com/en/monitoring/pipelineruns/2d5a514a-635a-467c-ae37-2f6c065f7a16?factory=/subscriptions/00000000-1111-2222-3333-444444444444/resourceGroups/rg-data/providers/Microsoft.DataFactory/factories/shop-adf-prod",
+        "name": "2d5a514a-635a-467c-ae37-2f6c065f7a16",
+        "type": "BATCH_SCHEDULED",
+        "created": {
+          "time": 1797990230315,
+          "actor": "urn:li:corpuser:datahub"
+        }
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1798020264868,
+      "runId": "azure-data-factory-2026_12_23-10_04_05-80bb0w",
+      "lastRunId": "no-run-id-provided",
+      "pipelineName": "kc-adf-probe"
+    }
+  },
+  {
+    "entityType": "dataProcessInstance",
+    "entityUrn": "urn:li:dataProcessInstance:caee22f3d1d3496c15d5218ececd3fde",
+    "changeType": "UPSERT",
+    "aspectName": "dataProcessInstanceRelationships",
+    "aspect": {
+      "json": {
+        "parentTemplate": "urn:li:dataFlow:(azure-data-factory,shop-adf.shop-adf-prod.zz_edge_failed_copy,PROD)",
+        "upstreamInstances": []
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1798020264869,
+      "runId": "azure-data-factory-2026_12_23-10_04_05-80bb0w",
+      "lastRunId": "no-run-id-provided",
+      "pipelineName": "kc-adf-probe"
+    }
+  },
+  {
+    "entityType": "dataProcessInstance",
+    "entityUrn": "urn:li:dataProcessInstance:caee22f3d1d3496c15d5218ececd3fde",
+    "changeType": "UPSERT",
+    "aspectName": "dataPlatformInstance",
+    "aspect": {
+      "json": {
+        "platform": "urn:li:dataPlatform:azure-data-factory",
+        "instance": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:azure-data-factory,shop-adf)"
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1798020264869,
+      "runId": "azure-data-factory-2026_12_23-10_04_05-80bb0w",
+      "lastRunId": "no-run-id-provided",
+      "pipelineName": "kc-adf-probe"
+    }
+  },
+  {
+    "entityType": "dataProcessInstance",
+    "entityUrn": "urn:li:dataProcessInstance:caee22f3d1d3496c15d5218ececd3fde",
+    "changeType": "UPSERT",
+    "aspectName": "dataProcessInstanceRunEvent",
+    "aspect": {
+      "json": {
+        "timestampMillis": 1797990230315,
+        "partitionSpec": {
+          "partition": "FULL_TABLE_SNAPSHOT",
+          "type": "FULL_TABLE"
+        },
+        "status": "STARTED"
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1798020264870,
+      "runId": "azure-data-factory-2026_12_23-10_04_05-80bb0w",
+      "lastRunId": "no-run-id-provided",
+      "pipelineName": "kc-adf-probe"
+    }
+  },
+  {
+    "entityType": "dataProcessInstance",
+    "entityUrn": "urn:li:dataProcessInstance:caee22f3d1d3496c15d5218ececd3fde",
+    "changeType": "UPSERT",
+    "aspectName": "dataProcessInstanceRunEvent",
+    "aspect": {
+      "json": {
+        "timestampMillis": 1797990332046,
+        "partitionSpec": {
+          "partition": "FULL_TABLE_SNAPSHOT",
+          "type": "FULL_TABLE"
+        },
+        "status": "COMPLETE",
+        "result": {
+          "type": "FAILURE",
+          "nativeResultType": "Failed"
+        }
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1798020264870,
+      "runId": "azure-data-factory-2026_12_23-10_04_05-80bb0w",
+      "lastRunId": "no-run-id-provided",
+      "pipelineName": "kc-adf-probe"
+    }
+  },
+  {
+    "entityType": "dataProcessInstance",
+    "entityUrn": "urn:li:dataProcessInstance:3e18d851316416c3fe73c1c41e61cf19",
+    "changeType": "UPSERT",
+    "aspectName": "dataProcessInstanceProperties",
+    "aspect": {
+      "json": {
+        "customProperties": {
+          "activity_run_id": "a1ee578e-a726-4ac0-b356-a0f7589cdc24",
+          "status": "Failed",
+          "activity_type": "Copy",
+          "pipeline_run_id": "2d5a514a-635a-467c-ae37-2f6c065f7a16",
+          "duration_ms": "16813",
+          "error": "ErrorCode=UserErrorSourceBlobNotExist,'Type=Microsoft.DataTransfer.Common.Shared.HybridDeliveryException,Message=The required Blob is missing. Please contact Blob Storage team if you need further support. ContainerName: https://shopstorageprod.blob.core.windows.net/edi-curated, path: adf/zz_edge/does_not_exist/missing.parquet.,Source=Microsoft.DataTransfer.ClientLibrary,''Type=Microsoft.WindowsAzure.Storage.StorageException,Message=The remote server returned an error: (404) Not Found.,Source=Mic"
+        },
+        "externalUrl": "https://adf.azure.com/en/monitoring/pipelineruns/2d5a514a-635a-467c-ae37-2f6c065f7a16?factory=/subscriptions/00000000-1111-2222-3333-444444444444/resourceGroups/rg-data/providers/Microsoft.DataFactory/factories/shop-adf-prod",
+        "name": "a1ee578e-a726-4ac0-b356-a0f7589cdc24",
+        "type": "BATCH_SCHEDULED",
+        "created": {
+          "time": 1797990312791,
+          "actor": "urn:li:corpuser:datahub"
+        }
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1798020264873,
+      "runId": "azure-data-factory-2026_12_23-10_04_05-80bb0w",
+      "lastRunId": "no-run-id-provided",
+      "pipelineName": "kc-adf-probe"
+    }
+  },
+  {
+    "entityType": "dataProcessInstance",
+    "entityUrn": "urn:li:dataProcessInstance:3e18d851316416c3fe73c1c41e61cf19",
+    "changeType": "UPSERT",
+    "aspectName": "dataProcessInstanceRelationships",
+    "aspect": {
+      "json": {
+        "parentTemplate": "urn:li:dataJob:(urn:li:dataFlow:(azure-data-factory,shop-adf.shop-adf-prod.zz_edge_failed_copy,PROD),copy_missing_file)",
+        "upstreamInstances": []
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1798020264874,
+      "runId": "azure-data-factory-2026_12_23-10_04_05-80bb0w",
+      "lastRunId": "no-run-id-provided",
+      "pipelineName": "kc-adf-probe"
+    }
+  },
+  {
+    "entityType": "dataProcessInstance",
+    "entityUrn": "urn:li:dataProcessInstance:3e18d851316416c3fe73c1c41e61cf19",
+    "changeType": "UPSERT",
+    "aspectName": "dataPlatformInstance",
+    "aspect": {
+      "json": {
+        "platform": "urn:li:dataPlatform:azure-data-factory",
+        "instance": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:azure-data-factory,shop-adf)"
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1798020264874,
+      "runId": "azure-data-factory-2026_12_23-10_04_05-80bb0w",
+      "lastRunId": "no-run-id-provided",
+      "pipelineName": "kc-adf-probe"
+    }
+  },
+  {
+    "entityType": "dataProcessInstance",
+    "entityUrn": "urn:li:dataProcessInstance:3e18d851316416c3fe73c1c41e61cf19",
+    "changeType": "UPSERT",
+    "aspectName": "dataProcessInstanceRunEvent",
+    "aspect": {
+      "json": {
+        "timestampMillis": 1797990312791,
+        "partitionSpec": {
+          "partition": "FULL_TABLE_SNAPSHOT",
+          "type": "FULL_TABLE"
+        },
+        "status": "STARTED"
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1798020264874,
+      "runId": "azure-data-factory-2026_12_23-10_04_05-80bb0w",
+      "lastRunId": "no-run-id-provided",
+      "pipelineName": "kc-adf-probe"
+    }
+  },
+  {
+    "entityType": "dataProcessInstance",
+    "entityUrn": "urn:li:dataProcessInstance:3e18d851316416c3fe73c1c41e61cf19",
+    "changeType": "UPSERT",
+    "aspectName": "dataProcessInstanceRunEvent",
+    "aspect": {
+      "json": {
+        "timestampMillis": 1797990329604,
+        "partitionSpec": {
+          "partition": "FULL_TABLE_SNAPSHOT",
+          "type": "FULL_TABLE"
+        },
+        "status": "COMPLETE",
+        "result": {
+          "type": "FAILURE",
+          "nativeResultType": "Failed"
+        }
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1798020264875,
+      "runId": "azure-data-factory-2026_12_23-10_04_05-80bb0w",
+      "lastRunId": "no-run-id-provided",
+      "pipelineName": "kc-adf-probe"
+    }
+  },
+  {
+    "entityType": "container",
+    "entityUrn": "urn:li:container:fc935102fb69e015c0602bb90bba8455",
+    "changeType": "UPSERT",
+    "aspectName": "status",
+    "aspect": {
+      "json": {
+        "removed": false
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1798020265439,
+      "runId": "azure-data-factory-2026_12_23-10_04_05-80bb0w",
+      "lastRunId": "no-run-id-provided",
+      "pipelineName": "kc-adf-probe"
+    }
+  },
+  {
+    "entityType": "dataFlow",
+    "entityUrn": "urn:li:dataFlow:(azure-data-factory,shop-adf.shop-adf-prod.pl_copy_reference,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "status",
+    "aspect": {
+      "json": {
+        "removed": false
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1798020265439,
+      "runId": "azure-data-factory-2026_12_23-10_04_05-80bb0w",
+      "lastRunId": "no-run-id-provided",
+      "pipelineName": "kc-adf-probe"
+    }
+  },
+  {
+    "entityType": "dataFlow",
+    "entityUrn": "urn:li:dataFlow:(azure-data-factory,shop-adf.shop-adf-prod.pl_curate_reference,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "status",
+    "aspect": {
+      "json": {
+        "removed": false
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1798020265439,
+      "runId": "azure-data-factory-2026_12_23-10_04_05-80bb0w",
+      "lastRunId": "no-run-id-provided",
+      "pipelineName": "kc-adf-probe"
+    }
+  },
+  {
+    "entityType": "dataFlow",
+    "entityUrn": "urn:li:dataFlow:(azure-data-factory,shop-adf.shop-adf-prod.zz_edge_failed_copy,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "status",
+    "aspect": {
+      "json": {
+        "removed": false
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1798020265440,
+      "runId": "azure-data-factory-2026_12_23-10_04_05-80bb0w",
+      "lastRunId": "no-run-id-provided",
+      "pipelineName": "kc-adf-probe"
+    }
+  },
+  {
+    "entityType": "dataFlow",
+    "entityUrn": "urn:li:dataFlow:(azure-data-factory,shop-adf.shop-adf-prod.zz_edge_paused,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "status",
+    "aspect": {
+      "json": {
+        "removed": false
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1798020265440,
+      "runId": "azure-data-factory-2026_12_23-10_04_05-80bb0w",
+      "lastRunId": "no-run-id-provided",
+      "pipelineName": "kc-adf-probe"
+    }
+  },
+  {
+    "entityType": "dataJob",
+    "entityUrn": "urn:li:dataJob:(urn:li:dataFlow:(azure-data-factory,shop-adf.shop-adf-prod.pl_copy_reference,PROD),clear_reference_item)",
+    "changeType": "UPSERT",
+    "aspectName": "status",
+    "aspect": {
+      "json": {
+        "removed": false
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1798020265441,
+      "runId": "azure-data-factory-2026_12_23-10_04_05-80bb0w",
+      "lastRunId": "no-run-id-provided",
+      "pipelineName": "kc-adf-probe"
+    }
+  },
+  {
+    "entityType": "dataJob",
+    "entityUrn": "urn:li:dataJob:(urn:li:dataFlow:(azure-data-factory,shop-adf.shop-adf-prod.pl_copy_reference,PROD),clear_reference_store)",
+    "changeType": "UPSERT",
+    "aspectName": "status",
+    "aspect": {
+      "json": {
+        "removed": false
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1798020265441,
+      "runId": "azure-data-factory-2026_12_23-10_04_05-80bb0w",
+      "lastRunId": "no-run-id-provided",
+      "pipelineName": "kc-adf-probe"
+    }
+  },
+  {
+    "entityType": "dataJob",
+    "entityUrn": "urn:li:dataJob:(urn:li:dataFlow:(azure-data-factory,shop-adf.shop-adf-prod.pl_copy_reference,PROD),copy_item)",
+    "changeType": "UPSERT",
+    "aspectName": "status",
+    "aspect": {
+      "json": {
+        "removed": false
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1798020265441,
+      "runId": "azure-data-factory-2026_12_23-10_04_05-80bb0w",
+      "lastRunId": "no-run-id-provided",
+      "pipelineName": "kc-adf-probe"
+    }
+  },
+  {
+    "entityType": "dataJob",
+    "entityUrn": "urn:li:dataJob:(urn:li:dataFlow:(azure-data-factory,shop-adf.shop-adf-prod.pl_copy_reference,PROD),copy_store)",
+    "changeType": "UPSERT",
+    "aspectName": "status",
+    "aspect": {
+      "json": {
+        "removed": false
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1798020265442,
+      "runId": "azure-data-factory-2026_12_23-10_04_05-80bb0w",
+      "lastRunId": "no-run-id-provided",
+      "pipelineName": "kc-adf-probe"
+    }
+  },
+  {
+    "entityType": "dataJob",
+    "entityUrn": "urn:li:dataJob:(urn:li:dataFlow:(azure-data-factory,shop-adf.shop-adf-prod.pl_curate_reference,PROD),clear_curated_item)",
+    "changeType": "UPSERT",
+    "aspectName": "status",
+    "aspect": {
+      "json": {
+        "removed": false
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1798020265442,
+      "runId": "azure-data-factory-2026_12_23-10_04_05-80bb0w",
+      "lastRunId": "no-run-id-provided",
+      "pipelineName": "kc-adf-probe"
+    }
+  },
+  {
+    "entityType": "dataJob",
+    "entityUrn": "urn:li:dataJob:(urn:li:dataFlow:(azure-data-factory,shop-adf.shop-adf-prod.pl_curate_reference,PROD),clear_curated_store)",
+    "changeType": "UPSERT",
+    "aspectName": "status",
+    "aspect": {
+      "json": {
+        "removed": false
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1798020265442,
+      "runId": "azure-data-factory-2026_12_23-10_04_05-80bb0w",
+      "lastRunId": "no-run-id-provided",
+      "pipelineName": "kc-adf-probe"
+    }
+  },
+  {
+    "entityType": "dataJob",
+    "entityUrn": "urn:li:dataJob:(urn:li:dataFlow:(azure-data-factory,shop-adf.shop-adf-prod.pl_curate_reference,PROD),clear_store_renamed)",
+    "changeType": "UPSERT",
+    "aspectName": "status",
+    "aspect": {
+      "json": {
+        "removed": false
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1798020265443,
+      "runId": "azure-data-factory-2026_12_23-10_04_05-80bb0w",
+      "lastRunId": "no-run-id-provided",
+      "pipelineName": "kc-adf-probe"
+    }
+  },
+  {
+    "entityType": "dataJob",
+    "entityUrn": "urn:li:dataJob:(urn:li:dataFlow:(azure-data-factory,shop-adf.shop-adf-prod.pl_curate_reference,PROD),copy_item_curated)",
+    "changeType": "UPSERT",
+    "aspectName": "status",
+    "aspect": {
+      "json": {
+        "removed": false
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1798020265443,
+      "runId": "azure-data-factory-2026_12_23-10_04_05-80bb0w",
+      "lastRunId": "no-run-id-provided",
+      "pipelineName": "kc-adf-probe"
+    }
+  },
+  {
+    "entityType": "dataJob",
+    "entityUrn": "urn:li:dataJob:(urn:li:dataFlow:(azure-data-factory,shop-adf.shop-adf-prod.pl_curate_reference,PROD),copy_store_curated)",
+    "changeType": "UPSERT",
+    "aspectName": "status",
+    "aspect": {
+      "json": {
+        "removed": false
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1798020265443,
+      "runId": "azure-data-factory-2026_12_23-10_04_05-80bb0w",
+      "lastRunId": "no-run-id-provided",
+      "pipelineName": "kc-adf-probe"
+    }
+  },
+  {
+    "entityType": "dataJob",
+    "entityUrn": "urn:li:dataJob:(urn:li:dataFlow:(azure-data-factory,shop-adf.shop-adf-prod.pl_curate_reference,PROD),copy_store_renamed)",
+    "changeType": "UPSERT",
+    "aspectName": "status",
+    "aspect": {
+      "json": {
+        "removed": false
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1798020265444,
+      "runId": "azure-data-factory-2026_12_23-10_04_05-80bb0w",
+      "lastRunId": "no-run-id-provided",
+      "pipelineName": "kc-adf-probe"
+    }
+  },
+  {
+    "entityType": "dataJob",
+    "entityUrn": "urn:li:dataJob:(urn:li:dataFlow:(azure-data-factory,shop-adf.shop-adf-prod.zz_edge_failed_copy,PROD),copy_missing_file)",
+    "changeType": "UPSERT",
+    "aspectName": "status",
+    "aspect": {
+      "json": {
+        "removed": false
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1798020265444,
+      "runId": "azure-data-factory-2026_12_23-10_04_05-80bb0w",
+      "lastRunId": "no-run-id-provided",
+      "pipelineName": "kc-adf-probe"
+    }
+  },
+  {
+    "entityType": "dataJob",
+    "entityUrn": "urn:li:dataJob:(urn:li:dataFlow:(azure-data-factory,shop-adf.shop-adf-prod.zz_edge_paused,PROD),copy_store_paused)",
+    "changeType": "UPSERT",
+    "aspectName": "status",
+    "aspect": {
+      "json": {
+        "removed": false
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1798020265445,
+      "runId": "azure-data-factory-2026_12_23-10_04_05-80bb0w",
+      "lastRunId": "no-run-id-provided",
+      "pipelineName": "kc-adf-probe"
+    }
+  },
+  {
+    "entityType": "dataProcessInstance",
+    "entityUrn": "urn:li:dataProcessInstance:25564d8dd6e77f98121390e39beccd45",
+    "changeType": "UPSERT",
+    "aspectName": "status",
+    "aspect": {
+      "json": {
+        "removed": false
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1798020265454,
+      "runId": "azure-data-factory-2026_12_23-10_04_05-80bb0w",
+      "lastRunId": "no-run-id-provided",
+      "pipelineName": "kc-adf-probe"
+    }
+  },
+  {
+    "entityType": "dataProcessInstance",
+    "entityUrn": "urn:li:dataProcessInstance:3389d9e3739f32a4a2ca0d1913d31126",
+    "changeType": "UPSERT",
+    "aspectName": "status",
+    "aspect": {
+      "json": {
+        "removed": false
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1798020265456,
+      "runId": "azure-data-factory-2026_12_23-10_04_05-80bb0w",
+      "lastRunId": "no-run-id-provided",
+      "pipelineName": "kc-adf-probe"
+    }
+  },
+  {
+    "entityType": "dataProcessInstance",
+    "entityUrn": "urn:li:dataProcessInstance:3e18d851316416c3fe73c1c41e61cf19",
+    "changeType": "UPSERT",
+    "aspectName": "status",
+    "aspect": {
+      "json": {
+        "removed": false
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1798020265458,
+      "runId": "azure-data-factory-2026_12_23-10_04_05-80bb0w",
+      "lastRunId": "no-run-id-provided",
+      "pipelineName": "kc-adf-probe"
+    }
+  },
+  {
+    "entityType": "dataProcessInstance",
+    "entityUrn": "urn:li:dataProcessInstance:3f5767d90a0a5e561cea34abe287a0d5",
+    "changeType": "UPSERT",
+    "aspectName": "status",
+    "aspect": {
+      "json": {
+        "removed": false
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1798020265459,
+      "runId": "azure-data-factory-2026_12_23-10_04_05-80bb0w",
+      "lastRunId": "no-run-id-provided",
+      "pipelineName": "kc-adf-probe"
+    }
+  },
+  {
+    "entityType": "dataProcessInstance",
+    "entityUrn": "urn:li:dataProcessInstance:64501c09628a54d13a3b069feb3e3d48",
+    "changeType": "UPSERT",
+    "aspectName": "status",
+    "aspect": {
+      "json": {
+        "removed": false
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1798020265469,
+      "runId": "azure-data-factory-2026_12_23-10_04_05-80bb0w",
+      "lastRunId": "no-run-id-provided",
+      "pipelineName": "kc-adf-probe"
+    }
+  },
+  {
+    "entityType": "dataProcessInstance",
+    "entityUrn": "urn:li:dataProcessInstance:6b4cbf56621ce1f1d230ac0e48a1a0b2",
+    "changeType": "UPSERT",
+    "aspectName": "status",
+    "aspect": {
+      "json": {
+        "removed": false
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1798020265470,
+      "runId": "azure-data-factory-2026_12_23-10_04_05-80bb0w",
+      "lastRunId": "no-run-id-provided",
+      "pipelineName": "kc-adf-probe"
+    }
+  },
+  {
+    "entityType": "dataProcessInstance",
+    "entityUrn": "urn:li:dataProcessInstance:8c500f372733c0648196128d2ffde40a",
+    "changeType": "UPSERT",
+    "aspectName": "status",
+    "aspect": {
+      "json": {
+        "removed": false
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1798020265478,
+      "runId": "azure-data-factory-2026_12_23-10_04_05-80bb0w",
+      "lastRunId": "no-run-id-provided",
+      "pipelineName": "kc-adf-probe"
+    }
+  },
+  {
+    "entityType": "dataProcessInstance",
+    "entityUrn": "urn:li:dataProcessInstance:ad6e066d7d04525db0fe492a18a7d632",
+    "changeType": "UPSERT",
+    "aspectName": "status",
+    "aspect": {
+      "json": {
+        "removed": false
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1798020265485,
+      "runId": "azure-data-factory-2026_12_23-10_04_05-80bb0w",
+      "lastRunId": "no-run-id-provided",
+      "pipelineName": "kc-adf-probe"
+    }
+  },
+  {
+    "entityType": "dataProcessInstance",
+    "entityUrn": "urn:li:dataProcessInstance:aea018e4cb783930e85a829c3a1e2eb3",
+    "changeType": "UPSERT",
+    "aspectName": "status",
+    "aspect": {
+      "json": {
+        "removed": false
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1798020265485,
+      "runId": "azure-data-factory-2026_12_23-10_04_05-80bb0w",
+      "lastRunId": "no-run-id-provided",
+      "pipelineName": "kc-adf-probe"
+    }
+  },
+  {
+    "entityType": "dataProcessInstance",
+    "entityUrn": "urn:li:dataProcessInstance:caee22f3d1d3496c15d5218ececd3fde",
+    "changeType": "UPSERT",
+    "aspectName": "status",
+    "aspect": {
+      "json": {
+        "removed": false
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1798020265493,
+      "runId": "azure-data-factory-2026_12_23-10_04_05-80bb0w",
+      "lastRunId": "no-run-id-provided",
+      "pipelineName": "kc-adf-probe"
+    }
+  }
+]

@@ -1,0 +1,81 @@
+# Copyright 2026 Google LLC
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+# Recipe template for the Knowledge Catalog connector, source: Azure Data Factory.
+#
+# A recipe tells the extractor how to reach the Azure Resource Manager API for
+# your Azure Data Factory subscription and what to extract. Copy this file,
+# adjust the values marked CHANGE, and pass the copy to the connector with
+# --recipe.
+#
+# The client secret comes from the environment variable AZURE_CLIENT_SECRET.
+# Never write a secret into this file.
+#
+# This file names no sink and has no transformers block. The connector sets
+# where the extractor writes, and refuses a recipe that has either.
+
+source:
+  type: azure-data-factory
+  config:
+    # CHANGE. Required. Azure subscription ID containing the data factories.
+    # Used in Knowledge Catalog fully qualified names.
+    subscription_id: "00000000-1111-2222-3333-444444444444"
+    # CHANGE. Optional. Restrict extraction to one resource group.
+    resource_group: rg-data
+
+    # ---- Authentication ------------------------------------------------------
+    # Uses HTTPS against the Azure Resource Manager API. Supported methods:
+    # service_principal, managed_identity, cli, default.
+    credential:
+      authentication_method: service_principal
+      # CHANGE. Microsoft Entra tenant ID and application (client) ID for a
+      # least-privilege Reader service principal.
+      tenant_id: "${AZURE_TENANT_ID}"
+      client_id: "${AZURE_CLIENT_ID}"
+      client_secret: "${AZURE_CLIENT_SECRET}"
+
+    # ---- Identity in Knowledge Catalog --------------------------------------
+    # CHANGE. Required. Names this Azure Data Factory scope. It is part of
+    # every entry ID (instance/shop-adf/...), so choose it once and keep it. It
+    # must match ^[a-z0-9][a-z0-9_-]{0,62}$.
+    platform_instance: shop-adf
+    # Part of the extractor's identifiers during the extraction only. Nothing
+    # of it is recorded in Knowledge Catalog.
+    env: PROD
+
+    # ---- What to extract -----------------------------------------------------
+    factory_pattern:
+      # CAUTION: the import deletes the entries of factories that were imported
+      # before and are filtered out now.
+      allow:
+        - ".*"
+    pipeline_pattern:
+      allow:
+        - ".*"
+    # Must stay true (or be left out) so activity dataset lineage is extracted.
+    include_lineage: true
+    # Count explicit and inferred column mappings in task-io.columnMappingCount.
+    include_column_lineage: true
+    # Extract pipeline and activity runs for the run-summary aspect.
+    include_execution_history: true
+    # Number of days of execution history to fetch (1 to 90).
+    execution_history_days: 7
+
+    stateful_ingestion:
+      # Must stay false. There is no server that keeps such a state; the
+      # import job handles deletions.
+      enabled: false
+
+# CHANGE (optional). A label in the extractor's output only.
+pipeline_name: kc-adf-shop-adf
