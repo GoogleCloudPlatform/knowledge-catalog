@@ -7,10 +7,7 @@
 
 import {expect} from 'bun:test';
 
-import {pinOssie03} from '../../libts/ossie03';
 import {ansi, CUSTOMER, err, scenarios, SPANNER, SPANNER_CUSTOMER, spannerGraph} from './harness';
-
-pinOssie03('1');
 
 const POSTGRESQL = {getDatabase: {status: 200, result: {databaseDialect: 'POSTGRESQL'}}};
 const ON_SPANNER = {...CUSTOMER, source: SPANNER_CUSTOMER};

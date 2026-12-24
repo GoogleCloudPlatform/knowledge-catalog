@@ -6,12 +6,9 @@ import * as yaml from 'yaml';
 import * as layout from '../../../src/libts/layouts/semantic-model';
 import {importSemanticModelYaml} from '../../../src/libts/semantic/import_model';
 import {loadModels} from '../../../src/libts/semantic/loader';
-import {loadProfileFile} from '../../../src/libts/semantic/resolve_profiles';
+import {loadProfileFile, profileTranspileTargets} from '../../../src/libts/semantic/resolve_profiles';
 import {sourceDialects} from '../../../src/libts/semantic/source_dialect';
 import {entryDenied} from '../gcp/location_responses';
-import {pinOssie03, withOssie03} from '../ossie03';
-
-pinOssie03('1');
 
 const BQ_PREFIX = 'bigquery.googleapis.com/projects/acme/datasets/sales';
 const BQ_TABLE = `${BQ_PREFIX}/tables/orders`;
@@ -67,8 +64,7 @@ function googleDoc(overrides: Parameters<typeof ossieDoc>[0] = {}): string {
 }
 
 /**
- * Builds a minimal valid `0.2.0.dev0` YAML fixture for retained 0.2.0-only
- * tests run under `withOssie03('0', ...)`.
+ * Builds a minimal wrapped `0.2.0.dev0` YAML fixture for version-refusal tests.
  */
 function ossieDoc02(overrides: Parameters<typeof ossieDoc>[0] = {}): string {
   const mName = overrides.modelName ?? 'retail';
@@ -95,7 +91,7 @@ ${mDesc}${mAi}    datasets:
 ${extra}`;
 }
 
-/** Builds a minimal valid `0.2.0.dev0/google` YAML fixture. */
+/** Builds a minimal wrapped `0.2.0.dev0/google` YAML fixture for version-refusal tests. */
 function googleDoc02(overrides: Parameters<typeof ossieDoc>[0] = {}): string {
   return ossieDoc02(overrides)
       .replace('version: "0.2.0.dev0"', 'version: "0.2.0.dev0/google"')
@@ -166,6 +162,27 @@ describe('names', () => {
       ["model 'sales model': wrote its name as 'sales-model', since a model name holds only letters, digits, " +
            'underscores and hyphens.'],
       ["model 'sales-model': Deployment name 'bad.deploy' is not valid; names must match ^[A-Za-z][A-Za-z0-9_-]*$: " +
+           'a letter, then letters, digits, underscores or hyphens.'],
+    ]);
+  });
+
+  test('refuses a non-string model name', async () => {
+    const res = await importSemanticModelYaml(ossieDoc({modelName: '123'}));
+    expect(res.ok).toBe(false);
+    expect([res.files, res.warnings, res.errors]).toEqual([
+      [],
+      [],
+      ['Model name 123 is not a string; write it as one, since import names the file it writes after it.'],
+    ]);
+  });
+
+  test('leaves a model name unchanged when hyphens cannot make it valid', async () => {
+    const res = await importSemanticModelYaml(ossieDoc({modelName: '"1 shop"'}));
+    expect(res.ok).toBe(false);
+    expect([res.files, res.warnings, res.errors]).toEqual([
+      [],
+      [],
+      ["Model name '1 shop' is not valid; names must match ^[A-Za-z][A-Za-z0-9_-]*$: " +
            'a letter, then letters, digits, underscores or hyphens.'],
     ]);
   });
@@ -325,34 +342,6 @@ describe('conversion, strict mode, and translation', () => {
     expect(res.errors.some(e => e.includes(expectedMsg))).toBe(true);
   });
 
-  // Retained 0.2.0-only flag-off version rejection and Google-to-vanilla
-  // third-party refusal (import_model.ts:1451-1464, 1523-1527).
-  test.each([
-    [
-      'unsupported version',
-      'version: "9.9.9"\nsemantic_model: [{name: m, entities: []}]', {},
-      "Semantic model load error: unknown version '9.9.9'; expected '0.2.0.dev0' or " +
-          "'0.2.0.dev0/google'."
-    ],
-    [
-      '0.3.0/google under --input first-party',
-      'version: "0.3.0.dev0/google"\nname: m\nentities: []\n',
-      {strict: true},
-      "Semantic model load error: version '0.3.0.dev0/google' is not supported by this kcmd; " +
-          "expected '0.2.0.dev0' or '0.2.0.dev0/google'."
-    ],
-    [
-      '0.2.0/google to vanilla without strict', googleDoc02(),
-      {flavor: 'ossie' as const},
-      "use '--input first-party' to convert it to '0.2.0.dev0'."
-    ],
-  ])('with KCMD_OSSIE_0_3=0, refuses %s', async (_, input, opts, expectedMsg) => {
-    const res = await withOssie03('0', () => importSemanticModelYaml(input, opts));
-    expect(res.ok).toBe(false);
-    expect(res.files).toEqual([]);
-    expect(res.errors.some(e => e.includes(expectedMsg))).toBe(true);
-  });
-
   // Import reads no 0.2.0.dev0 file, wrapped or with its model at the root,
   // and gives no advice. Only an import without --input first-party calls the
   // version unknown.
@@ -363,6 +352,8 @@ describe('conversion, strict mode, and translation', () => {
      "unknown version '0.2.0.dev0/google'"],
     ['a file with its model at the root', ROOT_MODEL, {},
      "unknown version '0.2.0.dev0'"],
+    ['a vanilla file under --input first-party', ossieDoc02(),
+     {strict: true}, "version '0.2.0.dev0' is not supported by this kcmd"],
     ['a Google-flavor file under --input first-party', googleDoc02(),
      {strict: true}, "version '0.2.0.dev0/google' is not supported by this kcmd"],
     ['a file with its model at the root under --input first-party', ROOT_MODEL,
@@ -563,42 +554,6 @@ describe('conversion, strict mode, and translation', () => {
     expect(strict.errors).toContain(needed);
   });
 
-  // Retained 0.2.0-only repairs: wrapping bare string expressions in vanilla
-  // (import_model.ts:2860-2876), pruning a second model from semantic_model
-  // (import_model.ts:2707-2721), and third-party 0.2.0/google auto-repair on
-  // abstract entities (import_model.ts:1516-1520, 2348-2354, 2448-2454).
-  const MDX_ONLY_02 = '{dialects: [{dialect: MDX, expression: x}]}';
-  const party02 = (line: string) =>
-      `      - name: party\n        abstract: true\n${line}` +
-      `      - name: person\n        extends: [party]\n        source: ${BQ_PREFIX}/tables/person\n` +
-      `        primary_key: [id]\n        fields: [{name: id, expression: id}]\n`;
-  test.each([
-    ['a vanilla string expression', ossieDoc02({fieldExpr: '"order_id"'}), 'ossie',
-     "field 'orders.order_id': write the string expression as an 'ANSI_SQL' dialects entry."],
-    ['a second model', `${googleDoc02()}  - name: other\n    entities:\n      - name: x\n        source: ${BQ_TABLE}\n`,
-     'google',
-     "Move extra model 'other' from 'semantic_model' into its own file; the format allows one " +
-     'model per document.'],
-    ['a field of an abstract entity with no supported dialect',
-     googleDoc02({extra: party02(`        fields: [{name: id, expression: ${MDX_ONLY_02}}]\n`)}), 'google',
-     "field 'party.id': 'expression' has no entry in a supported SQL dialect; remove 'expression', " +
-     "since a field of abstract entity 'party' takes none."],
-    ['a query-valued source on an abstract entity',
-     googleDoc02({extra: party02('        source: "SELECT * FROM sales.party"\n        fields: [{name: id}]\n')}),
-     'google',
-     "entity 'party': source 'SELECT * FROM sales.party' is a query; remove 'source', since an " +
-     'abstract entity has no table.'],
-  ] as Array<[string, string, 'ossie'|'google', string]>)(
-      'with KCMD_OSSIE_0_3=0, refuses %s in strict mode and repairs in third-party mode',
-      async (_, input, flavor, needed) => withOssie03('0', async () => {
-        const strict = await importSemanticModelYaml(input, {flavor, strict: true});
-        expect(strict.files).toEqual([]);
-        expect(strict.errors).toContain(needed);
-        const repaired = await importSemanticModelYaml(input, {flavor});
-        expect((await importSemanticModelYaml(repaired.files[0].content, {flavor, strict: true}))
-                   .errors).not.toContain(needed);
-      }));
-
   test(
       'returns a vanilla 0.3.0 model unchanged as a third-party file, and runs transpileModel in strict mode when requested',
       async () => {
@@ -654,21 +609,6 @@ describe('conversion, strict mode, and translation', () => {
           {dialect: 'BIGQUERY', expression: 'COUNT(`orders`.`order_id`)'},
         ]);
       });
-
-  // Retained 0.2.0-only branch: third-party 0.2.0.dev0/google returns unchanged
-  // (import_model.ts:1516-1528).
-  test('with KCMD_OSSIE_0_3=0, returns a Google-flavor 0.2.0 model unchanged as a third-party file',
-      () => withOssie03('0', async () => {
-        const raw = googleDoc02({
-          fieldExpr:
-              '{\n              dialects: [{dialect: SNOWFLAKE, expression: " order_id "}]\n            }',
-          extra:
-              '    metrics:\n      - name: total_orders\n        entity: orders\n        expression: \'COUNT("orders"."order_id")\'\n',
-        });
-        const offRes = await importSemanticModelYaml(raw);
-        expect(offRes.ok).toBe(true);
-        expect(offRes.files[0].content).toBe(raw);
-      }));
 
   test(
       'returns load errors and preserves warnings when transpile is enabled on a model that fails to load',
@@ -767,45 +707,56 @@ describe('profile translation', () => {
     expect(res.warnings).not.toContain("Converted 'retail.profile.prod.yaml' to YAML.");
   });
 
-  // Retained 0.2.0-only branch: third-party 0.2.0.dev0/google with sibling
-  // profile files routed through `translatesProfile: isBigQueryProfile`
-  // (import_model.ts:1516-1520, 3190).
-  const fieldExpr02 =
-      '{dialects: [{dialect: SNOWFLAKE, expression: "NVL(order_id, 0)"}]}';
-  const prodOn02 = (source: string) => ({
-    name: 'prod',
-    entities: [{
-      name: 'orders',
-      source,
-      primary_key: ['order_id'],
-      fields: [{name: 'order_id', expression: {dialects: textsOn(source)}}],
-    }],
-  });
-  const PROD02 = prodOn02(`${BQ_PREFIX}/tables/orders_prod`);
   test.each([
-    ['translates a profile file that also binds an abstract and an unknown entity on Snowflake',
-     googleDoc02({fieldExpr: fieldExpr02, extra: '      - name: party\n        abstract: true\n'}),
-     {...google, strict: false, profileFiles: [fileOf({...PROD02, entities: [...PROD02.entities, ...['party', 'ghost'].map(name => ({name, source: sfEntry}))]})]}, true],
-    ['skips a profile file on BigQuery and Snowflake',
-     googleDoc02({fieldExpr: fieldExpr02, extra: `      - name: items\n        source: ${BQ_TABLE}\n`}),
-     {...google, strict: false, profileFiles: [fileOf({...PROD02, entities: [...PROD02.entities, {name: 'items', source: sfEntry}]})]}, false],
-    ['translates a third-party profile file on BigQuery and a Spanner resource URI',
-     googleDoc02({fieldExpr: fieldExpr02, extra: `      - name: items\n        source: ${BQ_TABLE}\n`}),
-     {...google, strict: false, profileFiles: [fileOf({...PROD02, entities: [...PROD02.entities, {name: 'items', source: `//${SPANNER_TABLE}`}]})]}, true],
-    ['skips a third-party profile file on a BigQuery catalog name', googleDoc02({fieldExpr: fieldExpr02}),
-     {...google, strict: false, profileFiles: [fileOf(prodOn02('bigquery:acme.sales.orders_prod'))]}, false],
-  ])('with KCMD_OSSIE_0_3=0, %s', async (_, input, opts, translated) => withOssie03('0', async () => {
-    const res = await importSemanticModelYaml(input, opts);
-    expect(res.errors).toEqual([]);
-    const written = loadProfileFile(res.files[1].content, 'prod', {skipActions: true});
-    const bigQuery = {
-      dialect: 'BIGQUERY' as const,
-      expression: 'COALESCE(o.order_id, 0) * COALESCE(o.order_id, 1) * COALESCE(o.order_id, 2)',
-    };
-    expect(written.entities[0].fields![0].dialects).toEqual([
-      ...textsOn(written.entities[0].source!), ...translated ? [bigQuery] : [],
-    ]);
-  }));
+    [
+      'ignores abstract and unknown entities on Snowflake beside a concrete BigQuery entity',
+      {entities: [
+        {name: 'orders', dataSource: BQ_TABLE, keys: ['order_id'], fields: []},
+        {name: 'party', abstract: true, dataSource: '', keys: [], fields: []},
+      ]},
+      [
+        {name: 'orders', source: `${BQ_PREFIX}/tables/orders_prod`},
+        {name: 'party', source: sfEntry},
+        {name: 'ghost', source: sfEntry},
+      ],
+      ['BIGQUERY' as const],
+    ],
+    [
+      'returns no targets when concrete entities span BigQuery and Snowflake',
+      {entities: [
+        {name: 'orders', dataSource: BQ_TABLE, keys: ['order_id'], fields: []},
+        {name: 'items', dataSource: BQ_TABLE, keys: ['order_id'], fields: []},
+      ]},
+      [
+        {name: 'orders', source: `${BQ_PREFIX}/tables/orders_prod`},
+        {name: 'items', source: sfEntry},
+      ],
+      [],
+    ],
+    [
+      'ignores a rejected Spanner resource URI beside a concrete BigQuery entity',
+      {entities: [
+        {name: 'orders', dataSource: BQ_TABLE, keys: ['order_id'], fields: []},
+        {name: 'items', dataSource: BQ_TABLE, keys: ['order_id'], fields: []},
+      ]},
+      [
+        {name: 'orders', source: `${BQ_PREFIX}/tables/orders_prod`},
+        {name: 'items', source: `//${SPANNER_TABLE}`},
+      ],
+      ['BIGQUERY' as const],
+    ],
+    [
+      'returns no targets when the only entity uses a BigQuery Knowledge Catalog name',
+      {entities: [
+        {name: 'orders', dataSource: BQ_TABLE, keys: ['order_id'], fields: []},
+      ]},
+      [{name: 'orders', source: 'bigquery:acme.sales.orders_prod'}],
+      [],
+    ],
+  ])('profileTranspileTargets %s', (_, model, entities, targets) => {
+    expect(profileTranspileTargets({name: 'prod', entities, relationships: []}, model))
+        .toEqual({targets, unread: []});
+  });
 
   test('writes only the translated entry into a 0.3.0 GOOGLE object block beside another vendor\'s block', async () => {
     const extra = (dialects: string) => `nonportable_extensions:\n  - vendor_name: GOOGLE\n    data:\n` +
@@ -820,65 +771,6 @@ describe('profile translation', () => {
     expect(res.errors).toEqual([]);
     expect(res.files[0].content).toBe(ossieDoc({extra: extra(sfLine + bqLine)}));
   });
-
-  // Retained 0.2.0-only branch: JSON-string GOOGLE block layout preservation
-  // via `updatedData` and `yaml_update.ts` compact JSON rewrite
-  // (import_model.ts:3225-3239, yaml_update.ts:677-680).
-  const prodJson = (dialects: string) => `{
-  "profiles": [
-    {
-      "name": "prod",
-      "entities": [
-        {
-          "name": "orders",
-          "source": "${BQ_PREFIX}/tables/orders_prod",
-          "primary_key": ["order_id"],
-          "fields": [
-            {
-              "name": "order_id",
-              "expression": {
-                "dialects": [
-                  ${dialects}
-                ]
-              }
-            }
-          ]
-        }
-      ]
-    }
-  ]
-}`;
-  const SF_JSON = '{ "dialect": "SNOWFLAKE", "expression": "NVL(order_id, 0)" }';
-  const BQ_JSON = '{ "dialect": "BIGQUERY", "expression": "COALESCE(order_id, 0)" }';
-  // [layout, the GOOGLE block's `data` written for its JSON text]
-  test.each([
-    ['over several lines', (json: string) => `|\n${json.replace(/^/gm, ' '.repeat(10))}`],
-    ['over lines indented deeper than the file', (json: string) => `|\n${json.replace(/^/gm, ' '.repeat(14))}`],
-    ['on one line', (json: string) => `'${json.replace(/\n */g, ' ')}'`],
-  ])('with KCMD_OSSIE_0_3=0, writes only the translated entry into a GOOGLE block written %s, beside another vendor\'s block',
-     async (_, data) => withOssie03('0', async () => {
-       const extra = (dialects: string) => '    custom_extensions:\n      - vendor_name: GOOGLE\n' +
-           `        data: ${data(prodJson(dialects))}\n      - vendor_name: ACME\n        data: '{"x":   1}'\n`;
-       const res = await importSemanticModelYaml(ossieDoc02({extra: extra(SF_JSON)}), ossie);
-       expect(res.errors).toEqual([]);
-       expect(res.files[0].content).toBe(ossieDoc02({extra: extra(`${SF_JSON},\n${' '.repeat(18)}${BQ_JSON}`)}));
-     }));
-
-  // [the GOOGLE block's `data` as written, as import writes it] A quoted string
-  // over several lines is written on one line. yaml reads JSON that holds a lone
-  // carriage return as other text, so it is written again whole.
-  const wrapped = prodJson(SF_JSON).replace(/"/g, '\\"').replace(/\n( *)/g, (_, sp) => `\\n\\\n${' '.repeat(10)}${sp && `\\${sp}`}`);
-  const compact = JSON.stringify(JSON.parse(prodJson(`${SF_JSON}, ${BQ_JSON}`)));
-  test.each([
-    ['a double-quoted string wrapped with `\\` line ends', `"${wrapped}"`, `'${compact}'`],
-    ['JSON that holds a lone carriage return', JSON.stringify(prodJson(SF_JSON).replace('"profiles":', '"profiles": \r')), JSON.stringify(compact)],
-  ])('with KCMD_OSSIE_0_3=0, writes a GOOGLE block written as %s as one line of compact JSON',
-     async (_, data, want) => withOssie03('0', async () => {
-       const extra = (text: string) => `    custom_extensions:\n      - vendor_name: GOOGLE\n        data: ${text}\n`;
-       const res = await importSemanticModelYaml(ossieDoc02({extra: extra(data)}), ossie);
-       expect(res.errors).toEqual([]);
-       expect(res.files[0].content).toBe(ossieDoc02({extra: extra(want)}));
-     }));
 
   // A profile file that changes is written as YAML, as a model file is. One
   // that does not change stays as written. Each warning names its file.
@@ -1065,24 +957,6 @@ describe('profile checks', () => {
         expect(res.warnings).toEqual(warned && message ? [message] : []);
       });
 
-  // Retained 0.2.0-only branch: third-party 0.2.0.dev0/google with sibling
-  // profile files warns instead of erroring and preserves profile files as
-  // written (import_model.ts:1516-1520, 3338-3344, 3609-3613).
-  test('with KCMD_OSSIE_0_3=0, reports a third-party profile file problem as a warning and keeps files as written',
-      () => withOssie03('0', async () => {
-        const pg02 = {name: 'pg', entities: [{
-          name: 'orders', source: 'orders', primary_key: ['order_id'],
-          fields: [{name: 'order_id', expression: 'order_id'}],
-        }]};
-        const pf = files([pg02], 'sales');
-        const res = await importSemanticModelYaml(googleDoc02(), {
-          flavor: 'google', fileName: 'sales.yaml', profileFiles: pf,
-        });
-        expect(res.errors).toEqual([]);
-        expect(res.warnings).toEqual([badSource('retail.profile.pg.yaml', 'entity')]);
-        expect(res.files.slice(1).map(f => f.content)).toEqual(pf.map(f => f.content));
-      }));
-
   // A Google model of `orders` on `source`, with `more` after its key field.
   const ansiInline = (expr: string) => `{nonportable_dialects: [{dialect: ANSI_SQL, expression: ${expr}}]}`;
   const model = (more: string, source = BQ_TABLE) => googleDoc({
@@ -1242,37 +1116,6 @@ describe('profile checks', () => {
             .toEqual(label ? [label] : []);
         expect(looked.length > 0).toBe(label !== undefined);
       });
-
-  // Retained 0.2.0-only branch: third-party 0.2.0.dev0/google with sibling
-  // profile files labels dialect lookups by written profile filename
-  // (import_model.ts:1516-1520, 2664-2671, 3338-3344).
-  const pg02On = (...sources: string[]) => [{fileName: 'raw.profile.pg.yaml', content:
-      'name: pg\nentities:\n' + [['orders', 'order_id'], ['customers', 'id']].map(([e, key], i) =>
-          `  - name: ${e}\n    source: ${sources[i]}\n    primary_key: [${key}]\n` +
-          `    fields:\n      - {name: ${key}, expression: ${key}}\n`).join('')}];
-  const customersBq02 = `      - name: customers\n        source: ${BQ_PREFIX}/tables/customers\n` +
-      '        primary_key: [id]\n        fields:\n          - {name: id, expression: id}\n';
-  test.each([
-    [customersBq02, pg02On(`${CLOUDSQL_PREFIX}/tables/orders`, `${BQ_PREFIX}/tables/customers`), '[retail.profile.pg.yaml]'],
-    [customersBq02, pg02On(`${CLOUDSQL_PREFIX}/tables/orders`, `${BQ_PREFIX}/tables/customers`).map(f => ({...f, fileName: 'raw.profile.dev.yaml'})), undefined],
-    [`${CLOUDSQL_PREFIX}/tables/orders`, pg02On(`${BQ_PREFIX}/tables/orders`, `${BQ_PREFIX}/tables/customers`), '[retail]'],
-  ] as const)('with KCMD_OSSIE_0_3=0, labels a table it cannot read in third-party Google profile files',
-      async (inModel, profileFiles, label) => withOssie03('0', async () => {
-        const input = inModel === customersBq02 ?
-            googleDoc02({fieldExpr: 'order_id', extra: customersBq02}) :
-            googleDoc02({source: inModel, fieldExpr: 'order_id'});
-        const looked: string[] = [];
-        const res = await importSemanticModelYaml(input, {
-          flavor: 'google', fileName: 'raw.yaml', profileFiles,
-          readDialects: texts => sourceDialects(texts, {lookupEntry: async (_p, _l, name) => {
-            looked.push(name);
-            return entryDenied(name);
-          }}),
-        });
-        expect(res.warnings.filter(w => w.includes(' names no table')).map(w => w.split(' source ')[0]))
-            .toEqual(label ? [label] : []);
-        expect(looked.length > 0).toBe(label !== undefined);
-      }));
 
   // --input first-party refuses the datatype this input needs repaired, so
   // the hint names the command that imports it as another product's file.
@@ -1626,34 +1469,6 @@ describe('profile checks', () => {
     expect([...res.errors, ...res.warnings]).toEqual([message]);
   });
 
-  // Retained 0.2.0-only branch: third-party 0.2.0.dev0/google with sibling
-  // profile files stops after profile file rules and still reports profile
-  // problems beside an unaccepted source (import_model.ts:1516-1520,
-  // 3338-3344, 3800-3840).
-  test('with KCMD_OSSIE_0_3=0, checks nothing more on third-party Google profile files',
-      () => withOssie03('0', async () => {
-        const pg02 = {entities: [{
-          name: 'orders', source: `${BQ_PREFIX}/tables/orders_prod`, primary_key: ['order_id'],
-          fields: [{name: 'order_id', expression: 'order_id'}],
-        }]};
-        const r1 = await importSemanticModelYaml(
-            googleDoc02({extra: `    deployments: [{name: g, target: ${BQ_GRAPH}, profile: pg}]\n`}),
-            {flavor: 'google', fileName: 'retail.yaml', profileFiles: files([pg02])});
-        expect([...r1.errors, ...r1.warnings]).toEqual([
-          "Profile file 'retail.profile.pg.yaml' declares no name; add 'name: pg'.",
-        ]);
-        const r2 = await importSemanticModelYaml(
-            googleDoc02({source: 'shop.orders', extra: `    deployments: [{name: g, target: ${BQ_TABLE}, profile: pg}]\n`}),
-            {flavor: 'google', profileFiles: files([{name: 'pg', entities: [{...pg02.entities[0], source: 'orders'}]}])});
-        expect([...r2.errors, ...r2.warnings]).toEqual([
-          `Model 'retail': deployment 'g' targets '${BQ_TABLE}', which is not a BigQuery graph, a Spanner graph or ` +
-          "an AlloyDB database. Write a GCP resource name: 'bigquery.googleapis.com/projects/<p>/datasets/<d>/" +
-          "propertyGraphs/<g>', 'spanner.googleapis.com/projects/<p>/instances/<i>/databases/<db>/graphs/<g>' or " +
-          "'alloydb.googleapis.com/projects/<p>/locations/<l>/clusters/<c>/databases/<db>'.",
-          UNACCEPTED, badSource('retail.profile.pg.yaml'),
-        ]);
-      }));
-
   // [mistake, model snippet, push's message about it in document `doc`]
   const MODEL_MISTAKES: Array<[string, string, (doc: string) => string]> = [
     ['a metric that reads a column, not a field',
@@ -1697,26 +1512,6 @@ describe('profile checks', () => {
         expect(res.errors).toEqual(first ? [message('sales')] : []);
         if (!first) expect(res.warnings.at(-1)).toBe(message('retail'));
       });
-
-  // Retained 0.2.0-only branch: self-relationships are rejected in 0.2.0 and
-  // allowed in 0.3.0 (validate.ts:2300-2304).
-  test.each([
-    ['first-party', true],
-    ['third-party', false],
-  ])('with KCMD_OSSIE_0_3=0, reports a relationship from an entity to itself in a %s import',
-      (_, first) => withOssie03('0', async () => {
-        const input = googleDoc02({
-          extra: '    relationships:\n      - {name: manager, from: orders, to: orders, ' +
-              'from_columns: [manager_id], to_columns: [order_id]}\n',
-        });
-        const res = await importSemanticModelYaml(
-            input, first ? {...strict, flavor: 'google'} : {flavor: 'google'});
-        const message = (doc: string) =>
-            `relationship 'manager' in model 'retail' (${doc}) runs from 'orders' to itself; a ` +
-            'relationship joins two different entities.';
-        expect(res.errors).toEqual(first ? [message('sales')] : []);
-        if (!first) expect(res.warnings.at(-1)).toBe(message('retail'));
-      }));
 
   // [what push's line is about, input builder, profile files, the line push prints
   // about it in document `doc`]
@@ -1800,22 +1595,6 @@ describe('vanilla output, extensions, and targets', () => {
           {vendorName: 'DBT', data: {meta: 'kept'}},
         ]);
       });
-
-  // Retained 0.2.0-only branch: wrapping short-form string expressions in
-  // vanilla 0.2.0.dev0 (import_model.ts:2860-2876).
-  test('with KCMD_OSSIE_0_3=0, wraps short-form expression as an ANSI_SQL dialects entry',
-      () => withOssie03('0', async () => {
-        const res = await importSemanticModelYaml(
-            ossieDoc02({fieldExpr: '"order_id"'}));
-        expect(res.ok).toBe(true);
-        expect(res.warnings).toContain(
-            `field 'orders.order_id': wrote the string expression as an ` +
-            `'ANSI_SQL' dialects entry.`);
-        const loaded = loadModels(res.files[0].content).models[0];
-        expect(loaded.entities[0].fields[0].dialects).toEqual([
-          {dialect: 'ANSI_SQL', expression: 'order_id'},
-        ]);
-      }));
 
   test.each([
     [
@@ -2427,17 +2206,6 @@ describe('unsupported constructs, lengths, and strict repairs', () => {
         ]);
       });
 
-  // Retained 0.2.0-only branch: pruning an extra model from `semantic_model`
-  // (import_model.ts:2707-2721).
-  test('with KCMD_OSSIE_0_3=0, removes extra models from semantic_model',
-      () => withOssie03('0', async () => {
-        const res = await importSemanticModelYaml(
-            `${ossieDoc02()}  - name: extra_model\n    datasets: []\n`);
-        expect(res.ok).toBe(true);
-        expect(res.warnings.some(w => w.includes('extra_model'))).toBe(true);
-        expect(loadModels(res.files[0].content).models).toHaveLength(1);
-      }));
-
   // A GOOGLE block comes only in strict mode, which writes no file.
   test.each([
     ['written natively', ossieDoc, 'description: %s', {flavor: 'google' as const}, false],
@@ -2726,7 +2494,7 @@ nonportable_extensions:
         const loadedProfile = loadProfileFile(res.files[1].content, 'prod');
         // Each entity's order_id, as the profile restates it.
         const fields = [{
-          name: 'order_id', expression: 'order_id', stringForm: false,
+          name: 'order_id', expression: 'order_id',
           dialects: [{dialect: 'ANSI_SQL' as const, expression: 'order_id'}],
         }];
         expect(loadedProfile).toEqual({
@@ -2860,25 +2628,6 @@ constraints:
             .toBe(true);
       });
 
-  // Retained 0.2.0-only branch: JSON-string `data` parsing in 0.2.0 GOOGLE
-  // custom_extensions block (import_model.ts:1622-1628, loader.ts:1950-1958).
-  test('with KCMD_OSSIE_0_3=0, refuses non-JSON YAML alias in GOOGLE block data',
-      () => withOssie03('0', async () => {
-        const input = ossieDoc02({
-          extra: `    custom_extensions:
-      - vendor_name: GOOGLE
-        data: '{*bad}'
-`,
-        });
-        const res = await importSemanticModelYaml(
-            input, {flavor: 'google', strict: true});
-        expect(res.ok).toBe(false);
-        expect(res.files).toEqual([]);
-        expect(res.errors.some(e => e.includes(
-            `the 'data' of a GOOGLE custom_extensions block must be a JSON object`)))
-            .toBe(true);
-      }));
-
   // [label, model filename, profile files, push's error]
   test.each([
     ['the reserved name', 'retail.yaml', [['retail.profile.default.yaml', 'name: default\n']],
@@ -2970,32 +2719,7 @@ constraints:
     ]);
   });
 
-  test('skips transpiling rejected profile files in strict mode (0.2.0dev JSON and 0.3.0 Spanner)', async () => {
-    // Retained 0.2.0-only branch: strict profileFileError skips transpiling
-    // 0.2.0 JSON profile files (import_model.ts:3156-3166, 3190).
-    await withOssie03('0', async () => {
-      const jsonProfile = JSON.stringify({
-        name: 'prod',
-        entities: [{
-          name: 'orders',
-          source: `${BQ_PREFIX}/tables/orders_prod`,
-          primary_key: ['order_id'],
-          fields: [{name: 'order_id', expression: {dialects: [{dialect: 'ANSI_SQL', expression: '"Order ID"'}]}}],
-        }],
-      });
-      const res02 = await importSemanticModelYaml(googleDoc02(), {
-        flavor: 'google', strict: true, transpile: true, fileName: 'sales.yaml',
-        profileFiles: [{fileName: 'sales.profile.prod.yaml', content: jsonProfile}],
-      });
-      expect(res02.ok).toBe(false);
-      expect(res02.warnings).toEqual([]);
-      expect(res02.errors).toEqual([
-        "Profile file 'sales.profile.prod.yaml' is named after 'sales.yaml', which declares model " +
-        "'retail'; a profile file is named after its model, so name the model file and its profile " +
-        "files after 'retail'.",
-      ]);
-    });
-
+  test('skips transpiling rejected profile files in strict mode', async () => {
     const model03 =
         'version: "0.3.0.dev0/google"\nname: retail\nentities:\n  - name: orders\n' +
         `    source: ${BQ_TABLE}\n    primary_key: [order_id]\n    fields:\n` +
@@ -3252,11 +2976,8 @@ constraints:
     expect(res.files[0].content).toContain(block);
   });
 
-  // Retained 0.2.0 flag-off parity alongside 0.3.0: vanilla models keep
-  // profiles in their GOOGLE block (import_model.ts:3398-3415).
-  test.each([
-    ['0', '0.2.0.dev0', 'google', ossieDoc02()],
-    ['1', '0.3.0.dev0', 'ossie', `version: "0.3.0.dev0"
+  test('refuses profileFiles beside a vanilla model, as push does', async () => {
+    const doc = `version: "0.3.0.dev0"
 name: retail
 datasets:
   - name: orders
@@ -3265,12 +2986,9 @@ datasets:
     fields:
       - name: order_id
         expression: {sql: order_id}
-`],
-  ] as const)(
-      'refuses profileFiles beside a vanilla model, as push does, with KCMD_OSSIE_0_3=%s',
-      async (flag, version, flavor, doc) => {
-    const run = () => importSemanticModelYaml(doc, {
-      flavor,
+`;
+    const res = await importSemanticModelYaml(doc, {
+      flavor: 'ossie',
       strict: true,
       profileFiles: [
         {
@@ -3279,14 +2997,28 @@ datasets:
         },
       ],
     });
-    const res = flag === '0' ? await withOssie03('0', run) : await run();
 
     expect(res.ok).toBe(false);
     expect(res.errors).toEqual([
       "Profile file 'retail.profile.default.yaml' sits beside 'retail.yaml', which is a " +
-      `${version} document; sibling profile files are Google-flavor only, and a ${version} ` +
+      '0.3.0.dev0 document; sibling profile files are Google-flavor only, and a 0.3.0.dev0 ' +
       'model keeps its profiles in its GOOGLE block.',
     ]);
+  });
+
+  test('reports no schema line removal when a first-party import stops', async () => {
+    const input =
+        '# yaml-language-server: $schema=ossie.json\n' +
+        ossieDoc({
+          fieldExpr: '{nonportable_dialects: [{dialect: MDX, expression: "order_id"}]}',
+        });
+    const res = await importSemanticModelYaml(
+        input, {flavor: 'google', strict: true});
+
+    expect(res.ok).toBe(false);
+    expect(res.files).toEqual([]);
+    expect(res.errors).not.toEqual([]);
+    expect(res.warnings.join('\n')).not.toContain('schema line');
   });
 });
 

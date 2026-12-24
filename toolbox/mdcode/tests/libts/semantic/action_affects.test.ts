@@ -24,9 +24,6 @@ import {generateCatalogResources} from '../../../src/libts/semantic/knowledge_ca
 import {fromDocument, LoadedModel, loadModels} from '../../../src/libts/semantic/loader';
 import {serializeModel} from '../../../src/libts/semantic/osi_converter';
 import {validatePushRequirements} from '../../../src/libts/semantic/validate';
-import {pinOssie03} from '../ossie03';
-
-pinOssie03('1');
 
 const FIXTURES = path.join(__dirname, 'fixtures');
 const OPTS = {
@@ -91,7 +88,6 @@ function withAffects(affects: any[]|undefined, version = '0.3.0.dev0/google') {
   });
 }
 
-
 describe('the loader normalizes both authored shapes', () => {
   test('a bare name is the whole entry', () => {
     // The coarse form the proposal document uses. It says only that the
@@ -155,7 +151,6 @@ describe('the loader normalizes both authored shapes', () => {
     expect(w).toContain('neither an entity nor a relationship');
   });
 });
-
 
 describe('the loader rejects an entry that states no single fact', () => {
   test('the old `entity:` key, now that one key covers both kinds', () => {
@@ -232,7 +227,6 @@ describe('the loader rejects an entry that states no single fact', () => {
          expect(() => withAffects(['orders'], '0.3.0.dev0')).toThrow(/actions/);
        });
 });
-
 
 describe('validatePushRequirements checks every affected concept', () => {
   const target =
@@ -488,7 +482,6 @@ describe('validatePushRequirements checks every affected concept', () => {
     expect(errs[0]).toContain('extends unknown entity');
   });
 });
-
 
 describe('affects survives every round trip', () => {
   const model = (() => {

@@ -1,22 +1,22 @@
 # Deploying a semantic model
 
-A *semantic model* describes a business logically — its entities, the
-relationships between them, and the metrics computed over them — independent of
+A *semantic model* describes a business logically (its entities, the
+relationships between them, and the metrics computed over them), independent of
 where the data physically lives. You author it in a format based on
 [Apache Ossie](https://ossie.apache.org/), extended with a first-class deployment
 target and binding profiles. `kcmd push` deploys one model to two kinds of
 destination at once:
 
-* **Knowledge Catalog, where the model is governed.** It becomes catalog entries —
-  one per entity, metric, and the model itself — joined by links for its
+* **Knowledge Catalog, where the model is governed.** It becomes catalog entries
+  (one per entity, metric, and the model itself) joined by links for its
   relationships. There it is the single governed definition of the business:
   access-controlled, searchable, and part of the dynamic knowledge graph that gives
   AI agents the semantics and business context to work with your data. Governing
   needs no tables or data, so you can publish a purely logical model before it is
-  bound, or govern the model together with its bindings — the catalog serves
+  bound, or govern the model together with its bindings. The catalog serves
   either. `kcmd pull` rebuilds the model files from these entries.
 * **A data store, where the model becomes queryable.** Consumers ask for business
-  concepts — `Customer`, `revenue` — and get consistent, model-defined answers
+  concepts (`Customer`, `revenue`) and get consistent, model-defined answers
   rather than re-deriving joins and formulas per query. The store can be
   **analytical**, such as BigQuery for reporting and conversational-analytics
   agents, or **operational**, such as Spanner for the live state an agent reads
@@ -28,8 +28,8 @@ Both come from the same source, so a single `push` keeps them in sync and you
 never author them separately.
 
 You bind the one logical model to a store with a **binding profile**. A model can
-bind to more than one store — an analytical warehouse and an operational database,
-say — from a single definition, so `Customer` and `revenue` mean the same thing
+bind to more than one store (an analytical warehouse and an operational database,
+for example) from a single definition, so `Customer` and `revenue` mean the same thing
 wherever they are served. See [Binding profiles](profiles.md).
 
 This page is the operation reference: author the logical model, govern it in
@@ -49,14 +49,14 @@ example that carries one model through the whole lifecycle, see the
 | [Modeling write operations](actions.md) | declare an action an agent can call, publish it, run it, and derive an agent's tools from the model |
 | [Generating an Agent Skill](skills.md) | write a model out as a skill folder an AI agent loads by itself |
 | [Reference](reference.md) | look up a flag, what push creates, validation, or permissions |
-| [Model specification](model_spec.md) | the normative format: every YAML construct, what's OSI and what's a kcmd extension |
+| [Model specification](model_spec.md) | the normative format: every YAML construct, what's Ossie and what's a kcmd extension |
 | [What push and pull preserve](fidelity.md) | understand why something changed or wasn't recovered |
 | [Importing an OWL ontology](owl-import.md) | start from an OWL ontology instead of hand-authoring |
 
 ## Prerequisites
 
 `kcmd` uses your `gcloud` configuration for credentials, project, and location.
-Before pushing, authenticate and make sure a project and region are set — `kcmd`
+Before pushing, authenticate and make sure a project and region are set; `kcmd`
 errors out immediately if any of the three is missing:
 
 ```bash
@@ -65,7 +65,7 @@ gcloud config set project <your-project>
 gcloud config set compute/region <your-region>
 ```
 
-You also need read/write access to whichever destinations you deploy to — see
+You also need read/write access to whichever destinations you deploy to; see
 [Permissions](reference.md#permissions).
 
 ## 1. Author the logical model
@@ -77,43 +77,46 @@ model will be published to, written as `<projectId>.<locationId>.<entryGroupId>`
 kcmd init --semantic-model my-project.us-central1.my_model
 ```
 
-`init` provisions that entry group (idempotent — an existing group is fine) and
+`init` provisions that entry group (idempotent; an existing group is fine) and
 creates its local directory. Author the model at
 `catalog/EntryGroups/<entryGroupId>/<model>.yaml`. The logical model names the
-business and nothing physical — the entities, their fields, the relationships
+business and nothing physical: the entities, their fields, the relationships
 between them, and the metrics computed over them:
 
 ```yaml
-version: "0.2.0.dev0/google"
+version: "0.3.0.dev0/google"
 
-semantic_model:
-  - name: sales                      # keep equal to the <model>.yaml filename (pull round-trips to that name)
-    entities:                        # each entity is one concept
-      - name: orders
-        primary_key: [order_id]
-        fields:
-          - { name: order_id,   datatype: Integer }
-          - { name: net_amount, datatype: Decimal }
-      - name: customer
-        primary_key: [customer_id]
-        fields:
-          - { name: customer_id, datatype: Integer }
-          - { name: name,        datatype: String }
-    relationships:
-      - name: placed_by
-        from: orders
-        to: customer
-        from_columns: [customer_id]
-        to_columns: [customer_id]
-    metrics:
-      - name: revenue
-        expression: SUM(orders.net_amount)
+name: sales                      # keep equal to the <model>.yaml filename (pull round-trips to that name)
+entities:                        # each entity is one concept
+  - name: orders
+    primary_key: [order_id]
+    fields:
+      - { name: order_id,    datatype: Integer }
+      - { name: customer_id, datatype: Integer }
+      - { name: net_amount,  datatype: Decimal }
+  - name: customer
+    primary_key: [customer_id]
+    fields:
+      - { name: customer_id, datatype: Integer }
+      - { name: name,        datatype: String }
+relationships:
+  - name: placed_by
+    from: orders
+    to: customer
+    from_columns: [customer_id]
+    to_columns: [customer_id]
+metrics:
+  - name: revenue
+    expression:
+      sql: SUM(orders.net_amount)
 ```
 
-Field and relationship names are the business vocabulary — `order_id`,
-`placed_by` — never physical column names; the physical binding comes later. A
-metric's `expression` may be a bare formula over the logical fields or the fuller
-per-dialect form. `entities` may also be written `datasets` (the two are interchangeable under the `/google` version).
+Field, key, join, and relationship names are the business vocabulary (`order_id`,
+`placed_by`), never physical column names; the physical binding comes later. A
+metric's `expression` is an object with portable `sql` (`OSSIE_SQL_2026`),
+`nonportable_dialects`, or both. Metrics can be declared at model level as above
+or directly under an entity (`entities[].metrics`). `entities` may also be
+written `datasets` under the `/google` version.
 
 Entities can **extend** other entities (`extends: [Parent]`); push flattens the
 supertype's fields down and expresses the hierarchy as graph labels, so a query
@@ -127,12 +130,12 @@ write-side counterpart to a metric. An action names a business operation, points
 at the executor that carries it out (an MCP tool, a REST endpoint, a gRPC
 method, or the write itself as DML), and types each parameter against the
 ontology: a parameter carries one scalar value, and it either projects a field
-— naming the `concept` and `field` it takes its datatype and its wording from —
+(naming the `concept` and `field` it takes its datatype and its wording from)
 or declares a scalar `type` of its own. The executor is a physical binding, so a
-[binding profile](profiles.md) can supply a different one per store — and DML,
+[binding profile](profiles.md) can supply a different one per store, and DML,
 which names one store's own tables, belongs with that store's binding. An action
 also names, in `guards`, the constraints that gate it, and in `affects`, the
-concepts the call changes — an executor in another system is an opaque handle,
+concepts the call changes. An executor in another system is an opaque handle,
 so its blast radius is declared or it is unknown. Knowledge Catalog is the only
 system an action is published to, and the only place it is governed; an action
 that carries its own DML is also the one kind the runtime executes directly. See
@@ -143,7 +146,7 @@ hold for every instance, whatever writes to the model. A constraint is part of
 what the model asserts, and "an account's balance never goes negative" is as
 much a fact about an account as the fields beside it. Each one states its rule
 in words, under `judgment`, with the field names it mentions written
-model-qualified so they are checked like any other reference — which is what
+model-qualified so they are checked like any other reference. That is what
 lets a rule no arithmetic decides, such as whether a discount is justified by
 the reason given, be stated at all. A constraint does nothing until an action
 names it in `guards`; then it is settled before that call runs, by a language
@@ -151,8 +154,8 @@ model reading the attempted call. A constraint reaches Knowledge Catalog only:
 it is validated, published there, and read back by `pull`.
 
 This model names no table and no store, so it is complete enough to govern in
-Knowledge Catalog as-is (step 2). Where each entity reads from — the store and the
-columns — is a binding you add in step 3.
+Knowledge Catalog as-is (step 2). Where each entity reads from (the store and the
+columns) is a binding you add in step 3.
 
 ## 2. Govern it in Knowledge Catalog
 
@@ -166,15 +169,16 @@ kcmd push                           # write them
 ```
 
 Push creates an entry for the model itself and for each entity, metric and
-relationship. A `semantic-link` joins each pair of related entities, and two
-`reference` links join each relationship's entry to its two entities:
+relationship. A `semantic-link` joins each ordered pair of distinct related
+entities, and `reference` links join each relationship's entry to its endpoint
+entities (one `reference` link for a self-relationship):
 
 ```
 Wrote 5 new and 0 updated Knowledge Catalog entries; wrote 3 entry links.
 ```
 
-Push rejects a relationship from an entity to itself, and relationships in
-both directions between two entities.
+Relationships from an entity to itself and relationships in both directions
+between two entities are supported.
 
 Those entries are the single governed definition of the business. They are
 access-controlled, searchable, and joined into the dynamic knowledge graph that
@@ -225,13 +229,13 @@ name, and optionally which binding `profile` it uses. The target's host selects
 the store:
 
 ```
-# BigQuery — an analytical store
+# BigQuery: an analytical store
 bigquery.googleapis.com/projects/<project>/datasets/<dataset>/propertyGraphs/<name>
 
-# Spanner — an operational store
+# Spanner: an operational store
 spanner.googleapis.com/projects/<project>/instances/<instance>/databases/<database>/graphs/<name>
 
-# AlloyDB — an operational runtime store (no property-graph DDL deployed on push)
+# AlloyDB: an operational runtime store (no property-graph DDL deployed on push)
 alloydb.googleapis.com/projects/<project>/locations/<location>/clusters/<cluster>/databases/<database>
 ```
 
@@ -243,11 +247,11 @@ are also recorded on the model's Knowledge Catalog entry. Two deployments in the
 same model that name the same target are rejected at load time (see
 [Validation](reference.md#validation)).
 
-`deployments:` is a native model key under the extended `0.2.0.dev0/google`
-flavor; under vanilla Ossie (`0.2.0.dev0`) the same list is written inside a
-`GOOGLE` custom extension instead (see
+`deployments:` is a native model key under the `0.3.0.dev0/google` flavor. Under
+vanilla Ossie (`0.3.0.dev0`), the same list is written inside a `GOOGLE` entry
+in `nonportable_extensions` instead (see
 [model spec §6](model_spec.md#6-the-extension-mechanism)). A vanilla model also
-binds every source, field expression and join column inline.
+binds every source, field expression, and join field inline.
 [A complete vanilla model](model_spec.md#appendix-a-complete-vanilla-model)
 shows both.
 
@@ -273,12 +277,11 @@ lists every accepted store.
 In **BigQuery**, a single `CREATE OR REPLACE PROPERTY GRAPH` per deployment
 target: each entity becomes a node table, each relationship an edge table, each
 metric a measure. In **Spanner**, the same `CREATE OR REPLACE PROPERTY GRAPH` with
-bare table names and no measures — Spanner has no `MEASURE`, so a Spanner
+bare table names and no measures. Spanner has no `MEASURE`, so a Spanner
 deployment uses a profile that excludes every metric, and push rejects one that
 leaves a metric available. In **Knowledge Catalog**, one entry per model, entity,
 metric and relationship, plus the `semantic-link` and `reference` links that
-join them. The exact mapping — and
-the class-hierarchy handling — is in
+join them. The exact mapping and the class-hierarchy handling are in
 [Reference → What gets created](reference.md#what-gets-created-in-bigquery) (and
 [in Spanner](reference.md#what-gets-created-in-spanner)); what of your metadata
 survives the trip (and what doesn't) is in
@@ -287,21 +290,21 @@ survives the trip (and what doesn't) is in
 ## Updating and removing models
 
 Your model document is the source of truth. To change what is deployed, edit
-the document and run `kcmd push` again — you never edit the catalog or the
+the document and run `kcmd push` again; you never edit the catalog or the
 deployed store by hand. Re-running is safe: each push makes the destinations
 match the document as it stands now. When the catalog's model changed since
 this workspace last pulled or pushed, push refuses rather than overwrite that
 change; pull first (see [Local edits, catalog changes and
 conflicts](#local-edits-catalog-changes-and-conflicts)).
 
-**When you edit an entity, metric, or relationship** — push overwrites the
+**When you edit an entity, metric, or relationship:** push overwrites the
 existing one in place; you don't get duplicates.
 
-**When you delete an entity or metric** — remove it from the document and
+**When you delete an entity or metric:** remove it from the document and
 push. Push deletes the leftover catalog entry for you (the summary shows
 `removed N orphaned entries`).
 
-**When you rename or delete a relationship** — push removes orphaned and stale
+**When you rename or delete a relationship:** push removes orphaned and stale
 relationship links before writing the current ones, so a renamed or re-pointed
 relationship can be created without colliding with the old link (the summary
 shows `unlinked N orphaned links`). Push reconciles only the links of the model
@@ -313,7 +316,7 @@ remove, so you can check them before you push. Under `--force-remove`, the
 list includes the entries and links of a model you no longer push. Without
 `--print`, it says how many.
 
-**When you remove a whole model** — deleting its document does *not* remove it
+**When you remove a whole model:** deleting its document does *not* remove it
 from the catalog. As long as you still push at least one other model in the same
 entry group, push stops and names the model the catalog still has that you no
 longer push, so you can't wipe one out by accident or by pushing from the wrong
@@ -324,7 +327,7 @@ whole old model or none of it. When the old model is stored in a version this
 `kcmd` does not support, push's refusal names that version.
 Deleting *every* document is the exception: with no models left to push, the run
 reports `No semantic model documents found; nothing to deploy` and touches
-nothing — so remove a model while other models in its group remain, or delete
+nothing. Remove a model while other models in its group remain, or delete
 its catalog entries directly.
 
 Every push prints one line per destination summarizing what it did. For a push
@@ -368,14 +371,11 @@ one line. A string that comes to hold DEL, a C1 control or a line or paragraph
 separator is double-quoted, with those characters written as escapes. When the
 catalog reorders a list whose order counts, such as an entity's fields, an item
 that moves, or an item it moves past, can be written in pull's form too. The
-JSON `data` of a GOOGLE block, which holds a vanilla model's deployments and
-profiles, changes the same way and keeps its layout. DEL, the C1 controls and
-the line and paragraph separators in it are written as JSON escapes, such as
-`\u2028`. When that `data` would then not hold what the catalog holds, it comes
-back as the catalog holds it, and the rest of the file still changes only where
-it differs. A `data` written as a quoted string over several lines that changes
-is written as one line of compact JSON, quoted as kcmd quotes a new block.
-Another vendor's `data` comes back as the catalog holds it. Pull writes a file
+`data` mapping of an entry in `nonportable_extensions` (such as a vanilla
+model's `GOOGLE` block holding `deployments` and `profiles`, or another
+vendor's block) is a plain YAML mapping and updates the same way: unchanged
+keys keep their formatting and comments, and changed values update in place.
+Pull writes a file
 whole when there is no local file, and when it cannot change only those values.
 When a local file does not load, pull warns and writes it from the catalog. Use
 pull to recover a workspace from a catalog someone else deployed, or to see what
@@ -401,7 +401,7 @@ model again with the current `kcmd`. When the model entry holds a version this
 
 Pull overwrites a model that already exists locally in place. If the catalog's
 model has a **different name** than the one on disk, writing it would leave the
-entry group holding two models — so by default pull stops and reports the
+entry group holding two models, so by default pull stops and reports the
 mismatch instead of deleting anything. Re-run with `--force-remove` to delete the
 local model and replace it with the catalog's. When the local file holds the
 catalog's model under another file name, pull says so. Renaming the file to
@@ -472,15 +472,16 @@ record, such as a fresh clone, pulls and pushes as before; its first sync
 starts the record. Run one `kcmd` at a time per workspace, and add `.kcmd/` to
 `.gitignore`: the record describes one workspace.
 
-The rebuild is **not** an identity
-— see [What push and pull preserve](fidelity.md) for exactly what comes back,
+The rebuild is **not** an identity;
+see [What push and pull preserve](fidelity.md) for exactly what comes back,
 what comes back normalized, and what doesn't come back at all.
 
 ## Importing an OWL ontology
 
 Already have an OWL ontology? `kcmd owl import` converts it into a semantic model
-once — classes → entities, object properties → relationships, datatype
+once: classes → entities, object properties → relationships, datatype
 properties → fields. The converted model is **unbound** (no sources, no
-deployment target), so bind each entity's `source`, fill the relationship join
-columns, and add a deployment target before `kcmd push` will deploy it — then it
-rides the normal push / pull above. See [Importing an OWL ontology](owl-import.md).
+deployment target), so bind each entity's `source` and field expressions, fill
+each relationship's join fields, and add a deployment target before `kcmd push`
+will deploy it. Then it rides the normal push and pull workflow above. See
+[Importing an OWL ontology](owl-import.md).

@@ -203,6 +203,31 @@ class SecretTextsTest(unittest.TestCase):
     for expected in ("tsdb.internal:5432", "tsdb.internal", "5432"):
       self.assertIn(expected, secrets)
 
+  def test_host_port_in_recipe_settings_is_still_redacted(self):
+    class _HostPortProfile(fake_source.StreamProfile):
+      recipe_settings = ("region", "host_port")
+
+    recipe = {
+        "source": {
+            "type": "stream",
+            "config": {
+                "cluster": "c1",
+                "region": "us-east-2",
+                "host_port": "wg.123456789012.us-east-2.redshift-serverless.amazonaws.com:5439",
+            },
+        }
+    }
+    secrets = redaction.secret_texts(recipe, _HostPortProfile())
+    self.assertNotIn("us-east-2", secrets)
+    self.assertIn(
+        "wg.123456789012.us-east-2.redshift-serverless.amazonaws.com:5439",
+        secrets,
+    )
+    self.assertIn(
+        "wg.123456789012.us-east-2.redshift-serverless.amazonaws.com", secrets
+    )
+    self.assertIn("5439", secrets)
+
   def test_semicolon_jdbc_props_extract_individual_sensitive_values(self):
     props = (
         "SSLCONNECTION=true;"

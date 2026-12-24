@@ -4,7 +4,7 @@
 
 import {beforeAll, describe, expect, spyOn, test} from 'bun:test';
 
-import {columnReferences, columnsForSource, columnsWithoutDialect, entitiesReached, fieldsNamed, fieldsReadOn, isColumnName, measureAggregates, measureEntities, projectlessFunction, requalified, selfReferenceMessage, singleAggregate, unusedName, withoutQualifier, withSiblingsSpliced} from '../../../src/libts/semantic/sql_expr_utils';
+import {columnReferences, columnsForSource, columnsWithoutDialect, entitiesReached, fieldsNamed, fieldsReadOn, isColumnName, measureAggregates, measureEntities, projectlessFunction, requalified, singleAggregate, unusedName, withoutQualifier, withSiblingsSpliced} from '../../../src/libts/semantic/sql_expr_utils';
 import {loadSqlEngine, withWritten} from '../../../src/libts/semantic/sql_parser';
 
 beforeAll(async () => {
@@ -505,28 +505,6 @@ describe('fieldsNamed', () => {
     expect(fieldsNamed('Date.days / 7', 'Date', ['days'])).toEqual(['days']);
     expect(fieldsNamed('"orders"."a" + 1', 'orders', ['a'], 'POSTGRES'))
         .toEqual(['a']);
-  });
-});
-
-describe('selfReferenceMessage', () => {
-  test('names the cycle, and how to read the column of a field that names itself directly', () => {
-    expect(selfReferenceMessage('orders', ['amount']))
-        .toBe(
-            `field 'orders.amount' names itself; a field expression may ` +
-            `name other fields of its entity, but not itself, directly or ` +
-            `through other fields; to read the column of that name, write ` +
-            `it without the qualifier: 'amount'`);
-    expect(selfReferenceMessage('orders', ['a', 'b', 'c'], ' in model \'m\''))
-        .toBe(
-            `field 'orders.a' in model 'm' names itself through ` +
-            `'orders.b', 'orders.c'; a field expression may name other ` +
-            `fields of its entity, but not itself, directly or through other ` +
-            `fields`);
-  });
-
-  test('quotes a reserved name in how to read the column', () => {
-    expect(selfReferenceMessage('Customer', ['order']))
-        .toEndWith("write it without the qualifier: '`order`'");
   });
 });
 

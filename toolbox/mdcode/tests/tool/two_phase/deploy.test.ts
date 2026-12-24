@@ -3,19 +3,13 @@
 // profile, and tests what push prints for each deployment
 // (src/tool/commands.ts, checkBeforeWrites, liveErrors and pushInTwoPhases).
 
-import {expect, mock, test} from 'bun:test';
-import * as fs from 'node:fs';
-import * as os from 'node:os';
-import * as path from 'node:path';
+import {expect} from 'bun:test';
 
 import {BigQueryClient} from '../../../src/libts/gcp/bigquery';
 import {semanticLinkId} from '../../../src/libts/semantic/kc_ids';
 import {REGIONAL_INSTANCE} from '../../libts/gcp/location_responses';
 
-import {pinOssie03, withOssie03} from '../../libts/ossie03';
-import {ALLOYDB, ansi, at, boundAt, boundTo, bqGraph, bqTable, Case, CTX, CUSTOMER, deploymentNames, err, EXPRESSION_KEY, has, kcResult, modelFile, msg, PREPARED, pushed, PushRun, REAL, refused, runPush, scenarios, Scope, SNOWFLAKE_METRIC, SPANNER_CUSTOMER, spannerGraph, when, writeScope} from './harness';
-
-pinOssie03('1');
+import {ALLOYDB, ansi, at, boundAt, boundTo, bqGraph, bqTable, Case, CTX, CUSTOMER, deploymentNames, err, EXPRESSION_KEY, has, kcResult, modelFile, msg, PREPARED, pushed, PushRun, REAL, refused, scenarios, Scope, SNOWFLAKE_METRIC, SPANNER_CUSTOMER, spannerGraph, when} from './harness';
 
 const header = (d: string) => `\n-- Deployment '${d}' --`;
 // What push adds when deployment `d` fails after the catalog write.
@@ -1089,61 +1083,3 @@ scenarios('a deployment push does not select gets every local check of a selecte
     errors: [has(`${at('g')}: cannot generate a property graph`)],
   },
 ]);
-
-// 0.2.0.dev0-only field-to-field reference behavior (left for flag removal).
-test('0.2.0.dev0: excluded cross-entity field ref and AlloyDB dependent unbound field', () =>
-  withOssie03('0', async () => {
-    const cwd = process.cwd();
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'kcmd-deploy-02-'));
-    process.chdir(dir);
-    try {
-      writeScope(dir, {noModel: true, files: {
-        'commerce.yaml': `version: "0.2.0.dev0/google"\nsemantic_model:\n  - name: commerce\n` +
-            `    deployments:\n      - {name: al, target: ${ALLOYDB}, profile: prod}\n` +
-            `    entities:\n      - name: orders\n        source: ${bqTable('orders')}\n` +
-            `        primary_key: [id]\n        fields:\n` +
-            `          - {name: id, expression: id}\n          - {name: discount, expression: discount}\n` +
-            `          - {name: total, expression: total}\n` +
-            `      - name: customers\n        source: ${bqTable('customers')}\n` +
-            `        primary_key: [cid]\n        fields:\n` +
-            `          - {name: cid, expression: cid}\n` +
-            `          - {name: label, expression: {dialects: [{dialect: ANSI_SQL, expression: 'UPPER("orders".DISCOUNT)'}]}}\n`,
-        'commerce.profile.prod.yaml': `name: prod\nentities:\n` +
-            `  - name: orders\n    source: ${ALLOYDB}/schemas/public/tables/orders\n` +
-            `    primary_key: [id]\n    fields:\n      - {name: id, expression: id}\n` +
-            `      - {name: total, expression: total}\n    fields_exclude: [discount]\n` +
-            `  - name: customers\n    source: ${ALLOYDB}/schemas/public/tables/customers\n` +
-            `    primary_key: [cid]\n    fields:\n      - {name: cid, expression: cid}\n`,
-      }});
-      const excluded = await runPush({}, {});
-      expect(excluded.code).toBe(1);
-      expect(excluded.rejects).toEqual([
-        "field 'customers.label' in model 'commerce' (commerce, deployment 'al') " +
-        "references entity 'orders' ('orders.discount'); a field expression may " +
-        "only reference its own entity 'customers' or unqualified columns of its " +
-        'backing table.',
-      ]);
-      expect(excluded.fake.apply).not.toHaveBeenCalled();
-      expect(excluded.fake.calls.filter(c => c.startsWith('deploy '))).toEqual([]);
-      expect(excluded.fake.query.mock.calls.filter(c => c[3] !== true)).toEqual([]);
-
-      writeScope(dir, {noModel: true, files: {
-        'commerce.yaml': `version: "0.2.0.dev0/google"\nsemantic_model:\n  - name: commerce\n` +
-            `    deployments:\n      - {name: ad, target: ${ALLOYDB}}\n` +
-            `    entities:\n      - name: Customer\n        source: ${ALLOYDB}/schemas/public/tables/customer\n` +
-            `        primary_key: [key]\n        fields:\n` +
-            `          - {name: key, expression: c_key}\n          - {name: ltv}\n` +
-            `          - {name: ltv2, expression: 'Customer.ltv * 2'}\n`,
-      }});
-      const alloy = await runPush({}, {validateOnly: true});
-      expect(alloy.code).toBe(0);
-      expect(alloy.warnings).toEqual([
-        "Warning: field 'Customer.ltv' in model 'commerce' (commerce, deployment 'ad') has no expression, so it is unavailable there.",
-        "Warning: field 'Customer.ltv2' in model 'commerce' (commerce, deployment 'ad') reads Customer.ltv, which is unavailable, so it is unavailable there.",
-      ]);
-    } finally {
-      mock.restore();
-      process.chdir(cwd);
-      fs.rmSync(dir, {recursive: true, force: true});
-    }
-  }));

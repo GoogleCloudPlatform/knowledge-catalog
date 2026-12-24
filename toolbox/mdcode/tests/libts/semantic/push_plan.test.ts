@@ -23,9 +23,6 @@ import {serializeModel} from '../../../src/libts/semantic/osi_converter';
 import * as pullKc from '../../../src/libts/semantic/pull_kc';
 import {createSemanticRuntimes} from '../../../src/libts/semantic/runtime/runtime';
 import {profiles, pull, push} from '../../../src/tool/commands';
-import {pinOssie03} from '../ossie03';
-
-pinOssie03('1');
 
 describe('push, profiles and pull', () => {
   const CTX = new ApiContext('test-project', 'us', 'test-token');
@@ -275,5 +272,4 @@ ${sys.target ? `deployments:\n  - name: prod\n    target: ${sys.target}\n` : ''}
     }
   });
 });
-
 

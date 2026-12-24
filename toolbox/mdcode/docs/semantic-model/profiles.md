@@ -16,9 +16,9 @@
 > A profile's sources take the forms listed under [Sources](#sources). A source
 > in any other form is rejected.
 
-A semantic model describes a business logically — its entities, the
-relationships between them, and the metrics over them — independent of where the
-data physically lives. A **binding profile** maps that one logical model onto a
+A semantic model describes a business logically (its entities, the relationships
+between them, and the metrics over them), independent of where the data
+physically lives. A **binding profile** maps that one logical model onto a
 concrete set of sources. You keep the model as a single canonical definition and
 select a profile per scenario; a profile changes only where each entity reads
 from, never what the model means. Because every profile shares one model,
@@ -30,8 +30,8 @@ profile serves them.
 The same concept usually lives in more than one system, and a profile binds the
 model to one of them. The systems differ along whatever axis matters to you:
 
-- **Different backends for different consumers.** A live operational store —
-  AlloyDB, Spanner, a SaaS API — holds the `Customer` an agent reads to check
+- **Different backends for different consumers.** A live operational store
+  (AlloyDB, Spanner, or a SaaS API) holds the `Customer` an agent reads to check
   current state before it acts, and writes back to. An analytics warehouse such
   as BigQuery holds a copy of that same `Customer`, scaled for reporting, that
   dashboards and conversational-analytics agents read. One profile binds each,
@@ -52,15 +52,14 @@ A model and its profiles form a class hierarchy, the same way an entity
 `extends` a supertype:
 
 - The **logical model** (`<model>.yaml`) is the **base**: the complete
-  declaration — entities, fields, relationships, metrics, the grain, the
-  graph shape, and the named `deployments` — with no physical binding required.
+  declaration (entities, fields, relationships, metrics, the grain, the graph
+  shape, and the named `deployments`), with no physical binding required.
 - A **binding profile** (`<model>.profile.<name>.yaml`) is a **subclass**: it
   supplies the physical facets the logical model leaves open, such as each
-  entity's `source` and key columns, each field's column or computation, and
-  each relationship's join columns.
+  entity's `source` and each field's column or computation.
 - `kcmd push` (or `kcmd push --deployment <name>`) **applies** each deployment's
-  profile onto the logical model — matching entities, fields, relationships, and
-  actions **by name** — and deploys the result to the deployment's `target`. A
+  profile onto the logical model, matching entities, fields, relationships, and
+  actions **by name**, and deploys the result to the deployment's `target`. A
   profile is never deployed alone: the logical model supplies every declaration,
   and the profile supplies the bindings its store provides.
 
@@ -88,13 +87,18 @@ under a prefix such as `snowflake:` or `databricks:table:` is rejected. A
 Bigtable or Dataproc Metastore table is rejected too, since the preview does
 not support them yet. An entry name in a system entry group, such as
 `@bigquery`, is rejected with an error that says what to write instead. A bare
-table name, a query, and any other prefix are rejected. A resource name or
+table name, a query, a mapping table source such as
+`{ kind: table, identifier: [...] }`, and any other prefix are rejected in model
+and profile files (third-party `kcmd import` reads
+`{ kind: table, identifier: [...] }` as a bare table name and completes it with
+`--source-prefix`). A resource name or
 entry name with double quotes or backticks in it is rejected too, and the
 error gives the name without them when there is one. The table's own name, the
 last part of its resource name, may hold a space anywhere but at its end, as in
-`…/tables/order items`. No other part of a source may hold whitespace. The
-source also fixes the profile's SQL dialect, so every field the profile binds
-needs an expression in that dialect or in `ANSI_SQL`.
+`…/tables/order items`. No other part of a source may hold whitespace. The source also fixes the profile's SQL dialect: on a deployed profile, every
+field the profile binds requires an expression in that dialect or in `ANSI_SQL`
+(an undeployed profile with only portable `sql` warns and still succeeds on
+`kcmd push` and `kcmd profiles`).
 
 A Cloud SQL table's resource name is
 `cloudsql.googleapis.com/projects/<p>/locations/<l>/instances/<i>/databases/<db>/tables/<t>`
@@ -175,7 +179,7 @@ a BigQuery deployment still checks the location of each table it reads. A
 profile moves an entity between stores by swapping its source and, when the
 two stores shape the data differently, the column each field reads.
 
-## What a profile may change — the contract
+## What a profile may change: the contract
 
 A model separates two things. **Declaration** is logical: which entities,
 fields, relationships, and metrics exist, what each means, how each metric
@@ -187,60 +191,71 @@ leaves declaration alone.
 | A profile **may** set (physical binding) | A profile **may not** touch (logical, in the model) |
 |---|---|
 | an entity's `source` (its store URI) | which entities, fields, relationships, metrics, or actions exist, and what each means |
-| a field's column or computation (its `expression`), for a field the entity declares or inherits | a field's `label`, `description`, `dimension`, `datatype` |
-| whether a field is bound at all under this profile (`fields_exclude`) | the graph shape (`from`/`to`) and the cardinality a relationship's join columns imply |
-| an entity's key columns (`primary_key`, `unique_keys`), which a named profile must state itself, keeping the model file's key shape, where the model file states them, and a profile a BigQuery or Spanner deployment uses must give every concrete leaf entity a `primary_key` | |
-| a relationship's join columns (`from_columns`, `to_columns`), which every named profile must state itself, and which on a BigQuery deployment must join on exactly the target's `primary_key` columns | |
-| an action's `executor` (how the write is performed) | an action's `parameters`, `guards`, and `affects` — what it takes, what gates it, what it changes |
-| whether metrics are excluded (`metrics_exclude`) | any `metric` definition; any `ai_context` / synonyms; `deployments` and deployment targets |
+| which concrete entities are excluded under this profile (`entities_exclude`: list of entity names; `"*"` is not supported; at least one concrete leaf entity must remain bound) | adding new entities or excluding abstract entities |
+| a field's column or computation (its `expression`), for a field the entity declares or inherits | a field's `label`, `display_name`, `description`, `dimension`, `datatype`, `extended_metadata` |
+| whether a field is bound at all under this profile (`fields_exclude`), excluding no effective key or join field | the graph shape (`from`/`to`) and a relationship's `cardinality` |
+| an entity's key fields (`primary_key`, `unique_keys`), inherited from the model file when omitted; when stated, a named profile must keep the model file's key shape. Every bound concrete leaf entity in a BigQuery or Spanner deployment must declare a `primary_key` in the model file | |
+| a relationship's join fields (`from_columns`, `to_columns`), inherited from the model file when omitted (relationships touching an excluded entity are omitted); on a BigQuery deployment, the referenced side (`to_columns` for `ManyToOne` and `OneToOne`, `from_columns` for `OneToMany`) must name exactly the referenced entity's `primary_key` fields | |
+| an action's `executor` (how the write is performed) | an action's `parameters`, `guards`, and `affects`: what it takes, what gates it, and what it changes |
+| whether metrics are excluded (`metrics_exclude`: `<metric>`, `<entity>.<metric>`, or `"*"`) | any `metric` definition, `display_name`, or `extended_metadata`; any `ai_context` / synonyms; `deployments` and deployment targets |
 
-An element's `name` is not overridden — it is the key that pairs a profile
-element with the model element it binds. Key and join columns name physical
-columns, not fields, so whether a field is bound says nothing about them; each
-field's column is resolved per profile from its `expression`.
+An element's `name` is not overridden; it is the key that pairs a profile
+element with the model element it binds. Key and join lists (`primary_key`,
+`unique_keys`, `from_columns`, `to_columns`) name declared fields rather than
+physical columns. A profile cannot name an effective key or join field of a
+bound entity in `fields_exclude`, and each key or join field resolves to its
+backing column through that field's `expression`.
 
 **Why an action's executor is a binding.** An action declares what a call does:
 its parameters, the constraints that gate it, and the concepts it changes. None
 of that changes when the same model is deployed somewhere else. The executor
 does, for either of two reasons. An `mcp`, `rest` or `grpc` executor is an
 address, and the system it names answers at a different server, endpoint or
-method in one environment than in another — nothing about where the data sits
-comes into it. A `sql` executor is the statement itself, and each store binds
-its own table and column names and speaks its own dialect, so the same write is
-a different statement under each binding. Either way the `executor` sits with
-`source` and `expression` on the physical side: the same action and the same blast
-radius, performed by whatever the binding points at.
+method in one environment than in another, regardless of where the data sits.
+A `sql` executor is the statement itself, and each store binds its own table and
+column names and speaks its own dialect, so the same write is a different
+statement under each binding. Either way the `executor` sits with `source` and
+`expression` on the physical side: the same action and the same blast radius,
+performed by whatever the binding points at.
 
 The two kinds sit differently in the files, though. An address may be declared
 in the model as a default and replaced per profile. A statement has no
 model-level spelling at all: **select a named profile whose model declares a
 `sql` executor and the command refuses**, naming the action. The single-file
-form, where one document is both the model and its binding, is the exception —
+form, where one document is both the model and its binding, is the exception:
 its statements already sit beside the columns they name.
 
 **Bindings inherit.** A profile is an overlay: whatever it does not restate
-keeps what the model file says. A model may declare one default executor, and a
-profile overrides it only for the bindings that perform the write differently —
-an action the profile does not mention keeps the default. A field's column is
-the exception, because it belongs to the table the model file's expression was
+keeps what the model file says. A named profile inherits `primary_key`,
+`unique_keys`, and relationship `from_columns`/`to_columns` from the model file
+when omitted. A model may declare one default executor, and a profile overrides
+it only for the bindings that perform the write differently; an action the
+profile does not mention keeps the default. A field's column expression is the
+exception, because it belongs to the table the model file's expression was
 written for. A named profile restates each field whose expression reads a
-column, or names it in `fields_exclude`. A column is any reference that no
-entity name qualifies, in the text the profile's database runs: the entry for
-its dialect, or the ANSI_SQL one. Push rejects a profile that does neither,
-naming the field, the profile and the column. A field whose expression reads only other
-fields, such as `Order.gross - Order.discount`, carries over. A field that
-names itself, such as `amount: Order.amount`, is rejected. Write its column
-without the qualifier: `amount: amount`. To withdraw an inherited executor — a
-read-only binding that performs no writes at all — a profile writes
-`executor: null`, which leaves the action declared and unavailable there.
+column, or names it in `fields_exclude`. A column is any reference in the text
+the profile's database runs: the entry for its dialect, the `ANSI_SQL` entry, or
+top-level `sql` (`OSSIE_SQL_2026`) when neither is present.
+Push rejects a profile that does neither, naming the field, the profile, and the
+column. A constant expression that reads no column carries over. To withdraw an
+inherited executor (such as a read-only binding that performs no writes at all),
+a profile writes `executor: null`, which leaves the action declared and
+unavailable there.
 
 **Why metrics never appear in a profile.** A metric like
-`SUM(OrderedAs.extendedPrice * (1 - OrderedAs.discount))` references field
-*names* rather than columns. Field names are stable across profiles — only their
-column bindings change — so the metric is correct under every profile where its
-fields are bound, without being restated. Where a field it references is not
-bound, the profile has to exclude the metric with `metrics_exclude`; the next
-section explains why.
+`SUM(OrderedAs.extendedPrice * (1 - OrderedAs.discount))` (or an entity-scoped
+metric on `OrderedAs`) references field *names* rather than columns. Field names
+are stable across profiles, while only their column bindings change, so the
+metric is correct under every profile where its fields are bound, without being
+restated. Where an entity or field a metric depends on is excluded, the profile
+has to exclude the metric with `metrics_exclude` (naming a model-level metric as
+`<metric>`, an entity-scoped metric as `<entity>.<metric>`, or `"*"` for all
+metrics); the next section explains why. When a model-level metric calls
+`AGG(entity.metric)` in its top-level `sql`, making the entity-scoped metric
+unavailable (by excluding it directly, or by excluding its entity or a field it
+reads) makes the model-level metric unavailable too and requires listing that
+model-level metric in `metrics_exclude`, even if the model-level metric also has
+a dialect entry in `nonportable_dialects`.
 
 ## Availability follows the bindings
 
@@ -250,20 +265,29 @@ column. A profile binds whatever subset its store serves, and leaves the rest
 unbound.
 
 What a profile can answer is therefore derived from what it binds, by one rule.
-**A building block is available under a profile when every field it depends on is
-bound there. When any input is unbound, the block is unbound too, and so is
-anything built on it.** Availability propagates up the dependency graph from the
-fields a profile binds. The chain runs as far as the model does:
+**A building block is available under a profile when every entity, field, and
+entity-scoped metric it depends on is available there. When any input is
+unavailable, the block is unavailable too, and so is anything built on it.**
+Availability propagates up the dependency graph from the entities and fields a
+profile binds. The chain runs as far as the model does:
 
-- a field is bound when the profile gives its column, or the model file gives
-  it an expression that reads only other fields, and the profile does not
-  exclude it;
-- an entity and a relationship are always available: their key and join columns
-  are physical columns rather than fields, so unbinding a field never removes
-  them;
-- a metric is available when every field its expression references is bound and
-  the profile does not exclude it (joinability across entities is left to the
-  query engine);
+- a concrete entity is available unless the profile lists it in
+  `entities_exclude` (at least one concrete leaf entity must remain bound). An
+  excluded concrete ancestor of an active subtype stays as a label-only
+  declaration with its table bindings stripped, and excluding all concrete
+  subtypes of a concrete supertype does not promote that supertype into a graph
+  node table;
+- a field on a bound entity is bound when the profile gives its expression, or
+  the model file gives it a constant expression that reads no column, and the
+  profile does not exclude it;
+- a relationship is available when neither endpoint is in `entities_exclude`.
+  For bound entities, a profile cannot exclude any field named in an effective
+  key or join list, so every key and join field remains bound;
+- a metric (model-level or entity-scoped) is available when its owning entity
+  and every entity it references are not excluded, every field its expression
+  references is bound, every entity-scoped metric its `sql` calls via
+  `AGG(entity.metric)` is available, and the profile does not exclude it
+  (joinability across entities is left to the query engine);
 - an action is available when a binding supplies its `executor`. An action with
   no executor is declared and not performable here.
 
@@ -273,31 +297,34 @@ reports; each is present where its inputs are, and unavailable everywhere else.
 The logical model still declares each thing once; a profile answers the part of
 it that its store can back.
 
-**Unbound is not null.** A bound field whose data happens to be empty — a
-customer with no phone on file — is null: the field exists and the value is
+**Unbound is not null.** A bound field whose data happens to be empty (such as a
+customer with no phone on file) is null: the field exists and the value is
 missing. An unbound field does not exist under that profile at all, and anything
 that reads it is unavailable there rather than reading a null. Keeping the two
 apart is what lets a query fail against a store that cannot answer it instead of
 returning a blank that reads like real data.
 
-**A profile restates what differs and excludes what its store lacks.** A field
-the profile gives an `expression` is bound to it, a field the profile names in
-`fields_exclude` is unbound, and every other field keeps what the model file
-says. A field the model file leaves unbound, or binds with an expression that
-reads a column, has to appear in one of the two lists: leaving it out of both
-is an error, not a quiet way to unbind it. The
-logical model below binds nothing inline, so the operational profile binds
-`availableCredit` and excludes `lifetimeValue`, and the analytical profile does
-the reverse. A metric that reaches an excluded field has to be named in the
-profile's `metrics_exclude`. When the source table a profile binds is missing or
-inaccessible, validation fails and names it. When the push deploys a BigQuery
-deployment that uses the profile, its validation phase dry-runs the graph DDL,
-so a mistyped column name fails the push before anything is written.
+**A profile restates what differs and excludes what its store lacks.** Every
+concrete entity in the model must appear in either `entities` or
+`entities_exclude`. On each bound entity, a field the profile gives an
+`expression` is bound to it, a field the profile names in `fields_exclude` is
+unbound, and every other field keeps what the model file says. A field the model
+file leaves unbound, or binds with an expression that reads a column, has to
+appear in one of the two lists: leaving it out of both is an error, not a quiet
+way to unbind it. The logical model below binds nothing inline, so the
+operational profile binds `availableCredit` and excludes `lifetimeValue`, and
+the analytical profile does the reverse. A metric that belongs to or reaches an
+excluded entity or field, or calls `AGG` on an unavailable entity-scoped metric,
+has to be named in the profile's `metrics_exclude`. When the source table a
+profile binds is missing or inaccessible, validation fails and names it. When
+the push deploys a BigQuery deployment that uses the profile, its validation
+phase dry-runs the graph DDL, so a mistyped column name fails the push before
+anything is written.
 
 ## File layout
 
-A binding may also sit inline in the logical model — logical and physical in a
-single file — which is how the `default` profile works, and a model with one
+A binding may also sit inline in the logical model (logical and physical in a
+single file), which is how the `default` profile works, and a model with one
 binding needs nothing more. Keeping them in separate files, as below, is one
 layout among several: it keeps the logical model reusable across bindings and
 lets each binding be reviewed and owned on its own.
@@ -308,41 +335,41 @@ profile:
 
 ```
 catalog/EntryGroups/commerce_eg/
-  commerce.yaml                       # the logical model — declarations only
+  commerce.yaml                       # the logical model: declarations only
   commerce.profile.analytical.yaml    # bindings for the analytics warehouse
   commerce.profile.operational.yaml   # bindings for the operational store
 ```
 
 The `<name>` in the file name must match the `name:` inside the file, and
 `default` is reserved for the inline bindings. A profile file carries `name`,
-`entities`, `relationships`, `metrics_exclude` and `actions`, and names no
-deployment target. `kcmd push` deploys each deployment with the profile it
-names. `kcmd profiles --print-store` and `kcmd skills-generate`
-take a profile file's store from the deployments that name the profile in
-`profile`. When none does, they report that there is no database to run it
-against.
+`entities`, `entities_exclude`, `relationships`, `metrics_exclude`, and
+`actions`, and names no deployment target. `kcmd push` deploys each deployment
+with the profile it names. `kcmd profiles --print-store` and
+`kcmd skills-generate` take a profile file's store from the deployments that
+name the profile in `profile`. When none does, they report that there is no
+database to run it against.
 
 Every sibling profile file (`<model>.profile.<name>.yaml`) is governed by six
 rules checked at load and push time:
 
-1. **Filename suffix equals `name:`** — the `<name>` segment in
+1. **Filename suffix equals `name:`**: the `<name>` segment in
    `<model>.profile.<name>.yaml` must exactly match the top-level `name:`
    inside the file.
-2. **Profile naming rule and case-insensitive uniqueness** — a profile name must
+2. **Profile naming rule and case-insensitive uniqueness**: a profile name must
    match `^[A-Za-z][A-Za-z0-9_-]*$` (starting with an ASCII letter, followed by
    letters, digits, underscores, or hyphens, at most 500 characters) and must be
    unique per model ignoring ASCII case.
-3. **`<model>` prefix matches the model's `name:`** — the `<model>` prefix of
+3. **`<model>` prefix matches the model's `name:`**: the `<model>` prefix of
    `<model>.profile.<name>.yaml` must match the model's `name:` in
    `<model>.yaml`.
-4. **Google flavor (`0.2.0.dev0/google`) only** — sibling profile files are
-   supported only for `0.2.0.dev0/google` models; a sibling profile file beside
-   a vanilla `0.2.0.dev0` model is rejected (vanilla models carry profiles in a
-   `GOOGLE` `custom_extensions` block).
-5. **No orphan profile files** — every `<model>.profile.<name>.yaml` must have a
+4. **Google flavor (`0.3.0.dev0/google`) only**: sibling profile files are
+   supported only for `0.3.0.dev0/google` models; a sibling profile file beside
+   a vanilla `0.3.0.dev0` model is rejected (vanilla models carry profiles in a
+   `GOOGLE` `nonportable_extensions` block).
+5. **No orphan profile files**: every `<model>.profile.<name>.yaml` must have a
    sibling `<model>.yaml` in the same directory; a profile file whose `<model>`
    prefix matches no model file beside it is rejected.
-6. **`default` is reserved** — the name `default` (in any letter case, such as
+6. **`default` is reserved**: the name `default` (in any letter case, such as
    `DEFAULT` or `Default`) is reserved for the model file's inline bindings and
    cannot be used as a profile name.
 
@@ -351,30 +378,29 @@ Here is a minimal model file (`retail.yaml`) and its sibling profile file
 
 ```yaml
 # retail.yaml
-version: "0.2.0.dev0/google"
-semantic_model:
-  - name: retail
-    deployments:
-      - name: bq_prod
-        target: bigquery.googleapis.com/projects/acme-prod/datasets/retail/propertyGraphs/retail
-        profile: prod
-    entities:
-      - name: orders
-        primary_key: [order_id]
-        fields:
-          - { name: order_id, datatype: Integer }
-          - { name: customer_id, datatype: Integer }
-          - { name: net_total, datatype: Decimal }
-      - name: customer
-        primary_key: [customer_id]
-        fields:
-          - { name: customer_id, datatype: Integer }
-    relationships:
-      - name: orders_to_customer
-        from: orders
-        to: customer
-        from_columns: [customer_id]
-        to_columns: [customer_id]
+version: "0.3.0.dev0/google"
+name: retail
+deployments:
+  - name: bq_prod
+    target: bigquery.googleapis.com/projects/acme-prod/datasets/retail/propertyGraphs/retail
+    profile: prod
+entities:
+  - name: orders
+    primary_key: [order_id]
+    fields:
+      - { name: order_id, datatype: Integer }
+      - { name: customer_id, datatype: Integer }
+      - { name: net_total, datatype: Decimal }
+  - name: customer
+    primary_key: [customer_id]
+    fields:
+      - { name: customer_id, datatype: Integer }
+relationships:
+  - name: orders_to_customer
+    from: orders
+    to: customer
+    from_columns: [customer_id]
+    to_columns: [customer_id]
 ```
 
 ```yaml
@@ -383,20 +409,18 @@ name: prod
 entities:
   - name: orders
     source: bigquery.googleapis.com/projects/acme-prod/datasets/retail/tables/orders
-    primary_key: [o_id]
     fields:
-      - { name: order_id, expression: o_id }
-      - { name: customer_id, expression: o_cust_id }
-      - { name: net_total, expression: "o_subtotal - o_discount" }
+      - name: order_id
+        expression: { nonportable_dialects: [{ dialect: BIGQUERY, expression: o_id }] }
+      - name: customer_id
+        expression: { nonportable_dialects: [{ dialect: BIGQUERY, expression: o_cust_id }] }
+      - name: net_total
+        expression: { nonportable_dialects: [{ dialect: BIGQUERY, expression: "o_subtotal - o_discount" }] }
   - name: customer
     source: bigquery.googleapis.com/projects/acme-prod/datasets/retail/tables/customers
-    primary_key: [c_id]
     fields:
-      - { name: customer_id, expression: c_id }
-relationships:
-  - name: orders_to_customer
-    from_columns: [o_cust_id]
-    to_columns: [c_id]
+      - name: customer_id
+        expression: { nonportable_dialects: [{ dialect: BIGQUERY, expression: c_id }] }
 ```
 
 Deploy `bq_prod` (and publish `retail.yaml` and `retail.profile.prod.yaml` to
@@ -408,91 +432,98 @@ kcmd push --deployment bq_prod
 
 Beside a profile file, the model file (`retail.yaml`) must load on its own
 first. A half-bound join in it stops the push even when the profile supplies
-the missing join columns, and so does a rejected source the profile replaces.
+the missing join fields, and so does a rejected source the profile replaces.
 
-## Example — one model, an analytical and an operational binding
+## Example: one model, an analytical and an operational binding
 
 The logical model declares the business and its named `deployments`, with no
 inline table or column bindings. `lifetimeValue` and `availableCredit` are both
 declared here, though no single store carries both:
 
 ```yaml
-# commerce.yaml — logical model
-version: "0.2.0.dev0/google"
-semantic_model:
-  - name: commerce
-    deployments:
-      - name: analytical
-        target: bigquery.googleapis.com/projects/acme-analytics/datasets/sales/propertyGraphs/commerce
-        profile: analytical
-      - name: operational
-        target: spanner.googleapis.com/projects/acme-ops/instances/prod-us/databases/commerce/graphs/commerce
-        profile: operational
-    entities:
-      - name: Customer
-        fields:
-          - { name: key,             label: Customer ID }
-          - { name: name,            label: Customer Name }
-          - { name: lifetimeValue,   label: Lifetime Value }
-          - { name: availableCredit, label: Available Credit }
-      - name: Order
-        fields:
-          - { name: key, datatype: Integer }
-          - { name: customerKey }
-          - { name: orderDate, dimension: {is_time: true} }
-    relationships:
-      - name: PlacedBy
-        from: Order
-        to: Customer
-    metrics:
-      - name: order_count
-        expression: COUNT(Order.key)
-      - name: avg_lifetime_value
-        expression: AVG(Customer.lifetimeValue)
-    actions:
-      - name: CancelOrder
-        description: Cancel an order that has not shipped
-        parameters:
-          - { name: order, concept: Order, field: key }
-        affects:
-          - { concept: Order, operation: modify }
-        # The default: ask the service that owns orders to cancel one. Any
-        # binding that does not hold the rows itself uses this.
-        executor:
-          mcp:
-            server: //agentregistry.googleapis.com/projects/acme-ops/locations/us/mcpServers/orders
-            tool: cancel_order
+# commerce.yaml: logical model
+version: "0.3.0.dev0/google"
+name: commerce
+deployments:
+  - name: analytical
+    target: bigquery.googleapis.com/projects/acme-analytics/datasets/sales/propertyGraphs/commerce
+    profile: analytical
+  - name: operational
+    target: spanner.googleapis.com/projects/acme-ops/instances/prod-us/databases/commerce/graphs/commerce
+    profile: operational
+entities:
+  - name: Customer
+    primary_key: [key]
+    fields:
+      - { name: key,             label: Customer ID }
+      - { name: name,            label: Customer Name }
+      - { name: lifetimeValue,   label: Lifetime Value }
+      - { name: availableCredit, label: Available Credit }
+  - name: Order
+    primary_key: [key]
+    fields:
+      - { name: key, datatype: Integer }
+      - { name: customerKey }
+      - { name: orderDate, dimension: {is_time: true} }
+relationships:
+  - name: PlacedBy
+    from: Order
+    to: Customer
+    from_columns: [customerKey]
+    to_columns: [key]
+metrics:
+  - name: order_count
+    expression:
+      nonportable_dialects: [{ dialect: BIGQUERY, expression: COUNT(Order.key) }]
+  - name: avg_lifetime_value
+    expression:
+      nonportable_dialects: [{ dialect: BIGQUERY, expression: AVG(Customer.lifetimeValue) }]
+actions:
+  - name: CancelOrder
+    description: Cancel an order that has not shipped
+    parameters:
+      - { name: order, concept: Order, field: key }
+    affects:
+      - { concept: Order, operation: modify }
+    # The default: ask the service that owns orders to cancel one. Any
+    # binding that does not hold the rows itself uses this.
+    executor:
+      mcp:
+        server: //agentregistry.googleapis.com/projects/acme-ops/locations/us/mcpServers/orders
+        tool: cancel_order
 ```
 
 The analytical binding points the model at the BigQuery warehouse. The warehouse
 carries the modeled `lifetimeValue` and does not hold live credit, so
 `availableCredit` is excluded: the model binds nothing inline, and this profile
-names it in `fields_exclude`. It says nothing about
-`CancelOrder`, so the action keeps the default executor: the warehouse reports
-on orders but does not own them, and cancelling one means calling the service
-that does.
+names it in `fields_exclude`. It says nothing about `primary_key`, `PlacedBy`,
+or `CancelOrder`, so it inherits the keys and join fields from `commerce.yaml`
+and keeps the default executor: the warehouse reports on orders but does not
+own them, and cancelling one means calling the service that does.
 
 ```yaml
-# commerce.profile.analytical.yaml — BigQuery bindings
+# commerce.profile.analytical.yaml: BigQuery bindings
 name: analytical
 entities:
   - name: Customer
     source: bigquery.googleapis.com/projects/acme-analytics/datasets/sales/tables/customer
-    primary_key: [c_custkey]
     fields:
-      - { name: key,             expression: c_custkey }
-      - { name: name,            expression: c_name }
-      - { name: lifetimeValue,   expression: c_ltv }
+      - name: key
+        expression: { nonportable_dialects: [{ dialect: BIGQUERY, expression: c_custkey }] }
+      - name: name
+        expression: { nonportable_dialects: [{ dialect: BIGQUERY, expression: c_name }] }
+      - name: lifetimeValue
+        expression: { nonportable_dialects: [{ dialect: BIGQUERY, expression: c_ltv }] }
     fields_exclude: [availableCredit]    # the warehouse holds no live credit
   - name: Order
     source: bigquery.googleapis.com/projects/acme-analytics/datasets/sales/tables/orders
-    primary_key: [o_orderkey]
     fields:
-      - { name: key,         expression: o_orderkey }
-      - { name: customerKey, expression: o_custkey }
-      - { name: orderDate,   expression: o_orderdate }
-relationships:
-  - { name: PlacedBy, from_columns: [o_custkey], to_columns: [c_custkey] }
+      - name: key
+        expression: { nonportable_dialects: [{ dialect: BIGQUERY, expression: o_orderkey }] }
+      - name: customerKey
+        expression: { nonportable_dialects: [{ dialect: BIGQUERY, expression: o_custkey }] }
+      - name: orderDate
+        expression: { nonportable_dialects: [{ dialect: BIGQUERY, expression: o_orderdate }] }
 ```
 
 The operational binding points the same model at the live Spanner store. Spanner
@@ -503,26 +534,28 @@ the order rows, so it overrides `CancelOrder` to write them directly instead of
 calling out:
 
 ```yaml
-# commerce.profile.operational.yaml — Spanner bindings
+# commerce.profile.operational.yaml: Spanner bindings
 name: operational
 entities:
   - name: Customer
     source: spanner.googleapis.com/projects/acme-ops/instances/prod-us/databases/commerce/tables/Customer
-    primary_key: [CustomerId]
     fields:
-      - { name: key,             expression: CustomerId }
-      - { name: name,            expression: FullName }
-      - { name: availableCredit, expression: AvailableCredit }
+      - name: key
+        expression: { nonportable_dialects: [{ dialect: SPANNER, expression: CustomerId }] }
+      - name: name
+        expression: { nonportable_dialects: [{ dialect: SPANNER, expression: FullName }] }
+      - name: availableCredit
+        expression: { nonportable_dialects: [{ dialect: SPANNER, expression: AvailableCredit }] }
     fields_exclude: [lifetimeValue]      # the live store holds no modeled value
   - name: Order
     source: spanner.googleapis.com/projects/acme-ops/instances/prod-us/databases/commerce/tables/Orders
-    primary_key: [OrderId]
     fields:
-      - { name: key,         expression: OrderId }
-      - { name: customerKey, expression: CustomerId }
-      - { name: orderDate,   expression: OrderDate }
-relationships:
-  - { name: PlacedBy, from_columns: [CustomerId], to_columns: [CustomerId] }
+      - name: key
+        expression: { nonportable_dialects: [{ dialect: SPANNER, expression: OrderId }] }
+      - name: customerKey
+        expression: { nonportable_dialects: [{ dialect: SPANNER, expression: CustomerId }] }
+      - name: orderDate
+        expression: { nonportable_dialects: [{ dialect: SPANNER, expression: OrderDate }] }
 actions:
   - name: CancelOrder
     # Overrides the model's default: this store holds the rows, so the
@@ -535,12 +568,13 @@ actions:
 metrics_exclude: "*"                     # Spanner Graph has no measures
 ```
 
-Each binding states the key columns and the `PlacedBy` join columns in its own
-store's column names. Neither changes the labels or the metric definitions;
-those live once in the logical model. `kcmd push --deployment operational`
-applies the operational bindings and deploys to their Spanner backend, while
-`--deployment analytical` deploys to BigQuery — each deployment picks its target
-and profile. The two bindings answer different parts of the same model:
+The primary keys (`key`) and `PlacedBy` join fields (`customerKey` to `key`)
+live once in `commerce.yaml`, and both profiles inherit them. Neither profile
+changes the labels or the metric definitions; those live once in the logical
+model. `kcmd push --deployment operational` applies the operational bindings and
+deploys to their Spanner backend, while `--deployment analytical` deploys to
+BigQuery. Each deployment picks its target and profile. The two bindings answer
+different parts of the same model:
 
 - `order_count` depends only on `Order.key`, so it is available analytically.
   The operational profile deploys to Spanner, whose graphs have no measures, so
@@ -549,8 +583,8 @@ and profile. The two bindings answer different parts of the same model:
   it, so the metric is available analytically. The operational profile excludes
   the field, and a metric that reaches an excluded field has to be named in
   `metrics_exclude`, which the wildcard already does.
-- `availableCredit` is bound only operationally, so it — and any metric written
-  on top of it — is available under the operational binding and absent under the
+- `availableCredit` is bound only operationally, so it (and any metric written
+  on top of it) is available under the operational binding and absent under the
   analytical one.
 - `CancelOrder` is available under both, and performed differently by each: DML
   operationally, an MCP call analytically. One declaration, one blast radius, two
@@ -558,54 +592,82 @@ and profile. The two bindings answer different parts of the same model:
 
 ## Merge rules
 
-- A profile carries `entities` with their `source`, key columns, `fields` and
-  `fields_exclude`; `relationships` with their `from_columns` and `to_columns`;
-  `metrics_exclude`; and `actions` with their `executor`. These merge onto the
-  logical model **by `name`**. A profile never declares a relationship or a
-  metric: it binds a relationship's join columns and may leave metrics out, and
-  anything else about either lives once in the model. An entry that sets
-  anything else is rejected.
+- A profile carries `entities` with their `source`, key fields, `fields`, and
+  `fields_exclude`; `entities_exclude`; `relationships` with their
+  `from_columns` and `to_columns`; `metrics_exclude`; and `actions` with their
+  `executor`. These merge onto the logical model **by `name`**. A profile never
+  declares a relationship or a metric: it may override a relationship's join
+  fields and may leave entities or metrics out (`entities_exclude`,
+  `metrics_exclude`), and anything else about either lives once in the model. An
+  entry that sets anything else is rejected.
+- A named profile may exclude concrete entities with `entities_exclude` (a list
+  of declared concrete entity names; `"*"` is not supported, and
+  `datasets_exclude` is rejected). Every concrete entity in the model must
+  appear in either `entities` or `entities_exclude`, with no duplicates, no
+  overlap, no abstract entities, and at least one concrete leaf entity remaining
+  bound. Relationships touching an excluded entity must be omitted from
+  `relationships` (binding one is rejected) and are pruned when the profile
+  applies. Entity-scoped metrics on an excluded entity and model-level metrics
+  anchored to or referencing an excluded entity (including through
+  `AGG(entity.metric)`) must be listed in `metrics_exclude` (or covered by
+  `"*"`). Excluded concrete ancestors of active or abstract subtypes remain
+  label-only with bindings stripped so subtypes keep their inherited fields and
+  labels, and excluding all concrete subtypes of a concrete supertype does not
+  promote that supertype to a graph node table. Knowledge Catalog does not
+  store `entities_exclude` yet. `kcmd push` (including `--deployment` and
+  `--no-deployment`) and `kcmd import --input first-party` (with or without
+  `--transpile`, writing no files) reject any named profile with non-empty
+  `entities_exclude`. `kcmd profiles` prints the profile coverage along with
+  `push rejects:` and exits non-zero. `kcmd skills-generate` and
+  `kcmd profiles --print-store` accept non-empty `entities_exclude`. Empty
+  `entities_exclude: []` is accepted as a no-op everywhere.
 - A profile entity's `fields` may name a field the entity inherits as well as
   one it declares, and so may its `fields_exclude`. Each applies to this
   entity's table only, so an entity that extends it still has an excluded
   field. Where a profile binds a field on a concrete ancestor to a column, each
-  concrete descendant restates or excludes that field too.
-- Every named profile must state each relationship's join columns itself. The
-  model file's join columns are the inline binding's, and do not stand in for a
-  named profile's. In every binding, `to_columns` must contain every column of
-  a primary or unique key of the target, a superset counting. On a BigQuery or
-  Spanner graph deployment, every concrete leaf entity needs a `primary_key`,
-  and on BigQuery `to_columns` must name exactly its columns, in any order: a
+  bound concrete descendant restates or excludes that field too.
+- A named profile inherits each relationship's `from_columns` and `to_columns`
+  from the model file when omitted (either by omitting the relationship or
+  leaving both lists out). When a profile overrides a relationship's join
+  fields, it must state both `from_columns` and `to_columns` together. In every
+  graph-deployed binding, the referenced side (`to_columns` for `ManyToOne` and
+  `OneToOne`, `from_columns` for `OneToMany`) must cover a primary or unique
+  key of the referenced entity, a superset counting; off-graph, an uncovered
+  referenced side warns when the referenced entity declares a key. On a
+  BigQuery or Spanner graph deployment, every bound concrete leaf entity needs a
+  `primary_key` in the model file, and on BigQuery the referenced side must
+  name exactly the referenced entity's `primary_key` fields, in any order: a
   unique key or a superset of the primary key is rejected there.
-- A named profile states its own `primary_key` for an entity whose primary key
-  the model file states, and its own `unique_keys` for one whose unique keys it
-  states, keeping the model file's key shape (the same number of columns in
-  `primary_key`, the same number of `unique_keys`, and the same number of
-  columns in each unique key, in order).
+- A named profile inherits `primary_key` and `unique_keys` from the model file
+  when omitted. When a profile does state `primary_key` or `unique_keys`, it
+  must keep the model file's key shape (it cannot add keys the model file
+  omitted, and must match the field count of `primary_key` and of each
+  `unique_keys` entry in order). A profile cannot name any effective key or
+  join field of a bound entity in `fields_exclude`.
 - An entity or field named only in the logical model keeps its declaration and
   any inline column binding; a profile element whose `name` is not in the
   logical model is rejected.
-- Scalars — `source` and `expression` — **replace**. A profile field's
-  `expression` can take any form a model field expression can: a bare column
-  name (`expression: c_name`), a SQL computation string (`expression: "o_subtotal - o_discount"`),
-  or a `dialects` list (`expression: { dialects: [{ dialect: BIGQUERY, expression: ... }] }`)
-  using one of the supported SQL dialects (see
-  [model spec §2.5](model_spec.md#25-expressions)).
+- Scalars (`source` and `expression`) **replace**. A profile field's
+  `expression` uses the same object form as a model field expression: portable
+  `sql` (`OSSIE_SQL_2026`), `nonportable_dialects` (`{ nonportable_dialects: [{ dialect: BIGQUERY, expression: ... }] }`),
+  or both (see [model spec §2.5](model_spec.md#25-expressions)). Bare-string
+  expressions are not accepted.
 - A field the profile does not name **keeps** the model file's binding, which
-  push accepts only when that binding reads no column. A field
-  in `fields_exclude` is **unbound** under that profile. There is no `unbound`
-  flag; `fields_exclude` is how a field is left unbound, and naming one field in
-  both `fields` and `fields_exclude` is rejected.
+  push accepts only when that binding reads no column (such as a constant
+  expression). A field in `fields_exclude` is **unbound** under that profile.
+  There is no `unbound` flag; `fields_exclude` is how a field is left unbound,
+  and naming one field in both `fields` and `fields_exclude` is rejected.
 - An action the profile does not mention **keeps** the model's executor, if it
   declared one, so a model can state one default and a profile override only
   where the write differs;
   `executor: null` withdraws it explicitly. Only an `mcp`, `rest` or `grpc`
   executor may be that default; a `sql` one is rejected in a model the profile
   names, and belongs in the profile itself.
-- Profiles are **binding-only**: a profile sets physical facets, may leave a
-  field unbound with `fields_exclude`, and may leave metrics out with
-  `metrics_exclude`. It cannot add entities, fields or metrics, change the
-  graph shape, or change what anything means.
+- Profiles are **binding-only**: a profile sets physical facets, may exclude
+  concrete entities with `entities_exclude`, may leave a field unbound with
+  `fields_exclude`, and may leave metrics out with `metrics_exclude`. It cannot
+  add entities, fields or metrics, change the graph shape, or change what
+  anything means.
 
 ## Command line
 
@@ -622,8 +684,8 @@ kcmd skills-generate --profile analytical # generate the agent skill under the a
 Each entry in `deployments` names a `target` (which selects BigQuery Graph,
 Spanner Graph, or AlloyDB) and optionally a `profile` (defaulting to the model
 file's inline `default` bindings). You never name the backend on the command
-line — picking the deployment picks both the target and its binding profile
-(see [Reference → push](reference.md#push) for `--deployment` and
+line; picking the deployment picks both the target and its binding profile
+(see [Reference: push](reference.md#push) for `--deployment` and
 `--no-deployment`). Because `default` names
 the model file's inline bindings, it is reserved: a `<model>.profile.default.yaml`
 file is rejected rather than silently ignored.
@@ -633,52 +695,76 @@ file is rejected rather than silently ignored.
 Profiles are checked as part of push; `--validate-only` runs the checks and
 writes nothing.
 
-- **Unknown deployment or profile** — `--deployment stg` when `stg` is not in
+- **Unknown deployment or profile**: `--deployment stg` when `stg` is not in
   `deployments`, or a deployment whose `profile` is not declared, fails and
   lists the declared names.
-- **Duplicate or invalid target** — each entry in `deployments` must name a
+- **Duplicate or invalid target**: each entry in `deployments` must name a
   distinct, valid deployment target resource name.
-- **Declaration override** — a profile that sets a `label`, `dimension`,
+- **Declaration override**: a profile that sets a `label`, `dimension`,
   `ai_context`, a `metric`, or a relationship's `from`/`to` is rejected, naming
   the offending path.
-- **Unknown name** — a profile element whose `name` is not in the logical model
+- **Unknown name**: a profile element whose `name` is not in the logical model
   is rejected. Profiles bind declarations; they do not add them.
-- **Unknown key** — a key that neither a profile nor the model file takes at
+- **Unknown key**: a key that neither a profile nor the model file takes at
   that level is rejected, and the error lists the keys the profile takes there.
-- **Incomplete profile** — a push checks every named profile of each model it
+- **Incomplete profile**: a push checks every named profile of each model it
   deploys or publishes, whichever deployment it deploys: each profile file, and
   each profile a vanilla model carries in its `GOOGLE` block. A profile that
-  leaves an entity without a source or a relationship without join columns
-  fails the push.
-- **Keys and join columns** — every push checks the keys and join columns of
-  the model file, each profile file and each `GOOGLE` block profile. The push
-  fails when any binding of a relationship has `to_columns` that cover no key of
-  the target. Where the model file states a primary key or unique keys for an
-  entity, the push also fails when a named profile does not state its own or
-  does not keep the model file's key shape. Profiles are not compared with each
-  other. A BigQuery or Spanner deployment
-  also fails when the binding it uses leaves a concrete leaf entity without a
-  `primary_key`, and a BigQuery deployment fails when it joins a relationship
-  on `to_columns` that do not name exactly the target's `primary_key` columns.
-- **Unrestated column** — the push fails when a named profile neither restates
-  nor excludes a field whose expression reads a column. The error names the
-  field, the profile and the column.
-- **Deployments and field dialects** — every push checks each deployment
+  leaves a concrete entity neither bound in `entities` nor excluded in
+  `entities_exclude`, or leaves a relationship between bound entities without
+  join fields (neither in the model file nor in the profile), fails the push.
+- **Excluded entities (`entities_exclude`)**: `"*"`, `datasets_exclude`,
+  duplicate names, abstract entities, undeclared entities, entities also listed
+  in `entities`, and profiles that exclude every concrete leaf entity are
+  rejected. Relationships touching an excluded entity must be omitted from
+  `relationships`, and metrics owned by or referencing an excluded entity must
+  be listed in `metrics_exclude`. Knowledge Catalog does not store
+  `entities_exclude` yet. `kcmd push` (including `--deployment` and
+  `--no-deployment`) and `kcmd import --input first-party` (with or without
+  `--transpile`, writing no files) reject any named profile with non-empty
+  `entities_exclude`. `kcmd profiles` prints the profile coverage along with
+  `push rejects:` and exits non-zero. `kcmd skills-generate` and
+  `kcmd profiles --print-store` accept non-empty `entities_exclude`. Empty
+  `entities_exclude: []` is accepted as a no-op everywhere.
+- **Keys and join fields**: every push checks the keys and join fields of
+  the model file, each profile file, and each `GOOGLE` block profile. On a
+  graph deployment, the push fails when any relationship's referenced side
+  (`to_columns` for `ManyToOne` and `OneToOne`, `from_columns` for `OneToMany`)
+  covers no key of the referenced entity; off-graph, an uncovered referenced
+  side warns when the entity declares a key. For `OneToOne`, an uncovered
+  `from_columns` warns whenever `from` declares a key, on both graph-deployed
+  and off-graph bindings. When a named profile states `primary_key` or
+  `unique_keys`, the push fails if it does not keep the model file's key shape,
+  or if it excludes an effective key or join field in `fields_exclude`.
+  Profiles are not compared with each other. A BigQuery or Spanner deployment
+  also fails when the binding leaves a bound concrete leaf entity without a
+  `primary_key`, and a BigQuery deployment fails when a relationship's
+  referenced join list does not name exactly the referenced entity's
+  `primary_key` fields.
+- **Unrestated column**: the push fails when a named profile neither restates
+  nor excludes a field on a bound entity whose expression reads a column. The
+  error names the field, the profile, and the column.
+- **Deployments and field dialects**: every push checks each deployment
   against the rules of its engine, under the model file's own bindings or the
-  profile it names, whether or not the push deploys it. Each field the model
-  file binds also needs a text its entity's database runs. See
+  profile it names, whether or not the push deploys it. A deployed binding fails
+  the push when a bound field, an unexcluded metric on a BigQuery deployment
+  (inline or named profile), or a kept metric on a deployed named profile lacks
+  an expression in its source's dialect or `ANSI_SQL` (on a deployed inline
+  AlloyDB binding, missing-dialect metrics warn rather than fail). When no
+  deployment uses the model file's inline bindings or a named profile, push
+  warns about missing dialect text and still succeeds. See
   [Validation](reference.md#validation).
-- **Unbound inline bindings** — when the model file's own bindings leave an
-  entity without a source or a relationship without join columns, and no
+- **Unbound inline bindings**: when the model file's own bindings leave an
+  entity without a source or a relationship without join fields, and no
   deployment uses them, push warns and still pushes. The warning says
   the model is non-executable when it declares no named profile, and that
   `default` is unbound when it declares one. `kcmd profiles` prints it under
   the `default` binding.
-- **Unresolvable source** — the BigQuery table a profile binds is probed with a
+- **Unresolvable source**: the BigQuery table a profile binds is probed with a
   dry run; a table that is missing or inaccessible fails and names it. Push's
   validation phase also dry-runs the graph DDL of each BigQuery deployment it
   deploys, so a mistyped column fails before anything is written.
-- **Rejected DML** — where a deployment targets Spanner or BigQuery, every
+- **Rejected DML**: where a deployment targets Spanner or BigQuery, every
   statement in an action's `sql` executor is planned against that store without
   running it, and a store that refuses one fails the push and quotes back why.
   The profile is what picks the store, so the same statement can pass under one
@@ -686,40 +772,39 @@ writes nothing.
   exception: its statements are checked for shape but never sent anywhere, so
   nothing confirms the names in them. See
   [statements use your database names](actions.md#statements-use-your-database-names).
-- **Availability summary** — push resolves the dependency graph and prints a
-  warning naming each field the binding leaves without an expression, and each
-  field that reads one. A BigQuery or Spanner deployment that uses the model
-  file's own bindings fails instead when such a field belongs to a concrete
-  leaf entity. A note names the fields the profile excludes and the
-  metrics and actions left unavailable. Entities and relationships stay available,
-  since their key and join columns are physical columns rather than fields. `kcmd profiles` lists each one with the reason that stops
-  it, so withheld coverage is stated rather than discovered later. Actions are
-  listed apart, under `cannot run:` rather than `cannot answer:`: an action a
-  binding drops is not a question it cannot answer, it is a write it cannot
-  perform.
+- **Availability summary**: push resolves the dependency graph and prints a
+  warning naming each field the binding leaves without an expression. A
+  BigQuery or Spanner deployment that uses the model file's own bindings fails
+  instead when such a field belongs to a concrete leaf entity. A note names the
+  entities and fields the profile excludes and the relationships, metrics, and
+  actions left unavailable. `kcmd profiles` prints `(excluded)` as the source of
+  each excluded entity and lists every withheld entity, relationship, field, and
+  metric under `cannot answer:` with the reason that stops it, so withheld
+  coverage is stated rather than discovered later. Because `kcmd push`
+  currently rejects non-empty `entities_exclude`, `kcmd profiles` also prints
+  `push rejects:` and exits non-zero for a profile with non-empty
+  `entities_exclude`. Actions are listed apart,
+  under `cannot run:` rather than `cannot answer:`: an action a binding drops is
+  not a question it cannot answer, it is a write it cannot perform.
 
 ## Notes
 
 **The `deployments` list is a first-class key.** Under the extended
-`0.2.0.dev0/google` flavor — the version these binding examples use —
-`deployments:` is a native model key. The vanilla `0.2.0.dev0` flavor has no
+`0.3.0.dev0/google` flavor (the version these binding examples use),
+`deployments:` is a native model key. The vanilla `0.3.0.dev0` flavor has no
 native key for it; there `deployments` and `profiles` ride in a `GOOGLE`
-`custom_extensions` block instead. The two are the same declarations written two
-ways, chosen by the document's `version` (see [model
-spec](model_spec.md#1-status-and-baseline)). This page keeps the bindings in
-profile files and leaves the model file logical. That layout needs the Google
-flavor, because a vanilla model binds every source, field expression and join
-column inline. [A complete vanilla
+`nonportable_extensions` block (with `data` as a plain YAML mapping) instead.
+The two are the same declarations written two ways, chosen by the document's
+`version` (see [model spec](model_spec.md#1-status-and-baseline)). This page
+keeps the bindings in profile files and leaves the model file logical. That layout needs the Google flavor, because a vanilla model binds every source,
+field expression, and join field inline. [A complete vanilla
 model](model_spec.md#appendix-a-complete-vanilla-model) shows the vanilla form.
 
-**Bare-string and per-dialect expressions.** A profile field's `expression` can
-take any form a model field expression can: a bare column name (`expression: c_name`),
-a SQL computation string (`expression: "o_subtotal - o_discount"`), or a
-`dialects` list (`expression: { dialects: [{ dialect: ..., expression: ... }] }`).
-In a model file, a plain-string `expression` is allowed only in
-`0.2.0.dev0/google`; in a profile binding (whether a sibling profile file or a
-vanilla `GOOGLE` block profile), a plain-string `expression` is accepted in
-either flavor and is read as a single `ANSI_SQL` entry.
+**Portable `sql` and `nonportable_dialects` expressions.** A profile field's
+`expression` takes the same object form as a model field expression: portable
+`sql` (`OSSIE_SQL_2026`), `nonportable_dialects`
+(`{ nonportable_dialects: [{ dialect: ..., expression: ... }] }`), or both.
+Bare-string expressions are not accepted in either flavor.
 
 **Dialect comes from the store.** A profile carries no top-level SQL dialect.
 The dialect follows from the store a profile binds to; the engine selects the

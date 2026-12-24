@@ -33,9 +33,6 @@ import {loadModels, LoadOptions, loadSemanticModels} from '../../../src/libts/se
 import {applyProfileFile, pruneUnavailable} from '../../../src/libts/semantic/resolve_profiles';
 import {loadSqlEngine} from '../../../src/libts/semantic/sql_parser';
 import {validatePushRequirements} from '../../../src/libts/semantic/validate';
-import {pinOssie03} from '../ossie03';
-
-pinOssie03('1');
 
 beforeAll(async () => {
   await loadSqlEngine();
@@ -89,7 +86,6 @@ function render(fixture: string): string {
 const goldenPath = (fixture: string) =>
     path.join(FIXTURES, fixture.replace(/\.yaml$/, '.bigquery.golden.sql'));
 
-
 describe(
     'golden DDL: each corpus fixture generates its exact expected property graph',
     () => {
@@ -109,7 +105,6 @@ describe(
         });
       }
     });
-
 
 // keyless_dimension.yaml joins to a dataset with no key, which graph push
 // validation rejects in 0.3.0 (a catalog-only model may join to a keyless
@@ -134,7 +129,6 @@ describe('a relationship to a keyless dataset', () => {
     expect(actual).toBe(fs.readFileSync(golden, 'utf8'));
   });
 });
-
 
 // A golden captures what the generator emits, and the generator runs only on a
 // model push validation has accepted. A fixture that validation rejects would
@@ -185,7 +179,6 @@ describe('dialect selection is surfaced by risk when the target dialect is absen
       });
 });
 
-
 describe('vendor escape hatches are accepted and ignored, not fatal', () => {
   // The lineitem fixture carries nonportable_extensions at
   // field/relationship/metric/model level and unique_keys on a dataset with no
@@ -202,7 +195,6 @@ describe('vendor escape hatches are accepted and ignored, not fatal', () => {
         ]);
       });
 });
-
 
 describe('cross-dataset metrics are flagged, not silently dropped', () => {
   test(
@@ -222,7 +214,6 @@ describe('cross-dataset metrics are flagged, not silently dropped', () => {
       });
 });
 
-
 describe('a field with no metadata is emitted bare', () => {
   test('no OPTIONS clause is attached to a plain column', () => {
     const {ddl} = build('star_orders_customer.yaml');
@@ -230,7 +221,6 @@ describe('a field with no metadata is emitted bare', () => {
     expect(ddl).not.toContain('o_custkey OPTIONS');
   });
 });
-
 
 describe(
     'measure lowering exposes each operand once (a golden shows the shape; this pins the reuse)',
@@ -256,7 +246,6 @@ describe(
           });
     });
 
-
 describe(
     'unplaceable metrics are skipped with a specific reason (pinned beyond the golden)',
     () => {
@@ -275,7 +264,6 @@ describe(
             .toEqual([]);
       });
     });
-
 
 describe(
     'measure placement over a fan-out (the reason goldens alone are not enough)',
@@ -303,7 +291,6 @@ describe(
                 .toContain('MEASURE(COUNT(order_id)) AS order_count');
           });
     });
-
 
 // Splits the NODE TABLES(...) section into one string per node table (its alias
 // plus everything up to the next node or the section close).
@@ -383,7 +370,6 @@ describe(
         });
       }
     });
-
 
 // A binding-profile pair is two files -- a logical model plus a profile that
 // supplies the physical bindings -- so it does not fit the single-file CORPUS
@@ -472,7 +458,6 @@ const PROFILE_CORPUS = [
   {logical: 'sales.yaml', profile: 'remap'},
 ];
 
-
 describe(
     'golden DDL: each logical model + binding profile generates its exact property graph',
     () => {
@@ -492,7 +477,6 @@ describe(
         });
       }
     });
-
 
 describe('binding profiles resolve physical columns and availability', () => {
   test('a renamed profile emits physical columns, never logical names', () => {

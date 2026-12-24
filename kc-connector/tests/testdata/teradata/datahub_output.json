@@ -1,0 +1,3052 @@
+[
+  {
+    "entityType": "container",
+    "entityUrn": "urn:li:container:06c6e4d1d413c796487f377755997793",
+    "changeType": "UPSERT",
+    "aspectName": "containerProperties",
+    "aspect": {
+      "json": {
+        "customProperties": {
+          "platform": "teradata",
+          "instance": "warehouse-prod",
+          "env": "PROD",
+          "database": "valumart_finance"
+        },
+        "name": "valumart_finance",
+        "env": "PROD"
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1797994124436,
+      "runId": "teradata-2026_12_23-02_48_35-oyxy25",
+      "lastRunId": "no-run-id-provided"
+    }
+  },
+  {
+    "entityType": "container",
+    "entityUrn": "urn:li:container:06c6e4d1d413c796487f377755997793",
+    "changeType": "UPSERT",
+    "aspectName": "status",
+    "aspect": {
+      "json": {
+        "removed": false
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1797994124437,
+      "runId": "teradata-2026_12_23-02_48_35-oyxy25",
+      "lastRunId": "no-run-id-provided"
+    }
+  },
+  {
+    "entityType": "container",
+    "entityUrn": "urn:li:container:06c6e4d1d413c796487f377755997793",
+    "changeType": "UPSERT",
+    "aspectName": "dataPlatformInstance",
+    "aspect": {
+      "json": {
+        "platform": "urn:li:dataPlatform:teradata",
+        "instance": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:teradata,warehouse-prod)"
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1797994124437,
+      "runId": "teradata-2026_12_23-02_48_35-oyxy25",
+      "lastRunId": "no-run-id-provided"
+    }
+  },
+  {
+    "entityType": "container",
+    "entityUrn": "urn:li:container:06c6e4d1d413c796487f377755997793",
+    "changeType": "UPSERT",
+    "aspectName": "subTypes",
+    "aspect": {
+      "json": {
+        "typeNames": [
+          "Database"
+        ]
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1797994124437,
+      "runId": "teradata-2026_12_23-02_48_35-oyxy25",
+      "lastRunId": "no-run-id-provided"
+    }
+  },
+  {
+    "entityType": "container",
+    "entityUrn": "urn:li:container:06c6e4d1d413c796487f377755997793",
+    "changeType": "UPSERT",
+    "aspectName": "browsePathsV2",
+    "aspect": {
+      "json": {
+        "path": [
+          {
+            "id": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:teradata,warehouse-prod)",
+            "urn": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:teradata,warehouse-prod)"
+          }
+        ]
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1797994124437,
+      "runId": "teradata-2026_12_23-02_48_35-oyxy25",
+      "lastRunId": "no-run-id-provided"
+    }
+  },
+  {
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:teradata,warehouse-prod.valumart_finance.journal_entry,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "container",
+    "aspect": {
+      "json": {
+        "container": "urn:li:container:06c6e4d1d413c796487f377755997793"
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1797994124453,
+      "runId": "teradata-2026_12_23-02_48_35-oyxy25",
+      "lastRunId": "no-run-id-provided"
+    }
+  },
+  {
+    "proposedSnapshot": {
+      "com.linkedin.pegasus2avro.metadata.snapshot.DatasetSnapshot": {
+        "urn": "urn:li:dataset:(urn:li:dataPlatform:teradata,warehouse-prod.valumart_finance.journal_entry,PROD)",
+        "aspects": [
+          {
+            "com.linkedin.pegasus2avro.common.Status": {
+              "removed": false
+            }
+          },
+          {
+            "com.linkedin.pegasus2avro.dataset.DatasetProperties": {
+              "customProperties": {},
+              "name": "journal_entry",
+              "description": "GL journal line keyed to G-core store and item.",
+              "tags": []
+            }
+          },
+          {
+            "com.linkedin.pegasus2avro.schema.SchemaMetadata": {
+              "schemaName": "valumart_finance.journal_entry",
+              "platform": "urn:li:dataPlatform:teradata",
+              "version": 0,
+              "created": {
+                "time": 0,
+                "actor": "urn:li:corpuser:unknown"
+              },
+              "lastModified": {
+                "time": 0,
+                "actor": "urn:li:corpuser:unknown"
+              },
+              "hash": "",
+              "platformSchema": {
+                "com.linkedin.pegasus2avro.schema.MySqlDDL": {
+                  "tableSchema": ""
+                }
+              },
+              "fields": [
+                {
+                  "fieldPath": "journal_entry_sk",
+                  "nullable": false,
+                  "description": "G-ext surrogate key.",
+                  "type": {
+                    "type": {
+                      "com.linkedin.pegasus2avro.schema.NumberType": {}
+                    }
+                  },
+                  "nativeDataType": "BIGINT",
+                  "recursive": false,
+                  "isPartOfKey": true
+                },
+                {
+                  "fieldPath": "posting_date",
+                  "nullable": false,
+                  "description": "Posting date.",
+                  "type": {
+                    "type": {
+                      "com.linkedin.pegasus2avro.schema.DateType": {}
+                    }
+                  },
+                  "nativeDataType": "DATE",
+                  "recursive": false,
+                  "isPartOfKey": false
+                },
+                {
+                  "fieldPath": "gl_account_code",
+                  "nullable": false,
+                  "description": "GL account.",
+                  "type": {
+                    "type": {
+                      "com.linkedin.pegasus2avro.schema.StringType": {}
+                    }
+                  },
+                  "nativeDataType": "VARCHAR(10) CHAR SET UNICODE",
+                  "recursive": false,
+                  "isPartOfKey": false
+                },
+                {
+                  "fieldPath": "cost_center_code",
+                  "nullable": true,
+                  "description": "Cost centre.",
+                  "type": {
+                    "type": {
+                      "com.linkedin.pegasus2avro.schema.StringType": {}
+                    }
+                  },
+                  "nativeDataType": "VARCHAR(10) CHAR SET UNICODE",
+                  "recursive": false,
+                  "isPartOfKey": false
+                },
+                {
+                  "fieldPath": "store_sk",
+                  "nullable": true,
+                  "description": "Store.",
+                  "type": {
+                    "type": {
+                      "com.linkedin.pegasus2avro.schema.NumberType": {}
+                    }
+                  },
+                  "nativeDataType": "BIGINT",
+                  "recursive": false,
+                  "isPartOfKey": false
+                },
+                {
+                  "fieldPath": "item_sk",
+                  "nullable": true,
+                  "description": "Item, for item-level postings.",
+                  "type": {
+                    "type": {
+                      "com.linkedin.pegasus2avro.schema.NumberType": {}
+                    }
+                  },
+                  "nativeDataType": "BIGINT",
+                  "recursive": false,
+                  "isPartOfKey": false
+                },
+                {
+                  "fieldPath": "debit_credit",
+                  "nullable": false,
+                  "description": "Side.",
+                  "type": {
+                    "type": {
+                      "com.linkedin.pegasus2avro.schema.StringType": {}
+                    }
+                  },
+                  "nativeDataType": "VARCHAR(6) CHAR SET UNICODE",
+                  "recursive": false,
+                  "isPartOfKey": false
+                },
+                {
+                  "fieldPath": "amount",
+                  "nullable": false,
+                  "description": "Amount.",
+                  "type": {
+                    "type": {
+                      "com.linkedin.pegasus2avro.schema.NumberType": {}
+                    }
+                  },
+                  "nativeDataType": "DECIMAL(18, 2)",
+                  "recursive": false,
+                  "isPartOfKey": false
+                },
+                {
+                  "fieldPath": "currency_code",
+                  "nullable": false,
+                  "description": "ISO-4217.",
+                  "type": {
+                    "type": {
+                      "com.linkedin.pegasus2avro.schema.StringType": {}
+                    }
+                  },
+                  "nativeDataType": "VARCHAR(3) CHAR SET UNICODE",
+                  "recursive": false,
+                  "isPartOfKey": false
+                },
+                {
+                  "fieldPath": "document_ref",
+                  "nullable": true,
+                  "description": "Source document reference.",
+                  "type": {
+                    "type": {
+                      "com.linkedin.pegasus2avro.schema.StringType": {}
+                    }
+                  },
+                  "nativeDataType": "VARCHAR(20) CHAR SET UNICODE",
+                  "recursive": false,
+                  "isPartOfKey": false
+                },
+                {
+                  "fieldPath": "_source_system",
+                  "nullable": true,
+                  "description": "Generator or home system that produced the row.",
+                  "type": {
+                    "type": {
+                      "com.linkedin.pegasus2avro.schema.StringType": {}
+                    }
+                  },
+                  "nativeDataType": "VARCHAR(40) CHAR SET UNICODE",
+                  "recursive": false,
+                  "isPartOfKey": false
+                },
+                {
+                  "fieldPath": "_ingested_at",
+                  "nullable": true,
+                  "description": "Load timestamp derived from as_of (never now()).",
+                  "type": {
+                    "type": {
+                      "com.linkedin.pegasus2avro.schema.TimeType": {}
+                    }
+                  },
+                  "nativeDataType": "TIMESTAMP(6) WITH TIME ZONE",
+                  "recursive": false,
+                  "isPartOfKey": false
+                },
+                {
+                  "fieldPath": "_edge_case_id",
+                  "nullable": true,
+                  "description": "edge_cases.yaml id when the row is planted for an edge case; otherwise null.",
+                  "type": {
+                    "type": {
+                      "com.linkedin.pegasus2avro.schema.StringType": {}
+                    }
+                  },
+                  "nativeDataType": "VARCHAR(20) CHAR SET UNICODE",
+                  "recursive": false,
+                  "isPartOfKey": false
+                }
+              ]
+            }
+          }
+        ]
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1797994124454,
+      "runId": "teradata-2026_12_23-02_48_35-oyxy25",
+      "lastRunId": "no-run-id-provided"
+    }
+  },
+  {
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:teradata,warehouse-prod.valumart_finance.journal_entry,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "dataPlatformInstance",
+    "aspect": {
+      "json": {
+        "platform": "urn:li:dataPlatform:teradata",
+        "instance": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:teradata,warehouse-prod)"
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1797994124455,
+      "runId": "teradata-2026_12_23-02_48_35-oyxy25",
+      "lastRunId": "no-run-id-provided"
+    }
+  },
+  {
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:teradata,warehouse-prod.valumart_finance.journal_entry,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "subTypes",
+    "aspect": {
+      "json": {
+        "typeNames": [
+          "Table"
+        ]
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1797994124455,
+      "runId": "teradata-2026_12_23-02_48_35-oyxy25",
+      "lastRunId": "no-run-id-provided"
+    }
+  },
+  {
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:teradata,warehouse-prod.valumart_finance.journal_entry,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "browsePathsV2",
+    "aspect": {
+      "json": {
+        "path": [
+          {
+            "id": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:teradata,warehouse-prod)",
+            "urn": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:teradata,warehouse-prod)"
+          },
+          {
+            "id": "urn:li:container:06c6e4d1d413c796487f377755997793",
+            "urn": "urn:li:container:06c6e4d1d413c796487f377755997793"
+          }
+        ]
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1797994124456,
+      "runId": "teradata-2026_12_23-02_48_35-oyxy25",
+      "lastRunId": "no-run-id-provided"
+    }
+  },
+  {
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:teradata,warehouse-prod.valumart_finance.material_ledger,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "container",
+    "aspect": {
+      "json": {
+        "container": "urn:li:container:06c6e4d1d413c796487f377755997793"
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1797994127718,
+      "runId": "teradata-2026_12_23-02_48_35-oyxy25",
+      "lastRunId": "no-run-id-provided"
+    }
+  },
+  {
+    "proposedSnapshot": {
+      "com.linkedin.pegasus2avro.metadata.snapshot.DatasetSnapshot": {
+        "urn": "urn:li:dataset:(urn:li:dataPlatform:teradata,warehouse-prod.valumart_finance.material_ledger,PROD)",
+        "aspects": [
+          {
+            "com.linkedin.pegasus2avro.common.Status": {
+              "removed": false
+            }
+          },
+          {
+            "com.linkedin.pegasus2avro.dataset.DatasetProperties": {
+              "customProperties": {},
+              "name": "material_ledger",
+              "description": "Monthly inventory valuation per item and store.",
+              "tags": []
+            }
+          },
+          {
+            "com.linkedin.pegasus2avro.schema.SchemaMetadata": {
+              "schemaName": "valumart_finance.material_ledger",
+              "platform": "urn:li:dataPlatform:teradata",
+              "version": 0,
+              "created": {
+                "time": 0,
+                "actor": "urn:li:corpuser:unknown"
+              },
+              "lastModified": {
+                "time": 0,
+                "actor": "urn:li:corpuser:unknown"
+              },
+              "hash": "",
+              "platformSchema": {
+                "com.linkedin.pegasus2avro.schema.MySqlDDL": {
+                  "tableSchema": ""
+                }
+              },
+              "fields": [
+                {
+                  "fieldPath": "item_sk",
+                  "nullable": false,
+                  "description": "Item.",
+                  "type": {
+                    "type": {
+                      "com.linkedin.pegasus2avro.schema.NumberType": {}
+                    }
+                  },
+                  "nativeDataType": "BIGINT",
+                  "recursive": false,
+                  "isPartOfKey": true
+                },
+                {
+                  "fieldPath": "store_sk",
+                  "nullable": false,
+                  "description": "Store.",
+                  "type": {
+                    "type": {
+                      "com.linkedin.pegasus2avro.schema.NumberType": {}
+                    }
+                  },
+                  "nativeDataType": "BIGINT",
+                  "recursive": false,
+                  "isPartOfKey": true
+                },
+                {
+                  "fieldPath": "period",
+                  "nullable": false,
+                  "description": "Fiscal period YYYY-MM.",
+                  "type": {
+                    "type": {
+                      "com.linkedin.pegasus2avro.schema.StringType": {}
+                    }
+                  },
+                  "nativeDataType": "VARCHAR(7) CHAR SET UNICODE",
+                  "recursive": false,
+                  "isPartOfKey": true
+                },
+                {
+                  "fieldPath": "qty",
+                  "nullable": true,
+                  "description": "Units on hand.",
+                  "type": {
+                    "type": {
+                      "com.linkedin.pegasus2avro.schema.NumberType": {}
+                    }
+                  },
+                  "nativeDataType": "BIGINT",
+                  "recursive": false,
+                  "isPartOfKey": false
+                },
+                {
+                  "fieldPath": "valuation",
+                  "nullable": true,
+                  "description": "Inventory value.",
+                  "type": {
+                    "type": {
+                      "com.linkedin.pegasus2avro.schema.NumberType": {}
+                    }
+                  },
+                  "nativeDataType": "DECIMAL(18, 2)",
+                  "recursive": false,
+                  "isPartOfKey": false
+                },
+                {
+                  "fieldPath": "_source_system",
+                  "nullable": true,
+                  "description": "Generator or home system that produced the row.",
+                  "type": {
+                    "type": {
+                      "com.linkedin.pegasus2avro.schema.StringType": {}
+                    }
+                  },
+                  "nativeDataType": "VARCHAR(40) CHAR SET UNICODE",
+                  "recursive": false,
+                  "isPartOfKey": false
+                },
+                {
+                  "fieldPath": "_ingested_at",
+                  "nullable": true,
+                  "description": "Load timestamp derived from as_of (never now()).",
+                  "type": {
+                    "type": {
+                      "com.linkedin.pegasus2avro.schema.TimeType": {}
+                    }
+                  },
+                  "nativeDataType": "TIMESTAMP(6) WITH TIME ZONE",
+                  "recursive": false,
+                  "isPartOfKey": false
+                },
+                {
+                  "fieldPath": "_edge_case_id",
+                  "nullable": true,
+                  "description": "edge_cases.yaml id when the row is planted for an edge case; otherwise null.",
+                  "type": {
+                    "type": {
+                      "com.linkedin.pegasus2avro.schema.StringType": {}
+                    }
+                  },
+                  "nativeDataType": "VARCHAR(20) CHAR SET UNICODE",
+                  "recursive": false,
+                  "isPartOfKey": false
+                }
+              ]
+            }
+          }
+        ]
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1797994127719,
+      "runId": "teradata-2026_12_23-02_48_35-oyxy25",
+      "lastRunId": "no-run-id-provided"
+    }
+  },
+  {
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:teradata,warehouse-prod.valumart_finance.material_ledger,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "dataPlatformInstance",
+    "aspect": {
+      "json": {
+        "platform": "urn:li:dataPlatform:teradata",
+        "instance": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:teradata,warehouse-prod)"
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1797994127720,
+      "runId": "teradata-2026_12_23-02_48_35-oyxy25",
+      "lastRunId": "no-run-id-provided"
+    }
+  },
+  {
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:teradata,warehouse-prod.valumart_finance.material_ledger,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "subTypes",
+    "aspect": {
+      "json": {
+        "typeNames": [
+          "Table"
+        ]
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1797994127720,
+      "runId": "teradata-2026_12_23-02_48_35-oyxy25",
+      "lastRunId": "no-run-id-provided"
+    }
+  },
+  {
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:teradata,warehouse-prod.valumart_finance.material_ledger,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "browsePathsV2",
+    "aspect": {
+      "json": {
+        "path": [
+          {
+            "id": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:teradata,warehouse-prod)",
+            "urn": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:teradata,warehouse-prod)"
+          },
+          {
+            "id": "urn:li:container:06c6e4d1d413c796487f377755997793",
+            "urn": "urn:li:container:06c6e4d1d413c796487f377755997793"
+          }
+        ]
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1797994127720,
+      "runId": "teradata-2026_12_23-02_48_35-oyxy25",
+      "lastRunId": "no-run-id-provided"
+    }
+  },
+  {
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:teradata,warehouse-prod.valumart_finance.v_journal_by_account,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "container",
+    "aspect": {
+      "json": {
+        "container": "urn:li:container:06c6e4d1d413c796487f377755997793"
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1797994127766,
+      "runId": "teradata-2026_12_23-02_48_35-oyxy25",
+      "lastRunId": "no-run-id-provided"
+    }
+  },
+  {
+    "proposedSnapshot": {
+      "com.linkedin.pegasus2avro.metadata.snapshot.DatasetSnapshot": {
+        "urn": "urn:li:dataset:(urn:li:dataPlatform:teradata,warehouse-prod.valumart_finance.v_journal_by_account,PROD)",
+        "aspects": [
+          {
+            "com.linkedin.pegasus2avro.common.Status": {
+              "removed": false
+            }
+          },
+          {
+            "com.linkedin.pegasus2avro.dataset.DatasetProperties": {
+              "customProperties": {
+                "view_definition": "REPLACE VIEW valumart_finance.v_journal_by_account AS\rSELECT j.gl_account_code AS gl_account_code,\r       a.name AS account_name,\r       a.account_type AS account_type,\r       COUNT(*) AS entry_count,\r       SUM(CASE WHEN j.debit_credit = 'debit' THEN j.amount ELSE 0 END) AS debit_amount,\r       SUM(CASE WHEN j.debit_credit = 'credit' THEN j.amount ELSE 0 END) AS credit_amount,\r       SUM(CASE WHEN j.debit_credit = 'debit' THEN j.amount ELSE -j.amount END) AS balance\rFROM valumart_finance.stg_journal_entry AS j\rLEFT JOIN valumart_finance.gl_account AS a ON a.gl_account_code = j.gl_account_code\rGROUP BY j.gl_account_code, a.name, a.account_type",
+                "is_view": "True"
+              },
+              "name": "v_journal_by_account",
+              "description": "Journal entries per general-ledger account: count, debits, credits and balance (debits minus credits).",
+              "tags": []
+            }
+          },
+          {
+            "com.linkedin.pegasus2avro.schema.SchemaMetadata": {
+              "schemaName": "valumart_finance.v_journal_by_account",
+              "platform": "urn:li:dataPlatform:teradata",
+              "version": 0,
+              "created": {
+                "time": 0,
+                "actor": "urn:li:corpuser:unknown"
+              },
+              "lastModified": {
+                "time": 0,
+                "actor": "urn:li:corpuser:unknown"
+              },
+              "hash": "",
+              "platformSchema": {
+                "com.linkedin.pegasus2avro.schema.MySqlDDL": {
+                  "tableSchema": ""
+                }
+              },
+              "fields": [
+                {
+                  "fieldPath": "gl_account_code",
+                  "nullable": false,
+                  "type": {
+                    "type": {
+                      "com.linkedin.pegasus2avro.schema.StringType": {}
+                    }
+                  },
+                  "nativeDataType": "VARCHAR(10) CHAR SET UNICODE",
+                  "recursive": false,
+                  "isPartOfKey": false
+                },
+                {
+                  "fieldPath": "account_name",
+                  "nullable": false,
+                  "type": {
+                    "type": {
+                      "com.linkedin.pegasus2avro.schema.StringType": {}
+                    }
+                  },
+                  "nativeDataType": "VARCHAR(100) CHAR SET UNICODE",
+                  "recursive": false,
+                  "isPartOfKey": false
+                },
+                {
+                  "fieldPath": "account_type",
+                  "nullable": false,
+                  "type": {
+                    "type": {
+                      "com.linkedin.pegasus2avro.schema.StringType": {}
+                    }
+                  },
+                  "nativeDataType": "VARCHAR(9) CHAR SET UNICODE",
+                  "recursive": false,
+                  "isPartOfKey": false
+                },
+                {
+                  "fieldPath": "entry_count",
+                  "nullable": true,
+                  "type": {
+                    "type": {
+                      "com.linkedin.pegasus2avro.schema.NumberType": {}
+                    }
+                  },
+                  "nativeDataType": "BIGINT",
+                  "recursive": false,
+                  "isPartOfKey": false
+                },
+                {
+                  "fieldPath": "debit_amount",
+                  "nullable": true,
+                  "type": {
+                    "type": {
+                      "com.linkedin.pegasus2avro.schema.NumberType": {}
+                    }
+                  },
+                  "nativeDataType": "DECIMAL(18, 2)",
+                  "recursive": false,
+                  "isPartOfKey": false
+                },
+                {
+                  "fieldPath": "credit_amount",
+                  "nullable": true,
+                  "type": {
+                    "type": {
+                      "com.linkedin.pegasus2avro.schema.NumberType": {}
+                    }
+                  },
+                  "nativeDataType": "DECIMAL(18, 2)",
+                  "recursive": false,
+                  "isPartOfKey": false
+                },
+                {
+                  "fieldPath": "balance",
+                  "nullable": true,
+                  "type": {
+                    "type": {
+                      "com.linkedin.pegasus2avro.schema.NumberType": {}
+                    }
+                  },
+                  "nativeDataType": "DECIMAL(18, 2)",
+                  "recursive": false,
+                  "isPartOfKey": false
+                }
+              ]
+            }
+          }
+        ]
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1797994127767,
+      "runId": "teradata-2026_12_23-02_48_35-oyxy25",
+      "lastRunId": "no-run-id-provided"
+    }
+  },
+  {
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:teradata,warehouse-prod.valumart_finance.v_journal_by_account,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "dataPlatformInstance",
+    "aspect": {
+      "json": {
+        "platform": "urn:li:dataPlatform:teradata",
+        "instance": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:teradata,warehouse-prod)"
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1797994127768,
+      "runId": "teradata-2026_12_23-02_48_35-oyxy25",
+      "lastRunId": "no-run-id-provided"
+    }
+  },
+  {
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:teradata,warehouse-prod.valumart_finance.v_journal_by_account,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "subTypes",
+    "aspect": {
+      "json": {
+        "typeNames": [
+          "View"
+        ]
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1797994127768,
+      "runId": "teradata-2026_12_23-02_48_35-oyxy25",
+      "lastRunId": "no-run-id-provided"
+    }
+  },
+  {
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:teradata,warehouse-prod.valumart_finance.v_journal_by_account,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "viewProperties",
+    "aspect": {
+      "json": {
+        "materialized": false,
+        "viewLogic": "REPLACE VIEW valumart_finance.v_journal_by_account AS\rSELECT j.gl_account_code AS gl_account_code,\r       a.name AS account_name,\r       a.account_type AS account_type,\r       COUNT(*) AS entry_count,\r       SUM(CASE WHEN j.debit_credit = 'debit' THEN j.amount ELSE 0 END) AS debit_amount,\r       SUM(CASE WHEN j.debit_credit = 'credit' THEN j.amount ELSE 0 END) AS credit_amount,\r       SUM(CASE WHEN j.debit_credit = 'debit' THEN j.amount ELSE -j.amount END) AS balance\rFROM valumart_finance.stg_journal_entry AS j\rLEFT JOIN valumart_finance.gl_account AS a ON a.gl_account_code = j.gl_account_code\rGROUP BY j.gl_account_code, a.name, a.account_type",
+        "viewLanguage": "SQL"
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1797994127768,
+      "runId": "teradata-2026_12_23-02_48_35-oyxy25",
+      "lastRunId": "no-run-id-provided"
+    }
+  },
+  {
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:teradata,warehouse-prod.valumart_finance.v_journal_by_account,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "browsePathsV2",
+    "aspect": {
+      "json": {
+        "path": [
+          {
+            "id": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:teradata,warehouse-prod)",
+            "urn": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:teradata,warehouse-prod)"
+          },
+          {
+            "id": "urn:li:container:06c6e4d1d413c796487f377755997793",
+            "urn": "urn:li:container:06c6e4d1d413c796487f377755997793"
+          }
+        ]
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1797994127769,
+      "runId": "teradata-2026_12_23-02_48_35-oyxy25",
+      "lastRunId": "no-run-id-provided"
+    }
+  },
+  {
+    "entityType": "container",
+    "entityUrn": "urn:li:container:9956d39f27605501df7d99de5589df6e",
+    "changeType": "UPSERT",
+    "aspectName": "containerProperties",
+    "aspect": {
+      "json": {
+        "customProperties": {
+          "platform": "teradata",
+          "instance": "warehouse-prod",
+          "env": "PROD",
+          "database": "valumart_sales"
+        },
+        "name": "valumart_sales",
+        "env": "PROD"
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1797994129348,
+      "runId": "teradata-2026_12_23-02_48_35-oyxy25",
+      "lastRunId": "no-run-id-provided"
+    }
+  },
+  {
+    "entityType": "container",
+    "entityUrn": "urn:li:container:9956d39f27605501df7d99de5589df6e",
+    "changeType": "UPSERT",
+    "aspectName": "status",
+    "aspect": {
+      "json": {
+        "removed": false
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1797994129348,
+      "runId": "teradata-2026_12_23-02_48_35-oyxy25",
+      "lastRunId": "no-run-id-provided"
+    }
+  },
+  {
+    "entityType": "container",
+    "entityUrn": "urn:li:container:9956d39f27605501df7d99de5589df6e",
+    "changeType": "UPSERT",
+    "aspectName": "dataPlatformInstance",
+    "aspect": {
+      "json": {
+        "platform": "urn:li:dataPlatform:teradata",
+        "instance": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:teradata,warehouse-prod)"
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1797994129349,
+      "runId": "teradata-2026_12_23-02_48_35-oyxy25",
+      "lastRunId": "no-run-id-provided"
+    }
+  },
+  {
+    "entityType": "container",
+    "entityUrn": "urn:li:container:9956d39f27605501df7d99de5589df6e",
+    "changeType": "UPSERT",
+    "aspectName": "subTypes",
+    "aspect": {
+      "json": {
+        "typeNames": [
+          "Database"
+        ]
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1797994129349,
+      "runId": "teradata-2026_12_23-02_48_35-oyxy25",
+      "lastRunId": "no-run-id-provided"
+    }
+  },
+  {
+    "entityType": "container",
+    "entityUrn": "urn:li:container:9956d39f27605501df7d99de5589df6e",
+    "changeType": "UPSERT",
+    "aspectName": "browsePathsV2",
+    "aspect": {
+      "json": {
+        "path": [
+          {
+            "id": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:teradata,warehouse-prod)",
+            "urn": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:teradata,warehouse-prod)"
+          }
+        ]
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1797994129349,
+      "runId": "teradata-2026_12_23-02_48_35-oyxy25",
+      "lastRunId": "no-run-id-provided"
+    }
+  },
+  {
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:teradata,warehouse-prod.valumart_sales.store_sales,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "container",
+    "aspect": {
+      "json": {
+        "container": "urn:li:container:9956d39f27605501df7d99de5589df6e"
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1797994129369,
+      "runId": "teradata-2026_12_23-02_48_35-oyxy25",
+      "lastRunId": "no-run-id-provided"
+    }
+  },
+  {
+    "proposedSnapshot": {
+      "com.linkedin.pegasus2avro.metadata.snapshot.DatasetSnapshot": {
+        "urn": "urn:li:dataset:(urn:li:dataPlatform:teradata,warehouse-prod.valumart_sales.store_sales,PROD)",
+        "aspects": [
+          {
+            "com.linkedin.pegasus2avro.common.Status": {
+              "removed": false
+            }
+          },
+          {
+            "com.linkedin.pegasus2avro.dataset.DatasetProperties": {
+              "customProperties": {},
+              "name": "store_sales",
+              "description": "One POS sale line. A store order (ticket) is the set of lines sharing ss_ticket_number; there is no order-header table in record systems.",
+              "tags": []
+            }
+          },
+          {
+            "com.linkedin.pegasus2avro.schema.SchemaMetadata": {
+              "schemaName": "valumart_sales.store_sales",
+              "platform": "urn:li:dataPlatform:teradata",
+              "version": 0,
+              "created": {
+                "time": 0,
+                "actor": "urn:li:corpuser:unknown"
+              },
+              "lastModified": {
+                "time": 0,
+                "actor": "urn:li:corpuser:unknown"
+              },
+              "hash": "",
+              "platformSchema": {
+                "com.linkedin.pegasus2avro.schema.MySqlDDL": {
+                  "tableSchema": ""
+                }
+              },
+              "fields": [
+                {
+                  "fieldPath": "ss_sold_date_sk",
+                  "nullable": true,
+                  "description": "Foreign key to date_dim.d_date_sk (role: sold date).",
+                  "type": {
+                    "type": {
+                      "com.linkedin.pegasus2avro.schema.NumberType": {}
+                    }
+                  },
+                  "nativeDataType": "BIGINT",
+                  "recursive": false,
+                  "isPartOfKey": false
+                },
+                {
+                  "fieldPath": "ss_sold_time_sk",
+                  "nullable": true,
+                  "description": "Foreign key to time_dim.t_time_sk (role: sold time).",
+                  "type": {
+                    "type": {
+                      "com.linkedin.pegasus2avro.schema.NumberType": {}
+                    }
+                  },
+                  "nativeDataType": "BIGINT",
+                  "recursive": false,
+                  "isPartOfKey": false
+                },
+                {
+                  "fieldPath": "ss_item_sk",
+                  "nullable": false,
+                  "description": "Foreign key to item.i_item_sk (role: item).",
+                  "type": {
+                    "type": {
+                      "com.linkedin.pegasus2avro.schema.NumberType": {}
+                    }
+                  },
+                  "nativeDataType": "BIGINT",
+                  "recursive": false,
+                  "isPartOfKey": true
+                },
+                {
+                  "fieldPath": "ss_customer_sk",
+                  "nullable": true,
+                  "description": "Foreign key to customer.c_customer_sk (role: customer).",
+                  "type": {
+                    "type": {
+                      "com.linkedin.pegasus2avro.schema.NumberType": {}
+                    }
+                  },
+                  "nativeDataType": "BIGINT",
+                  "recursive": false,
+                  "isPartOfKey": false
+                },
+                {
+                  "fieldPath": "ss_cdemo_sk",
+                  "nullable": true,
+                  "description": "Foreign key to customer_demographics.cd_demo_sk (role: cdemo).",
+                  "type": {
+                    "type": {
+                      "com.linkedin.pegasus2avro.schema.NumberType": {}
+                    }
+                  },
+                  "nativeDataType": "BIGINT",
+                  "recursive": false,
+                  "isPartOfKey": false
+                },
+                {
+                  "fieldPath": "ss_hdemo_sk",
+                  "nullable": true,
+                  "description": "Foreign key to household_demographics.hd_demo_sk (role: hdemo).",
+                  "type": {
+                    "type": {
+                      "com.linkedin.pegasus2avro.schema.NumberType": {}
+                    }
+                  },
+                  "nativeDataType": "BIGINT",
+                  "recursive": false,
+                  "isPartOfKey": false
+                },
+                {
+                  "fieldPath": "ss_addr_sk",
+                  "nullable": true,
+                  "description": "Foreign key to customer_address.ca_address_sk (role: addr).",
+                  "type": {
+                    "type": {
+                      "com.linkedin.pegasus2avro.schema.NumberType": {}
+                    }
+                  },
+                  "nativeDataType": "BIGINT",
+                  "recursive": false,
+                  "isPartOfKey": false
+                },
+                {
+                  "fieldPath": "ss_store_sk",
+                  "nullable": true,
+                  "description": "Foreign key to store.s_store_sk (role: store).",
+                  "type": {
+                    "type": {
+                      "com.linkedin.pegasus2avro.schema.NumberType": {}
+                    }
+                  },
+                  "nativeDataType": "BIGINT",
+                  "recursive": false,
+                  "isPartOfKey": false
+                },
+                {
+                  "fieldPath": "ss_promo_sk",
+                  "nullable": true,
+                  "description": "Foreign key to promotion.p_promo_sk (role: promo).",
+                  "type": {
+                    "type": {
+                      "com.linkedin.pegasus2avro.schema.NumberType": {}
+                    }
+                  },
+                  "nativeDataType": "BIGINT",
+                  "recursive": false,
+                  "isPartOfKey": false
+                },
+                {
+                  "fieldPath": "ss_ticket_number",
+                  "nullable": false,
+                  "description": "Order / ticket number stored on the fact (degenerate dimension); lines sharing it form one order.",
+                  "type": {
+                    "type": {
+                      "com.linkedin.pegasus2avro.schema.NumberType": {}
+                    }
+                  },
+                  "nativeDataType": "BIGINT",
+                  "recursive": false,
+                  "isPartOfKey": true
+                },
+                {
+                  "fieldPath": "ss_quantity",
+                  "nullable": true,
+                  "description": "Units sold on the line.",
+                  "type": {
+                    "type": {
+                      "com.linkedin.pegasus2avro.schema.NumberType": {}
+                    }
+                  },
+                  "nativeDataType": "BIGINT",
+                  "recursive": false,
+                  "isPartOfKey": false
+                },
+                {
+                  "fieldPath": "ss_wholesale_cost",
+                  "nullable": true,
+                  "description": "Wholesale cost per unit.",
+                  "type": {
+                    "type": {
+                      "com.linkedin.pegasus2avro.schema.NumberType": {}
+                    }
+                  },
+                  "nativeDataType": "DECIMAL(7, 2)",
+                  "recursive": false,
+                  "isPartOfKey": false
+                },
+                {
+                  "fieldPath": "ss_list_price",
+                  "nullable": true,
+                  "description": "List price per unit.",
+                  "type": {
+                    "type": {
+                      "com.linkedin.pegasus2avro.schema.NumberType": {}
+                    }
+                  },
+                  "nativeDataType": "DECIMAL(7, 2)",
+                  "recursive": false,
+                  "isPartOfKey": false
+                },
+                {
+                  "fieldPath": "ss_sales_price",
+                  "nullable": true,
+                  "description": "Actual sales price per unit.",
+                  "type": {
+                    "type": {
+                      "com.linkedin.pegasus2avro.schema.NumberType": {}
+                    }
+                  },
+                  "nativeDataType": "DECIMAL(7, 2)",
+                  "recursive": false,
+                  "isPartOfKey": false
+                },
+                {
+                  "fieldPath": "ss_ext_discount_amt",
+                  "nullable": true,
+                  "description": "Extended discount amount for the line.",
+                  "type": {
+                    "type": {
+                      "com.linkedin.pegasus2avro.schema.NumberType": {}
+                    }
+                  },
+                  "nativeDataType": "DECIMAL(7, 2)",
+                  "recursive": false,
+                  "isPartOfKey": false
+                },
+                {
+                  "fieldPath": "ss_ext_sales_price",
+                  "nullable": true,
+                  "description": "Extended sales price (quantity x sales price).",
+                  "type": {
+                    "type": {
+                      "com.linkedin.pegasus2avro.schema.NumberType": {}
+                    }
+                  },
+                  "nativeDataType": "DECIMAL(7, 2)",
+                  "recursive": false,
+                  "isPartOfKey": false
+                },
+                {
+                  "fieldPath": "ss_ext_wholesale_cost",
+                  "nullable": true,
+                  "description": "Extended wholesale cost.",
+                  "type": {
+                    "type": {
+                      "com.linkedin.pegasus2avro.schema.NumberType": {}
+                    }
+                  },
+                  "nativeDataType": "DECIMAL(7, 2)",
+                  "recursive": false,
+                  "isPartOfKey": false
+                },
+                {
+                  "fieldPath": "ss_ext_list_price",
+                  "nullable": true,
+                  "description": "Extended list price.",
+                  "type": {
+                    "type": {
+                      "com.linkedin.pegasus2avro.schema.NumberType": {}
+                    }
+                  },
+                  "nativeDataType": "DECIMAL(7, 2)",
+                  "recursive": false,
+                  "isPartOfKey": false
+                },
+                {
+                  "fieldPath": "ss_ext_tax",
+                  "nullable": true,
+                  "description": "Extended tax.",
+                  "type": {
+                    "type": {
+                      "com.linkedin.pegasus2avro.schema.NumberType": {}
+                    }
+                  },
+                  "nativeDataType": "DECIMAL(7, 2)",
+                  "recursive": false,
+                  "isPartOfKey": false
+                },
+                {
+                  "fieldPath": "ss_coupon_amt",
+                  "nullable": true,
+                  "description": "Coupon amount applied.",
+                  "type": {
+                    "type": {
+                      "com.linkedin.pegasus2avro.schema.NumberType": {}
+                    }
+                  },
+                  "nativeDataType": "DECIMAL(7, 2)",
+                  "recursive": false,
+                  "isPartOfKey": false
+                },
+                {
+                  "fieldPath": "ss_net_paid",
+                  "nullable": true,
+                  "description": "Net amount paid (net revenue basis).",
+                  "type": {
+                    "type": {
+                      "com.linkedin.pegasus2avro.schema.NumberType": {}
+                    }
+                  },
+                  "nativeDataType": "DECIMAL(7, 2)",
+                  "recursive": false,
+                  "isPartOfKey": false
+                },
+                {
+                  "fieldPath": "ss_net_paid_inc_tax",
+                  "nullable": true,
+                  "description": "Net paid including tax.",
+                  "type": {
+                    "type": {
+                      "com.linkedin.pegasus2avro.schema.NumberType": {}
+                    }
+                  },
+                  "nativeDataType": "DECIMAL(7, 2)",
+                  "recursive": false,
+                  "isPartOfKey": false
+                },
+                {
+                  "fieldPath": "ss_net_profit",
+                  "nullable": true,
+                  "description": "Net profit on the line.",
+                  "type": {
+                    "type": {
+                      "com.linkedin.pegasus2avro.schema.NumberType": {}
+                    }
+                  },
+                  "nativeDataType": "DECIMAL(7, 2)",
+                  "recursive": false,
+                  "isPartOfKey": false
+                }
+              ]
+            }
+          }
+        ]
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1797994129371,
+      "runId": "teradata-2026_12_23-02_48_35-oyxy25",
+      "lastRunId": "no-run-id-provided"
+    }
+  },
+  {
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:teradata,warehouse-prod.valumart_sales.store_sales,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "dataPlatformInstance",
+    "aspect": {
+      "json": {
+        "platform": "urn:li:dataPlatform:teradata",
+        "instance": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:teradata,warehouse-prod)"
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1797994129372,
+      "runId": "teradata-2026_12_23-02_48_35-oyxy25",
+      "lastRunId": "no-run-id-provided"
+    }
+  },
+  {
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:teradata,warehouse-prod.valumart_sales.store_sales,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "subTypes",
+    "aspect": {
+      "json": {
+        "typeNames": [
+          "Table"
+        ]
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1797994129372,
+      "runId": "teradata-2026_12_23-02_48_35-oyxy25",
+      "lastRunId": "no-run-id-provided"
+    }
+  },
+  {
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:teradata,warehouse-prod.valumart_sales.store_sales,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "browsePathsV2",
+    "aspect": {
+      "json": {
+        "path": [
+          {
+            "id": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:teradata,warehouse-prod)",
+            "urn": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:teradata,warehouse-prod)"
+          },
+          {
+            "id": "urn:li:container:9956d39f27605501df7d99de5589df6e",
+            "urn": "urn:li:container:9956d39f27605501df7d99de5589df6e"
+          }
+        ]
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1797994129373,
+      "runId": "teradata-2026_12_23-02_48_35-oyxy25",
+      "lastRunId": "no-run-id-provided"
+    }
+  },
+  {
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:teradata,warehouse-prod.valumart_sales.stg_store_sales,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "container",
+    "aspect": {
+      "json": {
+        "container": "urn:li:container:9956d39f27605501df7d99de5589df6e"
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1797994131844,
+      "runId": "teradata-2026_12_23-02_48_35-oyxy25",
+      "lastRunId": "no-run-id-provided"
+    }
+  },
+  {
+    "proposedSnapshot": {
+      "com.linkedin.pegasus2avro.metadata.snapshot.DatasetSnapshot": {
+        "urn": "urn:li:dataset:(urn:li:dataPlatform:teradata,warehouse-prod.valumart_sales.stg_store_sales,PROD)",
+        "aspects": [
+          {
+            "com.linkedin.pegasus2avro.common.Status": {
+              "removed": false
+            }
+          },
+          {
+            "com.linkedin.pegasus2avro.dataset.DatasetProperties": {
+              "customProperties": {
+                "view_definition": "REPLACE VIEW \"valumart_sales\".\"stg_store_sales\" AS SELECT \"ss_sold_date_sk\", \"ss_sold_time_sk\", \"ss_item_sk\", \"ss_customer_sk\", \"ss_cdemo_sk\", \"ss_hdemo_sk\", \"ss_addr_sk\", \"ss_store_sk\", \"ss_promo_sk\", \"ss_ticket_number\", \"ss_quantity\", \"ss_wholesale_cost\", \"ss_list_price\", \"ss_sales_price\", \"ss_ext_discount_amt\", \"ss_ext_sales_price\", \"ss_ext_wholesale_cost\", \"ss_ext_list_price\", \"ss_ext_tax\", \"ss_coupon_amt\", \"ss_net_paid\", \"ss_net_paid_inc_tax\", \"ss_net_profit\" FROM \"valumart_sales\".\"store_sales\"",
+                "is_view": "True"
+              },
+              "name": "stg_store_sales",
+              "description": "Staging view over valumart_sales.store_sales with an explicit column list. One POS sale line. A store order (ticket) is the set of lines sharing ss_ticket_number; there is no order-header table in record systems.",
+              "tags": []
+            }
+          },
+          {
+            "com.linkedin.pegasus2avro.schema.SchemaMetadata": {
+              "schemaName": "valumart_sales.stg_store_sales",
+              "platform": "urn:li:dataPlatform:teradata",
+              "version": 0,
+              "created": {
+                "time": 0,
+                "actor": "urn:li:corpuser:unknown"
+              },
+              "lastModified": {
+                "time": 0,
+                "actor": "urn:li:corpuser:unknown"
+              },
+              "hash": "",
+              "platformSchema": {
+                "com.linkedin.pegasus2avro.schema.MySqlDDL": {
+                  "tableSchema": ""
+                }
+              },
+              "fields": [
+                {
+                  "fieldPath": "ss_sold_date_sk",
+                  "nullable": true,
+                  "type": {
+                    "type": {
+                      "com.linkedin.pegasus2avro.schema.NumberType": {}
+                    }
+                  },
+                  "nativeDataType": "BIGINT",
+                  "recursive": false,
+                  "isPartOfKey": false
+                },
+                {
+                  "fieldPath": "ss_sold_time_sk",
+                  "nullable": true,
+                  "type": {
+                    "type": {
+                      "com.linkedin.pegasus2avro.schema.NumberType": {}
+                    }
+                  },
+                  "nativeDataType": "BIGINT",
+                  "recursive": false,
+                  "isPartOfKey": false
+                },
+                {
+                  "fieldPath": "ss_item_sk",
+                  "nullable": false,
+                  "type": {
+                    "type": {
+                      "com.linkedin.pegasus2avro.schema.NumberType": {}
+                    }
+                  },
+                  "nativeDataType": "BIGINT",
+                  "recursive": false,
+                  "isPartOfKey": false
+                },
+                {
+                  "fieldPath": "ss_customer_sk",
+                  "nullable": true,
+                  "type": {
+                    "type": {
+                      "com.linkedin.pegasus2avro.schema.NumberType": {}
+                    }
+                  },
+                  "nativeDataType": "BIGINT",
+                  "recursive": false,
+                  "isPartOfKey": false
+                },
+                {
+                  "fieldPath": "ss_cdemo_sk",
+                  "nullable": true,
+                  "type": {
+                    "type": {
+                      "com.linkedin.pegasus2avro.schema.NumberType": {}
+                    }
+                  },
+                  "nativeDataType": "BIGINT",
+                  "recursive": false,
+                  "isPartOfKey": false
+                },
+                {
+                  "fieldPath": "ss_hdemo_sk",
+                  "nullable": true,
+                  "type": {
+                    "type": {
+                      "com.linkedin.pegasus2avro.schema.NumberType": {}
+                    }
+                  },
+                  "nativeDataType": "BIGINT",
+                  "recursive": false,
+                  "isPartOfKey": false
+                },
+                {
+                  "fieldPath": "ss_addr_sk",
+                  "nullable": true,
+                  "type": {
+                    "type": {
+                      "com.linkedin.pegasus2avro.schema.NumberType": {}
+                    }
+                  },
+                  "nativeDataType": "BIGINT",
+                  "recursive": false,
+                  "isPartOfKey": false
+                },
+                {
+                  "fieldPath": "ss_store_sk",
+                  "nullable": true,
+                  "type": {
+                    "type": {
+                      "com.linkedin.pegasus2avro.schema.NumberType": {}
+                    }
+                  },
+                  "nativeDataType": "BIGINT",
+                  "recursive": false,
+                  "isPartOfKey": false
+                },
+                {
+                  "fieldPath": "ss_promo_sk",
+                  "nullable": true,
+                  "type": {
+                    "type": {
+                      "com.linkedin.pegasus2avro.schema.NumberType": {}
+                    }
+                  },
+                  "nativeDataType": "BIGINT",
+                  "recursive": false,
+                  "isPartOfKey": false
+                },
+                {
+                  "fieldPath": "ss_ticket_number",
+                  "nullable": false,
+                  "type": {
+                    "type": {
+                      "com.linkedin.pegasus2avro.schema.NumberType": {}
+                    }
+                  },
+                  "nativeDataType": "BIGINT",
+                  "recursive": false,
+                  "isPartOfKey": false
+                },
+                {
+                  "fieldPath": "ss_quantity",
+                  "nullable": true,
+                  "type": {
+                    "type": {
+                      "com.linkedin.pegasus2avro.schema.NumberType": {}
+                    }
+                  },
+                  "nativeDataType": "BIGINT",
+                  "recursive": false,
+                  "isPartOfKey": false
+                },
+                {
+                  "fieldPath": "ss_wholesale_cost",
+                  "nullable": true,
+                  "type": {
+                    "type": {
+                      "com.linkedin.pegasus2avro.schema.NumberType": {}
+                    }
+                  },
+                  "nativeDataType": "DECIMAL(7, 2)",
+                  "recursive": false,
+                  "isPartOfKey": false
+                },
+                {
+                  "fieldPath": "ss_list_price",
+                  "nullable": true,
+                  "type": {
+                    "type": {
+                      "com.linkedin.pegasus2avro.schema.NumberType": {}
+                    }
+                  },
+                  "nativeDataType": "DECIMAL(7, 2)",
+                  "recursive": false,
+                  "isPartOfKey": false
+                },
+                {
+                  "fieldPath": "ss_sales_price",
+                  "nullable": true,
+                  "type": {
+                    "type": {
+                      "com.linkedin.pegasus2avro.schema.NumberType": {}
+                    }
+                  },
+                  "nativeDataType": "DECIMAL(7, 2)",
+                  "recursive": false,
+                  "isPartOfKey": false
+                },
+                {
+                  "fieldPath": "ss_ext_discount_amt",
+                  "nullable": true,
+                  "type": {
+                    "type": {
+                      "com.linkedin.pegasus2avro.schema.NumberType": {}
+                    }
+                  },
+                  "nativeDataType": "DECIMAL(7, 2)",
+                  "recursive": false,
+                  "isPartOfKey": false
+                },
+                {
+                  "fieldPath": "ss_ext_sales_price",
+                  "nullable": true,
+                  "type": {
+                    "type": {
+                      "com.linkedin.pegasus2avro.schema.NumberType": {}
+                    }
+                  },
+                  "nativeDataType": "DECIMAL(7, 2)",
+                  "recursive": false,
+                  "isPartOfKey": false
+                },
+                {
+                  "fieldPath": "ss_ext_wholesale_cost",
+                  "nullable": true,
+                  "type": {
+                    "type": {
+                      "com.linkedin.pegasus2avro.schema.NumberType": {}
+                    }
+                  },
+                  "nativeDataType": "DECIMAL(7, 2)",
+                  "recursive": false,
+                  "isPartOfKey": false
+                },
+                {
+                  "fieldPath": "ss_ext_list_price",
+                  "nullable": true,
+                  "type": {
+                    "type": {
+                      "com.linkedin.pegasus2avro.schema.NumberType": {}
+                    }
+                  },
+                  "nativeDataType": "DECIMAL(7, 2)",
+                  "recursive": false,
+                  "isPartOfKey": false
+                },
+                {
+                  "fieldPath": "ss_ext_tax",
+                  "nullable": true,
+                  "type": {
+                    "type": {
+                      "com.linkedin.pegasus2avro.schema.NumberType": {}
+                    }
+                  },
+                  "nativeDataType": "DECIMAL(7, 2)",
+                  "recursive": false,
+                  "isPartOfKey": false
+                },
+                {
+                  "fieldPath": "ss_coupon_amt",
+                  "nullable": true,
+                  "type": {
+                    "type": {
+                      "com.linkedin.pegasus2avro.schema.NumberType": {}
+                    }
+                  },
+                  "nativeDataType": "DECIMAL(7, 2)",
+                  "recursive": false,
+                  "isPartOfKey": false
+                },
+                {
+                  "fieldPath": "ss_net_paid",
+                  "nullable": true,
+                  "type": {
+                    "type": {
+                      "com.linkedin.pegasus2avro.schema.NumberType": {}
+                    }
+                  },
+                  "nativeDataType": "DECIMAL(7, 2)",
+                  "recursive": false,
+                  "isPartOfKey": false
+                },
+                {
+                  "fieldPath": "ss_net_paid_inc_tax",
+                  "nullable": true,
+                  "type": {
+                    "type": {
+                      "com.linkedin.pegasus2avro.schema.NumberType": {}
+                    }
+                  },
+                  "nativeDataType": "DECIMAL(7, 2)",
+                  "recursive": false,
+                  "isPartOfKey": false
+                },
+                {
+                  "fieldPath": "ss_net_profit",
+                  "nullable": true,
+                  "type": {
+                    "type": {
+                      "com.linkedin.pegasus2avro.schema.NumberType": {}
+                    }
+                  },
+                  "nativeDataType": "DECIMAL(7, 2)",
+                  "recursive": false,
+                  "isPartOfKey": false
+                }
+              ]
+            }
+          }
+        ]
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1797994131846,
+      "runId": "teradata-2026_12_23-02_48_35-oyxy25",
+      "lastRunId": "no-run-id-provided"
+    }
+  },
+  {
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:teradata,warehouse-prod.valumart_sales.stg_store_sales,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "dataPlatformInstance",
+    "aspect": {
+      "json": {
+        "platform": "urn:li:dataPlatform:teradata",
+        "instance": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:teradata,warehouse-prod)"
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1797994131847,
+      "runId": "teradata-2026_12_23-02_48_35-oyxy25",
+      "lastRunId": "no-run-id-provided"
+    }
+  },
+  {
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:teradata,warehouse-prod.valumart_sales.stg_store_sales,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "subTypes",
+    "aspect": {
+      "json": {
+        "typeNames": [
+          "View"
+        ]
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1797994131848,
+      "runId": "teradata-2026_12_23-02_48_35-oyxy25",
+      "lastRunId": "no-run-id-provided"
+    }
+  },
+  {
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:teradata,warehouse-prod.valumart_sales.stg_store_sales,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "viewProperties",
+    "aspect": {
+      "json": {
+        "materialized": false,
+        "viewLogic": "REPLACE VIEW \"valumart_sales\".\"stg_store_sales\" AS SELECT \"ss_sold_date_sk\", \"ss_sold_time_sk\", \"ss_item_sk\", \"ss_customer_sk\", \"ss_cdemo_sk\", \"ss_hdemo_sk\", \"ss_addr_sk\", \"ss_store_sk\", \"ss_promo_sk\", \"ss_ticket_number\", \"ss_quantity\", \"ss_wholesale_cost\", \"ss_list_price\", \"ss_sales_price\", \"ss_ext_discount_amt\", \"ss_ext_sales_price\", \"ss_ext_wholesale_cost\", \"ss_ext_list_price\", \"ss_ext_tax\", \"ss_coupon_amt\", \"ss_net_paid\", \"ss_net_paid_inc_tax\", \"ss_net_profit\" FROM \"valumart_sales\".\"store_sales\"",
+        "viewLanguage": "SQL"
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1797994131848,
+      "runId": "teradata-2026_12_23-02_48_35-oyxy25",
+      "lastRunId": "no-run-id-provided"
+    }
+  },
+  {
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:teradata,warehouse-prod.valumart_sales.stg_store_sales,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "browsePathsV2",
+    "aspect": {
+      "json": {
+        "path": [
+          {
+            "id": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:teradata,warehouse-prod)",
+            "urn": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:teradata,warehouse-prod)"
+          },
+          {
+            "id": "urn:li:container:9956d39f27605501df7d99de5589df6e",
+            "urn": "urn:li:container:9956d39f27605501df7d99de5589df6e"
+          }
+        ]
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1797994131848,
+      "runId": "teradata-2026_12_23-02_48_35-oyxy25",
+      "lastRunId": "no-run-id-provided"
+    }
+  },
+  {
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:teradata,warehouse-prod.valumart_sales.v_store_sales_by_item,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "container",
+    "aspect": {
+      "json": {
+        "container": "urn:li:container:9956d39f27605501df7d99de5589df6e"
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1797994132073,
+      "runId": "teradata-2026_12_23-02_48_35-oyxy25",
+      "lastRunId": "no-run-id-provided"
+    }
+  },
+  {
+    "proposedSnapshot": {
+      "com.linkedin.pegasus2avro.metadata.snapshot.DatasetSnapshot": {
+        "urn": "urn:li:dataset:(urn:li:dataPlatform:teradata,warehouse-prod.valumart_sales.v_store_sales_by_item,PROD)",
+        "aspects": [
+          {
+            "com.linkedin.pegasus2avro.common.Status": {
+              "removed": false
+            }
+          },
+          {
+            "com.linkedin.pegasus2avro.dataset.DatasetProperties": {
+              "customProperties": {
+                "view_definition": "REPLACE VIEW valumart_sales.v_store_sales_by_item AS\rWITH lines AS (\r  SELECT ss_item_sk,\r         COUNT(*) AS line_count,\r         COUNT(DISTINCT ss_ticket_number) AS ticket_count,\r         SUM(ss_quantity) AS units_sold,\r         SUM(ss_net_paid) AS net_paid,\r         SUM(ss_net_profit) AS net_profit\r  FROM valumart_sales.stg_store_sales\r  GROUP BY ss_item_sk\r)\rSELECT l.ss_item_sk AS item_sk,\r       i.i_item_id AS item_id,\r       i.i_product_name AS product_name,\r       COALESCE(i.i_category, 'unknown') AS category,\r       l.line_count AS line_count,\r       l.ticket_count AS ticket_count,\r       l.units_sold AS units_sold,\r       l.net_paid AS net_paid,\r       l.net_profit AS net_profit,\r       CASE WHEN l.net_paid > 0 THEN CAST(l.net_profit * 100 / l.net_paid AS DECIMAL(9,2)) END AS margin_pct\rFROM lines AS l\rLEFT JOIN valumart_product.item AS i ON i.i_item_sk = l.ss_item_sk",
+                "is_view": "True"
+              },
+              "name": "v_store_sales_by_item",
+              "description": "Store sales per item with its category: lines, tickets, units, net paid, profit and margin. Level 1 of the view chain (WH-VIEW-1).",
+              "tags": []
+            }
+          },
+          {
+            "com.linkedin.pegasus2avro.schema.SchemaMetadata": {
+              "schemaName": "valumart_sales.v_store_sales_by_item",
+              "platform": "urn:li:dataPlatform:teradata",
+              "version": 0,
+              "created": {
+                "time": 0,
+                "actor": "urn:li:corpuser:unknown"
+              },
+              "lastModified": {
+                "time": 0,
+                "actor": "urn:li:corpuser:unknown"
+              },
+              "hash": "",
+              "platformSchema": {
+                "com.linkedin.pegasus2avro.schema.MySqlDDL": {
+                  "tableSchema": ""
+                }
+              },
+              "fields": [
+                {
+                  "fieldPath": "item_sk",
+                  "nullable": false,
+                  "type": {
+                    "type": {
+                      "com.linkedin.pegasus2avro.schema.NumberType": {}
+                    }
+                  },
+                  "nativeDataType": "BIGINT",
+                  "recursive": false,
+                  "isPartOfKey": false
+                },
+                {
+                  "fieldPath": "item_id",
+                  "nullable": true,
+                  "type": {
+                    "type": {
+                      "com.linkedin.pegasus2avro.schema.StringType": {}
+                    }
+                  },
+                  "nativeDataType": "VARCHAR(16) CHAR SET UNICODE",
+                  "recursive": false,
+                  "isPartOfKey": false
+                },
+                {
+                  "fieldPath": "product_name",
+                  "nullable": true,
+                  "type": {
+                    "type": {
+                      "com.linkedin.pegasus2avro.schema.StringType": {}
+                    }
+                  },
+                  "nativeDataType": "VARCHAR(50) CHAR SET UNICODE",
+                  "recursive": false,
+                  "isPartOfKey": false
+                },
+                {
+                  "fieldPath": "category",
+                  "nullable": true,
+                  "type": {
+                    "type": {
+                      "com.linkedin.pegasus2avro.schema.StringType": {}
+                    }
+                  },
+                  "nativeDataType": "VARCHAR(50) CHAR SET UNICODE",
+                  "recursive": false,
+                  "isPartOfKey": false
+                },
+                {
+                  "fieldPath": "line_count",
+                  "nullable": false,
+                  "type": {
+                    "type": {
+                      "com.linkedin.pegasus2avro.schema.NumberType": {}
+                    }
+                  },
+                  "nativeDataType": "BIGINT",
+                  "recursive": false,
+                  "isPartOfKey": false
+                },
+                {
+                  "fieldPath": "ticket_count",
+                  "nullable": false,
+                  "type": {
+                    "type": {
+                      "com.linkedin.pegasus2avro.schema.NumberType": {}
+                    }
+                  },
+                  "nativeDataType": "BIGINT",
+                  "recursive": false,
+                  "isPartOfKey": false
+                },
+                {
+                  "fieldPath": "units_sold",
+                  "nullable": true,
+                  "type": {
+                    "type": {
+                      "com.linkedin.pegasus2avro.schema.NumberType": {}
+                    }
+                  },
+                  "nativeDataType": "BIGINT",
+                  "recursive": false,
+                  "isPartOfKey": false
+                },
+                {
+                  "fieldPath": "net_paid",
+                  "nullable": true,
+                  "type": {
+                    "type": {
+                      "com.linkedin.pegasus2avro.schema.NumberType": {}
+                    }
+                  },
+                  "nativeDataType": "DECIMAL(15, 2)",
+                  "recursive": false,
+                  "isPartOfKey": false
+                },
+                {
+                  "fieldPath": "net_profit",
+                  "nullable": true,
+                  "type": {
+                    "type": {
+                      "com.linkedin.pegasus2avro.schema.NumberType": {}
+                    }
+                  },
+                  "nativeDataType": "DECIMAL(15, 2)",
+                  "recursive": false,
+                  "isPartOfKey": false
+                },
+                {
+                  "fieldPath": "margin_pct",
+                  "nullable": true,
+                  "type": {
+                    "type": {
+                      "com.linkedin.pegasus2avro.schema.NumberType": {}
+                    }
+                  },
+                  "nativeDataType": "DECIMAL(9, 2)",
+                  "recursive": false,
+                  "isPartOfKey": false
+                }
+              ]
+            }
+          }
+        ]
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1797994132074,
+      "runId": "teradata-2026_12_23-02_48_35-oyxy25",
+      "lastRunId": "no-run-id-provided"
+    }
+  },
+  {
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:teradata,warehouse-prod.valumart_sales.v_store_sales_by_item,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "dataPlatformInstance",
+    "aspect": {
+      "json": {
+        "platform": "urn:li:dataPlatform:teradata",
+        "instance": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:teradata,warehouse-prod)"
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1797994132075,
+      "runId": "teradata-2026_12_23-02_48_35-oyxy25",
+      "lastRunId": "no-run-id-provided"
+    }
+  },
+  {
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:teradata,warehouse-prod.valumart_sales.v_store_sales_by_item,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "subTypes",
+    "aspect": {
+      "json": {
+        "typeNames": [
+          "View"
+        ]
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1797994132076,
+      "runId": "teradata-2026_12_23-02_48_35-oyxy25",
+      "lastRunId": "no-run-id-provided"
+    }
+  },
+  {
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:teradata,warehouse-prod.valumart_sales.v_store_sales_by_item,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "viewProperties",
+    "aspect": {
+      "json": {
+        "materialized": false,
+        "viewLogic": "REPLACE VIEW valumart_sales.v_store_sales_by_item AS\rWITH lines AS (\r  SELECT ss_item_sk,\r         COUNT(*) AS line_count,\r         COUNT(DISTINCT ss_ticket_number) AS ticket_count,\r         SUM(ss_quantity) AS units_sold,\r         SUM(ss_net_paid) AS net_paid,\r         SUM(ss_net_profit) AS net_profit\r  FROM valumart_sales.stg_store_sales\r  GROUP BY ss_item_sk\r)\rSELECT l.ss_item_sk AS item_sk,\r       i.i_item_id AS item_id,\r       i.i_product_name AS product_name,\r       COALESCE(i.i_category, 'unknown') AS category,\r       l.line_count AS line_count,\r       l.ticket_count AS ticket_count,\r       l.units_sold AS units_sold,\r       l.net_paid AS net_paid,\r       l.net_profit AS net_profit,\r       CASE WHEN l.net_paid > 0 THEN CAST(l.net_profit * 100 / l.net_paid AS DECIMAL(9,2)) END AS margin_pct\rFROM lines AS l\rLEFT JOIN valumart_product.item AS i ON i.i_item_sk = l.ss_item_sk",
+        "viewLanguage": "SQL"
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1797994132076,
+      "runId": "teradata-2026_12_23-02_48_35-oyxy25",
+      "lastRunId": "no-run-id-provided"
+    }
+  },
+  {
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:teradata,warehouse-prod.valumart_sales.v_store_sales_by_item,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "browsePathsV2",
+    "aspect": {
+      "json": {
+        "path": [
+          {
+            "id": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:teradata,warehouse-prod)",
+            "urn": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:teradata,warehouse-prod)"
+          },
+          {
+            "id": "urn:li:container:9956d39f27605501df7d99de5589df6e",
+            "urn": "urn:li:container:9956d39f27605501df7d99de5589df6e"
+          }
+        ]
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1797994132076,
+      "runId": "teradata-2026_12_23-02_48_35-oyxy25",
+      "lastRunId": "no-run-id-provided"
+    }
+  },
+  {
+    "entityType": "container",
+    "entityUrn": "urn:li:container:a86601cd0d3a6d5cc1dbcc9548d46694",
+    "changeType": "UPSERT",
+    "aspectName": "containerProperties",
+    "aspect": {
+      "json": {
+        "customProperties": {
+          "platform": "teradata",
+          "instance": "warehouse-prod",
+          "env": "PROD",
+          "database": "zz_edge"
+        },
+        "name": "zz_edge",
+        "env": "PROD"
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1797994135463,
+      "runId": "teradata-2026_12_23-02_48_35-oyxy25",
+      "lastRunId": "no-run-id-provided"
+    }
+  },
+  {
+    "entityType": "container",
+    "entityUrn": "urn:li:container:a86601cd0d3a6d5cc1dbcc9548d46694",
+    "changeType": "UPSERT",
+    "aspectName": "status",
+    "aspect": {
+      "json": {
+        "removed": false
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1797994135463,
+      "runId": "teradata-2026_12_23-02_48_35-oyxy25",
+      "lastRunId": "no-run-id-provided"
+    }
+  },
+  {
+    "entityType": "container",
+    "entityUrn": "urn:li:container:a86601cd0d3a6d5cc1dbcc9548d46694",
+    "changeType": "UPSERT",
+    "aspectName": "dataPlatformInstance",
+    "aspect": {
+      "json": {
+        "platform": "urn:li:dataPlatform:teradata",
+        "instance": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:teradata,warehouse-prod)"
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1797994135464,
+      "runId": "teradata-2026_12_23-02_48_35-oyxy25",
+      "lastRunId": "no-run-id-provided"
+    }
+  },
+  {
+    "entityType": "container",
+    "entityUrn": "urn:li:container:a86601cd0d3a6d5cc1dbcc9548d46694",
+    "changeType": "UPSERT",
+    "aspectName": "subTypes",
+    "aspect": {
+      "json": {
+        "typeNames": [
+          "Database"
+        ]
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1797994135464,
+      "runId": "teradata-2026_12_23-02_48_35-oyxy25",
+      "lastRunId": "no-run-id-provided"
+    }
+  },
+  {
+    "entityType": "container",
+    "entityUrn": "urn:li:container:a86601cd0d3a6d5cc1dbcc9548d46694",
+    "changeType": "UPSERT",
+    "aspectName": "browsePathsV2",
+    "aspect": {
+      "json": {
+        "path": [
+          {
+            "id": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:teradata,warehouse-prod)",
+            "urn": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:teradata,warehouse-prod)"
+          }
+        ]
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1797994135464,
+      "runId": "teradata-2026_12_23-02_48_35-oyxy25",
+      "lastRunId": "no-run-id-provided"
+    }
+  },
+  {
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:teradata,warehouse-prod.zz_edge.café_ventes,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "container",
+    "aspect": {
+      "json": {
+        "container": "urn:li:container:a86601cd0d3a6d5cc1dbcc9548d46694"
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1797994135467,
+      "runId": "teradata-2026_12_23-02_48_35-oyxy25",
+      "lastRunId": "no-run-id-provided"
+    }
+  },
+  {
+    "proposedSnapshot": {
+      "com.linkedin.pegasus2avro.metadata.snapshot.DatasetSnapshot": {
+        "urn": "urn:li:dataset:(urn:li:dataPlatform:teradata,warehouse-prod.zz_edge.café_ventes,PROD)",
+        "aspects": [
+          {
+            "com.linkedin.pegasus2avro.common.Status": {
+              "removed": false
+            }
+          },
+          {
+            "com.linkedin.pegasus2avro.dataset.DatasetProperties": {
+              "customProperties": {},
+              "name": "café_ventes",
+              "description": "EX-UNI-NAME: unicode table name; columns with a space, a dot and CJK.",
+              "tags": []
+            }
+          },
+          {
+            "com.linkedin.pegasus2avro.schema.SchemaMetadata": {
+              "schemaName": "zz_edge.café_ventes",
+              "platform": "urn:li:dataPlatform:teradata",
+              "version": 0,
+              "created": {
+                "time": 0,
+                "actor": "urn:li:corpuser:unknown"
+              },
+              "lastModified": {
+                "time": 0,
+                "actor": "urn:li:corpuser:unknown"
+              },
+              "hash": "",
+              "platformSchema": {
+                "com.linkedin.pegasus2avro.schema.MySqlDDL": {
+                  "tableSchema": ""
+                }
+              },
+              "fields": [
+                {
+                  "fieldPath": "id",
+                  "nullable": true,
+                  "type": {
+                    "type": {
+                      "com.linkedin.pegasus2avro.schema.NumberType": {}
+                    }
+                  },
+                  "nativeDataType": "INTEGER",
+                  "recursive": false,
+                  "isPartOfKey": false
+                },
+                {
+                  "fieldPath": "col with space",
+                  "nullable": true,
+                  "type": {
+                    "type": {
+                      "com.linkedin.pegasus2avro.schema.StringType": {}
+                    }
+                  },
+                  "nativeDataType": "VARCHAR(40) CHAR SET LATIN",
+                  "recursive": false,
+                  "isPartOfKey": false
+                },
+                {
+                  "fieldPath": "col.with.dot",
+                  "nullable": true,
+                  "type": {
+                    "type": {
+                      "com.linkedin.pegasus2avro.schema.StringType": {}
+                    }
+                  },
+                  "nativeDataType": "VARCHAR(40) CHAR SET LATIN",
+                  "recursive": false,
+                  "isPartOfKey": false
+                },
+                {
+                  "fieldPath": "日本_col",
+                  "nullable": true,
+                  "type": {
+                    "type": {
+                      "com.linkedin.pegasus2avro.schema.StringType": {}
+                    }
+                  },
+                  "nativeDataType": "VARCHAR(40) CHAR SET UNICODE",
+                  "recursive": false,
+                  "isPartOfKey": false
+                }
+              ]
+            }
+          }
+        ]
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1797994135468,
+      "runId": "teradata-2026_12_23-02_48_35-oyxy25",
+      "lastRunId": "no-run-id-provided"
+    }
+  },
+  {
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:teradata,warehouse-prod.zz_edge.café_ventes,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "dataPlatformInstance",
+    "aspect": {
+      "json": {
+        "platform": "urn:li:dataPlatform:teradata",
+        "instance": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:teradata,warehouse-prod)"
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1797994135468,
+      "runId": "teradata-2026_12_23-02_48_35-oyxy25",
+      "lastRunId": "no-run-id-provided"
+    }
+  },
+  {
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:teradata,warehouse-prod.zz_edge.café_ventes,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "subTypes",
+    "aspect": {
+      "json": {
+        "typeNames": [
+          "Table"
+        ]
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1797994135469,
+      "runId": "teradata-2026_12_23-02_48_35-oyxy25",
+      "lastRunId": "no-run-id-provided"
+    }
+  },
+  {
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:teradata,warehouse-prod.zz_edge.café_ventes,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "browsePathsV2",
+    "aspect": {
+      "json": {
+        "path": [
+          {
+            "id": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:teradata,warehouse-prod)",
+            "urn": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:teradata,warehouse-prod)"
+          },
+          {
+            "id": "urn:li:container:a86601cd0d3a6d5cc1dbcc9548d46694",
+            "urn": "urn:li:container:a86601cd0d3a6d5cc1dbcc9548d46694"
+          }
+        ]
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1797994135469,
+      "runId": "teradata-2026_12_23-02_48_35-oyxy25",
+      "lastRunId": "no-run-id-provided"
+    }
+  },
+  {
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:teradata,warehouse-prod.zz_edge.edge_values,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "container",
+    "aspect": {
+      "json": {
+        "container": "urn:li:container:a86601cd0d3a6d5cc1dbcc9548d46694"
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1797994135474,
+      "runId": "teradata-2026_12_23-02_48_35-oyxy25",
+      "lastRunId": "no-run-id-provided"
+    }
+  },
+  {
+    "proposedSnapshot": {
+      "com.linkedin.pegasus2avro.metadata.snapshot.DatasetSnapshot": {
+        "urn": "urn:li:dataset:(urn:li:dataPlatform:teradata,warehouse-prod.zz_edge.edge_values,PROD)",
+        "aspects": [
+          {
+            "com.linkedin.pegasus2avro.common.Status": {
+              "removed": false
+            }
+          },
+          {
+            "com.linkedin.pegasus2avro.dataset.DatasetProperties": {
+              "customProperties": {},
+              "name": "edge_values",
+              "description": "All rows of edge/values: the data-level edge cases, tagged _edge_case_id.",
+              "tags": []
+            }
+          },
+          {
+            "com.linkedin.pegasus2avro.schema.SchemaMetadata": {
+              "schemaName": "zz_edge.edge_values",
+              "platform": "urn:li:dataPlatform:teradata",
+              "version": 0,
+              "created": {
+                "time": 0,
+                "actor": "urn:li:corpuser:unknown"
+              },
+              "lastModified": {
+                "time": 0,
+                "actor": "urn:li:corpuser:unknown"
+              },
+              "hash": "",
+              "platformSchema": {
+                "com.linkedin.pegasus2avro.schema.MySqlDDL": {
+                  "tableSchema": ""
+                }
+              },
+              "fields": [
+                {
+                  "fieldPath": "_edge_case_id",
+                  "nullable": true,
+                  "type": {
+                    "type": {
+                      "com.linkedin.pegasus2avro.schema.StringType": {}
+                    }
+                  },
+                  "nativeDataType": "VARCHAR(32000) CHAR SET UNICODE",
+                  "recursive": false,
+                  "isPartOfKey": false
+                },
+                {
+                  "fieldPath": "text_val",
+                  "nullable": true,
+                  "type": {
+                    "type": {
+                      "com.linkedin.pegasus2avro.schema.StringType": {}
+                    }
+                  },
+                  "nativeDataType": "VARCHAR(32000) CHAR SET UNICODE",
+                  "recursive": false,
+                  "isPartOfKey": false
+                },
+                {
+                  "fieldPath": "decimal_val",
+                  "nullable": true,
+                  "type": {
+                    "type": {
+                      "com.linkedin.pegasus2avro.schema.NumberType": {}
+                    }
+                  },
+                  "nativeDataType": "DECIMAL(18, 2)",
+                  "recursive": false,
+                  "isPartOfKey": false
+                },
+                {
+                  "fieldPath": "int_val",
+                  "nullable": true,
+                  "type": {
+                    "type": {
+                      "com.linkedin.pegasus2avro.schema.NumberType": {}
+                    }
+                  },
+                  "nativeDataType": "BIGINT",
+                  "recursive": false,
+                  "isPartOfKey": false
+                },
+                {
+                  "fieldPath": "ts_val",
+                  "nullable": true,
+                  "type": {
+                    "type": {
+                      "com.linkedin.pegasus2avro.schema.TimeType": {}
+                    }
+                  },
+                  "nativeDataType": "TIMESTAMP(6) WITH TIME ZONE",
+                  "recursive": false,
+                  "isPartOfKey": false
+                },
+                {
+                  "fieldPath": "date_val",
+                  "nullable": true,
+                  "type": {
+                    "type": {
+                      "com.linkedin.pegasus2avro.schema.DateType": {}
+                    }
+                  },
+                  "nativeDataType": "DATE",
+                  "recursive": false,
+                  "isPartOfKey": false
+                },
+                {
+                  "fieldPath": "customer_sk",
+                  "nullable": true,
+                  "type": {
+                    "type": {
+                      "com.linkedin.pegasus2avro.schema.NumberType": {}
+                    }
+                  },
+                  "nativeDataType": "BIGINT",
+                  "recursive": false,
+                  "isPartOfKey": false
+                },
+                {
+                  "fieldPath": "is_deleted",
+                  "nullable": true,
+                  "type": {
+                    "type": {
+                      "com.linkedin.pegasus2avro.schema.NumberType": {}
+                    }
+                  },
+                  "nativeDataType": "BYTEINT",
+                  "recursive": false,
+                  "isPartOfKey": false
+                },
+                {
+                  "fieldPath": "sparse_val",
+                  "nullable": true,
+                  "type": {
+                    "type": {
+                      "com.linkedin.pegasus2avro.schema.StringType": {}
+                    }
+                  },
+                  "nativeDataType": "VARCHAR(32000) CHAR SET UNICODE",
+                  "recursive": false,
+                  "isPartOfKey": false
+                },
+                {
+                  "fieldPath": "note",
+                  "nullable": true,
+                  "type": {
+                    "type": {
+                      "com.linkedin.pegasus2avro.schema.StringType": {}
+                    }
+                  },
+                  "nativeDataType": "VARCHAR(32000) CHAR SET UNICODE",
+                  "recursive": false,
+                  "isPartOfKey": false
+                }
+              ]
+            }
+          }
+        ]
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1797994135475,
+      "runId": "teradata-2026_12_23-02_48_35-oyxy25",
+      "lastRunId": "no-run-id-provided"
+    }
+  },
+  {
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:teradata,warehouse-prod.zz_edge.edge_values,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "dataPlatformInstance",
+    "aspect": {
+      "json": {
+        "platform": "urn:li:dataPlatform:teradata",
+        "instance": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:teradata,warehouse-prod)"
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1797994135476,
+      "runId": "teradata-2026_12_23-02_48_35-oyxy25",
+      "lastRunId": "no-run-id-provided"
+    }
+  },
+  {
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:teradata,warehouse-prod.zz_edge.edge_values,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "subTypes",
+    "aspect": {
+      "json": {
+        "typeNames": [
+          "Table"
+        ]
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1797994135476,
+      "runId": "teradata-2026_12_23-02_48_35-oyxy25",
+      "lastRunId": "no-run-id-provided"
+    }
+  },
+  {
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:teradata,warehouse-prod.zz_edge.edge_values,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "browsePathsV2",
+    "aspect": {
+      "json": {
+        "path": [
+          {
+            "id": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:teradata,warehouse-prod)",
+            "urn": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:teradata,warehouse-prod)"
+          },
+          {
+            "id": "urn:li:container:a86601cd0d3a6d5cc1dbcc9548d46694",
+            "urn": "urn:li:container:a86601cd0d3a6d5cc1dbcc9548d46694"
+          }
+        ]
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1797994135476,
+      "runId": "teradata-2026_12_23-02_48_35-oyxy25",
+      "lastRunId": "no-run-id-provided"
+    }
+  },
+  {
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:teradata,warehouse-prod.zz_edge.type_coverage,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "container",
+    "aspect": {
+      "json": {
+        "container": "urn:li:container:a86601cd0d3a6d5cc1dbcc9548d46694"
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1797994135507,
+      "runId": "teradata-2026_12_23-02_48_35-oyxy25",
+      "lastRunId": "no-run-id-provided"
+    }
+  },
+  {
+    "proposedSnapshot": {
+      "com.linkedin.pegasus2avro.metadata.snapshot.DatasetSnapshot": {
+        "urn": "urn:li:dataset:(urn:li:dataPlatform:teradata,warehouse-prod.zz_edge.type_coverage,PROD)",
+        "aspects": [
+          {
+            "com.linkedin.pegasus2avro.common.Status": {
+              "removed": false
+            }
+          },
+          {
+            "com.linkedin.pegasus2avro.dataset.DatasetProperties": {
+              "customProperties": {},
+              "name": "type_coverage",
+              "description": "WH-SCH-2: one column per Teradata type, with an identity column, multi-value compression and a non-unique primary index.",
+              "tags": []
+            }
+          },
+          {
+            "com.linkedin.pegasus2avro.schema.SchemaMetadata": {
+              "schemaName": "zz_edge.type_coverage",
+              "platform": "urn:li:dataPlatform:teradata",
+              "version": 0,
+              "created": {
+                "time": 0,
+                "actor": "urn:li:corpuser:unknown"
+              },
+              "lastModified": {
+                "time": 0,
+                "actor": "urn:li:corpuser:unknown"
+              },
+              "hash": "",
+              "platformSchema": {
+                "com.linkedin.pegasus2avro.schema.MySqlDDL": {
+                  "tableSchema": ""
+                }
+              },
+              "fields": [
+                {
+                  "fieldPath": "c_id",
+                  "nullable": true,
+                  "type": {
+                    "type": {
+                      "com.linkedin.pegasus2avro.schema.NumberType": {}
+                    }
+                  },
+                  "nativeDataType": "INTEGER",
+                  "recursive": false,
+                  "isPartOfKey": false
+                },
+                {
+                  "fieldPath": "c_byteint",
+                  "nullable": true,
+                  "type": {
+                    "type": {
+                      "com.linkedin.pegasus2avro.schema.NumberType": {}
+                    }
+                  },
+                  "nativeDataType": "BYTEINT",
+                  "recursive": false,
+                  "isPartOfKey": false
+                },
+                {
+                  "fieldPath": "c_smallint",
+                  "nullable": true,
+                  "type": {
+                    "type": {
+                      "com.linkedin.pegasus2avro.schema.NumberType": {}
+                    }
+                  },
+                  "nativeDataType": "SMALLINT",
+                  "recursive": false,
+                  "isPartOfKey": false
+                },
+                {
+                  "fieldPath": "c_integer",
+                  "nullable": true,
+                  "type": {
+                    "type": {
+                      "com.linkedin.pegasus2avro.schema.NumberType": {}
+                    }
+                  },
+                  "nativeDataType": "INTEGER",
+                  "recursive": false,
+                  "isPartOfKey": false
+                },
+                {
+                  "fieldPath": "c_bigint",
+                  "nullable": true,
+                  "type": {
+                    "type": {
+                      "com.linkedin.pegasus2avro.schema.NumberType": {}
+                    }
+                  },
+                  "nativeDataType": "BIGINT",
+                  "recursive": false,
+                  "isPartOfKey": false
+                },
+                {
+                  "fieldPath": "c_decimal",
+                  "nullable": true,
+                  "type": {
+                    "type": {
+                      "com.linkedin.pegasus2avro.schema.NumberType": {}
+                    }
+                  },
+                  "nativeDataType": "DECIMAL(38, 10)",
+                  "recursive": false,
+                  "isPartOfKey": false
+                },
+                {
+                  "fieldPath": "c_number",
+                  "nullable": true,
+                  "type": {
+                    "type": {
+                      "com.linkedin.pegasus2avro.schema.NumberType": {}
+                    }
+                  },
+                  "nativeDataType": "NUMBER(20, 4)",
+                  "recursive": false,
+                  "isPartOfKey": false
+                },
+                {
+                  "fieldPath": "c_float",
+                  "nullable": true,
+                  "type": {
+                    "type": {
+                      "com.linkedin.pegasus2avro.schema.NumberType": {}
+                    }
+                  },
+                  "nativeDataType": "FLOAT",
+                  "recursive": false,
+                  "isPartOfKey": false
+                },
+                {
+                  "fieldPath": "c_char",
+                  "nullable": true,
+                  "type": {
+                    "type": {
+                      "com.linkedin.pegasus2avro.schema.StringType": {}
+                    }
+                  },
+                  "nativeDataType": "CHAR(10) CHAR SET LATIN",
+                  "recursive": false,
+                  "isPartOfKey": false
+                },
+                {
+                  "fieldPath": "c_varchar_latin",
+                  "nullable": true,
+                  "type": {
+                    "type": {
+                      "com.linkedin.pegasus2avro.schema.StringType": {}
+                    }
+                  },
+                  "nativeDataType": "VARCHAR(100) CHAR SET LATIN",
+                  "recursive": false,
+                  "isPartOfKey": false
+                },
+                {
+                  "fieldPath": "c_varchar_unicode",
+                  "nullable": true,
+                  "type": {
+                    "type": {
+                      "com.linkedin.pegasus2avro.schema.StringType": {}
+                    }
+                  },
+                  "nativeDataType": "VARCHAR(100) CHAR SET UNICODE",
+                  "recursive": false,
+                  "isPartOfKey": false
+                },
+                {
+                  "fieldPath": "c_compressed",
+                  "nullable": true,
+                  "type": {
+                    "type": {
+                      "com.linkedin.pegasus2avro.schema.StringType": {}
+                    }
+                  },
+                  "nativeDataType": "VARCHAR(20) CHAR SET LATIN",
+                  "recursive": false,
+                  "isPartOfKey": false
+                },
+                {
+                  "fieldPath": "c_clob",
+                  "nullable": true,
+                  "type": {
+                    "type": {
+                      "com.linkedin.pegasus2avro.schema.StringType": {}
+                    }
+                  },
+                  "nativeDataType": "CLOB(1048576) CHAR SET UNICODE",
+                  "recursive": false,
+                  "isPartOfKey": false
+                },
+                {
+                  "fieldPath": "c_byte",
+                  "nullable": true,
+                  "type": {
+                    "type": {
+                      "com.linkedin.pegasus2avro.schema.BytesType": {}
+                    }
+                  },
+                  "nativeDataType": "BYTE(4)",
+                  "recursive": false,
+                  "isPartOfKey": false
+                },
+                {
+                  "fieldPath": "c_varbyte",
+                  "nullable": true,
+                  "type": {
+                    "type": {
+                      "com.linkedin.pegasus2avro.schema.BytesType": {}
+                    }
+                  },
+                  "nativeDataType": "VARBYTE(64)",
+                  "recursive": false,
+                  "isPartOfKey": false
+                },
+                {
+                  "fieldPath": "c_blob",
+                  "nullable": true,
+                  "type": {
+                    "type": {
+                      "com.linkedin.pegasus2avro.schema.BytesType": {}
+                    }
+                  },
+                  "nativeDataType": "BLOB(1048576)",
+                  "recursive": false,
+                  "isPartOfKey": false
+                },
+                {
+                  "fieldPath": "c_date",
+                  "nullable": true,
+                  "type": {
+                    "type": {
+                      "com.linkedin.pegasus2avro.schema.DateType": {}
+                    }
+                  },
+                  "nativeDataType": "DATE",
+                  "recursive": false,
+                  "isPartOfKey": false
+                },
+                {
+                  "fieldPath": "c_time",
+                  "nullable": true,
+                  "type": {
+                    "type": {
+                      "com.linkedin.pegasus2avro.schema.TimeType": {}
+                    }
+                  },
+                  "nativeDataType": "TIME(6)",
+                  "recursive": false,
+                  "isPartOfKey": false
+                },
+                {
+                  "fieldPath": "c_timetz",
+                  "nullable": true,
+                  "type": {
+                    "type": {
+                      "com.linkedin.pegasus2avro.schema.TimeType": {}
+                    }
+                  },
+                  "nativeDataType": "TIME(6) WITH TIME ZONE",
+                  "recursive": false,
+                  "isPartOfKey": false
+                },
+                {
+                  "fieldPath": "c_timestamp",
+                  "nullable": true,
+                  "type": {
+                    "type": {
+                      "com.linkedin.pegasus2avro.schema.TimeType": {}
+                    }
+                  },
+                  "nativeDataType": "TIMESTAMP(6)",
+                  "recursive": false,
+                  "isPartOfKey": false
+                },
+                {
+                  "fieldPath": "c_timestamptz",
+                  "nullable": true,
+                  "type": {
+                    "type": {
+                      "com.linkedin.pegasus2avro.schema.TimeType": {}
+                    }
+                  },
+                  "nativeDataType": "TIMESTAMP(6) WITH TIME ZONE",
+                  "recursive": false,
+                  "isPartOfKey": false
+                },
+                {
+                  "fieldPath": "c_interval_ym",
+                  "nullable": true,
+                  "type": {
+                    "type": {
+                      "com.linkedin.pegasus2avro.schema.TimeType": {}
+                    }
+                  },
+                  "nativeDataType": "INTERVAL YEAR(2) TO MONTH",
+                  "recursive": false,
+                  "isPartOfKey": false
+                },
+                {
+                  "fieldPath": "c_interval_ds",
+                  "nullable": true,
+                  "type": {
+                    "type": {
+                      "com.linkedin.pegasus2avro.schema.TimeType": {}
+                    }
+                  },
+                  "nativeDataType": "INTERVAL DAY(2) TO SECOND(6)",
+                  "recursive": false,
+                  "isPartOfKey": false
+                },
+                {
+                  "fieldPath": "c_period_date",
+                  "nullable": true,
+                  "type": {
+                    "type": {
+                      "com.linkedin.pegasus2avro.schema.TimeType": {}
+                    }
+                  },
+                  "nativeDataType": "PERIOD(DATE) FORMAT 'YY/MM/DD'",
+                  "recursive": false,
+                  "isPartOfKey": false
+                },
+                {
+                  "fieldPath": "c_period_ts",
+                  "nullable": true,
+                  "type": {
+                    "type": {
+                      "com.linkedin.pegasus2avro.schema.TimeType": {}
+                    }
+                  },
+                  "nativeDataType": "PERIOD(TIMESTAMP(6) WITH TIME ZONE) FORMAT 'YYYY-MM-DDBHH:MI:SS.S(6)Z'",
+                  "recursive": false,
+                  "isPartOfKey": false
+                },
+                {
+                  "fieldPath": "c_json",
+                  "nullable": true,
+                  "type": {
+                    "type": {
+                      "com.linkedin.pegasus2avro.schema.BytesType": {}
+                    }
+                  },
+                  "nativeDataType": "JSON(2000) INLINE LENGTH 2000 CHARACTER SET UNICODE",
+                  "recursive": false,
+                  "isPartOfKey": false
+                },
+                {
+                  "fieldPath": "c_xml",
+                  "nullable": true,
+                  "type": {
+                    "type": {
+                      "com.linkedin.pegasus2avro.schema.BytesType": {}
+                    }
+                  },
+                  "nativeDataType": "XML(2097088000) INLINE LENGTH 4046",
+                  "recursive": false,
+                  "isPartOfKey": false
+                },
+                {
+                  "fieldPath": "c_geometry",
+                  "nullable": true,
+                  "type": {
+                    "type": {
+                      "com.linkedin.pegasus2avro.schema.BytesType": {}
+                    }
+                  },
+                  "nativeDataType": "ST_GEOMETRY(16776192) INLINE LENGTH 9920",
+                  "recursive": false,
+                  "isPartOfKey": false
+                },
+                {
+                  "fieldPath": "c_number_float",
+                  "nullable": true,
+                  "type": {
+                    "type": {
+                      "com.linkedin.pegasus2avro.schema.NumberType": {}
+                    }
+                  },
+                  "nativeDataType": "NUMBER",
+                  "recursive": false,
+                  "isPartOfKey": false
+                }
+              ]
+            }
+          }
+        ]
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1797994135509,
+      "runId": "teradata-2026_12_23-02_48_35-oyxy25",
+      "lastRunId": "no-run-id-provided"
+    }
+  },
+  {
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:teradata,warehouse-prod.zz_edge.type_coverage,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "dataPlatformInstance",
+    "aspect": {
+      "json": {
+        "platform": "urn:li:dataPlatform:teradata",
+        "instance": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:teradata,warehouse-prod)"
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1797994135511,
+      "runId": "teradata-2026_12_23-02_48_35-oyxy25",
+      "lastRunId": "no-run-id-provided"
+    }
+  },
+  {
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:teradata,warehouse-prod.zz_edge.type_coverage,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "subTypes",
+    "aspect": {
+      "json": {
+        "typeNames": [
+          "Table"
+        ]
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1797994135511,
+      "runId": "teradata-2026_12_23-02_48_35-oyxy25",
+      "lastRunId": "no-run-id-provided"
+    }
+  },
+  {
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:teradata,warehouse-prod.zz_edge.type_coverage,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "browsePathsV2",
+    "aspect": {
+      "json": {
+        "path": [
+          {
+            "id": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:teradata,warehouse-prod)",
+            "urn": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:teradata,warehouse-prod)"
+          },
+          {
+            "id": "urn:li:container:a86601cd0d3a6d5cc1dbcc9548d46694",
+            "urn": "urn:li:container:a86601cd0d3a6d5cc1dbcc9548d46694"
+          }
+        ]
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1797994135511,
+      "runId": "teradata-2026_12_23-02_48_35-oyxy25",
+      "lastRunId": "no-run-id-provided"
+    }
+  }
+]

@@ -23,12 +23,11 @@
 //   - `pendingPush`: the last push stopped partway (or could not record what
 //     it wrote). The catalog may differ from the record because of that push,
 //     so push does not refuse on it, and pull keeps every locally changed file.
-//   - `kcMetadata`: both KCMD_OSSIE_0_3 and KCMD_OSSIE_0_3_KC_METADATA were
-//     enabled when `entries` and `remoteDigest` were recorded. When
-//     KCMD_OSSIE_0_3 is on, metadata storage is off, and `kcMetadata` is set,
-//     push and pull refuse upfront. When metadata storage turns on over a
-//     record without `kcMetadata`, push and pull bypass the entry-time
-//     fast-path so newly visible extended metadata is checked.
+//   - `kcMetadata`: KCMD_OSSIE_0_3_KC_METADATA was enabled when `entries` and
+//     `remoteDigest` were recorded. When metadata storage is off and
+//     `kcMetadata` is set, push and pull refuse upfront. When metadata storage
+//     turns on over a record without `kcMetadata`, push and pull bypass the
+//     entry-time fast-path so newly visible extended metadata is checked.
 //
 // Pull and push compare both sides, per file, the way the OKF bundle half
 // compares each entry:
@@ -68,7 +67,7 @@ import {
   SYNC_STATE_DIR,
   writeSyncStateSection,
 } from '../sync_state';
-import {kcMetadataEnabled, ossie03Enabled, SemanticModel} from './ir';
+import {kcMetadataEnabled, SemanticModel} from './ir';
 import {modelsFromCatalogResources} from './kc_converter';
 import {semanticAspectTypes} from './kc_read';
 import {generateCatalogResources} from './knowledge_catalog';
@@ -103,7 +102,7 @@ export interface SemanticSyncRecord {
   files: Record<string, SemanticFileRecord>;
   /** The last push stopped partway, or could not record what it wrote. */
   pendingPush?: boolean;
-  /** Both KCMD_OSSIE_0_3 and KCMD_OSSIE_0_3_KC_METADATA were enabled when the record was written. */
+  /** KCMD_OSSIE_0_3_KC_METADATA was enabled when the record was written. */
   kcMetadata?: boolean;
 }
 
@@ -257,13 +256,13 @@ export class SemanticSyncState {
   }
 
   /**
-   * Why `push` or `pull` must refuse when `KCMD_OSSIE_0_3` is on, metadata
-   * storage is off, and this workspace was last synced with 0.3.0 Knowledge
-   * Catalog metadata support, or undefined otherwise. Short-circuits before
-   * reading sync state when `KCMD_OSSIE_0_3` is off or metadata storage is on.
+   * Why `push` or `pull` must refuse when metadata storage is off and this
+   * workspace was last synced with 0.3.0 Knowledge Catalog metadata support, or
+   * undefined otherwise. Short-circuits before reading sync state when metadata
+   * storage is on.
    */
   downgradeRefusal(command: 'push' | 'pull', dryRun: boolean): string | undefined {
-    if (!ossie03Enabled() || kcMetadataEnabled()) return undefined;
+    if (kcMetadataEnabled()) return undefined;
     const base = this.record;
     if (!base?.kcMetadata) return undefined;
     const action = dryRun ? `Dry run: ${command} would refuse` : `Refusing to ${command}`;

@@ -10,10 +10,7 @@ import * as path from 'node:path';
 
 import {ApiContext} from '../../../src/libts/gcp/context';
 import {profiles} from '../../../src/tool/commands';
-import {pinOssie03} from '../../libts/ossie03';
 import {bqTable, CTX, runPush, writeScope} from './harness';
-
-pinOssie03('1');
 
 const KEY_FIELD = '{name: key, expression: {sql: c_key, nonportable_dialects: [{dialect: BIGQUERY, expression: c_key}]}}';
 const TABLE_SOURCE = '{kind: table, identifier: [test-project, d, customer]}';

@@ -44,11 +44,14 @@ To change the connector or to add a source, see
 | `mongodb` | [MongoDB](docs/mongodb.md) |
 | `nifi` | [Apache NiFi](docs/nifi.md) |
 | `pulsar` | [Apache Pulsar](docs/pulsar.md) |
+| `redshift` | [Amazon Redshift](docs/redshift.md) |
 | `s3` | [Amazon S3](docs/s3.md) |
 | `superset` | [Apache Superset](docs/superset.md) |
 | `tableau` | [Tableau](docs/tableau.md) |
+| `teradata` | [Teradata](docs/teradata.md) |
 | `tidb` | [TiDB](docs/tidb.md) |
 | `timescaledb` | [TimescaleDB](docs/timescaledb.md) |
+| `vertica` | [Vertica](docs/vertica.md) |
 
 In the commands on this page, replace `SOURCE_NAME` with the value of the
 **Source name** column, written exactly as shown there. The source name is also
@@ -59,7 +62,9 @@ the `source.type` in the source's recipe.
 The Knowledge Catalog API, `gcloud` commands, and IAM permissions use the name
 `dataplex`. Before you run the connector, do the following:
 
-*   Install Python 3.11 or later.
+*   Install Python 3.11 or later (3.11.5 or later when using
+    `uv sync --frozen` or extras that require a newer Python patch release; see
+    your source's page).
 *   Make sure that the machine can reach the source system and Google Cloud.
 *   Enable the required Google Cloud APIs in the target project:
     *   Knowledge Catalog API (`dataplex.googleapis.com`)
