@@ -9,10 +9,25 @@ export const OVERVIEW_ASPECT_KEY = 'dataplex-types.global.overview';
 export const DOCUMENT_ASPECT_KEY = 'dataplex-types.global.document';
 export const QUERY_TEMPLATE_ASPECT_KEY =
   'dataplex-types.global.query-template';
+export const QUERY_FACET_ASPECT_KEY = 'dataplex-types.global.query-facet';
+export const VALUE_SEARCH_ASPECT_KEY = 'dataplex-types.global.value-search';
 export const DEFAULT_DOCUMENT_ENTRY_TYPE =
   'projects/dataplex-types/locations/global/entryTypes/document';
 export const QUERY_TEMPLATE_ENTRY_TYPE =
   'projects/dataplex-types/locations/global/entryTypes/query-template';
+export const QUERY_FACET_ENTRY_TYPE =
+  'projects/dataplex-types/locations/global/entryTypes/query-facet';
+export const VALUE_SEARCH_ENTRY_TYPE =
+  'projects/dataplex-types/locations/global/entryTypes/value-search';
+
+/** True when `entryType` is one of the first-party query context types. */
+export function isQueryContextEntryType(entryType?: string): boolean {
+  return Boolean(
+    entryType?.endsWith('/entryTypes/query-template') ||
+      entryType?.endsWith('/entryTypes/query-facet') ||
+      entryType?.endsWith('/entryTypes/value-search'),
+  );
+}
 
 export class ResidueError extends Error {}
 
