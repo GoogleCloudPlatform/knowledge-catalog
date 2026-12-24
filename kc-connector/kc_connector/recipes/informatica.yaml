@@ -1,0 +1,81 @@
+# Copyright 2026 Google LLC
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+# Recipe template for the Knowledge Catalog connector, source: Informatica Cloud (IDMC).
+#
+# A recipe tells the extractor how to reach the Informatica Cloud REST API and
+# what to extract. Copy this file, adjust the values marked CHANGE, and pass the
+# copy to the connector with --recipe.
+#
+# The login comes from the environment variables INFORMATICA_USER and
+# INFORMATICA_PASSWORD. If either is not set, the run stops before it connects.
+# Never write a password into this file.
+#
+# This file names no sink and has no transformers block. The connector sets
+# where the extractor writes, and refuses a recipe that has either.
+
+source:
+  type: informatica
+  config:
+    # CHANGE. The regional Informatica Cloud login URL (must start with
+    # https://), not the runtime pod URL. Common values:
+    #   https://dm-us.informaticacloud.com (US)
+    #   https://dm2-us.informaticacloud.com (US2)
+    #   https://dm-em.informaticacloud.com (EMEA)
+    #   https://dm-ap.informaticacloud.com (APAC)
+    login_url: https://dm-us.informaticacloud.com
+    username: "${INFORMATICA_USER}"
+    password: "${INFORMATICA_PASSWORD}"
+
+    # ---- Identity in Knowledge Catalog --------------------------------------
+    # CHANGE. Required. Names the Informatica organization. It is part of every
+    # entry ID (instance/shop-informatica/...), so choose it once and keep it.
+    # It must match ^[a-z0-9][a-z0-9_-]{0,62}$ and is never the login URL.
+    platform_instance: shop-informatica
+    # CHANGE. Optional. The Informatica organization ID (for example 0abcde),
+    # used only by the connector to build registered fully qualified names
+    # (informatica:org:0abcde, ...). Leave it out to omit fullyQualifiedName.
+    org_id: "0abcde"
+    # Part of the extractor's identifiers during the extraction only. Nothing
+    # of it is recorded in Knowledge Catalog.
+    env: PROD
+
+    # ---- What to extract -----------------------------------------------------
+    project_pattern:
+      # CAUTION: the import deletes the entries of projects that were imported
+      # before and are filtered out now.
+      allow:
+        - ".*"
+    folder_pattern:
+      allow:
+        - ".*"
+    # Table-level lineage from mapping definitions (requires the "Asset - export"
+    # privilege on the service account). Set to false when the account lacks
+    # export permission; task-io is then left out so existing values are kept.
+    extract_lineage: true
+    # Import Informatica object tags into the business-tags aspect.
+    extract_tags: true
+    # Owners and emails are not imported by the ETL category.
+    extract_ownership: false
+    # Lowercase dataset qualifiers in lineage names to match BigQuery,
+    # Snowflake, and PostgreSQL extractors.
+    convert_urns_to_lowercase: true
+
+    stateful_ingestion:
+      # Must stay false. There is no server that keeps such a state; the
+      # import job handles deletions.
+      enabled: false
+
+# CHANGE (optional). A label in the extractor's output only.
+pipeline_name: kc-informatica-shop-informatica

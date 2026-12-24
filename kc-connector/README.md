@@ -35,6 +35,7 @@ To change the connector or to add a source, see
 | `hive` | [Apache Hive](docs/hive.md) |
 | `hive-metastore` | [Hive Metastore](docs/hive-metastore.md) |
 | `iceberg` | [Apache Iceberg](docs/iceberg.md) |
+| `informatica` | [Informatica Cloud](docs/informatica.md) |
 | `informix` | [Informix](docs/informix.md) |
 | `kafka` | [Kafka](docs/kafka.md) |
 | `kinesis` | [Amazon Kinesis](docs/kinesis.md) |
