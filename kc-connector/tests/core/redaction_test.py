@@ -811,6 +811,43 @@ class JdbcUrlAndMultilineSecretTest(unittest.TestCase):
     )
     self.assertEqual(redaction.redact(line_leak, secrets), "invalid key ***")
 
+  def test_host_setting_splits_comma_separated_host_ports(self):
+    secrets = _secrets(
+        platform_instance="search-prod",
+        host="es1.internal:9200,es2.internal:9201",
+    )
+    trace = (
+        "HTTPSConnectionPool(host='es1.internal', port=9200): "
+        "fallback es2.internal:9201 failed"
+    )
+    redacted = redaction.redact(trace, secrets)
+    self.assertNotIn("es1.internal", redacted)
+    self.assertNotIn("es2.internal", redacted)
+    self.assertNotIn("9200", redacted)
+    self.assertNotIn("9201", redacted)
+
+    portless = _secrets(
+        platform_instance="search-prod",
+        host="es1.internal,es2.internal",
+    )
+    redacted_portless = redaction.redact(
+        "failed connecting to es1.internal and es2.internal", portless
+    )
+    self.assertNotIn("es1.internal", redacted_portless)
+    self.assertNotIn("es2.internal", redacted_portless)
+
+  def test_redact_bearer_tokens_masks_elasticsearch_api_key_headers(self):
+    b64_key = "a2V5X2lkOnNlY3JldF9hcGlfa2V5"
+    header = f"Authorization: ApiKey {b64_key}"
+    standalone = f"failed with ApiKey {b64_key} in transport"
+    self.assertEqual(
+        redaction.redact_bearer_tokens(header), "Authorization: ApiKey ***"
+    )
+    self.assertEqual(
+        redaction.redact_bearer_tokens(standalone),
+        "failed with ApiKey *** in transport",
+    )
+
 
 class RedactTracebackTest(unittest.TestCase):
 

@@ -18,6 +18,7 @@ Every database source uses these entry types and this entry ID pattern, so the
 catalog looks the same for all of them:
 
   instance/{key}
+  instance/{key}/schemas/{schema}
   instance/{key}/databases/{database}
   instance/{key}/databases/{database}/schemas/{schema}
   instance/{key}/databases/{database}/tables/{table}
@@ -28,10 +29,12 @@ catalog looks the same for all of them:
 `{key}` is the top-level key from the recipe. The other names are the names at
 the source, encoded by the core (`import_items.encode_id_segment`).
 
-Three-level document and key-value sources (MongoDB, Aerospike) use `instance`,
-`database` and `schema`. Three-level tabular sources without schemas
-(Cassandra, MariaDB, TiDB) place `table` and `view` directly under `database`.
-Four-level SQL sources (TimescaleDB) place `table` and `view` under `schema`.
+Two-level index and document sources without a database tier (Elasticsearch)
+place `schema` directly under `instance`. Three-level document and key-value
+sources (MongoDB, Aerospike) use `instance`, `database` and `schema`.
+Three-level tabular sources without schemas (Cassandra, MariaDB, TiDB) place
+`table` and `view` directly under `database`. Four-level SQL sources
+(TimescaleDB) place `table` and `view` under `schema`.
 """
 
 import re
@@ -57,7 +60,13 @@ MAPPING = model.CategoryMapping(
             resource_segment="instances",
         ),
         model.Level(DATABASE, "database-database", "databases", aspects=()),
-        model.Level(SCHEMA, "database-schema", "schemas", aspects=()),
+        model.Level(
+            SCHEMA,
+            "database-schema",
+            "schemas",
+            allowed_parents=(INSTANCE, DATABASE),
+            aspects=(),
+        ),
         model.Level(
             TABLE,
             "database-table",

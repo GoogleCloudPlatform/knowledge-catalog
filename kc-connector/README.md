@@ -28,6 +28,7 @@ To change the connector or to add a source, see
 | `db2` | [IBM Db2](docs/db2.md) |
 | `delta-lake` | [Delta Lake](docs/delta-lake.md) |
 | `dlt` | [dlt](docs/dlt.md) |
+| `elasticsearch` | [Elasticsearch](docs/elasticsearch.md) |
 | `flink` | [Apache Flink](docs/flink.md) |
 | `glue` | [AWS Glue Data Catalog](docs/glue.md) |
 | `grafana` | [Grafana](docs/grafana.md) |

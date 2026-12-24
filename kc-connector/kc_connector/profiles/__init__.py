@@ -32,6 +32,7 @@ from kc_connector.profiles import cube
 from kc_connector.profiles import db2
 from kc_connector.profiles import delta_lake
 from kc_connector.profiles import dlt
+from kc_connector.profiles import elasticsearch
 from kc_connector.profiles import flink
 from kc_connector.profiles import glue
 from kc_connector.profiles import grafana
@@ -65,6 +66,7 @@ _PROFILES: tuple[model.Profile, ...] = (
     db2.Db2Profile(),
     delta_lake.DeltaLakeProfile(),
     dlt.DltProfile(),
+    elasticsearch.ElasticsearchProfile(),
     flink.FlinkProfile(),
     glue.GlueProfile(),
     grafana.GrafanaProfile(),
