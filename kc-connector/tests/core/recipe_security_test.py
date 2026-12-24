@@ -46,12 +46,12 @@ def _find_insecure_defaults(node: Any, path: str = "") -> list[str]:
           )
         if key_lower == "auth" and value_lower == "no_auth":
           findings.append(f"{child_path}: unauthenticated auth {value!r}")
-        if key_lower == "sslmode" and value_lower in {
+        if key_lower in {"sslmode", "tlsmode"} and value_lower in {
             "disable",
             "allow",
             "prefer",
         }:
-          findings.append(f"{child_path}: weak sslmode {value!r}")
+          findings.append(f"{child_path}: weak {key_lower} {value!r}")
         if (
             key_lower in {"verify_ssl", "tls_enabled"}
             and value_lower == "false"
@@ -109,6 +109,10 @@ class AllRecipeTemplatesSecurityDefaultsTest(unittest.TestCase):
         {"connect_args": {"sslmode": "DISABLE"}},
         {"connect_args": {"sslmode": "allow"}},
         {"connect_args": {"sslmode": "prefer"}},
+        {"connect_args": {"tlsmode": "disable"}},
+        {"connect_args": {"tlsmode": "DISABLE"}},
+        {"connect_args": {"tlsmode": "allow"}},
+        {"connect_args": {"tlsmode": "prefer"}},
         {"verify_ssl": False},
         {"verify_ssl": "false"},
         {"tls_enabled": False},

@@ -54,6 +54,7 @@ from kc_connector.profiles import tableau
 from kc_connector.profiles import teradata
 from kc_connector.profiles import tidb
 from kc_connector.profiles import timescaledb
+from kc_connector.profiles import vertica
 
 _PROFILES: tuple[model.Profile, ...] = (
     abs_profile.AbsProfile(),
@@ -86,6 +87,7 @@ _PROFILES: tuple[model.Profile, ...] = (
     teradata.TeradataProfile(),
     tidb.TidbProfile(),
     timescaledb.TimescaleDbProfile(),
+    vertica.VerticaProfile(),
 )
 
 

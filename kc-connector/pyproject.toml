@@ -177,6 +177,7 @@ tableau = ["acryl-datahub[tableau]==1.7.0.17"]
 teradata = ["acryl-datahub[teradata]==1.7.0.17"]
 tidb = ["acryl-datahub[tidb]==1.7.0.17"]
 timescaledb = ["acryl-datahub[timescaledb]==1.7.0.17"]
+vertica = ["acryl-datahub[vertica]==1.7.0.17"]
 
 [project.urls]
 Repository = "https://github.com/GoogleCloudPlatform/knowledge-catalog"
