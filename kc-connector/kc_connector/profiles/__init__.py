@@ -47,6 +47,7 @@ from kc_connector.profiles import metabase
 from kc_connector.profiles import mongodb
 from kc_connector.profiles import nifi
 from kc_connector.profiles import pulsar
+from kc_connector.profiles import redshift
 from kc_connector.profiles import s3
 from kc_connector.profiles import superset
 from kc_connector.profiles import tableau
@@ -78,6 +79,7 @@ _PROFILES: tuple[model.Profile, ...] = (
     mongodb.MongoDbProfile(),
     nifi.NifiProfile(),
     pulsar.PulsarProfile(),
+    redshift.RedshiftProfile(),
     s3.S3Profile(),
     superset.SupersetProfile(),
     tableau.TableauProfile(),

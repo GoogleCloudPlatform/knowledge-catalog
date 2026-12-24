@@ -17,9 +17,6 @@ import {fromDocument, LoadedModel, loadModels} from '../../../src/libts/semantic
 import {serializeModel} from '../../../src/libts/semantic/osi_converter';
 import {generateSpannerPropertyGraph} from '../../../src/libts/semantic/spanner';
 import {validatePushRequirements} from '../../../src/libts/semantic/validate';
-import {pinOssie03} from '../ossie03';
-
-pinOssie03('1');
 
 const FIXTURES = path.join(__dirname, 'fixtures');
 const OPTS = {
@@ -60,7 +57,6 @@ function withConstraints(constraints: any[], over: any = {}) {
     ...over,
   });
 }
-
 
 describe('loader parses constraints', () => {
   test('reads name, judgment, and description', () => {
@@ -203,7 +199,6 @@ describe('loader parses constraints', () => {
            }])).toThrow(/custom_extensions/);
   });
 });
-
 
 describe('validatePushRequirements gates constraints', () => {
   const target =
@@ -649,7 +644,6 @@ describe('validatePushRequirements gates constraints', () => {
   });
 });
 
-
 describe('OSI round trip', () => {
   test('constraints survive serialize -> reload', () => {
     const model = loadFixtureModel('ossie03/actions_place_order.yaml');
@@ -666,7 +660,6 @@ describe('OSI round trip', () => {
     expect(yaml).not.toContain('constraints:');
   });
 });
-
 
 describe('Knowledge Catalog publish/pull round trip', () => {
   const model = loadFixtureModel('ossie03/actions_place_order.yaml');
@@ -957,7 +950,6 @@ describe('Knowledge Catalog publish/pull round trip', () => {
   });
 });
 
-
 // A judgment is the whole of a constraint's body: the rule stated in words,
 // settled by a judge reading the attempted call. What follows checks it over
 // the whole pipeline on a model built by hand rather than loaded.
@@ -1067,7 +1059,6 @@ describe('judged constraints', () => {
         .toEqual([]);
   });
 });
-
 
 // Knowledge Catalog is the only system an action or a constraint reaches, so a
 // push to any other target deploys neither. Dropping them silently is the

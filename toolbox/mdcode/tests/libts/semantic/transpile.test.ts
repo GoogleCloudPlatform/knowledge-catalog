@@ -12,9 +12,6 @@ import {describe, expect, spyOn, test} from 'bun:test';
 import {Field, SemanticModel} from '../../../src/libts/semantic/ir';
 import * as sqlParser from '../../../src/libts/semantic/sql_parser';
 import {doubleQuotedNames, SqlTranspiler, transpileModel, TranspileRequest, translatesToBigQuery,} from '../../../src/libts/semantic/transpile';
-import {pinOssie03} from '../ossie03';
-
-pinOssie03('1');
 
 // Builds a one-entity, one-metric model whose interesting fields/metric carry
 // only an imported (vendor) form, so the pass has something to fill. Extra
@@ -85,7 +82,6 @@ describe('transpileModel', () => {
     expect(label.dialects).toEqual([
       {dialect: 'BIGQUERY', expression: 'IF(orders.s = 1, 1, 0)'},
     ]);
-    expect(label.stringForm).toBe(false);
     expect(label.expression).toBeUndefined();
     // The imported form is retained (round-trip fidelity; the KC leg may emit
     // it).
@@ -196,23 +192,20 @@ describe('transpileModel', () => {
             '\'"Orders".amt\' uses qualifier \'Orders\', which differs in case ' +
             "from dataset 'orders'; left untranslated");
 
-        // In 0.2.0.dev0, BigQuery uses exact quoted matching and rejects
-        // `` `Orders`. `` for both flavors.
-        const g02 = await transpileModel(
-            {...baseModel(), version: '0.2.0.dev0/google'},
-            {transpiler: bqTranspiler});
-        expect(g02.model.metrics[0].dialects).toBeUndefined();
-        expect(g02.warnings.some(
-                   w => w.includes(`metric 'rev'`) &&
-                       w.includes("which differs in case from entity 'orders'")))
-            .toBe(true);
-        const vanilla02 = await transpileModel(
-            {...baseModel(), version: '0.2.0.dev0'},
-            {transpiler: bqTranspiler});
-        expect(vanilla02.warnings).toContain(
-            "metric 'rev': transpiled 'SNOWFLAKE' -> 'BIGQUERY' but " +
-            "'`Orders`.amt' uses qualifier 'Orders', which differs in case " +
-            "from dataset 'orders'; left untranslated");
+      });
+
+  test(
+      'uses case-insensitive quoted qualifier matching for BigQuery when version is omitted',
+      async () => {
+        const input = baseModel();
+        delete input.version;
+        const {transpiler} = fakeTranspiler(() => 'SUM(`Orders`.amt)');
+        const {model, warnings} =
+            await transpileModel(input, {transpiler, target: 'BIGQUERY'});
+        expect(model.metrics[0].dialects).toEqual([
+          {dialect: 'BIGQUERY', expression: 'SUM(`Orders`.amt)'},
+        ]);
+        expect(warnings.some(w => w.includes('differs in case'))).toBe(false);
       });
 
   test(
@@ -228,12 +221,9 @@ describe('transpileModel', () => {
           'SUM(orders.amt)', 'SUM(Orders.amt)', 'SUM("Orders".amt)',
           'SUM(orders.amt) + SUM("Orders".tax)', "TO_CHAR(orders.d, 'YYYY')",
         ];
-        // Under 0.3.0, BigQuery matches quoted qualifiers case-insensitively.
-        expect(texts.map(e => translatesToBigQuery(node(e), ['orders'], {ossie03: true})))
-            .toEqual([true, true, true, true, false]);
-        // Under 0.2.0 (default when ossie03 is omitted), quoted qualifiers match exact case.
+        // BigQuery matches quoted qualifiers case-insensitively.
         expect(texts.map(e => translatesToBigQuery(node(e), ['orders'])))
-            .toEqual([true, true, false, false, false]);
+            .toEqual([true, true, true, true, false]);
       });
 
   test(
@@ -268,7 +258,6 @@ describe('transpileModel', () => {
         expect(out.entities[0].fields[0].dialects).toEqual([
           {dialect: 'BIGQUERY', expression: 'COALESCE(orders.amt, 0)'},
         ]);
-        expect(out.entities[0].fields[0].stringForm).toBe(false);
         expect(warnings.some(w => w.includes('transpiled'))).toBe(true);
         expect(warnings.some(w => w.includes('re-cased'))).toBe(false);
       });
@@ -313,8 +302,6 @@ describe('transpileModel', () => {
     expect(model.relationships[0].association!.fields![0].dialects).toEqual([
       {dialect: 'BIGQUERY', expression: 'IF(g > 0, g, 0)'},
     ]);
-    expect(model.relationships[0].association!.fields![0].stringForm)
-        .toBe(false);
     expect(warnings.some(
                w => w.includes(`relationship 'enrollment' field 'grade'`) &&
                    w.includes('transpiled')))
@@ -468,7 +455,7 @@ describe('transpileModel', () => {
       });
 
   test(
-      'adds a BIGQUERY entry after existing dialect entries and clears stringForm',
+      'adds a BIGQUERY entry after existing dialect entries',
       async () => {
         const model = modelWithFields(
             {
@@ -476,7 +463,6 @@ describe('transpileModel', () => {
               dialects: [
                 {dialect: 'SNOWFLAKE', expression: 'IFF(orders.s=1,1,0)'},
               ],
-              stringForm: false,
               importedExpression: 'IFF(orders.s=1,1,0)',
               importedDialect: 'SNOWFLAKE',
             },
@@ -489,7 +475,6 @@ describe('transpileModel', () => {
           {dialect: 'SNOWFLAKE', expression: 'IFF(orders.s=1,1,0)'},
           {dialect: 'BIGQUERY', expression: 'IF(orders.s = 1, 1, 0)'},
         ]);
-        expect(label.stringForm).toBe(false);
         expect(label.expression).toBeUndefined();
       });
 
@@ -510,7 +495,6 @@ describe('transpileModel', () => {
                 name: 'amt',
                 expression: expr,
                 dialects: [{dialect: 'ANSI_SQL', expression: expr}],
-                stringForm: false,
               },
               {name: 'bare_ir', expression: expr});
           const {transpiler, seen} =
@@ -525,7 +509,6 @@ describe('transpileModel', () => {
             {dialect: 'ANSI_SQL', expression: expr},
             {dialect: 'BIGQUERY', expression: '`orders`.`order_amount`'},
           ]);
-          expect(amt.stringForm).toBe(false);
           expect(amt.expression).toBe(expr);
         }
 
@@ -542,7 +525,6 @@ describe('transpileModel', () => {
                 name: 'plain',
                 expression: expr,
                 dialects: [{dialect: 'ANSI_SQL', expression: expr}],
-                stringForm: false,
               },
               {
                 name: 'already_bq',
@@ -551,7 +533,6 @@ describe('transpileModel', () => {
                   {dialect: 'ANSI_SQL', expression: '"orders"."order_amount"'},
                   {dialect: 'BIGQUERY', expression: '`orders`.`order_amount`'},
                 ],
-                stringForm: false,
               });
           const {transpiler, seen} = fakeTranspiler();
           const {model: out} = await transpileModel(model, {transpiler});
@@ -559,31 +540,7 @@ describe('transpileModel', () => {
           expect(out.entities[0].fields[0].dialects).toEqual([
             {dialect: 'ANSI_SQL', expression: expr}
           ]);
-          expect(out.entities[0].fields[0].stringForm).toBe(false);
         }
-
-        // 0.2.0-only: bare stringForm fields clear stringForm when BIGQUERY is
-        // added and keep stringForm: true when left untranslated (transpile.ts:422).
-        const m02: SemanticModel = {
-          ...modelWithFields(
-              {
-                name: 'quoted',
-                expression: '"orders"."order_amount"',
-                dialects: [{dialect: 'ANSI_SQL', expression: '"orders"."order_amount"'}],
-                stringForm: true,
-              },
-              {
-                name: 'plain',
-                expression: 'orders.order_amount',
-                dialects: [{dialect: 'ANSI_SQL', expression: 'orders.order_amount'}],
-                stringForm: true,
-              }),
-          version: '0.2.0.dev0/google',
-        };
-        const {transpiler: t02} = fakeTranspiler(() => '`orders`.`order_amount`');
-        const {model: out02} = await transpileModel(m02, {transpiler: t02});
-        expect(out02.entities[0].fields[0].stringForm).toBe(false);
-        expect(out02.entities[0].fields[1].stringForm).toBe(true);
       });
 });
 

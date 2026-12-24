@@ -7,10 +7,7 @@ import {expect, test} from 'bun:test';
 
 import {typedDeployment} from '../../../src/tool/commands';
 
-import {pinOssie03} from '../../libts/ossie03';
 import {ansi, boundAt, boundTo, CUSTOMER, err, EXPRESSION_KEY, has, msg, PushRun, refused, scenarios, SPANNER_CUSTOMER, spannerGraph} from './harness';
-
-pinOssie03('1');
 
 // A push that publishes the model file as written, with the profile files
 // `profiles` lists, and deploys nothing.

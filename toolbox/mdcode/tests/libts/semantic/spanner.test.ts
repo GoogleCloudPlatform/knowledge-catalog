@@ -21,14 +21,7 @@ import {generatePropertyGraph} from '../../../src/libts/semantic/bigquery';
 import {nodeKey} from '../../../src/libts/semantic/graph_ddl';
 import {Entity, Field, SemanticModel, SqlDialect} from '../../../src/libts/semantic/ir';
 import {loadModels} from '../../../src/libts/semantic/loader';
-import {applyProfile, pruneUnavailable} from '../../../src/libts/semantic/resolve_profiles';
 import {GenerateOptions, generateSpannerPropertyGraph} from '../../../src/libts/semantic/spanner';
-import {pinOssie03, withOssie03} from '../ossie03';
-
-pinOssie03('1');
-
-const test02 = (name: string, fn: () => void) =>
-    test(name, () => withOssie03('0', fn));
 
 const FIXTURES = path.join(__dirname, 'fixtures');
 
@@ -83,7 +76,6 @@ const unjoined = (engine: string, listed: string) => engine === 'BigQuery' ?
 const keyLines = (ddl: string) => ddl.split('\n')
     .filter(l => /KEY\(|REFERENCES/.test(l))
     .map(l => l.trim().replace(/,$/, ''));
-
 
 describe(
     'M:N association edge (no association-table syntax in the open format yet)',
@@ -160,7 +152,6 @@ describe(
           });
     });
 
-
 describe('graph naming', () => {
   const oneEntity = (): SemanticModel => ({
     version: '0.3.0.dev0/google',
@@ -211,7 +202,6 @@ describe('graph naming', () => {
             .toBe(true);
       });
 });
-
 
 describe('bare table mapping', () => {
   const withSource = (source: string): SemanticModel => ({
@@ -283,7 +273,6 @@ describe('bare table mapping', () => {
         expect(warnings.some(w => w.includes('looks like a query'))).toBe(true);
       });
 });
-
 
 describe(
     'remapped physical columns (a profile binds fields to differently named columns)',
@@ -448,7 +437,6 @@ describe('reserved-word names in an M:N association edge are quoted', () => {
   });
 });
 
-
 test('a field reads its SPANNER text, else its ANSI_SQL text, without comments', () => {
   // Spanner reads `#` as a comment, where PostgreSQL reads an operator. `share`
   // is written only for Snowflake, and a transpile pass wrote BigQuery SQL into
@@ -494,7 +482,6 @@ test('a field reads its SPANNER text, else its ANSI_SQL text, without comments',
       f => `entity 'orders': field '${f}' has no 'SPANNER' or 'ANSI_SQL' ` +
           `expression; omitted from the node table`));
 });
-
 
 describe('rules the Spanner graph shares with the BigQuery graph', () => {
   // Customer inherits `email` from the concrete parent Person and maps it to
@@ -870,30 +857,6 @@ EDGE TABLES (
     }
   });
 
-  // 0.2.0.dev0-only branch (src/libts/semantic/graph_ddl.ts:876): a standalone
-  // node table whose fields carry only the other engine's SQL keeps its
-  // physical KEY column and gets NO PROPERTIES without KEY/REFERENCES warnings.
-  test02('NO PROPERTIES on a standalone node table with only other-engine fields (0.2.0dev)', () => {
-    for (const [engine, generate, q] of ENGINES) {
-      const otherOnly = (column: string) =>
-          texts({[engine === 'Spanner' ? 'BIGQUERY' : 'SPANNER']: column});
-      const {ddl, warnings} = generate(modelOf('orders_only', [
-        entity('Orders', 'Orders', ['order_id'],
-               {id: otherOnly('order_id'), status: otherOnly('order_status')}),
-      ], {version: '0.2.0.dev0/google'}));
-      expect(ddl, engine).toBe(`\
-CREATE OR REPLACE PROPERTY GRAPH ${q}orders_only${q}
-NODE TABLES (
-  ${q}Orders${q} AS Orders
-    KEY(order_id)
-    NO PROPERTIES
-);
-`);
-      expect(warnings.filter(w => w.includes('KEY/REFERENCES')), engine)
-          .toEqual([]);
-    }
-  });
-
   // An element with nothing to list for any other reason gets NO PROPERTIES
   // too. Without the clause, the engine exposes every column of the table,
   // including one a profile leaves out. Here Customer, Party's one leaf,
@@ -942,179 +905,7 @@ EDGE TABLES (
       expect(warnings, engine).toEqual([]);
     }
   });
-
-  // 0.2.0.dev0-only branch (src/libts/semantic/graph_ddl.ts:876): standalone
-  // node tables whose fields are all excluded or undeclared still emit
-  // NO PROPERTIES with zero warnings because keys name physical columns.
-  test02('standalone node tables with no exposed fields get NO PROPERTIES (0.2.0dev)', () => {
-    const model = modelOf('shop', [
-      entity('Orders', 'Orders', ['order_id'],
-             {order_id: 'order_id', ssn: 'ssn'},
-             {excludedFields: ['order_id', 'ssn']}),
-      entity('Calendar', 'Calendar', ['day'], {}),
-    ], {version: '0.2.0.dev0/google'});
-    for (const [engine, generate, q] of ENGINES) {
-      const {ddl, warnings} = generate(model);
-      expect(ddl, engine).toBe(`\
-CREATE OR REPLACE PROPERTY GRAPH ${q}shop${q}
-NODE TABLES (
-  ${q}Orders${q} AS Orders
-    KEY(order_id)
-    NO PROPERTIES,
-  ${q}Calendar${q} AS Calendar
-    KEY(day)
-    NO PROPERTIES
-);
-`);
-      expect(warnings.filter(w => w.includes('KEY/REFERENCES')), engine)
-          .toEqual([]);
-    }
-  });
 });
-
-
-// 0.2.0.dev0-only branch (src/libts/semantic/graph_ddl.ts:876): keys and
-// join columns are physical column names, so each engine writes them as
-// written and never reads a field of the same name. 0.3.0 field-based key and
-// join resolution is covered in ossie03_graph_keys.test.ts.
-describe('key and join columns, on both engines (0.2.0dev)', () => {
-  // orders placed by customers, joined from `from` to `to`.
-  const shop = (orders: Entity, customers: Entity, from: string[], to: string[]) =>
-      modelOf('shop', [orders, customers], {
-        version: '0.2.0.dev0/google',
-        relationships: [{
-          name: 'placed_by',
-          source: {entity: 'orders', columns: from},
-          destination: {entity: 'customers', columns: to},
-        }],
-      });
-  const keyWarnings = (warnings: string[]) =>
-      warnings.filter(w => w.includes('KEY/REFERENCES'));
-
-  test02('a primary key named like a field with a computed expression emits the bare column', () => {
-    const model = shop(
-        entity('orders', 'Orders', ['raw_order_id'], {
-          raw_order_id: 'CAST(raw_order_id AS STRING)',
-          customer_id: 'customer_id',
-        }),
-        entity('customers', 'Customers', ['customer_id'],
-               {customer_id: 'CAST(customer_id AS STRING)'}),
-        ['customer_id'], ['customer_id']);
-    for (const [engine, generate] of ENGINES) {
-      const {ddl, warnings} = generate(model);
-      for (const text of [
-             'KEY(raw_order_id)', 'KEY(customer_id)',
-             'SOURCE KEY(raw_order_id) REFERENCES orders(raw_order_id)',
-             'DESTINATION KEY(customer_id) REFERENCES customers(customer_id)',
-             'CAST(raw_order_id AS STRING) AS raw_order_id']) {
-        expect(ddl, engine).toContain(text);
-      }
-      expect(ddl, engine).not.toContain('KEY(CAST');
-      expect(ddl, engine).not.toContain('(CAST(customer_id AS STRING))');
-      expect(keyWarnings(warnings), engine).toEqual([]);
-    }
-  });
-
-  test02('a join column with no matching field emits as written', () => {
-    // Neither `cust_fk` nor `customer_id` is a field. A column that is not a
-    // simple identifier is backtick-quoted, as a reserved one is.
-    const model = shop(
-        entity('orders', 'Orders', ['order_id'], {id: 'order_id'}),
-        entity('customers', 'Customers', ['customer_id'], {name: 'name'}),
-        ['cust_fk'], ['customer_id']);
-    const quoted = shop(
-        entity('orders', 'Orders', ['order_id'], {id: 'order_id'}),
-        entity('customers', 'Customers', ['2nd_id'], {name: 'name'}),
-        ['select'], ['2nd_id']);
-    for (const [engine, generate] of ENGINES) {
-      const {ddl, warnings} = generate(model);
-      expect(ddl, engine).toContain(
-          'DESTINATION KEY(cust_fk) REFERENCES customers(customer_id)');
-      expect(keyWarnings(warnings), engine).toEqual([]);
-      const other = generate(quoted);
-      expect(other.ddl, engine).toContain(
-          'DESTINATION KEY(`select`) REFERENCES customers(`2nd_id`)');
-      expect(other.ddl, engine).toContain('KEY(`2nd_id`)');
-      expect(keyWarnings(other.warnings), engine).toEqual([]);
-    }
-  });
-
-  test02('a backtick-quoted column emits as written, with no warning', () => {
-    const model = shop(
-        entity('orders', 'Orders', ['`order id`'], {id: '`order id`'}),
-        entity('customers', 'Customers', ['`customer id`'],
-               {id: '`customer id`'}),
-        ['`cust fk`'], ['`customer id`']);
-    for (const [engine, generate] of ENGINES) {
-      const {ddl, warnings} = generate(model);
-      for (const text of [
-             'KEY(`order id`)', 'KEY(`customer id`)',
-             'SOURCE KEY(`order id`) REFERENCES orders(`order id`)',
-             'DESTINATION KEY(`cust fk`) REFERENCES customers(`customer id`)']) {
-        expect(ddl, engine).toContain(text);
-      }
-      expect(warnings, engine).toEqual([]);
-    }
-  });
-
-  test02('a key or join column that is not a column name is written as is, with a warning', () => {
-    const model = shop(
-        entity('orders', 'Orders', ['order_id'], {id: 'order_id'}),
-        entity('customers', 'Customers', ['customer_id'], {name: 'name'}),
-        ['LOWER(cust_fk)'], ['customer_id']);
-    for (const [engine, generate] of ENGINES) {
-      const {ddl, warnings} = generate(model);
-      expect(ddl, engine).toContain('DESTINATION KEY(LOWER(cust_fk))');
-      expect(keyWarnings(warnings), engine).toEqual([
-        `relationship 'placed_by': key or join column 'LOWER(cust_fk)' is ` +
-            `not a physical column name; a KEY/REFERENCES site requires a ` +
-            `column, so ${engine} will reject the generated DDL`,
-      ]);
-    }
-  });
-
-  test02('a profile that excludes a field named like a key or join column leaves KEY and REFERENCES unchanged', () => {
-    const model = shop(
-        entity('orders', 'Orders', ['order_id'], {
-          order_id: 'CAST(order_id AS STRING)',
-          customer_id: 'UPPER(customer_id)',
-          amount: 'amount',
-        }),
-        entity('customers', 'Customers', ['customer_id'],
-               {customer_id: 'LOWER(customer_id)', name: 'name'}),
-        ['customer_id'], ['customer_id']);
-    const excluded =
-        pruneUnavailable(
-            applyProfile(model, {
-              name: 'restricted',
-              entities: [
-                {name: 'orders', fieldsExclude: ['order_id', 'customer_id']},
-                {name: 'customers', fieldsExclude: ['customer_id']},
-              ],
-              relationships: [],
-            }),
-            'restricted')
-            .model;
-    for (const [engine, generate] of ENGINES) {
-      const before = generate(model);
-      const after = generate(excluded);
-      expect(keyLines(before.ddl), engine).toEqual([
-        'KEY(order_id)',
-        'KEY(customer_id)',
-        'KEY(order_id)',
-        'SOURCE KEY(order_id) REFERENCES orders(order_id)',
-        'DESTINATION KEY(customer_id) REFERENCES customers(customer_id)',
-      ]);
-      expect(keyLines(after.ddl), engine).toEqual(keyLines(before.ddl));
-      for (const text of ['CAST(', 'UPPER(', 'LOWER(']) {
-        expect(after.ddl, engine).not.toContain(text);
-      }
-      expect(keyWarnings([...before.warnings, ...after.warnings]), engine)
-          .toEqual([]);
-    }
-  });
-});
-
 
 // A node table is keyed by its entity's primary_key alone. An entity with only
 // unique_keys gets no node table on either engine, and any edge or measure on
@@ -1229,7 +1020,6 @@ describe('a node with no primary key, on both engines', () => {
        });
 });
 
-
 describe('a comment in a field expression', () => {
   // Left in, a line comment runs to the end of the line and swallows the
   // ` AS <name>` after the expression, and the comma after that.
@@ -1263,34 +1053,6 @@ describe('a comment in a field expression', () => {
     expect(warnings).toEqual([]);
   });
 
-  test02('next to a dot leaves no space, so the qualifier still comes off (0.2.0dev)', () => {
-    // 0.2.0.dev0-only branch (src/libts/semantic/graph_ddl.ts:590-599):
-    // field expressions strip their own entity qualifier even when a block
-    // comment sits directly beside the dot.
-    const dotted: SemanticModel = {
-      version: '0.2.0.dev0/google',
-      name: 'm',
-      relationships: [],
-      metrics: [],
-      entities: [{
-        name: 'orders',
-        dataSource: 'Orders',
-        keys: ['order_id'],
-        fields: [
-          {name: 'id', expression: 'orders./* the key */order_id'},
-          {name: 'amount', expression: 'orders/* in cents */.amount_cents'},
-          {name: 'select', expression: 'orders. /* a keyword */ group'},
-        ],
-      }],
-    };
-    const {ddl, warnings} = generateSpannerPropertyGraph(dotted);
-    expect(ddl).toContain('KEY(order_id)');
-    expect(ddl).toContain(
-        '      order_id AS id,\n      amount_cents AS amount,\n' +
-        '      `group` AS `select`\n');
-    expect(warnings).toEqual([]);
-  });
-
   test('on an inherited field is read in its own dialect, even when a vendor entry holds the same text', () => {
     // Read as PostgreSQL, where `#` is an operator, the apostrophe opens a
     // string and swallows `|| second || ' '`.
@@ -1320,35 +1082,6 @@ describe('a comment in a field expression', () => {
     const {ddl, warnings} = generateSpannerPropertyGraph(inherited);
     expect(ddl.match(/first \|\| second \|\| ' ' AS label/g)).toHaveLength(2);
     expect(warnings).toEqual([]);
-
-    // 0.2.0.dev0-only branch (src/libts/semantic/resolve_inheritance.ts:385-387
-    // and src/libts/semantic/graph_ddl.ts:590-599): inherited field localization
-    // strips `base.` using Spanner comment rules rather than PostgreSQL's.
-    withOssie03('0', () => {
-      const text02 = "base.first # base's first\n|| base.second || ' '";
-      const inherited02: SemanticModel = {
-        ...inherited,
-        version: '0.2.0.dev0/google',
-        entities: [
-          {
-            ...inherited.entities[0],
-            fields: [
-              {name: 'id', expression: 'id'},
-              {name: 'label', expression: text02, importedExpression: text02,
-               importedDialect: 'POSTGRES',
-               dialects: [{dialect: 'POSTGRES', expression: text02},
-                          {dialect: 'SPANNER', expression: text02}]},
-            ],
-          },
-          inherited.entities[1],
-        ],
-      };
-      const res02 = generateSpannerPropertyGraph(inherited02);
-      expect(res02.ddl).not.toContain('base.second');
-      expect(res02.ddl.match(/first \|\| second \|\| ' ' AS label/g))
-          .toHaveLength(2);
-      expect(res02.warnings).toEqual([]);
-    });
   });
 });
 
@@ -1384,233 +1117,6 @@ describe('literal and quoted column field rendering, on both engines', () => {
     for (const [engine, generate] of ENGINES) {
       const {ddl} = generate(ordersWith({order: '`order`'}));
       expect(ddl, engine).toContain('      order_id AS id,\n      `order`\n');
-    }
-  });
-});
-
-// 0.2.0.dev0-only branch (src/libts/semantic/graph_ddl.ts:590-599 and
-// src/libts/semantic/resolve_inheritance.ts:385-387): field expressions splice
-// sibling references `<entity>.<field>` and reject self-reference cycles. In
-// 0.3.0, field expressions read backing-table columns directly without splicing.
-describe('a field expression that names a sibling field (0.2.0dev)', () => {
-  // An `orders` entity keyed on `id`, with `fields` after the key.
-  const ordersWith = (fields: Record<string, string|Partial<Field>>) =>
-      modelOf('m', [entity('orders', 'Orders', ['id'],
-                           {id: 'order_id', ...fields})],
-              {version: '0.2.0.dev0/google'});
-
-  test02('reads the columns its siblings are bound to', () => {
-    for (const [engine, generate] of ENGINES) {
-      const {ddl, warnings} = generate(ordersWith({
-        gross: 'g_amt',
-        discount: 'd_amt',
-        net: 'orders.gross - orders.discount',
-      }));
-      expect(ddl, engine).toContain(
-          '      g_amt AS gross,\n' +
-          '      d_amt AS discount,\n' +
-          '      g_amt - d_amt AS net\n');
-      expect(warnings, engine).toEqual([]);
-    }
-  });
-
-  test02('reads a sibling\'s expression in parentheses, through a chain of siblings', () => {
-    for (const [engine, generate] of ENGINES) {
-      const {ddl} = generate(ordersWith({
-        a: 'x + y',
-        b: 'orders.a * 2',
-        c: 'orders.b + orders.a',
-      }));
-      expect(ddl, engine).toContain(
-          '      x + y AS a,\n' +
-          '      (x + y) * 2 AS b,\n' +
-          '      ((x + y) * 2) + (x + y) AS c\n');
-    }
-  });
-
-  test02('leaves an expression as written but for the siblings it names', () => {
-    for (const [engine, generate] of ENGINES) {
-      const {ddl} = generate(ordersWith({
-        nm: 'full_name',
-        tag: 'lower(full_name) || "!"',
-        shout: 'lower(orders.nm) || "!"',
-      }));
-      expect(ddl, engine).toContain('      lower(full_name) || "!" AS tag,\n');
-      expect(ddl, engine).toContain('      lower(full_name) || "!" AS shout\n');
-    }
-  });
-
-  // A SQL parser would write `DAYOFWEEK` as `DOW` and `DAYOFYEAR` as `DOY`,
-  // which neither engine reads.
-  test02('keeps date parts and intervals as written around a sibling it reads', () => {
-    for (const [engine, generate] of ENGINES) {
-      const {ddl} = generate(ordersWith({
-        d: 'order_date',
-        dow: 'EXTRACT(DAYOFWEEK FROM orders.d)',
-        doy: 'EXTRACT(DAYOFYEAR FROM orders.d)',
-        due: 'DATE_ADD(orders.d, INTERVAL 30 DAY)',
-      }));
-      expect(ddl, engine).toContain(
-          '      EXTRACT(DAYOFWEEK FROM order_date) AS dow,\n' +
-          '      EXTRACT(DAYOFYEAR FROM order_date) AS doy,\n' +
-          '      DATE_ADD(order_date, INTERVAL 30 DAY) AS due\n');
-    }
-  });
-
-  test02('leaves an expression as written when each sibling it names is bound to the column of its name', () => {
-    for (const [engine, generate] of ENGINES) {
-      const {ddl} = generate(ordersWith({
-        d: 'd',
-        nm: 'nm',
-        dow: 'EXTRACT(DAYOFWEEK FROM orders.d)',
-        tag: 'lower(orders.nm) || "!"',
-      }));
-      expect(ddl, engine).toContain(
-          '      EXTRACT(DAYOFWEEK FROM d) AS dow,\n' +
-          '      lower(nm) || "!" AS tag\n');
-    }
-  });
-
-  // fixtures/reserved_words.yaml binds `rank` to the column `order`.
-  test02('quotes a sibling bound to a reserved column', () => {
-    for (const [engine, generate] of ENGINES) {
-      const {ddl} = generate(ordersWith({
-        rank: 'order',
-        rank_next: 'orders.rank + 1',
-      }));
-      expect(ddl, engine).toContain(
-          '      `order` AS rank,\n' +
-          '      `order` + 1 AS rank_next\n');
-    }
-  });
-
-  // b/581838371: backticked, each would be a column of that name.
-  test02('leaves a field bound to TRUE, FALSE or NULL, and a sibling that reads it, bare', () => {
-    for (const [engine, generate] of ENGINES) {
-      const {ddl, warnings} = generate(ordersWith({
-        is_retail: 'TRUE',
-        is_gift: 'false',
-        discount: 'NULL',
-        big_retail: 'orders.is_retail AND amount_usd > 100',
-        wrapped: 'NOT orders.is_gift',
-        net: 'amount_usd - COALESCE(orders.discount, 0)',
-      }));
-      expect(ddl, engine).toContain(
-          '      TRUE AS is_retail,\n' +
-          '      false AS is_gift,\n' +
-          '      NULL AS discount,\n' +
-          '      TRUE AND amount_usd > 100 AS big_retail,\n' +
-          '      NOT false AS wrapped,\n' +
-          '      amount_usd - COALESCE(NULL, 0) AS net\n');
-      expect(warnings, engine).toEqual([]);
-    }
-  });
-
-  // The parser reserves `Date`, so it reads `Date.days` only with the
-  // qualifier renamed.
-  test02('reads its siblings on an entity whose name the parser reserves', () => {
-    for (const [engine, generate] of ENGINES) {
-      const {ddl} = generate(modelOf('m', [entity('Date', 'Dates', ['id'], {
-        id: 'id',
-        days: 'd_days',
-        weeks: 'Date.days / 7',
-      })], {version: '0.2.0.dev0/google'}));
-      expect(ddl, engine).toContain(
-          '      d_days AS days,\n' +
-          '      d_days / 7 AS weeks\n');
-      expect(() => generate(modelOf('m', [entity('Date', 'Dates', ['id'], {
-               id: 'id',
-               a: 'Date.b + 1',
-               b: 'Date.a - 1',
-             })], {version: '0.2.0.dev0/google'})),
-             engine)
-          .toThrow(`field 'Date.a' names itself through 'Date.b'`);
-    }
-  });
-
-  // A field whose supertype's expression names only its siblings carries over
-  // to a subtype, which reads it from its own binding of those siblings. The
-  // supertype has no node table, so there is no other rendering to warn about.
-  test02('an inherited field that names its siblings reads the subtype\'s binding of them, without a warning', () => {
-    const model = modelOf('m', [
-      entity('party', 'Party', ['id'], {
-        id: 'id',
-        gross: 'g_amt',
-        discount: 'd_amt',
-        net: 'party.gross - party.discount',
-      }),
-      entity('customer', 'Customer', ['id'],
-             {id: 'id', gross: 'g_amt', discount: 'd_amt'},
-             {extends: ['party']}),
-    ], {version: '0.2.0.dev0/google'});
-    for (const [engine, generate] of ENGINES) {
-      const {ddl, warnings} = generate(model);
-      // Customer's default label and its `party` label.
-      expect(ddl.match(/\bg_amt - d_amt AS net\n/g), engine).toHaveLength(2);
-      expect(warnings, engine).toEqual([]);
-    }
-  });
-
-  test02('two fields that name each other are rejected', () => {
-    for (const [engine, generate] of ENGINES) {
-      expect(() => generate(ordersWith({a: 'orders.b + 1', b: 'orders.a - 1'})),
-             engine)
-          .toThrow(`field 'orders.a' names itself through 'orders.b'`);
-      expect(() => generate(ordersWith({total: 'orders.total * 2'})), engine)
-          .toThrow(
-              `field 'orders.total' names itself; a field expression may ` +
-              `name other fields of its entity, but not itself, directly or ` +
-              `through other fields; to read the column of that name, write ` +
-              `it without the qualifier: 'total'`);
-    }
-  });
-
-  test02('a field whose sibling has SQL only for the other engine is left out, with a warning that names the sibling', () => {
-    for (const [engine, generate] of ENGINES) {
-      const otherOnly = (column: string) =>
-          texts({[engine === 'Spanner' ? 'BIGQUERY' : 'SPANNER']: column});
-      const dialect = engine === 'Spanner' ? 'SPANNER' : 'BIGQUERY';
-      const {ddl, warnings} = generate(ordersWith({
-        gross: otherOnly('g_amt'),
-        net: 'orders.gross - 1',
-        twice: 'orders.net * 2',
-      }));
-      expect(ddl, engine).not.toMatch(/AS (gross|net|twice)/);
-      expect(warnings, engine).toEqual([
-        `entity 'orders': field 'gross' has no '${dialect}' or 'ANSI_SQL' ` +
-            `expression; omitted from the node table`,
-        `entity 'orders': field 'net' reads field 'gross', which has no ` +
-            `'${dialect}' or 'ANSI_SQL' expression; omitted from the node ` +
-            `table`,
-        `entity 'orders': field 'twice' reads field 'net', which reads field ` +
-            `'gross', which has no '${dialect}' or 'ANSI_SQL' expression; ` +
-            `omitted from the node table`,
-      ]);
-    }
-  });
-
-  // An abstract label lists the same properties on every leaf, so a field
-  // one leaf leaves out, because a sibling it names has no SQL there, is left
-  // off the label on the other leaf too.
-  test02('a field one leaf leaves out through its sibling is off its abstract ancestor\'s label on every leaf', () => {
-    for (const [engine, generate] of ENGINES) {
-      const otherOnly = (column: string) =>
-          texts({[engine === 'Spanner' ? 'BIGQUERY' : 'SPANNER']: column});
-      const {ddl} = generate(modelOf('parties', [
-        entity('party', '', [], {id: {}, gross: {}, net: {}},
-               {abstract: true}),
-        entity('customer', 'Customer', ['id'],
-               {id: 'id', gross: otherOnly('c_g'), net: 'customer.gross - 1'},
-               {extends: ['party']}),
-        entity('supplier', 'Supplier', ['id'],
-               {id: 'id', gross: 's_g', net: 'supplier.gross - 1'},
-               {extends: ['party']}),
-      ], {version: '0.2.0.dev0/google'}));
-      // Each leaf's `party` label lists `id` alone.
-      expect(ddl.split('    LABEL party\n    PROPERTIES(\n      id\n    )'),
-             engine)
-          .toHaveLength(3);
-      expect(ddl, engine).toContain('      s_g - 1 AS net\n');
     }
   });
 });

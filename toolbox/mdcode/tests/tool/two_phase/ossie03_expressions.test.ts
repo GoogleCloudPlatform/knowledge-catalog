@@ -9,10 +9,7 @@ import * as path from 'node:path';
 import {ApiContext} from '../../../src/libts/gcp/context';
 import {importSemanticModelYaml} from '../../../src/libts/semantic/import_model';
 import {profiles} from '../../../src/tool/commands';
-import {pinOssie03} from '../../libts/ossie03';
 import {bqGraph, bqTable, CTX, runPush, writeScope} from './harness';
-
-pinOssie03('1');
 
 const ORDERS_TABLE = bqTable('orders');
 const PROD_TABLE = bqTable('orders', 'prod');

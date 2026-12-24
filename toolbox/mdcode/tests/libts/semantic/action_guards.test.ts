@@ -17,9 +17,6 @@ import {generateCatalogResources} from '../../../src/libts/semantic/knowledge_ca
 import {fromDocument, LoadedModel, loadModels} from '../../../src/libts/semantic/loader';
 import {serializeModel} from '../../../src/libts/semantic/osi_converter';
 import {validatePushRequirements} from '../../../src/libts/semantic/validate';
-import {pinOssie03} from '../ossie03';
-
-pinOssie03('1');
 
 const FIXTURES = path.join(__dirname, 'fixtures');
 const OPTS = {
@@ -110,7 +107,6 @@ function withGuards(
   });
 }
 
-
 describe('loader parses an action\'s guards', () => {
   test('carries the constraint names onto the action', () => {
     const {models} = withGuards(
@@ -170,7 +166,6 @@ describe('loader parses an action\'s guards', () => {
             .toThrow(/actions/);
       });
 });
-
 
 describe('validatePushRequirements resolves every guard', () => {
   const target =
@@ -243,7 +238,6 @@ describe('validatePushRequirements resolves every guard', () => {
     expect(errs).toHaveLength(2);
   });
 });
-
 
 describe('guards survive every round trip', () => {
   const model = (() => {
@@ -320,7 +314,6 @@ describe('guards survive every round trip', () => {
     expect(w).toContain(`'OrderWithinCustomerCredit'`);
   });
 });
-
 
 // Every constraint states its rule as prose a judge settles, so a guard names
 // one of those and nothing else. What is left to check is that the link holds

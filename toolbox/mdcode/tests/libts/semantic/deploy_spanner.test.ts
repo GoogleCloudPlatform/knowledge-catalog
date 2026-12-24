@@ -15,9 +15,6 @@ import {deploySpanner} from '../../../src/libts/semantic/deploy_spanner';
 import {spannerGraphTargets} from '../../../src/libts/semantic/deployment_target';
 import {SemanticModel} from '../../../src/libts/semantic/ir';
 import {loadSemanticModels} from '../../../src/libts/semantic/loader';
-import {pinOssie03} from '../ossie03';
-
-pinOssie03('1');
 
 const CTX = new ApiContext('test-project', 'us', 'test-token');
 
@@ -47,7 +44,6 @@ function modelWithDeployments(...targets: string[]): SemanticModel {
     deployments: targets.map((target, i) => ({name: `d_${i}`, target})),
   };
 }
-
 
 describe('spannerGraphTargets', () => {
   test('parses a Spanner Graph deployment target', () => {
@@ -101,7 +97,6 @@ describe('spannerGraphTargets', () => {
     expect(malformed).toEqual([evil]);
   });
 });
-
 
 describe('deploySpanner', () => {
   test('validateOnly returns the DDL without calling Spanner', async () => {

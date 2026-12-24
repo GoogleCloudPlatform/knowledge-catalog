@@ -1,5 +1,5 @@
 // Unit tests for 0.3.0 model-level `AGG(entity.metric)` checks, shared AGG
-// helpers, entity inference, profile cascading, and KCMD_OSSIE_0_3=0 parity.
+// helpers, entity inference, and profile cascading.
 
 import {beforeAll, describe, expect, test} from 'bun:test';
 
@@ -9,9 +9,7 @@ import {applyProfile, loadProfileFile, pruneUnavailable, validateProfileComplete
 import {entitiesReached, measureEntities} from '../../../src/libts/semantic/sql_expr_utils';
 import {entityMetricsIndex, loadSqlEngine, ossieAggCalls, ossieAggMetricRef, ossieAggMetricRefs, ossieColumns, ossieMetricSql} from '../../../src/libts/semantic/sql_parser';
 import {validateDeployments} from '../../../src/libts/semantic/validate';
-import {pinOssie03, withOssie03} from '../ossie03';
 
-pinOssie03('1');
 beforeAll(loadSqlEngine);
 
 const BQ_TABLE = (t: string) => `bigquery.googleapis.com/projects/p/datasets/d/tables/${t}`;
@@ -366,7 +364,7 @@ describe('model-level metric AGG(entity.metric) rules in 0.3.0 sql', () => {
   });
 });
 
-describe('profile cascading for AGG(E.m) and KCMD_OSSIE_0_3=0 parity', () => {
+describe('profile cascading for AGG(E.m)', () => {
   const cascadeModel = () => loadOne(doc({
     entities: [
       {name: 'base', abstract: true, fields: [{name: 'base_amt'}]},
@@ -639,39 +637,5 @@ describe('profile cascading for AGG(E.m) and KCMD_OSSIE_0_3=0 parity', () => {
     expect(ossieMetricSql('ſum(orders.sales)', idx)?.columns[0]?.forbidsAggHost).toBeUndefined();
     expect(ossieMetricSql('"SUM"(orders.sales)', idx)?.columns[0]?.forbidsAggHost).toBeUndefined();
     expect(ossieMetricSql('aɡg(orders.sales)', idx)?.aggRefs).toEqual([]);
-  });
-
-  test('KCMD_OSSIE_0_3=0 parity leaves 0.2.0dev models unchanged', () => {
-    withOssie03('0', () => {
-      const m = loadModels(JSON.stringify({
-        version: '0.2.0.dev0/google',
-        semantic_model: [{
-          name: 'commerce',
-          entities: [{
-            name: 'orders', source: BQ_TABLE('orders'), primary_key: ['id'],
-            fields: [{name: 'id', expression: 'id'}, {name: 'amount', expression: 'amount'}],
-          }],
-          metrics: [
-            {name: 'total', expression: 'SUM(orders.amount)'},
-            {name: 'by_agg', expression: 'AGG(orders.amount)'},
-            {name: 'over_m', expression: 'orders.total + 1'},
-          ],
-        }],
-      })).models[0];
-      expect(expressionProblems(m, 'commerce.yaml').map(e => e.problem)).toEqual([
-        "metric 'over_m' in model 'commerce' (commerce.yaml): 'total' is a metric, and a metric over other metrics is not supported in this version; write the expression of 'total' in its place.",
-      ]);
-      const p = loadProfileFile(
-          `name: p\nentities:\n  - name: orders\n    source: ${BQ_TABLE('orders')}\n    primary_key: [id]\n` +
-          `    fields: [{name: id, expression: id}]\n    fields_exclude: [amount]\n`, 'p');
-      expect(pruneUnavailable(applyProfile(m, p), 'p').report.droppedMetrics).toEqual([
-        {name: 'total', reason: 'field orders.amount is unbound', field: 'orders.amount'},
-        {name: 'by_agg', reason: 'field orders.amount is unbound', field: 'orders.amount'},
-      ]);
-      expect(validateProfileCompleteness(m, p)).toEqual([
-        "profile 'p': metric 'total' reaches 'orders.amount', which this profile excludes; add 'total' to 'metrics_exclude'",
-        "profile 'p': metric 'by_agg' reaches 'orders.amount', which this profile excludes; add 'by_agg' to 'metrics_exclude'",
-      ]);
-    });
   });
 });

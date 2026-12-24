@@ -7,9 +7,6 @@ import {describe, expect, test} from 'bun:test';
 import {ALLOYDB_FORM, BQ_GRAPH_FORM, googleDeploymentTargets, parseDeploymentSelection, resolveModelDeployments, SPANNER_GRAPH_FORM} from '../../../src/libts/semantic/deployment_target';
 import {SemanticModel} from '../../../src/libts/semantic/ir';
 import {loadModels} from '../../../src/libts/semantic/loader';
-import {pinOssie03} from '../ossie03';
-
-pinOssie03('1');
 
 const BQ =
     'bigquery.googleapis.com/projects/acme/datasets/sales/propertyGraphs/retail';
@@ -51,7 +48,6 @@ function errorOf(model: SemanticModel, selected?: string[]): string {
   return res.error;
 }
 
-
 describe('parseDeploymentSelection', () => {
   test('a single name', () => {
     expect(parseDeploymentSelection('a')).toEqual(['a']);
@@ -86,7 +82,6 @@ describe('parseDeploymentSelection', () => {
   });
 });
 
-
 describe('resolveModelDeployments: GCP resource names', () => {
   test('a BigQuery graph', () => {
     const [d] = resolved(modelWith([{name: 'bq_prod', target: BQ}]));
@@ -119,7 +114,6 @@ describe('resolveModelDeployments: GCP resource names', () => {
     });
   });
 });
-
 
 // A target in an old form or another unaccepted one is rejected, and the
 // error names what to write instead: the resource name of a resource URI, the
@@ -171,7 +165,6 @@ describe('resolveModelDeployments: rejected targets', () => {
   }
 });
 
-
 describe('resolveModelDeployments: profiles and selection', () => {
   const model = modelWith([
     {name: 'bq_prod', target: BQ, profile: 'analytical'},
@@ -208,7 +201,6 @@ describe('resolveModelDeployments: profiles and selection', () => {
     expect(errorOf(mixed)).toContain("deployment 'bad'");
   });
 });
-
 
 describe('googleDeploymentTargets reads the named list', () => {
   test('three deployments give three targets', () => {

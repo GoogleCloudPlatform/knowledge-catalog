@@ -13,9 +13,6 @@ import {SpannerClient} from '../../src/libts/gcp/spanner';
 import {createSemanticRuntimes} from '../../src/libts/semantic/runtime/runtime';
 import {profiles, skillsGenerate} from '../../src/tool/commands';
 import {stubCloudSqlEntry, stubSpannerDialect} from '../libts/mocks';
-import {pinOssie03} from '../libts/ossie03';
-
-pinOssie03('1');
 
 const CTX = new ApiContext('test-project', 'us', 'test-token');
 const SPANNER_DB =
@@ -101,7 +98,6 @@ afterEach(() => {
   mock.restore();
 });
 
-
 // A model with no actions gets a skill whose text never names the store, so
 // the store cannot be what stops it.
 describe('a model with no actions', () => {
@@ -129,7 +125,6 @@ describe('a model with no actions', () => {
   });
 });
 
-
 // `kcmd profiles` and `kcmd profiles --print-store` read the same binding.
 describe('the profiles report and --print-store', () => {
   test('agree on the target of a profile file a deployment names', async () => {
@@ -152,7 +147,6 @@ describe('the profiles report and --print-store', () => {
   });
 });
 
-
 // A deployment's `profile` names a profile the model does not declare.
 describe('a deployment whose profile is a typo', () => {
   test('is reported', async () => {
@@ -172,7 +166,6 @@ describe('a deployment whose profile is a typo', () => {
     expect(logs.join('\n')).toContain("profile 'prdo'");
   });
 });
-
 
 // Resolving inheritance throws on a cycle. createSemanticRuntimes returns
 // the error, as it does for every other model push refuses before any store.
@@ -205,7 +198,6 @@ entities:
          expect(rt.error).toContain('cycle');
        });
 });
-
 
 // A Cloud SQL table written as its resource name takes its dialect from its
 // Knowledge Catalog entry, which the runtime looks up before it loads.
@@ -272,7 +264,6 @@ datasets:
   });
 });
 
-
 // kcmd has no engine for a third-party table, so the runtime refuses the
 // profile that binds one, and so do skills-generate and --print-store. The
 // Cloud SQL lookups run first, and the refusal comes after the profiles load,
@@ -294,7 +285,6 @@ describe('a third-party source', () => {
     expect('error' in await createSemanticRuntimes({ctx: CTX})).toBe(false);
   });
 });
-
 
 // A model file that does not load may declare profiles kcmd cannot read. So
 // under a profile kcmd did not find, such a file gives the load error that a

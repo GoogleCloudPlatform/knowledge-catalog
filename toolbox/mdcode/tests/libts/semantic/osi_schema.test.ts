@@ -1,18 +1,14 @@
 // Guardrail: every YAML fixture under tests/libts/semantic/fixtures must be a
 // valid document of the flavor its `version:` declares.
 //
-// A vanilla `0.2.0.dev0` document is validated against the vendored Apache
-// Ossie schema (fixtures/ossie/osi-schema.json; see that directory's README),
-// the same JSON Schema check the Apache validator runs as its first step. A
-// vanilla `0.3.0.dev0` document is validated against the vendored Apache Ossie
-// 0.3.0.dev0 schema (fixtures/ossie/ossie-schema.json). A `0.2.0.dev0/google`
-// document is validated against the published Google flavor schema
-// (docs/semantic-model/osi-google-schema.json), and a `0.3.0.dev0/google`
-// document against docs/semantic-model/ossie-google-schema-0.3.json. A profile
-// file is validated against the ProfileDocument of the schema for the version
-// of the model file beside it. All are Draft 2020-12, checked in-process with
-// ajv. This catches fixtures drifting from the spec, so the loader's own tests
-// exercise only valid input.
+// A vanilla `0.3.0.dev0` document is validated against the vendored Apache
+// Ossie 0.3.0.dev0 schema (fixtures/ossie/ossie-schema.json; see that
+// directory's README). A `0.3.0.dev0/google` document is validated against the
+// published Google flavor schema (docs/semantic-model/ossie-google-schema-0.3.json).
+// A profile file is validated against the ProfileDocument of the schema for the
+// version of the model file beside it. All are Draft 2020-12, checked in-process
+// with ajv. This catches fixtures drifting from the spec, so the loader's own
+// tests exercise only valid input.
 
 import { describe, test, expect } from 'bun:test';
 import Ajv2020, { type ValidateFunction } from 'ajv/dist/2020';
@@ -22,14 +18,11 @@ import { basename, dirname, join } from 'path';
 import { profileFileName, vanillaSiblingError } from '../../../src/libts/layouts/semantic-model';
 import { FormatVersion, fromDocument, googleVersionOf, keepsBlockProfiles, loadModels, SemanticModelError, writtenVersion } from '../../../src/libts/semantic/loader';
 import { resolveModelDeployments } from '../../../src/libts/semantic/deployment_target';
-import { ALLOWED_DIALECTS, isOssie03Version, OSSIE_0_3_VERSION } from '../../../src/libts/semantic/ir';
+import { ALLOWED_DIALECTS, OSSIE_0_3_VERSION } from '../../../src/libts/semantic/ir';
 import { nameProblem } from '../../../src/libts/semantic/names';
 import { applyProfile, DEFAULT_PROFILE, loadProfileFile, profileDeployed, reservedProfileNameError, validateProfileCompleteness } from '../../../src/libts/semantic/resolve_profiles';
 import { undeclaredProfileError } from '../../../src/libts/semantic/resolve_profiles';
 import { validateDeployments, validateInheritedColumns, validateInlineDialects, validatePushRequirements } from '../../../src/libts/semantic/validate';
-import { pinOssie03, withOssie03 } from '../ossie03';
-
-pinOssie03('1');
 
 const fixturesDir = join(__dirname, 'fixtures');
 const docsDir = join(__dirname, '..', '..', '..', 'docs', 'semantic-model');
@@ -42,9 +35,7 @@ const ajv = new Ajv2020({ allErrors: true, strict: false });
 // The validator for each flavor, keyed by the `version` const its schema pins.
 const validators = new Map<string, ValidateFunction>(
   [
-    join(fixturesDir, 'ossie', 'osi-schema.json'),
     join(fixturesDir, 'ossie', 'ossie-schema.json'),
-    join(docsDir, 'osi-google-schema.json'),
     join(docsDir, 'ossie-google-schema-0.3.json'),
   ].map(path => {
     const schema = readJson(path);
@@ -55,20 +46,11 @@ const validators = new Map<string, ValidateFunction>(
 const profileDocumentOf = (validate: ValidateFunction) => ajv.getSchema(
     `${(validate.schema as {$id: string}).$id}#/$defs/ProfileDocument`)!;
 
-const GOOGLE = '0.2.0.dev0/google';
-const validateGoogle = validators.get(GOOGLE)!;
-const validateProfile = profileDocumentOf(validateGoogle);
 const GOOGLE_0_3 = googleVersionOf(OSSIE_0_3_VERSION);
 const validateGoogle03 = validators.get(GOOGLE_0_3)!;
 const validateProfile03 = profileDocumentOf(validateGoogle03);
 const google03 = validateGoogle03.schema as any;
 const ossie03 = validators.get(OSSIE_0_3_VERSION)!.schema as any;
-
-// Whether a model of `version` keeps its profiles in its GOOGLE blocks, as
-// keepsBlockProfiles tells the layout. It asks with the 0.3 flag in the state
-// that reads `version`.
-const keepsBlock = (version: unknown) => (['0', '1'] as const)
-  .some(flag => withOssie03(flag, () => keepsBlockProfiles(version)));
 
 // The validator for the profile file `file` beside `modelFile`: the
 // ProfileDocument of the schema for the model file's version. `model` is the
@@ -83,7 +65,7 @@ function profileValidator(
   const version = model.version as FormatVersion;
   const validate = validators.get(version);
   if (!validate) throw new Error(`${modelFile}: unknown version '${version}'`);
-  if (keepsBlock(version)) {
+  if (keepsBlockProfiles(version)) {
     throw new Error(vanillaSiblingError(file, modelFile, version));
   }
   return profileDocumentOf(validate);
@@ -178,10 +160,9 @@ test('a profile fixture fails beside a vanilla model, a model of an unknown vers
       return (err as Error).message;
     }
   };
-  expect([{ version: OSSIE_0_3_VERSION }, { version: '0.2.0.dev0' }, { version: '9' }, undefined]
+  expect([{ version: OSSIE_0_3_VERSION }, { version: '9' }, undefined]
     .map(error)).toEqual([
     vanillaSiblingError('m.profile.p.yaml', 'm.yaml', OSSIE_0_3_VERSION),
-    vanillaSiblingError('m.profile.p.yaml', 'm.yaml', '0.2.0.dev0'),
     "m.yaml: unknown version '9'",
     "Profile file 'm.profile.p.yaml' has no model file 'm.yaml' beside it.",
   ]);
@@ -202,11 +183,7 @@ test('a profile fixture fails beside a vanilla model, a model of an unknown vers
 // Why kcmd rejects `doc` at push, or undefined when it accepts it.
 function loaderErrors(doc: unknown): string|undefined {
   try {
-    const is03 = typeof doc === 'object' && doc !== null &&
-        typeof (doc as any).version === 'string' && isOssie03Version((doc as any).version);
-    const { models } = is03 ?
-        loadModels(yaml.stringify(doc), { bindingOptional: true }) :
-        fromDocument(doc, { bindingOptional: true });
+    const { models } = loadModels(yaml.stringify(doc), { bindingOptional: true });
     const resolvedByModel = new Map<typeof models[number], ReturnType<typeof resolveModelDeployments>>();
     for (const model of models) {
       const resolved = resolveModelDeployments(model);
@@ -219,8 +196,7 @@ function loaderErrors(doc: unknown): string|undefined {
     const errors = [
       ...models.flatMap(model => {
         const resolved = resolvedByModel.get(model)!;
-        const inlineWarnings = isOssie03Version(model.version) &&
-                !('error' in resolved) &&
+        const inlineWarnings = !('error' in resolved) &&
                 !profileDeployed(resolved.deployments, DEFAULT_PROFILE) ?
             [] : undefined;
         return [
@@ -386,21 +362,6 @@ function sourceCases(withSource: (source: string) => any): Case[] {
     ['a source with double quotes', withSource(SOURCE.bigquery.replace('orders', '"orders"')), false],
     ['a source with backticks', withSource(SOURCE.bigquery.replace('orders', '`orders`')), false],
   ];
-}
-
-// The key and join column cases. `build` is base02 or profile02; both put the
-// key on entity 0 and the join columns on relationship 0.
-function columnCases(build: (edit: (d: any) => void) => any): Case[] {
-  return ([
-    ['o_id', true], ['_id', true], ['`order id`', true],
-    ['LOWER(cust_id)', false], ['customers.id', false], ['a,b', false],
-    ['a`b', false],
-  ] as const).flatMap(([column, valid]): Case[] => [
-    [`primary_key column ${column}`,
-      build(d => { d.entities[0].primary_key = [column]; }), valid],
-    [`join column ${column}`,
-      build(d => { d.relationships[0].from_columns = [column]; }), valid],
-  ]);
 }
 
 // One test per case: the schema and kcmd each give the case's verdict.
@@ -740,183 +701,6 @@ describeAgreement('the Google schema and the loader agree on profile files',
   validateProfile03, profileErrors, PROFILE_CASES);
 
 // ---------------------------------------------------------------------------
-// Retained 0.2.0.dev0/google-only schema parity until b/595483453 removes the
-// 0.2.0 schemas and loader (loader.ts:144-145, 170-171, 198-205, 442-446;
-// resolve_profiles.ts:2276-2279).
-// ---------------------------------------------------------------------------
-
-function baseModel02(): any {
-  return {
-    name: 'sales',
-    entities: [
-      { name: 'orders', source: SOURCE.bigquery, primary_key: ['id'],
-        fields: [
-          { name: 'id', expression: 'id' },
-          { name: 'customer_id', expression: 'customer_id' },
-        ] },
-      { name: 'customers', source: SOURCE.bigquery.replace('orders', 'customers'),
-        primary_key: ['id'], fields: [{ name: 'id', expression: 'id' }] },
-    ],
-    relationships: [{
-      name: 'orders_to_customers', from: 'orders', to: 'customers',
-      from_columns: ['customer_id'], to_columns: ['id'],
-    }],
-    metrics: [{ name: 'order_count', expression: 'COUNT(orders.id)' }],
-  };
-}
-
-function fullModel02(): any {
-  const ext = [{ vendor_name: 'DBT', data: '{"owner":"analytics"}' }];
-  return {
-    name: 'sales-analytics',
-    description: 'Orders and the people who place them.',
-    ai_context: { instructions: 'Revenue is net.', custom: { priority: 3 } },
-    custom_extensions: ext,
-    deployments: [{ name: 'prod', target: TARGET.bigquery }],
-    entities: [
-      { name: 'party', abstract: true, fields: [{ name: 'id' }] },
-      { name: 'customers', extends: ['party'], source: SOURCE.bigquery,
-        primary_key: ['id'], custom_extensions: ext,
-        fields: [{ name: 'id', expression: 'id' }] },
-      { name: 'orders', source: SOURCE.bigquery.replace('orders', 'o'),
-        primary_key: ['id'],
-        fields: [
-          { name: 'id', expression: 'id', datatype: 'integer', custom_extensions: ext },
-          { name: 'customer_id', expression: {
-            dialects: [{ dialect: 'ANSI_SQL', expression: 'customer_id' }] } },
-        ] },
-    ],
-    relationships: [{
-      name: 'orders_to_customers', from: 'orders', to: 'customers',
-      from_columns: ['customer_id'], to_columns: ['id'],
-      description: 'Who placed the order.', custom_extensions: ext,
-    }],
-    metrics: [{
-      name: 'order_count', entity: 'orders', expression: 'COUNT(orders.id)',
-      custom_extensions: ext,
-    }],
-  };
-}
-
-function docOf02(model: any, edit?: (m: any, doc: any) => void): any {
-  const doc = { version: GOOGLE, semantic_model: [model] };
-  edit?.(model, doc);
-  return doc;
-}
-const base02 = (edit?: (m: any, doc: any) => void) => docOf02(baseModel02(), edit);
-
-const MODEL_CASES_02: Case[] = [
-  ['a minimal 0.2.0 model', base02(), true],
-  ['a full 0.2.0 model with entities:', docOf02(fullModel02()), true],
-  ['a full 0.2.0 model with datasets:', docOf02(fullModel02(), m => {
-    m.datasets = m.entities;
-    delete m.entities;
-  }), true],
-  ['both entities: and datasets:', base02(m => { m.datasets = m.entities; }), false],
-  ['two models', base02((_m, d) => d.semantic_model.push(baseModel02())), false],
-  ['vendor_name GOOGLE', base02(m => {
-    m.custom_extensions = [{ vendor_name: 'GOOGLE', data: '{}' }];
-  }), false],
-  ['an action with custom_extensions', base02(m => {
-    m.actions = [{ name: 'cancel_order', custom_extensions: [{ vendor_name: 'DBT', data: '{}' }] }];
-  }), false],
-  ['a dialect outside the list', base02(m => {
-    m.metrics[0].expression = { dialects: [{ dialect: 'DUCKDB', expression: 'COUNT(orders.id)' }] };
-  }), false],
-  ['a dialect in another case', base02(m => {
-    m.metrics[0].expression = { dialects: [{ dialect: 'BigQuery', expression: 'COUNT(orders.id)' }] };
-  }), false],
-  ['an empty primary_key', base02(m => { m.entities[0].primary_key = []; }), true],
-  ["an empty primary_key on a relationship's target",
-    base02(m => { m.entities[1].primary_key = []; }), true,
-    "push needs a key on a relationship's target; the schema checks each entity alone"],
-  ['an empty primary_key on a concrete leaf entity a graph deploys', base02(m => {
-    m.deployments = [{ name: 'prod', target: TARGET.bigquery }];
-    m.metrics = [];
-    m.entities[0].primary_key = [];
-  }), true,
-    'a graph deployment needs a primary_key on every concrete leaf entity; the schema checks each entity alone'],
-  ['an abstract entity with an empty primary_key',
-    docOf02(fullModel02(), m => { m.entities[0].primary_key = []; }), false,
-    'push refuses only a non-empty key on an abstract entity'],
-  ...[300, 301].map((n): Case => [
-    `field name of ${n} characters`,
-    base02(m => { m.entities[0].fields.push({ name: nameOf(n), expression: 'x' }); }),
-    n === 300]),
-  ...(['model', 'entity', 'metric', 'relationship', 'deployment'] as const)
-    .flatMap(kind => [500, 501].map((n): Case => [
-      `${kind} name of ${n} characters`,
-      base02(m => rename(m, kind, nameOf(n))), n === 500])),
-  ...columnCases(base02),
-];
-
-describeAgreement('the 0.2.0 Google schema and the loader agree on 0.2.0-only model rules',
-  validateGoogle, doc => withOssie03('0', () => loaderErrors(doc)), MODEL_CASES_02);
-
-const profileModel02 = withOssie03('0', () => fromDocument({
-  version: GOOGLE,
-  semantic_model: [{
-    name: 'sales',
-    entities: [
-      { name: 'orders', primary_key: ['id'],
-        fields: [{ name: 'id' }, { name: 'customer_id' }, { name: 'amount' }] },
-      { name: 'customers', primary_key: ['id'], fields: [{ name: 'id' }] },
-    ],
-    relationships: [{ name: 'orders_to_customers', from: 'orders', to: 'customers' }],
-    metrics: [{ name: 'order_count', expression: 'COUNT(orders.id)' }],
-    actions: [{ name: 'cancel_order' }],
-  }],
-}, { bindingOptional: true }).models[0]);
-
-function profile02(edit?: (p: any) => void): any {
-  const p = {
-    name: 'prod',
-    entities: [
-      { name: 'orders', source: SOURCE.bigquery, primary_key: ['id'],
-        fields: [
-          { name: 'id', expression: 'id' },
-          { name: 'customer_id', expression: 'customer_id' },
-          { name: 'amount', expression: 'amount' },
-        ] },
-      { name: 'customers', source: SOURCE.bigquery.replace('orders', 'customers'),
-        primary_key: ['id'], fields: [{ name: 'id', expression: 'id' }] },
-    ],
-    relationships: [
-      { name: 'orders_to_customers', from_columns: ['customer_id'], to_columns: ['id'] },
-    ],
-  };
-  edit?.(p);
-  return p;
-}
-
-const PROFILE_CASES_02: Case[] = [
-  ['a 0.2.0 profile binding the whole model', profile02(), true],
-  ['a relationship with no join columns', profile02(p => {
-    p.relationships[0] = { name: 'orders_to_customers' };
-  }), false],
-  ...columnCases(profile02),
-];
-
-describeAgreement('the 0.2.0 Google schema and the loader agree on 0.2.0-only profile rules',
-  validateProfile, doc => withOssie03('0', () => profileErrors(doc, profileModel02)), PROFILE_CASES_02);
-
-// The schema cannot see the model file, so these cases check the 0.2.0 schema alone.
-test('a 0.2.0 profile entity with no primary_key, or an empty one, passes the schema', () => {
-  expect(schemaErrors(validateProfile,
-    profile02(p => { delete p.entities[1].primary_key; }))).toBeUndefined();
-  expect(schemaErrors(validateProfile,
-    profile02(p => { p.entities[1].primary_key = []; }))).toBeUndefined();
-});
-
-test('the 0.2.0 Google flavor rejects a GOOGLE custom_extensions block in any letter case', () => {
-  const { $id } = validators.get('0.2.0.dev0/google')!.schema as { $id: string };
-  const validate = ajv.getSchema(`${$id}#/$defs/CustomExtension`)!;
-  const valid = (vendor_name: string) => validate({ vendor_name, data: '{}' });
-  expect(Object.fromEntries(['GOOGLE', 'google', 'Google', 'LOOKER'].map(v => [v, valid(v)])))
-    .toEqual({ GOOGLE: false, google: false, Google: false, LOOKER: true });
-});
-
-// ---------------------------------------------------------------------------
 // The 0.3.0.dev0/google schema: agreement tables covering 0.3.0 delta rules
 // (document shape, expressions, `sql`, join lists, names, key uniqueness and
 // non-empty lists, extension blocks, model and entity-scoped metrics, keys
@@ -924,8 +708,7 @@ test('the 0.2.0 Google flavor rejects a GOOGLE custom_extensions block in any le
 // ---------------------------------------------------------------------------
 
 test('the 0.3.0.dev0/google schema lists kcmd non-portable dialects without OSSIE_SQL_2026', () => {
-  const nonportable = [...ALLOWED_DIALECTS].filter(d => d !== 'OSSIE_SQL_2026').sort();
-  expect([...google03.$defs.Dialect.enum].sort()).toEqual(nonportable);
+  expect([...google03.$defs.Dialect.enum].sort()).toEqual([...ALLOWED_DIALECTS].sort());
 });
 
 // The definition `name` in `schema`, with each $ref replaced by the definition
@@ -1251,6 +1034,32 @@ describeAgreement('the 0.3.0.dev0/google schema and the loader agree on profile 
     ['a field sql calling SUM', sales03Profile(p => {
       p.entities[2].fields[4].expression = { sql: 'SUM(amount)' };
     }), true, SQL_TEXT],
+    // entities_exclude accepts an empty list or explicit concrete entity names
+    // without duplicates; '*' and datasets_exclude are rejected.
+    ['an empty entities_exclude', sales03Profile(p => {
+      p.entities_exclude = [];
+    }), true],
+    ['entities_exclude naming a concrete entity', sales03Profile(p => {
+      p.entities = p.entities.filter((e: any) => e.name !== 'orders');
+      p.entities_exclude = ['orders'];
+      p.relationships = [];
+      p.metrics_exclude = '*';
+    }), true],
+    ["entities_exclude '*'", sales03Profile(p => {
+      p.entities_exclude = '*';
+    }), false],
+    ["entities_exclude ['*']", sales03Profile(p => {
+      p.entities_exclude = ['*'];
+    }), false],
+    ['entities_exclude listing an entity twice', sales03Profile(p => {
+      p.entities = p.entities.filter((e: any) => e.name !== 'orders');
+      p.entities_exclude = ['orders', 'orders'];
+      p.relationships = [];
+      p.metrics_exclude = '*';
+    }), false],
+    ['datasets_exclude on a profile', sales03Profile(p => {
+      p.datasets_exclude = ['orders'];
+    }), false],
     // A profile's names take at most 128 characters in the schema, matching the
     // model file's limit. The model file declares each 128-character name; it
     // cannot declare a 129-character one, so kcmd rejects the 129-character
@@ -1274,6 +1083,11 @@ describeAgreement('the 0.3.0.dev0/google schema and the loader agree on profile 
           m.entities[1].name = field.name;
           m.relationships[0].to = field.name;
         }), n <= 128],
+        [`an entities_exclude entry of ${n} characters${suffix}`, declare(sales03Profile(p => {
+          p.entities_exclude = [field.name];
+        }), m => {
+          m.entities.push({ name: field.name, primary_key: ['id'], fields: [{ name: 'id' }] });
+        }), n <= 128],
       ];
     }),
   ]);
@@ -1284,6 +1098,7 @@ test('129-character names inside a 0.3.0 profile are rejected as absent from the
     sales03Profile(p => { p.entities[2].fields.push({ name: longName, expression: { sql: 'amount' } }); }),
     sales03Profile(p => { p.entities[2].fields_exclude = [longName]; }),
     sales03Profile(p => { p.entities.push({ name: longName, source: p.entities[1].source }); }),
+    sales03Profile(p => { p.entities_exclude = [longName]; }),
   ];
   for (const doc of cases) {
     expect(profileErrors03(doc)).toContain('is not in the logical model');

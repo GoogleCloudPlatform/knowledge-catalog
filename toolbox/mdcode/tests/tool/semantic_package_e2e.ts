@@ -14,9 +14,6 @@ import * as path from 'node:path';
 
 import pkg from '../../package.json';
 import lock from '../../package-lock.json';
-import {pinOssie03, withOssie03} from '../libts/ossie03';
-
-pinOssie03('1');
 
 const ROOT = path.resolve(__dirname, '..', '..');
 const DIST_DIR = path.join(ROOT, 'dist');
@@ -264,15 +261,5 @@ describe('semantic tarball build (npm run pack:semantic)', () => {
     const importText = fs.readFileSync(importOut, 'utf8');
     expect(importText).toContain('version: "0.3.0.dev0"');
     expect(importText).not.toContain('semantic_model:');
-
-    // The bundled CLI reads the 0.3 flag.
-    const flagged = withOssie03(
-        '0',
-        () => runInstalled(
-            'import', owlOut, '--input', 'first-party', '--flavor', 'google',
-            '--out', importOut));
-    expect(flagged.code).toBe(1);
-    expect(flagged.stderr)
-        .toContain("version '0.3.0.dev0/google' is not supported by this kcmd");
   }, 180000);
 });

@@ -17,9 +17,7 @@ import {semanticLinkId} from '../../../src/libts/semantic/kc_ids';
 import {generateCatalogResources, KcGenerateOptions, unstorable03Error} from '../../../src/libts/semantic/knowledge_catalog';
 import {loadModels} from '../../../src/libts/semantic/loader';
 import {applyProfileFile, loadProfileFile} from '../../../src/libts/semantic/resolve_profiles';
-import {pinOssie03, withOssie03, withOssie03KcMetadata} from '../ossie03';
-
-pinOssie03('1');
+import {withOssie03KcMetadata} from '../ossie03';
 
 const OPTS = {
   project: 'dest-proj',
@@ -105,7 +103,6 @@ function schemaField(model: SemanticModel): Record<string, any> {
   return schema.fields[0];
 }
 
-
 describe(
     'logical DataType maps to the schema aspect dataType + metadataType',
     () => {
@@ -127,7 +124,6 @@ describe(
         }
       });
     });
-
 
 describe('model-level structure', () => {
   test('a model with no entities gets only its semantic-model entry, with a ' +
@@ -178,7 +174,6 @@ describe('model-level structure', () => {
   });
 });
 
-
 describe('a purely logical model (no physical binding) emits cleanly', () => {
   // A Knowledge-Catalog-only model governs meaning with no binding: every
   // entity has an empty dataSource and its fields carry no expression. The
@@ -217,7 +212,6 @@ relationships:
     expect(warnings).toEqual([]);
   });
 });
-
 
 describe('a field a binding profile excludes', () => {
   // A catalog-only push publishes the whole logical model,
@@ -261,7 +255,6 @@ metrics_exclude: "*"
             .toBe(1);
       });
 });
-
 
 describe('the model and its metrics', () => {
   const MODEL_FILE = `version: "0.3.0.dev0/google"
@@ -323,39 +316,6 @@ metrics:
          expect(data(model, 'sales', 'semantic-extensions')).toBeUndefined();
          expect(metric(model, 'revenue', 'semantic-extensions'))
              .toBeUndefined();
-
-         // 0.2.0.dev0 branch (knowledge_catalog.ts:555-557): emits string
-         // custom_extensions[].data verbatim without JSON.stringify.
-         // knowledge_catalog.ts:554 filters vendorName !== 'GOOGLE'
-         // case-sensitively. Uppercase 'GOOGLE' is covered on the 0.3.0 model
-         // above. Mixed-case 'Google' stays on 0.2.0.dev0 because
-         // loader.ts:1750, 1855, 1945 reserve 'GOOGLE' case-insensitively on
-         // all versions and kc_converter.ts:677 refuses it on 0.3.0. Only
-         // kc_converter.ts:666 on 0.2.0.dev0 can produce a 'Google' block from
-         // a catalog pull.
-         withOssie03('0', () => {
-           const m02 = load(`version: "0.2.0.dev0/google"
-semantic_model:
-  - name: sales
-    custom_extensions:
-      - {vendor_name: DBT, data: '{"materialized": "table"}'}
-      - {vendor_name: LOOKER, data: 'not json at all'}
-    entities:
-      - {name: orders, source: ${TABLE('orders')}, primary_key: [id], fields: [{name: id, expression: id}]}
-    metrics:
-      - name: revenue
-        expression: COUNT(orders.id)
-`);
-           expect(data(m02, 'sales', 'semantic-extensions')).toEqual({
-             customExtensions: [
-               {vendorName: 'DBT', data: '{"materialized": "table"}'},
-               {vendorName: 'LOOKER', data: 'not json at all'},
-             ],
-           });
-           m02.metrics[0].customExtensions = [{vendorName: 'Google', data: '{}'}];
-           expect(metric(m02, 'revenue', 'semantic-extensions'))
-               .toEqual({customExtensions: [{vendorName: 'Google', data: '{}'}]});
-         });
        });
 
   test('a 0.3.0 model stores each third-party block as one record, in ' +
@@ -418,12 +378,6 @@ metrics:
          };
          expect(data(bare, 'bare', 'semantic-model'))
              .toEqual({specVersion: '0.3.0.dev0/google'});
-         // Flag-off branch (knowledge_catalog.ts:610, loader.ts:237-240):
-         // omitted version defaults via writtenVersion('google').
-         withOssie03('0', () => {
-           expect(data(bare, 'bare', 'semantic-model'))
-               .toEqual({specVersion: '0.2.0.dev0/google'});
-         });
          bare.version = '0.3.0.dev0';
          expect(data(bare, 'bare', 'semantic-model'))
              .toEqual({specVersion: '0.3.0.dev0'});
@@ -479,27 +433,6 @@ metrics:
              {dialect: 'BIGQUERY', sql: 'COUNT(*)'},
              {dialect: 'ANSI_SQL', sql: 'COUNT(1)'},
            ],
-         });
-         // 0.2.0.dev0 branch (knowledge_catalog.ts:773-775): stringForm emits
-         // one record without dialect, and dialects list emits one per entry.
-         withOssie03('0', () => {
-           const m02 = load(`version: "0.2.0.dev0/google"
-semantic_model:
-  - name: sales
-    entities:
-      - {name: orders, source: ${TABLE('orders')}, primary_key: [id], fields: [{name: id, expression: id}, {name: amount, expression: amount}]}
-    metrics:
-      - {name: revenue, expression: SUM(orders.amount)}
-      - {name: order_count, entity: orders, expression: {dialects: [{dialect: BIGQUERY, expression: COUNT(*)}, {dialect: ANSI_SQL, expression: COUNT(1)}]}}
-`);
-           expect(metric(m02, 'revenue', 'sql-expressions'))
-               .toEqual({expressions: [{sql: 'SUM(orders.amount)'}]});
-           expect(metric(m02, 'order_count', 'sql-expressions')).toEqual({
-             expressions: [
-               {dialect: 'BIGQUERY', sql: 'COUNT(*)'},
-               {dialect: 'ANSI_SQL', sql: 'COUNT(1)'},
-             ],
-           });
          });
        });
 
@@ -572,7 +505,6 @@ semantic_model:
          }
        });
 });
-
 
 describe('relationships', () => {
   const ENTRY = (id: string) => `${EG}/entries/${id}`;
@@ -747,7 +679,6 @@ relationships:
        });
 });
 
-
 describe('entities, fields and expressions', () => {
   const MODEL_FILE = `version: "0.3.0.dev0/google"
 name: sales
@@ -852,8 +783,7 @@ actions:
        });
 
   test('the missing-key warning skips abstract entities and counts model ' +
-           'unique keys, ignoring profile keys in 0.3.0 while 0.2.0dev counts ' +
-           'profile keys',
+           'unique keys, ignoring profile keys',
        () => {
          for (const [name, profiles] of [
                 ['no profile', []],
@@ -873,35 +803,6 @@ actions:
                       w => w.includes('no keys')), name)
                .toEqual([NO_KEYS('events')]);
          }
-
-         // 0.2.0.dev0 branch (knowledge_catalog.ts:161-163, 501-505): counts
-         // keys declared in named profiles and advises "in the model file or in
-         // a profile".
-         withOssie03('0', () => {
-           const m02 = () => load(`version: "0.2.0.dev0/google"
-semantic_model:
-  - name: sales
-    entities:
-      - {name: events, source: ${TABLE('events')}, fields: [{name: at, expression: at}]}
-      - {name: visits, source: ${TABLE('visits')}, unique_keys: [[visit_no]], fields: [{name: visit_no, expression: visit_no}]}
-`);
-           for (const [name, profiles, warns] of [
-                  ['no profile', [], true],
-                  ['a primary key in a profile',
-                   [ENTITIES('prod', 'events, primary_key: [event_id]')], false],
-                  ['a unique key in a profile',
-                   [ENTITIES('prod', 'events, unique_keys: [[at]]')], false],
-                  ['a profile with no key', [ENTITIES(
-                       'prod', `events, source: ${TABLE('events_prod')}`,
-                       'visits, primary_key: [visit_no]')], true],
-                ] as [string, SemanticModel['profiles'], boolean][]) {
-             const model = m02();
-             model.profiles = profiles;
-             expect(generateCatalogResources(model, OPTS).warnings.filter(
-                        w => w.includes('no keys')), name)
-                 .toEqual(warns ? [NO_KEYS('events', 'in the model file or in a profile')] : []);
-           }
-         });
        });
 
   test('a named profile that lists an entity gets a record of the source, ' +
@@ -956,24 +857,6 @@ semantic_model:
                prod('region', 'a / b', 'ANSI_SQL'), dev('email', 'mail'),
                dev('id', 'dev_id'),
              ]);
-
-         // 0.2.0.dev0 branch (resolve_profiles.ts:2410-2422,
-         // knowledge_catalog.ts:696-697): 0.2.0 profile allows an empty
-         // unique_keys entry `[]` and keysData omits it.
-         withOssie03('0', () => {
-           const m02 = load(`version: "0.2.0.dev0/google"
-semantic_model:
-  - name: sales
-    entities:
-      - {name: customers, source: ${TABLE('customers')}, primary_key: [id], fields: [{name: id, expression: id}]}
-`);
-           m02.profiles = [
-             ENTITIES('prod', 'customers, unique_keys: [[tenant_id, mail], []]'),
-           ];
-           expect(aspect(m02, 'customers', 'semantic-entity').profiles).toEqual([
-             {name: 'prod', uniqueConstraints: [{fields: ['tenant_id', 'mail']}]},
-           ]);
-         });
        });
 
   test('an entity\'s schema lists the fields it declares, leaving out one ' +

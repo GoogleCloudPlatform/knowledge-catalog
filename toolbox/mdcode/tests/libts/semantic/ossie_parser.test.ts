@@ -9,7 +9,6 @@ import {join} from 'node:path';
 import {MAX_DEPTH, ossieDatePart, OssieFrameBound, OssieNode, ossieNodes, ossieReferences, OssieSortItem, OssieWindow, parseOssie, tokenizeOssie} from '../../../src/libts/semantic/ossie_parser';
 import {columnReferences, withoutQualifier} from '../../../src/libts/semantic/sql_expr_utils';
 import {holdsNoSql, loadedSqlEngine, loadSqlEngine, soleColumn, sqlExpressionTree, sqlTokens, withoutComments} from '../../../src/libts/semantic/sql_parser';
-import {withOssie03} from '../ossie03';
 
 // The texts of a block, one per line.
 const lines = (block: string) => block.split('\n').filter(l => l.trim());
@@ -313,58 +312,51 @@ describe('parseOssie', () => {
     expect(refusal(text)).toBe(expected);
   });
 
-  // With the 0.3 flag on, regular identifiers follow OssieExpression.g4:253
-  // (`[\p{L}_][\p{L}\p{Mn}\p{Mc}\p{Nd}_$]*`), while flag off stays ASCII.
-  test('accepts Unicode regular identifiers only with the 0.3 flag on', () => {
-    expect(withOssie03('0', () => refusal('é'))).toBe(`line 1, column 1: expected a token, found 'é'`);
-    expect(withOssie03('1', () => refusal('é'))).toBeUndefined();
-    expect(withOssie03('1', () => tree('café'))).toMatchObject({
+  // Regular identifiers follow OssieExpression.g4:253
+  // (`[\p{L}_][\p{L}\p{Mn}\p{Mc}\p{Nd}_$]*`).
+  test('accepts Unicode regular identifiers', () => {
+    expect(refusal('é')).toBeUndefined();
+    expect(tree('café')).toMatchObject({
       kind: 'reference', parts: [{name: 'café', quoted: false}],
     });
-    expect(withOssie03('1', () => tree('größe'))).toMatchObject({
+    expect(tree('größe')).toMatchObject({
       kind: 'reference', parts: [{name: 'größe', quoted: false}],
     });
     // Astral letter, combining marks (Mn, Mc), and Unicode decimal digit (Nd).
-    expect(withOssie03('1', () => tree('\u{1D400}e\u0301\u093E\u0663'))).toMatchObject({
+    expect(tree('\u{1D400}e\u0301\u093E\u0663')).toMatchObject({
       kind: 'reference', parts: [{name: '\u{1D400}e\u0301\u093E\u0663', quoted: false}],
     });
     // Keywords match ASCII letters only (SQL:2003 5.2 SR 33), so caſe and ın lex as names.
-    expect(withOssie03('1', () => tokenizeOssie('ca\u017Fe \u0131n'))).toMatchObject({
+    expect(tokenizeOssie('ca\u017Fe \u0131n')).toMatchObject({
       tokens: [{type: 'name', written: 'ca\u017Fe'}, {type: 'name', written: '\u0131n'}],
     });
     // Categories outside [\p{L}_][\p{L}\p{Mn}\p{Mc}\p{Nd}_$]* stay refused.
     for (const bad of ['\u0663a', '\u0301a', 'a\u00B7b', '\u216B', 'a\u203Fb', 'a\u200Db']) {
-      expect(withOssie03('1', () => refusal(bad))).toBeDefined();
+      expect(refusal(bad)).toBeDefined();
     }
   });
 
   test('ossieDatePart matches date-part calls by ASCII letters only', () => {
-    withOssie03('1', () => {
-      const asciiCall = tree('DATEDIFF(day, d1, d2)');
-      const unicodeCall = tree('DATED\u0131FF(day, d1, d2)');
-      expect(ossieDatePart(asciiCall)).toMatchObject({kind: 'reference', parts: [{name: 'day', quoted: false}]});
-      expect(ossieDatePart(unicodeCall)).toBeUndefined();
-      expect(ossieReferences(asciiCall).map(parts => parts.map(p => p.name))).toEqual([['d1'], ['d2']]);
-      expect(ossieReferences(unicodeCall).map(parts => parts.map(p => p.name))).toEqual([['day'], ['d1'], ['d2']]);
-      expect(columnReferences('DATEDIFF(day, d1, d2)', 'OSSIE_SQL_2026')).toEqual([{name: 'd1'}, {name: 'd2'}]);
-      expect(columnReferences('DATED\u0131FF(day, d1, d2)', 'OSSIE_SQL_2026')).toEqual([
-        {name: 'day'}, {name: 'd1'}, {name: 'd2'},
-      ]);
-    });
+    const asciiCall = tree('DATEDIFF(day, d1, d2)');
+    const unicodeCall = tree('DATED\u0131FF(day, d1, d2)');
+    expect(ossieDatePart(asciiCall)).toMatchObject({kind: 'reference', parts: [{name: 'day', quoted: false}]});
+    expect(ossieDatePart(unicodeCall)).toBeUndefined();
+    expect(ossieReferences(asciiCall).map(parts => parts.map(p => p.name))).toEqual([['d1'], ['d2']]);
+    expect(ossieReferences(unicodeCall).map(parts => parts.map(p => p.name))).toEqual([['day'], ['d1'], ['d2']]);
+    expect(columnReferences('DATEDIFF(day, d1, d2)', 'OSSIE_SQL_2026')).toEqual([{name: 'd1'}, {name: 'd2'}]);
+    expect(columnReferences('DATED\u0131FF(day, d1, d2)', 'OSSIE_SQL_2026')).toEqual([
+      {name: 'day'}, {name: 'd1'}, {name: 'd2'},
+    ]);
   });
 
-  // The 0.3 flag shows a character outside the BMP whole where no token
-  // starts. The flag-off message is unchanged.
-  test('shows an emoji where no token starts as itself with the 0.3 flag', () => {
-    expect(withOssie03('1', () => refusal('x 😀 y'))).toBe(`line 1, column 3: expected a token, found '😀'`);
-    expect(withOssie03('0', () => refusal('x 😀 y'))).toBe(`line 1, column 3: expected a token, found '\ud83d'`);
+  // A character outside the BMP is shown whole where no token starts.
+  test('shows an emoji where no token starts as itself', () => {
+    expect(refusal('x 😀 y')).toBe(`line 1, column 3: expected a token, found '😀'`);
   });
 
-  // The 0.3 flag shows a separator other than the space where no token starts by its code point, since it looks
-  // like a space. The flag-off message is unchanged.
-  test('shows U+00A0 where no token starts by its code point with the 0.3 flag', () => {
-    expect(withOssie03('1', () => refusal('a\u00a0+ b'))).toBe(`line 1, column 2: expected a token, found '<U+00A0>'`);
-    expect(withOssie03('0', () => refusal('a\u00a0+ b'))).toBe(`line 1, column 2: expected a token, found '\u00a0'`);
+  // A separator other than the space is shown where no token starts by its code point, since it looks like a space.
+  test('shows U+00A0 where no token starts by its code point', () => {
+    expect(refusal('a\u00a0+ b')).toBe(`line 1, column 2: expected a token, found '<U+00A0>'`);
   });
 
   // The message, after its line and column, for a text that nests more than

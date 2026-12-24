@@ -35,12 +35,6 @@ import {Field, Metric, SemanticModel} from '../../../src/libts/semantic/ir';
 import {loadModels} from '../../../src/libts/semantic/loader';
 import {generateSpannerPropertyGraph} from '../../../src/libts/semantic/spanner';
 import {loadSqlEngine} from '../../../src/libts/semantic/sql_parser';
-import {pinOssie03, withOssie03} from '../ossie03';
-
-pinOssie03('1');
-
-const test02 = (name: string, fn: () => void) =>
-    test(name, () => withOssie03('0', fn));
 
 const FIXTURES = path.join(__dirname, 'fixtures');
 
@@ -56,7 +50,6 @@ const GEN_OPTS: GenerateOptions = {
   project: 'sqlgen-testing',
   dataset: 'demo'
 };
-
 
 describe(
     'M:N association edge (no association-table syntax in the open format yet)',
@@ -125,7 +118,6 @@ describe(
       });
     });
 
-
 describe('IR-contract metric cases the loader cannot produce', () => {
   // A minimal one-entity model shared by the cases below. Metrics are supplied
   // per test with an explicit `entities`, which is exactly what the loader
@@ -157,108 +149,6 @@ describe('IR-contract metric cases the loader cannot produce', () => {
         const {ddl} = generatePropertyGraph(model, GEN_OPTS);
         expect(ddl).toContain('MEASURE(COUNT(o_orderkey)) AS order_count');
       });
-
-  // 0.2.0.dev0-only branches (src/libts/semantic/bigquery.ts:378-395 and
-  // src/libts/semantic/graph_ddl.ts:590-599, 876): in 0.2.0dev a key names a
-  // physical column rather than a field, so COUNT(*) counts the raw key column
-  // directly and a same-named field never supplies or drops the counted value.
-  // 0.3.0 field-based COUNT(*) lowering is covered in ossie03_graph_keys.test.ts.
-  describe('COUNT(*) counts the key column (0.2.0dev)', () => {
-    const orders02 = (): SemanticModel => ({
-      ...orders(),
-      version: '0.2.0.dev0/google',
-    });
-    const keyedByOrderId = (field: Field): SemanticModel => ({
-      ...orders02(),
-      entities: [{
-        name: 'orders',
-        dataSource: 'orders',
-        keys: ['order_id'],
-        fields: [field],
-      }],
-      metrics: [{name: 'order_count', expression: 'COUNT(*)', entity: 'orders'}],
-    });
-
-    test02('not a same-named field that reads another column', () => {
-      const {ddl} = generatePropertyGraph(
-          keyedByOrderId(
-              {name: 'order_id', expression: 'orders.legacy_ref'}),
-          GEN_OPTS);
-      expect(ddl).toContain('KEY(order_id)');
-      expect(ddl).toContain('order_id AS order_count_input');
-      expect(ddl).toContain(
-          'MEASURE(COUNT(order_count_input)) AS order_count');
-    });
-
-    test02('when a same-named field has no BigQuery SQL', () => {
-      const {ddl, warnings} = generatePropertyGraph(
-          keyedByOrderId({
-            name: 'order_id',
-            dialects: [{dialect: 'SNOWFLAKE', expression: 'legacy_ref::text'}],
-            importedExpression: 'legacy_ref::text',
-            importedDialect: 'SNOWFLAKE',
-          }),
-          GEN_OPTS);
-      expect(ddl).toContain(
-          'MEASURE(COUNT(order_count_input)) AS order_count');
-      expect(warnings.filter(w => w.includes('aggregates field'))).toEqual([]);
-    });
-
-    test02('quoted when BigQuery cannot read it bare', () => {
-      const model = orders02();
-      model.entities[0].keys = ['2nd_id'];
-      model.metrics =
-          [{name: 'order_count', expression: 'COUNT(*)', entity: 'orders'}];
-      const {ddl, warnings} = generatePropertyGraph(model, GEN_OPTS);
-      expect(ddl).toContain('`2nd_id` AS order_count_input');
-      expect(warnings).toEqual([]);
-    });
-
-    test02('in one property that a later metric over the column reuses', () => {
-      const model = orders02();
-      model.entities[0].keys = ['o_key'];
-      model.metrics = [
-        {name: 'n', expression: 'COUNT(*)', entity: 'orders'},
-        {name: 'm', expression: 'COUNT(DISTINCT orders.o_key)', entity: 'orders'},
-      ];
-      const {ddl, warnings} = generatePropertyGraph(model, GEN_OPTS);
-      expect(ddl).toContain('MEASURE(COUNT(o_key)) AS n');
-      expect(ddl).toContain('MEASURE(COUNT(DISTINCT o_key)) AS m');
-      expect(ddl).not.toContain('_input');
-      expect(warnings).toEqual([]);
-    });
-
-    test02('while a later metric over a same-named field still reads the field', () => {
-      const model = keyedByOrderId(
-          {name: 'order_id', expression: 'orders.legacy_ref'});
-      model.metrics.push({
-        name: 'distinct_refs',
-        expression: 'COUNT(DISTINCT orders.order_id)',
-        entity: 'orders'
-      });
-      const {ddl} = generatePropertyGraph(model, GEN_OPTS);
-      expect(ddl).toContain(
-          'MEASURE(COUNT(order_count_input)) AS order_count');
-      // The field's SQL, since a measure that named `order_id` would name the
-      // key column too, which BigQuery rejects as ambiguous.
-      expect(ddl).toContain(
-          '      legacy_ref,\n' +
-          '      MEASURE(COUNT(order_count_input)) AS order_count,\n' +
-          '      MEASURE(COUNT(DISTINCT legacy_ref)) AS distinct_refs\n');
-    });
-  });
-
-  test02('a key named like a field bound to a computed expression stays the column (0.2.0dev)', () => {
-    // 0.2.0.dev0-only branch (src/libts/semantic/graph_ddl.ts:876): a key
-    // names a physical column, never a field, so the same-named field's
-    // computed expression does not reach KEY and nothing is warned.
-    const model: SemanticModel = {...orders(), version: '0.2.0.dev0/google'};
-    model.entities[0].fields[0].expression = 'CONCAT(orders.a, orders.b)';
-    const {ddl, warnings} = generatePropertyGraph(model, GEN_OPTS);
-    expect(ddl).toContain('KEY(o_orderkey)');
-    expect(ddl).not.toContain('KEY(CONCAT');
-    expect(warnings).toEqual([]);
-  });
 
   test(
       'an unbound field (no column) is omitted from the node table with a warning',
@@ -485,26 +375,8 @@ describe('the SQL parser reads a metric\'s entity and aggregate', () => {
     const {ddl, warnings} = generatePropertyGraph(m, GEN_OPTS);
     expect(warnings).toEqual([]);
     expect(ddl).toContain('MEASURE(COUNT(DISTINCT customer_id)) AS buyers');
-
-    // 0.2.0.dev0-only branch (src/libts/semantic/graph_ddl.ts:590-599):
-    // sibling field splicing in field expressions matches entity and field names
-    // case-insensitively on both BigQuery and Spanner.
-    withOssie03('0', () => {
-      const m02: SemanticModel = {
-        ...model({name: 'buyers', expression: 'COUNT(DISTINCT Orders.BUYER)'}),
-        version: '0.2.0.dev0/google',
-      };
-      m02.entities[0].fields.push(
-          {name: 'shouted', expression: 'UPPER(ORDERS.Buyer)'});
-      const bq = generatePropertyGraph(m02, GEN_OPTS);
-      expect(bq.warnings).toEqual([]);
-      expect(bq.ddl).toContain('UPPER(customer_id) AS shouted');
-      expect(generateSpannerPropertyGraph(m02).ddl)
-          .toContain('UPPER(customer_id) AS shouted');
-    });
   });
 });
-
 
 describe('a metric that combines aggregates on one entity lowers to one measure', () => {
   // orders, keyed on its column, with a field bound to another column, and
@@ -703,7 +575,6 @@ describe('a metric that combines aggregates on one entity lowers to one measure'
   });
 });
 
-
 describe('a graph with several node tables and no edge table', () => {
   // BigQuery creates the graph, and then GRAPH_EXPAND and
   // BQ.SHOW_GRAPH_EXPAND_SCHEMA fail on it: "Graph must have at least one valid
@@ -762,7 +633,6 @@ describe('a graph with several node tables and no edge table', () => {
         .toEqual([]);
   });
 });
-
 
 describe('degenerate inputs and GenerateOptions behavior', () => {
   test(
@@ -937,7 +807,6 @@ describe('degenerate inputs and GenerateOptions behavior', () => {
       });
 });
 
-
 describe('a BigLake source', () => {
   // Loaded rather than hand-built, so the test covers the loader's half too:
   // it reads a BigLake resource name into the four-part name BigQuery gives a
@@ -975,7 +844,6 @@ relationships:
     expect(ddl).toContain('\n  `acme.crm.customers` AS customers\n');
   });
 });
-
 
 describe('descriptive metadata: structured synonyms and ai_context extensions', () => {
   // A two-entity model with an FK edge and an M:N association edge, exercising
@@ -1291,7 +1159,6 @@ describe('descriptive metadata: structured synonyms and ai_context extensions', 
       });
 });
 
-
 describe('ai_context loaded from a model file reaches OPTIONS(extensions)', () => {
   // Loaded rather than hand-built, so the test covers the loader's half too:
   // the map form keeps `instructions`, `synonyms` and `examples` apart; the
@@ -1376,7 +1243,6 @@ metrics:
             '    NO PROPERTIES\n');
       });
 });
-
 
 // The BigQuery restrictions recorded at
 // go/x20 -> bei/bigquery-property-graph-limits.html (section A): a graph
@@ -1520,7 +1386,6 @@ describe(
         expect(ddl).not.toContain('MEASURE(COUNT(*))');
       });
     });
-
 
 describe('abstract (table-less) superclasses are eliminated to labels', () => {
   // An abstract `Party` has no physical table; two concrete subtypes, `Person`
@@ -1678,7 +1543,6 @@ describe('abstract (table-less) superclasses are eliminated to labels', () => {
       });
 });
 
-
 describe('supertype shared-label constraints (inheritance)', () => {
   // Person is a supertype (Customer extends it), so it forms no node table and
   // its label rides on Customer's. A supertype label may be shared by several
@@ -1766,14 +1630,12 @@ describe('supertype shared-label constraints (inheritance)', () => {
   });
 });
 
-
 describe('inherited property rendering (shared-label consistency)', () => {
   // A supertype forms no node table, so each leaf renders every field it
   // carries, inherited or its own, from its own binding, under its own label
   // and under each supertype label. These tests pin that an unqualified
-  // inherited field renders under both labels in 0.3.0, that a subclass
-  // redefining an inherited field keeps its own definition, and that 0.2.0
-  // localizes a supertype-qualified field expression.
+  // inherited field renders under both labels and that a subclass redefining an
+  // inherited field keeps its own definition.
   function base(
       customerFields: Array<{name: string; expression?: string}>,
       personFields: Array<{name: string; expression?: string}>,
@@ -1802,25 +1664,6 @@ describe('inherited property rendering (shared-label consistency)', () => {
         const {ddl, warnings} = generatePropertyGraph(model, GEN_OPTS);
         // Customer's DEFAULT LABEL and its LABEL Person block both list
         // `email_addr AS email`. Person has no node table.
-        expect(ddl.match(/email_addr AS email/g)).toHaveLength(2);
-        expect(warnings).toEqual([]);
-      });
-
-  // 0.2.0.dev0-only branch (src/libts/semantic/resolve_inheritance.ts:385-387
-  // and src/libts/semantic/graph_ddl.ts:590-599): a supertype field qualified
-  // with its own name is localized onto the inheriting leaf in 0.2.0.
-  test02(
-      'a supertype expression qualified with its own name is localized (0.2.0dev)',
-      () => {
-        const model = base(
-            [{name: 'id', expression: 'id'}],
-            [
-              {name: 'id', expression: 'id'},
-              {name: 'email', expression: 'Person.email_addr'}
-            ],
-            '0.2.0.dev0/google');
-        const {ddl, warnings} = generatePropertyGraph(model, GEN_OPTS);
-        expect(ddl).not.toContain('Person.email_addr');
         expect(ddl.match(/email_addr AS email/g)).toHaveLength(2);
         expect(warnings).toEqual([]);
       });
@@ -1964,7 +1807,6 @@ describe('reserved-word names in an M:N association edge are quoted', () => {
   });
 });
 
-
 describe('a comment in a field expression', () => {
   // Left in, a line comment runs to the end of the line and swallows the
   // ` AS <name>` after the expression, and the comma after that.
@@ -2093,36 +1935,6 @@ describe('a comment in a field expression', () => {
         '      `group` AS `select`,\n      amount_cents,\n' +
         '      MEASURE(SUM(amount_cents)) AS revenue\n');
     expect(warnings).toEqual([]);
-
-    // 0.2.0.dev0-only branch (src/libts/semantic/graph_ddl.ts:590-599):
-    // field expressions strip their own entity qualifier even when a block
-    // comment sits directly beside the dot.
-    withOssie03('0', () => {
-      const dotted02: SemanticModel = {
-        version: '0.2.0.dev0/google',
-        name: 'm',
-        relationships: [],
-        metrics: [{name: 'revenue', entity: 'orders',
-                   expression: 'SUM(orders/* in cents */.amount)'}],
-        entities: [{
-          name: 'orders',
-          dataSource: 'p.d.orders',
-          keys: ['order_id'],
-          fields: [
-            {name: 'id', expression: 'orders./* the key */order_id'},
-            {name: 'amount', expression: 'orders/* in cents */.amount_cents'},
-            {name: 'select', expression: 'orders. /* a keyword */ group'},
-          ],
-        }],
-      };
-      const res02 = generatePropertyGraph(dotted02, GEN_OPTS);
-      expect(res02.ddl).toContain('KEY(order_id)');
-      expect(res02.ddl).toContain(
-          '      order_id AS id,\n      amount_cents AS amount,\n' +
-          '      `group` AS `select`,\n      amount_cents,\n' +
-          '      MEASURE(SUM(amount_cents)) AS revenue\n');
-      expect(res02.warnings).toEqual([]);
-    });
   });
 
   test('on an inherited field is read in its own dialect, even when a vendor entry holds the same text', () => {
@@ -2154,38 +1966,8 @@ describe('a comment in a field expression', () => {
     const {ddl, warnings} = generatePropertyGraph(inherited, GEN_OPTS);
     expect(ddl.match(/first \|\| second \|\| ' ' AS label/g)).toHaveLength(2);
     expect(warnings).toEqual([]);
-
-    // 0.2.0.dev0-only branch (src/libts/semantic/resolve_inheritance.ts:385-387
-    // and src/libts/semantic/graph_ddl.ts:590-599): inherited field localization
-    // strips `base.` using BigQuery comment rules rather than PostgreSQL's.
-    withOssie03('0', () => {
-      const text02 = "base.first # base's first\n|| base.second || ' '";
-      const inherited02: SemanticModel = {
-        ...inherited,
-        version: '0.2.0.dev0/google',
-        entities: [
-          {
-            ...inherited.entities[0],
-            fields: [
-              {name: 'id', expression: 'id'},
-              {name: 'label', expression: text02, importedExpression: text02,
-               importedDialect: 'POSTGRES',
-               dialects: [{dialect: 'POSTGRES', expression: text02},
-                          {dialect: 'BIGQUERY', expression: text02}]},
-            ],
-          },
-          inherited.entities[1],
-        ],
-      };
-      const res02 = generatePropertyGraph(inherited02, GEN_OPTS);
-      expect(res02.ddl).not.toContain('base.second');
-      expect(res02.ddl.match(/first \|\| second \|\| ' ' AS label/g))
-          .toHaveLength(2);
-      expect(res02.warnings).toEqual([]);
-    });
   });
 });
-
 
 describe('each field and metric emits BigQuery\'s own SQL', () => {
   // Fields and metrics carry only a dialect list here, with no `expression`
@@ -2423,24 +2205,6 @@ describe('each field and metric emits BigQuery\'s own SQL', () => {
         `MEASURE)`);
   });
 
-  test02('a key named like a field with only Snowflake SQL stays the column (0.2.0dev)', () => {
-    // 0.2.0.dev0-only branch (src/libts/semantic/graph_ddl.ts:876): the key
-    // names the physical column `order_id`; the field of that name, which has
-    // no BigQuery SQL, is left out of the properties without warning on KEY.
-    const model: SemanticModel = {...orders(), version: '0.2.0.dev0/google'};
-    model.entities[0].keys = ['order_id'];
-    model.entities[0].fields = [{
-      name: 'order_id',
-      dialects: [{dialect: 'SNOWFLAKE', expression: 'o_orderkey'}],
-      importedExpression: 'o_orderkey',
-      importedDialect: 'SNOWFLAKE',
-    }];
-    const {ddl, warnings} = generatePropertyGraph(model, GEN_OPTS);
-    expect(ddl).toContain('KEY(order_id)');
-    expect(ddl).not.toContain('o_orderkey');
-    expect(warnings.filter(w => w.includes('KEY/REFERENCES'))).toEqual([]);
-  });
-
   test('an association field with no BigQuery SQL is left out of its edge', () => {
     const model = orders();
     model.entities.push({
@@ -2506,67 +2270,6 @@ describe('each field and metric emits BigQuery\'s own SQL', () => {
     ]);
   });
 });
-
-// 0.2.0.dev0-only branch (src/libts/semantic/graph_ddl.ts:590-599, 1078-1091):
-// association edge fields splice sibling references under the relationship name.
-describe('a field expression that names a sibling field (0.2.0dev)', () => {
-  // The other rules for a field that names a sibling, which both graphs
-  // share, are checked in spanner.test.ts.
-  test02('an association field reads its siblings under the relationship name', () => {
-    const model: SemanticModel = {
-      version: '0.2.0.dev0/google',
-      name: 'm',
-      metrics: [],
-      entities: [
-        {
-          name: 'students',
-          dataSource: 'p.d.students',
-          keys: ['sid'],
-          fields: [{name: 'sid', expression: 'sid'}],
-        },
-        {
-          name: 'courses',
-          dataSource: 'p.d.courses',
-          keys: ['cid'],
-          fields: [{name: 'cid', expression: 'cid'}],
-        },
-      ],
-      relationships: [{
-        name: 'enrollment',
-        source: {entity: 'students', columns: []},
-        destination: {entity: 'courses', columns: []},
-        association: {
-          dataSource: 'p.d.enrollments',
-          keys: ['eid'],
-          sourceColumns: ['sid'],
-          destinationColumns: ['cid'],
-          fields: [
-            {name: 'grade', expression: 'letter'},
-            {name: 'passed', expression: 'enrollment.grade <> \'F\''},
-            {
-              name: 'late',
-              dialects: [{dialect: 'SNOWFLAKE', expression: 'x'}],
-              importedExpression: 'x',
-              importedDialect: 'SNOWFLAKE',
-            },
-            {name: 'on_time', expression: 'NOT enrollment.late'},
-          ],
-        },
-      }],
-    };
-    const {ddl, warnings} = generatePropertyGraph(model, GEN_OPTS);
-    expect(ddl).toContain(
-        '    PROPERTIES(\n' +
-        '      letter AS grade,\n' +
-        '      letter <> \'F\' AS passed\n' +
-        '    )\n');
-    expect(warnings).toContain(
-        `relationship 'enrollment': field 'on_time' reads field 'late', ` +
-        `which has no 'BIGQUERY' or 'ANSI_SQL' expression; omitted from the ` +
-        `edge table`);
-  });
-});
-
 
 describe('a metric operand that names a field', () => {
   // A `purchase` entity keyed on `id`, with `fields` after the key, and
@@ -2766,21 +2469,6 @@ describe('a metric operand that names a field', () => {
         '      gross - fee AS total_input_2,\n' +
         '      MEASURE(SUM(total_input_2)) AS total\n');
     expect(read.warnings).toEqual([]);
-    // 0.2.0.dev0-only branch (src/libts/semantic/graph_ddl.ts:876): a
-    // physical-column key with no field stays warning-free and populates
-    // `columns` so the synthesized property avoids its name.
-    withOssie03('0', () => {
-      const model: SemanticModel = {
-        ...purchaseWith([net], [total]),
-        version: '0.2.0.dev0/google',
-      };
-      model.entities[0].keys = ['purchase_id', 'total_input'];
-      const keyed = generatePropertyGraph(model, GEN_OPTS);
-      expect(keyed.ddl).toContain(
-          '      gross - fee AS total_input_2,\n' +
-          '      MEASURE(SUM(total_input_2)) AS total\n');
-      expect(keyed.warnings).toEqual([]);
-    });
   });
 
   test('a measure over a field bound to TRUE, FALSE or NULL aggregates that value', () => {
@@ -2982,29 +2670,5 @@ describe('a metric operand that names a field', () => {
     expect(warnings).toContain(
         `metric 'memos' aggregates field 'memo', which has no column under ` +
         `this binding; skipped (nothing to emit as a MEASURE)`);
-
-    // 0.2.0.dev0-only branch (src/libts/semantic/graph_ddl.ts:590-599):
-    // sibling-field missing-dialect propagation from `net` through `amount`.
-    withOssie03('0', () => {
-      const m02: SemanticModel = {
-        ...purchaseWith(
-            [
-              {
-                name: 'amount',
-                dialects: [{dialect: 'SPANNER', expression: 'amt'}],
-              },
-              {name: 'net', expression: 'purchase.amount - 1'},
-            ],
-            [{name: 'total_net', expression: 'SUM(purchase.net)'}]),
-        version: '0.2.0.dev0/google',
-      };
-      m02.entities[0].keys = ['purchase_id'];
-      const res02 = generatePropertyGraph(m02, GEN_OPTS);
-      expect(res02.ddl).not.toMatch(/MEASURE|_input/);
-      expect(res02.warnings).toContain(
-          `metric 'total_net' aggregates field 'net', which reads field ` +
-          `'amount', which has no 'BIGQUERY' or 'ANSI_SQL' expression; skipped ` +
-          `(nothing to emit as a MEASURE)`);
-    });
   });
 });
