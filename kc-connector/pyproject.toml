@@ -132,6 +132,27 @@ metabase = ["acryl-datahub[metabase]==1.7.0.17"]
 mongodb = ["acryl-datahub[mongodb]==1.7.0.17"]
 nifi = ["acryl-datahub[nifi]==1.7.0.17"]
 pulsar = ["acryl-datahub[pulsar]==1.7.0.17"]
+# DataHub's redshift extra pins wcmatch<11.0.0 (wcmatch==10.2.1,
+# GHSA-53pm-wgxf-c6qf, fixed in 11.2). Pin base DataHub plus the direct
+# redshift runtime dependencies with wcmatch>=11.2 so both pip and uv installs
+# receive the patched version.
+redshift = [
+    "acryl-datahub==1.7.0.17",
+    "GeoAlchemy2<0.19.0",
+    "cachetools<6.0.0",
+    "db-dtypes",
+    "greenlet<4.0.0",
+    "parse>=1.19.0,<2.0.0",
+    "redshift-connector>=2.1.14,<3.0.0",
+    # redshift-connector pulls beautifulsoup4 -> soupsieve; pin >=4.0.0 to
+    # fix GHSA-6655-6qjp-jx7x, GHSA-7g44-g9rc-x53w, and GHSA-mmhr-3c5m-f64f.
+    "soupsieve>=4.0.0",
+    "sqlalchemy>=2.0.0,<2.1",
+    "sqlalchemy-redshift>=1.0.0,<2.0.0",
+    "sqlglot[c]==30.12.0",
+    "sqlparse>=0.6.0,<1.0.0",
+    "wcmatch>=11.2,<14.0.0",
+]
 # DataHub's s3 extra pins wcmatch<11.0.0 (wcmatch==10.2.1, GHSA-53pm-wgxf-c6qf,
 # fixed in 11.2) and ujson<6.0.0 (ujson==5.13.0, GHSA-8g3h-c45c-7pg3, fixed in
 # 6.0.0). Pin base DataHub plus the direct s3 runtime dependencies with
@@ -153,6 +174,7 @@ s3 = [
 ]
 superset = ["acryl-datahub[superset]==1.7.0.17"]
 tableau = ["acryl-datahub[tableau]==1.7.0.17"]
+teradata = ["acryl-datahub[teradata]==1.7.0.17"]
 tidb = ["acryl-datahub[tidb]==1.7.0.17"]
 timescaledb = ["acryl-datahub[timescaledb]==1.7.0.17"]
 vertica = ["acryl-datahub[vertica]==1.7.0.17"]
@@ -173,3 +195,9 @@ include = ["kc_connector", "kc_connector.*"]
 
 [tool.setuptools.package-data]
 kc_connector = ["recipes/*.yaml"]
+
+[tool.uv]
+# soupsieve>=4.0.0 (required by the redshift extra to patch
+# GHSA-6655-6qjp-jx7x, GHSA-7g44-g9rc-x53w, and GHSA-mmhr-3c5m-f64f) requires
+# Python >=3.11.5 due to a regex possessive quantifier fix in CPython 3.11.5.
+environments = ["python_full_version >= '3.11.5'"]

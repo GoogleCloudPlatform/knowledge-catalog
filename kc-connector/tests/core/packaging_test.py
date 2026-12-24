@@ -57,9 +57,10 @@ _EXTRAS_WITH_EXPLICIT_DEPS = frozenset({
     "abs",
     "delta-lake",
     "hive-metastore",
+    "redshift",
     "s3",
 })
-_EXTRAS_WITH_PATCHED_WCMATCH = frozenset({"abs", "delta-lake", "s3"})
+_EXTRAS_WITH_PATCHED_WCMATCH = frozenset({"abs", "delta-lake", "redshift", "s3"})
 _EXTRAS_WITH_PATCHED_UJSON = frozenset({"abs", "delta-lake", "s3"})
 
 
@@ -95,6 +96,11 @@ class PackagingTest(unittest.TestCase):
             self.assertTrue(
                 any(r.startswith("wcmatch>=11.2") for r in reqs),
                 f"Expected patched wcmatch>=11.2 in {reqs!r}",
+            )
+          if source_type == "redshift":
+            self.assertTrue(
+                any(r.startswith("soupsieve>=4.0.0") for r in reqs),
+                f"Expected patched soupsieve>=4.0.0 in {reqs!r}",
             )
           if source_type in _EXTRAS_WITH_PATCHED_UJSON:
             self.assertTrue(
