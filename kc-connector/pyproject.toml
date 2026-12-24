@@ -130,6 +130,7 @@ kinesis = ["acryl-datahub[kinesis]==1.7.0.17"]
 mariadb = ["acryl-datahub[mariadb]==1.7.0.17"]
 metabase = ["acryl-datahub[metabase]==1.7.0.17"]
 mongodb = ["acryl-datahub[mongodb]==1.7.0.17"]
+neo4j = ["acryl-datahub[neo4j]==1.7.0.17"]
 nifi = ["acryl-datahub[nifi]==1.7.0.17"]
 pulsar = ["acryl-datahub[pulsar]==1.7.0.17"]
 # DataHub's redshift extra pins wcmatch<11.0.0 (wcmatch==10.2.1,
@@ -200,3 +201,23 @@ kc_connector = ["recipes/*.yaml"]
 # GHSA-6655-6qjp-jx7x, GHSA-7g44-g9rc-x53w, and GHSA-mmhr-3c5m-f64f) requires
 # Python >=3.11.5 due to a regex possessive quantifier fix in CPython 3.11.5.
 environments = ["python_full_version >= '3.11.5'"]
+# acryl-datahub[cassandra] pins numpy<2 (no Python 3.13 wheels); isolate it from
+# extras that pull numpy so uv sync on Python 3.13 resolves prebuilt numpy 2.x.
+conflicts = [
+    [
+        { extra = "cassandra" },
+        { extra = "neo4j" },
+    ],
+    [
+        { extra = "cassandra" },
+        { extra = "abs" },
+    ],
+    [
+        { extra = "cassandra" },
+        { extra = "redshift" },
+    ],
+    [
+        { extra = "cassandra" },
+        { extra = "s3" },
+    ],
+]

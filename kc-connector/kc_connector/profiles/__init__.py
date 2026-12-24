@@ -45,6 +45,7 @@ from kc_connector.profiles import kinesis
 from kc_connector.profiles import mariadb
 from kc_connector.profiles import metabase
 from kc_connector.profiles import mongodb
+from kc_connector.profiles import neo4j
 from kc_connector.profiles import nifi
 from kc_connector.profiles import pulsar
 from kc_connector.profiles import redshift
@@ -77,6 +78,7 @@ _PROFILES: tuple[model.Profile, ...] = (
     mariadb.MariaDbProfile(),
     metabase.MetabaseProfile(),
     mongodb.MongoDbProfile(),
+    neo4j.Neo4jProfile(),
     nifi.NifiProfile(),
     pulsar.PulsarProfile(),
     redshift.RedshiftProfile(),

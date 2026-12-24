@@ -207,6 +207,7 @@ def _collect(
   if isinstance(value, str):
     extras = [
         *_url_secrets(value),
+        *_url_host_port_secrets(value),
         *url_query_secrets(value),
         *_jdbc_prop_secrets(value),
         *_multiline_variants(value),
@@ -234,6 +235,88 @@ def _collect(
           split_user_info=split_user_info,
           split_host_port=split_host_port,
       )
+
+
+def _extract_host_port_parts(host_port: str) -> list[str]:
+  """Extracts `host:port`, `host`, and numeric `port` from one authority."""
+  host_port = host_port.strip()
+  if not host_port:
+    return []
+  if host_port.startswith("["):
+    host, sep, tail = host_port[1:].partition("]")
+    if not sep:
+      return []
+    if tail and not (tail.startswith(":") and tail[1:].isdigit()):
+      return []
+    port = tail[1:] if tail.startswith(":") else ""
+    return [part for part in (host_port, host, port) if part]
+  if ":" in host_port:
+    host, _, port = host_port.rpartition(":")
+    if ":" in host or not port.isdigit():
+      return []
+    return [part for part in (host_port, host, port) if part]
+  return [host_port]
+
+
+def _looks_like_hostname(host_port: str) -> bool:
+  """Returns whether `host_port` resembles a host rather than userinfo text."""
+  if host_port.startswith("["):
+    return "]" in host_port
+  host = host_port.rpartition(":")[0] if ":" in host_port else host_port
+  return "." in host or host.lower() == "localhost"
+
+
+def _url_host_port_secrets(value: str) -> Sequence[str]:
+  """Returns host:port, host, and numeric port parts from URL authorities."""
+  if "://" not in value:
+    return ()
+  secrets: list[str] = []
+  for url in _MULTI_URL_SPLIT_RE.split(value):
+    _, separator, rest = url.partition("://")
+    if not separator:
+      continue
+    authority = _AUTHORITY_END_RE.split(rest, maxsplit=1)[0].split(";", 1)[0]
+    candidates: list[str] = []
+    if "@" in authority:
+      if (
+          "," in authority
+          and len([p for p in authority.split(",") if "@" in p]) > 1
+      ):
+        for item in authority.split(","):
+          candidates.append(item.rsplit("@", 1)[1] if "@" in item else item)
+      else:
+        candidates.extend(authority.rsplit("@", 1)[1].split(","))
+      # If the password contained both an unescaped `@` and a delimiter (`/`,
+      # `?`, `#`, `;`), `authority` was cut mid-password so none of the
+      # `authority` candidates look like hostnames while the real `@host`
+      # remains in `rest[len(authority):]`. Keep the hostname check so URLs
+      # like `https://user:pass@api.internal.example/users/alice@corp.example`
+      # do not add path emails as host secrets.
+      if "@" in rest[len(authority) :] and not any(
+          _looks_like_hostname(c.strip()) for c in candidates
+      ):
+        after_at = _AUTHORITY_END_RE.split(
+            rest.rsplit("@", 1)[1], maxsplit=1
+        )[0].split(";", 1)[0]
+        if after_at:
+          candidates.extend(after_at.split(","))
+    elif "@" in rest:
+      # Unescaped `/` (or `?`/`#`/`;`) in password/token splits the authority
+      # before `@`. Always extract the real host after the last `@`, and keep
+      # `authority` only when it looks like a real hostname (e.g. an email in a
+      # URL path like `https://example.com/users/alice@corp.com`).
+      after_at = _AUTHORITY_END_RE.split(
+          rest.rsplit("@", 1)[1], maxsplit=1
+      )[0].split(";", 1)[0]
+      if after_at:
+        candidates.extend(after_at.split(","))
+      if authority and _looks_like_hostname(authority):
+        candidates.extend(authority.split(","))
+    elif authority:
+      candidates.extend(authority.split(","))
+    for candidate in candidates:
+      secrets.extend(_extract_host_port_parts(candidate))
+  return secrets
 
 
 def _host_port_secrets(value: str) -> Sequence[str]:

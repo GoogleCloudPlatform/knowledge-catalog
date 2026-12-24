@@ -26,6 +26,16 @@ from kc_connector import profiles
 _RECIPES = pathlib.Path(kc_connector.__file__).resolve().parent / "recipes"
 
 
+_INSECURE_URL_SCHEMES = (
+    "http://",
+    "pulsar://",
+    "neo4j://",
+    "bolt://",
+    "neo4j+ssc://",
+    "bolt+ssc://",
+)
+
+
 def _find_insecure_defaults(node: Any, path: str = "") -> list[str]:
   """Returns descriptions of insecure active settings anywhere in a recipe."""
   findings: list[str] = []
@@ -35,8 +45,8 @@ def _find_insecure_defaults(node: Any, path: str = "") -> list[str]:
       key_lower = str(key).strip().lower()
       if isinstance(value, str):
         value_lower = value.strip().lower()
-        if "http://" in value_lower or "pulsar://" in value_lower:
-          findings.append(f"{child_path}: plaintext URL {value!r}")
+        if any(scheme in value_lower for scheme in _INSECURE_URL_SCHEMES):
+          findings.append(f"{child_path}: insecure URL {value!r}")
         if key_lower == "security.protocol" and value_lower in {
             "sasl_plaintext",
             "plaintext",
@@ -76,8 +86,8 @@ def _find_insecure_defaults(node: Any, path: str = "") -> list[str]:
       child_path = f"{path}[{index}]"
       if isinstance(item, str):
         item_lower = item.strip().lower()
-        if "http://" in item_lower or "pulsar://" in item_lower:
-          findings.append(f"{child_path}: plaintext URL {item!r}")
+        if any(scheme in item_lower for scheme in _INSECURE_URL_SCHEMES):
+          findings.append(f"{child_path}: insecure URL {item!r}")
       else:
         findings.extend(_find_insecure_defaults(item, child_path))
   return findings
@@ -101,6 +111,11 @@ class AllRecipeTemplatesSecurityDefaultsTest(unittest.TestCase):
         {"url": "http://example.com:8080"},
         {"url": "HTTP://example.com:8080"},
         {"urls": ["pulsar://broker.example.com:6650"]},
+        {"uri": "neo4j://neo4j.example.com:7687"},
+        {"uri": "bolt://neo4j.example.com:7687"},
+        {"uri": "neo4j+ssc://neo4j.example.com:7687"},
+        {"uri": "BOLT+SSC://neo4j.example.com:7687"},
+        {"uris": ["neo4j://neo4j.example.com:7687"]},
         {"consumer_config": {"security.protocol": "SASL_PLAINTEXT"}},
         {"consumer_config": {"security.protocol": "PLAINTEXT"}},
         {"auth": "NO_AUTH"},

@@ -105,19 +105,137 @@ class SecretTextsTest(unittest.TestCase):
         [
             "mongodb://reader:p%40ssword@db.example:27017/admin",
             "reader:p%40ssword",
+            "db.example:27017",
+            "db.example",
             "p%40ssword",
             "p@ssword",
+            "27017",
         ],
     )
 
   def test_url_whose_password_has_an_unescaped_slash(self):
-    self.assertIn("pass/word", _secrets(uri="mongodb://reader:pass/word@host"))
+    secrets = _secrets(uri="mongodb://reader:pass/word@db.example:27017")
+    self.assertIn("pass/word", secrets)
+    self.assertIn("db.example:27017", secrets)
+    self.assertIn("db.example", secrets)
+    self.assertIn("27017", secrets)
 
-  def test_url_without_user_information_gives_itself_only(self):
+  def test_url_without_user_information_redacts_host_and_port(self):
     self.assertEqual(
         _secrets(uri="mongodb://db.example:27017"),
-        ["mongodb://db.example:27017"],
+        [
+            "mongodb://db.example:27017",
+            "db.example:27017",
+            "db.example",
+            "27017",
+        ],
     )
+
+  def test_non_printable_url_redacts_split_host_and_port_in_tracebacks(self):
+    cases = (
+        (
+            "neo4j_tls",
+            "neo4j+s://neo4j.internal.example:7687",
+            "Failed to DNS resolve address neo4j.internal.example:7687"
+            " (host neo4j.internal.example, port 7687)",
+            "Failed to DNS resolve address *** (host ***, port ***)",
+        ),
+        (
+            "neo4j_ipv6",
+            "neo4j+s://[2001:db8::1]:7687",
+            "dial [2001:db8::1]:7687 failed on 2001:db8::1 port 7687",
+            "dial *** failed on *** port ***",
+        ),
+        (
+            "neo4j_ipv6_no_port",
+            "neo4j+s://[2001:db8::1]",
+            "dial [2001:db8::1] failed on 2001:db8::1",
+            "dial *** failed on ***",
+        ),
+        (
+            "jdbc_semicolon_authority",
+            "jdbc:sqlserver://db.internal.example:1433;user=sa;Pwd=secret12",
+            "cannot reach db.internal.example on port 1433",
+            "cannot reach *** on port ***",
+        ),
+        (
+            "short_port_skipped",
+            "https://db.internal.example:443/api",
+            "db.internal.example returned 443 items",
+            "*** returned 443 items",
+        ),
+        (
+            "multi_host_with_creds",
+            "mongodb://reader:p%40ss@h1.example:27017,h2.example:27018/admin",
+            "h1.example:27017 and h2.example (27018) rejected p@ss",
+            "*** and *** (***) rejected ***",
+        ),
+        (
+            "multi_host_per_host_creds",
+            "pulsar+ssl://u1:p1pass@b1.example:6651,u2:p2pass@b2.example:6652",
+            "b1.example:6651 and b2.example (6652) failed",
+            "*** and *** (***) failed",
+        ),
+        (
+            "numeric_before_slash_in_password",
+            "neo4j+s://user:1234/word@neo4j.internal.example:7687",
+            "DNS neo4j.internal.example:7687 user failed 1234 times",
+            "DNS *** user failed 1234 times",
+        ),
+        (
+            "colon_numeric_before_slash_in_password",
+            "neo4j+s://user:a:1234/word@neo4j.internal.example:7687",
+            "DNS neo4j.internal.example:7687 port 7687",
+            "DNS *** port ***",
+        ),
+        (
+            "token_with_slash",
+            "neo4j+s://tok/en@neo4j.internal.example:7687",
+            "DNS neo4j.internal.example:7687 port 7687",
+            "DNS *** port ***",
+        ),
+        (
+            "comma_in_password_no_false_positive",
+            "neo4j+s://admin:1234,ss@neo4j.internal.example:7687",
+            "DNS neo4j.internal.example:7687 admin saw 1234 rows",
+            "DNS *** admin saw 1234 rows",
+        ),
+        (
+            "comma_in_username_no_false_positive",
+            "neo4j+s://user,name:secret12@neo4j.internal.example:7687",
+            "DNS neo4j.internal.example:7687 user failed",
+            "DNS *** user failed",
+        ),
+        (
+            "comma_in_token_no_false_positive",
+            "neo4j+s://token,part@neo4j.internal.example:7687",
+            "DNS neo4j.internal.example:7687 invalid token",
+            "DNS *** invalid token",
+        ),
+        (
+            "path_email_still_redacts_host",
+            "https://api.internal.example/users/alice@corp.example",
+            "GET api.internal.example failed",
+            "GET *** failed",
+        ),
+        (
+            "at_and_slash_in_password",
+            "neo4j+s://user:p@ss/word@neo4j.internal.example:7687",
+            "DNS neo4j.internal.example:7687 (host neo4j.internal.example, port"
+            " 7687)",
+            "DNS *** (host ***, port ***)",
+        ),
+        (
+            "creds_and_path_email_does_not_overredact_path",
+            "https://user:pass@api.internal.example/users/alice@corp.example",
+            "GET api.internal.example for corp.example failed",
+            "GET *** for corp.example failed",
+        ),
+    )
+    for name, uri, raw_text, expected_text in cases:
+      with self.subTest(case=name):
+        secrets = _secrets(uri=uri)
+        self.assertEqual(redaction.redact(raw_text, secrets), expected_text)
 
   def test_user_info_setting_gives_its_password_too(self):
     self.assertEqual(
