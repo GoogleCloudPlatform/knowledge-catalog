@@ -1,6 +1,5 @@
 # Import metadata from Vertica
 
-
 This page describes how to import the metadata of a Vertica database into
 Knowledge Catalog with the Knowledge Catalog connector, and how the objects of
 the database appear there. An import creates one entry for the server (the
@@ -22,11 +21,19 @@ this dependency means for versions, recipes, output, and network access, see
 *   Make sure that the machine can reach the port of the Vertica server, usually
     5433, over TLS, and have the certificate of the CA that signed the server's
     certificate in a file on the machine.
-*   Create or choose a read-only Vertica user with a password. Grant it `USAGE`
-    on each schema to extract and `SELECT` on the tables and views (or access to
-    the `v_catalog` metadata views `schemata`, `tables`, `views`, `columns`,
-    `view_columns`, `primary_keys`, `constraint_columns`, and `comments`). The
-    extractor reads no table rows and changes nothing.
+*   Create or choose a read-only Vertica user with a password. Grant it:
+    *   `USAGE` on each schema to extract and `SELECT` on the tables and views
+        (Vertica filters `v_catalog.tables`, `v_catalog.views`,
+        `v_catalog.columns`, and `v_catalog.view_columns` by table/view
+        privileges for non-superusers; the extractor never reads table rows).
+    *   The `SYSMONITOR` role (or read access to `v_catalog.shards`,
+        `v_catalog.storage_locations`, `v_catalog.subclusters`,
+        `v_monitor.disk_storage`, `v_catalog.projections`,
+        `v_catalog.user_functions`, and `v_catalog.user_libraries`) so the
+        extractor's database and schema property queries succeed without
+        permission warnings. Standard reflection also queries
+        `v_catalog.schemata`, `v_catalog.primary_keys`,
+        `v_catalog.constraint_columns`, and `v_catalog.comments`.
 
 ## Install the connector
 
@@ -72,9 +79,9 @@ The following table describes the settings that you are most likely to change:
 | `host_port` | The host and the port of the server, from `VERTICA_HOST`. | `${VERTICA_HOST}` |
 | `scheme` | The SQLAlchemy scheme of the driver (`vertica+vertica_python`). | `vertica+vertica_python` |
 | `database` | Required. The one database to extract. | `analytics` |
-| `options.connect_args` | TLS: `tlsmode: verify-full` verifies the server certificate and hostname against `cafile`; omit `cafile` if a CA trusted by the system store signed the server's certificate. Set `tlsmode: disable` (and remove `cafile`) only for local testing without TLS. | `tlsmode: verify-full` and `cafile: /path/to/vertica-ca.pem`, marked `CHANGE` |
+| `options.connect_args` | TLS: `tlsmode: verify-full` verifies the server certificate and hostname against `tls_cafile`. `tls_cafile` is required under `verify-full` in `vertica-python` 1.4.0 (even for a public CA, point it to the system CA bundle such as `/etc/ssl/certs/ca-certificates.crt`) because `vertica-python` does not load default system certificates automatically. Set `tlsmode: disable` (and remove `tls_cafile`) only for local testing without TLS. | `tlsmode: verify-full` and `tls_cafile: /path/to/vertica-ca.pem`, marked `CHANGE` |
 | `platform_instance` | Required. A name of your choice for the database. Do not use a host name: choose a name that stays the same when hosts change. It must match `^[a-z0-9][a-z0-9_-]{0,62}$`. It is part of every entry ID, so do not change it after the first import. | `analytics-prod` |
-| `schema_pattern` | The schemas to extract and to leave out, as regular expressions on the schema name, matched with case (`ignoreCase: false`). | Allows `.*` and denies `^v_catalog$`, `^v_func$`, `^v_internal$`, `^v_monitor$`, and `^v_txtindex$` |
+| `schema_pattern` | The schemas to extract and to leave out, as regular expressions on the schema name, matched with case (`ignoreCase: false`). | Allows `.*` and denies `^v_catalog$`, `^v_func$`, `^v_internal$`, `^v_monitor$`, `^v_temp_schema$`, and `^v_txtindex$` |
 | `table_pattern`, `view_pattern` | The tables and the views to extract and to leave out, as regular expressions on `DATABASE.SCHEMA.TABLE` and `DATABASE.SCHEMA.VIEW` that ignore case, for example `'^analytics\.sales\.orders$'`. In double quotes, write `\\.`. Without `view_pattern`, views follow `table_pattern`. | Allow `.*` and deny nothing |
 | `include_tables`, `include_views` | Whether to extract the tables and the views. | `true`, `true` |
 
@@ -141,6 +148,33 @@ the run at this step. The connector prints it in a line that starts with
 `extractor warning left to a later check:`. The check for an empty result then
 decides whether the run continues; see `--allow-empty` in
 [Run the connector](../README.md#run-the-connector).
+
+### Example output
+
+This example is the complete output of the second command for the database
+`analytics` with two schemas (`sales` and `reporting`), two tables, and two
+views, and an empty entry group. Names are placeholders.
+
+```text
+reading the recipe recipe.yaml
+recipe: source vertica, platform_instance analytics-prod
+reading the target entry group projects/PROJECT/locations/LOCATION/entryGroups/ENTRY_GROUP
+credentials: Application Default Credentials
+target: 0 existing entries of the import job's entry types; none is of another source instance
+running the extraction
+extraction: 48 records for 7 entities, no failure
+extractor output not used: 7 x browsePathsV2, 4 x ownership, 7 x status, 2 x viewProperties
+conversion: 8 entries
+deletion check: the import deletes none of the 0 existing entries
+wrote the import file NAME.jsonl (8 entries)
+uploading the import file to gs://BUCKET/vertica/analytics-prod/TIMESTAMP/NAME.jsonl
+starting the import job JOB_ID
+to see the state of the import job, run:
+  gcloud dataplex metadata-jobs describe JOB_ID \
+    --project=PROJECT \
+    --location=LOCATION
+import job started, not finished: projects/PROJECT/locations/LOCATION/metadataJobs/JOB_ID. Whether it succeeds shows in its state.
+```
 
 ## Imported entries
 
@@ -245,9 +279,9 @@ primary key's columns is left out of the schema, the connector omits
 The following are in Vertica and not in Knowledge Catalog:
 
 *   **Vertica's own metadata:** the built-in system schemas `v_catalog`,
-    `v_func`, `v_internal`, `v_monitor`, and `v_txtindex`, with everything in
-    them. The connector leaves them out, matching exact case, even if the
-    recipe's filters let the extractor read them.
+    `v_func`, `v_internal`, `v_monitor`, `v_temp_schema`, and `v_txtindex`, with
+    everything in them. The connector leaves them out, matching exact case, even
+    if the recipe's filters let the extractor read them.
 *   **Projections and ML models:** projections and in-database ML models are not
     imported by the database category; the recipe must keep
     `include_projections: false` and `include_models: false`.

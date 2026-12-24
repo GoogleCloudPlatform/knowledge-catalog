@@ -1,0 +1,1716 @@
+[
+    {
+        "entityType": "container",
+        "entityUrn": "urn:li:container:57133b5abd6b3d7895805c78c79743be",
+        "changeType": "UPSERT",
+        "aspectName": "containerProperties",
+        "aspect": {
+            "json": {
+                "customProperties": {
+                    "platform": "vertica",
+                    "instance": "analytics-prod",
+                    "env": "PROD",
+                    "database": "analytics"
+                },
+                "name": "analytics",
+                "env": "PROD"
+            }
+        },
+        "systemMetadata": {
+            "lastObserved": 1798000000000,
+            "runId": "vertica-golden-run",
+            "lastRunId": "no-run-id-provided",
+            "pipelineName": "kc-vertica-analytics-prod"
+        }
+    },
+    {
+        "entityType": "container",
+        "entityUrn": "urn:li:container:57133b5abd6b3d7895805c78c79743be",
+        "changeType": "UPSERT",
+        "aspectName": "status",
+        "aspect": {
+            "json": {
+                "removed": false
+            }
+        },
+        "systemMetadata": {
+            "lastObserved": 1798000000000,
+            "runId": "vertica-golden-run",
+            "lastRunId": "no-run-id-provided",
+            "pipelineName": "kc-vertica-analytics-prod"
+        }
+    },
+    {
+        "entityType": "container",
+        "entityUrn": "urn:li:container:57133b5abd6b3d7895805c78c79743be",
+        "changeType": "UPSERT",
+        "aspectName": "dataPlatformInstance",
+        "aspect": {
+            "json": {
+                "platform": "urn:li:dataPlatform:vertica",
+                "instance": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:vertica,analytics-prod)"
+            }
+        },
+        "systemMetadata": {
+            "lastObserved": 1798000000000,
+            "runId": "vertica-golden-run",
+            "lastRunId": "no-run-id-provided",
+            "pipelineName": "kc-vertica-analytics-prod"
+        }
+    },
+    {
+        "entityType": "container",
+        "entityUrn": "urn:li:container:57133b5abd6b3d7895805c78c79743be",
+        "changeType": "UPSERT",
+        "aspectName": "subTypes",
+        "aspect": {
+            "json": {
+                "typeNames": [
+                    "Database"
+                ]
+            }
+        },
+        "systemMetadata": {
+            "lastObserved": 1798000000000,
+            "runId": "vertica-golden-run",
+            "lastRunId": "no-run-id-provided",
+            "pipelineName": "kc-vertica-analytics-prod"
+        }
+    },
+    {
+        "entityType": "container",
+        "entityUrn": "urn:li:container:57133b5abd6b3d7895805c78c79743be",
+        "changeType": "UPSERT",
+        "aspectName": "browsePathsV2",
+        "aspect": {
+            "json": {
+                "path": [
+                    {
+                        "id": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:vertica,analytics-prod)",
+                        "urn": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:vertica,analytics-prod)"
+                    }
+                ]
+            }
+        },
+        "systemMetadata": {
+            "lastObserved": 1798000000000,
+            "runId": "vertica-golden-run",
+            "lastRunId": "no-run-id-provided",
+            "pipelineName": "kc-vertica-analytics-prod"
+        }
+    },
+    {
+        "entityType": "container",
+        "entityUrn": "urn:li:container:5767805f24663406a3fc7852bf533185",
+        "changeType": "UPSERT",
+        "aspectName": "container",
+        "aspect": {
+            "json": {
+                "container": "urn:li:container:57133b5abd6b3d7895805c78c79743be"
+            }
+        },
+        "systemMetadata": {
+            "lastObserved": 1798000000000,
+            "runId": "vertica-golden-run",
+            "lastRunId": "no-run-id-provided",
+            "pipelineName": "kc-vertica-analytics-prod"
+        }
+    },
+    {
+        "entityType": "container",
+        "entityUrn": "urn:li:container:5767805f24663406a3fc7852bf533185",
+        "changeType": "UPSERT",
+        "aspectName": "containerProperties",
+        "aspect": {
+            "json": {
+                "customProperties": {
+                    "platform": "vertica",
+                    "instance": "analytics-prod",
+                    "env": "PROD",
+                    "database": "analytics",
+                    "schema": "sales"
+                },
+                "name": "sales",
+                "env": "PROD"
+            }
+        },
+        "systemMetadata": {
+            "lastObserved": 1798000000000,
+            "runId": "vertica-golden-run",
+            "lastRunId": "no-run-id-provided",
+            "pipelineName": "kc-vertica-analytics-prod"
+        }
+    },
+    {
+        "entityType": "container",
+        "entityUrn": "urn:li:container:5767805f24663406a3fc7852bf533185",
+        "changeType": "UPSERT",
+        "aspectName": "status",
+        "aspect": {
+            "json": {
+                "removed": false
+            }
+        },
+        "systemMetadata": {
+            "lastObserved": 1798000000000,
+            "runId": "vertica-golden-run",
+            "lastRunId": "no-run-id-provided",
+            "pipelineName": "kc-vertica-analytics-prod"
+        }
+    },
+    {
+        "entityType": "container",
+        "entityUrn": "urn:li:container:5767805f24663406a3fc7852bf533185",
+        "changeType": "UPSERT",
+        "aspectName": "dataPlatformInstance",
+        "aspect": {
+            "json": {
+                "platform": "urn:li:dataPlatform:vertica",
+                "instance": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:vertica,analytics-prod)"
+            }
+        },
+        "systemMetadata": {
+            "lastObserved": 1798000000000,
+            "runId": "vertica-golden-run",
+            "lastRunId": "no-run-id-provided",
+            "pipelineName": "kc-vertica-analytics-prod"
+        }
+    },
+    {
+        "entityType": "container",
+        "entityUrn": "urn:li:container:5767805f24663406a3fc7852bf533185",
+        "changeType": "UPSERT",
+        "aspectName": "subTypes",
+        "aspect": {
+            "json": {
+                "typeNames": [
+                    "Schema"
+                ]
+            }
+        },
+        "systemMetadata": {
+            "lastObserved": 1798000000000,
+            "runId": "vertica-golden-run",
+            "lastRunId": "no-run-id-provided",
+            "pipelineName": "kc-vertica-analytics-prod"
+        }
+    },
+    {
+        "entityType": "container",
+        "entityUrn": "urn:li:container:5767805f24663406a3fc7852bf533185",
+        "changeType": "UPSERT",
+        "aspectName": "browsePathsV2",
+        "aspect": {
+            "json": {
+                "path": [
+                    {
+                        "id": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:vertica,analytics-prod)",
+                        "urn": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:vertica,analytics-prod)"
+                    },
+                    {
+                        "id": "urn:li:container:57133b5abd6b3d7895805c78c79743be",
+                        "urn": "urn:li:container:57133b5abd6b3d7895805c78c79743be"
+                    }
+                ]
+            }
+        },
+        "systemMetadata": {
+            "lastObserved": 1798000000000,
+            "runId": "vertica-golden-run",
+            "lastRunId": "no-run-id-provided",
+            "pipelineName": "kc-vertica-analytics-prod"
+        }
+    },
+    {
+        "entityType": "dataset",
+        "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:vertica,analytics-prod.analytics.sales.store_sales,PROD)",
+        "changeType": "UPSERT",
+        "aspectName": "ownership",
+        "aspect": {
+            "json": {
+                "owners": [
+                    {
+                        "owner": "urn:li:corpuser:dbadmin",
+                        "type": "DATAOWNER"
+                    }
+                ],
+                "ownerTypes": {},
+                "lastModified": {
+                    "time": 0,
+                    "actor": "urn:li:corpuser:unknown"
+                }
+            }
+        },
+        "systemMetadata": {
+            "lastObserved": 1798000000000,
+            "runId": "vertica-golden-run",
+            "lastRunId": "no-run-id-provided",
+            "pipelineName": "kc-vertica-analytics-prod"
+        }
+    },
+    {
+        "entityType": "dataset",
+        "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:vertica,analytics-prod.analytics.sales.store_sales,PROD)",
+        "changeType": "UPSERT",
+        "aspectName": "container",
+        "aspect": {
+            "json": {
+                "container": "urn:li:container:5767805f24663406a3fc7852bf533185"
+            }
+        },
+        "systemMetadata": {
+            "lastObserved": 1798000000000,
+            "runId": "vertica-golden-run",
+            "lastRunId": "no-run-id-provided",
+            "pipelineName": "kc-vertica-analytics-prod"
+        }
+    },
+    {
+        "proposedSnapshot": {
+            "com.linkedin.pegasus2avro.metadata.snapshot.DatasetSnapshot": {
+                "urn": "urn:li:dataset:(urn:li:dataPlatform:vertica,analytics-prod.analytics.sales.store_sales,PROD)",
+                "aspects": [
+                    {
+                        "com.linkedin.pegasus2avro.common.Status": {
+                            "removed": false
+                        }
+                    },
+                    {
+                        "com.linkedin.pegasus2avro.dataset.DatasetProperties": {
+                            "customProperties": {},
+                            "name": "store_sales",
+                            "description": "Daily store sales transactions.",
+                            "tags": []
+                        }
+                    },
+                    {
+                        "com.linkedin.pegasus2avro.schema.SchemaMetadata": {
+                            "schemaName": "analytics.sales.store_sales",
+                            "platform": "urn:li:dataPlatform:vertica",
+                            "version": 0,
+                            "created": {
+                                "time": 0,
+                                "actor": "urn:li:corpuser:unknown"
+                            },
+                            "lastModified": {
+                                "time": 0,
+                                "actor": "urn:li:corpuser:unknown"
+                            },
+                            "hash": "",
+                            "platformSchema": {
+                                "com.linkedin.pegasus2avro.schema.MySqlDDL": {
+                                    "tableSchema": ""
+                                }
+                            },
+                            "fields": [
+                                {
+                                    "fieldPath": "sale_id",
+                                    "nullable": false,
+                                    "type": {
+                                        "type": {
+                                            "com.linkedin.pegasus2avro.schema.NumberType": {}
+                                        }
+                                    },
+                                    "nativeDataType": "INTEGER",
+                                    "recursive": false,
+                                    "isPartOfKey": true
+                                },
+                                {
+                                    "fieldPath": "store_id",
+                                    "nullable": false,
+                                    "type": {
+                                        "type": {
+                                            "com.linkedin.pegasus2avro.schema.NumberType": {}
+                                        }
+                                    },
+                                    "nativeDataType": "INTEGER",
+                                    "recursive": false,
+                                    "isPartOfKey": true
+                                },
+                                {
+                                    "fieldPath": "amount",
+                                    "nullable": true,
+                                    "type": {
+                                        "type": {
+                                            "com.linkedin.pegasus2avro.schema.NumberType": {}
+                                        }
+                                    },
+                                    "nativeDataType": "NUMERIC(18, 2)",
+                                    "recursive": false,
+                                    "isPartOfKey": false
+                                },
+                                {
+                                    "fieldPath": "region",
+                                    "nullable": true,
+                                    "type": {
+                                        "type": {
+                                            "com.linkedin.pegasus2avro.schema.StringType": {}
+                                        }
+                                    },
+                                    "nativeDataType": "VARCHAR(64)",
+                                    "recursive": false,
+                                    "isPartOfKey": false
+                                },
+                                {
+                                    "fieldPath": "is_online",
+                                    "nullable": false,
+                                    "type": {
+                                        "type": {
+                                            "com.linkedin.pegasus2avro.schema.BooleanType": {}
+                                        }
+                                    },
+                                    "nativeDataType": "BOOLEAN",
+                                    "recursive": false,
+                                    "isPartOfKey": false
+                                },
+                                {
+                                    "fieldPath": "sale_date",
+                                    "nullable": false,
+                                    "type": {
+                                        "type": {
+                                            "com.linkedin.pegasus2avro.schema.DateType": {}
+                                        }
+                                    },
+                                    "nativeDataType": "DATE",
+                                    "recursive": false,
+                                    "isPartOfKey": false
+                                },
+                                {
+                                    "fieldPath": "created_at",
+                                    "nullable": true,
+                                    "type": {
+                                        "type": {
+                                            "com.linkedin.pegasus2avro.schema.TimeType": {}
+                                        }
+                                    },
+                                    "nativeDataType": "TIMESTAMP WITH TIME ZONE",
+                                    "recursive": false,
+                                    "isPartOfKey": false
+                                },
+                                {
+                                    "fieldPath": "retention_window",
+                                    "nullable": true,
+                                    "type": {
+                                        "type": {
+                                            "com.linkedin.pegasus2avro.schema.TimeType": {}
+                                        }
+                                    },
+                                    "nativeDataType": "INTERVAL",
+                                    "recursive": false,
+                                    "isPartOfKey": false
+                                },
+                                {
+                                    "fieldPath": "payload_hash",
+                                    "nullable": true,
+                                    "type": {
+                                        "type": {
+                                            "com.linkedin.pegasus2avro.schema.BytesType": {}
+                                        }
+                                    },
+                                    "nativeDataType": "BINARY(16)",
+                                    "recursive": false,
+                                    "isPartOfKey": false
+                                }
+                            ]
+                        }
+                    }
+                ]
+            }
+        },
+        "systemMetadata": {
+            "lastObserved": 1798000000000,
+            "runId": "vertica-golden-run",
+            "lastRunId": "no-run-id-provided",
+            "pipelineName": "kc-vertica-analytics-prod"
+        }
+    },
+    {
+        "entityType": "dataset",
+        "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:vertica,analytics-prod.analytics.sales.store_sales,PROD)",
+        "changeType": "UPSERT",
+        "aspectName": "dataPlatformInstance",
+        "aspect": {
+            "json": {
+                "platform": "urn:li:dataPlatform:vertica",
+                "instance": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:vertica,analytics-prod)"
+            }
+        },
+        "systemMetadata": {
+            "lastObserved": 1798000000000,
+            "runId": "vertica-golden-run",
+            "lastRunId": "no-run-id-provided",
+            "pipelineName": "kc-vertica-analytics-prod"
+        }
+    },
+    {
+        "entityType": "dataset",
+        "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:vertica,analytics-prod.analytics.sales.store_sales,PROD)",
+        "changeType": "UPSERT",
+        "aspectName": "subTypes",
+        "aspect": {
+            "json": {
+                "typeNames": [
+                    "Table"
+                ]
+            }
+        },
+        "systemMetadata": {
+            "lastObserved": 1798000000000,
+            "runId": "vertica-golden-run",
+            "lastRunId": "no-run-id-provided",
+            "pipelineName": "kc-vertica-analytics-prod"
+        }
+    },
+    {
+        "entityType": "dataset",
+        "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:vertica,analytics-prod.analytics.sales.store_sales,PROD)",
+        "changeType": "UPSERT",
+        "aspectName": "browsePathsV2",
+        "aspect": {
+            "json": {
+                "path": [
+                    {
+                        "id": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:vertica,analytics-prod)",
+                        "urn": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:vertica,analytics-prod)"
+                    },
+                    {
+                        "id": "urn:li:container:57133b5abd6b3d7895805c78c79743be",
+                        "urn": "urn:li:container:57133b5abd6b3d7895805c78c79743be"
+                    },
+                    {
+                        "id": "urn:li:container:5767805f24663406a3fc7852bf533185",
+                        "urn": "urn:li:container:5767805f24663406a3fc7852bf533185"
+                    }
+                ]
+            }
+        },
+        "systemMetadata": {
+            "lastObserved": 1798000000000,
+            "runId": "vertica-golden-run",
+            "lastRunId": "no-run-id-provided",
+            "pipelineName": "kc-vertica-analytics-prod"
+        }
+    },
+    {
+        "entityType": "dataset",
+        "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:vertica,analytics-prod.analytics.sales.café_ventes,PROD)",
+        "changeType": "UPSERT",
+        "aspectName": "ownership",
+        "aspect": {
+            "json": {
+                "owners": [
+                    {
+                        "owner": "urn:li:corpuser:dbadmin",
+                        "type": "DATAOWNER"
+                    }
+                ],
+                "ownerTypes": {},
+                "lastModified": {
+                    "time": 0,
+                    "actor": "urn:li:corpuser:unknown"
+                }
+            }
+        },
+        "systemMetadata": {
+            "lastObserved": 1798000000000,
+            "runId": "vertica-golden-run",
+            "lastRunId": "no-run-id-provided",
+            "pipelineName": "kc-vertica-analytics-prod"
+        }
+    },
+    {
+        "entityType": "dataset",
+        "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:vertica,analytics-prod.analytics.sales.café_ventes,PROD)",
+        "changeType": "UPSERT",
+        "aspectName": "container",
+        "aspect": {
+            "json": {
+                "container": "urn:li:container:5767805f24663406a3fc7852bf533185"
+            }
+        },
+        "systemMetadata": {
+            "lastObserved": 1798000000000,
+            "runId": "vertica-golden-run",
+            "lastRunId": "no-run-id-provided",
+            "pipelineName": "kc-vertica-analytics-prod"
+        }
+    },
+    {
+        "proposedSnapshot": {
+            "com.linkedin.pegasus2avro.metadata.snapshot.DatasetSnapshot": {
+                "urn": "urn:li:dataset:(urn:li:dataPlatform:vertica,analytics-prod.analytics.sales.café_ventes,PROD)",
+                "aspects": [
+                    {
+                        "com.linkedin.pegasus2avro.common.Status": {
+                            "removed": false
+                        }
+                    },
+                    {
+                        "com.linkedin.pegasus2avro.dataset.DatasetProperties": {
+                            "customProperties": {},
+                            "name": "café_ventes",
+                            "description": "Café sales with special characters.",
+                            "tags": []
+                        }
+                    },
+                    {
+                        "com.linkedin.pegasus2avro.schema.SchemaMetadata": {
+                            "schemaName": "analytics.sales.café_ventes",
+                            "platform": "urn:li:dataPlatform:vertica",
+                            "version": 0,
+                            "created": {
+                                "time": 0,
+                                "actor": "urn:li:corpuser:unknown"
+                            },
+                            "lastModified": {
+                                "time": 0,
+                                "actor": "urn:li:corpuser:unknown"
+                            },
+                            "hash": "",
+                            "platformSchema": {
+                                "com.linkedin.pegasus2avro.schema.MySqlDDL": {
+                                    "tableSchema": ""
+                                }
+                            },
+                            "fields": [
+                                {
+                                    "fieldPath": "id",
+                                    "nullable": false,
+                                    "type": {
+                                        "type": {
+                                            "com.linkedin.pegasus2avro.schema.NumberType": {}
+                                        }
+                                    },
+                                    "nativeDataType": "INTEGER",
+                                    "recursive": false,
+                                    "isPartOfKey": false
+                                },
+                                {
+                                    "fieldPath": "raw_blob",
+                                    "nullable": true,
+                                    "type": {
+                                        "type": {
+                                            "com.linkedin.pegasus2avro.schema.BytesType": {}
+                                        }
+                                    },
+                                    "nativeDataType": "BLOB",
+                                    "recursive": false,
+                                    "isPartOfKey": false
+                                },
+                                {
+                                    "fieldPath": "email@home",
+                                    "nullable": true,
+                                    "type": {
+                                        "type": {
+                                            "com.linkedin.pegasus2avro.schema.StringType": {}
+                                        }
+                                    },
+                                    "nativeDataType": "VARCHAR(120)",
+                                    "recursive": false,
+                                    "isPartOfKey": false
+                                },
+                                {
+                                    "fieldPath": "price*usd",
+                                    "nullable": true,
+                                    "type": {
+                                        "type": {
+                                            "com.linkedin.pegasus2avro.schema.NumberType": {}
+                                        }
+                                    },
+                                    "nativeDataType": "NUMERIC(10, 2)",
+                                    "recursive": false,
+                                    "isPartOfKey": false
+                                }
+                            ]
+                        }
+                    }
+                ]
+            }
+        },
+        "systemMetadata": {
+            "lastObserved": 1798000000000,
+            "runId": "vertica-golden-run",
+            "lastRunId": "no-run-id-provided",
+            "pipelineName": "kc-vertica-analytics-prod"
+        }
+    },
+    {
+        "entityType": "dataset",
+        "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:vertica,analytics-prod.analytics.sales.café_ventes,PROD)",
+        "changeType": "UPSERT",
+        "aspectName": "dataPlatformInstance",
+        "aspect": {
+            "json": {
+                "platform": "urn:li:dataPlatform:vertica",
+                "instance": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:vertica,analytics-prod)"
+            }
+        },
+        "systemMetadata": {
+            "lastObserved": 1798000000000,
+            "runId": "vertica-golden-run",
+            "lastRunId": "no-run-id-provided",
+            "pipelineName": "kc-vertica-analytics-prod"
+        }
+    },
+    {
+        "entityType": "dataset",
+        "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:vertica,analytics-prod.analytics.sales.café_ventes,PROD)",
+        "changeType": "UPSERT",
+        "aspectName": "subTypes",
+        "aspect": {
+            "json": {
+                "typeNames": [
+                    "Table"
+                ]
+            }
+        },
+        "systemMetadata": {
+            "lastObserved": 1798000000000,
+            "runId": "vertica-golden-run",
+            "lastRunId": "no-run-id-provided",
+            "pipelineName": "kc-vertica-analytics-prod"
+        }
+    },
+    {
+        "entityType": "dataset",
+        "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:vertica,analytics-prod.analytics.sales.café_ventes,PROD)",
+        "changeType": "UPSERT",
+        "aspectName": "browsePathsV2",
+        "aspect": {
+            "json": {
+                "path": [
+                    {
+                        "id": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:vertica,analytics-prod)",
+                        "urn": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:vertica,analytics-prod)"
+                    },
+                    {
+                        "id": "urn:li:container:57133b5abd6b3d7895805c78c79743be",
+                        "urn": "urn:li:container:57133b5abd6b3d7895805c78c79743be"
+                    },
+                    {
+                        "id": "urn:li:container:5767805f24663406a3fc7852bf533185",
+                        "urn": "urn:li:container:5767805f24663406a3fc7852bf533185"
+                    }
+                ]
+            }
+        },
+        "systemMetadata": {
+            "lastObserved": 1798000000000,
+            "runId": "vertica-golden-run",
+            "lastRunId": "no-run-id-provided",
+            "pipelineName": "kc-vertica-analytics-prod"
+        }
+    },
+    {
+        "entityType": "container",
+        "entityUrn": "urn:li:container:638c955db27acc0a771262dfdc5c674d",
+        "changeType": "UPSERT",
+        "aspectName": "container",
+        "aspect": {
+            "json": {
+                "container": "urn:li:container:57133b5abd6b3d7895805c78c79743be"
+            }
+        },
+        "systemMetadata": {
+            "lastObserved": 1798000000000,
+            "runId": "vertica-golden-run",
+            "lastRunId": "no-run-id-provided",
+            "pipelineName": "kc-vertica-analytics-prod"
+        }
+    },
+    {
+        "entityType": "container",
+        "entityUrn": "urn:li:container:638c955db27acc0a771262dfdc5c674d",
+        "changeType": "UPSERT",
+        "aspectName": "containerProperties",
+        "aspect": {
+            "json": {
+                "customProperties": {
+                    "platform": "vertica",
+                    "instance": "analytics-prod",
+                    "env": "PROD",
+                    "database": "analytics",
+                    "schema": "reporting"
+                },
+                "name": "reporting",
+                "env": "PROD"
+            }
+        },
+        "systemMetadata": {
+            "lastObserved": 1798000000000,
+            "runId": "vertica-golden-run",
+            "lastRunId": "no-run-id-provided",
+            "pipelineName": "kc-vertica-analytics-prod"
+        }
+    },
+    {
+        "entityType": "container",
+        "entityUrn": "urn:li:container:638c955db27acc0a771262dfdc5c674d",
+        "changeType": "UPSERT",
+        "aspectName": "status",
+        "aspect": {
+            "json": {
+                "removed": false
+            }
+        },
+        "systemMetadata": {
+            "lastObserved": 1798000000000,
+            "runId": "vertica-golden-run",
+            "lastRunId": "no-run-id-provided",
+            "pipelineName": "kc-vertica-analytics-prod"
+        }
+    },
+    {
+        "entityType": "container",
+        "entityUrn": "urn:li:container:638c955db27acc0a771262dfdc5c674d",
+        "changeType": "UPSERT",
+        "aspectName": "dataPlatformInstance",
+        "aspect": {
+            "json": {
+                "platform": "urn:li:dataPlatform:vertica",
+                "instance": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:vertica,analytics-prod)"
+            }
+        },
+        "systemMetadata": {
+            "lastObserved": 1798000000000,
+            "runId": "vertica-golden-run",
+            "lastRunId": "no-run-id-provided",
+            "pipelineName": "kc-vertica-analytics-prod"
+        }
+    },
+    {
+        "entityType": "container",
+        "entityUrn": "urn:li:container:638c955db27acc0a771262dfdc5c674d",
+        "changeType": "UPSERT",
+        "aspectName": "subTypes",
+        "aspect": {
+            "json": {
+                "typeNames": [
+                    "Schema"
+                ]
+            }
+        },
+        "systemMetadata": {
+            "lastObserved": 1798000000000,
+            "runId": "vertica-golden-run",
+            "lastRunId": "no-run-id-provided",
+            "pipelineName": "kc-vertica-analytics-prod"
+        }
+    },
+    {
+        "entityType": "container",
+        "entityUrn": "urn:li:container:638c955db27acc0a771262dfdc5c674d",
+        "changeType": "UPSERT",
+        "aspectName": "browsePathsV2",
+        "aspect": {
+            "json": {
+                "path": [
+                    {
+                        "id": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:vertica,analytics-prod)",
+                        "urn": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:vertica,analytics-prod)"
+                    },
+                    {
+                        "id": "urn:li:container:57133b5abd6b3d7895805c78c79743be",
+                        "urn": "urn:li:container:57133b5abd6b3d7895805c78c79743be"
+                    }
+                ]
+            }
+        },
+        "systemMetadata": {
+            "lastObserved": 1798000000000,
+            "runId": "vertica-golden-run",
+            "lastRunId": "no-run-id-provided",
+            "pipelineName": "kc-vertica-analytics-prod"
+        }
+    },
+    {
+        "entityType": "dataset",
+        "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:vertica,analytics-prod.analytics.reporting.v_channel_roi,PROD)",
+        "changeType": "UPSERT",
+        "aspectName": "ownership",
+        "aspect": {
+            "json": {
+                "owners": [
+                    {
+                        "owner": "urn:li:corpuser:dbadmin",
+                        "type": "DATAOWNER"
+                    }
+                ],
+                "ownerTypes": {},
+                "lastModified": {
+                    "time": 0,
+                    "actor": "urn:li:corpuser:unknown"
+                }
+            }
+        },
+        "systemMetadata": {
+            "lastObserved": 1798000000000,
+            "runId": "vertica-golden-run",
+            "lastRunId": "no-run-id-provided",
+            "pipelineName": "kc-vertica-analytics-prod"
+        }
+    },
+    {
+        "entityType": "dataset",
+        "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:vertica,analytics-prod.analytics.reporting.v_channel_roi,PROD)",
+        "changeType": "UPSERT",
+        "aspectName": "container",
+        "aspect": {
+            "json": {
+                "container": "urn:li:container:638c955db27acc0a771262dfdc5c674d"
+            }
+        },
+        "systemMetadata": {
+            "lastObserved": 1798000000000,
+            "runId": "vertica-golden-run",
+            "lastRunId": "no-run-id-provided",
+            "pipelineName": "kc-vertica-analytics-prod"
+        }
+    },
+    {
+        "proposedSnapshot": {
+            "com.linkedin.pegasus2avro.metadata.snapshot.DatasetSnapshot": {
+                "urn": "urn:li:dataset:(urn:li:dataPlatform:vertica,analytics-prod.analytics.reporting.v_channel_roi,PROD)",
+                "aspects": [
+                    {
+                        "com.linkedin.pegasus2avro.common.Status": {
+                            "removed": false
+                        }
+                    },
+                    {
+                        "com.linkedin.pegasus2avro.dataset.DatasetProperties": {
+                            "customProperties": {
+                                "is_view": "True",
+                                "view_definition": "SELECT channel, SUM(revenue) FROM sales.store_sales WHERE secret_flag = 'DO_NOT_IMPORT' GROUP BY 1"
+                            },
+                            "name": "v_channel_roi",
+                            "tags": []
+                        }
+                    },
+                    {
+                        "com.linkedin.pegasus2avro.schema.SchemaMetadata": {
+                            "schemaName": "analytics.reporting.v_channel_roi",
+                            "platform": "urn:li:dataPlatform:vertica",
+                            "version": 0,
+                            "created": {
+                                "time": 0,
+                                "actor": "urn:li:corpuser:unknown"
+                            },
+                            "lastModified": {
+                                "time": 0,
+                                "actor": "urn:li:corpuser:unknown"
+                            },
+                            "hash": "",
+                            "platformSchema": {
+                                "com.linkedin.pegasus2avro.schema.MySqlDDL": {
+                                    "tableSchema": ""
+                                }
+                            },
+                            "fields": [
+                                {
+                                    "fieldPath": "channel",
+                                    "nullable": true,
+                                    "type": {
+                                        "type": {
+                                            "com.linkedin.pegasus2avro.schema.StringType": {}
+                                        }
+                                    },
+                                    "nativeDataType": "VARCHAR(32)",
+                                    "recursive": false,
+                                    "isPartOfKey": false
+                                },
+                                {
+                                    "fieldPath": "total_revenue",
+                                    "nullable": true,
+                                    "type": {
+                                        "type": {
+                                            "com.linkedin.pegasus2avro.schema.NumberType": {}
+                                        }
+                                    },
+                                    "nativeDataType": "NUMERIC(18, 2)",
+                                    "recursive": false,
+                                    "isPartOfKey": false
+                                }
+                            ]
+                        }
+                    }
+                ]
+            }
+        },
+        "systemMetadata": {
+            "lastObserved": 1798000000000,
+            "runId": "vertica-golden-run",
+            "lastRunId": "no-run-id-provided",
+            "pipelineName": "kc-vertica-analytics-prod"
+        }
+    },
+    {
+        "entityType": "dataset",
+        "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:vertica,analytics-prod.analytics.reporting.v_channel_roi,PROD)",
+        "changeType": "UPSERT",
+        "aspectName": "dataPlatformInstance",
+        "aspect": {
+            "json": {
+                "platform": "urn:li:dataPlatform:vertica",
+                "instance": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:vertica,analytics-prod)"
+            }
+        },
+        "systemMetadata": {
+            "lastObserved": 1798000000000,
+            "runId": "vertica-golden-run",
+            "lastRunId": "no-run-id-provided",
+            "pipelineName": "kc-vertica-analytics-prod"
+        }
+    },
+    {
+        "entityType": "dataset",
+        "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:vertica,analytics-prod.analytics.reporting.v_channel_roi,PROD)",
+        "changeType": "UPSERT",
+        "aspectName": "subTypes",
+        "aspect": {
+            "json": {
+                "typeNames": [
+                    "View"
+                ]
+            }
+        },
+        "systemMetadata": {
+            "lastObserved": 1798000000000,
+            "runId": "vertica-golden-run",
+            "lastRunId": "no-run-id-provided",
+            "pipelineName": "kc-vertica-analytics-prod"
+        }
+    },
+    {
+        "entityType": "dataset",
+        "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:vertica,analytics-prod.analytics.reporting.v_channel_roi,PROD)",
+        "changeType": "UPSERT",
+        "aspectName": "viewProperties",
+        "aspect": {
+            "json": {
+                "materialized": false,
+                "viewLogic": "SELECT channel, SUM(revenue) FROM sales.store_sales WHERE secret_flag = 'DO_NOT_IMPORT' GROUP BY 1",
+                "viewLanguage": "SQL"
+            }
+        },
+        "systemMetadata": {
+            "lastObserved": 1798000000000,
+            "runId": "vertica-golden-run",
+            "lastRunId": "no-run-id-provided",
+            "pipelineName": "kc-vertica-analytics-prod"
+        }
+    },
+    {
+        "entityType": "dataset",
+        "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:vertica,analytics-prod.analytics.reporting.v_channel_roi,PROD)",
+        "changeType": "UPSERT",
+        "aspectName": "browsePathsV2",
+        "aspect": {
+            "json": {
+                "path": [
+                    {
+                        "id": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:vertica,analytics-prod)",
+                        "urn": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:vertica,analytics-prod)"
+                    },
+                    {
+                        "id": "urn:li:container:57133b5abd6b3d7895805c78c79743be",
+                        "urn": "urn:li:container:57133b5abd6b3d7895805c78c79743be"
+                    },
+                    {
+                        "id": "urn:li:container:638c955db27acc0a771262dfdc5c674d",
+                        "urn": "urn:li:container:638c955db27acc0a771262dfdc5c674d"
+                    }
+                ]
+            }
+        },
+        "systemMetadata": {
+            "lastObserved": 1798000000000,
+            "runId": "vertica-golden-run",
+            "lastRunId": "no-run-id-provided",
+            "pipelineName": "kc-vertica-analytics-prod"
+        }
+    },
+    {
+        "entityType": "dataset",
+        "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:vertica,analytics-prod.analytics.reporting.v_empty,PROD)",
+        "changeType": "UPSERT",
+        "aspectName": "ownership",
+        "aspect": {
+            "json": {
+                "owners": [
+                    {
+                        "owner": "urn:li:corpuser:dbadmin",
+                        "type": "DATAOWNER"
+                    }
+                ],
+                "ownerTypes": {},
+                "lastModified": {
+                    "time": 0,
+                    "actor": "urn:li:corpuser:unknown"
+                }
+            }
+        },
+        "systemMetadata": {
+            "lastObserved": 1798000000000,
+            "runId": "vertica-golden-run",
+            "lastRunId": "no-run-id-provided",
+            "pipelineName": "kc-vertica-analytics-prod"
+        }
+    },
+    {
+        "entityType": "dataset",
+        "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:vertica,analytics-prod.analytics.reporting.v_empty,PROD)",
+        "changeType": "UPSERT",
+        "aspectName": "container",
+        "aspect": {
+            "json": {
+                "container": "urn:li:container:638c955db27acc0a771262dfdc5c674d"
+            }
+        },
+        "systemMetadata": {
+            "lastObserved": 1798000000000,
+            "runId": "vertica-golden-run",
+            "lastRunId": "no-run-id-provided",
+            "pipelineName": "kc-vertica-analytics-prod"
+        }
+    },
+    {
+        "proposedSnapshot": {
+            "com.linkedin.pegasus2avro.metadata.snapshot.DatasetSnapshot": {
+                "urn": "urn:li:dataset:(urn:li:dataPlatform:vertica,analytics-prod.analytics.reporting.v_empty,PROD)",
+                "aspects": [
+                    {
+                        "com.linkedin.pegasus2avro.common.Status": {
+                            "removed": false
+                        }
+                    },
+                    {
+                        "com.linkedin.pegasus2avro.dataset.DatasetProperties": {
+                            "customProperties": {
+                                "is_view": "True",
+                                "view_definition": "SELECT 1 WHERE 1 = 0"
+                            },
+                            "name": "v_empty",
+                            "tags": []
+                        }
+                    },
+                    {
+                        "com.linkedin.pegasus2avro.schema.SchemaMetadata": {
+                            "schemaName": "analytics.reporting.v_empty",
+                            "platform": "urn:li:dataPlatform:vertica",
+                            "version": 0,
+                            "created": {
+                                "time": 0,
+                                "actor": "urn:li:corpuser:unknown"
+                            },
+                            "lastModified": {
+                                "time": 0,
+                                "actor": "urn:li:corpuser:unknown"
+                            },
+                            "hash": "",
+                            "platformSchema": {
+                                "com.linkedin.pegasus2avro.schema.MySqlDDL": {
+                                    "tableSchema": ""
+                                }
+                            },
+                            "fields": []
+                        }
+                    }
+                ]
+            }
+        },
+        "systemMetadata": {
+            "lastObserved": 1798000000000,
+            "runId": "vertica-golden-run",
+            "lastRunId": "no-run-id-provided",
+            "pipelineName": "kc-vertica-analytics-prod"
+        }
+    },
+    {
+        "entityType": "dataset",
+        "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:vertica,analytics-prod.analytics.reporting.v_empty,PROD)",
+        "changeType": "UPSERT",
+        "aspectName": "dataPlatformInstance",
+        "aspect": {
+            "json": {
+                "platform": "urn:li:dataPlatform:vertica",
+                "instance": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:vertica,analytics-prod)"
+            }
+        },
+        "systemMetadata": {
+            "lastObserved": 1798000000000,
+            "runId": "vertica-golden-run",
+            "lastRunId": "no-run-id-provided",
+            "pipelineName": "kc-vertica-analytics-prod"
+        }
+    },
+    {
+        "entityType": "dataset",
+        "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:vertica,analytics-prod.analytics.reporting.v_empty,PROD)",
+        "changeType": "UPSERT",
+        "aspectName": "subTypes",
+        "aspect": {
+            "json": {
+                "typeNames": [
+                    "View"
+                ]
+            }
+        },
+        "systemMetadata": {
+            "lastObserved": 1798000000000,
+            "runId": "vertica-golden-run",
+            "lastRunId": "no-run-id-provided",
+            "pipelineName": "kc-vertica-analytics-prod"
+        }
+    },
+    {
+        "entityType": "dataset",
+        "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:vertica,analytics-prod.analytics.reporting.v_empty,PROD)",
+        "changeType": "UPSERT",
+        "aspectName": "viewProperties",
+        "aspect": {
+            "json": {
+                "materialized": false,
+                "viewLogic": "SELECT 1 WHERE 1 = 0",
+                "viewLanguage": "SQL"
+            }
+        },
+        "systemMetadata": {
+            "lastObserved": 1798000000000,
+            "runId": "vertica-golden-run",
+            "lastRunId": "no-run-id-provided",
+            "pipelineName": "kc-vertica-analytics-prod"
+        }
+    },
+    {
+        "entityType": "dataset",
+        "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:vertica,analytics-prod.analytics.reporting.v_empty,PROD)",
+        "changeType": "UPSERT",
+        "aspectName": "browsePathsV2",
+        "aspect": {
+            "json": {
+                "path": [
+                    {
+                        "id": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:vertica,analytics-prod)",
+                        "urn": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:vertica,analytics-prod)"
+                    },
+                    {
+                        "id": "urn:li:container:57133b5abd6b3d7895805c78c79743be",
+                        "urn": "urn:li:container:57133b5abd6b3d7895805c78c79743be"
+                    },
+                    {
+                        "id": "urn:li:container:638c955db27acc0a771262dfdc5c674d",
+                        "urn": "urn:li:container:638c955db27acc0a771262dfdc5c674d"
+                    }
+                ]
+            }
+        },
+        "systemMetadata": {
+            "lastObserved": 1798000000000,
+            "runId": "vertica-golden-run",
+            "lastRunId": "no-run-id-provided",
+            "pipelineName": "kc-vertica-analytics-prod"
+        }
+    },
+    {
+        "entityType": "container",
+        "entityUrn": "urn:li:container:de472c3ed20f69af4ce87c01a56a3a65",
+        "changeType": "UPSERT",
+        "aspectName": "container",
+        "aspect": {
+            "json": {
+                "container": "urn:li:container:57133b5abd6b3d7895805c78c79743be"
+            }
+        },
+        "systemMetadata": {
+            "lastObserved": 1798000000000,
+            "runId": "vertica-golden-run",
+            "lastRunId": "no-run-id-provided",
+            "pipelineName": "kc-vertica-analytics-prod"
+        }
+    },
+    {
+        "entityType": "container",
+        "entityUrn": "urn:li:container:de472c3ed20f69af4ce87c01a56a3a65",
+        "changeType": "UPSERT",
+        "aspectName": "containerProperties",
+        "aspect": {
+            "json": {
+                "customProperties": {
+                    "platform": "vertica",
+                    "instance": "analytics-prod",
+                    "env": "PROD",
+                    "database": "analytics",
+                    "schema": "empty_schema"
+                },
+                "name": "empty_schema",
+                "env": "PROD"
+            }
+        },
+        "systemMetadata": {
+            "lastObserved": 1798000000000,
+            "runId": "vertica-golden-run",
+            "lastRunId": "no-run-id-provided",
+            "pipelineName": "kc-vertica-analytics-prod"
+        }
+    },
+    {
+        "entityType": "container",
+        "entityUrn": "urn:li:container:de472c3ed20f69af4ce87c01a56a3a65",
+        "changeType": "UPSERT",
+        "aspectName": "status",
+        "aspect": {
+            "json": {
+                "removed": false
+            }
+        },
+        "systemMetadata": {
+            "lastObserved": 1798000000000,
+            "runId": "vertica-golden-run",
+            "lastRunId": "no-run-id-provided",
+            "pipelineName": "kc-vertica-analytics-prod"
+        }
+    },
+    {
+        "entityType": "container",
+        "entityUrn": "urn:li:container:de472c3ed20f69af4ce87c01a56a3a65",
+        "changeType": "UPSERT",
+        "aspectName": "dataPlatformInstance",
+        "aspect": {
+            "json": {
+                "platform": "urn:li:dataPlatform:vertica",
+                "instance": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:vertica,analytics-prod)"
+            }
+        },
+        "systemMetadata": {
+            "lastObserved": 1798000000000,
+            "runId": "vertica-golden-run",
+            "lastRunId": "no-run-id-provided",
+            "pipelineName": "kc-vertica-analytics-prod"
+        }
+    },
+    {
+        "entityType": "container",
+        "entityUrn": "urn:li:container:de472c3ed20f69af4ce87c01a56a3a65",
+        "changeType": "UPSERT",
+        "aspectName": "subTypes",
+        "aspect": {
+            "json": {
+                "typeNames": [
+                    "Schema"
+                ]
+            }
+        },
+        "systemMetadata": {
+            "lastObserved": 1798000000000,
+            "runId": "vertica-golden-run",
+            "lastRunId": "no-run-id-provided",
+            "pipelineName": "kc-vertica-analytics-prod"
+        }
+    },
+    {
+        "entityType": "container",
+        "entityUrn": "urn:li:container:de472c3ed20f69af4ce87c01a56a3a65",
+        "changeType": "UPSERT",
+        "aspectName": "browsePathsV2",
+        "aspect": {
+            "json": {
+                "path": [
+                    {
+                        "id": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:vertica,analytics-prod)",
+                        "urn": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:vertica,analytics-prod)"
+                    },
+                    {
+                        "id": "urn:li:container:57133b5abd6b3d7895805c78c79743be",
+                        "urn": "urn:li:container:57133b5abd6b3d7895805c78c79743be"
+                    }
+                ]
+            }
+        },
+        "systemMetadata": {
+            "lastObserved": 1798000000000,
+            "runId": "vertica-golden-run",
+            "lastRunId": "no-run-id-provided",
+            "pipelineName": "kc-vertica-analytics-prod"
+        }
+    },
+    {
+        "entityType": "container",
+        "entityUrn": "urn:li:container:57133b5abd6b3d7895805c78c79743be",
+        "changeType": "UPSERT",
+        "aspectName": "containerProperties",
+        "aspect": {
+            "json": {
+                "customProperties": {
+                    "platform": "vertica",
+                    "instance": "analytics-prod",
+                    "env": "PROD",
+                    "database": "analytics",
+                    "cluster_type": "Enterprise",
+                    "cluster_size": "120 GB",
+                    "subcluster": " default_subcluster -- 120 GB |  ",
+                    "communal_storage_path": ""
+                },
+                "name": "analytics",
+                "env": "PROD"
+            }
+        },
+        "systemMetadata": {
+            "lastObserved": 1798000000000,
+            "runId": "vertica-golden-run",
+            "lastRunId": "no-run-id-provided",
+            "pipelineName": "kc-vertica-analytics-prod"
+        }
+    },
+    {
+        "entityType": "container",
+        "entityUrn": "urn:li:container:57133b5abd6b3d7895805c78c79743be",
+        "changeType": "UPSERT",
+        "aspectName": "status",
+        "aspect": {
+            "json": {
+                "removed": false
+            }
+        },
+        "systemMetadata": {
+            "lastObserved": 1798000000000,
+            "runId": "vertica-golden-run",
+            "lastRunId": "no-run-id-provided",
+            "pipelineName": "kc-vertica-analytics-prod"
+        }
+    },
+    {
+        "entityType": "container",
+        "entityUrn": "urn:li:container:57133b5abd6b3d7895805c78c79743be",
+        "changeType": "UPSERT",
+        "aspectName": "dataPlatformInstance",
+        "aspect": {
+            "json": {
+                "platform": "urn:li:dataPlatform:vertica",
+                "instance": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:vertica,analytics-prod)"
+            }
+        },
+        "systemMetadata": {
+            "lastObserved": 1798000000000,
+            "runId": "vertica-golden-run",
+            "lastRunId": "no-run-id-provided",
+            "pipelineName": "kc-vertica-analytics-prod"
+        }
+    },
+    {
+        "entityType": "container",
+        "entityUrn": "urn:li:container:57133b5abd6b3d7895805c78c79743be",
+        "changeType": "UPSERT",
+        "aspectName": "subTypes",
+        "aspect": {
+            "json": {
+                "typeNames": [
+                    "Database"
+                ]
+            }
+        },
+        "systemMetadata": {
+            "lastObserved": 1798000000000,
+            "runId": "vertica-golden-run",
+            "lastRunId": "no-run-id-provided",
+            "pipelineName": "kc-vertica-analytics-prod"
+        }
+    },
+    {
+        "entityType": "container",
+        "entityUrn": "urn:li:container:5767805f24663406a3fc7852bf533185",
+        "changeType": "UPSERT",
+        "aspectName": "container",
+        "aspect": {
+            "json": {
+                "container": "urn:li:container:57133b5abd6b3d7895805c78c79743be"
+            }
+        },
+        "systemMetadata": {
+            "lastObserved": 1798000000000,
+            "runId": "vertica-golden-run",
+            "lastRunId": "no-run-id-provided",
+            "pipelineName": "kc-vertica-analytics-prod"
+        }
+    },
+    {
+        "entityType": "container",
+        "entityUrn": "urn:li:container:5767805f24663406a3fc7852bf533185",
+        "changeType": "UPSERT",
+        "aspectName": "containerProperties",
+        "aspect": {
+            "json": {
+                "customProperties": {
+                    "platform": "vertica",
+                    "instance": "analytics-prod",
+                    "env": "PROD",
+                    "database": "analytics",
+                    "schema": "sales",
+                    "projection_count": "2",
+                    "udx_list": "",
+                    "udx_language": ""
+                },
+                "name": "sales",
+                "env": "PROD"
+            }
+        },
+        "systemMetadata": {
+            "lastObserved": 1798000000000,
+            "runId": "vertica-golden-run",
+            "lastRunId": "no-run-id-provided",
+            "pipelineName": "kc-vertica-analytics-prod"
+        }
+    },
+    {
+        "entityType": "container",
+        "entityUrn": "urn:li:container:5767805f24663406a3fc7852bf533185",
+        "changeType": "UPSERT",
+        "aspectName": "status",
+        "aspect": {
+            "json": {
+                "removed": false
+            }
+        },
+        "systemMetadata": {
+            "lastObserved": 1798000000000,
+            "runId": "vertica-golden-run",
+            "lastRunId": "no-run-id-provided",
+            "pipelineName": "kc-vertica-analytics-prod"
+        }
+    },
+    {
+        "entityType": "container",
+        "entityUrn": "urn:li:container:5767805f24663406a3fc7852bf533185",
+        "changeType": "UPSERT",
+        "aspectName": "dataPlatformInstance",
+        "aspect": {
+            "json": {
+                "platform": "urn:li:dataPlatform:vertica",
+                "instance": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:vertica,analytics-prod)"
+            }
+        },
+        "systemMetadata": {
+            "lastObserved": 1798000000000,
+            "runId": "vertica-golden-run",
+            "lastRunId": "no-run-id-provided",
+            "pipelineName": "kc-vertica-analytics-prod"
+        }
+    },
+    {
+        "entityType": "container",
+        "entityUrn": "urn:li:container:5767805f24663406a3fc7852bf533185",
+        "changeType": "UPSERT",
+        "aspectName": "subTypes",
+        "aspect": {
+            "json": {
+                "typeNames": [
+                    "Schema"
+                ]
+            }
+        },
+        "systemMetadata": {
+            "lastObserved": 1798000000000,
+            "runId": "vertica-golden-run",
+            "lastRunId": "no-run-id-provided",
+            "pipelineName": "kc-vertica-analytics-prod"
+        }
+    },
+    {
+        "entityType": "container",
+        "entityUrn": "urn:li:container:638c955db27acc0a771262dfdc5c674d",
+        "changeType": "UPSERT",
+        "aspectName": "container",
+        "aspect": {
+            "json": {
+                "container": "urn:li:container:57133b5abd6b3d7895805c78c79743be"
+            }
+        },
+        "systemMetadata": {
+            "lastObserved": 1798000000000,
+            "runId": "vertica-golden-run",
+            "lastRunId": "no-run-id-provided",
+            "pipelineName": "kc-vertica-analytics-prod"
+        }
+    },
+    {
+        "entityType": "container",
+        "entityUrn": "urn:li:container:638c955db27acc0a771262dfdc5c674d",
+        "changeType": "UPSERT",
+        "aspectName": "containerProperties",
+        "aspect": {
+            "json": {
+                "customProperties": {
+                    "platform": "vertica",
+                    "instance": "analytics-prod",
+                    "env": "PROD",
+                    "database": "analytics",
+                    "schema": "reporting",
+                    "projection_count": "2",
+                    "udx_list": "",
+                    "udx_language": ""
+                },
+                "name": "reporting",
+                "env": "PROD"
+            }
+        },
+        "systemMetadata": {
+            "lastObserved": 1798000000000,
+            "runId": "vertica-golden-run",
+            "lastRunId": "no-run-id-provided",
+            "pipelineName": "kc-vertica-analytics-prod"
+        }
+    },
+    {
+        "entityType": "container",
+        "entityUrn": "urn:li:container:638c955db27acc0a771262dfdc5c674d",
+        "changeType": "UPSERT",
+        "aspectName": "status",
+        "aspect": {
+            "json": {
+                "removed": false
+            }
+        },
+        "systemMetadata": {
+            "lastObserved": 1798000000000,
+            "runId": "vertica-golden-run",
+            "lastRunId": "no-run-id-provided",
+            "pipelineName": "kc-vertica-analytics-prod"
+        }
+    },
+    {
+        "entityType": "container",
+        "entityUrn": "urn:li:container:638c955db27acc0a771262dfdc5c674d",
+        "changeType": "UPSERT",
+        "aspectName": "dataPlatformInstance",
+        "aspect": {
+            "json": {
+                "platform": "urn:li:dataPlatform:vertica",
+                "instance": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:vertica,analytics-prod)"
+            }
+        },
+        "systemMetadata": {
+            "lastObserved": 1798000000000,
+            "runId": "vertica-golden-run",
+            "lastRunId": "no-run-id-provided",
+            "pipelineName": "kc-vertica-analytics-prod"
+        }
+    },
+    {
+        "entityType": "container",
+        "entityUrn": "urn:li:container:638c955db27acc0a771262dfdc5c674d",
+        "changeType": "UPSERT",
+        "aspectName": "subTypes",
+        "aspect": {
+            "json": {
+                "typeNames": [
+                    "Schema"
+                ]
+            }
+        },
+        "systemMetadata": {
+            "lastObserved": 1798000000000,
+            "runId": "vertica-golden-run",
+            "lastRunId": "no-run-id-provided",
+            "pipelineName": "kc-vertica-analytics-prod"
+        }
+    },
+    {
+        "entityType": "container",
+        "entityUrn": "urn:li:container:de472c3ed20f69af4ce87c01a56a3a65",
+        "changeType": "UPSERT",
+        "aspectName": "container",
+        "aspect": {
+            "json": {
+                "container": "urn:li:container:57133b5abd6b3d7895805c78c79743be"
+            }
+        },
+        "systemMetadata": {
+            "lastObserved": 1798000000000,
+            "runId": "vertica-golden-run",
+            "lastRunId": "no-run-id-provided",
+            "pipelineName": "kc-vertica-analytics-prod"
+        }
+    },
+    {
+        "entityType": "container",
+        "entityUrn": "urn:li:container:de472c3ed20f69af4ce87c01a56a3a65",
+        "changeType": "UPSERT",
+        "aspectName": "containerProperties",
+        "aspect": {
+            "json": {
+                "customProperties": {
+                    "platform": "vertica",
+                    "instance": "analytics-prod",
+                    "env": "PROD",
+                    "database": "analytics",
+                    "schema": "empty_schema",
+                    "projection_count": "2",
+                    "udx_list": "",
+                    "udx_language": ""
+                },
+                "name": "empty_schema",
+                "env": "PROD"
+            }
+        },
+        "systemMetadata": {
+            "lastObserved": 1798000000000,
+            "runId": "vertica-golden-run",
+            "lastRunId": "no-run-id-provided",
+            "pipelineName": "kc-vertica-analytics-prod"
+        }
+    },
+    {
+        "entityType": "container",
+        "entityUrn": "urn:li:container:de472c3ed20f69af4ce87c01a56a3a65",
+        "changeType": "UPSERT",
+        "aspectName": "status",
+        "aspect": {
+            "json": {
+                "removed": false
+            }
+        },
+        "systemMetadata": {
+            "lastObserved": 1798000000000,
+            "runId": "vertica-golden-run",
+            "lastRunId": "no-run-id-provided",
+            "pipelineName": "kc-vertica-analytics-prod"
+        }
+    },
+    {
+        "entityType": "container",
+        "entityUrn": "urn:li:container:de472c3ed20f69af4ce87c01a56a3a65",
+        "changeType": "UPSERT",
+        "aspectName": "dataPlatformInstance",
+        "aspect": {
+            "json": {
+                "platform": "urn:li:dataPlatform:vertica",
+                "instance": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:vertica,analytics-prod)"
+            }
+        },
+        "systemMetadata": {
+            "lastObserved": 1798000000000,
+            "runId": "vertica-golden-run",
+            "lastRunId": "no-run-id-provided",
+            "pipelineName": "kc-vertica-analytics-prod"
+        }
+    },
+    {
+        "entityType": "container",
+        "entityUrn": "urn:li:container:de472c3ed20f69af4ce87c01a56a3a65",
+        "changeType": "UPSERT",
+        "aspectName": "subTypes",
+        "aspect": {
+            "json": {
+                "typeNames": [
+                    "Schema"
+                ]
+            }
+        },
+        "systemMetadata": {
+            "lastObserved": 1798000000000,
+            "runId": "vertica-golden-run",
+            "lastRunId": "no-run-id-provided",
+            "pipelineName": "kc-vertica-analytics-prod"
+        }
+    }
+]

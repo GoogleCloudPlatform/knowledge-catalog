@@ -59,6 +59,7 @@ _SYSTEM_SCHEMAS = frozenset({
     "v_func",
     "v_internal",
     "v_monitor",
+    "v_temp_schema",
     "v_txtindex",
 })
 
@@ -70,9 +71,12 @@ _RULES = sql_common.Rules(
     }),
     # Binary columns (`BINARY`, `VARBINARY`, `LONG VARBINARY`, `BYTEA`, `RAW`)
     # map to STRING, matching Knowledge Catalog's managed Cloud SQL and AlloyDB
-    # connectors and sibling database profiles. Date, time, timestamp, and
-    # interval types map to DATETIME through `DEFAULT_METADATA_TYPES`.
+    # connectors and sibling database profiles. Date and time types map to
+    # DATETIME through `DEFAULT_METADATA_TYPES`, and `INTERVAL` (which
+    # DataHub's SQLAlchemy base reports as NullTypeClass) maps via
+    # `native_metadata_types`.
     metadata_types=types.MappingProxyType({"BytesType": "STRING"}),
+    native_metadata_types=types.MappingProxyType({"INTERVAL": "DATETIME"}),
     system_containers=types.MappingProxyType(
         {database.SCHEMA: _SYSTEM_SCHEMAS}
     ),
@@ -129,6 +133,12 @@ class VerticaProfile(model.Profile):
           allowed=(False,),
           required=True,
           reason="the connector imports no projection lineage",
+      ),
+      model.RecipeRule(
+          setting="include_view_column_lineage",
+          allowed=(False,),
+          required=False,
+          reason="the connector imports no view column lineage",
       ),
       model.RecipeRule(
           setting="include_tables",

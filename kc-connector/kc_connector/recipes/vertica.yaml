@@ -38,14 +38,18 @@ source:
     # Read-only user with USAGE on schemas and SELECT on tables/views.
     username: "${VERTICA_USER}"
     password: "${VERTICA_PASSWORD}"
-    # CHANGE. TLS is enabled by default (`verify-full`). Point `cafile` to an
-    # absolute path for your Vertica server CA certificate, or omit `cafile`
-    # when using a CA trusted by the system store. To disable TLS for local
-    # testing only, set `tlsmode: disable` and remove `cafile`.
+    # CHANGE. TLS is enabled by default (`verify-full`). Point `tls_cafile` to
+    # an absolute path for your Vertica server CA certificate. In
+    # vertica-python 1.4.0, `tls_cafile` is required under `verify-full` (even
+    # when a public CA signed the server's certificate, point `tls_cafile` to
+    # your system CA bundle such as `/etc/ssl/certs/ca-certificates.crt`)
+    # because `TLSMode.get_sslcontext()` constructs `SSLContext` without
+    # loading default system certs. To disable TLS for local testing only, set
+    # `tlsmode: disable` and remove `tls_cafile`.
     options:
       connect_args:
         tlsmode: verify-full
-        cafile: /path/to/vertica-ca.pem
+        tls_cafile: /path/to/vertica-ca.pem
 
     # ---- Identity in Knowledge Catalog --------------------------------------
     # CHANGE. Required. Logical name for this Vertica deployment (use one
@@ -72,6 +76,7 @@ source:
         - "^v_func$"
         - "^v_internal$"
         - "^v_monitor$"
+        - "^v_temp_schema$"
         - "^v_txtindex$"
       ignoreCase: false
     table_pattern:

@@ -20,17 +20,16 @@ redaction, and end-to-end offline run behavior.
 """
 
 from collections.abc import Mapping, Sequence
+import copy
 import json
 import pathlib
 import tempfile
 from typing import Any
-import copy
 import unittest
 
 import yaml
 
 import kc_connector
-
 from kc_connector import profiles
 from kc_connector.categories import database
 from kc_connector.core import convert as convert_lib
@@ -56,12 +55,12 @@ _VERTICA_RECIPE: Mapping[str, Any] = {
             "host_port": "vertica.example.com:5433",
             "scheme": "vertica+vertica_python",
             "database": "analytics",
-            "username": "dh_ingest",
+            "username": "kc_reader",
             "password": "not-a-real-vertica-password",
             "options": {
                 "connect_args": {
                     "tlsmode": "verify-full",
-                    "cafile": "/path/to/vertica-ca.pem",
+                    "tls_cafile": "/path/to/vertica-ca.pem",
                 }
             },
             "platform_instance": "analytics-prod",
@@ -75,6 +74,7 @@ _VERTICA_RECIPE: Mapping[str, Any] = {
                     "^v_func$",
                     "^v_internal$",
                     "^v_monitor$",
+                    "^v_temp_schema$",
                     "^v_txtindex$",
                 ],
                 "ignoreCase": False,
@@ -99,6 +99,10 @@ def _vertica_recipe() -> dict[str, Any]:
 
 
 _RECIPES = pathlib.Path(kc_connector.__file__).resolve().parent / "recipes"
+_VERTICA_OUTPUT = testing_support.TESTDATA / "vertica" / "datahub_output.json"
+_VERTICA_GOLDEN = (
+    testing_support.TESTDATA / "vertica" / "kc_import.golden.jsonl"
+)
 
 _PROFILE = vertica.VerticaProfile()
 _PROFILES = profiles.by_source_type()
@@ -378,55 +382,191 @@ class ConvertAndImportItemsTest(unittest.TestCase):
     self.assertNotIn("datahub", serialized.lower())
 
   def test_system_schemas_and_children_are_skipped_defensively(self):
-    sys_schema_urn = "urn:li:container:schema-v_catalog"
-    sys_table_urn = (
-        "urn:li:dataset:(urn:li:dataPlatform:vertica,"
-        "analytics-prod.analytics.v_catalog.tables,PROD)"
-    )
-    entities = [
-        _container(_DB_URN, "analytics", "Database"),
-        _container(sys_schema_urn, "v_catalog", "Schema", parent=_DB_URN),
-        _dataset(sys_table_urn, "tables", parent=sys_schema_urn),
-        _container(_SCHEMA_URN, "public", "Schema", parent=_DB_URN),
-    ]
+    for schema_name in (
+        "v_catalog",
+        "v_func",
+        "v_internal",
+        "v_monitor",
+        "v_temp_schema",
+        "v_txtindex",
+    ):
+      with self.subTest(schema=schema_name):
+        sys_schema_urn = f"urn:li:container:schema-{schema_name}"
+        sys_table_urn = (
+            "urn:li:dataset:(urn:li:dataPlatform:vertica,"
+            f"analytics-prod.analytics.{schema_name}.tables,PROD)"
+        )
+        entities = [
+            _container(_DB_URN, "analytics", "Database"),
+            _container(
+                sys_schema_urn, schema_name, "Schema", parent=_DB_URN
+            ),
+            _dataset(sys_table_urn, "tables", parent=sys_schema_urn),
+            _container(_SCHEMA_URN, "public", "Schema", parent=_DB_URN),
+        ]
 
-    conversion = _PROFILE.convert(entities, _SETTINGS)
+        conversion = _PROFILE.convert(entities, _SETTINGS)
 
-    self.assertEqual(conversion.problems, ())
-    self.assertEqual(len(conversion.skipped), 2)
-    self.assertEqual(
-        [obj.name for obj in conversion.objects], ["analytics", "public"]
-    )
+        self.assertEqual(conversion.problems, ())
+        self.assertEqual(len(conversion.skipped), 2)
+        self.assertEqual(
+            [obj.name for obj in conversion.objects], ["analytics", "public"]
+        )
 
   def test_projection_and_ml_model_datasets_are_reported_as_problems(self):
-    proj_urn = (
+    for sub_type, name in (
+        ("Projections", "store_sales_super"),
+        ("ML Models", "churn_model"),
+    ):
+      with self.subTest(sub_type=sub_type):
+        urn = (
+            "urn:li:dataset:(urn:li:dataPlatform:vertica,"
+            f"analytics-prod.analytics.sales.{name},PROD)"
+        )
+        entities = [
+            _container(_DB_URN, "analytics", "Database"),
+            _container(_SCHEMA_URN, "sales", "Schema", parent=_DB_URN),
+            _dataset(urn, name, sub_type=sub_type),
+        ]
+
+        conversion = _PROFILE.convert(entities, _SETTINGS)
+
+        self.assertEqual(len(conversion.problems), 1)
+        self.assertEqual(conversion.problems[0].urn, urn)
+
+  def test_interval_and_documented_vertica_types_map_correctly(self):
+    table_urn = (
         "urn:li:dataset:(urn:li:dataPlatform:vertica,"
-        "analytics-prod.analytics.sales.store_sales_super,PROD)"
+        "analytics-prod.analytics.sales.all_types,PROD)"
+    )
+    columns = (
+        _column("c_int", "INTEGER", "NumberType", nullable=False),
+        _column("c_num", "NUMERIC(18, 2)", "NumberType"),
+        _column("c_bool", "BOOLEAN", "BooleanType"),
+        _column("c_str", "VARCHAR(64)", "StringType"),
+        _column("c_bin", "BINARY(16)", "BytesType"),
+        _column("c_blob", "BLOB", "BytesType"),
+        _column("c_date", "DATE", "DateType"),
+        _column("c_time", "TIME", "TimeType"),
+        _column("c_ts", "TIMESTAMP WITH TIME ZONE", "TimeType"),
+        _column("c_interval", "INTERVAL", "NullTypeClass"),
     )
     entities = [
         _container(_DB_URN, "analytics", "Database"),
         _container(_SCHEMA_URN, "sales", "Schema", parent=_DB_URN),
-        _dataset(proj_urn, "store_sales_super", sub_type="Projections"),
+        _dataset(table_urn, "all_types", columns=columns),
     ]
 
     conversion = _PROFILE.convert(entities, _SETTINGS)
+    self.assertEqual(conversion.problems, ())
+    table_obj = next(obj for obj in conversion.objects if obj.name == "all_types")
+    mapped = {f.name: f.metadata_type for f in table_obj.schema.fields}
+    self.assertEqual(
+        mapped,
+        {
+            "c_int": "NUMBER",
+            "c_num": "NUMBER",
+            "c_bool": "BOOLEAN",
+            "c_str": "STRING",
+            "c_bin": "STRING",
+            "c_blob": "STRING",
+            "c_date": "DATETIME",
+            "c_time": "DATETIME",
+            "c_ts": "DATETIME",
+            "c_interval": "DATETIME",
+        },
+    )
 
-    self.assertEqual(len(conversion.problems), 1)
-    self.assertEqual(conversion.problems[0].urn, proj_urn)
+  def test_omitted_fields_pk_omission_long_description_and_utf8_names(self):
+    table_urn = (
+        "urn:li:dataset:(urn:li:dataPlatform:vertica,"
+        "analytics-prod.analytics.sales.café.v2,PROD)"
+    )
+    long_desc = "x" * 2500
+    columns = (
+        _column("good_col", "INTEGER", "NumberType", nullable=False),
+        _column(
+            "bad@pk", "INTEGER", "NumberType", nullable=False, isPartOfKey=True
+        ),
+        _column("price*usd", "NUMERIC(10, 2)", "NumberType"),
+    )
+    entities = [
+        _container(_DB_URN, "analytics", "Database"),
+        _container(_SCHEMA_URN, "sales", "Schema", parent=_DB_URN),
+        _dataset(
+            table_urn,
+            "café.v2",
+            columns=columns,
+            datasetProperties={"name": "café.v2", "description": long_desc},
+        ),
+    ]
+
+    parsed = entities_lib.parse(_records_for(entities))
+    converted = convert_lib.convert(
+        _PROFILE, _KEY, _SETTINGS, parsed, allow_empty=False
+    )
+    target = import_items.Target(
+        project_number=testing_support.PROJECT_NUMBER,
+        location="us-central1",
+        entry_group="vertica-analytics-prod",
+        project_id=testing_support.PROJECT,
+    )
+    items = import_items.build(_PROFILE, converted, target)
+    table = next(
+        item["entry"]
+        for item in items
+        if item["entry"]["entryType"].endswith("/database-table")
+    )
+    self.assertTrue(
+        table["name"].endswith("/tables/caf~C3~A9.v2"), table["name"]
+    )
+    self.assertEqual(
+        table["fullyQualifiedName"],
+        "vertica:analytics-prod.analytics.sales.`café.v2`",
+    )
+    props = table["aspects"]["dataplex-connector-types.global.source-metadata"][
+        "data"
+    ]["properties"]
+    self.assertIn("2 (bad@pk, price*usd)", props["schema_fields_omitted"])
+    self.assertEqual(props["primary_key_omitted"], "true")
+    self.assertEqual(props["description_omitted_chars"], "2500")
+    schema = table["aspects"]["dataplex-types.global.schema"]["data"]
+    self.assertEqual([f["name"] for f in schema["fields"]], ["good_col"])
+    self.assertNotIn("primaryKey", schema)
 
 
 class RecipeRulesAndRedactionTest(unittest.TestCase):
 
-  def test_required_flags_must_be_false(self):
+  def test_required_flags_must_be_false_and_present_and_boolean(self):
     for setting in (
         "include_projections",
         "include_models",
         "include_view_lineage",
         "include_projection_lineage",
     ):
+      for bad_value in (True, "false", 0, None):
+        with self.subTest(setting=setting, value=bad_value):
+          recipe = _vertica_recipe()
+          if bad_value is None:
+            del recipe["source"]["config"][setting]
+          else:
+            recipe["source"]["config"][setting] = bad_value
+          with self.assertRaises(errors.RefusalError):
+            recipe_lib.check(recipe, _PROFILES)
+
+  def test_optional_forbidden_settings_are_refused(self):
+    cases = (
+        ("include_view_column_lineage", True),
+        ("profiling", {"enabled": True}),
+        ("classification", {"enabled": True}),
+        ("stateful_ingestion", {"enabled": True}),
+        ("convert_urns_to_lowercase", True),
+        ("domain", {"urn:li:domain:sales": {"allow": [".*"]}}),
+    )
+    for setting, value in cases:
       with self.subTest(setting=setting):
         recipe = _vertica_recipe()
-        recipe["source"]["config"][setting] = True
+        recipe["source"]["config"][setting] = value
         with self.assertRaises(errors.RefusalError):
           recipe_lib.check(recipe, _PROFILES)
 
@@ -434,18 +574,46 @@ class RecipeRulesAndRedactionTest(unittest.TestCase):
     recipe = _vertica_recipe()
     secrets = redaction.secret_texts(recipe, _PROFILE)
     redacted = redaction.redact(
-        "failed connecting dh_ingest:not-a-real-vertica-password@"
+        "failed connecting kc_reader:not-a-real-vertica-password@"
         "vertica.example.com:5433 for analytics-prod",
         secrets,
     )
 
     self.assertNotIn("not-a-real-vertica-password", redacted)
-    self.assertNotIn("dh_ingest", redacted)
+    self.assertNotIn("kc_reader", redacted)
     self.assertNotIn("vertica.example.com", redacted)
     self.assertIn("analytics-prod", redacted)
 
 
-class OfflineRunTest(unittest.TestCase):
+class GoldenAndOfflineRunTest(unittest.TestCase):
+
+  def test_golden_import_file_matches_recorded_datahub_output(self):
+    records = testing_support.records_of(_VERTICA_OUTPUT)
+    recipe = _vertica_recipe()
+    lines: list[str] = []
+    env = testing_support.environment(
+        recipe,
+        testing_support.FakeDatahub(records),
+        testing_support.google_cloud(),
+        lines,
+    )
+
+    with tempfile.TemporaryDirectory() as tmp:
+      out_file = pathlib.Path(tmp) / "vertica.jsonl"
+      run_lib.run(
+          run_lib.Options(
+              recipe=pathlib.Path("recipe.yaml"),
+              entry_group=_VERTICA_ENTRY_GROUP,
+              output=out_file,
+          ),
+          env,
+      )
+      actual = out_file.read_text(encoding="utf-8")
+      expected = _VERTICA_GOLDEN.read_text(encoding="utf-8")
+      self.assertEqual(actual, expected)
+      self.assertNotIn("DO_NOT_IMPORT", actual)
+      self.assertNotIn("urn:li:", actual)
+      self.assertNotIn("datahub", actual.lower())
 
   def test_dry_run_produces_jsonl_and_stops_on_warning(self):
     recipe = _vertica_recipe()
@@ -503,7 +671,6 @@ class OfflineRunTest(unittest.TestCase):
         )
 
 
-
 class VerticaRecipeTemplateTest(unittest.TestCase):
 
   def setUp(self):
@@ -550,7 +717,7 @@ class VerticaRecipeTemplateTest(unittest.TestCase):
         {
             "connect_args": {
                 "tlsmode": "verify-full",
-                "cafile": "/path/to/vertica-ca.pem",
+                "tls_cafile": "/path/to/vertica-ca.pem",
             }
         },
     )
@@ -562,6 +729,7 @@ class VerticaRecipeTemplateTest(unittest.TestCase):
             "^v_func$",
             "^v_internal$",
             "^v_monitor$",
+            "^v_temp_schema$",
             "^v_txtindex$",
         ],
     )
