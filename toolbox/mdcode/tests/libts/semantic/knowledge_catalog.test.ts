@@ -13,10 +13,13 @@ import {describe, expect, test} from 'bun:test';
 
 import type {OverviewSidecar} from '../../../src/libts/layouts/semantic-model';
 import {DataType, Entity, ossie03KcMetadataEnabled, SemanticModel} from '../../../src/libts/semantic/ir';
+import {modelsFromCatalogResources} from '../../../src/libts/semantic/kc_converter';
 import {semanticLinkId} from '../../../src/libts/semantic/kc_ids';
 import {generateCatalogResources, KcGenerateOptions, unstorable03Error} from '../../../src/libts/semantic/knowledge_catalog';
 import {loadModels} from '../../../src/libts/semantic/loader';
-import {applyProfileFile, loadProfileFile} from '../../../src/libts/semantic/resolve_profiles';
+import {serializeModelFiles} from '../../../src/libts/semantic/osi_converter';
+import {applyProfileFile, loadProfileFile, profileProblems, validateProfileCompleteness} from '../../../src/libts/semantic/resolve_profiles';
+import {validateInheritedColumns, validatePushRequirements} from '../../../src/libts/semantic/validate';
 import {withOssie03KcMetadata} from '../ossie03';
 
 const OPTS = {
@@ -543,8 +546,9 @@ relationships:
       data(model, `sales/relationships/${name}`, 'semantic-relationship');
 
   test('a relationship entry sits under the model and holds its ' +
-           'endpoints, any join fields as written, synonyms, instructions, ' +
-           'third-party blocks and examples, and no schema or sql-expressions',
+           'endpoints, any join fields as declared field names, synonyms, ' +
+           'instructions, third-party blocks and examples, and no schema or ' +
+           'sql-expressions',
        () => {
          const model = loaded();
          const {entryType, parentEntry, entrySource, aspects} =
@@ -579,7 +583,7 @@ relationships:
            target: {name: 'addresses'},
          });
          expect(rel(model, 'Order_Billing').source)
-             .toEqual({name: 'orders', fields: ['Bill_Cust']});
+             .toEqual({name: 'orders', fields: ['bill_cust']});
        });
 
   test('profiles holds the join fields of each named profile that binds ' +
@@ -621,9 +625,9 @@ relationships:
 
   test('relationship entries keep their names and follow the entities in ' +
            'declaration order, each ordered pair of entities gets one ' +
-           'semantic-link listing its relationships, each relationship a ' +
-           'reference link to each entity, bound or not, and an association ' +
-           'gets a warning and no entry or link',
+           'semantic-link listing its relationships sorted by name, each ' +
+           'relationship a reference link to each entity, bound or not, and ' +
+           'an association gets a warning and no entry or link',
        () => {
          const model = loaded();
          model.relationships.unshift({
@@ -663,7 +667,7 @@ relationships:
                  `sales/relationships/${rel}`, `sales/entities/${entity}`);
          expect(entryLinks).toEqual([
            link('orders', 'customers',
-                ['orders_to_customers', 'Order_Billing']),
+                ['Order_Billing', 'orders_to_customers']),
            link('customers', 'addresses', ['customer_address']),
            link('orders', 'addresses', ['orders_to_ship_address']),
            ...[
@@ -747,9 +751,10 @@ actions:
           ({name, qualifier, dialect, sql});
   const [own, prod, dev] = [record(), record('prod'), record('dev')];
 
-  test('semantic-entity holds the source and keys as written, the direct ' +
-           'parents, abstract and synonyms, a reference link runs from each ' +
-           'entity to each parent, and an abstract entity draws no warning',
+  test('semantic-entity holds the source as written, keys as declared field ' +
+           'names, the direct parents, abstract and synonyms, a reference ' +
+           'link runs from each entity to each parent, and an abstract ' +
+           'entity draws no warning',
        () => {
          const model = loaded();
          expect(['customers', 'party', 'person'].map(
@@ -759,7 +764,7 @@ actions:
                  source: {resource: TABLE('customers')},
                  primaryKey: {fields: ['id']},
                  uniqueConstraints: [
-                   {fields: ['tenant', 'email']}, {fields: ['Legacy_Id']},
+                   {fields: ['tenant', 'email']}, {fields: ['legacy_id']},
                  ],
                  extends: ['person'],
                  synonyms: ['buyers', 'clients'],
@@ -838,7 +843,7 @@ actions:
                  excludedFields: ['active'],
                  primaryKey: {fields: ['id']},
                  uniqueConstraints:
-                     [{fields: ['tenant', 'email']}, {fields: ['Legacy_Id']}],
+                     [{fields: ['tenant', 'email']}, {fields: ['legacy_id']}],
                },
                {name: 'dev', source: {resource: TABLE('customers_dev')}},
              ]);
@@ -1118,5 +1123,123 @@ metrics:
       expect(orders.aspects![KEY('semantic-extended-metadata')]).toBeUndefined();
       expect(byId.get('retail/relationships/r_mto')!.aspects![KEY('semantic-extended-metadata')]).toBeUndefined();
     });
+  });
+
+  test('semantic-link sorts relationships in UTF-16 code-unit order and round-trips identically', () => {
+    const byName = <T extends {name?: string}>(items: T[]) => new Map(items.map(i => [i.name, i]));
+    for (const [declared, expected] of [
+      [['sold_as', 'returned_as'], ['returned_as', 'sold_as']],
+      [['c_sold', 'a_returned', 'b_swapped'], ['a_returned', 'b_swapped', 'c_sold']],
+      [['a_low', 'Z_high'], ['Z_high', 'a_low']],
+    ]) {
+      const rels = declared.map(
+          n => `{name: ${n}, from: sales, to: items, from_columns: [item_id], to_columns: [id]}`).join(', ');
+      const first = generateCatalogResources(load(
+          `version: "0.3.0.dev0/google"\nname: m\nentities:\n${ENTITY_YAML('sales')}\n` +
+          `      - {name: item_id, expression: {sql: item_id}}\n${ENTITY_YAML('items')}\nrelationships: [${rels}]\n`),
+          OPTS);
+      const link = first.entryLinks.find(l => l.entryLinkType.endsWith('/semantic-link'))!;
+      expect(link.aspects![KEY('semantic-link')].data!.relationships).toEqual(expected);
+      const pulledYaml = serializeModelFiles(modelsFromCatalogResources(first.entries).models[0]).files[0].content;
+      const second = generateCatalogResources(load(pulledYaml), OPTS);
+      expect(byName(second.entryLinks)).toEqual(byName(first.entryLinks));
+      expect(byName(second.entries)).toEqual(byName(first.entries));
+    }
+  });
+
+  test('stores declared field names for keys and joins in vanilla, Google flavor, profiles, and inheritance', () => {
+    const flds = (...ns: string[]) => `[${ns.map(n => `{name: ${n}, expression: {sql: ${n}}}`).join(', ')}]`;
+    const vanilla = load(`version: "0.3.0.dev0"
+name: v
+nonportable_extensions:
+  - vendor_name: GOOGLE
+    data:
+      profiles:
+        - name: prod
+          entities:
+            - {name: base, source: ${TABLE('base_prod')}, fields: [{name: tenant_id, expression: {sql: "'acme'"}}]}
+            - {name: customers, source: ${TABLE('customers_prod')}, primary_key: ['"TENANT_ID"'], unique_keys: [[Email], [STATUS]], fields: ${flds('id', 'email', 'status')}}
+            - {name: orders, source: ${TABLE('orders_prod')}, fields: ${flds('id', 'cust_id')}}
+          relationships: [{name: orders_to_customers, from_columns: [Cust_Id, Tenant_Id], to_columns: ['"ID"', '"TENANT_ID"']}]
+datasets:
+  - {name: base, source: ${TABLE('base')}, primary_key: [tenant_id], fields: [{name: tenant_id, expression: {sql: "'acme'"}}]}
+  - name: customers
+    source: ${TABLE('customers')}
+    primary_key: ['"ID"']
+    unique_keys: [[EMAIL], ["\\u017Ftatus"]]
+    nonportable_extensions: [{vendor_name: GOOGLE, data: {extends: [base]}}]
+    fields: ${flds('id', 'email', 'status')}
+  - name: orders
+    source: ${TABLE('orders')}
+    primary_key: [id]
+    nonportable_extensions: [{vendor_name: GOOGLE, data: {extends: [base]}}]
+    fields: ${flds('id', 'cust_id')}
+relationships:
+  - {name: orders_to_customers, from: orders, to: customers, from_columns: ['"CUST_ID"', TENANT_ID], to_columns: [Id, TENANT_ID]}
+`);
+    expect(validatePushRequirements([{document: 'v.yaml', model: vanilla}])).toEqual([]);
+    expect(validateInheritedColumns(vanilla, 'v.yaml')).toEqual([]);
+    expect(profileProblems(vanilla, vanilla.profiles![0])).toEqual([]);
+    expect(validateProfileCompleteness(vanilla, vanilla.profiles![0])).toEqual([]);
+    expect(data(vanilla, 'v/entities/customers', 'semantic-entity')).toMatchObject({
+      primaryKey: {fields: ['id']},
+      uniqueConstraints: [{fields: ['email']}, {fields: ['status']}],
+      profiles: [{name: 'prod', primaryKey: {fields: ['tenant_id']}, uniqueConstraints: [{fields: ['email']}, {fields: ['status']}]}],
+    });
+    expect(data(vanilla, 'v/relationships/orders_to_customers', 'semantic-relationship')).toEqual({
+      source: {name: 'orders', fields: ['cust_id', 'tenant_id']},
+      target: {name: 'customers', fields: ['id', 'tenant_id']},
+      profiles: [{name: 'prod', sourceFields: ['cust_id', 'tenant_id'], targetFields: ['id', 'tenant_id']}],
+    });
+
+    const google = load(`version: "0.3.0.dev0/google"
+name: g
+entities:
+  - {name: base, abstract: true, fields: [{name: tenant_id}]}
+  - {name: customers, extends: [base], source: ${TABLE('customers')}, primary_key: [customerid], unique_keys: [[EMAIL], [TENANT_ID]], fields: [{name: CustomerId, expression: {sql: c_id}}, {name: email, expression: {sql: c_email}}, {name: tenant_id, expression: {sql: c_tenant}}]}
+  - {name: orders, extends: [base], source: ${TABLE('orders')}, primary_key: [ID], fields: [{name: id, expression: {sql: o_id}}, {name: cust_id, expression: {sql: o_cust}}, {name: parent_id, expression: {sql: o_parent}}, {name: tenant_id, expression: {sql: o_tenant}}]}
+relationships:
+  - {name: orders_to_customers, from: orders, to: customers, from_columns: [CUST_ID, TENANT_ID], to_columns: [CUSTOMERID, TENANT_ID]}
+  - {name: parent_order, from: orders, to: orders, from_columns: [PARENT_ID], to_columns: [ID]}
+`);
+    const bqFlds = (...ns: string[]) => `[${ns.map(n => `{name: ${n}, expression: {nonportable_dialects: [{dialect: BIGQUERY, expression: ${n}}]}}`).join(', ')}]`;
+    google.profiles = [PROFILE('prod',
+        `entities:\n  - {name: customers, source: ${TABLE('customers_prod')}, primary_key: [TENANT_ID], unique_keys: [[customerid], [Email]], fields: ${bqFlds('CustomerId', 'email', 'tenant_id')}}\n` +
+        `  - {name: orders, source: ${TABLE('orders_prod')}, fields: ${bqFlds('id', 'cust_id', 'parent_id', 'tenant_id')}}\n` +
+        `relationships: [{name: orders_to_customers, from_columns: [Cust_Id, Tenant_Id], to_columns: [customerid, Tenant_Id]}]\n`)];
+    expect(validatePushRequirements([{document: 'g.yaml', model: google}])).toEqual([]);
+    expect(validateInheritedColumns(google, 'g.yaml')).toEqual([]);
+    expect(profileProblems(google, google.profiles[0])).toEqual([]);
+    expect(validateProfileCompleteness(google, google.profiles[0])).toEqual([]);
+    expect(data(google, 'g/entities/customers', 'semantic-entity')).toMatchObject({
+      primaryKey: {fields: ['CustomerId']},
+      uniqueConstraints: [{fields: ['email']}, {fields: ['tenant_id']}],
+      profiles: [{name: 'prod', primaryKey: {fields: ['tenant_id']}, uniqueConstraints: [{fields: ['CustomerId']}, {fields: ['email']}]}],
+    });
+    expect(data(google, 'g/relationships/orders_to_customers', 'semantic-relationship')).toEqual({
+      source: {name: 'orders', fields: ['cust_id', 'tenant_id']},
+      target: {name: 'customers', fields: ['CustomerId', 'tenant_id']},
+      profiles: [{name: 'prod', sourceFields: ['cust_id', 'tenant_id'], targetFields: ['CustomerId', 'tenant_id']}],
+    });
+    expect(data(google, 'g/relationships/parent_order', 'semantic-relationship'))
+        .toEqual({source: {name: 'orders', fields: ['parent_id']}, target: {name: 'orders', fields: ['id']}});
+
+    // Unvalidated entries that do not match stay as written.
+    const unvalidated: SemanticModel = {
+      name: 'u', version: '0.3.0.dev0', metrics: [],
+      entities: [{name: 'e', dataSource: '', keys: ['"id"', 'missing'], fields: [{name: 'id'}]}],
+      relationships: [{name: 'r', source: {entity: 'e', columns: ['"id"']}, destination: {entity: 'ghost', columns: ['ANY']}}],
+    };
+    expect(data(unvalidated, 'u/entities/e', 'semantic-entity').primaryKey).toEqual({fields: ['"id"', 'missing']});
+    expect(data(unvalidated, 'u/relationships/r', 'semantic-relationship'))
+        .toEqual({source: {name: 'e', fields: ['"id"']}, target: {name: 'ghost', fields: ['ANY']}});
+    const googleQuoted: SemanticModel = {
+      ...unvalidated, version: '0.3.0.dev0/google',
+      entities: [{name: 'e', dataSource: '', keys: ['"ID"'], fields: [{name: 'id'}]}],
+      relationships: [{name: 'r', source: {entity: 'e', columns: ['"ID"']}, destination: {entity: 'e', columns: ['"ID"']}}],
+    };
+    expect(data(googleQuoted, 'u/entities/e', 'semantic-entity').primaryKey).toEqual({fields: ['"ID"']});
+    expect(data(googleQuoted, 'u/relationships/r', 'semantic-relationship'))
+        .toEqual({source: {name: 'e', fields: ['"ID"']}, target: {name: 'e', fields: ['"ID"']}});
   });
 });

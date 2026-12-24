@@ -17,9 +17,13 @@ import {ApiContext} from '../../../src/libts/gcp/context';
 import {fixProject, ResourceManagerClient} from '../../../src/libts/gcp/crm';
 import {CatalogClient} from '../../../src/libts/gcp/dataplex';
 import {applyKnowledgeCatalog, checkCatalogAspects, deployEmittedModels, deployKnowledgeCatalog, EmittedModel, preflightKnowledgeCatalog,} from '../../../src/libts/semantic/deploy_knowledge_catalog';
+import {modelsFromCatalogResources} from '../../../src/libts/semantic/kc_converter';
 import {entryIdOf, semanticLinkId} from '../../../src/libts/semantic/kc_ids';
 import {generateCatalogResources} from '../../../src/libts/semantic/knowledge_catalog';
 import {loadSemanticModels} from '../../../src/libts/semantic/loader';
+import {serializeModelFiles} from '../../../src/libts/semantic/osi_converter';
+import {profileProblems, validateProfileCompleteness} from '../../../src/libts/semantic/resolve_profiles';
+import {validatePushRequirements} from '../../../src/libts/semantic/validate';
 import {withOssie03KcMetadata} from '../ossie03';
 
 const CTX = new ApiContext('test-project', 'us', 'test-token');
@@ -5268,5 +5272,48 @@ relationships:
     const finishedUpdates = update.mock.calls.filter(
         ([e]) => e.entrySource?.labels?.['kcmd-push-state'] === 'finished');
     expect(finishedUpdates).toHaveLength(0);
+  });
+
+  test('push of pulled or original files writes nothing for reordered links and normalized keys', async () => {
+    const t = (name: string) => `bigquery.googleapis.com/projects/p/datasets/d/tables/${name}`;
+    const flds = (...ns: string[]) => `[${ns.map(n => `{name: ${n}, expression: {sql: ${n}}}`).join(', ')}]`;
+    const raw = `version: "0.3.0.dev0"
+name: m
+nonportable_extensions: [{vendor_name: GOOGLE, data: {profiles: [{name: prod, entities: [{name: items, source: ${t('items_p')}, primary_key: ['"CODE"'], unique_keys: [[Id]], fields: ${flds('id', 'code')}}, {name: sales, source: ${t('sales_p')}, fields: ${flds('id', 'item_id')}}], relationships: [{name: c_sold, from_columns: [Item_Id], to_columns: ['"CODE"']}]}]}}]
+datasets:
+  - {name: items, source: ${t('items')}, primary_key: ['"ID"'], unique_keys: [[CODE]], fields: [{name: id, expression: {sql: id}}, {name: code, expression: {sql: code}}]}
+  - {name: sales, source: ${t('sales')}, primary_key: [ID], fields: [{name: id, expression: {sql: id}}, {name: item_id, expression: {sql: item_id}}]}
+relationships:
+  - {name: c_sold, from: sales, to: items, from_columns: ['"ITEM_ID"'], to_columns: [Id]}
+  - {name: a_returned, from: sales, to: items, from_columns: [ITEM_ID], to_columns: ['"ID"']}
+  - {name: b_swapped, from: sales, to: items, from_columns: [item_id], to_columns: [id]}
+`;
+    const initial = models([{name: 'm.yaml', text: raw}]);
+    expect(validatePushRequirements(initial)).toEqual([]);
+    expect(profileProblems(initial[0].model, initial[0].model.profiles![0])).toEqual([]);
+    expect(validateProfileCompleteness(initial[0].model, initial[0].model.profiles![0])).toEqual([]);
+    const pushed = generateCatalogResources(initial[0].model, OPTS);
+    const storedEntries = pushed.entries.map(e => entryIdOf(e.name) === 'm' ?
+        {...e, entrySource: {...e.entrySource, labels: {'kcmd-push-state': 'finished'}}} : e);
+    const byId = new Map(storedEntries.map(e => [entryIdOf(e.name), e]));
+    const pulledText = serializeModelFiles(modelsFromCatalogResources(storedEntries).models[0]).files[0].content;
+    expect(pulledText).not.toContain('"ID"');
+    expect(pulledText).not.toContain('"CODE"');
+    expect(pulledText).not.toContain('"ITEM_ID"');
+    for (const loaded of [models([{name: 'm.yaml', text: pulledText}]), initial]) {
+      mock.restore();
+      const {create, update, createLink, updateLink} = stubClient({
+        existing: storedEntries.map(e => ({id: entryIdOf(e.name), type: e.entryType, labels: e.entrySource?.labels})),
+        lookup: id => byId.has(id) ? ok(byId.get(id)) : err(404, 'not found'),
+        getEntry: id => byId.has(id) ? ok(byId.get(id)) : err(404, 'not found'),
+        links: () => ok(pushed.entryLinks),
+      });
+      expect(await deployKnowledgeCatalog(loaded, CTX, OPTS)).toMatchObject({
+        success: true, created: 0, updated: 0, linked: 0, deleted: 0, unlinked: 0,
+        unchangedEntries: storedEntries.length, unchangedLinks: pushed.entryLinks.length,
+      });
+      expect(create.mock.calls.length + update.mock.calls.length).toBe(0);
+      expect(createLink.mock.calls.length + updateLink.mock.calls.length).toBe(0);
+    }
   });
 });

@@ -279,3 +279,88 @@ describe('stored cardinality checks', () => {
        });
      });
 });
+
+describe('read-side normalization of stored key and join entries', () => {
+  const TBL = (t: string) => `bigquery.googleapis.com/projects/p/datasets/d/tables/${t}`;
+  const aspectOf = (entries: Entry[], suffix: string, type: string) =>
+      entries.find(e => e.name.endsWith(suffix))!.aspects![`dataplex-types.global.${type}`].data!;
+
+  test('normalizes pre-change entries across vanilla, Google flavor, profiles, and inheritance, keeping unresolved entries', () => {
+    // Minimal seed models whose catalog entries are mutated below and passed to modelsFromCatalogResources.
+    const vanilla = loadModels(`version: "0.3.0.dev0"
+name: v
+nonportable_extensions: [{vendor_name: GOOGLE, data: {profiles: [{name: prod, entities: [{name: customers, source: ${TBL('cp')}, primary_key: [tenant_id], unique_keys: [[email]]}], relationships: [{name: r, from_columns: [cust_id, tenant_id], to_columns: [id, tenant_id]}]}]}}]
+datasets:
+  - {name: base, source: ${TBL('b')}, primary_key: [tenant_id], fields: [{name: tenant_id, expression: {sql: t}}]}
+  - {name: customers, source: ${TBL('c')}, primary_key: [id], unique_keys: [[email]], nonportable_extensions: [{vendor_name: GOOGLE, data: {extends: [base]}}], fields: [{name: id, expression: {sql: i}}, {name: email, expression: {sql: e}}]}
+  - {name: orders, source: ${TBL('o')}, primary_key: [id], fields: [{name: id, expression: {sql: i}}, {name: cust_id, expression: {sql: c}}, {name: tenant_id, expression: {sql: t}}]}
+relationships: [{name: r, from: orders, to: customers, from_columns: [cust_id, tenant_id], to_columns: [id, tenant_id]}]
+`).models[0];
+    const vEntries = structuredClone(generateCatalogResources(vanilla, OPTS).entries);
+    const vCust = aspectOf(vEntries, '/entities/customers', 'semantic-entity');
+    vCust.primaryKey = {fields: ['"ID"']};
+    vCust.uniqueConstraints = [{fields: ['EMAIL']}];
+    vCust.profiles[0].primaryKey = {fields: ['"TENANT_ID"']};
+    vCust.profiles[0].uniqueConstraints = [{fields: ['Email']}];
+    const vRel = aspectOf(vEntries, '/relationships/r', 'semantic-relationship');
+    vRel.source.fields = ['"CUST_ID"', 'TENANT_ID'];
+    vRel.target.fields = ['Id', '"TENANT_ID"'];
+    vRel.profiles[0].sourceFields = ['Cust_Id', 'Tenant_Id'];
+    vRel.profiles[0].targetFields = ['"ID"', 'TENANT_ID'];
+    const [vRebuilt] = modelsFromCatalogResources(vEntries).models;
+    const rc = vRebuilt.entities.find(e => e.name === 'customers')!;
+    expect([rc.keys, rc.uniqueKeys]).toEqual([['id'], [['email']]]);
+    expect(vRebuilt.relationships[0]).toMatchObject({
+      source: {entity: 'orders', columns: ['cust_id', 'tenant_id']},
+      destination: {entity: 'customers', columns: ['id', 'tenant_id']},
+    });
+    expect(vRebuilt.profiles).toEqual([{
+      name: 'prod',
+      entities: [{name: 'customers', source: TBL('cp'), primaryKey: ['tenant_id'], uniqueKeys: [['email']]}],
+      relationships: [{name: 'r', fromColumns: ['cust_id', 'tenant_id'], toColumns: ['id', 'tenant_id']}],
+    }]);
+
+    const google = loadModels(`version: "0.3.0.dev0/google"
+name: g
+entities:
+  - {name: base, abstract: true, fields: [{name: tenant_id}]}
+  - {name: customers, extends: [base], source: ${TBL('c')}, primary_key: [CustomerId], unique_keys: [[tenant_id]], fields: [{name: CustomerId, expression: {sql: i}}, {name: tenant_id, expression: {sql: t}}]}
+  - {name: orders, source: ${TBL('o')}, primary_key: [id], fields: [{name: id, expression: {sql: i}}, {name: cust_id, expression: {sql: c}}]}
+relationships: [{name: r, from: orders, to: customers, from_columns: [cust_id], to_columns: [CustomerId]}]
+`, {bindingOptional: true}).models[0];
+    google.profiles = [loadProfileFile(
+        `name: prod\nentities: [{name: customers, source: ${TBL('cp')}, primary_key: [tenant_id], unique_keys: [[CustomerId]]}]\nrelationships: [{name: r, from_columns: [cust_id], to_columns: [CustomerId]}]\n`,
+        'prod')];
+    const gEntries = structuredClone(generateCatalogResources(google, OPTS).entries);
+    const gCust = aspectOf(gEntries, '/entities/customers', 'semantic-entity');
+    gCust.primaryKey = {fields: ['customerid', '"CUSTOMERID"']};
+    gCust.uniqueConstraints = [{fields: ['TENANT_ID', 'missing']}];
+    gCust.profiles[0].primaryKey = {fields: ['Tenant_Id']};
+    gCust.profiles[0].uniqueConstraints = [{fields: ['CUSTOMERID']}];
+    const gRel = aspectOf(gEntries, '/relationships/r', 'semantic-relationship');
+    gRel.source.fields = ['CUST_ID', '"CUST_ID"'];
+    gRel.target.fields = ['customerid'];
+    gRel.profiles[0].sourceFields = ['Cust_Id'];
+    gRel.profiles[0].targetFields = ['CUSTOMERID'];
+    const [gRebuilt] = modelsFromCatalogResources(gEntries).models;
+    const gc = gRebuilt.entities.find(e => e.name === 'customers')!;
+    expect([gc.keys, gc.uniqueKeys]).toEqual([['CustomerId', '"CUSTOMERID"'], [['tenant_id', 'missing']]]);
+    expect(gRebuilt.relationships[0]).toMatchObject({
+      source: {entity: 'orders', columns: ['cust_id', '"CUST_ID"']},
+      destination: {entity: 'customers', columns: ['CustomerId']},
+    });
+    expect(gRebuilt.profiles![0]).toMatchObject({
+      entities: [{primaryKey: ['tenant_id'], uniqueKeys: [['CustomerId']]}],
+      relationships: [{fromColumns: ['cust_id'], toColumns: ['CustomerId']}],
+    });
+
+    // Vanilla lowercase quoted and unknown relationship endpoint stay intact.
+    const rawEntries = structuredClone(vEntries);
+    aspectOf(rawEntries, '/entities/orders', 'semantic-entity').primaryKey = {fields: ['"id"', 'ghost']};
+    aspectOf(rawEntries, '/relationships/r', 'semantic-relationship').source = {name: 'missing_entity', fields: ['ANY']};
+    const [rawRebuilt] = modelsFromCatalogResources(rawEntries).models;
+    expect(rawRebuilt.entities.find(e => e.name === 'orders')!.keys).toEqual(['"id"', 'ghost']);
+    expect(rawRebuilt.relationships[0].source).toEqual({entity: 'missing_entity', columns: ['ANY']});
+    expect(rawRebuilt.profiles![0].relationships[0].fromColumns).toEqual(['Cust_Id', 'Tenant_Id']);
+  });
+});

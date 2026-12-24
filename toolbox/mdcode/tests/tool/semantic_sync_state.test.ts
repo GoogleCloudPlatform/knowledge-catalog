@@ -17,9 +17,11 @@ import {OverviewSidecar} from '../../src/libts/layouts/semantic-model';
 import {SemanticModel} from '../../src/libts/semantic/ir';
 import {modelsFromCatalogResources} from '../../src/libts/semantic/kc_converter';
 import {generateCatalogResources} from '../../src/libts/semantic/knowledge_catalog';
+import {loadModels} from '../../src/libts/semantic/loader';
 import * as osi from '../../src/libts/semantic/osi_converter';
 import * as pullKc from '../../src/libts/semantic/pull_kc';
 import {catalogForm} from '../../src/libts/semantic/pull_update';
+import {loadProfileFile} from '../../src/libts/semantic/resolve_profiles';
 import {loadSqlEngine} from '../../src/libts/semantic/sql_parser';
 import {catalogFileDigests, SemanticSyncState} from '../../src/libts/semantic/sync_state';
 import {readSyncStateDocument, writeSyncStateSection} from '../../src/libts/sync_state';
@@ -1641,5 +1643,74 @@ relationships:
     });
     expect(() => new SemanticSyncState(dir, SCOPE).record)
         .toThrow('Malformed semantic model sync state');
+  });
+
+  test('pull of pre-normalization entries keeps unchanged commented files and warns nothing', async () => {
+    const aspectOf = (entries: Entry[], suffix: string, type: string) =>
+        entries.find(e => e.name.endsWith(suffix))!.aspects![`dataplex-types.global.${type}`].data!;
+    const writeConfig = () => {
+      fs.writeFileSync(path.join(dir, 'catalog.yaml'), 'scope: semantic-model.test-project.us.commerce_eg\n');
+      fs.mkdirSync(groupDir(), {recursive: true});
+    };
+
+    const vanillaText = `# keep-comment\nversion: "0.3.0.dev0"\nname: commerce\nnonportable_extensions:\n  - vendor_name: GOOGLE\n    data:\n      profiles:\n        - name: prod\n          entities:\n            - {name: customers, source: ${CUSTOMER_TABLE}_p, primary_key: ['"EMAIL"'], fields: [{name: id, expression: {sql: c_id}}, {name: email, expression: {sql: c_email}}]}\n          relationships:\n            - {name: self, from_columns: [Email], to_columns: ['"ID"']}\ndatasets:\n  - name: customers\n    source: ${CUSTOMER_TABLE}\n    primary_key: ['"ID"']\n    unique_keys: [[EMAIL]]\n    fields:\n      - {name: id, expression: {sql: c_id}}\n      - {name: email, expression: {sql: c_email}}\nrelationships:\n  - {name: self, from: customers, to: customers, from_columns: ['"EMAIL"'], to_columns: [Id]}\n`;
+    const vEntries = structuredClone(generateCatalogResources(loadModels(vanillaText).models[0], SCOPE).entries);
+    const vc = aspectOf(vEntries, '/entities/customers', 'semantic-entity');
+    vc.primaryKey = {fields: ['"ID"']};
+    vc.uniqueConstraints = [{fields: ['EMAIL']}];
+    vc.profiles[0].primaryKey = {fields: ['"EMAIL"']};
+    const vr = aspectOf(vEntries, '/relationships/self', 'semantic-relationship');
+    vr.source.fields = ['"EMAIL"'];
+    vr.target.fields = ['Id'];
+    vr.profiles[0].sourceFields = ['Email'];
+    vr.profiles[0].targetFields = ['"ID"'];
+
+    const googleText = `# keep-comment\nversion: "0.3.0.dev0/google"\nname: commerce\nentities:\n  - name: customers\n    primary_key: [ID]\n    unique_keys: [[Email]]\n    fields:\n      - {name: id}\n      - {name: email}\nrelationships:\n  - {name: self, from: customers, to: customers, from_columns: [EMAIL], to_columns: [Id]}\n`;
+    const googleProfile = `# keep-comment\nname: prod\nentities:\n  - name: customers\n    source: ${CUSTOMER_TABLE}\n    primary_key: [Email]\n    fields:\n      - {name: id, expression: {sql: c_id}}\n      - {name: email, expression: {sql: c_email}}\nrelationships:\n  - {name: self, from_columns: [Email], to_columns: [ID]}\n`;
+    const gModel = loadModels(googleText, {bindingOptional: true}).models[0];
+    gModel.profiles = [loadProfileFile(googleProfile, 'prod')];
+    const gEntries = structuredClone(generateCatalogResources(gModel, SCOPE).entries);
+    const gc = aspectOf(gEntries, '/entities/customers', 'semantic-entity');
+    gc.primaryKey = {fields: ['ID']};
+    gc.uniqueConstraints = [{fields: ['Email']}];
+    gc.profiles[0].primaryKey = {fields: ['Email']};
+    const gr = aspectOf(gEntries, '/relationships/self', 'semantic-relationship');
+    gr.source.fields = ['EMAIL'];
+    gr.target.fields = ['Id'];
+    gr.profiles[0].sourceFields = ['Email'];
+    gr.profiles[0].targetFields = ['ID'];
+
+    for (const [entries, localFiles] of [
+      [vEntries, [[modelFile(), vanillaText]]],
+      [gEntries, [[modelFile(), googleText], [profileFile(), googleProfile]]],
+    ] as [Entry[], Array<[string, string]>][]) {
+      for (const fresh of [false, true]) {
+        fs.rmSync(dir, {recursive: true, force: true});
+        fs.mkdirSync(dir, {recursive: true});
+        process.chdir(dir);
+        writeConfig();
+        if (!fresh) {
+          for (const [p, text] of localFiles) fs.writeFileSync(p, text);
+        }
+        baseMocks();
+        const warnSpy = spyOn(console, 'warn').mockImplementation(() => {});
+        const stored = modelsFromCatalogResources(entries).models[0];
+        const listed = entries.map(e => ({name: e.name, entryType: e.entryType, updateTime: 't1'} as Entry));
+        catalogHolds(stored, listed);
+        expect(await pull()).toBe(0);
+        const afterFirst = localFiles.map(([p]) => fs.readFileSync(p, 'utf8'));
+        expect(await pull()).toBe(0);
+        expect(warnSpy.mock.calls).toEqual([]);
+        localFiles.forEach(([p, text], i) => {
+          const content = fs.readFileSync(p, 'utf8');
+          expect(content).toBe(fresh ? afterFirst[i] : text);
+          if (fresh) {
+            expect(content).toMatch(p === profileFile() ? /primary_key:\n\s+- email/ : /primary_key:\n\s+- id/);
+            expect(content).not.toContain('"ID"');
+            expect(content).not.toContain('"EMAIL"');
+          }
+        });
+      }
+    }
   });
 });
