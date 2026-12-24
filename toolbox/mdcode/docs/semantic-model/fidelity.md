@@ -639,13 +639,48 @@ constructs Spanner GoogleSQL lacks (including `TIME`, `TIMESTAMP_NTZ`,
 percentiles, `STDDEV_POP`, and `VAR_POP`).
 
 These are the places where the translated SQL can differ from the source. On
-both BigQuery and Spanner (naming BigQuery/`BIGQUERY` or Spanner/`SPANNER` for
-the target), import's report adds a reminder line for `SPLIT_PART`, `SUBSTRING`
-with a constant start below 1, `REGEXP_EXTRACT` with a literal pattern holding a
-capturing group, `CAST` or `TRY_CAST` to `VARCHAR(n)` or `STRING(n)`, and
-`EXTRACT(SECOND)` or `DATE_PART('second')`. On BigQuery, import also adds a
-reminder line for `MEDIAN`, `PERCENTILE_CONT`, and `PERCENTILE_DISC` without
-`OVER` (Spanner refuses percentiles).
+both BigQuery and Spanner (naming BigQuery or `BIGQUERY`, and Spanner or
+`SPANNER` for the target), import's report adds a reminder line for:
+
+- `SPLIT_PART` and `REGEXP_LIKE`.
+- `REGEXP_EXTRACT` when the pattern is a string literal holding a capturing
+  group, or any expression other than a string literal or `NULL`.
+- `CAST` or `TRY_CAST` to `VARCHAR(n)` or `STRING(n)`.
+- `CAST` or `TRY_CAST` to a number type when the operand is visibly a string or
+  an unseen non-literal value.
+- `CAST` or `TRY_CAST` to `VARCHAR` or `STRING` of an unseen non-literal value
+  adds two reminders: a lowercase `BOOLEAN` reminder advising wrapping the inner
+  `CAST` or `SAFE_CAST` in `UPPER(...)` while keeping any surrounding
+  `SUBSTRING(..., 1, n)`, and a dropped trailing-zeros reminder. A visibly
+  `NUMERIC` or `BIGNUMERIC` operand adds only the trailing-zeros reminder.
+- `EXTRACT(SECOND)` or `DATE_PART('second')`.
+- `NULLIF` with temporal arguments when the first argument is not literal
+  `NULL`. On both targets, this applies when the second argument is visibly
+  `TIMESTAMP` beside a non-`TIMESTAMP` first argument. On BigQuery, it also
+  applies when a visible `DATE` meets a visible `DATETIME` or an unseen
+  non-literal value, or when an unseen non-literal value meets a visible
+  `DATETIME`.
+- `TIMESTAMP` literals, `CURRENT_TIMESTAMP`, `CAST` or `TRY_CAST` to
+  `TIMESTAMP`, and `TO_TIMESTAMP`. On BigQuery, this reminder notes that
+  translated literals and typed conversions use the session time zone (UTC by
+  default). On Spanner, it notes that translated literals and visibly typed
+  conversions pass `'UTC'`, whereas casts of unseen columns use the database's
+  default time zone.
+- `%` and `MOD` when either operand is visibly `FLOAT64` or an unseen
+  non-literal value.
+- Date parts shorter than `DAY` (`HOUR`, `MINUTE`, `SECOND`, `MILLISECOND`) with
+  an unseen non-literal operand. On BigQuery `DATEDIFF`, this applies when every
+  operand has an unseen type. On Spanner `DATEDIFF`, it applies whenever either
+  operand is unseen. On other calls, it applies when the operand is an unseen
+  non-literal value.
+
+On BigQuery, import also adds a reminder line for `MEDIAN`, `PERCENTILE_CONT`,
+and `PERCENTILE_DISC` without `OVER` (Spanner refuses percentiles). For unseen
+non-literal values, BigQuery also reminds on `DATEDIFF` when either date operand
+is unseen, and on `DATEADD` by `WEEK` or longer on an unseen value. It also
+reminds on comparisons of a visible `DATE` or `DATETIME` beside an unseen
+non-literal value when no visible `TIMESTAMP` is present (including `DATEDIFF`
+for `DAY` and shorter), where non-`DATETIME` operands are cast to `DATETIME`.
 
 On Spanner, import also adds a reminder line when translating a non-literal
 value whose column type is not visible in the SQL text:
@@ -681,6 +716,11 @@ value whose column type is not visible in the SQL text:
   without a time zone, Spanner's `CAST` (or `SAFE_CAST`) reads it in the
   database's default time zone. The reminder advises writing
   `TIMESTAMP(value, 'UTC')` in the `SPANNER` entry instead.
+- `CAST` or `TRY_CAST` to `VARCHAR` or `STRING`: if the column is a `TIMESTAMP`,
+  Spanner's `CAST` formats it in the database's default time zone. The reminder
+  advises replacing the inner `CAST` with `STRING(value, 'UTC')`, or `SAFE_CAST`
+  with `SAFE.STRING(value, 'UTC')`, in the `SPANNER` entry while keeping any
+  surrounding `SUBSTRING(..., 1, n)`.
 - `TO_CHAR`: the `SPANNER` entry casts the value to `TIMESTAMP` and formats it
   in the database's default time zone. The reminder advises writing
   `FORMAT_DATE(format, value)` if the column is a `DATE`, or
@@ -700,13 +740,25 @@ Behavior differences between `OSSIE_SQL_2026` and translated GoogleSQL:
   the end.
 - `SPLIT_PART` with an empty delimiter splits the text into single
   characters, while Snowflake and PostgreSQL give the whole text.
-- `SUBSTRING` reads a start of 0 as 1 and counts a negative start from the
-  end, so `SUBSTRING('abcdef', 0, 3)` is `'abc'` and ANSI SQL:2003 gives
-  `'ab'` instead.
+- `SUBSTRING(str, start[, length])` clamps starts below 1 to 1 and shortens
+  `length` by `1 - start` down to 0 while keeping negative lengths to preserve
+  the runtime error, matching ANSI SQL:2003 with no reminder. Top-level `sql`
+  requires all three arguments (`SUBSTRING(str, start, length)`). Only plain
+  signed `INT64` integer literals are folded. Calls that rewrite `start` or
+  `length` are refused when an expanded `start` or `length` exceeds 4096 UTF-16
+  code units. Calls bypass that cap when `start` is a plain signed `INT64`
+  literal of 1 or more, or when `start` or `length` is literal `NULL`. Folded
+  `start` literals below 1 with `1 - start <= INT64_MAX` also emit at most once
+  and bypass the cap on `start` (non-literal `length` is still checked). When a
+  folded `start` below 1 is paired with a plain signed `INT64` `length`,
+  including a constant negative `INT64` `length`, both operands emit at most
+  once and bypass the cap.
 - `CAST` or `TRY_CAST` to `VARCHAR(n)` or `STRING(n)` becomes
-  `SUBSTRING(CAST(x AS STRING), 1, n)` or `SUBSTRING(SAFE_CAST(x AS STRING), 1, n)`
-  (on Spanner, a visible `TIMESTAMP` uses `STRING(x, 'UTC')` or
-  `SAFE.STRING(x, 'UTC')`). This cuts the text of any value to `n` characters,
+  `SUBSTRING(CAST(x AS STRING), 1, n)` or `SUBSTRING(SAFE_CAST(x AS STRING), 1, n)`.
+  A visibly `BOOLEAN` operand wraps the inner cast in `UPPER(...)`
+  (`UPPER(CAST(x AS STRING))` or `UPPER(SAFE_CAST(x AS STRING))`), and on
+  Spanner a visible `TIMESTAMP` uses `STRING(x, 'UTC')` or
+  `SAFE.STRING(x, 'UTC')`. This cuts the text of any value to `n` characters,
   whereas ANSI SQL:2003 raises an error (or `TRY_CAST` gives `NULL`) for a
   longer value that is not a string.
 - `EXTRACT(SECOND FROM x)` and `DATE_PART('second', x)` give whole seconds,
@@ -731,38 +783,56 @@ Behavior differences between `OSSIE_SQL_2026` and translated GoogleSQL:
 - `REGEXP_LIKE(s, p)` becomes `REGEXP_CONTAINS(s, p)`, which is true when `p`
   matches any part of `s`, as in Databricks and PostgreSQL, while Snowflake
   matches `p` only against the whole of `s`.
-- A cast to `DECIMAL` or `NUMERIC` without a precision keeps 9 decimal places,
-  so `CAST(2.75 AS DECIMAL)` is 2.75, where ANSI SQL:2003 gives such a cast a
-  scale of 0.
+- `CAST` to `DECIMAL` or `NUMERIC` without a precision or scale emits
+  `ROUND(CAST(x AS NUMERIC))`, and `TRY_CAST` emits
+  `SAFE.ROUND(SAFE_CAST(x AS NUMERIC))`, giving scale 0 per ANSI SQL:2003. ANSI
+  SQL:2003 leaves rounding versus truncation implementation-defined, so kcmd
+  rounds ties half away from zero in both emitted SQL and folded constants. In
+  emitted SQL, values with more than 9 fractional digits (for example
+  `0.4999999995`) round first to `NUMERIC` scale 9 and then to scale 0 (giving
+  `1`), whereas folded constant casts round once (giving `0`).
 - A cast reads a string by GoogleSQL's rules, so `CAST('12.5' AS INTEGER)`
   raises an error, while ANSI SQL:2003 reads the number the string holds.
-- A cast of a `BOOLEAN` to `VARCHAR` gives `'true'` or `'false'` in lower
-  case, and ANSI SQL:2003 writes them in upper case.
+- `CAST` or `TRY_CAST` of a visibly `BOOLEAN` expression to `VARCHAR` or
+  `STRING` emits `UPPER(...)` for `'TRUE'` or `'FALSE'`. Unseen `BOOLEAN`
+  columns format as lowercase `'true'` or `'false'`, so import emits a reminder
+  advising wrapping the inner `CAST` or `SAFE_CAST` in `UPPER(...)` while
+  keeping any surrounding `SUBSTRING(..., 1, n)`.
 - A cast of an exact number to `VARCHAR` writes no trailing zeros after the
   decimal point. On BigQuery, `CAST(CAST(12.5 AS DECIMAL(5, 2)) AS VARCHAR)`
   gives `'12.5'`, whereas ANSI SQL:2003 gives `'12.50'`. Spanner GoogleSQL
   refuses parameterized `DECIMAL` and `NUMERIC` casts, and BigQuery refuses
   `TRY_CAST` to parameterized `DECIMAL` and `NUMERIC`.
-- A number with an exponent beside a `NUMERIC` value becomes a `NUMERIC` with
-  9 decimal places, so `v * 1e-10` is 0 for a `NUMERIC` value of 1, where
-  Ossie keeps the number as a `DOUBLE`.
-- A decimal literal such as `0.075` is a `FLOAT64`, so arithmetic with it is
-  approximate, and `ROUND(qty * 0.075, 2)` gives 0.07 for a qty of 1 and
-  `qty * 0.1 = 0.3` is false for a qty of 3, where Ossie's exact numbers give
-  0.08 and true.
+- Exact decimal literals in value expressions (with `.` and no exponent) become
+  `NUMERIC '<text>'` up to 29 integer digits (excluding leading zeros) and 9
+  fractional digits, and `BIGNUMERIC '<text>'` up to 38 integer and 38
+  fractional digits on BigQuery. BigQuery accepts a partial 39th integer digit
+  in `BIGNUMERIC`, while kcmd keeps a 38-digit cap matching `DECIMAL(p, s)`
+  casts. Trailing fractional zeros count toward the 9- or 38-digit scale limit.
+  Literals past those range or scale limits (including those past `NUMERIC`
+  range or scale on Spanner) are refused. Approximate numeric literals (with `e`
+  or `E`) become `CAST(<text> AS FLOAT64)` so GoogleSQL keeps them
+  floating-point beside `NUMERIC` values. Literal-only positions (`LAG`, `LEAD`,
+  `NTILE`, `NTH_VALUE`, percentile fractions, and window frame offsets) stay
+  plain literals.
 - `NULLIF` of a `DATE` and a `TIMESTAMP` gives a `TIMESTAMP` on both BigQuery
   and Spanner, and on BigQuery `NULLIF` of a `DATE` and a `DATETIME` gives a
-  `DATETIME`. ANSI SQL:2003 keeps the type of the first value.
-- `LIKE` reads a backslash in its pattern as an escape character, which
-  Ossie's `LIKE` does not have.
-- A `TIMESTAMP` is a GoogleSQL point in time read in UTC (on Spanner, kcmd
-  passes `'UTC'` explicitly on date and timestamp constructs), whereas ANSI
-  SQL:2003's `TIMESTAMP` has no time zone.
+  `DATETIME`. ANSI SQL:2003 keeps the type of the first value. Numeric `NULLIF`
+  (for example `NULLIF(1, 1.5)`) also returns the wider numeric supertype
+  without a reminder.
+- `LIKE` and `ILIKE` double backslashes in string literal patterns and wrap
+  patterns other than a string literal or `NULL` in
+  `REPLACE(pattern, '\\', '\\\\')`, matching Ossie's rule that backslash is an
+  ordinary character.
+- A `TIMESTAMP` is a GoogleSQL point in time (read in the session time zone,
+  UTC by default, on BigQuery; on Spanner, kcmd passes `'UTC'` explicitly on
+  date and timestamp constructs), whereas ANSI SQL:2003's `TIMESTAMP` has no
+  time zone.
 - On BigQuery, kcmd casts a `DATE` or `DATETIME` beside a visible `TIMESTAMP` to
   `TIMESTAMP`, and compares a visible `DATE` or `DATETIME` with an unseen column
   as `DATETIME`. `created_at >= DATE '2024-01-01'` runs on a `DATE`,
   `DATETIME`, or `TIMESTAMP` column and reads a `TIMESTAMP` at its wall-clock
-  time in UTC.
+  time in the session time zone (UTC by default).
 - Spanner GoogleSQL has no `DATETIME` type. Beside a visible `TIMESTAMP`, kcmd
   converts a visible `DATE` with `TIMESTAMP(value, 'UTC')`, converts a visible
   string in UTC when zoneless (using `CAST(value AS TIMESTAMP)` for a zoned
@@ -775,10 +845,14 @@ Behavior differences between `OSSIE_SQL_2026` and translated GoogleSQL:
   emitting the comparison reminder that advises `CAST(value AS TIMESTAMP)` if
   the column holds a `TIMESTAMP` or zoned text.
 - `DATEDIFF(part, start, end)` counts unit boundaries crossed for every temporal
-  type. On BigQuery, import wraps each non-null operand in `DATE_TRUNC`
+  type. On BigQuery, `week` (`ISOWEEK`), `month`, `quarter`, and `year` use
+  `DATE_DIFF` over `DATE` values (leaving visible `DATE` operands and bare
+  literal `NULL` unwrapped, and casting other operands with
+  `CAST(value AS DATE)`). For `day`, `hour`, `minute`, and `second`, BigQuery
+  wraps each non-null operand in `DATE_TRUNC`
   (`DATE_DIFF(DATE_TRUNC(end, part), DATE_TRUNC(start, part), part)`), leaving a
-  bare literal `NULL` unwrapped, promoting a visible `DATE` paired with a
-  visible `DATETIME` to `DATETIME`, and using `ISOWEEK` for `week`. On Spanner,
+  bare literal `NULL` unwrapped and promoting a visible `DATE` paired with a
+  visible `DATETIME` to `DATETIME`. On Spanner,
   calendar parts (`year` through `day`) use `DATE_DIFF` (leaving visible `DATE`
   values as written, converting visible `TIMESTAMP` values with
   `DATE(value, 'UTC')`, and casting unseen columns with `CAST(value AS DATE)`
@@ -791,12 +865,19 @@ Behavior differences between `OSSIE_SQL_2026` and translated GoogleSQL:
 - BigQuery and Spanner GoogleSQL refuse some translated forms for certain column
   types, and push or query execution then fails. On BigQuery, examples include a
   `DATE` column beside a `TIMESTAMP` column, a part shorter than a day of a
-  `DATE`, a week or longer of a `TIMESTAMP` column in `DATEADD` and `DATEDIFF`,
-  a `TIME` in `DATE_TRUNC`, `DATEADD`, and `DATEDIFF`, `%` and `MOD()` of a
-  `FLOAT64`, and `PARTITION BY` a `FLOAT64`. On Spanner, examples include
-  `DATE_TRUNC` or `DATE_ADD` on an unseen `TIMESTAMP` column, a `DATE` column
-  beside a `TIMESTAMP` column, a part shorter than a day of a `DATE` column, and
-  `%` or `MOD()` of a `FLOAT64`.
+  `DATE`, a week or longer of a `TIMESTAMP` column in `DATEADD`, a `TIME` in
+  `DATE_TRUNC`, `DATEADD`, and `DATEDIFF`, `%` and `MOD()` of a `FLOAT64`, and
+  `PARTITION BY` a `FLOAT64`. On Spanner, examples include `DATE_TRUNC` or
+  `DATE_ADD` on an unseen `TIMESTAMP` column, a `DATE` column beside a
+  `TIMESTAMP` column, a part shorter than a day of a `DATE` column, and `%` or
+  `MOD()` of a `FLOAT64`. Some runtime type errors carry no reminder: two unseen
+  columns where one is `DATE` and one is `TIMESTAMP` in comparisons, `BETWEEN`,
+  `IN`, `IS DISTINCT FROM`, or simple `CASE`, a `TIME` column in `DATE_TRUNC`,
+  `DATEADD`, or `DATEDIFF` (aside from BigQuery's `DATEDIFF` reminder), and
+  `PARTITION BY` a `FLOAT64`. The two-or-more-capturing-group error in
+  `REGEXP_COUNT` and `REGEXP_EXTRACT` is unreminded as well. `REGEXP_EXTRACT`
+  still emits its capturing-group reminder for a pattern with a capturing group
+  or a non-literal, non-null pattern.
 
 ## To Spanner
 

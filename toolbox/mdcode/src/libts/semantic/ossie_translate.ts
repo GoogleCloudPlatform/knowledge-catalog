@@ -21,11 +21,18 @@ export type OssieTarget = 'BIGQUERY'|'SPANNER';
 // way the author should check.
 const REMINDERS = {
   SPLIT_PART: "SPLIT_PART: BigQuery's SPLIT gives NULL past the last part and for a negative part, where the source may give '' and count a negative part from the end; check the BIGQUERY entry.",
-  SUBSTRING: 'SUBSTRING: BigQuery reads a start of 0 as 1 and counts a negative start from the end, where the source shortens the substring for a start below 1; check the BIGQUERY entry.',
   REGEXP_EXTRACT: 'REGEXP_EXTRACT: BigQuery gives the match of a capturing group where the pattern has one, where the source gives the whole match; check the BIGQUERY entry.',
+  REGEXP_LIKE: "REGEXP_LIKE: BigQuery's REGEXP_CONTAINS matches anywhere in the string, whereas sources such as Snowflake match only the whole string. Check the BIGQUERY entry.",
   VARCHAR: 'CAST to VARCHAR(n) or STRING(n): BigQuery cuts the text of any value to n characters, where the source raises an error, or TRY_CAST gives NULL, for a longer value that is not a string; check the BIGQUERY entry.',
+  CAST_STRING_TO_NUMBER: "CAST or TRY_CAST to a number: BigQuery parses strings with GoogleSQL rules, so a value such as '12.5' is rejected for an integer target. Check the BIGQUERY entry.",
+  CAST_BOOL_TO_STRING: "CAST or TRY_CAST to STRING of a value whose type kcmd cannot see: BigQuery formats a BOOLEAN as lowercase 'true' or 'false'. If the value is a BOOLEAN, wrap the inner CAST or SAFE_CAST in UPPER(...) in the BIGQUERY entry, keeping any surrounding SUBSTRING(..., 1, n).",
+  CAST_DECIMAL_TO_STRING: 'CAST or TRY_CAST to STRING: BigQuery drops trailing zeros after the decimal point for exact numeric values, whereas ANSI SQL:2003 keeps the scale. Check the BIGQUERY entry.',
   EXTRACT_SECOND: "EXTRACT(SECOND) and DATE_PART('second'): BigQuery gives whole seconds, where the source keeps the fraction; check the BIGQUERY entry.",
   PERCENTILE: "MEDIAN, PERCENTILE_CONT and PERCENTILE_DISC without OVER: BigQuery's APPROX_QUANTILES gives an approximate value, where the source gives the exact one; check the BIGQUERY entry.",
+  NULLIF_PROMOTE: "NULLIF with temporal arguments: BigQuery can promote the result type to match the second argument, whereas ANSI SQL:2003 keeps the first argument's type. Check the BIGQUERY entry.",
+  TIMESTAMP_UTC: 'TIMESTAMP: BigQuery stores TIMESTAMP as an instant in time and uses the session time zone (UTC by default) for translated literals and typed conversions. ANSI SQL:2003 TIMESTAMP has no time zone. Check the BIGQUERY entry.',
+  MOD_FLOAT: 'MOD or %: BigQuery rejects FLOAT64 operands. Check the BIGQUERY entry if either operand is a floating-point value.',
+  SHORT_PART_DATE: 'Date part shorter than DAY: BigQuery rejects a part shorter than DAY on a DATE value. Check the BIGQUERY entry if an unseen operand is a DATE.',
   // Spanner only: DATE_TRUNC and DATE_ADD take only a DATE there, so a SPANNER
   // entry of one, of a value whose type kcmd cannot see, assumes a DATE.
   SPANNER_DATE_TRUNC: "DATE_TRUNC by DAY or a longer part of a value whose type kcmd cannot see: Spanner's DATE_TRUNC takes only a DATE, so the SPANNER entry assumes the value is one; if it is a TIMESTAMP, write TIMESTAMP_TRUNC(value, part, 'UTC') in the SPANNER entry instead.",
@@ -38,8 +45,14 @@ const REMINDERS = {
   SPANNER_EXTRACT: "EXTRACT by DAY or a longer part of a value whose type kcmd cannot see: the SPANNER entry reads the value as a DATE; if it is a TIMESTAMP, write EXTRACT(part FROM value AT TIME ZONE 'UTC') in the SPANNER entry instead, since Spanner otherwise reads a TIMESTAMP in the database's default time zone.",
   SPANNER_CAST_DATE: "CAST to DATE of a value whose type kcmd cannot see: if the value is a TIMESTAMP, Spanner's CAST reads it in the database's default time zone; write DATE(value, 'UTC') in the SPANNER entry instead.",
   SPANNER_CAST_TIMESTAMP: "CAST to TIMESTAMP of a value whose type kcmd cannot see: if the value is a DATE, or a text without a time zone, Spanner's CAST reads it in the database's default time zone; write TIMESTAMP(value, 'UTC') in the SPANNER entry instead.",
+  SPANNER_TIMESTAMP_UTC: "TIMESTAMP: Spanner stores TIMESTAMP as an instant in time. Translated literals and visibly typed conversions pass 'UTC', whereas casts of unseen columns use the database's default time zone. ANSI SQL:2003 TIMESTAMP has no time zone. Check the SPANNER entry.",
+  SPANNER_CAST_STRING: "CAST or TRY_CAST to STRING of a value whose type kcmd cannot see: if the value is a TIMESTAMP, Spanner's CAST formats it in the database's default time zone. Replace the inner CAST with STRING(value, 'UTC'), or SAFE_CAST with SAFE.STRING(value, 'UTC'), in the SPANNER entry, keeping any surrounding SUBSTRING(..., 1, n).",
   SPANNER_TO_CHAR: "TO_CHAR of a value whose type kcmd cannot see: the SPANNER entry casts the value to TIMESTAMP and formats it in the database's default time zone; if it is a DATE, write FORMAT_DATE(format, value), or if it is a TIMESTAMP, write FORMAT_TIMESTAMP(format, value, 'UTC') in the SPANNER entry instead.",
   SPANNER_COMPARE_DATE: "Comparison of a value whose type kcmd cannot see with a DATE: the SPANNER entry reads the value as a DATE, as TIMESTAMP(value, 'UTC'); if it is a TIMESTAMP, or a text that names its time zone, write CAST(value AS TIMESTAMP) in the SPANNER entry instead.",
+  // BigQuery only: unseen column reminders where BigQuery casts or rejects types.
+  BIGQUERY_COMPARE_DATE: 'Comparison with a DATE or DATETIME of a value whose type kcmd cannot see: the BIGQUERY entry casts non-DATETIME operands to DATETIME, reading a TIMESTAMP column at its wall-clock time in the session time zone (UTC by default). Check the BIGQUERY entry.',
+  BIGQUERY_DATEDIFF: 'DATEDIFF with a value whose type kcmd cannot see: BigQuery rejects incompatible operand types or TIME operands, and reads a TIMESTAMP in the session time zone (UTC by default) when casting to DATE or truncating. Check the BIGQUERY entry.',
+  BIGQUERY_DATEADD_LONG: "DATEADD by WEEK or longer of a value whose type kcmd cannot see: BigQuery's DATE_ADD rejects a TIMESTAMP operand for parts longer than DAY. Check the BIGQUERY entry.",
 };
 
 type Reminder = keyof typeof REMINDERS;
@@ -166,7 +179,7 @@ const LITERAL_ARGUMENTS: Record<string, [number, string, number]> = {
 // casts to TIMESTAMP (see stamped). -1 stands for every argument.
 const STAMPED: Record<string, number[]> = {
   COALESCE: [-1], IFNULL: [-1], NVL: [-1], GREATEST: [-1], LEAST: [-1], IF: [1, 2], IFF: [1, 2], NVL2: [1, 2],
-  NULLIF: [0, 1], DATEDIFF: [1, 2],
+  NULLIF: [0, 1],
 };
 
 // The positions STAMPED gives a call of `name` with `count` arguments.
@@ -209,7 +222,21 @@ const CAST_TYPES: Record<string, string> = {
   TIMESTAMP: 'TIMESTAMP', TIMESTAMP_NTZ: 'DATETIME',
 };
 
-// BigQuery's number types.
+// Target type for an Ossie number literal `text`, or undefined when a decimal
+// literal exceeds `target`'s exact numeric limit. On BigQuery, kcmd caps
+// BIGNUMERIC at 38 integer and 38 fractional digits (matching `decimal()`),
+// though BigQuery accepts a partial 39th integer digit up to ~5.7896e38.
+function numberLiteralType(text: string, target: OssieTarget): string|undefined {
+  if (/^\d+$/.test(text)) return 'INT64';
+  if (/[eE]/.test(text)) return 'FLOAT64';
+  const [rawInt, rawFrac = ''] = text.split('.');
+  const intDigits = rawInt.replace(/^0+/, '').length;
+  const fracDigits = rawFrac.length;
+  if (intDigits <= 29 && fracDigits <= 9) return 'NUMERIC';
+  return target === 'BIGQUERY' && intDigits <= 38 && fracDigits <= 38 ? 'BIGNUMERIC' : undefined;
+}
+
+const BOOL_FUNCTIONS = new Set(['CONTAINS', 'STARTSWITH', 'ENDSWITH', 'REGEXP_LIKE']);
 const NUMBER_TYPES = new Set(['INT64', 'NUMERIC', 'BIGNUMERIC', 'FLOAT64']);
 
 // BigQuery's type for DECIMAL(p, s), whose `params` are p and any s: NUMERIC
@@ -293,15 +320,40 @@ function datePartWord(node: Call): string|undefined {
 
 const TYPE_CACHE: Record<OssieTarget, WeakMap<OssieNode, string|undefined>> = {BIGQUERY: new WeakMap(), SPANNER: new WeakMap()};
 
+const MIN_INT64 = -(1n << 63n);
+const MAX_INT64 = (1n << 63n) - 1n;
+
+// Signed INT64 value of a plain integer literal (with optional parentheses and
+// unary + or -), or undefined otherwise.
+function exactIntegerLiteral(node: OssieNode): bigint|undefined {
+  let neg = false;
+  let cur = node;
+  for (;;) {
+    if (cur.kind === 'parenthesized') cur = cur.inner;
+    else if (cur.kind === 'unary') {
+      if (cur.op === '-') neg = !neg;
+      cur = cur.operand;
+    } else break;
+  }
+  if (cur.kind !== 'literal' || cur.type !== 'number' || !/^\d+$/.test(cur.text)) return undefined;
+  const v = neg ? -BigInt(cur.text) : BigInt(cur.text);
+  return v >= MIN_INT64 && v <= MAX_INT64 ? v : undefined;
+}
+
+function isUnseen(node: OssieNode, target: OssieTarget): boolean {
+  return visibleType(node, target) === undefined && unwrapped(node).kind !== 'literal';
+}
+
 function combinedType(
     nodes: readonly OssieNode[], target: OssieTarget,
     firstOnly = false): string|undefined {
-  let uniform: 'DATE'|'STRING'|null|undefined = undefined;
+  let uniform: 'DATE'|'STRING'|'BOOL'|null|undefined = undefined;
   for (let i = 0; i < nodes.length; i++) {
     const t = visibleType(nodes[i], target);
     if (t === 'TIMESTAMP') return 'TIMESTAMP';
-    if (target !== 'SPANNER' || (firstOnly && i > 0) || isNullLiteral(nodes[i])) continue;
-    if (t === 'DATE' || t === 'STRING') uniform = uniform === undefined || uniform === t ? t : null;
+    if ((firstOnly && i > 0) || isNullLiteral(nodes[i])) continue;
+    const tracked = t === 'BOOL' || (target === 'SPANNER' && (t === 'DATE' || t === 'STRING'));
+    if (tracked) uniform = uniform === undefined || uniform === t ? t : null;
     else uniform = null;
   }
   return uniform ?? undefined;
@@ -329,7 +381,21 @@ function computeVisibleType(n: OssieNode, target: OssieTarget): string|undefined
   switch (n.kind) {
     case 'literal':
       return n.type === 'string' ? 'STRING' : n.type === 'boolean' ? 'BOOL' :
-          n.type === 'number' ? (/^\d+$/.test(n.text) ? 'INT64' : 'FLOAT64') : undefined;
+          n.type === 'number' ? numberLiteralType(n.text, target) : undefined;
+    case 'unary': {
+      const t = visibleType(n.operand, target);
+      return t && NUMBER_TYPES.has(t) ? t : undefined;
+    }
+    case 'comparison':
+    case 'between':
+    case 'inList':
+    case 'like':
+    case 'isNull':
+    case 'isDistinctFrom':
+    case 'not':
+    case 'and':
+    case 'or':
+      return 'BOOL';
     case 'typedLiteral':
       if (target === 'SPANNER' && (n.type === 'TIMESTAMP_NTZ' || n.type === 'TIME')) return undefined;
       return n.type === 'TIMESTAMP_NTZ' ? 'DATETIME' : n.type;
@@ -339,7 +405,9 @@ function computeVisibleType(n: OssieNode, target: OssieTarget): string|undefined
     case 'cast': {
       const upper = upperAscii(n.type.name.name);
       if (target === 'SPANNER' && (upper === 'TIME' || upper === 'TIMESTAMP_NTZ')) return undefined;
-      return CAST_TYPES[upper];
+      const named = CAST_TYPES[upper];
+      return target === 'BIGQUERY' && named === 'NUMERIC' && n.type.params.length ?
+          decimal(n.type.params) : named;
     }
     case 'additive':
       return target === 'SPANNER' && n.op === '||' ? 'STRING' : undefined;
@@ -360,8 +428,9 @@ function computeVisibleType(n: OssieNode, target: OssieTarget): string|undefined
         return visibleType(n.args[0], target);
       }
       if (RESULT_TYPES[name]) return RESULT_TYPES[name];
+      if (BOOL_FUNCTIONS.has(name)) return 'BOOL';
       if (target === 'SPANNER' && STRING_FUNCTIONS.has(name)) return 'STRING';
-      const given = name === 'DATEDIFF' ? [] : stampedPositions(name, n.args.length).map(i => n.args[i]);
+      const given = stampedPositions(name, n.args.length).map(i => n.args[i]);
       return combinedType(given, target, name === 'NULLIF');
     }
     default:
@@ -506,9 +575,9 @@ function chosen(node: Extract<OssieNode, {kind: 'case'}>): Constant|undefined {
   return taken ? taken[1]! : otherwise;
 }
 
-// The value a cast of a constant to a number type gives: a cast to an integer
-// rounds half away from zero, and one to DECIMAL to its scale. A DECIMAL
-// without parameters keeps 9 places, as BigQuery's NUMERIC does.
+// The value a cast of a constant to a number type gives: a cast to an integer,
+// DECIMAL, or NUMERIC rounds half away from zero to its scale, which defaults
+// to 0 when omitted.
 function castConstant(node: Cast): Constant|undefined {
   const x = constant(node.operand);
   if (typeof x !== 'number') return x === null ? null : undefined;
@@ -519,7 +588,7 @@ function castConstant(node: Cast): Constant|undefined {
       return roundAway(x);
     case 'DECIMAL':
     case 'NUMERIC':
-      return roundAway(x, node.type.params.length ? Number(node.type.params[1] ?? 0) : 9);
+      return roundAway(x, Number(node.type.params[1] ?? 0));
     case 'FLOAT':
     case 'DOUBLE':
       return x;
@@ -674,18 +743,29 @@ class Translator {
     switch (node.kind) {
       case 'reference':
         return this.reference(node);
-      case 'literal':
-        return atom(node.type === 'string' ? stringLiteral(node.value) : node.type === 'number' ? node.text : node.value);
+      case 'literal': {
+        if (node.type === 'string') return atom(stringLiteral(node.value));
+        if (node.type !== 'number') return atom(node.value);
+        const kind = numberLiteralType(node.text, this.target);
+        if (kind === 'INT64') return atom(node.text);
+        if (kind === 'FLOAT64') return atom(`CAST(${node.text} AS FLOAT64)`);
+        if (kind) return atom(`${kind} '${node.text}'`);
+        refuse(this.target === 'BIGQUERY' ?
+            `decimal literal ${node.text}, which exceeds 38 integer or fractional digits for BigQuery BIGNUMERIC` :
+            `decimal literal ${node.text}, which exceeds Spanner's NUMERIC range or scale`);
+      }
       case 'typedLiteral':
         if (this.target === 'SPANNER' && (node.type === 'TIMESTAMP_NTZ' || node.type === 'TIME')) {
           refuse(`a ${node.type} literal, ${SPANNER_TYPE_REASONS[node.type]}`);
         }
+        if (node.type === 'TIMESTAMP') this.addTimestampReminder();
         if (this.target === 'SPANNER' && node.type === 'TIMESTAMP' && !hasTimeZone(node.value)) {
           return atom(`TIMESTAMP(${stringLiteral(node.value)}, 'UTC')`);
         }
         return atom(`${node.type === 'TIMESTAMP_NTZ' ? 'DATETIME' : node.type} ${stringLiteral(node.value)}`);
       case 'currentDatetime':
         if (this.target === 'SPANNER' && node.name === 'CURRENT_TIME') refuse(`${node.name}, ${SPANNER_LACKS}`);
+        if (node.name === 'CURRENT_TIMESTAMP') this.addTimestampReminder();
         if (this.target === 'SPANNER' && node.name === 'CURRENT_DATE') return atom(`CURRENT_DATE('UTC')`);
         return atom(`${node.name}()`);
       case 'parenthesized': {
@@ -699,7 +779,10 @@ class Translator {
         return {sql: `${node.op}${/^[-+]/.test(x) ? ' ' : ''}${x}`, prec: UNARY};
       }
       case 'multiplicative':
-        if (node.op === '%') return atom(`MOD(${this.out(node.left).sql}, ${this.out(node.right).sql})`);
+        if (node.op === '%') {
+          this.checkMod([node.left, node.right]);
+          return atom(`MOD(${this.out(node.left).sql}, ${this.out(node.right).sql})`);
+        }
         return this.binary(node.left, node.op, node.right, MUL, 'INT64');
       case 'additive':
         return this.binary(node.left, node.op, node.right, ADD, node.op === '||' ? 'STRING' : 'INT64');
@@ -719,9 +802,16 @@ class Translator {
         return predicate(`${at(x, ADD)} ${not(node)}IN (${list.map(o => o.sql).join(', ')})`);
       }
       case 'like': {
-        // ILIKE compares both values in lower case.
-        const [x, p] = [node.operand, node.pattern].map(
-            n => node.op === 'ILIKE' ? atom(`LOWER(${this.out(n).sql})`) : typed(this.out(n), 'STRING'));
+        // Escape backslashes in the pattern because Ossie's LIKE has no escape
+        // character. ILIKE compares both values in lower case.
+        const operand = this.out(node.operand);
+        const rawPat = unwrapped(node.pattern);
+        const pat = rawPat.kind === 'literal' && rawPat.type === 'string' ?
+            atom(stringLiteral(rawPat.value.replaceAll('\\', '\\\\'))) :
+            isNullLiteral(node.pattern) ? atom('NULL') :
+            atom(`REPLACE(${this.out(node.pattern).sql}, '\\\\', '\\\\\\\\')`);
+        const wrap = (o: Out) => node.op === 'ILIKE' ? atom(`LOWER(${o.sql})`) : typed(o, 'STRING');
+        const [x, p] = [wrap(operand), wrap(pat)];
         return predicate(`${at(x, ADD)} ${not(node)}LIKE ${at(p, ADD)}`);
       }
       case 'isNull':
@@ -781,18 +871,20 @@ class Translator {
       promoteDate = false): Out[] {
     const types = nodes.map(n => visibleType(n, this.target));
     // A literal NULL is no column.
-    const unknown = nodes.some((n, i) => types[i] === undefined && unwrapped(n).kind !== 'literal');
+    const unknown = nodes.some(n => isUnseen(n, this.target));
+    const compareDate = this.target === 'BIGQUERY' && compared && unknown &&
+        !types.includes('TIMESTAMP') && types.some(t => t === 'DATE' || t === 'DATETIME');
+    if (compareDate) this.reminders.add('BIGQUERY_COMPARE_DATE');
     const to = this.target === 'SPANNER' ?
         (types.includes('TIMESTAMP') || (compared && unknown && types.includes('DATE')) ? 'TIMESTAMP' : undefined) :
         (types.includes('TIMESTAMP') ? 'TIMESTAMP' :
-            (compared && unknown && types.some(t => t === 'DATE' || t === 'DATETIME')) ||
-                (promoteDate && types.includes('DATE') && types.includes('DATETIME')) ?
+            compareDate || (promoteDate && types.includes('DATE') && types.includes('DATETIME')) ?
             'DATETIME' : undefined);
     const asDate = this.target === 'SPANNER' && to === 'TIMESTAMP' && !types.includes('TIMESTAMP');
     return nodes.map((n, i) => {
       if (!to || types[i] === to) return this.out(n);
       if (this.target !== 'SPANNER') return atom(`CAST(${this.out(n).sql} AS ${to})`);
-      if (asDate && types[i] === undefined && unwrapped(n).kind !== 'literal') {
+      if (asDate && isUnseen(n, this.target)) {
         this.reminders.add('SPANNER_COMPARE_DATE');
         return atom(`TIMESTAMP(${this.out(n).sql}, 'UTC')`);
       }
@@ -807,7 +899,7 @@ class Translator {
     const x = rendered ?? this.out(node).sql;
     if (type === 'DATE') return `${safe ? 'SAFE.' : ''}TIMESTAMP(${x}, 'UTC')`;
     if (type === 'STRING') return this.spannerTextTimestamp(node, x, safe);
-    if (type === undefined && unwrapped(node).kind !== 'literal') this.reminders.add('SPANNER_CAST_TIMESTAMP');
+    if (isUnseen(node, 'SPANNER')) this.reminders.add('SPANNER_CAST_TIMESTAMP');
     return `${safe ? 'SAFE_CAST' : 'CAST'}(${x} AS TIMESTAMP)`;
   }
 
@@ -816,7 +908,7 @@ class Translator {
   private spannerTextTimestamp(node: OssieNode, x: string, safe: boolean): string {
     const n = unwrapped(node);
     const cast = `${safe ? 'SAFE_CAST' : 'CAST'}(${x} AS TIMESTAMP)`;
-    if (n.kind === 'literal' && n.type === 'null') return cast;
+    if (isNullLiteral(node)) return cast;
     if (n.kind === 'literal' && n.type === 'string') {
       return hasTimeZone(n.value) ? cast : `${safe ? 'SAFE.' : ''}TIMESTAMP(${x}, 'UTC')`;
     }
@@ -830,7 +922,7 @@ class Translator {
     if (type === 'DATE') return x;
     if (type === 'TIMESTAMP') return `${safe ? 'SAFE.' : ''}DATE(${x}, 'UTC')`;
     if (isTimestampString(node)) return `DATE(${this.spannerTextTimestamp(node, x, safe)}, 'UTC')`;
-    if (type === undefined && unwrapped(node).kind !== 'literal') this.reminders.add('SPANNER_CAST_DATE');
+    if (isUnseen(node, 'SPANNER')) this.reminders.add('SPANNER_CAST_DATE');
     return `${safe ? 'SAFE_CAST' : 'CAST'}(${x} AS DATE)`;
   }
 
@@ -845,7 +937,7 @@ class Translator {
       return `EXTRACT(${part} FROM CAST(${x.sql} AS DATE))`;
     }
     const utc = type === 'TIMESTAMP' || (type === undefined && SHORT_PARTS.has(part));
-    if (type === undefined && !utc && unwrapped(node).kind !== 'literal') this.reminders.add('SPANNER_EXTRACT');
+    if (!utc && isUnseen(node, 'SPANNER')) this.reminders.add('SPANNER_EXTRACT');
     return `EXTRACT(${part} FROM ${utc ? `${at(x, ATOM)} AT TIME ZONE 'UTC'` : x.sql})`;
   }
 
@@ -883,16 +975,36 @@ class Translator {
     if (!type || params.length > sizes || params.some(n => !/^\d+$/.test(n)) || node.try && sizes === 2 && params.length) {
       refuse(`${node.try ? 'TRY_CAST' : 'CAST'} to ${this.written(node.type)}`);
     }
+    if (type === 'TIMESTAMP') this.addTimestampReminder();
     if (this.target === 'SPANNER' && type === 'TIMESTAMP') return atom(this.spannerTimestamp(node.operand, node.try));
     if (this.target === 'SPANNER' && type === 'DATE') return atom(this.spannerDate(node.operand, node.try));
+    const opType = visibleType(node.operand, this.target);
+    const unseen = isUnseen(node.operand, this.target);
     const x = this.out(node.operand).sql;
-    const spTs = this.target === 'SPANNER' && type === 'STRING' && visibleType(node.operand, 'SPANNER') === 'TIMESTAMP';
-    const text = spTs ? `${node.try ? 'SAFE.' : ''}STRING(${x}, 'UTC')` : `${fn}(${x} AS STRING)`;
-    if (type === 'STRING' && params.length) {
-      this.reminders.add('VARCHAR');
-      return atom(`SUBSTRING(${text}, 1, ${params[0]})`);
+    if (NUMBER_TYPES.has(type) && (opType === 'STRING' || unseen)) {
+      this.reminders.add('CAST_STRING_TO_NUMBER');
     }
-    return atom(spTs ? text : `${fn}(${x} AS ${type}${params.length ? `(${params.join(', ')})` : ''})`);
+    if ((upper === 'DECIMAL' || upper === 'NUMERIC') && params.length === 0) {
+      return atom(`${node.try ? 'SAFE.ROUND' : 'ROUND'}(${fn}(${x} AS NUMERIC))`);
+    }
+    if (type === 'STRING') {
+      if (unseen) {
+        this.reminders.add('CAST_BOOL_TO_STRING');
+        this.reminders.add('CAST_DECIMAL_TO_STRING');
+        if (this.target === 'SPANNER') this.reminders.add('SPANNER_CAST_STRING');
+      } else if (opType === 'NUMERIC' || opType === 'BIGNUMERIC') {
+        this.reminders.add('CAST_DECIMAL_TO_STRING');
+      }
+      const spTs = this.target === 'SPANNER' && opType === 'TIMESTAMP';
+      const text = opType === 'BOOL' ? `UPPER(${fn}(${x} AS STRING))` :
+          spTs ? `${node.try ? 'SAFE.' : ''}STRING(${x}, 'UTC')` : `${fn}(${x} AS STRING)`;
+      if (params.length) {
+        this.reminders.add('VARCHAR');
+        return atom(`SUBSTRING(${text}, 1, ${params[0]})`);
+      }
+      return atom(text);
+    }
+    return atom(`${fn}(${x} AS ${type}${params.length ? `(${params.join(', ')})` : ''})`);
   }
 
   private reference(node: Extract<OssieNode, {kind: 'reference'}>): Out {
@@ -1019,7 +1131,7 @@ class Translator {
         const date = node.args[idx];
         const type = visibleType(date, 'SPANNER');
         const ts = spannerDateArgIsTimestamp(name, args[0].sql, date);
-        if (!ts && type === undefined && unwrapped(date).kind !== 'literal') {
+        if (!ts && isUnseen(date, 'SPANNER')) {
           this.reminders.add(
               name === 'DATE_TRUNC' ? 'SPANNER_DATE_TRUNC' :
               args[0].sql === 'DAY' || args[0].sql === 'WEEK' ? 'SPANNER_DATEADD_DAYS' : 'SPANNER_DATEADD_MONTHS');
@@ -1033,25 +1145,85 @@ class Translator {
         return atom(fill(form, args));
       }
     }
+    if (name === 'DATEDIFF') return atom(this.bigQueryDateDiff(node));
+    if (name === 'SUBSTRING') return atom(this.substring(node));
     const args = this.args(node, name);
     if (name === 'DATE_PART' && args[0].sql === 'DAYOFWEEK') {
       return {sql: `MOD(EXTRACT(DAYOFWEEK FROM ${args[1].sql}) + 5, 7) + 1`, prec: ADD};
-    }
-    if (name === 'DATEDIFF') {
-      // Leave bare literal NULL unwrapped so BigQuery resolves its type from the
-      // sibling operand instead of typing DATE_TRUNC(NULL, part) as DATE.
-      // BigQuery accepts DATE_DIFF(NULL, NULL, part) for all 8 parts, including
-      // HOUR, MINUTE, and SECOND.
-      const trunc = (arg: Out, raw: OssieNode) =>
-          isNullLiteral(raw) ? arg.sql : `DATE_TRUNC(${arg.sql}, ${args[0].sql})`;
-      const sql = `DATE_DIFF(${trunc(args[2], node.args[2])}, ${trunc(args[1], node.args[1])}, ${args[0].sql})`;
-      return atom(sql);
     }
     const form = this.target === 'SPANNER' && name === 'LEFT' ? 'SUBSTRING($1, 1, $2)' :
         this.target === 'SPANNER' && name === 'RIGHT' ? 'REVERSE(SUBSTRING(REVERSE($1), 1, $2))' :
         FUNCTIONS[name];
     const sql = fill(form, args);
     return atom(node.over ? `${sql} ${this.window(node.over, name)}` : sql);
+  }
+
+  // BigQuery DATEDIFF: parts longer than DAY use DATE_DIFF over DATE values;
+  // DAY and shorter parts use DATE_DIFF over DATE_TRUNC values.
+  private bigQueryDateDiff(node: Call): string {
+    const part = this.part(node, PARTS.DATEDIFF);
+    const pair = [node.args[1], node.args[2]];
+    if (pair.some(n => isUnseen(n, 'BIGQUERY'))) this.reminders.add('BIGQUERY_DATEDIFF');
+    if (LONG_PARTS.has(part)) {
+      const [a, b] = pair.map(raw => isNullLiteral(raw) ? 'NULL' :
+          visibleType(raw, 'BIGQUERY') === 'DATE' ? this.out(raw).sql : `CAST(${this.out(raw).sql} AS DATE)`);
+      return `DATE_DIFF(${b}, ${a}, ${part})`;
+    }
+    const [start, end] = this.stamped(pair, true, true);
+    // Leave bare literal NULL unwrapped so BigQuery resolves its type from the
+    // sibling operand instead of typing DATE_TRUNC(NULL, part) as DATE.
+    const trunc = (arg: Out, raw: OssieNode) =>
+        isNullLiteral(raw) ? arg.sql : `DATE_TRUNC(${arg.sql}, ${part})`;
+    return `DATE_DIFF(${trunc(end, pair[1])}, ${trunc(start, pair[0])}, ${part})`;
+  }
+
+  // SUBSTRING with ANSI SQL:2003 semantics for starts below 1 and negative
+  // lengths. Only plain signed INT64 integer literals are folded.
+  private substring(node: Call): string {
+    const s = this.out(node.args[0]).sql;
+    const startVal = exactIntegerLiteral(node.args[1]);
+    const hasLen = node.args.length === 3;
+    if (isNullLiteral(node.args[1]) || (hasLen && isNullLiteral(node.args[2])) ||
+        (startVal !== undefined && startVal >= 1n)) {
+      return `SUBSTRING(${[s, ...node.args.slice(1).map(a => this.out(a).sql)].join(', ')})`;
+    }
+    const limitMsg = 'a SUBSTRING call whose expanded start or length exceeds 4096 UTF-16 code units';
+    const lenVal = hasLen ? exactIntegerLiteral(node.args[2]) : undefined;
+    if (startVal !== undefined && startVal < 1n) {
+      if (!hasLen) return `SUBSTRING(${s}, 1)`;
+      if (lenVal !== undefined) {
+        if (lenVal < 0n) return `SUBSTRING(${s}, 1, ${this.out(node.args[2]).sql})`;
+        const adj = lenVal + startVal - 1n;
+        return `SUBSTRING(${s}, 1, ${adj <= 0n ? 0n : adj})`;
+      }
+      if (1n - startVal <= MAX_INT64) {
+        const len = this.out(node.args[2]);
+        if (len.sql.length > 4096) refuse(limitMsg);
+        const clamped = `GREATEST(${at(len, ADD)} - ${1n - startVal}, 0)`;
+        return `SUBSTRING(${s}, 1, IF(${at(len, ADD)} > 0, ${clamped}, ${len.sql}))`;
+      }
+    }
+    const start = this.out(node.args[1]);
+    const len = hasLen ? this.out(node.args[2]) : undefined;
+    if (start.sql.length > 4096 || (len && len.sql.length > 4096)) refuse(limitMsg);
+    const pos = `GREATEST(${start.sql}, 1)`;
+    if (!len) return `SUBSTRING(${s}, ${pos})`;
+    if (lenVal !== undefined && lenVal <= 0n) return `SUBSTRING(${s}, ${pos}, ${len.sql})`;
+    // Subtract 1 before adding LEAST(start, 1) so every INT64 len >= 1 stays
+    // in [MIN_INT64, MAX_INT64] without intermediate overflow.
+    const clamped = `GREATEST(${at(len, ADD)} - 1 + LEAST(${start.sql}, 1), 0)`;
+    if (lenVal !== undefined) return `SUBSTRING(${s}, ${pos}, ${clamped})`;
+    return `SUBSTRING(${s}, ${pos}, IF(${at(len, ADD)} > 0, ${clamped}, ${len.sql}))`;
+  }
+
+  private addTimestampReminder(): void {
+    this.reminders.add(this.target === 'SPANNER' ? 'SPANNER_TIMESTAMP_UTC' : 'TIMESTAMP_UTC');
+  }
+
+  private checkMod(operands: readonly OssieNode[]): void {
+    if (operands.some(o => visibleType(o, this.target) === 'FLOAT64' || isUnseen(o, this.target))) {
+      this.reminders.add('MOD_FLOAT');
+    }
   }
 
   // Spanner DATEDIFF: calendar parts use DATE_DIFF on DATEs in UTC, and sub-day
@@ -1076,9 +1248,7 @@ class Translator {
   // casts to TIMESTAMP of STAMPED, and an aggregate's FILTER and DISTINCT.
   private args(node: Call, name: string): Out[] {
     const group = stampedPositions(name, node.args.length);
-    const datediff = name === 'DATEDIFF';
-    const stamped = this.stamped(
-        group.map(i => node.args[i]), datediff, datediff);
+    const stamped = this.stamped(group.map(i => node.args[i]));
     const literal = LITERAL_ARGUMENTS[name];
     const partNames = PARTS[name];
     const args = node.args.map((a, i) => i === 0 && partNames ? atom(this.part(node, partNames)) :
@@ -1098,18 +1268,31 @@ class Translator {
     return node.distinct ? `DISTINCT ${filtered}` : filtered;
   }
 
-  // Adds the reminder of `node`, a call of `name`, where its form can give
-  // another value than the source's: SPLIT_PART, SUBSTRING with a start that
-  // constants give below 1, and REGEXP_EXTRACT with a literal pattern that
-  // holds a capturing group.
+  // Adds reminders for a call of `name` whose runtime result can differ from
+  // the source or fail for an unseen column type.
   private remind(node: Call, name: string): void {
-    const start = name === 'SUBSTRING' ? constant(node.args[1]) : undefined;
-    if (name === 'SPLIT_PART' || (typeof start === 'number' && start < 1)) this.reminders.add(name as Reminder);
-    // A capturing group opens with ( that ? does not follow, or with (?P<name> or (?<name>.
-    const pattern = name === 'REGEXP_EXTRACT' ? unwrapped(node.args[1]) : undefined;
-    const capturing = /\((?!\?)|\(\?P?<\w/;
-    if (pattern?.kind === 'literal' && pattern.type === 'string' && capturing.test(pattern.value.replace(/\\./g, ''))) {
-      this.reminders.add('REGEXP_EXTRACT');
+    if (name === 'SPLIT_PART' || name === 'REGEXP_LIKE') this.reminders.add(name);
+    if (name === 'TO_TIMESTAMP') this.addTimestampReminder();
+    if (name === 'MOD') this.checkMod(node.args);
+    if (name === 'REGEXP_EXTRACT') {
+      // A capturing group opens with ( that ? does not follow, or with (?P<name> or (?<name>.
+      const pattern = unwrapped(node.args[1]);
+      const capturing = /\((?!\?)|\(\?P?<\w/;
+      const isString = pattern.kind === 'literal' && pattern.type === 'string';
+      if ((!isString && !isNullLiteral(node.args[1])) ||
+          (isString && capturing.test(pattern.value.replace(/\\./g, '')))) {
+        this.reminders.add('REGEXP_EXTRACT');
+      }
+    }
+    if (name === 'NULLIF' && node.args.length === 2 && !isNullLiteral(node.args[0])) {
+      const t0 = visibleType(node.args[0], this.target);
+      const t1 = visibleType(node.args[1], this.target);
+      if ((t1 === 'TIMESTAMP' && t0 !== 'TIMESTAMP') ||
+          (this.target === 'BIGQUERY' &&
+              ((t0 === 'DATE' && (t1 === 'DATETIME' || isUnseen(node.args[1], 'BIGQUERY'))) ||
+               (isUnseen(node.args[0], 'BIGQUERY') && t1 === 'DATETIME')))) {
+        this.reminders.add('NULLIF_PROMOTE');
+      }
     }
   }
 
@@ -1120,36 +1303,43 @@ class Translator {
     const part = names[word ? upperAscii(word) : ''] ?? refuse(`${node.name.written} with part '${word ?? this.written(node.args[0])}'`);
     const name = upperAscii(node.name.name);
     const what = `${node.name.written} with part '${word}'`;
+    // The dates of the call: DATEADD's third argument, and the second and any
+    // third of the others.
+    const dates = node.args.slice(name === 'DATEADD' ? 2 : 1);
+    // BigQuery's DATE_ADD and Spanner's TIMESTAMP_ADD take no part longer than
+    // a day of a TIMESTAMP. Both targets handle long-part DATEDIFF over DATE
+    // values instead.
+    if (name === 'DATEADD' && LONG_PARTS.has(part)) {
+      if (dates.some(d => visibleType(d, this.target) === 'TIMESTAMP' ||
+          (this.target === 'SPANNER' && isTimestampString(d)))) {
+        refuse(`${what} of a TIMESTAMP, since ${this.engine} takes no part longer than DAY there`);
+      }
+      if (this.target === 'BIGQUERY' && isUnseen(dates[0], 'BIGQUERY')) {
+        this.reminders.add('BIGQUERY_DATEADD_LONG');
+      }
+    }
+    this.refuseShortPartOfDate(what, part, dates, name === 'DATEDIFF');
     // DATE_PART is the other syntax of EXTRACT.
     if (name === 'DATE_PART' && PART_REMINDERS[part]) {
       this.reminders.add(PART_REMINDERS[part]);
     }
-    // The dates of the call: DATEADD's third argument, and the second and any
-    // third of the others.
-    const dates = node.args.slice(name === 'DATEADD' ? 2 : 1);
-    // BigQuery's DATE_ADD and DATE_DIFF, and Spanner's TIMESTAMP_ADD, take no
-    // part longer than a day of a TIMESTAMP. Spanner DATEDIFF converts calendar
-    // parts via DATE_DIFF over UTC dates instead.
-    if ((name === 'DATEADD' || (name === 'DATEDIFF' && this.target !== 'SPANNER')) &&
-        LONG_PARTS.has(part) &&
-        dates.some(d => visibleType(d, this.target) === 'TIMESTAMP' ||
-            (this.target === 'SPANNER' && name === 'DATEADD' && isTimestampString(d)))) {
-      refuse(`${what} of a TIMESTAMP, since ${this.engine} takes no part longer than DAY there`);
-    }
-    this.refuseShortPartOfDate(what, part, dates);
     return part;
   }
 
   // Refuses `what`, which reads date part `part`, by GoogleSQL's name, of
   // `dates`, where the part is shorter than a day and every date is visibly a
-  // DATE (or literal NULL, with at least one visible DATE), since BigQuery and
-  // Spanner take no such part of a DATE.
-  private refuseShortPartOfDate(what: string, part: string, dates: readonly OssieNode[]): void {
-    const allDate = dates.some(d => visibleType(d, this.target) === 'DATE') &&
-        dates.every(d => visibleType(d, this.target) === 'DATE' || isNullLiteral(d));
-    if (SHORT_PARTS.has(part) && allDate) {
+  // DATE (or literal NULL, with at least one visible DATE), and reminds when an
+  // unseen non-literal operand could fail as a DATE.
+  private refuseShortPartOfDate(
+      what: string, part: string, dates: readonly OssieNode[], isDateDiff = false): void {
+    if (!SHORT_PARTS.has(part)) return;
+    const types = dates.map(d => visibleType(d, this.target));
+    if (types.includes('DATE') && types.every((t, i) => t === 'DATE' || isNullLiteral(dates[i]))) {
       refuse(`${what} of a DATE, since ${this.engine} takes no part shorter than DAY there`);
     }
+    const hasUnseen = dates.some(d => isUnseen(d, this.target));
+    const warn = hasUnseen && (!isDateDiff || this.target === 'SPANNER' || types.every(t => t === undefined));
+    if (warn) this.reminders.add('SHORT_PART_DATE');
   }
 
   // The literal for `node` where BigQuery takes only a literal, which a
@@ -1201,7 +1391,7 @@ class Translator {
       if (vType === 'DATE' || vType === 'STRING') {
         return `FORMAT_TIMESTAMP(${f}, ${this.spannerTimestamp(value, false, x)}, 'UTC')`;
       }
-      if (vType === undefined && unwrapped(value).kind !== 'literal') this.reminders.add('SPANNER_TO_CHAR');
+      if (isUnseen(value, 'SPANNER')) this.reminders.add('SPANNER_TO_CHAR');
       return `FORMAT_TIMESTAMP(${f}, CAST(${x} AS TIMESTAMP))`;
     }
     if (name === 'TO_TIMESTAMP') return `PARSE_TIMESTAMP(${f}, ${x})`;
