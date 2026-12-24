@@ -53,9 +53,10 @@ from them. So:
 
 ## What you need
 
-- `kcmd`, built from this repository: `npm install && npm run build` in
-  `toolbox/mdcode`, which leaves the binary at `dist/kcmd`. Put it on your
-  `PATH`.
+- `kcmd`, built from this repository.
+  [Build the standalone CLI](../../../README.md#standalone-cli), then run
+  `cd demo/semantic-model/skill` in the same shell. The commands below need
+  this directory.
 - A Google Cloud project with Spanner and Vertex AI enabled, and
   `gcloud auth application-default login` done.
 - A Spanner instance to create a database on.

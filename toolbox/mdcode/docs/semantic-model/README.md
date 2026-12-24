@@ -55,6 +55,9 @@ example that carries one model through the whole lifecycle, see the
 
 ## Prerequisites
 
+[Build the standalone CLI](../../README.md#standalone-cli) and use it in the
+same shell for the commands below.
+
 `kcmd` uses your `gcloud` configuration for credentials, project, and location.
 Before pushing, authenticate and make sure a project and region are set; `kcmd`
 errors out immediately if any of the three is missing:
