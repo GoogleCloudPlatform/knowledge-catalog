@@ -6,6 +6,7 @@ NODE TABLES (
     PROPERTIES(
       id,
       loyalty_tier,
+      city_id,
       full_name OPTIONS(extensions=[("label", "Full Name")]),
       email
     )

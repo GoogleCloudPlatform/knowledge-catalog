@@ -18,32 +18,30 @@ import * as sqlParser from '../../src/libts/semantic/sql_parser';
 import {profiles, push} from '../../src/tool/commands';
 import {entryDenied} from '../libts/gcp/location_responses';
 import {passCatalogPreflight, passGraphChecks, passSourceCheck, stubCloudSqlEntry} from '../libts/mocks';
-import {pinOssie03, withOssie03} from '../libts/ossie03';
 
-pinOssie03('0');
-
+const ansi = (expression: string) =>
+    `{ nonportable_dialects: [{ dialect: ANSI_SQL, expression: ${expression} }] }`;
 
 const CTX = new ApiContext('test-project', 'us', 'test-token');
 
-const LOGICAL = `version: "0.2.0.dev0/google"
-semantic_model:
-  - name: commerce
-    entities:
-      - name: Customer
-        primary_key: [key]
-        fields:
-          - { name: key, label: Customer ID }
-          - { name: lifetimeValue }
-          - { name: availableCredit }
-      - name: Order
-        primary_key: [key]
-        fields:
-          - { name: key }
-    metrics:
-      - name: order_count
-        expression: COUNT(Order.key)
-      - name: avg_lifetime_value
-        expression: AVG(Customer.lifetimeValue)
+const LOGICAL = `version: "0.3.0.dev0/google"
+name: commerce
+entities:
+  - name: Customer
+    primary_key: [key]
+    fields:
+      - { name: key, label: Customer ID }
+      - { name: lifetimeValue }
+      - { name: availableCredit }
+  - name: Order
+    primary_key: [key]
+    fields:
+      - { name: key }
+metrics:
+  - name: order_count
+    expression: ${ansi('COUNT(Order.key)')}
+  - name: avg_lifetime_value
+    expression: ${ansi('AVG(Customer.lifetimeValue)')}
 `;
 
 const ANALYTICAL_GRAPH =
@@ -52,10 +50,10 @@ const OPERATIONAL_GRAPH =
     'spanner.googleapis.com/projects/acme-ops/instances/prod/databases/commerce/graphs/commerce';
 
 // LOGICAL with a graph deployment for each of the profiles below.
-const DEPLOYED = LOGICAL.replace('  - name: commerce\n', `  - name: commerce
-    deployments:
-      - { name: analytical, target: ${ANALYTICAL_GRAPH}, profile: analytical }
-      - { name: operational, target: ${OPERATIONAL_GRAPH}, profile: operational }
+const DEPLOYED = LOGICAL.replace('name: commerce\n', `name: commerce
+deployments:
+  - { name: analytical, target: ${ANALYTICAL_GRAPH}, profile: analytical }
+  - { name: operational, target: ${OPERATIONAL_GRAPH}, profile: operational }
 `);
 
 // The profiles DEPLOYED deploys. A deployed profile excludes each field it
@@ -64,32 +62,32 @@ const ANALYTICAL = `name: analytical
 entities:
   - name: Customer
     source: bigquery.googleapis.com/projects/acme-analytics/datasets/sales/tables/customer
-    primary_key: [c_custkey]
+    primary_key: [key]
     fields:
-      - { name: key, expression: c_custkey }
-      - { name: lifetimeValue, expression: c_ltv }
+      - { name: key, expression: ${ansi('c_custkey')} }
+      - { name: lifetimeValue, expression: ${ansi('c_ltv')} }
     fields_exclude: [availableCredit]
   - name: Order
     source: bigquery.googleapis.com/projects/acme-analytics/datasets/sales/tables/orders
-    primary_key: [o_orderkey]
+    primary_key: [key]
     fields:
-      - { name: key, expression: o_orderkey }
+      - { name: key, expression: ${ansi('o_orderkey')} }
 `;
 
 const OPERATIONAL = `name: operational
 entities:
   - name: Customer
     source: spanner.googleapis.com/projects/acme-ops/instances/prod/databases/commerce/tables/Customer
-    primary_key: [CustomerId]
+    primary_key: [key]
     fields:
-      - { name: key, expression: CustomerId }
-      - { name: availableCredit, expression: AvailableCredit }
+      - { name: key, expression: ${ansi('CustomerId')} }
+      - { name: availableCredit, expression: ${ansi('AvailableCredit')} }
     fields_exclude: [lifetimeValue]
   - name: Order
     source: spanner.googleapis.com/projects/acme-ops/instances/prod/databases/commerce/tables/Orders
-    primary_key: [OrderId]
+    primary_key: [key]
     fields:
-      - { name: key, expression: OrderId }
+      - { name: key, expression: ${ansi('OrderId')} }
 metrics_exclude: "*"
 `;
 
@@ -152,7 +150,6 @@ afterEach(() => {
   mock.restore();
 });
 
-
 // A profile file is applied to the model file loaded on its own, so the model
 // file must load by itself. The YAML merge loaded the merged text instead.
 describe('kcmd profiles applies a profile file to the loaded model file', () => {
@@ -166,29 +163,29 @@ describe('kcmd profiles applies a profile file to the loaded model file', () => 
   const BQ = (t: string) => `bigquery.googleapis.com/projects/acme/datasets/sales/tables/${t}`;
 
   test('a model file that does not load alone is reported, though the profile completes it', async () => {
-    writeModel(`version: "0.2.0.dev0/google"
-semantic_model:
-  - name: commerce
-    entities:
-      - name: Customer
-        source: ${BQ('customer')}
-        primary_key: [key]
-        fields:
-          - { name: key, expression: c_key }
-      - name: Order
-        source: ${BQ('orders')}
-        primary_key: [key]
-        fields:
-          - { name: key, expression: o_key }
-    relationships:
-      - name: placed_by
-        from: Order
-        to: Customer
-        from_columns: [o_cust]
+    writeModel(`version: "0.3.0.dev0/google"
+name: commerce
+entities:
+  - name: Customer
+    source: ${BQ('customer')}
+    primary_key: [key]
+    fields:
+      - { name: key, expression: ${ansi('c_key')} }
+  - name: Order
+    source: ${BQ('orders')}
+    primary_key: [key]
+    fields:
+      - { name: key, expression: ${ansi('o_key')} }
+      - { name: o_cust, expression: ${ansi('o_cust')} }
+relationships:
+  - name: placed_by
+    from: Order
+    to: Customer
+    from_columns: [o_cust]
 `, `name: prod
 relationships:
   - name: placed_by
-    to_columns: [c_key]
+    to_columns: [key]
 `);
     // A second profile file meets the same broken model file.
     fs.writeFileSync(
@@ -209,24 +206,23 @@ relationships:
   // Applying a profile file warns as push does, under the profile's heading.
   // No profile binds an abstract entity, so the report lists no source for it.
   test('prints a profile\'s load warning under its heading, and no source for an abstract entity', async () => {
-    writeModel(`version: "0.2.0.dev0/google"
-semantic_model:
-  - name: commerce
-    entities:
-      - name: Party
-        abstract: true
-        fields:
-          - { name: key, datatype: Integer }
-      - name: Customer
-        extends: [Party]
-        primary_key: [key]
+    writeModel(`version: "0.3.0.dev0/google"
+name: commerce
+entities:
+  - name: Party
+    abstract: true
+    fields:
+      - { name: key, datatype: Integer }
+  - name: Customer
+    extends: [Party]
+    primary_key: [key]
 `, `name: prod
 entities:
   - name: Customer
     source: ${BQ('customer')}
-    primary_key: [c_id]
+    primary_key: [key]
     fields:
-      - { name: key, expression: '"c_id"' }
+      - { name: key, expression: ${ansi(`'"c_id"'`)} }
 `);
     spyOn(console, 'warn').mockImplementation((...a: any[]) => {
       logs.push(a.join(' '));
@@ -240,29 +236,29 @@ entities:
   });
 
   test('the runtime reports a model file that does not load alone', async () => {
-    writeModel(`version: "0.2.0.dev0/google"
-semantic_model:
-  - name: commerce
-    entities:
-      - name: Customer
-        source: ${BQ('customer')}
-        primary_key: [key]
-        fields:
-          - { name: key, expression: c_key }
-      - name: Order
-        source: ${BQ('orders')}
-        primary_key: [key]
-        fields:
-          - { name: key, expression: o_key }
-    relationships:
-      - name: placed_by
-        from: Order
-        to: Customer
-        from_columns: [o_cust]
+    writeModel(`version: "0.3.0.dev0/google"
+name: commerce
+entities:
+  - name: Customer
+    source: ${BQ('customer')}
+    primary_key: [key]
+    fields:
+      - { name: key, expression: ${ansi('c_key')} }
+  - name: Order
+    source: ${BQ('orders')}
+    primary_key: [key]
+    fields:
+      - { name: key, expression: ${ansi('o_key')} }
+      - { name: o_cust, expression: ${ansi('o_cust')} }
+relationships:
+  - name: placed_by
+    from: Order
+    to: Customer
+    from_columns: [o_cust]
 `, `name: prod
 relationships:
   - name: placed_by
-    to_columns: [c_key]
+    to_columns: [key]
 `);
     const runtimes = await createSemanticRuntimes(
         {path: dir, profile: 'prod', ctx: CTX, onWarning: () => {}});
@@ -298,23 +294,22 @@ relationships:
   // also when the model file binds it.
   for (const [where, source] of [
          ['neither file', ''],
-         ['only the model file', `        source: ${BQ('customer')}\n`],
+         ['only the model file', `    source: ${BQ('customer')}\n`],
        ]) {
     test(`a concrete entity with a source in ${where} is rejected beside a model with no graph target`, async () => {
-      writeModel(`version: "0.2.0.dev0/google"
-semantic_model:
-  - name: commerce
-    entities:
-      - name: Customer
-${source}        primary_key: [key]
-        fields:
-          - { name: key, expression: c_key }
+      writeModel(`version: "0.3.0.dev0/google"
+name: commerce
+entities:
+  - name: Customer
+${source}    primary_key: [key]
+    fields:
+      - { name: key, expression: ${ansi('c_key')} }
 `, `name: prod
 entities:
   - name: Customer
-    primary_key: [cust_key]
+    primary_key: [key]
     fields:
-      - { name: key, expression: cust_key }
+      - { name: key, expression: ${ansi('cust_key')} }
 `);
       const error = "[commerce.profile.prod.yaml] profile 'prod': entity " +
           "'Customer' has no source in this profile";
@@ -338,34 +333,33 @@ entities:
   // The report prunes in the dialect push's profile check reads, which only
   // the sources the profile states decide. Metric total_credit reads the field
   // the profile excludes in its `reads` entry only.
-  const credit = (reads: string, other: string) => `version: "0.2.0.dev0/google"
-semantic_model:
-  - name: commerce
-    entities:
-      - name: Customer
-        source: ${BQ('customer')}
-        primary_key: [key]
-        fields:
-          - { name: key, expression: c_key }
-          - { name: credit, expression: c_credit }
-      - name: Order
-        source: ${BQ('orders')}
-        primary_key: [key]
-        fields:
-          - { name: key, expression: o_key }
-    metrics:
-      - name: total_credit
-        expression:
-          dialects:
-            - { dialect: ${reads}, expression: SUM(Customer.credit) }
-            - { dialect: ${other}, expression: COUNT(Customer.key) }
+  const credit = (reads: string, other: string) => `version: "0.3.0.dev0/google"
+name: commerce
+entities:
+  - name: Customer
+    source: ${BQ('customer')}
+    primary_key: [key]
+    fields:
+      - { name: key, expression: ${ansi('c_key')} }
+      - { name: credit, expression: ${ansi('c_credit')} }
+  - name: Order
+    source: ${BQ('orders')}
+    primary_key: [key]
+    fields:
+      - { name: key, expression: ${ansi('o_key')} }
+metrics:
+  - name: total_credit
+    expression:
+      nonportable_dialects:
+        - { dialect: ${reads}, expression: SUM(Customer.credit) }
+        - { dialect: ${other}, expression: COUNT(Customer.key) }
 `;
   const creditProfile = (source: string) => `name: prod
 entities:
   - name: Customer
 ${source}    primary_key: [key]
     fields:
-      - { name: key, expression: c_key }
+      - { name: key, expression: ${ansi('c_key')} }
     fields_exclude: [credit]
 `;
   const ALLOY = 'alloydb.googleapis.com/projects/acme/locations/us/clusters/' +
@@ -411,7 +405,6 @@ ${source}    primary_key: [key]
   }
 });
 
-
 describe('a runtime over a sibling profile file', () => {
   test('applies the profile to the model file', async () => {
     fs.writeFileSync(path.join(dir, 'catalog.yaml'), catalogYaml());
@@ -423,13 +416,13 @@ entities:
   - name: Customer
     source: bigquery.googleapis.com/projects/acme-analytics/datasets/sales/tables/customer
     fields:
-      - { name: key, expression: c_custkey }
-      - { name: lifetimeValue, expression: c_ltv }
+      - { name: key, expression: ${ansi('c_custkey')} }
+      - { name: lifetimeValue, expression: ${ansi('c_ltv')} }
     fields_exclude: [availableCredit]
   - name: Order
     source: bigquery.googleapis.com/projects/acme-analytics/datasets/sales/tables/orders
     fields:
-      - { name: key, expression: o_orderkey }
+      - { name: key, expression: ${ansi('o_orderkey')} }
 `);
     const warnings: string[] = [];
     const runtimes = await createSemanticRuntimes(
@@ -449,19 +442,19 @@ entities:
     const eg = path.join(dir, 'catalog', 'EntryGroups', 'commerce_eg');
     fs.mkdirSync(eg, {recursive: true});
     fs.writeFileSync(path.join(eg, 'commerce.yaml'), LOGICAL +
-        '    actions:\n      - name: Close\n        parameters:\n          - {name: reason}\n');
+        'actions:\n  - name: Close\n    parameters:\n      - {name: reason}\n');
     fs.writeFileSync(path.join(eg, 'commerce.profile.analytical.yaml'), `name: analytical
 entities:
   - name: Customer
     source: bigquery.googleapis.com/projects/acme-analytics/datasets/sales/tables/customer
     fields:
-      - { name: key, expression: c_custkey }
-      - { name: lifetimeValue, expression: c_ltv }
+      - { name: key, expression: ${ansi('c_custkey')} }
+      - { name: lifetimeValue, expression: ${ansi('c_ltv')} }
     fields_exclude: [availableCredit]
   - name: Order
     source: bigquery.googleapis.com/projects/acme-analytics/datasets/sales/tables/orders
     fields:
-      - { name: key, expression: o_orderkey }
+      - { name: key, expression: ${ansi('o_orderkey')} }
 metrics_exclude: [order_count]
 `);
     const warnings: string[] = [];
@@ -475,7 +468,6 @@ metrics_exclude: [order_count]
   });
 });
 
-
 describe('kcmd profiles', () => {
   test('reads a sibling profile file', async () => {
     fs.writeFileSync(path.join(dir, 'catalog.yaml'), catalogYaml());
@@ -486,16 +478,16 @@ describe('kcmd profiles', () => {
 entities:
   - name: Customer
     source: bigquery.googleapis.com/projects/acme-analytics/datasets/sales/tables/customer
-    primary_key: [c_custkey]
+    primary_key: [key]
     fields:
-      - { name: key, expression: c_custkey }
-      - { name: lifetimeValue, expression: c_ltv }
+      - { name: key, expression: ${ansi('c_custkey')} }
+      - { name: lifetimeValue, expression: ${ansi('c_ltv')} }
     fields_exclude: [availableCredit]
   - name: Order
     source: bigquery.googleapis.com/projects/acme-analytics/datasets/sales/tables/orders
-    primary_key: [o_orderkey]
+    primary_key: [key]
     fields:
-      - { name: key, expression: o_orderkey }
+      - { name: key, expression: ${ansi('o_orderkey')} }
 `);
     expect(await profiles()).toBe(0);
     const out = logs.join('\n');
@@ -606,7 +598,6 @@ entities:
   }
 });
 
-
 // `kcmd profiles` runs the local checks a plain `kcmd push` runs, so an author
 // can tell from its report alone whether push accepts a profile.
 describe('kcmd profiles reports what push rejects', () => {
@@ -623,48 +614,56 @@ describe('kcmd profiles reports what push rejects', () => {
 
   // Purchases join customers on the customer's key, c_id. `targets` is how
   // many graph deployments the model declares. `joined: false` leaves the join
-  // without columns, which push rejects for a model with a graph target.
+  // without join fields, which push rejects for a model with a graph target.
   function commerce({targets = 0, joined = true} = {}): string {
     const deployments = ['prod'].slice(0, targets).map(
-        d => `      - name: ${d}\n        target: ${GRAPH}_${d}\n`);
-    return `version: "0.2.0.dev0/google"
-semantic_model:
-  - name: commerce
-${targets ? `    deployments:\n${deployments.join('')}` : ''}\
-    entities:
-      - name: customer
-        source: ${BQ('dev', 'customer')}
-        primary_key: [c_id]
-        fields:
-          - { name: c_id, expression: c_id }
-      - name: purchase
-        source: ${BQ('dev', 'purchase')}
-        primary_key: [p_id]
-        fields:
-          - { name: p_id, expression: p_id }
-    relationships:
-      - name: placed_by
-        from: purchase
-        to: customer
-${joined ? '        from_columns: [p_customer]\n        to_columns: [c_id]\n' : ''}`;
+        d => `  - name: ${d}\n    target: ${GRAPH}_${d}\n`);
+    return `version: "0.3.0.dev0/google"
+name: commerce
+${targets ? `deployments:\n${deployments.join('')}` : ''}\
+entities:
+  - name: customer
+    source: ${BQ('dev', 'customer')}
+    primary_key: [c_id]
+    fields:
+      - { name: c_id, expression: ${ansi('c_id')} }
+  - name: purchase
+    source: ${BQ('dev', 'purchase')}
+    primary_key: [p_id]
+    fields:
+      - { name: p_id, expression: ${ansi('p_id')} }
+      - { name: p_customer, expression: ${ansi('p_customer')} }
+relationships:
+  - name: placed_by
+    from: purchase
+    to: customer
+${joined ? '    from_columns: [p_customer]\n    to_columns: [c_id]\n' : ''}`;
   }
 
   // `model`, a commerce document with no deployments, with one graph
   // deployment per profile in `profiles`, each named after and applying it.
   const deploying = (model: string, ...profiles: string[]) => model.replace(
-      '  - name: commerce\n', p => `${p}    deployments:\n` + profiles.map(
-          d => `      - name: ${d}\n        target: ${GRAPH}_${d}\n` +
-              `        profile: ${d}\n`).join(''));
+      'name: commerce\n', p => `${p}deployments:\n` + profiles.map(
+          d => `  - name: ${d}\n    target: ${GRAPH}_${d}\n` +
+              `    profile: ${d}\n`).join(''));
 
   // `model` with only an abstract entity, which passes static checks and makes
   // a graph generator fail with no node table.
   const abstractOnly = (model: string) => model.replace(
-      /    entities:\n[\s\S]*$/,
-      '    entities:\n      - name: party\n        abstract: true\n');
+      /entities:\n[\s\S]*$/,
+      'entities:\n  - name: party\n    abstract: true\n');
 
   // `model` with no source on customer.
   const customerUnbound = (model: string) =>
-      model.replace(`        source: ${BQ('dev', 'customer')}\n`, '');
+      model.replace(`    source: ${BQ('dev', 'customer')}\n`, '');
+
+  // Adds a bound `c_email` field to customer in a model or profile.
+  const withEmail = (text: string) => text.replace(
+      `      - { name: c_id, expression: ${ansi('c_id')} }\n`,
+      p => `${p}      - { name: c_email, expression: ${ansi('c_email')} }\n`);
+  const withEmailProfile = (text: string) => text.replace(
+      `[{ name: c_id, expression: ${ansi('c_id')} }]`,
+      `[{ name: c_id, expression: ${ansi('c_id')} }, { name: c_email, expression: ${ansi('c_email')} }]`);
 
   // `text` with the join on c_email in place of c_id.
   const joinOnEmail = (text: string) =>
@@ -681,7 +680,7 @@ ${joined ? '        from_columns: [p_customer]\n        to_columns: [c_id]\n' : 
   const own = (binding: string, to: string) =>
       `relationship 'placed_by' in model 'commerce' (${binding}): its ` +
       `to_columns ["${to}"] cover no primary or unique key of 'customer'; ` +
-      "join on every column of one of its keys, and declare that key if " +
+      "join on every field of one of its keys, and declare that key if " +
       "'customer' has none.";
 
   // A profile file that binds both entities to the prod tables and the join
@@ -693,11 +692,11 @@ entities:
   - name: customer
     source: ${BQ('prod', 'customer')}
     primary_key: ["${key}"]
-    fields: [{ name: c_id, expression: c_id }]
+    fields: [{ name: c_id, expression: ${ansi('c_id')} }]
   - name: purchase
     source: ${BQ('prod', 'purchase')}
     primary_key: [p_id]
-    fields: [{ name: p_id, expression: p_id }]
+    fields: [{ name: p_id, expression: ${ansi('p_id')} }, { name: p_customer, expression: ${ansi('p_customer')} }]
 relationships:
   - name: placed_by
     from_columns: [p_customer]
@@ -707,7 +706,7 @@ relationships:
 
   // A field that reads `expression`, by default the column `name`.
   const col = (name: string, expression = name) =>
-      `{ name: ${name}, expression: ${expression} }`;
+      `{ name: ${name}, expression: ${ansi(expression)} }`;
   // A profile entity bound to its prod table, with key `key` and `fields`.
   const prodEntity = (name: string, key: string, ...fields: string[]) =>
       `  - name: ${name}\n    source: ${BQ('prod', name)}\n    primary_key: [${key}]\n` +
@@ -820,7 +819,7 @@ relationships:
   const PROFILE_HINT = HINT.slice(0, -1);
   // Field amount, whose one text is `text` in `dialect`.
   const amount = (dialect: string, text: string) =>
-      `{ name: amount, expression: { dialects: [{ dialect: ${dialect}, ` +
+      `{ name: amount, expression: { nonportable_dialects: [{ dialect: ${dialect}, ` +
       `expression: ${text} }] } }`;
 
   beforeEach(() => {
@@ -854,20 +853,20 @@ relationships:
         'clusters/c/databases/shop';
     // customer with field note unbound, deployed by `deployments`.
     const noteUnbound = (source: string, deployments: string) =>
-        `${commerce().replace(/    entities:\n[\s\S]*$/, `    entities:
-      - name: customer
-        source: ${source}
-        primary_key: [c_id]
-        fields:
-          - { name: c_id, expression: c_id }
-          - { name: note }
-`)}${deployments ? `    deployments:\n${deployments}` : ''}`;
+        `${commerce().replace(/entities:\n[\s\S]*$/, `entities:
+  - name: customer
+    source: ${source}
+    primary_key: [c_id]
+    fields:
+      - { name: c_id, expression: ${ansi('c_id')} }
+      - { name: note }
+`)}${deployments ? `deployments:\n${deployments}` : ''}`;
     const report = (target: string, source: string) => [
       `    target: ${target}`, '    sources:', `      customer -> ${source}`,
       '    cannot answer:', '      field customer.note (unbound)'];
     const AD_SOURCE = `${ALLOYDB}/schemas/public/tables/customer`;
     const AD_MODEL = {'commerce.yaml': noteUnbound(
-        AD_SOURCE, `      - { name: ad, target: ${ALLOYDB} }\n`)};
+        AD_SOURCE, `  - { name: ad, target: ${ALLOYDB} }\n`)};
     const NONE = '(none; no deployment names this profile)';
     for (const [label, files, profile, header, want, code] of [
              ['an AlloyDB deployment, --profile default', AD_MODEL, 'default',
@@ -879,7 +878,7 @@ relationships:
               undefined, NO_PROFILES, report(NONE, BQ('dev', 'customer')), 0],
              ['a graph deployment push rejects, beside a named profile',
               {'commerce.yaml': noteUnbound(BQ('dev', 'customer'),
-                   `      - { name: bq, target: ${GRAPH} }\n`),
+                   `  - { name: bq, target: ${GRAPH} }\n`),
                'commerce.profile.prod.yaml': `name: prod\nentities:\n` +
                    prodEntity('customer', 'c_id', col('c_id'), col('note'))},
               undefined, INLINE, report(GRAPH, BQ('dev', 'customer')), 1],
@@ -892,48 +891,24 @@ relationships:
     }
   });
 
-  // On `customer`, inheritance removes `party.` from `party.customer.` and
-  // leaves only the qualifier `customer.`.
-  const PARTIES = `version: "0.2.0.dev0/google"
-semantic_model:
-  - name: commerce
-    entities:
-      - name: party
-        source: ${BQ('dev', 'party')}
-        primary_key: [id]
-        fields:
-          - { name: id, expression: id }
-          - { name: notes }
-      - name: customer
-        extends: [party]
-        source: ${BQ('dev', 'customer')}
-        primary_key: [id]
-        fields: [{ name: id, expression: id }]
+  const PARTIES = `version: "0.3.0.dev0/google"
+name: commerce
+entities:
+  - name: party
+    source: ${BQ('dev', 'party')}
+    primary_key: [id]
+    fields:
+      - { name: id, expression: ${ansi('id')} }
+      - { name: notes }
+  - name: customer
+    extends: [party]
+    source: ${BQ('dev', 'customer')}
+    primary_key: [id]
+    fields: [{ name: id, expression: ${ansi('id')} }]
 `;
-  const partiesProfile = (exclude: boolean) => `name: prod\nentities:\n` +
-      prodEntity('party', 'id', col('id'), col('notes', '"party.customer."')) +
-      prodEntity('customer', 'id', col('id')) + (exclude ? '    fields_exclude: [notes]\n' : '');
-  const NOTES_INHERITED = "entity 'customer' inherits field 'notes': read " +
-      "on 'customer', 'expression' is only the qualifier 'customer.'; write " +
-      "the field's SQL";
-
-  // A catalog-only push publishes every field, exclusions lifted. The check
-  // that an inherited field holds SQL still leaves out a field the profile
-  // excludes on the entity, as applying the profile does.
-  test('exits 0 when a profile file excludes an inherited field that holds no SQL on the entity', async () => {
-    writeScope({
-      'commerce.yaml': PARTIES,
-      'commerce.profile.prod.yaml': partiesProfile(true),
-    });
-    expect(await pushResult()).toEqual({code: 0, errors: []});
-    expect(await profiles()).toBe(0);
-    expect(profileSection('prod')).toContain('      customer -> bigquery.googleapis.com/projects/acme/datasets/prod/tables/customer');
-    expect(errs).toEqual([]);
-    writeScope({'commerce.profile.prod.yaml': partiesProfile(false)});
-    const {code, errors} = await pushResult();
-    expect(code).toBe(1);
-    expect(errors.join('\n')).toContain(NOTES_INHERITED);
-  });
+  const partiesProfile = () => `name: prod\nentities:\n` +
+      prodEntity('party', 'id', col('id'), col('notes', 'p_notes')) +
+      prodEntity('customer', 'id', col('id')) + '    fields_exclude: [notes]\n';
 
   // Each scope makes a plain push fail. A new check push gains needs only a
   // new row here.
@@ -949,10 +924,10 @@ semantic_model:
       },
     ],
     [
-      'a profile file sets a primary key the join does not cover',
+      'a profile file sets a primary key naming an unknown field',
       {
         'commerce.yaml': commerce(),
-        'commerce.profile.prod.yaml': profileFile('prod', 'LOWER(c_id)'),
+        'commerce.profile.prod.yaml': profileFile('prod', 'c_unknown'),
       },
     ],
     [
@@ -960,13 +935,13 @@ semantic_model:
       {
         'commerce.yaml': customerUnbound(commerce()),
         'commerce.profile.prod.yaml':
-            'name: prod\nentities:\n  - name: customer\n    primary_key: ["LOWER(c_id)"]\n',
+            'name: prod\nentities:\n  - name: customer\n    primary_key: [c_unknown]\n',
       },
     ],
     [
       'the model file does not load on its own',
       {
-        'commerce.yaml': commerce().replace('        to_columns: [c_id]\n', ''),
+        'commerce.yaml': commerce().replace('    to_columns: [c_id]\n', ''),
         'commerce.profile.prod.yaml':
             'name: prod\nrelationships:\n  - name: placed_by\n    to_columns: [c_id]\n',
       },
@@ -986,7 +961,7 @@ semantic_model:
   test('prints push\'s errors at the profile\'s indent, under a heading', async () => {
     writeScope({
       'commerce.yaml': commerce(),
-      'commerce.profile.prod.yaml': profileFile('prod', 'LOWER(c_id)'),
+      'commerce.profile.prod.yaml': profileFile('prod', 'c_unknown'),
     });
     const pushed = await pushResult();
     expect(pushed.errors).toHaveLength(1);
@@ -1008,9 +983,9 @@ semantic_model:
   test('prints each failing profile\'s errors under its own name', async () => {
     writeScope({
       'commerce.yaml': commerce(),
-      'commerce.profile.a.yaml': profileFile('a', 'LOWER(c_id)'),
+      'commerce.profile.a.yaml': profileFile('a', 'c_unknown'),
       'commerce.profile.b.yaml':
-          'name: b\nrelationships:\n  - name: placed_by\n    to_columns: [c_email]\n',
+          'name: b\nrelationships:\n  - name: placed_by\n    to_columns: [c_id]\n',
     });
     const {errors} = await pushResult();
     const [a, b] = ['a', 'b'].map(p => errors.filter(
@@ -1071,8 +1046,8 @@ semantic_model:
   // and the report gives the error above the profiles.
   test('checks the inline bindings beside a profile file', async () => {
     writeScope({
-      'commerce.yaml': joinOnEmail(commerce()),
-      'commerce.profile.prod.yaml': profileFile('prod'),
+      'commerce.yaml': joinOnEmail(withEmail(commerce({targets: 1}))),
+      'commerce.profile.prod.yaml': withEmailProfile(profileFile('prod')),
     });
     const pushed = await pushResult();
     expect(pushed).toEqual({code: 1, errors: [own('commerce', 'c_email')]});
@@ -1087,9 +1062,9 @@ semantic_model:
 
   // `text` with a 130 KiB third-party block on the model, which push stores.
   const bigBlock = (text: string) => text.replace(
-      '  - name: commerce\n',
-      `  - name: commerce\n    custom_extensions:\n      - {vendor_name: DBT, ` +
-          `data: ${'x'.repeat(130 * 1024)}}\n`);
+      'name: commerce\n',
+      `name: commerce\nnonportable_extensions:\n  - vendor_name: DBT\n` +
+          `    data:\n      payload: ${'x'.repeat(130 * 1024)}\n`);
   // Push gives a scope with two models its one-model error, once, and does
   // not check the aspects.
   test('prints only push\'s one-model error for two models and an aspect ' +
@@ -1134,13 +1109,13 @@ semantic_model:
 
   // Customer's c_id and 200 fields that each read a column with a long name.
   // Each file that binds them all adds about 48 KB to customer's aspect.
-  const WIDE = `fields: [{ name: c_id, expression: c_id }, ${
-      Array.from({length: 200}, (_, i) => `{ name: f${i}, expression: c${
-          'x'.repeat(200)}${i} }`).join(', ')}]`;
+  const WIDE = `fields: [{ name: c_id, expression: ${ansi('c_id')} }, ${
+      Array.from({length: 200}, (_, i) => `{ name: f${i}, expression: ${ansi(`c${
+          'x'.repeat(200)}${i}`)} }`).join(', ')}]`;
   // The model file and a profile file for each of `names`, each binding WIDE.
   const wideScope = (...names: string[]) => ({
     'commerce.yaml': commerce().replace(
-        'fields:\n          - { name: c_id, expression: c_id }', WIDE),
+        `fields:\n      - { name: c_id, expression: ${ansi('c_id')} }`, WIDE),
     ...Object.fromEntries(names.map(p => [
       `commerce.profile.${p}.yaml`,
       profileFile(p).replace(/fields: \[\{ name: c_id.*/, WIDE),
@@ -1191,8 +1166,8 @@ semantic_model:
            warned.push(String(m));
          });
          const model = commerce().replace(
-             '  - name: commerce\n',
-             '  - name: commerce\n    ai_context: {custom: {cap: .inf}}\n');
+             'name: commerce\n',
+             'name: commerce\nai_context: {custom: {cap: .inf}}\n');
          writeScope({
            'commerce.yaml': model,
            'commerce/metrics/gone.overview.md': 'Old.\n',
@@ -1208,8 +1183,8 @@ semantic_model:
              [`Warning: ${warning}`, `Warning: ${sidecar}`]));
          // With or without deployments, the report warns once, as push does.
          const deployed = commerce({targets: 1}).replace(
-             '  - name: commerce\n',
-             '  - name: commerce\n    ai_context: {custom: {cap: .inf}}\n');
+             'name: commerce\n',
+             'name: commerce\nai_context: {custom: {cap: .inf}}\n');
          for (const m of [model, deployed]) {
            writeScope({'commerce.yaml': m});
            expect(await profiles()).toBe(0);
@@ -1277,16 +1252,20 @@ semantic_model:
             'databases/db/schemas/public/tables/');
     const STAGING = `name: staging\nentities:\n  - name: customer\n    source: ${
         BQ('staging', 'customer')}\n    primary_key: [c_id]\n` +
-        '    fields: [{ name: c_id, expression: c_id }]\n';
+        `    fields: [{ name: c_id, expression: ${ansi('c_id')} }]\n`;
     // Profile staging's errors in `file`, in a model that calls an entity a
-    // `word`.
+    // `word`. In 0.3.0 a profile inherits join fields when omitted, so only
+    // the missing source on purchase fails completeness.
     const incomplete = (file: string, word = 'entity') => [
       `[${file}] profile 'staging': ${word} 'purchase' has no source in this ` +
           'profile',
-      `[${file}] profile 'staging': relationship 'placed_by' has no join ` +
-          "columns in this profile; a named profile states both " +
-          "'from_columns' and 'to_columns' itself",
     ];
+    const halfBoundJoin = (file: string, stated: 'from_columns'|'to_columns') => {
+      const other = stated === 'from_columns' ? 'to_columns' : 'from_columns';
+      return `[${file}] profile 'staging': relationship 'placed_by' sets ` +
+          `'${stated}' without '${other}'; state both 'from_columns' and ` +
+          "'to_columns' together";
+    };
 
     // The report gives a profile's errors under that profile.
     test('when the push deploys another binding', async () => {
@@ -1308,9 +1287,11 @@ semantic_model:
     // covers no key, and gives push's errors.
     test('and --print-store refuses the scope with push\'s errors', async () => {
       writeScope({
-        'commerce.yaml': commerce({targets: 1}),
-        'commerce.profile.a.yaml': profileFile('a'),
-        'commerce.profile.b.yaml': joinOnEmail(profileFile('b')),
+        'commerce.yaml': withEmail(commerce({targets: 1})).replace(
+            `    target: ${GRAPH}_prod\n`,
+            `    target: ${GRAPH}_prod\n  - name: b\n    target: ${GRAPH}_b\n    profile: b\n`),
+        'commerce.profile.a.yaml': withEmailProfile(profileFile('a')),
+        'commerce.profile.b.yaml': joinOnEmail(withEmailProfile(profileFile('b'))),
       });
       const {code, errors} = await pushResult();
       expect(code).toBe(1);
@@ -1318,33 +1299,13 @@ semantic_model:
       expect(logs).toEqual(errors.map(e => `Error: ${e}`));
     });
 
-    // The completeness check also requires each field a profile binds to hold
-    // SQL on each entity that inherits it, as applying the profile does. A
-    // plain push reports such a field once, in the words a push of the
-    // profile gives, and the report gives it under the profile.
-    test('when a profile file leaves an inherited field with no SQL', async () => {
-      writeScope({
-        'commerce.yaml': PARTIES,
-        'commerce.profile.prod.yaml': partiesProfile(false),
-      });
-      const errors =
-          [`[commerce.profile.prod.yaml] profile 'prod': ${NOTES_INHERITED}`];
-      writeScope({'commerce.yaml': deploying(PARTIES, 'prod')});
-      expect(await pushResult()).toEqual({code: 1, errors});
-      writeScope({'commerce.yaml': PARTIES});
-      expect(await pushResult()).toEqual({code: 1, errors});
-      expect(await profiles()).toBe(1);
-      expect(rejects(profileSection('prod'))).toEqual(errors);
-      expect(section(INLINE)).toEqual([]);
-    });
-
     // The model file's customer restates each field it inherits whose
     // expression reads a column. Push reports a broken hierarchy alone.
     test('when the model file leaves a subtype reading its parent\'s column', async () => {
-      const unrestated = PARTIES.replace(/ {8}fields: .*\n$/, '');
+      const unrestated = PARTIES.replace(/ {4}fields: .*\n$/, '');
       writeScope({
         'commerce.yaml': unrestated,
-        'commerce.profile.prod.yaml': partiesProfile(true),
+        'commerce.profile.prod.yaml': partiesProfile(),
       });
       const inherited = "entity 'customer' in model 'commerce' (commerce): " +
           "field 'id' is inherited from 'party', whose expression reads " +
@@ -1361,12 +1322,12 @@ semantic_model:
       // A customer the model file gives no table has nothing to restate there.
       writeScope({
         'commerce.yaml': deploying(
-            unrestated.replace(/ {8}source: .*\n(?=.*\n$)/, ''), 'prod'),
+            unrestated.replace(/ {4}source: .*\n(?=.*\n$)/, ''), 'prod'),
       });
       expect(await pushResult()).toEqual({code: 0, errors: []});
       // An expression on an abstract party gets only the abstract error.
       writeScope({
-        'commerce.yaml': unrestated.replace(/ {8}source: .*\n.*\n/, '        abstract: true\n'),
+        'commerce.yaml': unrestated.replace(/ {4}source: .*\n.*\n/, '    abstract: true\n'),
         'commerce.profile.prod.yaml':
             `name: prod\nentities:\n${prodEntity('customer', 'id')}    fields_exclude: [notes]\n`,
       });
@@ -1375,7 +1336,7 @@ semantic_model:
             'carry an expression; bind it on each concrete subtype instead.']});
     });
 
-    // The model file's join columns do not stand in for a side a named
+    // The model file's join fields do not stand in for a side a named
     // profile leaves out. A profile that states one side gets the
     // completeness error from a push of any binding, from `kcmd profiles`
     // under the profile, and from the runtime.
@@ -1383,17 +1344,13 @@ semantic_model:
       const oneSide = (columns: string) => profileFile('staging').replace(
           /relationships:[\s\S]*/,
           `relationships:\n  - {name: placed_by, ${columns}}\n`);
-      const error = incomplete('commerce.profile.staging.yaml')[1];
-      // With the model file's to_columns, two from_columns would be uneven.
-      // With no join columns in the model file, one side would be half a
-      // join. With the model file's from_columns, to_columns [c_id] alone
-      // would complete the join.
-      const cases: Array<[string, string]> = [
-        [commerce(), 'from_columns: [p_customer, p_region]'],
-        [commerce({joined: false}), 'to_columns: [c_id]'],
-        [commerce(), 'to_columns: [c_id]'],
+      const cases: Array<[string, string, 'from_columns'|'to_columns']> = [
+        [commerce(), 'from_columns: [p_customer, p_id]', 'from_columns'],
+        [commerce({joined: false}), 'to_columns: [c_id]', 'to_columns'],
+        [commerce(), 'to_columns: [c_id]', 'to_columns'],
       ];
-      for (const [model, columns] of cases) {
+      for (const [model, columns, stated] of cases) {
+        const error = halfBoundJoin('commerce.profile.staging.yaml', stated);
         const expected = {columns, code: 1, errors: [error]};
         for (const text of [deploying(model, 'staging'), model]) {
           writeScope({
@@ -1418,132 +1375,60 @@ semantic_model:
       writeScope({
         'commerce.yaml': deploying(commerce(), 'a'),
         'commerce.profile.a.yaml': profileFile('a'),
-        'commerce.profile.b.yaml': profileFile('b', 'LOWER(c_id)'),
+        'commerce.profile.b.yaml': profileFile('b', 'c_unknown'),
       });
       expect(await pushResult()).toEqual({
         code: 1,
         errors: [
-          "[commerce.profile.b.yaml] profile 'b': entity 'customer' key " +
-              "column 'LOWER(c_id)' is not a physical column name",
+          "[commerce.profile.b.yaml] profile 'b': entity 'customer': " +
+              "primary_key names 'c_unknown', which is not a field of " +
+              "'customer'; keys and join columns name fields",
         ],
       });
     });
 
-    // leaf extends root directly and through mid, so it inherits mid's
-    // binding of b, the one inheritance keeps. Profile prod excludes a on
-    // leaf. Only the binding of b given here as `kept` reads a. With
-    // `deploy`, a deployment applies that profile.
-    describe('and reads the binding of an inherited field that inheritance keeps', () => {
-      const model = (rootB: string, midB: string) => `version: "0.2.0.dev0/google"
-semantic_model:
-  - name: commerce
-    entities:
-      - name: root
-        source: ${BQ('dev', 'root')}
-        primary_key: [r_id]
-        fields:
-          - { name: a, expression: col_a }
-          - { name: b, expression: "${rootB}" }
-      - name: mid
-        extends: [root]
-        source: ${BQ('dev', 'mid')}
-        primary_key: [m_id]
-        fields:
-          - { name: a, expression: mid_a }
-          - { name: b, expression: "${midB}" }
-      - name: leaf
-        extends: [root, mid]
-        source: ${BQ('dev', 'leaf')}
-        primary_key: [l_id]
-        fields:
-          - { name: a, expression: leaf_a }
-`;
-      const scope = (rootB: string, midB: string, deploy?: string) => ({
-        'commerce.yaml': deploy ? deploying(model(rootB, midB), deploy) :
-                                  model(rootB, midB),
-        'commerce.profile.prod.yaml': `name: prod\nentities:\n` +
-            prodEntity('root', 'r_id', col('a', 'col_a')) +
-            prodEntity('mid', 'm_id', col('a', 'mid_a')) +
-            `${prodEntity('leaf', 'l_id')}    fields_exclude: [a]\n`,
-      });
-
-      test('when the kept binding reads the excluded field', async () => {
-        const errors = [
-          "[commerce.profile.prod.yaml] profile 'prod': field 'leaf.b' " +
-              "depends on 'leaf.a', which this profile excludes; add 'b' " +
-              "to the 'fields_exclude' of entity 'leaf', or rebind it",
-        ];
-        for (const deploy of [undefined, 'prod']) {
-          writeScope(scope('1', 'mid.a + 1', deploy));
-          expect({deploy, ...await pushResult()})
-              .toEqual({deploy, code: 1, errors});
-        }
-      });
-
-      test('when only a nearer ancestor\'s binding reads it', async () => {
-        for (const deploy of [undefined, 'prod']) {
-          writeScope(scope('root.a + 1', '1', deploy));
-          expect({deploy, ...await pushResult()})
-              .toEqual({deploy, code: 0, errors: []});
-        }
-      });
-    });
-
-    // Profile b renames purchase's key column while keeping the same key shape.
+    // Profile b overrides purchase's key field while keeping the same key shape.
     test('and still pushes when they are complete', async () => {
       writeScope({
         'commerce.yaml': commerce({targets: 1}),
         'commerce.profile.a.yaml': profileFile('a'),
         'commerce.profile.b.yaml':
-            profileFile('b').replace('[p_id]', '[p_key]'),
+            profileFile('b').replace('[p_id]', '[p_customer]'),
       });
       expect(await pushResult()).toEqual({code: 0, errors: []});
     });
 
-    // Profile b states a key of two columns for purchase, whose key in the
+    // Profile b states a key of two fields for purchase, whose key in the
     // model file has one.
     test('and refuses a profile whose key shape differs from the model file', async () => {
       writeScope({
         'commerce.yaml': commerce({targets: 1}),
         'commerce.profile.a.yaml': profileFile('a'),
         'commerce.profile.b.yaml':
-            profileFile('b').replace('[p_id]', '[p_id, p_line]'),
+            profileFile('b').replace('[p_id]', '[p_id, p_customer]'),
       });
       expect(await pushResult()).toEqual({
         code: 1,
         errors: [
           "[commerce.profile.b.yaml] profile 'b': entity 'purchase' " +
-              'primary_key states 2 columns where the model file states 1; ' +
-              "a profile's keys keep the model file's key shape, so state 1",
+              'primary_key lists 2 fields, and the model file\'s lists 1; ' +
+              "a profile's keys must keep the model file's key shape",
         ],
       });
-    });
-
-    // An empty unique key counts as none, so a profile need not state unique
-    // keys for purchase.
-    test('and counts an empty unique key as none', async () => {
-      const model = commerce().replace('primary_key: [p_id]', 'unique_keys: [[]]');
-      for (const text of [model, deploying(model, 'a')]) {
-        writeScope({
-          'commerce.yaml': text,
-          'commerce.profile.a.yaml': profileFile('a'),
-        });
-        expect(await pushResult()).toEqual({code: 0, errors: []});
-      }
     });
 
     // Push warns about the SQL it cannot read in the model it deploys, so a
     // profile's check warns only about the SQL the profile writes.
     test('and warns once for each SQL text the parser cannot read', async () => {
       writeScope({
-        'commerce.yaml': `${commerce()}    metrics:
-      - name: bad
-        entity: purchase
-        expression: "SUM(purchase.p_id"
+        'commerce.yaml': `${commerce()}metrics:
+  - name: bad
+    entity: purchase
+    expression: ${ansi('"SUM(purchase.p_id"')}
 `,
         'commerce.profile.a.yaml': profileFile('a'),
         'commerce.profile.b.yaml': profileFile('b').replace(
-            'expression: c_id }', 'expression: "LOWER(c_id" }'),
+            `expression: ${ansi('c_id')}`, `expression: ${ansi('"LOWER(c_id"')}`),
       });
       const warn = spyOn(console, 'warn').mockImplementation(() => {});
       expect(await pushResult()).toEqual({code: 0, errors: []});
@@ -1562,13 +1447,13 @@ semantic_model:
     test('and warns once for a model file entry in another dialect that the parser cannot read', async () => {
       writeScope({
         'commerce.yaml': commerce().replace(
-            '          - { name: c_id, expression: c_id }\n',
-            '          - { name: c_id, expression: c_id }\n' +
-                '          - name: c_name\n' +
-                '            expression:\n' +
-                '              dialects:\n' +
-                '                - { dialect: BIGQUERY, expression: customer.c_id }\n' +
-                '                - { dialect: ALLOYDB, expression: "LOWER(customer.c_id" }\n'),
+            `      - { name: c_id, expression: ${ansi('c_id')} }\n`,
+            `      - { name: c_id, expression: ${ansi('c_id')} }\n` +
+                '      - name: c_name\n' +
+                '        expression:\n' +
+                '          nonportable_dialects:\n' +
+                '            - { dialect: BIGQUERY, expression: c_id }\n' +
+                '            - { dialect: ALLOYDB, expression: "LOWER(c_id" }\n'),
         'commerce.profile.alloy.yaml': onAlloy(profileFile('alloy')),
       });
       const warn = spyOn(console, 'warn').mockImplementation(() => {});
@@ -1585,16 +1470,16 @@ semantic_model:
     // Actions are out of scope for the preview, so a `sql` executor in the
     // model file still fails only a push that applies a profile.
     test('but leaves actions to a push that applies the profile', async () => {
-      const model = `${commerce()}    actions:
-      - name: refund
-        executor:
-          sql:
-            statements:
-              - UPDATE purchase SET p_id = p_id WHERE p_id = @order
-        parameters:
-          - {name: order, type: Integer}
-        affects:
-          - {concept: purchase, operation: modify}
+      const model = `${commerce()}actions:
+  - name: refund
+    executor:
+      sql:
+        statements:
+          - UPDATE purchase SET p_id = p_id WHERE p_id = @order
+    parameters:
+      - {name: order, type: Integer}
+    affects:
+      - {concept: purchase, operation: modify}
 `;
       writeScope({
         'commerce.yaml': model,
@@ -1609,9 +1494,9 @@ semantic_model:
     // The comparison skips what push's key check or the completeness check
     // reports.
     test('and reports each key and join problem at most once', async () => {
-      const model = () => joinOnEmail(commerce());
-      const unknown = (binding: string) =>
-          `model 'commerce' (${binding}): entity 'customer' extends unknown ` +
+      const model = () => joinOnEmail(withEmail(commerce({targets: 1})));
+      const unknown = (binding: string, entity = 'purchase') =>
+          `model 'commerce' (${binding}): entity '${entity}' extends unknown ` +
           "entity 'nope'; it is not defined in the model. Checks that need " +
           'the resolved model are skipped until this is fixed.';
       const file = 'commerce.profile.staging.yaml';
@@ -1619,34 +1504,35 @@ semantic_model:
           [string, Record<string, string>, Record<string, string[]>]> = [
         ['the model file alone', {'commerce.yaml': model()},
          {model: [own('commerce', 'c_email')]}],
-        ['a profile with no join, so push checks the model file\'s', {
+        ['a profile with a half-bound join, so push checks the model file\'s', {
           'commerce.yaml': model(),
-          [file]: profileFile('staging').replace(/relationships:[\s\S]*/, ''),
+          [file]: withEmailProfile(profileFile('staging')).replace(
+              /relationships:[\s\S]*/,
+              'relationships:\n  - {name: placed_by, from_columns: [p_customer]}\n'),
         }, {
           model: [own('commerce', 'c_email')],
-          staging: [incomplete(file)[1]],
+          staging: [halfBoundJoin(file, 'from_columns')],
         }],
         ['profile a\'s own join', {
-          'commerce.yaml': commerce(),
-          'commerce.profile.a.yaml': profileFile('a').replace(
-              'to_columns: [c_id]', 'to_columns: ["`c_name`"]'),
-        }, {a: [compared('a', '`c_name`')]}],
-        // Keys and join columns are compared as written, so a field of the
-        // key's name bound to "c_id" changes nothing.
+          'commerce.yaml': deploying(withEmail(commerce()), 'a'),
+          'commerce.profile.a.yaml': joinOnEmail(withEmailProfile(profileFile('a'))),
+        }, {a: [compared('a', 'c_email')]}],
+        // Keys and join fields resolve by field name, so binding c_id to
+        // "c_id" in AlloyDB changes nothing.
         ['an AlloyDB field named like the key bound to "c_id"', {
           'commerce.yaml': commerce(),
           'commerce.profile.x.yaml': onAlloy(profileFile('x')).replace(
-              '{ name: c_id, expression: c_id }', '{ name: c_id, ' +
-                  'expression: {dialects: [{dialect: ALLOYDB, expression: ' +
-                  '\'"c_id"\'}]} }'),
+              `{ name: c_id, expression: ${ansi('c_id')} }`,
+              '{ name: c_id, expression: { nonportable_dialects: [{ dialect: ' +
+                  'ALLOYDB, expression: \'"c_id"\' }] } }'),
         }, {x: []}],
-        ['customer extends an unknown entity, and a join is still compared', {
-          'commerce.yaml': commerce().replace(
-              'name: customer\n', 'name: customer\n        extends: [nope]\n'),
-          'commerce.profile.a.yaml': profileFile('a'),
-          'commerce.profile.b.yaml': joinOnEmail(profileFile('b')),
+        ['purchase extends an unknown entity, and a join to customer is still compared', {
+          'commerce.yaml': deploying(withEmail(commerce()).replace(
+              '  - name: purchase\n', '  - name: purchase\n    extends: [nope]\n'), 'a', 'b'),
+          'commerce.profile.a.yaml': withEmailProfile(profileFile('a')),
+          'commerce.profile.b.yaml': joinOnEmail(withEmailProfile(profileFile('b'))),
         }, {
-          model: [unknown('commerce')],
+          model: [unknown('commerce', 'purchase')],
           a: [],
           b: [compared('b', 'c_email')],
         }],
@@ -1654,7 +1540,16 @@ semantic_model:
       for (const [label, files, sections] of cases) {
         fs.rmSync(path.join(dir, 'catalog'), {recursive: true, force: true});
         writeScope(files);
-        await expectReport(sections, label);
+        if (label.includes('AlloyDB')) {
+          const warn = spyOn(console, 'warn').mockImplementation(() => {});
+          warn.mockClear();
+          await expectReport(sections, label);
+          expect(warn.mock.calls.map(c => c.join(' '))
+                     .filter(w => w.includes('placed_by')))
+              .toEqual([]);
+        } else {
+          await expectReport(sections, label);
+        }
       }
     });
 
@@ -1679,11 +1574,12 @@ semantic_model:
     test('and warns about the model file SQL the applied profile replaces', async () => {
       writeScope({
         'commerce.yaml': deploying(commerce().replace(
-            '          - { name: c_id, expression: c_id }\n',
-            '          - { name: c_id, expression: c_id }\n' +
-                '          - { name: c_code, expression: "LOWER(c_id" }\n'), 'a'),
+            `      - { name: c_id, expression: ${ansi('c_id')} }\n`,
+            `      - { name: c_id, expression: ${ansi('c_id')} }\n` +
+                `      - { name: c_code, expression: ${ansi('"LOWER(c_id"')} }\n`), 'a'),
         'commerce.profile.a.yaml': profileFile('a').replace(
-            'expression: c_id }', '$&, { name: c_code, expression: c_id }'),
+            `expression: ${ansi('c_id')} }`,
+            `$&, { name: c_code, expression: ${ansi('c_id')} }`),
         'commerce.profile.b.yaml': profileFile('b'),
       });
       const warn = spyOn(console, 'warn').mockImplementation(() => {});
@@ -1700,27 +1596,26 @@ semantic_model:
     // The same holds for a redeclared field the applied profile excludes.
     test('and warns about the model file SQL of a redeclared field the applied profile excludes', async () => {
       writeScope({
-        'commerce.yaml': deploying(`version: "0.2.0.dev0/google"
-semantic_model:
-  - name: commerce
-    entities:
-      - name: party
-        abstract: true
-        fields:
-          - { name: id }
-          - { name: code }
-      - name: customer
-        extends: [party]
-        source: ${BQ('dev', 'customer')}
-        primary_key: [c_id]
-        fields:
-          - { name: id, expression: c_id }
-          - { name: code, expression: "LOWER(c_id" }
+        'commerce.yaml': deploying(`version: "0.3.0.dev0/google"
+name: commerce
+entities:
+  - name: party
+    abstract: true
+    fields:
+      - { name: id }
+      - { name: code }
+  - name: customer
+    extends: [party]
+    source: ${BQ('dev', 'customer')}
+    primary_key: [id]
+    fields:
+      - { name: id, expression: ${ansi('c_id')} }
+      - { name: code, expression: ${ansi('"LOWER(c_id"')} }
 `, 'a'),
         'commerce.profile.a.yaml': `name: a\nentities:\n${
-            prodEntity('customer', 'c_id', col('id', 'c_id'))}    fields_exclude: [code]\n`,
+            prodEntity('customer', 'id', col('id', 'c_id'))}    fields_exclude: [code]\n`,
         'commerce.profile.b.yaml':
-            `name: b\nentities:\n${prodEntity('customer', 'c_id', col('id', 'c_id'))}`,
+            `name: b\nentities:\n${prodEntity('customer', 'id', col('id', 'c_id'))}`,
       });
       const warn = spyOn(console, 'warn').mockImplementation(() => {});
       expect(await pushResult()).toEqual({code: 0, errors: []});
@@ -1762,7 +1657,7 @@ semantic_model:
         'commerce.profile.a1.yaml': profileFile('a1'),
         'commerce.profile.a2.yaml': profileFile('a2'),
         'commerce.profile.b.yaml': profileFile('b').replace(
-            'expression: c_id }', 'expression: "LOWER(c_id" }'),
+            `expression: ${ansi('c_id')}`, `expression: ${ansi('"LOWER(c_id"')}`),
       });
       const warn = spyOn(console, 'warn').mockImplementation(() => {});
       expect(await pushResult()).toEqual({code: 0, errors: []});
@@ -1772,41 +1667,40 @@ semantic_model:
     });
 
     // A model in which customer and supplier extend the abstract party, and
-    // supplier binds code. Unless `partner` is false, partner extends both.
-    // `more` is added at the end.
-    const parties = (more = '', partner = true) => `version: "0.2.0.dev0/google"
-semantic_model:
-  - name: commerce
-    entities:
-      - name: party
-        abstract: true
-        fields:
-          - { name: code, datatype: String }
-      - name: customer
-        extends: [party]
-        source: ${BQ('dev', 'customer')}
-        primary_key: [c_id]
-        fields:
-          - { name: c_id, expression: c_id }
-      - name: supplier
-        extends: [party]
-        source: ${BQ('dev', 'supplier')}
-        primary_key: [s_id]
-        fields:
-          - { name: s_id, expression: s_id }
-          - { name: code, expression: supplier.s_id }
-${partner ? `      - name: partner
-        extends: [customer, supplier]
-        source: ${BQ('dev', 'partner')}
-        primary_key: [p_id]
-        fields:
-          - { name: p_id, expression: p_id }
-          - { name: c_id, expression: c_id }
-          - { name: s_id, expression: s_id }
+    // supplier binds code to a constant. Unless `partner` is false, partner
+    // extends both. `more` is added at the end.
+    const parties = (more = '', partner = true) => `version: "0.3.0.dev0/google"
+name: commerce
+entities:
+  - name: party
+    abstract: true
+    fields:
+      - { name: code, datatype: String }
+  - name: customer
+    extends: [party]
+    source: ${BQ('dev', 'customer')}
+    primary_key: [c_id]
+    fields:
+      - { name: c_id, expression: ${ansi('c_id')} }
+  - name: supplier
+    extends: [party]
+    source: ${BQ('dev', 'supplier')}
+    primary_key: [s_id]
+    fields:
+      - { name: s_id, expression: ${ansi('s_id')} }
+      - { name: code, expression: ${ansi(`"'S'"`)} }
+${partner ? `  - name: partner
+    extends: [customer, supplier]
+    source: ${BQ('dev', 'partner')}
+    primary_key: [p_id]
+    fields:
+      - { name: p_id, expression: ${ansi('p_id')} }
+      - { name: c_id, expression: ${ansi('c_id')} }
+      - { name: s_id, expression: ${ansi('s_id')} }
 ` : ''}${more}`;
     // Profile prod for parties: customer, which binds code itself, and supplier.
     const PARTIES_PROD = `name: prod\nentities:\n` +
-        prodEntity('customer', 'c_id', col('c_id'), col('code', 'c_code')) +
+        prodEntity('customer', 'c_id', col('c_id'), col('code', `"'C'"`)) +
         prodEntity('supplier', 's_id', col('s_id'));
     const PARTNER_PROD = prodEntity('partner', 'p_id', col('p_id'), col('c_id'), col('s_id'));
 
@@ -1814,15 +1708,15 @@ ${partner ? `      - name: partner
     // does not resolve, push reports that alone. The break a profile file
     // adds shows once the model file is fixed.
     test('and reports a profile that breaks the hierarchy once the model file resolves', async () => {
-      const model = (shopExtends: string) => parties(`      - name: shop
-${shopExtends}        source: ${BQ('dev', 'shop')}
-        primary_key: [sh_id]
-        fields:
-          - { name: sh_id, expression: sh_id }
+      const model = (shopExtends: string) => parties(`  - name: shop
+${shopExtends}    source: ${BQ('dev', 'shop')}
+    primary_key: [sh_id]
+    fields:
+      - { name: sh_id, expression: ${ansi('sh_id')} }
 `);
       const prod = PARTIES_PROD + PARTNER_PROD + prodEntity('shop', 'sh_id', col('sh_id'));
       writeScope({
-        'commerce.yaml': model('        extends: [ghost]\n'),
+        'commerce.yaml': model('    extends: [ghost]\n'),
         'commerce.profile.prod.yaml': prod,
       });
       expect(await pushResult()).toEqual({
@@ -1864,64 +1758,22 @@ ${shopExtends}        source: ${BQ('dev', 'shop')}
       expect(section(INLINE)).toEqual([]);
     });
 
-    // #516's check that each inherited field holds SQL needs the whole
-    // hierarchy. A profile that breaks it gets the hierarchy error, and the
-    // inherited field is reported once the hierarchy resolves, by a push of
-    // the profile and by every other push alike, once each.
-    test('and reports an inherited field with no SQL once, after the hierarchy resolves', async () => {
-      // Customer gains memo, and vip, which extends customer, follows it.
-      const model = (partner: boolean) => parties('', partner).replace(
-          '{ name: c_id, expression: c_id }\n',
-          `$&          - { name: memo }\n      - name: vip\n        extends: [customer]\n` +
-              `        source: ${BQ('dev', 'vip')}\n        primary_key: [c_id]\n` +
-              '        fields:\n          - { name: c_id, expression: c_id }\n');
-      const prod = (partner: boolean) => `name: prod\nentities:\n` +
-          prodEntity('customer', 'c_id', col('c_id'), col('code', 'c_code'),
-                     col('memo', '"customer.vip."')) +
-          prodEntity('vip', 'c_id', col('c_id'), col('code', 'c_code')) +
-          prodEntity('supplier', 's_id', col('s_id')) + (partner ? PARTNER_PROD : '');
-      const inherited = "entity 'vip' inherits field 'memo': read on 'vip', " +
-          "'expression' is only the qualifier 'vip.'; write the field's SQL";
-      for (const deployed of [false, true]) {
-        writeScope({
-          'commerce.yaml': deployed ? deploying(model(true), 'prod') : model(true),
-          'commerce.profile.prod.yaml': prod(true),
-        });
-        const {code, errors} = await pushResult();
-        expect({deployed, code, errors: errors.filter(e => e.includes("'memo'"))})
-            .toEqual({deployed, code: 1, errors: []});
-        expect({deployed, conflict: errors.filter(e => e.includes(
-                    "inherits field 'code' from 'customer' and from 'supplier'")).length})
-            .toEqual({deployed, conflict: 1});
-      }
-      const errors = [`[commerce.profile.prod.yaml] profile 'prod': ${inherited}`];
-      writeScope({
-        'commerce.yaml': deploying(model(false), 'prod'),
-        'commerce.profile.prod.yaml': prod(false),
-      });
-      expect(await pushResult()).toEqual({code: 1, errors});
-      writeScope({'commerce.yaml': model(false)});
-      expect(await pushResult()).toEqual({code: 1, errors});
-      expect(await profiles()).toBe(1);
-      expect(rejects(profileSection('prod'))).toEqual(errors);
-      expect(section(INLINE)).toEqual([]);
-    });
-
     // Push's own check of the SQL it reads stands down when the model file's
     // hierarchy does not resolve. The profile check then reads what the
     // fields of the profile push applies read, and warns about the SQL it
     // cannot read for every profile.
     test('and checks what push leaves out when the hierarchy does not resolve', async () => {
-      const model = `${commerce().replace(
-          '      - name: customer\n',
-          '      - name: customer\n        extends: [person]\n')}    metrics:
-      - name: bad
-        entity: purchase
-        expression: "SUM(purchase.p_id"
+      const model = `${withEmail(commerce()).replace(
+          '  - name: customer\n',
+          '  - name: customer\n    extends: [person]\n')}metrics:
+  - name: bad
+    entity: purchase
+    expression: ${ansi('"SUM(purchase.p_id"')}
 `;
       const reads = "[commerce.profile.a.yaml] profile 'a': field " +
-          "'customer.c_id' reads entity 'purchase'; a field expression reads " +
-          'only its own entity';
+          "'customer.c_email' references entity 'purchase' in its 'ANSI_SQL' " +
+          "expression; a field expression may only read columns of its own " +
+          "entity's table";
       const unknown = "entity 'customer' extends unknown entity 'person'";
       const warn = spyOn(console, 'warn').mockImplementation(() => {});
       const unread = () => warn.mock.calls.map(c => String(c[0]))
@@ -1929,8 +1781,8 @@ ${shopExtends}        source: ${BQ('dev', 'shop')}
       for (const deployed of [false, true]) {
         writeScope({
           'commerce.yaml': deployed ? deploying(model, 'a') : model,
-          'commerce.profile.a.yaml': profileFile('a').replace(
-              'expression: c_id }', 'expression: purchase.p_id }'),
+          'commerce.profile.a.yaml': withEmailProfile(profileFile('a')).replace(
+              `expression: ${ansi('c_email')}`, `expression: ${ansi('purchase.p_id')}`),
         });
         warn.mockClear();
         expect({deployed, ...await pushResult()}).toEqual({
@@ -1946,15 +1798,15 @@ ${shopExtends}        source: ${BQ('dev', 'shop')}
       }
     });
 
-    // A BigQuery profile cannot run a metric written only in a vendor dialect.
+    // A deployed BigQuery profile cannot run a metric written only in a vendor dialect.
     test('and rejects a vendor-only metric for a BigQuery profile', async () => {
       writeScope({
-        'commerce.yaml': `${commerce()}    metrics:
-      - name: positive_spend
-        entity: purchase
-        expression:
-          dialects:
-            - { dialect: SNOWFLAKE, expression: "SUM(IFF(purchase.p_id > 0, purchase.p_id, 0))" }
+        'commerce.yaml': `${deploying(commerce(), 'prod')}metrics:
+  - name: positive_spend
+    entity: purchase
+    expression:
+      nonportable_dialects:
+        - { dialect: SNOWFLAKE, expression: "SUM(IFF(purchase.p_id > 0, purchase.p_id, 0))" }
 `,
         'commerce.profile.prod.yaml': profileFile('prod'),
       });
@@ -1974,11 +1826,11 @@ ${shopExtends}        source: ${BQ('dev', 'shop')}
     // text reaches no entity, so the profile's error names that error last.
     test('and names the import\'s first error for a vendor-only metric with no entity', async () => {
       writeScope({
-        'commerce.yaml': `${commerce()}    metrics:
-      - name: purchases
-        expression:
-          dialects:
-            - { dialect: SNOWFLAKE, expression: "IFF(TRUE, COUNT(*), 0)" }
+        'commerce.yaml': `${deploying(commerce(), 'prod')}metrics:
+  - name: purchases
+    expression:
+      nonportable_dialects:
+        - { dialect: SNOWFLAKE, expression: "IFF(TRUE, COUNT(*), 0)" }
 `,
         'commerce.profile.prod.yaml': profileFile('prod'),
       });
@@ -1998,7 +1850,7 @@ ${shopExtends}        source: ${BQ('dev', 'shop')}
       writeScope({
         'commerce.yaml': commerce(),
         'commerce.profile.prod.yaml':
-            `version: "0.2.0.dev0/google"\n${profileFile('prod')}`,
+            `version: "0.3.0.dev0/google"\n${profileFile('prod')}`,
       });
       const errors = [
         "[commerce.profile.prod.yaml] profile 'prod' sets 'version'; a " +
@@ -2014,8 +1866,10 @@ ${shopExtends}        source: ${BQ('dev', 'shop')}
       expect(section(INLINE)).toEqual([]);
     });
 
-    // The checks of a profile the push does not apply read a source written
-    // as a GCP resource name for its database and for its dialect.
+    // Profile checks read a source written as a GCP resource name for its
+    // database and for its dialect: an unapplied profile still refuses cross-
+    // database bindings and warns on missing target-dialect text, while a
+    // deployed profile refuses missing target-dialect text.
     test('and reads a source written as a resource name for its database and dialect', async () => {
       const table = (db: string, name: string) =>
           `spanner.googleapis.com/projects/acme/instances/prod/databases/${
@@ -2045,42 +1899,58 @@ ${shopExtends}        source: ${BQ('dev', 'shop')}
         ],
       });
 
+      const bqOnSpanner =
+          ops(table('commerce', 'Customer'), table('commerce', 'Purchase'))
+              .replace(`{ name: c_id, expression: ${ansi('c_id')} }`,
+                       '{ name: c_id, expression: { nonportable_dialects: [{ dialect: ' +
+                           'BIGQUERY, expression: c_id }] } }');
+      const missingSpanner =
+          "[commerce.profile.ops.yaml] profile 'ops': field 'customer.c_id' " +
+          "has no expression for SPANNER or ANSI_SQL, and this profile's " +
+          'sources are SPANNER; give it one';
       writeScope({
-        'commerce.profile.ops.yaml':
-            ops(table('commerce', 'Customer'), table('commerce', 'Purchase'))
-                .replace('{ name: c_id, expression: c_id }',
-                         '{ name: c_id, expression: { dialects: [{ dialect: ' +
-                             'BIGQUERY, expression: c_id }] } }'),
+        'commerce.yaml': commerce(),
+        'commerce.profile.ops.yaml': bqOnSpanner,
+      });
+      const warn = spyOn(console, 'warn').mockImplementation(() => {});
+      warn.mockClear();
+      expect(await pushResult()).toEqual({code: 0, errors: []});
+      expect(warn.mock.calls.map(c => c.join(' '))).toContain(
+          `Warning: ${missingSpanner}`);
+
+      writeScope({
+        'commerce.yaml': deploying(commerce(), 'ops').replace(
+            `${GRAPH}_ops`, `${SPANNER_DB}/graphs/commerce`),
+        'commerce.profile.ops.yaml': bqOnSpanner,
       });
       expect(await pushResult()).toEqual({
         code: 1,
-        errors: [
-          "[commerce.profile.ops.yaml] profile 'ops': field 'customer.c_id' " +
-              "has no expression for SPANNER or ANSI_SQL, and this profile's " +
-              'sources are SPANNER; give it one',
-        ],
+        errors: [missingSpanner],
       });
     });
 
     // A source the loader's reader rejects names no database, so its
     // entity's fields are not held to the dialect of the profile's other
-    // sources. Push reports the source alone here, as a push that selects
-    // the profile does.
+    // sources. Push reports the source alone here, with no missing-dialect
+    // error or warning, as a push that selects the profile does.
     test('and reports a source the reader rejects alone', async () => {
       const spanner = (name: string) =>
           'spanner.googleapis.com/projects/acme/instances/prod/databases/' +
           `commerce/tables/${name}`;
       for (const rejected of ['snowflake:acct.db.public.customer', 'acme.prod.customer']) {
+        const badProfile =
+            profileFile('ops')
+                .replace(BQ('prod', 'customer'), rejected)
+                .replace(BQ('prod', 'purchase'), spanner('Purchase'))
+                .replace(`{ name: c_id, expression: ${ansi('c_id')} }`,
+                         '{ name: c_id, expression: { nonportable_dialects: [{ dialect: ' +
+                             'BIGQUERY, expression: c_id }] } }');
         writeScope({
           'commerce.yaml': commerce(),
-          'commerce.profile.ops.yaml':
-              profileFile('ops')
-                  .replace(BQ('prod', 'customer'), rejected)
-                  .replace(BQ('prod', 'purchase'), spanner('Purchase'))
-                  .replace('{ name: c_id, expression: c_id }',
-                           '{ name: c_id, expression: { dialects: [{ dialect: ' +
-                               'BIGQUERY, expression: c_id }] } }'),
+          'commerce.profile.ops.yaml': badProfile,
         });
+        const warn = spyOn(console, 'warn').mockImplementation(() => {});
+        warn.mockClear();
         const {code, errors} = await pushResult();
         expect({rejected, code, errors}).toEqual({
           rejected,
@@ -2088,6 +1958,9 @@ ${shopExtends}        source: ${BQ('dev', 'shop')}
           errors: [expect.stringContaining(
               "[commerce.profile.ops.yaml] profile 'ops': entity 'customer': ")],
         });
+        expect(warn.mock.calls.map(c => c.join(' '))
+                   .filter(w => w.includes('has no expression for')))
+            .toEqual([]);
       }
     });
 
@@ -2096,54 +1969,60 @@ ${shopExtends}        source: ${BQ('dev', 'shop')}
     // document, since a block profile has no file of its own.
     describe('in a vanilla model\'s GOOGLE block', () => {
       // commerce() as a vanilla document whose GOOGLE block lists `profiles`
-      // and, with `deploy`, a graph deployment that applies profile `deploy`.
-      function vanilla(profiles: object[], {deploy}: {deploy?: string} = {}):
-          string {
+      // and optional `deployments`.
+      function vanilla(
+          profiles: object[],
+          {deploy, deployments: customDeployments}:
+              {deploy?: string; deployments?: object[]} = {}): string {
         const sql = (column: string) =>
-            `{dialects: [{dialect: ANSI_SQL, expression: ${column}}]}`;
-        const deployments = deploy ?
+            `{nonportable_dialects: [{dialect: ANSI_SQL, expression: ${column}}]}`;
+        const deployments = customDeployments ?? (deploy ?
             [{name: deploy, target: `${GRAPH}_${deploy}`, profile: deploy}] :
-            undefined;
-        return `version: "0.2.0.dev0"
-semantic_model:
-  - name: commerce
-    custom_extensions:
-      - vendor_name: GOOGLE
-        data: '${JSON.stringify({profiles, deployments})}'
-    datasets:
-      - name: customer
-        source: ${BQ('dev', 'customer')}
-        primary_key: [c_id]
-        fields:
-          - name: c_id
-            expression: ${sql('c_id')}
-      - name: purchase
-        source: ${BQ('dev', 'purchase')}
-        primary_key: [p_id]
-        fields:
-          - name: p_id
-            expression: ${sql('p_id')}
-    relationships:
-      - name: placed_by
-        from: purchase
-        to: customer
-        from_columns: [p_customer]
-        to_columns: [c_id]
+            undefined);
+        const data = deployments ? {profiles, deployments} : {profiles};
+        return `version: "0.3.0.dev0"
+name: commerce
+nonportable_extensions:
+  - vendor_name: GOOGLE
+    data: ${JSON.stringify(data)}
+datasets:
+  - name: customer
+    source: ${BQ('dev', 'customer')}
+    primary_key: [c_id]
+    fields:
+      - name: c_id
+        expression: ${sql('c_id')}
+  - name: purchase
+    source: ${BQ('dev', 'purchase')}
+    primary_key: [p_id]
+    fields:
+      - name: p_id
+        expression: ${sql('p_id')}
+      - name: p_customer
+        expression: ${sql('p_customer')}
+relationships:
+  - name: placed_by
+    from: purchase
+    to: customer
+    from_columns: [p_customer]
+    to_columns: [c_id]
 `;
       }
+      const ansiObj = (expression: string) =>
+          ({nonportable_dialects: [{dialect: 'ANSI_SQL', expression}]});
       // A block profile that binds entity `name` to its table in `dataset`,
-      // with the entity's key and key field.
-      const bound = (name: string, key: string, dataset = 'prod') => ({
+      // with the entity's key and key field plus any extra fields.
+      const bound = (name: string, key: string, dataset = 'prod', extra: string[] = []) => ({
         name,
         source: BQ(dataset, name),
         primary_key: [key],
-        fields: [{name: key, expression: key}],
+        fields: [key, ...extra].map(f => ({name: f, expression: ansiObj(f)})),
       });
       // A block profile that binds both entities to the prod tables and the
       // join between them, as profileFile does.
       const complete = (name: string) => ({
         name,
-        entities: [bound('customer', 'c_id'), bound('purchase', 'p_id')],
+        entities: [bound('customer', 'c_id'), bound('purchase', 'p_id', 'prod', ['p_customer'])],
         relationships: [
           {name: 'placed_by', from_columns: ['p_customer'], to_columns: ['c_id']},
         ],
@@ -2173,20 +2052,26 @@ semantic_model:
         }
       });
 
-      // The model file's error names the text to fix, so a block profile that
-      // inherits the field unchanged gets no error of its own. One that
-      // rebinds it, or is on another database, gets its own error. On
+      // The model file's error names the text to fix, so a deployed block
+      // profile that inherits the field unchanged gets no error of its own.
+      // One that rebinds it, or is on another database, gets its own error. On
       // BigQuery that error suggests kcmd import --transpile, which rewrites
       // the block.
       test('reports a model file field with only a vendor text once', async () => {
-        const withAmount = (profile: object, deploy?: string) =>
-            vanilla([profile], {deploy})
-                .replace('expression: p_id}]}\n',
-                         p => `${p}          - ${amount('SNOWFLAKE', '"NVL(NULL, 0)"')}\n`);
+        const withAmount = (profile: object, deployments: object[]) =>
+            vanilla([profile], {deployments})
+                .replace('expression: p_customer}]}\n',
+                         p => `${p}      - ${amount('SNOWFLAKE', '"NVL(NULL, 0)"')}\n`);
+        const bothBq = [
+          {name: 'def', target: `${GRAPH}_def`},
+          {name: 'prod', target: `${GRAPH}_prod`, profile: 'prod'},
+        ];
+        const bqAndSpanner = [
+          {name: 'def', target: `${GRAPH}_def`},
+          {name: 'prod', target: `${SPANNER_DB}/graphs/commerce`, profile: 'prod'},
+        ];
         const error =
             modelNoText('purchase.amount').replace('entity', 'dataset') + hint('ossie');
-        writeScope({'commerce.yaml': withAmount(complete('prod'), 'prod')});
-        expect(await pushResult()).toEqual({code: 1, errors: [error]});
         // Profile prod's error for amount on `dialect`, ending in `hint`.
         const blockError = (dialect: string, hint = '; give it one') =>
             "[commerce] profile 'prod': field 'purchase.amount' has no " +
@@ -2195,7 +2080,7 @@ semantic_model:
         const rebound = complete('prod');
         rebound.entities[1].fields.push({
           name: 'amount',
-          expression: {dialects: [{dialect: 'SNOWFLAKE', expression: '"amount -"'}]},
+          expression: {nonportable_dialects: [{dialect: 'SNOWFLAKE', expression: '"amount -"'}]},
         } as any);
         const onSpanner = {
           ...complete('prod'),
@@ -2206,12 +2091,12 @@ semantic_model:
         // error, in its own words.
         const afterSpanner = error.slice(0, -1) + " after fixing this: [commerce.yaml] " +
             blockError('SPANNER').replace('[commerce] ', '') + '.';
-        for (const [label, profile, model, prod] of [
-               ['inherited', complete('prod'), error, []],
-               ['rebound', rebound, error, [blockError('BIGQUERY', hint('ossie').slice(0, -1))]],
-               ['on Spanner', onSpanner, afterSpanner, [blockError('SPANNER')]],
+        for (const [label, profile, deployments, model, prod] of [
+               ['inherited', complete('prod'), bothBq, error, []],
+               ['rebound', rebound, bothBq, error, [blockError('BIGQUERY', hint('ossie').slice(0, -1))]],
+               ['on Spanner', onSpanner, bqAndSpanner, afterSpanner, [blockError('SPANNER')]],
              ] as const) {
-          writeScope({'commerce.yaml': withAmount(profile)});
+          writeScope({'commerce.yaml': withAmount(profile, [...deployments])});
           await expectReport({default: [model], prod: [...prod]}, label);
         }
       });
@@ -2233,7 +2118,7 @@ semantic_model:
           ...complete('prod'),
           entities: [
             {...bound('customer', 'c_id'), source: 'not a source'},
-            bound('purchase', 'p_id'),
+            bound('purchase', 'p_id', 'prod', ['p_customer']),
           ],
         }], {deploy});
         writeScope({'commerce.yaml': unreadable('prod')});
@@ -2265,14 +2150,14 @@ semantic_model:
         });
       });
 
-      // As for a profile file, the model file's join columns do not stand in
+      // As for a profile file, the model file's join fields do not stand in
       // for a side the block profile leaves out.
       test('gives one that states one side of a join the completeness error', async () => {
-        const error = incomplete('commerce')[1];
-        for (const columns of [
-          {from_columns: ['p_customer', 'p_region']},
-          {to_columns: ['c_id']},
-        ]) {
+        for (const [columns, stated] of [
+          [{from_columns: ['p_customer', 'p_id']}, 'from_columns'],
+          [{to_columns: ['c_id']}, 'to_columns'],
+        ] as const) {
+          const error = halfBoundJoin('commerce', stated);
           writeScope({
             'commerce.yaml': vanilla([{
               ...complete('staging'),
@@ -2309,12 +2194,12 @@ semantic_model:
     const noDeployment = {deployment: false};
     // `model`, a commerce() text, with `fields` added to purchase after p_id.
     const withFields = (model: string, ...fields: string[]) => model.replace(
-        '{ name: p_id, expression: p_id }\n',
-        p => p + fields.map(f => `          - ${f}\n`).join(''));
+        `{ name: p_id, expression: ${ansi('p_id')} }\n`,
+        p => p + fields.map(f => `      - ${f}\n`).join(''));
     // commerce() with one deployment, `metric`, and `fields` on purchase.
     const withMetric = (metric: string, ...fields: string[]) =>
-        `${withFields(commerce({targets: 1}), ...fields)}    metrics:\n` +
-        `      - ${metric}\n`;
+        `${withFields(commerce({targets: 1}), ...fields)}metrics:\n` +
+        `  - ${metric}\n`;
 
     // Each unbound entity or relationship is reported once. No warning prints.
     test('rejects a deployment that uses incomplete inline bindings, on every push', async () => {
@@ -2328,7 +2213,7 @@ semantic_model:
       const unjoined = await pushResult();
       expect(unjoined).toEqual({
         code: 1,
-        errors: [unbound("relationship 'placed_by' without join columns")],
+        errors: [unbound("relationship 'placed_by' without join fields")],
       });
       expect(await profiles()).toBe(1);
       expect(rejects(section(NO_PROFILES))).toEqual(unjoined.errors);
@@ -2340,7 +2225,7 @@ semantic_model:
       expect(await pushResult(noDeployment)).toEqual({
         code: 1,
         errors: [unbound("entity 'customer' without a source and " +
-                         "relationship 'placed_by' without join columns")],
+                         "relationship 'placed_by' without join fields")],
       });
       expect(console.warn).not.toHaveBeenCalled();
     });
@@ -2349,14 +2234,11 @@ semantic_model:
     // out. An AlloyDB deployment reads a metric's ALLOYDB or ANSI_SQL text,
     // and builds no graph, so it needs only the fields its metrics read.
     test('rejects a deployment whose metric reads a field with no expression, as its engine reads the metric', async () => {
-      // The error for `metric` reading `field`, which has no expression if
-      // `direct` and otherwise reads a field with none.
-      const reads = (metric: string, field: string, direct = true) =>
-          `${OWN}under which metric '${metric}' reads field '${field}', which ${
-              direct ? 'has no expression' :
-                       'reads a field with no expression, directly or ' +
-                           'through other fields'}; a deployment needs every ` +
-          'field its metrics read bound.';
+      // The error for `metric` reading `field`, which has no expression.
+      const reads = (metric: string, field: string) =>
+          `${OWN}under which metric '${metric}' reads field '${field}', which ` +
+          'has no expression; a deployment needs every field its metrics ' +
+          'read bound.';
       // The error for a graph deployment leaving `field` without one.
       const unbound = (field: string) =>
           `${OWN}which leave field '${field}' without an expression; a ` +
@@ -2365,7 +2247,7 @@ semantic_model:
           "lists it in 'fields_exclude'.";
       writeScope({
         'commerce.yaml': withMetric(
-            '{ name: notes, expression: "COUNT(purchase.note)" }',
+            `{ name: notes, expression: ${ansi('"COUNT(purchase.note)"')} }`,
             '{ name: note }'),
       });
       const warn = spyOn(console, 'warn').mockImplementation(() => {});
@@ -2379,24 +2261,13 @@ semantic_model:
       expect(await profiles()).toBe(1);
       expect(rejects(section(NO_PROFILES))).toEqual(pushed.errors);
 
-      writeScope({
-        'commerce.yaml': withMetric(
-            '{ name: m, expression: "SUM(purchase.total)" }', '{ name: tax }',
-            '{ name: net, expression: "purchase.tax + 1" }',
-            '{ name: total, expression: "purchase.net * 2" }'),
-      });
-      expect(await pushResult()).toEqual({
-        code: 1,
-        errors: [unbound('purchase.tax'), reads('m', 'purchase.total', false)],
-      });
-
       // The model on one AlloyDB database, where metric m's BigQuery and
       // AlloyDB texts each count a field of purchase.
       const db = 'alloydb.googleapis.com/projects/acme/locations/' +
           'us-central1/clusters/c/databases/commerce';
       const alloyDb = (bigQueryField: string, alloyDbField: string) =>
           withMetric(
-              '{ name: m, expression: { dialects: [{ dialect: BIGQUERY, ' +
+              '{ name: m, expression: { nonportable_dialects: [{ dialect: BIGQUERY, ' +
                   `expression: "COUNT(purchase.${bigQueryField})" }, ` +
                   '{ dialect: ALLOYDB, ' +
                   `expression: "COUNT(purchase.${alloyDbField})" }] } }`,
@@ -2410,14 +2281,17 @@ semantic_model:
           .toEqual({code: 1, errors: [reads('m', 'purchase.note')]});
     });
 
-    // Each entity's fields are judged by its own source, whether or not a
-    // deployment uses them. A text kcmd import --transpile can translate gets
-    // its hint, even one the translator cannot parse.
+    // Deployed inline bindings refuse a field with no text for its entity's
+    // source dialect; undeployed 0.3.0 inline bindings warn instead. A text
+    // gets the transpile hint only when kcmd import --transpile can translate
+    // it; an unparseable text gets no hint.
     test('rejects a field with no text for its entity\'s source dialect, and suggests kcmd import --transpile when it can translate it', async () => {
       writeScope({
-        'commerce.yaml': commerce()
+        'commerce.yaml': commerce({targets: 1})
+            .replace(`${GRAPH}_prod`, `${SPANNER_DB}/graphs/commerce`)
             .replaceAll(BQ('dev', ''), `${SPANNER_DB}/tables/`)
-            .replace('expression: p_id }', 'expression: { dialects: ' +
+            .replace(`expression: ${ansi('p_id')} }`,
+                     'expression: { nonportable_dialects: ' +
                      '[{ dialect: BIGQUERY, expression: p_id }] } }'),
       });
       const spanner = `${modelNoText('purchase.p_id', 'SPANNER')}; give it one.`;
@@ -2429,6 +2303,7 @@ semantic_model:
       expect(rejects(section(NO_PROFILES))).toEqual([spanner]);
 
       const missing = modelNoText('purchase.amount');
+      const warn = spyOn(console, 'warn').mockImplementation(() => {});
       for (const targets of [0, 1]) {
         // The translator cannot read `amount +`, so no hint suggests it.
         for (const [dialect, text, end] of [
@@ -2440,9 +2315,17 @@ semantic_model:
             'commerce.yaml':
                 withFields(commerce({targets}), amount(dialect, text)),
           });
+          warn.mockClear();
           const label = {targets, dialect, text};
-          expect({...label, ...await pushResult()})
-              .toEqual({...label, code: 1, errors: [missing + end]});
+          if (targets === 1) {
+            expect({...label, ...await pushResult()})
+                .toEqual({...label, code: 1, errors: [missing + end]});
+          } else {
+            expect({...label, ...await pushResult()})
+                .toEqual({...label, code: 0, errors: []});
+            expect(warn.mock.calls.map(c => String(c[0])))
+                .toContain(`Warning: ${missing + end}`);
+          }
         }
       }
     });
@@ -2454,7 +2337,7 @@ semantic_model:
           'BigQuery, where metric ';
       writeScope({
         'commerce.yaml':
-            withMetric('{ name: spread, expression: "STDDEV(purchase.p_id)" }'),
+            withMetric(`{ name: spread, expression: ${ansi('"STDDEV(purchase.p_id)"')} }`),
       });
       const spread = `${MEASURE}'spread' cannot be a measure: it uses ` +
           'STDDEV, which BigQuery does not allow in a measure (SUM, AVG, ' +
@@ -2463,29 +2346,27 @@ semantic_model:
       expect(await profiles()).toBe(1);
       expect(rejects(section(NO_PROFILES))).toEqual([spread]);
       const block = (data: object) =>
-          `custom_extensions: [{vendor_name: GOOGLE, data: '${
-              JSON.stringify(data)}'}]`;
+          `nonportable_extensions: [{vendor_name: GOOGLE, data: ${
+              JSON.stringify(data)}}]`;
       writeScope({
-        'commerce.yaml': `version: "0.2.0.dev0"
-semantic_model:
-  - name: commerce
-    ${block({deployments: [{name: 'prod', target: `${GRAPH}_prod`}]})}
-    datasets:
-      - name: purchase
-        source: ${BQ('dev', 'purchase')}
-        fields: [{name: p_id, expression: {dialects: [{dialect: ANSI_SQL, expression: p_id}]}}]
-    metrics:
-      - name: n
-        ${block({entity: 'purchase'})}
-        expression: {dialects: [{dialect: ANSI_SQL, expression: "COUNT(*)"}]}
+        'commerce.yaml': `version: "0.3.0.dev0"
+name: commerce
+${block({deployments: [{name: 'prod', target: `${GRAPH}_prod`}]})}
+datasets:
+  - name: purchase
+    source: ${BQ('dev', 'purchase')}
+    fields: [{name: p_id, expression: {nonportable_dialects: [{dialect: ANSI_SQL, expression: p_id}]}}]
+metrics:
+  - name: n
+    ${block({entity: 'purchase'})}
+    expression: {nonportable_dialects: [{dialect: ANSI_SQL, expression: "COUNT(*)"}]}
 `,
       });
       const keylessPurchase =
           "model 'commerce' (commerce) deployment 'prod' uses the model " +
           "file's own bindings, which leave dataset 'purchase' without a " +
           'primary_key; a BigQuery graph deployment needs a primary_key on ' +
-          'every concrete leaf dataset. Declare primary_key on the dataset, ' +
-          'or use a named profile that states one.';
+          'every concrete leaf dataset. Declare primary_key on the dataset.';
       expect(await pushResult()).toEqual({
         code: 1,
         errors: [keylessPurchase],
@@ -2557,45 +2438,57 @@ semantic_model:
           BQ('prod', ''), `${SPANNER_DB}/tables/`);
       // Profile prod rebinds purchase's amount to another SNOWFLAKE text.
       const rebound = profileFile('prod').replace(
-          '{ name: p_id, expression: p_id }', `$&, ${amount('SNOWFLAKE', '"NVL(NULL, 1)"')}`);
+          `{ name: p_customer, expression: ${ansi('p_customer')} }`,
+          `$&, ${amount('SNOWFLAKE', '"NVL(NULL, 1)"')}`);
       // The profile rebinds the parent's amount, and purchase keeps its own.
-      const child = commerce().replace(
-          '      - name: purchase\n',
-          `      - name: item\n        source: ${BQ('dev', 'item')}\n` +
-              '        primary_key: [i_id]\n        fields:\n' +
-              '          - { name: amount, expression: amount }\n' +
-              '      - name: purchase\n        extends: [item]\n');
+      const child = commerce({targets: 1}).replace(
+          '  - name: purchase\n',
+          `  - name: item\n    source: ${BQ('dev', 'item')}\n` +
+              '    primary_key: [i_id]\n    fields:\n' +
+              `      - { name: i_id, expression: ${ansi('i_id')} }\n` +
+              `      - { name: amount, expression: ${ansi('amount')} }\n` +
+              '  - name: purchase\n    extends: [item]\n')
+          .replace(
+              `      - { name: p_id, expression: ${ansi('p_id')} }\n`,
+              `      - { name: p_id, expression: ${ansi('p_id')} }\n` +
+                  `      - { name: i_id, expression: ${ansi('i_id')} }\n`);
       const childProfile = profileFile('prod').replace(
           '  - name: purchase\n',
           `  - name: item\n    source: ${BQ('prod', 'item')}\n` +
               '    primary_key: [i_id]\n    fields:\n' +
-              '      - { name: amount, expression: amount2 }\n' +
-              '  - name: purchase\n');
+              `      - { name: i_id, expression: ${ansi('i_id')} }\n` +
+              `      - { name: amount, expression: ${ansi('amount2')} }\n` +
+              '  - name: purchase\n')
+          .replace(
+              `{ name: p_id, expression: ${ansi('p_id')} }`,
+              `{ name: p_id, expression: ${ansi('p_id')} }, { name: i_id, expression: ${ansi('i_id')} }`);
+      const addProdDeploy = (model: string, target = `${GRAPH}_p`) => model.replace(
+          `    target: ${GRAPH}_prod\n`,
+          `    target: ${GRAPH}_prod\n  - name: p\n    target: ${target}\n    profile: prod\n`);
       const cases: Array<[label: string, model: string, profile: string,
                           errors: string[]]> = [
-        ['inherited', commerce(), profileFile('prod'), [hinted]],
-        ['rebound', commerce(), rebound, [profileError('BIGQUERY', PROFILE_HINT), hinted]],
+        ['inherited', addProdDeploy(commerce({targets: 1})), profileFile('prod'), [hinted]],
+        ['rebound', addProdDeploy(commerce({targets: 1})), rebound,
+         [profileError('BIGQUERY', PROFILE_HINT), hinted]],
         // The import the advice suggests stops on the profile's error.
-        ['on Spanner', commerce(), spannerProfile,
+        ['on Spanner', addProdDeploy(commerce({targets: 1}), `${SPANNER_DB}/graphs/commerce`),
+         spannerProfile,
          [profileError('SPANNER'),
           `${hinted.slice(0, -1)} after fixing this: ${profileError('SPANNER')}.`]],
-        ['declared on the child, rebound on its parent', child, childProfile,
+        ['declared on the child, rebound on its parent', addProdDeploy(child), childProfile,
          [hinted]],
         ['no source in the model file',
-         commerce().replace(`        source: ${BQ('dev', 'purchase')}\n`, ''),
+         deploying(commerce().replace(`    source: ${BQ('dev', 'purchase')}\n`, ''), 'prod'),
          profileFile('prod'), [profileError('BIGQUERY', PROFILE_HINT)]],
       ];
       for (const [label, model, profile, errors] of cases) {
         const text = withFields(model, amount('SNOWFLAKE', '"NVL(NULL, 0)"'));
-        // A push whose deployment applies prod, then one that applies none.
-        for (const deployed of [true, false]) {
-          writeScope({
-            'commerce.yaml': deployed ? deploying(text, 'prod') : text,
-            'commerce.profile.prod.yaml': profile,
-          });
-          expect({label, deployed, ...await pushResult()})
-              .toEqual({label, deployed, code: 1, errors});
-        }
+        writeScope({
+          'commerce.yaml': text,
+          'commerce.profile.prod.yaml': profile,
+        });
+        expect({label, ...await pushResult()})
+            .toEqual({label, code: 1, errors});
         // The report gives the model file's error under its own bindings.
         expect(await profiles()).toBe(1);
         const isModel = (e: string) => e.startsWith(modelNoText('purchase.amount'));
@@ -2626,19 +2519,21 @@ semantic_model:
                "file's own bindings, which leave entity 'purchase' without a " +
                `primary_key; a ${engine} graph deployment needs a primary_key ` +
                'on every concrete leaf entity. Declare primary_key on the ' +
-               'entity, or use a named profile that states one.';
+               'entity.';
            const namedKeyless = (engine: 'BigQuery'|'Spanner') =>
                "model 'commerce' (commerce) deployment 'prod' targets " +
                `${engine}, and profile 'prod' leaves entity 'purchase' ` +
                `without a primary_key; a ${engine} graph deployment needs a ` +
-               'primary_key on every concrete leaf entity, so state ' +
-               "primary_key for the entity in profile 'prod'.";
+               'primary_key on every concrete leaf entity, so declare ' +
+               'primary_key on the entity in the model file; a profile keeps ' +
+               "the model file's key shape.";
            // The end of the error for a join on `to` that does not match
            // customer's primary_key.
            const mismatch = (to: string) => `on to_columns ${to}, which do ` +
                'not match primary_key ["c_id"] of \'customer\'; a BigQuery ' +
-               "graph edge must join on its target's primary_key columns, in " +
-               'any order, and not on a unique key or extra columns.';
+               'graph edge must join on the primary_key of the node it ' +
+               'references through the join, in any order, and not on a ' +
+               'unique key or extra fields.';
            const inlineJoin = (to: string) =>
                "model 'commerce' (commerce) deployment 'prod' uses the model " +
                "file's own bindings, under which relationship 'placed_by' " +
@@ -2649,9 +2544,9 @@ semantic_model:
            // unique_keys, fails on BigQuery and Spanner deployments, under
            // --no-deployment too, and passes on AlloyDB and a catalog-only
            // push.
-           for (const purchaseKeys of ['', '        unique_keys: [[p_id]]\n']) {
+           for (const purchaseKeys of ['', '    unique_keys: [[p_id]]\n']) {
              const base = commerce({targets: 1}).replace(
-                 '        primary_key: [p_id]\n', purchaseKeys);
+                 '    primary_key: [p_id]\n', purchaseKeys);
              for (const [engine, text] of [
                       ['BigQuery', base],
                       ['Spanner', spannerCommerce(base)],
@@ -2667,7 +2562,7 @@ semantic_model:
 
              for (const text of [
                       commerce({targets: 0}).replace(
-                          '        primary_key: [p_id]\n', purchaseKeys),
+                          '    primary_key: [p_id]\n', purchaseKeys),
                       alloyCommerce(base),
                     ]) {
                writeScope({'commerce.yaml': text});
@@ -2682,11 +2577,11 @@ semantic_model:
            // on the leaf, and push warns only that Knowledge Catalog records no
            // key for it.
            const withSupertype = commerce({targets: 1}).replace(
-               '      - name: purchase\n',
-               `      - name: item\n        source: ${BQ('dev', 'item')}\n` +
-                   '        fields:\n' +
-                   '          - { name: p_id, expression: p_id }\n' +
-                   '      - name: purchase\n        extends: [item]\n');
+               '  - name: purchase\n',
+               `  - name: item\n    source: ${BQ('dev', 'item')}\n` +
+                   '    fields:\n' +
+                   `      - { name: p_id, expression: ${ansi('p_id')} }\n` +
+                   '  - name: purchase\n    extends: [item]\n');
            const warned: string[] = [];
            const warnSpy =
                spyOn(console, 'warn').mockImplementation((m: any) => {
@@ -2699,8 +2594,7 @@ semantic_model:
              expect(warned).toEqual([
                "Warning: [commerce] entity 'item': no keys declared in the " +
                    'source model; declare primary_key or unique_keys in the ' +
-                   'model file or in a profile to record a key in Knowledge ' +
-                   'Catalog',
+                   'model file to record a key in Knowledge Catalog',
              ]);
              expect(await profiles()).toBe(0);
            }
@@ -2710,10 +2604,10 @@ semantic_model:
            // declares primary_key fails on BigQuery, and passes on Spanner,
            // AlloyDB and a catalog-only push.
            const withUkJoin = (targets: number) =>
-               joinOnEmail(commerce({targets})).replace(
-                   '        primary_key: [c_id]\n',
-                   '        primary_key: [c_id]\n' +
-                       '        unique_keys: [[c_email]]\n');
+               joinOnEmail(withEmail(commerce({targets}))).replace(
+                   '    primary_key: [c_id]\n',
+                   '    primary_key: [c_id]\n' +
+                       '    unique_keys: [[c_email]]\n');
            writeScope({'commerce.yaml': withUkJoin(1)});
            expect(await pushResult())
                .toEqual({code: 1, errors: [inlineUkJoin]});
@@ -2729,57 +2623,56 @@ semantic_model:
              expect(await profiles()).toBe(0);
            }
 
-           // A join on to_columns that add a column to customer's primary_key
+           // A join on to_columns that add a field to customer's primary_key
            // covers a key, so Spanner, AlloyDB and a catalog-only push accept
            // it, while BigQuery rejects it.
+           const withRegion = (text: string) => text
+               .replace(
+                   `      - { name: c_id, expression: ${ansi('c_id')} }\n`,
+                   p => `${p}      - { name: c_region, expression: ${ansi('c_region')} }\n`)
+               .replace(
+                   `      - { name: p_customer, expression: ${ansi('p_customer')} }\n`,
+                   p => `${p}      - { name: p_region, expression: ${ansi('p_region')} }\n`);
+           const withRegionProfile = (text: string) => text
+               .replace(
+                   `{ name: c_id, expression: ${ansi('c_id')} }`,
+                   `$&, { name: c_region, expression: ${ansi('c_region')} }`)
+               .replace(
+                   `{ name: p_customer, expression: ${ansi('p_customer')} }`,
+                   `$&, { name: p_region, expression: ${ansi('p_region')} }`);
            const superset = (text: string) => text
                .replace('from_columns: [p_customer]',
                         'from_columns: [p_customer, p_region]')
                .replace('to_columns: [c_id]', 'to_columns: [c_id, c_region]');
            const TO = '["c_id","c_region"]';
-           writeScope({'commerce.yaml': superset(commerce({targets: 1}))});
+           writeScope({'commerce.yaml': superset(withRegion(commerce({targets: 1})))});
            expect(await pushResult())
                .toEqual({code: 1, errors: [inlineJoin(TO)]});
            expect(await profiles()).toBe(1);
            expect(rejects(section(NO_PROFILES))).toEqual([inlineJoin(TO)]);
            for (const text of [
-                    superset(commerce()),
-                    spannerCommerce(superset(commerce({targets: 1}))),
-                    alloyCommerce(superset(commerce({targets: 1}))),
+                    superset(withRegion(commerce())),
+                    spannerCommerce(superset(withRegion(commerce({targets: 1})))),
+                    alloyCommerce(superset(withRegion(commerce({targets: 1})))),
                   ]) {
              writeScope({'commerce.yaml': text});
              expect(await pushResult()).toEqual({code: 0, errors: []});
              expect(await profiles()).toBe(0);
            }
 
-           // A named profile that states primary_key when the model file omits
-           // it passes on BigQuery and Spanner. Leaving primary_key out fails
-           // under that profile on both engines even when unique_keys are
-           // given, while joining on a superset fails on BigQuery only.
-           const keylessBase =
-               commerce().replace('        primary_key: [p_id]\n', '');
-           for (const [model, profile] of [
-                    [deploying(keylessBase, 'prod'), profileFile('prod')],
-                    [
-                      spannerCommerce(deploying(keylessBase, 'prod')),
-                      spannerProfile(profileFile('prod')),
-                    ],
-                  ] as const) {
-             writeScope({
-               'commerce.yaml': model,
-               'commerce.profile.prod.yaml': profile,
-             });
-             expect(await pushResult()).toEqual({code: 0, errors: []});
-             expect(await profiles()).toBe(0);
-           }
-
+           // In 0.3.0 a named profile keeps the model file's key shape, so
+           // leaving primary_key out of the model fails under the profile on
+           // both BigQuery and Spanner even when unique_keys are given, while
+           // joining on a superset fails on BigQuery only.
+           const ukBase = commerce().replace(
+               '    primary_key: [p_id]\n', '    unique_keys: [[p_id]]\n');
            const ukProfile = profileFile('prod').replace(
                '    primary_key: [p_id]\n', '    unique_keys: [[p_id]]\n');
            for (const [engine, model, profile] of [
-                    ['BigQuery', deploying(keylessBase, 'prod'), ukProfile],
+                    ['BigQuery', deploying(ukBase, 'prod'), ukProfile],
                     [
                       'Spanner',
-                      spannerCommerce(deploying(keylessBase, 'prod')),
+                      spannerCommerce(deploying(ukBase, 'prod')),
                       spannerProfile(ukProfile),
                     ],
                   ] as const) {
@@ -2791,8 +2684,8 @@ semantic_model:
            }
 
            writeScope({
-             'commerce.yaml': deploying(commerce(), 'prod'),
-             'commerce.profile.prod.yaml': superset(profileFile('prod')),
+             'commerce.yaml': deploying(withRegion(commerce()), 'prod'),
+             'commerce.profile.prod.yaml': superset(withRegionProfile(profileFile('prod'))),
            });
            await expectReport({
              default: [],
@@ -2804,9 +2697,9 @@ semantic_model:
            });
 
            writeScope({
-             'commerce.yaml': spannerCommerce(deploying(commerce(), 'prod')),
+             'commerce.yaml': spannerCommerce(deploying(withRegion(commerce()), 'prod')),
              'commerce.profile.prod.yaml':
-                 spannerProfile(superset(profileFile('prod'))),
+                 spannerProfile(superset(withRegionProfile(profileFile('prod')))),
            });
            expect(await pushResult()).toEqual({code: 0, errors: []});
            expect(await profiles()).toBe(0);
@@ -2844,23 +2737,22 @@ describe('kcmd profiles --print-store', () => {
       deployments: [{name: 'prod', target: OPERATIONAL_GRAPH, profile: 'p'}],
       profiles: [{name: 'p', entities: tables.map(([name, table]) => ({
         name, source: `${other}/${table}`, primary_key: ['key'],
-        fields: [{name: 'key', expression: 'key'}],
+        fields: [{name: 'key', expression: {nonportable_dialects: [{dialect: 'ANSI_SQL', expression: 'key'}]}}],
       }))}],
     });
-    const dataset = (name: string) => `      - name: ${name}
-        source: ${OPERATIONAL_GRAPH.replace('graphs/commerce', 'tables/' + name)}
-        primary_key: [key]
-        fields:
-          - name: key
-            expression: {dialects: [{dialect: ANSI_SQL, expression: key}]}
+    const dataset = (name: string) => `  - name: ${name}
+    source: ${OPERATIONAL_GRAPH.replace('graphs/commerce', 'tables/' + name)}
+    primary_key: [key]
+    fields:
+      - name: key
+        expression: {nonportable_dialects: [{dialect: ANSI_SQL, expression: key}]}
 `;
-    fs.writeFileSync(path.join(eg, 'orders.yaml'), `version: "0.2.0.dev0"
-semantic_model:
-  - name: commerce
-    custom_extensions:
-      - vendor_name: GOOGLE
-        data: '${data}'
-    datasets:
+    fs.writeFileSync(path.join(eg, 'orders.yaml'), `version: "0.3.0.dev0"
+name: commerce
+nonportable_extensions:
+  - vendor_name: GOOGLE
+    data: ${data}
+datasets:
 ${dataset('Customer')}${dataset('Order')}`);
     expect(await profiles({printStore: true, profile: 'p'})).toBe(1);
     expect(errs).toEqual([
@@ -2876,25 +2768,24 @@ ${dataset('Customer')}${dataset('Order')}`);
     const eg = path.join(dir, 'catalog', 'EntryGroups', 'commerce_eg');
     fs.mkdirSync(eg, {recursive: true});
     // The model file names a target for its own bindings.
-    fs.writeFileSync(path.join(eg, 'commerce.yaml'), `version: "0.2.0.dev0/google"
-semantic_model:
-  - name: commerce
-    deployments:
-      - name: prod
-        target: spanner.googleapis.com/projects/acme-ops/instances/prod/databases/commerce/graphs/commerce
-    entities:
-      - name: Customer
-        source: spanner.googleapis.com/projects/acme-ops/instances/prod/databases/commerce/tables/Customer
-        primary_key: [key]
-        fields:
-          - { name: key, expression: CustomerId }
+    fs.writeFileSync(path.join(eg, 'commerce.yaml'), `version: "0.3.0.dev0/google"
+name: commerce
+deployments:
+  - name: prod
+    target: spanner.googleapis.com/projects/acme-ops/instances/prod/databases/commerce/graphs/commerce
+entities:
+  - name: Customer
+    source: spanner.googleapis.com/projects/acme-ops/instances/prod/databases/commerce/tables/Customer
+    primary_key: [key]
+    fields:
+      - { name: key, expression: ${ansi('CustomerId')} }
 `);
     fs.writeFileSync(path.join(eg, 'commerce.profile.prod.yaml'), `name: prod
 entities:
   - name: Customer
     source: spanner.googleapis.com/projects/acme-ops/instances/prod/databases/commerce/tables/Customers
-    primary_key: [CustomerId]
-    fields: [{ name: key, expression: CustomerId }]
+    primary_key: [key]
+    fields: [{ name: key, expression: ${ansi('CustomerId')} }]
 `);
     const code = await profiles({printStore: true, profile: 'prod'});
     expect(code).not.toBe(0);
@@ -2904,33 +2795,31 @@ entities:
   });
 });
 
-
 // A Cloud SQL table written as its resource name takes its dialect from its
 // Knowledge Catalog entry. `kcmd profiles` and push look it up once, before
 // anything loads, and check the model against that dialect.
 describe('a profile that binds a Cloud SQL resource name', () => {
   const TABLE = 'cloudsql.googleapis.com/projects/acme/locations/us-central1/' +
       'instances/ms/databases/shop/schemas/sales/tables/orders';
-  const MODEL = `version: "0.2.0.dev0/google"
-semantic_model:
-  - name: commerce
-    entities:
-      - name: Order
-        source: bigquery.googleapis.com/projects/acme/datasets/sales/tables/orders
-        primary_key: [key]
-        fields:
-          - { name: key, expression: o_key }
-          - name: amount
-            expression:
-              dialects:
-                - { dialect: BIGQUERY, expression: SAFE_CAST(o_amount AS NUMERIC) }
+  const MODEL = `version: "0.3.0.dev0/google"
+name: commerce
+entities:
+  - name: Order
+    source: bigquery.googleapis.com/projects/acme/datasets/sales/tables/orders
+    primary_key: [key]
+    fields:
+      - { name: key, expression: ${ansi('o_key')} }
+      - name: amount
+        expression:
+          nonportable_dialects:
+            - { dialect: BIGQUERY, expression: SAFE_CAST(o_amount AS NUMERIC) }
 `;
   // Profile prod, which binds Order to TABLE. It states Order's key and
   // restates field key and each of `fields`.
   const profile = (...fields: string[]) =>
       `name: prod\nentities:\n  - name: Order\n    source: ${TABLE}\n` +
-      `    primary_key: [o_key]\n    fields: [${
-          ['{ name: key, expression: o_key }', ...fields].join(', ')}]\n`;
+      `    primary_key: [key]\n    fields: [${
+          [`{ name: key, expression: ${ansi('o_key')} }`, ...fields].join(', ')}]\n`;
   function writeScope(): void {
     fs.writeFileSync(path.join(dir, 'catalog.yaml'), catalogYaml());
     const eg = path.join(dir, 'catalog', 'EntryGroups', 'commerce_eg');
@@ -2942,27 +2831,31 @@ semantic_model:
   test('is checked against the dialect its catalog entry gives', async () => {
     writeScope();
     const lookup = stubCloudSqlEntry(200, 'cloudsql-sqlserver-table');
+    const warned: string[] = [];
+    spyOn(console, 'warn').mockImplementation((...a: any[]) => {
+      warned.push(a.join(' '));
+    });
     // Push refuses a retired flag before it looks anything up.
     expect(await push({kc: false})).toBe(1);
     expect(lookup).not.toHaveBeenCalled();
-    expect(await profiles({profile: 'prod'})).toBe(1);
+    expect(await profiles({profile: 'prod'})).toBe(0);
     expect(lookup).toHaveBeenCalledTimes(1);
     expect(lookup.mock.calls[0]).toEqual([
       'acme', 'us-central1',
       `projects/acme/locations/us-central1/entryGroups/@cloudsql/entries/${TABLE}`,
     ]);
-    expect(logs.join('\n'))
+    expect(warned.join('\n'))
         .toContain("field 'Order.amount' has no expression for SQLSERVER or ANSI_SQL");
     // So does a push in two phases, for the profile and then the model file.
-    errs = [];
-    expect(await push({validateOnly: true, deployment: false})).toBe(1);
-    expect(errs.join('\n')).toContain("this profile's sources are SQLSERVER");
+    warned.length = 0;
+    expect(await push({validateOnly: true, deployment: false})).toBe(0);
+    expect(warned.join('\n')).toContain("this profile's sources are SQLSERVER");
     fs.writeFileSync(
         path.join(dir, 'catalog', 'EntryGroups', 'commerce_eg', 'commerce.yaml'),
         MODEL.replace(/source: .*\n/, `source: ${TABLE}\n`));
-    errs = [];
-    expect(await push({validateOnly: true, deployment: false})).toBe(1);
-    expect(errs.join('\n')).toContain(
+    warned.length = 0;
+    expect(await push({validateOnly: true, deployment: false})).toBe(0);
+    expect(warned.join('\n')).toContain(
         "the model file binds entity 'Order' to a SQLSERVER source");
     // Applying the profile uses the dialect too, so the runtime reads a
     // bracketed T-SQL metric, whose names resolve the metric's entity.
@@ -2971,51 +2864,19 @@ semantic_model:
         path.join(eg, 'commerce.yaml'),
         MODEL.replace('BIGQUERY, expression: SAFE_CAST(o_amount AS NUMERIC)',
                       'ANSI_SQL, expression: o_amount') +
-            `    metrics:
-      - name: revenue
-        expression:
-          dialects:
-            - { dialect: ANSI_SQL, expression: "SUM([Order].[amount])" }
+            `metrics:
+  - name: revenue
+    expression:
+      nonportable_dialects:
+        - { dialect: ANSI_SQL, expression: "SUM([Order].[amount])" }
 `);
     fs.writeFileSync(path.join(eg, 'commerce.profile.prod.yaml'),
-                     profile('{ name: amount, expression: o_amount }'));
+                     profile(`{ name: amount, expression: ${ansi('o_amount')} }`));
     const warnings: string[] = [];
     const runtimes = await createSemanticRuntimes(
         {path: dir, profile: 'prod', ctx: CTX, onWarning: w => warnings.push(w)});
     if ('error' in runtimes) throw new Error(runtimes.error);
     expect(warnings.join('\n')).not.toContain("metric 'revenue'");
-  });
-
-  // The report reads each field in the profile's dialect. Under SQLSERVER the
-  // DATABRICKS text of `net`, the only one that reads the unbound `discount`,
-  // is not evaluated, so `net` is not withheld. Without the lookup every text
-  // counts and it would be.
-  test('the report reads each field in the dialect its catalog entry gives', async () => {
-    stubCloudSqlEntry(200, 'cloudsql-sqlserver-table');
-    fs.writeFileSync(path.join(dir, 'catalog.yaml'), catalogYaml());
-    const eg = path.join(dir, 'catalog', 'EntryGroups', 'commerce_eg');
-    fs.mkdirSync(eg, {recursive: true});
-    fs.writeFileSync(path.join(eg, 'commerce.yaml'), `version: "0.2.0.dev0/google"
-semantic_model:
-  - name: commerce
-    entities:
-      - name: Order
-        source: bigquery.googleapis.com/projects/acme/datasets/sales/tables/orders
-        primary_key: [key]
-        fields:
-          - { name: key, expression: o_key }
-          - { name: discount }
-          - name: net
-            expression:
-              dialects:
-                - { dialect: BIGQUERY, expression: o_net }
-                - { dialect: DATABRICKS, expression: o_amount - Order.discount }
-`);
-    fs.writeFileSync(path.join(eg, 'commerce.profile.prod.yaml'),
-                     `name: prod\nentities:\n  - name: Order\n    source: ${TABLE}\n`);
-    await profiles({profile: 'prod'});
-    expect(logs.join('\n')).toContain('field Order.discount (unbound)');
-    expect(logs.join('\n')).not.toContain('field Order.net (reads Order.discount');
   });
 
   // A model file whose own source is a Cloud SQL table is read in that table's
@@ -3024,18 +2885,17 @@ semantic_model:
     fs.writeFileSync(path.join(dir, 'catalog.yaml'), catalogYaml());
     const eg = path.join(dir, 'catalog', 'EntryGroups', 'commerce_eg');
     fs.mkdirSync(eg, {recursive: true});
-    fs.writeFileSync(path.join(eg, 'commerce.yaml'), `version: "0.2.0.dev0/google"
-semantic_model:
-  - name: commerce
-    deployments:
-      - {name: default, target: bigquery.googleapis.com/projects/acme/datasets/sales/propertyGraphs/g}
-    entities:
-      - name: Order
-        source: ${TABLE}
-        primary_key: [key]
-        fields:
-          - { name: key, expression: o_key }
-          - { name: amount, expression: {dialects: [{dialect: BIGQUERY, expression: o_amount}]} }
+    fs.writeFileSync(path.join(eg, 'commerce.yaml'), `version: "0.3.0.dev0/google"
+name: commerce
+deployments:
+  - {name: default, target: bigquery.googleapis.com/projects/acme/datasets/sales/propertyGraphs/g}
+entities:
+  - name: Order
+    source: ${TABLE}
+    primary_key: [key]
+    fields:
+      - { name: key, expression: ${ansi('o_key')} }
+      - { name: amount, expression: {nonportable_dialects: [{dialect: BIGQUERY, expression: o_amount}]} }
 `);
     stubCloudSqlEntry(200, 'cloudsql-sqlserver-table');
     expect(await profiles({})).toBe(1);
@@ -3093,9 +2953,8 @@ describe('kcmd profiles with entities_exclude', () => {
     }
   }
 
-  test('prints (excluded) sources, cannot answer entities/relationships/metrics, and model-level KC refusal until PR 4', () =>
-    withOssie03('1', async () => {
-      write03Scope(`version: "0.3.0.dev0/google"
+  test('prints (excluded) sources, cannot answer entities/relationships/metrics, and model-level KC refusal until PR 4', async () => {
+    write03Scope(`version: "0.3.0.dev0/google"
 name: commerce
 deployments:
   - {name: ops, target: "${SP_DB}/graphs/commerce", profile: ops}
@@ -3120,8 +2979,8 @@ relationships:
 metrics:
   - {name: net_revenue, expression: {nonportable_dialects: [{dialect: BIGQUERY, expression: "SUM(orders.amount) - SUM(fulfillments.cost)"}]}}
 `, {
-        name: 'ops',
-        text: `name: ops
+      name: 'ops',
+      text: `name: ops
 entities:
   - name: orders
     source: ${SP('Orders')}
@@ -3130,25 +2989,24 @@ entities:
       - {name: amount, expression: {nonportable_dialects: [{dialect: ANSI_SQL, expression: Amount}]}}
 entities_exclude: [fulfillments]
 `,
-      });
-      const code = await profiles({profile: 'ops'});
-      // Exits 1 while Knowledge Catalog push remains fail-closed on entities_exclude.
-      expect(code).toBe(1);
-      const out = logs.join('\n');
-      expect(out).toContain(`orders -> ${SP('Orders')}`);
-      expect(out).toContain('fulfillments -> (excluded)');
-      expect(out).not.toContain('fulfillments -> (unbound)');
-      expect(out).toContain('entity fulfillments (excluded)');
-      expect(out).toContain("relationship order_fulfillments (references excluded entity 'fulfillments')");
-      expect(out).toContain("metric fulfillments.total_cost (belongs to excluded entity 'fulfillments')");
-      expect(out).toContain("metric net_revenue (references excluded entity 'fulfillments')");
-      expect(errs.join('\n')).toContain(
-          "profile 'ops' uses 'entities_exclude', which is not yet supported for Knowledge Catalog push");
-    }));
+    });
+    const code = await profiles({profile: 'ops'});
+    // Exits 1 while Knowledge Catalog push remains fail-closed on entities_exclude.
+    expect(code).toBe(1);
+    const out = logs.join('\n');
+    expect(out).toContain(`orders -> ${SP('Orders')}`);
+    expect(out).toContain('fulfillments -> (excluded)');
+    expect(out).not.toContain('fulfillments -> (unbound)');
+    expect(out).toContain('entity fulfillments (excluded)');
+    expect(out).toContain("relationship order_fulfillments (references excluded entity 'fulfillments')");
+    expect(out).toContain("metric fulfillments.total_cost (belongs to excluded entity 'fulfillments')");
+    expect(out).toContain("metric net_revenue (references excluded entity 'fulfillments')");
+    expect(errs.join('\n')).toContain(
+        "profile 'ops' uses 'entities_exclude', which is not yet supported for Knowledge Catalog push");
+  });
 
-  test('uses vanilla dataset wording for GOOGLE-block profiles with entities_exclude', () =>
-    withOssie03('1', async () => {
-      write03Scope(`version: "0.3.0.dev0"
+  test('uses vanilla dataset wording for GOOGLE-block profiles with entities_exclude', async () => {
+    write03Scope(`version: "0.3.0.dev0"
 name: commerce
 datasets:
   - name: orders
@@ -3175,12 +3033,12 @@ nonportable_extensions:
                 - {name: order_id, expression: {nonportable_dialects: [{dialect: ANSI_SQL, expression: OrderId}]}}
           entities_exclude: [fulfillments]
 `);
-      expect(await profiles({profile: 'ops'})).toBe(1);
-      const out = logs.join('\n');
-      expect(out).toContain('fulfillments -> (excluded)');
-      expect(out).toContain('dataset fulfillments (excluded)');
-      expect(out).toContain("relationship order_fulfillments (references excluded dataset 'fulfillments')");
-    }));
+    expect(await profiles({profile: 'ops'})).toBe(1);
+    const out = logs.join('\n');
+    expect(out).toContain('fulfillments -> (excluded)');
+    expect(out).toContain('dataset fulfillments (excluded)');
+    expect(out).toContain("relationship order_fulfillments (references excluded dataset 'fulfillments')");
+  });
 
   test('--print-store ignores third-party and off-store tables on excluded entities', async () => {
     spyOn(CatalogClient.prototype, 'lookupEntry').mockImplementation(async (_p, _l, name) => ({
@@ -3189,8 +3047,7 @@ nonportable_extensions:
           {name, fullyQualifiedName: 'snowflake:acme.retail.public.fulfillments'} :
           {name},
     }) as any);
-    await withOssie03('1', async () => {
-      write03Scope(`version: "0.3.0.dev0/google"
+    write03Scope(`version: "0.3.0.dev0/google"
 name: commerce
 deployments:
   - {name: ops, target: "${SP_DB}/graphs/commerce", profile: ops}
@@ -3218,8 +3075,8 @@ actions:
     parameters:
       - {name: order_id, type: STRING}
 `, {
-        name: 'ops',
-        text: `name: ops
+      name: 'ops',
+      text: `name: ops
 entities:
   - name: orders
     source: ${SP('Orders')}
@@ -3227,11 +3084,10 @@ entities:
       - {name: order_id, expression: {nonportable_dialects: [{dialect: ANSI_SQL, expression: OrderId}]}}
 entities_exclude: [fulfillments, archive]
 `,
-      });
-      const code = await profiles({printStore: true, profile: 'ops'});
-      expect(errs).toEqual([]);
-      expect(code).toBe(0);
-      expect(logs).toEqual(['acme-ops/prod/commerce']);
     });
+    const code = await profiles({printStore: true, profile: 'ops'});
+    expect(errs).toEqual([]);
+    expect(code).toBe(0);
+    expect(logs).toEqual(['acme-ops/prod/commerce']);
   });
 });

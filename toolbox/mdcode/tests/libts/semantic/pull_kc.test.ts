@@ -27,10 +27,8 @@ import {applyProfile, loadProfileFile} from '../../../src/libts/semantic/resolve
 import {generateSpannerPropertyGraph} from '../../../src/libts/semantic/spanner';
 import {loadSqlEngine} from '../../../src/libts/semantic/sql_parser';
 
-import {pinOssie03, withOssie03} from '../ossie03';
+import {withOssie03KcMetadata} from '../ossie03';
 import {FIRST_GEN_OPTS, firstGenEntries} from './fixtures/first_gen_entries';
-
-pinOssie03('0');
 
 const OPTS = {
   project: 'dest',
@@ -40,6 +38,7 @@ const OPTS = {
 
 const SALES: SemanticModel = {
   name: 'sales',
+  version: '0.3.0.dev0/google',
   aiContext: {instructions: 'Use for order analysis.'},
   entities: [{
     name: 'orders',
@@ -49,10 +48,10 @@ const SALES: SemanticModel = {
     uniqueKeys: [['o_totalprice']],
     aiContext: {instructions: 'One row per order.'},
     fields: [
-      {name: 'o_orderkey', expression: 'orders.o_orderkey', type: 'Integer'},
+      {name: 'o_orderkey', sql: 'o_orderkey', type: 'Integer'},
       {
         name: 'o_totalprice',
-        expression: 'orders.o_totalprice',
+        sql: 'o_totalprice',
         type: 'Decimal',
         label: 'Total Price',
       },
@@ -61,7 +60,7 @@ const SALES: SemanticModel = {
   relationships: [],
   metrics: [{
     name: 'total_revenue',
-    expression: 'SUM(orders.o_totalprice)',
+    sql: 'SUM(orders.o_totalprice)',
     entity: 'orders',
     aiContext: {instructions: 'Sum of order totals.'},
     // Metrics carry a datatype through KC (semantic-metric.dataType is
@@ -144,14 +143,20 @@ afterEach(() => {
   mock.restore();
 });
 
-
 describe('pullKnowledgeCatalog: single-model invariant and robustness', () => {
   test(
       'more than one semantic model in the group is a hard error', async () => {
         const other: SemanticModel = {
           name: 'inventory',
-          entities:
-              [{name: 'items', dataSource: 'p.d.items', keys: [], fields: []}],
+          version: '0.3.0.dev0/google',
+          entities: [{
+            name: 'items',
+            authoredSource:
+                'bigquery.googleapis.com/projects/p/datasets/d/tables/items',
+            dataSource: 'p.d.items',
+            keys: [],
+            fields: [],
+          }],
           relationships: [],
           metrics: [],
         };
@@ -255,22 +260,21 @@ describe('pullKnowledgeCatalog: single-model invariant and robustness', () => {
              .rejects.toThrow("the stored version '0.4.0' of model 'sales'");
        });
 
-  // With the 0.3 flag on, upgrading kcmd does not make a model stored in a
-  // 0.2.0.dev0 version readable, so pull advises only deleting it. A stored
-  // 0.4.0 model keeps the advice to upgrade.
+  // Upgrading kcmd does not make a model stored in a 0.2.0.dev0 version
+  // readable, so pull advises only deleting it. A stored 0.4.0 model keeps the
+  // advice to upgrade.
   test.each([
     ['0.2.0.dev0', 'If losing that model is acceptable, delete it in ' +
          'Knowledge Catalog and push again.'],
+    ['0.2.0.dev0/google', 'If losing that model is acceptable, delete it in ' +
+         'Knowledge Catalog and push again.'],
     ['0.4.0', 'Upgrade kcmd to a version that supports it.'],
-  ])('with the 0.3 flag on, a model stored with version %s stops the pull',
+  ])('a model stored with version %s stops the pull',
      async (version, advice) => {
        const entries = storeVersion(entriesFor(SALES), version);
        stubClient(entries, entries);
 
-       await expect(withOssie03(
-                        '1',
-                        () => pullKnowledgeCatalog(
-                            new CatalogClient({} as any), OPTS)))
+       await expect(pullKnowledgeCatalog(new CatalogClient({} as any), OPTS))
            .rejects.toThrow(new Error(
                `the stored version '${version}' of model 'sales' in entry ` +
                "group 'eg' is not supported by this kcmd, so pull wrote " +
@@ -300,7 +304,6 @@ describe('pullKnowledgeCatalog: single-model invariant and robustness', () => {
         expect(lookup).toHaveBeenCalledTimes(3);
       });
 });
-
 
 describe('pullKnowledgeCatalog: a model an older kcmd pushed', () => {
   const isCopy = (e: Entry) => e.entryType.endsWith('/semantic-model-file');
@@ -345,7 +348,6 @@ describe('pullKnowledgeCatalog: a model an older kcmd pushed', () => {
        });
 });
 
-
 describe('pullKnowledgeCatalog: second-generation models', () => {
   const TABLE = (t: string) =>
       `bigquery.googleapis.com/projects/p/datasets/d/tables/${t}`;
@@ -354,180 +356,177 @@ describe('pullKnowledgeCatalog: second-generation models', () => {
   // A model with everything a push stores. Its entities, metrics and
   // relationships are in name order, as a pull returns them, since
   // relationship order reaches the links and the DDL.
-  const SHOP = `version: "0.2.0.dev0/google"
-semantic_model:
-  - name: shop
-    description: The shop
+  const BOTH = (sql: string) =>
+      `{sql: "${sql}", nonportable_dialects: [{dialect: ANSI_SQL, expression: "${sql}"}]}`;
+  const SHOP = `version: "0.3.0.dev0/google"
+name: shop
+description: The shop
+ai_context:
+  instructions: Use for sales questions.
+  synonyms: [store]
+  examples: [Top customers?]
+  custom: {owner: crm, limit: .inf}
+nonportable_extensions: [{vendor_name: DBT, data: {x: 1}}]
+deployments:
+  - {name: main, target: ${GRAPH('main')}}
+  - {name: analytics, target: ${GRAPH('analytics')}, profile: analytical}
+entities:
+  - name: customers
+    extends: [party]
+    source: ${TABLE('customers')}
+    primary_key: [party_id]
+    unique_keys: [[email]]
+    description: People who buy
     ai_context:
-      instructions: Use for sales questions.
-      synonyms: [store]
-      examples: [Top customers?]
-      custom: {owner: crm, limit: .inf}
-    custom_extensions: [{vendor_name: DBT, data: '{"x": 1}'}]
-    deployments:
-      - {name: main, target: ${GRAPH('main')}}
-      - {name: analytics, target: ${GRAPH('analytics')}, profile: analytical}
-    entities:
-      - name: customers
-        extends: [party]
-        source: ${TABLE('customers')}
-        primary_key: [party_id]
-        unique_keys: [[email]]
-        description: People who buy
+      synonyms: [buyers]
+      examples: [Big spenders?]
+      custom: {tier: gold, region: west}
+    nonportable_extensions: [{vendor_name: DBT, data: {m: t}}]
+    fields:
+      - {name: party_id, expression: ${BOTH('cust_id')}}
+      - name: email
+        expression: ${BOTH('LOWER(email)')}
+        dimension: {}
+        label: Email
         ai_context:
-          synonyms: [buyers]
-          examples: [Big spenders?]
-          custom: {tier: gold, region: west}
-        custom_extensions: [{vendor_name: DBT, data: '{"m": "t"}'}]
-        fields:
-          - {name: party_id, expression: cust_id}
-          - name: email
-            expression: LOWER(email)
-            dimension: {}
-            label: Email
-            ai_context:
-              instructions: Mask it.
-              synonyms: [mail]
-              examples: [Gmail users]
-              custom: {pii: true}
-            custom_extensions: [{vendor_name: DBT, data: '{"t": []}'}]
-          - name: signup_date
-            datatype: Date
-            expression: signup
-            dimension: {is_time: false}
-          - {name: birthday, datatype: Date, expression: bday}
-      - {name: employees, source: ${TABLE('employees')}, primary_key: [id],
-         fields: [{name: id, expression: id}]}
-      - name: orders
-        source: ${TABLE('orders')}
-        primary_key: [id]
-        fields:
-          - {name: id, expression: id}
-          - name: amount
-            datatype: Decimal
-            expression:
-              dialects:
-                - {dialect: BIGQUERY, expression: SAFE_CAST(amt AS NUMERIC)}
-                - {dialect: SNOWFLAKE, expression: TRY_CAST(amt AS NUMBER)}
-                - {dialect: ANSI_SQL, expression: CAST(amt AS DECIMAL)}
-          - {name: cust_id, expression: cust_id}
-      - name: party
-        abstract: true
-        fields:
-          - {name: party_id, datatype: Integer, ai_context: Never show ids.}
-          - {name: name, datatype: String}
-      - {name: vips, extends: [customers], source: ${TABLE('vips')},
-         primary_key: [party_id]}
-    relationships:
-      - name: customer_orders
-        from: orders
-        to: customers
-        from_columns: [cust_id]
-        to_columns: [party_id]
-        description: Each order has one customer
-        ai_context:
-          instructions: Join here.
-          synonyms: [placed_by]
-          examples: [Who ordered?]
-          custom: {weight: 2}
-        custom_extensions: [{vendor_name: DBT, data: '{"r": 1}'}]
-      - {name: order_recipient, from: orders, to: customers,
-         from_columns: [cust_id], to_columns: [party_id]}
-      - {name: orders_by_staff, from: orders, to: employees}
-    metrics:
-      - {name: avg_amount, expression: AVG(orders.amount)}
-      - {name: order_count, entity: orders, expression: COUNT(*)}
-      - name: revenue
+          instructions: Mask it.
+          synonyms: [mail]
+          examples: [Gmail users]
+          custom: {pii: true}
+        nonportable_extensions: [{vendor_name: DBT, data: {t: []}}]
+      - name: signup_date
+        datatype: Date
+        expression: ${BOTH('signup')}
+        dimension: {is_time: false}
+      - {name: birthday, datatype: Date, expression: ${BOTH('bday')}}
+  - {name: employees, source: ${TABLE('employees')}, primary_key: [id],
+     fields: [{name: id, expression: ${BOTH('id')}}]}
+  - name: orders
+    source: ${TABLE('orders')}
+    primary_key: [id]
+    fields:
+      - {name: id, expression: ${BOTH('id')}}
+      - name: amount
         datatype: Decimal
         expression:
-          dialects:
-            - {dialect: BIGQUERY, expression: SUM(orders.amount)}
-            - {dialect: ANSI_SQL, expression: SUM(orders.amount)}
-        ai_context: {synonyms: [sales], examples: [Revenue in May?]}
-        custom_extensions: [{vendor_name: DBT, data: '{"k": 2}'}]
+          nonportable_dialects:
+            - {dialect: BIGQUERY, expression: SAFE_CAST(amt AS NUMERIC)}
+            - {dialect: SNOWFLAKE, expression: TRY_CAST(amt AS NUMBER)}
+            - {dialect: ANSI_SQL, expression: CAST(amt AS DECIMAL)}
+      - {name: cust_id, expression: ${BOTH('cust_id')}}
+  - name: party
+    abstract: true
+    fields:
+      - {name: party_id, datatype: Integer, ai_context: Never show ids.}
+      - {name: name, datatype: String}
+  - {name: vips, extends: [customers], source: ${TABLE('vips')},
+     primary_key: [party_id]}
+relationships:
+  - name: customer_orders
+    from: orders
+    to: customers
+    from_columns: [cust_id]
+    to_columns: [party_id]
+    description: Each order has one customer
+    ai_context:
+      instructions: Join here.
+      synonyms: [placed_by]
+      examples: [Who ordered?]
+      custom: {weight: 2}
+    nonportable_extensions: [{vendor_name: DBT, data: {r: 1}}]
+  - {name: order_recipient, from: orders, to: customers,
+     from_columns: [cust_id], to_columns: [party_id]}
+  - {name: orders_by_staff, from: orders, to: employees}
+metrics:
+  - {name: avg_amount, expression: ${BOTH('AVG(orders.amount)')}}
+  - {name: order_count, entity: orders, expression: ${BOTH('COUNT(*)')}}
+  - name: revenue
+    datatype: Decimal
+    expression:
+      nonportable_dialects:
+        - {dialect: BIGQUERY, expression: SUM(orders.amount)}
+        - {dialect: ANSI_SQL, expression: SUM(orders.amount)}
+    ai_context: {synonyms: [sales], examples: [Revenue in May?]}
+    nonportable_extensions: [{vendor_name: DBT, data: {k: 2}}]
 `;
   const PROFILES = {
     analytical: `name: analytical
 entities:
   - name: customers
     source: ${TABLE('customers_a')}
-    primary_key: [cust_key]
-    unique_keys: [[mail]]
+    primary_key: [party_id]
+    unique_keys: [[email]]
     fields:
-      - {name: email, expression: mail}
+      - {name: party_id, expression: ${BOTH('cust_key')}}
+      - {name: email, expression: ${BOTH('mail')}}
       - name: name
-        expression: {dialects: [{dialect: BIGQUERY, expression: full_name}]}
-  - {name: orders, source: ${TABLE('orders_a')}, fields_exclude: [cust_id]}
+        expression: {nonportable_dialects: [{dialect: BIGQUERY, expression: full_name}]}
+  - {name: orders, source: ${TABLE('orders_a')}, fields_exclude: [amount]}
 relationships:
-  - {name: customer_orders, from_columns: [customer_key], to_columns: [cust_key]}
+  - {name: customer_orders, from_columns: [cust_id], to_columns: [party_id]}
 metrics_exclude: [revenue, order_count, avg_amount]
 `,
     ops: `name: ops
 entities:
   - name: orders
     source: ${TABLE('orders_ops')}
-    primary_key: [order_id]
-    fields: [{name: amount, expression: amt_ops}]
+    primary_key: [id]
+    fields:
+      - {name: id, expression: ${BOTH('order_id')}}
+      - {name: amount, expression: ${BOTH('amt_ops')}}
 metrics_exclude: [revenue, avg_amount]
 `,
     qa: 'name: qa\nmetrics_exclude: "*"\n',
   };
   // A vanilla model with a different third-party block on every object that
   // takes one, and every construct a vanilla model keeps in GOOGLE blocks.
-  const DBT = (n: number) => `{vendor_name: DBT, data: '{"n": ${n}}'}`;
-  const GOOGLE = (data: object) =>
-      `{vendor_name: GOOGLE, data: '${JSON.stringify(data)}'}`;
+  const DBT = (n: number) => `{vendor_name: DBT, data: {n: ${n}}}`;
   const ANSI = (sql: string) =>
-      `{dialects: [{dialect: ANSI_SQL, expression: ${sql}}]}`;
-  const VANILLA = `version: "0.2.0.dev0"
-semantic_model:
-  - name: store
-    custom_extensions:
-      - ${DBT(1)}
-      - ${GOOGLE({
-    profiles: [{
-      name: 'eu',
-      entities: [{
-        name: 'customers',
-        source: TABLE('customers_eu'),
-        primary_key: ['cust_key'],
-        fields: [{name: 'id', expression: 'cust_key'}],
-      }],
-      relationships: [{
-        name: 'customer_party', from_columns: ['cust_key'], to_columns: ['id'],
-      }],
-      metrics_exclude: '*',
-    }],
-    deployments: [
-      {name: 'main', target: GRAPH('main')},
-      {name: 'eu', target: GRAPH('eu'), profile: 'eu'},
-    ],
-  })}
-    datasets:
-      - name: customers
-        source: ${TABLE('customers')}
-        primary_key: [id]
-        custom_extensions: [${DBT(2)}, ${GOOGLE({extends: ['party']})}]
-        fields: [{name: id, expression: ${ANSI('cust_id')}}]
-      - name: party
-        source: ${TABLE('party')}
-        primary_key: [id]
-        custom_extensions: [${DBT(4)}]
-        fields:
-          - {name: id, expression: ${ANSI('id')}, custom_extensions: [${DBT(5)}]}
-    relationships:
-      - name: customer_party
-        from: customers
-        to: party
-        from_columns: [id]
-        to_columns: [id]
-        custom_extensions:
-          - ${DBT(6)}
-          - ${GOOGLE({description: 'Each customer is a party'})}
-    metrics:
-      - name: customer_count
-        expression: ${ANSI('COUNT(*)')}
-        custom_extensions: [${DBT(7)}, ${GOOGLE({entity: 'customers'})}]
+      `{nonportable_dialects: [{dialect: ANSI_SQL, expression: "${sql}"}]}`;
+  const VANILLA = `version: "0.3.0.dev0"
+name: store
+nonportable_extensions:
+  - ${DBT(1)}
+  - vendor_name: GOOGLE
+    data:
+      profiles:
+        - name: eu
+          entities:
+            - name: customers
+              source: ${TABLE('customers_eu')}
+              primary_key: [id]
+              fields: [{name: id, expression: ${BOTH('cust_key')}}]
+          relationships:
+            - {name: customer_party, from_columns: [id], to_columns: [id]}
+          metrics_exclude: "*"
+      deployments:
+        - {name: main, target: ${GRAPH('main')}}
+        - {name: eu, target: ${GRAPH('eu')}, profile: eu}
+datasets:
+  - name: customers
+    source: ${TABLE('customers')}
+    primary_key: [id]
+    nonportable_extensions: [${DBT(2)}, {vendor_name: GOOGLE, data: {extends: [party]}}]
+    fields: [{name: id, expression: ${ANSI('cust_id')}}]
+  - name: party
+    source: ${TABLE('party')}
+    primary_key: [id]
+    nonportable_extensions: [${DBT(4)}]
+    fields:
+      - {name: id, expression: ${ANSI('id')}, nonportable_extensions: [${DBT(5)}]}
+relationships:
+  - name: customer_party
+    from: customers
+    to: party
+    from_columns: [id]
+    to_columns: [id]
+    nonportable_extensions:
+      - ${DBT(6)}
+      - {vendor_name: GOOGLE, data: {description: Each customer is a party}}
+metrics:
+  - name: customer_count
+    expression: ${ANSI('COUNT(*)')}
+    nonportable_extensions: [${DBT(7)}, {vendor_name: GOOGLE, data: {entity: customers}}]
 `;
   // A model file and its profile files, as a push publishes them.
   function loaded(
@@ -666,10 +665,10 @@ metrics:
     expression: {nonportable_dialects: [{dialect: BIGQUERY, expression: "COUNT(orders.id)"}]}
     nonportable_extensions: [{vendor_name: DBT, data: {format: "0,0", n: 2}}]
 `;
-  test('with the 0.3 flag on, a 0.3.0 model\'s blocks pull back as mappings ' +
-           'in order at every level and pushed again give what their push gave, ' +
-           'and a record that is not JSON text of an object stops the pull',
-       () => withOssie03('1', async () => {
+  test('a 0.3.0 model\'s blocks pull back as mappings in order at every ' +
+           'level and pushed again give what their push gave, and a record ' +
+           'that is not JSON text of an object stops the pull',
+       async () => {
          const {entries, pulled} = await roundTrip(V03, {});
          const [model] = loadModels(V03).models;
          const blocks = (m: SemanticModel) => [
@@ -710,18 +709,18 @@ metrics:
              "relationship 'placed_by': the stored data of its 'DBT' extension block " +
              "holds the number 12345678901234567890 at 'n', which pull writes as " +
              '12345678901234567000; fix or remove the block in Knowledge Catalog'));
-       }));
+       });
 
-  test('with the 0.3 flag on, Google and vanilla 0.3.0 models round-trip entity metrics, sidecars, sql + dialects, field-name keys/joins, self-relationships and opposite directions',
-       () => withOssie03('1', async () => {
+  test('with KCMD_OSSIE_0_3_KC_METADATA on, Google and vanilla 0.3.0 models round-trip entity metrics, sidecars, sql + dialects, field-name keys/joins, self-relationships, cardinality, display_name and extended_metadata',
+       () => withOssie03KcMetadata('1', async () => {
          const both = (s: string, e: string) => `{sql: ${s}, nonportable_dialects: [{dialect: ANSI_SQL, expression: ${e}}]}`;
          const body = (key: 'entities'|'datasets') => `${key}:
   - name: customers
     source: ${TABLE('customers')}
     primary_key: [customer_id]
     fields:
-      - {name: customer_id, expression: ${both('c_id', 'c_id')}}
-      - {name: latest_order_id, expression: ${both('c_latest_oid', 'c_latest_oid')}}
+      - {name: customer_id, display_name: Customer ID, expression: ${both('c_id', 'c_id')}}
+      - {name: latest_order_id, extended_metadata: {hidden: false, group_labels: []}, expression: ${both('c_latest_oid', 'c_latest_oid')}}
   - name: orders
     source: ${TABLE('orders')}
     primary_key: [order_id]
@@ -729,15 +728,16 @@ metrics:
       - {name: order_id, expression: ${both('o_id', 'o_id')}}
       - {name: buyer_id, expression: {nonportable_dialects: [{dialect: ANSI_SQL, expression: o_cust_id}]}}
       - {name: parent_id, expression: ${both('o_parent_id', 'o_parent_id')}}
-      - {name: amount, expression: {sql: o_amount, nonportable_dialects: [{dialect: BIGQUERY, expression: o_amt_bq}, {dialect: ANSI_SQL, expression: o_amount}]}}
+      - {name: amount, display_name: Sales Amount, extended_metadata: {default_aggregation: sum, default_time_granularity: month, group_labels: [Revenue, ""], hidden: true}, expression: {sql: o_amount, nonportable_dialects: [{dialect: BIGQUERY, expression: o_amt_bq}, {dialect: ANSI_SQL, expression: o_amount}]}}
     metrics:
-      - {name: total_amount, datatype: Decimal, expression: {sql: "SUM(amount)", nonportable_dialects: [{dialect: BIGQUERY, expression: "SUM(orders.amount)"}]}}
+      - {name: total_amount, datatype: Decimal, display_name: Total Amount, extended_metadata: {desired_direction: higher_is_better, group_labels: [Revenue], hidden: false}, expression: {sql: "SUM(amount)", nonportable_dialects: [{dialect: BIGQUERY, expression: "SUM(orders.amount)"}]}}
 relationships:
-  - {name: customer_latest_order, from: customers, to: orders, from_columns: [latest_order_id], to_columns: [order_id]}
-  - {name: orders_to_customer, from: orders, to: customers, from_columns: [buyer_id], to_columns: [customer_id]}
+  - {name: customer_latest_order, from: customers, to: orders, from_columns: [latest_order_id], to_columns: [order_id], cardinality: OneToOne}
+  - {name: customer_orders, from: customers, to: orders, from_columns: [customer_id], to_columns: [buyer_id], cardinality: OneToMany}
+  - {name: orders_to_customer, from: orders, to: customers, from_columns: [buyer_id], to_columns: [customer_id], cardinality: ManyToOne}
   - {name: parent_order, from: orders, to: orders, from_columns: [parent_id], to_columns: [order_id]}
 metrics:
-  - {name: order_count, expression: {sql: "COUNT(orders.order_id)", nonportable_dialects: [{dialect: BIGQUERY, expression: "COUNT(orders.order_id)"}]}}
+  - {name: order_count, display_name: Order Count, extended_metadata: {desired_direction: neutral, group_labels: []}, expression: {sql: "COUNT(orders.order_id)", nonportable_dialects: [{dialect: BIGQUERY, expression: "COUNT(orders.order_id)"}]}}
 `;
          const prodAmt = `{sql: p_amount, nonportable_dialects: [{dialect: BIGQUERY, expression: p_amt_bq}, {dialect: ANSI_SQL, expression: p_amount}]}`;
          const prodCust = `{name: customers, source: ${TABLE('customers_prod')}, fields: [{name: customer_id, expression: ${both('pc_id', 'pc_id')}}, {name: latest_order_id, expression: ${both('pc_oid', 'pc_oid')}}]}`;
@@ -748,6 +748,25 @@ metrics:
          expect([g.pulled.warnings, g.pulled.overviews]).toEqual([[], gOv]);
          expect(g.pulled.models[0].entities[1].metrics?.map(m => m.name)).toEqual(['total_amount']);
          expect(g.pulled.models[0].profiles?.[0].metricsExclude).toEqual(['orders.total_amount']);
+         expect(g.pulled.models[0].relationships.map(r => [r.name, r.cardinality])).toEqual([
+           ['customer_latest_order', 'OneToOne'],
+           ['customer_orders', 'OneToMany'],
+           ['orders_to_customer', 'ManyToOne'],
+           ['parent_order', undefined],
+         ]);
+         expect(g.pulled.models[0].entities[1].fields[3].displayName).toBe('Sales Amount');
+         expect(g.pulled.models[0].entities[1].fields[3].extendedMetadata).toEqual({
+           defaultAggregation: 'sum', defaultTimeGranularity: 'month',
+           groupLabels: ['Revenue', ''], hidden: true,
+         });
+         expect(g.pulled.models[0].entities[1].metrics![0].displayName).toBe('Total Amount');
+         expect(g.pulled.models[0].entities[1].metrics![0].extendedMetadata).toEqual({
+           desiredDirection: 'higher_is_better', groupLabels: ['Revenue'], hidden: false,
+         });
+         expect(g.pulled.models[0].metrics[0].displayName).toBe('Order Count');
+         expect(g.pulled.models[0].metrics[0].extendedMetadata).toEqual({
+           desiredDirection: 'neutral', groupLabels: [],
+         });
 
          const vOv = new Map([['retail_v/entities/orders/metrics/total_amount', {content: 'Vanilla metric.\n'}]]);
          const V03_VANILLA = `version: "0.3.0.dev0"\nname: retail_v\nnonportable_extensions:\n  - vendor_name: GOOGLE\n    data:\n      profiles:\n        - name: prod\n          entities: [${prodCust}, {name: orders, source: ${TABLE('orders_prod')}, fields: ${prodFields}}]\n          relationships: [{name: orders_to_customer, from_columns: [buyer_id], to_columns: [customer_id]}]\n          metrics_exclude: [orders.total_amount]\n${body('datasets')}`;
@@ -775,24 +794,51 @@ metrics:
        async () => {
          const opts = {...OPTS, systemTypeProject: 'types'};
          const {entries} = generateCatalogResources(loaded(), opts);
-         const {lookup, lookupLinks} = stubClient(entries, entries);
-         await pullKnowledgeCatalog(cat, OPTS);
          // The aspect types read for the model, an entity, a metric and a
-         // relationship, each named by its id in the type project.
+         // relationship, each named by its id in the type project. Pull
+         // requests semantic-extended-metadata only when
+         // KCMD_OSSIE_0_3_KC_METADATA=1, and refuses stored cardinality when
+         // KCMD_OSSIE_0_3_KC_METADATA is off.
          const prefix = 'projects/types/locations/global/aspectTypes/';
-         const read = new Map<string, string[]>(lookup.mock.calls.map(
-             (c: any[]) => [entryIdOf(c[2]), c[3]?.aspects ?? []]));
          const OBJECT = ['guidelines', 'semantic-extensions', 'overview'];
-         expect([
+         const ids = [
            'shop', 'shop/entities/orders', 'shop/metrics/revenue',
-           'shop/relationships/customer_orders'
-         ].map(id => read.get(id)?.map(t => t.replace(prefix, '')))).toEqual([
+           'shop/relationships/customer_orders',
+         ];
+         for (const flag of [undefined, '0'] as const) {
+           mock.restore();
+           const {lookup: lookupOff, lookupLinks} = stubClient(entries, entries);
+           await withOssie03KcMetadata(flag, () => pullKnowledgeCatalog(cat, OPTS));
+           const readOff = new Map<string, string[]>(lookupOff.mock.calls.map(
+               (c: any[]) => [entryIdOf(c[2]), c[3]?.aspects ?? []]));
+           expect(ids.map(id => readOff.get(id)?.map(t => t.replace(prefix, '')))).toEqual([
+             ['semantic-model', ...OBJECT],
+             ['semantic-entity', 'schema', 'sql-expressions', ...OBJECT],
+             ['semantic-metric', 'sql-expressions', ...OBJECT],
+             ['semantic-relationship', ...OBJECT],
+           ]);
+           expect(lookupLinks).not.toHaveBeenCalled();
+         }
+
+         mock.restore();
+         const withCard = structuredClone(entries);
+         withCard.find(e => entryIdOf(e.name) === 'shop/relationships/customer_orders')!
+             .aspects!['types.global.semantic-relationship'].data!.cardinality = 'ONE_TO_MANY';
+         stubClient(withCard, withCard);
+         await expect(withOssie03KcMetadata(undefined, () => pullKnowledgeCatalog(cat, OPTS)))
+             .rejects.toThrow("relationship 'customer_orders': stored 'cardinality' (ONE_TO_MANY) is not supported by this kcmd yet");
+
+         mock.restore();
+         const {lookup: lookup03} = stubClient(entries, entries);
+         await withOssie03KcMetadata('1', () => pullKnowledgeCatalog(cat, OPTS));
+         const read03 = new Map<string, string[]>(lookup03.mock.calls.map(
+             (c: any[]) => [entryIdOf(c[2]), c[3]?.aspects ?? []]));
+         expect(ids.map(id => read03.get(id)?.map(t => t.replace(prefix, '')))).toEqual([
            ['semantic-model', ...OBJECT],
-           ['semantic-entity', 'schema', 'sql-expressions', ...OBJECT],
-           ['semantic-metric', 'sql-expressions', ...OBJECT],
+           ['semantic-entity', 'schema', 'sql-expressions', ...OBJECT, 'semantic-extended-metadata'],
+           ['semantic-metric', 'sql-expressions', ...OBJECT, 'semantic-extended-metadata'],
            ['semantic-relationship', ...OBJECT],
          ]);
-         expect(lookupLinks).not.toHaveBeenCalled();
        });
 
   test(
@@ -804,10 +850,13 @@ metrics:
         // guidelines aspects and 40 of each other type. The 300-character
         // names of f100 to f150 make a read by path reach the URL limit
         // before 99 paths, and f98's length makes that read exactly 16,384
-        // bytes.
+        // bytes. Those 300-character field names exceed kcmd's 128-character
+        // 0.3.0 loader limit (names.ts:66) and simulate catalog-stored schema
+        // fields from an external writer so pathBatches exercises the
+        // 16,384-byte URL split.
         const model: SemanticModel = {
           name: 'wide',
-          version: '0.2.0.dev0/google',
+          version: '0.3.0.dev0/google',
           entities: [{
             name: 'events',
             dataSource: '',
@@ -816,7 +865,7 @@ metrics:
             fields: Array.from({length: 160}, (_, i) => i < 40 ? {
               name: `f${i}`,
               aiContext: {instructions: 'Say it.', examples: ['An example']},
-              customExtensions: [{vendorName: 'DBT', data: '{}'}],
+              customExtensions: [{vendorName: 'DBT', data: {}}],
             } : {
               name: i === 98 ? 'f98'.padEnd(14, 'x') :
                   i < 100 || i > 150 ? `f${i}` : `f${i}`.padEnd(300, 'x'),
@@ -852,6 +901,7 @@ metrics:
      async (_, fails) => {
        const model: SemanticModel = {
          name: 'wide',
+         version: '0.3.0.dev0/google',
          entities: [{
            name: 'events',
            dataSource: '',

@@ -70,7 +70,7 @@ import * as crm from '../gcp/crm';
 import {_typeRefToName, Aspect, CatalogClient, Entry, EntryLink} from '../gcp/dataplex';
 import type {OverviewSidecar} from '../layouts/semantic-model';
 
-import {modelNameOf, unsupportedSpecVersion, unsupportedVersionMessage} from './kc_converter';
+import {modelNameOf, needsStoredCardinalityCheck, unsupportedSpecVersion, unsupportedStoredCardinalityError, unsupportedVersionMessage} from './kc_converter';
 import {collectCustomTypes, customTypeHome, PUSH_FINISHED, PUSH_STATE_LABEL, PUSH_WRITING} from './kc_custom_types';
 import {anchorId, collectEntityNames, collectOwnedEntries, entryAspectKeys, entryId, entryTypeId, isAnchorEntry, isDependentEntry, isEntryOwner, isLinkOwner, isModelLink, KcAnchor, linkId, linkTypeId, sameLinkReferences,} from './kc_entries';
 import {entryIdOf} from './kc_ids';
@@ -258,7 +258,9 @@ async function withPropagationRetry<T>(
  *      finds no such group. Otherwise it lists the group's entries.
  *   4. Reads the model entry the listing holds, as storedVersionError does,
  *      and fails when the read fails or the entry holds a specVersion this
- *      kcmd does not support.
+ *      kcmd does not support. When KCMD_OSSIE_0_3_KC_METADATA is off and the
+ *      stored model is 0.3.0, reads every listed relationship entry owned by
+ *      the model and fails if any read fails or holds recognized cardinality.
  *   5. Fails if an unrecognized model's anchor entry is present without
  *      `--force-remove`.
  *   6. Verifies that every custom entry type and aspect type required by the
@@ -409,7 +411,9 @@ export async function deployEmittedModels(
  *      finds no such group. Otherwise it lists the group's entries.
  *   3. Reads the model entry the listing holds, as storedVersionError does,
  *      and fails when the read fails or the entry holds a specVersion this
- *      kcmd does not support.
+ *      kcmd does not support. When KCMD_OSSIE_0_3_KC_METADATA is off and the
+ *      stored model is 0.3.0, checks every owned listed relationship entry
+ *      for stored cardinality.
  *   4. Validates that the listing contains no foreign models unless
  *      `--force-remove` is set. When it refuses them, it reads each foreign
  *      model entry to name a version this kcmd does not support.
@@ -458,12 +462,19 @@ async function preflightEmittedModels(
   if (listing.error) return {result: result(false, listing.error)};
   const existing = listing.entries;
 
-  // 3. Check the version of the model entry the listing holds.
+  // 3. Check the version of the model entry the listing holds, and check
+  //    stored 0.3.0 relationships for unsupported cardinality before any
+  //    dry-run plan or catalog write.
   const listedModel = listedModelEntry(model.resources, existing);
   if (listedModel) {
-    const error = await storedVersionError(
+    const stored = await storedVersionError(
         cat, opts, model.resources.entries[0], listedModel);
-    if (error) return {result: result(false, error)};
+    if (stored.error) return {result: result(false, stored.error)};
+    if (stored.anchor) {
+      const cardinalityError = await storedCardinalityError(
+          cat, opts, model.resources, existing, stored.anchor);
+      if (cardinalityError) return {result: result(false, cardinalityError)};
+    }
   }
 
   // 4. Refuse foreign models unless `--force-remove` is set.
@@ -632,6 +643,8 @@ export function checkCatalogAspects(
 }
 
 // Why push cannot write what `model` emits, or undefined when it can.
+// While KCMD_OSSIE_0_3_KC_METADATA is off, unstorable 0.3.0 constructs are
+// checked before aspect sizes.
 function emittedAspectsError(model: EmittedModel): string|undefined {
   if (model.unstorableError) return model.unstorableError;
   for (const entry of model.resources.entries) {
@@ -1135,7 +1148,7 @@ async function readModelEntry(
 /**
  * Reads the model entry the catalog holds, and returns the error that stops
  * the push when the read fails or the entry holds a specVersion this kcmd
- * does not support. Returns undefined otherwise.
+ * does not support. Otherwise returns the stored model anchor.
  *
  * `emitted` is the model entry push writes, and the read uses its name.
  * `stored` is the catalog's entry at that name, as the listing gives it. When
@@ -1144,17 +1157,57 @@ async function readModelEntry(
  */
 async function storedVersionError(
     cat: CatalogClient, opts: KcDeployOptions, emitted: Entry,
-    stored: Entry): Promise<string|undefined> {
+    stored: Entry): Promise<{anchor?: Entry; error?: string}> {
   const model = modelNameOf(emitted);
   const type = isAnchorEntry(stored) ? stored.entryType : emitted.entryType;
   const read = await readModelEntry(cat, opts, emitted, type);
   if (typeof read === 'string' || !isOkStatus(read) || !read.result) {
-    return `push could not read the stored model entry of '${
-               model}' in entry group '${opts.entryGroup}', so it cannot ` +
-        `check the model's version and wrote nothing for it: ${
-               typeof read === 'string' ? read : errText(read)}`;
+    return {
+      error: `push could not read the stored model entry of '${
+                 model}' in entry group '${opts.entryGroup}', so it cannot ` +
+          `check the model's version and wrote nothing for it: ${
+                 typeof read === 'string' ? read : errText(read)}`,
+    };
   }
-  return unsupportedVersionMessage('push', model, opts.entryGroup, read.result);
+  const error =
+      unsupportedVersionMessage('push', model, opts.entryGroup, read.result);
+  return error ? {error} : {anchor: read.result};
+}
+
+/**
+ * Checks every listed `semantic-relationship` entry owned by `resources` when
+ * pushing over a stored 0.3.0 model with `KCMD_OSSIE_0_3_KC_METADATA` off.
+ * Fails closed when any read fails or holds a recognized `cardinality`.
+ */
+async function storedCardinalityError(
+    cat: CatalogClient, opts: KcDeployOptions, resources: kcEmit.KcResources,
+    existing: readonly Entry[], storedAnchor: Entry): Promise<string|undefined> {
+  if (!needsStoredCardinalityCheck(storedAnchor)) return undefined;
+  const relationships = collectOwnedEntries(resources, existing)
+      .filter(e => entryTypeId(e) === 'semantic-relationship')
+      .sort((a, b) => entryId(a) < entryId(b) ? -1 : entryId(a) > entryId(b) ? 1 : 0);
+  if (!relationships.length) return undefined;
+  const model = modelNameOf(resources.entries[0]);
+  const reads = await mapConcurrent(relationships, READ_CONCURRENCY, rel =>
+      readEveryAspect(
+          cat, opts, rel,
+          semanticAspectTypes(rel.entryType)?.filter(
+              t => t.endsWith('/aspectTypes/semantic-relationship')) ?? [],
+          {keepSourceResource: true})
+          .catch((err: any) => thrownMessage(err)));
+  for (let i = 0; i < relationships.length; i++) {
+    const read = reads[i];
+    if (typeof read === 'string' || !isOkStatus(read) || !read.result) {
+      return `push could not read the stored relationship entry '${
+                 entryId(relationships[i])}' of '${model}' in entry group '${
+                 opts.entryGroup}', so it cannot check stored cardinality ` +
+          `and wrote nothing for it: ${
+                 typeof read === 'string' ? read : errText(read)}`;
+    }
+    const error = unsupportedStoredCardinalityError(storedAnchor, read.result);
+    if (error) return error;
+  }
+  return undefined;
 }
 
 /**

@@ -13,10 +13,7 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 
 import pkg from '../../package.json';
-import {pinOssie03} from '../libts/ossie03';
 import {msg} from './two_phase/harness';
-
-pinOssie03('0');
 
 // bun test runs from the package root; fail loudly rather than silently
 // spawning nothing if that ever stops being true.
@@ -152,14 +149,11 @@ describe('kcmd: --help and --version', () => {
     expect(out).not.toContain('Unknown command');
   });
 
-  test('`--transpile` help text on push and import is gated behind KCMD_OSSIE_0_3', () => {
+  test('`--transpile` help text on push and import mentions Spanner GoogleSQL', () => {
     for (const verb of ['push', 'import']) {
-      const off = runWithEnv({KCMD_OSSIE_0_3: '0'}, verb, '--help');
-      const on = runWithEnv({KCMD_OSSIE_0_3: '1'}, verb, '--help');
-      expect(off.code).toBe(0);
-      expect(on.code).toBe(0);
-      expect(off.out).not.toContain('Spanner GoogleSQL');
-      expect(on.out).toContain('Spanner GoogleSQL');
+      const {code, out} = run(verb, '--help');
+      expect(code).toBe(0);
+      expect(out).toContain('Spanner GoogleSQL');
     }
   });
 });
@@ -179,7 +173,7 @@ describe('kcmd import', () => {
 
   test('exits 0 when the command succeeds', () => {
     const fixture = path.join(
-        process.cwd(), 'tests', 'libts', 'semantic', 'fixtures',
+        process.cwd(), 'tests', 'libts', 'semantic', 'fixtures', 'ossie03',
         'measure_lowering.yaml');
     const {code, out} =
         run('import', fixture, '--flavor', 'ossie', '--out', 'out.yaml');

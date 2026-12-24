@@ -36,7 +36,7 @@ import type {Aspect, Entry} from '../gcp/dataplex';
 import type {OverviewSidecar} from '../layouts/semantic-model';
 
 import {blockDataProblem, keyText} from './block_data';
-import {Action, AiContext, Constraint, CustomExtension, DATA_TYPES, DataType, Entity, Field, FIELD_BINDING_KEYS, isOssie03Version, Metric, ProfileSpec, Relationship, SemanticModel} from './ir';
+import {Action, AiContext, Constraint, CustomExtension, DATA_TYPES, DataType, Entity, Field, FIELD_BINDING_KEYS, FIELD_DEFAULT_AGGREGATIONS, FIELD_DEFAULT_TIME_GRANULARITIES, FieldExtendedMetadata, kcMetadataEnabled, Metric, METRIC_DESIRED_DIRECTIONS, MetricExtendedMetadata, ProfileSpec, Relationship, RelationshipCardinality, SemanticModel} from './ir';
 import {isActionEntry, readAction} from './kc_actions';
 import {isConstraintEntry, readConstraint} from './kc_constraints';
 import {entryIdOf} from './kc_ids';
@@ -94,6 +94,8 @@ function warnDanglingGuards(
  * the first-generation types; it is returned in `firstGeneration` instead of
  * being rebuilt. Entries must already be hydrated with their aspect data; a
  * BASIC list omits aspect data, so the puller re-fetches each entry first.
+ * Callers reading stored entries must reject unsupported specVersion values
+ * with unsupportedVersionMessage first.
  */
 export function modelsFromCatalogResources(entries: Entry[]): ReadResult {
   const warnings: string[] = [];
@@ -138,27 +140,22 @@ export function modelsFromCatalogResources(entries: Entry[]): ReadResult {
           .flatMap(pool => childrenOf(anchor.name, pool)),
     ],
   }));
-  const is03Anchor = (anchor: Entry) => {
-    const v = storedSpecVersion(anchor);
-    return typeof v === 'string' && isOssie03Version(v);
-  };
-  const allAnchorEntityIds = new Set(anchors.filter(is03Anchor).flatMap(
+  const secondGenAnchors = anchors.filter(a => !isFirstGeneration(a));
+  const allAnchorEntityIds = new Set(secondGenAnchors.flatMap(
       a => childrenOf(a.name, entityEntries).map(e => entryIdOf(e.name))));
-  const models = anchors.filter(a => !isFirstGeneration(a)).map(anchor => {
+  const models = secondGenAnchors.map(anchor => {
     const children = (pool: Entry[]) => childrenOf(anchor.name, pool);
     const entities = children(entityEntries);
     const entityMetrics = new Map<string, Entry[]>();
     const allEntityMetrics: Entry[] = [];
-    if (is03Anchor(anchor)) {
-      const entityIds = new Set(entities.map(e => entryIdOf(e.name)));
-      for (const m of metricEntries) {
-        const parentId = m.parentEntry ? entryIdOf(m.parentEntry) : undefined;
-        if (parentId && entityIds.has(parentId)) {
-          const list = entityMetrics.get(parentId) ?? [];
-          list.push(m);
-          entityMetrics.set(parentId, list);
-          allEntityMetrics.push(m);
-        }
+    const entityIds = new Set(entities.map(e => entryIdOf(e.name)));
+    for (const m of metricEntries) {
+      const parentId = m.parentEntry ? entryIdOf(m.parentEntry) : undefined;
+      if (parentId && entityIds.has(parentId)) {
+        const list = entityMetrics.get(parentId) ?? [];
+        list.push(m);
+        entityMetrics.set(parentId, list);
+        allEntityMetrics.push(m);
       }
     }
     const modelMetrics = children(metricEntries).filter(
@@ -279,7 +276,8 @@ function readActionsAndConstraints(
 // Rebuilds a model from the second-generation types: its model entry and the
 // entity, metric and relationship entries under it, each kind sorted by name.
 // Throws for a stored extension block a 0.3.0 model cannot hold (see
-// storedBlocks).
+// storedBlocks), or for stored 0.3.0 cardinality while
+// KCMD_OSSIE_0_3_KC_METADATA is off.
 function readModelV2(
     anchor: Entry, name: string, entityEntries: Entry[], metricEntries: Entry[],
     relationshipEntries: Entry[],
@@ -365,8 +363,7 @@ function readEntityV2(
             name: f,
             ...expressionOf(
                 bound.filter(r => r.name === f),
-                `profile '${p.name}': entity '${name}': field '${f}'`,
-                read.version),
+                `profile '${p.name}': entity '${name}': field '${f}'`),
           }))),
       fieldsExclude: nonEmpty(stringList(p.excludedFields)),
     }));
@@ -385,7 +382,7 @@ function readEntityV2(
         asArray(aspectData(entry, 'schema').fields)
             .filter(fd => typeof fd?.name === 'string')
             .map(fd => readFieldV2(entry, name, fd, inline, read)),
-        inline, name, read.version),
+        inline, name),
     metrics: nonEmpty(metricEntries.map(e => readMetricV2(e, read, name))),
     ...objectPropertiesV2(
         entry, '', data.synonyms, entry.entrySource?.description,
@@ -398,8 +395,7 @@ function readEntityV2(
 // inherited field the entity only rebinds. Each keeps the place its records
 // give it.
 function withRebindings(
-    fields: Field[], records: any[], entity: string,
-    version?: SemanticModel['version']): Field[] {
+    fields: Field[], records: any[], entity: string): Field[] {
   const position = (name: string) => records.findIndex(r => r?.name === name);
   const out = [...fields];
   for (const name of new Set(records.map(r => r?.name))) {
@@ -408,8 +404,7 @@ function withRebindings(
     out.splice(at < 0 ? out.length : at, 0, {
       name,
       ...expressionOf(
-          records.filter(r => r?.name === name), `field '${entity}.${name}'`,
-          version),
+          records.filter(r => r?.name === name), `field '${entity}.${name}'`),
     });
   }
   return out;
@@ -426,7 +421,7 @@ function readFieldV2(
     name: fd.name,
     ...expressionOf(
         records.filter(r => r?.name === fd.name),
-        `field '${entity}.${fd.name}'`, read.version),
+        `field '${entity}.${fd.name}'`),
     type: dataTypeOf(fd.dataType),
     dimension: fd.semantic === 'DIMENSION' || isTime !== undefined ?
         compact(
@@ -436,6 +431,7 @@ function readFieldV2(
     ...objectPropertiesV2(
         entry, `Schema.${fd.name}`, fd.synonyms, fd.description,
         `field '${entity}.${fd.name}'`, read),
+    ...extendedMetadataProperties(entry, `Schema.${fd.name}`, 'field'),
   });
 }
 
@@ -455,17 +451,61 @@ function readMetricV2(
   return compact({
     name,
     ...expressionOf(
-        asArray(aspectData(entry, 'sql-expressions').expressions),
-        where, read.version),
+        asArray(aspectData(entry, 'sql-expressions').expressions), where),
     type: dataTypeOf(data.dataType),
     entity,
     authoredEntity: ownerName ? undefined : entity,
     ...objectPropertiesV2(
         entry, '', data.synonyms, entry.entrySource?.description,
         where, read),
+    ...extendedMetadataProperties(entry, '', 'metric'),
   });
 }
 
+
+const KC_TO_CARDINALITY = new Map<string, RelationshipCardinality>([
+  ['MANY_TO_ONE', 'ManyToOne'],
+  ['ONE_TO_MANY', 'OneToMany'],
+  ['ONE_TO_ONE', 'OneToOne'],
+]);
+
+function storedCardinalityError(
+    name: string, data: Record<string, any>): string|undefined {
+  if (kcMetadataEnabled()) {
+    return undefined;
+  }
+  if (typeof data.cardinality === 'string' &&
+      KC_TO_CARDINALITY.has(data.cardinality)) {
+    return `relationship '${name}': stored 'cardinality' (${
+        data.cardinality}) is not supported by this kcmd yet`;
+  }
+  return undefined;
+}
+
+/**
+ * Returns true when pushing over `anchor` must check stored
+ * `semantic-relationship` entries for unsupported `cardinality`.
+ */
+export function needsStoredCardinalityCheck(anchor: Entry): boolean {
+  if (kcMetadataEnabled()) return false;
+  const version = storedSpecVersion(anchor);
+  return typeof version === 'string' && isStoredVersion(version);
+}
+
+/**
+ * Returns an error when a stored 0.3.0 `semantic-relationship` entry holds
+ * a recognized `cardinality` while metadata storage (`kcMetadataEnabled()`)
+ * is off, or undefined otherwise.
+ */
+export function unsupportedStoredCardinalityError(
+    anchor: Entry, entry: Entry): string|undefined {
+  const version = storedSpecVersion(anchor);
+  if (typeof version !== 'string' || !isStoredVersion(version)) {
+    return undefined;
+  }
+  return storedCardinalityError(
+      idOf(entry.name), aspectData(entry, 'semantic-relationship'));
+}
 
 // Rebuilds a relationship, and adds each named profile's join columns to
 // `profiles`. A name holds no '/', so the last segment of the entry id, after
@@ -482,12 +522,18 @@ function readRelationshipV2(
       toColumns: stringList(p.targetFields),
     });
   }
+  const unsupportedCardinality = storedCardinalityError(name, data);
+  if (unsupportedCardinality) throw new Error(unsupportedCardinality);
+  const cardinality = typeof data.cardinality === 'string' ?
+      KC_TO_CARDINALITY.get(data.cardinality) :
+      undefined;
   return compact({
     name,
     source:
         {entity: data.source?.name, columns: stringList(data.source?.fields)},
     destination:
         {entity: data.target?.name, columns: stringList(data.target?.fields)},
+    cardinality,
     ...objectPropertiesV2(
         entry, '', data.synonyms, entry.entrySource?.description,
         `relationship '${name}'`, read),
@@ -536,17 +582,68 @@ function objectPropertiesV2(
   };
 }
 
+// A field or metric's displayName and extendedMetadata, read from its
+// semantic-extended-metadata aspect at `path` (`Schema.<field>` for a field,
+// empty for a metric). Reads extendedMetadata keys in name order so the order
+// does not depend on how Knowledge Catalog returns the map. Returns {} when
+// metadata storage (`kcMetadataEnabled()`) is off (kc_read.ts also omits
+// semantic-extended-metadata from lookup aspect lists while off).
+function extendedMetadataProperties<K extends 'field'|'metric'>(
+    entry: Entry, path: string, kind: K): {
+  displayName?: string;
+  extendedMetadata?: K extends 'field' ? FieldExtendedMetadata :
+                                         MetricExtendedMetadata;
+} {
+  if (!kcMetadataEnabled()) return {};
+  const data = aspectDataOf(entry.aspects, 'semantic-extended-metadata', path);
+  const displayName =
+      typeof data.displayName === 'string' && data.displayName ?
+      data.displayName :
+      undefined;
+  const raw = data.extendedMetadata;
+  let extendedMetadata: Record<string, unknown>|undefined;
+  if (isRecord(raw)) {
+    const out: Record<string, unknown> = {};
+    for (const key of Object.keys(raw).sort()) {
+      const val = raw[key];
+      if (key === 'group_labels' && Array.isArray(val) &&
+          val.every((s): s is string => typeof s === 'string')) {
+        out.groupLabels = [...val];
+      } else if (key === 'hidden' && typeof val === 'boolean') {
+        out.hidden = val;
+      } else if (
+          kind === 'field' && key === 'default_aggregation' &&
+          (FIELD_DEFAULT_AGGREGATIONS as readonly unknown[]).includes(val)) {
+        out.defaultAggregation = val;
+      } else if (
+          kind === 'field' && key === 'default_time_granularity' &&
+          (FIELD_DEFAULT_TIME_GRANULARITIES as readonly unknown[])
+              .includes(val)) {
+        out.defaultTimeGranularity = val;
+      } else if (
+          kind === 'metric' && key === 'desired_direction' &&
+          (METRIC_DESIRED_DIRECTIONS as readonly unknown[]).includes(val)) {
+        out.desiredDirection = val;
+      }
+    }
+    if (Object.keys(out).length) extendedMetadata = out;
+  }
+  return compact({
+    displayName,
+    extendedMetadata: extendedMetadata as any,
+  });
+}
+
 
 // The extension blocks of the object `where` names, in stored order, from
-// `records`, the records of its semantic-extensions aspect. A 0.2.0.dev0
-// model keeps each record's data as stored. A 0.3.0 model's record holds its
-// data as JSON text (see extensionsAspectData), which is read back into the
-// mapping. A 0.3.0 record a pulled file cannot hold throws, naming the
-// object, the vendor and why: one with an empty vendor name, which Dataplex
-// gives as none; a GOOGLE record, which kcmd's 0.3.0 push never stores, so
-// another writer stored it; and one whose data storedBlockData does not read.
-// When the object holds more than one record, the error names the record's
-// entry, as the load names a block's entry.
+// `records`, the records of its semantic-extensions aspect. Each record holds
+// its data as JSON text (see extensionsAspectData), which is read back into a
+// mapping. A record a pulled file cannot hold throws, naming the object, the
+// vendor and why: one with an empty vendor name, which Dataplex gives as none;
+// a GOOGLE record, which kcmd push never stores, so another writer stored it;
+// and one whose data storedBlockData does not read. When the object holds more
+// than one record, the error names the record's entry, as the load names a
+// block's entry.
 // spec.md:755 says consumers must preserve extension data they do not
 // understand, so the read stops rather than leave the record out, which a
 // push from the pulled file would then remove from Knowledge Catalog. The
@@ -556,7 +653,6 @@ function storedBlocks(
     records: any[], where: string, read: BlockRead): CustomExtension[] {
   const blocks: CustomExtension[] =
       records.map(x => ({vendorName: x?.vendorName, data: x?.data}));
-  if (!isOssie03Version(read.version)) return blocks;
   const stop = (why: string) => new Error(
       `${where}: ${why}; fix or remove the block in Knowledge Catalog`);
   return blocks.map((block, i) => {
@@ -633,33 +729,22 @@ function jsonTextData(text: string, parsed: unknown):
 }
 
 
-// The expression `records` hold, read as the loader reads the form they
-// keep. In 0.3.0, a record with no dialect is portable `sql` and records with
-// a dialect are `nonportable_dialects` in stored order. In 0.2.0dev, a record
-// with no dialect is the string form, and records with one are a dialect list
-// in stored order. Empty when there is no record.
+// The expression `records` hold, read as the loader reads it. A record with no
+// dialect is portable `sql` and records with a dialect are
+// `nonportable_dialects` in stored order. Empty when there is no record.
 function expressionOf(
-    records: any[], where: string, version?: SemanticModel['version']):
+    records: any[], where: string):
     Partial<Pick<Field, (typeof FIELD_BINDING_KEYS)[number]>> {
   if (!records.length) return {};
-  if (isOssie03Version(version)) {
-    const portable = records.find(r => !r?.dialect);
-    const nonportable = records
-        .filter(r => r?.dialect)
-        .map(r => ({dialect: r.dialect, expression: r.sql}));
-    const doc = compact({
-      sql: portable?.sql,
-      nonportable_dialects: nonEmpty(nonportable),
-    });
-    return readFieldExpression(
-        doc, where, DEFAULT_DIALECT, () => undefined, '0.3');
-  }
-  const short = records.find(r => !r.dialect);
-  const doc = short ? short.sql : {
-    dialects: records.map(r => ({dialect: r.dialect, expression: r.sql})),
-  };
-  return readFieldExpression(
-      doc, where, DEFAULT_DIALECT, () => undefined, '0.2');
+  const portable = records.find(r => !r?.dialect);
+  const nonportable = records
+      .filter(r => r?.dialect)
+      .map(r => ({dialect: r.dialect, expression: r.sql}));
+  const doc = compact({
+    sql: portable?.sql,
+    nonportable_dialects: nonEmpty(nonportable),
+  });
+  return readFieldExpression(doc, where, DEFAULT_DIALECT, () => undefined);
 }
 
 

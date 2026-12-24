@@ -10,36 +10,38 @@ import * as path from 'node:path';
 import {createSemanticRuntimes} from '../../../src/libts/semantic/runtime/runtime';
 import {cloudSqlEntry} from '../../libts/mocks';
 
-import {pinOssie03} from '../../libts/ossie03';
 import {ALLOYDB, boundAt, boundTo, bqGraph, bqTable, Case, CTX, CUSTOMER, err, EXPRESSION_KEY, has, kcResult, modelFile, msg, PREPARED, profileFile, pushed, scenarios, Scope, SNOWFLAKE_METRIC, SPANNER, SPANNER_CUSTOMER, spannerGraph, writeScope} from './harness';
-
-pinOssie03('0');
 
 const PROD = boundTo('prod');
 const PLAN = ['-- Knowledge Catalog --', 'PLAN LINE'];
-// The warning that BigQuery reads field key's ANSI_SQL "c_key" as text, after
-// `label`.
-const quotedKey = (label: string) => `Warning: ${label}[commerce] field ` +
-    `'Customer.key': BigQuery reads "c_key" in its 'ANSI_SQL' expression as ` +
-    `text; if you meant a column or a field, give it a 'BIGQUERY' expression ` +
-    `that names a column alone, in backticks if it needs quoting, and a field ` +
-    `of the entity whose fields list holds this expression as ` +
-    `'<entity>.<field>'`;
+// The warning that BigQuery reads field note's ANSI_SQL "c_note" as text,
+// after `label`.
+const quotedNote = (label: string) => `Warning: ${label}[commerce] field ` +
+    `'Customer.note': BigQuery reads "c_note" in its 'ANSI_SQL' expression as ` +
+    `text; if you meant a column, give it a 'BIGQUERY' expression that names ` +
+    `the column, in backticks if it needs quoting`;
 // Customer on `source`, its key field given as `text` in `dialect`.
 const keyAt = (source: string, text: string, dialect = 'ANSI_SQL') => ({
   ...CUSTOMER, source,
-  fields: [{name: 'key', expression: {dialects: [{dialect, expression: text}]}}],
+  fields: [{name: 'key', expression: {nonportable_dialects: [{dialect, expression: text}]}}],
+});
+// Customer on `source`, with non-key field note given as `text` in `dialect`.
+const noteAt = (source: string, text: string, dialect = 'ANSI_SQL') => ({
+  ...CUSTOMER, source,
+  fields: [...CUSTOMER.fields, {
+    name: 'note', expression: {nonportable_dialects: [{dialect, expression: text}]},
+  }],
 });
 // A profile that binds Customer to table customer in dataset `name`.
-const keyIn = (name: string, text: string, dialect?: string) =>
-    ({entities: {Customer: keyAt(bqTable('customer', name), text, dialect)}});
+const noteIn = (name: string, text: string, dialect?: string) =>
+    ({entities: {Customer: noteAt(bqTable('customer', name), text, dialect)}});
 // Customer on `source`, with field flag in BigQuery SQL only, which reads no
 // column, so a profile may leave it as the model file binds it.
 const withFlag = (source: string) => ({
   ...CUSTOMER, source,
   fields: [...CUSTOMER.fields, {
     name: 'flag',
-    expression: {dialects: [{dialect: 'BIGQUERY', expression: 'IF(TRUE, 1, 0)'}]},
+    expression: {nonportable_dialects: [{dialect: 'BIGQUERY', expression: 'IF(TRUE, 1, 0)'}]},
   }],
 });
 const alloyDb = (table: string) => `${ALLOYDB}/schemas/public/tables/${table}`;
@@ -100,7 +102,7 @@ scenarios('push --no-deployment', [
     name: 'a vendor-only metric and an ANSI_SQL metric that double-quotes a name reach Knowledge Catalog as written, each with the loader\'s warning',
     metrics: [SNOWFLAKE_METRIC, {
       name: 'quoted_keys', entity: 'Customer',
-      expression: {dialects: [{dialect: 'ANSI_SQL', expression: 'SUM("key")'}]},
+      expression: {nonportable_dialects: [{dialect: 'ANSI_SQL', expression: 'SUM("key")'}]},
     }],
     flags: {validateOnly: true},
     code: 0,
@@ -116,16 +118,19 @@ scenarios('push --no-deployment', [
       code: 0,
       warnings: [has("metric 'positive_keys': no 'SPANNER' or 'ANSI_SQL' dialect")],
     }, {
-      // Push rejects a model-file field its Spanner table cannot run, with
-      // no warning beside the error, with and without --no-deployment.
+      // Push rejects a deployed model-file field its Spanner table cannot run,
+      // with no warning beside the error, with and without --no-deployment.
+      deployments: [{name: 'sp', target: spannerGraph('g')}],
       entities: [keyAt(SPANNER_CUSTOMER, 'c_key', 'BIGQUERY')], metrics: [],
       code: 1, warnings: [],
     }, {
+      deployments: [{name: 'sp', target: spannerGraph('g')}],
       entities: [keyAt(SPANNER_CUSTOMER, 'c_key', 'BIGQUERY')], metrics: [],
       flags: {deployment: undefined, validateOnly: true}, code: 1, warnings: [],
     }, {
-      // Push's errors are the only messages about profile ops on Spanner. The
-      // one warning is the model file's own.
+      // Push's errors are the only messages about deployed profile ops on
+      // Spanner. The one warning is the model file's own.
+      deployments: [{name: 'sp', target: spannerGraph('g'), profile: 'ops'}],
       profiles: {ops: {entities: {Customer: keyAt(SPANNER_CUSTOMER, 'c_key', 'SNOWFLAKE')}}},
       metrics: [SNOWFLAKE_METRIC],
       flags: {deployment: undefined, validateOnly: true},
@@ -133,6 +138,7 @@ scenarios('push --no-deployment', [
       errors: [
         has("profile 'ops': field 'Customer.key' has no expression for SPANNER"),
         has("profile 'ops': metric 'positive_keys' has no expression for SPANNER"),
+        has("targets Spanner, which has no measures"),
       ],
       warnings: [has('table cannot run its')],
     }],
@@ -142,44 +148,45 @@ scenarios('push --no-deployment', [
   },
   {
     // Profiles that inherit field flag unchanged add no copy of push's error
-    // about it, as with no profile files. The report keeps each profile's
-    // warning.
+    // about it, as with no profile files. In 0.3.0, kcmd profiles suppresses
+    // the duplicate inherited-field warnings as well.
     name: 'a model-file field its AlloyDB or Spanner table cannot run gets push\'s error once, with no warning for each profile that inherits it',
+    deployments: [{name: 'd', target: ALLOYDB}],
     entities: [withFlag(alloyDb('customer'))],
     profiles: {dev: boundAt(alloyDb('customer_dev')), prod: boundAt(alloyDb('customer_prod'))},
     code: 1, errors: [flagError('ALLOYDB')], warnings: [],
     then: [{
+      deployments: [{name: 'sp', target: spannerGraph('g')}],
       entities: [withFlag(SPANNER_CUSTOMER)],
       profiles: {prod: boundAt(`${SPANNER}/tables/CustomerProd`)},
       code: 1, errors: [flagError('SPANNER')], warnings: [],
     }],
-    report: {code: 1, check: (_, __, warnings) => expect(warnings).toContain(
-        "  profile 'dev': warning: [commerce] field 'Customer.flag': no " +
-        "'ALLOYDB' or 'ANSI_SQL' dialect, so the ALLOYDB table of entity " +
-        "'Customer' cannot run it")},
+    report: {code: 1, check: (_, errors, warnings) => {
+      expect(warnings).toEqual([]);
+      expect(errors.filter(e => e.includes("field 'Customer.flag'"))).toHaveLength(1);
+    }},
   },
   {
     // Knowledge Catalog receives every profile file, applied or not.
     name: 'prints the warnings of each profile file once, labelled with its name, whether or not a selected deployment applies it, and none for a profile push rejects',
     deployments: [{name: 'g', profile: 'prod'}, {name: 'h', profile: 'dev'}],
-    entities: [keyAt(bqTable('customer'), 'c_key')],
-    profiles: {dev: keyIn('dev', 'c_key'), prod: keyIn('prod', '"c_key"')},
+    entities: [noteAt(bqTable('customer'), 'c_note')],
+    profiles: {dev: noteIn('dev', 'c_note'), prod: noteIn('prod', '"c_note"')},
     flags: {validateOnly: true},
     code: 0,
-    warnings: [quotedKey("profile 'prod': ")],
+    warnings: [quotedNote("profile 'prod': ")],
     then: [{flags: {deployment: 'h', validateOnly: true}, code: 0,
-            warnings: [quotedKey("profile 'prod': ")]},
+            warnings: [quotedNote("profile 'prod': ")]},
            {flags: {deployment: 'g', validateOnly: true}, code: 0,
-            warnings: [quotedKey("profile 'prod': ")]},
-           // A GOOGLE block profile's field gets the same warning, in a
-           // vanilla model's words.
-           {google: {profiles: [{name: 'prod', entities: [keyIn('prod', '"c_key"').entities.Customer]}]},
+            warnings: [quotedNote("profile 'prod': ")]},
+           // A GOOGLE block profile's field gets the same warning.
+           {google: {profiles: [{name: 'prod', entities: [noteIn('prod', '"c_note"').entities.Customer]}]},
             profiles: {}, flags: {validateOnly: true}, code: 0,
-            warnings: [quotedKey("profile 'prod': ").replaceAll('entity', 'dataset')]},
-           // Push's error for the Snowflake-only key is prod's only message.
-           {profiles: {dev: keyIn('dev', 'c_key'), prod: keyIn('prod', 'c_key', 'SNOWFLAKE')},
+            warnings: [quotedNote("profile 'prod': ")]},
+           // Push's error for the Snowflake-only note is prod's only message.
+           {profiles: {dev: noteIn('dev', 'c_note'), prod: noteIn('prod', 'c_note', 'SNOWFLAKE')},
             flags: {validateOnly: true}, code: 1, warnings: [],
-            rejects: [has("field 'Customer.key' has no expression for BIGQUERY or ANSI_SQL")]}],
+            rejects: [has("field 'Customer.note' has no expression for BIGQUERY or ANSI_SQL")]}],
     report: {code: 0},
   },
   {
@@ -188,27 +195,27 @@ scenarios('push --no-deployment', [
     // does not declare, an action setting a key a profile may not set, and a
     // model file action with a sql executor.
     name: 'prints the warnings of a profile file whose actions do not apply, and so does the report, beside its not-shown line',
-    entities: [keyAt(bqTable('customer'), 'c_key')],
-    profiles: {prod: {...keyIn('prod', '"c_key"'), actions: [{name: 'refund', executor: null}]}},
+    entities: [noteAt(bqTable('customer'), 'c_note')],
+    profiles: {prod: {...noteIn('prod', '"c_note"'), actions: [{name: 'refund', executor: null}]}},
     flags: {validateOnly: true},
     code: 0,
-    warnings: [quotedKey("profile 'prod': ")],
+    warnings: [quotedNote("profile 'prod': ")],
     then: [{
-      profiles: {prod: {...keyIn('prod', '"c_key"'), actions: [{name: 'refund', description: 'd'}]}},
-      flags: {validateOnly: true}, code: 0, warnings: [quotedKey("profile 'prod': ")],
+      profiles: {prod: {...noteIn('prod', '"c_note"'), actions: [{name: 'refund', description: 'd'}]}},
+      flags: {validateOnly: true}, code: 0, warnings: [quotedNote("profile 'prod': ")],
     }, {
       actions: [{
         name: 'refund', parameters: [{name: 'k', type: 'Integer'}],
         executor: {sql: {statements: ['UPDATE customer SET c_key = c_key WHERE c_key = @k']}},
       }],
       flags: {validateOnly: true}, code: 0,
-      warnings: [quotedKey("profile 'prod': "), has('1 action(s) published')],
+      warnings: [quotedNote("profile 'prod': "), has('1 action(s) published')],
     }],
     report: {code: 0, check: (lines, _, warnings) => {
       expect(lines).toContain("    not shown: [commerce.profile.prod.yaml] profile 'prod': " +
           "action 'refund' is not in the logical model");
       expect(warnings).toContain(
-          quotedKey('').replace('Warning: ', "  profile 'prod': warning: "));
+          quotedNote('').replace('Warning: ', "  profile 'prod': warning: "));
     }},
   },
   {
@@ -218,7 +225,7 @@ scenarios('push --no-deployment', [
     deployments: [{name: 'd', profile: 'dev'}],
     entities: [{...CUSTOMER, source: undefined}],
     metrics: [{name: 'm', entity: 'Customer',
-               expression: {dialects: [{dialect: 'ANSI_SQL', expression: 'COUNT("key")'}]}}],
+               expression: {nonportable_dialects: [{dialect: 'ANSI_SQL', expression: 'COUNT("key")'}]}}],
     profiles: {dev: boundTo('dev'), prod: PROD},
     flags: {deployment: undefined, validateOnly: true},
     code: 0,
@@ -322,7 +329,7 @@ scenarios('push --no-deployment refuses a scope before any network call', [
     name: 'the declared-profile check runs before the named profiles are checked, and every broken profile file is reported',
     deployments: [{name: 'g', profile: 'prd'}],
     profiles: {
-      dev: {version: '0.2.0.dev0/google'},
+      dev: {version: '0.3.0.dev0/google'},
       prod: {entities: {Customer: EXPRESSION_KEY}},
     },
     errors: [err(msg.unknownProfile('g', 'prd', ['dev', 'prod']))],
@@ -332,9 +339,10 @@ scenarios('push --no-deployment refuses a scope before any network call', [
         err("[commerce.profile.dev.yaml] profile 'dev' sets 'version'; a " +
             'profile file takes its version from the model file beside it, ' +
             'so remove the line'),
-        err("[commerce.profile.prod.yaml] profile 'prod': entity " +
-            "'Customer' key column 'UPPER(c_key)' is not a physical " +
-            'column name'),
+        err("model 'commerce' (commerce) deployment 'g' uses profile 'prod', " +
+            "under which key field 'Customer.key' reads 'UPPER(c_key)', which " +
+            'is not one column; a graph key or join names table columns, so ' +
+            'bind the field to one column.'),
       ],
     }],
   }),
@@ -416,7 +424,7 @@ scenarios('push --no-deployment refuses a scope before any network call', [
       files: {'commerce.yaml': withStatementLines(
           DESCRIBED
               .replace('description: DESCRIPTION',
-                       "description: &cut UPDATE customer SET doc = doc\n          #- '{draft}' WHERE c_key = @k"),
+                       "description: &cut UPDATE customer SET doc = doc\n      #- '{draft}' WHERE c_key = @k"),
           '- *cut', '- DELETE FROM customer WHERE c_key = @k')},
       errors: [has(
           "statement 1, written at '&cut', is followed by a comment line indented " +
@@ -428,7 +436,7 @@ scenarios('push --no-deployment refuses a scope before any network call', [
       files: {'commerce.yaml': withStatementLines(
           DESCRIBED.replace('- name: purge', '- &act name: purge')
               .replace('description: DESCRIPTION',
-                       "&d description: &cut UPDATE customer SET doc = doc\n          #- '{draft}' WHERE c_key = @k"),
+                       "&d description: &cut UPDATE customer SET doc = doc\n      #- '{draft}' WHERE c_key = @k"),
           '- *cut')},
       errors: [has(
           "statement 1, written at '&cut', is followed by a comment line indented " +
@@ -439,7 +447,7 @@ scenarios('push --no-deployment refuses a scope before any network call', [
       files: {'commerce.yaml': withStatementLines(
           DESCRIBED
               .replace('description: DESCRIPTION',
-                       'description: &kept DELETE FROM customer WHERE c_key = @k\n        # a note'),
+                       'description: &kept DELETE FROM customer WHERE c_key = @k\n    # a note'),
           '[*kept]')},
       code: 0,
     }],
@@ -556,8 +564,8 @@ scenarios('push --no-deployment refuses a scope before any network call', [
       files: {'commerce.yaml': withStatementLines(
           DESCRIBED.replace(
               'description: DESCRIPTION',
-              'description: &cut >\n          UPDATE customer SET doc = doc -- every row?\n' +
-                  '          WHERE c_key = @k'),
+              'description: &cut >\n      UPDATE customer SET doc = doc -- every row?\n' +
+                  '      WHERE c_key = @k'),
           '- >', '  DELETE FROM customer -- every row?', '  WHERE c_key = @k', '- *cut')},
       errors: [has("statement 1 has '--' on a line YAML joins"),
                has("statement 2, written at '&cut', has '--' on a line YAML joins")],

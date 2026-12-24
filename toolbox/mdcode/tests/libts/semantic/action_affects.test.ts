@@ -24,9 +24,6 @@ import {generateCatalogResources} from '../../../src/libts/semantic/knowledge_ca
 import {fromDocument, LoadedModel, loadModels} from '../../../src/libts/semantic/loader';
 import {serializeModel} from '../../../src/libts/semantic/osi_converter';
 import {validatePushRequirements} from '../../../src/libts/semantic/validate';
-import {pinOssie03} from '../ossie03';
-
-pinOssie03('0');
 
 const FIXTURES = path.join(__dirname, 'fixtures');
 const OPTS = {
@@ -42,58 +39,54 @@ const MCP_EXECUTOR = {
 // Two entities and the edge between them, so a test can name a concept of each
 // kind. `affects` is passed through verbatim: a test names something that does
 // not exist by writing it, exactly as an author would.
-function withAffects(affects: any[]|undefined, version = '0.2.0.dev0/google') {
-  return fromDocument(
+function withAffects(affects: any[]|undefined, version = '0.3.0.dev0/google') {
+  return fromDocument({
+    version,
+    name: 'm',
+    [version.endsWith('/google') ? 'entities' : 'datasets']: [
       {
-        version,
-        semantic_model: [{
-          name: 'm',
-          datasets: [
-            {
-              name: 'orders',
-              source: 'bigquery.googleapis.com/projects/p/datasets/d/tables/o',
-              primary_key: ['id'],
-              fields: [
-                {
-                  name: 'id',
-                  expression:
-                      {dialects: [{dialect: 'ANSI_SQL', expression: 'id'}]},
-                },
-                {
-                  name: 'total',
-                  expression:
-                      {dialects: [{dialect: 'ANSI_SQL', expression: 'total'}]},
-                },
-              ],
-            },
-            {
-              name: 'customer',
-              source: 'bigquery.googleapis.com/projects/p/datasets/d/tables/c',
-              primary_key: ['cid'],
-              fields: [{
-                name: 'cid',
-                expression:
-                    {dialects: [{dialect: 'ANSI_SQL', expression: 'cid'}]},
-              }],
-            },
-          ],
-          relationships: [{
-            name: 'orders_to_customer',
-            from: 'orders',
-            to: 'customer',
-            from_columns: ['id'],
-            to_columns: ['cid'],
-          }],
-          actions: [{
-            name: 'PlaceOrder',
-            executor: MCP_EXECUTOR,
-            parameters: [{name: 'quantity', type: 'Integer'}],
-            ...(affects ? {affects} : {}),
-          }],
+        name: 'orders',
+        source: 'bigquery.googleapis.com/projects/p/datasets/d/tables/o',
+        primary_key: ['id'],
+        fields: [
+          {
+            name: 'id',
+            expression:
+                {nonportable_dialects: [{dialect: 'ANSI_SQL', expression: 'id'}]},
+          },
+          {
+            name: 'total',
+            expression:
+                {nonportable_dialects: [{dialect: 'ANSI_SQL', expression: 'total'}]},
+          },
+        ],
+      },
+      {
+        name: 'customer',
+        source: 'bigquery.googleapis.com/projects/p/datasets/d/tables/c',
+        primary_key: ['cid'],
+        fields: [{
+          name: 'cid',
+          expression:
+              {nonportable_dialects: [{dialect: 'ANSI_SQL', expression: 'cid'}]},
         }],
-      });
+      },
+    ],
+    relationships: [{
+      name: 'orders_to_customer',
+      from: 'orders',
+      to: 'customer',
+      from_columns: ['id'],
+      to_columns: ['cid'],
+    }],
+    actions: [{
+      name: 'PlaceOrder',
+      executor: MCP_EXECUTOR,
+      parameters: [{name: 'quantity', type: 'Integer'}],
+      ...(affects ? {affects} : {}),
+    }],
+  });
 }
-
 
 describe('the loader normalizes both authored shapes', () => {
   test('a bare name is the whole entry', () => {
@@ -158,7 +151,6 @@ describe('the loader normalizes both authored shapes', () => {
     expect(w).toContain('neither an entity nor a relationship');
   });
 });
-
 
 describe('the loader rejects an entry that states no single fact', () => {
   test('the old `entity:` key, now that one key covers both kinds', () => {
@@ -232,10 +224,9 @@ describe('the loader rejects an entry that states no single fact', () => {
 
   test('affects is rejected under vanilla Ossie, as actions themselves are',
        () => {
-         expect(() => withAffects(['orders'], '0.2.0.dev0')).toThrow(/actions/);
+         expect(() => withAffects(['orders'], '0.3.0.dev0')).toThrow(/actions/);
        });
 });
-
 
 describe('validatePushRequirements checks every affected concept', () => {
   const target =
@@ -245,13 +236,37 @@ describe('validatePushRequirements checks every affected concept', () => {
   // property of its own -- the three things an entry can name.
   function loaded(affects: any[]): LoadedModel {
     const model: SemanticModel = {
+      version: '0.3.0.dev0/google',
       name: 'm',
-      entities: [{
-        name: 'orders',
-        dataSource: 'p.d.o',
-        keys: ['id'],
-        fields: [{name: 'id'}, {name: 'total'}],
-      }, {name: 'customer', dataSource: 'p.d.c', keys: ['id'], fields: []}],
+      entities: [
+        {
+          name: 'orders',
+          dataSource: 'p.d.o',
+          keys: ['id'],
+          fields: [
+            {
+              name: 'id',
+              expression: 'id',
+              dialects: [{dialect: 'ANSI_SQL', expression: 'id'}],
+            },
+            {
+              name: 'total',
+              expression: 'total',
+              dialects: [{dialect: 'ANSI_SQL', expression: 'total'}],
+            },
+          ],
+        },
+        {
+          name: 'customer',
+          dataSource: 'p.d.c',
+          keys: ['id'],
+          fields: [{
+            name: 'id',
+            expression: 'id',
+            dialects: [{dialect: 'ANSI_SQL', expression: 'id'}],
+          }],
+        },
+      ],
       relationships: [
         {
           name: 'orders_to_customer',
@@ -267,7 +282,11 @@ describe('validatePushRequirements checks every affected concept', () => {
             keys: ['lid'],
             sourceColumns: ['oid'],
             destinationColumns: ['pid'],
-            fields: [{name: 'quantity'}],
+            fields: [{
+              name: 'quantity',
+              expression: 'quantity',
+              dialects: [{dialect: 'ANSI_SQL', expression: 'quantity'}],
+            }],
           },
         },
       ],
@@ -374,7 +393,11 @@ describe('validatePushRequirements checks every affected concept', () => {
       name: 'dual',
       dataSource: 'p.d.x',
       keys: ['id'],
-      fields: [{name: 'id'}],
+      fields: [{
+        name: 'id',
+        expression: 'id',
+        dialects: [{dialect: 'ANSI_SQL', expression: 'id'}],
+      }],
     });
     model.relationships!.push({
       name: 'dual',
@@ -431,7 +454,11 @@ describe('validatePushRequirements checks every affected concept', () => {
       extends: ['PriorityOrder'],
       dataSource: 'p.d.r',
       keys: ['id'],
-      fields: [{name: 'id'}],
+      fields: [{
+        name: 'id',
+        expression: 'id',
+        dialects: [{dialect: 'ANSI_SQL', expression: 'id'}],
+      }],
     });
     return m;
   }
@@ -456,11 +483,10 @@ describe('validatePushRequirements checks every affected concept', () => {
   });
 });
 
-
 describe('affects survives every round trip', () => {
   const model = (() => {
     const text = fs.readFileSync(
-        path.join(FIXTURES, 'actions_place_order.yaml'), 'utf8');
+        path.join(FIXTURES, 'ossie03', 'actions_place_order.yaml'), 'utf8');
     return loadModels(text).models[0];
   })();
 
@@ -496,7 +522,7 @@ describe('affects survives every round trip', () => {
   test('an authored record with no operation emits as a bare name', () => {
     const {models} = withAffects([{concept: 'orders'}]);
     const {yaml} = serializeModel(models[0]);
-    expect(yaml).toContain('affects:\n          - orders\n');
+    expect(yaml).toContain('affects:\n      - orders\n');
   });
 
   test('Knowledge Catalog publish -> pull', () => {

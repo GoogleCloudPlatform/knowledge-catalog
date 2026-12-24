@@ -25,7 +25,7 @@ import * as kc from '../libts/semantic/deploy_knowledge_catalog';
 import * as deploySpannerLeg from '../libts/semantic/deploy_spanner';
 import {googleDeploymentTargets, graphDeploymentProfiles, parseDeploymentSelection, ResolvedDeployment, resolveModelDeployments, unnamedDeployments} from '../libts/semantic/deployment_target';
 import {importSemanticModelYaml, MODEL_INPUT_EXTENSION} from '../libts/semantic/import_model';
-import {allMetrics, isOssie03Version, ossie03Enabled, ProfileSpec, SemanticModel} from '../libts/semantic/ir';
+import {allMetrics, ProfileSpec, SemanticModel} from '../libts/semantic/ir';
 import {provisionCustomTypes} from '../libts/semantic/kc_custom_types';
 import {entityWord, flavorOf, listed, LoadedModel, loadModels, loadSemanticModels, modelUniqueKeyWarnings, plural, SemanticModelError, withoutImportAdvice, writtenSource} from '../libts/semantic/loader';
 import {SerializedFile, serializeModelFiles} from '../libts/semantic/osi_converter';
@@ -563,7 +563,7 @@ async function scopeTranspileOutcomes(
   const outcomes = await transpileOutcomes(
       ctx, docs, profileDocs, layout,
       {sourceDialects: read.dialects, sourceDatabases: read.databases}, read);
-  return {outcomes, spannerDialects: ossie03Enabled() ? read.dialects : undefined};
+  return {outcomes, spannerDialects: read.dialects};
 }
 
 // What `kcmd import <model file> --input first-party --flavor <its flavor>
@@ -1061,6 +1061,14 @@ export async function push(options: PushOptions): Promise<number> {
     // directly to the OKF bundle leg.
     if (!splitWorkspace || layoutDocs.length > 0 ||
         deploymentFlags(options.deployment).named) {
+      const syncState = semanticSyncState(snapshot);
+      let downgrade: string|undefined;
+      try {
+        downgrade = syncState.downgradeRefusal('push', !!options.validateOnly);
+      } catch (err: any) {
+        return printErrors(String(err?.message || err));
+      }
+      if (downgrade) return printErrors(downgrade);
       // The bundle half's checks run before the model half writes, so a
       // bundle conflict stops the push before either half changes the
       // catalog.
@@ -1076,7 +1084,7 @@ export async function push(options: PushOptions): Promise<number> {
       return await pushInTwoPhases(
           options,
           {ctx, layout, source, docs: layoutDocs, profileDocs, contextSet},
-          finish, semanticSyncState(snapshot));
+          finish, syncState);
     }
     // The two-phase checks hold the length check; with no model to check,
     // it runs here.
@@ -1400,7 +1408,7 @@ async function checkBeforeWrites(
        joinKeysChecked: true});
   if (loaded.error) return fail(loaded.error);
   held = loaded.warnings;
-  if (!loaded.models.some(m => isOssie03Version(m.model.version))) flush();
+  if (!loaded.models.length) flush();
   if (selected && !loaded.models.length) {
     return fail(
         `--deployment names ${selected.map(n => `'${n}'`).join(', ')}, but ` +
@@ -1733,7 +1741,6 @@ async function printStore(
       // Push also refuses a 0.3.0 model file's join that covers no key where
       // a BigQuery or Spanner deployment uses the model file's own bindings.
       for (const m of models) {
-        if (!isOssie03Version(m.model.version)) continue;
         refused.push(...modelFileJoinKeyProblems(
             m.model, m.document,
             graphDeploymentProfiles(deployedByDoc.get(m.document)).has(DEFAULT_PROFILE)).errors);
@@ -1801,9 +1808,6 @@ function printProfileReport(
   const excluded = new Set(report.excludedFields);
   for (const f of report.unboundFields) {
     withheld.push(`field ${f} (${excluded.has(f) ? 'excluded' : 'unbound'})`);
-  }
-  for (const d of report.droppedFields) {
-    withheld.push(`field ${d.name} (${d.reason})`);
   }
   for (const d of report.droppedMetrics) {
     withheld.push(`metric ${d.name} (${d.reason})`);
@@ -1908,13 +1912,10 @@ export async function profiles(options: ProfilesOptions = {}): Promise<number> {
           ...inlineBindingWarnings(model, document, named),
         ];
         const items: string[] = [];
-        if (isOssie03Version(model.version) &&
-            !profileDeployed(model.deployments, DEFAULT_PROFILE)) {
+        if (!profileDeployed(model.deployments, DEFAULT_PROFILE)) {
           validateInlineDialects(model, document, load, warnings, items);
         }
-        if (isOssie03Version(model.version)) {
-          warnings.push(...modelFileJoinKeyProblems(model, document).warnings);
-        }
+        warnings.push(...modelFileJoinKeyProblems(model, document).warnings);
         return {warnings, items};
       };
   // Prints the report of the own bindings of `model`, a model document loaded
@@ -2045,13 +2046,12 @@ export async function profiles(options: ProfilesOptions = {}): Promise<number> {
       printRejects('    ', pushErrorsOf(doc.name, DEFAULT_PROFILE));
       continue;
     }
-    const ossie03 = !!ownModel && isOssie03Version(ownModel.version);
     // The model file's fields this report says have no text their table runs:
     // validateInlineDialects' errors, which push gives and this report prints
     // when a deployment uses 'default', or else its warnings, which only a
     // full report prints, under 'default'.
-    const modelReported: ReadonlySet<string> = !ossie03 ? new Set() :
-        profileDeployed(ownModel!.deployments, DEFAULT_PROFILE) ?
+    const modelReported: ReadonlySet<string> = !ownModel ? new Set() :
+        profileDeployed(ownModel.deployments, DEFAULT_PROFILE) ?
         missingText.inline.get(doc.name) ?? new Set() :
         new Set(only ? [] : inline.items);
     // The fields a named profile leaves to the model file's report, as push's
@@ -2100,11 +2100,11 @@ export async function profiles(options: ProfilesOptions = {}): Promise<number> {
         model = res.model;
       }
       console.log(`  profile '${name}'`);
-      // Push prints the warnings its checks give about a 0.3.0 profile, such
-      // as an undeployed profile's missing text, whether or not the profile
-      // has errors of its own. A 0.2.0 profile's report is as it was.
+      // Push prints the warnings its checks give about a profile, such as an
+      // undeployed profile's missing text, whether or not the profile has
+      // errors of its own.
       const printed = new Set<string>();
-      if (ossie03) {
+      if (ownModel) {
         const own = profileWarnings.filter(
             w => w.document === doc.name && w.profile === name);
         for (const w of new Set(own.map(w => w.warning))) {
@@ -2112,29 +2112,28 @@ export async function profiles(options: ProfilesOptions = {}): Promise<number> {
           console.warn(`  profile '${name}': warning: ${w}`);
         }
       }
-      // The warnings print under the profile they belong to. For a 0.3.0
-      // model, the load's warning that a field or metric has no text its table
-      // runs is left out when this report prints the message that reports the
+      // The warnings print under the profile they belong to. For a model, the
+      // load's warning that a field or metric has no text its table runs is
+      // left out when this report prints the message that reports the
       // item: the profile's own warning above, or the model file's for a field
       // the profile binds as the model file does.
       const pushed = missingText.profiles.find(
           c => c.document === doc.name && c.profile === name);
       const reported = (w: string) => {
         const item = noTextItem(w);
-        return ossie03 && item !== undefined &&
+        return !!ownModel && item !== undefined &&
             (!!pushed?.items.includes(item) ||
              (modelReported.has(item) &&
               deferredOf(name, pushed).includes(item)));
       };
       // Push prints a warning of the model file's load once, and leaves out a
-      // profile's warning equal to it (see appliedProfileWarnings). So for a
-      // 0.3.0 model, a profile's warning that the full report prints under
-      // 'default', such as the model file's restated unique keys, is left
-      // out here.
+      // profile's warning equal to it (see appliedProfileWarnings). So a
+      // profile's warning that the full report prints under 'default', such as
+      // the model file's restated unique keys, is left out here.
       const printedUnderDefault = (w: string) =>
-          ossie03 && !only && inline.warnings.includes(w);
+          !!ownModel && !only && inline.warnings.includes(w);
       let bindingInput: {spec: ProfileSpec; label: string}|undefined;
-      if (model || (ossie03 && ownModel)) {
+      if (model || ownModel) {
         try {
           bindingInput =
               profileBindingInput(declaredProfile, profileDocs(doc.name), doc.name);
@@ -2147,7 +2146,7 @@ export async function profiles(options: ProfilesOptions = {}): Promise<number> {
           if (reported(w) || printedUnderDefault(w)) continue;
           console.warn(`  profile '${name}': warning: ${w}`);
         }
-      } else if (ossie03 && errors.length) {
+      } else if (ownModel && errors.length) {
         // Push prints none of the load's warnings for a profile with an error
         // of its own, and reports a field the profile binds as the model file
         // does in the model file's message. A report that does not print that
@@ -2161,7 +2160,7 @@ export async function profiles(options: ProfilesOptions = {}): Promise<number> {
           }
         }
       }
-      if (ossie03 && ownModel && bindingInput) {
+      if (ownModel && bindingInput) {
         for (const w of bindingJoinKeyWarnings(ownModel, doc.name, bindingInput)) {
           if (!printed.has(w) && !printedUnderDefault(w)) {
             console.warn(`  profile '${name}': warning: ${w}`);
@@ -2432,6 +2431,9 @@ async function pullSemanticModel(
   // (see createLayout), and a context-set passes split.semantic explicitly.
   const layout = modelLayout ?? (snapshot.layout as SemanticModelLayout);
   const source = snapshot.manifest.source as SemanticModelSource;
+  const syncState = semanticSyncState(snapshot);
+  const downgrade = syncState.downgradeRefusal('pull', !!options.dryRun);
+  if (downgrade) return {code: printErrors(downgrade), keptConflicts: false};
 
   console.log(
       options.dryRun ?
@@ -2457,7 +2459,7 @@ async function pullSemanticModel(
     // record now says so, so push re-creates the model from the local files
     // instead of refusing, and deleting them accepts the removal.
     if (!result.firstGeneration?.length && !options.dryRun &&
-        semanticSyncState(snapshot).recordNoModel()) {
+        syncState.recordNoModel()) {
       console.log(
           'The semantic model was removed from Knowledge Catalog since the ' +
           'last sync; your local files are kept. Push re-creates the model, ' +
@@ -2682,13 +2684,12 @@ async function pullSemanticModel(
   }
 
   for (const w of warnings) console.warn(`Warning: [${pulled.name}] ${w}`);
-  const updated =
+  const {files: updated, onWriteWarnings} =
       updatedFiles(layout, source, pulled.name, pulledFiles, options.dryRun);
   updated.push(...sidecars);
   // Each file the catalog and the local workspace both changed since the last
   // sync is kept, and so is each file only the workspace changed. Pull writes
   // the rest.
-  const syncState = semanticSyncState(snapshot);
   const catalogModel = {model: pulled, overviews: result.overviews};
   const planned = updated.flatMap(({fileName, content}) => {
     const target = pulledFileTarget(layout, pulled.name, fileName, true);
@@ -2729,6 +2730,10 @@ async function pullSemanticModel(
     }
     return false;
   });
+  for (const {fileName} of toWrite) {
+    const warning = onWriteWarnings.get(fileName);
+    if (warning) console.warn(warning);
+  }
   // What the plan decides for a file the catalog deleted replaces pull's
   // warning that the file is not in the catalog.
   const removedInCatalog: string[] = [];
@@ -2967,20 +2972,26 @@ function pulledModelFiles(layout: SemanticModelLayout, pulled: SemanticModel) {
 // what the catalog holds. One that is not valid UTF-8, which push refuses, is
 // written that way too, with a warning. The warning about a model file that
 // does not load gives the loader's advice to run `kcmd import` on it only
-// under `dryRun`, since a pull that writes replaces the file.
+// under `dryRun`, since a pull that writes replaces the file. When a local
+// model file loads cleanly but carries 0.3.0 features Knowledge Catalog cannot
+// store yet, the fallback merge warning is returned in `onWriteWarnings` so the
+// caller prints it only if `planPull` actually writes the file.
 function updatedFiles(
     layout: SemanticModelLayout, source: SemanticModelSource, model: string,
-    files: SerializedFile[], dryRun = false): SerializedFile[] {
+    files: SerializedFile[], dryRun = false):
+    {files: SerializedFile[]; onWriteWarnings: Map<string, string>} {
+  const onWriteWarnings = new Map<string, string>();
   const doc = layout.modelDocuments().find(
       d => layout.modelFile(d.name) === layout.modelPath(model));
-  if (!doc) return files;
+  if (!doc) return {files, onWriteWarnings};
   const modelFile = `${model}.yaml`;
   // Pull's text for each file, for the model file `text` and the profile
   // files `profiles` gives, or why they do not load, or the other model they
   // name.
-  const texts = (text: string, profiles: ProfileDocs):
-      Map<string, string>|{error: string}|{named: string} => {
-    const form = catalogForm({...doc, text}, profiles, source);
+  const texts = (text: string, profiles: ProfileDocs, allowUnstorable = false):
+      Map<string, string>|{error: string; unstorable?: true}|{named: string} => {
+    const form =
+        catalogForm({...doc, text}, profiles, source, {allowUnstorable});
     if ('error' in form) return form;
     if (form.model.name !== model) return {named: form.model.name};
     return new Map(pulledModelFiles(layout, form.model)
@@ -2990,10 +3001,14 @@ function updatedFiles(
   // pull replaces.
   const loadError = (error: string) =>
       dryRun ? error : withoutImportAdvice(error);
-  const why = (read: {error: string}|{named: string}) => 'error' in read ?
-      `does not load, so pull writes it from the catalog: ${
-          loadError(read.error)}` :
-      `names model '${read.named}', so pull writes it from the catalog.`;
+  const why = (read: {error: string; unstorable?: true}|{named: string}) =>
+      'error' in read ?
+          read.unstorable ?
+              `cannot be merged with the catalog, so pull writes it from the ` +
+                  `catalog: ${read.error}` :
+              `does not load, so pull writes it from the catalog: ${
+                  loadError(read.error)}` :
+          `names model '${read.named}', so pull writes it from the catalog.`;
   // `file` with its content in the local file at `localPath`, which holds
   // `text`, when `base`, pull's text for that file, differs from the
   // catalog's only where the local file changes. `read` gives pull's text for
@@ -3012,16 +3027,11 @@ function updatedFiles(
       return file;
     }
     if (base === file.content && fromCatalog) return {...file, content: text};
-    // When a GOOGLE block's `data` that keeps its layout would not read as
-    // the catalog's content, the file is changed with that `data` as the
-    // catalog holds it.
-    for (const content of new Set([true, false].map(
-             jsonLayout => updatedText(text, base, file.content, jsonLayout)))) {
-      const changed = read(content);
-      if (changed instanceof Map &&
-          changed.get(file.fileName) === file.content) {
-        return {...file, content};
-      }
+    const content = updatedText(text, base, file.content);
+    const changed = read(content);
+    if (changed instanceof Map &&
+        changed.get(file.fileName) === file.content) {
+      return {...file, content};
     }
     console.warn(
         `Warning: pull cannot change only the values that differ in ` +
@@ -3037,11 +3047,16 @@ function updatedFiles(
         text => texts(text, () => []));
   });
   if (!(own instanceof Map)) {
-    console.warn(
-        `Warning: local model file ${layout.modelPath(doc.name)} ${why(own)}`);
+    const warning =
+        `Warning: local model file ${layout.modelPath(doc.name)} ${why(own)}`;
+    if ('error' in own && own.unstorable) {
+      onWriteWarnings.set(modelFile, warning);
+    } else {
+      console.warn(warning);
+    }
   }
   const siblings = layout.localProfileFiles(doc.name);
-  return updated.map(file => {
+  const mergedFiles = updated.map(file => {
     const sibling = siblings.find(
         p => fileNameOf(layout, doc.name, p.path) === file.fileName);
     if (!sibling?.profileName) return file;
@@ -3061,12 +3076,16 @@ function updatedFiles(
     } catch (err: any) {
       return whole(why({error: err.message}));
     }
-    const beside = (text: string, profile = local) =>
-        texts(text, () => [profile]);
+    const beside = (text: string, profile = local, allowUnstorable = false) =>
+        texts(text, () => [profile], allowUnstorable);
     let base = beside(catalogModel.content);
     const fromCatalog = base instanceof Map;
     if (!(base instanceof Map)) {
-      const besideLocal = beside(doc.text);
+      // A profile file cannot hold unstorable 0.3.0 model metadata, so reading
+      // the profile's catalog form beside the local model file skips
+      // model-level unstorable checks while the final update still validates
+      // against `catalogModel.content`.
+      const besideLocal = beside(doc.text, local, true);
       // A vanilla local model file gives no profile file.
       if (!(besideLocal instanceof Map) || !besideLocal.has(file.fileName)) {
         return whole(why(base));
@@ -3077,6 +3096,7 @@ function updatedFiles(
         file, local.path, local.text, base.get(file.fileName)!,
         text => beside(catalogModel.content, {...local, text}), fromCatalog);
   });
+  return {files: mergedFiles, onWriteWarnings};
 }
 
 
@@ -3277,9 +3297,8 @@ function pulledFileTarget(
     const valid =
         /^(entities|metrics|relationships)\/[^/\\]+\.overview\.md$/.test(
             rest) ||
-        (ossie03Enabled() &&
-         /^entities\/(?!\.\/)[^/\\]+\/metrics\/[^/\\]+\.overview\.md$/.test(
-             rest));
+        /^entities\/(?!\.\/)[^/\\]+\/metrics\/[^/\\]+\.overview\.md$/.test(
+            rest);
     return fileName === `${model}.overview.md` ||
             (fileName.startsWith(`${model}/`) && valid) ?
         {path: localPath, write: writeFile} :

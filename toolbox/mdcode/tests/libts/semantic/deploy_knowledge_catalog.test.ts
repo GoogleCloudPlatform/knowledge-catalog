@@ -20,12 +20,10 @@ import {applyKnowledgeCatalog, checkCatalogAspects, deployEmittedModels, deployK
 import {entryIdOf, semanticLinkId} from '../../../src/libts/semantic/kc_ids';
 import {generateCatalogResources} from '../../../src/libts/semantic/knowledge_catalog';
 import {loadSemanticModels} from '../../../src/libts/semantic/loader';
-import {pinOssie03, withOssie03} from '../ossie03';
-
-pinOssie03('0');
+import {withOssie03KcMetadata} from '../ossie03';
 
 const CTX = new ApiContext('test-project', 'us', 'test-token');
-const FIXTURES = path.join(__dirname, 'fixtures');
+const FIXTURES = path.join(__dirname, 'fixtures', 'ossie03');
 
 // A loader-valid model: one entity (orders) + one metric (total_revenue), so a
 // push writes exactly three entries (model anchor + entity + metric).
@@ -290,7 +288,6 @@ function destProject(project: string): ApiResult<any> {
       err(403, 'Permission denied');
 }
 
-
 describe('deployKnowledgeCatalog: happy path', () => {
   test('writes entries anchor-first, provisioning nothing', async () => {
     // The model entry as the push ends, with a label another writer set.
@@ -313,6 +310,10 @@ describe('deployKnowledgeCatalog: happy path', () => {
     // The model anchor is written before its children, labeled as writing.
     expect(create.mock.calls[0][3]).toBe('sales');
     expect(create.mock.calls[0][4]!.entrySource!.labels).toEqual(WRITING);
+    expect(create.mock.calls[0][4]!
+               .aspects!['dataplex-types.global.semantic-model']
+               .data?.specVersion)
+        .toBe('0.3.0.dev0/google');
     // One more write labels it finished. It reads the entry first, sends back
     // what the entry holds then, and names only the entrySource.
     expect(getEntry.mock.calls.map(c => c.slice(3)))
@@ -323,11 +324,11 @@ describe('deployKnowledgeCatalog: happy path', () => {
     ]]);
   });
 
-  test('with the 0.3 flag on, writes each third-party block of a 0.3.0 ' +
-           'model with its data as JSON text',
+  test('writes each third-party block of a 0.3.0 model with its data as JSON ' +
+           'text',
        async () => {
          const {create} = stubClient();
-         const loaded = withOssie03('1', () => models([{
+         const loaded = models([{
            name: 'sales.yaml',
            text: `version: "0.3.0.dev0"
 name: sales
@@ -342,12 +343,17 @@ datasets:
           - {vendor_name: DBT, data: {model: orders}}
           - {vendor_name: DBT, data: {tags: [a]}}
 `,
-         }]));
-         const result = await withOssie03(
-             '1', () => deployKnowledgeCatalog(loaded, CTX, OPTS));
+         }]);
+         const result = await deployKnowledgeCatalog(loaded, CTX, OPTS);
 
          expect(result.success).toBe(true);
+         const anchor = create.mock.calls.find(c => c[3] === 'sales')![4]!;
+         expect(anchor.aspects!['dataplex-types.global.semantic-model']
+                    .data?.specVersion)
+             .toBe('0.3.0.dev0');
          const orders = create.mock.calls.find(c => c[3] === 'sales/entities/orders')![4]!;
+         expect(orders.aspects!['dataplex-types.global.sql-expressions'].data)
+             .toEqual({fieldExpressions: [{name: 'id', sql: 'id'}]});
          expect(orders.aspects![
              'dataplex-types.global.semantic-extensions@Schema.id'].data)
              .toEqual({
@@ -358,7 +364,6 @@ datasets:
              });
        });
 });
-
 
 describe('deployKnowledgeCatalog: re-push upserts', () => {
 
@@ -374,7 +379,6 @@ describe('deployKnowledgeCatalog: re-push upserts', () => {
     expect(result.details).toBe('Model \'sales\': entry \'sales\': update boom');
   });
 });
-
 
 // A call whose request cannot be sent, such as when the network is down,
 // throws: the API client lets fetch's `TypeError: fetch failed` through.
@@ -429,7 +433,6 @@ describe('deployKnowledgeCatalog: a thrown error', () => {
          expect(create).not.toHaveBeenCalled();
        });
 });
-
 
 describe('deployKnowledgeCatalog: other writers\' fields', () => {
   // The entry each update call sent for entry `id`.
@@ -558,7 +561,6 @@ describe('deployKnowledgeCatalog: other writers\' fields', () => {
          expect(lookup).not.toHaveBeenCalled();
        });
 });
-
 
 describe('deployKnowledgeCatalog: a re-push reads each entry first', () => {
   const ENTITY = 'sales/entities/orders';
@@ -763,47 +765,55 @@ describe('deployKnowledgeCatalog: a re-push reads each entry first', () => {
   // An aspect key that names no aspect type stops the read of its entry
   // before the read is sent. Push then writes that entry as it would with no
   // read, and reads the others.
-  test('an entry whose aspect key names no aspect type is written unread',
-       async () => {
-         const held = await pushed();
-         const resources =
-             generateCatalogResources(models(DOCS)[0].model, OPTS);
-         resources.entries.find(e => entryIdOf(e.name) === ENTITY)!
-             .aspects!['bad'] = {aspectType: 'bad', data: {}};
-         const {lookup, create, update} = stubClient({
-           create: EXISTS,
-           existing: [...held.keys()],
-           lookup: id => ok(held.get(id)),
-         });
+  test.each(['0', '1'] as const)(
+      'an entry whose aspect key names no aspect type is written unread ' +
+          '(KCMD_OSSIE_0_3_KC_METADATA=%s)',
+      async (kcMeta) => {
+        await withOssie03KcMetadata(kcMeta, async () => {
+          const held = await pushed();
+          const resources =
+              generateCatalogResources(models(DOCS)[0].model, OPTS);
+          resources.entries.find(e => entryIdOf(e.name) === ENTITY)!
+              .aspects!['bad'] = {aspectType: 'bad', data: {}};
+          const {lookup, create, update} = stubClient({
+            create: EXISTS,
+            existing: [...held.keys()],
+            lookup: id => ok(held.get(id)),
+          });
 
-         const result = await deployEmittedModels(
-             [{model: 'sales', resources}], [], CTX, OPTS);
+          const result = await deployEmittedModels(
+              [{model: 'sales', resources}], [], CTX, OPTS);
 
-         expect(result).toMatchObject(
-             {success: true, created: 0, updated: 1, unchangedEntries: 2});
-         // The model entry is also read for its version.
-         expect(lookup.mock.calls.map(c => entryIdOf(c[2])).sort())
-             .toEqual(['sales', 'sales', 'sales/metrics/total_revenue']);
-         expect(create.mock.calls.map(c => c[3])).toEqual([ENTITY]);
-         const T = 'dataplex-types.global';
-         expect(update.mock.calls.map(
-                    ([e, mask, keys, deleteMissing]) =>
-                        [entryIdOf(e.name), mask, keys?.sort(), deleteMissing]))
-             .toEqual([
-               ['sales', ['entry_source'], undefined, undefined],
-               [
-                 ENTITY, ['entry_source', 'aspects'],
-                 [
-                   'bad', `${T}.guidelines`, `${T}.guidelines@*`,
-                   `${T}.overview`, `${T}.overview@*`, `${T}.schema`,
-                   `${T}.semantic-entity`, `${T}.semantic-extensions`,
-                   `${T}.semantic-extensions@*`, `${T}.sql-expressions`
-                 ],
-                 true
-               ],
-               ['sales', ['entry_source'], undefined, undefined],
-             ]);
-       });
+          expect(result).toMatchObject(
+              {success: true, created: 0, updated: 1, unchangedEntries: 2});
+          // The model entry is also read for its version.
+          expect(lookup.mock.calls.map(c => entryIdOf(c[2])).sort())
+              .toEqual(['sales', 'sales', 'sales/metrics/total_revenue']);
+          expect(create.mock.calls.map(c => c[3])).toEqual([ENTITY]);
+          const T = 'dataplex-types.global';
+          expect(update.mock.calls.map(
+                     ([e, mask, keys, deleteMissing]) =>
+                         [entryIdOf(e.name), mask, keys?.sort(), deleteMissing]))
+              .toEqual([
+                ['sales', ['entry_source'], undefined, undefined],
+                [
+                  ENTITY, ['entry_source', 'aspects'],
+                  [
+                    'bad', `${T}.guidelines`, `${T}.guidelines@*`,
+                    `${T}.overview`, `${T}.overview@*`, `${T}.schema`,
+                    `${T}.semantic-entity`,
+                    ...(kcMeta === '1' ?
+                            [`${T}.semantic-extended-metadata@*`] :
+                            []),
+                    `${T}.semantic-extensions`,
+                    `${T}.semantic-extensions@*`, `${T}.sql-expressions`
+                  ],
+                  true
+                ],
+                ['sales', ['entry_source'], undefined, undefined],
+              ]);
+        });
+      });
 
   test('a failed write of the label alone names the label', async () => {
     const held = await pushed();
@@ -907,7 +917,7 @@ describe('deployKnowledgeCatalog: a re-push reads each entry first', () => {
          const {writes} = holding(storedCopy(emitted(DOCS)));
          const withoutMetric = [{
            name: 'sales.yaml',
-           text: OSSIE.replace(/\n    metrics:[\s\S]*$/, '\n'),
+           text: OSSIE.replace(/\nmetrics:[\s\S]*$/, '\n'),
          }];
 
          const result =
@@ -1049,12 +1059,13 @@ describe('deployKnowledgeCatalog: a re-push reads each entry first', () => {
   // the types and at the paths the read names.
   const wideDocs = (fields: number, aiContext: string) => [{
     name: 'sales.yaml',
-    text: OSSIE.replace(/\n    metrics:[\s\S]*$/, '\n')
-              .replace(/        fields:\n[\s\S]*$/, `        fields:\n${
+    text: OSSIE.replace(/\nmetrics:[\s\S]*$/, '\n')
+              .replace(/    fields:\n[\s\S]*$/, `    fields:\n${
                   Array.from({length: fields}, (_, i) =>
-                      `          - name: o_orderkey${i ? i : ''}\n` +
-                          `            expression: o_orderkey${i}\n` +
-                          `            ai_context: ${aiContext}\n`)
+                      `      - name: o_orderkey${i ? i : ''}\n` +
+                          '        expression: {nonportable_dialects: ' +
+                          `[{dialect: ANSI_SQL, expression: o_orderkey${i}}]}\n` +
+                          `        ai_context: ${aiContext}\n`)
                       .join('')}`),
   }];
   const capped = (held: Map<string, any>) =>
@@ -1088,7 +1099,6 @@ describe('deployKnowledgeCatalog: a re-push reads each entry first', () => {
          expect(lookup.mock.calls.some(c => c[3]?.paths)).toBe(true);
        });
 });
-
 
 describe('deployKnowledgeCatalog: relationship entry links', () => {
 
@@ -1437,7 +1447,6 @@ describe('deployKnowledgeCatalog: relationship entry links', () => {
   });
 });
 
-
 // Dataplex's answer to a read of an entry group the caller may not read.
 const GROUP_DENIED = 'Permission \'dataplex.entryGroups.get\' denied on resource (or it may not exist)';
 // Dataplex's answer to a listing of the entries of that entry group. Some
@@ -1492,7 +1501,6 @@ describe('deployKnowledgeCatalog: validateOnly', () => {
   });
 });
 
-
 // The model entry `id`, with its types in `project`, whose semantic-model
 // aspect holds `data`.
 function modelEntry(data: object, project = 'dataplex-types', id = 'sales') {
@@ -1518,8 +1526,8 @@ describe('deployKnowledgeCatalog: stored model versions', () => {
       "push could not read the stored model entry of 'sales' in entry group " +
       "'eg', so it cannot check the model's version and wrote nothing for " +
       `it: ${reason}`;
-  const UNSUPPORTED = (model = 'sales') =>
-      `the stored version '0.4.0' of model '${model}' in entry group 'eg' is ` +
+  const UNSUPPORTED = (model = 'sales', version = '0.4.0') =>
+      `the stored version '${version}' of model '${model}' in entry group 'eg' is ` +
       'not supported by this kcmd, so push wrote nothing for it. Upgrade kcmd ' +
       'to a version that supports it, or, if losing that model is ' +
       'acceptable, delete it in Knowledge Catalog and push again.';
@@ -1538,8 +1546,8 @@ describe('deployKnowledgeCatalog: stored model versions', () => {
       'does not support. Upgrade kcmd to a version that supports it, or, if ' +
       'losing that model is acceptable, re-run with --force-remove to delete ' +
       'it.';
-  // With the 0.3 flag on, upgrading kcmd does not make a model stored in a
-  // 0.2.0.dev0 version readable, so push advises only deleting it.
+  // Upgrading kcmd does not make a model stored in a 0.2.0.dev0 version
+  // readable, so push advises only deleting it.
   const OLDER = `the stored version '0.2.0.dev0/google' of model 'sales' in ` +
       "entry group 'eg' is not supported by this kcmd, so push wrote nothing " +
       'for it. If losing that model is acceptable, delete it in Knowledge ' +
@@ -1551,12 +1559,11 @@ describe('deployKnowledgeCatalog: stored model versions', () => {
 
   // Each row gives a name for what the catalog holds, the stub's options, the
   // stub's answer to each read of a model entry, and the error push reports.
-  // The options may also set `docs` to push other documents than DOCS,
-  // `reads` to require that push reads exactly those entries, in that order,
-  // and `flag` to push with KCMD_OSSIE_0_3 set to it.
+  // The options may also set `docs` to push other documents than DOCS and
+  // `reads` to require that push reads exactly those entries, in that order.
   test.each<[string,
              Parameters<typeof stubClient>[0] &
-                 {docs?: typeof DOCS, reads?: string[], flag?: string},
+                 {docs?: typeof DOCS, reads?: string[]},
              any, string]>([
     ['a model entry whose read fails', LISTED(), denied,
      UNREAD('Permission denied.')],
@@ -1581,11 +1588,11 @@ describe('deployKnowledgeCatalog: stored model versions', () => {
       entryType: () => err(404, 'not found'), docs: ACTIONS_DOCS},
      serving(modelEntry({specVersion: '0.4.0'}, undefined, 'commerce')),
      UNSUPPORTED('commerce')],
-    ['a group that also holds a model of version 0.3.0.dev0 whose types are ' +
-         'in another project',
+    ['a group that also holds a model of version 0.4.0 whose types are in ' +
+         'another project',
      {existing: [{id: 'old', type: modelEntry({}, 'other-types').entryType}]},
-     serving(modelEntry({specVersion: '0.3.0.dev0'}, 'other-types', 'old')),
-     `${REFUSED}old. ${STORED_IN('old', '0.3.0.dev0')}`],
+     serving(modelEntry({specVersion: '0.4.0'}, 'other-types', 'old')),
+     `${REFUSED}old. ${STORED_IN('old', '0.4.0')}`],
     ['a group that also holds a model whose read fails',
      {existing: [{id: 'old', type: MODEL_TYPE}]}, denied,
      `${REFUSED}old. ${REMOVE_THEM}`],
@@ -1593,18 +1600,17 @@ describe('deployKnowledgeCatalog: stored model versions', () => {
          'version 0.4.0',
      {existing: ['old', 'older'].map(id => ({id, type: MODEL_TYPE}))},
      serving(
-         modelEntry({specVersion: '0.2.0.dev0'}, undefined, 'old'),
+         modelEntry({specVersion: '0.3.0.dev0'}, undefined, 'old'),
          modelEntry({specVersion: '0.4.0'}, undefined, 'older')),
      `${REFUSED}old, older. Re-run with --force-remove to delete old. ${
          STORED_IN('older', '0.4.0')}`],
-    ['a model entry of version 0.2.0.dev0/google, with the 0.3 flag on',
-     {...LISTED(), flag: '1'},
+    ['a model entry of version 0.2.0.dev0/google',
+     LISTED(),
      serving(modelEntry({specVersion: '0.2.0.dev0/google'})), OLDER],
     // A stored 0.4.0 model keeps the advice to upgrade.
     ['a group that also holds models of version 0.2.0.dev0, 0.4.0 and ' +
-         '0.3.0.dev0/google, with the 0.3 flag on',
-     {existing: ['old', 'older', 'newer'].map(id => ({id, type: MODEL_TYPE})),
-      flag: '1'},
+         '0.3.0.dev0/google',
+     {existing: ['old', 'older', 'newer'].map(id => ({id, type: MODEL_TYPE}))},
      serving(
          modelEntry({specVersion: '0.2.0.dev0'}, undefined, 'old'),
          modelEntry({specVersion: '0.4.0'}, undefined, 'older'),
@@ -1612,24 +1618,15 @@ describe('deployKnowledgeCatalog: stored model versions', () => {
      `${REFUSED}old, older, newer. Re-run with --force-remove to delete ` +
          `newer. ${OLDER_IN('old')} ${STORED_IN('older', '0.4.0')}`],
   ])('push writes nothing over %s', async (_, catalog, read, error) => {
-    const {docs = DOCS, reads, flag = '0', ...stub} = catalog;
+    const {docs = DOCS, reads, ...stub} = catalog;
     // Each catalog stops a dry run too.
     for (const validateOnly of [false, true]) {
       const {lookup, create, update, del, getEntryType, getAspectType} =
           stubClient(stub);
       lookup.mockImplementation(read as any);
 
-      // With the flag on, push loads the documents in their 0.3.0 root shape.
-      const to03 = (text: string) => text
-          .replace(/^version: "0\.2\.0\.dev0/m, 'version: "0.3.0.dev0')
-          .replace(/^semantic_model:\n  - /m, '')
-          .replace(/^    /gm, '')
-          .replace(/^(\s+)dialects:$/gm, '$1nonportable_dialects:');
-      const loaded = withOssie03(flag, () => models(flag === '0' ? docs : docs.map(
-          d => ({...d, text: to03(d.text)}))));
-      const result = await withOssie03(
-          flag,
-          () => deployKnowledgeCatalog(loaded, CTX, {...OPTS, validateOnly}));
+      const result = await deployKnowledgeCatalog(
+          models(docs), CTX, {...OPTS, validateOnly});
 
       expect(result.details).toBe(error);
       if (reads) {
@@ -1645,7 +1642,6 @@ describe('deployKnowledgeCatalog: stored model versions', () => {
     }
   });
 });
-
 
 describe('deployKnowledgeCatalog: failures', () => {
   test('an entry group that does not exist stops the push before any write',
@@ -1777,7 +1773,6 @@ describe('deployKnowledgeCatalog: failures', () => {
     expect(result.success).toBe(true);
   });
 });
-
 
 describe('deployKnowledgeCatalog: delete reconciliation', () => {
   // The fixture model 'sales' emits exactly three ids: the anchor 'sales', the
@@ -1972,7 +1967,6 @@ describe('deployKnowledgeCatalog: delete reconciliation', () => {
        });
 });
 
-
 // Built-in system entry types, as the catalog reports them on existing entries.
 const MODEL_TYPE =
     'projects/dataplex-types/locations/global/entryTypes/semantic-model';
@@ -2063,7 +2057,6 @@ function gotStarLink(): any {
 // STAR_LINK: 409 with `message` for it, and 200 for the reference links.
 const starLinkExists = (message = 'entry link already exists') =>
     (id: string) => id === STAR_SEMANTIC_LINK ? err(409, message) : ok({});
-
 
 describe('deployKnowledgeCatalog: link reconciliation', () => {
   // STAR's entity entries as an older kcmd named them, which the destination
@@ -2359,7 +2352,6 @@ describe('deployKnowledgeCatalog: link reconciliation', () => {
     expect(delLink).not.toHaveBeenCalled();
   });
 });
-
 
 describe('deployKnowledgeCatalog: whole-model removal (--force-remove)', () => {
   test('a model already in the group that this push omits fails without the flag',
@@ -3064,7 +3056,6 @@ describe('deployKnowledgeCatalog: whole-model removal (--force-remove)', () => {
      });
 });
 
-
 describe('deployKnowledgeCatalog: old file copies on a re-push', () => {
   // An older kcmd stored copies under the model's `.files.` prefix, so the
   // model owns them and a push, which stores none, deletes them. A copy is
@@ -3099,7 +3090,6 @@ describe('deployKnowledgeCatalog: old file copies on a re-push', () => {
          expect(result.deleted).toBe(2);
        });
 });
-
 
 describe('preflightKnowledgeCatalog and applyKnowledgeCatalog', () => {
   test(
@@ -3533,96 +3523,103 @@ describe('preflightKnowledgeCatalog and applyKnowledgeCatalog', () => {
       });
 });
 
-
 describe('deployKnowledgeCatalog: aspect removal on update', () => {
-  test(
+  test.each(['0', '1'] as const)(
       'updating model, entity, metric, and action entries passes the ' +
-          'exact aspectKeys list and deleteMissingAspects: true',
-      async () => {
-        // Force every `createEntry` call to return 409 ALREADY_EXISTS so
-        // `writeEntry` falls back to `updateEntry`.
-        const events: string[] = [];
-        const {create, update} = stubClient({
-          create: (id) =>
-              (events.push(`create:${id}`), err(409, 'already exists')),
-          update: ok({}),
+          'exact aspectKeys list and deleteMissingAspects: true ' +
+          '(KCMD_OSSIE_0_3_KC_METADATA=%s)',
+      async (kcMeta) => {
+        await withOssie03KcMetadata(kcMeta, async () => {
+          // Force every `createEntry` call to return 409 ALREADY_EXISTS so
+          // `writeEntry` falls back to `updateEntry`.
+          const events: string[] = [];
+          const {create, update} = stubClient({
+            create: (id) =>
+                (events.push(`create:${id}`), err(409, 'already exists')),
+            update: ok({}),
+          });
+
+          const salesResult =
+              await deployKnowledgeCatalog(models(DOCS), CTX, OPTS);
+          // The fourth update labels the model entry finished.
+          expect(salesResult)
+              .toMatchObject({success: true, created: 0, updated: 3});
+          expect(create).toHaveBeenCalledTimes(3);
+          expect(update).toHaveBeenCalledTimes(4);
+
+          events.length = 0;
+          const actionsResult = await deployKnowledgeCatalog(
+              models(ACTIONS_DOCS), CTX,
+              {...OPTS, onWarnings: (warnings) => events.push(...warnings)});
+
+          expect(actionsResult.success).toBe(true);
+          // The emitter's warning reaches onWarnings before the first write.
+          expect(events.slice(0, 2)).toEqual([
+            '[commerce] model \'commerce\': 4 action(s) published as ' +
+                'semantic-action entries (Knowledge Catalog is the only ' +
+                'system an action reaches).',
+            'create:commerce',
+          ]);
+
+          const modelUpdateCall = update.mock.calls.find(
+              c => (c[0].name as string).endsWith('/entries/sales'));
+          const entityUpdateCall = update.mock.calls.find(
+              c => (c[0].name as string).endsWith('sales/entities/orders'));
+          const metricUpdateCall = update.mock.calls.find(
+              c => (c[0].name as string).endsWith('sales/metrics/total_revenue'));
+          const actionUpdateCall = update.mock.calls.find(
+              c =>
+                  (c[0].name as string).endsWith('commerce.actions.RefundOrder'));
+
+          expect(modelUpdateCall).toBeDefined();
+          expect(entityUpdateCall).toBeDefined();
+          expect(metricUpdateCall).toBeDefined();
+          expect(actionUpdateCall).toBeDefined();
+
+          expect(modelUpdateCall![2]).toEqual([
+            'dataplex-types.global.semantic-model',
+            'dataplex-types.global.guidelines',
+            'dataplex-types.global.semantic-extensions',
+            'dataplex-types.global.overview',
+          ]);
+          expect(modelUpdateCall![3]).toBe(true);
+
+          expect(entityUpdateCall![2]).toEqual([
+            'dataplex-types.global.semantic-entity',
+            'dataplex-types.global.schema',
+            'dataplex-types.global.sql-expressions',
+            'dataplex-types.global.guidelines',
+            'dataplex-types.global.semantic-extensions',
+            'dataplex-types.global.overview',
+            ...(kcMeta === '1' ?
+                    ['dataplex-types.global.semantic-extended-metadata@*'] :
+                    []),
+            'dataplex-types.global.guidelines@*',
+            'dataplex-types.global.semantic-extensions@*',
+            'dataplex-types.global.overview@*',
+          ]);
+          expect(entityUpdateCall![3]).toBe(true);
+
+          expect(metricUpdateCall![2]).toEqual([
+            'dataplex-types.global.semantic-metric',
+            'dataplex-types.global.sql-expressions',
+            'dataplex-types.global.guidelines',
+            'dataplex-types.global.semantic-extensions',
+            'dataplex-types.global.overview',
+            ...(kcMeta === '1' ?
+                    ['dataplex-types.global.semantic-extended-metadata'] :
+                    []),
+          ]);
+          expect(metricUpdateCall![3]).toBe(true);
+
+          expect(actionUpdateCall![2]).toEqual([
+            'dest.global.semantic-action',
+            'dataplex-types.global.guidelines',
+          ]);
+          expect(actionUpdateCall![3]).toBe(true);
         });
-
-        const salesResult =
-            await deployKnowledgeCatalog(models(DOCS), CTX, OPTS);
-        // The fourth update labels the model entry finished.
-        expect(salesResult)
-            .toMatchObject({success: true, created: 0, updated: 3});
-        expect(create).toHaveBeenCalledTimes(3);
-        expect(update).toHaveBeenCalledTimes(4);
-
-        events.length = 0;
-        const actionsResult = await deployKnowledgeCatalog(
-            models(ACTIONS_DOCS), CTX,
-            {...OPTS, onWarnings: (warnings) => events.push(...warnings)});
-
-        expect(actionsResult.success).toBe(true);
-        // The emitter's warning reaches onWarnings before the first write.
-        expect(events.slice(0, 2)).toEqual([
-          '[commerce] model \'commerce\': 4 action(s) published as ' +
-              'semantic-action entries (Knowledge Catalog is the only ' +
-              'system an action reaches).',
-          'create:commerce',
-        ]);
-
-        const modelUpdateCall = update.mock.calls.find(
-            c => (c[0].name as string).endsWith('/entries/sales'));
-        const entityUpdateCall = update.mock.calls.find(
-            c => (c[0].name as string).endsWith('sales/entities/orders'));
-        const metricUpdateCall = update.mock.calls.find(
-            c => (c[0].name as string).endsWith('sales/metrics/total_revenue'));
-        const actionUpdateCall = update.mock.calls.find(
-            c =>
-                (c[0].name as string).endsWith('commerce.actions.RefundOrder'));
-
-        expect(modelUpdateCall).toBeDefined();
-        expect(entityUpdateCall).toBeDefined();
-        expect(metricUpdateCall).toBeDefined();
-        expect(actionUpdateCall).toBeDefined();
-
-        expect(modelUpdateCall![2]).toEqual([
-          'dataplex-types.global.semantic-model',
-          'dataplex-types.global.guidelines',
-          'dataplex-types.global.semantic-extensions',
-          'dataplex-types.global.overview',
-        ]);
-        expect(modelUpdateCall![3]).toBe(true);
-
-        expect(entityUpdateCall![2]).toEqual([
-          'dataplex-types.global.semantic-entity',
-          'dataplex-types.global.schema',
-          'dataplex-types.global.sql-expressions',
-          'dataplex-types.global.guidelines',
-          'dataplex-types.global.semantic-extensions',
-          'dataplex-types.global.overview',
-          'dataplex-types.global.guidelines@*',
-          'dataplex-types.global.semantic-extensions@*',
-          'dataplex-types.global.overview@*',
-        ]);
-        expect(entityUpdateCall![3]).toBe(true);
-
-        expect(metricUpdateCall![2]).toEqual([
-          'dataplex-types.global.semantic-metric',
-          'dataplex-types.global.sql-expressions',
-          'dataplex-types.global.guidelines',
-          'dataplex-types.global.semantic-extensions',
-          'dataplex-types.global.overview',
-        ]);
-        expect(metricUpdateCall![3]).toBe(true);
-
-        expect(actionUpdateCall![2]).toEqual([
-          'dest.global.semantic-action',
-          'dataplex-types.global.guidelines',
-        ]);
-        expect(actionUpdateCall![3]).toBe(true);
       });
 });
-
 
 describe(
     'deployKnowledgeCatalog: link recreation when references change',
@@ -3934,7 +3931,6 @@ describe(
                 .toBe('Model \'sales\': entry link \'sales-b\': backend error');
           });
     });
-
 
 describe('deployKnowledgeCatalog: both relationship link types', () => {
   // The STAR model's anchor and entity entries, as a re-push finds them after
@@ -4331,42 +4327,40 @@ describe('deployKnowledgeCatalog: both relationship link types', () => {
       });
 });
 
-
 describe('deployKnowledgeCatalog: a relationship with no join columns', () => {
   // `previous_department` and `requested_department` have no join columns.
   // `assignment` joins `employee` to `department` on `department_id`.
   const HR_DOCS = [{
     name: 'hr.yaml',
     text: `
-version: "0.2.0.dev0/google"
-semantic_model:
-  - name: hr
-    entities:
-      - name: employee
-        source: bigquery.googleapis.com/projects/demo/datasets/hr/tables/employee
-        primary_key: [employee_id]
-        fields:
-          - name: employee_id
-            expression:
-              dialects: [{ dialect: BIGQUERY, expression: employee_id }]
-          - name: department_id
-            expression:
-              dialects: [{ dialect: BIGQUERY, expression: department_id }]
-      - name: department
-        source: bigquery.googleapis.com/projects/demo/datasets/hr/tables/department
-        primary_key: [department_id]
-        fields:
-          - name: department_id
-            expression:
-              dialects: [{ dialect: BIGQUERY, expression: department_id }]
-    relationships:
-      - {name: previous_department, from: employee, to: department}
-      - {name: requested_department, from: employee, to: department}
-      - name: assignment
-        from: employee
-        to: department
-        from_columns: [department_id]
-        to_columns: [department_id]
+version: "0.3.0.dev0/google"
+name: hr
+entities:
+  - name: employee
+    source: bigquery.googleapis.com/projects/demo/datasets/hr/tables/employee
+    primary_key: [employee_id]
+    fields:
+      - name: employee_id
+        expression:
+          nonportable_dialects: [{ dialect: BIGQUERY, expression: employee_id }]
+      - name: department_id
+        expression:
+          nonportable_dialects: [{ dialect: BIGQUERY, expression: department_id }]
+  - name: department
+    source: bigquery.googleapis.com/projects/demo/datasets/hr/tables/department
+    primary_key: [department_id]
+    fields:
+      - name: department_id
+        expression:
+          nonportable_dialects: [{ dialect: BIGQUERY, expression: department_id }]
+relationships:
+  - {name: previous_department, from: employee, to: department}
+  - {name: requested_department, from: employee, to: department}
+  - name: assignment
+    from: employee
+    to: department
+    from_columns: [department_id]
+    to_columns: [department_id]
 `,
   }];
 
@@ -4391,7 +4385,6 @@ semantic_model:
        });
 });
 
-
 describe('deployEmittedModels', () => {
   test('passes the warnings to onWarnings before the first write',
        async () => {
@@ -4410,7 +4403,6 @@ describe('deployEmittedModels', () => {
          expect(events).toEqual(['a warning', 'create:hr']);
        });
 });
-
 
 describe('deployKnowledgeCatalog: cross-layout V1 -> V2 cleanup', () => {
   test(
@@ -4478,7 +4470,6 @@ describe('deployKnowledgeCatalog: cross-layout V1 -> V2 cleanup', () => {
       });
 });
 
-
 type Stubs = NonNullable<Parameters<typeof stubClient>[0]>;
 // Pushes `docs` over a catalog that lists `existing` and answers each create
 // with 409. `stubs` overrides any stub.
@@ -4490,7 +4481,6 @@ async function pushAgain(
   const result = await deployKnowledgeCatalog(models(docs), CTX, OPTS);
   return {...spies, result};
 }
-
 
 describe('deployKnowledgeCatalog: relationship entries and links', () => {
   // Pushes `docs` again over STAR's entries, whose entry and link creates
@@ -4619,12 +4609,12 @@ describe('deployKnowledgeCatalog: relationship entries and links', () => {
   const FLIPPED = [{
     name: 'star.yaml',
     text: STAR.replace(
-        'from: orders\n        to: customer\n' +
-            '        from_columns: [o_custkey]\n' +
-            '        to_columns: [c_custkey]',
-        'from: customer\n        to: orders\n' +
-            '        from_columns: [c_custkey]\n' +
-            '        to_columns: [o_custkey]'),
+        'from: orders\n    to: customer\n' +
+            '    from_columns: [o_custkey]\n' +
+            '    to_columns: [c_custkey]',
+        'from: customer\n    to: orders\n' +
+            '    from_columns: [c_custkey]\n' +
+            '    to_columns: [o_orderkey]'),
   }];
 
   test('a relationship that changes direction has its link and both ' +
@@ -4706,7 +4696,6 @@ describe('deployKnowledgeCatalog: relationship entries and links', () => {
   }
 });
 
-
 describe('deployKnowledgeCatalog: the size of an aspect', () => {
   type Opts = Parameters<typeof deployKnowledgeCatalog>[2];
   // Pushes OSSIE with `instructions` on the model and `description` on field
@@ -4716,10 +4705,10 @@ describe('deployKnowledgeCatalog: the size of an aspect', () => {
       deployKnowledgeCatalog(models([{
         name: 'sales.yaml',
         text: OSSIE
-            .replace('  - name: sales\n', '  - name: sales\n    ai_context: ' +
+            .replace(/^name: sales\n/m, 'name: sales\nai_context: ' +
                      `{instructions: ${JSON.stringify(instructions)}}\n`)
             .replace('- name: o_orderkey\n', '- name: o_orderkey\n' +
-                     `            description: ${description}\n`),
+                     `        description: ${description}\n`),
       }]), CTX, opts);
   // The error for aspect `key` of `owner`, whose data takes `bytes` bytes.
   const tooLarge = (key: string, owner: string, bytes: number, limit = LIMIT) =>
@@ -4766,8 +4755,9 @@ describe('deployKnowledgeCatalog: the size of an aspect', () => {
   const wide = (n: number) => models([{
     name: 'sales.yaml',
     text: OSSIE.replace('- name: o_orderkey\n', Array.from(
-        {length: n}, (_, i) => `- { name: f${i}, expression: f${i}, ` +
-            'ai_context: {examples: [e]} }\n          ').join('') +
+        {length: n}, (_, i) => `- { name: f${i}, expression: ` +
+            `{nonportable_dialects: [{dialect: ANSI_SQL, expression: f${i}}]}, ` +
+            'ai_context: {examples: [e]} }\n      ').join('') +
         '- name: o_orderkey\n'),
   }]);
 
@@ -4796,105 +4786,99 @@ describe('deployKnowledgeCatalog: the size of an aspect', () => {
   });
 });
 
-describe('deployKnowledgeCatalog: 0.3.0 entity metrics, reconciliation and unstorable refusal', () => {
+describe('deployKnowledgeCatalog: 0.3.0 entity metrics, reconciliation, cardinality and extended metadata', () => {
   const TBL = (t: string) => `bigquery.googleapis.com/projects/p/datasets/d/tables/${t}`;
   const doc = (body: string) => models([{name: 'retail.yaml', text: `version: "0.3.0.dev0/google"\nname: retail\n${body}`}]);
   const CUST = `- {name: customers, source: ${TBL('customers')}, primary_key: [customer_id], fields: [{name: customer_id, expression: {sql: c_id}}]}`;
 
   test('writes nested metrics in wave 2, drops entity with 2 metrics (404 delete ok), moves metric, and idempotent re-push writes nothing', async () => {
-    await withOssie03('1', async () => {
-      const m1 = doc(`entities:\n  - name: orders\n    source: ${TBL('orders')}\n    primary_key: [order_id]\n    fields: [{name: order_id, expression: {sql: o_id}}, {name: parent_id, expression: {sql: o_parent_id}}]\n    metrics: [{name: rev, expression: {sql: "SUM(order_id)"}}, {name: cnt, expression: {sql: "COUNT(order_id)"}}]\n  ${CUST}\nrelationships:\n  - {name: parent_order, from: orders, to: orders, from_columns: [parent_id], to_columns: [order_id]}\nmetrics:\n  - {name: total_cust, expression: {sql: "COUNT(customers.customer_id)"}}\n`);
-      const created: string[] = [];
-      stubClient({create: id => { created.push(id); return ok({}); }});
-      expect(await deployKnowledgeCatalog(m1, CTX, OPTS)).toMatchObject({success: true, created: 7, linked: 1});
-      expect(created.indexOf('retail/entities/orders')).toBeLessThan(created.indexOf('retail/entities/orders/metrics/rev'));
-      expect(created.indexOf('retail/entities/orders')).toBeLessThan(created.indexOf('retail/entities/orders/metrics/cnt'));
+    const m1 = doc(`entities:\n  - name: orders\n    source: ${TBL('orders')}\n    primary_key: [order_id]\n    fields: [{name: order_id, expression: {sql: o_id}}, {name: parent_id, expression: {sql: o_parent_id}}]\n    metrics: [{name: rev, expression: {sql: "SUM(order_id)"}}, {name: cnt, expression: {sql: "COUNT(order_id)"}}]\n  ${CUST}\nrelationships:\n  - {name: parent_order, from: orders, to: orders, from_columns: [parent_id], to_columns: [order_id]}\nmetrics:\n  - {name: total_cust, expression: {sql: "COUNT(customers.customer_id)"}}\n`);
+    const created: string[] = [];
+    stubClient({create: id => { created.push(id); return ok({}); }});
+    expect(await deployKnowledgeCatalog(m1, CTX, OPTS)).toMatchObject({success: true, created: 7, linked: 1});
+    expect(created.indexOf('retail/entities/orders')).toBeLessThan(created.indexOf('retail/entities/orders/metrics/rev'));
+    expect(created.indexOf('retail/entities/orders')).toBeLessThan(created.indexOf('retail/entities/orders/metrics/cnt'));
 
-      mock.restore();
-      const first = generateCatalogResources(m1[0].model, OPTS);
-      const byId = new Map(first.entries.map(e => [entryIdOf(e.name), e]));
-      const {create, update, del, createLink, delLink} = stubClient({
-        existing: first.entries.map(e => ({id: entryIdOf(e.name), type: e.entryType, ...(entryIdOf(e.name) === 'retail' ? {labels: FINISHED} : {})})),
-        lookup: id => {
-          const e = byId.get(id)!;
-          return ok(id === 'retail' ? {...e, entrySource: {...e.entrySource, labels: FINISHED}} : e);
-        },
-        links: name => ok(name.endsWith('/orders') ? first.entryLinks : []),
-      });
-      expect(await deployKnowledgeCatalog(m1, CTX, OPTS)).toMatchObject({success: true, created: 0, updated: 0, deleted: 0, linked: 0, unlinked: 0});
-      expect([create, update, del, createLink, delLink].map(s => s.mock.calls.length)).toEqual([0, 0, 0, 0, 0]);
-
-      mock.restore();
-      const dropped = doc(`entities:\n  ${CUST}\nmetrics:\n  - {name: total_cust, expression: {sql: "COUNT(customers.customer_id)"}}\n`);
-      const deletedIds: string[] = [];
-      stubClient({
-        existing: first.entries.map(e => ({id: entryIdOf(e.name), type: e.entryType})),
-        lookup: id => byId.has(id) ? ok(byId.get(id)) : err(404, 'not found'),
-        del: id => { deletedIds.push(id); return id.includes('/orders/metrics/') ? err(404, 'cascaded') : ok({}); },
-      });
-      expect(await deployKnowledgeCatalog(dropped, CTX, OPTS)).toMatchObject({success: true, deleted: 4});
-      expect(deletedIds.sort()).toEqual([
-        'retail/entities/orders', 'retail/entities/orders/metrics/cnt',
-        'retail/entities/orders/metrics/rev', 'retail/relationships/parent_order',
-      ]);
-
-      mock.restore();
-      const moved = doc(`entities:\n  - {name: customers, source: ${TBL('customers')}, primary_key: [customer_id], fields: [{name: customer_id, expression: {sql: c_id}}], metrics: [{name: total_cust, expression: {sql: "COUNT(customer_id)"}}]}\n`);
-      const movedCreated: string[] = [], movedDeleted: string[] = [];
-      const before = generateCatalogResources(dropped[0].model, OPTS);
-      const beforeById = new Map(before.entries.map(e => [entryIdOf(e.name), e]));
-      stubClient({
-        existing: before.entries.map(e => ({id: entryIdOf(e.name), type: e.entryType})),
-        lookup: id => beforeById.has(id) ? ok(beforeById.get(id)) : err(404, 'not found'),
-        create: id => { movedCreated.push(id); return ok({}); },
-        del: id => { movedDeleted.push(id); return ok({}); },
-      });
-      expect(await deployKnowledgeCatalog(moved, CTX, OPTS)).toMatchObject({success: true, created: 1, deleted: 1});
-      expect([movedCreated, movedDeleted]).toEqual([['retail/entities/customers/metrics/total_cust'], ['retail/metrics/total_cust']]);
+    mock.restore();
+    const first = generateCatalogResources(m1[0].model, OPTS);
+    const byId = new Map(first.entries.map(e => [entryIdOf(e.name), e]));
+    const {create, update, del, createLink, delLink} = stubClient({
+      existing: first.entries.map(e => ({id: entryIdOf(e.name), type: e.entryType, ...(entryIdOf(e.name) === 'retail' ? {labels: FINISHED} : {})})),
+      lookup: id => {
+        const e = byId.get(id)!;
+        return ok(id === 'retail' ? {...e, entrySource: {...e.entrySource, labels: FINISHED}} : e);
+      },
+      links: name => ok(name.endsWith('/orders') ? first.entryLinks : []),
     });
+    expect(await deployKnowledgeCatalog(m1, CTX, OPTS)).toMatchObject({success: true, created: 0, updated: 0, deleted: 0, linked: 0, unlinked: 0});
+    expect([create, update, del, createLink, delLink].map(s => s.mock.calls.length)).toEqual([0, 0, 0, 0, 0]);
+
+    mock.restore();
+    const dropped = doc(`entities:\n  ${CUST}\nmetrics:\n  - {name: total_cust, expression: {sql: "COUNT(customers.customer_id)"}}\n`);
+    const deletedIds: string[] = [];
+    stubClient({
+      existing: first.entries.map(e => ({id: entryIdOf(e.name), type: e.entryType})),
+      lookup: id => byId.has(id) ? ok(byId.get(id)) : err(404, 'not found'),
+      del: id => { deletedIds.push(id); return id.includes('/orders/metrics/') ? err(404, 'cascaded') : ok({}); },
+    });
+    expect(await deployKnowledgeCatalog(dropped, CTX, OPTS)).toMatchObject({success: true, deleted: 4});
+    expect(deletedIds.sort()).toEqual([
+      'retail/entities/orders', 'retail/entities/orders/metrics/cnt',
+      'retail/entities/orders/metrics/rev', 'retail/relationships/parent_order',
+    ]);
+
+    mock.restore();
+    const moved = doc(`entities:\n  - {name: customers, source: ${TBL('customers')}, primary_key: [customer_id], fields: [{name: customer_id, expression: {sql: c_id}}], metrics: [{name: total_cust, expression: {sql: "COUNT(customer_id)"}}]}\n`);
+    const movedCreated: string[] = [], movedDeleted: string[] = [];
+    const before = generateCatalogResources(dropped[0].model, OPTS);
+    const beforeById = new Map(before.entries.map(e => [entryIdOf(e.name), e]));
+    stubClient({
+      existing: before.entries.map(e => ({id: entryIdOf(e.name), type: e.entryType})),
+      lookup: id => beforeById.has(id) ? ok(beforeById.get(id)) : err(404, 'not found'),
+      create: id => { movedCreated.push(id); return ok({}); },
+      del: id => { movedDeleted.push(id); return ok({}); },
+    });
+    expect(await deployKnowledgeCatalog(moved, CTX, OPTS)).toMatchObject({success: true, created: 1, deleted: 1});
+    expect([movedCreated, movedDeleted]).toEqual([['retail/entities/customers/metrics/total_cust'], ['retail/metrics/total_cust']]);
   });
 
   test('changing a 0.3.0 relationship from non-self to self deletes old semantic-link and target reference link, and opposite-direction 409 does not blame reverse link', async () => {
-    await withOssie03('1', async () => {
-      const pairBody = (rels: string) => `entities:\n  - {name: orders, source: ${TBL('orders')}, primary_key: [id], fields: [{name: id, expression: {sql: o_id}}, {name: cid, expression: {sql: o_cid}}]}\n  - {name: customers, source: ${TBL('customers')}, primary_key: [id], fields: [{name: id, expression: {sql: c_id}}, {name: oid, expression: {sql: c_oid}}]}\nrelationships:\n${rels}`;
-      const nonSelf = doc(pairBody('  - {name: rel, from: orders, to: customers, from_columns: [cid], to_columns: [id]}\n'));
-      const selfDoc = doc(pairBody('  - {name: rel, from: orders, to: orders, from_columns: [cid], to_columns: [id]}\n'));
-      const prev = generateCatalogResources(nonSelf[0].model, OPTS);
-      const prevById = new Map(prev.entries.map(e => [entryIdOf(e.name), e]));
-      const delLinks: string[] = [];
-      stubClient({
-        existing: prev.entries.map(e => ({id: entryIdOf(e.name), type: e.entryType})),
-        lookup: id => ok(prevById.get(id)!),
-        links: name => ok(prev.entryLinks.filter(l => l.entryReferences.some(r => r.name === name))),
-        delLink: id => { delLinks.push(id); return ok({}); },
-      });
-      expect(await deployKnowledgeCatalog(selfDoc, CTX, OPTS)).toMatchObject({success: true, linked: 0, unchangedLinks: 1, unlinked: 2});
-      expect(delLinks.sort()).toEqual([
-        semanticLinkId('link', 'retail', 'orders', 'customers'),
-        semanticLinkId('relationship', 'retail', 'rel', 'target'),
-      ].sort());
-
-      // Opposite-direction pair: a 409+404 on orders->customers must not match customers->orders as blocked.
-      mock.restore();
-      const opp = doc(pairBody('  - {name: fwd, from: orders, to: customers, from_columns: [cid], to_columns: [id]}\n  - {name: rev, from: customers, to: orders, from_columns: [oid], to_columns: [id]}\n'));
-      const oppRes = generateCatalogResources(opp[0].model, OPTS);
-      const fwdId = semanticLinkId('link', 'retail', 'orders', 'customers');
-      const revLink = oppRes.entryLinks.find(l => entryIdOf(l.name!) === semanticLinkId('link', 'retail', 'customers', 'orders'))!;
-      stubClient({
-        links: () => ok([revLink]),
-        createLink: id => id === fwdId ? err(409, 'duplicate link') : ok({}),
-        getLink: err(404, 'not found'),
-      });
-      const res = await deployKnowledgeCatalog(opp, CTX, OPTS);
-      expect(res.success).toBe(false);
-      expect(res.details).toBe(`Model 'retail': entry link '${fwdId}': duplicate link`);
+    const pairBody = (rels: string) => `entities:\n  - {name: orders, source: ${TBL('orders')}, primary_key: [id], fields: [{name: id, expression: {sql: o_id}}, {name: cid, expression: {sql: o_cid}}]}\n  - {name: customers, source: ${TBL('customers')}, primary_key: [id], fields: [{name: id, expression: {sql: c_id}}, {name: oid, expression: {sql: c_oid}}]}\nrelationships:\n${rels}`;
+    const nonSelf = doc(pairBody('  - {name: rel, from: orders, to: customers, from_columns: [cid], to_columns: [id]}\n'));
+    const selfDoc = doc(pairBody('  - {name: rel, from: orders, to: orders, from_columns: [cid], to_columns: [id]}\n'));
+    const prev = generateCatalogResources(nonSelf[0].model, OPTS);
+    const prevById = new Map(prev.entries.map(e => [entryIdOf(e.name), e]));
+    const delLinks: string[] = [];
+    stubClient({
+      existing: prev.entries.map(e => ({id: entryIdOf(e.name), type: e.entryType})),
+      lookup: id => ok(prevById.get(id)!),
+      links: name => ok(prev.entryLinks.filter(l => l.entryReferences.some(r => r.name === name))),
+      delLink: id => { delLinks.push(id); return ok({}); },
     });
+    expect(await deployKnowledgeCatalog(selfDoc, CTX, OPTS)).toMatchObject({success: true, linked: 0, unchangedLinks: 1, unlinked: 2});
+    expect(delLinks.sort()).toEqual([
+      semanticLinkId('link', 'retail', 'orders', 'customers'),
+      semanticLinkId('relationship', 'retail', 'rel', 'target'),
+    ].sort());
+
+    // Opposite-direction pair: a 409+404 on orders->customers must not match customers->orders as blocked.
+    mock.restore();
+    const opp = doc(pairBody('  - {name: fwd, from: orders, to: customers, from_columns: [cid], to_columns: [id]}\n  - {name: rev, from: customers, to: orders, from_columns: [oid], to_columns: [id]}\n'));
+    const oppRes = generateCatalogResources(opp[0].model, OPTS);
+    const fwdId = semanticLinkId('link', 'retail', 'orders', 'customers');
+    const revLink = oppRes.entryLinks.find(l => entryIdOf(l.name!) === semanticLinkId('link', 'retail', 'customers', 'orders'))!;
+    stubClient({
+      links: () => ok([revLink]),
+      createLink: id => id === fwdId ? err(409, 'duplicate link') : ok({}),
+      getLink: err(404, 'not found'),
+    });
+    const res = await deployKnowledgeCatalog(opp, CTX, OPTS);
+    expect(res.success).toBe(false);
+    expect(res.details).toBe(`Model 'retail': entry link '${fwdId}': duplicate link`);
   });
 
-  test('checkCatalogAspects refuses 0.3.0 cardinality, display_name and extended_metadata before aspect sizes and passes DBT + vanilla GOOGLE blocks', async () => {
-    await withOssie03('1', async () => {
-      const unstorable = doc(`ai_context: {instructions: ${JSON.stringify('x'.repeat(LIMIT))}}
-entities:
+  test('checkCatalogAspects and deployKnowledgeCatalog refuse 0.3.0 cardinality, display_name and extended_metadata when KCMD_OSSIE_0_3_KC_METADATA is off, and push and delete them when on', async () => {
+    const fullBody = `entities:
   - name: orders
     source: ${TBL('orders')}
     primary_key: [id]
@@ -4905,7 +4889,7 @@ entities:
     metrics:
       - {name: em_d, expression: {sql: "SUM(amt)"}, display_name: Em D}
       - {name: em_m, expression: {sql: "COUNT(id)"}, extended_metadata: {desired_direction: higher_is_better}}
-      - {name: em_b, expression: {sql: "COUNT(id)"}, display_name: Em B, extended_metadata: {hidden: false}}
+      - {name: em_b, expression: {sql: "COUNT(id)"}, display_name: Em B, extended_metadata: {desired_direction: lower_is_better, group_labels: [KPI], hidden: false}}
   - {name: customer, source: ${TBL('customer')}, primary_key: [id], fields: [{name: id, expression: {sql: c_id}}]}
 relationships:
   - {name: r_otm, from: customer, to: orders, from_columns: [id], to_columns: [id], cardinality: OneToMany}
@@ -4913,126 +4897,376 @@ relationships:
   - {name: r_oto, from: orders, to: customer, from_columns: [id], to_columns: [id], cardinality: OneToOne}
 metrics:
   - {name: m_b, expression: {sql: "SUM(orders.amt)"}, display_name: M B, extended_metadata: {hidden: true}}
+`;
+    const fullDoc = doc(fullBody);
+    const unstorableOversized = doc(`ai_context: {instructions: ${JSON.stringify('x'.repeat(LIMIT))}}\n${fullBody}`);
+    const expectedRefusal =
+        "Knowledge Catalog cannot store these parts of model 'retail' yet; change them to push: " +
+        "relationship 'r_otm' declares 'cardinality: OneToMany' (write it from 'orders' to 'customer' with no 'cardinality', swapping from_columns and to_columns wherever they are bound); " +
+        "relationship 'r_mto' declares 'cardinality: ManyToOne' (remove 'cardinality'); " +
+        "relationship 'r_oto' declares 'cardinality: OneToOne' (remove 'cardinality'); " +
+        "field 'orders.id' sets 'display_name' (remove it); field 'orders.amt' sets 'extended_metadata' (remove it); " +
+        "field 'orders.both' sets 'display_name' and 'extended_metadata' (remove them); " +
+        "metric 'orders.em_d' sets 'display_name' (remove it); metric 'orders.em_m' sets 'extended_metadata' (remove it); " +
+        "metric 'orders.em_b' sets 'display_name' and 'extended_metadata' (remove them); " +
+        "metric 'm_b' sets 'display_name' and 'extended_metadata' (remove them).";
+
+    // Flag off (unset and '0'): unstorable refusal runs before aspect sizes and offline before any KC call.
+    const cleanGoogle = doc(`nonportable_extensions: [{vendor_name: DBT, data: {k: 1}}]\nentities:\n  ${CUST}\n`);
+    const cleanVanilla = models([{
+      name: 'v.yaml',
+      text: `version: "0.3.0.dev0"\nname: v\nnonportable_extensions:\n  - {vendor_name: DBT, data: {k: 1}}\n  - {vendor_name: GOOGLE, data: {profiles: [{name: prod, entities: [{name: e, source: ${TBL('e')}, fields: [{name: id, expression: {sql: id, nonportable_dialects: [{dialect: BIGQUERY, expression: id}]}}]}]}]}}\ndatasets:\n  - {name: e, source: ${TBL('e')}, primary_key: [id], fields: [{name: id, expression: {sql: id, nonportable_dialects: [{dialect: BIGQUERY, expression: id}]}}]}\n`,
+    }]);
+    for (const flag of [undefined, '0'] as const) {
+      await withOssie03KcMetadata(flag, async () => {
+        expect(checkCatalogAspects(unstorableOversized, OPTS).error).toBe(expectedRefusal);
+        mock.restore();
+        const {list, create} = stubClient();
+        expect(await preflightKnowledgeCatalog(unstorableOversized, CTX, OPTS))
+            .toMatchObject({result: {success: false, details: expectedRefusal}});
+        expect(await deployKnowledgeCatalog(unstorableOversized, CTX, OPTS))
+            .toMatchObject({success: false, details: expectedRefusal});
+        expect([list.mock.calls.length, create.mock.calls.length]).toEqual([0, 0]);
+        expect([checkCatalogAspects(cleanGoogle, OPTS).error, checkCatalogAspects(cleanVanilla, OPTS).error])
+            .toEqual([undefined, undefined]);
+      });
+    }
+
+    // Flag on: push, unchanged re-push, and removal updates all work.
+    await withOssie03KcMetadata('1', async () => {
+      expect(checkCatalogAspects(fullDoc, OPTS).error).toBeUndefined();
+
+      // Oversized aspect still fails checkCatalogAspects.
+      const oversized = doc(`ai_context: {instructions: ${JSON.stringify('x'.repeat(LIMIT))}}\nentities:\n  ${CUST}\n`);
+      expect(checkCatalogAspects(oversized, OPTS).error).toContain('too large to store in Knowledge Catalog');
+
+      // Initial push creates all entries with cardinality and semantic-extended-metadata.
+      mock.restore();
+      const emitted = generateCatalogResources(fullDoc[0].model, OPTS);
+      const {create} = stubClient();
+      expect(await deployKnowledgeCatalog(fullDoc, CTX, OPTS)).toMatchObject({success: true});
+      expect(create.mock.calls.length).toBe(emitted.entries.length);
+
+      // Re-pushing unchanged entries skips all updates (even if KC returns extendedMetadata keys in another order).
+      mock.restore();
+      const storedEntries = structuredClone(emitted.entries);
+      const reorderedMetric = storedEntries.find(e => entryIdOf(e.name) === 'retail/entities/orders/metrics/em_b')!;
+      reorderedMetric.aspects!['dataplex-types.global.semantic-extended-metadata'].data = {
+        extendedMetadata: {hidden: false, group_labels: ['KPI'], desired_direction: 'lower_is_better'},
+        displayName: 'Em B',
+      };
+      const byId = new Map(storedEntries.map(e => [entryIdOf(e.name), e]));
+      const existing = storedEntries.map(e => ({
+        id: entryIdOf(e.name),
+        type: e.entryType,
+        ...(entryIdOf(e.name) === 'retail' ? {labels: FINISHED} : {}),
+      }));
+      const lookupStored = (id: string) => {
+        const e = byId.get(id)!;
+        return ok(id === 'retail' ? {...e, entrySource: {...e.entrySource, labels: FINISHED}} : e);
+      };
+      const unchangedStub = stubClient({
+        existing,
+        lookup: lookupStored,
+        links: name => ok(emitted.entryLinks.filter(l => l.entryReferences.some(r => r.name === name))),
+      });
+      expect(await deployKnowledgeCatalog(fullDoc, CTX, OPTS)).toMatchObject({success: true, created: 0, updated: 0});
+      expect([unchangedStub.create.mock.calls.length, unchangedStub.update.mock.calls.length]).toEqual([0, 0]);
+
+      // Removing display_name, extended_metadata, and cardinality updates the affected entries.
+      mock.restore();
+      const stripped = doc(`entities:
+  - name: orders
+    source: ${TBL('orders')}
+    primary_key: [id]
+    fields:
+      - {name: id, expression: {sql: o_id}}
+      - {name: amt, expression: {sql: o_amt}}
+      - {name: both, expression: {sql: o_both}, display_name: Both, extended_metadata: {hidden: true}}
+    metrics:
+      - {name: em_d, expression: {sql: "SUM(amt)"}}
+      - {name: em_m, expression: {sql: "COUNT(id)"}}
+      - {name: em_b, expression: {sql: "COUNT(id)"}}
+  - {name: customer, source: ${TBL('customer')}, primary_key: [id], fields: [{name: id, expression: {sql: c_id}}]}
+relationships:
+  - {name: r_otm, from: customer, to: orders, from_columns: [id], to_columns: [id], cardinality: OneToMany}
+  - {name: r_mto, from: orders, to: customer, from_columns: [id], to_columns: [id], cardinality: ManyToOne}
+  - {name: r_oto, from: orders, to: customer, from_columns: [id], to_columns: [id]}
+metrics:
+  - {name: m_b, expression: {sql: "SUM(orders.amt)"}}
 `);
-      const checked = checkCatalogAspects(unstorable, OPTS);
-      expect(checked.error).toBe(
-          "Knowledge Catalog cannot store these parts of model 'retail' yet; change them to push: " +
-          "relationship 'r_otm' declares 'cardinality: OneToMany' (write it from 'orders' to 'customer' with no 'cardinality', swapping from_columns and to_columns wherever they are bound); " +
-          "relationship 'r_mto' declares 'cardinality: ManyToOne' (remove 'cardinality'); " +
-          "relationship 'r_oto' declares 'cardinality: OneToOne' (remove 'cardinality'); " +
-          "field 'orders.id' sets 'display_name' (remove it); field 'orders.amt' sets 'extended_metadata' (remove it); " +
-          "field 'orders.both' sets 'display_name' and 'extended_metadata' (remove them); " +
-          "metric 'orders.em_d' sets 'display_name' (remove it); metric 'orders.em_m' sets 'extended_metadata' (remove it); " +
-          "metric 'orders.em_b' sets 'display_name' and 'extended_metadata' (remove them); " +
-          "metric 'm_b' sets 'display_name' and 'extended_metadata' (remove them).");
+      const stripStub = stubClient({
+        existing,
+        create: () => err(409, 'exists'),
+        lookup: lookupStored,
+        links: name => ok(emitted.entryLinks.filter(l => l.entryReferences.some(r => r.name === name))),
+      });
+      expect(await deployKnowledgeCatalog(stripped, CTX, OPTS)).toMatchObject({success: true, updated: 6});
+      const updatedCallById = new Map(stripStub.update.mock.calls.map((c: any[]) => [entryIdOf(c[0].name), c]));
+      for (const [id, key] of [
+        ['retail/entities/orders', 'dataplex-types.global.semantic-extended-metadata@*'],
+        ['retail/metrics/m_b', 'dataplex-types.global.semantic-extended-metadata'],
+        ['retail/entities/orders/metrics/em_d', 'dataplex-types.global.semantic-extended-metadata'],
+      ] as const) {
+        expect(updatedCallById.get(id)![2]).toContain(key);
+        expect(updatedCallById.get(id)![3]).toBe(true);
+      }
+      const ordersAspects = updatedCallById.get('retail/entities/orders')![0].aspects;
+      expect(ordersAspects['dataplex-types.global.semantic-extended-metadata@Schema.both']?.data).toEqual({
+        displayName: 'Both', extendedMetadata: {hidden: true},
+      });
+      expect('dataplex-types.global.semantic-extended-metadata@Schema.id' in ordersAspects).toBe(false);
+      expect('dataplex-types.global.semantic-extended-metadata@Schema.amt' in ordersAspects).toBe(false);
+      expect(updatedCallById.get('retail/relationships/r_oto')![2]).toContain(
+          'dataplex-types.global.semantic-relationship');
+      expect(
+          updatedCallById.get('retail/relationships/r_oto')![0]
+              .aspects['dataplex-types.global.semantic-relationship'].data)
+          .not.toHaveProperty('cardinality');
+    });
 
-      const {list, create} = stubClient();
-      expect(await deployKnowledgeCatalog(unstorable, CTX, OPTS)).toMatchObject({success: false, details: checked.error});
-      expect([list.mock.calls.length, create.mock.calls.length]).toEqual([0, 0]);
+    // With KCMD_OSSIE_0_3_KC_METADATA off, a fresh push (no sync record)
+    // refuses before writing when a stored 0.3.0 semantic-relationship holds
+    // a recognized cardinality, and ignores CARDINALITY_UNSPECIFIED.
+    await withOssie03KcMetadata('0', async () => {
+      const plain03 = doc(`entities:
+  - name: orders
+    source: ${TBL('orders')}
+    primary_key: [id]
+    fields: [{name: id, expression: {sql: o_id}}]
+  - {name: customer, source: ${TBL('customer')}, primary_key: [id], fields: [{name: id, expression: {sql: c_id}}]}
+relationships:
+  - {name: r_otm, from: orders, to: customer, from_columns: [id], to_columns: [id]}
+`);
+      const storedWithCard = withOssie03KcMetadata('1', () => generateCatalogResources(
+          doc(`entities:
+  - name: orders
+    source: ${TBL('orders')}
+    primary_key: [id]
+    fields: [{name: id, expression: {sql: o_id}}]
+  - {name: customer, source: ${TBL('customer')}, primary_key: [id], fields: [{name: id, expression: {sql: c_id}}]}
+relationships:
+  - {name: r_otm, from: orders, to: customer, from_columns: [id], to_columns: [id], cardinality: OneToMany}
+`)[0].model,
+          OPTS));
+      const existingCard = storedWithCard.entries.map(e => ({
+        id: entryIdOf(e.name), type: e.entryType,
+        ...(e.parentEntry ? {parentEntry: e.parentEntry} : {}),
+      }));
+      const byId = new Map(storedWithCard.entries.map(e => [entryIdOf(e.name), e]));
 
-      const cleanGoogle = doc(`nonportable_extensions: [{vendor_name: DBT, data: {k: 1}}]\nentities:\n  ${CUST}\n`);
-      const cleanVanilla = models([{
-        name: 'v.yaml',
-        text: `version: "0.3.0.dev0"\nname: v\nnonportable_extensions:\n  - {vendor_name: DBT, data: {k: 1}}\n  - {vendor_name: GOOGLE, data: {profiles: [{name: prod, entities: [{name: e, source: ${TBL('e')}, fields: [{name: id, expression: {sql: id, nonportable_dialects: [{dialect: BIGQUERY, expression: id}]}}]}]}]}}\ndatasets:\n  - {name: e, source: ${TBL('e')}, primary_key: [id], fields: [{name: id, expression: {sql: id, nonportable_dialects: [{dialect: BIGQUERY, expression: id}]}}]}\n`,
-      }]);
-      expect([checkCatalogAspects(cleanGoogle, OPTS).error, checkCatalogAspects(cleanVanilla, OPTS).error])
-          .toEqual([undefined, undefined]);
+      mock.restore();
+      const refusedStub = stubClient({
+        existing: existingCard,
+        create: () => err(409, 'exists'),
+        lookup: name => {
+          const e = byId.get(entryIdOf(name));
+          return e ? ok(e) : err(404, 'missing');
+        },
+        links: name => ok(storedWithCard.entryLinks.filter(l => l.entryReferences.some(r => r.name === name))),
+      });
+      for (const validateOnly of [false, true]) {
+        const refused = await deployKnowledgeCatalog(
+            plain03, CTX, {...OPTS, validateOnly});
+        expect(refused.success).toBe(false);
+        expect(refused.details).toBe(
+            "relationship 'r_otm': stored 'cardinality' (ONE_TO_MANY) is not supported by this kcmd yet");
+      }
+      expect([
+        refusedStub.create.mock.calls.length,
+        refusedStub.update.mock.calls.length,
+        refusedStub.del.mock.calls.length,
+        refusedStub.getEntryType.mock.calls.length,
+        refusedStub.getAspectType.mock.calls.length,
+      ]).toEqual([0, 0, 0, 0, 0]);
+      // Relationship preflight requests only semantic-relationship, not overview/guidelines/extensions.
+      const relLookups = refusedStub.lookup.mock.calls.filter(
+          c => entryIdOf(c[2]) === 'retail/relationships/r_otm');
+      expect(relLookups.length).toBeGreaterThan(0);
+      for (const call of relLookups) {
+        expect(call[3]?.aspects).toEqual([
+          'projects/dataplex-types/locations/global/aspectTypes/semantic-relationship',
+        ]);
+      }
+
+      // Dropping or renaming a stored relationship holding cardinality still refuses.
+      const droppedRel03 = doc(`entities:
+  - name: orders
+    source: ${TBL('orders')}
+    primary_key: [id]
+    fields: [{name: id, expression: {sql: o_id}}]
+  - {name: customer, source: ${TBL('customer')}, primary_key: [id], fields: [{name: id, expression: {sql: c_id}}]}
+`);
+      for (const validateOnly of [false, true]) {
+        const dropped = await deployKnowledgeCatalog(
+            droppedRel03, CTX, {...OPTS, validateOnly});
+        expect(dropped.success).toBe(false);
+        expect(dropped.details).toBe(
+            "relationship 'r_otm': stored 'cardinality' (ONE_TO_MANY) is not supported by this kcmd yet");
+      }
+      expect([
+        refusedStub.create.mock.calls.length,
+        refusedStub.update.mock.calls.length,
+        refusedStub.del.mock.calls.length,
+      ]).toEqual([0, 0, 0]);
+
+      // Lookup HTTP 500 and thrown errors on a stored 0.3.0 relationship fail closed.
+      for (const [label, relLookup, expectedErr] of [
+        ['HTTP 500', () => err(500, 'backend failed'), 'backend failed'],
+        ['thrown error', () => { throw new Error('network reset'); }, 'network reset'],
+      ] as const) {
+        mock.restore();
+        const failStub = stubClient({
+          existing: existingCard,
+          create: () => err(409, 'exists'),
+          lookup: name => {
+            const id = entryIdOf(name);
+            if (id === 'retail/relationships/r_otm') return relLookup();
+            const e = byId.get(id);
+            return e ? ok(e) : err(404, 'missing');
+          },
+        });
+        for (const validateOnly of [false, true]) {
+          const failed = await deployKnowledgeCatalog(
+              plain03, CTX, {...OPTS, validateOnly});
+          expect(failed.success, `${label} validateOnly=${validateOnly}`).toBe(false);
+          expect(failed.details).toBe(
+              "push could not read the stored relationship entry 'retail/relationships/r_otm' " +
+              "of 'retail' in entry group 'eg', so it cannot check stored cardinality " +
+              `and wrote nothing for it: ${expectedErr}`);
+        }
+        expect([
+          failStub.create.mock.calls.length,
+          failStub.update.mock.calls.length,
+          failStub.del.mock.calls.length,
+        ]).toEqual([0, 0, 0]);
+      }
+
+      // With KCMD_OSSIE_0_3_KC_METADATA=1, dry-run preflight skips relationship lookups.
+      await withOssie03KcMetadata('1', async () => {
+        mock.restore();
+        const flagOnStub = stubClient({
+          existing: existingCard,
+          lookup: name => {
+            const e = byId.get(entryIdOf(name));
+            return e ? ok(e) : err(404, 'missing');
+          },
+          links: name => ok(storedWithCard.entryLinks.filter(l => l.entryReferences.some(r => r.name === name))),
+        });
+        const dryOn = await deployKnowledgeCatalog(
+            plain03, CTX, {...OPTS, validateOnly: true});
+        expect(dryOn.success).toBe(true);
+        expect(flagOnStub.lookup.mock.calls.map(c => entryIdOf(c[2]))).toEqual(['retail']);
+      });
+
+      // Unrecognized CARDINALITY_UNSPECIFIED does not refuse push.
+      const unspecRel = structuredClone(byId.get('retail/relationships/r_otm')!);
+      unspecRel.aspects!['dataplex-types.global.semantic-relationship'].data!.cardinality =
+          'CARDINALITY_UNSPECIFIED';
+      const byIdUnspec = new Map(byId);
+      byIdUnspec.set('retail/relationships/r_otm', unspecRel);
+      mock.restore();
+      stubClient({
+        existing: existingCard,
+        create: () => err(409, 'exists'),
+        lookup: name => {
+          const e = byIdUnspec.get(entryIdOf(name));
+          return e ? ok(e) : err(404, 'missing');
+        },
+        links: name => ok(storedWithCard.entryLinks.filter(l => l.entryReferences.some(r => r.name === name))),
+      });
+      expect((await deployKnowledgeCatalog(plain03, CTX, {...OPTS, validateOnly: true})).success).toBe(true);
+      expect((await deployKnowledgeCatalog(plain03, CTX, OPTS)).success).toBe(true);
     });
   });
 
   const ordersWithMetrics = () => doc(`entities:\n  - name: orders\n    source: ${TBL('orders')}\n    primary_key: [order_id]\n    fields: [{name: order_id, expression: {sql: o_id}}]\n    metrics: [{name: rev, expression: {sql: "SUM(order_id)"}}, {name: cnt, expression: {sql: "COUNT(order_id)"}}]\n  ${CUST}\n`);
 
   test('0.3.0 --force-remove skips Dataplex-cascaded entities, entity metrics, and relationships', async () => {
-    await withOssie03('1', async () => {
-      const foreign = models([{
-        name: 'old_retail.yaml',
-        text: `version: "0.3.0.dev0/google"\nname: old_retail\nentities:\n  - name: orders\n    source: ${TBL('orders')}\n    primary_key: [order_id]\n    fields: [{name: order_id, expression: {sql: o_id}}, {name: parent_id, expression: {sql: o_parent_id}}]\n    metrics: [{name: rev, expression: {sql: "SUM(order_id)"}}, {name: cnt, expression: {sql: "COUNT(order_id)"}}]\nrelationships:\n  - {name: parent_order, from: orders, to: orders, from_columns: [parent_id], to_columns: [order_id]}\n`,
-      }]);
-      const foreignRes = generateCatalogResources(foreign[0].model, OPTS);
-      const replacement = doc(`entities:\n  ${CUST}\n`);
-      const {del: forceDel, delLink} = stubClient({
-        existing: foreignRes.entries.map(e => ({
-          id: entryIdOf(e.name),
-          type: e.entryType,
-          ...(e.parentEntry ? {parentEntry: e.parentEntry} : {}),
-        })),
-        links: name => ok(name.endsWith('/orders') ? foreignRes.entryLinks : []),
-        cascadeOnDelete: true,
-      });
-
-      const replaced = await deployKnowledgeCatalog(
-          replacement, CTX, {...OPTS, forceRemove: true});
-      expect(replaced).toMatchObject({
-        success: true,
-        deleted: foreignRes.entries.length,
-        unlinked: foreignRes.entryLinks.length,
-        created: 2,
-      });
-      // Only the foreign anchor is explicitly deleted; entities, 2-hop entity
-      // metrics, and relationship entries cascade.
-      expect(forceDel.mock.calls.map(c => c[3])).toEqual(['old_retail']);
-      expect(delLink).toHaveBeenCalledTimes(1);
+    const foreign = models([{
+      name: 'old_retail.yaml',
+      text: `version: "0.3.0.dev0/google"\nname: old_retail\nentities:\n  - name: orders\n    source: ${TBL('orders')}\n    primary_key: [order_id]\n    fields: [{name: order_id, expression: {sql: o_id}}, {name: parent_id, expression: {sql: o_parent_id}}]\n    metrics: [{name: rev, expression: {sql: "SUM(order_id)"}}, {name: cnt, expression: {sql: "COUNT(order_id)"}}]\nrelationships:\n  - {name: parent_order, from: orders, to: orders, from_columns: [parent_id], to_columns: [order_id]}\n`,
+    }]);
+    const foreignRes = generateCatalogResources(foreign[0].model, OPTS);
+    const replacement = doc(`entities:\n  ${CUST}\n`);
+    const {del: forceDel, delLink} = stubClient({
+      existing: foreignRes.entries.map(e => ({
+        id: entryIdOf(e.name),
+        type: e.entryType,
+        ...(e.parentEntry ? {parentEntry: e.parentEntry} : {}),
+      })),
+      links: name => ok(name.endsWith('/orders') ? foreignRes.entryLinks : []),
+      cascadeOnDelete: true,
     });
+
+    const replaced = await deployKnowledgeCatalog(
+        replacement, CTX, {...OPTS, forceRemove: true});
+    expect(replaced).toMatchObject({
+      success: true,
+      deleted: foreignRes.entries.length,
+      unlinked: foreignRes.entryLinks.length,
+      created: 2,
+    });
+    // Only the foreign anchor is explicitly deleted; entities, 2-hop entity
+    // metrics, and relationship entries cascade.
+    expect(forceDel.mock.calls.map(c => c[3])).toEqual(['old_retail']);
+    expect(delLink).toHaveBeenCalledTimes(1);
   });
 
   test('0.3.0 orphaned entity drop skips Dataplex-cascaded entity metrics', async () => {
-    await withOssie03('1', async () => {
-      const replacement = doc(`entities:\n  ${CUST}\n`);
-      const initial = generateCatalogResources(ordersWithMetrics()[0].model, OPTS);
-      const byId = new Map(initial.entries.map(e => [entryIdOf(e.name), e]));
-      const {del: orphanDel} = stubClient({
-        // Reverse order puts entity-scoped metrics before their parent entity.
-        existing: [...initial.entries].reverse().map(e => ({
-          id: entryIdOf(e.name),
-          type: e.entryType,
-          ...(e.parentEntry ? {parentEntry: e.parentEntry} : {}),
-        })),
-        lookup: id => byId.has(id) ? ok(byId.get(id)) : err(404, 'not found'),
-        cascadeOnDelete: true,
-      });
-
-      const pruned = await deployKnowledgeCatalog(replacement, CTX, OPTS);
-      expect(pruned).toMatchObject({success: true, deleted: 3});
-      expect(orphanDel.mock.calls.map(c => c[3])).toEqual([
-        'retail/entities/orders',
-      ]);
+    const replacement = doc(`entities:\n  ${CUST}\n`);
+    const initial = generateCatalogResources(ordersWithMetrics()[0].model, OPTS);
+    const byId = new Map(initial.entries.map(e => [entryIdOf(e.name), e]));
+    const {del: orphanDel} = stubClient({
+      // Reverse order puts entity-scoped metrics before their parent entity.
+      existing: [...initial.entries].reverse().map(e => ({
+        id: entryIdOf(e.name),
+        type: e.entryType,
+        ...(e.parentEntry ? {parentEntry: e.parentEntry} : {}),
+      })),
+      lookup: id => byId.has(id) ? ok(byId.get(id)) : err(404, 'not found'),
+      cascadeOnDelete: true,
     });
+
+    const pruned = await deployKnowledgeCatalog(replacement, CTX, OPTS);
+    expect(pruned).toMatchObject({success: true, deleted: 3});
+    expect(orphanDel.mock.calls.map(c => c[3])).toEqual([
+      'retail/entities/orders',
+    ]);
   });
 
   test('0.3.0 orphaned entity drop polls delayed cascade, falls back for survivors, and stops before marking finished on failure', async () => {
-    await withOssie03('1', async () => {
-      const replacement = doc(`entities:\n  ${CUST}\n`);
-      const initial = generateCatalogResources(ordersWithMetrics()[0].model, OPTS);
-      const byId = new Map(initial.entries.map(e => [entryIdOf(e.name), e]));
-      const revEntry = initial.entries.find(e => e.name.endsWith('/metrics/rev'))!;
-      const cntEntry = initial.entries.find(e => e.name.endsWith('/metrics/cnt'))!;
-      const {del, update, list} = stubClient({
-        listEntries: (call) =>
-            call === 1 ? initial.entries :
-            call === 2 ? [revEntry, cntEntry] : [revEntry],
-        lookup: id => byId.has(id) ? ok(byId.get(id)) : err(404, 'not found'),
-        del: id => id.endsWith('/metrics/rev') ? err(500, 'cleanup boom') : ok({}),
-      });
-
-      const res = await deployKnowledgeCatalog(replacement, CTX, {
-        ...OPTS,
-        propagationTries: 2,
-        propagationRetryMs: 0,
-      });
-      expect(res.success).toBe(false);
-      // Parent entity deleted + cnt confirmed cascaded on poll 2; rev failed.
-      expect(res.deleted).toBe(2);
-      expect(list).toHaveBeenCalledTimes(3);
-      expect(res.details).toBe(
-          "Deleting orphaned entry 'retail/entities/orders/metrics/rev' from " +
-          "model 'retail' failed: cleanup boom");
-      expect(del.mock.calls.map(c => c[3])).toEqual([
-        'retail/entities/orders',
-        'retail/entities/orders/metrics/rev',
-      ]);
-      const finishedUpdates = update.mock.calls.filter(
-          ([e]) => e.entrySource?.labels?.['kcmd-push-state'] === 'finished');
-      expect(finishedUpdates).toHaveLength(0);
+    const replacement = doc(`entities:\n  ${CUST}\n`);
+    const initial = generateCatalogResources(ordersWithMetrics()[0].model, OPTS);
+    const byId = new Map(initial.entries.map(e => [entryIdOf(e.name), e]));
+    const revEntry = initial.entries.find(e => e.name.endsWith('/metrics/rev'))!;
+    const cntEntry = initial.entries.find(e => e.name.endsWith('/metrics/cnt'))!;
+    const {del, update, list} = stubClient({
+      listEntries: (call) =>
+          call === 1 ? initial.entries :
+          call === 2 ? [revEntry, cntEntry] : [revEntry],
+      lookup: id => byId.has(id) ? ok(byId.get(id)) : err(404, 'not found'),
+      del: id => id.endsWith('/metrics/rev') ? err(500, 'cleanup boom') : ok({}),
     });
+
+    const res = await deployKnowledgeCatalog(replacement, CTX, {
+      ...OPTS,
+      propagationTries: 2,
+      propagationRetryMs: 0,
+    });
+    expect(res.success).toBe(false);
+    // Parent entity deleted + cnt confirmed cascaded on poll 2; rev failed.
+    expect(res.deleted).toBe(2);
+    expect(list).toHaveBeenCalledTimes(3);
+    expect(res.details).toBe(
+        "Deleting orphaned entry 'retail/entities/orders/metrics/rev' from " +
+        "model 'retail' failed: cleanup boom");
+    expect(del.mock.calls.map(c => c[3])).toEqual([
+      'retail/entities/orders',
+      'retail/entities/orders/metrics/rev',
+    ]);
+    const finishedUpdates = update.mock.calls.filter(
+        ([e]) => e.entrySource?.labels?.['kcmd-push-state'] === 'finished');
+    expect(finishedUpdates).toHaveLength(0);
   });
 });

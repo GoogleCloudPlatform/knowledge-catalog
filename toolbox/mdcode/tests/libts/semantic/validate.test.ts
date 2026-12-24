@@ -6,12 +6,8 @@ import {describe, expect, test} from 'bun:test';
 import {Action, Entity, Field, Metric, ProfileSpec, SemanticModel, SqlDialect} from '../../../src/libts/semantic/ir';
 import {listed, LoadedModel, LoadOptions, loadModels} from '../../../src/libts/semantic/loader';
 import {applyProfile, applyProfileFile, pruneUnavailable} from '../../../src/libts/semantic/resolve_profiles';
-import {isColumnName} from '../../../src/libts/semantic/sql_expr_utils';
 import {bindingJoinKeyWarnings, DeploymentPlan, inlineBindingWarnings, pruningLines, validateBigQueryActionStatements, validateBigQueryDataSources, validateDeployments, validateExpressionReferences, validateInheritance, validateInheritedColumns, validateInlineDialects, validatePushRequirements, validateSpannerActionStatements} from '../../../src/libts/semantic/validate';
 import {BigQueryClientMock, mockSchema, SpannerClientMock} from '../mocks';
-import {pinOssie03, withOssie03} from '../ossie03';
-
-pinOssie03('0');
 
 // A parsed BigQuery Graph deployment target the strict matcher accepts.
 const BQ_TARGET =
@@ -39,9 +35,15 @@ function model(over: Partial<SemanticModel> = {}, targets?: string[]):
     relationships: [],
     metrics: [],
     ...over,
+    version: over.version ?? '0.3.0.dev0/google',
     ...(deployments ? {deployments} : {}),
   };
 }
+
+// A 0.3.0 ANSI_SQL nonportable_dialects YAML mapping for inline test fixtures.
+const ansi = (expression: string) =>
+    `{ nonportable_dialects: [{ dialect: ANSI_SQL, expression: ${
+        JSON.stringify(expression)} }] }`;
 
 describe('validatePushRequirements', () => {
   test('a model with a deployment target and resolved metrics passes', () => {
@@ -74,7 +76,12 @@ describe('validatePushRequirements', () => {
   test('a model with a Spanner Graph deployment target passes', () => {
     const m = model(
         {
-          entities: [{name: 'o', dataSource: 'o', keys: ['id'], fields: []}],
+          entities: [{
+            name: 'o',
+            dataSource: 'o',
+            keys: ['id'],
+            fields: [{name: 'id', expression: 'id'}],
+          }],
           metrics: [{
             name: 'cnt',
             expression: 'COUNT(*)',
@@ -290,7 +297,6 @@ describe('action parameters', () => {
     expect(errs.some(e => e.includes('declares no datatype'))).toBe(false);
   });
 });
-
 
 // The push-time live DML pre-flight. What these specify is the validator's own
 // behavior -- which statements it sends, where, with what parameter types, how
@@ -706,7 +712,6 @@ describe('action statement pre-flight', () => {
   });
 });
 
-
 describe('inheritance rules', () => {
   function ent(name: string, over: Partial<Entity> = {}): Entity {
     return {
@@ -722,71 +727,63 @@ describe('inheritance rules', () => {
         [loaded(model(over))]);
   }
   const customer = ent('customer', {
-    fields: [{name: 'name', expression: 'name', type: 'String',
-              description: 'Display name'}],
+    fields: [
+      {name: 'customer_id', expression: 'customer_id'},
+      {name: 'name', expression: 'name', type: 'String',
+       description: 'Display name'},
+    ],
   });
+  const vipFields = (field: Field): Field[] =>
+      [{name: 'vip_id', expression: 'vip_id'}, field];
 
   test('a subtype rebinding an inherited field passes', () => {
     expect(check({
       entities: [
         customer,
         ent('vip', {extends: ['customer'],
-                    fields: [{name: 'name', expression: 'c_name'}]}),
+                    fields: vipFields({name: 'name', expression: 'c_name'})}),
       ],
     })).toEqual([]);
   });
 
   test('a subtype redefining an inherited field is rejected, even with a binding', () => {
-    for (const extra of [
-      {type: 'Integer' as const}, {label: 'L'}, {dimension: {}},
-      {description: 'd'}, {aiContext: {instructions: 'i'}},
-      {customExtensions: [{vendorName: 'ACME', data: '{}'}]},
-    ]) {
+    const cases: Array<[Partial<Field>, string]> = [
+      [{type: 'Integer'}, 'datatype'],
+      [{label: 'L'}, 'label'],
+      [{dimension: {}}, 'dimension'],
+      [{description: 'd'}, 'description'],
+      [{aiContext: {instructions: 'i'}}, 'ai_context'],
+      [{customExtensions: [{vendorName: 'ACME', data: {}}]}, 'nonportable_extensions'],
+      [{displayName: 'Full Name'}, 'display_name'],
+      [{extendedMetadata: {hidden: true}}, 'extended_metadata'],
+    ];
+    for (const [extra, authored] of cases) {
       const errors = check({
         entities: [
           customer,
-          ent('vip', {extends: ['customer'],
-                      fields: [{name: 'name', expression: 'c_name', ...extra}]}),
+          ent('vip', {
+            extends: ['customer'],
+            fields: vipFields({name: 'name', expression: 'c_name', ...extra}),
+          }),
         ],
       });
-      expect(errors.join('\n')).toContain(
-          "field 'name' is inherited, so it may only be rebound to a column");
-    }
-
-    const redecl = (extra: Partial<Field>, version?: SemanticModel['version']) =>
-        check({
-          ...(version ? {version} : {}),
-          entities: [
-            version ? {...customer, keys: ['name']} : customer,
-            ent('vip', {
-              ...(version ? {keys: ['name']} : {}),
-              extends: ['customer'],
-              fields: [{name: 'name', expression: 'c_name', ...extra}],
-            }),
-          ],
-        });
-    expect(redecl({label: 'VIP'})).toEqual([
-      "entity 'vip' in model 'm' (doc): field 'name' is inherited, so it may " +
-          "only be rebound to a column; remove 'label', which an ancestor defines.",
-    ]);
-    for (const [extra, authored] of [
-      [{displayName: 'Full Name'}, 'display_name'],
-      [{extendedMetadata: {hidden: true}}, 'extended_metadata'],
-    ] as const) {
-      const want = [`entity 'vip' in model 'm' (doc): field 'name' is inherited, so ` +
-          `remove '${authored}'; a subtype may only rebind an inherited field.`];
-      withOssie03('1', () => expect(redecl(extra)).toEqual(want));
-      expect(redecl(extra, '0.3.0.dev0/google')).toEqual(want);
+      expect(errors).toEqual([
+        `entity 'vip' in model 'm' (doc): field 'name' is inherited, so ` +
+            `remove '${authored}'; a subtype may only rebind an inherited field.`,
+      ]);
     }
   });
 
   // A redeclaration sets `expression` and nothing else.
   test('a subtype redeclaring an inherited field with no expression is rejected', () => {
-    for (const f of [{name: 'name'}, {name: 'name', stringForm: true},
+    for (const f of [{name: 'name'},
                      {name: 'name', importedDialect: 'SNOWFLAKE'},
                      {name: 'name', type: 'Integer' as const}]) {
       expect(check({
-        entities: [customer, ent('vip', {extends: ['customer'], fields: [f]})],
+        entities: [
+          customer,
+          ent('vip', {extends: ['customer'], fields: vipFields(f)}),
+        ],
       }).join('\n')).toContain(
           "field 'name' is inherited from 'customer'; restate it only to " +
           "rebind it with 'expression', or remove the line.");
@@ -817,27 +814,26 @@ describe('inheritance rules', () => {
   test(
       'a profile file binds an inherited field the model does not redeclare',
       () => {
-        const logical = `version: "0.2.0.dev0/google"
-semantic_model:
-  - name: sales
-    entities:
-      - name: party
-        abstract: true
-        fields:
-          - { name: name, datatype: String }
-      - name: customer
-        extends: [party]
-        primary_key: [id]
-        fields:
-          - { name: id, datatype: Integer }
+        const logical = `version: "0.3.0.dev0/google"
+name: sales
+entities:
+  - name: party
+    abstract: true
+    fields:
+      - { name: name, datatype: String }
+  - name: customer
+    extends: [party]
+    primary_key: [id]
+    fields:
+      - { name: id, datatype: Integer }
 `;
         const profile = `name: analytical
 entities:
   - name: customer
     source: bigquery.googleapis.com/projects/p/datasets/d/tables/customer
     fields:
-      - { name: id, expression: c_custkey }
-      - { name: name, expression: c_name }
+      - { name: id, expression: ${ansi('c_custkey')} }
+      - { name: name, expression: ${ansi('c_name')} }
 `;
         const [base] = loadModels(logical, {bindingOptional: true}).models;
         // The catalog leg validates the logical model unpruned.
@@ -855,8 +851,8 @@ entities:
     });
     const ambiguous = model({
       entities: [
-        ent('x', {fields: [{name: 'id', expression: 'id'}]}),
-        ent('y', {fields: [{name: 'id', expression: 'id'}]}),
+        ent('x', {keys: ['id'], fields: [{name: 'id', expression: 'id'}]}),
+        ent('y', {keys: ['id'], fields: [{name: 'id', expression: 'id'}]}),
         ent('z', {extends: ['x', 'y']}),
       ],
     });
@@ -896,10 +892,17 @@ entities:
   });
 
   describe('concrete leaves', () => {
-    const party = ent('party', {abstract: true, dataSource: '', keys: [], fields: []});
+    const party = ent('party', {
+      abstract: true, dataSource: '', keys: [], fields: [{name: 'party_id'}],
+    });
     const person = ent('person');
     const employee = ent('employee', {extends: ['person']});
-    const order = ent('order');
+    const order = ent('order', {
+      fields: [
+        {name: 'order_id', expression: 'order_id'},
+        {name: 'c', expression: 'c'},
+      ],
+    });
     // Each join reaches the target's key, `<name>_id`.
     const rel = (to: string) => ({
       name: `order_${to}`,
@@ -933,21 +936,20 @@ entities:
       expect(check({entities: [party, order], metrics: [metric({entity: 'party'})]})
                  .join('\n')).toContain("belongs to 'party', which is abstract");
     });
-    // It is rejected as a relationship to itself, and once as a non-leaf.
+    // 0.3.0 allows self-relationships, so a non-leaf self-relationship is
+    // reported once as a non-leaf.
     test('a relationship from an extended entity to itself is reported once as a non-leaf', () => {
       expect(check({
         entities: [person, employee],
         relationships: [{
           name: 'knows',
-          source: {entity: 'person', columns: ['c']},
+          source: {entity: 'person', columns: ['person_id']},
           destination: {entity: 'person', columns: ['person_id']},
         }],
       })).toEqual([
         "relationship 'knows' in model 'm' (doc) connects 'person', which is " +
             'extended by another entity; a relationship may connect only ' +
             'concrete leaf entities.',
-        "relationship 'knows' in model 'm' (doc) runs from 'person' to " +
-            'itself; a relationship joins two different entities.',
       ]);
     });
     test('the rules also run on a pruned model, as a graph push validates', () => {
@@ -978,21 +980,36 @@ entities:
   });
 });
 
-
-// A relationship is many-to-one or one-to-one only when its to_columns cover a
-// key, so a join that covers no key is rejected on every push, a catalog-only
-// one included.
+// In 0.3.0, key and join entries name declared fields. A graph push rejects a
+// join whose referenced side covers no key; a catalog-only push warns when the
+// target has a usable key.
 describe('a relationship joins on a key of its target', () => {
+  const fields = (...names: string[]): Field[] =>
+      names.map(name => ({name, expression: name}));
   const ent = (name: string, over: Partial<Entity> = {}): Entity => ({
-    name, dataSource: `p.d.${name}`, keys: ['id'], fields: [], ...over,
+    name, dataSource: `p.d.${name}`, keys: ['id'],
+    fields: fields('id', 'email', 'tenant', 'name'),
+    ...over,
+  });
+  const ordersFor = (to: string[]): Entity => ({
+    name: 'orders', dataSource: 'p.d.orders', keys: ['id'],
+    fields: fields('id', ...to.map(c => `o_${c.replace(/"/g, '').toLowerCase()}`)),
   });
   const join = (to: string[]) => ({
     name: 'placed_by',
-    source: {entity: 'orders', columns: to.map(c => `o_${c.replace(/`/g, '')}`)},
+    source: {entity: 'orders', columns: to.map(c => `o_${c.replace(/"/g, '').toLowerCase()}`)},
     destination: {entity: 'customer', columns: to},
   });
-  const check = (customer: Entity, to: string[]) => validatePushRequirements(
-      [loaded(model({entities: [ent('orders'), customer], relationships: [join(to)]}))]);
+  const check = (
+      customer: Entity, to: string[],
+      opts: {graphBinding?: boolean; warnings?: string[]; version?: SemanticModel['version']} = {}) =>
+      validatePushRequirements(
+          [loaded(model({
+            version: opts.version,
+            entities: [ordersFor(to), customer],
+            relationships: [join(to)],
+          }))],
+          {graphBinding: opts.graphBinding ?? true, warnings: opts.warnings});
 
   test('a join on a key, a unique key or a superset of one passes', () => {
     expect(check(ent('customer'), ['id'])).toEqual([]);
@@ -1000,87 +1017,125 @@ describe('a relationship joins on a key of its target', () => {
     expect(check(ent('customer'), ['id', 'tenant'])).toEqual([]);
   });
 
-  test('column names compare ignoring case and backticks', () => {
+  test('field names compare ignoring ASCII case, and vanilla accepts upper-case double quotes', () => {
     expect(check(ent('customer'), ['ID'])).toEqual([]);
-    expect(check(ent('customer'), ['`id`'])).toEqual([]);
+    expect(check(ent('customer'), ['"ID"'], {version: '0.3.0.dev0'})).toEqual([]);
   });
 
-  test('a field named like a key does not change the column the key names', () => {
-    // The generators emit `KEY(id)` whatever field `id` reads, so only a join
-    // on `id` covers the key.
+  test('a key names its field rather than the backing column the field reads', () => {
     const named = ent('customer', {
       fields: [{name: 'id', expression: 'cust_id -- the customer number'}],
     });
     expect(check(named, ['id'])).toEqual([]);
     expect(check(named, ['ID'])).toEqual([]);
     expect(check(named, ['cust_id']).join('\n'))
-        .toContain("cover no primary or unique key of 'customer'");
+        .toContain("to_columns names 'cust_id', which is not a field of 'customer'");
   });
 
-  test('a join that covers no key is rejected', () => {
+  test('a join that covers no key is rejected on a graph push and warns on catalog-only', () => {
     expect(check(ent('customer'), ['name']).join('\n')).toContain(
+        "relationship 'placed_by' in model 'm' (doc): its to_columns [\"name\"] " +
+        "cover no primary or unique key of 'customer'");
+    const warnings: string[] = [];
+    expect(check(ent('customer'), ['name'], {graphBinding: false, warnings}))
+        .toEqual([]);
+    expect(warnings.join('\n')).toContain(
         "relationship 'placed_by' in model 'm' (doc): its to_columns [\"name\"] " +
         "cover no primary or unique key of 'customer'");
   });
 
-  test('a target with no key cannot be joined to', () => {
+  test('a target with no key cannot be joined to on a graph push, and stays silent on catalog-only', () => {
     expect(check(ent('customer', {keys: []}), ['id']).join('\n'))
         .toContain("cover no primary or unique key of 'customer'");
+    const warnings: string[] = [];
+    expect(check(ent('customer', {keys: []}), ['id'], {graphBinding: false, warnings}))
+        .toEqual([]);
+    expect(warnings).toEqual([]);
   });
 
-  test('a relationship with no join columns yet is not checked', () => {
+  test('a relationship with no join fields yet is not checked', () => {
     expect(check(ent('customer', {keys: []}), [])).toEqual([]);
   });
 });
 
-
-describe('a relationship key check compares names as written', () => {
+describe('a relationship key check resolves declared fields', () => {
+  const fields = (...names: string[]): Field[] =>
+      names.map(name => ({name, expression: name}));
   const join = (toEntity: string, to: string[]) => ({
     name: 'placed_by',
-    source: {entity: 'orders', columns: to.map(c => `o_${c.replace(/`/g, '')}`)},
+    source: {entity: 'orders', columns: to.map(c => `o_${c.replace(/"/g, '')}`)},
     destination: {entity: toEntity, columns: to},
   });
-  const orders: Entity = {name: 'orders', dataSource: 'p.d.o', keys: ['o_id'], fields: []};
+  const orders: Entity = {
+    name: 'orders', dataSource: 'p.d.o', keys: ['o_id'],
+    fields: fields(
+        'o_id', 'extra', 'o_customerId', 'o_customer_id', 'o_not_a_key',
+        'o_other'),
+  };
   const check = (entities: Entity[], rel: any) => validatePushRequirements(
-      [loaded(model({entities: [orders, ...entities], relationships: [rel]}))]);
+      [loaded(model({entities: [orders, ...entities], relationships: [rel]}))],
+      {graphBinding: true});
 
-  // A key is a physical column, so `customerId` is not read as the column
-  // the field of that name is bound to.
-  test('a key that names a field does not cover a join on that field\'s column', () => {
+  test('a key that names a field covers a join on that field and not its backing column or another field', () => {
     const customer: Entity = {
       name: 'customer', dataSource: 'p.d.c', keys: ['customerId'],
-      fields: [{name: 'customerId', expression: 'customer_id'}],
+      fields: [
+        {name: 'customerId', expression: 'customer_id'},
+        {name: 'other', expression: 'other'},
+      ],
     };
-    expect(check([customer], join('customer', ['customer_id'])).join('\n'))
-        .toContain("cover no primary or unique key of 'customer'");
     expect(check([customer], join('customer', ['customerId']))).toEqual([]);
+    expect(check([customer], join('customer', ['customer_id'])).join('\n'))
+        .toContain("to_columns names 'customer_id', which is not a field of 'customer'");
+    expect(check([customer], join('customer', ['other'])).join('\n'))
+        .toContain("cover no primary or unique key of 'customer'");
   });
 
-  test('a key that names an unbound field is judged as the column it names', () => {
-    const customer: Entity = {
+  test('a sourced entity with an unbound key field is rejected, while a sourceless one still checks key coverage', () => {
+    const sourced: Entity = {
       name: 'customer', dataSource: 'p.d.c', keys: ['customerId'],
-      fields: [{name: 'customerId'}],
+      fields: [{name: 'customerId'}, {name: 'other', expression: 'other'}],
     };
-    expect(check([customer], join('customer', ['customer_id'])).join('\n'))
+    expect(check([sourced], join('customer', ['customerId'])).join('\n'))
+        .toContain("primary_key field 'customerId' has no expression");
+
+    const logical: Entity = {
+      name: 'customer', dataSource: '', keys: ['customerId'],
+      fields: [{name: 'customerId'}, {name: 'other'}],
+    };
+    expect(check([logical], join('customer', ['other'])).join('\n'))
         .toContain("cover no primary or unique key of 'customer'");
   });
 
   test('a relationship through a junction table is not checked', () => {
-    const customer: Entity = {name: 'customer', dataSource: 'p.d.c', keys: ['id'], fields: []};
+    const customer: Entity = {
+      name: 'customer', dataSource: 'p.d.c', keys: ['id'],
+      fields: fields('id', 'not_a_key'),
+    };
     expect(check([customer], {...join('customer', ['not_a_key']),
                               association: {dataSource: 'p.d.oc'}}))
         .toEqual([]);
   });
 
   test('a relationship to an abstract entity gets only the concrete-leaf error', () => {
-    const party: Entity = {name: 'party', abstract: true, dataSource: '', keys: [], fields: []};
-    const errors = check([party], join('party', ['id'])).join('\n');
+    const party: Entity = {
+      name: 'party', abstract: true, dataSource: '', keys: [],
+      fields: [{name: 'id'}],
+    };
+    const errors = check([party], {
+      name: 'placed_by',
+      source: {entity: 'orders', columns: ['o_id']},
+      destination: {entity: 'party', columns: ['id']},
+    }).join('\n');
     expect(errors).toContain("connects 'party', which is abstract");
     expect(errors).not.toContain('cover no primary or unique key');
   });
 
   test('skips the key-coverage check only when its own inputs are invalid', () => {
-    const customer: Entity = {name: 'customer', dataSource: 'p.d.c', keys: ['id'], fields: []};
+    const customer: Entity = {
+      name: 'customer', dataSource: 'p.d.c', keys: ['id'],
+      fields: fields('id', 'not_a_key'),
+    };
     // Invalid to_columns entry -> skipped.
     const badToCol = check([customer], {
       name: 'placed_by',
@@ -1092,7 +1147,11 @@ describe('a relationship key check compares names as written', () => {
     expect(badToCol[0]).not.toContain('cover no primary or unique key');
 
     // Undeclared to entity -> skipped.
-    const badToEntity = check([customer], join('ghost', ['id']));
+    const badToEntity = check([customer], {
+      name: 'placed_by',
+      source: {entity: 'orders', columns: ['o_id']},
+      destination: {entity: 'ghost', columns: ['id']},
+    });
     expect(badToEntity.length).toBe(1);
     expect(badToEntity[0]).toContain("'to' entity 'ghost' is not defined in the model");
 
@@ -1113,7 +1172,10 @@ describe('a relationship key check compares names as written', () => {
   });
 
   test('reports an uncovered to_columns alongside an unrelated from-side or length error', () => {
-    const customer: Entity = {name: 'customer', dataSource: 'p.d.c', keys: ['id'], fields: []};
+    const customer: Entity = {
+      name: 'customer', dataSource: 'p.d.c', keys: ['id'],
+      fields: fields('id', 'not_a_key'),
+    };
     const badFromCol = check([customer], {
       name: 'placed_by',
       source: {entity: 'orders', columns: ['LOWER(o_id)']},
@@ -1143,188 +1205,96 @@ describe('a relationship key check compares names as written', () => {
   });
 });
 
-
-describe('physical column names and relationship shape', () => {
-  const validColumns = ['o_id', '`order date`'];
-  // Rejected values that could be a column name written without backticks.
-  // Their error suggests backticks as a condition, because only a parser could
-  // tell a value made of words, such as `a AND b`, from a column name.
-  const hintedColumns = [
-    'order date',
-    'order-date',
-    'a-',
-    'margin%',
-    'growth %',
-    'R&D cost',
-    'a AND b',
-    'o_id IS NULL',
-    'CASE WHEN a THEN b END',
-  ];
-  // Rejected values whose error gives no backtick hint.
-  const unhintedColumns = [
-    '',
-    '   ',
-    ' o_id',
-    'o_id ',
-    'customers.id',
-    'LOWER(cust_id)',
-    'a || b',
-    'a,b',
-    'a`b',
-    '``',
-    'amount - discount',
-    'x % 2',
-    'cost + tax',
-    'a = b',
-    '-1',
-    'a\t-\tb',
-    'price $ usd',
-    'amount €',
-    '"order date"',
-    '[order date]',
-  ];
-  const invalidColumns = [...hintedColumns, ...unhintedColumns];
-  const backtickHint =
-      'if it names a column with spaces or special characters, wrap it in backticks, for example `order date`';
-  // The whole error for a rejected column, with or without the backtick hint.
-  const columnError =
-      (owner: string, slot: string, value: string, hint: boolean) =>
-          `${owner} in model 'm' (doc): ${slot} column '${value}' is not a ` +
-          'physical column name; keys and join columns must name physical ' +
-          'table columns, not expressions or field references' +
-          (hint ? ` (${backtickHint})` : '') + '.';
-
+describe('key fields and relationship shape', () => {
   const baseOrders = (over: Partial<Entity> = {}): Entity => ({
     name: 'orders',
     dataSource: 'p.d.orders',
     keys: ['o_id'],
-    fields: [],
+    fields: [
+      {name: 'o_id', expression: 'o_id'},
+      {name: 'c_id', expression: 'c_id'},
+      {name: 'extra_id', expression: 'extra_id'},
+    ],
     ...over,
   });
   const baseCustomers = (over: Partial<Entity> = {}): Entity => ({
     name: 'customers',
     dataSource: 'p.d.customers',
     keys: ['c_id'],
-    fields: [],
+    fields: [
+      {name: 'c_id', expression: 'c_id'},
+      {name: 'o_id', expression: 'o_id'},
+      {name: 'extra_id', expression: 'extra_id'},
+    ],
     ...over,
   });
 
-  test('accepts bare and backtick-quoted physical column names in all four slots', () => {
-    for (const col of validColumns) {
-      const m = model({
-        entities: [
-          baseOrders({keys: [col], uniqueKeys: [[col]]}),
-          baseCustomers({keys: [col]}),
-        ],
+  test('accepts declared bound fields in all four key and join slots and rejects undeclared names', () => {
+    const ok = model({
+      entities: [
+        baseOrders({keys: ['o_id'], uniqueKeys: [['o_id']]}),
+        baseCustomers({keys: ['c_id']}),
+      ],
+      relationships: [{
+        name: 'placed_by',
+        source: {entity: 'orders', columns: ['c_id']},
+        destination: {entity: 'customers', columns: ['c_id']},
+      }],
+    });
+    expect(validatePushRequirements([loaded(ok)], {graphBinding: true}))
+        .toEqual([]);
+
+    for (const [label, m, slot, entity] of [
+      ['primary_key', model({entities: [baseOrders({keys: ['missing']})]}),
+       'primary_key', 'orders'],
+      ['unique_keys', model({entities: [baseOrders({uniqueKeys: [['missing']]})]}),
+       'unique_keys', 'orders'],
+      ['from_columns', model({
+        entities: [baseOrders(), baseCustomers()],
         relationships: [{
           name: 'placed_by',
-          source: {entity: 'orders', columns: [col]},
-          destination: {entity: 'customers', columns: [col]},
+          source: {entity: 'orders', columns: ['missing']},
+          destination: {entity: 'customers', columns: ['c_id']},
         }],
+      }), 'from_columns', 'orders'],
+      ['to_columns', model({
+        entities: [baseOrders(), baseCustomers()],
+        relationships: [{
+          name: 'placed_by',
+          source: {entity: 'orders', columns: ['c_id']},
+          destination: {entity: 'customers', columns: ['missing']},
+        }],
+      }), 'to_columns', 'customers'],
+    ] as const) {
+      const errs = validatePushRequirements([loaded(m)]);
+      expect({label, errs}).toEqual({
+        label,
+        errs: [expect.stringContaining(
+            `${slot} names 'missing', which is not a field of '${entity}'; keys and join columns name fields.`)],
       });
-      expect(validatePushRequirements([loaded(m)]))
-          .toEqual([]);
     }
   });
 
-  test('rejects expressions, qualified names, unquoted whitespace, and empty strings in all four slots, printing the backtick hint only for a value that could be a column name', () => {
-    for (const bad of invalidColumns) {
-      const expectHint = hintedColumns.includes(bad);
-
-      const pkErrs = validatePushRequirements(
-          [loaded(model({entities: [baseOrders({keys: [bad]})]}))]);
-      expect(pkErrs).toEqual(
-          [columnError("entity 'orders'", 'primary_key', bad, expectHint)]);
-
-      const ukErrs = validatePushRequirements(
-          [loaded(model({entities: [baseOrders({uniqueKeys: [[bad]]})]}))]);
-      expect(ukErrs).toEqual(
-          [columnError("entity 'orders'", 'unique_keys', bad, expectHint)]);
-
-      const fromErrs = validatePushRequirements(
-          [loaded(model({
-            entities: [baseOrders(), baseCustomers()],
-            relationships: [{
-              name: 'placed_by',
-              source: {entity: 'orders', columns: [bad]},
-              destination: {entity: 'customers', columns: ['c_id']},
-            }],
-          }))]);
-      expect(fromErrs).toEqual([columnError(
-          "relationship 'placed_by'", 'from_columns', bad, expectHint)]);
-
-      const toErrs = validatePushRequirements(
-          [loaded(model({
-            entities: [baseOrders(), baseCustomers()],
-            relationships: [{
-              name: 'placed_by',
-              source: {entity: 'orders', columns: ['o_id']},
-              destination: {entity: 'customers', columns: [bad]},
-            }],
-          }))]);
-      expect(toErrs).toEqual([columnError(
-          "relationship 'placed_by'", 'to_columns', bad, expectHint)]);
-    }
-  });
-
-  test('gives no backtick hint for an operator at the start of a value or next to whitespace', () => {
-    const operators =
-        ['+', '-', '*', '/', '%', '=', '<', '>', '!', '|', '&', '^', '~'];
-    for (const op of operators) {
-      for (const bad of [`${op}a`, `a ${op}b`, `a${op} b`]) {
-        const errs = validatePushRequirements(
-            [loaded(model({entities: [baseOrders({keys: [bad]})]}))]);
-        expect(errs).toEqual(
-            [columnError("entity 'orders'", 'primary_key', bad, false)]);
-      }
-    }
-  });
-
-  test('gives the backtick hint for a rejected a<c>b or a<c>b c only when BigQuery allows c in a column name', () => {
-    // The ASCII characters BigQuery allows in a column name.
-    const allowedAscii = /^[A-Za-z0-9_ &%=+:'<>#|-]$/;
-    // Whitespace, then a letter, a numeric character, connector punctuation,
-    // a dash and a mark, each allowed.
-    const allowedOther =
-        ['\t', '\n', '\u00a0', '\u3000', 'ñ', '\u0663', '\u203f', '\u2013',
-         '\u0301'];
-    // A currency sign, a symbol, an emoji and a zero-width space, each
-    // forbidden.
-    const forbiddenOther = ['€', '°', '\u{1F600}', '\u200b'];
-    const chars = [...Array(95)]
-                      .map((_, i) => String.fromCharCode(32 + i))
-                      .concat(allowedOther, forbiddenOther);
-    for (const c of chars) {
-      const hint = allowedAscii.test(c) || allowedOther.includes(c);
-      // isColumnName rejects a<c>b only for some c. It rejects every a<c>b c,
-      // because of the space.
-      for (const bad of [`a${c}b`, `a${c}b c`]) {
-        if (isColumnName(bad)) continue;
-        const errs = validatePushRequirements(
-            [loaded(model({entities: [baseOrders({keys: [bad]})]}))]);
-        expect(errs).toEqual(
-            [columnError("entity 'orders'", 'primary_key', bad, hint)]);
-      }
-    }
-  });
-
-  test('rejects a model loaded from YAML whose key is not a physical column name', () => {
-    const [parsed] = loadModels(`version: "0.2.0.dev0/google"
-semantic_model:
-  - name: sales
-    datasets:
-      - name: orders
-        source: bigquery.googleapis.com/projects/p/datasets/d/tables/orders
-        primary_key: ["LOWER(o_id)"]
-        fields:
-          - { name: o_id, expression: o_id }
+  test('rejects a model loaded from YAML whose key field expression is not one physical column on a graph deployment', () => {
+    const [parsed] = loadModels(`version: "0.3.0.dev0/google"
+name: sales
+deployments:
+  - { name: default, target: "${BQ_TARGET}" }
+entities:
+  - name: orders
+    source: bigquery.googleapis.com/projects/p/datasets/d/tables/orders
+    primary_key: [o_id]
+    fields:
+      - { name: o_id, expression: ${ansi('LOWER(o_id)')} }
 `).models;
-    const errs =
-        validatePushRequirements([loaded(parsed)]);
-    expect(errs).toHaveLength(1);
-    expect(errs[0]).toContain(
-        "entity 'orders' in model 'sales' (doc): primary_key column 'LOWER(o_id)' is not a physical column name");
-    expect(errs[0]).not.toContain('backticks');
+    expect(validatePushRequirements([loaded(parsed)])).toEqual([]);
+    const errs = validateDeployments(parsed, 'doc', {});
+    expect(errs).toEqual([
+      "model 'sales' (doc) deployment 'default' uses the model file's own " +
+          "bindings, under which key field 'orders.o_id' reads 'LOWER(o_id)', " +
+          'which is not one column; a graph key or join names table columns, ' +
+          'so bind the field to one column.',
+    ]);
   });
 
   test('an abstract entity with an invalid key gets only the abstract-entity key error', () => {
@@ -1341,7 +1311,7 @@ semantic_model:
     expect(errs[0]).toContain('cannot declare a primary key or unique keys');
   });
 
-  test('a relationship to an abstract entity whose join column is an expression reports both the abstract endpoint and the bad join column', () => {
+  test('a relationship to an abstract entity whose join entry is not a declared field reports both the abstract endpoint and the bad join field', () => {
     const party: Entity = {
       name: 'party',
       abstract: true,
@@ -1361,7 +1331,7 @@ semantic_model:
     expect(errs).toHaveLength(2);
     expect(errs.join('\n')).toContain("connects 'party', which is abstract");
     expect(errs.join('\n')).toContain(
-        "to_columns column 'LOWER(id)' is not a physical column name");
+        "to_columns names 'LOWER(id)', which is not a field of 'party'");
     expect(errs.join('\n')).not.toContain('cover no primary or unique key');
   });
 
@@ -1405,7 +1375,7 @@ semantic_model:
     ]);
   });
 
-  test('rejects an undeclared from or to entity on a relationship, and relationships both ways between two entities', () => {
+  test('rejects an undeclared from or to entity on a relationship, and accepts relationships both ways in 0.3.0', () => {
     const badFrom = validatePushRequirements(
         [loaded(model({
           entities: [baseCustomers()],
@@ -1448,11 +1418,7 @@ semantic_model:
             },
           ],
         }))]);
-    expect(bothWays).toEqual([
-      "relationship 'placed' in model 'm' (doc) runs from 'customers' to " +
-          "'orders', and relationship 'placed_by' runs the other way; keep " +
-          'the relationships between two entities in one direction.',
-    ]);
+    expect(bothWays).toEqual([]);
   });
 
   test('rejects mismatched from_columns and to_columns lengths on KC-only and graph pushes, calls one bound side a half-bound join, and accepts both empty on KC-only push', () => {
@@ -1519,7 +1485,6 @@ semantic_model:
     expect(unbound).toEqual([]);
   });
 });
-
 
 describe('field and metric expression references', () => {
   const orders = (): Entity => ({
@@ -1630,7 +1595,7 @@ describe('field and metric expression references', () => {
           .toContain('reaches multiple entities (orders, customer)');
 
       const vanillaNoEntity = model({
-        version: '0.2.0.dev0',
+        version: '0.3.0.dev0',
         entities: [orders()],
         metrics: [{name: 'cnt', expression: 'COUNT(*)'}],
       });
@@ -1638,8 +1603,8 @@ describe('field and metric expression references', () => {
                  [loaded(vanillaNoEntity)])
                  .join('\n'))
           .toContain(
-              "set 'entity' in a GOOGLE custom_extensions block on the metric (or use " +
-              "version '0.2.0.dev0/google' and set 'entity' on the metric) or scope its " +
+              "set 'entity' in a GOOGLE nonportable_extensions block on the metric (or use " +
+              "version '0.3.0.dev0/google' and set 'entity' on the metric) or scope its " +
               'expression to one dataset.');
     });
 
@@ -1694,7 +1659,7 @@ describe('field and metric expression references', () => {
       });
       const expected = [
         "metric 'vendor' in model 'm' (doc): the POSTGRES entry of " +
-            "'expression' is only a comment; write the metric's SQL.",
+            "'nonportable_dialects' is only a comment; write the metric's SQL.",
         "metric 'stale' in model 'm' (doc): 'expression' is blank; write " +
             "the metric's SQL.",
       ];
@@ -1869,29 +1834,31 @@ describe('field and metric expression references', () => {
                  [loaded(model({entities: [orders(), customer()], metrics: [twoEntities]}, [SPANNER_TARGET]))]))
           .toEqual([]);
 
-      // Vanilla `COUNT(*)` anchored via a GOOGLE custom_extensions block loads with `metric.entity` set
+      // Vanilla `COUNT(*)` anchored via a GOOGLE nonportable_extensions block loads with `metric.entity` set
       // from the block, so a KC-only push and a BigQuery graph push both accept it.
-      const vanillaDoc = loadModels(`version: "0.2.0.dev0"
-semantic_model:
-  - name: sales
-    custom_extensions:
-      - vendor_name: GOOGLE
-        data: '${JSON.stringify({deployments: [{name: 'bq', target: BQ_TARGET}]})}'
-    datasets:
-      - name: orders
-        source: bigquery.googleapis.com/projects/p/datasets/d/tables/orders
-        primary_key: [id]
-        fields:
-          - name: id
-            expression:
-              dialects: [{ dialect: BIGQUERY, expression: o_id }]
-    metrics:
-      - name: cnt
-        custom_extensions:
-          - vendor_name: GOOGLE
-            data: '{"entity": "orders"}'
+      const vanillaDoc = loadModels(`version: "0.3.0.dev0"
+name: sales
+nonportable_extensions:
+  - vendor_name: GOOGLE
+    data:
+      deployments:
+        - name: bq
+          target: "${BQ_TARGET}"
+datasets:
+  - name: orders
+    source: bigquery.googleapis.com/projects/p/datasets/d/tables/orders
+    primary_key: [id]
+    fields:
+      - name: id
         expression:
-          dialects: [{ dialect: BIGQUERY, expression: "COUNT(*)" }]
+          nonportable_dialects: [{ dialect: BIGQUERY, expression: o_id }]
+metrics:
+  - name: cnt
+    nonportable_extensions:
+      - vendor_name: GOOGLE
+        data: { entity: orders }
+    expression:
+      nonportable_dialects: [{ dialect: BIGQUERY, expression: "COUNT(*)" }]
 `).models[0];
       expect(vanillaDoc.metrics[0].entity).toBe('orders');
       expect(validatePushRequirements([loaded(vanillaDoc)])).toEqual([]);
@@ -1910,7 +1877,7 @@ semantic_model:
           "expression; supply a 'BIGQUERY' or 'ANSI_SQL' expression";
       expect(pg('SUM("orders"."net_amount")')).toContain(
           `${onlyPg}, or add one with 'kcmd import <file> --input ` +
-          "first-party --flavor <ossie|google> --transpile'.");
+          "first-party --flavor google --transpile'.");
       expect(pg(`MAX(TO_CHAR("orders"."net_amount", '9'))`))
           .toContain(`${onlyPg}.`);
     });
@@ -1918,33 +1885,35 @@ semantic_model:
     test('the BigQuery placement error offers the anchor the flavor writes', () => {
       // The generator reads no entity from this expression, so only an anchor
       // places the metric.
-      const vanilla = (metricBlock: string) => loadModels(`version: "0.2.0.dev0"
-semantic_model:
-  - name: sales
-    custom_extensions:
-      - vendor_name: GOOGLE
-        data: '${JSON.stringify({deployments: [{name: 'g', target: BQ_TARGET}]})}'
-    datasets:
-      - name: orders
-        source: bigquery.googleapis.com/projects/p/datasets/d/tables/orders
-        primary_key: [id]
-        fields:
-          - name: id
-            expression:
-              dialects: [{ dialect: BIGQUERY, expression: o_id }]
-    metrics:
-      - name: n
+      const vanilla = (metricBlock: string) => loadModels(`version: "0.3.0.dev0"
+name: sales
+nonportable_extensions:
+  - vendor_name: GOOGLE
+    data:
+      deployments:
+        - name: g
+          target: "${BQ_TARGET}"
+datasets:
+  - name: orders
+    source: bigquery.googleapis.com/projects/p/datasets/d/tables/orders
+    primary_key: [id]
+    fields:
+      - name: id
         expression:
-          dialects: [{ dialect: BIGQUERY, expression: "COUNT(o.id) FROM orders o" }]
+          nonportable_dialects: [{ dialect: BIGQUERY, expression: o_id }]
+metrics:
+  - name: n
+    expression:
+      nonportable_dialects: [{ dialect: BIGQUERY, expression: "COUNT(o.id) FROM orders o" }]
 ${metricBlock}`).models[0];
       expect(validatePushRequirements([loaded(vanilla(''))])).toContain(
           "metric 'n' in model 'sales' (doc) targets a BigQuery graph but does not resolve to a " +
           'single dataset; the BigQuery generator places a measure on the dataset its BigQuery ' +
-          "SQL reads, or on 'entity' in a GOOGLE custom_extensions block on the metric.");
+          "SQL reads, or on 'entity' in a GOOGLE nonportable_extensions block on the metric.");
       // The block anchor the error offers places the metric.
-      expect(validatePushRequirements([loaded(vanilla(`        custom_extensions:
-          - vendor_name: GOOGLE
-            data: '{"entity": "orders"}'
+      expect(validatePushRequirements([loaded(vanilla(`    nonportable_extensions:
+      - vendor_name: GOOGLE
+        data: { entity: orders }
 `))])).toEqual([]);
     });
   });
@@ -1981,13 +1950,11 @@ ${metricBlock}`).models[0];
       ['avg_order', 'orders.revenue / COUNT(*)', `${at('avg_order')}: 'revenue' is a metric, ` +
        'and a metric over other metrics is not supported in this version; write the ' +
        "expression of 'revenue' in its place."],
-      // A metric's name matches in any case, unless quoted.
-      ...['2 * ORDERS.REVENUE', '2 * REVENUE'].map(e => ['avg_order', e, `${at('avg_order')}: ` +
+      // A metric's name matches in any case unquoted, and in BigQuery backticks
+      // too (GoogleSQL anyCase), while exact-case dialects require exact quotes.
+      ...['2 * ORDERS.REVENUE', '2 * REVENUE', '2 * orders.`REVENUE`'].map(e => ['avg_order', e, `${at('avg_order')}: ` +
        "'revenue' is a metric, and a metric over other metrics is not supported in this " +
        "version; write the expression of 'revenue' in its place."] as [string, string, string]),
-      ['avg_order', '2 * orders.`REVENUE`', `${at('avg_order')}: expression references ` +
-       "'orders.REVENUE', but entity 'orders' has no field 'REVENUE'; metric expressions " +
-       'must reference declared fields, not physical columns.'],
       // A bare metric name reads that metric, even when another entity has a
       // field of that name, and reads a field of the metric's own entity.
       ['avg_order', 'SUM(amount) / COUNT(*)', `${at('avg_order')}: 'amount' is a metric, and a ` +
@@ -2023,8 +1990,8 @@ ${metricBlock}`).models[0];
     });
 
     // A metric whose text holds two references gets every distinct message
-    // they give, once each, in either order. [the two references, written in
-    // both orders, and the messages]
+    // they give, once each, in either order. Checked in an exact-case dialect
+    // (SNOWFLAKE), where quoted identifiers require declared casing in 0.3.0.
     const isMetric = `${at('avg_order')}: 'revenue' is a metric, and a metric over ` +
         'other metrics is not supported in this version; write the expression of ' +
         "'revenue' in its place.";
@@ -2036,16 +2003,16 @@ ${metricBlock}`).models[0];
         `'orders.${name}', but entity 'orders' has no field '${name}'; metric expressions ` +
         'must reference declared fields, not physical columns.';
     test.each<[string, string, string[]]>([
-      ['ORDERS.REVENUE', 'orders.`REVENUE`', [isMetric, noField(at('avg_order'), 'REVENUE')]],
-      ['orders.revenue', 'orders.`revenue`', [isMetric]],
-      ['REVENUE', '`REVENUE`', [isMetric, bare('REVENUE')]],
-      ['x', '`x`', [bare('x')]],
-      ['`Orders`.`b`', '`Orders.b`',
-       [quotedOrders(at('avg_order'), '`Orders`.`b`'), bare('Orders.b')]],
+      ['ORDERS.REVENUE', 'orders."REVENUE"', [isMetric, noField(at('avg_order'), 'REVENUE')]],
+      ['orders.revenue', 'orders."revenue"', [isMetric]],
+      ['REVENUE', '"REVENUE"', [isMetric, bare('REVENUE')]],
+      ['x', '"x"', [bare('x')]],
+      ['"Orders"."b"', '"Orders.b"',
+       [quotedOrders(at('avg_order'), '"Orders"."b"'), bare('Orders.b')]],
       // Each quoted name is read against its own entity's fields: customer
       // declares amount, and orders does not.
-      ['SUM(customer.`AMOUNT`)', 'SUM(orders.`AMOUNT`)', [
-        `${at('avg_order')}: 'customer.\`AMOUNT\`' uses field name 'AMOUNT', which ` +
+      ['SUM(customer."AMOUNT")', 'SUM(orders."AMOUNT")', [
+        `${at('avg_order')}: 'customer."AMOUNT"' uses field name 'AMOUNT', which ` +
             "differs in case from field 'amount'.",
         noField(at('avg_order'), 'AMOUNT'),
       ]],
@@ -2055,15 +2022,17 @@ ${metricBlock}`).models[0];
           entities: [orders(), customer()],
           metrics: [
             {name: 'revenue', expression: 'SUM(orders.net_amount)', entity: 'orders'},
-            {name: 'avg_order', expression, entity: 'orders', authoredEntity: 'orders'},
+            {name: 'avg_order', entity: 'orders', authoredEntity: 'orders',
+             dialects: [{dialect: 'SNOWFLAKE', expression}]},
           ],
         });
         expect(validatePushRequirements([loaded(m)]).sort()).toEqual([...messages].sort());
       }
     });
 
-    // A metric gets a message for each way its texts write a reference, as a
-    // field does, and a name that names a field reads no metric of that name.
+    // A metric names each written form of a reference across exact-case
+    // dialects, accepts BigQuery any-case backticks in 0.3.0, and reads a field
+    // before a metric of that name.
     test('a metric names each written form of a reference, and a field before a metric', () => {
       const problems = (metrics: SemanticModel['metrics']) =>
           validatePushRequirements([loaded(model({entities: [orders()], metrics}))])
@@ -2071,16 +2040,17 @@ ${metricBlock}`).models[0];
       expect(problems([{
         name: 'avg_order', entity: 'orders', authoredEntity: 'orders',
         dialects: [
-          {dialect: 'BIGQUERY', expression: 'SUM(`Orders`.net_amount)'},
+          {dialect: 'BIGQUERY', expression: 'SUM(`oRdErS`.net_amount)'},
+          {dialect: 'MYSQL', expression: 'SUM(`Orders`.net_amount)'},
           {dialect: 'SNOWFLAKE', expression: 'SUM("Orders".net_amount)'},
         ],
       }])).toEqual(['`Orders`.net_amount', '"Orders".net_amount'].map(
           r => quotedOrders(at('avg_order'), r)));
       expect(problems([
         {name: 'net_amount', expression: 'SUM(orders.net_amount)', entity: 'orders'},
-        {name: 'avg_order', expression: 'orders.NET_AMOUNT + orders.`NET_AMOUNT`',
-         entity: 'orders', authoredEntity: 'orders'},
-      ])).toEqual([`${at('avg_order')}: 'orders.\`NET_AMOUNT\`' uses field name ` +
+        {name: 'avg_order', entity: 'orders', authoredEntity: 'orders',
+         dialects: [{dialect: 'SNOWFLAKE', expression: 'orders.NET_AMOUNT + orders."NET_AMOUNT"'}]},
+      ])).toEqual([`${at('avg_order')}: 'orders."NET_AMOUNT"' uses field name ` +
                    "'NET_AMOUNT', which differs in case from field 'net_amount'."]);
     });
 
@@ -2105,61 +2075,57 @@ ${metricBlock}`).models[0];
       }
     });
 
-    // A reference's unquoted entity and field names match in any letter case,
-    // and quoted ones only in their own. [the reference, written in field
-    // `net` and in metric `net_revenue`; what push says, in that order]
-    test.each<[string, string[]]>([
-      ['orders.NET_AMOUNT', []],
-      ['Orders.net_amount', []],
-      ['ORDERS.Net_Amount', []],
-      ['`Orders`.net_amount', ["field 'orders.net'", "metric 'net_revenue'"].map(
-        what => `${what} in model 'm' (doc): '\`Orders\`.net_amount' uses ` +
-            "qualifier 'Orders', which differs in case from entity 'orders'.")],
+    // Unquoted entity and field names match in any ASCII case. In 0.3.0,
+    // BIGQUERY matches quoted names in any case, while exact-case dialects
+    // (such as SNOWFLAKE) require declared casing.
+    test.each<[SqlDialect, string, string[]]>([
+      ['BIGQUERY', 'orders.NET_AMOUNT', []],
+      ['BIGQUERY', 'Orders.net_amount', []],
+      ['BIGQUERY', 'ORDERS.Net_Amount', []],
+      ['BIGQUERY', '`Orders`.net_amount', []],
+      ['BIGQUERY', 'orders.`NET_AMOUNT`', []],
+      ['SNOWFLAKE', '"Orders".net_amount', [
+        "metric 'net_revenue' in model 'm' (doc): '\"Orders\".net_amount' uses " +
+            "qualifier 'Orders', which differs in case from entity 'orders'.",
+      ]],
       // A reference shows only the quotes it writes, even where the text
       // quotes its qualifier elsewhere.
-      ...['orders.`NET_AMOUNT`', '`orders`.net_amount + orders.`NET_AMOUNT`'].map(
-        reference => [reference, ["field 'orders.net'", "metric 'net_revenue'"].map(
-          what => `${what} in model 'm' (doc): 'orders.\`NET_AMOUNT\`' uses field ` +
-              "name 'NET_AMOUNT', which differs in case from field 'net_amount'.")] as
-            [string, string[]]),
-      ['ORDERS.net_amont', [
-        "field 'orders.net' in model 'm' (doc) references " +
-            "'orders.net_amont', which is not a declared or inherited " +
-            "field of 'orders'.",
+      ...['orders."NET_AMOUNT"', '"orders".net_amount + orders."NET_AMOUNT"'].map(
+        reference => ['SNOWFLAKE', reference, [
+          "metric 'net_revenue' in model 'm' (doc): 'orders.\"NET_AMOUNT\"' uses field " +
+              "name 'NET_AMOUNT', which differs in case from field 'net_amount'.",
+        ]] as [SqlDialect, string, string[]]),
+      ['BIGQUERY', 'ORDERS.net_amont', [
         "metric 'net_revenue' in model 'm' (doc): expression references " +
             "'orders.net_amont', but entity 'orders' has no field " +
             "'net_amont'; metric expressions must reference declared " +
             "fields, not physical columns.",
       ]],
-    ])('reads %s by its declared names', (reference, problems) => {
+    ])('reads %s %s by its declared names', (dialect, reference, problems) => {
       const m = model({
-        entities: [{
-          ...orders(),
-          fields: [...orders().fields, {name: 'net', expression: reference}],
-        }],
-        metrics: [{name: 'net_revenue', expression: `SUM(${reference})`}],
+        entities: [orders()],
+        metrics: [{name: 'net_revenue', dialects: [{dialect, expression: `SUM(${reference})`}]}],
       });
       expect(validatePushRequirements([loaded(m)])).toEqual(problems);
     });
 
-    test('shows a quoted qualifier in another case in the quotes of an OSSIE_SQL_2026 text', () => {
-      const ossie = (expression: string) =>
-          ({dialects: [{dialect: 'OSSIE_SQL_2026' as const, expression}]});
+    test('refuses a qualified field sql entry and reports wrong-case quoted metric qualifiers in OSSIE_SQL_2026', () => {
       const m = model({
         entities: [{
           ...orders(),
-          fields: [...orders().fields, {name: 'dbl', ...ossie('"Orders" . amount * 2')}],
+          fields: [...orders().fields, {name: 'dbl', sql: '"Orders" . amount * 2'}],
         }],
         metrics: [{name: 'm1', entity: 'orders', authoredEntity: 'orders',
-                   ...ossie('SUM("Orders"."amount")')}],
+                   sql: 'SUM("Orders"."NET_AMOUNT")'}],
       });
-      const quoted = (what: string, reference: string) =>
-          `${what} in model 'm' (doc): '${reference}' uses qualifier 'Orders', which ` +
-          "differs in case from entity 'orders'.";
-      expect(validatePushRequirements([loaded(m)])).toEqual(expect.arrayContaining([
-        quoted("field 'orders.dbl'", '"Orders".amount'),
-        quoted("metric 'm1'", '"Orders"."amount"'),
-      ]));
+      expect(validatePushRequirements([loaded(m)])).toEqual([
+        "field 'orders.dbl' in model 'm' (doc) references '\"Orders\".amount' in " +
+            "its 'sql'; a field's 'sql' takes unqualified column names; write " +
+            "struct paths in 'nonportable_dialects' instead of 'sql'.",
+        "metric 'm1' in model 'm' (doc): '\"Orders\".\"NET_AMOUNT\"' uses " +
+            "quoted qualifier 'Orders'; in Ossie SQL, a quoted name matches " +
+            "entity 'orders' only in upper case, so write orders or \"ORDERS\".",
+      ]);
     });
 
     test('accepts function names, date parts, leading date units, NET.HOST namespaces, lambda bindings, and COUNT(*)', () => {
@@ -2208,25 +2174,24 @@ ${metricBlock}`).models[0];
           ]);
     });
 
-    test('reads short-form ANSI_SQL metrics in the sources dialect and falls back when sourceless', () => {
-      const yamlFor = (sourceLine: string, extraMetric = '') => `version: 0.2.0.dev0/google
-semantic_model:
-  - name: sales
-    datasets:
-      - name: orders
-${sourceLine}        primary_key: [id]
-        fields:
-          - { name: id, expression: o_id }
-          - { name: order_date, expression: o_order_date }
-          - { name: status, expression: o_status }
-          - { name: net_amount, expression: o_net_amount }
-    metrics:
-      - { name: months, expression: "COUNT(DISTINCT DATE_TRUNC(orders.order_date, MONTH))" }
+    test('reads ANSI_SQL metrics in the sources dialect and falls back when sourceless', () => {
+      const yamlFor = (sourceLine: string, extraMetric = '') => `version: "0.3.0.dev0/google"
+name: sales
+entities:
+  - name: orders
+${sourceLine}    primary_key: [id]
+    fields:
+      - { name: id, expression: ${ansi('o_id')} }
+      - { name: order_date, expression: ${ansi('o_order_date')} }
+      - { name: status, expression: ${ansi('o_status')} }
+      - { name: net_amount, expression: ${ansi('o_net_amount')} }
+metrics:
+  - { name: months, expression: ${ansi('COUNT(DISTINCT DATE_TRUNC(orders.order_date, MONTH))')} }
 ${extraMetric}`;
       const bqLoaded = loadModels(yamlFor(
-          '        source: bigquery.googleapis.com/projects/p/datasets/d/tables/orders\n',
-          '      - { name: done_rev, expression: \'SUM(IF(orders.status = "done", orders.net_amount, 0))\' }\n' +
-          '      - { name: recent_cnt, expression: \'COUNTIF(orders.order_date >= DATE "2024-01-01")\' }\n'));
+          '    source: bigquery.googleapis.com/projects/p/datasets/d/tables/orders\n',
+          `  - { name: done_rev, expression: ${ansi('SUM(IF(orders.status = "done", orders.net_amount, 0))')} }\n` +
+          `  - { name: recent_cnt, expression: ${ansi('COUNTIF(orders.order_date >= DATE "2024-01-01")')} }\n`));
       const bqWarnings: string[] = [];
       expect(validatePushRequirements(
                  bqLoaded.models.map(m => loaded(m, 'sales.yaml')),
@@ -2237,8 +2202,8 @@ ${extraMetric}`;
       // Reading `ANSI_SQL` in the BigQuery source dialect catches a bad field inside BigQuery-only syntax
       // (`DATE "2024-01-01"` does not parse in generic ANSI_SQL).
       const bqBadLoaded = loadModels(yamlFor(
-          '        source: bigquery.googleapis.com/projects/p/datasets/d/tables/orders\n',
-          '      - { name: bad_recent, expression: \'COUNTIF(orders.missing_date >= DATE "2024-01-01")\' }\n'));
+          '    source: bigquery.googleapis.com/projects/p/datasets/d/tables/orders\n',
+          `  - { name: bad_recent, expression: ${ansi('COUNTIF(orders.missing_date >= DATE "2024-01-01")')} }\n`));
       expect(validatePushRequirements(
                  bqBadLoaded.models.map(m => loaded(m, 'sales.yaml')))
                  .join('\n'))
@@ -2250,7 +2215,7 @@ ${extraMetric}`;
           .toEqual([]);
     });
 
-    test('skips an expression the SQL parser cannot read, emits a warning naming the dialect when only some fail, and does not trigger Rule 1 when unanchored', () => {
+    test('skips an unparseable nonportable dialect expression with a warning, and refuses unparseable 0.3.0 sql', () => {
       const m = model({
         entities: [orders()],
         metrics: [
@@ -2265,16 +2230,6 @@ ${extraMetric}`;
               {dialect: 'SNOWFLAKE', expression: 'SUM(orders.net_amount'},
             ],
           },
-          // Ossie's grammar has no `::` cast, which the SQL engine reads.
-          {
-            name: 'ossie_unparseable',
-            entity: 'orders',
-            authoredEntity: 'orders',
-            dialects: [
-              {dialect: 'BIGQUERY', expression: 'COUNT(*)'},
-              {dialect: 'OSSIE_SQL_2026', expression: 'SUM(orders.net_amount::INT)'},
-            ],
-          },
         ],
       });
       const warnings: string[] = [];
@@ -2283,8 +2238,27 @@ ${extraMetric}`;
         "metric 'unparseable_anchored' in model 'm' (doc): kcmd could not read its SQL, so the fields it reads were not checked.",
         "metric 'unparseable_unanchored' in model 'm' (doc): kcmd could not read its SQL, so the fields it reads were not checked.",
         "metric 'partial_unparseable' in model 'm' (doc): kcmd could not read its 'SNOWFLAKE' SQL, so the fields that entry reads were not checked.",
-        "metric 'ossie_unparseable' in model 'm' (doc): kcmd could not read its 'OSSIE_SQL_2026' SQL, so the fields that entry reads were not checked.",
       ]);
+
+      // In 0.3.0, unparseable portable `sql` (such as `::` cast) is refused
+      // rather than warned.
+      const badSqlWarnings: string[] = [];
+      const badSql = model({
+        entities: [orders()],
+        metrics: [{
+          name: 'ossie_unparseable',
+          entity: 'orders',
+          authoredEntity: 'orders',
+          sql: 'SUM(orders.net_amount::INT)',
+          dialects: [{dialect: 'BIGQUERY', expression: 'COUNT(*)'}],
+        }],
+      });
+      const badSqlErrors =
+          validatePushRequirements([loaded(badSql)], {warnings: badSqlWarnings});
+      expect(badSqlErrors).toHaveLength(1);
+      expect(badSqlErrors[0]).toContain(
+          "metric 'ossie_unparseable' in model 'm' (doc): 'sql' is not OSSIE_SQL_2026 (");
+      expect(badSqlWarnings).toEqual([]);
     });
   });
 
@@ -2308,41 +2282,54 @@ ${extraMetric}`;
           .toContain("field 'orders.bad_cross' in model 'm' (doc) references entity 'customer'");
     });
 
-    test('rejects a field expression that references a missing sibling field on its own entity', () => {
+    test('rejects a field expression qualified by its own entity in BIGQUERY, SPANNER, or ANSI_SQL', () => {
       const m = model({
         entities: [{
           ...orders(),
           fields: [
             ...orders().fields,
             {name: 'taxed', expression: 'orders.missing_field * 1.1'},
+            {name: 'gross', expression: 'orders.net_amount * 1.1'},
+            {name: 'sp_gross', dialects: [{dialect: 'SPANNER', expression: 'orders.net_amount * 1.1'}]},
+            {name: 'ansi_gross', dialects: [{dialect: 'ANSI_SQL', expression: 'orders.net_amount * 1.1'}]},
           ],
         }],
       });
-      expect(validatePushRequirements([loaded(m)])
-                 .join('\n'))
-          .toContain("field 'orders.taxed' in model 'm' (doc) references 'orders.missing_field'");
+      const errs = validatePushRequirements([loaded(m)]);
+      expect(errs).toEqual([
+        "field 'orders.taxed' in model 'm' (doc) references 'orders.missing_field' in " +
+            "its 'BIGQUERY' expression; a field expression reads columns of its own " +
+            "entity's table without qualifying them with 'orders.'.",
+        "field 'orders.gross' in model 'm' (doc) references 'orders.net_amount' in " +
+            "its 'BIGQUERY' expression; a field expression reads columns of its own " +
+            "entity's table without qualifying them with 'orders.'.",
+        "field 'orders.sp_gross' in model 'm' (doc) references 'orders.net_amount' in " +
+            "its 'SPANNER' expression; a field expression reads columns of its own " +
+            "entity's table without qualifying them with 'orders.'.",
+        "field 'orders.ansi_gross' in model 'm' (doc) references 'orders.net_amount' in " +
+            "its 'ANSI_SQL' expression; a field expression reads columns of its own " +
+            "entity's table without qualifying them with 'orders.'.",
+      ]);
     });
 
-    test('accepts a field expression referencing a declared, inherited, or excluded-from-inheritance sibling field before pruning, and warns on unparseable SQL', () => {
+    test('accepts bare columns and non-entity struct paths on fields, and warns on unparseable dialect SQL', () => {
       const party: Entity = {
         name: 'party',
         abstract: true,
         dataSource: '',
         keys: [],
-        fields: [{name: 'base_score', type: 'Float'}, {name: 'internal_score', type: 'Float'}],
+        fields: [{name: 'base_score', type: 'Float'}],
       };
       const member: Entity = {
         name: 'member',
         extends: ['party'],
-        excludedFields: ['internal_score'],
         dataSource: 'p.d.member',
         keys: ['id'],
         fields: [
           {name: 'id', expression: 'm_id'},
           {name: 'base_score', expression: 'm_base_score'},
-          {name: 'boosted_score', expression: 'member.base_score * 2'},
-          {name: 'legacy_ref', expression: 'member.internal_score + 1'},
-          {name: 'broken', expression: 'member.base_score + ('},
+          {name: 'boosted_score', expression: 'm_base_score * 2'},
+          {name: 'broken', expression: 'm_base_score + ('},
         ],
       };
       const m = model({
@@ -2351,7 +2338,6 @@ ${extraMetric}`;
             ...orders(),
             fields: [
               ...orders().fields,
-              {name: 'gross', expression: 'orders.net_amount * 1.1'},
               {name: 'cust_id', expression: 'details.customer.id'},
             ],
           },
@@ -2371,12 +2357,12 @@ ${extraMetric}`;
     test('rejects a field with no SQL in a model built in memory, as the loader does', () => {
       const message = (field: string, problem: string) =>
           `field 'orders.${field}' in model 'm' (doc): ${problem}; write ` +
-          "the field's SQL, or remove 'expression' to leave the field unbound.";
+          "the field's SQL.";
       const fields = [
         ...orders().fields,
         {name: 'notes', expression: ''},
         {name: 'memo', expression: '-- todo'},
-        {name: 'own', expression: 'orders.'},
+        {name: 'empty_sql', sql: '  '},
         {
           name: 'vendor',
           expression: 'o_vendor',
@@ -2397,12 +2383,12 @@ ${extraMetric}`;
         {name: 'pg_points', importedExpression: '# path', importedDialect: 'POSTGRES'},
       ];
       const expected = [
-        message('notes', "'expression' is blank"),
-        message('memo', "'expression' is only a comment"),
-        message('own', "'expression' is only the qualifier 'orders.'"),
-        message('vendor', "the POSTGRES entry of 'expression' is blank"),
+        message('notes', "the BIGQUERY entry of 'nonportable_dialects' is blank"),
+        message('memo', "the BIGQUERY entry of 'nonportable_dialects' is only a comment"),
+        message('empty_sql', "'sql' of 'expression' is blank"),
+        message('vendor', "the POSTGRES entry of 'nonportable_dialects' is blank"),
         message('stale', "'expression' is only a comment"),
-        message('pg_note', "the POSTGRES entry of 'expression' is only a comment"),
+        message('pg_note', "the POSTGRES entry of 'nonportable_dialects' is only a comment"),
       ];
       const kcOnly = model({entities: [{...orders(), fields}]});
       expect(validatePushRequirements([loaded(kcOnly)]))
@@ -2414,64 +2400,12 @@ ${extraMetric}`;
       for (const e of expected) expect(errors).toContain(e);
     });
 
-    test('rejects a field an entity inherits when it has no SQL on that entity', () => {
-      // On `base` the text reads the column `sub`. On `sub`, inheritance
-      // removes `base.` and leaves only the qualifier `sub.`.
-      const base: Entity = {
-        name: 'base',
-        dataSource: 'p.d.base',
-        keys: ['id'],
-        fields: [
-          {name: 'id', expression: 'b_id'},
-          {name: 'label', expression: 'base.sub.'},
-        ],
-      };
-      const sub: Entity = {
-        name: 'sub',
-        extends: ['base'],
-        dataSource: 'p.d.sub',
-        keys: ['id'],
-        fields: [],
-      };
-      const expected = [
-        "model 'm' (doc): entity 'sub' inherits field 'label': read on " +
-            "'sub', 'expression' is only the qualifier 'sub.'; write the " +
-            "field's SQL.",
-      ];
-      const m = model({entities: [base, sub]});
-      expect(validatePushRequirements([loaded(m)]))
-          .toEqual(expected);
-      // `expression` is not the text of the dialect entry here, as it can be
-      // in a model built in memory.
-      const stale: Entity = {
-        ...base,
-        fields: [
-          {name: 'id', expression: 'b_id'},
-          {
-            name: 'label',
-            expression: 'base.sub.',
-            dialects: [{dialect: 'BIGQUERY', expression: 'b_label'}],
-          },
-        ],
-      };
-      expect(validatePushRequirements(
-                 [loaded(model({entities: [stale, sub]}))]))
-          .toEqual(expected);
-      // A field a profile excludes on `sub` is not read there.
-      const profiled = applyProfile(m, {
-        name: 'p',
-        entities: [{name: 'sub', fieldsExclude: ['label']}],
-        relationships: [],
-      });
-      expect(validatePushRequirements([loaded(profiled)])).toEqual([]);
-    });
-
     // serializeModel writes both texts, and the loader rejects either one with
     // no SQL, so push reads both.
     test('rejects an imported text with no SQL beside a target text in a model built in memory', () => {
       const fieldMessage = (field: string, problem: string) =>
           `field 'orders.${field}' in model 'm' (doc): ${problem}; write ` +
-          "the field's SQL, or remove 'expression' to leave the field unbound.";
+          "the field's SQL.";
       const fields = [
         ...orders().fields,
         {
@@ -2508,154 +2442,11 @@ ${extraMetric}`;
       expect(validatePushRequirements([loaded(m)]))
           .toEqual([
             fieldMessage(
-                'notes', "the POSTGRES entry of 'expression' is only a comment"),
+                'notes', "the POSTGRES entry of 'nonportable_dialects' is only a comment"),
             fieldMessage('memo', "'importedExpression' is only a comment"),
             fieldMessage('tag', "'importedExpression' is blank"),
             "metric 'revenue' in model 'm' (doc): the POSTGRES entry of " +
-                "'expression' is only a comment; write the metric's SQL.",
-          ]);
-    });
-
-    // A field an entity binds itself is reported where it is declared, and
-    // every field an entity inherits is read on it, whatever else is wrong.
-    test('rejects every inherited field with no SQL beside a field rejected where it is declared', () => {
-      const base: Entity = {
-        name: 'base',
-        dataSource: 'p.d.base',
-        keys: ['id'],
-        fields: [
-          {name: 'id', expression: 'b_id'},
-          {name: 'label', expression: 'base.sub.'},
-          {name: 'tag', expression: 'base.sub.'},
-          {name: 'memo', expression: 'b_memo'},
-        ],
-      };
-      const sub: Entity = {
-        name: 'sub',
-        extends: ['base'],
-        dataSource: 'p.d.sub',
-        keys: ['id'],
-        fields: [
-          {name: 'own', expression: '-- todo'},
-          {name: 'memo', expression: '/* todo */'},
-        ],
-      };
-      const own = (field: string) =>
-          `field 'sub.${field}' in model 'm' (doc): 'expression' is only a ` +
-          "comment; write the field's SQL, or remove 'expression' to leave " +
-          'the field unbound.';
-      const inherited = (field: string) =>
-          `model 'm' (doc): entity 'sub' inherits field '${field}': read on ` +
-          "'sub', 'expression' is only the qualifier 'sub.'; write the " +
-          "field's SQL.";
-      expect(validatePushRequirements(
-                 [loaded(model({entities: [base, sub]}))]))
-          .toEqual([
-            own('own'),
-            own('memo'),
-            inherited('label'),
-            inherited('tag'),
-          ]);
-    });
-
-    // Inheritance removes only the ancestor's qualifier, so a text with no
-    // SQL where it is declared has none on any entity that inherits it.
-    test('rejects a field with no SQL where it is declared, and not again on each entity that inherits it', () => {
-      const base: Entity = {
-        name: 'base',
-        dataSource: 'p.d.base',
-        keys: ['id'],
-        fields: [
-          {name: 'id', expression: 'b_id'},
-          {name: 'memo', expression: '-- todo'},
-          {name: 'own', expression: 'base.'},
-          // Its imported text holds SQL on `base` and on `b`, and is only
-          // the qualifier `a.` on `a`.
-          {
-            name: 'mixed',
-            expression: '-- todo',
-            importedExpression: 'base.a.',
-            importedDialect: 'POSTGRES',
-          },
-        ],
-      };
-      const sub = (name: string): Entity => ({
-        name,
-        extends: ['base'],
-        dataSource: `p.d.${name}`,
-        keys: ['id'],
-        fields: [],
-      });
-      expect(validatePushRequirements(
-                 [loaded(model({entities: [base, sub('a'), sub('b')]}))]))
-          .toEqual([
-            "field 'base.memo' in model 'm' (doc): 'expression' is only a " +
-                "comment; write the field's SQL, or remove 'expression' to " +
-                'leave the field unbound.',
-            "field 'base.own' in model 'm' (doc): 'expression' is only the " +
-                "qualifier 'base.'; write the field's SQL, or remove " +
-                "'expression' to leave the field unbound.",
-            "field 'base.mixed' in model 'm' (doc): the BIGQUERY entry of " +
-                "'expression' is only a comment; write the field's SQL, or " +
-                "remove 'expression' to leave the field unbound.",
-            "model 'm' (doc): entity 'a' inherits field 'mixed': read on " +
-                "'a', the BIGQUERY entry of 'expression' is only a comment " +
-                "and the POSTGRES entry of 'expression' is only the " +
-                "qualifier 'a.'; write the field's SQL.",
-          ]);
-    });
-
-    // A dialect list cannot hold an imported text with no imported dialect,
-    // or one marked BIGQUERY beside a target text, and a model built in
-    // memory can carry an imported text beside its list. Such a text is read
-    // also when the target text has no SQL.
-    test('rejects an inherited field whose imported text outside the dialect list is only the qualifier, beside a target text with no SQL', () => {
-      // Each imported text holds SQL on `base` and is only the qualifier
-      // `a.` on `a`.
-      const base: Entity = {
-        name: 'base',
-        dataSource: 'p.d.base',
-        keys: ['id'],
-        fields: [
-          {name: 'id', expression: 'b_id'},
-          {name: 'loose', expression: '-- todo', importedExpression: 'base.a.'},
-          {
-            name: 'marked',
-            expression: '-- todo',
-            importedExpression: 'base.a.',
-            importedDialect: 'BIGQUERY',
-          },
-          {
-            name: 'listed',
-            dialects: [{dialect: 'BIGQUERY', expression: '-- todo'}],
-            expression: '-- todo',
-            importedExpression: 'base.a.',
-            importedDialect: 'POSTGRES',
-          },
-        ],
-      };
-      const a: Entity = {
-        name: 'a',
-        extends: ['base'],
-        dataSource: 'p.d.a',
-        keys: ['id'],
-        fields: [{name: 'id', expression: 'a_id'}],
-      };
-      const target = (field: string) =>
-          field === 'listed' ? "the BIGQUERY entry of 'expression'" :
-                               "'expression'";
-      expect(validatePushRequirements(
-                 [loaded(model({entities: [base, a]}))]))
-          .toEqual([
-            ...['loose', 'marked', 'listed'].map(
-                f => `field 'base.${f}' in model 'm' (doc): ${
-                         target(f)} is only a comment; write the field's ` +
-                    "SQL, or remove 'expression' to leave the field unbound."),
-            ...['loose', 'marked', 'listed'].map(
-                f => `model 'm' (doc): entity 'a' inherits field '${
-                         f}': read on 'a', ${target(f)} is only a comment ` +
-                    "and 'importedExpression' is only the qualifier 'a.'; " +
-                    "write the field's SQL."),
+                "'nonportable_dialects' is only a comment; write the metric's SQL.",
           ]);
     });
 
@@ -2681,13 +2472,12 @@ ${extraMetric}`;
         ],
       });
       const expected = [
-        "field 'orders.memo' in model 'm' (doc): 'expression' is only a " +
-            "comment; write the field's SQL, or remove 'expression' to leave " +
-            'the field unbound.',
+        "field 'orders.memo' in model 'm' (doc): the BIGQUERY entry of " +
+            "'nonportable_dialects' is only a comment; write the field's SQL.",
         "metric 'k' in model 'm' (doc) has no SQL in 'expression'; write " +
             "the metric's SQL.",
         "metric 'total' in model 'm' (doc): the POSTGRES entry of " +
-            "'expression' is only a comment; write the metric's SQL.",
+            "'nonportable_dialects' is only a comment; write the metric's SQL.",
       ];
       const errors =
           validatePushRequirements([loaded(m)]);
@@ -2716,7 +2506,7 @@ ${extraMetric}`;
                 fields: [
                   {name: 'qty', expression: 'b_qty'},
                   {name: 'note', expression: '# todo'},
-                  {name: 'tag', expression: 'bought.'},
+                  {name: 'tag', sql: '   '},
                 ],
               },
             }],
@@ -2725,11 +2515,10 @@ ${extraMetric}`;
       const errors = validatePushRequirements([loaded(m)]);
       expect(errors).toContain(
           "relationship 'bought' field 'note' in model 'm' (doc): " +
-          "'expression' is only a comment; write the field's SQL.");
+          "the BIGQUERY entry of 'nonportable_dialects' is only a comment; write the field's SQL.");
       expect(errors).toContain(
           "relationship 'bought' field 'tag' in model 'm' (doc): " +
-          "'expression' is only the qualifier 'bought.'; write the field's " +
-          'SQL.');
+          "'sql' of 'expression' is blank; write the field's SQL.");
       expect(errors.join('\n')).not.toContain("field 'qty'");
     });
 
@@ -2742,7 +2531,7 @@ ${extraMetric}`;
           fields: [
             ...orders().fields,
             {name: 'memo', expression: '-- todo'},
-            {name: 'own', expression: 'orders.'},
+            {name: 'own', sql: '  '},
             {
               name: 'vendor',
               expression: 'o_vendor',
@@ -2778,337 +2567,6 @@ ${extraMetric}`;
           ]);
       expect(warnings).toEqual([]);
     });
-
-    // The graph renders a field that names a sibling from the sibling's SQL,
-    // so a field that names itself, directly or through siblings, has none.
-    test('rejects a field that names itself, directly or through sibling fields, in any dialect', () => {
-      const m = model({
-        entities: [{
-          ...orders(),
-          fields: [
-            ...orders().fields,
-            {name: 'a', expression: 'orders.b + 1'},
-            {name: 'b', expression: 'orders.a - 1'},
-            {name: 'total', expression: 'orders.total * 2'},
-            {
-              name: 'c',
-              expression: 'o_c',
-              dialects: [{dialect: 'BIGQUERY', expression: 'orders.c + 1'}],
-            },
-          ],
-        }],
-      });
-      const errors = validatePushRequirements([loaded(m)]);
-      expect(errors).toEqual([
-        "field 'orders.a' in model 'm' (doc) names itself through " +
-            "'orders.b'; a field expression may name other fields of its " +
-            'entity, but not itself, directly or through other fields.',
-        "field 'orders.b' in model 'm' (doc) names itself through " +
-            "'orders.a'; a field expression may name other fields of its " +
-            'entity, but not itself, directly or through other fields.',
-        "field 'orders.total' in model 'm' (doc) names itself; a field " +
-            'expression may name other fields of its entity, but not ' +
-            'itself, directly or through other fields; to read the column ' +
-            "of that name, write it without the qualifier: 'total'.",
-        "field 'orders.c' in model 'm' (doc) names itself; a field " +
-            'expression may name other fields of its entity, but not ' +
-            'itself, directly or through other fields; to read the column ' +
-            "of that name, write it without the qualifier: 'c'.",
-      ]);
-    });
-
-    // With no sources, each text is read in its own dialect, and a field with
-    // no text in a dialect is read there through its ANSI_SQL text. The column
-    // is quoted as Ossie quotes it only when each text in which the field
-    // names itself is an OSSIE_SQL_2026 text. Ossie writes a name it reserves
-    // in double quotes.
-    const withTexts = (name: string, ...texts: Array<[SqlDialect, string]>):
-        Field => ({name, dialects: texts.map(
-                      ([dialect, expression]) => ({dialect, expression}))});
-    test.each<[string, Field[], Array<[string, string]>]>([
-      ['OSSIE_SQL_2026 texts', [
-        withTexts('order', ['OSSIE_SQL_2026', 'orders."order"']),
-        withTexts('ilike', ['OSSIE_SQL_2026', 'orders."ilike"']),
-      ], [['order', '"order"'], ['ilike', '"ilike"']]],
-      // The Ossie parser reads `orders."order"` as the field.
-      ['an ANSI_SQL text', [
-        withTexts('id', ['OSSIE_SQL_2026', 'order_id']),
-        withTexts('order', ['ANSI_SQL', 'orders."order"']),
-      ], [['order', '`order`']]],
-      ['an OSSIE_SQL_2026 text and a BIGQUERY text', [
-        withTexts('order', ['OSSIE_SQL_2026', 'orders."order"'],
-                  ['BIGQUERY', 'orders.`order`']),
-      ], [['order', '`order`']]],
-    ])('quotes the column of a field that names itself in %s', (_, fields, expected) => {
-      const m = model({
-        entities: [{name: 'orders', dataSource: '', keys: [], fields}],
-      });
-      expect(validatePushRequirements([loaded(m)])).toEqual(expected.map(
-          ([name, column]) => `field 'orders.${name}' in model 'm' (doc) ` +
-              'names itself; a field expression may name other fields of its ' +
-              'entity, but not itself, directly or through other fields; to ' +
-              'read the column of that name, write it without the qualifier: ' +
-              `'${column}'.`));
-    });
-
-    // A profile's exclusion leaves the field off the entity's table, but a
-    // subtype that inherits the binding runs it, so it must still render
-    // there.
-    test('rejects a field that names itself on an entity that excludes it', () => {
-      const m = model({
-        entities: [{
-          ...orders(),
-          excludedFields: ['total'],
-          fields: [
-            ...orders().fields,
-            {name: 'total', expression: 'orders.total * 2'},
-          ],
-        }, {...orders(), name: 'web_orders', extends: ['orders']}],
-      });
-      expect(validatePushRequirements([loaded(m)]))
-          .toEqual([
-            "field 'orders.total' in model 'm' (doc) names itself; a field " +
-                'expression may name other fields of its entity, but not ' +
-                'itself, directly or through other fields; to read the ' +
-                "column of that name, write it without the qualifier: " +
-                "'total'.",
-          ]);
-    });
-
-    // The parser reserves `Date`, so it reads `Date.a` only with the qualifier
-    // renamed, as the graph generators read it.
-    test('rejects a field that names itself on an entity whose name the parser reserves', () => {
-      const m = model({
-        entities: [{
-          name: 'Date',
-          dataSource: 'p.d.dates',
-          keys: ['id'],
-          fields: [
-            {name: 'id', expression: 'id'},
-            {name: 'a', expression: 'Date.b + 1'},
-            {name: 'b', expression: 'Date.a - 1'},
-          ],
-        }],
-      });
-      expect(validatePushRequirements([loaded(m)])
-                 .map(e => e.slice(0, e.indexOf(';'))))
-          .toEqual([
-            "field 'Date.a' in model 'm' (doc) names itself through 'Date.b'",
-            "field 'Date.b' in model 'm' (doc) names itself through 'Date.a'",
-          ]);
-    });
-
-    test.each([
-      // Ossie's grammar reads an unclosed `/*` as `/` and `*`, so the text
-      // does not parse, and the words after it name nothing.
-      ['amount /* see orders.x', [],
-       ["field 'orders.x' in model 'm' (doc): kcmd could not read its SQL, so the fields it reads were not checked."]],
-      // A high surrogate with no low surrogate after it is one character, so
-      // the name after it is read where it is written.
-      ["'\uD800' || orders.x", ["field 'orders.x' in model 'm' (doc) names itself"], []],
-    ])('checks an OSSIE_SQL_2026 field text for a self-reference as Ossie\'s grammar reads it: %p', (text, errors, warnings) => {
-      const m = model({
-        entities: [{
-          name: 'orders',
-          dataSource: '',
-          keys: [],
-          fields: [{name: 'x', dialects: [{dialect: 'OSSIE_SQL_2026', expression: text}]}],
-        }],
-      });
-      const got: string[] = [];
-      expect(validatePushRequirements([loaded(m)], {warnings: got})
-                 .map(e => e.slice(0, e.indexOf(';'))))
-          .toEqual(errors);
-      expect(got).toEqual(warnings);
-    });
-
-    // The cycle is in the subtype's own binding, so it is the subtype's error;
-    // a cycle the supertype holds alone is reported on the supertype only.
-    test('rejects a field that names itself through a field it inherits, on the entity that binds it', () => {
-      const m = model({
-        entities: [
-          {
-            name: 'party',
-            dataSource: 'p.d.party',
-            keys: ['id'],
-            fields: [
-              {name: 'id', expression: 'id'},
-              {name: 'a', expression: 'party.b + 1'},
-              {name: 'b', expression: 'b'},
-              {name: 'total', expression: 'party.total * 2'},
-            ],
-          },
-          {
-            name: 'customer',
-            dataSource: 'p.d.customer',
-            keys: ['id'],
-            extends: ['party'],
-            fields: [
-              {name: 'id', expression: 'id'},
-              {name: 'b', expression: 'customer.a - 1'},
-            ],
-          },
-        ],
-      });
-      const errors = validatePushRequirements([loaded(m)]);
-      expect(errors).toEqual([
-        "field 'party.total' in model 'm' (doc) names itself; a field " +
-            'expression may name other fields of its entity, but not ' +
-            'itself, directly or through other fields; to read the column ' +
-            "of that name, write it without the qualifier: 'total'.",
-        "field 'customer.b' in model 'm' (doc) names itself through " +
-            "'customer.a'; a field expression may name other fields of its " +
-            'entity, but not itself, directly or through other fields.',
-        "field 'customer.a' in model 'm' (doc) names itself through " +
-            "'customer.b'; a field expression may name other fields of its " +
-            'entity, but not itself, directly or through other fields.',
-      ]);
-    });
-
-    // An inherited text is read in its tables' dialect: `#>>` is an operator
-    // in PostgreSQL, and `#` starts a comment in BigQuery, Spanner and MySQL.
-    const CLOUDSQL = 'cloudsql.googleapis.com/projects/p/locations/l/instances/i/databases/d';
-    const ALLOYDB = (t: string) => `alloydb.googleapis.com/projects/p/locations/l/clusters/c/databases/d/schemas/public/tables/${t}`;
-    const POSTGRES_CLOUDSQL = (t: string) => `${CLOUDSQL}/schemas/public/tables/${t}`;
-    const SPANNER = (t: string) => `spanner.googleapis.com/projects/p/instances/i/databases/d/tables/${t}`;
-    const BIGQUERY = (t: string) => `bigquery.googleapis.com/projects/p/datasets/d/tables/${t}`;
-    // Party, with `label`, and Customer, which inherits it and binds `code`.
-    const inheriting = (
-        table: (t: string) => string, sourceDialect: string|undefined,
-        label: Partial<Field>, code: Partial<Field>) => {
-      const entity = (name: string, fields: Field[], extended?: string[]) => ({
-        name, authoredSource: table(name), dataSource: table(name),
-        ...(sourceDialect ? {sourceDialect} : {}), keys: ['id'],
-        ...(extended ? {extends: extended} : {}),
-        fields: [{name: 'id', expression: 'id'}, ...fields],
-      });
-      return model({
-        entities: [
-          entity('party', [
-            {name: 'data', expression: 'data'},
-            {name: 'code', expression: 'code'},
-            {name: 'label', ...label},
-          ]),
-          entity('customer', [{name: 'code', ...code}], ['party']),
-        ],
-      });
-    };
-    const cycles = (m: SemanticModel, load = {}) =>
-        validatePushRequirements([loaded(m)], {load})
-            .filter(e => e.includes('names itself'))
-            .map(e => e.slice(0, e.indexOf(';')));
-    test.each([
-      ['AlloyDB', ALLOYDB, undefined, 2],
-      ['PostgreSQL Cloud SQL', POSTGRES_CLOUDSQL, 'POSTGRES', 2],
-      ['MySQL Cloud SQL', (t: string) => `${CLOUDSQL}/tables/${t}`, 'MYSQL', 0],
-      ['PostgreSQL-dialect Spanner', SPANNER, 'POSTGRES', 2],
-      ['GoogleSQL Spanner', SPANNER, 'SPANNER', 0],
-      ['BigQuery', BIGQUERY, undefined, 0],
-    ])('reads an inherited text with #>> on %s tables in their dialect', (_, table, sourceDialect, count) => {
-      const m = inheriting(
-          table, sourceDialect,
-          {expression: "party.data #>> '{tier}' || party.code"},
-          {expression: 'customer.label'});
-      expect(cycles(m)).toHaveLength(count);
-    });
-
-    // A field gives the text its tables' database runs: its entry for their
-    // dialect, else its ANSI_SQL one. Here only the ANSI_SQL entries name
-    // each other, and only when read as PostgreSQL.
-    test('reads no ANSI_SQL entry that an AlloyDB entry overrides on AlloyDB tables', () => {
-      const m = inheriting(
-          ALLOYDB, undefined,
-          {dialects: [
-            {dialect: 'ALLOYDB', expression: "'ok'"},
-            {dialect: 'ANSI_SQL', expression: 'party.data # GoogleSQL comment: was party.code'},
-          ]},
-          {dialects: [
-            {dialect: 'ALLOYDB', expression: 'c_code'},
-            {dialect: 'ANSI_SQL', expression: 'customer.label'},
-          ]});
-      expect(cycles(m)).toEqual([]);
-    });
-
-    // A Spanner database runs the SPANNER or the POSTGRES entry. With no
-    // lookup of the tables' dialect, the text it runs is not known, so no
-    // text is read, also when push reads an ANSI_SQL text without the dialect.
-    test.each([{}, {readWithoutDialect: true}])('reads no text on Spanner tables whose dialect no lookup read: %o', load => {
-      const m = inheriting(
-          SPANNER, undefined,
-          {dialects: [{dialect: 'POSTGRES', expression: 'label'}]},
-          {dialects: [
-            {dialect: 'SPANNER', expression: 'c_code'},
-            {dialect: 'ANSI_SQL', expression: 'customer.code + 1'},
-          ]});
-      expect(cycles(m, load)).toEqual([]);
-    });
-
-    // The running entries form the cycle. The other entry of `code` names
-    // `code` itself when read as PostgreSQL, but no database of these tables
-    // runs it.
-    test.each<[string, (t: string) => string, string|undefined, SqlDialect, SqlDialect]>([
-      ['AlloyDB', ALLOYDB, undefined, 'ALLOYDB', 'ANSI_SQL'],
-      ['PostgreSQL Cloud SQL', POSTGRES_CLOUDSQL, 'POSTGRES', 'POSTGRES', 'ANSI_SQL'],
-      ['PostgreSQL-dialect Spanner', SPANNER, 'POSTGRES', 'POSTGRES', 'ANSI_SQL'],
-      ['BigQuery', BIGQUERY, undefined, 'ANSI_SQL', 'ALLOYDB'],
-    ])('reads only the text that runs on %s tables', (_, table, sourceDialect, runs, other) => {
-      const m = inheriting(
-          table, sourceDialect,
-          {dialects: [{dialect: runs, expression: "party.code || 'x'"}]},
-          {dialects: [
-            {dialect: runs, expression: 'customer.label'},
-            {dialect: other, expression: 'customer.data # customer.code'},
-          ]});
-      expect(cycles(m)).toEqual([
-        "field 'customer.code' in model 'm' (doc) names itself through 'customer.label'",
-        "field 'customer.label' in model 'm' (doc) names itself through 'customer.code'",
-      ]);
-    });
-
-    test('accepts an inherited field that names its supertype\'s siblings', () => {
-      const m = model({
-        entities: [
-          {
-            name: 'party',
-            dataSource: 'p.d.party',
-            keys: ['id'],
-            fields: [
-              {name: 'id', expression: 'id'},
-              {name: 'gross', expression: 'g_amt'},
-              {name: 'net', expression: 'party.gross - 1'},
-            ],
-          },
-          {
-            name: 'customer',
-            dataSource: 'p.d.customer',
-            keys: ['id'],
-            extends: ['party'],
-            fields: [
-              {name: 'id', expression: 'id'},
-              {name: 'gross', expression: 'g_amt'},
-            ],
-          },
-        ],
-      });
-      expect(validatePushRequirements([loaded(m)]))
-          .toEqual([]);
-    });
-
-    test('accepts a chain of fields that name their siblings', () => {
-      const m = model({
-        entities: [{
-          ...orders(),
-          fields: [
-            ...orders().fields,
-            {name: 'a', expression: 'x + y'},
-            {name: 'b', expression: 'orders.a * 2'},
-            {name: 'c', expression: 'orders.b + orders.a + orders.net_amount'},
-          ],
-        }],
-      });
-      expect(validatePushRequirements([loaded(m)]))
-          .toEqual([]);
-    });
   });
 
   describe('across dialects', () => {
@@ -3132,13 +2590,14 @@ ${extraMetric}`;
   });
 });
 
-
 // Push checks names again, for a model built in memory and a profile that
 // reaches `model.profiles` without the loader, and is the only place the
 // description limit and metric-field collisions are checked.
 describe('push checks names and description lengths', () => {
-  const customer: Entity =
-      {name: 'customer', dataSource: 'p.d.c', keys: ['id'], fields: []};
+  const customer: Entity = {
+    name: 'customer', dataSource: 'p.d.c', keys: ['id'],
+    fields: [{name: 'id', expression: 'id'}],
+  };
   const withNames = (over: Partial<SemanticModel> = {}) => model({
     entities: [{
       name: 'orders', dataSource: 'p.d.o', keys: ['id'],
@@ -3157,7 +2616,7 @@ describe('push checks names and description lengths', () => {
       name: 'sales/orders',
       entities: [{
         name: 'my-entity', dataSource: 'p.d.o', keys: ['id'],
-        fields: [{name: 'order date', expression: 'id'}],
+        fields: [{name: 'id', expression: 'id'}, {name: 'order date', expression: 'id'}],
       }, customer],
       metrics: [{name: '2024_orders', expression: 'COUNT(*)'} as Metric],
       relationships: [{
@@ -3267,7 +2726,7 @@ describe('push checks names and description lengths', () => {
 
 // Loads model `name` from the YAML of its lists, with bindings optional.
 const loadOne = (name: string, lists: string, opts: LoadOptions = {}) => loadModels(
-    `version: "0.2.0.dev0/google"\nsemantic_model:\n  - name: ${name}\n${lists}`,
+    `version: "0.3.0.dev0/google"\nname: ${name}\n${lists}`,
     {bindingOptional: true, ...opts}).models[0];
 const BQ_TABLE = (t: string) =>
     `bigquery.googleapis.com/projects/p/datasets/d/tables/${t}`;
@@ -3285,8 +2744,8 @@ describe('validateDeployments', () => {
   type Engine = keyof typeof TARGET;
   // A deployment entry named after its engine.
   const deployment = (engine: Engine, profile?: string) =>
-      `      - name: ${engine}\n        target: ${TARGET[engine]}\n` +
-      (profile ? `        profile: ${profile}\n` : '');
+      `  - name: ${engine}\n    target: ${TARGET[engine]}\n` +
+      (profile ? `    profile: ${profile}\n` : '');
   const BQ = deployment('bigquery');
   // Purchases join customers, with the customer table and the join bound
   // unless `customer` or `join` is false, and fields c_name and note bound
@@ -3297,25 +2756,25 @@ describe('validateDeployments', () => {
     metric = '',
   } = {}) => {
     const field = (name: string) =>
-        `{ name: ${name}${unbound ? '' : `, expression: ${name}`} }`;
-    return loadOne('commerce', `${deployments && `    deployments:\n${deployments}`}\
-    entities:
-      - name: customer
-${customer ? `        source: ${BQ_TABLE('customer')}\n` : ''}\
-        primary_key: [c_id]
-        fields: [{ name: c_id, expression: c_id }, ${field('c_name')}]
-      - name: purchase
-        source: ${BQ_TABLE('purchase')}
-        primary_key: [p_id]
-        fields:
-          - { name: p_id, expression: p_id }
-          - { name: amount, expression: amt }
-          - ${field('note')}
-          - { name: noted, expression: "purchase.note || '!'" }
-    relationships:
-      - { name: placed_by, from: purchase, to: customer${
-          join ? ', from_columns: [p_customer], to_columns: [c_id]' : ''} }
-${metric && `    metrics:\n      - ${metric}\n`}`);
+        `{ name: ${name}${unbound ? '' : `, expression: ${ansi(name)}`} }`;
+    return loadOne('commerce', `${deployments && `deployments:\n${deployments}`}\
+entities:
+  - name: customer
+${customer ? `    source: ${BQ_TABLE('customer')}\n` : ''}\
+    primary_key: [c_id]
+    fields: [{ name: c_id, expression: ${ansi('c_id')} }, ${field('c_name')}]
+  - name: purchase
+    source: ${BQ_TABLE('purchase')}
+    primary_key: [p_id]
+    fields:
+      - { name: p_id, expression: ${ansi('p_id')} }
+      - { name: amount, expression: ${ansi('amt')} }
+      - ${field('note')}
+      - { name: p_customer, expression: ${ansi('p_customer')} }
+relationships:
+  - { name: placed_by, from: purchase, to: customer${
+      join ? ', from_columns: [p_customer], to_columns: [c_id]' : ''} }
+${metric && `metrics:\n  - ${metric}\n`}`);
   };
   const check = (m: SemanticModel) => validateDeployments(m, 'commerce', {});
   // The start of the error saying deployment `engine` uses the model file's
@@ -3365,24 +2824,17 @@ ${metric && `    metrics:\n      - ${metric}\n`}`);
     expect(check(commerce(
                {customer: false, deployments: deployment('bigquery', 'default')})))
         .toEqual([UNBOUND('bigquery')]);
-    const notes = '{ name: m, expression: "COUNT(purchase.note)" }';
+    const notes = `{ name: m, expression: ${ansi('COUNT(purchase.note)')} }`;
     expect(check(commerce({unbound: true, deployments: all, metric: notes})))
         .toEqual([
           NAME_AND_NOTE(['bigquery', 'spanner']),
           READS(['bigquery', 'alloydb'], 'm', 'purchase.note'),
         ]);
-    const noted = '{ name: m, expression: "COUNT(purchase.noted)" }';
-    expect(check(commerce({unbound: true, deployments: BQ, metric: noted})))
-        .toEqual([
-          NAME_AND_NOTE('bigquery'),
-          READS('bigquery', 'm', 'purchase.noted', false),
-        ]);
   });
 
   // A graph gives a node table only to a concrete leaf entity, so a BigQuery
   // or Spanner deployment of the model file's own bindings needs an
-  // expression for each of its fields, inherited ones included. A field that
-  // reads one with no expression, such as noted, is bound once that one is.
+  // expression for each of its fields, inherited ones included.
   test('names every field of a concrete leaf entity with no expression, on a graph deployment of the model file\'s own bindings', () => {
     const all = BQ + deployment('spanner') + deployment('alloydb');
     expect(check(commerce({unbound: true, deployments: all})))
@@ -3402,24 +2854,24 @@ ${metric && `    metrics:\n      - ${metric}\n`}`);
     // Vip extends party and states `vip` among its fields. Party is abstract
     // when `abstract`, and otherwise has a table.
     const parties = (abstract: boolean, vip = '') =>
-        loadOne('commerce', `    deployments:\n${BQ}\
-    entities:
-      - name: party
-${abstract ? '        abstract: true\n' : `        source: ${BQ_TABLE('party')}
-        primary_key: [id]\n`}\
-        fields:
-          - { name: id${abstract ? '' : ', expression: id'} }
-          - { name: label }
-      - name: vip
-        extends: [party]
-        source: ${BQ_TABLE('vip')}
-        primary_key: [id]
-        fields: [{ name: id, expression: id }${vip}]
+        loadOne('commerce', `deployments:\n${BQ}\
+entities:
+  - name: party
+${abstract ? '    abstract: true\n' : `    source: ${BQ_TABLE('party')}
+    primary_key: [id]\n`}\
+    fields:
+      - { name: id${abstract ? '' : `, expression: ${ansi('id')}`} }
+      - { name: label }
+  - name: vip
+    extends: [party]
+    source: ${BQ_TABLE('vip')}
+    primary_key: [id]
+    fields: [{ name: id, expression: ${ansi('id')} }${vip}]
 `);
     const LABEL = NO_EXPRESSION('bigquery', "field 'vip.label'");
     expect(check(parties(true))).toEqual([LABEL]);
     expect(check(parties(false))).toEqual([LABEL]);
-    expect(check(parties(true, ', { name: label, expression: v_label }')))
+    expect(check(parties(true, `, { name: label, expression: ${ansi('v_label')} }`)))
         .toEqual([]);
   });
 
@@ -3427,26 +2879,24 @@ ${abstract ? '        abstract: true\n' : `        source: ${BQ_TABLE('party')}
   // and holds no graph. A BigQuery deployment counts the text a graph push's
   // pruning reads, the one the sources' dialect selects.
   test('an AlloyDB deployment checks only the fields that a metric\'s ALLOYDB or ANSI_SQL text reads', () => {
-    // `metric` is the expression of metric `m`, and `label` that of field
-    // `label`. With `shop`, a BigQuery table joins the bindings, so they span
-    // systems.
-    const alloyDb = (metric: string, {label = 'c_id', shop = false} = {}) =>
-        loadOne('commerce', `    deployments:\n${deployment('alloydb')}${BQ}\
-    entities:
-      - name: customer
-        source: ${TARGET.alloydb}/schemas/public/tables/customer
-        primary_key: [c_id]
-        fields:
-          - { name: c_id, expression: c_id }
-          - { name: note }
-          - { name: label, expression: ${label} }
-${shop ? `      - { name: shop, source: ${BQ_TABLE('shop')}, primary_key: [s_id],
-          fields: [{ name: s_id, expression: s_id }] }\n` : ''}\
-    metrics:
-      - { name: m, expression: ${metric} }
+    // `metric` is the expression of metric `m`. With `shop`, a BigQuery table
+    // joins the bindings, so they span systems.
+    const alloyDb = (metric: string, {shop = false} = {}) =>
+        loadOne('commerce', `deployments:\n${deployment('alloydb')}${BQ}\
+entities:
+  - name: customer
+    source: ${TARGET.alloydb}/schemas/public/tables/customer
+    primary_key: [c_id]
+    fields:
+      - { name: c_id, expression: ${ansi('c_id')} }
+      - { name: note }
+${shop ? `  - { name: shop, source: ${BQ_TABLE('shop')}, primary_key: [s_id],
+      fields: [{ name: s_id, expression: ${ansi('s_id')} }] }\n` : ''}\
+metrics:
+  - { name: m, expression: ${metric} }
 `);
     // A dialect list with one text per [dialect, text] entry.
-    const texts = (...entries: Array<[string, string]>) => `{ dialects: [${
+    const texts = (...entries: Array<[string, string]>) => `{ nonportable_dialects: [${
         entries.map(([d, e]) => `{ dialect: ${d}, expression: "${e}" }`)
             .join(', ')}] }`;
     const both = (bigQuery: string, alloyDbText: string) =>
@@ -3463,15 +2913,6 @@ ${shop ? `      - { name: shop, source: ${BQ_TABLE('shop')}, primary_key: [s_id]
     expect(check(alloyDb(both(C_ID, NOTE)))).toEqual([
       READS(['alloydb', 'bigquery'], 'm', 'customer.note'), NO_NOTE,
     ]);
-    // A field the metric reads is read the same way. A field reads a sibling
-    // field as `entity.field`.
-    const viaLabel = '"COUNT(customer.label)"';
-    expect(check(alloyDb(viaLabel, {label: both('customer.note', 'c_id')})))
-        .toEqual([NO_NOTE]);
-    expect(check(alloyDb(viaLabel, {label: both('c_id', 'customer.note')})))
-        .toEqual([
-          READS(['alloydb', 'bigquery'], 'm', 'customer.label', false), NO_NOTE,
-        ]);
   });
 
   test('names every concrete entity and relationship left unbound', () => {
@@ -3482,7 +2923,7 @@ ${shop ? `      - { name: shop, source: ${BQ_TABLE('shop')}, primary_key: [s_id]
     expect(check(m)).toEqual([UNBOUND(
         'alloydb',
         "entities 'customer' and 'purchase' without a source and " +
-            "relationships 'placed_by' and 'billed_to' without join columns")]);
+            "relationships 'placed_by' and 'billed_to' without join fields")]);
     // An abstract entity has no table, so it needs no source.
     const exempt = commerce({deployments: BQ});
     exempt.entities.push(
@@ -3490,17 +2931,17 @@ ${shop ? `      - { name: shop, source: ${BQ_TABLE('shop')}, primary_key: [s_id]
     expect(check(exempt)).toEqual([]);
     // A concrete entity that another extends has a table of its own, so it
     // needs a source too.
-    const hierarchy = (abstract: boolean) => loadOne('commerce', `    deployments:
+    const hierarchy = (abstract: boolean) => loadOne('commerce', `deployments:
 ${BQ}${deployment('spanner')}\
-    entities:
-      - name: customer
-${abstract ? '        abstract: true\n' : '        primary_key: [c_id]\n'}\
-        fields: [{ name: c_id${abstract ? '' : ', expression: c_id'} }]
-      - name: vip
-        extends: [customer]
-        source: ${BQ_TABLE('vip')}
-        primary_key: [c_id]
-        fields: [{ name: c_id, expression: c_id }]
+entities:
+  - name: customer
+${abstract ? '    abstract: true\n' : '    primary_key: [c_id]\n'}\
+    fields: [{ name: c_id${abstract ? '' : `, expression: ${ansi('c_id')}`} }]
+  - name: vip
+    extends: [customer]
+    source: ${BQ_TABLE('vip')}
+    primary_key: [c_id]
+    fields: [{ name: c_id, expression: ${ansi('c_id')} }]
 `);
     expect(check(hierarchy(false)))
         .toEqual([UNBOUND(['bigquery', 'spanner'])]);
@@ -3516,7 +2957,7 @@ ${abstract ? '        abstract: true\n' : '        primary_key: [c_id]\n'}\
         'queried until it is bound.';
     const NO_DEFAULT = "model 'commerce' (commerce) has an unbound 'default' " +
         "profile: the model file leaves entity 'customer' without a source " +
-        "and relationship 'placed_by' without join columns. It cannot be " +
+        "and relationship 'placed_by' without join fields. It cannot be " +
         "queried through 'default'.";
     // Complete bindings give nothing, and fields without an expression do not
     // count. Neither do incomplete bindings a deployment uses, which the
@@ -3532,7 +2973,7 @@ ${abstract ? '        abstract: true\n' : '        primary_key: [c_id]\n'}\
            [commerce({customer: false}), "entity 'customer' without a source"],
            [
              commerce({join: false}),
-             "relationship 'placed_by' without join columns",
+             "relationship 'placed_by' without join fields",
            ],
     ] as const) {
       expect(warned(m)).toEqual([NON_EXECUTABLE(left)]);
@@ -3558,7 +2999,7 @@ ${abstract ? '        abstract: true\n' : '        primary_key: [c_id]\n'}\
         `'bigquery' targets BigQuery, where metric 'm' cannot be a measure: ${
             why}.`;
     const anchored = (e: string) =>
-        `{ name: m, entity: purchase, expression: "${e}" }`;
+        `{ name: m, entity: purchase, expression: ${ansi(e)} }`;
 
     test('rejects a metric that cannot be a measure, on BigQuery only, and adds no measure error for an entity that lacks primary_key', () => {
       const STDDEV = 'it uses STDDEV, which BigQuery does not allow in a ' +
@@ -3591,7 +3032,7 @@ ${abstract ? '        abstract: true\n' : '        primary_key: [c_id]\n'}\
       // Two BigQuery deployments, on graphs g and g2, get one message that
       // names both.
       expect(check(commerce({
-        deployments: `${BQ}      - name: dev\n        target: ${BQ_TARGET}2\n`,
+        deployments: `${BQ}  - name: dev\n    target: ${BQ_TARGET}2\n`,
         metric: anchored('STDDEV(purchase.amount)'),
       }))).toEqual([
         "model 'commerce' (commerce) deployments 'bigquery' and 'dev' target " +
@@ -3599,7 +3040,7 @@ ${abstract ? '        abstract: true\n' : '        primary_key: [c_id]\n'}\
       ]);
       expect(check(commerce({
         deployments: deployment('spanner') + deployment('alloydb'),
-        metric: '{ name: m, expression: "STDDEV(purchase.amount)" }',
+        metric: `{ name: m, expression: ${ansi('STDDEV(purchase.amount)')} }`,
       }))).toEqual([]);
       for (const e of [
              'SUM(purchase.amount)', 'COUNT(DISTINCT purchase.p_id)',
@@ -3611,7 +3052,7 @@ ${abstract ? '        abstract: true\n' : '        primary_key: [c_id]\n'}\
              'CASE WHEN COUNT(purchase.p_id) = 0 THEN NULL ' +
                  'ELSE SUM(purchase.amount) / COUNT(purchase.p_id) END',
            ]) {
-        expect({e, errors: bigQuery(`{ name: m, expression: "${e}" }`)})
+        expect({e, errors: bigQuery(`{ name: m, expression: ${ansi(e)} }`)})
             .toEqual({e, errors: []});
       }
       expect(bigQuery(anchored('COUNT(*)'))).toEqual([]);
@@ -3620,8 +3061,7 @@ ${abstract ? '        abstract: true\n' : '        primary_key: [c_id]\n'}\
       const KEYLESS_PURCHASE =
           `${OWN('bigquery')}which leave entity 'purchase' without a ` +
           'primary_key; a BigQuery graph deployment needs a primary_key on ' +
-          'every concrete leaf entity. Declare primary_key on the entity, or ' +
-          'use a named profile that states one.';
+          'every concrete leaf entity. Declare primary_key on the entity.';
       for (const e of ['SUM(purchase.amount)', 'COUNT(*)']) {
         expect({e, errors: bigQuery(anchored(e), {keys: []})})
             .toEqual({e, errors: [KEYLESS_PURCHASE]});
@@ -3640,7 +3080,7 @@ ${abstract ? '        abstract: true\n' : '        primary_key: [c_id]\n'}\
     // the qualifier renamed, as the generator reads it.
     test('reads a metric on an entity named like a word the parser reserves', () => {
       const onDate = (e: string) => {
-        const m = onBigQuery(`{ name: m, expression: "${e}" }`);
+        const m = onBigQuery(`{ name: m, expression: ${ansi(e)} }`);
         m.entities.push({...m.entities[1], name: 'Date'});
         return check(m);
       };
@@ -3693,7 +3133,7 @@ ${abstract ? '        abstract: true\n' : '        primary_key: [c_id]\n'}\
       expect(check(commerce({
         unbound: true,
         deployments: BQ,
-        metric: '{ name: m, expression: "STDDEV(purchase.note)" }',
+        metric: `{ name: m, expression: ${ansi('STDDEV(purchase.note)')} }`,
       }))).toEqual([
         NAME_AND_NOTE('bigquery'), READS('bigquery', 'm', 'purchase.note'),
       ]);
@@ -3701,7 +3141,7 @@ ${abstract ? '        abstract: true\n' : '        primary_key: [c_id]\n'}\
       expect(bigQuery(anchored('STDDEV(purchase.amount)'), {abstract: true}))
           .toEqual([]);
       const extended = onBigQuery(
-          '{ name: m, entity: customer, expression: "STDDEV(customer.c_id)" }');
+          `{ name: m, entity: customer, expression: ${ansi('STDDEV(customer.c_id)')} }`);
       extended.entities.push(
           {...extended.entities[0], name: 'vip', extends: ['customer']});
       expect(check(extended)).toEqual([]);
@@ -3729,19 +3169,17 @@ ${abstract ? '        abstract: true\n' : '        primary_key: [c_id]\n'}\
         return check(m);
       };
 
-      // Field noted reads note, and gets no error of its own. The tests of
-      // projectlessFunction cover each way to write the name.
-      test('rejects a field that calls one, but not a field that reads that field', () => {
+      // The tests of projectlessFunction cover each way to write the name.
+      test('rejects a field that calls a projectless user-defined function', () => {
         expect(withNote('ds.f(note)'))
             .toEqual([PROJECTLESS("field 'purchase.note'")]);
-        // The entity's qualifier is renamed, as the generator reads a metric.
         const m = commerce({deployments: BQ});
         m.entities.push({
           ...m.entities[1],
           name: 'Date',
           fields: [
             {name: 'p_id', expression: 'p_id'},
-            {name: 'day', expression: 'ds.f(Date.p_id)'},
+            {name: 'day', expression: 'ds.f(p_id)'},
           ],
         });
         expect(check(m)).toEqual([PROJECTLESS("field 'Date.day'")]);
@@ -3762,7 +3200,7 @@ ${abstract ? '        abstract: true\n' : '        primary_key: [c_id]\n'}\
           `${OWN('bigquery')}which leave entity 'purchase' without a ` +
               'primary_key; a BigQuery graph deployment needs a primary_key ' +
               'on every concrete leaf entity. Declare primary_key on the ' +
-              'entity, or use a named profile that states one.',
+              'entity.',
           PROJECTLESS("field 'purchase.note'"),
         ]);
         const abstract = commerce({deployments: BQ});
@@ -3783,7 +3221,7 @@ ${abstract ? '        abstract: true\n' : '        primary_key: [c_id]\n'}\
             .toEqual([PROJECTLESS("metric 'm'")]);
         // The entity's qualifier is renamed, as the measure check reads it.
         const onDate = onBigQuery(
-            '{ name: m, expression: "SUM(ds.f(Date.amount))" }');
+            `{ name: m, expression: ${ansi('SUM(ds.f(Date.amount))')} }`);
         onDate.entities.push({...onDate.entities[1], name: 'Date'});
         expect(check(onDate)).toEqual([PROJECTLESS("metric 'm'")]);
         for (const e of [
@@ -3808,8 +3246,8 @@ ${abstract ? '        abstract: true\n' : '        primary_key: [c_id]\n'}\
       test('rejects a field only under the profile that binds it so', () => {
         const m = commerce({
           deployments:
-              `${BQ}      - name: dev\n        target: ${BQ_TARGET}2\n` +
-              '        profile: ops\n',
+              `${BQ}  - name: dev\n    target: ${BQ_TARGET}2\n` +
+              '    profile: ops\n',
         });
         m.profiles = [{
           name: 'ops',
@@ -3843,7 +3281,7 @@ ${abstract ? '        abstract: true\n' : '        primary_key: [c_id]\n'}\
       return check(m);
     };
     const SUM =
-        '{ name: m, entity: purchase, expression: "SUM(purchase.amount)" }';
+        `{ name: m, entity: purchase, expression: ${ansi('SUM(purchase.amount)')} }`;
 
     test('a Spanner deployment fails while its profile leaves a metric available', () => {
       expect(underOps('spanner', SUM, {metricsExclude: '*'})).toEqual([]);
@@ -3859,7 +3297,7 @@ ${abstract ? '        abstract: true\n' : '        primary_key: [c_id]\n'}\
       // so Spanner still requires listing it in metrics_exclude.
       const cross = commerce({
         deployments: deployment('spanner', 'ops'),
-        metric: '{ name: m, expression: "SUM(purchase.amount) / COUNT(customer.c_id)" }',
+        metric: `{ name: m, expression: ${ansi('SUM(purchase.amount) / COUNT(customer.c_id)')} }`,
       });
       cross.relationships = [];
       cross.profiles = [{name: 'ops', entities: [], relationships: []}];
@@ -3871,8 +3309,7 @@ ${abstract ? '        abstract: true\n' : '        primary_key: [c_id]\n'}\
     });
 
     test('a BigQuery deployment holds each metric its profile leaves to the measure rules, with the keys the profile states', () => {
-      const spread = '{ name: m, entity: purchase, ' +
-          'expression: "STDDEV(purchase.amount)" }';
+      const spread = `{ name: m, entity: purchase, expression: ${ansi('STDDEV(purchase.amount)')} }`;
       // A metric the profile excludes, or prunes for a field it excludes, is
       // held to none of this.
       expect(underOps('bigquery', spread, {metricsExclude: ['m']})).toEqual([]);
@@ -3884,14 +3321,17 @@ ${abstract ? '        abstract: true\n' : '        primary_key: [c_id]\n'}\
             "where metric 'm' cannot be a measure: it uses STDDEV, which " +
             'BigQuery does not allow in a measure (SUM, AVG, COUNT, MIN, MAX).',
       ]);
-      // Purchase has no key in the model file, and profile ops states one.
-      const keyed = {entities: [{name: 'purchase', primaryKey: ['p_id']}]};
-      expect(underOps('bigquery', SUM, keyed, [])).toEqual([]);
+      // In 0.3.0, a profile keeps the model file's key shape: it may rebind an
+      // existing primary_key, and a keyless model entity directs the author to
+      // the model file.
+      const rekeyed = {entities: [{name: 'purchase', primaryKey: ['p_id']}]};
+      expect(underOps('bigquery', SUM, rekeyed, ['p_id'])).toEqual([]);
       expect(underOps('bigquery', SUM, {}, [])).toEqual([
         "model 'commerce' (commerce) deployment 'bigquery' targets BigQuery, " +
         "and profile 'ops' leaves entity 'purchase' without a primary_key; a " +
         'BigQuery graph deployment needs a primary_key on every concrete ' +
-        "leaf entity, so state primary_key for the entity in profile 'ops'.",
+        "leaf entity, so declare primary_key on the entity in the model " +
+        "file; a profile keeps the model file's key shape.",
       ]);
     });
 
@@ -3913,8 +3353,7 @@ ${abstract ? '        abstract: true\n' : '        primary_key: [c_id]\n'}\
         (change: (m: SemanticModel) => void, deployments = BQ) => {
           const m = commerce({
             deployments,
-            metric: '{ name: revenue, entity: purchase, expression: ' +
-                '"SUM(purchase.amount)" }',
+            metric: `{ name: revenue, entity: purchase, expression: ${ansi('SUM(purchase.amount)')} }`,
           });
           change(m);
           return check(m);
@@ -3971,8 +3410,7 @@ ${abstract ? '        abstract: true\n' : '        primary_key: [c_id]\n'}\
       expect(named('C_ID', [])).toEqual([
         `${OWN('bigquery')}which leave entity 'customer' without a ` +
         'primary_key; a BigQuery graph deployment needs a primary_key on ' +
-        'every concrete leaf entity. Declare primary_key on the entity, or ' +
-        'use a named profile that states one.',
+        'every concrete leaf entity. Declare primary_key on the entity.',
       ]);
     });
 
@@ -4177,7 +3615,7 @@ ${abstract ? '        abstract: true\n' : '        primary_key: [c_id]\n'}\
       expect(errorsAfter(nine, deployment('spanner'))).toEqual([]);
       expect(errorsAfter(
                  nine, deployment('bigquery', 'ops') +
-                     `      - name: dev\n        target: ${BQ_TARGET}2\n`))
+                     `  - name: dev\n    target: ${BQ_TARGET}2\n`))
           .toEqual([IN(NINE, 'BigQuery', 'dev')]);
     });
   });
@@ -4190,21 +3628,21 @@ ${abstract ? '        abstract: true\n' : '        primary_key: [c_id]\n'}\
             `${OWN(engine)}which leave ${entities} without a primary_key; a ` +
         `${engine === 'bigquery' ? 'BigQuery' : 'Spanner'} graph deployment ` +
         'needs a primary_key on every concrete leaf entity. Declare ' +
-        `primary_key on ${each}, or use a named profile that states one.`;
+        `primary_key on ${each}.`;
     const NAMED_KEYLESS =
         (engine: 'BigQuery'|'Spanner', entities = "entity 'purchase'",
          each = 'the entity') =>
             `model 'commerce' (commerce) deployment '${engine.toLowerCase()}' ` +
         `targets ${engine}, and profile 'ops' leaves ${entities} without a ` +
         `primary_key; a ${engine} graph deployment needs a primary_key on ` +
-        `every concrete leaf entity, so state primary_key for ${each} in ` +
-        "profile 'ops'.";
+        `every concrete leaf entity, so declare primary_key on ${each} in ` +
+        "the model file; a profile keeps the model file's key shape.";
     // The end of the error for a join that does not match `pk`, the
     // primary_key of customer.
     const MISMATCH = (pk = '["c_id"]') =>
         `do not match primary_key ${pk} of 'customer'; a BigQuery graph edge ` +
-        "must join on its target's primary_key columns, in any order, and " +
-        'not on a unique key or extra columns.';
+        'must join on the primary_key of the node it references through the ' +
+        'join, in any order, and not on a unique key or extra fields.';
     // The errors for relationship placed_by joining on `to`, which does not
     // match `pk`: under the model file's own bindings of deployments `engine`,
     // and under profile ops on BigQuery.
@@ -4220,7 +3658,6 @@ ${abstract ? '        abstract: true\n' : '        primary_key: [c_id]\n'}\
     // Spanner reject purchase; AlloyDB and a catalog-only push accept it.
     test.each([
       ['neither key', {keys: [] as string[]}],
-      ['an empty unique key', {keys: [] as string[], uniqueKeys: [[]]}],
       ['only unique_keys', {keys: [] as string[], uniqueKeys: [['p_id']]}],
     ])('rejects a concrete leaf entity with %s on BigQuery and Spanner, and ' +
            'allows it on AlloyDB and catalog-only',
@@ -4288,6 +3725,7 @@ ${abstract ? '        abstract: true\n' : '        primary_key: [c_id]\n'}\
          () => {
            const withUkJoin = (deployments = '') => {
              const m = commerce({deployments});
+             m.entities[0].fields.push({name: 'c_email', expression: 'c_email'});
              m.entities[0].uniqueKeys = [['c_email']];
              m.relationships[0].destination.columns = ['c_email'];
              return m;
@@ -4307,6 +3745,7 @@ ${abstract ? '        abstract: true\n' : '        primary_key: [c_id]\n'}\
              deployments: deployment('bigquery', 'ops') +
                  deployment('spanner', 'ops') + deployment('alloydb', 'ops'),
            });
+           profiledUk.entities[0].fields.push({name: 'c_email', expression: 'c_email'});
            profiledUk.entities[0].uniqueKeys = [['c_email']];
            profiledUk.profiles = [{
              name: 'ops',
@@ -4329,6 +3768,7 @@ ${abstract ? '        abstract: true\n' : '        primary_key: [c_id]\n'}\
                  deployment('spanner', 'ops') + deployment('alloydb', 'ops'),
            });
            m.entities[1].keys = [];
+           m.entities[1].uniqueKeys = [['p_id']];
            m.profiles = [{
              name: 'ops',
              entities: [{name: 'purchase', uniqueKeys: [['p_id']]}],
@@ -4342,6 +3782,7 @@ ${abstract ? '        abstract: true\n' : '        primary_key: [c_id]\n'}\
            const alloyOnly =
                commerce({deployments: deployment('alloydb', 'ops')});
            alloyOnly.entities[1].keys = [];
+           alloyOnly.entities[1].uniqueKeys = [['p_id']];
            alloyOnly.profiles = m.profiles;
            expect(check(alloyOnly)).toEqual([]);
 
@@ -4352,6 +3793,7 @@ ${abstract ? '        abstract: true\n' : '        primary_key: [c_id]\n'}\
                  deployment('spanner', 'ops') + deployment('alloydb', 'ops'),
            });
            withChild.entities[1].keys = [];
+           withChild.entities[1].uniqueKeys = [['p_id']];
            withChild.entities.push({
              ...withChild.entities[1],
              name: 'online_purchase',
@@ -4361,6 +3803,7 @@ ${abstract ? '        abstract: true\n' : '        primary_key: [c_id]\n'}\
            withChild.profiles = m.profiles;
            expect(check(withChild)).toEqual([]);
 
+           m.entities[1].keys = ['p_id'];
            m.profiles = [{
              name: 'ops',
              entities: [{name: 'purchase', primaryKey: ['p_id']}],
@@ -4372,13 +3815,15 @@ ${abstract ? '        abstract: true\n' : '        primary_key: [c_id]\n'}\
     // A superset of a key covers it, so every non-BigQuery target accepts the
     // join, while a BigQuery graph edge must join on its target's primary_key
     // alone.
-    test('rejects to_columns that add a column to primary_key on BigQuery ' +
+    test('rejects to_columns that add a field to primary_key on BigQuery ' +
              'only, inline and under a named profile, and allows them on ' +
              'Spanner, AlloyDB and catalog-only',
          () => {
            const TO = '["c_id","c_region"]';
            const withSuperset = (deployments = '') => {
              const m = commerce({deployments});
+             m.entities[0].fields.push({name: 'c_region', expression: 'c_region'});
+             m.entities[1].fields.push({name: 'p_region', expression: 'p_region'});
              m.relationships[0].source.columns = ['p_customer', 'p_region'];
              m.relationships[0].destination.columns = ['c_id', 'c_region'];
              return m;
@@ -4386,13 +3831,17 @@ ${abstract ? '        abstract: true\n' : '        primary_key: [c_id]\n'}\
            expect(check(withSuperset(allEngines)))
                .toEqual([INLINE_JOIN('bigquery', TO)]);
 
-           // A primary_key column named twice, ignoring case, is no match
-           // either.
+           // In 0.3.0, naming a join field twice is reported by the graph
+           // key/join check.
            const repeated = commerce({deployments: BQ});
+           repeated.entities[1].fields.push({name: 'p_buyer', expression: 'p_buyer'});
            repeated.relationships[0].source.columns = ['p_customer', 'p_buyer'];
            repeated.relationships[0].destination.columns = ['c_id', 'C_ID'];
-           expect(check(repeated))
-               .toEqual([INLINE_JOIN('bigquery', '["c_id","C_ID"]')]);
+           expect(check(repeated)).toEqual([
+             `${OWN('bigquery')}under which relationship 'placed_by' lists ` +
+                 "join field 'customer.c_id' more than once in to_columns; " +
+                 'list each field once.',
+           ]);
 
            for (const m of [withSuperset(), withSuperset(otherEngines)]) {
              expect(check(m)).toEqual([]);
@@ -4404,6 +3853,8 @@ ${abstract ? '        abstract: true\n' : '        primary_key: [c_id]\n'}\
              deployments: deployment('bigquery', 'ops') +
                  deployment('spanner', 'ops') + deployment('alloydb', 'ops'),
            });
+           profiled.entities[0].fields.push({name: 'c_region', expression: 'c_region'});
+           profiled.entities[1].fields.push({name: 'p_region', expression: 'p_region'});
            profiled.profiles = [{
              name: 'ops',
              entities: [],
@@ -4424,6 +3875,12 @@ ${abstract ? '        abstract: true\n' : '        primary_key: [c_id]\n'}\
            const PK = '["c_id","c_region"]';
            const joined = (from: string[], to: string[], deployments = '') => {
              const m = commerce({deployments});
+             m.entities[0].fields.push(
+                 {name: 'c_region', expression: 'c_region'},
+                 {name: 'c_email', expression: 'c_email'});
+             m.entities[1].fields.push(
+                 {name: 'p_region', expression: 'p_region'},
+                 {name: 'p_email', expression: 'p_email'});
              m.entities[0].keys = ['c_id', 'c_region'];
              m.entities[0].uniqueKeys = [['c_email']];
              m.relationships[0].source.columns = from;
@@ -4478,7 +3935,7 @@ ${abstract ? '        abstract: true\n' : '        primary_key: [c_id]\n'}\
            ]);
 
            expect(check(withSubtypes(deployment('alloydb')))).toEqual([]);
-           m.entities.find(e => e.name === 'employee')!.keys = ['e_id'];
+           m.entities.find(e => e.name === 'employee')!.keys = ['id'];
            m.entities.find(e => e.name === 'member')!.keys = ['code'];
            expect(check(m)).toEqual([]);
          });
@@ -4493,16 +3950,16 @@ ${abstract ? '        abstract: true\n' : '        primary_key: [c_id]\n'}\
     // named `graph`. The expression is `c` unless given.
     const graphOf =
         (graph: string, fields = [['code', 'String'], ['code', 'String']]) =>
-            check(loadOne('commerce', `    deployments:
-      - { name: sp, target: ${SPANNER_TARGET.replace(/g$/, graph)} }
-    entities:
-${['employee', 'purchase'].map((e, i) => `      - name: ${e}
-        source: ${table(['employees', 'Order'][i])}
-        primary_key: [id]
-        fields:
-          - { name: id, datatype: Integer, expression: id }
-          - { name: ${fields[i][0]}, datatype: ${fields[i][1]}, expression: ${
-              JSON.stringify(fields[i][2] ?? 'c')} }
+            check(loadOne('commerce', `deployments:
+  - { name: sp, target: ${SPANNER_TARGET.replace(/g$/, graph)} }
+entities:
+${['employee', 'purchase'].map((e, i) => `  - name: ${e}
+    source: ${table(['employees', 'Order'][i])}
+    primary_key: [id]
+    fields:
+      - { name: id, datatype: Integer, expression: ${ansi('id')} }
+      - { name: ${fields[i][0]}, datatype: ${fields[i][1]}, expression: ${
+          ansi(fields[i][2] ?? 'c')} }
 `).join('')}`));
     const IN = (problem: string) =>
         `model 'commerce' (commerce) deployment 'sp' targets Spanner${problem}`;
@@ -4544,17 +4001,17 @@ describe('validateInlineDialects', () => {
   const withField = (source: string, expression: string, extra = '',
                      spanner: string|null = 'SPANNER',
                      looked: Array<[string, string]> = []) =>
-      loadOne('m', `    entities:
-      - name: e
-        source: ${source}
-        primary_key: [id]
-        fields:
-          - { name: id, expression: id }
-          - { name: f, expression: ${expression} }
+      loadOne('m', `entities:
+  - name: e
+    source: ${source}
+    primary_key: [id]
+    fields:
+      - { name: id, expression: ${ansi('id')} }
+      - { name: f, expression: ${expression} }
 ${extra}`, {sourceDialects: new Map([
         ...spanner ? [[SPANNER_DB, spanner] as [string, string]] : [], ...looked])});
   const dialects = (...entries: string[]) =>
-      `{ dialects: [${entries.map(e => `{ dialect: ${e}, expression: x }`)}] }`;
+      `{ nonportable_dialects: [${entries.map(e => `{ dialect: ${e}, expression: x }`)}] }`;
   const check = (m: SemanticModel) => validateInlineDialects(m, 'doc', {});
   // The error for field `f` of `entity`, whose source has `dialect`, ending
   // in `hint`. `a` is the article before the dialect.
@@ -4570,51 +4027,52 @@ ${extra}`, {sourceDialects: new Map([
   const TWO_DATABASES = (a: string, b: string) => expect.stringContaining(
       `binds entities in more than one database ('${a}', '${b}')`);
   // The YAML of entity `c` on `source`.
-  const second = (source: string) => `      - { name: c, source: ${source},
-          primary_key: [id], fields: [{ name: id, expression: id }] }\n`;
+  const second = (source: string) => `  - { name: c, source: ${source},
+      primary_key: [id], fields: [{ name: id, expression: ${ansi('id')} }] }\n`;
   const entry = (group: string) =>
       `projects/p/locations/l/entryGroups/${group}/entries/t`;
   // A Snowflake table and a Databricks table, each looked up.
   const thirdParty: Array<[string, string]> =
       [[entry('sf'), 'SNOWFLAKE'], [entry('dbx'), 'DATABRICKS']];
 
-  // A bound field needs a text for its source's dialect, an ANSI_SQL text, or
-  // the string form. An inherited field is judged by the source of the entity
+  // A bound field needs a text for its source's dialect or an ANSI_SQL text.
+  // An inherited field is judged by the source of the entity
   // that inherits it. The model file's tables are all in one database, as a
   // profile's are, and a model file in two databases gets only that error.
   test('holds each bound field to the dialect of its own entity\'s source, suggests kcmd import --transpile only for a text it translates, and holds the tables to one database', () => {
     const bigQueryText = dialects('BIGQUERY');
     // Entity `other` on Spanner has field `f` with only a BigQuery text, and
     // entity `leaf` on Spanner inherits `f` from `e`.
-    const other = `      - { name: other, source: ${SPANNER_TABLE},
-          primary_key: [id], fields: [{ name: id, expression: id },
-            { name: f, expression: ${bigQueryText} }] }\n`;
-    const leaf = `      - { name: leaf, extends: [e], source: ${SPANNER_TABLE},
-          primary_key: [id], fields: [{ name: id, expression: id }] }\n`;
+    const other = `  - { name: other, source: ${SPANNER_TABLE},
+      primary_key: [id], fields: [{ name: id, expression: ${ansi('id')} },
+        { name: f, expression: ${bigQueryText} }] }\n`;
+    const leaf = `  - { name: leaf, extends: [e], source: ${SPANNER_TABLE},
+      primary_key: [id], fields: [{ name: id, expression: ${ansi('id')} }] }\n`;
     const alloyDb = `${TARGET.alloydb}/schemas/s/tables/t`;
     const cases: Array<[source: string, expression: string, extra: string,
                         errors: string[], looked?: Array<[string, string]>]> = [
       [SPANNER_TABLE, bigQueryText, '', [MISSING('e', 'SPANNER')]],
       [SPANNER_TABLE, dialects('SPANNER'), '', []],
       [SPANNER_TABLE, dialects('BIGQUERY', 'ANSI_SQL'), '', []],
-      [SPANNER_TABLE, 'x', '', []],
+      [SPANNER_TABLE, ansi('x'), '', []],
       [SPANNER_TABLE, bigQueryText, leaf,
        [MISSING('e', 'SPANNER'), MISSING('leaf', 'SPANNER')]],
       [BQ_TABLE('t'), dialects('SNOWFLAKE'), other, [TWO_DATABASES('e', 'other')]],
       // The message reads "an" before a dialect that starts with a vowel.
       [alloyDb, bigQueryText, '', [MISSING('e', 'ALLOYDB', undefined, 'an')]],
-      // kcmd import --transpile translates a Snowflake, Spanner or AlloyDB
-      // text into BigQuery SQL, so only a BigQuery source gets the hint.
+      // kcmd import --transpile translates vendor dialects only to BigQuery,
+      // and portable sql to BigQuery and Spanner.
       [BQ_TABLE('t'), dialects('SNOWFLAKE'), '', [MISSING('e', 'BIGQUERY', HINT)]],
       [SPANNER_TABLE, dialects('SNOWFLAKE'), '', [MISSING('e', 'SPANNER')]],
+      [SPANNER_TABLE, '{ sql: x }', '', [MISSING('e', 'SPANNER', HINT)]],
       [BQ_TABLE('t'), dialects('SPANNER'), '', [MISSING('e', 'BIGQUERY', HINT)]],
       [BQ_TABLE('t'), dialects('ALLOYDB'), '', [MISSING('e', 'BIGQUERY', HINT)]],
       // BigQuery and BigLake are one database. A Snowflake table and a
       // Databricks table are in two.
-      [BQ_TABLE('t'), 'x',
+      [BQ_TABLE('t'), ansi('x'),
        second('biglake.googleapis.com/projects/p/catalogs/c/namespaces/n/tables/t'),
        []],
-      [entry('sf'), 'x', second(entry('dbx')), [TWO_DATABASES('e', 'c')], thirdParty],
+      [entry('sf'), ansi('x'), second(entry('dbx')), [TWO_DATABASES('e', 'c')], thirdParty],
     ];
     for (const [source, expression, extra, errors, looked] of cases) {
       const actual =
@@ -4654,7 +4112,7 @@ test('validateInheritedColumns reads an inherited field in the dialect of the ta
       `cloudsql.googleapis.com/projects/p/locations/l/instances/i/databases/d/schemas/public/tables/${t}`;
   const spanner = 'spanner.googleapis.com/projects/p/instances/i/databases/db';
   const entry = (t: string) => `projects/p/locations/l/entryGroups/g/entries/${t}`;
-  const sourceless = '      - {name: Order, primary_key: [id], fields: [{name: id, expression: id}]}\n';
+  const sourceless = `  - {name: Order, primary_key: [id], fields: [{name: id, expression: ${ansi('id')}}]}\n`;
   // [label, table of each entity, key of each table's looked-up POSTGRES dialect, Order]
   const cases: Array<[string, (t: string) => string, (t: string) => string|undefined, string]> = [
     ['Cloud SQL', cloudSql, cloudSql, sourceless],
@@ -4662,16 +4120,16 @@ test('validateInheritedColumns reads an inherited field in the dialect of the ta
     ['Spanner', t => `${spanner}/tables/${t}`, () => spanner, sourceless],
     ['third-party', entry, entry, sourceless],
     ['Cloud SQL, abstract Order', cloudSql, cloudSql,
-     '      - {name: Order, abstract: true, fields: [{name: id}]}\n'],
+     '  - {name: Order, abstract: true, fields: [{name: id}]}\n'],
   ];
   for (const [label, table, key, order] of cases) {
     const looked = ['party', 'customer'].flatMap(
         t => key(t) ? [[key(t)!, 'POSTGRES'] as [string, string]] : []);
-    const m = loadOne('shop', `    datasets:
-      - {name: Party, source: ${table('party')}, primary_key: [id],
-         fields: [{name: id, expression: id}, {name: label, expression: '"p_name"'}]}
-      - {name: Customer, extends: [Party], source: ${table('customer')},
-         primary_key: [id], fields: [{name: id, expression: id}]}
+    const m = loadOne('shop', `entities:
+  - {name: Party, source: ${table('party')}, primary_key: [id],
+     fields: [{name: id, expression: ${ansi('id')}}, {name: label, expression: ${ansi('"p_name"')}}]}
+  - {name: Customer, extends: [Party], source: ${table('customer')},
+     primary_key: [id], fields: [{name: id, expression: ${ansi('id')}}]}
 ${order}`, {sourceDialects: new Map(looked)});
     expect({label, errors: validateInheritedColumns(m, 'shop')}).toEqual({label, errors: [
       "entity 'Customer' in model 'shop' (shop): field 'label' is inherited from 'Party', whose " +
@@ -4682,22 +4140,24 @@ ${order}`, {sourceDialects: new Map(looked)});
 
 // The tables' database runs the inherited field's entry for its dialect, so
 // only that text's column counts: here Spanner's, beside a BIGQUERY text that
-// reads p_name. A qualifier that names an entity in any letter case reads a
-// field, not a column.
+// reads p_name. In 0.3.0, field expressions read only table columns (never
+// sibling fields), so `PARTY.id` counts as a column reference too.
 test.each([
   ["'x'", []],
-  ['PARTY.id', []],
+  ['PARTY.id', ["entity 'Customer' in model 'shop' (shop): field 'label' is inherited from " +
+                "'Party', whose expression reads column 'PARTY.id' of that entity's table; " +
+                "restate it with an expression for this entity's table."]],
   ['p_sp', ["entity 'Customer' in model 'shop' (shop): field 'label' is inherited from " +
             "'Party', whose expression reads column 'p_sp' of that entity's table; " +
             "restate it with an expression for this entity's table."]],
 ])('validateInheritedColumns on Spanner tables reads the SPANNER text %s', (text, errors) => {
   const spanner = 'spanner.googleapis.com/projects/p/instances/i/databases/db';
-  const label = `{dialects: [{dialect: BIGQUERY, expression: p_name}, {dialect: SPANNER, expression: "${text}"}]}`;
-  const m = loadOne('shop', `    entities:
-      - {name: Party, source: ${spanner}/tables/party, primary_key: [id],
-         fields: [{name: id, expression: id}, {name: label, expression: ${label}}]}
-      - {name: Customer, extends: [Party], source: ${spanner}/tables/customer,
-         primary_key: [id], fields: [{name: id, expression: id}]}
+  const label = `{nonportable_dialects: [{dialect: BIGQUERY, expression: p_name}, {dialect: SPANNER, expression: "${text}"}]}`;
+  const m = loadOne('shop', `entities:
+  - {name: Party, source: ${spanner}/tables/party, primary_key: [id],
+     fields: [{name: id, expression: ${ansi('id')}}, {name: label, expression: ${label}}]}
+  - {name: Customer, extends: [Party], source: ${spanner}/tables/customer,
+     primary_key: [id], fields: [{name: id, expression: ${ansi('id')}}]}
 `, {sourceDialects: new Map([[spanner, 'SPANNER']])});
   expect(validateInheritedColumns(m, 'shop')).toEqual(errors);
 });
@@ -4707,9 +4167,8 @@ describe('entities_exclude validation and pruningLines', () => {
   const SP = (t: string) => `spanner.googleapis.com/projects/p/instances/i/databases/db/tables/${t}`;
 
   test('validateDeployments ignores excluded entities, Q1B non-leaf parents, and dropped metrics across BigQuery and Spanner', () => {
-    withOssie03('1', () => {
-      const longDesc = 'x'.repeat(2000);
-      const base = loadModels(`version: "0.3.0.dev0/google"
+    const longDesc = 'x'.repeat(2000);
+    const base = loadModels(`version: "0.3.0.dev0/google"
 name: commerce
 deployments:
   - {name: bq_ops, target: "${BQ_TARGET}", profile: bq_ops}
@@ -4741,80 +4200,78 @@ relationships:
   - {name: fulfillments, from: fulfillments, to: orders, from_columns: [fulfillment_id], to_columns: [order_id]}
 `).models[0];
 
-      const bqOps: ProfileSpec = {
-        name: 'bq_ops',
-        entities: [
-          {
-            name: 'Account',
-            source: BQ('accounts'),
-            fields: [{name: 'account_id', expression: 'account_id'}],
-          },
-          {
-            name: 'orders',
-            source: BQ('orders'),
-            fields: [{name: 'order_id', expression: 'order_id'}],
-          },
-        ],
-        entitiesExclude: ['VipAccount', 'fulfillments'],
-        relationships: [],
-      };
-      const spOps: ProfileSpec = {
-        name: 'sp_ops',
-        entities: [
-          {
-            name: 'Account',
-            source: SP('accounts'),
-            fields: [{name: 'account_id', expression: 'account_id'}],
-          },
-          {
-            name: 'orders',
-            source: SP('orders'),
-            fields: [{name: 'order_id', expression: 'order_id'}],
-          },
-        ],
-        entitiesExclude: ['VipAccount', 'fulfillments'],
-        relationships: [],
-      };
-      // `fulfillments` (keyless, oversized description, name collides with rel,
-      // metric on Spanner) and `VipAccount` (non-column key expression) are
-      // excluded; `Account` is a Q1B non-leaf concrete parent without a key.
-      // None of them may fail validateDeployments.
-      expect(validateDeployments({...base, profiles: [bqOps, spOps]}, 'commerce.yaml', {}))
-          .toEqual([]);
+    const bqOps: ProfileSpec = {
+      name: 'bq_ops',
+      entities: [
+        {
+          name: 'Account',
+          source: BQ('accounts'),
+          fields: [{name: 'account_id', expression: 'account_id'}],
+        },
+        {
+          name: 'orders',
+          source: BQ('orders'),
+          fields: [{name: 'order_id', expression: 'order_id'}],
+        },
+      ],
+      entitiesExclude: ['VipAccount', 'fulfillments'],
+      relationships: [],
+    };
+    const spOps: ProfileSpec = {
+      name: 'sp_ops',
+      entities: [
+        {
+          name: 'Account',
+          source: SP('accounts'),
+          fields: [{name: 'account_id', expression: 'account_id'}],
+        },
+        {
+          name: 'orders',
+          source: SP('orders'),
+          fields: [{name: 'order_id', expression: 'order_id'}],
+        },
+      ],
+      entitiesExclude: ['VipAccount', 'fulfillments'],
+      relationships: [],
+    };
+    // `fulfillments` (keyless, oversized description, name collides with rel,
+    // metric on Spanner) and `VipAccount` (non-column key expression) are
+    // excluded; `Account` is a Q1B non-leaf concrete parent without a key.
+    // None of them may fail validateDeployments.
+    expect(validateDeployments({...base, profiles: [bqOps, spOps]}, 'commerce.yaml', {}))
+        .toEqual([]);
 
-      // Negative control: both deployments actually applied and validate active entities.
-      const withBadOrderKey = (p: ProfileSpec): ProfileSpec => ({
-        ...p,
-        entities: p.entities.map(e => e.name === 'orders' ?
-            {...e, fields: [{name: 'order_id', expression: 'LOWER(order_id)'}]} : e),
-      });
-      const badErrs = validateDeployments(
-          {...base, profiles: [withBadOrderKey(bqOps), withBadOrderKey(spOps)]},
-          'commerce.yaml', {});
-      expect(badErrs).toHaveLength(2);
-      expect(badErrs[0]).toContain("deployment 'bq_ops'");
-      expect(badErrs[0]).toContain("key field 'orders.order_id' reads 'LOWER(order_id)'");
-      expect(badErrs[1]).toContain("deployment 'sp_ops'");
-      expect(badErrs[1]).toContain("key field 'orders.order_id' reads 'LOWER(order_id)'");
-
-      // Q1A: retained excluded keyless concrete supertype does not trigger keyless/key-column errors.
-      const q1aBq: ProfileSpec = {
-        name: 'bq_ops',
-        entities: [
-          {name: 'VipAccount', source: BQ('vip_accounts'), fields: [{name: 'account_id', expression: 'account_id'}]},
-          {name: 'orders', source: BQ('orders'), fields: [{name: 'order_id', expression: 'order_id'}]},
-        ],
-        entitiesExclude: ['Account', 'fulfillments'],
-        relationships: [],
-      };
-      expect(validateDeployments({...base, profiles: [q1aBq, spOps]}, 'commerce.yaml', {}))
-          .toEqual([]);
+    // Negative control: both deployments actually applied and validate active entities.
+    const withBadOrderKey = (p: ProfileSpec): ProfileSpec => ({
+      ...p,
+      entities: p.entities.map(e => e.name === 'orders' ?
+          {...e, fields: [{name: 'order_id', expression: 'LOWER(order_id)'}]} : e),
     });
+    const badErrs = validateDeployments(
+        {...base, profiles: [withBadOrderKey(bqOps), withBadOrderKey(spOps)]},
+        'commerce.yaml', {});
+    expect(badErrs).toHaveLength(2);
+    expect(badErrs[0]).toContain("deployment 'bq_ops'");
+    expect(badErrs[0]).toContain("key field 'orders.order_id' reads 'LOWER(order_id)'");
+    expect(badErrs[1]).toContain("deployment 'sp_ops'");
+    expect(badErrs[1]).toContain("key field 'orders.order_id' reads 'LOWER(order_id)'");
+
+    // Q1A: retained excluded keyless concrete supertype does not trigger keyless/key-column errors.
+    const q1aBq: ProfileSpec = {
+      name: 'bq_ops',
+      entities: [
+        {name: 'VipAccount', source: BQ('vip_accounts'), fields: [{name: 'account_id', expression: 'account_id'}]},
+        {name: 'orders', source: BQ('orders'), fields: [{name: 'order_id', expression: 'order_id'}]},
+      ],
+      entitiesExclude: ['Account', 'fulfillments'],
+      relationships: [],
+    };
+    expect(validateDeployments({...base, profiles: [q1aBq, spOps]}, 'commerce.yaml', {}))
+        .toEqual([]);
   });
 
   test('validateInheritance skips excluded diamond subtypes, relationships, and metrics while preserving Q1B nonLeafEntities', () => {
-    withOssie03('1', () => {
-      const diamond = loadModels(`version: "0.3.0.dev0/google"
+    const diamond = loadModels(`version: "0.3.0.dev0/google"
 name: shop
 entities:
   - {name: Left, abstract: true, fields: [{name: shared}]}
@@ -4843,51 +4300,51 @@ metrics:
   - {name: conflict_count, entity: Conflict, expression: {nonportable_dialects: [{dialect: BIGQUERY, expression: "COUNT(Conflict.id)"}]}}
 `).models[0];
 
-      const applied = applyProfile(diamond, {
-        name: 'ops',
-        entities: [
-          {name: 'Account', source: BQ('accounts'), fields: [{name: 'id', expression: 'id'}]},
-          {name: 'orders', source: BQ('orders'), fields: [{name: 'id', expression: 'id'}]},
-        ],
-        entitiesExclude: ['Conflict', 'VipAccount'],
-        relationships: [],
-      });
-      // Unpruned applied model: excluded diamond subtype, incident edge to
-      // non-leaf Account, and metric on excluded entity produce no errors.
-      expect(validateInheritance([loaded(applied, 'shop.yaml')])).toEqual([]);
+    const applied = applyProfile(diamond, {
+      name: 'ops',
+      entities: [
+        {name: 'Account', source: BQ('accounts'), fields: [{name: 'id', expression: 'id'}]},
+        {name: 'orders', source: BQ('orders'), fields: [{name: 'id', expression: 'id'}]},
+      ],
+      entitiesExclude: ['Conflict', 'VipAccount'],
+      relationships: [],
+    });
+    // Unpruned applied model: excluded diamond subtype, incident edge to
+    // non-leaf Account, and metric on excluded entity produce no errors.
+    expect(validateInheritance([loaded(applied, 'shop.yaml')])).toEqual([]);
 
-      // After pruning, Q1B nonLeafEntities=['Account'] still guards against
-      // relationships or metrics targeting Account.
-      const pruned = pruneUnavailable(applied, 'ops').model;
-      expect(pruned.nonLeafEntities).toContain('Account');
-      const badRel: SemanticModel = {
-        ...pruned,
-        relationships: [{
-          name: 'orders_to_account',
-          source: {entity: 'orders', columns: ['id']},
-          destination: {entity: 'Account', columns: ['id']},
-        }],
-      };
-      expect(validateInheritance([loaded(badRel, 'shop.yaml')])).toContain(
-          "relationship 'orders_to_account' in model 'shop' (shop.yaml) " +
-          "connects 'Account', which is extended by another entity; a " +
-          'relationship may connect only concrete leaf entities.');
-      const badMetric: SemanticModel = {
-        ...pruned,
-        metrics: [{
-          name: 'account_count',
-          entity: 'Account',
-          authoredEntity: 'Account',
-          dialects: [{dialect: 'BIGQUERY', expression: 'COUNT(*)'}],
-        }],
-      };
-      expect(validateInheritance([loaded(badMetric, 'shop.yaml')])).toContain(
-          "metric 'account_count' in model 'shop' (shop.yaml) belongs to " +
-          "'Account', which is extended by another entity; a metric may " +
-          'belong only to a concrete leaf entity.');
+    // After pruning, Q1B nonLeafEntities=['Account'] still guards against
+    // relationships or metrics targeting Account.
+    const pruned = pruneUnavailable(applied, 'ops').model;
+    expect(pruned.nonLeafEntities).toContain('Account');
+    const badRel: SemanticModel = {
+      ...pruned,
+      relationships: [{
+        name: 'orders_to_account',
+        source: {entity: 'orders', columns: ['id']},
+        destination: {entity: 'Account', columns: ['id']},
+      }],
+    };
+    expect(validateInheritance([loaded(badRel, 'shop.yaml')])).toContain(
+        "relationship 'orders_to_account' in model 'shop' (shop.yaml) " +
+        "connects 'Account', which is extended by another entity; a " +
+        'relationship may connect only concrete leaf entities.');
+    const badMetric: SemanticModel = {
+      ...pruned,
+      metrics: [{
+        name: 'account_count',
+        entity: 'Account',
+        authoredEntity: 'Account',
+        dialects: [{dialect: 'BIGQUERY', expression: 'COUNT(*)'}],
+      }],
+    };
+    expect(validateInheritance([loaded(badMetric, 'shop.yaml')])).toContain(
+        "metric 'account_count' in model 'shop' (shop.yaml) belongs to " +
+        "'Account', which is extended by another entity; a metric may " +
+        'belong only to a concrete leaf entity.');
 
-      // Q1A: retained excluded concrete ancestor skips inherited-field redeclaration errors.
-      const q1aBase = loadModels(`version: "0.3.0.dev0/google"
+    // Q1A: retained excluded concrete ancestor skips inherited-field redeclaration errors.
+    const q1aBase = loadModels(`version: "0.3.0.dev0/google"
 name: shop
 entities:
   - {name: BaseAccount, abstract: true, fields: [{name: id}]}
@@ -4902,20 +4359,19 @@ entities:
     primary_key: [id]
     fields: [{name: id, expression: {nonportable_dialects: [{dialect: ANSI_SQL, expression: id}]}}]
 `).models[0];
-      expect(validateInheritance([loaded(q1aBase, 'shop.yaml')])).toContain(
-          "entity 'Account' in model 'shop' (shop.yaml): field 'id' is " +
-          "inherited, so remove 'description'; a subtype may only rebind an " +
-          'inherited field.');
-      const q1aApplied = applyProfile(q1aBase, {
-        name: 'vip_only',
-        entities: [{name: 'VipAccount', source: BQ('vip'), fields: [{name: 'id', expression: 'id'}]}],
-        entitiesExclude: ['Account'],
-        relationships: [],
-      });
-      expect(validateInheritance([loaded(q1aApplied, 'shop.yaml')])).toEqual([]);
-      expect(validateInheritance([loaded(pruneUnavailable(q1aApplied, 'vip_only').model, 'shop.yaml')]))
-          .toEqual([]);
+    expect(validateInheritance([loaded(q1aBase, 'shop.yaml')])).toContain(
+        "entity 'Account' in model 'shop' (shop.yaml): field 'id' is " +
+        "inherited, so remove 'description'; a subtype may only rebind an " +
+        'inherited field.');
+    const q1aApplied = applyProfile(q1aBase, {
+      name: 'vip_only',
+      entities: [{name: 'VipAccount', source: BQ('vip'), fields: [{name: 'id', expression: 'id'}]}],
+      entitiesExclude: ['Account'],
+      relationships: [],
     });
+    expect(validateInheritance([loaded(q1aApplied, 'shop.yaml')])).toEqual([]);
+    expect(validateInheritance([loaded(pruneUnavailable(q1aApplied, 'vip_only').model, 'shop.yaml')]))
+        .toEqual([]);
   });
 
   test('pruningLines formats excluded entities, relationships, fields, metrics, actions, and vanilla dataset wording', () => {
@@ -4941,7 +4397,6 @@ entities:
         droppedMetrics: [],
         droppedRelationships: [],
         droppedActions: [],
-        droppedFields: [],
         warnings: [],
         ...reportOver,
       },
@@ -4984,8 +4439,7 @@ entities:
   });
 
   test('validateDeployments and bindingJoinKeyWarnings keep checking active entities when an excluded entity has a broken hierarchy', () => {
-    withOssie03('1', () => {
-      const m = loadModels(`version: "0.3.0.dev0/google"
+    const m = loadModels(`version: "0.3.0.dev0/google"
 name: shop
 deployments:
   - {name: bq, target: "${BQ_TARGET}", profile: bq_ops}
@@ -5018,52 +4472,51 @@ relationships:
   - {name: order_customer_uk, from: Order, to: Customer, from_columns: [c_email], to_columns: [c_email]}
   - {name: order_customer_uncovered, from: Order, to: Customer, from_columns: [c_note], to_columns: [c_note]}
 `).models[0];
-      const bqProfile: ProfileSpec = {
-        name: 'bq_ops',
-        entities: [
-          {
-            name: 'Customer',
-            source: BQ('customers'),
-            fields: [
-              {name: 'c_id', expression: 'c_id'},
-              {name: 'c_email', expression: 'c_email'},
-              {name: 'c_note', expression: 'c_note'},
-            ],
-          },
-          {
-            name: 'Order',
-            source: BQ('orders'),
-            fields: [
-              {name: 'o_id', expression: 'o_id'},
-              {name: 'c_email', expression: 'c_email'},
-              {name: 'c_note', expression: 'c_note'},
-            ],
-          },
-        ],
-        entitiesExclude: ['Conflict'],
-        relationships: [],
-      };
-      const withProfile: SemanticModel = {...m, profiles: [bqProfile]};
-      const deployErrors = validateDeployments(withProfile, 'shop.yaml', {});
-      expect(deployErrors.some(
-                 e => e.includes("relationship 'order_customer_uk'") &&
-                     e.includes('do not match primary_key')))
-          .toBe(true);
-      expect(deployErrors.some(
-                 e => e.includes("metric 'Order.raw_rev'") &&
-                     e.includes('AGG(source.raw_m)')))
-          .toBe(true);
+    const bqProfile: ProfileSpec = {
+      name: 'bq_ops',
+      entities: [
+        {
+          name: 'Customer',
+          source: BQ('customers'),
+          fields: [
+            {name: 'c_id', expression: 'c_id'},
+            {name: 'c_email', expression: 'c_email'},
+            {name: 'c_note', expression: 'c_note'},
+          ],
+        },
+        {
+          name: 'Order',
+          source: BQ('orders'),
+          fields: [
+            {name: 'o_id', expression: 'o_id'},
+            {name: 'c_email', expression: 'c_email'},
+            {name: 'c_note', expression: 'c_note'},
+          ],
+        },
+      ],
+      entitiesExclude: ['Conflict'],
+      relationships: [],
+    };
+    const withProfile: SemanticModel = {...m, profiles: [bqProfile]};
+    const deployErrors = validateDeployments(withProfile, 'shop.yaml', {});
+    expect(deployErrors.some(
+               e => e.includes("relationship 'order_customer_uk'") &&
+                   e.includes('do not match primary_key')))
+        .toBe(true);
+    expect(deployErrors.some(
+               e => e.includes("metric 'Order.raw_rev'") &&
+                   e.includes('AGG(source.raw_m)')))
+        .toBe(true);
 
-      // Off-graph profile: bindingJoinKeyWarnings still emits the uncovered-join
-      // warning on active relationship order_customer_uncovered despite excluded Conflict.
-      const offGraphModel: SemanticModel = {...m, deployments: []};
-      const warnings = bindingJoinKeyWarnings(
-          offGraphModel, 'shop.yaml',
-          {spec: bqProfile, label: 'shop.profile.bq_ops.yaml'});
-      expect(warnings.some(
-                 w => w.includes("relationship 'order_customer_uncovered'") &&
-                     w.includes('cover no primary or unique key')))
-          .toBe(true);
-    });
+    // Off-graph profile: bindingJoinKeyWarnings still emits the uncovered-join
+    // warning on active relationship order_customer_uncovered despite excluded Conflict.
+    const offGraphModel: SemanticModel = {...m, deployments: []};
+    const warnings = bindingJoinKeyWarnings(
+        offGraphModel, 'shop.yaml',
+        {spec: bqProfile, label: 'shop.profile.bq_ops.yaml'});
+    expect(warnings.some(
+               w => w.includes("relationship 'order_customer_uncovered'") &&
+                   w.includes('cover no primary or unique key')))
+        .toBe(true);
   });
 });

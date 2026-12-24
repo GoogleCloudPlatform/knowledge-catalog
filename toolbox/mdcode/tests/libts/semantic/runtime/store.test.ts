@@ -17,9 +17,6 @@ import {ApiContext} from '../../../../src/libts/gcp/context';
 import {SemanticModel} from '../../../../src/libts/semantic/ir';
 import {loadModels} from '../../../../src/libts/semantic/loader';
 import {AlloyDbDatabase, resolveStore, storeLine, withPrimaryInstance} from '../../../../src/libts/semantic/runtime/store';
-import {pinOssie03} from '../../ossie03';
-
-pinOssie03('0');
 
 // The store `model` runs against under `profile`, read with no declared
 // profile.
@@ -34,22 +31,21 @@ const PG_TABLE = `${PG}/schemas/public/tables/customer`;
 
 function model(body: string): SemanticModel {
   const loaded = loadModels(
-      `version: "0.2.0.dev0/google"\nsemantic_model:\n  - name: m\n${body}`,
+      `version: "0.3.0.dev0/google"\nname: m\n${body}`,
       {bindingOptional: true});
   return loaded.models[0];
 }
 
 function bound(target: string, source: string): SemanticModel {
   return model(
-      `    deployments:\n      - {name: default, target: "${target}"}\n` +
-      `    entities:\n` +
-      `      - name: Customer\n` +
-      `        primary_key: [id]\n` +
-      `        source: ${source}\n` +
-      `        fields:\n` +
-      `          - {name: id, datatype: Integer, expression: id}\n`);
+      `deployments:\n  - {name: default, target: "${target}"}\n` +
+      `entities:\n` +
+      `  - name: Customer\n` +
+      `    primary_key: [id]\n` +
+      `    source: ${source}\n` +
+      `    fields:\n` +
+      `      - {name: id, datatype: Integer, expression: {nonportable_dialects: [{dialect: ANSI_SQL, expression: id}]}}\n`);
 }
-
 
 describe('where a model says it lives', () => {
   test('the deployment target is the store, split into its parts', () => {
@@ -103,17 +99,16 @@ describe('where a model says it lives', () => {
 
   test('a model with no deployment target has no store', () => {
     const store = storeOf(model(
-        `    entities:\n` +
-        `      - name: Customer\n` +
-        `        primary_key: [id]\n` +
-        `        fields:\n` +
-        `          - {name: id, datatype: Integer, expression: id}\n`));
+        `entities:\n` +
+        `  - name: Customer\n` +
+        `    primary_key: [id]\n` +
+        `    fields:\n` +
+        `      - {name: id, datatype: Integer, expression: {nonportable_dialects: [{dialect: ANSI_SQL, expression: id}]}}\n`));
     expect('error' in store).toBe(true);
     if (!('error' in store)) return;
     expect(store.error).toContain('no deployment target');
   });
 });
-
 
 describe('a binding that disagrees with the target', () => {
   // Push refuses a Spanner deployment that binds an entity to a table outside
@@ -139,10 +134,10 @@ describe('a binding that disagrees with the target', () => {
   // profile that leaves out an entity the error lists is not named.
   test('the error names only a profile that binds every entity it lists', () => {
     const m = model(
-        `    deployments:\n      - {name: default, target: "${DB}/graphs/g"}\n` +
-        `    entities:\n` +
-        ['Customer', 'Orders'].map(e => `      - name: ${e}\n` +
-            `        source: ${DATASET}/tables/${e}\n`).join(''));
+        `deployments:\n  - {name: default, target: "${DB}/graphs/g"}\n` +
+        `entities:\n` +
+        ['Customer', 'Orders'].map(e => `  - name: ${e}\n` +
+            `    source: ${DATASET}/tables/${e}\n`).join(''));
     const profile = (name: string, ...entities: string[]) => ({
       name, relationships: [],
       entities: entities.map(e => ({name: e, source: `${DB}/tables/${e}`})),
@@ -164,12 +159,12 @@ describe('a binding that disagrees with the target', () => {
     // The statements report that themselves, naming the table they could not
     // find; refusing here would refuse a logical model for being logical.
     const store = storeOf(model(
-        `    deployments:\n      - {name: default, target: "${DB}/graphs/g"}\n` +
-        `    entities:\n` +
-        `      - name: Customer\n` +
-        `        primary_key: [id]\n` +
-        `        fields:\n` +
-        `          - {name: id, datatype: Integer}\n`));
+        `deployments:\n  - {name: default, target: "${DB}/graphs/g"}\n` +
+        `entities:\n` +
+        `  - name: Customer\n` +
+        `    primary_key: [id]\n` +
+        `    fields:\n` +
+        `      - {name: id, datatype: Integer}\n`));
     expect('error' in store).toBe(false);
   });
 
@@ -188,7 +183,6 @@ describe('a binding that disagrees with the target', () => {
        });
 });
 
-
 // A model may name more than one destination: the same graph published to
 // BigQuery for analysis and to Spanner for operations is one model deployed
 // twice, not two models. Which of those is the store an action runs against is
@@ -199,7 +193,7 @@ describe('a model that declares more than one deployment target', () => {
   function targets(uris: string[], source: string): SemanticModel {
     return {
       ...bound(`${DB}/graphs/g`, source),
-      version: '0.2.0.dev0',
+      version: '0.3.0.dev0',
       deployments: uris.length ?
           uris.map((target, i) => ({name: `d_${i + 1}`, target})) :
           undefined,
@@ -277,7 +271,7 @@ describe('a model that declares more than one deployment target', () => {
   test('a vanilla model with no target is told about deployments', () => {
     expect(storeOf(targets([], `${DB}/tables/Customer`))).toEqual({
       error: "Model 'm' declares no deployment target in 'deployments', so " +
-          'there is no store to run against. In a GOOGLE custom_extensions ' +
+          'there is no store to run against. In a GOOGLE nonportable_extensions ' +
           "block on the model, declare a deployment in 'deployments' whose " +
           'target names a database.',
     });
@@ -318,7 +312,6 @@ describe('a model that declares more than one deployment target', () => {
        });
 });
 
-
 // A model names its stores in `deployments:`, each for the profile it names or
 // for `default` when it names none. The runtime asks for one profile's store.
 describe('the store a profile uses', () => {
@@ -329,19 +322,19 @@ describe('the store a profile uses', () => {
 
   function deployed(entries: string, source = ''): SemanticModel {
     return model(
-        `    deployments:\n${entries}` +
-        `    entities:\n` +
-        `      - name: Customer\n` +
-        `        primary_key: [id]\n` +
-        (source ? `        source: ${source}\n` : '') +
-        `        fields:\n` +
-        `          - {name: id, datatype: Integer, expression: id}\n`);
+        `deployments:\n${entries}` +
+        `entities:\n` +
+        `  - name: Customer\n` +
+        `    primary_key: [id]\n` +
+        (source ? `    source: ${source}\n` : '') +
+        `    fields:\n` +
+        `      - {name: id, datatype: Integer, expression: {nonportable_dialects: [{dialect: ANSI_SQL, expression: id}]}}\n`);
   }
 
   const threeProfiles = deployed(
-      `      - {name: bq_prod, target: "${BQ_GRAPH}", profile: analytical}\n` +
-      `      - {name: spanner_prod, target: "${SPANNER_GRAPH}", profile: operational}\n` +
-      `      - {name: alloy_prod, target: "${CLUSTER_DB}"}\n`);
+      `  - {name: bq_prod, target: "${BQ_GRAPH}", profile: analytical}\n` +
+      `  - {name: spanner_prod, target: "${SPANNER_GRAPH}", profile: operational}\n` +
+      `  - {name: alloy_prod, target: "${CLUSTER_DB}"}\n`);
 
   test('each profile takes the deployment that names it', () => {
     const operational = storeOf(threeProfiles, 'operational');
@@ -374,7 +367,7 @@ describe('the store a profile uses', () => {
   test('default has no store when every deployment names a profile', () => {
     const store = storeOf(
         deployed(
-            `      - {name: bq_prod, target: "${BQ_GRAPH}", profile: analytical}\n`),
+            `  - {name: bq_prod, target: "${BQ_GRAPH}", profile: analytical}\n`),
         'default');
     expect('error' in store && store.error)
         .toContain(
@@ -385,8 +378,8 @@ describe('the store a profile uses', () => {
   test('of several, the single operational store is taken', () => {
     const store = storeOf(
         deployed(
-            `      - {name: bq_prod, target: "${BQ_GRAPH}"}\n` +
-                `      - {name: spanner_prod, target: "${SPANNER_GRAPH}"}\n`,
+            `  - {name: bq_prod, target: "${BQ_GRAPH}"}\n` +
+                `  - {name: spanner_prod, target: "${SPANNER_GRAPH}"}\n`,
             `${DB}/tables/Customer`),
         'default');
     if ('error' in store) throw new Error(store.error);
@@ -396,9 +389,9 @@ describe('the store a profile uses', () => {
   test('several with no single operational store fail, naming them', () => {
     const store = storeOf(
         deployed(
-            `      - {name: spanner_a, target: "${SPANNER_GRAPH}", profile: operational}\n` +
-            `      - {name: spanner_b, target: "${DB}2/graphs/g", profile: operational}\n` +
-            `      - {name: spanner_c, target: "${DB}3/graphs/g"}\n`),
+            `  - {name: spanner_a, target: "${SPANNER_GRAPH}", profile: operational}\n` +
+            `  - {name: spanner_b, target: "${DB}2/graphs/g", profile: operational}\n` +
+            `  - {name: spanner_c, target: "${DB}3/graphs/g"}\n`),
         'operational');
     expect('error' in store && store.error)
         .toContain(
@@ -410,17 +403,17 @@ describe('the store a profile uses', () => {
   // A vanilla model whose GOOGLE block holds `data`.
   function vanillaModel(data: object): SemanticModel {
     return loadModels(
-        `version: "0.2.0.dev0"\nsemantic_model:\n  - name: m\n` +
-        `    custom_extensions:\n` +
-        `      - vendor_name: GOOGLE\n` +
-        `        data: '${JSON.stringify(data)}'\n` +
-        `    datasets:\n` +
-        `      - name: Customer\n` +
-        `        source: ${DB}/tables/Customer\n` +
-        `        primary_key: [id]\n` +
-        `        fields:\n` +
-        `          - name: id\n` +
-        `            expression: {dialects: [{dialect: SPANNER, expression: id}]}\n`)
+        `version: "0.3.0.dev0"\nname: m\n` +
+        `nonportable_extensions:\n` +
+        `  - vendor_name: GOOGLE\n` +
+        `    data: ${JSON.stringify(data)}\n` +
+        `datasets:\n` +
+        `  - name: Customer\n` +
+        `    source: ${DB}/tables/Customer\n` +
+        `    primary_key: [id]\n` +
+        `    fields:\n` +
+        `      - name: id\n` +
+        `        expression: {nonportable_dialects: [{dialect: SPANNER, expression: id}]}\n`)
         .models[0];
   }
 
@@ -479,8 +472,8 @@ describe('the store a profile uses', () => {
              'spanner.googleapis.com/projects/p/instance/i/databases/d/graphs/g';
          const store = storeOf(
              deployed(
-                 `      - {name: good, target: "${SPANNER_GRAPH}"}\n` +
-                     `      - {name: bad, target: "${typo}"}\n`,
+                 `  - {name: good, target: "${SPANNER_GRAPH}"}\n` +
+                     `  - {name: bad, target: "${typo}"}\n`,
                  `${DB}/tables/Customer`),
              'default');
          expect('error' in store && store.error)
@@ -492,7 +485,7 @@ describe('the store a profile uses', () => {
   test('a lone deployment in no accepted form is reported the same way', () => {
     const target = 'bigquery:graph:p.s.g';
     const store = storeOf(
-        deployed(`      - {name: prod, target: "${target}"}\n`), 'default');
+        deployed(`  - {name: prod, target: "${target}"}\n`), 'default');
     expect(store).toEqual({
       error: `Model 'm': deployment 'prod' targets '${target}', which is a ` +
           `Knowledge Catalog name. Write the GCP resource name instead: ` +
@@ -506,8 +499,8 @@ describe('the store a profile uses', () => {
   // names no profile is for the model's own bindings.
   test('a GOOGLE block deployment with no profile gives no store to a named profile', () => {
     const vanilla: SemanticModel = {
-      ...deployed(`      - {name: x, target: "${SPANNER_GRAPH}"}\n`),
-      version: '0.2.0.dev0',
+      ...deployed(`  - {name: x, target: "${SPANNER_GRAPH}"}\n`),
+      version: '0.3.0.dev0',
     };
     expect(storeOf(vanilla, 'prod'))
         .toEqual({
@@ -532,21 +525,20 @@ describe('the store a profile uses', () => {
   });
 });
 
-
 describe('an AlloyDB source', () => {
   const CLUSTER =
       'alloydb.googleapis.com/projects/p/locations/us-central1/clusters/c';
 
   function alloyModel(target: string, source: string): SemanticModel {
     return model(
-        `    deployments:\n` +
-        `      - {name: alloy_prod, target: "${target}"}\n` +
-        `    entities:\n` +
-        `      - name: Customer\n` +
-        `        primary_key: [id]\n` +
-        `        source: ${source}\n` +
-        `        fields:\n` +
-        `          - {name: id, datatype: Integer, expression: id}\n`);
+        `deployments:\n` +
+        `  - {name: alloy_prod, target: "${target}"}\n` +
+        `entities:\n` +
+        `  - name: Customer\n` +
+        `    primary_key: [id]\n` +
+        `    source: ${source}\n` +
+        `    fields:\n` +
+        `      - {name: id, datatype: Integer, expression: {nonportable_dialects: [{dialect: ANSI_SQL, expression: id}]}}\n`);
   }
 
   test('written as a table resource name, matches a target with the same cluster and database',
@@ -566,7 +558,6 @@ describe('an AlloyDB source', () => {
         .toContain("entity 'Customer' to a table outside that database");
   });
 });
-
 
 // A connection to an AlloyDB database goes through an instance, and a cluster
 // target names none. The cluster's primary instance is the one to use.

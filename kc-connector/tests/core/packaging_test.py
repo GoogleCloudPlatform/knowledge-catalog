@@ -51,7 +51,8 @@ _DIST_NAME_RE = re.compile(r"^[A-Za-z0-9._-]+")
 _EXTRAS_WITHOUT_DATAHUB_EXTRA = frozenset({"dlt"})
 # Sources whose extra pins base DataHub plus its non-vulnerable direct runtime
 # dependencies, omitting an optional dependency with a known CVE (`kerberos`
-# PYSEC-2017-49 for `hive-metastore`; see docs/hive-metastore.md).
+# PYSEC-2017-49 for `hive-metastore`; see docs/hive-metastore.md) or overriding
+# vulnerable bounds (`wcmatch`, `ujson` for `abs`, `delta-lake`, and `s3`).
 _EXTRAS_WITH_EXPLICIT_DEPS = frozenset({
     "abs",
     "delta-lake",
@@ -60,6 +61,7 @@ _EXTRAS_WITH_EXPLICIT_DEPS = frozenset({
     "s3",
 })
 _EXTRAS_WITH_PATCHED_WCMATCH = frozenset({"abs", "delta-lake", "redshift", "s3"})
+_EXTRAS_WITH_PATCHED_UJSON = frozenset({"abs", "delta-lake", "s3"})
 
 
 def _dist_name(requirement: str) -> str:
@@ -99,6 +101,11 @@ class PackagingTest(unittest.TestCase):
             self.assertTrue(
                 any(r.startswith("soupsieve>=4.0.0") for r in reqs),
                 f"Expected patched soupsieve>=4.0.0 in {reqs!r}",
+            )
+          if source_type in _EXTRAS_WITH_PATCHED_UJSON:
+            self.assertTrue(
+                any(req.startswith("ujson>=6.0.0") for req in reqs),
+                f"Expected patched ujson>=6.0.0 in {reqs!r}",
             )
         else:
           self.assertEqual(
@@ -178,6 +185,22 @@ class PackagingTest(unittest.TestCase):
     self.assertEqual(len(root_pkgs), 1)
     lock_extras = set(root_pkgs[0].get("optional-dependencies", {}))
     self.assertEqual(lock_extras, set(profiles.by_source_type()))
+
+    ujson_versions = [
+        pkg["version"] for pkg in packages if pkg["name"] == "ujson"
+    ]
+    self.assertTrue(ujson_versions, "Expected ujson in uv.lock")
+    for version in ujson_versions:
+      match = re.fullmatch(r"(\d+)(?:\.\d+)*(?:\.post\d+)?", version)
+      self.assertIsNotNone(
+          match,
+          f"Expected final release ujson>=6.0.0 in uv.lock, got {version!r}",
+      )
+      self.assertGreaterEqual(
+          int(match.group(1)),
+          6,
+          f"Expected patched ujson>=6.0.0 in uv.lock, got {version!r}",
+      )
 
     registries = {
         pkg["source"]["registry"]

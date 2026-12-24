@@ -11,11 +11,8 @@ import {resolveInheritance} from '../../../../src/libts/semantic/resolve_inherit
 import {actionTools, modelTools, readableEntities} from '../../../../src/libts/semantic/runtime/agent_tools';
 import {dialectFor} from '../../../../src/libts/semantic/runtime/dialect';
 import {SemanticRuntime} from '../../../../src/libts/semantic/runtime/runtime';
-import {pinOssie03} from '../../ossie03';
 
-pinOssie03('0');
-
-const FIXTURES = path.join(__dirname, '..', 'fixtures');
+const FIXTURES = path.join(__dirname, '..', 'fixtures', 'ossie03');
 
 function rt(
     model: SemanticModel,
@@ -55,7 +52,6 @@ const RUNNABLE: Partial<Action> = {
   guards: [],
 };
 
-
 describe('action tools', () => {
   const model = loadFixtureModel('actions_place_order.yaml');
   const tools = actionTools({runtime: rt(model)});
@@ -76,8 +72,18 @@ describe('action tools', () => {
             .toBe('The customer\'s account number.');
 
         expect(byName['quantity'].type).toBe('integer');
-        expect(byName['quantity'].description).toContain('whole number');
+        expect(byName['quantity'].description)
+            .toBe('Number of units to order.');
       });
+
+  test('an undescribed scalar parameter gets a type-based description', () => {
+    const singleParam =
+        withExecutor(model, {parameters: [{name: 'quantity', type: 'Integer'}]});
+    const [tool] = actionTools({runtime: rt(singleParam)});
+    expect(tool.parameters[0].type).toBe('integer');
+    expect(tool.parameters[0].description)
+        .toBe('The quantity, as a whole number.');
+  });
 
   test('every action parameter is required by default', () => {
     expect(tools[0].parameters.every(p => p.required)).toBe(true);
@@ -136,7 +142,6 @@ describe('action tools', () => {
         expect(byName['memo'].required).toBe(false);
       });
 });
-
 
 describe('what counts as runnable under a profile', () => {
   const model = loadFixtureModel('actions_place_order.yaml');
@@ -242,7 +247,6 @@ describe('what counts as runnable under a profile', () => {
   });
 });
 
-
 describe('the shape of an entity key withholds no tool', () => {
   const model = loadFixtureModel('actions_place_order.yaml');
 
@@ -286,7 +290,6 @@ describe('the shape of an entity key withholds no tool', () => {
   });
 });
 
-
 describe('parameter formatting', () => {
   const model = loadFixtureModel('actions_place_order.yaml');
 
@@ -317,7 +320,6 @@ describe('parameter formatting', () => {
       });
 });
 
-
 describe('one name space for everything a model offers', () => {
   const model = loadFixtureModel('actions_place_order.yaml');
 
@@ -340,7 +342,6 @@ describe('one name space for everything a model offers', () => {
     expect(actions.map(t => t.name)).toEqual(['place_order']);
   });
 });
-
 
 describe('the instruction an agent is given comes from the model', () => {
   const model = loadFixtureModel('actions_place_order.yaml');
@@ -374,7 +375,6 @@ describe('the instruction an agent is given comes from the model', () => {
   });
 });
 
-
 describe('an entity whose fields await transpilation', () => {
   const model = loadFixtureModel('actions_place_order.yaml');
 
@@ -386,6 +386,10 @@ describe('an entity whose fields await transpilation', () => {
         fields: entity.fields.map(field => ({
                                     ...field,
                                     expression: undefined,
+                                    dialects: [{
+                                      dialect: 'SNOWFLAKE',
+                                      expression: field.expression!,
+                                    }],
                                     importedExpression: field.expression,
                                     importedDialect: 'SNOWFLAKE',
                                   })),
@@ -406,20 +410,35 @@ describe('an entity whose fields await transpilation', () => {
   });
 });
 
-
 describe('a column binding with a comment', () => {
   const model: SemanticModel = {
     name: 'm',
+    version: '0.3.0.dev0/google',
     relationships: [],
     metrics: [],
     entities: [{
       name: 'orders',
-      dataSource: 'orders',
+      dataSource:
+          '//spanner.googleapis.com/projects/p/instances/i/databases/d/tables/orders',
       keys: ['id'],
       fields: [
-        {name: 'id', expression: 'order_id -- the key'},
-        {name: 'amount', expression: '/* in cents */ amount'},
-        {name: 'status', expression: 'status # open or closed'},
+        {
+          name: 'id',
+          expression: 'order_id -- the key',
+          dialects: [{dialect: 'ANSI_SQL', expression: 'order_id -- the key'}],
+        },
+        {
+          name: 'amount',
+          expression: '/* in cents */ amount',
+          dialects:
+              [{dialect: 'ANSI_SQL', expression: '/* in cents */ amount'}],
+        },
+        {
+          name: 'status',
+          expression: 'status # open or closed',
+          dialects:
+              [{dialect: 'ANSI_SQL', expression: 'status # open or closed'}],
+        },
       ],
     }],
   };
@@ -435,32 +454,30 @@ describe('a column binding with a comment', () => {
     // GoogleSQL reads `#` as a comment and PostgreSQL reads it as an operator,
     // so on an AlloyDB store `status # open or closed` names no single column.
     // An imported text is read in its own dialect, so the PostgreSQL
-    // `flags # 1` names no single column on any store. The runtime resolves
-    // inheritance in the store's SQL too.
-    const {models} = loadModels(`version: "0.2.0.dev0/google"
-semantic_model:
-  - name: m
-    entities:
-      - name: person
-        source: bigquery.googleapis.com/projects/p/datasets/d/tables/person
-        primary_key: [id]
-        fields:
-          - {name: id, expression: id}
-          - {name: status, expression: "status # open or closed"}
-          - name: flags
-            expression:
-              dialects: [{dialect: POSTGRES, expression: "flags # 1"}]
-      - name: customer
-        extends: [person]
-        source: bigquery.googleapis.com/projects/p/datasets/d/tables/customer
-        primary_key: [id]
+    // `flags # 1` names no single column on any store.
+    const {models} = loadModels(`version: "0.3.0.dev0/google"
+name: m
+entities:
+  - name: person
+    source: bigquery.googleapis.com/projects/p/datasets/d/tables/person
+    primary_key: [id]
+    fields:
+      - {name: id, expression: {nonportable_dialects: [{dialect: ANSI_SQL, expression: id}]}}
+      - {name: status, expression: {nonportable_dialects: [{dialect: ANSI_SQL, expression: "status # open or closed"}]}}
+      - name: flags
+        expression:
+          nonportable_dialects: [{dialect: POSTGRES, expression: "flags # 1"}]
+  - name: customer
+    extends: [person]
+    source: bigquery.googleapis.com/projects/p/datasets/d/tables/customer
+    primary_key: [id]
 `);
     const byEntity = (runtime: SemanticRuntime) => Object.fromEntries(
         readableEntities(runtime, dialectFor(runtime.store))
             .map(r => [r.entity.name, r.fields.map(f => f.column)]));
     expect(byEntity(rt(resolveInheritance(models[0]).model)))
         .toEqual({person: ['id', 'status'], customer: ['id', 'status']});
-    const alloyDb = rt(resolveInheritance(models[0], 'POSTGRES').model, {
+    const alloyDb = rt(resolveInheritance(models[0]).model, {
       store: {
         kind: 'alloydb',
         name: 'projects/p/locations/l/clusters/c/databases/d',
@@ -478,29 +495,28 @@ semantic_model:
     // PostgreSQL reads `#` as an operator, and the bundled parser does not read
     // it as a comment in MySQL. The BIGQUERY and ANSI_SQL texts are read as
     // BigQuery reads them, where `#` starts a comment.
-    const {models} = loadModels(`version: "0.2.0.dev0/google"
-semantic_model:
-  - name: m
-    entities:
-      - name: person
-        source: bigquery.googleapis.com/projects/p/datasets/d/tables/person
-        primary_key: [id]
-        fields:
-          - {name: id, expression: id}
-          - name: amount
-            expression:
-              dialects:
-                - {dialect: POSTGRES, expression: "amount # in cents"}
-                - {dialect: BIGQUERY, expression: "amount # in cents"}
-          - name: status
-            expression:
-              dialects:
-                - {dialect: MYSQL, expression: "status # open or closed"}
-                - {dialect: ANSI_SQL, expression: "status # open or closed"}
-      - name: customer
-        extends: [person]
-        source: bigquery.googleapis.com/projects/p/datasets/d/tables/customer
-        primary_key: [id]
+    const {models} = loadModels(`version: "0.3.0.dev0/google"
+name: m
+entities:
+  - name: person
+    source: bigquery.googleapis.com/projects/p/datasets/d/tables/person
+    primary_key: [id]
+    fields:
+      - {name: id, expression: {nonportable_dialects: [{dialect: ANSI_SQL, expression: id}]}}
+      - name: amount
+        expression:
+          nonportable_dialects:
+            - {dialect: POSTGRES, expression: "amount # in cents"}
+            - {dialect: BIGQUERY, expression: "amount # in cents"}
+      - name: status
+        expression:
+          nonportable_dialects:
+            - {dialect: MYSQL, expression: "status # open or closed"}
+            - {dialect: ANSI_SQL, expression: "status # open or closed"}
+  - name: customer
+    extends: [person]
+    source: bigquery.googleapis.com/projects/p/datasets/d/tables/customer
+    primary_key: [id]
 `);
     const runtime = rt(resolveInheritance(models[0]).model);
     const byEntity = Object.fromEntries(
@@ -513,29 +529,39 @@ semantic_model:
   });
 });
 
-
 test('a table whose own name holds a space is readable', () => {
-  const {models} = loadModels(`version: "0.2.0.dev0/google"
-semantic_model:
-  - name: m
-    entities:
-      - name: item
-        source: bigquery.googleapis.com/projects/p/datasets/d/tables/order items
-        primary_key: [id]
-        fields: [{name: id, expression: id}]
+  const {models} = loadModels(`version: "0.3.0.dev0/google"
+name: m
+entities:
+  - name: item
+    source: bigquery.googleapis.com/projects/p/datasets/d/tables/order items
+    primary_key: [id]
+    fields: [{name: id, expression: {nonportable_dialects: [{dialect: ANSI_SQL, expression: id}]}}]
 `);
   const runtime = rt(models[0]);
   expect(readableEntities(runtime, dialectFor(runtime.store)).map(r => r.table))
       .toEqual(['`order items`']);
 });
 
-
 describe('a Spanner table in a named schema', () => {
   test('is named with its schema', () => {
-    const runtime = rt({name: 'm', relationships: [], metrics: [], entities: [{
-      name: 'station', keys: ['id'], fields: [{name: 'id', expression: 'id'}],
-      dataSource: '//spanner.googleapis.com/projects/p/instances/i/databases/d/tables/ops.stations',
-    }]});
+    const runtime = rt({
+      name: 'm',
+      version: '0.3.0.dev0/google',
+      relationships: [],
+      metrics: [],
+      entities: [{
+        name: 'station',
+        keys: ['id'],
+        fields: [{
+          name: 'id',
+          expression: 'id',
+          dialects: [{dialect: 'ANSI_SQL', expression: 'id'}],
+        }],
+        dataSource:
+            '//spanner.googleapis.com/projects/p/instances/i/databases/d/tables/ops.stations',
+      }],
+    });
     expect(readableEntities(runtime, dialectFor(runtime.store)).map(r => r.table))
         .toEqual(['ops.stations']);
   });

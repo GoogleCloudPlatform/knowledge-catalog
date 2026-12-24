@@ -11,20 +11,21 @@ import * as path from 'node:path';
 
 import {ApiContext} from '../../src/libts/gcp/context';
 import {CatalogClient, Entry} from '../../src/libts/gcp/dataplex';
+import {CatalogSync} from '../../src/libts/sync';
 import * as kc from '../../src/libts/semantic/deploy_knowledge_catalog';
 import {OverviewSidecar} from '../../src/libts/layouts/semantic-model';
 import {SemanticModel} from '../../src/libts/semantic/ir';
+import {modelsFromCatalogResources} from '../../src/libts/semantic/kc_converter';
+import {generateCatalogResources} from '../../src/libts/semantic/knowledge_catalog';
 import * as osi from '../../src/libts/semantic/osi_converter';
 import * as pullKc from '../../src/libts/semantic/pull_kc';
 import {catalogForm} from '../../src/libts/semantic/pull_update';
 import {loadSqlEngine} from '../../src/libts/semantic/sql_parser';
-import {catalogFileDigests} from '../../src/libts/semantic/sync_state';
-import {readSyncStateDocument} from '../../src/libts/sync_state';
+import {catalogFileDigests, SemanticSyncState} from '../../src/libts/semantic/sync_state';
+import {readSyncStateDocument, writeSyncStateSection} from '../../src/libts/sync_state';
 import {pull, push} from '../../src/tool/commands';
 import {passCatalogPreflight, passGraphChecks, passSourceCheck} from '../libts/mocks';
-import {pinOssie03, withOssie03} from '../libts/ossie03';
-
-pinOssie03('0');
+import {withOssie03KcMetadata} from '../libts/ossie03';
 
 const CTX = new ApiContext('test-project', 'us', 'test-token');
 const GROUP = 'projects/test-project/locations/us/entryGroups/commerce_eg';
@@ -35,21 +36,20 @@ const CUSTOMER_TABLE =
 const SCOPE = {project: 'test-project', location: 'us', entryGroup: 'commerce_eg'};
 
 // A model file and its profile prod, which binds Customer to a table.
-const MODEL_YAML = `version: "0.2.0.dev0/google"
-semantic_model:
-  - name: commerce
-    entities:
-      - name: Customer
-        primary_key: [key]
-        fields:
-          - { name: key, label: Customer ID }
+const MODEL_YAML = `version: "0.3.0.dev0/google"
+name: commerce
+entities:
+  - name: Customer
+    primary_key: [key]
+    fields:
+      - { name: key, label: Customer ID }
 `;
 const PROD_PROFILE = `name: prod
 entities:
   - name: Customer
     source: ${CUSTOMER_TABLE}
-    primary_key: [cust_key]
-    fields: [{ name: key, expression: cust_key }]
+    primary_key: [key]
+    fields: [{ name: key, expression: { sql: cust_key } }]
 `;
 
 // The model as pull reads it back after a push of `modelYaml` and profile
@@ -77,7 +77,7 @@ beforeAll(async () => {
   await loadSqlEngine();
   MODEL = pulledForm(MODEL_YAML);
   CHANGED = pulledForm(MODEL_YAML.replace(
-      '      - name: Customer\n', '      - name: Customer\n        description: A buyer.\n'));
+      '  - name: Customer\n', '  - name: Customer\n    description: A buyer.\n'));
   REBOUND = pulledForm(MODEL_YAML, PROD_PROFILE.replaceAll('cust_key', 'cust_id'));
   UNPROFILED = pulledForm(MODEL_YAML, '');
 });
@@ -98,7 +98,7 @@ const digestOf = (model: SemanticModel, name = 'commerce.yaml') =>
     catalogFileDigests({model}, SCOPE).get(name);
 // Adds a description to Customer in a model file's text.
 const describedLocally = (text: string) =>
-    text.replace('- name: Customer\n', '- name: Customer\n        description: Mine.\n');
+    text.replace('  - name: Customer\n', '  - name: Customer\n    description: Mine.\n');
 const record = () =>
     readSyncStateDocument(dir, GROUP)?.['semanticModel'] as any;
 
@@ -163,10 +163,9 @@ function listsAfterPush(entries: Entry[]): void {
 
 const errors = (spy: Mock<any>) => spy.mock.calls.map(c => c.join(' ')).join('\n');
 
-// Restores every stub and installs the ones every case starts with: no
-// network, quiet output, and a catalog preflight, graph and source check
-// that pass.
-function baseMocks(): void {
+// Restores every stub and installs offline defaults (no auth, no network,
+// quiet output) without mocking catalog preflight, graph, or source checks.
+function offlineMocks(): void {
   mock.restore();
   spyOn(ApiContext, 'default').mockReturnValue(CTX);
   spyOn(console, 'log').mockImplementation(() => {});
@@ -175,6 +174,13 @@ function baseMocks(): void {
   spyOn(globalThis, 'fetch').mockImplementation((async () => {
     throw new Error('a test made a network call');
   }) as any);
+}
+
+// Restores every stub and installs the ones every case starts with: no
+// network, quiet output, and a catalog preflight, graph and source check
+// that pass.
+function baseMocks(): void {
+  offlineMocks();
   passCatalogPreflight();
   passGraphChecks();
   passSourceCheck();
@@ -794,15 +800,14 @@ describe('semantic push without a sync record', () => {
 });
 
 describe('a vanilla model', () => {
-  const VANILLA = `version: "0.2.0.dev0"
-semantic_model:
-  - name: commerce
-    datasets:
-      - name: Customer
-        source: ${CUSTOMER_TABLE}
-        primary_key: [key]
-        fields:
-          - { name: key, expression: { dialects: [{ dialect: ANSI_SQL, expression: c_key }] } }
+  const VANILLA = `version: "0.3.0.dev0"
+name: commerce
+datasets:
+  - name: Customer
+    source: ${CUSTOMER_TABLE}
+    primary_key: [key]
+    fields:
+      - { name: key, expression: { nonportable_dialects: [{ dialect: ANSI_SQL, expression: c_key }] } }
 `;
 
   test('records the same digests on pull and on the push of what it pulled', async () => {
@@ -840,7 +845,7 @@ entities:
   // Push stores each block's data as JSON text and pull reads it back, so the
   // file keeps its blocks and both record the same digests.
   test('records the same digests on pull and on the push of what it pulled, and the file ' +
-           'keeps its blocks', () => withOssie03('1', async () => {
+           'keeps its blocks', async () => {
     const model = pulledForm(V03, '');
     writeWorkspace(model);
     catalogHolds(model, listing('t1'));
@@ -857,9 +862,9 @@ entities:
     listsAfterPush(listing('t3'));
     expect(await push({})).toBe(0);
     expect(record().files).toEqual(pulled);
-  }));
+  });
 
-  test('0.3.0 push/pull no-op, catalog-only nested metric sidecar update, and both-side conflict', () => withOssie03('1', async () => {
+  test('0.3.0 push/pull no-op, catalog-only nested metric sidecar update, and both-side conflict', async () => {
     const model = pulledForm(`version: "0.3.0.dev0/google"\nname: commerce\nentities:\n  - {name: Customer, source: ${CUSTOMER_TABLE}, primary_key: [key], fields: [{name: key, expression: {sql: c_key, nonportable_dialects: [{dialect: BIGQUERY, expression: c_key}]}}], metrics: [{name: ltv, expression: {sql: "COUNT(key)", nonportable_dialects: [{dialect: BIGQUERY, expression: "COUNT(c_key)"}]}}]}\n`, '');
     const sid = 'commerce/entities/Customer/metrics/ltv';
     const sidecarPath = path.join(groupDir(), `${sid}.overview.md`);
@@ -892,5 +897,749 @@ entities:
     expect(fs.readFileSync(sidecarPath, 'utf8')).toBe('Local edit.\n');
     expect(fs.readFileSync(conflictPath, 'utf8')).toBe('Lifetime value v3.\n');
     expect(record().files[sidecarRel].conflict).toBe(true);
+  });
+
+  test('0.3.0 push then pull is a no-op when catalog returns extended_metadata keys in another order', () => withOssie03KcMetadata('1', async () => {
+    const yamlText = `version: "0.3.0.dev0/google"
+name: commerce
+entities:
+  - name: Customer
+    source: ${CUSTOMER_TABLE}
+    primary_key: [key]
+    fields:
+      - name: key
+        display_name: Customer Key
+        extended_metadata:
+          hidden: false
+          group_labels: [Keys, Core]
+          default_aggregation: none
+        expression: {sql: c_key, nonportable_dialects: [{dialect: BIGQUERY, expression: c_key}]}
+    metrics:
+      - name: ltv
+        display_name: Lifetime Value
+        extended_metadata:
+          hidden: true
+          group_labels: [Revenue]
+          desired_direction: higher_is_better
+        expression: {sql: "COUNT(key)", nonportable_dialects: [{dialect: BIGQUERY, expression: "COUNT(c_key)"}]}
+`;
+    const model = pulledForm(yamlText, '');
+    // Write the author's file with non-alphabetical extended_metadata key order.
+    fs.writeFileSync(path.join(dir, 'catalog.yaml'), 'scope: semantic-model.test-project.us.commerce_eg\n');
+    fs.mkdirSync(groupDir(), {recursive: true});
+    fs.writeFileSync(modelFile(), yamlText);
+    preflightLists([]); listsAfterPush(listing('t1'));
+    expect(await push({})).toBe(0);
+
+    // Reverse every extendedMetadata map's key order as KC might return it, then
+    // rebuild the catalog model through the real reader.
+    const {entries} = generateCatalogResources(model, SCOPE);
+    for (const entry of entries) {
+      for (const [key, aspect] of Object.entries(entry.aspects ?? {})) {
+        if (!key.includes('semantic-extended-metadata') || !aspect.data?.extendedMetadata) continue;
+        const rev = Object.entries(aspect.data.extendedMetadata).reverse();
+        aspect.data.extendedMetadata = Object.fromEntries(rev);
+      }
+    }
+    const [reorderedModel] = modelsFromCatalogResources(entries).models;
+    const savedDigest = record().files[MODEL_PATH].remoteDigest;
+    expect(savedDigest).toBe(digestOf(model));
+
+    // Advance the catalog timestamp to t2 so planPull runs catalogFileDigests
+    // instead of short-circuiting on matching timestamps.
+    baseMocks();
+    catalogHolds(reorderedModel, listing('t2'));
+    const logSpy = spyOn(console, 'log').mockImplementation(() => {});
+    expect(await pull()).toBe(0);
+    expect(errors(logSpy)).toContain('0 new and 0 updated');
+    expect(fs.readFileSync(modelFile(), 'utf8')).toBe(yamlText);
+    expect(record().files[MODEL_PATH].remoteDigest).toBe(savedDigest);
+
+    // A local edit with a moved catalog timestamp (t3) and reordered keys keeps
+    // the local file with no conflict, and push publishes without refusal.
+    const edited = yamlText.replace('Customer Key', 'Customer Key Local');
+    fs.writeFileSync(modelFile(), edited);
+    baseMocks();
+    catalogHolds(reorderedModel, listing('t3'));
+    expect(await pull()).toBe(0);
+    expect(fs.readFileSync(modelFile(), 'utf8')).toBe(edited);
+    baseMocks();
+    preflightLists(listing('t3'));
+    listsAfterPush(listing('t4'));
+    catalogHolds(reorderedModel, listing('t3'));
+    expect(await push({})).toBe(0);
+    expect(record().kcMetadata).toBe(true);
   }));
+
+  test('recordNoModel preserves base.kcMetadata without setting it when absent', async () => {
+    const plainYaml = `version: "0.3.0.dev0/google"
+name: commerce
+entities:
+  - name: Customer
+    source: ${CUSTOMER_TABLE}
+    primary_key: [key]
+    fields:
+      - name: key
+        expression: {sql: c_key, nonportable_dialects: [{dialect: BIGQUERY, expression: c_key}]}
+`;
+    const plainModel = withOssie03KcMetadata('1', () => pulledForm(plainYaml, ''));
+    // Synced with kcMetadata: true -> recordNoModel under flag on preserves kcMetadata: true.
+    await withOssie03KcMetadata('1', async () => {
+      writeWorkspace(plainModel);
+      catalogHolds(plainModel, listing('t1'));
+      expect(await pull()).toBe(0);
+      expect(record().kcMetadata).toBe(true);
+
+      baseMocks();
+      spyOn(pullKc, 'pullKnowledgeCatalog').mockResolvedValue({models: [], warnings: []});
+      expect(await pull()).toBe(0);
+      expect(record().entries).toEqual({});
+      expect(record().kcMetadata).toBe(true);
+    });
+
+    // Synced with flag off (kcMetadata absent) -> pulling empty catalog with
+    // flag on does not stamp kcMetadata: true when no model existed.
+    fs.rmSync(path.join(dir, '.kcmd'), {recursive: true, force: true});
+    await withOssie03KcMetadata('0', async () => {
+      baseMocks();
+      writeWorkspace(plainModel);
+      catalogHolds(plainModel, listing('t1'));
+      expect(await pull()).toBe(0);
+      expect('kcMetadata' in record()).toBe(false);
+    });
+    await withOssie03KcMetadata('1', async () => {
+      baseMocks();
+      spyOn(pullKc, 'pullKnowledgeCatalog').mockResolvedValue({models: [], warnings: []});
+      expect(await pull()).toBe(0);
+      expect(record().entries).toEqual({});
+      expect('kcMetadata' in record()).toBe(false);
+    });
+  });
+
+  test('enabling KCMD_OSSIE_0_3_KC_METADATA bypasses timestamp fast-path on push', async () => {
+    const metaYaml = `version: "0.3.0.dev0/google"
+name: commerce
+entities:
+  - name: Customer
+    source: ${CUSTOMER_TABLE}
+    primary_key: [key]
+    fields:
+      - name: key
+        display_name: Customer Key
+        extended_metadata:
+          hidden: false
+          group_labels: [Keys]
+        expression: {sql: c_key, nonportable_dialects: [{dialect: BIGQUERY, expression: c_key}]}
+`;
+    const entries = withOssie03KcMetadata('1', () =>
+      generateCatalogResources(pulledForm(metaYaml, ''), SCOPE).entries);
+    const catalogOff = withOssie03KcMetadata('0', () =>
+      modelsFromCatalogResources(entries).models[0]);
+    const catalogOn = withOssie03KcMetadata('1', () =>
+      modelsFromCatalogResources(entries).models[0]);
+
+    // Pull with KCMD_OSSIE_0_3_KC_METADATA=0: local file omits extended metadata
+    // and sync state records entries at t1 without kcMetadata.
+    await withOssie03KcMetadata('0', async () => {
+      writeWorkspace(catalogOff);
+      catalogHolds(catalogOff, listing('t1'));
+      expect(await pull()).toBe(0);
+      expect('kcMetadata' in record()).toBe(false);
+      expect(fs.readFileSync(modelFile(), 'utf8')).not.toContain('display_name');
+    });
+
+    // Enable KCMD_OSSIE_0_3_KC_METADATA=1 while catalog timestamps stay at t1.
+    // Push must bypass nothingMoved, read the catalog, see the remote extended
+    // metadata, and refuse rather than wiping it.
+    await withOssie03KcMetadata('1', async () => {
+      baseMocks();
+      const apply = preflightLists(listing('t1'));
+      const read = catalogHolds(catalogOn, listing('t1'));
+      const errSpy = spyOn(console, 'error').mockImplementation(() => {});
+      expect(await push({})).toBe(1);
+      expect(read).toHaveBeenCalledTimes(1);
+      expect(apply).not.toHaveBeenCalled();
+      expect(errors(errSpy)).toContain(MODEL_PATH);
+      expect('kcMetadata' in record()).toBe(false);
+    });
+  });
+
+  test('enabling KCMD_OSSIE_0_3_KC_METADATA allows push when catalog holds no metadata', async () => {
+    const plainYaml = `version: "0.3.0.dev0/google"
+name: commerce
+entities:
+  - name: Customer
+    source: ${CUSTOMER_TABLE}
+    primary_key: [key]
+    fields:
+      - name: key
+        expression: {sql: c_key, nonportable_dialects: [{dialect: BIGQUERY, expression: c_key}]}
+`;
+    const plainModel = withOssie03KcMetadata('0', () => pulledForm(plainYaml, ''));
+    await withOssie03KcMetadata('0', async () => {
+      writeWorkspace(plainModel);
+      catalogHolds(plainModel, listing('t1'));
+      expect(await pull()).toBe(0);
+      expect('kcMetadata' in record()).toBe(false);
+    });
+
+    await withOssie03KcMetadata('1', async () => {
+      baseMocks();
+      const apply = preflightLists(listing('t1'));
+      const read = catalogHolds(plainModel, listing('t1'));
+      listsAfterPush(listing('t2'));
+      expect(await push({})).toBe(0);
+      expect(read).toHaveBeenCalledTimes(1);
+      expect(apply).toHaveBeenCalledTimes(1);
+      expect(record().kcMetadata).toBe(true);
+    });
+  });
+
+  test('enabling KCMD_OSSIE_0_3_KC_METADATA reports conflict on edited pull, sets kcMetadata while unresolved, and guards multi-file downgrade', async () => {
+    const metaYaml = `version: "0.3.0.dev0/google"
+name: commerce
+entities:
+  - name: Customer
+    source: ${CUSTOMER_TABLE}
+    primary_key: [key]
+    fields:
+      - name: key
+        display_name: Customer Key
+        extended_metadata:
+          hidden: true
+        expression: {sql: c_key, nonportable_dialects: [{dialect: BIGQUERY, expression: c_key}]}
+`;
+    const entries = withOssie03KcMetadata('1', () =>
+      generateCatalogResources(pulledForm(metaYaml, ''), SCOPE).entries);
+    const catalogOff = withOssie03KcMetadata('0', () =>
+      modelsFromCatalogResources(entries).models[0]);
+    const catalogOn = withOssie03KcMetadata('1', () =>
+      modelsFromCatalogResources(entries).models[0]);
+
+    await withOssie03KcMetadata('0', async () => {
+      writeWorkspace(catalogOff);
+      catalogHolds(catalogOff, listing('t1'));
+      expect(await pull()).toBe(0);
+      expect('kcMetadata' in record()).toBe(false);
+    });
+
+    // Edit the model locally before enabling KCMD_OSSIE_0_3_KC_METADATA=1.
+    const beforeEdit = fs.readFileSync(modelFile(), 'utf8');
+    const edited = beforeEdit.replace('  - name: Customer\n', '  - name: Customer\n    description: Mine.\n');
+    expect(edited).not.toBe(beforeEdit);
+    fs.writeFileSync(modelFile(), edited);
+
+    await withOssie03KcMetadata('1', async () => {
+      // Pull with unchanged timestamps reports a conflict, records kcMetadata,
+      // and drops stale flag-off entries while unresolved.
+      baseMocks();
+      catalogHolds(catalogOn, listing('t1'));
+      expect(await pull()).toBe(1);
+      expect(fs.readFileSync(modelFile(), 'utf8')).toBe(edited);
+      expect(fs.readFileSync(conflictCopy(), 'utf8')).toContain('display_name: Customer Key');
+      expect(record().files[MODEL_PATH].conflict).toBe(true);
+      expect(record().kcMetadata).toBe(true);
+      expect(record().entries).toBeUndefined();
+
+      // While unresolved, a repeat pull still conflicts and push still refuses.
+      baseMocks();
+      catalogHolds(catalogOn, listing('t1'));
+      expect(await pull()).toBe(1);
+      baseMocks();
+      const applyBlocked = preflightLists(listing('t1'));
+      const readBlocked = catalogHolds(catalogOn, listing('t1'));
+      const errBlocked = spyOn(console, 'error').mockImplementation(() => {});
+      expect(await push({})).toBe(1);
+      expect(readBlocked).toHaveBeenCalledTimes(1);
+      expect(applyBlocked).not.toHaveBeenCalled();
+      expect(errors(errBlocked)).toContain('changed in Knowledge Catalog');
+
+      // Resolving the conflict records entries again so the next push uses
+      // the fast-path and publishes.
+      fs.unlinkSync(conflictCopy());
+      baseMocks();
+      catalogHolds(catalogOn, listing('t1'));
+      expect(await pull()).toBe(0);
+      expect(record().files[MODEL_PATH].conflict).toBeUndefined();
+      expect(record().kcMetadata).toBe(true);
+      expect(record().entries).toBeDefined();
+
+      baseMocks();
+      const applyResolved = preflightLists(listing('t1'));
+      const readResolved = catalogHolds(catalogOn, listing('t1'));
+      listsAfterPush(listing('t2'));
+      expect(await push({})).toBe(0);
+      expect(readResolved).not.toHaveBeenCalled();
+      expect(applyResolved).toHaveBeenCalledTimes(1);
+      expect(record().kcMetadata).toBe(true);
+    });
+
+    // Multi-file flag-off-to-on pull: model file takes pulled metadata while a
+    // sibling overview sidecar conflicts. Subsequent flag-off pull and push
+    // refuse upfront without overwriting pulled metadata on disk.
+    const ovPath = path.join(groupDir(), 'commerce.overview.md');
+    const ovRel = 'catalog/EntryGroups/commerce_eg/commerce.overview.md';
+    const ov = (content: string) => new Map([['commerce', {content}]]);
+    fs.rmSync(path.join(dir, '.kcmd'), {recursive: true, force: true});
+    await withOssie03KcMetadata('0', async () => {
+      baseMocks();
+      writeWorkspace(catalogOff);
+      fs.writeFileSync(ovPath, 'Overview v1.\n');
+      catalogHolds(catalogOff, listing('t1'), ov('Overview v1.\n'));
+      expect(await pull()).toBe(0);
+      expect('kcMetadata' in record()).toBe(false);
+    });
+    fs.writeFileSync(ovPath, 'Overview local.\n');
+    await withOssie03KcMetadata('1', async () => {
+      baseMocks();
+      catalogHolds(catalogOn, listing('t2'), ov('Overview remote.\n'));
+      expect(await pull()).toBe(1);
+      expect(record().files[ovRel].conflict).toBe(true);
+      expect(record().kcMetadata).toBe(true);
+      expect(record().entries).toBeUndefined();
+    });
+    const pulledModel = fs.readFileSync(modelFile(), 'utf8');
+    expect(pulledModel).toContain('display_name: Customer Key');
+    expect(pulledModel).toContain('extended_metadata:');
+    await withOssie03KcMetadata('0', async () => {
+      baseMocks();
+      const read = catalogHolds(catalogOff, listing('t2'), ov('Overview remote.\n'));
+      const pullErr = spyOn(console, 'error').mockImplementation(() => {});
+      expect(await pull()).toBe(1);
+      expect(read).not.toHaveBeenCalled();
+      expect(errors(pullErr)).toContain('Refusing to pull:');
+      expect(fs.readFileSync(modelFile(), 'utf8')).toBe(pulledModel);
+
+      offlineMocks();
+      const list = spyOn(CatalogClient.prototype, 'listEntries');
+      const pushErr = spyOn(console, 'error').mockImplementation(() => {});
+      expect(await push({})).toBe(1);
+      expect(list).not.toHaveBeenCalled();
+      expect(errors(pushErr)).toContain('Refusing to push:');
+      expect(fs.readFileSync(modelFile(), 'utf8')).toBe(pulledModel);
+    });
+  });
+
+  test('disabling KCMD_OSSIE_0_3_KC_METADATA refuses pull and push upfront with zero RPCs and handles fresh failed pushes', async () => {
+    const metaYaml = `version: "0.3.0.dev0/google"
+name: commerce
+entities:
+  - name: Customer
+    source: ${CUSTOMER_TABLE}
+    primary_key: [key]
+    fields:
+      - name: key
+        display_name: Customer Key
+        extended_metadata:
+          hidden: true
+        expression: {sql: c_key, nonportable_dialects: [{dialect: BIGQUERY, expression: c_key}]}
+`;
+    const entries = withOssie03KcMetadata('1', () =>
+      generateCatalogResources(pulledForm(metaYaml, ''), SCOPE).entries);
+    const catalogOff = withOssie03KcMetadata('0', () =>
+      modelsFromCatalogResources(entries).models[0]);
+    const catalogOn = withOssie03KcMetadata('1', () =>
+      modelsFromCatalogResources(entries).models[0]);
+
+    // Sync with KCMD_OSSIE_0_3_KC_METADATA=1 so kcMetadata: true is recorded,
+    // preserving local comments on disk.
+    await withOssie03KcMetadata('1', async () => {
+      writeWorkspace(catalogOn);
+      const commented = `# Keep this comment.\n${fs.readFileSync(modelFile(), 'utf8')}`;
+      fs.writeFileSync(modelFile(), commented);
+      baseMocks();
+      preflightLists(listing('t1'));
+      listsAfterPush(listing('t1'));
+      expect(await push({})).toBe(0);
+      expect(record().kcMetadata).toBe(true);
+    });
+    const beforeFile = fs.readFileSync(modelFile(), 'utf8');
+
+    // Flag-off pull (real, --dry-run, and --force-remove) refuses upfront
+    // without calling pullKnowledgeCatalog or touching disk or sync-state.
+    await withOssie03KcMetadata('0', async () => {
+      for (const [opts, prefix] of [
+        [{}, 'Refusing to pull:'],
+        [{dryRun: true}, 'Dry run: pull would refuse:'],
+        [{forceRemove: true}, 'Refusing to pull:'],
+      ] as const) {
+        baseMocks();
+        const read = catalogHolds(catalogOff, listing('t1'));
+        const errSpy = spyOn(console, 'error').mockImplementation(() => {});
+        expect(await pull(opts)).toBe(1);
+        expect(read).not.toHaveBeenCalled();
+        expect(errors(errSpy)).toContain(prefix);
+        expect(errors(errSpy)).toContain('Upgrade kcmd to a version that supports it.');
+        expect(errors(errSpy)).not.toContain('.kcmd/sync-state.json');
+        expect(errors(errSpy)).not.toContain('KCMD_OSSIE_0_3_KC_METADATA');
+        expect(fs.readFileSync(modelFile(), 'utf8')).toBe(beforeFile);
+        expect(record().kcMetadata).toBe(true);
+      }
+    });
+
+    // Flag-off push and --validate-only refuse upfront with zero CatalogClient
+    // RPCs even while the local YAML still holds display_name/extended_metadata
+    // (before unstorable03Error or preflight) and on an empty semantic workspace.
+    await withOssie03KcMetadata('0', async () => {
+      for (const [opts, prefix] of [
+        [{}, 'Refusing to push:'],
+        [{validateOnly: true}, 'Dry run: push would refuse:'],
+      ] as const) {
+        offlineMocks();
+        const getGroup = spyOn(CatalogClient.prototype, 'getEntryGroup');
+        const list = spyOn(CatalogClient.prototype, 'listEntries');
+        const lookup = spyOn(CatalogClient.prototype, 'lookupEntry');
+        const errSpy = spyOn(console, 'error').mockImplementation(() => {});
+        expect(await push(opts)).toBe(1);
+        expect(getGroup).not.toHaveBeenCalled();
+        expect(list).not.toHaveBeenCalled();
+        expect(lookup).not.toHaveBeenCalled();
+        expect(errors(errSpy)).toContain(prefix);
+        expect(errors(errSpy)).toContain('Upgrade kcmd to a version that supports it.');
+        expect(errors(errSpy)).not.toContain('display_name');
+        expect(errors(errSpy)).not.toContain('.kcmd/sync-state.json');
+        expect(record().kcMetadata).toBe(true);
+      }
+
+      // Context-set workspace refuses before CatalogSync.checkPush runs.
+      fs.writeFileSync(
+          path.join(dir, 'catalog.yaml'),
+          'scope: context-set.test-project.us.commerce_eg\n');
+      offlineMocks();
+      const checkPush = spyOn(CatalogSync.prototype, 'checkPush');
+      const csErr = spyOn(console, 'error').mockImplementation(() => {});
+      expect(await push({validateOnly: true})).toBe(1);
+      expect(checkPush).not.toHaveBeenCalled();
+      expect(errors(csErr)).toContain('Dry run: push would refuse:');
+      fs.writeFileSync(
+          path.join(dir, 'catalog.yaml'),
+          'scope: semantic-model.test-project.us.commerce_eg\n');
+
+      // Empty semantic-model workspace with kcMetadata: true still refuses --validate-only.
+      fs.unlinkSync(modelFile());
+      offlineMocks();
+      const emptyErr = spyOn(console, 'error').mockImplementation(() => {});
+      expect(await push({validateOnly: true})).toBe(1);
+      expect(errors(emptyErr)).toContain('Dry run: push would refuse:');
+      fs.writeFileSync(modelFile(), beforeFile);
+    });
+
+    // Failed flag-on push preserves kcMetadata: true alongside pendingPush,
+    // flag-off pull and push still refuse without dropping pendingPush, and
+    // re-enabling the flag finishes the push cleanly.
+    const localOff = filesOf(catalogOff)['commerce.yaml'];
+    await withOssie03KcMetadata('1', async () => {
+      baseMocks();
+      preflightLists(listing('t1'));
+      spyOn(kc, 'applyKnowledgeCatalog').mockResolvedValue({
+        success: false, details: 'write failed', created: 0, updated: 0,
+        unchangedEntries: 0, deleted: 0, linked: 0, unchangedLinks: 0,
+        unlinked: 0, warnings: [], plan: [],
+      });
+      expect(await push({})).toBe(1);
+      expect(record().pendingPush).toBe(true);
+      expect(record().kcMetadata).toBe(true);
+    });
+    await withOssie03KcMetadata('0', async () => {
+      baseMocks();
+      catalogHolds(catalogOff, listing('t1'));
+      expect(await pull()).toBe(1);
+      expect(record().pendingPush).toBe(true);
+      expect(record().kcMetadata).toBe(true);
+
+      fs.writeFileSync(modelFile(), localOff);
+      baseMocks();
+      const apply = preflightLists(listing('t1'));
+      expect(await push({})).toBe(1);
+      expect(apply).not.toHaveBeenCalled();
+      expect(record().pendingPush).toBe(true);
+      expect(record().kcMetadata).toBe(true);
+    });
+    fs.writeFileSync(modelFile(), beforeFile);
+    await withOssie03KcMetadata('1', async () => {
+      baseMocks();
+      const apply = preflightLists(listing('t1'));
+      listsAfterPush(listing('t2'));
+      expect(await push({})).toBe(0);
+      expect(apply).toHaveBeenCalledTimes(1);
+      expect(record().pendingPush).toBeUndefined();
+      expect(record().kcMetadata).toBe(true);
+    });
+
+    // A failed flag-on push on a fresh workspace (no prior sync-state) and on a
+    // flag-off workspace records kcMetadata: true (dropping stale flag-off
+    // entries), so a subsequent flag-off push or pull refuses upfront.
+    for (const startFromFlagOff of [false, true]) {
+      fs.unlinkSync(path.join(dir, '.kcmd', 'sync-state.json'));
+      if (startFromFlagOff) {
+        await withOssie03KcMetadata('0', async () => {
+          fs.writeFileSync(modelFile(), localOff);
+          baseMocks();
+          preflightLists(listing('t1'));
+          listsAfterPush(listing('t1'));
+          expect(await push({})).toBe(0);
+          expect(record().entries).toBeDefined();
+          expect('kcMetadata' in record()).toBe(false);
+        });
+      }
+      fs.writeFileSync(modelFile(), beforeFile);
+      await withOssie03KcMetadata('1', async () => {
+        baseMocks();
+        preflightLists(listing('t1'));
+        if (startFromFlagOff) catalogHolds(catalogOff, listing('t1'));
+        spyOn(kc, 'applyKnowledgeCatalog').mockResolvedValue({
+          success: false, details: 'partial failure', created: 1, updated: 0,
+          unchangedEntries: 0, deleted: 0, linked: 0, unchangedLinks: 0,
+          unlinked: 0, warnings: [], plan: [],
+        });
+        expect(await push({})).toBe(1);
+        expect(record().pendingPush).toBe(true);
+        expect(record().kcMetadata).toBe(true);
+        expect(record().entries).toBeUndefined();
+      });
+      await withOssie03KcMetadata('0', async () => {
+        fs.writeFileSync(modelFile(), localOff);
+        baseMocks();
+        const errSpy = spyOn(console, 'error').mockImplementation(() => {});
+        expect(await push({})).toBe(1);
+        expect(errors(errSpy)).toContain('Refusing to push:');
+        expect(await pull()).toBe(1);
+      });
+    }
+  });
+
+  test('flag-off pull keeps unstorable local metadata out of conflict copies, defers warnings on keep-local, and preserves sibling profile comments', async () => {
+    const legacyTable =
+        'bigquery.googleapis.com/projects/test-project/datasets/d/tables/legacy';
+    const plainYaml = `version: "0.3.0.dev0/google"
+name: commerce
+entities:
+  - name: Customer
+    source: ${CUSTOMER_TABLE}
+    primary_key: [key]
+    fields:
+      - name: key
+        expression: {sql: c_key, nonportable_dialects: [{dialect: BIGQUERY, expression: c_key}]}
+`;
+    const remoteChangedYaml = plainYaml.replace(
+        '  - name: Customer\n', '  - name: Customer\n    description: Remote.\n');
+    const plainModel = withOssie03KcMetadata('0', () => pulledForm(plainYaml, ''));
+    const remoteChangedModel = withOssie03KcMetadata('0', () => pulledForm(remoteChangedYaml, ''));
+
+    // Start from a flag-off synced workspace, then add unstorable display_name
+    // locally. keep-local suppresses the merge-fallback warning; a concurrent
+    // remote edit saves a clean .remote.yaml without leaking local metadata.
+    await withOssie03KcMetadata('0', async () => {
+      writeWorkspace(plainModel);
+      catalogHolds(plainModel, listing('t1'));
+      expect(await pull()).toBe(0);
+
+      const withLocalMeta = fs.readFileSync(modelFile(), 'utf8')
+          .replace('      - name: key\n', '      - name: key\n        display_name: Local Key\n');
+      expect(withLocalMeta).toContain('display_name: Local Key');
+      fs.writeFileSync(modelFile(), withLocalMeta);
+
+      baseMocks();
+      const keepWarn = spyOn(console, 'warn').mockImplementation(() => {});
+      catalogHolds(plainModel, listing('t1'));
+      expect(await pull()).toBe(0);
+      expect(fs.readFileSync(modelFile(), 'utf8')).toBe(withLocalMeta);
+      expect(errors(keepWarn)).not.toContain('does not load');
+      expect(errors(keepWarn)).not.toContain('cannot be merged with the catalog');
+      expect(errors(keepWarn)).toContain('push refuses');
+
+      baseMocks();
+      const conflictWarn = spyOn(console, 'warn').mockImplementation(() => {});
+      catalogHolds(remoteChangedModel, listing('t2'));
+      expect(await pull()).toBe(1);
+      expect(fs.readFileSync(modelFile(), 'utf8')).toBe(withLocalMeta);
+      expect(fs.readFileSync(conflictCopy(), 'utf8')).not.toContain('display_name');
+      expect(fs.readFileSync(conflictCopy(), 'utf8')).toContain('description: Remote.');
+      expect(errors(conflictWarn)).not.toContain('does not load');
+      expect(errors(conflictWarn)).not.toContain('cannot be merged with the catalog');
+    });
+
+    // Fresh workspace without sync state: a sibling profile binding an entity
+    // the catalog dropped keeps its local comment with no false profile warning
+    // when the local model file carries unstorable 0.3.0 metadata.
+    const twoEntityYaml = `version: "0.3.0.dev0/google"
+name: commerce
+entities:
+  - name: Customer
+    source: ${CUSTOMER_TABLE}
+    primary_key: [key]
+    fields:
+      - name: key
+        display_name: Customer Key
+        expression: {sql: c_key, nonportable_dialects: [{dialect: BIGQUERY, expression: c_key}]}
+  - name: Legacy
+    source: ${legacyTable}
+    primary_key: [id]
+    fields:
+      - name: id
+        expression: {sql: l_id, nonportable_dialects: [{dialect: BIGQUERY, expression: l_id}]}
+`;
+    const prodProfileText = `# Keep my prod comment.
+name: prod
+entities:
+  - name: Customer
+    source: ${CUSTOMER_TABLE}
+    fields:
+      - name: key
+        expression: {sql: c_key, nonportable_dialects: [{dialect: BIGQUERY, expression: c_key}]}
+  - name: Legacy
+    source: ${legacyTable}
+    fields:
+      - name: id
+        expression: {sql: l_id, nonportable_dialects: [{dialect: BIGQUERY, expression: l_id}]}
+`;
+    const oneEntityYaml = twoEntityYaml.replace(/  - name: Legacy[\s\S]*$/, '');
+    const oneEntityProfile = `name: prod
+entities:
+  - name: Customer
+    source: ${CUSTOMER_TABLE}
+    fields:
+      - name: key
+        expression: {sql: c_key, nonportable_dialects: [{dialect: BIGQUERY, expression: c_key}]}
+`;
+    const oneEntityEntries = withOssie03KcMetadata('1', () =>
+      generateCatalogResources(pulledForm(oneEntityYaml, oneEntityProfile), SCOPE).entries);
+    const oneEntityOff = withOssie03KcMetadata('0', () =>
+      modelsFromCatalogResources(oneEntityEntries).models[0]);
+
+    fs.rmSync(path.join(dir, '.kcmd'), {recursive: true, force: true});
+    fs.writeFileSync(modelFile(), twoEntityYaml);
+    fs.writeFileSync(profileFile(), prodProfileText);
+    await withOssie03KcMetadata('0', async () => {
+      baseMocks();
+      const warnSpy = spyOn(console, 'warn').mockImplementation(() => {});
+      catalogHolds(oneEntityOff, listing('t2'));
+      expect(await pull()).toBe(0);
+      expect(errors(warnSpy)).toContain('cannot be merged with the catalog, so pull writes it from the catalog');
+      expect(errors(warnSpy)).not.toContain('does not load');
+      expect(errors(warnSpy)).not.toContain('local profile file');
+      expect(errors(warnSpy)).not.toContain('push refuses');
+      expect(fs.readFileSync(profileFile(), 'utf8')).toContain('# Keep my prod comment.');
+      expect(fs.readFileSync(profileFile(), 'utf8')).not.toContain('Legacy');
+    });
+  });
+
+  test('flag-off push over stored 0.3.0 cardinality refuses in preflight without writing pendingPush', async () => {
+    const ordersTable =
+        'bigquery.googleapis.com/projects/test-project/datasets/d/tables/orders';
+    const cardYaml = `version: "0.3.0.dev0/google"
+name: commerce
+entities:
+  - name: Orders
+    source: ${ordersTable}
+    primary_key: [id]
+    fields:
+      - name: id
+        expression: {sql: o_id, nonportable_dialects: [{dialect: BIGQUERY, expression: o_id}]}
+  - name: Customer
+    source: ${CUSTOMER_TABLE}
+    primary_key: [id]
+    fields:
+      - name: id
+        expression: {sql: c_id, nonportable_dialects: [{dialect: BIGQUERY, expression: c_id}]}
+relationships:
+  - name: r_otm
+    from: Orders
+    to: Customer
+    from_columns: [id]
+    to_columns: [id]
+    cardinality: OneToMany
+`;
+    const plainYaml = cardYaml.replace('    cardinality: OneToMany\n', '');
+    const storedEntries = withOssie03KcMetadata('1', () =>
+      generateCatalogResources(pulledForm(cardYaml, ''), SCOPE).entries);
+    const byName = new Map(storedEntries.map(e => [e.name, e]));
+
+    fs.writeFileSync(
+        path.join(dir, 'catalog.yaml'),
+        'scope: semantic-model.test-project.us.commerce_eg\n');
+    fs.mkdirSync(groupDir(), {recursive: true});
+    fs.writeFileSync(modelFile(), plainYaml);
+
+    const stubCatalog = () => {
+      mock.restore();
+      spyOn(ApiContext, 'default').mockReturnValue(CTX);
+      spyOn(console, 'log').mockImplementation(() => {});
+      spyOn(console, 'warn').mockImplementation(() => {});
+      const errSpy = spyOn(console, 'error').mockImplementation(() => {});
+      spyOn(globalThis, 'fetch').mockImplementation((async () => {
+        throw new Error('a test made a network call');
+      }) as any);
+      passGraphChecks();
+      passSourceCheck();
+      spyOn(CatalogClient.prototype, 'getEntryGroup').mockResolvedValue({status: 200, result: {name: GROUP}});
+      spyOn(CatalogClient.prototype, 'listEntries').mockImplementation(async function*() {
+        yield* storedEntries;
+      } as any);
+      spyOn(CatalogClient.prototype, 'lookupEntry').mockImplementation(async (_p, _l, name) => {
+        const found = byName.get(name);
+        return found ? {status: 200, result: structuredClone(found)} : {status: 404};
+      });
+      const create = spyOn(CatalogClient.prototype, 'createEntry').mockResolvedValue({status: 200, result: {} as Entry});
+      const update = spyOn(CatalogClient.prototype, 'updateEntry').mockResolvedValue({status: 200, result: {} as Entry});
+      return {errSpy, create, update};
+    };
+
+    await withOssie03KcMetadata('0', async () => {
+      for (const opts of [
+        {validateOnly: true, print: true, skipSourceCheck: true},
+        {skipSourceCheck: true},
+      ]) {
+        const {errSpy, create, update} = stubCatalog();
+        expect(await push(opts)).toBe(1);
+        expect(errors(errSpy)).toContain(
+            "relationship 'r_otm': stored 'cardinality' (ONE_TO_MANY) is not supported by this kcmd yet");
+        expect(create).not.toHaveBeenCalled();
+        expect(update).not.toHaveBeenCalled();
+        expect(record()).toBeUndefined();
+      }
+    });
+
+    // Enabling the flag afterwards pulls cardinality cleanly (no pendingPush poisoning).
+    await withOssie03KcMetadata('1', async () => {
+      baseMocks();
+      const catalogOn = modelsFromCatalogResources(storedEntries).models[0];
+      catalogHolds(catalogOn, listing('t1'));
+      expect(await pull()).toBe(0);
+      expect(fs.readFileSync(modelFile(), 'utf8')).toContain('cardinality: OneToMany');
+      expect(record().pendingPush).toBeUndefined();
+      expect(record().kcMetadata).toBe(true);
+    });
+  });
+
+  test('pushRefusal checks downgradeRefusal before pendingPush without reading the catalog', () => withOssie03KcMetadata('0', async () => {
+    writeSyncStateSection(dir, GROUP, 'semanticModel', {
+      model: 'commerce',
+      files: {},
+      kcMetadata: true,
+      pendingPush: true,
+    });
+    const state = new SemanticSyncState(dir, SCOPE);
+    const readCatalog = mock(async () => undefined);
+    for (const [dryRun, prefix] of [
+      [false, 'Refusing to push:'],
+      [true, 'Dry run: push would refuse:'],
+    ] as const) {
+      const refusal = await state.pushRefusal(
+          listing('t1'), readCatalog, () => undefined, dryRun);
+      expect(refusal).toContain(prefix);
+      expect(refusal).toContain('Upgrade kcmd to a version that supports it.');
+    }
+    expect(readCatalog).not.toHaveBeenCalled();
+  }));
+
+  test('rejects a non-boolean kcMetadata field in sync-state.json', () => {
+    writeSyncStateSection(dir, GROUP, 'semanticModel', {
+      model: 'commerce',
+      files: {},
+      kcMetadata: 'yes',
+    });
+    expect(() => new SemanticSyncState(dir, SCOPE).record)
+        .toThrow('Malformed semantic model sync state');
+  });
 });

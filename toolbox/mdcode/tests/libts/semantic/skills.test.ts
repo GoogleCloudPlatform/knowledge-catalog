@@ -29,14 +29,11 @@ import {Action, SemanticModel} from '../../../src/libts/semantic/ir';
 import {loadModels} from '../../../src/libts/semantic/loader';
 import {SemanticRuntime} from '../../../src/libts/semantic/runtime/runtime';
 import {generateSkill, skillNameFor, whyNameIsInvalid} from '../../../src/libts/semantic/skills';
-import {pinOssie03} from '../ossie03';
-
-pinOssie03('0');
 
 const FIXTURES = path.join(__dirname, 'fixtures');
 
 function loadFixtureModel(name: string): SemanticModel {
-  return loadModels(fs.readFileSync(path.join(FIXTURES, name), 'utf8'))
+  return loadModels(fs.readFileSync(path.join(FIXTURES, 'ossie03', name), 'utf8'))
       .models[0];
 }
 
@@ -96,7 +93,6 @@ function body(document: string): string {
   return document.replace(/^---\n[\s\S]*?\n---\n/, '');
 }
 
-
 describe('the skill name', () => {
   test('a model name becomes a name the spec accepts', () => {
     expect(skillNameFor('commerce')).toBe('commerce');
@@ -143,7 +139,6 @@ describe('the skill name', () => {
     expect(frontmatter(out.files['SKILL.md']).name).toBe(out.name);
   });
 });
-
 
 describe('SKILL.md frontmatter', () => {
   const model = loadFixtureModel('actions_place_order.yaml');
@@ -197,7 +192,6 @@ describe('SKILL.md frontmatter', () => {
     expect(skill).not.toContain('name: no\n');
   });
 });
-
 
 describe('SKILL.md is a router', () => {
   const model = loadFixtureModel('actions_place_order.yaml');
@@ -258,7 +252,6 @@ describe('SKILL.md is a router', () => {
   });
 });
 
-
 describe('an action reference', () => {
   const model = loadFixtureModel('actions_place_order.yaml');
   const out = generate(rt(withAction(model, RUNNABLE)));
@@ -282,8 +275,17 @@ describe('an action reference', () => {
         // drifting from the column.
         expect(reference).toContain(
             '| `customer` | integer | yes | The customer\'s account number. |');
-        expect(reference).toContain('| `quantity` | integer | yes |');
+        expect(reference).toContain(
+            '| `quantity` | integer | yes | Number of units to order. |');
       });
+
+  test('an undescribed scalar argument gets the fallback description', () => {
+    const singleParam = withAction(
+        model, {...RUNNABLE, parameters: [{name: 'quantity', type: 'Integer'}]});
+    const page = generate(rt(singleParam)).files['references/place-order.md'];
+    expect(page).toContain(
+        '| `quantity` | integer | yes | The quantity, as a whole number. |');
+  });
 
   test('carries the action\'s own guidance for a caller', () => {
     expect(reference).toContain(
@@ -304,7 +306,6 @@ describe('an action reference', () => {
             '| `customer` | unspecified | unspecified |');
       });
 });
-
 
 describe('the rules on a reference page', () => {
   const model = loadFixtureModel('actions_place_order.yaml');
@@ -345,7 +346,6 @@ describe('the rules on a reference page', () => {
     expect(reference).not.toContain('PositiveQuantity');
   });
 });
-
 
 describe('when the runtime would refuse the call', () => {
   const model = loadFixtureModel('actions_place_order.yaml');
@@ -425,7 +425,6 @@ describe('when the runtime would refuse the call', () => {
   });
 });
 
-
 describe('what a key matching nothing costs', () => {
   const model = loadFixtureModel('actions_place_order.yaml');
 
@@ -464,7 +463,6 @@ describe('what a key matching nothing costs', () => {
     expect(out).not.toContain('costs you the call rather than the data');
   });
 });
-
 
 describe('the binding is one section', () => {
   const model = loadFixtureModel('actions_place_order.yaml');
@@ -568,7 +566,6 @@ describe('the binding is one section', () => {
   });
 });
 
-
 describe('text that would otherwise break the output', () => {
   const model = loadFixtureModel('actions_place_order.yaml');
 
@@ -657,7 +654,6 @@ describe('text that would otherwise break the output', () => {
     }
   });
 });
-
 
 // -- Golden corpus: the whole generated skill, reviewable as files. --
 //
@@ -751,7 +747,6 @@ describe('a description that does not fit', () => {
     expect(description).not.toContain(' more.');
   });
 });
-
 
 describe('golden skill: the fixture generates these exact files', () => {
   const model = loadFixtureModel('actions_place_order.yaml');
