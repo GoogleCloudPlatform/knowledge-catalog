@@ -1,0 +1,238 @@
+// The checks on 0.3.0 extension block data (block_data.ts) through each
+// reader: the load, the reader of a vanilla model's GOOGLE-block profiles
+// (kcmd profiles) and kcmd import. Block data is the value kcmd's YAML library
+// reads for `data`, as it reads the rest of the file. kcmd refuses data that
+// is not a mapping, a value that is not a JSON value, a number written under
+// `data` that loses its written value as a double, and a `__proto__` key.
+
+import {beforeAll, describe, expect, test} from 'bun:test';
+
+import {importSemanticModelYaml} from '../../../src/libts/semantic/import_model';
+import {googleBlockProfiles, loadModels} from '../../../src/libts/semantic/loader';
+import {loadSqlEngine} from '../../../src/libts/semantic/sql_parser';
+
+beforeAll(loadSqlEngine);
+
+const LOAD = 'Semantic model load error: ';
+const DATA = "model 'm': 'data' of entry 1 of 'nonportable_extensions'";
+const TABLE = 'bigquery.googleapis.com/projects/p/datasets/d/tables/orders';
+const V11 = '%YAML 1.1\n---\n';
+const NOT_JSON = 'which JSON cannot hold';
+const AS_JSON = 'write it as a JSON value, such as a quoted string';
+
+// A vanilla 0.3.0 model whose one block, from `vendor`, holds `data`, as block
+// YAML or as one flow mapping. `extra` goes after the model's name.
+function model(
+    data: string, form: 'block'|'flow' = 'block', vendor = 'DBT',
+    extra = ''): string {
+  const field = '{name: id, expression: {sql: id}}';
+  if (form === 'flow') {
+    return `{version: "0.3.0.dev0", name: m, ${extra}nonportable_extensions: ` +
+        `[{vendor_name: ${vendor}, data: ${data}}], datasets: [{name: orders, ` +
+        `source: "${TABLE}", primary_key: [id], fields: [${field}]}]}\n`;
+  }
+  return `version: "0.3.0.dev0"\nname: m\n${extra}nonportable_extensions:\n` +
+      `  - vendor_name: ${vendor}\n    data: ${data}\ndatasets:\n  - name: ` +
+      `orders\n    source: ${TABLE}\n    primary_key: [id]\n    fields:\n` +
+      `      - ${field}\n`;
+}
+
+// The data of `text`'s first block as the load reads it, or the load's error.
+const loaded = (text: string): {data: unknown}|{error: string} => {
+  try {
+    return {data: loadModels(text).models[0].customExtensions?.[0]?.data};
+  } catch (err: any) {
+    return {error: err.message};
+  }
+};
+
+// YAML features the spec does not use are the library's reading, as on main
+// (Fei, 2026-10-05 and 2026-12-15).
+describe('block data is what the YAML library reads', () => {
+  // With no directive, as in every Ossie example and every file kcmd writes,
+  // these spellings read as text, YAML 1.2 numbers and ordinary keys. A tag
+  // the library does not resolve keeps the text.
+  test('with no directive', () => {
+    expect(loaded(model(
+        '{a: yes, b: NO, c: 010, d: 1e3, e: 2024-01-01, f: 2024-01-01T00:00:00Z, ' +
+        'g: =, h: <<, i: !foo bar, j: !!binary aGVsbG8=, k: !!set {x: 1}, ' +
+        '1: one, true: two, 2024-01-02: three, <<: four}')))
+        .toEqual({data: {
+          a: 'yes', b: 'NO', c: 10, d: 1000, e: '2024-01-01', f: '2024-01-01T00:00:00Z',
+          g: '=', h: '<<', i: 'bar', j: 'aGVsbG8=', k: {x: 1},
+          1: 'one', true: 'two', '2024-01-02': 'three', '<<': 'four',
+        }});
+  });
+
+  // The date spec.md:788 gives as an example, written with no directive, is
+  // the string written, as the library reads it (kcmd's YAML rule, Fei,
+  // 2026-10-05 and 2026-12-15).
+  test("the spec's unquoted dates load as text", () => {
+    expect(loaded(model('\n      released: 2024-01-01\n      stamped: 2024-01-01T00:00:00Z')))
+        .toEqual({data: {released: '2024-01-01', stamped: '2024-01-01T00:00:00Z'}});
+  });
+
+  // A block reached through a merge key gets rules 1, 2 and 4 on the
+  // library's value. Rule 3 reads only the number values written under a
+  // block's own `data`, so it does not apply there, and it does not follow an
+  // alias.
+  test('a %YAML 1.1 merged block loads, and rule 2 refuses a date in it', () => {
+    const merged = (data: string) => V11 + model('{}').replace('    data: {}\n', '').replace(
+        'nonportable_extensions:\n  - vendor_name: DBT\n',
+        `ai_context: {custom: {base: &base {nonportable_extensions: [{vendor_name: DBT, data: ${
+            data}}]}}}\n<<: *base\n`);
+    expect(loaded(merged('{w: 12345678901234567890}'))).toEqual({data: {w: 12345678901234567000}});
+    expect(loaded(merged('{d: 2024-01-01}'))).toEqual(
+        {error: `${LOAD}${DATA} holds a value JSON cannot hold at 'd'; ${AS_JSON}.`});
+    expect(loaded(model('{v: *b}', 'block', 'DBT',
+                        'ai_context: {custom: {b: &b 12345678901234567890}}\n')))
+        .toEqual({data: {v: 12345678901234567000}});
+  });
+});
+
+describe('block data the load refuses', () => {
+  const shape = (words: string) => `is ${words}; it takes a mapping`;
+  test.each([
+    ['missing data', model('{}').replace('    data: {}\n', ''), shape('missing')],
+    ['null data', model('null'), shape('empty')],
+    ['a list', model('[1]'), shape('a list')],
+    ['a string', model("'text'"), shape("'text'")],
+    ['a %YAML 1.1 date', V11 + model('2024-01-01'), shape('a value JSON cannot hold')],
+    ['a %YAML 1.1 set', V11 + model('!!set {a: null}'), shape('a value JSON cannot hold')],
+  ])('data that is %s', (_, text, problem) => {
+    expect(loaded(text)).toEqual({error: `${LOAD}${DATA} ${problem}`});
+  });
+
+  // Every value is a JSON value (spec.md:770, :776, :1059).
+  test.each([
+    ['a date', '{d: 2024-01-01}', 'd'],
+    ['a !!timestamp', '{d: !!timestamp 2024-01-01}', 'd'],
+    ['binary data', '{b: [!!binary aGVsbG8=]}', 'b[0]'],
+    ['a set', '{s: !!set {a: null}}', 's'],
+    ['an ordered mapping', '{o: !!omap [{a: 1}]}', 'o'],
+  ])('a %%YAML 1.1 value that is %s', (_, data, at) => {
+    expect(loaded(V11 + model(data))).toEqual(
+        {error: `${LOAD}${DATA} holds a value JSON cannot hold at '${at}'; ${AS_JSON}.`});
+  });
+
+  test.each([
+    ['.inf', '{a: [1, .inf]}', "kcmd reads as Infinity at 'a[1]'"],
+    ['-.inf', '{a: -.inf}', "kcmd reads as -Infinity at 'a'"],
+    ['.nan', '{a: .nan}', "kcmd reads as NaN at 'a'"],
+    ['a finite literal past the largest double', '{a: 1e400}', "kcmd reads as Infinity at 'a'"],
+    ['a key with a dot', '{"b.c": {x: .inf}}', `kcmd reads as Infinity at '["b.c"].x'`],
+    ['a key with a line break', '{"a\\nb": .inf}', `kcmd reads as Infinity at '["a\\nb"]'`],
+    ['a key with U+2028', '{"a\\Lb": .inf}', `kcmd reads as Infinity at '["a\\u2028b"]'`],
+    ['a key with U+0085', '{"a\\Nb": .inf}', `kcmd reads as Infinity at '["a\\u0085b"]'`],
+  ])('a number that is not finite: %s', (_, data, where) => {
+    expect(loaded(model(data))).toEqual({error:
+        `${LOAD}${DATA} holds a number ${where}, ${NOT_JSON}; quote it to keep it as text.`});
+  });
+
+  test.each([['nested', '{a: {__proto__: 1}}', " in 'a'"], ['top-level', '{__proto__: 1}', '']])(
+      'a %s __proto__ key', (_, data, where) => {
+        expect(loaded(model(data))).toEqual({error:
+            `${LOAD}${DATA} has a '__proto__' key${where}, which kcmd does not take; rename it.`});
+      });
+
+  // Block data comes after the rest of the schema and before the conversion.
+  test('a schema problem comes before a block problem', () => {
+    const got = loaded(model('{a: .inf}', 'block', 'DBT', 'note: x\n'));
+    expect('error' in got && got.error).toContain("the document: unknown key 'note'");
+  });
+});
+
+describe('numbers in block data', () => {
+  // A number is refused when the text push writes for it has another value
+  // than the text written (spec.md:755; decision 2026-12-13 ~08:08Z).
+  const NUMBER = (n: string, push: string) => `${LOAD}${DATA} holds the number ${n} at 'v', ` +
+      `which push writes as ${push}; write it as the string "${n}".`;
+  test.each([
+    ['12345678901234567890', '12345678901234567000'],
+    ['9007199254740993', '9007199254740992'],
+    ['0.1000000000000000055511151231257827', '0.1'],
+    ['0x20000000000001', '9007199254740992'],
+    ['0o400000000000000001', '9007199254740992'],
+  ])('refuses %s', (n, push) => {
+    expect(loaded(model(`{v: ${n}}`))).toEqual({error: NUMBER(n, push)});
+  });
+
+  test('refuses a tagged number', () => {
+    expect(loaded(model('{v: !!int "12345678901234567890"}'))).toEqual(
+        {error: NUMBER('12345678901234567890', '12345678901234567000')});
+  });
+
+  // The decimal, `0x` and `0o` texts the YAML 1.2 core schema reads are
+  // decoded. A `%YAML 1.1` file reads 010 as 8, which the text does not say.
+  test('refuses 010 in a %YAML 1.1 file', () => {
+    expect(loaded(V11 + model('{v: 010}'))).toEqual({error: NUMBER('010', '8')});
+  });
+
+  // A merge key is a pair like any other, so a merge source written under
+  // `data` has its numbers checked there.
+  test('checks the numbers written under a %YAML 1.1 merge key', () => {
+    expect(loaded(V11 + model('{<<: {v: 12345678901234567890}, w: 1}'))).toEqual({error:
+        NUMBER('12345678901234567890', '12345678901234567000').replace("at 'v'", "at '<<.v'")});
+  });
+
+  // Any other number text is the library's reading.
+  test('keeps exact numbers and the library\'s other %YAML 1.1 numbers', () => {
+    expect(loaded(model('{a: 1e21, b: 0.1, c: 007, d: 1.10, e: -0, f: 0x1F, g: 0o17, h: 1.0e+20}')))
+        .toEqual({data: {a: 1e21, b: 0.1, c: 7, d: 1.1, e: -0, f: 31, g: 15, h: 1e20}});
+    expect(loaded(V11 + model(`{b: 0b1${'0'.repeat(52)}1, c: 1_0000_0000_0000_0001, ` +
+                              'd: 1:30, e: 1_0.5e3}')))
+        .toEqual({data: {b: 9007199254740992, c: 10000000000000000, d: 90, e: 10500}});
+  });
+});
+
+describe('kcmd profiles reads what the load checks', () => {
+  const google = (data: string, pre = '') => pre + model(data, 'block', 'GOOGLE');
+  test('a GOOGLE block whose data the load accepts gives its profiles', () => {
+    expect(googleBlockProfiles(google('{profiles: [{name: prod}]}')).map(p => p.name))
+        .toEqual(['prod']);
+  });
+
+  // A block whose data the load refuses gives no profiles, so the load's error
+  // stops only that model in kcmd profiles.
+  test.each([
+    ['in its profiles', V11, '{profiles: [{name: prod, entities: [{name: orders, source: 2024-01-01}]}]}',
+     `holds a value JSON cannot hold at 'profiles[0].entities[0].source'; ${AS_JSON}.`],
+    ['outside its profiles', '', '{deployments: .inf, profiles: [{name: prod}]}',
+     `holds a number kcmd reads as Infinity at 'deployments', ${NOT_JSON}; quote it to keep it ` +
+         'as text.'],
+    ['as a number in its profiles', '', '{profiles: [{name: prod, x: 12345678901234567890}]}',
+     "holds the number 12345678901234567890 at 'profiles[0].x', which push writes as " +
+         '12345678901234567000; write it as the string "12345678901234567890".'],
+    ['as its shape', '', '[1]', 'is a list; it takes a mapping'],
+  ])('a GOOGLE block with a problem %s', (_, pre, data, problem) => {
+    const text = google(data, pre);
+    expect(googleBlockProfiles(text)).toEqual([]);
+    expect(loaded(text)).toEqual({error: `${LOAD}${DATA} ${problem}`});
+  });
+
+  test('past a YAML error, such a block gives the YAML error', () => {
+    const text = google('{deployments: .inf, profiles: [{name: prod}]}')
+                     .replace('name: m\n', 'name: m\ndescription: a\ndescription: b\n');
+    expect(() => googleBlockProfiles(text)).toThrow('Map keys must be unique');
+  });
+});
+
+describe('kcmd import', () => {
+  const imported = (text: string) =>
+      importSemanticModelYaml(text, {strict: true, flavor: 'ossie'});
+
+  // Import checks block data in the file as written, since its rewrite as
+  // block YAML writes each number as its double, and writes no file.
+  test('refuses a JSON number a double does not keep', async () => {
+    const r = await imported(model('{v: 12345678901234567890}', 'flow'));
+    expect([r.errors, r.files]).toEqual([[
+      `${LOAD}${DATA} holds the number 12345678901234567890 at 'v', which push writes as ` +
+          '12345678901234567000; write it as the string "12345678901234567890".'], []]);
+  });
+
+  test('rewrites a flow file with an unquoted date as block YAML, keeping the text', async () => {
+    const r = await imported(model('{d: 2024-01-01}', 'flow'));
+    expect(r.errors).toEqual([]);
+    expect(loaded(r.files[0].content)).toEqual({data: {d: '2024-01-01'}});
+  });
+});

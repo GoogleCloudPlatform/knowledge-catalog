@@ -6,7 +6,7 @@ import {expect} from 'bun:test';
 
 import {entryDenied} from '../../libts/gcp/location_responses';
 
-import {ALLOYDB, bqTable, CUSTOMER, err, has, scenarios, spannerGraph} from './harness';
+import {ALLOYDB, ansi, bqTable, CUSTOMER, err, has, scenarios, spannerGraph} from './harness';
 
 const entry = (group: string, id: string) =>
     `projects/test-project/locations/us/entryGroups/${group}/entries/${id}`;
@@ -42,12 +42,12 @@ const refused = (target: string) => {
 const BIGQUERY = refused(BQ);
 const ORDER = {
   name: 'Order', source: bqTable('order'), primary_key: ['id'],
-  fields: [{name: 'id', expression: 'o_id'}],
+  fields: [{name: 'id', expression: ansi('o_id')}],
 };
 // Entity Customer, or its binding in a profile, with only a Databricks text.
 const DATABRICKS = {
   ...THIRD_PARTY,
-  fields: [{name: 'key', expression: {dialects: [{dialect: 'DATABRICKS', expression: 'c_key'}]}}],
+  fields: [{name: 'key', expression: {nonportable_dialects: [{dialect: 'DATABRICKS', expression: 'c_key'}]}}],
 };
 scenarios('a third-party table', [
   {
@@ -82,22 +82,26 @@ scenarios('a third-party table', [
             errors: [MISSING], nothingWritten: true}],
   },
   {
-    name: "a field bound to one needs SQL in its dialect or ANSI_SQL, and the third-party tables of a profile or of the model file must be in one account",
+    name: "a field bound to one warns without SQL in its dialect or ANSI_SQL, and the third-party tables of a profile or of the model file must be in one account",
     entities: [DATABRICKS],
     flags: {deployment: false},
     services: LOOKUP,
-    code: 1,
-    errors: [err(
-        "field 'Customer.key' in model 'commerce' (commerce) has no expression " +
-        "for SNOWFLAKE or ANSI_SQL, and the model file binds entity 'Customer' " +
-        'to a SNOWFLAKE source; give it one.')],
+    code: 0,
+    errors: [],
+    warnings: [
+      "Warning: field 'Customer.key' in model 'commerce' (commerce) has no expression " +
+      "for SNOWFLAKE or ANSI_SQL, and the model file binds entity 'Customer' " +
+      'to a SNOWFLAKE source; give it one.',
+    ],
     then: [{
       entities: [CUSTOMER], profiles: {x: {entities: {Customer: DATABRICKS}}},
-      code: 1,
-      errors: [err(
-          "[commerce.profile.x.yaml] profile 'x': field 'Customer.key' has no " +
-          "expression for SNOWFLAKE or ANSI_SQL, and this profile's sources " +
-          'are SNOWFLAKE; give it one')],
+      code: 0,
+      errors: [],
+      warnings: [
+        "Warning: [commerce.profile.x.yaml] profile 'x': field 'Customer.key' has no " +
+        "expression for SNOWFLAKE or ANSI_SQL, and this profile's sources " +
+        'are SNOWFLAKE; give it one',
+      ],
     }, {
       // Tables in two Snowflake accounts are in two databases.
       entities: [CUSTOMER, ORDER],

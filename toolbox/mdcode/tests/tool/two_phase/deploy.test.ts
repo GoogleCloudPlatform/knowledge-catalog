@@ -9,7 +9,7 @@ import {BigQueryClient} from '../../../src/libts/gcp/bigquery';
 import {semanticLinkId} from '../../../src/libts/semantic/kc_ids';
 import {REGIONAL_INSTANCE} from '../../libts/gcp/location_responses';
 
-import {ALLOYDB, at, boundAt, boundTo, bqGraph, bqTable, Case, CTX, CUSTOMER, deploymentNames, err, EXPRESSION_KEY, has, kcResult, modelFile, msg, PREPARED, pushed, PushRun, REAL, refused, scenarios, Scope, SNOWFLAKE_METRIC, SPANNER_CUSTOMER, spannerGraph, when} from './harness';
+import {ALLOYDB, ansi, at, boundAt, boundTo, bqGraph, bqTable, Case, CTX, CUSTOMER, deploymentNames, err, EXPRESSION_KEY, has, kcResult, modelFile, msg, PREPARED, pushed, PushRun, REAL, refused, scenarios, Scope, SNOWFLAKE_METRIC, SPANNER_CUSTOMER, spannerGraph, when} from './harness';
 
 const header = (d: string) => `\n-- Deployment '${d}' --`;
 // What push adds when deployment `d` fails after the catalog write.
@@ -54,7 +54,7 @@ const DISABLED = 'Cloud Spanner API is disabled.';
 // datasets, so it still passes.
 const DENIED = {getDataset: {status: 403, message: 'Access Denied'}};
 const NO_LOCATION = (project: string) =>
-    `Warning: could not read location of dataset ${project}.d (Access ` +
+    `Warning: could not read location of BigQuery dataset ${project}.d (Access ` +
     'Denied); letting BigQuery infer the query location';
 // The instance read answers REGIONAL_INSTANCE with `fields` changed.
 const instanceIs = (fields: object) =>
@@ -94,8 +94,8 @@ const quoted = (shown: string, caret = `\n${' '.repeat(32)}^`) => err(
 const INITIALS = {
   ...CUSTOMER,
   fields: [
-    ...CUSTOMER.fields, {name: 'full_name', expression: 'full_name'},
-    {name: 'initials', expression: 'SUBSTRING(full_name\tFROM 1 FOR 3)'},
+    ...CUSTOMER.fields, {name: 'full_name', expression: ansi('full_name')},
+    {name: 'initials', expression: ansi('SUBSTRING(full_name\tFROM 1 FOR 3)')},
   ],
 };
 const QUOTED = quoted(`${syntaxError('9:33')}.`);
@@ -151,7 +151,7 @@ scenarios('push writes nothing when a check fails', [
           (_project, dataset) => dataset === 'missing',
           {status: 404, message: 'Not found'}),
     },
-    errors: [err(`${at('g2')}: dataset test-project.missing not found`)],
+    errors: [err(`${at('g2')}: BigQuery dataset test-project.missing not found`)],
   },
   {
     name: 'a deployment whose profile does not apply with its actions writes nothing',
@@ -186,6 +186,40 @@ scenarios('push writes nothing when a check fails', [
           "action 'refund' in model 'commerce' (commerce, deployment 'g') has " +
           "an mcp executor whose 'tool' is missing or blank.")],
     }],
+  },
+  {
+    name: 'a field that reads another entity\'s table in ANSI_SQL gets one error and writes nothing',
+    deployments: [{name: 'al', target: ALLOYDB, profile: 'prod'}],
+    entities: [{
+      name: 'orders', source: bqTable('orders'), primary_key: ['id'],
+      fields: ['id', 'discount', 'total'].map(name => ({name, expression: ansi(name)})),
+    }, {
+      name: 'customers', source: bqTable('customers'), primary_key: ['cid'],
+      fields: [{name: 'cid', expression: ansi('cid')}, {name: 'label', expression: {
+        nonportable_dialects: [{dialect: 'ANSI_SQL', expression: 'UPPER(orders.DISCOUNT)'}],
+      }}],
+    }],
+    profiles: {prod: {entities: {
+      orders: {
+        source: `${ALLOYDB}/schemas/public/tables/orders`, primary_key: ['id'],
+        fields: [{name: 'id', expression: ansi('id')}, {name: 'total', expression: ansi('total')}],
+        fields_exclude: ['discount'],
+      },
+      customers: {
+        source: `${ALLOYDB}/schemas/public/tables/customers`, primary_key: ['cid'],
+        fields: [
+          {name: 'cid', expression: ansi('cid')},
+          {name: 'label', expression: ansi('UPPER(label)')},
+        ],
+      },
+    }}},
+    code: 1,
+    rejects: [
+      "field 'customers.label' in model 'commerce' (commerce) references entity " +
+      "'orders' in its 'ANSI_SQL' expression; a field expression may only read " +
+      "columns of its own entity's table.",
+    ],
+    nothingWritten: true,
   },
   spannerAnswers('does not exist', 404, 'Database not found.'),
   spannerAnswers('answers 403', 403, DISABLED),
@@ -359,7 +393,7 @@ const failedDeploy = when(
     {success: false, details: 'boom', ddl: [], warnings: []});
 
 const WITH_LTV = {...CUSTOMER, fields: [...CUSTOMER.fields, {name: 'ltv'}]};
-const LTV2 = {name: 'ltv2', expression: 'Customer.ltv * 2'};
+const LTV2 = {name: 'ltv2', expression: ansi('c_ltv2')};
 const NO_LTV = {
   entities: {
     Customer: {
@@ -371,7 +405,7 @@ const NO_LTV = {
 };
 const WITH_SCORE = {
   ...CUSTOMER,
-  fields: [...CUSTOMER.fields, {name: 'score', expression: 'score'}],
+  fields: [...CUSTOMER.fields, {name: 'score', expression: ansi('score')}],
 };
 // The warning about the SQL profile `p` writes for field score.
 const unreadScore = (p: string) =>
@@ -386,7 +420,7 @@ const scoreSql = (name: string, dialect: string, expression: string) => ({
       source: bqTable('customer', name),
       fields: [
         ...CUSTOMER.fields,
-        {name: 'score', expression: {dialects: [{dialect, expression}]}},
+        {name: 'score', expression: {nonportable_dialects: [{dialect, expression}]}},
       ],
     },
   },
@@ -396,7 +430,10 @@ const ORDERS = {
   name: 'Orders',
   source: bqTable('orders'),
   primary_key: ['id'],
-  fields: [{name: 'id', expression: 'o_id'}],
+  fields: [
+    {name: 'id', expression: ansi('o_id')},
+    {name: 'customer_key', expression: ansi('customer_key')},
+  ],
 };
 // Relationship placed_by from Orders to Customer, and profile prod, which
 // gives it its join columns.
@@ -423,6 +460,14 @@ const LINK_DENIED = "Permission 'dataplex.entryLinks.get' denied on " +
 const ALLOYDB_NOTE = "Note: deployment 'ad' targets an AlloyDB database, " +
     'which has no property graph, so push deploys no graph there. The model ' +
     'runs against that database as published to Knowledge Catalog.';
+// The warnings about metric broken, whose SQL kcmd cannot read: the load's,
+// then graph g's.
+const BROKEN = [
+  "Warning: metric 'broken' in model 'commerce' (commerce): kcmd could not " +
+      'read its SQL, so the fields it reads were not checked.',
+  "Warning: [commerce -> g] metric 'broken' expression 'SUM((x' cannot be a " +
+      'measure: the SQL parser cannot read it as one expression; skipped',
+];
 
 scenarios('how push deploys each deployment in order, and what it prints', [
   {
@@ -550,19 +595,15 @@ scenarios('how push deploys each deployment in order, and what it prints', [
     events: ['preflight', 'apply', 'deploy g'],
   },
   {
-    name: 'an AlloyDB deployment says a field it leaves out, and one that reads it, is unavailable there',
+    name: 'an AlloyDB deployment says a field it leaves out is unavailable there',
     deployments: [{name: 'ad', target: ALLOYDB}],
     entities: [{
       ...WITH_LTV, source: `${ALLOYDB}/schemas/public/tables/customer`,
-      fields: [...WITH_LTV.fields, LTV2],
     }],
     flags: {validateOnly: true},
     warnings: [
       "Warning: field 'Customer.ltv' in model 'commerce' (commerce, " +
           "deployment 'ad') has no expression, so it is unavailable there.",
-      "Warning: field 'Customer.ltv2' in model 'commerce' (commerce, " +
-          "deployment 'ad') reads Customer.ltv, which is unavailable, so it " +
-          'is unavailable there.',
     ],
   },
   {
@@ -571,7 +612,7 @@ scenarios('how push deploys each deployment in order, and what it prints', [
     deployments: ['g'],
     entities: [WITH_LTV, {
       ...CUSTOMER, name: 'Vip', extends: ['Customer'], source: bqTable('vip'),
-      fields: [...CUSTOMER.fields, {name: 'ltv', expression: 'ltv'}],
+      fields: [...CUSTOMER.fields, {name: 'ltv', expression: ansi('ltv')}],
     }],
     flags: {validateOnly: true},
     warnings: [
@@ -606,7 +647,8 @@ scenarios('how push deploys each deployment in order, and what it prints', [
     flags: {validateOnly: true},
     services: ddlWarnings(),
     warnings: ['Warning: ddl warning g1', 'Warning: ddl warning g2'],
-    log: [header('g1'), header('g2'), msg.VALIDATED],
+    // No header prints, since nothing prints under it.
+    log: [msg.VALIDATED],
     events: ['preflight'],
     nothingWritten: true,
     then: [
@@ -724,7 +766,7 @@ scenarios('how push deploys each deployment in order, and what it prints', [
     then: [{
       entities: [{
         ...CUSTOMER,
-        fields: [...CUSTOMER.fields, {name: 'ltv', expression: 'ltv'}],
+        fields: [...CUSTOMER.fields, {name: 'ltv', expression: ansi('ltv')}],
       }],
       code: 0,
       warnings: [],
@@ -739,18 +781,24 @@ scenarios('how push deploys each deployment in order, and what it prints', [
   },
   {
     // Both deployments deploy a graph named g, in datasets d and s.
-    name: 'prints once a warning the catalog\'s model gave and one both graphs give',
+    name: 'prints once a warning the catalog\'s model gave and one both graphs give, also in a dry run, where under --print they print above each header and DDL',
     deployments: [
       {name: 'g1', target: bqGraph('g')},
       {name: 'g2', target: bqGraph('g', 's')},
     ],
-    metrics: [{name: 'broken', entity: 'Customer', expression: 'SUM((x'}],
-    warnings: [
-      "Warning: metric 'broken' in model 'commerce' (commerce): kcmd could " +
-          'not read its SQL, so the fields it reads were not checked.',
-      "Warning: [commerce -> g] metric 'broken' expression 'SUM((x' cannot " +
-          'be a measure: the SQL parser cannot read it as one expression; ' +
-          'skipped',
+    metrics: [{name: 'broken', entity: 'Customer', expression: ansi('SUM((x')}],
+    warnings: BROKEN,
+    then: [
+      {flags: {dryRun: true}, warnings: BROKEN},
+      {
+        flags: {validateOnly: true, print: true},
+        warnings: BROKEN,
+        check: r => expect(r.printed.slice(0, 8)).toEqual([
+          ...BROKEN, header('g1'), '-- BigQuery Graph --',
+          has('PROPERTY GRAPH `test-project.d.g`'), header('g2'),
+          '-- BigQuery Graph --', has('PROPERTY GRAPH `test-project.s.g`'),
+        ]),
+      },
     ],
   },
   {
@@ -785,7 +833,7 @@ scenarios('how push deploys each deployment in order, and what it prints', [
     deployments: [{name: 'g1', profile: 'prod'}],
     entities: [{...WITH_LTV, fields: [...WITH_LTV.fields, LTV2]}],
     metrics: ['total', 'top'].map(
-        name => ({name, entity: 'Customer', expression: 'SUM(Customer.ltv)'})),
+        name => ({name, entity: 'Customer', expression: ansi('SUM(Customer.ltv)')})),
     actions: [{name: 'refund'}],
     profiles: {
       prod: {
@@ -804,7 +852,7 @@ scenarios('how push deploys each deployment in order, and what it prints', [
     ],
     then: [{
       metrics:
-          [{name: 'total', entity: 'Customer', expression: 'SUM(Customer.ltv)'}],
+          [{name: 'total', entity: 'Customer', expression: ansi('SUM(Customer.ltv)')}],
       flags: {validateOnly: true},
       warnings: [
         has('1 action(s) published as semantic-action entries'),
@@ -994,20 +1042,21 @@ const unselected = (name: string, scope: Scope, selected: string,
   nothingWritten: true,
   then: [{flags: {deployment: false}, code: 1, errors, nothingWritten: true}],
 });
-const AB = [{name: 'a', expression: 'c_a'}, {name: 'b', expression: 'c_b'}];
+const AB = [{name: 'a', expression: ansi('c_a')}, {name: 'b', expression: ansi('c_b')}];
 
 scenarios('a deployment push does not select gets every local check of a selected one', [
-  unselected('a profile whose fields name each other', {
+  unselected('a profile whose fields qualify sibling fields', {
     deployments: ['g', {name: 'x', profile: 'x'}],
     entities: [{...CUSTOMER, fields: [...CUSTOMER.fields, ...AB]}],
     profiles: {x: {entities: {Customer: {
       ...CUSTOMER, source: bqTable('customer', 'x'),
-      fields: [...CUSTOMER.fields, {name: 'a', expression: 'Customer.b'},
-               {name: 'b', expression: 'Customer.a'}],
+      fields: [...CUSTOMER.fields, {name: 'a', expression: ansi('Customer.b')},
+               {name: 'b', expression: ansi('Customer.a')}],
     }}}},
   }, 'g',
-  ...['a', 'b'].map(f => has("[commerce.profile.x.yaml] profile 'x': " +
-                            `field 'Customer.${f}' names itself`))),
+  ...[['a', 'b'], ['b', 'a']].map(([f, other]) => has(
+      "[commerce.profile.x.yaml] profile 'x': " +
+      `field 'Customer.${f}' references 'Customer.${other}' in its 'ANSI_SQL' expression`))),
   unselected('a profile action the model does not declare', {
     deployments: ['g', {name: 'x', profile: 'x'}],
     profiles: {x: {...boundTo('x'), actions: [

@@ -23,11 +23,12 @@ import {CatalogSnapshot} from '../../snapshot';
 import {Sources} from '../../source';
 import {SemanticModelSource} from '../../sources/semantic-model';
 import {ProfileSpec, SemanticModel} from '../ir';
-import {bindsThirdPartyTable, loadSemanticModels, ModelDocument, SemanticModelError} from '../loader';
-import {resolveInheritance, ResolveResult} from '../resolve_inheritance';
-import {DeclaredProfile, declaredProfiles, DEFAULT_PROFILE, loadProfileFile, profileErrorMessage, profileForDocument, reservedProfileNameError, TranspileOutcomes, undeclaredProfileError, unknownProfileMessage} from '../resolve_profiles';
+import {bindsThirdPartyTable, entityWord, loadSemanticModels, ModelDocument, SemanticModelError} from '../loader';
+import {resolveInheritance, ResolveResult, survivingEntities} from '../resolve_inheritance';
+import {DeclaredProfile, declaredProfiles, DEFAULT_PROFILE, filterExcludedMetrics, loadAlone, loadProfileFile, profileBindingInput, profileErrorMessage, profileForDocument, readProfileSpecs, reservedProfileNameError, TranspileOutcomes, undeclaredProfileError, unknownProfileMessage} from '../resolve_profiles';
 import {dialectErrors, labeledFiles, sourceDialects} from '../source_dialect';
 import {loadSqlEngine} from '../sql_parser';
+import {bindingJoinKeyWarnings} from '../validate';
 
 import {resolveStore, Store, withPrimaryInstance} from './store';
 
@@ -120,10 +121,16 @@ export interface CreateRuntimeOptions {
    */
   proceed?: () => Promise<boolean>;
   /**
-   * What the import that the advice to add a BigQuery text suggests gives,
+   * What the import that the advice to add a translated text suggests gives,
    * by model document. Without it, the advice names the command alone.
    */
   transpileOutcomes?: TranspileOutcomes;
+  /**
+   * Verified Spanner database dialects read by the caller (keyed by
+   * `dialectLookupKey`). Spanner keys absent from this map stay assumed as
+   * `SPANNER` for runtime execution without triggering Spanner transpile advice.
+   */
+  spannerDialects?: ReadonlyMap<string, string>;
 }
 
 
@@ -207,9 +214,23 @@ export async function createSemanticRuntimes(options: CreateRuntimeOptions = {})
       labeled.map(f => f.text), new CatalogClient(ctx), {thirdParty: false});
   const {errors} = dialectErrors(labeled, lookup);
   if (errors.length) return {error: errors.join('\n')};
+  const assumedDialects = new Set<string>();
+  for (const key of lookup.dialects.keys()) {
+    if (!key.startsWith('spanner.googleapis.com/')) continue;
+    const verified = options.spannerDialects?.get(key);
+    if (verified !== undefined) lookup.dialects.set(key, verified);
+    else assumedDialects.add(key);
+  }
+  // Runtime prints join-key warnings via bindingJoinKeyWarnings (skipping
+  // graph-refused joins, which `kcmd profiles --print-store` refuses).
+  const siblingProfiles = new Map(
+      docs.map(doc => [doc.name, readProfileSpecs(filesByDoc.get(doc.name) ?? [])]));
   const load = {
     sourceDialects: lookup.dialects,
+    ...(assumedDialects.size ? {assumedDialects} : {}),
+    siblingProfiles,
     transpileOutcomes: options.transpileOutcomes,
+    joinKeysChecked: true,
   };
 
   // The model files the inline bindings are used for, loaded together.
@@ -219,6 +240,8 @@ export async function createSemanticRuntimes(options: CreateRuntimeOptions = {})
   const appliedByDoc = new Map<string, SemanticModel>();
   // The warnings applying each profile gave.
   const fileWarnings = new Map<string, string[]>();
+  // The join key warnings push gives about the binding each model uses.
+  const joinWarnings = new Map<string, string[]>();
   for (const doc of docs) {
     if (profile === DEFAULT_PROFILE) {
       inline.push(doc);
@@ -237,18 +260,30 @@ export async function createSemanticRuntimes(options: CreateRuntimeOptions = {})
     }
     fileWarnings.set(doc.name, res.warnings);
     appliedByDoc.set(doc.name, res.model);
+    const chosen = available.find(p => p.name === profile)!;
+    // Re-reads `doc` once at startup rather than widening profileForDocument's
+    // return shape across its callers.
+    const base = loadAlone(doc, load).models[0].model;
+    const input = profileBindingInput(chosen, filesByDoc.get(doc.name) ?? [], doc.name);
+    joinWarnings.set(doc.name, bindingJoinKeyWarnings(base, doc.name, input));
   }
 
   const loaded = loadSemanticModels(inline, {bindingOptional: true, ...load});
   if (loaded.error) return {error: loaded.error};
+  const loadedByDoc = new Map(loaded.models.map(m => [m.document, m.model]));
+  for (const [document, model] of loadedByDoc) {
+    joinWarnings.set(document, bindingJoinKeyWarnings(model, document));
+  }
   // In the order of the documents, as one load of them all gives. The load
-  // prefixes each warning with its document's name.
+  // prefixes each warning with its document's name. Push prints the join key
+  // warnings after the load's.
   for (const doc of docs) {
     const own = fileWarnings.get(doc.name) ??
         loaded.warnings.filter(w => w.startsWith(`[${doc.name}] `));
-    for (const w of own) warn(`Warning: ${w}`);
+    for (const w of [...own, ...joinWarnings.get(doc.name) ?? []]) {
+      warn(`Warning: ${w}`);
+    }
   }
-  const loadedByDoc = new Map(loaded.models.map(m => [m.document, m.model]));
   const models = docs.flatMap(doc => {
     const model = appliedByDoc.get(doc.name) ?? loadedByDoc.get(doc.name);
     return model ? [{document: doc.name, model}] : [];
@@ -282,11 +317,13 @@ export async function createSemanticRuntimes(options: CreateRuntimeOptions = {})
 
   // kcmd has no engine that reads a third-party table.
   for (const {document, model} of models) {
-    const bound = (model.entities ?? []).find(bindsThirdPartyTable);
+    const excluded = new Set(model.excludedEntities ?? []);
+    const bound = (model.entities ?? []).find(
+        e => !excluded.has(e.name) && bindsThirdPartyTable(e));
     if (bound) {
       return {
-        error: `[${document}] model '${model.name}' binds entity '${
-            bound.name}' to third-party table '${
+        error: `[${document}] model '${model.name}' binds ${
+            entityWord(model)} '${bound.name}' to third-party table '${
             bound.authoredSource}', and kcmd has no engine for a ` +
             `third-party table.`,
       };
@@ -314,11 +351,26 @@ export async function createSemanticRuntimes(options: CreateRuntimeOptions = {})
   const runtimes: SemanticRuntime[] = [];
   const alloyDb = new AlloyDbClient(ctx);
   for (const {document, model: authored} of models) {
-    // An excluded metric is not available under the profile.
+    const excludedEntities = new Set(authored.excludedEntities ?? []);
     const excludedMetrics = new Set(authored.excludedMetrics ?? []);
-    if (excludedMetrics.size) {
+    if (excludedEntities.size || excludedMetrics.size) {
       authored.metrics =
-          (authored.metrics ?? []).filter(m => !excludedMetrics.has(m.name));
+          filterExcludedMetrics(authored, excludedEntities, excludedMetrics);
+    }
+    if (excludedEntities.size) {
+      authored.entities =
+          survivingEntities(authored.entities ?? [], excludedEntities);
+      authored.relationships = (authored.relationships ?? []).filter(
+          r => !excludedEntities.has(r.source.entity) &&
+              !excludedEntities.has(r.destination.entity));
+    }
+    if (excludedMetrics.size) {
+      for (const e of authored.entities ?? []) {
+        if (e.metrics?.length) {
+          e.metrics = e.metrics.filter(
+              m => !excludedMetrics.has(`${e.name}.${m.name}`));
+        }
+      }
     }
     // The store is the one the profile's deployments name. Finding it reads
     // only the deployment targets and the tables the model binds, which
@@ -333,21 +385,21 @@ export async function createSemanticRuntimes(options: CreateRuntimeOptions = {})
     // Resolving throws on an `extends` that names an entity the model does
     // not declare, on a cycle, on a field inherited from two unrelated
     // ancestors, and on two fields of one entity whose names differ only in
-    // case. The loader lets each through, and push reports it as an
-    // error. An AlloyDB database runs an inherited text as PostgreSQL, where
-    // `#` starts no comment.
+    // case. The loader lets each through, and push reports it as an error.
     let resolved: ResolveResult;
     try {
-      resolved = resolveInheritance(
-          authored,
-          !('error' in chosen) && chosen.kind === 'alloydb' ? 'POSTGRES' :
-                                                              undefined);
+      resolved = resolveInheritance(authored);
     } catch (err: any) {
       const message = `${err?.message ?? err}`;
       return {
         error: `[${document}] model '${authored.name}': ${message}${
             message.endsWith('.') ? '' : '.'}`,
       };
+    }
+    if (excludedEntities.size) {
+      resolved.model.entities = (resolved.model.entities ?? []).filter(
+          e => !excludedEntities.has(e.name));
+      delete resolved.model.excludedEntities;
     }
     for (const w of resolved.warnings) warn(`Warning: ${w}`);
     // An AlloyDB database is reached through its cluster's primary instance.

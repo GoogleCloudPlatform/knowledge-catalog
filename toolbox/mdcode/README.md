@@ -158,9 +158,31 @@ kcmd init --context-set <projectId>.<locationId>.<entryGroupId>
 # `kcmd push` creates it as a context set.
 kcmd init --entry-group <projectId>.<locationId>.<entryGroupId> --format okf
 
-# Pull the latest catalog snapshot from the Knowledge Catalog service
-# Reports any conflicts if there are pending changes that have not been
-# pushed to the catalog.
+# For a scope backed by an entry group (entryGroup or kb), in any layout, the
+# entry group's display name and description live in `entrygroup.yaml`, beside
+# catalog.yaml, as `displayName:` and `description:` (the file takes no other
+# keys). A workspace made with `kcmd init --context-set` keeps them in
+# `context-set.yaml` instead:
+# - Pull sets both from the entry group, keeping the file's comments, and
+#   creates the file when the entry group has a value; a value the entry group
+#   does not set removes its key.
+# - Push writes only the keys whose values differ from the entry group, after
+#   the entries, so the last write wins. An absent key or file, or a key with no
+#   value, is not managed; `description: ""` clears the description, and a
+#   pull keeps an empty value while the entry group sets none.
+# - Write a long description over several lines with `>-`, which joins them
+#   with spaces, or with `|-`, which keeps the line breaks; `|` adds a trailing
+#   newline, which push would send to Knowledge Catalog.
+# - The description holds at most 1,024 characters and the display name 256;
+#   push fails before any write when a value is longer.
+
+# Pull the latest catalog snapshot from the Knowledge Catalog service.
+# In OKF and semantic-model workspaces (and both halves of a context set),
+# `pull` preserves unpushed local edits on entries or model files that did not
+# change remotely, saves incoming remote copies for two-sided conflicts under
+# `.kcmd/conflicts/` (instead of overwriting local files), and records base
+# state in `.kcmd/sync-state.json`. Add `.kcmd/` to `.gitignore` so each
+# workspace keeps its own local sync state.
 # Supports dry run with the --dry-run flag.
 # Pull fetches the aspects each entry's type requires. To pull only some entry
 # types, or other aspects, list them as project.location.type under
@@ -172,9 +194,11 @@ kcmd pull
 # Check for local modifications
 kcmd status
 
-# Push local changes to the Knowledge Catalog service. Only pushes changes
-# made since the last pull, and if that metadata has not been modified within
-# catalog in the interim.
+# Push local changes to the Knowledge Catalog service. In OKF and
+# semantic-model workspaces, both `push` and `push --dry-run` compare against
+# `.kcmd/sync-state.json` and refuse to overwrite or delete what changed
+# remotely since the last sync, printing non-destructive pull/merge recovery
+# steps. A context-set push checks both halves before either one writes.
 # Supports dry run with the --dry-run flag.
 kcmd push
 ```

@@ -113,6 +113,24 @@ describe('CatalogClient.deleteEntryLink', () => {
     expect(del.mock.calls[0][0])
         .toBe('projects/proj/locations/us/entryGroups/grp/entryLinks/my-link');
   });
+
+  test('disables transient retries when {retry: false} is passed', async () => {
+    const client = new CatalogClient(CTX);
+    const fetchSpy = spyOn(globalThis, 'fetch')
+        .mockResolvedValueOnce(new Response('boom', {status: 500}))
+        .mockResolvedValueOnce(new Response('{}', {status: 200}));
+    try {
+      const res = await client.deleteEntryLink(
+          'proj', 'us', 'grp', 'my-link', {retry: false});
+
+      expect(res.status).toBe(500);
+      expect(fetchSpy).toHaveBeenCalledTimes(1);
+      expect(String(fetchSpy.mock.calls[0][0])).toEndWith(
+          '/v1/projects/proj/locations/us/entryGroups/grp/entryLinks/my-link');
+    } finally {
+      fetchSpy.mockRestore();
+    }
+  });
 });
 
 describe('_fixEntry path-keyed aspects', () => {

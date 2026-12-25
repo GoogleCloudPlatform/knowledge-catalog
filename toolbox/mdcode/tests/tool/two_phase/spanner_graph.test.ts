@@ -5,7 +5,7 @@
 
 import {expect} from 'bun:test';
 
-import {at, CUSTOMER, err, has, scenarios, SPANNER, SPANNER_CUSTOMER, spannerGraph, when} from './harness';
+import {ansi, at, CUSTOMER, err, has, scenarios, SPANNER, SPANNER_CUSTOMER, spannerGraph, when} from './harness';
 
 const BAD_NAME = has("deployment 'sp' targets Spanner graph 'my-graph', but");
 
@@ -15,15 +15,15 @@ const GRAPH = {
   deployments: [{name: 'sp', target: spannerGraph('g')}],
   entities: [{
     name: 'employee', source: `${SPANNER}/tables/employees`,
-    primary_key: ['id'], unique_keys: [['dept']],
-    fields: [{name: 'id', expression: 'id'}, {name: 'code', expression: 'dept'}],
+    primary_key: ['id'], unique_keys: [['code']],
+    fields: [{name: 'id', expression: ansi('id')}, {name: 'code', expression: ansi('dept')}],
   }, {
     name: 'purchase', source: `${SPANNER}/tables/Order`, primary_key: ['order'],
-    fields: [{name: 'order', expression: 'order'}, {name: 'code', expression: 'by'}],
+    fields: [{name: 'order', expression: ansi('order')}, {name: 'code', expression: ansi('by')}],
   }],
   relationships: [{
     name: 'placed_by', from: 'purchase', to: 'employee',
-    from_columns: ['by'], to_columns: ['dept'],
+    from_columns: ['code'], to_columns: ['code'],
   }],
 };
 // The queries of the graph check, by what they read.
@@ -52,6 +52,18 @@ const UNBACKED = err(
     'made of those columns, so Spanner cannot prove the key unique. Key it ' +
     "by columns that hold the table's primary key, or create a unique index " +
     'on (id).');
+// The plan of employee's node table when its property `code` is
+// SUBSTR(id, 1, 3), and Spanner's answer to it, as a live plan gave it for
+// the same call in another query.
+const SUBSTR_PLAN =
+    'SELECT id, SUBSTR(id, 1, 3) AS code FROM employees AS kcmd_table';
+const NO_SIGNATURE = 'No matching signature for function SUBSTR\n' +
+    '  Argument types: INT64, INT64, INT64\n' +
+    '  Signature: SUBSTR(STRING, INT64, [INT64])\n' +
+    '    Argument 1: Unable to coerce type INT64 to expected type STRING\n' +
+    '  Signature: SUBSTR(BYTES, INT64, [INT64])\n' +
+    '    Argument 1: Unable to coerce type INT64 to expected type BYTES ' +
+    '[at 1:12]';
 
 scenarios('a Spanner graph', [
   {
@@ -92,6 +104,29 @@ scenarios('a Spanner graph', [
                       'SELECT dept FROM employees AS kcmd_table',
                     ]),
     then: [{
+      // An answer of several lines loses only the statement and caret lines
+      // at its end, and the query follows it after a blank line.
+      entities: [{
+        ...GRAPH.entities[0],
+        unique_keys: undefined,
+        fields: [{name: 'id', expression: ansi('id')},
+                 {name: 'code', expression: ansi('SUBSTR(id, 1, 3)')}],
+      }, GRAPH.entities[1]],
+      relationships: [],
+      code: 1, nothingWritten: true,
+      services: {
+        executeQuery: when(
+            (_s: string, sql: string) => sql === SUBSTR_PLAN,
+            {
+              status: 400,
+              message: `${NO_SIGNATURE}\n${SUBSTR_PLAN}\n${' '.repeat(11)}^`,
+            }),
+      },
+      errors: [err(
+          `${at('sp')}: Spanner cannot read the node table of entity ` +
+          `'employee' from table employees: ${NO_SIGNATURE}.\n\n` +
+          `kcmd asked Spanner to plan: ${SUBSTR_PLAN}`)],
+    }, {
       code: 1, nothingWritten: true,
       services: {
         executeQuery: (_s: string, sql: string, opts: any) =>

@@ -12,6 +12,7 @@ import {ApiContext} from '../../src/libts/gcp/context';
 import {CatalogClient, Entry, EntryLink} from '../../src/libts/gcp/dataplex';
 import {SplitLayout} from '../../src/libts/layouts/split';
 import * as kc from '../../src/libts/semantic/deploy_knowledge_catalog';
+import {SemanticModel} from '../../src/libts/semantic/ir';
 import {CUSTOM_TYPES} from '../../src/libts/semantic/kc_custom_types';
 import * as pullKc from '../../src/libts/semantic/pull_kc';
 import {CatalogSnapshot} from '../../src/libts/snapshot';
@@ -30,14 +31,13 @@ function err(status: number, message: string): ApiResult<any> {
   return {status, message};
 }
 
-const MODEL_YAML = `version: "0.2.0.dev0/google"
-semantic_model:
-  - name: commerce
-    entities:
-      - name: Customer
-        primary_key: [id]
-        fields:
-          - { name: id, datatype: STRING }
+const MODEL_YAML = `version: "0.3.0.dev0/google"
+name: commerce
+entities:
+  - name: Customer
+    primary_key: [id]
+    fields:
+      - { name: id, datatype: STRING }
 `;
 
 let dir = '';
@@ -283,7 +283,25 @@ describe('context-set pull and push dispatch', () => {
          fs.writeFileSync(path.join(egDir, 'local_other.yaml'), MODEL_YAML);
 
          spyOn(pullKc, 'pullKnowledgeCatalog').mockResolvedValue({
-           models: [{name: 'remote_model', version: '0.2.0.dev0/google'} as any],
+           models: [{
+             name: 'remote_model',
+             version: '0.3.0.dev0/google',
+             entities: [{
+               name: 'Customer',
+               dataSource: 'proj.sales.customer',
+               authoredSource:
+                   'bigquery.googleapis.com/projects/proj/datasets/sales/tables/customer',
+               keys: ['id'],
+               fields: [{
+                 name: 'id',
+                 type: 'String',
+                 expression: 'id',
+                 dialects: [{dialect: 'ANSI_SQL', expression: 'id'}],
+               }],
+             }],
+             relationships: [],
+             metrics: [],
+           }],
            warnings: [],
            firstGeneration: [],
          });
@@ -296,7 +314,7 @@ describe('context-set pull and push dispatch', () => {
        });
 
   test(
-      'push runs both the semantic model leg and the OKF bundle leg and forwards --validate-only',
+      'push checks the OKF bundle leg, runs the semantic model leg, then the OKF bundle leg, and forwards --validate-only',
       async () => {
         writeContextSetManifest();
         const egDir = path.join(dir, 'catalog', 'EntryGroups', 'cs');
@@ -321,6 +339,10 @@ describe('context-set pull and push dispatch', () => {
             },
           };
         });
+        spyOn(CatalogSync.prototype, 'checkPush').mockImplementation(async () => {
+          order.push('bundle check');
+          return {success: true};
+        });
         const pushBundleSpy =
             spyOn(CatalogSync.prototype, 'push').mockImplementation(async () => {
               order.push('bundle');
@@ -330,7 +352,7 @@ describe('context-set pull and push dispatch', () => {
         const code = await push({dryRun: true});
 
         expect(code).toBe(0);
-        expect(order).toEqual(['model', 'bundle']);
+        expect(order).toEqual(['bundle check', 'model', 'bundle']);
         expect(pushBundleSpy).toHaveBeenCalledWith({
           force: undefined,
           validateOnly: true,
@@ -359,12 +381,115 @@ describe('context-set pull and push dispatch', () => {
              plan: [],
            },
          });
+         spyOn(CatalogSync.prototype, 'checkPush')
+             .mockResolvedValue({success: true});
          const pushBundleSpy = spyOn(CatalogSync.prototype, 'push');
 
          const code = await push({});
 
          expect(code).toBe(1);
          expect(pushBundleSpy).not.toHaveBeenCalled();
+       });
+
+  test('push stops before the semantic model leg writes when the OKF bundle check fails',
+       async () => {
+         writeContextSetManifest();
+         const egDir = path.join(dir, 'catalog', 'EntryGroups', 'cs');
+         fs.mkdirSync(egDir, {recursive: true});
+         fs.writeFileSync(path.join(egDir, 'commerce.yaml'), MODEL_YAML);
+         spyOn(CatalogSync.prototype, 'checkPush').mockResolvedValue({
+           success: false,
+           details: 'Refusing to push: 1 remote conflict(s)',
+         });
+         const preflight = spyOn(kc, 'preflightKnowledgeCatalog');
+         const apply = spyOn(kc, 'applyKnowledgeCatalog');
+         const pushBundleSpy = spyOn(CatalogSync.prototype, 'push');
+         const errors: string[] = [];
+         spyOn(console, 'error').mockImplementation((...args: any[]) => {
+           errors.push(args.join(' '));
+         });
+
+         expect(await push({})).toBe(1);
+         expect(preflight).not.toHaveBeenCalled();
+         expect(apply).not.toHaveBeenCalled();
+         expect(pushBundleSpy).not.toHaveBeenCalled();
+         expect(errors.join('\n')).toContain('Refusing to push: 1 remote conflict(s)');
+       });
+
+  test('a dry run on an entry group that does not exist names kcmd init, not the listing error (b/588413634)',
+       async () => {
+         writeContextSetManifest();
+         const egDir = path.join(dir, 'catalog', 'EntryGroups', 'cs');
+         fs.mkdirSync(egDir, {recursive: true});
+         fs.writeFileSync(path.join(egDir, 'commerce.yaml'), MODEL_YAML);
+         fs.mkdirSync(path.join(dir, 'bundle', 'terms'), {recursive: true});
+         fs.writeFileSync(
+             path.join(dir, 'bundle', 'terms', 'kpi.md'),
+             '---\ntype: generic\ntitle: KPI\n---\n# KPI\n');
+         spyOn(CatalogClient.prototype, 'listEntries')
+             .mockImplementation(async function*() {
+               throw new Error(
+                   `Failed to list entries: Entry Group \`${GROUP}\` does not exist.`);
+             } as any);
+         spyOn(CatalogClient.prototype, 'getEntryGroup')
+             .mockImplementation(async () => err(404, 'Not found'));
+         const apply = spyOn(kc, 'applyKnowledgeCatalog');
+         const createEntry = spyOn(CatalogClient.prototype, 'createEntry');
+         const errors: string[] = [];
+         spyOn(console, 'error').mockImplementation((...args: any[]) => {
+           errors.push(args.join(' '));
+         });
+
+         expect(await push({validateOnly: true})).toBe(1);
+         expect(errors.join('\n')).toContain('kcmd init');
+         expect(errors.join('\n')).not.toContain('Failed to list entries');
+         expect(apply).not.toHaveBeenCalled();
+         expect(createEntry).not.toHaveBeenCalled();
+       });
+
+  test('pull goes on to the OKF bundle leg when the semantic model leg only kept conflicts',
+       async () => {
+         writeContextSetManifest();
+         const egDir = path.join(dir, 'catalog', 'EntryGroups', 'cs');
+         fs.mkdirSync(egDir, {recursive: true});
+         const model: SemanticModel = {
+           name: 'commerce',
+           version: '0.3.0.dev0/google',
+           relationships: [],
+           metrics: [],
+           entities: [{
+             name: 'Customer',
+             dataSource: 'proj.sales.customer',
+             authoredSource:
+                 'bigquery.googleapis.com/projects/proj/datasets/sales/tables/customer',
+             keys: ['id'],
+             fields: [{
+               name: 'id',
+               type: 'String',
+               expression: 'id',
+               dialects: [{dialect: 'ANSI_SQL', expression: 'id'}],
+             }],
+           }],
+         };
+         const changed = {...model, description: 'From the catalog.'};
+         spyOn(pullKc, 'pullKnowledgeCatalog').mockResolvedValue({
+           models: [model], warnings: [], firstGeneration: [],
+         });
+         const pullBundleSpy = spyOn(CatalogSync.prototype, 'pull')
+                                   .mockResolvedValue({success: true});
+         expect(await pull({})).toBe(0);
+
+         // Both sides change the model file.
+         const modelFile = path.join(egDir, 'commerce.yaml');
+         fs.appendFileSync(modelFile, '# a local note\n');
+         spyOn(pullKc, 'pullKnowledgeCatalog').mockResolvedValue({
+           models: [changed], warnings: [], firstGeneration: [],
+         });
+         pullBundleSpy.mockClear();
+
+         expect(await pull({})).toBe(1);
+         expect(fs.readFileSync(modelFile, 'utf8')).toContain('# a local note');
+         expect(pullBundleSpy).toHaveBeenCalledTimes(1);
        });
 
   test(
@@ -530,17 +655,16 @@ describe('kcmd profiles --print-store in a context-set workspace', () => {
     const egDir = path.join(dir, 'catalog', 'EntryGroups', 'cs');
     fs.mkdirSync(egDir, {recursive: true});
     const bq = 'bigquery.googleapis.com/projects/proj/datasets/sales';
-    fs.writeFileSync(path.join(egDir, 'commerce.yaml'), `version: "0.2.0.dev0/google"
-semantic_model:
-  - name: commerce
-    deployments:
-      - { name: prod, target: ${bq}/propertyGraphs/commerce }
-    entities:
-      - name: Customer
-        source: ${bq}/tables/customer
-        primary_key: [id]
-        fields:
-          - { name: id, expression: id }
+    fs.writeFileSync(path.join(egDir, 'commerce.yaml'), `version: "0.3.0.dev0/google"
+name: commerce
+deployments:
+  - { name: prod, target: ${bq}/propertyGraphs/commerce }
+entities:
+  - name: Customer
+    source: ${bq}/tables/customer
+    primary_key: [id]
+    fields:
+      - { name: id, expression: { nonportable_dialects: [{ dialect: ANSI_SQL, expression: id }] } }
 `);
     const logs: string[] = [];
     spyOn(console, 'log').mockImplementation((...args: any[]) => {

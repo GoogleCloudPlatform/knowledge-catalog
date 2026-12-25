@@ -1,0 +1,75 @@
+# The prod binding profile for sales.yaml.
+name: prod
+entities:
+  - name: party
+    source: bigquery.googleapis.com/projects/acme-prod/datasets/sales/tables/party
+    primary_key: [party_id]
+    fields:
+      - name: party_id
+        expression:
+          sql: party_id
+          nonportable_dialects:
+            - dialect: BIGQUERY
+              expression: party_id
+      - name: segment
+        expression:
+          sql: "'retail'"
+          nonportable_dialects:
+            - dialect: BIGQUERY
+              expression: "'retail'"
+  - name: customer
+    source: bigquery.googleapis.com/projects/acme-prod/datasets/sales/tables/customer
+    primary_key: [party_id]
+    unique_keys: [[email]]
+    fields:
+      - name: party_id
+        expression:
+          sql: party_id
+          nonportable_dialects:
+            - dialect: BIGQUERY
+              expression: party_id
+      - name: email
+        expression:
+          sql: email
+          nonportable_dialects:
+            - dialect: BIGQUERY
+              expression: email
+  - name: orders
+    source: bigquery.googleapis.com/projects/acme-prod/datasets/sales/tables/orders
+    primary_key: [order_id]
+    unique_keys: [[order_code]]
+    fields:
+      - name: order_id
+        expression:
+          sql: order_id
+          nonportable_dialects:
+            - dialect: BIGQUERY
+              expression: order_id
+      - name: order_code
+        expression:
+          sql: order_code
+          nonportable_dialects:
+            - dialect: BIGQUERY
+              expression: order_code
+      - name: customer_id
+        expression:
+          sql: customer_id
+          nonportable_dialects:
+            - dialect: BIGQUERY
+              expression: customer_id
+      - name: order_date
+        expression:
+          sql: order_date
+          nonportable_dialects:
+            - dialect: BIGQUERY
+              expression: order_date
+      - name: amount
+        expression:
+          sql: amount
+          nonportable_dialects:
+            - dialect: BIGQUERY
+              expression: amount
+relationships:
+  - name: orders_to_customer
+    from_columns: [customer_id]
+    to_columns: [party_id]

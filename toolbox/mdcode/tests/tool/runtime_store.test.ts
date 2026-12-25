@@ -37,28 +37,27 @@ function writeModel(file: string, text: string): void {
 }
 
 function model(deployments: string, source: string, actions = true): string {
-  return `version: "0.2.0.dev0/google"
-semantic_model:
-  - name: commerce
-    deployments:
-${deployments}    entities:
-      - name: Order
-        source: ${source}
-        primary_key: [key]
-        fields:
-          - { name: key, expression: OrderId }
-          - { name: total, expression: Total }
-` + (actions ? `    actions:
-      - name: IssueCredit
-        description: Does a thing to an order.
-        executor:
-          sql:
-            statements:
-              - UPDATE Orders SET Total = 0 WHERE OrderId = @order
-        parameters:
-          - {name: order, type: Integer}
-        affects:
-          - {concept: Order, operation: modify}
+  return `version: "0.3.0.dev0/google"
+name: commerce
+deployments:
+${deployments}entities:
+  - name: Order
+    source: ${source}
+    primary_key: [key]
+    fields:
+      - { name: key, expression: { nonportable_dialects: [{ dialect: ANSI_SQL, expression: OrderId }] } }
+      - { name: total, expression: { nonportable_dialects: [{ dialect: ANSI_SQL, expression: Total }] } }
+` + (actions ? `actions:
+  - name: IssueCredit
+    description: Does a thing to an order.
+    executor:
+      sql:
+        statements:
+          - UPDATE Orders SET Total = 0 WHERE OrderId = @order
+    parameters:
+      - {name: order, type: Integer}
+    affects:
+      - {concept: Order, operation: modify}
 ` :
                  '');
 }
@@ -66,8 +65,9 @@ ${deployments}    entities:
 // Profile file `name`, which binds Order and its key and fields to `source`.
 const profileFile = (name: string, source: string) =>
     `name: ${name}\nentities:\n  - name: Order\n    source: ${source}\n` +
-    '    primary_key: [OrderId]\n    fields: [{ name: key, expression: ' +
-    'OrderId }, { name: total, expression: Total }]\n';
+    '    primary_key: [key]\n    fields:\n' +
+    '      - { name: key, expression: { nonportable_dialects: [{ dialect: ANSI_SQL, expression: OrderId }] } }\n' +
+    '      - { name: total, expression: { nonportable_dialects: [{ dialect: ANSI_SQL, expression: Total }] } }\n';
 
 beforeEach(() => {
   cwd = process.cwd();
@@ -98,7 +98,6 @@ afterEach(() => {
   mock.restore();
 });
 
-
 // A model with no actions gets a skill whose text never names the store, so
 // the store cannot be what stops it.
 describe('a model with no actions', () => {
@@ -107,8 +106,8 @@ describe('a model with no actions', () => {
          writeModel(
              'commerce.yaml',
              model(
-                 `      - name: prod\n` +
-                     `        target: ${BQ}/datasets/graphs/propertyGraphs/commerce\n`,
+                 `  - name: prod\n` +
+                     `    target: ${BQ}/datasets/graphs/propertyGraphs/commerce\n`,
                  `${BQ}/datasets/sales/tables/orders`, false));
          expect(await skillsGenerate({out: 'skills'})).toBe(0);
        });
@@ -119,13 +118,12 @@ describe('a model with no actions', () => {
     writeModel(
         'commerce.yaml',
         model(
-            `      - name: alloy\n        target: ${CLUSTER}/databases/commerce\n`,
+            `  - name: alloy\n    target: ${CLUSTER}/databases/commerce\n`,
             `${CLUSTER}/databases/commerce/schemas/public/tables/orders`,
             false));
     expect(await skillsGenerate({out: 'skills'})).toBe(0);
   });
 });
-
 
 // `kcmd profiles` and `kcmd profiles --print-store` read the same binding.
 describe('the profiles report and --print-store', () => {
@@ -133,9 +131,9 @@ describe('the profiles report and --print-store', () => {
     writeModel(
         'commerce.yaml',
         model(
-            `      - name: prod\n` +
-                `        target: ${SPANNER_DB}/graphs/commerce\n` +
-                `        profile: prod\n`,
+            `  - name: prod\n` +
+                `    target: ${SPANNER_DB}/graphs/commerce\n` +
+                `    profile: prod\n`,
             `${SPANNER_DB}/tables/Orders`, false));
     writeModel(
         'commerce.profile.prod.yaml',
@@ -149,17 +147,16 @@ describe('the profiles report and --print-store', () => {
   });
 });
 
-
 // A deployment's `profile` names a profile the model does not declare.
 describe('a deployment whose profile is a typo', () => {
   test('is reported', async () => {
     writeModel(
         'commerce.yaml',
         model(
-            `      - name: prod\n` +
-                `        target: ${SPANNER_DB}/graphs/commerce\n` +
-                `        profile: prdo\n`,
-            `${SPANNER_DB}/tables/Orders`).replace(/        executor:\n(.*\n){3}/, ''));
+            `  - name: prod\n` +
+                `    target: ${SPANNER_DB}/graphs/commerce\n` +
+                `    profile: prdo\n`,
+            `${SPANNER_DB}/tables/Orders`).replace(/    executor:\n(.*\n){3}/, ''));
     writeModel(
         'commerce.profile.prod.yaml',
         `name: prod\nentities:\n  - name: Order\n    source: ${
@@ -170,31 +167,29 @@ describe('a deployment whose profile is a typo', () => {
   });
 });
 
-
 // Resolving inheritance throws on a cycle. createSemanticRuntimes returns
 // the error, as it does for every other model push refuses before any store.
 describe('an inheritance cycle', () => {
   test('is returned as an error, naming the document and the model',
        async () => {
-         writeModel('commerce.yaml', `version: "0.2.0.dev0/google"
-semantic_model:
-  - name: commerce
-    deployments:
-      - name: prod
-        target: ${SPANNER_DB}/graphs/commerce
-    entities:
-      - name: A
-        extends: [B]
-        source: ${SPANNER_DB}/tables/A
-        primary_key: [key]
-        fields:
-          - { name: key, expression: Id }
-      - name: B
-        extends: [A]
-        source: ${SPANNER_DB}/tables/B
-        primary_key: [key]
-        fields:
-          - { name: key, expression: Id }
+         writeModel('commerce.yaml', `version: "0.3.0.dev0/google"
+name: commerce
+deployments:
+  - name: prod
+    target: ${SPANNER_DB}/graphs/commerce
+entities:
+  - name: A
+    extends: [B]
+    source: ${SPANNER_DB}/tables/A
+    primary_key: [key]
+    fields:
+      - { name: key, expression: { nonportable_dialects: [{ dialect: ANSI_SQL, expression: Id }] } }
+  - name: B
+    extends: [A]
+    source: ${SPANNER_DB}/tables/B
+    primary_key: [key]
+    fields:
+      - { name: key, expression: { nonportable_dialects: [{ dialect: ANSI_SQL, expression: Id }] } }
 `);
          const rt = await createSemanticRuntimes({ctx: CTX});
          expect('error' in rt).toBe(true);
@@ -204,13 +199,12 @@ semantic_model:
        });
 });
 
-
 // A Cloud SQL table written as its resource name takes its dialect from its
 // Knowledge Catalog entry, which the runtime looks up before it loads.
 describe('a Cloud SQL source written as a resource name', () => {
   const TABLE = 'cloudsql.googleapis.com/projects/acme-ops/locations/us-central1/' +
       'instances/ms/databases/shop/schemas/sales/tables/Orders';
-  const DEPLOY = '      - {name: default, target: ' +
+  const DEPLOY = '  - {name: default, target: ' +
       'bigquery.googleapis.com/projects/acme/datasets/d/propertyGraphs/g}\n';
 
   test('takes the dialect its catalog entry gives', async () => {
@@ -239,19 +233,18 @@ describe('a Cloud SQL source written as a resource name', () => {
       {name: 'prod', entities: [{name: 'Order', source: TABLE}]},
       {name: 'logical', entities: []},
     ];
-    writeModel('commerce.yaml', `version: "0.2.0.dev0"
-semantic_model:
-  - name: commerce
-    custom_extensions:
-      - vendor_name: GOOGLE
-        data: '${JSON.stringify({profiles})}'
-    datasets:
-      - name: Order
-        source: ${SPANNER_DB}/tables/Orders
-        primary_key: [key]
-        fields:
-          - name: key
-            expression: {dialects: [{dialect: ANSI_SQL, expression: OrderId}]}
+    writeModel('commerce.yaml', `version: "0.3.0.dev0"
+name: commerce
+nonportable_extensions:
+  - vendor_name: GOOGLE
+    data: ${JSON.stringify({profiles})}
+datasets:
+  - name: Order
+    source: ${SPANNER_DB}/tables/Orders
+    primary_key: [key]
+    fields:
+      - name: key
+        expression: {nonportable_dialects: [{dialect: ANSI_SQL, expression: OrderId}]}
 `);
     for (const [profile, dialect] of [['prod', 'SQLSERVER'], ['logical', 'SPANNER']]) {
       const block = await createSemanticRuntimes({ctx: CTX, profile});
@@ -271,7 +264,6 @@ semantic_model:
   });
 });
 
-
 // kcmd has no engine for a third-party table, so the runtime refuses the
 // profile that binds one, and so do skills-generate and --print-store. The
 // Cloud SQL lookups run first, and the refusal comes after the profiles load,
@@ -280,7 +272,7 @@ describe('a third-party source', () => {
   test('is refused under the profile that binds it, naming the entity and the table', async () => {
     const ENTRY = 'projects/acme/locations/us/entryGroups/sf/entries/orders';
     writeModel('commerce.yaml', model(
-        `      - {name: prod, target: ${SPANNER_DB}/graphs/g}\n`,
+        `  - {name: prod, target: ${SPANNER_DB}/graphs/g}\n`,
         `${SPANNER_DB}/tables/Orders`, false));
     writeModel('commerce.profile.sf.yaml', profileFile('sf', ENTRY));
     const error = `[commerce] model 'commerce' binds entity 'Order' to ` +
@@ -294,7 +286,6 @@ describe('a third-party source', () => {
   });
 });
 
-
 // A model file that does not load may declare profiles kcmd cannot read. So
 // under a profile kcmd did not find, such a file gives the load error that a
 // run with no profile gives. The runtime, skills-generate and --print-store
@@ -302,23 +293,24 @@ describe('a third-party source', () => {
 // that describes the model file's own bindings or says it lacks a profile.
 describe('a model file that does not load', () => {
   const GOOGLE = model(
-      `      - {name: prod, target: ${SPANNER_DB}/graphs/g}\n`,
+      `  - {name: prod, target: ${SPANNER_DB}/graphs/g}\n`,
       `${SPANNER_DB}/tables/Orders`, false);
-  const V040 = GOOGLE.replace('0.2.0.dev0/google', '0.4.0');
+  const V040 = GOOGLE.replace('0.3.0.dev0/google', '0.4.0');
   // The load error of V040 in the model file `doc`.
   const v040Error = (doc: string) =>
       `Model document 'catalog/EntryGroups/commerce_eg/${doc}.yaml': ` +
       "Semantic model load error: version '0.4.0' is not supported by this " +
-      "kcmd; expected '0.2.0.dev0' or '0.2.0.dev0/google'.";
+      "kcmd; expected '0.3.0.dev0' or '0.3.0.dev0/google'.";
   test.each([
     ['in version 0.4.0', V040, v040Error('commerce')],
-    ['with its model at the document root',
-     'version: "0.2.0.dev0"\nname: commerce\ndatasets:\n  - name: Order\n' +
-         `    source: ${SPANNER_DB}/tables/Orders\n`,
+    ['with the 0.2.0 semantic_model wrapper',
+     'version: "0.3.0.dev0"\nsemantic_model:\n  - name: commerce\n' +
+         '    datasets:\n      - name: Order\n' +
+         `        source: ${SPANNER_DB}/tables/Orders\n`,
      undefined],
     ['in a version kcmd reads, with a key the model does not take',
      GOOGLE.replace(
-         '    deployments:\n', '    colour: red\n    deployments:\n'),
+         'deployments:\n', 'colour: red\ndeployments:\n'),
      undefined],
   ])('%s gives the load error under a profile it does not declare',
      async (_, text, full) => {
@@ -351,14 +343,14 @@ describe('a model file that does not load', () => {
   };
   // A vanilla model file with a GOOGLE block profile and a key the model does
   // not take.
-  const VANILLA = `version: "0.2.0.dev0"
-semantic_model:
-  - name: sales
-    colour: red
-    custom_extensions:
-      - {vendor_name: GOOGLE, data: '{"profiles": [{"name": "prod"}]}'}
-    datasets:
-      - {name: Order, source: ${BQ}/datasets/sales/tables/orders}
+  const VANILLA = `version: "0.3.0.dev0"
+name: sales
+colour: red
+nonportable_extensions:
+  - vendor_name: GOOGLE
+    data: {profiles: [{name: prod}]}
+datasets:
+  - {name: Order, source: ${BQ}/datasets/sales/tables/orders}
 `;
   test.each<[string, string, Record<string, string>, string|undefined,
              string, string[]]>([
@@ -372,9 +364,9 @@ semantic_model:
      v040Error('sales'), ["  profile 'prod'"]],
     ['with a GOOGLE block profile without --profile', VANILLA, {}, undefined,
      "Model document 'catalog/EntryGroups/commerce_eg/sales.yaml': Semantic " +
-         "model load error: model 'sales': unknown key 'colour'; it takes " +
-         "'name', 'description', 'ai_context', 'datasets', 'relationships', " +
-         "'metrics' and 'custom_extensions'",
+         "model load error: the document: unknown key 'colour'; it takes " +
+         "'version', 'name', 'description', 'ai_context', 'datasets', " +
+         "'relationships', 'metrics' and 'nonportable_extensions'",
      ["  profile 'prod'"]],
   ])('a later model file that does not load %s gets its load error',
      async (_, text, files, profile, error, profileLines) => {

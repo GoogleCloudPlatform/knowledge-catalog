@@ -37,7 +37,8 @@
 // resolve to it, and an exact redeclaration of an inherited field rebinds it.
 
 import {Entity, Field, FIELD_BINDING_KEYS, FIELD_DEFINITION_KEYS, isFieldBound, SemanticModel} from './ir';
-import {requalified, sqlWithoutComments, withoutQualifier} from './sql_expr_utils';
+import {article, entityWord} from './loader';
+import {NameLookup} from './names';
 
 /**
  * Why inheritance cannot be resolved. `unknown-parent` can be a pruning
@@ -57,13 +58,6 @@ export interface ResolveResult {
   // Nothing produces a warning today: every problem resolution can find is an
   // error, and throws. Kept so callers that print warnings need not change.
   warnings: string[];
-}
-
-export interface ResolveOptions {
-  // Rename the ancestor's qualifier in an inherited expression to the
-  // inheriting entity's, rather than remove it, so the expression still names
-  // the fields it names on the ancestor (see localizeInheritedField).
-  requalify?: boolean;
 }
 
 /**
@@ -117,28 +111,105 @@ export function declaredConceptFields(model: SemanticModel):
   return concepts;
 }
 
+// The field names of one entity, as declaredFieldNames gives them.
+export interface EntityFieldNames {
+  // Every field name the entity declares or inherits, read for declaredName:
+  // its own in declared order, then each ancestor's, nearest ancestor first.
+  names: NameLookup;
+  // The names it inherits, a name it redeclares included.
+  inherited: ReadonlySet<string>;
+}
+
+/**
+ * The field names of each entity of `model`, by entity name, in model order.
+ * They come from the `fields` lines of the entity and of each ancestor its
+ * `extends` reaches (see ancestorsOf). `excludedFields` adds nothing. A field
+ * a profile excludes keeps its line, so it is still listed. pruneUnavailable
+ * takes the line of a leaf's own excluded field off, so the pruned model does
+ * not list that name. Each name keeps its declared spelling, and declaredName
+ * matches a reference to it.
+ *
+ * Every entity has an entry, also when the hierarchy does not resolve. An
+ * `extends` entry that names no entity adds nothing. A cycle stops at the
+ * first entity it reaches again. A name that two ancestors declare is listed
+ * once. A check that needs the hierarchy to resolve tests that itself. This
+ * reads no SQL, so it needs no SQL parser.
+ */
+export function declaredFieldNames(model: SemanticModel):
+    Map<string, EntityFieldNames> {
+  const byName = new Map((model.entities ?? []).map(e => [e.name, e]));
+  return new Map([...byName.values()].map(e => {
+    const inherited = new Set(ancestorsOf(e.name, byName).flatMap(
+        a => (a.fields ?? []).map(f => f.name)));
+    const names =
+        new NameLookup([...(e.fields ?? []).map(f => f.name), ...inherited]);
+    return [e.name, {names, inherited}];
+  }));
+}
+
+/**
+ * Every ancestor that `entityName`'s `extends` reaches, each once, nearest
+ * first. An `extends` entry that names no entity is skipped. The walk does not
+ * return to an entity it has reached, so it ends on a cycle too. `byName` is
+ * the model's entities by name.
+ */
+export function ancestorsOf(
+    entityName: string, byName: ReadonlyMap<string, Entity>): Entity[] {
+  const ancestors: Entity[] = [];
+  const seen = new Set<string>([entityName]);
+  const queue = [...(byName.get(entityName)?.extends ?? [])];
+  while (queue.length) {
+    const name = queue.shift()!;
+    if (seen.has(name)) continue;
+    seen.add(name);
+    const ancestor = byName.get(name);
+    if (!ancestor) continue;
+    ancestors.push(ancestor);
+    queue.push(...(ancestor.extends ?? []));
+  }
+  return ancestors;
+}
+
+// Transitive ancestors of every non-excluded entity (cycle-safe).
+export function keptAncestorNames(
+    entities: readonly Entity[], excluded: ReadonlySet<string>): Set<string> {
+  const byName = new Map(entities.map(e => [e.name, e]));
+  return new Set(
+      entities.filter(e => !excluded.has(e.name))
+          .flatMap(e => ancestorsOf(e.name, byName).map(a => a.name)));
+}
+
+// Non-excluded entities plus their transitive ancestors.
+export function survivingEntities(
+    entities: readonly Entity[], excluded: ReadonlySet<string>): Entity[] {
+  if (!excluded.size) return [...entities];
+  const kept = keptAncestorNames(entities, excluded);
+  return entities.filter(e => !excluded.has(e.name) || kept.has(e.name));
+}
+
+// View of `model` keeping only non-excluded entities and their transitive ancestors.
+export function survivingModel(
+    model: SemanticModel,
+    excluded: ReadonlySet<string> = new Set(model.excludedEntities ?? [])): SemanticModel {
+  if (!excluded.size) return model;
+  return {...model, entities: survivingEntities(model.entities ?? [], excluded)};
+}
+
 /**
  * Returns a clone of `model` with every entity's `extends` expanded to its full
  * transitive ancestor set and its `fields` flattened to include inherited
  * fields, less any a profile excludes on that entity. The input is never
- * mutated. An entity with no `extends` keeps its own fields, so a model with no
- * inheritance and no exclusions resolves to an equivalent model.
- * `targetDialect` is the SQL that an inherited field's target text and its
- * ANSI_SQL entries are read in to find their comments. It is BigQuery unless
- * given, as the graph generators read the target text. With
- * `options.requalify`, an inherited expression keeps naming the fields it
- * names on its ancestor, under the inheriting entity's qualifier.
- *
- * Reading an inherited field's SQL needs the SQL parser, so call
- * `loadSqlEngine()` first. Without it, this throws the parser's plain Error.
+ * mutated. Inherited field expressions stay unchanged. An entity with no
+ * `extends` keeps its own fields, so a model with no inheritance and no
+ * exclusions resolves to an equivalent model.
  */
-export function resolveInheritance(
-    model: SemanticModel, targetDialect?: string,
-    options: ResolveOptions = {}): ResolveResult {
+export function resolveInheritance(model: SemanticModel): ResolveResult {
   const clone: SemanticModel = structuredClone(model);
   const warnings: string[] = [];
   const entities = clone.entities ?? [];
   const byName = new Map(entities.map(e => [e.name, e]));
+  // What the errors call an entity.
+  const word = entityWord(model);
 
   // Snapshot the AS-DECLARED direct parents and own fields BEFORE mutating any
   // entity, so resolution reads a stable view regardless of iteration order
@@ -146,20 +217,25 @@ export function resolveInheritance(
   // ancestor).
   const directParents = new Map<string, string[]>();
   const ownFields = new Map<string, Field[]>();
+  const strippedFields = new Map<string, Set<string>>();
   for (const e of entities) {
     directParents.set(e.name, [...(e.extends ?? [])]);
     ownFields.set(e.name, [...e.fields]);
+    if (e.strippedFields?.length) {
+      strippedFields.set(e.name, new Set(e.strippedFields));
+    }
   }
 
   // Every entity's ancestors, nearest-first, computed once: the merge below
   // needs to know whether one declaring ancestor descends from another.
-  const ancestorsOf = new Map<string, string[]>();
+  const ancestorNames = new Map<string, string[]>();
   for (const e of entities) {
-    ancestorsOf.set(e.name, transitiveAncestors(e.name, byName, directParents));
+    ancestorNames.set(
+        e.name, transitiveAncestors(e.name, byName, directParents, word));
   }
 
   for (const entity of entities) {
-    const ancestors = ancestorsOf.get(entity.name) ?? [];
+    const ancestors = ancestorNames.get(entity.name) ?? [];
 
     // Which ancestors declare each inherited field name, nearest-first. An
     // ancestor that redeclares a field it inherits and sets nothing on it
@@ -174,13 +250,14 @@ export function resolveInheritance(
         if (prior && prior.name !== f.name) {
           throw new InheritanceError(
               'ambiguous-field',
-              `entity '${entity.name}' inherits field '${prior.name}' from '${
-                  prior.from}' and field '${f.name}' from '${
-                  anc}' (case-insensitive collision); field names on an ` +
-                  `entity must be unique ignoring case`);
+              `${word} '${entity.name}' inherits field '${
+                  prior.name}' from '${prior.from}' and field '${
+                  f.name}' from '${anc}' (case-insensitive collision); ` +
+                  `field names on ${article(word)} ${
+                      word} must be unique ignoring case`);
         }
-        if (setsNothing(f) &&
-            (ancestorsOf.get(anc) ?? [])
+        if (setsNothing(f) && !strippedFields.get(anc)?.has(f.name) &&
+            (ancestorNames.get(anc) ?? [])
                 .some(a => ownFields.get(a)?.some(g => g.name === f.name))) {
           continue;
         }
@@ -191,14 +268,12 @@ export function resolveInheritance(
       }
     }
     for (const [name, list] of declarers) {
-      requireOneChain(entity.name, name, list, ancestorsOf);
+      requireOneChain(entity.name, name, list, ancestorNames, word);
     }
 
     // Own fields first, then every inherited field, each merged down its
     // declaring chain. A subtype's redeclaration of an inherited field merges
-    // over that chain too, contributing only its binding. With `requalify`,
-    // each inherited expression names this entity's fields.
-    const into = options.requalify ? entity.name : undefined;
+    // over that chain too, contributing only its binding.
     const seenField = new Set<string>();
     const flattened: Field[] = [];
     for (const f of ownFields.get(entity.name) ?? []) {
@@ -206,11 +281,11 @@ export function resolveInheritance(
       if (inherited && inherited.name !== f.name) {
         throw new InheritanceError(
             'ambiguous-field',
-            `entity '${entity.name}' declares field '${
+            `${word} '${entity.name}' declares field '${
                 f.name}', which collides ignoring case with field '${
                 inherited.name}' inherited from '${
-                inherited.from}'; field names on an entity must be unique ` +
-                `ignoring case`);
+                inherited.from}'; field names on ${article(word)} ${
+                word} must be unique ignoring case`);
       }
       if (seenField.has(f.name)) continue;  // a self-duplicate; keep the first
       seenField.add(f.name);
@@ -218,16 +293,16 @@ export function resolveInheritance(
       flattened.push(
           chain ? mergeBinding(
                       mergeChain(
-                          f.name, chain, ownFields, ancestorsOf, targetDialect,
-                          into),
-                      f) :
+                          f.name, chain, ownFields, ancestorNames,
+                          strippedFields),
+                      f, strippedFields.get(entity.name)?.has(f.name)) :
                   f);
     }
     for (const [name, chain] of declarers) {
       if (seenField.has(name)) continue;
       seenField.add(name);
       flattened.push(mergeChain(
-          name, chain, ownFields, ancestorsOf, targetDialect, into));
+          name, chain, ownFields, ancestorNames, strippedFields));
     }
     // A field the binding profile excludes on this entity is left off it.
     // Descendants read the snapshot of declared fields, so they still inherit
@@ -250,73 +325,16 @@ export function resolveInheritance(
   return {model: clone, warnings: [...new Set(warnings)]};
 }
 
-// Clones an ancestor's field for a descendant, rewriting its expression to be
-// TABLE-LOCAL. A field expression written on the ancestor as `<Ancestor>.col`
-// names the ancestor's field `col`; inherited onto a
-// descendant -- whose backing table carries the same column, since inherited
-// fields must physically exist on the child -- it must reference the
-// DESCENDANT's column, so the ancestor's own-name qualifier is stripped.
-// Without this the descendant would render `<Ancestor>.col AS col` while the
-// ancestor renders `col`, and an emitter that reuses one label across both
-// tables (e.g. BigQuery's shared labels) would see two different definitions of
-// the same property and reject the graph.
-//
-// Given `into`, the descendant, the ancestor's qualifier is renamed to `into`'s
-// instead. `<Ancestor>.x` names the ancestor's field `x`, and the graph
-// renders such a name from that field's own SQL, so inherited it must name the
-// descendant's `x`, which may bind another column; stripped, it would read a
-// column `x` the descendant's table may not have. The graph
-// generators, and the checks that guard them, ask for this.
-//
-// This composes with (does not duplicate) the emitter's own qualifier
-// stripping: this pass normalizes an inherited expression INTO the child's
-// frame once here, and the emitter's table-local renderer then strips the
-// child's own qualifier uniformly for every field, reading each sibling it
-// names (see graph_ddl.renderFieldPropertyCore). Both find the qualifier with
-// the SQL parser (see sql_expr_utils.qualifiersIn).
-//
-// The text comes out without its comments, and the rest stays as written. The
-// target text is read in `targetDialect`, BigQuery unless given, and so are
-// the ANSI_SQL entries, which a database of that dialect runs as its own SQL.
-// The imported text is read in its imported dialect, and every other dialect
-// entry in its own, so a quoted qualifier (`"Person".name` in PostgreSQL) is
-// found as that dialect quotes it; renamed, it keeps its quotes. A vendor
-// entry that holds the same text as the target does not change how the target
-// is read.
-function localizeInheritedField(
-    field: Field, ancestor: string, targetDialect?: string,
-    into?: string): Field {
-  const clone = structuredClone(field);
-  const local = (text: string, dialect?: string) => {
-    const bare = sqlWithoutComments(text, dialect);
-    return into === undefined ? withoutQualifier(bare, ancestor, dialect) :
-                                requalified(bare, ancestor, into, dialect);
-  };
-  if (clone.expression !== undefined) {
-    clone.expression = local(clone.expression, targetDialect);
-  }
-  if (clone.importedExpression !== undefined) {
-    clone.importedExpression =
-        local(clone.importedExpression, clone.importedDialect);
-  }
-  if (clone.dialects) {
-    const read = (d: string) => d === 'ANSI_SQL' ? targetDialect : d;
-    clone.dialects = clone.dialects.map(
-        d => ({...d, expression: local(d.expression, read(d.dialect))}));
-  }
-  return clone;
-}
-
 // `over` laid onto `base`: every property `over` sets wins, and every one it
 // leaves unset comes from `base`. When `over` carries SQL, `base`'s binding is
 // dropped whole, so an expression and a dialect list from two different
 // declarations never end up on one field. When it carries none, its binding
-// properties (a lone `stringForm` or `importedDialect`) are ignored and
-// `base`'s binding stands.
-function mergeBinding(base: Field, over: Field): Field {
+// properties (a lone `importedDialect`) are ignored and `base`'s binding
+// stands.
+function mergeBinding(base: Field, over: Field, clearBinding = false): Field {
   const merged: Field = structuredClone(base);
   const bound = isFieldBound(over);
-  if (bound) {
+  if (bound || clearBinding) {
     for (const k of FIELD_BINDING_KEYS) delete merged[k];
   }
   const binding = new Set<string>(FIELD_BINDING_KEYS);
@@ -330,22 +348,22 @@ function mergeBinding(base: Field, over: Field): Field {
 // The field `name` as inherited down `chain`, the ancestors that declare it.
 // The chain is folded in order of descent, root first: the root's declaration
 // is the definition, and each descendant's lays its binding over it.
-// Breadth-first
-// distance is not that order when two paths to the entity differ in length, so
-// the chain is sorted by how many ancestors each member has; requireOneChain
-// has already checked that every member descends from the next. Every
-// expression is localized to the declaring ancestor's frame first, its target
-// text read in `targetDialect`, and moved onto `into` when given.
+// Breadth-first distance is not that order when two paths to the entity differ
+// in length, so the chain is sorted by how many ancestors each member has.
+// requireOneChain checks beforehand that every member descends from the next.
+// Inherited field expressions stay unchanged because fields read backing-table
+// columns directly.
 function mergeChain(
     name: string, chain: string[], ownFields: Map<string, Field[]>,
-    ancestorsOf: Map<string, string[]>, targetDialect?: string,
-    into?: string): Field {
-  const depth = (n: string) => (ancestorsOf.get(n) ?? []).length;
+    ancestorNames: Map<string, string[]>,
+    strippedFields: ReadonlyMap<string, ReadonlySet<string>>): Field {
+  const depth = (n: string) => (ancestorNames.get(n) ?? []).length;
   let merged: Field|undefined;
   for (const anc of [...chain].sort((a, b) => depth(a) - depth(b))) {
     const own = (ownFields.get(anc) ?? []).find(f => f.name === name)!;
-    const local = localizeInheritedField(own, anc, targetDialect, into);
-    merged = merged ? mergeBinding(merged, local) : local;
+    const local = structuredClone(own);
+    const clearBinding = strippedFields.get(anc)?.has(name) ?? false;
+    merged = merged ? mergeBinding(merged, local, clearBinding) : local;
   }
   return merged!;
 }
@@ -360,19 +378,20 @@ function setsNothing(field: Field): boolean {
 // Throws unless every ancestor in `declaring` lies on one line of descent, so
 // that one declaration plainly overrides another. Two ancestors that each
 // declare the field, with neither extending the other, leave its definition
-// ambiguous.
+// ambiguous. `word` is what the error calls an entity.
 function requireOneChain(
     entity: string, field: string, declaring: string[],
-    ancestorsOf: Map<string, string[]>): void {
+    ancestorNames: Map<string, string[]>,
+    word: ReturnType<typeof entityWord>): void {
   for (let i = 0; i < declaring.length; i++) {
     for (let j = i + 1; j < declaring.length; j++) {
       const a = declaring[i], b = declaring[j];
-      const related = (ancestorsOf.get(a) ?? []).includes(b) ||
-          (ancestorsOf.get(b) ?? []).includes(a);
+      const related = (ancestorNames.get(a) ?? []).includes(b) ||
+          (ancestorNames.get(b) ?? []).includes(a);
       if (!related) {
         throw new InheritanceError(
             'ambiguous-field',
-            `entity '${entity}' inherits field '${field}' from '${a}' and ` +
+            `${word} '${entity}' inherits field '${field}' from '${a}' and ` +
                 `from '${b}', and neither extends the other, so nothing says ` +
                 `which wins; declare or rebind '${field}' on only one of them`);
       }
@@ -391,10 +410,12 @@ function requireOneChain(
 // not an entity in the model is a typo; both are hard errors. A cycle that does
 // not pass through `start` is caught when an entity on it is resolved, and
 // every entity is. A node re-reached through a second path (a diamond) is
-// simply skipped -- it is already included at its nearest distance.
+// simply skipped -- it is already included at its nearest distance. `word` is
+// what the errors call an entity.
 function transitiveAncestors(
     start: string, byName: Map<string, Entity>,
-    directParents: Map<string, string[]>): string[] {
+    directParents: Map<string, string[]>,
+    word: ReturnType<typeof entityWord>): string[] {
   const result: string[] = [];
   const seen = new Set<string>([start]);
 
@@ -409,13 +430,13 @@ function transitiveAncestors(
     if (name === start) {
       throw new InheritanceError(
           'cycle',
-          `entity '${from}' extends '${name}', which is already a supertype ` +
+          `${word} '${from}' extends '${name}', which is already a supertype ` +
               `on this chain; 'extends' must not form a cycle`);
     }
     if (!byName.has(name)) {
       throw new InheritanceError(
           'unknown-parent',
-          `entity '${from}' extends unknown entity '${name}'; it is not ` +
+          `${word} '${from}' extends unknown ${word} '${name}'; it is not ` +
               `defined in the model`);
     }
     if (seen.has(name)) continue;  // diamond: already included at its nearest

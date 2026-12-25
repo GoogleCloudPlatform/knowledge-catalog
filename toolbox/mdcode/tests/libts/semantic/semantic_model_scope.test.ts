@@ -65,7 +65,7 @@ describe('semantic-model scope wiring', () => {
         fs.mkdirSync(modelDir, {recursive: true});
         fs.writeFileSync(
             path.join(modelDir, 'sales.yaml'),
-            'semantic_model:\n  - name: sales\n');
+            'version: "0.3.0.dev0/google"\nname: sales\n');
         fs.writeFileSync(
             path.join(modelDir, 'sales.aspects.yaml'), 'name: sales\n');
 
@@ -76,7 +76,7 @@ describe('semantic-model scope wiring', () => {
         fs.mkdirSync(otherDir, {recursive: true});
         fs.writeFileSync(
             path.join(otherDir, 'sales.yaml'),
-            'semantic_model:\n  - name: other\n');
+            'version: "0.3.0.dev0/google"\nname: other\n');
 
         // load: scope -> source -> layout resolves to the SemanticModel layout.
         const snapshot = await CatalogSnapshot.fromPath(dir, CTX);

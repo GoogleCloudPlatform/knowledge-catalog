@@ -4,17 +4,30 @@
 
 import {expect} from 'bun:test';
 
-import {bqGraph, bqTable, Case, has, modelFile, pushed, ReportStep, Scope, scenarios, spannerGraph} from './harness';
+import {ansi, bqGraph, bqTable, Case, has, modelFile, pushed, ReportStep, Scope, scenarios, spannerGraph} from './harness';
 
 const graph = (name: string, profile?: string) =>
     ({name, target: bqGraph(`commerce_${name}`, 'prod'), profile});
-const entities = (at = (e: string) => bqTable(e, 'dev')) =>
-    ['customer', 'purchase'].map(e => ({
-      name: e,
-      source: at(e),
-      primary_key: [`${e[0]}_id`],
-      fields: [{name: `${e[0]}_id`, expression: `${e[0]}_id`}],
-    }));
+const entities = (at = (e: string) => bqTable(e, 'dev')) => [
+  {
+    name: 'customer',
+    source: at('customer'),
+    primary_key: ['c_id'],
+    fields: [
+      {name: 'c_id', expression: ansi('c_id')},
+      {name: 'c_name', expression: ansi('c_name')},
+    ],
+  },
+  {
+    name: 'purchase',
+    source: at('purchase'),
+    primary_key: ['p_id'],
+    fields: [
+      {name: 'p_id', expression: ansi('p_id')},
+      {name: 'p_customer', expression: ansi('p_customer')},
+    ],
+  },
+];
 const COLUMNS = {from_columns: ['p_customer'], to_columns: ['c_id']};
 const MODEL: Scope = {
   entities: entities(),
@@ -32,8 +45,8 @@ const UNKNOWN_ACTION =
     [{name: 'nothing', executor: {sql: {statements: ['SELECT 1']}}}];
 
 const WRONG_CASE = "[commerce.profile.staging.yaml] profile 'staging': field " +
-    "'customer.c_id': 'Purchase.p_id' uses qualifier 'Purchase', which " +
-    "differs in case from entity 'purchase'; entity names are case-sensitive.";
+    "'customer.c_id' references entity 'purchase' in its 'ANSI_SQL' " +
+    "expression; a field expression may only read columns of its own entity's table";
 
 const SHARED = {...MODEL, deployments: [graph('prod')], code: 1,
                 flags: {validateOnly: true}};
@@ -52,7 +65,7 @@ scenarios('kcmd profiles reports what push rejects', [
     report: {flags: {profile: 'prod'}, code: 1, rejects: {prod: [pushed()]}},
   },
   // Push rejects the profile a deployment applies, and prints none of its
-  // warnings, such as the one for the ANSI_SQL "c_id".
+  // warnings, such as the one for the ANSI_SQL "c_name".
   ...([
     ['its actions', {deployments: [graph('prod', 'prod')]},
      {actions: UNKNOWN_ACTION}, ["action 'nothing' is not in the logical model"]],
@@ -69,8 +82,10 @@ scenarios('kcmd profiles reports what push rejects', [
     name: `prints no warning of a profile push rejects for ${why}`,
     ...scope,
     profiles: {prod: {...PROD, ...extra, entities: {...PROD.entities,
-      customer: {...PROD.entities.customer, fields: [{name: 'c_id',
-        expression: {dialects: [{dialect: 'ANSI_SQL', expression: '"c_id"'}]}}]}}}},
+      customer: {...PROD.entities.customer, fields: [
+        {name: 'c_id', expression: ansi('c_id')},
+        {name: 'c_name', expression: {nonportable_dialects: [{dialect: 'ANSI_SQL', expression: '"c_name"'}]}},
+      ]}}}},
     rejects: rejected.map(has),
     warnings: [],
     report: {code: 1, rejects: {prod: [pushed()]}, check: (_, __, warnings) => {
@@ -125,7 +140,7 @@ scenarios('kcmd profiles reports what push rejects', [
     name: 'prints a model file that does not load once, above the models',
     files: {
       'commerce.yaml': modelFile({...MODEL, deployments: [graph('prod')]})
-          .replace('    entities:\n', '    bogus_key: 1\n    entities:\n'),
+          .replace('entities:\n', 'bogus_key: 1\nentities:\n'),
     },
     profiles: {staging: PROD},
     rejects: [has('bogus_key')],
@@ -145,7 +160,7 @@ scenarios('kcmd profiles reports what push rejects', [
     deployments: [],
     metrics: [{
       name: 'positive_ids',
-      expression: {dialects: [{
+      expression: {nonportable_dialects: [{
         dialect: 'SNOWFLAKE',
         expression: 'SUM(IFF(customer.c_id > 0, 1, 0))',
       }]},
@@ -160,22 +175,22 @@ scenarios('kcmd profiles reports what push rejects', [
      {model: [pushed()], 'no profiles': []}],
     ['a join that covers no key', {
       relationships: [{name: 'placed_by', from: 'purchase', to: 'customer',
-                       from_columns: ['p_c'], to_columns: ['c_x']}],
+                       from_columns: ['p_customer'], to_columns: ['c_name']}],
     }, 'placed_by', {model: [pushed()], 'no profiles': []}],
     ['a malformed overview sidecar', {files: {
        'commerce.overview.md': '---\ncontentType: markdown\n---\nOrders.\n',
      }}, "not 'markdown'", {'': [pushed()], 'no profiles': []}],
     ['a model file that does not load beside a misnamed profile file', {files: {
        'commerce.yaml': modelFile(MODEL)
-           .replace('    entities:\n', '    bogus_key: 1\n    entities:\n'),
+           .replace('entities:\n', 'bogus_key: 1\nentities:\n'),
        'commerce.profile.prod.yaml': 'name: staging\n',
      }}, 'bogus_key', {'': [pushed()]}],
     ['a vanilla model file that does not load beside a GOOGLE block that ' +
          'does not load', {files: {
        'commerce.yaml': modelFile({google: {deployments: [graph('prod')]}})
-           .replace('    datasets:\n', "      - vendor_name: GOOGLE\n" +
-                    "        data: '[]'\n    datasets:\n")
-           .replace('        primary_key:', '        bogus_key: 1\n        primary_key:'),
+           .replace('datasets:\n', "  - vendor_name: GOOGLE\n" +
+                    "    data: []\ndatasets:\n")
+           .replace('    primary_key:', '    bogus_key: 1\n    primary_key:'),
      }}, 'bogus_key', {'': [pushed()]}],
     ['a repeated metrics_exclude name the model lacks',
      {profiles: {prod: {...PROD, metrics_exclude: ['nope', 'nope']}}},
@@ -183,7 +198,7 @@ scenarios('kcmd profiles reports what push rejects', [
     ['a metric a Spanner deployment\'s profile leaves available', {
       deployments: [{name: 'sp', target: spannerGraph('g'), profile: 'prod'},
                     graph('qa')],
-      metrics: [{name: 'n', expression: 'COUNT(customer.c_id)'}],
+      metrics: [{name: 'n', expression: ansi('COUNT(customer.c_id)')}],
       profiles: {prod: PROD},
     }, "leaves metric(s) 'n' available", {prod: [pushed()]}],
   ] as Array<[string, Scope, string, ReportStep['rejects']]>).map(
@@ -194,11 +209,14 @@ scenarios('kcmd profiles reports what push rejects', [
         report: {code: 1, rejects},
       })),
   {
-    name: 'rejects a wrong-case qualifier in a profile file that push does not apply, also under --no-deployment',
+    name: 'rejects a quoted wrong-case qualifier in a profile file that push does not apply, also under --no-deployment',
     profiles: {staging: {...PROD, entities: {
       ...boundIn('staging'),
       customer: {...boundIn('staging').customer,
-                 fields: [{name: 'c_id', expression: 'Purchase.p_id'}]},
+                 fields: [
+                   {name: 'c_id', expression: ansi('`Purchase`.p_id')},
+                   {name: 'c_name', expression: ansi('c_name')},
+                 ]},
     }}},
     rejects: [WRONG_CASE],
     then: [{flags: {deployment: false}, code: 1, rejects: [WRONG_CASE]}],
@@ -222,8 +240,7 @@ scenarios('kcmd profiles reports what push rejects', [
       prod: PROD,
       staging: {entities: {customer: boundIn('staging').customer}},
     },
-    rejects: [has("profile 'staging': entity"),
-              has("profile 'staging': relationship")],
+    rejects: [has("profile 'staging': entity")],
     report: {flags: {profile: 'prod'}, code: 1,
              rejects: {model: [pushed()], prod: []}},
   },

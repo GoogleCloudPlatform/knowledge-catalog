@@ -45,6 +45,9 @@
 // that fails another way says to try again when a retry may pass (a thrown
 // call, a 429 or a 5xx), and to fix the source otherwise.
 //
+// When every entry lookup is refused, the message says what Dataplex said,
+// unless it gave only its generic denial (see dataplexSaid).
+//
 // A Cloud SQL or third-party source is not looked up here: sourceDialects
 // already looks up its entry directly, and fails the push when it is missing.
 
@@ -54,9 +57,9 @@ import type {BigLakeClient, Catalog} from '../gcp/biglake';
 import type {BigQueryClient} from '../gcp/bigquery';
 import type {SpannerClient} from '../gcp/spanner';
 
-import {EntryLookup, lookupSystemEntry, Read, read} from './catalog_entry';
+import {dataplexSaid, EntryLookup, lookupSystemEntry, Read, read} from './catalog_entry';
 import type {SemanticModel} from './ir';
-import {SourceTable, sourceTableOf, writtenSource} from './loader';
+import {entityWord, SourceTable, sourceTableOf, writtenSource} from './loader';
 import {sentence} from './parameters';
 import {DEFAULT_PROFILE} from './resolve_profiles';
 
@@ -104,7 +107,9 @@ type Checked<T> = {result: T; unfound?: string}|{problem: string};
 // names no table this module knows (a Cloud SQL or third-party table). Never
 // throws.
 export async function sourceEntryErrors(
-    model: Pick<SemanticModel, 'name'|'entities'|'profiles'>,
+    model: Pick<
+        SemanticModel,
+        'name'|'version'|'messageFlavor'|'entities'|'profiles'>,
     readers: SourceReaders): Promise<string[]> {
   const uses: Array<{entity: string; profile: string; table: SourceTable}> = [];
   const use = (entity: string, profile: string, source: string|undefined) => {
@@ -130,6 +135,7 @@ export async function sourceEntryErrors(
   }
 
   const errors: string[] = [];
+  const word = entityWord(model);
   // By profile, each list of regions BigQuery can query one of its tables in,
   // keyed by the list, with the entities bound to such tables, in the order
   // bound.
@@ -137,7 +143,7 @@ export async function sourceEntryErrors(
   for (const {entity, profile, table} of uses) {
     const problem = await problems.get(table.resourceName)!;
     if (problem) {
-      errors.push(`entity '${entity}' in profile '${profile}': source '${
+      errors.push(`${word} '${entity}' in profile '${profile}': source '${
           table.resourceName}' ${problem}${skipsLookup(table)}`);
     }
     if (table.system !== 'bigquery' && table.system !== 'biglake') continue;
@@ -172,18 +178,23 @@ export async function sourceEntryErrors(
 // is there. `located` is what locationsOf gave for `table`. Looks the entry
 // up in each of its locations in turn, and stops at the first that finds it:
 // a lookup in the wrong location answers 403, so trying each cannot pass a
-// missing entry.
+// missing entry. When every lookup is refused, the problem ends with what
+// Dataplex said in the first refusal that says more than its generic denial.
+// A cause that every location repeats, such as the Dataplex API being off, is
+// then said once.
 async function problemOf(
     table: SourceTable, located: Promise<Checked<string[]>>,
     readers: SourceReaders): Promise<string|undefined> {
   const locations = await located;
   if ('problem' in locations) return locations.problem;
+  let said = '';
   for (const location of locations.result) {
     const res = await lookupSystemEntry(
         readers.catalog, table.system, table.project, location,
         table.resourceName);
     if ('result' in res) return undefined;
     if ('error' in res) return failedProblem(res).problem;
+    said ||= dataplexSaid(res);
   }
   // A BigQuery table exists here, since getTable read its location.
   const bigquery = table.system === 'bigquery';
@@ -198,7 +209,7 @@ async function problemOf(
                      'catalog after Dataplex integration is turned on.' :
                  ''}${locations.unfound ?? ''} ${
              bigquery ? 'Fix the access or the source.' :
-                 'Create the table or fix the source.'}`;
+                 'Create the table or fix the source.'}${said}`;
 }
 
 // What --skip-source-check skips, said after a message about `table`'s

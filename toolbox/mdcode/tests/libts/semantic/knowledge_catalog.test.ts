@@ -2,20 +2,22 @@
 // (src/libts/semantic/knowledge_catalog.ts).
 //
 // The readable "big picture" goldens live in `knowledge_catalog.e2e.test.ts` (a
-// corpus of `<fixture>.yaml` inputs, each with a committed
-// `<fixture>.knowledge_catalog.golden.json`). This file holds the cases those
-// fixtures do not show, such as the logical DataType -> schema `metadataType`
-// mapping (the corpus fixtures declare no field `datatype`, so every field
-// falls back to Opaque) and IR the loader never produces.
+// corpus of `fixtures/ossie03/<fixture>.yaml` inputs, each with a committed
+// `<fixture>.knowledge_catalog.golden.json`). This file covers the cases those
+// fixtures leave out, including the full logical DataType to schema
+// `metadataType` mapping and IR the loader never produces. In the corpus,
+// `actions_place_order.yaml` declares `datatype: Integer` on `c_custkey`. The
+// other corpus fixtures omit field `datatype` and fall back to Opaque.
 
 import {describe, expect, test} from 'bun:test';
 
 import type {OverviewSidecar} from '../../../src/libts/layouts/semantic-model';
-import {DataType, Entity, SemanticModel} from '../../../src/libts/semantic/ir';
+import {DataType, Entity, ossie03KcMetadataEnabled, SemanticModel} from '../../../src/libts/semantic/ir';
 import {semanticLinkId} from '../../../src/libts/semantic/kc_ids';
-import {generateCatalogResources, KcGenerateOptions} from '../../../src/libts/semantic/knowledge_catalog';
+import {generateCatalogResources, KcGenerateOptions, unstorable03Error} from '../../../src/libts/semantic/knowledge_catalog';
 import {loadModels} from '../../../src/libts/semantic/loader';
 import {applyProfileFile, loadProfileFile} from '../../../src/libts/semantic/resolve_profiles';
+import {withOssie03KcMetadata} from '../ossie03';
 
 const OPTS = {
   project: 'dest-proj',
@@ -63,27 +65,34 @@ const GUIDE = (instructions: string) => ({instructions, userManaged: true});
 const EXAMPLES = (...texts: string[]) =>
     ({examples: texts.map(content => ({content}))});
 // A YAML entity over table p.d.<name> with an `id` field and the given key.
-const ENTITY_YAML = (name: string, key = '[id]') => `      - name: ${name}
-        source: ${TABLE(name)}
-        primary_key: ${key}
-        fields:
-          - { name: id, expression: id }`;
+const ENTITY_YAML = (name: string, key = '[id]') => `  - name: ${name}
+    source: ${TABLE(name)}
+    primary_key: ${key}
+    fields:
+      - { name: id, expression: { sql: id } }`;
 // A one-entity model whose single field carries the given IR type + dimension,
 // so a test can read back the emitted schema aspect for that field.
 function modelWithField(
     type: DataType|undefined, dimension = false): SemanticModel {
   const entity: Entity = {
     name: 'e',
+    authoredSource: TABLE('t'),
     dataSource: 'p.d.t',
-    keys: ['k'],
+    keys: ['f'],
     fields: [{
       name: 'f',
-      expression: 'e.f',
+      sql: 'f',
       ...(type ? {type} : {}),
       ...(dimension ? {dimension: {}} : {}),
     }],
   };
-  return {name: 'm', entities: [entity], relationships: [], metrics: []};
+  return {
+    name: 'm',
+    version: '0.3.0.dev0/google',
+    entities: [entity],
+    relationships: [],
+    metrics: [],
+  };
 }
 
 // The schema-aspect field record for the sole field of modelWithField.
@@ -93,7 +102,6 @@ function schemaField(model: SemanticModel): Record<string, any> {
   const schema = entity.aspects!['dataplex-types.global.schema'].data!;
   return schema.fields[0];
 }
-
 
 describe(
     'logical DataType maps to the schema aspect dataType + metadataType',
@@ -117,13 +125,17 @@ describe(
       });
     });
 
-
 describe('model-level structure', () => {
   test('a model with no entities gets only its semantic-model entry, with a ' +
            'warning',
        () => {
-         const model: SemanticModel =
-             {name: 'm', entities: [], relationships: [], metrics: []};
+         const model: SemanticModel = {
+           name: 'm',
+           version: '0.3.0.dev0/google',
+           entities: [],
+           relationships: [],
+           metrics: [],
+         };
          const {entries, warnings} = generateCatalogResources(model, OPTS);
          expect(entries.map(e => e.entryType))
              .toEqual([`${DATAPLEX}/entryTypes/semantic-model`]);
@@ -134,10 +146,24 @@ describe('model-level structure', () => {
   test('the anchor is emitted first and is the parent of every child', () => {
     const model: SemanticModel = {
       name: 'm',
+      version: '0.3.0.dev0/google',
       relationships: [],
-      entities: [{name: 'e', dataSource: 'p.d.t', keys: ['k'], fields: []}],
-      metrics:
-          [{name: 'rev', expression: 'SUM(e.x)', entity: 'e', type: 'Integer'}],
+      entities: [{
+        name: 'e',
+        authoredSource: TABLE('t'),
+        dataSource: 'p.d.t',
+        keys: ['k'],
+        fields: [
+          {name: 'k', sql: 'k'},
+          {name: 'x', sql: 'x'},
+        ],
+      }],
+      metrics: [{
+        name: 'rev',
+        sql: 'SUM(e.x)',
+        entity: 'e',
+        type: 'Integer',
+      }],
     };
     const {entries} = generateCatalogResources(model, OPTS);
     expect(entries[0].entryType.endsWith('/semantic-model')).toBe(true);
@@ -148,35 +174,32 @@ describe('model-level structure', () => {
   });
 });
 
-
 describe('a purely logical model (no physical binding) emits cleanly', () => {
   // A Knowledge-Catalog-only model governs meaning with no binding: every
   // entity has an empty dataSource and its fields carry no expression. The
   // emitter still publishes every entity and relationship, with no warning.
   function logicalModel(): SemanticModel {
-    return {
-      name: 'm',
-      metrics: [],
-      entities: [
-        {
-          name: 'orders',
-          dataSource: '',
-          keys: ['o_key'],
-          fields: [{name: 'amount'}]
-        },
-        {
-          name: 'customer',
-          dataSource: '',
-          keys: ['c_key'],
-          fields: [{name: 'name'}]
-        },
-      ],
-      relationships: [{
-        name: 'placed',
-        source: {entity: 'orders', columns: ['custkey']},
-        destination: {entity: 'customer', columns: ['c_key']},
-      }],
-    };
+    return load(`version: "0.3.0.dev0/google"
+name: m
+entities:
+  - name: orders
+    primary_key: [o_key]
+    fields:
+      - { name: o_key }
+      - { name: custkey }
+      - { name: amount }
+  - name: customer
+    primary_key: [c_key]
+    fields:
+      - { name: c_key }
+      - { name: name }
+relationships:
+  - name: placed
+    from: orders
+    to: customer
+    from_columns: [custkey]
+    to_columns: [c_key]
+`);
   }
 
   test('every entity and the relationship are published, no warnings', () => {
@@ -190,7 +213,6 @@ describe('a purely logical model (no physical binding) emits cleanly', () => {
   });
 });
 
-
 describe('a field a binding profile excludes', () => {
   // A catalog-only push publishes the whole logical model,
   // so it applies none of the exclusions the profile marks.
@@ -198,19 +220,18 @@ describe('a field a binding profile excludes', () => {
       'is still published by a catalog-only push, with an excluded metric',
       () => {
         const {models} = loadModels(
-            `version: "0.2.0.dev0/google"
-semantic_model:
-  - name: shop
-    entities:
-      - name: orders
-        source: bigquery.googleapis.com/projects/p/datasets/d/tables/orders
-        primary_key: [id]
-        fields:
-          - { name: id, expression: id }
-          - { name: amount, expression: amount }
-          - { name: secret, expression: secret }
-    metrics:
-      - { name: revenue, expression: SUM(orders.amount) }
+            `version: "0.3.0.dev0/google"
+name: shop
+entities:
+  - name: orders
+    source: bigquery.googleapis.com/projects/p/datasets/d/tables/orders
+    primary_key: [id]
+    fields:
+      - { name: id, expression: { sql: id } }
+      - { name: amount, expression: { sql: amount } }
+      - { name: secret, expression: { sql: secret } }
+metrics:
+  - { name: revenue, expression: { sql: SUM(orders.amount) } }
 `,
             {bindingOptional: true});
         const ops = loadProfileFile(
@@ -235,43 +256,41 @@ metrics_exclude: "*"
       });
 });
 
-
 describe('the model and its metrics', () => {
-  const MODEL_FILE = `version: "0.2.0.dev0/google"
-semantic_model:
-  - name: sales
-    ai_context:
-      instructions: Sales data.
-      synonyms: [revenue_model]
-      custom:
-        owner: analytics
-        tier: 1.5
-        tags: {pii: false, area: [emea, apac]}
-    custom_extensions:
-      - {vendor_name: DBT, data: '{"materialized": "table"}'}
-      - {vendor_name: LOOKER, data: 'not json at all'}
-      - {vendor_name: DBT, data: '{"materialized": "table"}'}
-    deployments:
-      - {name: main, target: ${GRAPH('g')}}
-      - {name: ana, target: ${GRAPH('h')}, profile: analytical}
-      - {name: plain, target: ${GRAPH('i')}, profile: default}
-    entities:
+  const MODEL_FILE = `version: "0.3.0.dev0/google"
+name: sales
+ai_context:
+  instructions: Sales data.
+  synonyms: [revenue_model]
+  custom:
+    owner: analytics
+    tier: 1.5
+    tags: {pii: false, area: [emea, apac]}
+nonportable_extensions:
+  - {vendor_name: DBT, data: {materialized: table}}
+  - {vendor_name: LOOKER, data: {view: orders}}
+  - {vendor_name: DBT, data: {materialized: table}}
+deployments:
+  - {name: main, target: ${GRAPH('g')}}
+  - {name: ana, target: ${GRAPH('h')}, profile: analytical}
+  - {name: plain, target: ${GRAPH('i')}, profile: default}
+entities:
 ${ENTITY_YAML('orders')}
-          - { name: amount, expression: amount }
-    metrics:
-      - name: revenue
-        expression: SUM(orders.amount)
-        datatype: Decimal
-        ai_context: {synonyms: [sales, turnover], custom: {unit: USD, scale: ~}}
-      - name: order_count
-        entity: orders
-        expression:
-          dialects:
-            - { dialect: BIGQUERY, expression: COUNT(*) }
-            - { dialect: ANSI_SQL, expression: COUNT(1) }
-      - name: opaque_metric
-        expression: MAX(orders.amount)
-        datatype: Opaque
+      - { name: amount, expression: { sql: amount } }
+metrics:
+  - name: revenue
+    expression: { sql: SUM(orders.amount) }
+    datatype: Decimal
+    ai_context: {synonyms: [sales, turnover], custom: {unit: USD, scale: ~}}
+  - name: order_count
+    entity: orders
+    expression:
+      nonportable_dialects:
+        - { dialect: BIGQUERY, expression: "COUNT(*)" }
+        - { dialect: ANSI_SQL, expression: "COUNT(1)" }
+  - name: opaque_metric
+    expression: { sql: MAX(orders.amount) }
+    datatype: Opaque
 `;
   const loaded = () => load(MODEL_FILE);
   const metric = (model: SemanticModel, name: string,
@@ -285,22 +304,50 @@ ${ENTITY_YAML('orders')}
            'only block is GOOGLE\'s',
        () => {
          const model = loaded();
-         model.customExtensions!.push({vendorName: 'GOOGLE', data: '{}'});
-         const DBT = {vendorName: 'DBT', data: '{"materialized": "table"}'};
+         model.customExtensions!.push({vendorName: 'GOOGLE', data: {}});
+         const DBT = {vendorName: 'DBT', data: '{"materialized":"table"}'};
          expect(data(model, 'sales', 'semantic-extensions')).toEqual({
            customExtensions:
-               [DBT, {vendorName: 'LOOKER', data: 'not json at all'}, DBT],
+               [DBT, {vendorName: 'LOOKER', data: '{"view":"orders"}'}, DBT],
          });
+         model.customExtensions = [{vendorName: 'GOOGLE', data: {}}];
          model.metrics[0].customExtensions =
-             [{vendorName: 'Google', data: '{}'}];
-         expect(metric(model, 'revenue', 'semantic-extensions'))
-             .toEqual({customExtensions: [{vendorName: 'Google', data: '{}'}]});
-         model.customExtensions = [{vendorName: 'GOOGLE', data: '{}'}];
-         model.metrics[0].customExtensions =
-             [{vendorName: 'GOOGLE', data: '{"entity": "orders"}'}];
+             [{vendorName: 'GOOGLE', data: {entity: 'orders'}}];
          expect(data(model, 'sales', 'semantic-extensions')).toBeUndefined();
          expect(metric(model, 'revenue', 'semantic-extensions'))
              .toBeUndefined();
+       });
+
+  test('a 0.3.0 model stores each third-party block as one record, in ' +
+           'order, with its data as JSON text, and leaves its GOOGLE block out',
+       () => {
+         const model = load(`version: "0.3.0.dev0"
+name: sales
+datasets:
+  - name: orders
+    source: ${TABLE('orders')}
+    primary_key: [id]
+    fields:
+      - name: id
+        expression: {sql: id}
+        nonportable_extensions:
+          - {vendor_name: DBT, data: {tests: [unique]}}
+metrics:
+  - name: revenue
+    expression: {sql: COUNT(orders.id)}
+    nonportable_extensions:
+      - {vendor_name: DBT, data: {model: orders, tags: [a, {b: 1}], n: null}}
+      - {vendor_name: GOOGLE, data: {entity: orders}}
+      - {vendor_name: DBT, data: {z: 1.5, a: 'x "y"'}}
+`);
+         expect(metric(model, 'revenue', 'semantic-extensions')).toEqual({
+           customExtensions: [
+             {vendorName: 'DBT', data: '{"model":"orders","tags":["a",{"b":1}],"n":null}'},
+             {vendorName: 'DBT', data: '{"z":1.5,"a":"x \\"y\\""}'},
+           ],
+         });
+         expect(data(model, 'sales/entities/orders', 'semantic-extensions@Schema.id'))
+             .toEqual({customExtensions: [{vendorName: 'DBT', data: '{"tests":["unique"]}'}]});
        });
 
   test('the model aspect holds the version, synonyms, named profiles and ' +
@@ -311,7 +358,7 @@ ${ENTITY_YAML('orders')}
          model.profiles =
              ['analytical', 'ops'].map(n => PROFILE(n, 'metrics_exclude: []'));
          expect(data(model, 'sales', 'semantic-model')).toEqual({
-           specVersion: '0.2.0.dev0/google',
+           specVersion: '0.3.0.dev0/google',
            synonyms: ['revenue_model'],
            profiles: [{name: 'analytical'}, {name: 'ops'}],
            deployments: [
@@ -330,10 +377,10 @@ ${ENTITY_YAML('orders')}
            aiContext: {synonyms: []},
          };
          expect(data(bare, 'bare', 'semantic-model'))
-             .toEqual({specVersion: '0.2.0.dev0/google'});
-         bare.version = '0.2.0.dev0';
+             .toEqual({specVersion: '0.3.0.dev0/google'});
+         bare.version = '0.3.0.dev0';
          expect(data(bare, 'bare', 'semantic-model'))
-             .toEqual({specVersion: '0.2.0.dev0'});
+             .toEqual({specVersion: '0.3.0.dev0'});
        });
 
   test('a metric records its canonical data type with the metadataType it ' +
@@ -372,8 +419,8 @@ ${ENTITY_YAML('orders')}
          expect(excluded(model, 'opaque_metric')).toEqual(['all']);
        });
 
-  test('a short-form expression is written with no dialect, name or ' +
-           'qualifier, a dialect list one record per entry, and ' +
+  test('a portable sql expression is written with no dialect, name or ' +
+           'qualifier, a nonportable_dialects list one record per entry, and ' +
            'semantic-metric carries no expression',
        () => {
          const model = loaded();
@@ -459,41 +506,44 @@ ${ENTITY_YAML('orders')}
        });
 });
 
-
 describe('relationships', () => {
   const ENTRY = (id: string) => `${EG}/entries/${id}`;
-  const MODEL_FILE = `version: "0.2.0.dev0/google"
-semantic_model:
-  - name: sales
-    entities:
+  const MODEL_FILE = `version: "0.3.0.dev0/google"
+name: sales
+entities:
 ${ENTITY_YAML('orders')}
+      - { name: tenant, expression: { sql: tenant } }
+      - { name: cust_id, expression: { sql: cust_id } }
+      - { name: bill_cust, expression: { sql: bill_cust } }
+      - { name: ship_addr_id, expression: { sql: ship_addr_id } }
 ${ENTITY_YAML('customers', '[tenant, id]')}
+      - { name: tenant, expression: { sql: tenant } }
 ${ENTITY_YAML('addresses')}
-    relationships:
-      - name: orders_to_customers
-        from: orders
-        to: customers
-        from_columns: [tenant, cust_id]
-        to_columns: [tenant, id]
-        description: Each order belongs to one customer.
-        ai_context:
-          instructions: Join through this edge to reach customer attributes.
-          synonyms: [placed_by]
-          examples: [Which customer placed order 42?]
-        custom_extensions:
-          - {vendor_name: DBT, data: '{"relationship": true}'}
-      - { name: Order_Billing, from: orders, to: customers,
-          from_columns: ['\`bill cust\`'], to_columns: [id] }
-      - { name: customer_address, from: customers, to: addresses }
-      - { name: orders_to_ship_address, from: orders, to: addresses,
-          from_columns: [ship_addr_id], to_columns: [id] }
+relationships:
+  - name: orders_to_customers
+    from: orders
+    to: customers
+    from_columns: [tenant, cust_id]
+    to_columns: [tenant, id]
+    description: Each order belongs to one customer.
+    ai_context:
+      instructions: Join through this edge to reach customer attributes.
+      synonyms: [placed_by]
+      examples: [Which customer placed order 42?]
+    nonportable_extensions:
+      - {vendor_name: DBT, data: {relationship: true}}
+  - { name: Order_Billing, from: orders, to: customers,
+      from_columns: [Bill_Cust], to_columns: [id] }
+  - { name: customer_address, from: customers, to: addresses }
+  - { name: orders_to_ship_address, from: orders, to: addresses,
+      from_columns: [ship_addr_id], to_columns: [id] }
 `;
   const loaded = () => load(MODEL_FILE);
   const rel = (model: SemanticModel, name: string) =>
       data(model, `sales/relationships/${name}`, 'semantic-relationship');
 
   test('a relationship entry sits under the model and holds its ' +
-           'endpoints, any join columns as written, synonyms, instructions, ' +
+           'endpoints, any join fields as written, synonyms, instructions, ' +
            'third-party blocks and examples, and no schema or sql-expressions',
        () => {
          const model = loaded();
@@ -514,7 +564,7 @@ ${ENTITY_YAML('addresses')}
              GUIDE('Join through this edge to reach customer attributes.'));
          expect(aspects![KEY('semantic-extensions')].data).toEqual({
            customExtensions:
-               [{vendorName: 'DBT', data: '{"relationship": true}'}],
+               [{vendorName: 'DBT', data: '{"relationship":true}'}],
          });
          const id = 'sales/relationships/orders_to_customers';
          const opts = {...OPTS, overviews: new Map([[id, {content: 'Edge.'}]])};
@@ -529,10 +579,10 @@ ${ENTITY_YAML('addresses')}
            target: {name: 'addresses'},
          });
          expect(rel(model, 'Order_Billing').source)
-             .toEqual({name: 'orders', fields: ['`bill cust`']});
+             .toEqual({name: 'orders', fields: ['Bill_Cust']});
        });
 
-  test('profiles holds the join columns of each named profile that binds ' +
+  test('profiles holds the join fields of each named profile that binds ' +
            'the relationship, in declaration order, and is absent when the ' +
            'model has no named profile',
        () => {
@@ -540,30 +590,31 @@ ${ENTITY_YAML('addresses')}
          model.profiles = [
            PROFILE('operational', `relationships:
   - name: Order_Billing
-    from_columns: [bill_id]
-    to_columns: [cid]
+    from_columns: [bill_cust]
+    to_columns: [id]
 `),
            PROFILE('analytical', `relationships:
   - name: orders_to_customers
-    from_columns: [tenant_id, customer_key]
-    to_columns: [tenant_id, ck]
+    from_columns: [tenant, cust_id]
+    to_columns: [tenant, id]
   - name: Order_Billing
-    from_columns: [billing_key]
+    from_columns: [cust_id]
 `),
          ];
          expect(rel(model, 'orders_to_customers').profiles).toEqual([{
            name: 'analytical',
-           sourceFields: ['tenant_id', 'customer_key'],
-           targetFields: ['tenant_id', 'ck'],
+           sourceFields: ['tenant', 'cust_id'],
+           targetFields: ['tenant', 'id'],
          }]);
          expect(rel(model, 'Order_Billing').profiles).toEqual([
-           {name: 'operational', sourceFields: ['bill_id'],
-            targetFields: ['cid']},
-           {name: 'analytical', sourceFields: ['billing_key']},
+           {name: 'operational', sourceFields: ['bill_cust'],
+            targetFields: ['id']},
+           {name: 'analytical', sourceFields: ['cust_id']},
          ]);
          expect(rel(model, 'customer_address').profiles).toBeUndefined();
          model.profiles = [{name: 'default', entities: [], relationships: [
-           {name: 'orders_to_customers', fromColumns: ['a'], toColumns: ['b']},
+           {name: 'orders_to_customers', fromColumns: ['tenant', 'cust_id'],
+            toColumns: ['tenant', 'id']},
          ]}];
          expect(rel(model, 'orders_to_customers').profiles).toBeUndefined();
        });
@@ -628,69 +679,68 @@ ${ENTITY_YAML('addresses')}
        });
 });
 
-
 describe('entities, fields and expressions', () => {
-  const MODEL_FILE = `version: "0.2.0.dev0/google"
-semantic_model:
-  - name: sales
-    entities:
-      - name: party
-        abstract: true
-        ai_context: {synonyms: [counterparty]}
-        fields:
-          - name: id
-            datatype: Integer
-            description: The party id
-            label: Party ID
-            ai_context: {instructions: Hide raw ids., synonyms: [party_key],
-                         examples: [Party 7], custom: {pii: true, rank: .inf}}
-            custom_extensions:
-              - {vendor_name: DBT, data: '{"tests": ["not_null"]}'}
-          - { name: name, datatype: String }
-      - name: person
-        abstract: true
-        extends: [party]
-        fields: [{ name: birth_date, datatype: Date }]
-      - name: customers
-        extends: [person]
-        source: ${TABLE('customers')}
-        primary_key: [id]
-        unique_keys: [[tenant, email], ['\`legacy id\`']]
-        ai_context:
-          {instructions: Use for analytics., synonyms: [buyers, clients],
-           examples: [Who bought the most?], custom: {tier: gold, rank: .nan}}
-        custom_extensions: [{vendor_name: DBT, data: '{"model": true}'}]
-        fields:
-          - { name: id, expression: cust_id }
-          - { name: signup, datatype: Date, dimension: {is_time: true} }
-          - {name: region, dimension: {}, expression: {dialects: [
-                {dialect: BIGQUERY, expression: 'SAFE_DIVIDE(a, b)'},
-                {dialect: ANSI_SQL, expression: a / b}]}}
-          - { name: active, datatype: Boolean, dimension: {is_time: false} }
-          - { name: email, expression: LOWER(email) }
-      - name: events
-        source: ${TABLE('events')}
-        fields: [{name: at, expression: at}]
-      - name: visits
-        extends: [events]
-        source: ${TABLE('visits')}
-        unique_keys: [[visit_no]]
-        fields: [{name: visit_no, expression: visit_no}]
-    actions:
-      - name: Notify
-        executor:
-          mcp: {server: //agentregistry.googleapis.com/x/mcpServers/s, tool: n}
-        parameters: [{name: who, concept: customers, field: name}]
+  const MODEL_FILE = `version: "0.3.0.dev0/google"
+name: sales
+entities:
+  - name: party
+    abstract: true
+    ai_context: {synonyms: [counterparty]}
+    fields:
+      - name: id
+        datatype: Integer
+        description: The party id
+        label: Party ID
+        ai_context: {instructions: Hide raw ids., synonyms: [party_key],
+                     examples: [Party 7], custom: {pii: true, rank: .inf}}
+        nonportable_extensions:
+          - {vendor_name: DBT, data: {tests: [not_null]}}
+      - { name: name, datatype: String }
+  - name: person
+    abstract: true
+    extends: [party]
+    fields: [{ name: birth_date, datatype: Date }]
+  - name: customers
+    extends: [person]
+    source: ${TABLE('customers')}
+    primary_key: [id]
+    unique_keys: [[tenant, email], [Legacy_Id]]
+    ai_context:
+      {instructions: Use for analytics., synonyms: [buyers, clients],
+       examples: [Who bought the most?], custom: {tier: gold, rank: .nan}}
+    nonportable_extensions: [{vendor_name: DBT, data: {model: true}}]
+    fields:
+      - { name: id, expression: { sql: cust_id } }
+      - { name: signup, datatype: Date, dimension: {is_time: true} }
+      - {name: region, dimension: {}, expression: {nonportable_dialects: [
+            {dialect: BIGQUERY, expression: 'SAFE_DIVIDE(a, b)'},
+            {dialect: ANSI_SQL, expression: a / b}]}}
+      - { name: active, datatype: Boolean, dimension: {is_time: false} }
+      - { name: tenant, expression: { sql: tenant } }
+      - { name: legacy_id, expression: { sql: legacy_id } }
+      - { name: email, expression: { sql: LOWER(email) } }
+  - name: events
+    source: ${TABLE('events')}
+    fields: [{name: at, expression: { sql: at }}]
+  - name: visits
+    extends: [events]
+    source: ${TABLE('visits')}
+    unique_keys: [[visit_no]]
+    fields: [{name: visit_no, expression: { sql: visit_no }}]
+actions:
+  - name: Notify
+    executor:
+      mcp: {server: //agentregistry.googleapis.com/x/mcpServers/s, tool: n}
+    parameters: [{name: who, concept: customers, field: name}]
 `;
   const loaded = () => load(MODEL_FILE);
   // The data of aspect `type` on the entry of entity `name`.
   const aspect =
       (model: SemanticModel, name: string, type: string, opts = OPTS) =>
           data(model, `sales/entities/${name}`, type, opts);
-  const NO_KEYS = (entity: string) =>
+  const NO_KEYS = (entity: string, where = 'in the model file') =>
       `entity '${entity}': no keys declared in the source model; declare ` +
-      'primary_key or unique_keys in the model file or in a profile to ' +
-      'record a key in Knowledge Catalog';
+      `primary_key or unique_keys ${where} to record a key in Knowledge Catalog`;
   // A sql-expressions record; `qualifier` names the profile it comes from.
   const record = (qualifier?: string) =>
       (name: string, sql: string, dialect?: string) =>
@@ -709,7 +759,7 @@ semantic_model:
                  source: {resource: TABLE('customers')},
                  primaryKey: {fields: ['id']},
                  uniqueConstraints: [
-                   {fields: ['tenant', 'email']}, {fields: ['`legacy id`']},
+                   {fields: ['tenant', 'email']}, {fields: ['Legacy_Id']},
                  ],
                  extends: ['person'],
                  synonyms: ['buyers', 'clients'],
@@ -732,33 +782,32 @@ semantic_model:
          expect(warnings.filter(w => w.includes('abstract'))).toEqual([]);
        });
 
-  test('the missing-key warning skips abstract entities and counts unique ' +
-           'keys and keys in a named profile',
+  test('the missing-key warning skips abstract entities and counts model ' +
+           'unique keys, ignoring profile keys',
        () => {
-         for (const [name, profiles, warns] of [
-                ['no profile', [], true],
+         for (const [name, profiles] of [
+                ['no profile', []],
                 ['a primary key in a profile', [
                   ENTITIES('ops', 'visits'),
-                  ENTITIES('prod', 'events, primary_key: [event_id]'),
-                ], false],
+                  ENTITIES('prod', 'events, primary_key: [at]'),
+                ]],
                 ['a unique key in a profile',
-                 [ENTITIES('prod', 'events, unique_keys: [[at]]')], false],
+                 [ENTITIES('prod', 'events, unique_keys: [[at]]')]],
                 ['a profile with no key', [ENTITIES(
                      'prod', `events, source: ${TABLE('events_prod')}`,
-                     'visits, primary_key: [visit_no]')], true],
-              ] as [string, SemanticModel['profiles'], boolean][]) {
+                     'visits, unique_keys: [[visit_no]]')]],
+              ] as [string, SemanticModel['profiles']][]) {
            const model = loaded();
            model.profiles = profiles;
            expect(generateCatalogResources(model, OPTS).warnings.filter(
                       w => w.includes('no keys')), name)
-               .toEqual(warns ? [NO_KEYS('events')] : []);
+               .toEqual([NO_KEYS('events')]);
          }
        });
 
   test('a named profile that lists an entity gets a record of the source, ' +
-           'excludedFields and keys it states, without an empty unique key, ' +
-           'and a qualified expression record for each field it binds, after ' +
-           'the entity\'s own records',
+           'excludedFields and keys it states, and a qualified expression ' +
+           'record for each field it binds, after the entity\'s own records',
        () => {
          const model = loaded();
          expect(aspect(model, 'visits', 'sql-expressions'))
@@ -767,19 +816,19 @@ semantic_model:
            ENTITIES(
                'prod',
                `customers, source: ${TABLE('customers_prod')}, ` +
-                   'primary_key: [cust_key], fields_exclude: [active], ' +
-                   'unique_keys: [[tenant_id, mail], []], fields: [' +
-                   '{name: email, expression: mail}, ' +
-                   '{name: name, expression: full_name}, ' +
-                   '{name: region, expression: {dialects: [' +
+                   'primary_key: [id], fields_exclude: [active], ' +
+                   'unique_keys: [[tenant, email], [Legacy_Id]], fields: [' +
+                   '{name: email, expression: {sql: mail}}, ' +
+                   '{name: name, expression: {sql: full_name}}, ' +
+                   '{name: region, expression: {nonportable_dialects: [' +
                    '{dialect: SPANNER, expression: "a / NULLIF(b, 0)"}, ' +
                    '{dialect: ANSI_SQL, expression: a / b}]}}]',
-               'events, unique_keys: [[at]]'),
+               `events, source: ${TABLE('events_prod')}`),
            ENTITIES(
                'dev',
                `customers, source: ${TABLE('customers_dev')}, fields: [` +
-                   '{name: email, expression: mail}, ' +
-                   '{name: id, expression: dev_id}]'),
+                   '{name: email, expression: {sql: mail}}, ' +
+                   '{name: id, expression: {sql: dev_id}}]'),
          ];
          expect(aspect(model, 'customers', 'semantic-entity').profiles)
              .toEqual([
@@ -787,20 +836,22 @@ semantic_model:
                  name: 'prod',
                  source: {resource: TABLE('customers_prod')},
                  excludedFields: ['active'],
-                 primaryKey: {fields: ['cust_key']},
-                 uniqueConstraints: [{fields: ['tenant_id', 'mail']}],
+                 primaryKey: {fields: ['id']},
+                 uniqueConstraints:
+                     [{fields: ['tenant', 'email']}, {fields: ['Legacy_Id']}],
                },
                {name: 'dev', source: {resource: TABLE('customers_dev')}},
              ]);
          expect(aspect(model, 'events', 'semantic-entity').profiles).toEqual(
-             [{name: 'prod', uniqueConstraints: [{fields: ['at']}]}]);
+             [{name: 'prod', source: {resource: TABLE('events_prod')}}]);
          expect(aspect(model, 'visits', 'semantic-entity').profiles)
              .toBeUndefined();
          expect(aspect(model, 'customers', 'sql-expressions').fieldExpressions)
              .toEqual([
                own('id', 'cust_id'),
                own('region', 'SAFE_DIVIDE(a, b)', 'BIGQUERY'),
-               own('region', 'a / b', 'ANSI_SQL'), own('email', 'LOWER(email)'),
+               own('region', 'a / b', 'ANSI_SQL'), own('tenant', 'tenant'),
+               own('legacy_id', 'legacy_id'), own('email', 'LOWER(email)'),
                prod('email', 'mail'), prod('name', 'full_name'),
                prod('region', 'a / NULLIF(b, 0)', 'SPANNER'),
                prod('region', 'a / b', 'ANSI_SQL'), dev('email', 'mail'),
@@ -828,6 +879,8 @@ semantic_model:
               semantic: 'DIMENSION'},
              {name: 'active', dataType: 'Boolean', metadataType: 'BOOLEAN',
               semantic: 'DIMENSION', annotations: {is_time: 'false'}},
+             {name: 'tenant', dataType: 'Opaque', metadataType: 'OTHER'},
+             {name: 'legacy_id', dataType: 'Opaque', metadataType: 'OTHER'},
              {name: 'email', dataType: 'Opaque', metadataType: 'OTHER'},
            ],
          });
@@ -864,7 +917,7 @@ semantic_model:
            guidelines: {...GUIDE('Hide raw ids.'), data: {pii: true}},
            'semantic-extensions': {
              customExtensions: [
-               {vendorName: 'DBT', data: '{"tests": ["not_null"]}'},
+               {vendorName: 'DBT', data: '{"tests":["not_null"]}'},
              ],
            },
            overview: EXAMPLES('Party 7'),
@@ -888,4 +941,182 @@ semantic_model:
                               `holds ${holds}, which Knowledge Catalog ` +
                               `cannot store as written`));
        });
+});
+
+describe('0.3.0 catalog emission: entity metrics, sql-expressions, keys and self-relationships', () => {
+  test('emits entity-scoped metrics, 0.3.0 sql-expressions, field-name keys/joins, self-relationships and opposite-direction links', () => {
+    const model = load(`version: "0.3.0.dev0/google"
+name: retail
+entities:
+  - name: orders
+    source: ${TABLE('orders')}
+    primary_key: [order_id]
+    fields:
+      - {name: order_id, expression: {sql: o_id}}
+      - {name: buyer_id, expression: {nonportable_dialects: [{dialect: BIGQUERY, expression: o_cust_id}]}}
+      - {name: parent_id, expression: {sql: o_parent_id}}
+      - {name: amount, expression: {sql: o_amount, nonportable_dialects: [{dialect: BIGQUERY, expression: o_amt_bq}, {dialect: SNOWFLAKE, expression: o_amt_sf}]}}
+    metrics:
+      - {name: total_amount, datatype: Decimal, ai_context: {synonyms: [sales], custom: {bad: .inf, ok: 1}}, expression: {sql: "SUM(amount)", nonportable_dialects: [{dialect: BIGQUERY, expression: "SUM(o_amt_bq)"}]}}
+  - {name: customers, source: ${TABLE('customers')}, primary_key: [customer_id], fields: [{name: customer_id, expression: {sql: c_id}}, {name: latest_order_id, expression: {sql: c_latest_oid}}]}
+relationships:
+  - {name: orders_to_customer, from: orders, to: customers, from_columns: [buyer_id], to_columns: [customer_id]}
+  - {name: customer_latest_order, from: customers, to: orders, from_columns: [latest_order_id], to_columns: [order_id]}
+  - {name: parent_order, from: orders, to: orders, from_columns: [parent_id], to_columns: [order_id]}
+metrics:
+  - {name: avg_amount, expression: {sql: "AVG(orders.amount)"}}
+  - {name: total_amount, expression: {sql: "SUM(orders.amount)"}}
+`);
+    const pEnts = `entities:\n  - {name: orders, source: ${TABLE('orders_prod')}, primary_key: [order_id], fields: [{name: order_id, expression: {sql: p_id}}, {name: buyer_id, expression: {nonportable_dialects: [{dialect: BIGQUERY, expression: p_cid}]}}, {name: parent_id, expression: {sql: p_pid}}, {name: amount, expression: {sql: p_amount, nonportable_dialects: [{dialect: BIGQUERY, expression: p_amt_bq}]}}]}\n  - {name: customers, source: ${TABLE('customers_prod')}, fields: [{name: customer_id, expression: {sql: pc_id}}, {name: latest_order_id, expression: {sql: pc_oid}}]}\n`;
+    model.profiles = [
+      loadProfileFile(`name: prod\n${pEnts}relationships: [{name: orders_to_customer, from_columns: [buyer_id], to_columns: [customer_id]}]\nmetrics_exclude: [orders.total_amount]\n`, 'prod'),
+      loadProfileFile(`name: all_off\n${pEnts}metrics_exclude: "*"\n`, 'all_off'),
+      loadProfileFile(`name: bare_only\n${pEnts}metrics_exclude: [total_amount]\n`, 'bare_only'),
+    ];
+    const out = generateCatalogResources(model, OPTS);
+    const byId = new Map(out.entries.map(e => [e.name.split('/entries/')[1], e]));
+
+    const em = byId.get('retail/entities/orders/metrics/total_amount')!;
+    expect([em.parentEntry, em.entryType]).toEqual([`${EG}/entries/retail/entities/orders`, `${DATAPLEX}/entryTypes/semantic-metric`]);
+    expect(em.aspects![KEY('semantic-metric')].data).toEqual({entity: 'orders', dataType: 'Decimal', metadataType: 'NUMBER', synonyms: ['sales'], excludedInProfiles: ['prod', 'all_off']});
+    expect(em.aspects![KEY('sql-expressions')].data).toEqual({expressions: [{sql: 'SUM(amount)'}, {dialect: 'BIGQUERY', sql: 'SUM(o_amt_bq)'}]});
+    expect(out.warnings).toContain("metric 'orders.total_amount': ai_context member 'bad' is not pushed: its value holds .inf, which Knowledge Catalog cannot store as written");
+
+    expect(byId.get('retail/entities/orders')!.aspects![KEY('sql-expressions')].data!.fieldExpressions
+        .filter((e: any) => !e.qualifier || e.qualifier === 'prod')).toEqual([
+      {name: 'order_id', sql: 'o_id'}, {name: 'buyer_id', dialect: 'BIGQUERY', sql: 'o_cust_id'},
+      {name: 'parent_id', sql: 'o_parent_id'}, {name: 'amount', sql: 'o_amount'},
+      {name: 'amount', dialect: 'BIGQUERY', sql: 'o_amt_bq'}, {name: 'amount', dialect: 'SNOWFLAKE', sql: 'o_amt_sf'},
+      {name: 'order_id', qualifier: 'prod', sql: 'p_id'}, {name: 'buyer_id', qualifier: 'prod', dialect: 'BIGQUERY', sql: 'p_cid'},
+      {name: 'parent_id', qualifier: 'prod', sql: 'p_pid'}, {name: 'amount', qualifier: 'prod', sql: 'p_amount'},
+      {name: 'amount', qualifier: 'prod', dialect: 'BIGQUERY', sql: 'p_amt_bq'},
+    ]);
+    expect(byId.get('retail/metrics/avg_amount')!.aspects![KEY('sql-expressions')].data).toEqual({expressions: [{sql: 'AVG(orders.amount)'}]});
+    expect(byId.get('retail/metrics/total_amount')!.aspects![KEY('semantic-metric')].data!.excludedInProfiles)
+        .toEqual(['all_off', 'bare_only']);
+    expect(byId.get('retail/entities/orders')!.aspects![KEY('semantic-entity')].data!.primaryKey).toEqual({fields: ['order_id']});
+    expect(byId.get('retail/relationships/orders_to_customer')!.aspects![KEY('semantic-relationship')].data).toEqual({
+      source: {name: 'orders', fields: ['buyer_id']}, target: {name: 'customers', fields: ['customer_id']},
+      profiles: [{name: 'prod', sourceFields: ['buyer_id'], targetFields: ['customer_id']}],
+    });
+    expect(byId.get('retail/relationships/parent_order')!.aspects![KEY('semantic-relationship')].data)
+        .toEqual({source: {name: 'orders', fields: ['parent_id']}, target: {name: 'orders', fields: ['order_id']}});
+
+    const semLink = (from: string, to: string, rel: string) => ({
+      ...DIRECTED('semantic-link', semanticLinkId('link', 'retail', from, to), `retail/entities/${from}`, `retail/entities/${to}`),
+      aspects: {[KEY('semantic-link')]: {aspectType: `${DATAPLEX}/aspectTypes/semantic-link`, data: {relationships: [rel]}}},
+    });
+    const refLink = (rel: string, end: string, ent: string) =>
+        DIRECTED('reference', semanticLinkId('relationship', 'retail', rel, end), `retail/relationships/${rel}`, `retail/entities/${ent}`);
+    expect(out.entryLinks).toEqual([
+      semLink('orders', 'customers', 'orders_to_customer'),
+      semLink('customers', 'orders', 'customer_latest_order'),
+      refLink('orders_to_customer', 'source', 'orders'), refLink('orders_to_customer', 'target', 'customers'),
+      refLink('customer_latest_order', 'source', 'customers'), refLink('customer_latest_order', 'target', 'orders'),
+      refLink('parent_order', 'source', 'orders'),
+    ]);
+  });
+
+  test('emits relationship cardinality and semantic-extended-metadata on fields and metrics when KCMD_OSSIE_0_3_KC_METADATA=1, omitting them when unset or off', () => {
+    for (const [value, on] of [
+      [undefined, false], ['', false], ['0', false], ['true', false], [' 1', false], ['1', true],
+    ] as const) {
+      expect(withOssie03KcMetadata(value, ossie03KcMetadataEnabled)).toBe(on);
+    }
+
+    const model = load(`version: "0.3.0.dev0/google"
+name: retail
+entities:
+  - name: orders
+    source: ${TABLE('orders')}
+    primary_key: [order_id]
+    fields:
+      - {name: order_id, expression: {sql: o_id}}
+      - {name: buyer_id, display_name: Buyer ID, expression: {sql: o_cust_id}}
+      - {name: order_date, datatype: Date, dimension: {is_time: true}, extended_metadata: {hidden: false, group_labels: [], default_time_granularity: auto}, expression: {sql: o_date}}
+      - {name: amount, display_name: Sales Amount, extended_metadata: {group_labels: [Revenue, ""], default_aggregation: sum}, expression: {sql: o_amount}}
+    metrics:
+      - {name: total_refunds, display_name: Total Refunds, extended_metadata: {hidden: true, desired_direction: lower_is_better, group_labels: [Revenue]}, expression: {sql: "SUM(amount)"}}
+      - {name: bare_metric, expression: {sql: "COUNT(order_id)"}}
+  - {name: customers, source: ${TABLE('customers')}, primary_key: [customer_id], fields: [{name: customer_id, expression: {sql: c_id}}]}
+relationships:
+  - {name: r_none, from: orders, to: customers, from_columns: [buyer_id], to_columns: [customer_id]}
+  - {name: r_mto, from: orders, to: customers, from_columns: [buyer_id], to_columns: [customer_id], cardinality: ManyToOne}
+  - {name: r_otm, from: customers, to: orders, from_columns: [customer_id], to_columns: [buyer_id], cardinality: OneToMany}
+  - {name: r_oto, from: orders, to: customers, from_columns: [buyer_id], to_columns: [customer_id], cardinality: OneToOne}
+metrics:
+  - {name: total_orders, display_name: Total Orders, expression: {sql: "COUNT(orders.order_id)"}}
+  - {name: net_sales, extended_metadata: {desired_direction: higher_is_better}, expression: {sql: "SUM(orders.amount)"}}
+  - {name: plain_count, expression: {sql: "COUNT(orders.order_id)"}}
+`);
+
+    // Flag off (unset and '0'): emitter omits cardinality and semantic-extended-metadata,
+    // and unstorable03Error refuses them without leaking the env var name.
+    for (const flag of [undefined, '0'] as const) {
+      withOssie03KcMetadata(flag, () => {
+        const off = generateCatalogResources(model, OPTS);
+        for (const e of off.entries) {
+          expect(Object.keys(e.aspects ?? {}).some(k => k.includes('semantic-extended-metadata'))).toBe(false);
+          const rel = e.aspects?.[KEY('semantic-relationship')]?.data;
+          if (rel) expect('cardinality' in rel).toBe(false);
+        }
+        const err = unstorable03Error(model);
+        expect(err).toContain("Knowledge Catalog cannot store these parts of model 'retail' yet");
+        expect(err).toContain("'cardinality: OneToMany'");
+        expect(err).toContain("'display_name'");
+        expect(err).toContain("'extended_metadata'");
+        expect(err).not.toContain('KCMD_OSSIE_0_3_KC_METADATA');
+      });
+    }
+
+    // Flag on: unstorable03Error returns undefined and emitter writes all aspects.
+    withOssie03KcMetadata('1', () => {
+      expect(unstorable03Error(model)).toBeUndefined();
+      const out = generateCatalogResources(model, OPTS);
+      const byId = new Map(out.entries.map(e => [e.name.split('/entries/')[1], e]));
+
+      // Relationship cardinality: mapped when declared, absent when omitted.
+      const relData = (n: string) => byId.get(`retail/relationships/${n}`)!.aspects![KEY('semantic-relationship')].data!;
+      expect('cardinality' in relData('r_none')).toBe(false);
+      expect([relData('r_mto').cardinality, relData('r_otm').cardinality, relData('r_oto').cardinality])
+          .toEqual(['MANY_TO_ONE', 'ONE_TO_MANY', 'ONE_TO_ONE']);
+
+      // Field semantic-extended-metadata at @Schema.<field>, omitted when unset.
+      const orders = byId.get('retail/entities/orders')!;
+      expect(orders.entrySource!.displayName).toBe('orders');
+      expect(orders.aspects![`${KEY('semantic-extended-metadata')}@Schema.order_id`]).toBeUndefined();
+      expect(orders.aspects![`${KEY('semantic-extended-metadata')}@Schema.buyer_id`].data)
+          .toEqual({displayName: 'Buyer ID'});
+      expect(orders.aspects![`${KEY('semantic-extended-metadata')}@Schema.order_date`].data)
+          .toEqual({extendedMetadata: {default_time_granularity: 'auto', group_labels: [], hidden: false}});
+      const amtMeta = orders.aspects![`${KEY('semantic-extended-metadata')}@Schema.amount`].data!;
+      expect(amtMeta).toEqual({
+        displayName: 'Sales Amount',
+        extendedMetadata: {default_aggregation: 'sum', group_labels: ['Revenue', '']},
+      });
+      expect(Object.keys(amtMeta.extendedMetadata)).toEqual(['default_aggregation', 'group_labels']);
+
+      // Entity-scoped and model-level metrics keep entrySource.displayName as name.
+      const refunds = byId.get('retail/entities/orders/metrics/total_refunds')!;
+      expect(refunds.entrySource!.displayName).toBe('total_refunds');
+      expect(refunds.aspects![KEY('semantic-extended-metadata')].data).toEqual({
+        displayName: 'Total Refunds',
+        extendedMetadata: {desired_direction: 'lower_is_better', group_labels: ['Revenue'], hidden: true},
+      });
+      expect(Object.keys(refunds.aspects![KEY('semantic-extended-metadata')].data!.extendedMetadata))
+          .toEqual(['desired_direction', 'group_labels', 'hidden']);
+      expect(byId.get('retail/entities/orders/metrics/bare_metric')!.aspects![KEY('semantic-extended-metadata')]).toBeUndefined();
+
+      expect(byId.get('retail/metrics/total_orders')!.entrySource!.displayName).toBe('total_orders');
+      expect(byId.get('retail/metrics/total_orders')!.aspects![KEY('semantic-extended-metadata')].data)
+          .toEqual({displayName: 'Total Orders'});
+      expect(byId.get('retail/metrics/net_sales')!.aspects![KEY('semantic-extended-metadata')].data)
+          .toEqual({extendedMetadata: {desired_direction: 'higher_is_better'}});
+      expect(byId.get('retail/metrics/plain_count')!.aspects![KEY('semantic-extended-metadata')]).toBeUndefined();
+      // Model, entity, and relationship entries never carry entry-level semantic-extended-metadata.
+      expect(byId.get('retail')!.aspects![KEY('semantic-extended-metadata')]).toBeUndefined();
+      expect(orders.aspects![KEY('semantic-extended-metadata')]).toBeUndefined();
+      expect(byId.get('retail/relationships/r_mto')!.aspects![KEY('semantic-extended-metadata')]).toBeUndefined();
+    });
+  });
 });

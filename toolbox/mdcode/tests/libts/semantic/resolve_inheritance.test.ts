@@ -6,7 +6,7 @@
 import {describe, expect, test} from 'bun:test';
 
 import {Entity, Field, SemanticModel} from '../../../src/libts/semantic/ir';
-import {resolveInheritance} from '../../../src/libts/semantic/resolve_inheritance';
+import {declaredFieldNames, resolveInheritance} from '../../../src/libts/semantic/resolve_inheritance';
 
 // Minimal field/entity builders so a test reads as the hierarchy it describes.
 function field(name: string): Field {
@@ -189,190 +189,21 @@ describe('non-mutation and identity', () => {
 });
 
 
-describe('inherited-expression localization', () => {
-  // A field written on the supertype as `<Supertype>.col` references the
-  // supertype's own table; inherited onto a subclass it must reference the
-  // subclass's local column, so its own-name qualifier is stripped on the
-  // flattened copy (the supertype's own field is left untouched). Without this,
-  // the subclass and supertype would render the same property differently and
-  // an emitter reusing one label across both tables would reject it.
-  test('a self-qualified inherited expression becomes table-local', () => {
-    const {model: r} = resolveInheritance(model([
-      entity('Person', [], undefined, {
-        fields: [{name: 'email', expression: 'Person.email'}],
-      }),
-      entity('Customer', ['id'], ['Person']),
-    ]));
-    const inherited =
-        entityOf(r, 'Customer').fields.find(f => f.name === 'email')!;
-    expect(inherited.expression).toBe('email');
-    // The supertype's own copy is unchanged.
-    const own = entityOf(r, 'Person').fields.find(f => f.name === 'email')!;
-    expect(own.expression).toBe('Person.email');
-  });
-
-  test('a qualifier that is not the defining entity is left intact', () => {
-    // `LOWER(email)` has no `<Person>.` qualifier, so nothing is stripped.
-    const {model: r} = resolveInheritance(model([
-      entity('Person', [], undefined, {
-        fields: [{name: 'email', expression: 'LOWER(email)'}],
-      }),
-      entity('Customer', ['id'], ['Person']),
-    ]));
-    const inherited =
-        entityOf(r, 'Customer').fields.find(f => f.name === 'email')!;
-    expect(inherited.expression).toBe('LOWER(email)');
-  });
-
-  test('a comment comes out first, so a quote inside it keeps no qualifier', () => {
-    // Read with its comment, the apostrophe in `party's` opens a string that
-    // the quote before `unknown` closes, and `Person.` inside it stays. An
-    // ANSI_SQL text is read as BigQuery reads it, where `#` starts a comment.
-    const stringForm = (name: string, text: string): Field => ({
-      name,
-      expression: text,
-      dialects: [{dialect: 'ANSI_SQL', expression: text}],
-      stringForm: true,
-    });
+describe('inherited expressions stay unchanged', () => {
+  test('a supertype field expression is cloned verbatim onto subtypes', () => {
     const {model: r} = resolveInheritance(model([
       entity('Person', [], undefined, {
         fields: [
-          stringForm('name', "-- the party's name\nCOALESCE(Person.name, 'unknown')"),
-          stringForm('title', "# the party's title\nCOALESCE(Person.title, 'none')"),
+          {name: 'email', expression: 'LOWER(email)'},
+          {name: 'full', expression: "Person.first /* keep */ || ' ' || Person.last"},
         ],
       }),
       entity('Customer', ['id'], ['Person']),
     ]));
-    const inherited = (name: string) =>
-        entityOf(r, 'Customer').fields.find(f => f.name === name)!;
-    expect(inherited('name')).toEqual(
-        stringForm('name', "COALESCE(name, 'unknown')"));
-    expect(inherited('title')).toEqual(
-        stringForm('title', "COALESCE(title, 'none')"));
-  });
-
-  test('each text is read in its own dialect, even when a vendor entry holds the same text', () => {
-    // PostgreSQL reads `#` as an operator, so there the apostrophe opens a
-    // string and `Person.second` inside it keeps its qualifier. The target
-    // text and the BIGQUERY entry are read as BigQuery, where `#` starts a
-    // comment.
-    const text = "Person.first # Person's first\n|| Person.second || ' '";
-    const {model: r} = resolveInheritance(model([
-      entity('Person', [], undefined, {
-        fields: [{
-          name: 'label',
-          expression: text,
-          importedExpression: text,
-          importedDialect: 'POSTGRES',
-          dialects: [
-            {dialect: 'POSTGRES', expression: text},
-            {dialect: 'BIGQUERY', expression: text},
-          ],
-        }],
-      }),
-      entity('Customer', ['id'], ['Person']),
-    ]));
-    const label = entityOf(r, 'Customer').fields.find(f => f.name === 'label')!;
-    expect(label.expression).toBe("first || second || ' '");
-    expect(label.dialects![1].expression).toBe("first || second || ' '");
-    expect(label.dialects![0].expression).toBe(label.importedExpression!);
-  });
-
-  test('a quoted qualifier comes off as the text\'s dialect quotes it', () => {
-    // PostgreSQL quotes a name in double quotes, and BigQuery in backticks,
-    // where double quotes make a string, whose `Person.` stays.
-    const text = 'LOWER("Person".email)';
-    const {model: r} = resolveInheritance(model([
-      entity('Person', [], undefined, {
-        fields: [{
-          name: 'email',
-          importedExpression: text,
-          importedDialect: 'POSTGRES',
-          dialects: [
-            {dialect: 'POSTGRES', expression: text},
-            {dialect: 'BIGQUERY', expression: "CONCAT(`Person`.email, \"Person.\")"},
-          ],
-        }],
-      }),
-      entity('Customer', ['id'], ['Person']),
-    ]));
-    const email = entityOf(r, 'Customer').fields.find(f => f.name === 'email')!;
-    expect(email.importedExpression).toBe('LOWER(email)');
-    expect(email.dialects).toEqual([
-      {dialect: 'POSTGRES', expression: 'LOWER(email)'},
-      {dialect: 'BIGQUERY', expression: 'CONCAT(email, "Person.")'},
-    ]);
-  });
-});
-
-
-describe('inherited-expression requalifying', () => {
-  // With `requalify`, an inherited expression names on its subtype the fields
-  // it names on its supertype, so a sibling reference still reads as one.
-  test('the supertype\'s qualifier becomes the subtype\'s', () => {
-    const m = model([
-      entity('Person', [], undefined, {
-        fields: [
-          {name: 'first', expression: 'first'},
-          {name: 'full', expression: "Person.first || ' ' || Person.last"},
-        ],
-      }),
-      entity('Customer', ['id'], ['Person']),
-    ]);
-    const full = (r: SemanticModel) =>
-        entityOf(r, 'Customer').fields.find(f => f.name === 'full')!.expression;
-    expect(full(resolveInheritance(m, undefined, {requalify: true}).model))
-        .toBe("Customer.first || ' ' || Customer.last");
-    // Without it, the qualifier comes off.
-    expect(full(resolveInheritance(m).model)).toBe("first || ' ' || last");
-    // The supertype's own copy is unchanged.
-    expect(entityOf(resolveInheritance(m, undefined, {requalify: true}).model,
-                    'Person')
-               .fields.find(f => f.name === 'full')!.expression)
-        .toBe("Person.first || ' ' || Person.last");
-  });
-
-  test('a quoted qualifier keeps its quotes, and each text is read in its own dialect', () => {
-    const text = 'LOWER("Person".email)';
-    const {model: r} = resolveInheritance(
-        model([
-          entity('Person', [], undefined, {
-            fields: [{
-              name: 'email',
-              importedExpression: text,
-              importedDialect: 'POSTGRES',
-              dialects: [
-                {dialect: 'POSTGRES', expression: text},
-                {dialect: 'BIGQUERY',
-                 expression: 'CONCAT(`Person`.email, "Person.")'},
-              ],
-            }],
-          }),
-          entity('Customer', ['id'], ['Person']),
-        ]),
-        undefined, {requalify: true});
-    const email = entityOf(r, 'Customer').fields.find(f => f.name === 'email')!;
-    expect(email.importedExpression).toBe('LOWER("Customer".email)');
-    expect(email.dialects).toEqual([
-      {dialect: 'POSTGRES', expression: 'LOWER("Customer".email)'},
-      {dialect: 'BIGQUERY', expression: 'CONCAT(`Customer`.email, "Person.")'},
-    ]);
-  });
-
-  test('a grandchild takes its own name, not its parent\'s', () => {
-    const {model: r} = resolveInheritance(
-        model([
-          entity('Party', [], undefined, {
-            fields: [{name: 'net', expression: 'Party.gross - 1'}],
-          }),
-          entity('Person', [], ['Party']),
-          entity('Customer', ['id'], ['Person']),
-        ]),
-        undefined, {requalify: true});
-    const net = (name: string) =>
-        entityOf(r, name).fields.find(f => f.name === 'net')!.expression;
-    expect(net('Person')).toBe('Person.gross - 1');
-    expect(net('Customer')).toBe('Customer.gross - 1');
+    expect(entityOf(r, 'Customer').fields.find(f => f.name === 'email')!.expression)
+        .toBe('LOWER(email)');
+    expect(entityOf(r, 'Customer').fields.find(f => f.name === 'full')!.expression)
+        .toBe("Person.first /* keep */ || ' ' || Person.last");
   });
 });
 
@@ -478,22 +309,16 @@ describe('a field inherited from more than one ancestor', () => {
 
 
 describe('a redeclaration that carries no SQL', () => {
-  test('a lone stringForm or importedDialect keeps the parent\'s binding', () => {
-    const extras: Array<Partial<Field>> = [
-      {stringForm: true}, {importedDialect: 'SNOWFLAKE'},
-    ];
-    for (const extra of extras) {
-      const {model: r} = resolveInheritance(model([
-        entity('customer', [], undefined,
-               {fields: [{name: 'name', expression: 'c_name', type: 'String'}]}),
-        entity('vip', [], ['customer'], {fields: [{name: 'name', ...extra}]}),
-      ]));
-      const f = entityOf(r, 'vip').fields.find(x => x.name === 'name')!;
-      expect(f.expression).toBe('c_name');
-      expect(f.stringForm).toBeUndefined();
-      expect(f.importedDialect).toBeUndefined();
-      expect(f.dialects).toBeUndefined();
-    }
+  test('a lone importedDialect keeps the parent\'s binding', () => {
+    const {model: r} = resolveInheritance(model([
+      entity('customer', [], undefined,
+             {fields: [{name: 'name', expression: 'c_name', type: 'String'}]}),
+      entity('vip', [], ['customer'], {fields: [{name: 'name', importedDialect: 'SNOWFLAKE'}]}),
+    ]));
+    const f = entityOf(r, 'vip').fields.find(x => x.name === 'name')!;
+    expect(f.expression).toBe('c_name');
+    expect(f.importedDialect).toBeUndefined();
+    expect(f.dialects).toBeUndefined();
   });
 });
 
@@ -507,7 +332,7 @@ describe('a subtype rebinding an inherited field', () => {
     dimension: {isTime: false},
     description: "Customer's display name",
     aiContext: {instructions: 'Prefer the verified name'},
-    customExtensions: [{vendorName: 'ACME', data: '{"owner":"crm"}'}],
+    customExtensions: [{vendorName: 'ACME', data: {owner: 'crm'}}],
   };
 
   test('keeps its own binding and inherits every definition property', () => {
@@ -525,7 +350,7 @@ describe('a subtype rebinding an inherited field', () => {
     expect(merged.description).toBe("Customer's display name");
     expect(merged.aiContext).toEqual({instructions: 'Prefer the verified name'});
     expect(merged.customExtensions).toEqual(
-        [{vendorName: 'ACME', data: '{"owner":"crm"}'}]);
+        [{vendorName: 'ACME', data: {owner: 'crm'}}]);
   });
 
   test('a rebinding replaces the parent\'s whole binding, dialect list included', () => {
@@ -574,7 +399,7 @@ describe('a subtype rebinding an inherited field', () => {
     expect(merged.description).toBe("Customer's display name");
   });
 
-  test('an inherited dialect list is localized like an expression', () => {
+  test('an inherited dialect list stays unchanged like an expression', () => {
     const {model: r} = resolveInheritance(model([
       entity('Party', [], undefined, {
         fields: [{
@@ -585,7 +410,7 @@ describe('a subtype rebinding an inherited field', () => {
       entity('Person', ['age'], ['Party']),
     ]));
     expect(entityOf(r, 'Person').fields.find(f => f.name === 'nm')!.dialects)
-        .toEqual([{dialect: 'BIGQUERY', expression: 'nm'}]);
+        .toEqual([{dialect: 'BIGQUERY', expression: 'Party.nm'}]);
   });
 
   test('two fields on one entity whose names differ only in case are rejected', () => {
@@ -605,5 +430,53 @@ describe('a subtype rebinding an inherited field', () => {
         "entity 'child' inherits field 'Id' from 'parent_a' and field 'id' " +
         "from 'parent_b' (case-insensitive collision); field names on an " +
         'entity must be unique ignoring case');
+  });
+});
+
+describe('declaredFieldNames', () => {
+  const party = entity('party', ['id', 'name'], undefined, {abstract: true});
+  // [what the row shows, the model's entities, the entity read, its names in
+  // order, its inherited names in order]
+  test.each<[string, Entity[], string, string[], string[]]>([
+    ['an entity with no extends has only its own names',
+     [entity('a', ['x', 'y'])], 'a', ['x', 'y'], []],
+    ["a chain lists the entity's names, then its parent's, then its grandparent's",
+     [entity('a', ['x']), entity('b', ['y'], ['a']), entity('c', ['z'], ['b'])],
+     'c', ['z', 'y', 'x'], ['y', 'x']],
+    ["a diamond lists each ancestor's names once",
+     [entity('a', ['x']), entity('b', ['y'], ['a']), entity('c', ['z'], ['a']),
+      entity('d', ['w'], ['b', 'c'])],
+     'd', ['w', 'y', 'z', 'x'], ['y', 'z', 'x']],
+    ['a field the entity redeclares to rebind it is listed once, and is inherited',
+     [party, entity('customer', ['id', 'email'], ['party'])],
+     'customer', ['id', 'email', 'name'], ['id', 'name']],
+    ['an abstract entity has its own names', [party], 'party', ['id', 'name'], []],
+    ['an excluded field stays listed, and an exclusion that names no field adds nothing',
+     [party, entity('customer', ['email'], ['party'], {excludedFields: ['name', 'bogus']})],
+     'customer', ['email', 'id', 'name'], ['id', 'name']],
+    ['an extends entry that names no entity adds nothing',
+     [party, entity('customer', ['email'], ['ghost', 'party'])],
+     'customer', ['email', 'id', 'name'], ['id', 'name']],
+    ["in a cycle, each entity lists its own names, then the other's",
+     [entity('a', ['x'], ['b']), entity('b', ['y'], ['a'])], 'b', ['y', 'x'], ['x']],
+    ['an entity that extends itself inherits nothing',
+     [entity('a', ['x'], ['a'])], 'a', ['x'], []],
+    ['a field that two unrelated ancestors declare is listed once',
+     [entity('b', ['x', 'z']), entity('c', ['z']), entity('d', ['w'], ['b', 'c'])],
+     'd', ['w', 'x', 'z'], ['x', 'z']],
+    ['names that differ only in letter case are both listed, its own first',
+     [party, entity('customer', ['Id'], ['party'])],
+     'customer', ['Id', 'id', 'name'], ['id', 'name']],
+    ['a name a middle entity redeclares is listed in that entity\'s place',
+     [entity('a', ['x', 'z']), entity('b', ['x', 'y'], ['a']), entity('c', ['w'], ['b'])],
+     'c', ['w', 'x', 'y', 'z'], ['x', 'y', 'z']],
+  ])('%s', (_, entities, name, names, inherited) => {
+    const got = declaredFieldNames(model(entities)).get(name)!;
+    expect([...got.names]).toEqual(names);
+    expect([...got.inherited]).toEqual(inherited);
+  });
+
+  test('a model with no entities has no entries', () => {
+    expect(declaredFieldNames(model([])).size).toBe(0);
   });
 });

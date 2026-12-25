@@ -2,12 +2,12 @@
 
 import {describe, expect, test} from 'bun:test';
 
-import {MAX_ENTRY_DESCRIPTION, NameKind, nameProblem} from '../../../src/libts/semantic/names';
+import {declaredName, MAX_ENTRY_DESCRIPTION, NameKind, NameLookup, nameProblem, qualifierCaseError} from '../../../src/libts/semantic/names';
 
 const KINDS: NameKind[] =
-    ['model', 'profile', 'deployment', 'entity', 'metric', 'relationship', 'field'];
+    ['model', 'profile', 'deployment', 'entity', 'dataset', 'metric', 'relationship', 'field'];
 const WITH_HYPHEN: NameKind[] = ['model', 'profile', 'deployment'];
-const IN_SQL: NameKind[] = ['entity', 'metric', 'relationship'];
+const IN_SQL: NameKind[] = ['entity', 'dataset', 'metric', 'relationship'];
 
 describe('nameProblem', () => {
   test('each kind accepts a plain name and rejects a slash, a leading digit or a space', () => {
@@ -35,9 +35,9 @@ describe('nameProblem', () => {
     }
   });
 
-  test('a name may have 500 characters, a field name 300', () => {
+  test('a model, profile or deployment name may have 500 characters; SQL identifier names 128', () => {
     for (const kind of KINDS) {
-      const max = kind === 'field' ? 300 : 500;
+      const max = WITH_HYPHEN.includes(kind) ? 500 : 128;
       expect(nameProblem(kind, 'a'.repeat(max))).toBeUndefined();
       expect(nameProblem(kind, 'a'.repeat(max + 1)))
           .toContain(`is ${max + 1} characters long; names may be at most ${max} characters.`);
@@ -62,11 +62,42 @@ describe('nameProblem', () => {
         '^[A-Za-z][A-Za-z0-9_-]*$: a letter, then letters, digits, underscores or hyphens.');
     expect(nameProblem('field', 'order date')).toBe(
         "Field name 'order date' is not valid; names must match " +
-        '^[A-Za-z_][A-Za-z0-9_]{0,299}$: a letter or underscore, then letters, digits or ' +
+        '^[A-Za-z_][A-Za-z0-9_]{0,127}$: a letter or underscore, then letters, digits or ' +
         'underscores.');
   });
 
   test('a catalog entry description holds 2,000 characters', () => {
     expect(MAX_ENTRY_DESCRIPTION).toBe(2000);
+  });
+});
+
+describe('declaredName', () => {
+  // A list is searched name by name, and a lookup holds a copy of its names.
+  test.each([['a list', ['key']], ['a lookup', new NameLookup(['a', 'key'])]])(
+      'in %s, a bare name matches in any ASCII case and a quoted one exactly', (_, names) => {
+        expect(['key', 'KEY', '\u212Aey'].map(w => declaredName(w, false, names)))
+            .toEqual(['key', 'key', undefined]);
+        expect(['key', 'KEY'].map(w => declaredName(w, true, names)))
+            .toEqual(['key', undefined]);
+      });
+
+  test('a list renamed in place is read as it is now, and of two names equal ignoring case the first matches', () => {
+    const names = ['a', 'b', 'c', 'd', 'e'];
+    expect(declaredName('E', false, names)).toBe('e');
+    names[4] = 'f';
+    expect(declaredName('E', false, names)).toBeUndefined();
+    expect(declaredName('F', false, names)).toBe('f');
+    for (const declared of [['Key', 'key'], new NameLookup(['Key', 'key'])]) {
+      expect(declaredName('KEY', false, declared)).toBe('Key');
+    }
+  });
+});
+
+describe('qualifierCaseError', () => {
+  test('shows the reference without quotes when its column has no written form', () => {
+    expect(qualifierCaseError(
+               'w', {qualifier: 'Orders', name: 'a', quotedQualifier: true}, ['orders']))
+        .toBe("w: 'Orders.a' uses qualifier 'Orders', which differs in case from " +
+              "entity 'orders'.");
   });
 });

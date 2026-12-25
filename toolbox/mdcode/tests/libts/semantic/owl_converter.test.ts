@@ -45,16 +45,20 @@ function loadOwl(ttl: string) {
   return load(convertOwlToOsi(ttl, 'x').yaml).models[0];
 }
 
-// Expects the model document `text` to load and pass push's local checks.
+// Expects the model document `text` to load and pass push's local checks with
+// only the expected non-executable warning for a logical-only OWL model.
 async function expectPushAccepts(text: string) {
   const docs = [{name: 'model', text}];
   const loaded = loadSemanticModels(docs, {bindingOptional: true});
   expect(loaded.error).toBeUndefined();
+  expect(loaded.warnings).toEqual([]);
+  const warnings: string[] = [];
   const scope = {
     docs, loaded, models: loaded.models, profileDocs: () => [],
     declaredBy: () => [], load: {},
   };
-  expect(await localChecks(scope, () => {})).toEqual({plans: []});
+  expect(await localChecks(scope, w => warnings.push(w))).toEqual({plans: []});
+  expect(warnings.filter(w => !w.includes('is non-executable:'))).toEqual([]);
 }
 
 const PREFIXES = `
@@ -67,14 +71,8 @@ const PREFIXES = `
   @prefix ex:   <http://example.com/x#> .
 `;
 
-
 describe('sales ontology matches the user-guide CUJ', () => {
   const ttl = readFixture('sales.owl.ttl');
-
-  test('produces exactly the documented OSI (golden)', () => {
-    const {yaml} = convertOwlToOsi(ttl, 'sales');
-    expect(yaml).toEqual(readFixture('sales.osi.golden.yaml'));
-  });
 
   test('reports the documented conversion counts', () => {
     const {stats, warnings} = convertOwlToOsi(ttl, 'sales');
@@ -119,7 +117,6 @@ describe('sales ontology matches the user-guide CUJ', () => {
   });
 });
 
-
 describe('the OWL import is a purely logical model', () => {
   const ttl = readFixture('sales.owl.ttl');
 
@@ -133,17 +130,19 @@ describe('the OWL import is a purely logical model', () => {
   test('the emitted document has no source, expression, or join columns', () => {
     const {yaml: text} = convertOwlToOsi(ttl, 'sales');
     const doc = yaml.parse(text);
-    for (const model of doc.semantic_model ?? []) {
-      for (const ds of model.entities ?? []) {
-        expect(ds).not.toHaveProperty('source');
-        for (const f of ds.fields ?? []) {
-          expect(f).not.toHaveProperty('expression');
-        }
+    expect(doc.version).toBe('0.3.0.dev0/google');
+    expect(doc.semantic_model).toBeUndefined();
+    expect(doc.entities?.length).toBeGreaterThan(0);
+    expect(doc.relationships?.length).toBeGreaterThan(0);
+    for (const ds of doc.entities) {
+      expect(ds).not.toHaveProperty('source');
+      for (const f of ds.fields ?? []) {
+        expect(f).not.toHaveProperty('expression');
       }
-      for (const rel of model.relationships ?? []) {
-        expect(rel).not.toHaveProperty('from_columns');
-        expect(rel).not.toHaveProperty('to_columns');
-      }
+    }
+    for (const rel of doc.relationships) {
+      expect(rel).not.toHaveProperty('from_columns');
+      expect(rel).not.toHaveProperty('to_columns');
     }
   });
 
@@ -157,7 +156,6 @@ describe('the OWL import is a purely logical model', () => {
   });
 });
 
-
 describe('sales-advanced is the user-guide unified advanced example', () => {
   // The one ontology the guide's advanced sections slice from: the same sales
   // cast as sales.owl.ttl, extended with a class hierarchy and every carriage
@@ -165,11 +163,6 @@ describe('sales-advanced is the user-guide unified advanced example', () => {
   // the converter emits. (The exhaustive per-construct edge cases live in the
   // hierarchy/carriage fixtures below, which the guide does not show.)
   const ttl = readFixture('sales-advanced.owl.ttl');
-
-  test('produces exactly the documented OSI (golden)', () => {
-    const {yaml} = convertOwlToOsi(ttl, 'sales');
-    expect(yaml).toEqual(readFixture('sales-advanced.osi.golden.yaml'));
-  });
 
   test('warns only about the self-referential referredBy', () => {
     const {stats, warnings} = convertOwlToOsi(ttl, 'sales');
@@ -210,14 +203,8 @@ describe('sales-advanced is the user-guide unified advanced example', () => {
       });
 });
 
-
 describe('org ontology exercises datatypes, keys, and binding', () => {
   const ttl = readFixture('org.owl.ttl');
-
-  test('produces exactly the documented OSI (golden)', () => {
-    const {yaml} = convertOwlToOsi(ttl, 'org');
-    expect(yaml).toEqual(readFixture('org.osi.golden.yaml'));
-  });
 
   test('warns only about the self-referential reportsTo', () => {
     expect(convertOwlToOsi(ttl, 'org').warnings)
@@ -283,14 +270,8 @@ describe('org ontology exercises datatypes, keys, and binding', () => {
   });
 });
 
-
 describe('class hierarchies map rdfs:subClassOf to entity extends', () => {
   const ttl = readFixture('hierarchy.owl.ttl');
-
-  test('produces exactly the documented OSI (golden)', () => {
-    const {yaml} = convertOwlToOsi(ttl, 'hierarchy');
-    expect(yaml).toEqual(readFixture('hierarchy.osi.golden.yaml'));
-  });
 
   test(
       'the generated OSI reloads through the loader with extends intact',
@@ -434,8 +415,7 @@ describe('class hierarchies map rdfs:subClassOf to entity extends', () => {
   });
 });
 
-
-describe('import leaves out each object property push would reject', () => {
+describe('import leaves out non-leaf, self-referencing, and opposite-direction object properties', () => {
   test('a class with subclasses, a class to itself, the reverse of an edge', () => {
     const ttl = `${PREFIXES}
       ex:Person a owl:Class .
@@ -480,7 +460,6 @@ describe('import leaves out each object property push would reject', () => {
     await expectPushAccepts(convertOwlToOsi(readFixture(file), 'model').yaml);
   });
 });
-
 
 describe('datatype mapping (rdfs:range xsd:* -> DataType)', () => {
   // The documented xsd -> OSI table. Widths collapse (every integer ->
@@ -540,7 +519,6 @@ describe('datatype mapping (rdfs:range xsd:* -> DataType)', () => {
     expect(isTimeDimension(fields.find(f => f.name === 'qty')!)).toBe(false);
   });
 });
-
 
 describe('keys and edge binding', () => {
   // owl:hasKey names the class's key properties -> primary_key (grain).
@@ -748,7 +726,6 @@ describe('keys and edge binding', () => {
   });
 });
 
-
 describe('converted counts and provenance', () => {
   // The CLI summary counts what was actually converted, not source triples: a
   // skipped element (duplicate class, domain-less or endpoint-less property) is
@@ -797,7 +774,6 @@ describe('converted counts and provenance', () => {
         expect(description).not.toContain('sales#');
       });
 });
-
 
 describe('ai_context enrichment', () => {
   // skos:example on a term -> ai_context.examples.
@@ -856,7 +832,6 @@ describe('ai_context enrichment', () => {
   });
 });
 
-
 describe('multi-domain properties', () => {
   // A datatype property with more than one rdfs:domain becomes a field on
   // each domain entity.
@@ -876,7 +851,6 @@ describe('multi-domain properties', () => {
         .toBe(true);
   });
 });
-
 
 describe('mapping table rules (labels, comments, skips)', () => {
   // A datatype property's rdfs:label is a display name -> the field `label`
@@ -1091,27 +1065,26 @@ describe('mapping table rules (labels, comments, skips)', () => {
   });
 });
 
-
 // The carriage fixture exercises every non-native OWL construct. The importer
 // is import-only: it maps the native constructs and DROPS the rest, so the
-// fixture's golden shows only native mappings, with no custom_extensions
-// carrier anywhere.
+// fixture's golden shows only native mappings, with no extension carrier
+// (`nonportable_extensions` or `custom_extensions`) anywhere.
 describe('the carriage fixture imports only its native constructs', () => {
-  test('produces exactly the documented OSI (golden)', () => {
+  test('drops non-native constructs without warnings or extension carriers in 0.3.0', () => {
     const {yaml, warnings, stats} =
         convertOwlToOsi(readFixture('carriage.owl.ttl'), 'carriage');
-    expect(yaml).toEqual(readFixture('carriage.osi.golden.yaml'));
+    expect(yaml).toEqual(readFixture('carriage.osi03.golden.yaml'));
     // Dropping a non-native construct is never a warning. Each object
     // property runs from Person to itself, so it is not imported.
     expect(warnings).toEqual(Array(3).fill(expect.stringContaining('itself')));
     expect(stats).toEqual({classes: 3, datatypeProperties: 3, objectProperties: 0});
     // Stays schema-valid and loadable (a logical model, under bindingOptional).
     expect(() => load(yaml)).not.toThrow();
-    // No custom_extensions carrier anywhere in the output.
+    // No extension carrier anywhere in the output.
+    expect(yaml).not.toContain('nonportable_extensions');
     expect(yaml).not.toContain('custom_extensions');
   });
 });
-
 
 // Every OWL construct with no native OSI home is DROPPED -- not carried in a
 // GOOGLE custom extension, as an earlier version did. The term it hangs off
@@ -1169,7 +1142,6 @@ describe('non-native OWL constructs are dropped (import-only)', () => {
   });
 });
 
-
 describe('the --compact flag controls layout only', () => {
   const ttl = readFixture('sales.owl.ttl');
 
@@ -1192,7 +1164,6 @@ describe('the --compact flag controls layout only', () => {
     expect(block).toMatch(/- name: customerId\n\s+datatype: String/);
   });
 });
-
 
 describe('the owl import handler wires --compact through to the serializer', () => {
   // Covers the CLI seam commands.ts owns -- OwlImportOptions.compact ->
@@ -1220,7 +1191,6 @@ describe('the owl import handler wires --compact through to the serializer', () 
     expect(yaml.parse(compact)).toEqual(yaml.parse(block));
   });
 });
-
 
 describe('the owl import handler writes only a model that loads', () => {
   // The model name comes from the file name and the other names from the
@@ -1250,7 +1220,6 @@ describe('the owl import handler writes only a model that loads', () => {
     expect(await owl('import', ok, {out})).toBe(0);
   });
 });
-
 
 describe('the owl import handler writes into the workspace without --out', () => {
   test('a semantic-model workspace gets the model in its entry group folder, which holds one model', async () => {
@@ -1293,4 +1262,41 @@ describe('the owl import handler writes into the workspace without --out', () =>
       fs.rmSync(dir, {recursive: true, force: true});
     }
   });
+});
+
+describe('0.3.0 OWL goldens: every fixture converts, reloads, and imports cleanly', () => {
+  const OWL_FIXTURES: Array<[string, string]> = [
+    ['sales', 'sales'],
+    ['sales-advanced', 'sales'],
+    ['org', 'org'],
+    ['hierarchy', 'hierarchy'],
+    ['carriage', 'carriage'],
+  ];
+
+  for (const [fixture, modelName] of OWL_FIXTURES) {
+    test(`${fixture}.owl.ttl matches its 0.3.0 golden and imports with exit 0`, async () => {
+      const ttl = readFixture(`${fixture}.owl.ttl`);
+      const actual = convertOwlToOsi(ttl, modelName).yaml;
+      const goldenPath = path.join(FIXTURES, `${fixture}.osi03.golden.yaml`);
+      if (process.env.UPDATE_GOLDENS) {
+        fs.writeFileSync(goldenPath, actual);
+        return;
+      }
+      expect(actual).toBe(fs.readFileSync(goldenPath, 'utf8'));
+      const loaded = load(actual).models[0];
+      expect(loaded.version).toBe('0.3.0.dev0/google');
+      await expectPushAccepts(actual);
+
+      const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'owl-03-'));
+      try {
+        const src = path.join(dir, `${modelName}.owl.ttl`);
+        const out = path.join(dir, `${modelName}.yaml`);
+        fs.writeFileSync(src, ttl);
+        expect(await owl('import', src, {out})).toBe(0);
+        expect(fs.readFileSync(out, 'utf8')).toBe(actual);
+      } finally {
+        fs.rmSync(dir, {recursive: true, force: true});
+      }
+    });
+  }
 });

@@ -246,15 +246,20 @@ describe('semantic tarball build (npm run pack:semantic)', () => {
     const owlRes = runInstalled('owl', 'import', owlFixture, '--out', owlOut);
     expect(owlRes.code).toBe(0);
     expect(fs.existsSync(owlOut)).toBe(true);
-    expect(fs.readFileSync(owlOut, 'utf8')).toContain('semantic_model:');
+    const owlText = fs.readFileSync(owlOut, 'utf8');
+    expect(owlText).toContain('version: 0.3.0.dev0/google');
+    expect(owlText).not.toContain('semantic_model:');
 
     const sqlFixture = path.join(
-        ROOT, 'tests', 'libts', 'semantic', 'fixtures', 'measure_lowering.yaml');
+        ROOT, 'tests', 'libts', 'semantic', 'fixtures', 'ossie03',
+        'measure_lowering.yaml');
     const importOut = path.join(installDir, 'imported.osi.yaml');
     const importRes = runInstalled(
         'import', sqlFixture, '--flavor', 'ossie', '--out', importOut);
     expect(importRes.code).toBe(0);
     expect(fs.existsSync(importOut)).toBe(true);
-    expect(fs.readFileSync(importOut, 'utf8')).toContain('semantic_model:');
+    const importText = fs.readFileSync(importOut, 'utf8');
+    expect(importText).toContain('version: "0.3.0.dev0"');
+    expect(importText).not.toContain('semantic_model:');
   }, 180000);
 });

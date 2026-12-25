@@ -1,11 +1,12 @@
-// Transient-failure retry on reads. Spies on _requestCore so the retry is
-// pinned without a live endpoint; retryDelayMs: 0 keeps the backoff off the
-// wall clock.
+// Transient-failure retry on reads and deletes. Spies on _requestCore so the
+// retry is pinned without a live endpoint; retryDelayMs: 0 keeps the backoff
+// off the wall clock.
 
 import {describe, expect, spyOn, test} from 'bun:test';
 
 import {ApiClient, isTransientStatus} from '../../../src/libts/gcp/api';
 import {ApiContext} from '../../../src/libts/gcp/context';
+import {SpannerClient} from '../../../src/libts/gcp/spanner';
 
 const CTX = new ApiContext('test-project', 'us', 'test-token');
 
@@ -119,6 +120,58 @@ describe('ApiClient._get', () => {
   });
 });
 
+describe('ApiClient._delete', () => {
+  test('a 500 is retried and a subsequent 404 is returned without more retries', async () => {
+    const {client, core} = clientReturning([500, 404], 0);
+    const res = await client._delete('entries/a');
+    expect(res.status).toBe(404);
+    expect(core).toHaveBeenCalledTimes(2);
+  });
+
+  test('5xx and 429 are retried until success', async () => {
+    const {client, core} = clientReturning([429, 503, 200], 0);
+    const res = await client._delete('entries/a');
+    expect(res.status).toBe(200);
+    expect(core).toHaveBeenCalledTimes(3);
+  });
+
+  test('gives up after four attempts on persistent 500', async () => {
+    const {client, core} = clientReturning([500, 500, 500, 500], 0);
+    const res = await client._delete('entries/a');
+    expect(res.status).toBe(500);
+    expect(core).toHaveBeenCalledTimes(4);
+  });
+
+  test('{retry: false} disables transient retries on DELETE', async () => {
+    const {client, core} = clientReturning([500, 200], 0);
+    const res = await client._delete('entries/a', undefined, {retry: false});
+    expect(res.status).toBe(500);
+    expect(core).toHaveBeenCalledTimes(1);
+  });
+
+  test.each([404, 403])('a %d is not retried', async (status) => {
+    const {client, core} = clientReturning([status], 0);
+    const res = await client._delete('entries/a');
+    expect(res.status).toBe(status);
+    expect(core).toHaveBeenCalledTimes(1);
+  });
+
+  test('SpannerClient.deleteSession disables transient retries', async () => {
+    const spanner = new SpannerClient(CTX);
+    const fetchSpy = spyOn(globalThis, 'fetch')
+        .mockResolvedValueOnce(new Response('boom', {status: 500}))
+        .mockResolvedValueOnce(new Response('{}', {status: 200}));
+    try {
+      const res = await spanner.deleteSession(
+          'projects/p/instances/i/databases/d/sessions/s');
+      expect(res.status).toBe(500);
+      expect(fetchSpy).toHaveBeenCalledTimes(1);
+    } finally {
+      fetchSpy.mockRestore();
+    }
+  });
+});
+
 describe('writes', () => {
   test('a 500 on POST is not retried', async () => {
     const {client, core} = clientReturning([500, 200]);
@@ -130,13 +183,6 @@ describe('writes', () => {
   test('a 500 on PATCH is not retried', async () => {
     const {client, core} = clientReturning([500, 200]);
     const res = await (client as any)._patch('entries/a', {});
-    expect(res.status).toBe(500);
-    expect(core).toHaveBeenCalledTimes(1);
-  });
-
-  test('a 500 on DELETE is not retried', async () => {
-    const {client, core} = clientReturning([500, 200]);
-    const res = await (client as any)._delete('entries/a');
     expect(res.status).toBe(500);
     expect(core).toHaveBeenCalledTimes(1);
   });
@@ -216,5 +262,76 @@ describe('a failed response', () => {
       delete process.env.GCP_LOG;
       log.mockRestore();
     }
+  });
+});
+
+describe('User-Agent header', () => {
+  async function captureHeaders(
+    run: () => Promise<unknown>,
+  ): Promise<Record<string, string> | undefined> {
+    const originalFetch = globalThis.fetch;
+    let capturedHeaders: Record<string, string> | undefined;
+    globalThis.fetch = (async (_url: unknown, init?: RequestInit) => {
+      capturedHeaders = init?.headers as Record<string, string>;
+      return new Response('{}', {status: 200});
+    }) as typeof fetch;
+    try {
+      await run();
+      return capturedHeaders;
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  }
+
+  test('sends custom context User-Agent header on outgoing requests', async () => {
+    const ctx = new ApiContext('p', 'us', 'tok', 'custom-agent/1.0');
+    const client = new ApiClient('https://host', 'v1', ctx);
+    const headers = await captureHeaders(() => (client as any)._get('entries/a'));
+    expect(headers?.['User-Agent']).toBe('custom-agent/1.0');
+    expect(headers?.['Authorization']).toBe('Bearer tok');
+  });
+
+  test('defaults to versioned google-cloud-kcmd/<version> from package.json and falls back on empty string', async () => {
+    const pkg = require('../../../package.json');
+    const expected = `google-cloud-kcmd/${pkg.version}`;
+
+    const defaultClient = new ApiClient(
+      'https://host',
+      'v1',
+      new ApiContext('p', 'us', 'tok'),
+    );
+    expect(
+      (await captureHeaders(() => (defaultClient as any)._get('entries/a')))?.[
+        'User-Agent'
+      ],
+    ).toBe(expected);
+
+    const emptyClient = new ApiClient(
+      'https://host',
+      'v1',
+      new ApiContext('p', 'us', 'tok', ''),
+    );
+    expect(
+      (await captureHeaders(() => (emptyClient as any)._get('entries/a')))?.[
+        'User-Agent'
+      ],
+    ).toBe(expected);
+  });
+
+  test('respects caller user-agent header override regardless of case without duplicating keys', async () => {
+    const ctx = new ApiContext('p', 'us', 'tok', 'google-cloud-kcmd/0.2.5');
+    const client = new ApiClient('https://host', 'v1', ctx);
+    const headers = await captureHeaders(() =>
+      (client as any)._requestCore('https://host/v1/entries/a', {
+        method: 'GET',
+        headers: {'user-agent': 'override/2.0'},
+      }),
+    );
+    expect(headers?.['user-agent']).toBe('override/2.0');
+    expect(headers?.['User-Agent']).toBeUndefined();
+    const uaKeys = Object.keys(headers ?? {}).filter(
+      (k) => k.toLowerCase() === 'user-agent',
+    );
+    expect(uaKeys).toEqual(['user-agent']);
   });
 });

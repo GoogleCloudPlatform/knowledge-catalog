@@ -6,6 +6,7 @@ NODE TABLES (
     PROPERTIES(
       ss_sold_date_sk OPTIONS(description="Foreign key to date dimension", synonyms=["sale date", "transaction date"]),
       ss_item_sk OPTIONS(description="Foreign key to item dimension", synonyms=["product", "item"]),
+      ss_ticket_number,
       ss_customer_sk OPTIONS(description="Foreign key to customer dimension", synonyms=["customer", "buyer"]),
       ss_store_sk OPTIONS(description="Foreign key to store dimension", synonyms=["store", "location"]),
       ss_quantity OPTIONS(description="Quantity of items sold", synonyms=["units sold", "quantity"]),

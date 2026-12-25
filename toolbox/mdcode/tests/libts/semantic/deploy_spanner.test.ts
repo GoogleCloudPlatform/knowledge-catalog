@@ -32,10 +32,11 @@ const BQ_URI =
     'bigquery.googleapis.com/projects/demo/datasets/sales/propertyGraphs/sales_graph';
 
 const OSSIE = fs.readFileSync(
-    path.join(FIXTURES, 'sales_spanner_graph_target.yaml'), 'utf8');
+    path.join(FIXTURES, 'ossie03', 'sales_spanner_graph_target.yaml'), 'utf8');
 
 function modelWithDeployments(...targets: string[]): SemanticModel {
   return {
+    version: '0.3.0.dev0/google',
     name: 'm',
     entities: [],
     relationships: [],
@@ -43,7 +44,6 @@ function modelWithDeployments(...targets: string[]): SemanticModel {
     deployments: targets.map((target, i) => ({name: `d_${i}`, target})),
   };
 }
-
 
 describe('spannerGraphTargets', () => {
   test('parses a Spanner Graph deployment target', () => {
@@ -97,7 +97,6 @@ describe('spannerGraphTargets', () => {
     expect(malformed).toEqual([evil]);
   });
 });
-
 
 describe('deploySpanner', () => {
   test('validateOnly returns the DDL without calling Spanner', async () => {
@@ -228,7 +227,7 @@ describe('deploySpanner', () => {
   // routes such models away, so this is the direct-call guard.
   test('a model with no Spanner target, or one that does not parse, fails clearly', async () => {
     const bqDoc = fs.readFileSync(
-        path.join(FIXTURES, 'sales_bq_graph_target.yaml'), 'utf8');
+        path.join(FIXTURES, 'ossie03', 'sales_bq_graph_target.yaml'), 'utf8');
     const typo = 'spanner.googleapis.com/projects/demo/instance/i/databases/d/graphs/g';
     for (const [text, details] of [
       [bqDoc, 'no Spanner Graph deployment target'],

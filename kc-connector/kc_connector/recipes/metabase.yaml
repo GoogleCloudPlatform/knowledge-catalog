@@ -1,0 +1,62 @@
+# Copyright 2026 Google LLC
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+# Recipe template for the Knowledge Catalog connector, source: Metabase.
+#
+# A recipe tells the extractor how to reach Metabase and what to extract. Copy
+# this file, adjust the values marked CHANGE, and pass the copy to the
+# connector with --recipe.
+#
+# The user name and the password come from the environment variables
+# METABASE_USER and METABASE_PASSWORD. Never write a password into this file.
+# If a variable is not set, the run stops before it connects.
+#
+# This file names no sink and has no transformers block. The connector sets
+# where the extractor writes, and refuses a recipe that has either.
+
+source:
+  type: metabase
+  config:
+    # CHANGE. The address of Metabase. The links of the entries to Metabase
+    # start with it.
+    connect_uri: https://metabase.example.com
+    username: "${METABASE_USER}"
+    password: "${METABASE_PASSWORD}"
+
+    # ---- Identity in Knowledge Catalog --------------------------------------
+    # CHANGE. Required. Names the Metabase instance. It is part of every entry
+    # ID (instance/acme-metabase/...), so choose it once and keep it. It must
+    # match ^[a-z0-9][a-z0-9_-]{0,62}$ and is never the host name. The
+    # connector reads it and does not pass it to the extractor.
+    platform_instance: acme-metabase
+
+    # ---- What to extract -----------------------------------------------------
+    # Must stay true. Otherwise a model is extracted as a question, and it has
+    # no dataset entry and no fields.
+    extract_models: true
+    # Leaves out the personal collections of other users. CAUTION: the import
+    # deletes the entries of a collection that was imported before and is left
+    # out now.
+    exclude_other_user_collections: true
+    # CHANGE (optional). The schema of the tables that a SQL question names
+    # without a schema.
+    default_schema: public
+
+    stateful_ingestion:
+      # Must stay false. There is no server that keeps such a state; the
+      # import job handles deletions.
+      enabled: false
+
+# CHANGE (optional). A label in the extractor's output only.
+pipeline_name: kc-metabase-acme-metabase

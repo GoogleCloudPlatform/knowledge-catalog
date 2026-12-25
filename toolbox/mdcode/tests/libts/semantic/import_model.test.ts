@@ -6,7 +6,7 @@ import * as yaml from 'yaml';
 import * as layout from '../../../src/libts/layouts/semantic-model';
 import {importSemanticModelYaml} from '../../../src/libts/semantic/import_model';
 import {loadModels} from '../../../src/libts/semantic/loader';
-import {loadProfileFile} from '../../../src/libts/semantic/resolve_profiles';
+import {loadProfileFile, profileTranspileTargets} from '../../../src/libts/semantic/resolve_profiles';
 import {sourceDialects} from '../../../src/libts/semantic/source_dialect';
 import {entryDenied} from '../gcp/location_responses';
 
@@ -20,7 +20,7 @@ const ALLOYDB_DB =
     'alloydb.googleapis.com/projects/acme/locations/us-central1/clusters/c1/databases/analytics';
 
 /**
- * Builds a minimal valid `0.2.0.dev0` (vanilla Ossie) YAML fixture with
+ * Builds a minimal valid `0.3.0.dev0` (vanilla Ossie) YAML fixture with
  * overrides.
  */
 function ossieDoc(overrides: {
@@ -33,6 +33,40 @@ function ossieDoc(overrides: {
   fieldExpr?: string;
   extra?: string;
 } = {}): string {
+  const mName = overrides.modelName ?? 'retail';
+  const mDesc = overrides.modelDescription ?
+      `description: "${overrides.modelDescription}"\n` :
+      '';
+  const mAi = overrides.modelAiContext ?? '';
+  const dsName = overrides.datasetName ?? 'orders';
+  const src = overrides.source ?? BQ_TABLE;
+  const fName = overrides.fieldName ?? 'order_id';
+  const fExpr = overrides.fieldExpr ??
+      '{\n          nonportable_dialects: [{dialect: BIGQUERY, expression: "order_id"}]\n        }';
+  const extra = overrides.extra ?? '';
+  return `version: "0.3.0.dev0"
+name: ${mName}
+${mDesc}${mAi}datasets:
+  - name: ${dsName}
+    source: ${src}
+    primary_key: [${fName}]
+    fields:
+      - name: ${fName}
+        expression: ${fExpr}
+${extra}`;
+}
+
+/** Builds a minimal valid `0.3.0.dev0/google` YAML fixture with overrides. */
+function googleDoc(overrides: Parameters<typeof ossieDoc>[0] = {}): string {
+  return ossieDoc(overrides)
+      .replace('version: "0.3.0.dev0"', 'version: "0.3.0.dev0/google"')
+      .replace('\ndatasets:\n', '\nentities:\n');
+}
+
+/**
+ * Builds a minimal wrapped `0.2.0.dev0` YAML fixture for version-refusal tests.
+ */
+function ossieDoc02(overrides: Parameters<typeof ossieDoc>[0] = {}): string {
   const mName = overrides.modelName ?? 'retail';
   const mDesc = overrides.modelDescription ?
       `    description: "${overrides.modelDescription}"\n` :
@@ -57,9 +91,9 @@ ${mDesc}${mAi}    datasets:
 ${extra}`;
 }
 
-/** Builds a minimal valid `0.2.0.dev0/google` YAML fixture with overrides. */
-function googleDoc(overrides: Parameters<typeof ossieDoc>[0] = {}): string {
-  return ossieDoc(overrides)
+/** Builds a minimal wrapped `0.2.0.dev0/google` YAML fixture for version-refusal tests. */
+function googleDoc02(overrides: Parameters<typeof ossieDoc>[0] = {}): string {
+  return ossieDoc02(overrides)
       .replace('version: "0.2.0.dev0"', 'version: "0.2.0.dev0/google"')
       .replace('    datasets:\n', '    entities:\n');
 }
@@ -69,18 +103,18 @@ function googleDoc(overrides: Parameters<typeof ossieDoc>[0] = {}): string {
  * `lines`, as the `extra` of either fixture.
  */
 function joined(name: string, lines: string): string {
-  return `      - name: customers
-        source: ${BQ_PREFIX}/tables/customers
-        primary_key: [order_id]
-        fields:
-          - name: order_id
-            expression: {dialects: [{dialect: BIGQUERY, expression: order_id}]}
-    relationships:
-      - name: ${name}
-        from: orders
-        to: customers
-        from_columns: [order_id]
-        to_columns: [order_id]
+  return `  - name: customers
+    source: ${BQ_PREFIX}/tables/customers
+    primary_key: [order_id]
+    fields:
+      - name: order_id
+        expression: {nonportable_dialects: [{dialect: BIGQUERY, expression: order_id}]}
+relationships:
+  - name: ${name}
+    from: orders
+    to: customers
+    from_columns: [order_id]
+    to_columns: [order_id]
 ${lines}`;
 }
 
@@ -88,10 +122,10 @@ describe('names', () => {
   test(
       'reports all invalid and over-length names in one run without rewriting',
       async () => {
-        const longField = 'f'.repeat(301);
+        const longField = 'f'.repeat(129);
         const extra =
-            `          - name: order-date\n            expression:\n              dialects: [{dialect: BIGQUERY, expression: "1"}]\n          - name: ${
-                longField}\n            expression:\n              dialects: [{dialect: BIGQUERY, expression: "1"}]\n    custom_extensions:\n      - vendor_name: GOOGLE\n        data: '{"deployments":[{"name":"1bad_deploy","target":"t"}],"profiles":[{"name":"2bad_profile"}]}'\n`;
+            `      - name: order-date\n        expression:\n          nonportable_dialects: [{dialect: BIGQUERY, expression: "1"}]\n      - name: ${
+                longField}\n        expression:\n          nonportable_dialects: [{dialect: BIGQUERY, expression: "1"}]\nnonportable_extensions:\n  - vendor_name: GOOGLE\n    data:\n      deployments: [{name: "1bad_deploy", target: "t"}]\n      profiles: [{name: "2bad_profile"}]\n`;
         const res = await importSemanticModelYaml(
             ossieDoc({datasetName: '2024_orders', extra}), {strict: true});
 
@@ -102,7 +136,7 @@ describe('names', () => {
         expect(res.errors.some(e => e.includes('1bad_deploy'))).toBe(true);
         expect(res.errors.some(e => e.includes('2bad_profile'))).toBe(true);
         expect(
-            res.errors.some(e => e.includes('may be at most 300 characters')))
+            res.errors.some(e => e.includes('may be at most 128 characters')))
             .toBe(true);
       });
 
@@ -117,13 +151,13 @@ describe('names', () => {
   ] as Array<[string, boolean, [string[], string[]]]>)(
       'gives a model name a hyphen for each character it refuses %s', async (_, strict, out) => {
         const res = await importSemanticModelYaml(ossieDoc({modelName: 'Shop semantic model'}), {strict});
-        expect([res.files.map(f => yaml.parse(f.content).semantic_model[0].name), res.errors])
+        expect([res.files.map(f => yaml.parse(f.content).name), res.errors])
             .toEqual(out);
       });
 
   test('reports the hyphens with the errors when a third-party import stops on a name', async () => {
-    const extra = '    deployments:\n      - name: bad.deploy\n        target: bigquery.googleapis.com/projects/p/datasets/d/propertyGraphs/g\n';
-    const res = await importSemanticModelYaml(googleDoc({modelName: 'sales model', extra}));
+    const extra = 'deployments:\n  - name: bad.deploy\n    target: bigquery.googleapis.com/projects/p/datasets/d/propertyGraphs/g\n';
+    const res = await importSemanticModelYaml(ossieDoc({modelName: 'sales model', extra}));
     expect([res.warnings, res.errors]).toEqual([
       ["model 'sales model': wrote its name as 'sales-model', since a model name holds only letters, digits, " +
            'underscores and hyphens.'],
@@ -132,9 +166,30 @@ describe('names', () => {
     ]);
   });
 
+  test('refuses a non-string model name', async () => {
+    const res = await importSemanticModelYaml(ossieDoc({modelName: '123'}));
+    expect(res.ok).toBe(false);
+    expect([res.files, res.warnings, res.errors]).toEqual([
+      [],
+      [],
+      ['Model name 123 is not a string; write it as one, since import names the file it writes after it.'],
+    ]);
+  });
+
+  test('leaves a model name unchanged when hyphens cannot make it valid', async () => {
+    const res = await importSemanticModelYaml(ossieDoc({modelName: '"1 shop"'}));
+    expect(res.ok).toBe(false);
+    expect([res.files, res.warnings, res.errors]).toEqual([
+      [],
+      [],
+      ["Model name '1 shop' is not valid; names must match ^[A-Za-z][A-Za-z0-9_-]*$: " +
+           'a letter, then letters, digits, underscores or hyphens.'],
+    ]);
+  });
+
   test('accepts a model and deployment name with a hyphen', async () => {
     const extra =
-        `    deployments:\n      - name: prod-bq\n        target: bigquery.googleapis.com/projects/acme/datasets/sales/propertyGraphs/retail\n`;
+        `deployments:\n  - name: prod-bq\n    target: bigquery.googleapis.com/projects/acme/datasets/sales/propertyGraphs/retail\n`;
     const res = await importSemanticModelYaml(
         googleDoc({modelName: 'sales-analytics', extra}), {strict: true});
 
@@ -145,17 +200,17 @@ describe('names', () => {
 
 describe('conversion, strict mode, and translation', () => {
   test(
-      'converts plain vanilla 0.2.0.dev0 with custom ai_context to Google flavor',
+      'converts plain vanilla 0.3.0.dev0 with custom ai_context to Google flavor',
       async () => {
         const modelAiContext =
-            `    ai_context:\n      instructions: "Retail instructions"\n      dbt_meta:\n        owner: analytics\n      custom:\n        a: 1\n`;
-        const extra = `        ai_context:\n          custom: "scalar"\n`;
+            `ai_context:\n  instructions: "Retail instructions"\n  dbt_meta:\n    owner: analytics\n  custom:\n    a: 1\n`;
+        const extra = `    ai_context:\n      custom: "scalar"\n`;
         const res = await importSemanticModelYaml(
             ossieDoc({modelAiContext, extra}),
             {flavor: 'google', sourcePrefix: BQ_PREFIX});
 
         expect(res.ok).toBe(true);
-        expect(res.files[0].content).toContain('version: "0.2.0.dev0/google"');
+        expect(res.files[0].content).toContain('version: "0.3.0.dev0/google"');
         expect(res.files[0].content).toContain('entities:');
         const loaded = loadModels(res.files[0].content);
         expect(loaded.models[0].aiContext?.additionalProperties).toEqual({
@@ -177,26 +232,26 @@ describe('conversion, strict mode, and translation', () => {
     ],
     [
       'an alias inside the value its anchor names',
-      ossieDoc({extra: '        custom_extensions: [{vendor_name: DBT, data: &a {self: *a}}]\n'}), {},
-      "Alias '*a' at line 13, column 64 refers to a value that contains it"
+      ossieDoc({extra: '    nonportable_extensions: [{vendor_name: DBT, data: &a {self: *a}}]\n'}), {},
+      "Alias '*a' at line 12, column 65 refers to a value that contains it"
     ],
     // Only an import without --input first-party calls a version unknown.
     [
       'unsupported version',
-      'version: "9.9.9"\nsemantic_model: [{name: m, entities: []}]', {},
-      "Semantic model load error: unknown version '9.9.9'; expected '0.2.0.dev0' or " +
-          "'0.2.0.dev0/google'."
+      'version: "9.9.9"\nname: m\nentities: []', {},
+      "Semantic model load error: unknown version '9.9.9'; expected '0.3.0.dev0' or " +
+          "'0.3.0.dev0/google'."
     ],
     [
       'unsupported version under --input first-party',
-      'version: "0.3.0.dev0/google"\nsemantic_model: [{name: m, entities: []}]',
+      'version: "0.2.0.dev0/google"\nsemantic_model: [{name: m, entities: []}]',
       {strict: true},
-      "Semantic model load error: version '0.3.0.dev0/google' is not supported by this kcmd; " +
-          "expected '0.2.0.dev0' or '0.2.0.dev0/google'."
+      "Semantic model load error: version '0.2.0.dev0/google' is not supported by this kcmd; " +
+          "expected '0.3.0.dev0' or '0.3.0.dev0/google'."
     ],
     [
       'a model with no name',
-      ossieDoc().replace('  - name: retail\n    datasets:', '  - datasets:'), {},
+      ossieDoc().replace('name: retail\n', ''), {},
       "Model name is missing; give the model a 'name', since import names the file it writes after it."
     ],
     [
@@ -224,7 +279,7 @@ describe('conversion, strict mode, and translation', () => {
     [
       'GOOGLE block without strict', ossieDoc({
         extra:
-            `    custom_extensions:\n      - vendor_name: GOOGLE\n        data: '{}'\n`
+            `nonportable_extensions:\n  - vendor_name: GOOGLE\n    data: {}\n`
       }),
       {}, '--input first-party'
     ],
@@ -243,29 +298,30 @@ describe('conversion, strict mode, and translation', () => {
       `so write '${BQ_TABLE}'. 'kcmd push' rejects the file until it is repointed.`
     ],
     [
-      'loader error in Check step (blank SQL)', googleDoc({fieldExpr: '"   "'}),
+      'loader error in Check step (blank SQL)',
+      ossieDoc({fieldExpr: '{nonportable_dialects: [{dialect: BIGQUERY, expression: "   "}]}'}),
       {}, 'blank'
     ],
     [
       'vanilla datatype in another casing converted to Google in strict mode',
-      ossieDoc({extra: '            datatype: integer\n'}), {flavor: 'google' as const, strict: true},
-      `Semantic model load error: field 'orders.order_id': datatype 'integer' is not valid in a '0.2.0.dev0' document; expected exactly one of String, Integer, Decimal, Float, Boolean, Date, Time, DateTime, DateTimeTz, Opaque.`
+      ossieDoc({extra: '        datatype: integer\n'}), {flavor: 'google' as const, strict: true},
+      `Semantic model load error: field 'orders.order_id': datatype 'integer' is not valid in a '0.3.0.dev0' document; expected exactly one of String, Integer, Decimal, Float, Boolean, Date, Time, DateTime, DateTimeTz, Opaque.`
     ],
     [
       'an unknown key on a vanilla dataset converted to Google in strict mode',
-      ossieDoc({extra: '        colour: red\n'}), {flavor: 'google' as const, strict: true},
-      `entity 'orders': unknown key 'colour'`
+      ossieDoc({extra: '    colour: red\n'}), {flavor: 'google' as const, strict: true},
+      `dataset 'orders': unknown key 'colour'`
     ],
     [
       'an empty metrics entry in a vanilla model converted to Google in strict mode',
-      ossieDoc({extra: '    metrics:\n      -\n'}), {flavor: 'google' as const, strict: true},
+      ossieDoc({extra: 'metrics:\n  -\n'}), {flavor: 'google' as const, strict: true},
       'metric number 1 is empty; it takes a mapping'
     ],
     [
       'two vanilla dataset names converted to Google in strict mode',
-      ossieDoc({extra: `      - name: Orders\n        source: ${BQ_TABLE}\n`}),
+      ossieDoc({extra: `  - name: Orders\n    source: ${BQ_TABLE}\n`}),
       {flavor: 'google' as const, strict: true},
-      `model 'retail': duplicate entity name 'Orders'`
+      `model 'retail': duplicate dataset name 'Orders'`
     ],
     [
       'one-part name against an AlloyDB database prefix in strict mode',
@@ -286,63 +342,127 @@ describe('conversion, strict mode, and translation', () => {
     expect(res.errors.some(e => e.includes(expectedMsg))).toBe(true);
   });
 
+  // Import reads no 0.2.0.dev0 file, wrapped or with its model at the root,
+  // and gives no advice. Only an import without --input first-party calls the
+  // version unknown.
+  const ROOT_MODEL = 'version: "0.2.0.dev0"\nname: m\ndatasets: []\n';
+  test.each([
+    ['a vanilla file', ossieDoc02(), {}, "unknown version '0.2.0.dev0'"],
+    ['a Google-flavor file', googleDoc02(), {},
+     "unknown version '0.2.0.dev0/google'"],
+    ['a file with its model at the root', ROOT_MODEL, {},
+     "unknown version '0.2.0.dev0'"],
+    ['a vanilla file under --input first-party', ossieDoc02(),
+     {strict: true}, "version '0.2.0.dev0' is not supported by this kcmd"],
+    ['a Google-flavor file under --input first-party', googleDoc02(),
+     {strict: true}, "version '0.2.0.dev0/google' is not supported by this kcmd"],
+    ['a file with its model at the root under --input first-party', ROOT_MODEL,
+     {strict: true}, "version '0.2.0.dev0' is not supported by this kcmd"],
+  ])('refuses %s in 0.2.0', async (_, input, opts, problem) => {
+    expect(await importSemanticModelYaml(input, opts))
+        .toEqual({ok: false, files: [], warnings: [], errors: [
+          `Semantic model load error: ${problem}; expected '0.3.0.dev0' or ` +
+          "'0.3.0.dev0/google'."]});
+  });
+
+  // Import reads a 0.3.0 root file in its own flavor (first-party for both
+  // flavors, third-party for 0.3.0.dev0), and refuses wrapped 0.3.0 files.
+  const WRAPPED_0_3 =
+      ossieDoc02().replace('version: "0.2.0.dev0"', 'version: "0.3.0.dev0"');
+  const root03 = (version: string, list: string) =>
+      `version: "${version}"\nname: retail\n${list}:\n  - name: orders\n` +
+      `    source: ${BQ_TABLE}\n    primary_key: [order_id]\n    fields:\n` +
+      `      - name: order_id\n` +
+      `        expression: {sql: order_id, nonportable_dialects: [{dialect: BIGQUERY, expression: order_id}]}\n`;
+  const ROOT_0_3_VANILLA = root03('0.3.0.dev0', 'datasets');
+  const ROOT_0_3_GOOGLE = root03('0.3.0.dev0/google', 'entities');
+  test.each([
+    ['vanilla', ROOT_0_3_VANILLA, 'ossie', '0.3.0.dev0'],
+    ['google', ROOT_0_3_GOOGLE, 'google', '0.3.0.dev0/google'],
+  ] as const)('imports a %s 0.3.0 root file under --input first-party in its own flavor',
+      async (_, input, flavor, version) => {
+        const res = await importSemanticModelYaml(input, {flavor, strict: true});
+        expect(res.errors).toEqual([]);
+        const {content} = res.files[0];
+        expect(loadModels(content).models[0].version).toBe(version);
+        const again = await importSemanticModelYaml(content, {flavor, strict: true});
+        expect(again.errors).toEqual([]);
+        expect(again.files[0].content).toBe(content);
+      });
+
+  test('refuses wrapped 0.3.0 files and third-party 0.3.0/google files', async () => {
+    for (const strict of [false, true]) {
+      const wrapped = await importSemanticModelYaml(WRAPPED_0_3, {flavor: 'ossie', strict});
+      expect(wrapped.errors).toEqual([
+        "Document is a '0.3.0.dev0' file with a 'semantic_model' list; such a file holds its model " +
+        "at the document root. Move the model's keys to the root in place of 'semantic_model'.",
+      ]);
+    }
+    const thirdPartyVanilla = await importSemanticModelYaml(ROOT_0_3_VANILLA, {flavor: 'ossie', strict: false});
+    expect(thirdPartyVanilla.errors).toEqual([]);
+    const thirdPartyGoogle = await importSemanticModelYaml(ROOT_0_3_GOOGLE, {flavor: 'google', strict: false});
+    expect(thirdPartyGoogle.errors).toEqual([
+      "Document is a '0.3.0.dev0/google' model (written for kcmd); use '--input first-party' to import a first-party model.",
+    ]);
+  });
+
   // A quote, `[` or `{` left open is reported where the innermost one opens,
   // whether the file or a less-indented line ends it. Any other YAML error
   // keeps the place YAML gives.
-  const HEAD = 'version: "0.2.0.dev0/google"\nsemantic_model:\n  - name: retail\n';
-  const ORDERS = `${HEAD}    entities:\n      - name: orders\n`;
+  const HEAD = 'version: "0.3.0.dev0/google"\nname: retail\n';
+  const ORDERS = `${HEAD}entities:\n  - name: orders\n`;
   test.each([
     ['a double quote past column 60',
-     `${HEAD}    sales_by_store_region_and_day_for_the_quarterly_finance_review: ` +
+     `${HEAD}sales_by_store_region_and_day_for_the_quarterly_finance_review: ` +
          '"Sales by store, region and day, for the quarterly review of every ' +
          'finance lead\n',
-     'Missing closing "quote at line 4, column 69:\n\n…_day_for_the_' +
+     'Missing closing "quote at line 3, column 65:\n\n…_day_for_the_' +
          'quarterly_finance_review: "Sales by store, region and day, for th…\n' +
          '                                        ^\n'],
     ['a single quote',
-     `${HEAD}    description: 'Sales by store\n    entities: []\n`,
-     "Missing closing 'quote at line 4, column 18:\n\n    description: " +
-         "'Sales by store\n                 ^\n"],
-    ['a flow sequence', `${HEAD}    entities:\n      [orders, customers\n`,
+     `${HEAD}description: 'Sales by store\nentities: []\n`,
+     "Missing closing 'quote at line 3, column 14:\n\ndescription: " +
+         "'Sales by store\n             ^\n"],
+    ['a flow sequence', `${HEAD}entities:\n  [orders, customers\n`,
      'Flow sequence in block collection must be sufficiently indented and ' +
-         'end with a ] at line 5, column 7:\n\n    entities:\n      ' +
-         '[orders, customers\n      ^\n'],
-    ['a flow mapping', `${HEAD}    entities: []\n    ai_context: {a: x\n`,
+         'end with a ] at line 4, column 3:\n\nentities:\n  ' +
+         '[orders, customers\n  ^\n'],
+    ['a flow mapping', `${HEAD}entities: []\nai_context: {a: x\n`,
      'Flow map in block collection must be sufficiently indented and end ' +
-         'with a } at line 5, column 17:\n\n    ai_context: {a: x\n' +
-         '                ^\n'],
+         'with a } at line 4, column 13:\n\nai_context: {a: x\n' +
+         '            ^\n'],
     ['a quote inside a flow sequence',
-     `${HEAD}    entities: [orders, "customers\n`,
-     'Missing closing "quote at line 4, column 24:\n\n    entities: ' +
-         '[orders, "customers\n                       ^\n'],
+     `${HEAD}entities: [orders, "customers\n`,
+     'Missing closing "quote at line 3, column 20:\n\nentities: ' +
+         '[orders, "customers\n                   ^\n'],
     ['a flow sequence a less-indented line ends',
-     `${ORDERS}        primary_key: [id\n        fields: []\n`,
+     `${ORDERS}    primary_key: [id\n    fields: []\n`,
      'Flow sequence in block collection must be sufficiently indented and ' +
-         'end with a ] at line 6, column 22:\n\n        primary_key: [id\n' +
-         '                     ^\n'],
+         'end with a ] at line 5, column 18:\n\n    primary_key: [id\n' +
+         '                 ^\n'],
     ['a double quote its line ends',
-     `${ORDERS}        description: "Sales\n        label: "Orders"\n`,
-     'Missing closing "quote at line 6, column 22:\n\n        description: ' +
-         '"Sales\n                     ^\n'],
+     `${ORDERS}    description: "Sales\n    label: "Orders"\n`,
+     'Missing closing "quote at line 5, column 18:\n\n    description: ' +
+         '"Sales\n                 ^\n'],
     // With no final newline, YAML takes the escaped quote for the closing one
     // and reports the open `[`, so the message points at the `[`.
     ['a double quote that ends in an escaped quote',
-     `${ORDERS}        tags: ["C:\\temp\\"`,
+     `${ORDERS}    tags: ["C:\\temp\\"`,
      'Flow sequence in block collection must be sufficiently indented and ' +
-         'end with a ] at line 6, column 15:\n\n        tags: ["C:\\temp\\"\n' +
-         '              ^\n'],
-    ["a single quote that ends in ''", `${ORDERS}        tags: ['Sales ''Q1''`,
+         'end with a ] at line 5, column 11:\n\n    tags: ["C:\\temp\\"\n' +
+         '          ^\n'],
+    ["a single quote that ends in ''", `${ORDERS}    tags: ['Sales ''Q1''`,
      'Flow sequence in block collection must be sufficiently indented and ' +
-         "end with a ] at line 6, column 15:\n\n        tags: ['Sales ''Q1''\n" +
-         '              ^\n'],
-    ['a flow sequence closed by }', `${ORDERS}        tags: [a, b}\n`,
+         "end with a ] at line 5, column 11:\n\n    tags: ['Sales ''Q1''\n" +
+         '          ^\n'],
+    ['a flow sequence closed by }', `${ORDERS}    tags: [a, b}\n`,
      'Flow sequence in block collection must be sufficiently indented and ' +
-         'end with a ] at line 6, column 20:\n\n        tags: [a, b}\n' +
-         '                   ^\n'],
+         'end with a ] at line 5, column 16:\n\n    tags: [a, b}\n' +
+         '               ^\n'],
     ['no open quote or bracket',
-     `${HEAD}    entities: []\n      relationships: []\n`,
-     'All mapping items must start at the same column at line 5, column ' +
-         '1:\n\n    entities: []\n      relationships: []\n^\n'],
+     `${HEAD}entities: []\n  relationships: []\n`,
+     'All mapping items must start at the same column at line 4, column ' +
+         '1:\n\nentities: []\n  relationships: []\n^\n'],
     ['only a directive', '%YAML 1.2\n',
      'Missing directives-end indicator line at line 2, column 1:\n\n' +
          '%YAML 1.2\n\n^\n'],
@@ -351,71 +471,53 @@ describe('conversion, strict mode, and translation', () => {
         [`Semantic model load error: could not parse input: ${problem}`]);
   });
 
-  const MDX_ONLY = '{dialects: [{dialect: MDX, expression: x}]}';
+  const MDX_ONLY = '{nonportable_dialects: [{dialect: MDX, expression: x}]}';
   // Abstract entity party, whose line ends with `line`, and its subtype person.
   const party = (line: string) =>
-      `      - name: party\n        abstract: true\n${line}` +
-      `      - name: person\n        extends: [party]\n        source: ${BQ_PREFIX}/tables/person\n` +
-      `        primary_key: [id]\n        fields: [{name: id, expression: id}]\n`;
+      `  - name: party\n    abstract: true\n${line}` +
+      `  - name: person\n    extends: [party]\n    source: ${BQ_PREFIX}/tables/person\n` +
+      `    primary_key: [id]\n    fields: [{name: id, expression: {nonportable_dialects: [{dialect: BIGQUERY, expression: id}]}}]\n`;
   // [what the input holds, the input, the flavor, the error under --input
   // first-party, which says what the input needs]. Without --input
-  // first-party, import repairs the input itself, and the file it writes
+  // first-party, import repairs vanilla inputs itself, and the file it writes
   // draws no such error.
   test.each([
-    ['a dialect alias', googleDoc().replace('dialect: BIGQUERY', 'dialect: GOOGLE_SQL'), 'google',
+    ['a dialect alias', ossieDoc().replace('dialect: BIGQUERY', 'dialect: GOOGLE_SQL'), 'google',
      "field 'orders.order_id': write dialect 'GOOGLE_SQL' as 'BIGQUERY'."],
     ['a PostgreSQL label on an AlloyDB table',
-     googleDoc({source: `${ALLOYDB_DB}/schemas/public/tables/orders`})
+     ossieDoc({source: `${ALLOYDB_DB}/schemas/public/tables/orders`})
          .replace('dialect: BIGQUERY', 'dialect: PostgreSQL'),
      'google', "field 'orders.order_id': write dialect 'PostgreSQL' as 'ALLOYDB'."],
     ['an unsupported dialect',
-     googleDoc({fieldExpr: '{dialects: [{dialect: BIGQUERY, expression: order_id}, {dialect: MDX, expression: x}]}'}),
+     ossieDoc({fieldExpr: '{nonportable_dialects: [{dialect: BIGQUERY, expression: order_id}, {dialect: MDX, expression: x}]}'}),
      'google', "field 'orders.order_id': remove the entry for unsupported dialect 'MDX'."],
-    ['a field with no supported dialect', googleDoc({fieldExpr: MDX_ONLY}), 'google',
-     "field 'orders.order_id': 'expression' has no entry in a supported SQL dialect; add one."],
-    ['a field of an abstract entity with no supported dialect',
-     googleDoc({extra: party(`        fields: [{name: id, expression: ${MDX_ONLY}}]\n`)}), 'google',
-     "field 'party.id': 'expression' has no entry in a supported SQL dialect; remove 'expression', " +
-     "since a field of abstract entity 'party' takes none."],
     ['a metric with no supported dialect',
-     googleDoc({extra: `    metrics:\n      - {name: m, entity: orders, expression: ${MDX_ONLY}}\n`}), 'google',
+     ossieDoc({extra: `metrics:\n  - {name: m, expression: ${MDX_ONLY}}\n`}), 'google',
      "metric 'm': 'expression' has no entry in a supported SQL dialect; add one."],
-    ['a vanilla datatype in another casing', ossieDoc({extra: '            datatype: integer\n'}), 'ossie',
+    ['a vanilla datatype in another casing', ossieDoc({extra: '        datatype: integer\n'}), 'ossie',
      "field 'orders.order_id': write datatype 'integer' as 'Integer'."],
-    ['a lowercase Opaque', ossieDoc({extra: '            datatype: opaque\n'}), 'ossie',
+    ['a lowercase Opaque', ossieDoc({extra: '        datatype: opaque\n'}), 'ossie',
      "field 'orders.order_id': remove datatype 'opaque'."],
-    ['a vanilla string expression', ossieDoc({fieldExpr: '"order_id"'}), 'ossie',
-     "field 'orders.order_id': write the string expression as an 'ANSI_SQL' dialects entry."],
-    ['a query-valued source', googleDoc({source: '"SELECT * FROM sales.orders"'}), 'google',
-     "entity 'orders': source 'SELECT * FROM sales.orders' is a query; name a table."],
-    ['a query-valued source on an abstract entity',
-     googleDoc({extra: party('        source: "SELECT * FROM sales.party"\n        fields: [{name: id}]\n')}),
-     'google',
-     "entity 'party': source 'SELECT * FROM sales.party' is a query; remove 'source', since an " +
-     'abstract entity has no table.'],
     // A vanilla file requires 'expression' and 'source'.
     ['a vanilla field with no supported dialect',
      ossieDoc({fieldExpr: MDX_ONLY}), 'google',
      "field 'orders.order_id': 'expression' has no entry in a supported SQL dialect; add one."],
     ['a vanilla query-valued source', ossieDoc({source: '"SELECT * FROM sales.orders"'}), 'google',
-     "entity 'orders': source 'SELECT * FROM sales.orders' is a query; name a table."],
+     "dataset 'orders': source 'SELECT * FROM sales.orders' is a query; name a table."],
     ['a vanilla query-valued source on a dataset marked abstract',
      ossieDoc({source: '"SELECT * FROM sales.orders"'}).replace('primary_key: [order_id]', 'abstract: true'),
-     'google', "entity 'orders': source 'SELECT * FROM sales.orders' is a query; name a table."],
-    ['an unanchored metric',
-     googleDoc({extra: joined('oc', "    metrics:\n      - {name: m, expression: 'COUNT(orders.order_id) + COUNT(customers.order_id)'}\n")}),
+     'google', "dataset 'orders': source 'SELECT * FROM sales.orders' is a query; name a table."],
+    ['an unanchored metric on vanilla',
+     ossieDoc({extra: joined('oc', "metrics:\n  - {name: m, expression: {nonportable_dialects: [{dialect: BIGQUERY, expression: 'COUNT(orders.order_id) + COUNT(customers.order_id)'}]}}\n")}),
      'google',
-     "metric 'm': its expression reaches multiple entities (orders, customers); set 'entity' on " +
-     'the metric, or scope its expression to one entity.'],
-    ['a second model', `${googleDoc()}  - name: other\n    entities:\n      - name: x\n        source: ${BQ_TABLE}\n`,
-     'google',
-     "Move extra model 'other' from 'semantic_model' into its own file; the format allows one " +
-     'model per document.'],
-    ['a vanilla relationship description', ossieDoc({extra: joined('oc', '        description: d\n')}), 'ossie',
-     "relationship 'oc': move 'description' into a GOOGLE custom_extensions block for '0.2.0.dev0'."],
-    ['a vanilla relationship description beside a custom_extensions key with no value',
-     ossieDoc({extra: joined('oc', '        description: d\n        ? custom_extensions\n')}), 'ossie',
-     "relationship 'oc': move 'description' into a GOOGLE custom_extensions block for '0.2.0.dev0'."],
+     "metric 'm': its expression reaches multiple datasets (orders, customers); set 'entity' in a " +
+     "GOOGLE nonportable_extensions block on the metric (or use version '0.3.0.dev0/google' and " +
+     "set 'entity' on the metric), or scope its expression to one dataset."],
+    ['a vanilla relationship description', ossieDoc({extra: joined('oc', '    description: d\n')}), 'ossie',
+     "relationship 'oc': move 'description' into a GOOGLE nonportable_extensions block for '0.3.0.dev0'."],
+    ['a vanilla relationship description beside a nonportable_extensions key with no value',
+     ossieDoc({extra: joined('oc', '    description: d\n    ? nonportable_extensions\n')}), 'ossie',
+     "relationship 'oc': move 'description' into a GOOGLE nonportable_extensions block for '0.3.0.dev0'."],
   ] as Array<[string, string, 'ossie'|'google', string]>)(
       'refuses %s under --input first-party with what the input needs',
       async (_, input, flavor, needed) => {
@@ -427,33 +529,64 @@ describe('conversion, strict mode, and translation', () => {
                    .errors).not.toContain(needed);
       });
 
+  // Google-flavor 0.3.0 files run only under --input first-party; each
+  // repairable construct reports what the input needs as a strict error.
+  test.each([
+    ['a field of an abstract entity with no supported dialect',
+     googleDoc({extra: party(`    fields: [{name: id, expression: ${MDX_ONLY}}]\n`)}),
+     "field 'party.id': 'expression' has no entry in a supported SQL dialect; remove 'expression', " +
+     "since a field of abstract entity 'party' takes none."],
+    ['a query-valued source on an abstract entity',
+     googleDoc({extra: party('    source: "SELECT * FROM sales.party"\n    fields: [{name: id}]\n')}),
+     "entity 'party': source 'SELECT * FROM sales.party' is a query; remove 'source', since an " +
+     'abstract entity has no table.'],
+    ['a field with no supported dialect', googleDoc({fieldExpr: MDX_ONLY}),
+     "field 'orders.order_id': 'expression' has no entry in a supported SQL dialect; add one."],
+    ['a query-valued source', googleDoc({source: '"SELECT * FROM sales.orders"'}),
+     "entity 'orders': source 'SELECT * FROM sales.orders' is a query; name a table."],
+    ['an unanchored metric',
+     googleDoc({extra: joined('oc', "metrics:\n  - {name: m, expression: {nonportable_dialects: [{dialect: BIGQUERY, expression: 'COUNT(orders.order_id) + COUNT(customers.order_id)'}]}}\n")}),
+     "metric 'm': its expression reaches multiple entities (orders, customers); set 'entity' on " +
+     'the metric, or scope its expression to one entity.'],
+  ])('refuses %s in 0.3.0 Google flavor under --input first-party', async (_, input, needed) => {
+    const strict = await importSemanticModelYaml(input, {flavor: 'google', strict: true});
+    expect(strict.files).toEqual([]);
+    expect(strict.errors).toContain(needed);
+  });
+
   test(
-      'returns a Google-flavor model unchanged as a third-party file, and runs transpileModel in strict mode when requested',
+      'returns a vanilla 0.3.0 model unchanged as a third-party file, and runs transpileModel in strict mode when requested',
       async () => {
-        const raw = googleDoc({
+        const rawVanilla = ossieDoc({
           fieldExpr:
-              '{\n              dialects: [{dialect: SNOWFLAKE, expression: " order_id "}]\n            }',
+              '{\n          nonportable_dialects: [{dialect: SNOWFLAKE, expression: " order_id "}]\n        }',
           extra:
-              '    metrics:\n      - name: total_orders\n        entity: orders\n        expression: \'COUNT("orders"."order_id")\'\n',
+              'metrics:\n  - name: total_orders\n    expression: {nonportable_dialects: [{dialect: ANSI_SQL, expression: \'COUNT("orders"."order_id")\'}]}\n',
         });
-        // Push rejects the vendor field, so a strict import would fail.
-        const offRes = await importSemanticModelYaml(raw);
+        const rawGoogle = googleDoc({
+          fieldExpr:
+              '{\n          nonportable_dialects: [{dialect: SNOWFLAKE, expression: " order_id "}]\n        }',
+          extra:
+              'metrics:\n  - name: total_orders\n    entity: orders\n    expression: {nonportable_dialects: [{dialect: ANSI_SQL, expression: \'COUNT("orders"."order_id")\'}]}\n',
+        });
+        const offRes = await importSemanticModelYaml(rawVanilla);
         const onStrictRes =
-            await importSemanticModelYaml(raw, {strict: true, transpile: true});
+            await importSemanticModelYaml(rawGoogle, {strict: true, transpile: true});
 
         expect(offRes.ok).toBe(true);
-        expect(offRes.files[0].content).toBe(raw);
-        // Without translation, the BigQuery table's vendor field and its
-        // double-quoted ANSI_SQL metric each warn, and push cannot read the
-        // metric.
+        expect(offRes.files[0].content).toBe(rawVanilla);
+        // Without translation, the double-quoted ANSI_SQL metric warns on load,
+        // push cannot read its SQL or infer its dataset, and the BigQuery
+        // table's vendor field warns once (filterReportedInlineNoTextWarnings
+        // drops the duplicate load warning in 0.3.0).
         expect(offRes.warnings.map(w => w.split(/:| in /)[0])).toEqual([
-          "field 'orders.order_id'", "metric 'total_orders'", "metric 'total_orders'",
-          "field 'orders.order_id'",
+          "metric 'total_orders'", "metric 'total_orders'",
+          "field 'orders.order_id'", "metric 'total_orders'",
         ]);
         // On a Spanner table whose dialect no lookup read, the vendor field
         // warns and the metric's double-quoted names do not.
         const onSpanner = await importSemanticModelYaml(
-            raw.replace(BQ_TABLE, SPANNER_TABLE), {strict: true});
+            rawGoogle.replace(BQ_TABLE, SPANNER_TABLE), {strict: true});
         expect(onSpanner.errors).toEqual([]);
         expect(onSpanner.warnings).toEqual([
           "field 'orders.order_id': no 'SPANNER', 'POSTGRES' or 'ANSI_SQL' dialect, so the " +
@@ -481,7 +614,7 @@ describe('conversion, strict mode, and translation', () => {
       'returns load errors and preserves warnings when transpile is enabled on a model that fails to load',
       async () => {
         const extra =
-            `    relationships:\n      - name: to_customers\n        from: orders\n        to: customers\n        from_columns: [order_id]\n        to_columns: [id]\n        description: "Each order belongs to one customer."\n`;
+            `relationships:\n  - name: to_customers\n    from: orders\n    to: customers\n    from_columns: [order_id]\n    to_columns: [id]\n    description: "Each order belongs to one customer."\n`;
         const res =
             await importSemanticModelYaml(ossieDoc({extra}), {transpile: true});
 
@@ -496,7 +629,7 @@ describe('conversion, strict mode, and translation', () => {
 // table its profile binds is a BigQuery or BigLake table.
 describe('profile translation', () => {
   const fieldExpr =
-      '{dialects: [{dialect: SNOWFLAKE, expression: "NVL(order_id, 0)"}]}';
+      '{nonportable_dialects: [{dialect: SNOWFLAKE, expression: "NVL(order_id, 0)"}]}';
   // Its Snowflake text spans two lines, which a profile file writes as a
   // block scalar.
   const SNOWFLAKE = 'NVL(o.order_id, 0)\n  * NVL(o.order_id, 1) * NVL(o.order_id, 2)';
@@ -513,13 +646,13 @@ describe('profile translation', () => {
       name: 'orders',
       source,
       primary_key: ['order_id'],
-      fields: [{name: 'order_id', expression: {dialects: textsOn(source)}}],
+      fields: [{name: 'order_id', expression: {nonportable_dialects: textsOn(source)}}],
     }],
   });
   const PROD = prodOn(`${BQ_PREFIX}/tables/orders_prod`);
   const blockOf = (...profiles: object[]) =>
-      `    custom_extensions:\n      - vendor_name: GOOGLE\n        data: '${
-          JSON.stringify({profiles})}'\n`;
+      `nonportable_extensions:\n  - vendor_name: GOOGLE\n    data:\n${
+          yaml.stringify({profiles}, {lineWidth: 0}).replace(/^/gm, '      ')}`;
   const fileOf = (profile: object) =>
       ({fileName: 'retail.profile.prod.yaml', content: yaml.stringify(profile)});
   const block = blockOf(PROD);
@@ -551,23 +684,10 @@ describe('profile translation', () => {
      googleDoc({fieldExpr}), {...google, profileFiles: [withActions]}, true],
     ['translates a BigLake profile file', googleDoc({fieldExpr}),
      {...google, profileFiles: [fileOf(prodOn(bigLake))]}, true],
-    ['translates a profile file that also binds an abstract and an unknown entity on Snowflake',
-     googleDoc({fieldExpr, extra: '      - name: party\n        abstract: true\n'}),
-     {...google, strict: false, profileFiles: [fileOf({...PROD, entities: [...PROD.entities, ...['party', 'ghost'].map(name => ({name, source: sfEntry}))]})]}, true],
-    ['skips a profile file on BigQuery and Snowflake',
-     googleDoc({fieldExpr, extra: `      - name: items\n        source: ${BQ_TABLE}\n`}),
-     {...google, strict: false, profileFiles: [fileOf({...PROD, entities: [...PROD.entities, {name: 'items', source: sfEntry}]})]}, false],
     ['skips a Snowflake profile file', googleDoc({fieldExpr}),
      {...google, profileFiles: [fileOf(prodOn(sfEntry))]}, false],
     ['skips a Spanner GOOGLE block profile, written as a profile file',
      ossieDoc({fieldExpr, extra: blockOf(prodOn(SPANNER_TABLE))}), google, false],
-    // Push reads neither a resource URI nor a catalog name, so neither counts.
-    // Under --input first-party, import refuses such a source.
-    ['translates a third-party profile file on BigQuery and a Spanner resource URI',
-     googleDoc({fieldExpr, extra: `      - name: items\n        source: ${BQ_TABLE}\n`}),
-     {...google, strict: false, profileFiles: [fileOf({...PROD, entities: [...PROD.entities, {name: 'items', source: `//${SPANNER_TABLE}`}]})]}, true],
-    ['skips a third-party profile file on a BigQuery catalog name', googleDoc({fieldExpr}),
-     {...google, strict: false, profileFiles: [fileOf(prodOn('bigquery:acme.sales.orders_prod'))]}, false],
   ])('%s', async (_, input, opts, translated) => {
     const res = await importSemanticModelYaml(input, opts);
     expect(res.errors).toEqual([]);
@@ -587,59 +707,69 @@ describe('profile translation', () => {
     expect(res.warnings).not.toContain("Converted 'retail.profile.prod.yaml' to YAML.");
   });
 
-  // Profile prod as JSON, with order_id bound to the JSON `dialects`.
-  const prodJson = (dialects: string) => `{
-  "profiles": [
-    {
-      "name": "prod",
-      "entities": [
-        {
-          "name": "orders",
-          "source": "${BQ_PREFIX}/tables/orders_prod",
-          "primary_key": ["order_id"],
-          "fields": [
-            {
-              "name": "order_id",
-              "expression": {
-                "dialects": [
-                  ${dialects}
-                ]
-              }
-            }
-          ]
-        }
-      ]
-    }
-  ]
-}`;
-  const SF_JSON = '{ "dialect": "SNOWFLAKE", "expression": "NVL(order_id, 0)" }';
-  const BQ_JSON = '{ "dialect": "BIGQUERY", "expression": "COALESCE(order_id, 0)" }';
-  // [layout, the GOOGLE block's `data` written for its JSON text]
   test.each([
-    ['over several lines', (json: string) => `|\n${json.replace(/^/gm, ' '.repeat(10))}`],
-    ['over lines indented deeper than the file', (json: string) => `|\n${json.replace(/^/gm, ' '.repeat(14))}`],
-    ['on one line', (json: string) => `'${json.replace(/\n */g, ' ')}'`],
-  ])('writes only the translated entry into a GOOGLE block written %s, beside another vendor\'s block', async (_, data) => {
-    const extra = (dialects: string) => '    custom_extensions:\n      - vendor_name: GOOGLE\n' +
-        `        data: ${data(prodJson(dialects))}\n      - vendor_name: ACME\n        data: '{"x":   1}'\n`;
-    const res = await importSemanticModelYaml(ossieDoc({extra: extra(SF_JSON)}), ossie);
-    expect(res.errors).toEqual([]);
-    expect(res.files[0].content).toBe(ossieDoc({extra: extra(`${SF_JSON},\n${' '.repeat(18)}${BQ_JSON}`)}));
+    [
+      'ignores abstract and unknown entities on Snowflake beside a concrete BigQuery entity',
+      {entities: [
+        {name: 'orders', dataSource: BQ_TABLE, keys: ['order_id'], fields: []},
+        {name: 'party', abstract: true, dataSource: '', keys: [], fields: []},
+      ]},
+      [
+        {name: 'orders', source: `${BQ_PREFIX}/tables/orders_prod`},
+        {name: 'party', source: sfEntry},
+        {name: 'ghost', source: sfEntry},
+      ],
+      ['BIGQUERY' as const],
+    ],
+    [
+      'returns no targets when concrete entities span BigQuery and Snowflake',
+      {entities: [
+        {name: 'orders', dataSource: BQ_TABLE, keys: ['order_id'], fields: []},
+        {name: 'items', dataSource: BQ_TABLE, keys: ['order_id'], fields: []},
+      ]},
+      [
+        {name: 'orders', source: `${BQ_PREFIX}/tables/orders_prod`},
+        {name: 'items', source: sfEntry},
+      ],
+      [],
+    ],
+    [
+      'ignores a rejected Spanner resource URI beside a concrete BigQuery entity',
+      {entities: [
+        {name: 'orders', dataSource: BQ_TABLE, keys: ['order_id'], fields: []},
+        {name: 'items', dataSource: BQ_TABLE, keys: ['order_id'], fields: []},
+      ]},
+      [
+        {name: 'orders', source: `${BQ_PREFIX}/tables/orders_prod`},
+        {name: 'items', source: `//${SPANNER_TABLE}`},
+      ],
+      ['BIGQUERY' as const],
+    ],
+    [
+      'returns no targets when the only entity uses a BigQuery Knowledge Catalog name',
+      {entities: [
+        {name: 'orders', dataSource: BQ_TABLE, keys: ['order_id'], fields: []},
+      ]},
+      [{name: 'orders', source: 'bigquery:acme.sales.orders_prod'}],
+      [],
+    ],
+  ])('profileTranspileTargets %s', (_, model, entities, targets) => {
+    expect(profileTranspileTargets({name: 'prod', entities, relationships: []}, model))
+        .toEqual({targets, unread: []});
   });
 
-  // [the GOOGLE block's `data` as written, as import writes it] A quoted string
-  // over several lines is written on one line. yaml reads JSON that holds a lone
-  // carriage return as other text, so it is written again whole.
-  const wrapped = prodJson(SF_JSON).replace(/"/g, '\\"').replace(/\n( *)/g, (_, sp) => `\\n\\\n${' '.repeat(10)}${sp && `\\${sp}`}`);
-  const compact = JSON.stringify(JSON.parse(prodJson(`${SF_JSON}, ${BQ_JSON}`)));
-  test.each([
-    ['a double-quoted string wrapped with `\\` line ends', `"${wrapped}"`, `'${compact}'`],
-    ['JSON that holds a lone carriage return', JSON.stringify(prodJson(SF_JSON).replace('"profiles":', '"profiles": \r')), JSON.stringify(compact)],
-  ])('writes a GOOGLE block written as %s as one line of compact JSON', async (_, data, want) => {
-    const extra = (text: string) => `    custom_extensions:\n      - vendor_name: GOOGLE\n        data: ${text}\n`;
-    const res = await importSemanticModelYaml(ossieDoc({extra: extra(data)}), ossie);
+  test('writes only the translated entry into a 0.3.0 GOOGLE object block beside another vendor\'s block', async () => {
+    const extra = (dialects: string) => `nonportable_extensions:\n  - vendor_name: GOOGLE\n    data:\n` +
+        `      profiles:\n        - name: prod\n          entities:\n            - name: orders\n` +
+        `              source: ${BQ_PREFIX}/tables/orders_prod\n              primary_key: [order_id]\n` +
+        `              fields:\n                - name: order_id\n                  expression:\n` +
+        `                    nonportable_dialects:\n${dialects}` +
+        `  - vendor_name: ACME\n    data: {x:   1}\n`;
+    const sfLine = '                      - {dialect: SNOWFLAKE, expression: "NVL(order_id, 0)"}\n';
+    const bqLine = '                      - dialect: BIGQUERY\n                        expression: COALESCE(order_id, 0)\n';
+    const res = await importSemanticModelYaml(ossieDoc({extra: extra(sfLine)}), ossie);
     expect(res.errors).toEqual([]);
-    expect(res.files[0].content).toBe(ossieDoc({extra: extra(want)}));
+    expect(res.files[0].content).toBe(ossieDoc({extra: extra(sfLine + bqLine)}));
   });
 
   // A profile file that changes is written as YAML, as a model file is. One
@@ -650,24 +780,24 @@ describe('profile translation', () => {
   ])('reports writing %s JSON profile file as YAML only when it changes', async (_, profile, translated) => {
     const model = JSON.stringify(yaml.parse(googleDoc({fieldExpr})));
     const res = await importSemanticModelYaml(model, {
-      ...google, fileName: 'sales.yaml',
-      profileFiles: [{fileName: 'sales.profile.prod.yaml', content: JSON.stringify(profile)}],
+      ...google, fileName: 'retail.yaml',
+      profileFiles: [{fileName: 'retail.profile.prod.yaml', content: JSON.stringify(profile)}],
     });
     expect(res.errors).toEqual([]);
     expect(res.warnings.filter(w => w.startsWith('Converted '))).toEqual([
-      "Converted 'sales.yaml' to YAML.",
-      ...translated ? ["Converted 'sales.profile.prod.yaml' to YAML."] : [],
+      "Converted 'retail.yaml' to YAML.",
+      ...translated ? ["Converted 'retail.profile.prod.yaml' to YAML."] : [],
     ]);
     expect(res.files[1].content.startsWith('name: prod\n')).toBe(translated);
   });
 
   test('names a profile file that does not parse', async () => {
     const res = await importSemanticModelYaml(googleDoc(), {
-      flavor: 'google', fileName: 'sales.yaml',
-      profileFiles: [{fileName: 'sales.profile.prod.yaml', content: 'name: [prod\n'}],
+      strict: true, flavor: 'google', fileName: 'retail.yaml',
+      profileFiles: [{fileName: 'retail.profile.prod.yaml', content: 'name: [prod\n'}],
     });
     expect(res.errors).toEqual([expect.stringContaining(
-        "Profile file 'sales.profile.prod.yaml' does not parse: ")]);
+        "Profile file 'retail.profile.prod.yaml' does not parse: ")]);
     expect(res.warnings).toEqual([]);
   });
 
@@ -675,33 +805,33 @@ describe('profile translation', () => {
   // items before orders, and orders' total and order_id each to the text after
   // its `expression:`.
   const model = googleDoc({
-    extra: '          - name: total\n            expression: total\n' +
-        `      - name: items\n        source: ${BQ_PREFIX}/tables/items\n` +
-        '        primary_key: [id]\n        fields:\n          - name: id\n' +
-        '            expression: id\n',
+    extra: '      - name: total\n        expression: {nonportable_dialects: [{dialect: BIGQUERY, expression: total}]}\n' +
+        `  - name: items\n    source: ${BQ_PREFIX}/tables/items\n` +
+        '    primary_key: [id]\n    fields:\n      - name: id\n' +
+        '        expression: {nonportable_dialects: [{dialect: BIGQUERY, expression: id}]}\n',
   });
   const profileFile = (total: string, orderId: string) =>
       `name: prod\nentities:\n  - name: items\n    source: ${BQ_PREFIX}/tables/items_prod\n` +
-      '    primary_key: [id]\n    fields: [{name: id, expression: id}]\n' +
+      '    primary_key: [id]\n    fields: [{name: id, expression: {nonportable_dialects: [{dialect: BIGQUERY, expression: id}]}}]\n' +
       `  - name: orders\n    source: ${BQ_PREFIX}/tables/orders_prod\n` +
       '    primary_key: [order_id]\n    fields: # bound fields\n' +
-      `      - name: total\n        expression: ${total}\n` +
+      `      - name: total\n        expression:\n          nonportable_dialects:\n            - dialect: ANSI_SQL\n              expression: ${total}\n` +
       `      - name: order_id\n        expression:${orderId}\n`;
   const SF = '{dialect: SNOWFLAKE, expression: "NVL(order_id, 0)"}';
   const BQ = '{dialect: BIGQUERY, expression: "COALESCE(order_id, 0)"}';
-  const BLOCK = '\n          dialects:\n            - dialect: SNOWFLAKE # as written\n' +
+  const BLOCK = '\n          nonportable_dialects:\n            - dialect: SNOWFLAKE # as written\n' +
       '              expression: NVL(order_id, 0)';
   const SINGLE = "'CONCAT(total, '' x'')'";
-  // The start of an expression whose dialects list has a comment of two lines.
-  const COMMENTED = '\n          # Snowflake only,\n          # for now\n          dialects:';
+  // The start of an expression whose nonportable_dialects list has a comment of two lines.
+  const COMMENTED = '\n          # Snowflake only,\n          # for now\n          nonportable_dialects:';
   // An entry that writes expression before dialect, quoted and commented.
-  const REVERSED = '\n          dialects:\n            # Snowflake only\n' +
+  const REVERSED = '\n          nonportable_dialects:\n            # Snowflake only\n' +
       "            - expression: 'NVL(order_id, 0)' # fallback to 0\n" +
       '              dialect: SNOWFLAKE # source warehouse';
   // A blank line after every line, and a comment inside a flow expression over
   // several lines. Import writes that expression again in block style, without
   // the comment.
-  const FLOW = ` {\n          dialects: [  # Snowflake only\n` +
+  const FLOW = ` {\n          nonportable_dialects: [  # Snowflake only\n` +
       `            ${SF}\n          ]\n        }`;
   const BLANKS = profileFile('total', FLOW).replaceAll('\n', '\n\n');
   // The texts of each field of orders in profile file `text`.
@@ -711,16 +841,16 @@ describe('profile translation', () => {
   // [label, input, output]
   test.each([
     ['a folded block scalar and a commented block expression',
-     profileFile('>-\n          total\n          + 1', BLOCK),
-     profileFile('>-\n          total\n          + 1', `${BLOCK}
+     profileFile('>-\n                total\n                + 1', BLOCK),
+     profileFile('>-\n                total\n                + 1', `${BLOCK}
             - dialect: BIGQUERY
               expression: COALESCE(order_id, 0)`)],
     ['a double-quoted string with a line break',
-     profileFile(`"CONCAT(total, 'a long enough text')\\n  || 'x'"`, ` {dialects: [${SF}]}`),
+     profileFile(`"CONCAT(total, 'a long enough text')\\n  || 'x'"`, ` {nonportable_dialects: [${SF}]}`),
      profileFile(`"CONCAT(total, 'a long enough text')\\n  || 'x'"`,
-                 ` {dialects: [${SF}, ${BQ}]}`)],
+                 ` {nonportable_dialects: [${SF}, ${BQ}]}`)],
     ['a blank line at each position and a comment inside a flow expression', BLANKS,
-     BLANKS.replace(FLOW.replaceAll('\n', '\n\n'), '\n          dialects:\n' +
+     BLANKS.replace(FLOW.replaceAll('\n', '\n\n'), '\n          nonportable_dialects:\n' +
          '            - dialect: SNOWFLAKE\n              expression: "NVL(order_id, 0)"\n' +
          '            - dialect: BIGQUERY\n              expression: COALESCE(order_id, 0)')],
     ['an entry that writes expression before dialect', profileFile('total', REVERSED),
@@ -746,34 +876,38 @@ describe('profile translation', () => {
 // otherwise. A profile file stays as written.
 describe('profile checks', () => {
   type Profile = Record<string, unknown>;
+  const ansiExpr = (expression: string) =>
+      ({nonportable_dialects: [{dialect: 'ANSI_SQL', expression}]});
   const PG = {name: 'pg', entities: [{
     name: 'orders', source: `${BQ_PREFIX}/tables/orders_prod`, primary_key: ['order_id'],
-    fields: [{name: 'order_id', expression: 'order_id'}],
+    fields: [{name: 'order_id', expression: ansiExpr('order_id')}],
   }]};
   const orders = (more: object) => [{...PG, entities: [{...PG.entities[0], ...more}]}];
   const also = (name: string) => [{...PG, entities: [...PG.entities, {name, source: BQ_TABLE}]}];
   const block = (ps: Profile[]) =>
-      `    custom_extensions:\n      - vendor_name: GOOGLE\n        data: '${JSON.stringify({profiles: ps})}'\n`;
-  // The input file is sales.yaml, which holds model retail.
-  const files = (ps: Profile[]) =>
-      ps.map(p => ({fileName: `sales.profile.${p.name ?? 'pg'}.yaml`, content: yaml.stringify(p)}));
-  const google = googleDoc({extra: '      - name: party\n        abstract: true\n'});
+      `nonportable_extensions:\n  - vendor_name: GOOGLE\n    data:\n${
+          yaml.stringify({profiles: ps}, {lineWidth: 0}).replace(/^/gm, '      ')}`;
+  // First-party sibling profile files match the model name (`retail`);
+  // GOOGLE-block paths keep `sales.yaml` to verify strict file labeling.
+  const files = (ps: Profile[], stem = 'retail') =>
+      ps.map(p => ({fileName: `${stem}.profile.${p.name ?? 'pg'}.yaml`, content: yaml.stringify(p)}));
+  const google = googleDoc({extra: '  - name: party\n    abstract: true\n'});
   const strict = {strict: true, fileName: 'sales.yaml'};
+  const strictProfile = {strict: true, fileName: 'retail.yaml'};
   // Where a message says profile pg is: the document that holds the model and
-  // the label of pg's errors.
-  type At = {doc: string; label: string};
+  // the label of pg's errors. `word` is what that document calls an entity.
+  type At = {doc: string; label: string; word: string};
   // [path, its input and options for profiles ps, the document and label a
-  // message names, whether the path keeps a Google model's profile files]. In
-  // strict mode a message names the input; otherwise it names what is written.
+  // message names, whether the path keeps a Google model's profile files].
   const PATHS: Array<[string, (ps: Profile[]) => [string, any], string, string, boolean]> = [
     ['a GOOGLE block, to ossie', ps => [ossieDoc({extra: block(ps)}), {...strict, flavor: 'ossie'}], 'sales', 'sales.yaml', false],
     ['a GOOGLE block, to google', ps => [ossieDoc({extra: block(ps)}), {...strict, flavor: 'google'}], 'sales', 'sales.yaml', false],
-    ['a profile file, to ossie', ps => [googleDoc(), {...strict, flavor: 'ossie', profileFiles: files(ps)}], 'sales', 'sales.profile.pg.yaml', false],
-    ['a profile file, to google', ps => [google, {...strict, flavor: 'google', profileFiles: files(ps)}], 'sales', 'sales.profile.pg.yaml', true],
-    ['a third-party profile file, to google', ps => [google, {flavor: 'google', fileName: 'sales.yaml', profileFiles: files(ps)}], 'retail', 'retail.profile.pg.yaml', true],
+    ['a profile file, to ossie', ps => [googleDoc(), {...strictProfile, flavor: 'ossie', profileFiles: files(ps)}], 'retail', 'retail.profile.pg.yaml', false],
+    ['a profile file, to google', ps => [google, {...strictProfile, flavor: 'google', profileFiles: files(ps)}], 'retail', 'retail.profile.pg.yaml', true],
   ];
-  // Push's error about pg, labeled `label`, binding orders to 'orders'.
-  const badSource = (label: string) => `[${label}] profile 'pg': entity 'orders': bare table name 'orders' is not a valid source. Write the table's GCP resource name instead, for example:\n  source: bigquery.googleapis.com/projects/<project>/datasets/<dataset>/tables/orders`;
+  // Push's error about pg, labeled `label`, binding orders to 'orders', in a
+  // model that calls an entity a `word`.
+  const badSource = (label: string, word = 'entity') => `[${label}] profile 'pg': ${word} 'orders': bare table name 'orders' is not a valid source. Write the table's GCP resource name instead, for example:\n  source: bigquery.googleapis.com/projects/<project>/datasets/<dataset>/tables/orders`;
   // [problem, profiles, push's message, whether only a kept profile file
   // reaches it]. A double-quoted name gets push's warning on every path.
   const PROBLEMS: Array<[string, Profile[], ((at: At) => string)|undefined, boolean]> = [
@@ -785,48 +919,54 @@ describe('profile checks', () => {
      at => `Profile files '${at.doc}.profile.pg.yaml' and '${at.doc}.profile.PG.yaml' name the ` +
          'same profile; profile names are unique ignoring case.', true],
     ['an unknown entity', also('ghost'),
-     at => `[${at.label}] profile 'pg': entity 'ghost' is not in the logical model`, false],
+     at => `[${at.label}] profile 'pg': ${at.word} 'ghost' is not in the logical model`, false],
     ['an abstract entity', also('party'),
      at => `[${at.label}] profile 'pg': entity 'party' is abstract, so a profile cannot bind it`, true],
-    ['a bad source', orders({source: 'orders'}), at => badSource(at.label), false],
-    ['a field reference', orders({fields: [{name: 'order_id', expression: 'orders.nope'}]}),
-     at => `[${at.label}] profile 'pg': field 'orders.order_id' reads 'orders.nope', which is not a field of 'orders'`, false],
+    ['a bad source', orders({source: 'orders'}), at => badSource(at.label, at.word), false],
+    ['a field reference', orders({fields: [{name: 'order_id', expression: ansiExpr('orders.nope')}]}),
+     at => `[${at.label}] profile 'pg': field 'orders.order_id' references 'orders.nope' in its ` +
+         `'ANSI_SQL' expression; a field expression reads columns of its own ${at.word}'s table ` +
+         "without qualifying them with 'orders.'", false],
     ['the reserved name', [{...PG, name: 'default'}],
      at => `Profile file '${at.doc}.profile.default.yaml' has profile name 'default', which ` +
          `is reserved for the inline bindings in '${at.doc}.yaml'; remove it.`, true],
     ['a name that breaks the naming rule', [{...PG, name: '1x'}],
      at => `Profile file '${at.doc}.profile.1x.yaml' has profile name '1x'; a profile name is ` +
          'a letter followed by letters, digits, underscores and hyphens.', true],
-    ['a double-quoted name', orders({fields: [{name: 'order_id', expression: '"Order ID"'}]}),
+    ['a bad profile filename after an earlier profile with no name',
+     [(({name: _, ...rest}) => rest)(PG), {...PG, name: 'z$'}],
+     at => `Profile file '${at.doc}.profile.z$.yaml' has profile name 'z$'; a profile name is ` +
+         'a letter followed by letters, digits, underscores and hyphens.', true],
+    ['a double-quoted name', orders({fields: [{name: 'order_id', expression: ansiExpr('"Order ID"')}]}),
      at => `profile 'pg': [${at.doc}] field 'orders.order_id': BigQuery reads "Order ID" in its ` +
-         `'ANSI_SQL' expression as text; if you meant a column or a field, give it a 'BIGQUERY' ` +
-         'expression that names a column alone, in backticks if it needs quoting, and a field ' +
-         "of the entity whose fields list holds this expression as '<entity>.<field>'", false],
+         "'ANSI_SQL' expression as text; if you meant a column, give it a 'BIGQUERY' expression " +
+         'that names the column, in backticks if it needs quoting', false],
   ];
 
   test.each(PROBLEMS.flatMap(([problem, profiles, message, keptOnly]) => PATHS.flatMap(
       ([path, build, doc, label, kept]) => {
         const [input, opts] = build(profiles);
+        const word = input.includes('/google') ? 'entity' : 'dataset';
         return !keptOnly || kept ?
-            [[problem, path, input, opts, message?.({doc, label})]] : [];
+            [[problem, path, input, opts, message?.({doc, label, word})]] : [];
       })))(
       'reports %s in %s', async (problem, __, input, opts, message) => {
         const res = await importSemanticModelYaml(input, opts);
-        const warned = !opts.strict || problem === 'a double-quoted name';
+        const warned = problem === 'a double-quoted name';
         expect(res.errors).toEqual(!warned && message ? [message] : []);
         expect(res.warnings).toEqual(warned && message ? [message] : []);
-        if (!opts.strict) {
-          expect(res.files.slice(1).map(f => f.content))
-              .toEqual(opts.profileFiles.map((f: any) => f.content));
-        }
       });
 
   // A Google model of `orders` on `source`, with `more` after its key field.
+  const ansiInline = (expr: string) => `{nonportable_dialects: [{dialect: ANSI_SQL, expression: ${expr}}]}`;
   const model = (more: string, source = BQ_TABLE) => googleDoc({
-    source, fieldExpr: 'order_id', extra: more,
+    source, fieldExpr: ansiInline('order_id'), extra: more,
   });
-  const KEYED = `    primary_key: [order_id]\n    fields:\n      - {name: order_id, expression: order_id}\n`;
-  const pg = (body: string) => [{fileName: 'sales.profile.pg.yaml', content:
+  const vanillaModel = (more: string, source = BQ_TABLE) => ossieDoc({
+    source, fieldExpr: ansiInline('order_id'), extra: more,
+  });
+  const KEYED = `    primary_key: [order_id]\n    fields:\n      - {name: order_id, expression: ${ansiInline('order_id')}}\n`;
+  const pg = (body: string) => [{fileName: 'retail.profile.pg.yaml', content:
       `name: pg\nentities:\n  - name: orders\n    source: ${BQ_PREFIX}/tables/orders_prod\n${body}`}];
   // The warning about `names`, "Order Amount" unless given, in a field, or with
   // `metric` in a metric.
@@ -834,85 +974,85 @@ describe('profile checks', () => {
       `${database} reads ${names} in its 'ANSI_SQL' expression as text; ` + (metric ?
           `if you meant a field, give it a '${dialect}' expression that names it as ` +
               "'<entity>.<field>'" :
-          `if you meant a column or a field, give it a '${dialect}' expression that names a ` +
-              'column alone, in backticks if it needs quoting, and a field of the entity whose ' +
-              "fields list holds this expression as '<entity>.<field>'");
-  const AMOUNT = (expr: string) => `          - {name: amount, expression: ${expr}}\n`;
+          names.includes(' and ') ?
+              `if you meant columns, give it a '${dialect}' expression that names each column, ` +
+                  'in backticks if it needs quoting' :
+              `if you meant a column, give it a '${dialect}' expression that names the column, ` +
+                  'in backticks if it needs quoting');
+  const AMOUNT = (expr: string) => `      - {name: amount, expression: ${expr}}\n`;
   const UNBOUND = model('').replace(/ +source: .*\n/, '');
   // A Cloud SQL for MySQL table, whose dialect only a lookup gives.
   const MYSQL = (t: string) =>
       `cloudsql.googleapis.com/projects/acme/locations/us-central1/instances/i/databases/app/tables/${t}`;
   // Entity customers, on a BigQuery table.
-  const CUSTOMERS_BQ = `      - name: customers\n        source: ${BQ_PREFIX}/tables/customers\n` +
-      '        primary_key: [id]\n        fields:\n          - {name: id, expression: id}\n';
+  const CUSTOMERS_BQ = `  - name: customers\n    source: ${BQ_PREFIX}/tables/customers\n` +
+      `    primary_key: [id]\n    fields:\n      - {name: id, expression: ${ansiInline('id')}}\n`;
   // Profile pg, binding orders and then customers to `sources`.
-  const pgOn = (...sources: string[]) => [{fileName: 'sales.profile.pg.yaml', content:
+  const pgOn = (...sources: string[]) => [{fileName: 'retail.profile.pg.yaml', content:
       'name: pg\nentities:\n' + [['orders', 'order_id'], ['customers', 'id']].map(([e, key], i) =>
           `  - name: ${e}\n    source: ${sources[i]}\n    primary_key: [${key}]\n` +
-          `    fields:\n      - {name: ${key}, expression: ${key}}\n`).join('')}];
+          `    fields:\n      - {name: ${key}, expression: ${ansiInline(key)}}\n`).join('')}];
   // [label, model, profile files, errors, warnings, the lookup, if any]. The
   // lookup is a rest parameter, since bun passes a done callback to a named
   // parameter that a row leaves out.
   test.each([
     ['reads no ANSI_SQL text of a profile whose tables only a lookup gives the dialect of',
-     model(`          - {name: x}\n          - {name: y, expression: '"orders"."x"'}\n`),
-     [{fileName: 'sales.profile.pg.yaml', content: `name: pg\nentities:\n  - name: orders\n` +
+     model(`      - {name: x}\n      - {name: y, expression: ${ansiInline(`'"orders"."x"'`)}}\n`),
+     [{fileName: 'retail.profile.pg.yaml', content: `name: pg\nentities:\n  - name: orders\n` +
        `    source: ${MYSQL('orders')}\n    primary_key: [order_id]\n    fields:\n` +
-       `      - {name: order_id, expression: '"orders"."order_no"'}\n    fields_exclude: [x]\n`}],
+       `      - {name: order_id, expression: ${ansiInline(`'"orders"."order_no"'`)}}\n    fields_exclude: [x]\n`}],
      [], [`field 'orders.y': ${READS('BigQuery', 'BIGQUERY', false, '"orders" and "x"')}`,
-          `profile 'pg': [sales] field 'orders.order_id': ${READS('MySQL', 'MYSQL', false, '"orders" and "order_no"')}`,
-          `profile 'pg': [sales] field 'orders.y': ${READS('MySQL', 'MYSQL', false, '"orders" and "x"')}`,
-          "field 'orders.y' in model 'retail' (sales): kcmd could not read its SQL, so the " +
+          `profile 'pg': [retail] field 'orders.order_id': ${READS('MySQL', 'MYSQL', false, '"orders" and "order_no"')}`,
+          `profile 'pg': [retail] field 'orders.y': ${READS('MySQL', 'MYSQL', false, '"orders" and "x"')}`,
+          "field 'orders.y' in model 'retail' (retail): kcmd could not read its SQL, so the " +
           'fields it reads were not checked.']],
     ['reads no ANSI_SQL text of a model whose tables only a lookup gives the dialect of',
-     googleDoc({source: MYSQL('orders'), fieldExpr: `'"t"."order_id"'`, extra:
-         `      - name: items\n        extends: [orders]\n        source: ${MYSQL('items')}\n` +
-         "        primary_key: [order_id]\n    metrics:\n      - {name: m, expression: 'COUNT(items.order_id)'}\n"}),
+     googleDoc({source: MYSQL('orders'), fieldExpr: ansiInline(`'"t"."order_id"'`), extra:
+         `  - name: items\n    extends: [orders]\n    source: ${MYSQL('items')}\n` +
+         `    primary_key: [order_id]\nmetrics:\n  - {name: m, expression: ${ansiInline("'COUNT(items.order_id)'")}}\n`}),
      [], [], ['orders', 'items'].map(e =>
          `field '${e}.order_id': ${READS('MySQL', 'MYSQL', false, '"t" and "order_id"')}`)],
     ['warns once about a model field that a valid profile inherits',
-     model(AMOUNT(`'"Order Amount"'`)), pg(KEYED), [],
+     model(AMOUNT(ansiInline(`'"Order Amount"'`))), pg(KEYED), [],
      [`field 'orders.amount': ${READS('BigQuery', 'BIGQUERY')}`]],
     ['gives no warning about a profile push rejects',
-     model(AMOUNT('amount')),
-     pg(`    fields:\n      - {name: order_id, expression: order_id}\n${AMOUNT(`'"Order Amount"'`).slice(4)}`),
-     ["[sales.profile.pg.yaml] profile 'pg': entity 'orders' has no primary_key in this " +
-      "profile; the model file's keys are columns of its own table, so state this profile's keys"], []],
+     model(AMOUNT(ansiInline('amount'))),
+     pg(`    primary_key: [ghost]\n    fields:\n      - {name: order_id, expression: ${ansiInline('order_id')}}\n${AMOUNT(ansiInline(`'"Order Amount"'`))}`),
+     ["[retail.profile.pg.yaml] profile 'pg': entity 'orders': primary_key names 'ghost', " +
+      "which is not a field of 'orders'; keys and join columns name fields"], []],
     ['warns about a double-quoted name in a profile\'s metric',
-     model(`    metrics:\n      - {name: total, entity: orders, expression: 'COUNT("Order Amount")'}\n`,
+     model(`metrics:\n  - {name: total, entity: orders, expression: ${ansiInline(`'COUNT("Order Amount")'`)}}` + '\n',
            SPANNER_TABLE), pg(KEYED), [],
-     [`profile 'pg': [sales] metric 'total': ${READS('BigQuery', 'BIGQUERY', true)}`]],
+     [`profile 'pg': [retail] metric 'total': ${READS('BigQuery', 'BIGQUERY', true)}`]],
     ['reports a model field with no text for its table',
-     model(AMOUNT('{dialects: [{dialect: SNOWFLAKE, expression: amount}]}')), [],
+     model(AMOUNT('{nonportable_dialects: [{dialect: SNOWFLAKE, expression: amount}]}')), [],
+     [],
      ["field 'orders.amount' in model 'retail' (sales) has no expression for BIGQUERY or " +
       "ANSI_SQL, and the model file binds entity 'orders' to a BIGQUERY source; give it one, or " +
-      "add one with 'kcmd import <file> --input first-party --flavor google --transpile'."],
-     ["field 'orders.amount': no 'BIGQUERY' or 'ANSI_SQL' dialect, so a BIGQUERY table cannot " +
-      "run its 'SNOWFLAKE' expression; give it one, or add one with 'kcmd import <file> " +
-      "--input first-party --flavor google --transpile'"]],
+      "add one with 'kcmd import <file> --input first-party --flavor google --transpile'."]],
     ['warns about a model field with no text for a MySQL table read from its name',
-     model(AMOUNT('{dialects: [{dialect: SNOWFLAKE, expression: amount}]}'), MYSQL('orders')), [],
+     model(AMOUNT('{nonportable_dialects: [{dialect: SNOWFLAKE, expression: amount}]}'), MYSQL('orders')), [],
      [], ["field 'orders.amount': no 'MYSQL' or 'ANSI_SQL' dialect, so the MYSQL table of " +
           "entity 'orders' cannot run it"]],
     ['warns about a model field with no text for a Cloud SQL table import cannot read',
-     model(AMOUNT('{dialects: [{dialect: SNOWFLAKE, expression: amount}]}'),
+     model(AMOUNT('{nonportable_dialects: [{dialect: SNOWFLAKE, expression: amount}]}'),
            `${CLOUDSQL_PREFIX}/tables/orders`), [],
      [], ["field 'orders.amount': no 'POSTGRES', 'SQLSERVER' or 'ANSI_SQL' dialect, so the " +
           "Cloud SQL table of entity 'orders' cannot run it"]],
     ["reports once a deployment's error that both its checks give",
-     model(AMOUNT('amount') + `    deployments: [{name: g, target: ${BQ_PREFIX}/propertyGraphs/g, profile: pg}]\n` +
-           '    metrics:\n      - {name: total, entity: orders, expression: SUM(amount)}\n', MYSQL('orders')),
-     pg(KEYED + AMOUNT('amount').slice(4)),
-     ["metric 'total' in model 'retail' (sales, deployment 'g'): 'amount' must be written as " +
+     model(AMOUNT(ansiInline('amount')) + `deployments: [{name: g, target: ${BQ_PREFIX}/propertyGraphs/g, profile: pg}]\n` +
+           `metrics:\n  - {name: total, entity: orders, expression: ${ansiInline('SUM(amount)')}}\n`, MYSQL('orders')),
+     pg(KEYED + AMOUNT(ansiInline('amount'))),
+     ["metric 'total' in model 'retail' (retail, deployment 'g'): 'amount' must be written as " +
       "'entity.field'; a metric reads fields, never columns."], []],
     ['reports a field that reads the column of the entity it is inherited from',
-     model(`      - name: items\n        extends: [orders]\n        source: ${BQ_PREFIX}/tables/items\n        primary_key: [order_id]\n`), [],
+     model(`  - name: items\n    extends: [orders]\n    source: ${BQ_PREFIX}/tables/items\n    primary_key: [order_id]\n`), [],
      ["entity 'items' in model 'retail' (sales): field 'order_id' is inherited from 'orders', " +
       "whose expression reads column 'order_id' of that entity's table; restate it with an " +
       "expression for this entity's table."], []],
     ["warns that the model file's own bindings leave an entity unbound, beside a profile",
      UNBOUND, pg(KEYED), [],
-     ["model 'retail' (sales) has an unbound 'default' profile: the model file leaves entity " +
+     ["model 'retail' (retail) has an unbound 'default' profile: the model file leaves entity " +
       "'orders' without a source. It cannot be queried through 'default'."]],
     ["warns that the model file's own bindings leave an entity unbound, with no profile",
      UNBOUND, [], [],
@@ -922,7 +1062,7 @@ describe('profile checks', () => {
      model(CUSTOMERS_BQ),
      pgOn(`${CLOUDSQL_PREFIX}/tables/orders`, `${CLOUDSQL_PREFIX}/tables/customers`),
      [], [expect.stringContaining(
-         `[sales.profile.pg.yaml] source '${CLOUDSQL_PREFIX}/tables/customers' names no table`)],
+         `[retail.profile.pg.yaml] source '${CLOUDSQL_PREFIX}/tables/customers' names no table`)],
      // The entry of orders names PostgreSQL, and the entry of customers answers 403.
      (texts: string[]) => sourceDialects(texts, {
        lookupEntry: async (_p, _l, name) => name.endsWith('/customers') ? entryDenied(name) :
@@ -930,42 +1070,43 @@ describe('profile checks', () => {
      })],
     ["refuses a profile's BigQuery table beside a Cloud SQL table it cannot read",
      model(CUSTOMERS_BQ), pgOn(`${CLOUDSQL_PREFIX}/tables/orders`, `${BQ_PREFIX}/tables/customers`),
-     ["[sales.profile.pg.yaml] profile 'pg' binds entities in more than one database " +
+     ["[retail.profile.pg.yaml] profile 'pg' binds entities in more than one database " +
       "('customers', 'orders'); a profile reads from one system a single query can reach"],
-     [expect.stringContaining(`[sales.profile.pg.yaml] source '${CLOUDSQL_PREFIX}/tables/orders' names no`)],
+     [expect.stringContaining(`[retail.profile.pg.yaml] source '${CLOUDSQL_PREFIX}/tables/orders' names no`)],
      (texts: string[]) => sourceDialects(texts, {lookupEntry: async (_p, _l, name) => entryDenied(name)})],
   ] as Array<[string, string, Array<{fileName: string; content: string}>, string[], string[], any?]>)(
       '%s', async (_, input, profileFiles, errors, warnings, ...[readDialects]) => {
         const res = await importSemanticModelYaml(
-            input, {...strict, flavor: 'google', profileFiles, readDialects});
+            input, {...(profileFiles.length ? strictProfile : strict), flavor: 'google', profileFiles, readDialects});
         expect(res.errors).toEqual(errors);
         expect(res.warnings).toEqual(warnings);
       });
 
-  // [options, the source of orders in the model file, the source of orders in
-  // profile pg, the label of the message about the table import cannot read].
-  // Profile pg is in file raw.profile.pg.yaml, or in `file`. With `vanilla`,
-  // the input is a 0.2.0.dev0 document, and import reads no profile file
-  // beside it. File raw.profile.dev.yaml breaks a profile file rule, so import
-  // looks up none of its tables, as push does. With no label, import looks up
-  // no table.
+  // [options, the source of orders in the model file, sibling profile files,
+  // the label of the message about the table import cannot read]. The model
+  // file defaults to `raw.yaml` (declaring model `retail`), and `pgFile`
+  // defaults to `raw.profile.pg.yaml`. With `vanilla`, the input is a
+  // 0.3.0.dev0 document, so import reads no profile file beside it. Under
+  // `strict` with `raw.yaml`, a profile file rule fails, so import looks up
+  // none of its tables, as push does. With no label, import looks up no table.
+  const pgFile = (source: string, fileName = 'raw.profile.pg.yaml') =>
+      pgOn(source, `${BQ_PREFIX}/tables/customers`).map(f => ({...f, fileName}));
   test.each([
-    [{}, CUSTOMERS_BQ, `${CLOUDSQL_PREFIX}/tables/orders`, '[retail.profile.pg.yaml]'],
-    [{strict: true}, CUSTOMERS_BQ, `${CLOUDSQL_PREFIX}/tables/orders`, '[raw.profile.pg.yaml]'],
-    [{vanilla: true}, CUSTOMERS_BQ, `${CLOUDSQL_PREFIX}/tables/orders`, undefined],
-    [{file: 'raw.profile.dev.yaml'}, CUSTOMERS_BQ, `${CLOUDSQL_PREFIX}/tables/orders`, undefined],
-    [{}, `${CLOUDSQL_PREFIX}/tables/orders`, `${BQ_PREFIX}/tables/orders`, '[retail]'],
-    [{strict: true}, `${CLOUDSQL_PREFIX}/tables/orders`, `${BQ_PREFIX}/tables/orders`, '[raw]'],
-  ] as Array<[{vanilla?: boolean; file?: string}, string, string, string|undefined]>)(
+    [{strict: true, fileName: 'retail.yaml'}, CUSTOMERS_BQ, pgFile(`${CLOUDSQL_PREFIX}/tables/orders`, 'retail.profile.pg.yaml'), '[retail.profile.pg.yaml]'],
+    [{strict: true}, CUSTOMERS_BQ, pgFile(`${CLOUDSQL_PREFIX}/tables/orders`), undefined],
+    [{vanilla: true}, CUSTOMERS_BQ, pgFile(`${CLOUDSQL_PREFIX}/tables/orders`), undefined],
+    [{vanilla: true}, `${CLOUDSQL_PREFIX}/tables/orders`, [], '[retail]'],
+    [{strict: true}, `${CLOUDSQL_PREFIX}/tables/orders`, [], '[raw]'],
+  ] as Array<[{vanilla?: boolean; strict?: boolean; fileName?: string}, string, Array<{fileName: string; content: string}>, string|undefined]>)(
       'labels a table it cannot read by the file push would name, with %o',
-      async ({vanilla, file = 'raw.profile.pg.yaml', ...opts}, inModel, inProfile, label) => {
+      async ({vanilla, fileName = 'raw.yaml', ...opts}, inModel, profileFiles, label) => {
         const google = inModel === CUSTOMERS_BQ ? model(CUSTOMERS_BQ) : model('', inModel);
-        const input = vanilla ? google.replace('0.2.0.dev0/google', '0.2.0.dev0') : google;
-        const profileFiles = pgOn(inProfile, `${BQ_PREFIX}/tables/customers`)
-            .map(f => ({...f, fileName: file}));
+        const input = vanilla ?
+            google.replace('0.3.0.dev0/google', '0.3.0.dev0').replace('\nentities:\n', '\ndatasets:\n') :
+            google;
         const looked: string[] = [];
         const res = await importSemanticModelYaml(input, {
-          flavor: 'google', fileName: 'raw.yaml', profileFiles, ...opts,
+          flavor: 'google', fileName, profileFiles, ...opts,
           readDialects: texts => sourceDialects(texts, {lookupEntry: async (_p, _l, name) => {
             looked.push(name);
             return entryDenied(name);
@@ -980,12 +1121,12 @@ describe('profile checks', () => {
   // the hint names the command that imports it as another product's file.
   test('a third-party import hints at the command that imports the same file, which adds the text', async () => {
     const input = ossieDoc({
-      fieldExpr: '{dialects: [{dialect: SNOWFLAKE, expression: order_id}]}',
-      extra: '            datatype: integer\n',
+      fieldExpr: '{nonportable_dialects: [{dialect: SNOWFLAKE, expression: order_id}]}',
+      extra: '        datatype: integer\n',
     });
     expect((await importSemanticModelYaml(input, {flavor: 'ossie'})).warnings).toContain(
         "field 'orders.order_id' in model 'retail' (retail) has no expression for BIGQUERY or " +
-        "ANSI_SQL, and the model file binds entity 'orders' to a BIGQUERY source; give it one, " +
+        "ANSI_SQL, and the model file binds dataset 'orders' to a BIGQUERY source; give it one, " +
         "or add one with 'kcmd import <file> --flavor ossie --transpile'.");
     const followed = await importSemanticModelYaml(input, {flavor: 'ossie', transpile: true});
     expect(followed.ok).toBe(true);
@@ -1002,29 +1143,29 @@ describe('profile checks', () => {
           {status: 200, result: {databaseDialect: spanner}} : {status: 403, message: 'Permission denied.'}}});
   const SNOWFLAKE_ENTRY = 'projects/acme/locations/us/entryGroups/sf/entries/orders';
   const SQLSERVER = lookup({entry: {entryType: 'projects/p/locations/global/entryTypes/cloudsql-sqlserver-table'}});
-  // Push's refusal of field amount, in the model file `doc`, on a `dialect` table.
+  // Push's warning for undeployed field amount in 0.3.0, in the model file
+  // `doc`, on a `dialect` table.
   const NO_TEXT = (dialect: string) => (doc: string) =>
       `field 'orders.amount' in model 'retail' (${doc}) has no expression for ${dialect} or ` +
       `ANSI_SQL, and the model file binds entity 'orders' to a ${dialect} source; give it one.`;
   const SKIPPED = 'Import skipped the checks that need its dialect.';
   // Entity customers, on a second table in the same database as the table `orders`.
-  const customers = (orders = SPANNER_TABLE) => '      - name: customers\n' +
-      `        source: ${orders.replace(/orders$/, 'customers')}\n` +
-      '        primary_key: [id]\n        fields:\n          - {name: id, expression: id}\n';
+  const customers = (orders = SPANNER_TABLE) => '  - name: customers\n' +
+      `    source: ${orders.replace(/orders$/, 'customers')}\n` +
+      `    primary_key: [id]\n    fields:\n      - {name: id, expression: ${ansiInline('id')}}\n`;
   // [label, source, the dialect of amount's one text, the lookup, push's
-  // refusal, other warnings, the entities after orders]. The refusal is an
-  // error under --input first-party and a warning otherwise. Each message
-  // names the model file `doc`.
+  // refusal, other warnings]. In 0.3.0 undeployed missing-text checks warn;
+  // lookup entry refusals error under --input first-party and warn otherwise.
   test.each([
-    ['refuses a POSTGRES field on a GoogleSQL Spanner database',
-     SPANNER_TABLE, 'POSTGRES', lookup({spanner: 'GOOGLE_STANDARD_SQL'}), NO_TEXT('SPANNER'), () => []],
+    ['warns on a POSTGRES field on a GoogleSQL Spanner database',
+     SPANNER_TABLE, 'POSTGRES', lookup({spanner: 'GOOGLE_STANDARD_SQL'}), undefined, NO_TEXT('SPANNER')],
     ['accepts a POSTGRES field on a PostgreSQL-dialect Spanner database',
      SPANNER_TABLE, 'POSTGRES', lookup({spanner: 'POSTGRESQL'}), undefined, () => []],
-    ['refuses a POSTGRES field on a Cloud SQL for SQL Server table',
-     `${CLOUDSQL_PREFIX}/tables/orders`, 'POSTGRES', SQLSERVER, NO_TEXT('SQLSERVER'), () => []],
-    ['refuses a POSTGRES field on a Snowflake table',
+    ['warns on a POSTGRES field on a Cloud SQL for SQL Server table',
+     `${CLOUDSQL_PREFIX}/tables/orders`, 'POSTGRES', SQLSERVER, undefined, NO_TEXT('SQLSERVER')],
+    ['warns on a POSTGRES field on a Snowflake table',
      SNOWFLAKE_ENTRY, 'POSTGRES', lookup({entry: {fullyQualifiedName: 'snowflake:acme.retail.public.orders'}}),
-     NO_TEXT('SNOWFLAKE'), () => []],
+     undefined, NO_TEXT('SNOWFLAKE')],
     ['refuses an entry that gives no dialect, as push does',
      SNOWFLAKE_ENTRY, 'SNOWFLAKE', lookup({entry: {}}),
      (doc: string) => `[${doc}] source '${SNOWFLAKE_ENTRY}': kcmd cannot tell the table's SQL ` +
@@ -1043,22 +1184,22 @@ describe('profile checks', () => {
      SPANNER_TABLE, 'POSTGRES', () => { throw new Error('no credentials'); }, undefined,
      () => ['kcmd could not look up table dialects: no credentials. Import skipped the checks ' +
             "that need a table's dialect."]],
-  ] as Array<[string, string, string, any, ((doc: string) => string)|undefined, (doc: string) => string[]]>)(
+  ] as Array<[string, string, string, any, ((doc: string) => string)|undefined, (doc: string) => string|string[]]>)(
       '%s', async (_, source, dialect, readDialects, refusal, warnings) => {
-        const input = model(
-            AMOUNT(`{dialects: [{dialect: ${dialect}, expression: amount}]}`), source);
+        const extra = AMOUNT(`{nonportable_dialects: [{dialect: ${dialect}, expression: amount}]}`);
         const firstParty = await importSemanticModelYaml(
-            input, {...strict, flavor: 'google', readDialects});
+            model(extra, source), {...strict, flavor: 'google', readDialects});
         expect([firstParty.errors, firstParty.warnings])
-            .toEqual([refusal ? [refusal('sales')] : [], warnings('sales')]);
-        const thirdParty = await importSemanticModelYaml(input, {flavor: 'google', readDialects});
+            .toEqual([refusal ? [refusal('sales')] : [], [warnings('sales')].flat()]);
+        const thirdParty = await importSemanticModelYaml(
+            vanillaModel(extra, source), {flavor: 'google', readDialects});
         expect([thirdParty.errors, thirdParty.warnings])
-            .toEqual([[], [...refusal ? [refusal('retail')] : [], ...warnings('retail')]]);
+            .toEqual([[], [...refusal ? [refusal('retail')] : [], ...[warnings('retail')].flat()]]);
       });
 
   test('refuses a Spanner deployment on a PostgreSQL-dialect database', async () => {
     const res = await importSemanticModelYaml(
-        model(`    deployments: [{name: g, target: ${SPANNER_TABLE.replace('tables/orders', 'graphs/g')}}]\n`,
+        model(`deployments: [{name: g, target: ${SPANNER_TABLE.replace('tables/orders', 'graphs/g')}}]\n`,
               SPANNER_TABLE),
         {...strict, flavor: 'google', readDialects: lookup({spanner: 'POSTGRESQL'})});
     expect(res.errors).toEqual([
@@ -1075,9 +1216,9 @@ describe('profile checks', () => {
   // metric, it is the tables of the entities the metric reads, or every table
   // when it reads none.
   const GOOGLE_SPANNER = lookup({spanner: 'GOOGLE_STANDARD_SQL'});
-  const LABELED = (dialect: string) => AMOUNT(`{dialects: [{dialect: ${dialect}, expression: amount}]}`);
+  const LABELED = (dialect: string) => AMOUNT(`{nonportable_dialects: [{dialect: ${dialect}, expression: amount}]}`);
   const METRIC = (dialects: string) =>
-      `    metrics:\n      - {name: m, entity: orders, expression: {dialects: [${dialects}]}}\n`;
+      `metrics:\n  - {name: m, entity: orders, expression: {nonportable_dialects: [${dialects}]}}\n`;
   test.each([
     ['a GoogleSQL Spanner table', model(LABELED('GoogleSQL'), SPANNER_TABLE), {readDialects: GOOGLE_SPANNER},
      "field 'orders.amount': write dialect 'GoogleSQL' as 'SPANNER'."],
@@ -1090,7 +1231,7 @@ describe('profile checks', () => {
      model(METRIC('{dialect: GoogleSQL, expression: COUNT(orders.order_id)}'), SPANNER_TABLE),
      {readDialects: GOOGLE_SPANNER}, "metric 'm': write dialect 'GoogleSQL' as 'SPANNER'."],
     ['an unanchored metric on a model whose every table is a GoogleSQL Spanner table',
-     model('      - name: party\n        abstract: true\n' +
+     model('  - name: party\n    abstract: true\n' +
            METRIC('{dialect: GoogleSQL, expression: SUM(amount)}').replace('entity: orders, ', ''), SPANNER_TABLE),
      {readDialects: GOOGLE_SPANNER}, "metric 'm': write dialect 'GoogleSQL' as 'SPANNER'."],
     ['a metric that reads a Spanner and a BigQuery table',
@@ -1114,14 +1255,14 @@ describe('profile checks', () => {
       "'BIGQUERY'; remove one of the two entries.";
   test.each([
     ['a field with no table',
-     UNBOUND + AMOUNT('{dialects: [{dialect: BIGQUERY, expression: a}, {dialect: GoogleSQL, expression: b}]}'),
-     TWICE("field 'orders.amount'", 'GoogleSQL')],
+     UNBOUND + AMOUNT('{nonportable_dialects: [{dialect: BIGQUERY, expression: a}, {dialect: GoogleSQL, expression: b}]}'),
+     true, TWICE("field 'orders.amount'", 'GoogleSQL')],
     ['a metric whose other entry is in lower case',
-     model(METRIC('{dialect: bigquery, expression: COUNT(orders.order_id)}, ' +
-                  '{dialect: GOOGLE_SQL, expression: COUNT(orders.order_id)}')),
-     TWICE("metric 'm'", 'GOOGLE_SQL')],
-  ])('leaves a vendor label as written on %s', async (_, input, error) => {
-    const res = await importSemanticModelYaml(input, {flavor: 'google'});
+     vanillaModel(METRIC('{dialect: bigquery, expression: COUNT(orders.order_id)}, ' +
+                         '{dialect: GOOGLE_SQL, expression: COUNT(orders.order_id)}')),
+     false, TWICE("metric 'm'", 'GOOGLE_SQL')],
+  ])('leaves a vendor label as written on %s', async (_, input, isStrict, error) => {
+    const res = await importSemanticModelYaml(input, {flavor: 'google', strict: isStrict});
     expect(res.errors).toEqual([error]);
   });
 
@@ -1129,7 +1270,7 @@ describe('profile checks', () => {
   // --transpile translates.
   test('translates a PostgreSQL label onto BigQuery tables', async () => {
     const res = await importSemanticModelYaml(
-        ossieDoc({source: 'orders', fieldExpr: '{dialects: [{dialect: PostgreSQL, expression: order_id}]}'}),
+        ossieDoc({source: 'orders', fieldExpr: '{nonportable_dialects: [{dialect: PostgreSQL, expression: order_id}]}'}),
         {flavor: 'google', sourcePrefix: BQ_PREFIX, transpile: true});
     expect(loadModels(res.files[0].content).models[0].entities[0].fields[0].dialects).toEqual([
       {dialect: 'POSTGRES', expression: 'order_id'},
@@ -1141,8 +1282,8 @@ describe('profile checks', () => {
   // several entities. A GoogleSQL database reads "customers" as text, so the
   // metric reaches orders alone.
   test('repairs an unanchored metric in the dialect it reads', async () => {
-    const input = model(AMOUNT('amount') + customers() +
-        `    metrics:\n      - {name: total, expression: 'SUM(orders.amount) + COUNT(DISTINCT "customers".id)'}\n`,
+    const input = vanillaModel(AMOUNT(ansiInline('amount')) + customers() +
+        `metrics:\n  - {name: total, expression: ${ansiInline(`'SUM(orders.amount) + COUNT(DISTINCT "customers".id)'`)}}\n`,
         SPANNER_TABLE);
     const metrics = async (readDialects: any) => (await importSemanticModelYaml(
         input, {flavor: 'google', readDialects})).files.slice(0, 1).flatMap(
@@ -1162,16 +1303,16 @@ describe('profile checks', () => {
     ['BigQuery tables, quoting only its qualifiers', BQ_TABLE,
      'COUNT(DISTINCT "customers".id) + COUNT("orders".order_id)'],
   ])('removes an unanchored metric whose translation reaches two entities, on %s', async (_, orders, metric) => {
-    const input = model(customers(orders) +
-        `    metrics:\n      - {name: m, expression: '${metric}'}\n`, orders);
+    const extra = customers(orders) +
+        `metrics:\n  - {name: m, expression: ${ansiInline(`'${metric}'`)}}\n`;
     const opts = {flavor: 'google' as const, transpile: true,
                   readDialects: lookup({spanner: 'GOOGLE_STANDARD_SQL'})};
-    const thirdParty = await importSemanticModelYaml(input, opts);
+    const thirdParty = await importSemanticModelYaml(vanillaModel(extra, orders), opts);
     expect(thirdParty.warnings).toContain(
         "metric 'm': removed unanchored metric whose expression reaches multiple entities " +
         "(customers, orders); add the metric back with an 'entity' anchor.");
     expect(loadModels(thirdParty.files[0].content).models[0].metrics).toEqual([]);
-    const firstParty = await importSemanticModelYaml(input, {...opts, ...strict});
+    const firstParty = await importSemanticModelYaml(model(extra, orders), {...opts, ...strict});
     expect(firstParty.errors).toEqual([
       "metric 'm' in model 'retail' (sales) has no 'entity' anchor and its expression reaches " +
       'multiple entities (customers, orders), so it does not resolve to a single entity; set ' +
@@ -1182,8 +1323,8 @@ describe('profile checks', () => {
   // BigQuery reads "orders".order_id as a field of the text 'orders', which
   // reaches no entity. The translation reaches orders.
   test('keeps an unanchored metric whose translation reaches one entity', async () => {
-    const input = model(`    metrics:\n      - {name: m, expression: 'COUNT("orders".order_id)'}\n`);
-    for (const opts of [{}, strict]) {
+    const extra = `metrics:\n  - {name: m, expression: ${ansiInline(`'COUNT("orders".order_id)'`)}}\n`;
+    for (const [input, opts] of [[vanillaModel(extra), {}], [model(extra), strict]] as const) {
       const res = await importSemanticModelYaml(input, {...opts, flavor: 'google', transpile: true});
       expect(loadModels(res.files[0].content).models[0].metrics[0].dialects).toContainEqual(
           {dialect: 'BIGQUERY', expression: 'COUNT(`orders`.order_id)'});
@@ -1191,15 +1332,16 @@ describe('profile checks', () => {
   });
 
   test('reads the dialect of a table a profile file binds', async () => {
-    const profileFiles = [{fileName: 'sales.profile.pg.yaml', content: 'name: pg\nentities:\n' +
+    const profileFiles = [{fileName: 'retail.profile.pg.yaml', content: 'name: pg\nentities:\n' +
         `  - name: orders\n    source: ${CLOUDSQL_PREFIX}/tables/orders\n    primary_key: [order_id]\n` +
-        '    fields:\n      - {name: order_id, expression: order_id}\n' +
-        AMOUNT('{dialects: [{dialect: POSTGRES, expression: amount}]}').slice(4)}];
-    const res = await importSemanticModelYaml(model(AMOUNT('amount')), {
-      ...strict, flavor: 'google', profileFiles, readDialects: SQLSERVER,
+        `    fields:\n      - {name: order_id, expression: ${ansiInline('order_id')}}\n` +
+        AMOUNT('{nonportable_dialects: [{dialect: POSTGRES, expression: amount}]}')}];
+    const res = await importSemanticModelYaml(model(AMOUNT(ansiInline('amount'))), {
+      ...strictProfile, flavor: 'google', profileFiles, readDialects: SQLSERVER,
     });
-    expect(res.errors).toEqual([
-      "[sales.profile.pg.yaml] profile 'pg': field 'orders.amount' has no expression for " +
+    expect(res.errors).toEqual([]);
+    expect(res.warnings).toEqual([
+      "[retail.profile.pg.yaml] profile 'pg': field 'orders.amount' has no expression for " +
       "SQLSERVER or ANSI_SQL, and this profile's sources are SQLSERVER; give it one",
     ]);
   });
@@ -1210,10 +1352,11 @@ describe('profile checks', () => {
     ['first-party', true, 'sales'],
     ['third-party', false, 'retail'],
   ])('reports a model file whose tables are in two databases (%s)', async (_, firstParty, doc) => {
-    const items = `      - name: items\n        source: ${SPANNER_TABLE}\n` +
-        '        primary_key: [order_id]\n        fields: [{name: order_id, expression: order_id}]\n';
+    const items = `  - name: items\n    source: ${SPANNER_TABLE}\n` +
+        `    primary_key: [order_id]\n    fields: [{name: order_id, expression: ${ansiInline('order_id')}}]\n`;
     const res = await importSemanticModelYaml(
-        model(items), {strict: firstParty, fileName: 'sales.yaml', flavor: 'google'});
+        firstParty ? model(items) : vanillaModel(items),
+        {strict: firstParty, fileName: 'sales.yaml', flavor: 'google'});
     const message = `model 'retail' (${doc}) binds entities in more than one database ` +
         "('orders', 'items'); bind the model file's entities to tables in one database.";
     expect([res.errors, res.warnings]).toEqual(firstParty ? [[message], []] : [[], [message]]);
@@ -1221,22 +1364,25 @@ describe('profile checks', () => {
 
   test('suggests no import for a field its own --transpile leaves untranslated', async () => {
     const toChar = (fmt: string) =>
-        AMOUNT(`{dialects: [{dialect: POSTGRES, expression: "TO_CHAR(amount, '${fmt}')"}]}`);
-    const metric = '    metrics:\n      - {name: years, entity: orders, expression: ' +
-        `{dialects: [{dialect: POSTGRES, expression: "COUNT(TO_CHAR(orders.amount, 'YYYY'))"}]}}\n`;
+        AMOUNT(`{nonportable_dialects: [{dialect: POSTGRES, expression: "TO_CHAR(amount, '${fmt}')"}]}`);
+    const metric = 'metrics:\n  - {name: years, entity: orders, expression: ' +
+        `{nonportable_dialects: [{dialect: POSTGRES, expression: "COUNT(TO_CHAR(orders.amount, 'YYYY'))"}]}}\n`;
     const res = await importSemanticModelYaml(model(toChar('YYYY') + metric), {
-      ...strict, flavor: 'google', transpile: true,
-      profileFiles: pg(KEYED + toChar('YY').slice(4)),
+      ...strictProfile, flavor: 'google', transpile: true,
+      profileFiles: pg(KEYED + toChar('YY')),
     });
-    expect(res.errors).toEqual([
-      "[sales.profile.pg.yaml] profile 'pg': field 'orders.amount' has no expression for " +
-          "BIGQUERY or ANSI_SQL, and this profile's sources are BIGQUERY; give it one",
-      "[sales.profile.pg.yaml] profile 'pg': metric 'years' has no expression for BIGQUERY " +
-          "or ANSI_SQL, and this profile's sources are BIGQUERY; give it one, or add it to " +
-          "'metrics_exclude'",
-      "field 'orders.amount' in model 'retail' (sales) has no expression for BIGQUERY or " +
-          "ANSI_SQL, and the model file binds entity 'orders' to a BIGQUERY source; give it one.",
-    ]);
+    expect(res.errors).toEqual([]);
+    expect(res.warnings).toContain(
+        "[retail.profile.pg.yaml] profile 'pg': field 'orders.amount' has no expression for " +
+        "BIGQUERY or ANSI_SQL, and this profile's sources are BIGQUERY; give it one");
+    expect(res.warnings).toContain(
+        "[retail.profile.pg.yaml] profile 'pg': metric 'years' has no expression for BIGQUERY " +
+        "or ANSI_SQL, and this profile's sources are BIGQUERY; give it one, or add it to " +
+        "'metrics_exclude'");
+    expect(res.warnings).toContain(
+        "field 'orders.amount' in model 'retail' (retail) has no expression for BIGQUERY or " +
+        "ANSI_SQL, and the model file binds entity 'orders' to a BIGQUERY source; give it one.");
+    expect(res.warnings.join('\n')).not.toContain('--transpile');
   });
 
   // A model with metric total, deploying `deployment` with profile `profile`.
@@ -1244,61 +1390,63 @@ describe('profile checks', () => {
   const SPANNER_GRAPH = `${SPANNER_DB}/graphs/g`;
   const onSpanner = (more = {}) =>
       ({...orders({source: SPANNER_TABLE})[0], ...more});
-  // [path, the label of pg's errors, its input and options]
-  const DEPLOYED: Array<[string, string, (d: object|object[], p: Profile) => [string, any]]> = [
-    ['a profile file', 'sales.profile.pg.yaml', (d, p) => [googleDoc({extra:
-        `    deployments: ${JSON.stringify([d].flat())}\n` +
-        "    metrics:\n      - {name: total, entity: orders, expression: 'COUNT(orders.order_id)'}\n"}),
-     {...strict, flavor: 'google', profileFiles: files([p])}]],
-    ['a GOOGLE block', 'sales.yaml', (d, p) => [ossieDoc({extra:
-        "    metrics:\n      - name: total\n        expression: {dialects: [{dialect: ANSI_SQL, expression: 'COUNT(orders.order_id)'}]}\n" +
-        `        custom_extensions: [{vendor_name: GOOGLE, data: '{"entity":"orders"}'}]\n` +
-        `    custom_extensions:\n      - vendor_name: GOOGLE\n        data: '${JSON.stringify({deployments: [d].flat(), profiles: [p]})}'\n`}),
+  // [path, the label of pg's errors, the document name, its input and options]
+  const DEPLOYED: Array<[string, string, string, (d: object|object[], p: Profile) => [string, any]]> = [
+    ['a profile file', 'retail.profile.pg.yaml', 'retail', (d, p) => [googleDoc({extra:
+        `deployments: ${JSON.stringify([d].flat())}\n` +
+        `metrics:\n  - {name: total, entity: orders, expression: ${ansiInline("'COUNT(orders.order_id)'")}}\n`}),
+     {...strictProfile, flavor: 'google', profileFiles: files([p])}]],
+    ['a GOOGLE block', 'sales.yaml', 'sales', (d, p) => [ossieDoc({extra:
+        `metrics:\n  - name: total\n    expression: ${ansiInline("'COUNT(orders.order_id)'")}\n` +
+        `    nonportable_extensions: [{vendor_name: GOOGLE, data: {entity: orders}}]\n` +
+        `nonportable_extensions:\n  - vendor_name: GOOGLE\n    data:\n${
+            yaml.stringify({deployments: [d].flat(), profiles: [p]}, {lineWidth: 0}).replace(/^/gm, '      ')}`}),
      {...strict, flavor: 'ossie'}]],
   ];
-  // [problem, deployments, profile, push's error, or its errors for pg's label]
+  // [problem, deployments, profile, push's error for (doc, label)]
   const DEPLOYMENT_PROBLEMS:
-      Array<[string, object|object[], Profile, string|((label: string) => string[])]> = [
+      Array<[string, object|object[], Profile, (doc: string, label: string) => string|string[]]> = [
     ['a deployment that names an unknown profile', {name: 'g', target: BQ_GRAPH, profile: 'nope'}, PG,
-     "[sales] model 'retail': deployment 'g' names unknown binding profile 'nope'; defined profiles: pg."],
+     doc => `[${doc}] model 'retail': deployment 'g' names unknown binding profile 'nope'; defined profiles: pg.`],
     ['a Spanner graph whose profile keeps a metric', {name: 's', target: SPANNER_GRAPH, profile: 'pg'}, onSpanner(),
-     "model 'retail' (sales) deployment 's' targets Spanner, which has no measures, and profile 'pg' " +
+     doc => `model 'retail' (${doc}) deployment 's' targets Spanner, which has no measures, and profile 'pg' ` +
      `leaves metric(s) 'total' available; name them in its 'metrics_exclude', or set it to "*".`],
     ['a BigQuery graph whose profile binds a Spanner table', {name: 'g', target: BQ_GRAPH, profile: 'pg'},
      // A GOOGLE block is in a vanilla model, which calls an entity a dataset.
-     onSpanner({metrics_exclude: '*'}), label => {
+     onSpanner({metrics_exclude: '*'}), (doc, label) => {
        const word = label === 'sales.yaml' ? 'dataset' : 'entity';
-       return [`[sales] deployment 'g' targets a BigQuery graph, but profile 'pg' binds ${word} 'orders' ` +
+       return [`[${doc}] deployment 'g' targets a BigQuery graph, but profile 'pg' binds ${word} 'orders' ` +
                `to a table outside BigQuery and BigLake. Bind the ${word} to a BigQuery or BigLake table ` +
                "in profile 'pg'."];
      }],
     ["a profile with a bad source alone, before a Spanner graph on the model file's own bindings",
      [{name: 'g', target: BQ_GRAPH, profile: 'pg'}, {name: 's', target: SPANNER_GRAPH}],
-     orders({source: 'orders'})[0], label => [badSource(label)]],
+     orders({source: 'orders'})[0],
+     (_, label) => [badSource(label, label === 'sales.yaml' ? 'dataset' : 'entity')]],
   ];
   test.each(DEPLOYMENT_PROBLEMS.flatMap(([problem, d, p, error]) => DEPLOYED.map(
-      ([path, label, build]) => [problem, path, ...build(d, p),
-                                 [typeof error === 'function' ? error(label) : error].flat()] as const)))(
+      ([path, label, doc, build]) => [problem, path, ...build(d, p),
+                                      [error(doc, label)].flat()] as const)))(
       'reports %s, in %s', async (_, __, input, opts, errors) => {
         const res = await importSemanticModelYaml(input, opts);
         expect(res.errors).toEqual(errors);
       });
 
-  test.each(DEPLOYED)('checks the deployments of each profile apart, in %s', async (_, __, build) => {
+  test.each(DEPLOYED)('checks the deployments of each profile apart, in %s', async (_, __, doc, build) => {
     const [input, opts] = build(
         [{name: 'a', target: BQ_GRAPH}, {name: 'b', target: `${BQ_GRAPH}2`, profile: 'pg'}], PG);
     const res = await importSemanticModelYaml(
         input.replace('COUNT(orders.order_id)', 'STDDEV(orders.order_id)'), opts);
-    expect(res.errors).toEqual(['a', 'b'].map(d => `model 'retail' (sales) deployment '${d}' ` +
+    expect(res.errors).toEqual(['a', 'b'].map(d => `model 'retail' (${doc}) deployment '${d}' ` +
         "targets BigQuery, where metric 'total' cannot be a measure: it uses STDDEV, which " +
         'BigQuery does not allow in a measure (SUM, AVG, COUNT, MIN, MAX).'));
   });
 
   // A deployment to `target` under a profile file that declares no name.
-  const nameless = (target: string, strict = true) => {
-    const [input, opts] = DEPLOYED[0][2](
+  const nameless = (target: string) => {
+    const [input, opts] = DEPLOYED[0][3](
         {name: 'g', target, profile: 'pg'}, (({name: _, ...rest}) => rest)(PG));
-    return [input, {...opts, strict}] as const;
+    return [input, opts] as const;
   };
   // The repair step's warning about model source 'shop.orders'.
   const UNACCEPTED =
@@ -1306,65 +1454,58 @@ describe('profile checks', () => {
       "the file until it is repointed, or until 'kcmd import' runs again with '--source-prefix'. A " +
       'table outside Google Cloud is written as the entry name of its Knowledge Catalog entry, ' +
       "'projects/<p>/locations/<l>/entryGroups/<g>/entries/<id>'.";
-  // [label, input and options, push's one message, then any profile problems
-  // import also reports]
+  // [label, input and options, push's one message]
   test.each([
     ['a profile file breaks a file rule', nameless(BQ_GRAPH),
-     "Profile file 'sales.profile.pg.yaml' declares no name; add 'name: pg'."],
+     "Profile file 'retail.profile.pg.yaml' declares no name; add 'name: pg'."],
     ['a profile file breaks a file rule beside a target in no accepted form', nameless(BQ_TABLE),
-     "Profile file 'sales.profile.pg.yaml' declares no name; add 'name: pg'."],
-    ['a third-party profile file breaks a file rule', nameless(BQ_GRAPH, false),
      "Profile file 'retail.profile.pg.yaml' declares no name; add 'name: pg'."],
     ['the loader warns about a source',
-     [googleDoc({source: 'shop.orders', extra: `    deployments: [{name: g, target: ${BQ_GRAPH}}]\n`}),
+     [ossieDoc({source: 'shop.orders', extra: `deployments: [{name: g, target: ${BQ_GRAPH}}]\n`}),
       {flavor: 'google'}],
      UNACCEPTED],
-    ["the loader warns about a source, apart from each profile's problems and each target",
-     [googleDoc({source: 'shop.orders', extra: `    deployments: [{name: g, target: ${BQ_TABLE}, profile: pg}]\n`}),
-      {flavor: 'google', profileFiles: files(orders({source: 'orders'}))}],
-     [`Model 'retail': deployment 'g' targets '${BQ_TABLE}', which is not a BigQuery graph, a Spanner graph or ` +
-      "an AlloyDB database. Write a GCP resource name: 'bigquery.googleapis.com/projects/<p>/datasets/<d>/" +
-      "propertyGraphs/<g>', 'spanner.googleapis.com/projects/<p>/instances/<i>/databases/<db>/graphs/<g>' or " +
-      "'alloydb.googleapis.com/projects/<p>/locations/<l>/clusters/<c>/databases/<db>'.",
-      UNACCEPTED, badSource('retail.profile.pg.yaml')]],
-  ] as const)('checks nothing more when %s', async (_, [input, opts], messages) => {
+  ] as const)('checks nothing more when %s', async (_, [input, opts], message) => {
     const res = await importSemanticModelYaml(input, opts);
-    expect([...res.errors, ...res.warnings]).toEqual([messages].flat());
+    expect([...res.errors, ...res.warnings]).toEqual([message]);
   });
 
-  // [mistake, input, push's message about it in document `doc`]
+  // [mistake, model snippet, push's message about it in document `doc`]
   const MODEL_MISTAKES: Array<[string, string, (doc: string) => string]> = [
     ['a metric that reads a column, not a field',
-     googleDoc({extra: "    metrics:\n      - {name: revenue, expression: 'SUM(orders.amount)'}\n"}),
+     `metrics:\n  - {name: revenue, expression: ${ansiInline("'SUM(orders.amount)'")}}\n`,
      doc => `metric 'revenue' in model 'retail' (${doc}): expression references 'orders.amount', ` +
          "but entity 'orders' has no field 'amount'; metric expressions must reference declared " +
          'fields, not physical columns.'],
-    ['a metric on an entity another extends', googleDoc({extra:
-         `      - name: items\n        extends: [orders]\n        source: ${BQ_PREFIX}/tables/items\n` +
-         '        primary_key: [order_id]\n        fields:\n          - {name: order_id, expression: order_id}\n' +
-         "    metrics:\n      - {name: m, entity: orders, expression: 'COUNT(orders.order_id)'}\n"}),
+    ['a metric on an entity another extends',
+     `  - name: items\n    extends: [orders]\n    source: ${BQ_PREFIX}/tables/items\n` +
+     `    primary_key: [order_id]\n    fields:\n      - {name: order_id, expression: ${ansiInline('order_id')}}\n` +
+     `metrics:\n  - {name: m, entity: orders, expression: ${ansiInline("'COUNT(orders.order_id)'")}}\n`,
      doc => `metric 'm' in model 'retail' (${doc}) belongs to 'orders', which is extended by ` +
          'another entity; a metric may belong only to a concrete leaf entity.'],
-    ['a relationship from an entity to itself', googleDoc({extra:
-         '          - {name: manager_id, expression: manager_id}\n    relationships:\n      - {name: ' +
-         'manager, from: orders, to: orders, from_columns: [manager_id], to_columns: [order_id]}\n'}),
-     doc => `relationship 'manager' in model 'retail' (${doc}) runs from 'orders' to itself; a ` +
-         'relationship joins two different entities.'],
     ['a graph whose entities have no primary key',
-     googleDoc({extra: `    deployments: [{name: g, target: ${BQ_GRAPH}}]\n`})
-         .replace('        primary_key: [order_id]\n', ''),
+     `__NO_PK__deployments: [{name: g, target: ${BQ_GRAPH}}]\n`,
      doc => `model 'retail' (${doc}) deployment 'g' uses the model file's own bindings, which ` +
          "leave entity 'orders' without a primary_key; a BigQuery graph deployment needs a " +
-         'primary_key on every concrete leaf entity. Declare primary_key on the entity, or use ' +
-         'a named profile that states one.'],
-    ['an aspect too large for Knowledge Catalog', googleDoc({source: `${BQ_TABLE}\n        ` +
-         `ai_context: {examples: ${JSON.stringify(Array.from({length: 70}, (_, i) => 'e'.repeat(2000) + i))}}`}),
+         'primary_key on every concrete leaf entity. Declare primary_key on the entity.'],
+    ['an aspect too large for Knowledge Catalog',
+     `__BIG_AI__`,
      () => `aspect '${process.env.KC_TYPE_PROJECT ?? 'dataplex-types'}.global.overview' of entry ` +
          "'retail/entities/orders' is too large to store in Knowledge Catalog: its data takes " +
          '141194 bytes, and one aspect holds at most 122880.'],
   ];
-  test.each(MODEL_MISTAKES.flatMap(([mistake, input, message]) => [true, false].map(
-      first => [mistake, first ? 'first-party' : 'third-party', first, input, message] as const)))(
+  const mistakeInput = (build: typeof googleDoc, spec: string) => {
+    if (spec === '__BIG_AI__') {
+      return build({source: `${BQ_TABLE}\n    ` +
+          `ai_context: {examples: ${JSON.stringify(Array.from({length: 70}, (_, i) => 'e'.repeat(2000) + i))}}`});
+    }
+    if (spec.startsWith('__NO_PK__')) {
+      return build({extra: spec.slice('__NO_PK__'.length)}).replace('    primary_key: [order_id]\n', '');
+    }
+    return build({extra: spec});
+  };
+  test.each(MODEL_MISTAKES.flatMap(([mistake, spec, message]) => [true, false].map(
+      first => [mistake, first ? 'first-party' : 'third-party', first,
+                mistakeInput(first ? googleDoc : ossieDoc, spec), message] as const)))(
       'reports %s in a %s import, as push does', async (_, __, first, input, message) => {
         const res = await importSemanticModelYaml(
             input, first ? {...strict, flavor: 'google'} : {flavor: 'google'});
@@ -1372,37 +1513,42 @@ describe('profile checks', () => {
         if (!first) expect(res.warnings.at(-1)).toBe(message('retail'));
       });
 
-  // [what push's line is about, input, profile files, the line push prints
+  // [what push's line is about, input builder, profile files, the line push prints
   // about it in document `doc`]
-  const PUSH_LINES: Array<[string, string, ReturnType<typeof pg>, (doc: string) => string]> = [
+  const PUSH_LINES: Array<[string, (b: typeof model) => string, ReturnType<typeof pg>, (doc: string) => string]> = [
     ['an entity the catalog holds without keys',
-     model('').replace('        primary_key: [order_id]\n', ''), [],
+     b => b('').replace('    primary_key: [order_id]\n', ''), [],
      () => "Warning: [retail] entity 'orders': no keys declared in the source model; declare " +
-         'primary_key or unique_keys in the model file or in a profile to record a key in ' +
-         'Knowledge Catalog'],
+         'primary_key or unique_keys in the model file to record a key in Knowledge Catalog'],
     ['a field pruning leaves out',
-     model(`          - {name: extra}\n    deployments: [{name: a, target: ${ALLOYDB_DB}}]\n`,
-           `${ALLOYDB_DB}/schemas/public/tables/orders`), [],
+     b => b(`      - {name: extra}\ndeployments: [{name: a, target: ${ALLOYDB_DB}}]\n`,
+            `${ALLOYDB_DB}/schemas/public/tables/orders`), [],
      doc => `Warning: field 'orders.extra' in model 'retail' (${doc}, deployment 'a') has no ` +
          'expression, so it is unavailable there.'],
-    ['an entity two graphs named g leave out', model(
-         `      - name: items\n        abstract: true\n` +
-         `    deployments: [{name: g, target: ${BQ_GRAPH}}, ` +
-         `{name: h, target: ${BQ_GRAPH.replace('/sales/', '/dev/')}}]\n`), [],
+    ['an entity two graphs named g leave out',
+     b => b(`  - name: items\n    abstract: true\n` +
+            `deployments: [{name: g, target: ${BQ_GRAPH}}, ` +
+            `{name: h, target: ${BQ_GRAPH.replace('/sales/', '/dev/')}}]\n`), [],
      () => "Warning: [retail -> g] abstract entity 'items' has no table, and no entity with a " +
          'node table extends it, so it produces no graph element'],
     ['a field a profile excludes',
-     model(`          - {name: extra, expression: extra}\n    deployments: [{name: g, target: ${BQ_GRAPH}, profile: pg}]\n`),
+     b => b(`      - {name: extra, expression: ${ansiInline('extra')}}\ndeployments: [{name: g, target: ${BQ_GRAPH}, profile: pg}]\n`),
      pg(`${KEYED}    fields_exclude: [extra]\n`),
      doc => `Note: model 'retail' (${doc}, deployment 'g') excludes field 'orders.extra'.`],
   ];
-  test.each(PUSH_LINES.flatMap(([what, input, profileFiles, line]) => [true, false].map(
-      first => [what, first ? 'first-party' : 'third-party', first, input, profileFiles, line] as const)))(
+  test.each(PUSH_LINES.flatMap(([what, buildInput, profileFiles, line]) => {
+    const firstPartyDoc = profileFiles.length ? 'retail' : 'sales';
+    const rows: Array<[string, string, boolean, string, string, ReturnType<typeof pg>, string]> = [
+      [what, 'first-party', true, `${firstPartyDoc}.yaml`, buildInput(model), profileFiles, line(firstPartyDoc)],
+      // Sibling profile files are Google-flavor first-party only in 0.3.0.
+      ...profileFiles.length ? [] : [[what, 'third-party', false, 'sales.yaml', buildInput(vanillaModel), profileFiles, line('retail')] as [string, string, boolean, string, string, ReturnType<typeof pg>, string]],
+    ];
+    return rows;
+  }))(
       "gives push's warning, or leaves out push's note, about %s in a %s import",
-      async (_, __, first, input, profileFiles, line) => {
+      async (_, __, first, fileName, input, profileFiles, text) => {
         const res = await importSemanticModelYaml(
-            input, {strict: first, fileName: 'sales.yaml', flavor: 'google', profileFiles});
-        const text = line(first ? 'sales' : 'retail');
+            input, {strict: first, fileName, flavor: 'google', profileFiles});
         // Import prints each warning once, and leaves out push's notes.
         const body = text.replace(/^(Warning|Note): /, '');
         expect(res.errors).toEqual([]);
@@ -1426,17 +1572,14 @@ describe('profile checks', () => {
 
 describe('vanilla output, extensions, and targets', () => {
   test(
-      'wraps short-form expression, moves relationship description into GOOGLE block, and warns on unaccepted source',
+      'moves relationship description into GOOGLE block, keeps DBT extension, and warns on unaccepted source',
       async () => {
         const extra =
-            `      - name: customers\n        source: customers\n        primary_key: [customer_id]\n        fields:\n          - name: customer_id\n            expression: "customer_id"\n    relationships:\n      - name: order_customer\n        from: orders\n        to: customers\n        from_columns: [order_id]\n        to_columns: [customer_id]\n        description: "Customer who placed the order"\n    custom_extensions:\n      - vendor_name: DBT\n        data: '{"meta":"kept"}'\n`;
+            `  - name: customers\n    source: customers\n    primary_key: [customer_id]\n    fields:\n      - name: customer_id\n        expression: {nonportable_dialects: [{dialect: ANSI_SQL, expression: "customer_id"}]}\nrelationships:\n  - name: order_customer\n    from: orders\n    to: customers\n    from_columns: [order_id]\n    to_columns: [customer_id]\n    description: "Customer who placed the order"\nnonportable_extensions:\n  - vendor_name: DBT\n    data: {meta: kept}\n`;
         const res = await importSemanticModelYaml(
-            ossieDoc({fieldExpr: '"order_id"', extra}));
+            ossieDoc({fieldExpr: '{nonportable_dialects: [{dialect: ANSI_SQL, expression: "order_id"}]}', extra}));
 
         expect(res.ok).toBe(true);
-        expect(res.warnings).toContain(
-            `field 'orders.order_id': wrote the string expression as an ` +
-            `'ANSI_SQL' dialects entry.`);
         expect(res.warnings.some(w => w.includes('order_customer'))).toBe(true);
         expect(res.warnings.some(w => w.includes('--source-prefix')))
             .toBe(true);
@@ -1449,7 +1592,7 @@ describe('vanilla output, extensions, and targets', () => {
         expect(loaded.relationships[0].description)
             .toBe('Customer who placed the order');
         expect(loaded.customExtensions).toEqual([
-          {vendorName: 'DBT', data: '{"meta":"kept"}'},
+          {vendorName: 'DBT', data: {meta: 'kept'}},
         ]);
       });
 
@@ -1458,7 +1601,7 @@ describe('vanilla output, extensions, and targets', () => {
       'resource URI',
       googleDoc({
         extra:
-            '    deployments:\n      - name: prod\n        target: "//bigquery.googleapis.com/projects/acme/datasets/sales/propertyGraphs/retail"\n',
+            'deployments:\n  - name: prod\n    target: "//bigquery.googleapis.com/projects/acme/datasets/sales/propertyGraphs/retail"\n',
       }),
       '//bigquery.googleapis.com/projects/acme/datasets/sales/propertyGraphs/retail',
     ],
@@ -1466,7 +1609,7 @@ describe('vanilla output, extensions, and targets', () => {
       'Knowledge Catalog name',
       googleDoc({
         extra:
-            '    deployments:\n      - name: prod\n        target: "bigquery:graph:acme.sales.retail"\n',
+            'deployments:\n  - name: prod\n    target: "bigquery:graph:acme.sales.retail"\n',
       }),
       'bigquery:graph:acme.sales.retail',
     ],
@@ -1474,7 +1617,7 @@ describe('vanilla output, extensions, and targets', () => {
       'GOOGLE-block deployments URI',
       ossieDoc({
         extra:
-            '    custom_extensions:\n      - vendor_name: GOOGLE\n        data: \'{"deployments":[{"name":"prod","target":"//bigquery.googleapis.com/projects/acme/datasets/sales/propertyGraphs/retail"}]}\'\n',
+            'nonportable_extensions:\n  - vendor_name: GOOGLE\n    data: {deployments: [{name: prod, target: "//bigquery.googleapis.com/projects/acme/datasets/sales/propertyGraphs/retail"}]}\n',
       }),
       '//bigquery.googleapis.com/projects/acme/datasets/sales/propertyGraphs/retail',
     ],
@@ -1645,7 +1788,7 @@ describe('sources', () => {
     const entry = 'projects/acme/locations/us/entryGroups/sf/entries/orders';
     const doc = ossieDoc({
       source: entry,
-      fieldExpr: '{dialects: [{dialect: SNOWFLAKE, expression: order_id}]}',
+      fieldExpr: '{nonportable_dialects: [{dialect: SNOWFLAKE, expression: order_id}]}',
     });
     const res = await importSemanticModelYaml(doc, {sourcePrefix: BQ_PREFIX});
     expect([res.ok, res.warnings, res.files[0].content])
@@ -1696,7 +1839,7 @@ describe('sources', () => {
       (await importSemanticModelYaml(
            ossieDoc({
              source: `'${bare}'`,
-             fieldExpr: '{dialects: [{dialect: ANSI_SQL, expression: order_id}]}',
+             fieldExpr: '{nonportable_dialects: [{dialect: ANSI_SQL, expression: order_id}]}',
            }),
            {sourcePrefix}))
           .warnings;
@@ -1743,22 +1886,22 @@ describe('sources', () => {
   });
 
   const BQ_GRAPH = `${BQ_PREFIX}/propertyGraphs/g`;
-  // [what, the input, the report, the line import writes]. In strict mode the
+  // [what, overrides, the report, the line import writes]. In strict mode the
   // report says what the input needs.
   test.each([
-    ['a source', googleDoc({source: `" ${BQ_TABLE}"`}),
+    ['a source', {source: `" ${BQ_TABLE}"`},
      `entity 'orders': removed the whitespace around source '${BQ_TABLE}'.`,
      `source: "${BQ_TABLE}"\n`],
     ['a deployment target',
-     googleDoc({extra: `    deployments: [{name: g, target: "${BQ_GRAPH} "}]\n`}),
+     {extra: `deployments: [{name: g, target: "${BQ_GRAPH} "}]\n`},
      `deployment 'g': removed the whitespace around target '${BQ_GRAPH}'.`,
      `target: "${BQ_GRAPH}"}]\n`],
   ])('removes the whitespace around %s, and refuses it in strict mode',
-     async (_, input, report, written) => {
-       const res = await importSemanticModelYaml(input, {flavor: 'google'});
+     async (_, overrides, report, written) => {
+       const res = await importSemanticModelYaml(ossieDoc(overrides), {flavor: 'google'});
        expect(res.warnings).toEqual([report]);
        expect(res.files[0].content).toContain(written);
-       expect((await importSemanticModelYaml(input, {flavor: 'google', strict: true}))
+       expect((await importSemanticModelYaml(googleDoc(overrides), {flavor: 'google', strict: true}))
                   .errors).toEqual([report.replace(': removed ', ': remove ')]);
      });
 
@@ -1783,7 +1926,7 @@ describe('sources', () => {
         expect(loaded.models[0].entities[0].dataSource).toBe('');
         const rejected =
             "dataset 'orders': query-valued source 'SELECT * FROM sales.orders' " +
-            "is not supported, and version '0.2.0.dev0' requires a table " +
+            "is not supported, and version '0.3.0.dev0' requires a table " +
             "'source' on every dataset. Bind the dataset to a table and " +
             'import again';
         expect(ossieRes.errors).toEqual([
@@ -1817,10 +1960,10 @@ describe('sources completed from an entry group', () => {
   ];
   // Each [dataset, source] pair as a dataset of a vanilla model.
   const model = (...datasets: Array<[string, string]>) =>
-      'version: "0.2.0.dev0"\nsemantic_model:\n  - name: retail\n    datasets:\n' +
-      datasets.map(([name, source]) => `      - name: ${name}\n        source: ${
-          source}\n        primary_key: [id]\n        fields:\n          - name: id\n` +
-          `            expression: {dialects: [{dialect: ANSI_SQL, expression: ${name}.id}]}\n`)
+      'version: "0.3.0.dev0"\nname: retail\ndatasets:\n' +
+      datasets.map(([name, source]) => `  - name: ${name}\n    source: ${
+          source}\n    primary_key: [id]\n    fields:\n      - name: id\n` +
+          `        expression: {nonportable_dialects: [{dialect: ANSI_SQL, expression: id}]}\n`)
           .join('');
   // A lister that records each call and yields ENTRIES, or throws `error`.
   const lister = (error?: string) => {
@@ -1939,11 +2082,11 @@ describe('dialects and datatypes', () => {
       'maps dialect aliases and drops non-SQL dialects',
       async () => {
         const extra =
-            `          - name: amount\n            datatype: Opaque\n            expression:\n              dialects:\n                - {dialect: GOOGLESQL, expression: "amount"}\n                - {dialect: POSTGRESQL, expression: "amount"}\n                - {dialect: TSQL, expression: "amount"}\n          - name: bi_only\n            datatype: datetimetz\n            expression:\n              dialects:\n                - {dialect: MDX, expression: "[Measures].[BiOnly]"}\n`;
+            `      - name: amount\n        datatype: Opaque\n        expression:\n          nonportable_dialects:\n            - {dialect: GOOGLESQL, expression: "amount"}\n            - {dialect: POSTGRESQL, expression: "amount"}\n            - {dialect: TSQL, expression: "amount"}\n      - name: bi_only\n        datatype: datetimetz\n        expression:\n          nonportable_dialects:\n            - {dialect: MDX, expression: "[Measures].[BiOnly]"}\n`;
         const res = await importSemanticModelYaml(
             ossieDoc({
               fieldExpr:
-                  '{\n              dialects: [{dialect: GOOGLE_SQL, expression: "order_id"}, {dialect: TABLEAU, expression: "[Order ID]"}]\n            }\n            datatype: integer',
+                  '{\n          nonportable_dialects: [{dialect: GOOGLE_SQL, expression: "order_id"}, {dialect: TABLEAU, expression: "[Order ID]"}]\n        }\n        datatype: integer',
               extra,
             }),
             {flavor: 'google'});
@@ -1969,16 +2112,17 @@ describe('dialects and datatypes', () => {
   // Every import drops Opaque in any letter case, which kcmd reads as no
   // datatype, and reports it.
   test.each([
-    ['a Google file', {strict: true}, ['datatype: integer']],
+    ['a Google file', googleDoc, {strict: true}, ['datatype: integer']],
     [
       'a Google file converted to vanilla',
+      googleDoc,
       {flavor: 'ossie' as const, strict: true},
       ['datatype: Integer', 'dialect: ANSI_SQL'],
     ],
-    ['a third-party Google file', {}, ['datatype: integer']],
-  ])('keeps each datatype the output flavor accepts, and drops Opaque, in %s', async (_, opts, lines) => {
+    ['a third-party vanilla file written as Google', ossieDoc, {flavor: 'google' as const}, ['datatype: integer']],
+  ])('keeps each datatype the output flavor accepts, and drops Opaque, in %s', async (_, build, opts, lines) => {
     const res = await importSemanticModelYaml(
-        googleDoc({extra: '            datatype: integer\n          - name: amount\n            datatype: OPAQUE\n            expression: amount\n'}),
+        build({extra: '        datatype: integer\n      - name: amount\n        datatype: OPAQUE\n        expression: {nonportable_dialects: [{dialect: ANSI_SQL, expression: amount}]}\n'}),
         opts);
 
     expect(res.errors).toEqual([]);
@@ -1994,17 +2138,17 @@ describe('dialects and datatypes', () => {
       'reports an error when a vanilla field is left with no supported dialect, and for such a metric with --input first-party %p',
       async strict => {
         const extra =
-            `    metrics:\n      - name: total_orders\n        expression:\n          dialects:\n            - {dialect: MAQL, expression: "SELECT COUNT(order_id)"}\n`;
+            `metrics:\n  - name: total_orders\n    expression:\n      nonportable_dialects:\n        - {dialect: MAQL, expression: "SELECT COUNT(order_id)"}\n`;
         const res = await importSemanticModelYaml(ossieDoc({
           fieldExpr:
-              '{\n              dialects: [{dialect: MAQL, expression: "1"}]\n            }',
+              '{\n          nonportable_dialects: [{dialect: MAQL, expression: "1"}]\n        }',
           extra,
         }), {strict});
 
         expect(res.ok).toBe(false);
         expect(res.errors).toContain(
             "field 'orders.order_id': 'expression' has no entry in a supported SQL dialect, and " +
-            "version '0.2.0.dev0' requires an 'expression' on every field; add one.");
+            "version '0.3.0.dev0' requires an 'expression' on every field; add one.");
         expect(strict ? res.errors : res.warnings).toContain(strict ?
             "metric 'total_orders': 'expression' has no entry in a supported SQL dialect; add one." :
             "metric 'total_orders': removed the metric, since 'expression' has no entry in a supported " +
@@ -2017,7 +2161,7 @@ describe('dialects and datatypes', () => {
         const res = await importSemanticModelYaml(
             ossieDoc({
               fieldExpr:
-                  '{dialects: [{dialect: ANSI_SQL, expression: order_id}, {expression: "CAST(order_id AS STRING)"}]}',
+                  '{nonportable_dialects: [{dialect: ANSI_SQL, expression: order_id}, {expression: "CAST(order_id AS STRING)"}]}',
             }),
             {flavor: 'google'});
 
@@ -2029,10 +2173,10 @@ describe('dialects and datatypes', () => {
 
 describe('unsupported constructs, lengths, and strict repairs', () => {
   test(
-      'removes extra models, prunes unanchored metrics, and truncates descriptions > 2000 chars',
+      'prunes unanchored metrics and truncates descriptions > 2000 chars',
       async () => {
-        const extra = `      - name: customers\n        source: ${
-            BQ_TABLE}\n        primary_key: [customer_id]\n        fields:\n          - name: customer_id\n            expression:\n              dialects: [{dialect: BIGQUERY, expression: "customer_id"}]\n    metrics:\n      - name: row_count\n        expression: "COUNT(*)"\n        custom_extensions:\n          - vendor_name: DBT\n            data: "{}"\n      - name: cross_entity\n        expression:\n          dialects: [{dialect: BIGQUERY, expression: "COUNT(orders.order_id) + COUNT(customers.customer_id)"}]\n      - name: valid_orders\n        expression:\n          dialects: [{dialect: BIGQUERY, expression: "COUNT(orders.order_id)"}]\n  - name: extra_model\n    datasets: []\n`;
+        const extra = `  - name: customers\n    source: ${
+            BQ_TABLE}\n    primary_key: [customer_id]\n    fields:\n      - name: customer_id\n        expression:\n          nonportable_dialects: [{dialect: BIGQUERY, expression: "customer_id"}]\nmetrics:\n  - name: row_count\n    expression:\n      nonportable_dialects: [{dialect: BIGQUERY, expression: "COUNT(*)"}]\n    nonportable_extensions:\n      - vendor_name: DBT\n        data: {}\n  - name: cross_entity\n    expression:\n      nonportable_dialects: [{dialect: BIGQUERY, expression: "COUNT(orders.order_id) + COUNT(customers.customer_id)"}]\n  - name: valid_orders\n    expression:\n      nonportable_dialects: [{dialect: BIGQUERY, expression: "COUNT(orders.order_id)"}]\n`;
         const res = await importSemanticModelYaml(
             ossieDoc({modelDescription: 'x'.repeat(2105), extra}));
         const googleRes = await importSemanticModelYaml(
@@ -2041,10 +2185,9 @@ describe('unsupported constructs, lengths, and strict repairs', () => {
             ossieDoc({extra}), {flavor: 'google', strict: true});
 
         expect(res.ok).toBe(true);
-        expect(res.warnings.some(w => w.includes('extra_model'))).toBe(true);
         expect(res.warnings.some(
                    w => w.includes('row_count') &&
-                       w.includes('GOOGLE custom_extensions block')))
+                       w.includes('GOOGLE nonportable_extensions block')))
             .toBe(true);
         expect(res.warnings.some(w => w.includes('cross_entity'))).toBe(true);
         expect(googleRes.warnings.some(
@@ -2053,7 +2196,7 @@ describe('unsupported constructs, lengths, and strict repairs', () => {
             .toBe(true);
         expect(strictRes.errors.some(
                    e => e.includes('row_count') &&
-                       e.includes('GOOGLE custom_extensions block')))
+                       e.includes('GOOGLE nonportable_extensions block')))
             .toBe(true);
         const loaded = loadModels(res.files[0].content);
         expect(loaded.models).toHaveLength(1);
@@ -2065,12 +2208,12 @@ describe('unsupported constructs, lengths, and strict repairs', () => {
 
   // A GOOGLE block comes only in strict mode, which writes no file.
   test.each([
-    ['written natively', googleDoc, 'description: %s', false],
-    ['in a GOOGLE block', ossieDoc, `custom_extensions: [{vendor_name: GOOGLE, data: '{"description": "%s"}'}]`, true],
-  ])('reports a relationship description over 2,000 characters %s', async (_, build, line, strict) => {
+    ['written natively', ossieDoc, 'description: %s', {flavor: 'google' as const}, false],
+    ['in a GOOGLE block', ossieDoc, `nonportable_extensions: [{vendor_name: GOOGLE, data: {description: "%s"}}]`, {strict: true}, true],
+  ])('reports a relationship description over 2,000 characters %s', async (_, build, line, opts, strict) => {
     const res = await importSemanticModelYaml(build({
-      extra: joined('oc', `        ${line.replace('%s', 'd'.repeat(2005))}\n`),
-    }), {strict});
+      extra: joined('oc', `    ${line.replace('%s', 'd'.repeat(2005))}\n`),
+    }), opts);
 
     expect([...res.warnings, ...res.errors]).toEqual([strict ?
       "relationship 'oc': 'description' has 2005 characters; shorten it to 2000 or fewer." :
@@ -2082,7 +2225,7 @@ describe('unsupported constructs, lengths, and strict repairs', () => {
 
   test('counts a description without its surrounding whitespace, as push does', async () => {
     const input = googleDoc({
-      extra: joined('oc', `        description: |\n          ${'d'.repeat(2000)}\n`),
+      extra: joined('oc', `    description: |\n      ${'d'.repeat(2000)}\n`),
     });
     const res = await importSemanticModelYaml(input, {strict: true});
 
@@ -2091,9 +2234,9 @@ describe('unsupported constructs, lengths, and strict repairs', () => {
   });
 
   test('cuts a description before a surrogate pair it would split', async () => {
-    const res = await importSemanticModelYaml(googleDoc({
-      extra: joined('oc', `        description: " ${'d'.repeat(1999)}\u{1F600}${'d'.repeat(10)} "\n`),
-    }));
+    const res = await importSemanticModelYaml(ossieDoc({
+      extra: joined('oc', `    description: " ${'d'.repeat(1999)}\u{1F600}${'d'.repeat(10)} "\n`),
+    }), {flavor: 'google'});
 
     expect(res.warnings).toEqual(
         [`relationship 'oc': truncated 'description' from 2011 to 1999 characters.`]);
@@ -2105,7 +2248,7 @@ describe('unsupported constructs, lengths, and strict repairs', () => {
     [
       'non-SQL dialect in strict mode', googleDoc({
         fieldExpr:
-            '{\n              dialects: [{dialect: MDX, expression: "1"}, {dialect: BIGQUERY, expression: "order_id"}]\n            }'
+            '{\n          nonportable_dialects: [{dialect: MDX, expression: "1"}, {dialect: BIGQUERY, expression: "order_id"}]\n        }'
       })
     ],
     [
@@ -2116,14 +2259,14 @@ describe('unsupported constructs, lengths, and strict repairs', () => {
       'multi-dialect metric with blank SQL entry',
       googleDoc({
         extra:
-            '    metrics:\n      - name: m1\n        expression:\n          dialects: [{dialect: BIGQUERY, expression: "COUNT(*)"}, {dialect: ANSI_SQL, expression: "   "}]\n',
+            'metrics:\n  - name: m1\n    expression:\n      nonportable_dialects: [{dialect: BIGQUERY, expression: "COUNT(*)"}, {dialect: ANSI_SQL, expression: "   "}]\n',
       }),
     ],
     [
       'metric with empty-string entity anchor',
       googleDoc({
         extra:
-            '    metrics:\n      - name: m1\n        entity: ""\n        expression: "COUNT(*)"\n',
+            'metrics:\n  - name: m1\n    entity: ""\n    expression: {sql: "COUNT(*)"}\n',
       }),
     ],
   ])('reports %s as an error', async (_, input) => {
@@ -2136,55 +2279,56 @@ describe('unsupported constructs, lengths, and strict repairs', () => {
 
 describe('first-party flavor conversion (vanilla <-> Google)', () => {
   const googleModelYaml = `
-version: "0.2.0.dev0/google"
-semantic_model:
-  - name: retail
-    ai_context:
-      instructions: "Retail model"
-      synonyms: [commerce]
-      examples: ["total orders"]
-      custom:
-        owner: analytics
-        flag: "yes"
-    deployments:
-      - name: prod_bq
-        target: bigquery.googleapis.com/projects/acme/datasets/sales/propertyGraphs/retail
-        profile: prod
-    entities:
-      - name: orders
-        source: ${BQ_TABLE}
-        primary_key: [order_id]
-        extends: [base_orders]
-        fields:
-          - name: order_id
-            expression: "order_id"
-      - name: base_orders
-        source: ${BQ_TABLE}
-        primary_key: [order_id]
-        fields:
-          - name: order_id
-            datatype: Integer
-            expression:
-              dialects:
-                - dialect: BIGQUERY
-                  expression: "order_id"
-      - name: customers
-        source: ${BQ_TABLE}
-        primary_key: [order_id]
-        fields:
-          - name: order_id
-            expression: {dialects: [{dialect: BIGQUERY, expression: order_id}]}
-    relationships:
-      - name: order_base
-        from: orders
-        to: customers
-        from_columns: [order_id]
-        to_columns: [order_id]
-        description: "Order to base"
-    metrics:
-      - name: total_orders
-        entity: orders
-        expression: "COUNT(*)"
+version: "0.3.0.dev0/google"
+name: retail
+ai_context:
+  instructions: "Retail model"
+  synonyms: [commerce]
+  examples: ["total orders"]
+  custom:
+    owner: analytics
+    flag: "yes"
+deployments:
+  - name: prod_bq
+    target: bigquery.googleapis.com/projects/acme/datasets/sales/propertyGraphs/retail
+    profile: prod
+entities:
+  - name: orders
+    source: ${BQ_TABLE}
+    primary_key: [order_id]
+    extends: [base_orders]
+    fields:
+      - name: order_id
+        expression: {nonportable_dialects: [{dialect: ANSI_SQL, expression: "order_id"}]}
+      - name: order_status
+        expression: {nonportable_dialects: [{dialect: ANSI_SQL, expression: "order_status"}]}
+  - name: base_orders
+    source: ${BQ_TABLE}
+    primary_key: [order_id]
+    fields:
+      - name: order_id
+        datatype: Integer
+        expression:
+          nonportable_dialects:
+            - dialect: BIGQUERY
+              expression: "order_id"
+  - name: customers
+    source: ${BQ_TABLE}
+    primary_key: [order_id]
+    fields:
+      - name: order_id
+        expression: {nonportable_dialects: [{dialect: BIGQUERY, expression: order_id}]}
+relationships:
+  - name: order_base
+    from: orders
+    to: customers
+    from_columns: [order_id]
+    to_columns: [order_id]
+    description: "Order to base"
+metrics:
+  - name: total_orders
+    entity: orders
+    expression: {nonportable_dialects: [{dialect: ANSI_SQL, expression: "COUNT(*)"}]}
 `;
   const longSql =
       `CASE WHEN order_id > 0 THEN 'known order' ELSE 'unknown order' END`;
@@ -2196,15 +2340,17 @@ entities:
     primary_key: [order_id]
     fields:
       - name: order_id
-        expression: {dialects: [{dialect: BIGQUERY, expression: "${longSql}"}]}
+        expression: {nonportable_dialects: [{dialect: ANSI_SQL, expression: order_id}]}
+      - name: order_status
+        expression: {nonportable_dialects: [{dialect: BIGQUERY, expression: "${longSql}"}]}
   - name: base_orders
     source: ${BQ_TABLE}
     primary_key: [order_id]
-    fields: [{name: order_id, expression: order_id}]
+    fields: [{name: order_id, expression: {nonportable_dialects: [{dialect: ANSI_SQL, expression: order_id}]}}]
   - name: customers
     source: ${BQ_TABLE}
     primary_key: [order_id]
-    fields: [{name: order_id, expression: order_id}]
+    fields: [{name: order_id, expression: {nonportable_dialects: [{dialect: ANSI_SQL, expression: order_id}]}}]
 relationships:
   - name: order_base
     from_columns: [order_id]
@@ -2212,109 +2358,100 @@ relationships:
 `;
 
   test(
-      'converts vanilla 0.2.0.dev0 with GOOGLE blocks and custom ai_context to Google flavor and profile files',
+      'converts vanilla 0.3.0.dev0 with GOOGLE blocks and custom ai_context to Google flavor and profile files',
       async () => {
         const input = `
-version: "0.2.0.dev0"
-semantic_model:
-  - name: retail
-    ai_context:
-      instructions: "Retail model"
-      owner: analytics
-    datasets:
-      - name: orders
-        source: ${BQ_TABLE}
-        primary_key: [order_id]
-        fields:
-          - name: order_id
-            expression:
-              dialects:
-                - dialect: SNOWFLAKE
-                  expression: "order_id"
-        ai_context:
-          tier: gold
-        custom_extensions:
-          - vendor_name: GOOGLE
-            data: '{"extends":["base_orders"]}'
-      - name: base_orders
-        source: ${BQ_TABLE}
-        primary_key: [order_id]
-        fields:
-          - name: order_id
-            expression:
-              dialects:
-                - dialect: BIGQUERY
-                  expression: "order_id"
-      - name: customers
-        source: ${BQ_TABLE}
-        primary_key: [order_id]
-        fields:
-          - name: order_id
-            expression: {dialects: [{dialect: BIGQUERY, expression: order_id}]}
-    relationships:
-      - name: order_base
-        from: orders
-        to: customers
-        from_columns: [order_id]
-        to_columns: [order_id]
-        custom_extensions:
-          - vendor_name: GOOGLE
-            data: '{"description":"Order to base"}'
-    metrics:
-      - name: total_orders
+version: "0.3.0.dev0"
+name: retail
+ai_context:
+  instructions: "Retail model"
+  owner: analytics
+datasets:
+  - name: orders
+    source: ${BQ_TABLE}
+    primary_key: [order_id]
+    fields:
+      - name: order_id
         expression:
-          dialects:
-            - dialect: BIGQUERY
-              expression: "COUNT(*)"
-        custom_extensions:
-          - vendor_name: GOOGLE
-            data: '{"entity":"orders"}'
-          - vendor_name: DBT
-            data: '{"keep":true}'
-    custom_extensions:
+          nonportable_dialects:
+            - dialect: SNOWFLAKE
+              expression: "order_id"
+    ai_context:
+      tier: gold
+    nonportable_extensions:
       - vendor_name: GOOGLE
-        data: |
-          {
-            "deployments": [
-              {
-                "name": "prod_bq",
-                "target": "bigquery.googleapis.com/projects/acme/datasets/sales/propertyGraphs/retail",
-                "profile": "prod"
-              }
-            ],
-            "profiles": [
-              {
-                "name": "prod",
-                "entities": [
-                  {
-                    "name": "orders",
-                    "source": "${BQ_TABLE}",
-                    "primary_key": ["order_id"],
-                    "fields": [{"name": "order_id", "expression": "order_id"}]
-                  },
-                  {
-                    "name": "base_orders",
-                    "source": "${BQ_TABLE}",
-                    "primary_key": ["order_id"],
-                    "fields": [{"name": "order_id", "expression": "order_id"}]
-                  },
-                  {
-                    "name": "customers",
-                    "source": "${BQ_TABLE}",
-                    "primary_key": ["order_id"],
-                    "fields": [{"name": "order_id", "expression": "order_id"}]
-                  }
-                ],
-                "relationships": [
-                  {
-                    "name": "order_base",
-                    "from_columns": ["order_id"],
-                    "to_columns": ["order_id"]
-                  }
-                ]
-              }
-            ]
-          }
+        data:
+          extends: [base_orders]
+  - name: base_orders
+    source: ${BQ_TABLE}
+    primary_key: [order_id]
+    fields:
+      - name: order_id
+        expression:
+          nonportable_dialects:
+            - dialect: BIGQUERY
+              expression: "order_id"
+  - name: customers
+    source: ${BQ_TABLE}
+    primary_key: [order_id]
+    fields:
+      - name: order_id
+        expression: {nonportable_dialects: [{dialect: BIGQUERY, expression: order_id}]}
+relationships:
+  - name: order_base
+    from: orders
+    to: customers
+    from_columns: [order_id]
+    to_columns: [order_id]
+    nonportable_extensions:
+      - vendor_name: GOOGLE
+        data:
+          description: "Order to base"
+metrics:
+  - name: total_orders
+    expression:
+      nonportable_dialects:
+        - dialect: BIGQUERY
+          expression: "COUNT(*)"
+    nonportable_extensions:
+      - vendor_name: GOOGLE
+        data:
+          entity: orders
+      - vendor_name: DBT
+        data:
+          keep: true
+nonportable_extensions:
+  - vendor_name: GOOGLE
+    data:
+      deployments:
+        - name: prod_bq
+          target: bigquery.googleapis.com/projects/acme/datasets/sales/propertyGraphs/retail
+          profile: prod
+      profiles:
+        - name: prod
+          entities:
+            - name: orders
+              source: ${BQ_TABLE}
+              primary_key: [order_id]
+              fields:
+                - name: order_id
+                  expression: {nonportable_dialects: [{dialect: ANSI_SQL, expression: order_id}]}
+            - name: base_orders
+              source: ${BQ_TABLE}
+              primary_key: [order_id]
+              fields:
+                - name: order_id
+                  expression: {nonportable_dialects: [{dialect: ANSI_SQL, expression: order_id}]}
+            - name: customers
+              source: ${BQ_TABLE}
+              primary_key: [order_id]
+              fields:
+                - name: order_id
+                  expression: {nonportable_dialects: [{dialect: ANSI_SQL, expression: order_id}]}
+          relationships:
+            - name: order_base
+              from_columns: [order_id]
+              to_columns: [order_id]
 `;
         const res = await importSemanticModelYaml(
             input, {flavor: 'google', strict: true, transpile: true});
@@ -2326,9 +2463,9 @@ semantic_model:
           'retail.profile.prod.yaml',
         ]);
         const parsedModelDoc = yaml.parse(res.files[0].content);
-        expect(parsedModelDoc.version).toBe('0.2.0.dev0/google');
-        expect(parsedModelDoc.semantic_model[0].datasets).toBeUndefined();
-        expect(parsedModelDoc.semantic_model[0].ai_context.custom).toEqual({
+        expect(parsedModelDoc.version).toBe('0.3.0.dev0/google');
+        expect(parsedModelDoc.datasets).toBeUndefined();
+        expect(parsedModelDoc.ai_context.custom).toEqual({
           owner: 'analytics',
         });
         expect(res.files[0].content).not.toContain('vendor_name: GOOGLE');
@@ -2344,7 +2481,7 @@ semantic_model:
         expect(loaded.relationships[0].description).toBe('Order to base');
         expect(loaded.metrics[0].authoredEntity).toBe('orders');
         expect(loaded.metrics[0].customExtensions).toEqual([
-          {vendorName: 'DBT', data: '{"keep":true}'},
+          {vendorName: 'DBT', data: {keep: true}},
         ]);
         expect(loaded.deployments).toEqual([
           {
@@ -2357,7 +2494,7 @@ semantic_model:
         const loadedProfile = loadProfileFile(res.files[1].content, 'prod');
         // Each entity's order_id, as the profile restates it.
         const fields = [{
-          name: 'order_id', expression: 'order_id', stringForm: true,
+          name: 'order_id', expression: 'order_id',
           dialects: [{dialect: 'ANSI_SQL' as const, expression: 'order_id'}],
         }];
         expect(loadedProfile).toEqual({
@@ -2384,7 +2521,7 @@ semantic_model:
       });
 
   test(
-      'converts Google-flavor 0.2.0.dev0/google with profile files and Google constructs to vanilla 0.2.0.dev0',
+      'converts Google-flavor 0.3.0.dev0/google with profile files and Google constructs to vanilla 0.3.0.dev0',
       async () => {
         const res = await importSemanticModelYaml(googleModelYaml, {
           flavor: 'ossie',
@@ -2399,12 +2536,10 @@ semantic_model:
         expect(res.files).toHaveLength(1);
         expect(res.files[0].fileName).toBe('retail.yaml');
         const parsedVanillaDoc = yaml.parse(res.files[0].content);
-        expect(parsedVanillaDoc.version).toBe('0.2.0.dev0');
-        expect(parsedVanillaDoc.semantic_model[0].entities).toBeUndefined();
-        expect(parsedVanillaDoc.semantic_model[0].ai_context.owner)
-            .toBe('analytics');
-        expect(parsedVanillaDoc.semantic_model[0].ai_context.custom)
-            .toBeUndefined();
+        expect(parsedVanillaDoc.version).toBe('0.3.0.dev0');
+        expect(parsedVanillaDoc.entities).toBeUndefined();
+        expect(parsedVanillaDoc.ai_context.owner).toBe('analytics');
+        expect(parsedVanillaDoc.ai_context.custom).toBeUndefined();
         // A YAML 1.1 reader would read a plain `yes` as true.
         expect(res.files[0].content).toContain('flag: "yes"');
         const loaded = loadModels(res.files[0].content).models[0];
@@ -2426,38 +2561,37 @@ semantic_model:
       'reports all conversion gaps in a single run when converting to vanilla',
       async () => {
         const input = `
-version: "0.2.0.dev0/google"
-semantic_model:
-  - name: retail
-    entities:
-      - name: orders
-        source: ${BQ_TABLE}
-        primary_key: [order_id]
-        fields:
-          - name: order_id
-            expression: "order_id"
-          - name: amount
-            datatype: Decimal
-      - name: base_entity
-        abstract: true
-      - name: unbound_entity
-        fields:
-          - name: id
-            expression: "id"
-    relationships:
-      - name: rel_no_cols
-        from: orders
-        to: unbound_entity
-        description: "Has GOOGLE block description"
-    actions:
-      - name: act1
-        parameters:
-          - name: p1
-            type: String
-    constraints:
-      - name: con1
-        judgment: "Always valid"
-        on_violation: reject
+version: "0.3.0.dev0/google"
+name: retail
+entities:
+  - name: orders
+    source: ${BQ_TABLE}
+    primary_key: [order_id]
+    fields:
+      - name: order_id
+        expression: {sql: "order_id"}
+      - name: amount
+        datatype: Decimal
+  - name: base_entity
+    abstract: true
+  - name: unbound_entity
+    fields:
+      - name: id
+        expression: {sql: "id"}
+relationships:
+  - name: rel_no_cols
+    from: orders
+    to: unbound_entity
+    description: "Has GOOGLE block description"
+actions:
+  - name: act1
+    parameters:
+      - name: p1
+        type: String
+constraints:
+  - name: con1
+    judgment: "Always valid"
+    on_violation: reject
 `;
         const res = await importSemanticModelYaml(
             input, {flavor: 'ossie', strict: true});
@@ -2465,80 +2599,205 @@ semantic_model:
         expect(res.ok).toBe(false);
         expect(res.files).toEqual([]);
         expect(res.errors).toEqual([
-          `Cannot convert 'retail' to version '0.2.0.dev0': action 'act1' is not supported in version '0.2.0.dev0'.`,
-          `Cannot convert 'retail' to version '0.2.0.dev0': constraint 'con1' is not supported in version '0.2.0.dev0'.`,
-          `Cannot convert 'retail' to version '0.2.0.dev0': field 'orders.amount' has no 'expression'.`,
-          `Cannot convert 'retail' to version '0.2.0.dev0': dataset 'base_entity' is 'abstract', which version '0.2.0.dev0' does not support.`,
-          `Cannot convert 'retail' to version '0.2.0.dev0': dataset 'unbound_entity' has no 'source'.`,
-          `Cannot convert 'retail' to version '0.2.0.dev0': relationship 'rel_no_cols' has no join columns ('from_columns' and 'to_columns').`,
+          `Cannot convert 'retail' to version '0.3.0.dev0': action 'act1' is not supported in version '0.3.0.dev0'.`,
+          `Cannot convert 'retail' to version '0.3.0.dev0': constraint 'con1' is not supported in version '0.3.0.dev0'.`,
+          `Cannot convert 'retail' to version '0.3.0.dev0': field 'orders.amount' has no 'expression'.`,
+          `Cannot convert 'retail' to version '0.3.0.dev0': entity 'base_entity' is 'abstract', which version '0.3.0.dev0' does not support.`,
+          `Cannot convert 'retail' to version '0.3.0.dev0': entity 'unbound_entity' has no 'source'.`,
+          `Cannot convert 'retail' to version '0.3.0.dev0': relationship 'rel_no_cols' has no join columns ('from_columns' and 'to_columns').`,
         ]);
       });
 
-  test.each([
-    [
-      'legacy deploymentTargets in vanilla GOOGLE block',
-      ossieDoc({
-        extra: `    custom_extensions:
-      - vendor_name: GOOGLE
-        data: |
-          {
-            "deploymentTargets": [
-              "//bigquery.googleapis.com/projects/acme/datasets/sales/propertyGraphs/retail"
-            ]
-          }
+  test('refuses invalid GOOGLE block when converting to Google flavor: legacy deploymentTargets',
+      async () => {
+        const input = ossieDoc({
+          extra: `nonportable_extensions:
+  - vendor_name: GOOGLE
+    data:
+      deploymentTargets:
+        - "//bigquery.googleapis.com/projects/acme/datasets/sales/propertyGraphs/retail"
 `,
-      }),
-      {flavor: 'google' as const, strict: true},
-      `model 'retail': 'deploymentTargets' is no longer supported; use 'deployments' inside the GOOGLE custom_extensions block instead, for example {"deployments": [{"name": "default", "target": "<target>"}]}.`,
-    ],
-    [
-      'non-JSON YAML alias in GOOGLE block data',
-      ossieDoc({
-        extra: `    custom_extensions:
-      - vendor_name: GOOGLE
-        data: '{*bad}'
-`,
-      }),
-      {flavor: 'google' as const, strict: true},
-      `the 'data' of a GOOGLE custom_extensions block must be a JSON object`,
-    ],
-  ])('refuses invalid GOOGLE block when converting to Google flavor: %s',
-     async (_, input, opts, expectedMsg) => {
-       const res = await importSemanticModelYaml(input, opts);
+        });
+        const res = await importSemanticModelYaml(
+            input, {flavor: 'google', strict: true});
 
-       expect(res.ok).toBe(false);
-       expect(res.files).toEqual([]);
-       expect(res.errors.some(e => e.includes(expectedMsg))).toBe(true);
-     });
+        expect(res.ok).toBe(false);
+        expect(res.files).toEqual([]);
+        expect(res.errors.some(e => e.includes(
+            `model 'retail': 'deploymentTargets' is no longer supported; use 'deployments' inside the GOOGLE nonportable_extensions block instead, for example deployments: [{name: default, target: <target>}].`)))
+            .toBe(true);
+      });
 
-  // [label, the profile files beside sales.yaml, push's error]
+  // [label, model filename, profile files, push's error]
   test.each([
-    ['the reserved name', [['sales.profile.default.yaml', 'name: default\n']],
-     "Profile file 'sales.profile.default.yaml' has profile name 'default', which is " +
-     "reserved for the inline bindings in 'sales.yaml'; remove it."],
-    ['names that differ only in letter case',
-     [['sales.profile.PROD.yaml', 'name: PROD\n'], ['sales.profile.prod.yaml', 'name: prod\n']],
-     "Profile files 'sales.profile.PROD.yaml' and 'sales.profile.prod.yaml' name the same " +
+    ['the reserved name', 'retail.yaml', [['retail.profile.default.yaml', 'name: default\n']],
+     "Profile file 'retail.profile.default.yaml' has profile name 'default', which is " +
+     "reserved for the inline bindings in 'retail.yaml'; remove it."],
+    ['names that differ only in letter case', 'retail.yaml',
+     [['retail.profile.PROD.yaml', 'name: PROD\n'], ['retail.profile.prod.yaml', 'name: prod\n']],
+     "Profile files 'retail.profile.PROD.yaml' and 'retail.profile.prod.yaml' name the same " +
      'profile; profile names are unique ignoring case.'],
-    ['an unknown key in a profile', [['sales.profile.prod.yaml', 'name: prod\nbogus: 1\n']],
-     "[sales.profile.prod.yaml] profile 'prod': unknown key 'bogus'; it takes 'name', " +
-     "'entities', 'relationships', 'metrics_exclude' and 'actions'"],
-    ['a file rule after a profile that does not load',
-     [['sales.profile.a.yaml', 'name: a\nbogus: 1\n'], ['sales.profile.b.yaml', 'name: c\n']],
-     "Profile file 'sales.profile.b.yaml' declares name 'c', which does not match filename suffix 'b'."],
-    ['a name that breaks the naming rule', [['sales.profile.-us.yaml', 'name: -us\n']],
+    ['an unknown key in a profile', 'retail.yaml', [['retail.profile.prod.yaml', 'name: prod\nbogus: 1\n']],
+     "[retail.profile.prod.yaml] profile 'prod': unknown key 'bogus'; it takes 'name', " +
+     "'entities', 'entities_exclude', 'relationships', 'metrics_exclude' and 'actions'"],
+    ['a file rule after a profile that does not load', 'retail.yaml',
+     [['retail.profile.a.yaml', 'name: a\nbogus: 1\n'], ['retail.profile.b.yaml', 'name: c\n']],
+     "Profile file 'retail.profile.b.yaml' declares name 'c', which does not match filename suffix 'b'."],
+    ['a name that breaks the naming rule', 'sales.yaml', [['sales.profile.-us.yaml', 'name: -us\n']],
      "Profile file 'sales.profile.-us.yaml' has profile name '-us'; a profile name is a letter " +
      'followed by letters, digits, underscores and hyphens.'],
-  ])('refuses %s when converting to vanilla, in push\'s words', async (_, files, error) => {
+    ['a bad profile filename after an earlier profile with a name mismatch', 'retail.yaml',
+     [['retail.profile.a.yaml', 'name: wrong\n'], ['retail.profile.z$.yaml', 'name: z$\n']],
+     "Profile file 'retail.profile.z$.yaml' has profile name 'z$'; a profile name is a letter " +
+     'followed by letters, digits, underscores and hyphens.'],
+    ['a model file whose name differs from its model name', 'sales.yaml',
+     [['sales.profile.prod.yaml', 'name: prod\n']],
+     "Profile file 'sales.profile.prod.yaml' is named after 'sales.yaml', which declares model " +
+     "'retail'; a profile file is named after its model, so name the model file and its profile " +
+     "files after 'retail'."],
+  ])('refuses %s when converting to vanilla, in push\'s words', async (_, fileName, files, error) => {
     const res = await importSemanticModelYaml(googleDoc(), {
-      flavor: 'ossie', strict: true, fileName: 'sales.yaml',
+      flavor: 'ossie', strict: true, fileName,
       profileFiles: files.map(([fileName, content]) => ({fileName, content})),
     });
     expect([res.files, res.errors]).toEqual([[], [error]]);
   });
 
+  test('stops after profile attachment errors without reporting vanilla conversion gaps', async () => {
+    const res = await importSemanticModelYaml(
+        googleDoc({extra: '  - name: party\n    abstract: true\n'}), {
+          flavor: 'ossie', strict: true, fileName: 'sales.yaml',
+          profileFiles: [{fileName: 'sales.profile.prod.yaml', content: 'name: prod\n'}],
+        });
+    expect(res.ok).toBe(false);
+    expect(res.files).toEqual([]);
+    expect(res.errors).toEqual([
+      "Profile file 'sales.profile.prod.yaml' is named after 'sales.yaml', which declares model " +
+      "'retail'; a profile file is named after its model, so name the model file and its profile " +
+      "files after 'retail'.",
+    ]);
+  });
+
+  test('reports a bad profile filename before a YAML syntax error in an earlier sibling on same-flavor Google import', async () => {
+    const res = await importSemanticModelYaml(googleDoc(), {
+      flavor: 'google', strict: true, fileName: 'retail.yaml',
+      profileFiles: [
+        {fileName: 'retail.profile.alpha.yaml', content: 'name: [broken\n'},
+        {fileName: 'retail.profile.z$.yaml', content: 'name: z$\n'},
+      ],
+    });
+    expect(res.files).toEqual([]);
+    expect(res.errors).toEqual([
+      "Profile file 'retail.profile.z$.yaml' has profile name 'z$'; a profile name is a letter " +
+      'followed by letters, digits, underscores and hyphens.',
+    ]);
+  });
+
+  test('still reports a YAML syntax error in a validly named profile on strict same-flavor Google import', async () => {
+    const res = await importSemanticModelYaml(googleDoc(), {
+      flavor: 'google', strict: true, fileName: 'retail.yaml',
+      profileFiles: [{fileName: 'retail.profile.prod.yaml', content: 'name: [broken\n'}],
+    });
+    expect(res.ok).toBe(false);
+    expect(res.files).toEqual([]);
+    expect(res.errors).toEqual([
+      expect.stringContaining("Profile file 'retail.profile.prod.yaml' does not parse: "),
+    ]);
+  });
+
+  test('reports model-file name mismatch before a YAML syntax error in its sibling profile', async () => {
+    const res = await importSemanticModelYaml(googleDoc(), {
+      flavor: 'google', strict: true, fileName: 'sales.yaml',
+      profileFiles: [{fileName: 'sales.profile.prod.yaml', content: 'name: [broken\n'}],
+    });
+    expect(res.ok).toBe(false);
+    expect(res.files).toEqual([]);
+    expect(res.errors).toEqual([
+      "Profile file 'sales.profile.prod.yaml' is named after 'sales.yaml', which declares model " +
+      "'retail'; a profile file is named after its model, so name the model file and its profile " +
+      "files after 'retail'.",
+    ]);
+  });
+
+  test('skips transpiling rejected profile files in strict mode', async () => {
+    const model03 =
+        'version: "0.3.0.dev0/google"\nname: retail\nentities:\n  - name: orders\n' +
+        `    source: ${BQ_TABLE}\n    primary_key: [order_id]\n    fields:\n` +
+        '      - name: order_id\n' +
+        '        expression: {nonportable_dialects: [{dialect: BIGQUERY, expression: order_id}]}\n';
+    const spProfile =
+        'name: sp\nentities:\n  - name: orders\n' +
+        `    source: ${SPANNER_TABLE}\n    primary_key: [order_id]\n    fields:\n` +
+        '      - name: order_id\n        expression: {sql: "COALESCE(order_id, 0)"}\n';
+    let dialectLookups = 0;
+    const res03 = await importSemanticModelYaml(model03, {
+      flavor: 'google', strict: true, transpile: true, fileName: 'sales.yaml',
+      profileFiles: [{fileName: 'sales.profile.sp.yaml', content: spProfile}],
+      readDialects: async () => {
+        dialectLookups++;
+        return {dialects: new Map(), databases: new Map(), failures: new Map()};
+      },
+    });
+    expect(dialectLookups).toBe(0);
+    expect(res03.ok).toBe(false);
+    expect(res03.warnings).toEqual([]);
+    expect(res03.errors).toEqual([
+      "Profile file 'sales.profile.sp.yaml' is named after 'sales.yaml', which declares model " +
+      "'retail'; a profile file is named after its model, so name the model file and its profile " +
+      "files after 'retail'.",
+    ]);
+  });
+
+  test('does not leak rejected profile files into 0.3.0 siblingProfiles or transpileOutcome', async () => {
+    const baseModel =
+        'version: "0.3.0.dev0/google"\nname: retail\nentities:\n  - name: orders\n' +
+        `    source: ${BQ_TABLE}\n    primary_key: [order_id]\n    fields:\n` +
+        '      - name: order_id\n' +
+        '        expression: {nonportable_dialects: [{dialect: BIGQUERY, expression: order_id}]}\n' +
+        '      - name: gross\n' +
+        '        expression: {nonportable_dialects: [{dialect: BIGQUERY, expression: gross}]}\n';
+    const modelWithMetric =
+        `${baseModel}    metrics:\n      - name: total\n        expression: {sql: "SUM(source.gross)"}\n`;
+    const shadowingProfile =
+        'name: prod\nentities:\n  - name: orders\n' +
+        `    source: ${BQ_PREFIX}/tables/orders_prod\n    primary_key: [order_id]\n    fields:\n` +
+        '      - name: order_id\n' +
+        '        expression: {nonportable_dialects: [{dialect: BIGQUERY, expression: order_id}]}\n' +
+        '      - name: gross\n' +
+        '        expression: {nonportable_dialects: [{dialect: BIGQUERY, expression: gross_other}]}\n';
+    const resShadow = await importSemanticModelYaml(modelWithMetric, {
+      flavor: 'google', strict: true, fileName: 'sales.yaml',
+      profileFiles: [{fileName: 'sales.profile.prod.yaml', content: shadowingProfile}],
+    });
+    expect(resShadow.ok).toBe(false);
+    expect(resShadow.warnings).toEqual([
+      expect.stringContaining('--transpile'),
+    ]);
+
+    const transpilableProfile =
+        'name: prod\nentities:\n  - name: orders\n' +
+        `    source: ${BQ_PREFIX}/tables/orders_prod\n    primary_key: [order_id]\n    fields:\n` +
+        '      - name: order_id\n        expression: {sql: "COALESCE(order_id, 0)"}\n';
+    let outcomeCalls = 0;
+    const resClean = await importSemanticModelYaml(baseModel, {
+      flavor: 'google', strict: true, fileName: 'sales.yaml',
+      profileFiles: [{fileName: 'sales.profile.prod.yaml', content: transpilableProfile}],
+      transpileOutcome: async () => {
+        outcomeCalls++;
+        return null;
+      },
+    });
+    expect(outcomeCalls).toBe(0);
+    expect(resClean.ok).toBe(false);
+    expect(resClean.errors).toEqual([
+      "Profile file 'sales.profile.prod.yaml' is named after 'sales.yaml', which declares model " +
+      "'retail'; a profile file is named after its model, so name the model file and its profile " +
+      "files after 'retail'.",
+    ]);
+  });
+
   test(
-      'round-trips Google flavor to vanilla and back with equal loaded IR (wrapping short-form as ANSI_SQL) and preserves canonical files identically',
+      'round-trips Google flavor to vanilla and back with equal loaded IR and preserves canonical files identically',
       async () => {
         const toVanilla = await importSemanticModelYaml(googleModelYaml, {
           flavor: 'ossie',
@@ -2569,18 +2828,12 @@ semantic_model:
         const origIr = loadModels(googleModelYaml).models[0];
         const roundTripIr =
             loadModels(canonicalGoogle.files[0].content).models[0];
-        expect(origIr.entities[0].fields[0].stringForm).toBe(true);
-        expect(roundTripIr.entities[0].fields[0].stringForm).toBe(false);
         expect(roundTripIr.entities[0].fields[0].dialects).toEqual([
           {dialect: 'ANSI_SQL', expression: 'order_id'},
         ]);
-        expect(origIr.metrics[0].stringForm).toBe(true);
-        expect(roundTripIr.metrics[0].stringForm).toBe(false);
         expect(roundTripIr.metrics[0].dialects).toEqual([
           {dialect: 'ANSI_SQL', expression: 'COUNT(*)'},
         ]);
-        origIr.entities[0].fields[0].stringForm = false;
-        origIr.metrics[0].stringForm = false;
         expect(roundTripIr).toEqual(origIr);
         expect(loadProfileFile(canonicalGoogle.files[1].content, 'prod'))
             .toEqual(loadProfileFile(profileYaml, 'prod'));
@@ -2592,12 +2845,12 @@ semantic_model:
       });
 
   test.each([
-    ['a padded description', '    description: "  Retail model  "\n'],
-    ['a block description', '    description: |\n      Retail model.\n'],
-    ['a string ai_context', '    ai_context: Retail model\n'],
-    ['an empty metrics list', '    metrics: []  # none yet\n'],
-    ['repeated synonyms', '    ai_context:\n      synonyms: [shop, shop, store]\n'],
-    ['an empty ai_context', '    ai_context: {}\n'],
+    ['a padded description', 'description: "  Retail model  "\n'],
+    ['a block description', 'description: |\n  Retail model.\n'],
+    ['a string ai_context', 'ai_context: Retail model\n'],
+    ['an empty metrics list', 'metrics: []  # none yet\n'],
+    ['repeated synonyms', 'ai_context:\n  synonyms: [shop, shop, store]\n'],
+    ['an empty ai_context', 'ai_context: {}\n'],
   ].flatMap(
       ([what, lines]): Array<[string, string, string, string | string[]]> => [
         [what, 'google', ossieDoc({modelAiContext: lines}), lines],
@@ -2608,38 +2861,38 @@ semantic_model:
       ossieDoc({
         modelDescription: 'Retail',
         modelAiContext:
-            `    custom_extensions: [{vendor_name: GOOGLE, data: '{"deployments": [{"name": "prod", "target": "${BQ_PREFIX}/propertyGraphs/retail"}]}'}]\n`,
-        source: `${BQ_TABLE}\n        custom_extensions: [{vendor_name: GOOGLE, data: '{"extends": ["base"]}'}]`,
-        extra: `      - name: base\n        source: ${BQ_TABLE}\n        fields: []\n` +
+            `nonportable_extensions: [{vendor_name: GOOGLE, data: {deployments: [{name: prod, target: "${BQ_PREFIX}/propertyGraphs/retail"}]}}]\n`,
+        source: `${BQ_TABLE}\n    nonportable_extensions: [{vendor_name: GOOGLE, data: {extends: [base]}}]`,
+        extra: `  - name: base\n    source: ${BQ_TABLE}\n    fields: []\n` +
             joined('self',
-                `        custom_extensions: [{vendor_name: GOOGLE, data: '{"description": "  Self join.\\n"}'}]\n`),
+                `    nonportable_extensions: [{vendor_name: GOOGLE, data: {description: "  Self join.\\n"}}]\n`),
       }),
       [
-        '    description: "Retail"\n    deployments:\n      - name: prod\n',
-        `        source: ${BQ_TABLE}\n        extends:\n          - base\n        primary_key:`,
-        '        to_columns: [order_id]\n        description: |2\n            Self join.\n',
+        `description: "Retail"\ndeployments: [{name: prod, target: "${BQ_PREFIX}/propertyGraphs/retail"}]\n`,
+        `    source: ${BQ_TABLE}\n    extends: [base]\n    primary_key:`,
+        '    to_columns: [order_id]\n    description: "  Self join.\\n"\n',
       ],
     ],
     [
       'a description in a GOOGLE block', 'ossie',
       googleDoc({
         extra: joined('self',
-            '        description: |\n          Self join.\n        custom_extensions:\n          - vendor_name: DBT\n            data: "{}"\n'),
+            '    description: |\n      Self join.\n    nonportable_extensions:\n      - vendor_name: DBT\n        data: {}\n'),
       }),
-      `            data: "{}"\n          - vendor_name: GOOGLE\n            data: '{"description":"Self join.\\n"}'\n`,
+      `        data: {}\n      - vendor_name: GOOGLE\n        data:\n          description: |\n            Self join.\n`,
     ],
     [
       'custom ai_context members where custom was', 'ossie',
       googleDoc({
         modelAiContext:
-            '    ai_context:\n      instructions: i\n      custom:\n        team: sales\n      synonyms: [s]\n',
-        source: `${BQ_TABLE}\n        ai_context: {instructions: d, custom: {k: d}}`,
-        fieldExpr: 'order_id\n            ai_context: {instructions: f, custom: {k: f}}',
-        extra: joined('self', '        ai_context: {instructions: r, custom: {k: r}}\n') +
-            '    metrics:\n      - name: n\n        expression: COUNT(orders.order_id)\n        ai_context: {instructions: m, custom: {k: m}}\n',
+            'ai_context:\n  instructions: i\n  custom:\n    team: sales\n  synonyms: [s]\n',
+        source: `${BQ_TABLE}\n    ai_context: {instructions: d, custom: {k: d}}`,
+        fieldExpr: '{nonportable_dialects: [{dialect: ANSI_SQL, expression: order_id}]}\n        ai_context: {instructions: f, custom: {k: f}}',
+        extra: joined('self', '    ai_context: {instructions: r, custom: {k: r}}\n') +
+            'metrics:\n  - name: n\n    expression: {nonportable_dialects: [{dialect: ANSI_SQL, expression: COUNT(orders.order_id)}]}\n    ai_context: {instructions: m, custom: {k: m}}\n',
       }),
       [
-        '    ai_context:\n      instructions: i\n      team: sales\n      synonyms: [s]\n',
+        'ai_context:\n  instructions: i\n  team: sales\n  synonyms: [s]\n',
         ...['d', 'f', 'r', 'm'].map(x => `ai_context: {instructions: ${x}, k: ${x}}\n`),
       ],
     ],
@@ -2647,21 +2900,21 @@ semantic_model:
       'no empty value, abstract: false or empty actions', 'ossie',
       googleDoc({
         modelAiContext:
-            '    deployments: []\n    ai_context: {custom: {}}\n    actions: []\n    constraints: []\n',
-        source: `${BQ_TABLE}\n        abstract: false\n        extends: []`,
-        extra: joined('self', '        description: ""\n') + '# end\n',
+            'deployments: []\nai_context: {custom: {}}\nactions: []\nconstraints: []\n',
+        source: `${BQ_TABLE}\n    abstract: false\n    extends: []`,
+        extra: joined('self', '    description: ""\n') + '# end\n',
       }),
       ossieDoc({extra: `${joined('self', '')}# end\n`}),
     ],
     [
       'the GOOGLE block after the entities that came before deployments', 'ossie',
       googleDoc({
-        modelAiContext: '    # Entities\n',
-        extra: `    deployments:\n      - name: prod\n        target: ${BQ_PREFIX}/propertyGraphs/retail\n`,
+        modelAiContext: '# Entities\n',
+        extra: `deployments:\n  - name: prod\n    target: ${BQ_PREFIX}/propertyGraphs/retail\n`,
       }),
       ossieDoc({
-        modelAiContext: '    # Entities\n',
-        extra: `    custom_extensions:\n      - vendor_name: GOOGLE\n        data: '{"deployments":[{"name":"prod","target":"${BQ_PREFIX}/propertyGraphs/retail"}]}'\n`,
+        modelAiContext: '# Entities\n',
+        extra: `nonportable_extensions:\n  - vendor_name: GOOGLE\n    data:\n      deployments:\n        - name: prod\n          target: ${BQ_PREFIX}/propertyGraphs/retail\n`,
       }),
     ],
   ]))('writes %s in a conversion to %s', async (_, flavor, input, lines) => {
@@ -2678,24 +2931,24 @@ semantic_model:
   });
 
   test.each([
-    ['abstract: false', {source: `${BQ_TABLE}\n        abstract: false`}, '        abstract: false\n'],
+    ['abstract: false', {source: `${BQ_TABLE}\n    abstract: false`}, '    abstract: false\n'],
     [
       'extends', {
-        source: `${BQ_TABLE}\n        extends: [base]`,
-        extra: `      - name: base\n        source: ${BQ_TABLE}\n        fields: []\n`,
+        source: `${BQ_TABLE}\n    extends: [base]`,
+        extra: `  - name: base\n    source: ${BQ_TABLE}\n    fields: []\n`,
       },
-      '        extends: [base]\n',
+      '    extends: [base]\n',
     ],
-    ['a relationship description', {extra: joined('self', '        description: Self join.\n')}, '        description: Self join.\n'],
+    ['a relationship description', {extra: joined('self', '    description: Self join.\n')}, '    description: Self join.\n'],
     [
       'a metric entity',
-      {extra: '    metrics:\n      - name: n\n        entity: orders\n        expression: {dialects: [{dialect: BIGQUERY, expression: COUNT(orders.order_id)}]}\n'},
-      '        entity: orders\n',
+      {extra: 'metrics:\n  - name: n\n    entity: orders\n    expression: {nonportable_dialects: [{dialect: BIGQUERY, expression: COUNT(orders.order_id)}]}\n'},
+      '    entity: orders\n',
     ],
     [
       'deployments',
-      {modelAiContext: `    deployments:\n      - name: prod\n        target: ${BQ_PREFIX}/propertyGraphs/retail\n`},
-      '    deployments:\n      - name: prod\n',
+      {modelAiContext: `deployments:\n  - name: prod\n    target: ${BQ_PREFIX}/propertyGraphs/retail\n`},
+      'deployments:\n  - name: prod\n',
     ],
   ])('keeps %s that a third-party vanilla file writes as a native key, writing it as Google', async (_, overrides, line) => {
     const res = await importSemanticModelYaml(ossieDoc(overrides), {flavor: 'google'});
@@ -2706,7 +2959,7 @@ semantic_model:
 
   test('refuses a native profiles key in a third-party vanilla file written as Google', async () => {
     const res = await importSemanticModelYaml(
-        ossieDoc({modelAiContext: '    profiles:\n      - name: prod\n'}),
+        ossieDoc({modelAiContext: 'profiles:\n  - name: prod\n'}),
         {flavor: 'google'});
 
     expect(res.errors).toEqual(
@@ -2714,7 +2967,7 @@ semantic_model:
   });
 
   test('keeps a GOOGLE block when a strict import into vanilla completes a source', async () => {
-    const block = `    custom_extensions: [{vendor_name: GOOGLE, data: '{"deployments": [{"name": "prod", "target": "${BQ_PREFIX}/propertyGraphs/retail"}]}'}]\n`;
+    const block = `nonportable_extensions: [{vendor_name: GOOGLE, data: {deployments: [{name: prod, target: "${BQ_PREFIX}/propertyGraphs/retail"}]}}]\n`;
     const res = await importSemanticModelYaml(
         ossieDoc({source: 'orders', modelAiContext: block}),
         {strict: true, sourcePrefix: BQ_PREFIX});
@@ -2723,9 +2976,19 @@ semantic_model:
     expect(res.files[0].content).toContain(block);
   });
 
-  test('refuses profileFiles beside a vanilla model when target flavor is google, as push does', async () => {
-    const googleRes = await importSemanticModelYaml(ossieDoc(), {
-      flavor: 'google',
+  test('refuses profileFiles beside a vanilla model, as push does', async () => {
+    const doc = `version: "0.3.0.dev0"
+name: retail
+datasets:
+  - name: orders
+    source: ${BQ_TABLE}
+    primary_key: [order_id]
+    fields:
+      - name: order_id
+        expression: {sql: order_id}
+`;
+    const res = await importSemanticModelYaml(doc, {
+      flavor: 'ossie',
       strict: true,
       profileFiles: [
         {
@@ -2735,12 +2998,27 @@ semantic_model:
       ],
     });
 
-    expect(googleRes.ok).toBe(false);
-    expect(googleRes.errors).toEqual([
+    expect(res.ok).toBe(false);
+    expect(res.errors).toEqual([
       "Profile file 'retail.profile.default.yaml' sits beside 'retail.yaml', which is a " +
-      '0.2.0.dev0 document; sibling profile files are Google-flavor only, and a 0.2.0.dev0 ' +
+      '0.3.0.dev0 document; sibling profile files are Google-flavor only, and a 0.3.0.dev0 ' +
       'model keeps its profiles in its GOOGLE block.',
     ]);
+  });
+
+  test('reports no schema line removal when a first-party import stops', async () => {
+    const input =
+        '# yaml-language-server: $schema=ossie.json\n' +
+        ossieDoc({
+          fieldExpr: '{nonportable_dialects: [{dialect: MDX, expression: "order_id"}]}',
+        });
+    const res = await importSemanticModelYaml(
+        input, {flavor: 'google', strict: true});
+
+    expect(res.ok).toBe(false);
+    expect(res.files).toEqual([]);
+    expect(res.errors).not.toEqual([]);
+    expect(res.warnings.join('\n')).not.toContain('schema line');
   });
 });
 
@@ -2749,51 +3027,44 @@ test('drops the blank lines after `{` and `[` of a JSON file', async () => {
   // list items. Only the last two kinds stay. The empty list stays `[]`.
   const json = `{
 
-  "version": "0.2.0.dev0",
+  "version": "0.3.0.dev0",
 
-  "semantic_model": [
+  "name": "retail",
+  "datasets": [
 
-    {
+    {"name": "orders", "source": "orders", "primary_key": [
 
-      "name": "retail",
-      "datasets": [
+      "id"],
 
-        {"name": "orders", "source": "orders", "primary_key": [
+      "fields": [{"name": "id", "expression": {"nonportable_dialects": [{"dialect": "ANSI_SQL", "expression": "id"}]}}]},
 
-          "id"],
-
-          "fields": [{"name": "id", "expression": "id"}]},
-
-        {"name": "items", "source": "items"}
-      ],
-      "relationships": []
-    }
-  ]
+    {"name": "items", "source": "items"}
+  ],
+  "relationships": []
 }
 `;
 
   const res = await importSemanticModelYaml(json);
 
   expect(res.warnings).toContain("Converted 'retail.yaml' to YAML.");
-  expect(res.files[0].content).toBe(`version: 0.2.0.dev0
+  expect(res.files[0].content).toBe(`version: 0.3.0.dev0
 
-semantic_model:
-  - name: retail
-    datasets:
-      - name: orders
-        source: orders
-        primary_key:
-          - id
+name: retail
+datasets:
+  - name: orders
+    source: orders
+    primary_key:
+      - id
 
-        fields:
-          - name: id
-            expression:
-              dialects:
-                - dialect: ANSI_SQL
-                  expression: id
+    fields:
+      - name: id
+        expression:
+          nonportable_dialects:
+            - dialect: ANSI_SQL
+              expression: id
 
-      - name: items
-        source: items
-    relationships: []
+  - name: items
+    source: items
+relationships: []
 `);
 });

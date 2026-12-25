@@ -27,4 +27,4 @@ EDGE TABLES (
 -- warnings --
 -- metric 'clv' spans multiple tables (orders, customers); skipped (cannot be a single MEASURE)
 -- metric 'spread' expression 'STDDEV(amount)' cannot be a measure: it uses STDDEV, which BigQuery does not allow in a measure (SUM, AVG, COUNT, MIN, MAX); skipped
--- metric 'status' collides with an existing property of entity 'orders'; skipped (rename the metric to avoid a duplicate graph property)
+-- metric 'status' collides with an existing property of dataset 'orders'; skipped (rename the metric to avoid a duplicate graph property)

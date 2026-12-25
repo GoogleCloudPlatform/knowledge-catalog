@@ -1,0 +1,882 @@
+[
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:pulsar,shop-pulsar.persistent://retail/analytics/metrics,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "status",
+    "aspect": {
+        "json": {
+            "removed": false
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796719489775,
+        "runId": "pulsar-2026_12_08-08_44_47-jb38re",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-pulsar-shop-pulsar"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:pulsar,shop-pulsar.persistent://retail/analytics/metrics,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "browsePaths",
+    "aspect": {
+        "json": {
+            "paths": [
+                "/prod/pulsar/shop-pulsar/retail/analytics/metrics"
+            ]
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796719489776,
+        "runId": "pulsar-2026_12_08-08_44_47-jb38re",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-pulsar-shop-pulsar"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:pulsar,shop-pulsar.persistent://retail/analytics/metrics,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "dataPlatformInstance",
+    "aspect": {
+        "json": {
+            "platform": "urn:li:dataPlatform:pulsar",
+            "instance": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:pulsar,shop-pulsar)"
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796719489776,
+        "runId": "pulsar-2026_12_08-08_44_47-jb38re",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-pulsar-shop-pulsar"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:pulsar,shop-pulsar.persistent://retail/analytics/metrics,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "subTypes",
+    "aspect": {
+        "json": {
+            "typeNames": [
+                "Topic"
+            ]
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796719489776,
+        "runId": "pulsar-2026_12_08-08_44_47-jb38re",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-pulsar-shop-pulsar"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:pulsar,shop-pulsar.persistent://retail/analytics/metrics,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "browsePathsV2",
+    "aspect": {
+        "json": {
+            "path": [
+                {
+                    "id": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:pulsar,shop-pulsar)",
+                    "urn": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:pulsar,shop-pulsar)"
+                },
+                {
+                    "id": "shop-pulsar"
+                },
+                {
+                    "id": "retail"
+                },
+                {
+                    "id": "analytics"
+                },
+                {
+                    "id": "metrics"
+                }
+            ]
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796719489777,
+        "runId": "pulsar-2026_12_08-08_44_47-jb38re",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-pulsar-shop-pulsar"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:pulsar,shop-pulsar.non-persistent://retail/analytics/pageviews,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "status",
+    "aspect": {
+        "json": {
+            "removed": false
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796719489818,
+        "runId": "pulsar-2026_12_08-08_44_47-jb38re",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-pulsar-shop-pulsar"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:pulsar,shop-pulsar.non-persistent://retail/analytics/pageviews,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "browsePaths",
+    "aspect": {
+        "json": {
+            "paths": [
+                "/prod/pulsar/shop-pulsar/retail/analytics/pageviews"
+            ]
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796719489818,
+        "runId": "pulsar-2026_12_08-08_44_47-jb38re",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-pulsar-shop-pulsar"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:pulsar,shop-pulsar.non-persistent://retail/analytics/pageviews,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "dataPlatformInstance",
+    "aspect": {
+        "json": {
+            "platform": "urn:li:dataPlatform:pulsar",
+            "instance": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:pulsar,shop-pulsar)"
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796719489819,
+        "runId": "pulsar-2026_12_08-08_44_47-jb38re",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-pulsar-shop-pulsar"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:pulsar,shop-pulsar.non-persistent://retail/analytics/pageviews,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "subTypes",
+    "aspect": {
+        "json": {
+            "typeNames": [
+                "Topic"
+            ]
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796719489819,
+        "runId": "pulsar-2026_12_08-08_44_47-jb38re",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-pulsar-shop-pulsar"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:pulsar,shop-pulsar.non-persistent://retail/analytics/pageviews,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "browsePathsV2",
+    "aspect": {
+        "json": {
+            "path": [
+                {
+                    "id": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:pulsar,shop-pulsar)",
+                    "urn": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:pulsar,shop-pulsar)"
+                },
+                {
+                    "id": "shop-pulsar"
+                },
+                {
+                    "id": "retail"
+                },
+                {
+                    "id": "analytics"
+                },
+                {
+                    "id": "pageviews"
+                }
+            ]
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796719489819,
+        "runId": "pulsar-2026_12_08-08_44_47-jb38re",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-pulsar-shop-pulsar"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:pulsar,shop-pulsar.persistent://retail/orders/shipments,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "status",
+    "aspect": {
+        "json": {
+            "removed": false
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796719489866,
+        "runId": "pulsar-2026_12_08-08_44_47-jb38re",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-pulsar-shop-pulsar"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:pulsar,shop-pulsar.persistent://retail/orders/shipments,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "schemaMetadata",
+    "aspect": {
+        "json": {
+            "schemaName": "com.example.retail.ShipmentEvent",
+            "platform": "urn:li:dataPlatform:pulsar",
+            "version": 0,
+            "created": {
+                "time": 0,
+                "actor": "urn:li:corpuser:unknown"
+            },
+            "lastModified": {
+                "time": 0,
+                "actor": "urn:li:corpuser:unknown"
+            },
+            "hash": "ba24498f5f610e53a4fe632443cd318e",
+            "platformSchema": {
+                "com.linkedin.schema.KafkaSchema": {
+                    "documentSchema": "{\"type\": \"record\", \"name\": \"ShipmentEvent\", \"namespace\": \"com.example.retail\", \"doc\": \"Shipment status update.\", \"fields\": [{\"name\": \"shipment_id\", \"type\": \"string\"}, {\"name\": \"carrier\", \"type\": \"string\"}, {\"name\": \"delivered\", \"type\": \"boolean\", \"default\": false}]}",
+                    "documentSchemaType": "JSON"
+                }
+            },
+            "fields": [
+                {
+                    "fieldPath": "[version=2.0].[type=ShipmentEvent].[type=string].shipment_id",
+                    "nullable": false,
+                    "type": {
+                        "type": {
+                            "com.linkedin.schema.StringType": {}
+                        }
+                    },
+                    "nativeDataType": "shipment_id",
+                    "recursive": false,
+                    "isPartOfKey": false
+                },
+                {
+                    "fieldPath": "[version=2.0].[type=ShipmentEvent].[type=string].carrier",
+                    "nullable": false,
+                    "type": {
+                        "type": {
+                            "com.linkedin.schema.StringType": {}
+                        }
+                    },
+                    "nativeDataType": "carrier",
+                    "recursive": false,
+                    "isPartOfKey": false
+                },
+                {
+                    "fieldPath": "[version=2.0].[type=ShipmentEvent].[type=boolean].delivered",
+                    "nullable": false,
+                    "description": "\nField default value: False",
+                    "type": {
+                        "type": {
+                            "com.linkedin.schema.BooleanType": {}
+                        }
+                    },
+                    "nativeDataType": "delivered",
+                    "recursive": false,
+                    "isPartOfKey": false
+                }
+            ]
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796719489867,
+        "runId": "pulsar-2026_12_08-08_44_47-jb38re",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-pulsar-shop-pulsar"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:pulsar,shop-pulsar.persistent://retail/orders/shipments,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "datasetProperties",
+    "aspect": {
+        "json": {
+            "customProperties": {
+                "format": "json",
+                "schema_version": "0",
+                "schema_type": "JSON",
+                "partitioned": "false"
+            },
+            "description": "Shipment status update.",
+            "tags": []
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796719489868,
+        "runId": "pulsar-2026_12_08-08_44_47-jb38re",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-pulsar-shop-pulsar"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:pulsar,shop-pulsar.persistent://retail/orders/shipments,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "browsePaths",
+    "aspect": {
+        "json": {
+            "paths": [
+                "/prod/pulsar/shop-pulsar/retail/orders/shipments"
+            ]
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796719489868,
+        "runId": "pulsar-2026_12_08-08_44_47-jb38re",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-pulsar-shop-pulsar"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:pulsar,shop-pulsar.persistent://retail/orders/shipments,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "dataPlatformInstance",
+    "aspect": {
+        "json": {
+            "platform": "urn:li:dataPlatform:pulsar",
+            "instance": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:pulsar,shop-pulsar)"
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796719489869,
+        "runId": "pulsar-2026_12_08-08_44_47-jb38re",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-pulsar-shop-pulsar"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:pulsar,shop-pulsar.persistent://retail/orders/shipments,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "subTypes",
+    "aspect": {
+        "json": {
+            "typeNames": [
+                "Topic"
+            ]
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796719489869,
+        "runId": "pulsar-2026_12_08-08_44_47-jb38re",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-pulsar-shop-pulsar"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:pulsar,shop-pulsar.persistent://retail/orders/shipments,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "browsePathsV2",
+    "aspect": {
+        "json": {
+            "path": [
+                {
+                    "id": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:pulsar,shop-pulsar)",
+                    "urn": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:pulsar,shop-pulsar)"
+                },
+                {
+                    "id": "shop-pulsar"
+                },
+                {
+                    "id": "retail"
+                },
+                {
+                    "id": "orders"
+                },
+                {
+                    "id": "shipments"
+                }
+            ]
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796719489869,
+        "runId": "pulsar-2026_12_08-08_44_47-jb38re",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-pulsar-shop-pulsar"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:pulsar,shop-pulsar.persistent://retail/orders/created,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "status",
+    "aspect": {
+        "json": {
+            "removed": false
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796719489923,
+        "runId": "pulsar-2026_12_08-08_44_47-jb38re",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-pulsar-shop-pulsar"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:pulsar,shop-pulsar.persistent://retail/orders/created,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "schemaMetadata",
+    "aspect": {
+        "json": {
+            "schemaName": "com.example.retail.OrderCreated",
+            "platform": "urn:li:dataPlatform:pulsar",
+            "version": 0,
+            "created": {
+                "time": 0,
+                "actor": "urn:li:corpuser:unknown"
+            },
+            "lastModified": {
+                "time": 0,
+                "actor": "urn:li:corpuser:unknown"
+            },
+            "hash": "d59f31cd708dc9e4540b1d29cc4549f2",
+            "platformSchema": {
+                "com.linkedin.schema.KafkaSchema": {
+                    "documentSchema": "{\"type\": \"record\", \"name\": \"OrderCreated\", \"namespace\": \"com.example.retail\", \"doc\": \"Event emitted when a retail order is created.\", \"fields\": [{\"name\": \"order_id\", \"type\": \"string\", \"doc\": \"Order identifier.\"}, {\"name\": \"status\", \"type\": {\"type\": \"enum\", \"name\": \"OrderStatus\", \"symbols\": [\"NEW\", \"CONFIRMED\", \"CANCELLED\"]}, \"doc\": \"Initial order state.\"}, {\"name\": \"customer\", \"type\": [\"null\", {\"type\": \"record\", \"name\": \"Customer\", \"fields\": [{\"name\": \"email\", \"type\": \"string\", \"doc\": \"Customer email.\"}, {\"name\": \"region\", \"type\": \"string\"}]}], \"default\": null}, {\"name\": \"attributes\", \"type\": {\"type\": \"map\", \"values\": \"string\"}, \"default\": {}}, {\"name\": \"created_at\", \"type\": {\"type\": \"long\", \"logicalType\": \"timestamp-millis\"}}]}",
+                    "documentSchemaType": "AVRO"
+                }
+            },
+            "fields": [
+                {
+                    "fieldPath": "[version=2.0].[type=OrderCreated].[type=string].order_id",
+                    "nullable": false,
+                    "description": "Order identifier.",
+                    "type": {
+                        "type": {
+                            "com.linkedin.schema.StringType": {}
+                        }
+                    },
+                    "nativeDataType": "order_id",
+                    "recursive": false,
+                    "isPartOfKey": false
+                },
+                {
+                    "fieldPath": "[version=2.0].[type=OrderCreated].[type=enum].status",
+                    "nullable": false,
+                    "description": "Initial order state.",
+                    "type": {
+                        "type": {
+                            "com.linkedin.schema.EnumType": {}
+                        }
+                    },
+                    "nativeDataType": "status",
+                    "recursive": false,
+                    "isPartOfKey": false
+                },
+                {
+                    "fieldPath": "[version=2.0].[type=OrderCreated].[type=Customer].customer",
+                    "nullable": true,
+                    "type": {
+                        "type": {
+                            "com.linkedin.schema.RecordType": {}
+                        }
+                    },
+                    "nativeDataType": "Customer",
+                    "recursive": false,
+                    "isPartOfKey": false
+                },
+                {
+                    "fieldPath": "[version=2.0].[type=OrderCreated].[type=Customer].customer.[type=string].email",
+                    "nullable": false,
+                    "description": "Customer email.",
+                    "type": {
+                        "type": {
+                            "com.linkedin.schema.StringType": {}
+                        }
+                    },
+                    "nativeDataType": "email",
+                    "recursive": false,
+                    "isPartOfKey": false
+                },
+                {
+                    "fieldPath": "[version=2.0].[type=OrderCreated].[type=Customer].customer.[type=string].region",
+                    "nullable": false,
+                    "type": {
+                        "type": {
+                            "com.linkedin.schema.StringType": {}
+                        }
+                    },
+                    "nativeDataType": "region",
+                    "recursive": false,
+                    "isPartOfKey": false
+                },
+                {
+                    "fieldPath": "[version=2.0].[type=OrderCreated].[type=map].[type=string].attributes",
+                    "nullable": false,
+                    "description": "\nField default value: {}",
+                    "type": {
+                        "type": {
+                            "com.linkedin.schema.MapType": {
+                                "keyType": "string",
+                                "valueType": "string"
+                            }
+                        }
+                    },
+                    "nativeDataType": "attributes",
+                    "recursive": false,
+                    "isPartOfKey": false
+                },
+                {
+                    "fieldPath": "[version=2.0].[type=OrderCreated].[type=long].created_at",
+                    "nullable": false,
+                    "type": {
+                        "type": {
+                            "com.linkedin.schema.TimeType": {}
+                        }
+                    },
+                    "nativeDataType": "created_at",
+                    "recursive": false,
+                    "isPartOfKey": false,
+                    "jsonProps": "{\"logicalType\": \"timestamp-millis\"}"
+                }
+            ]
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796719489924,
+        "runId": "pulsar-2026_12_08-08_44_47-jb38re",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-pulsar-shop-pulsar"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:pulsar,shop-pulsar.persistent://retail/orders/created,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "datasetProperties",
+    "aspect": {
+        "json": {
+            "customProperties": {
+                "owner": "orders-team",
+                "schema_version": "0",
+                "schema_type": "AVRO",
+                "partitioned": "true"
+            },
+            "description": "Event emitted when a retail order is created.",
+            "tags": []
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796719489925,
+        "runId": "pulsar-2026_12_08-08_44_47-jb38re",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-pulsar-shop-pulsar"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:pulsar,shop-pulsar.persistent://retail/orders/created,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "browsePaths",
+    "aspect": {
+        "json": {
+            "paths": [
+                "/prod/pulsar/shop-pulsar/retail/orders/created"
+            ]
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796719489925,
+        "runId": "pulsar-2026_12_08-08_44_47-jb38re",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-pulsar-shop-pulsar"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:pulsar,shop-pulsar.persistent://retail/orders/created,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "dataPlatformInstance",
+    "aspect": {
+        "json": {
+            "platform": "urn:li:dataPlatform:pulsar",
+            "instance": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:pulsar,shop-pulsar)"
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796719489925,
+        "runId": "pulsar-2026_12_08-08_44_47-jb38re",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-pulsar-shop-pulsar"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:pulsar,shop-pulsar.persistent://retail/orders/created,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "subTypes",
+    "aspect": {
+        "json": {
+            "typeNames": [
+                "Topic"
+            ]
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796719489926,
+        "runId": "pulsar-2026_12_08-08_44_47-jb38re",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-pulsar-shop-pulsar"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:pulsar,shop-pulsar.persistent://retail/orders/created,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "browsePathsV2",
+    "aspect": {
+        "json": {
+            "path": [
+                {
+                    "id": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:pulsar,shop-pulsar)",
+                    "urn": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:pulsar,shop-pulsar)"
+                },
+                {
+                    "id": "shop-pulsar"
+                },
+                {
+                    "id": "retail"
+                },
+                {
+                    "id": "orders"
+                },
+                {
+                    "id": "created"
+                }
+            ]
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796719489926,
+        "runId": "pulsar-2026_12_08-08_44_47-jb38re",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-pulsar-shop-pulsar"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:pulsar,shop-pulsar.persistent://billing/payments/settled,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "status",
+    "aspect": {
+        "json": {
+            "removed": false
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796719489939,
+        "runId": "pulsar-2026_12_08-08_44_47-jb38re",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-pulsar-shop-pulsar"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:pulsar,shop-pulsar.persistent://billing/payments/settled,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "schemaMetadata",
+    "aspect": {
+        "json": {
+            "schemaName": "com.example.billing.PaymentSettled",
+            "platform": "urn:li:dataPlatform:pulsar",
+            "version": 0,
+            "created": {
+                "time": 0,
+                "actor": "urn:li:corpuser:unknown"
+            },
+            "lastModified": {
+                "time": 0,
+                "actor": "urn:li:corpuser:unknown"
+            },
+            "hash": "4346e95b6b70d817dec44c1558a4a5ed",
+            "platformSchema": {
+                "com.linkedin.schema.KafkaSchema": {
+                    "documentSchema": "{\"type\": \"record\", \"name\": \"PaymentSettled\", \"namespace\": \"com.example.billing\", \"doc\": \"Payment settlement confirmation.\", \"fields\": [{\"name\": \"payment_id\", \"type\": \"string\"}, {\"name\": \"amount_cents\", \"type\": \"long\"}, {\"name\": \"currency\", \"type\": \"string\", \"default\": \"USD\"}]}",
+                    "documentSchemaType": "AVRO"
+                }
+            },
+            "fields": [
+                {
+                    "fieldPath": "[version=2.0].[type=PaymentSettled].[type=string].payment_id",
+                    "nullable": false,
+                    "type": {
+                        "type": {
+                            "com.linkedin.schema.StringType": {}
+                        }
+                    },
+                    "nativeDataType": "payment_id",
+                    "recursive": false,
+                    "isPartOfKey": false
+                },
+                {
+                    "fieldPath": "[version=2.0].[type=PaymentSettled].[type=long].amount_cents",
+                    "nullable": false,
+                    "type": {
+                        "type": {
+                            "com.linkedin.schema.NumberType": {}
+                        }
+                    },
+                    "nativeDataType": "amount_cents",
+                    "recursive": false,
+                    "isPartOfKey": false
+                },
+                {
+                    "fieldPath": "[version=2.0].[type=PaymentSettled].[type=string].currency",
+                    "nullable": false,
+                    "description": "\nField default value: USD",
+                    "type": {
+                        "type": {
+                            "com.linkedin.schema.StringType": {}
+                        }
+                    },
+                    "nativeDataType": "currency",
+                    "recursive": false,
+                    "isPartOfKey": false
+                }
+            ]
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796719489939,
+        "runId": "pulsar-2026_12_08-08_44_47-jb38re",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-pulsar-shop-pulsar"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:pulsar,shop-pulsar.persistent://billing/payments/settled,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "datasetProperties",
+    "aspect": {
+        "json": {
+            "customProperties": {
+                "schema_version": "0",
+                "schema_type": "AVRO",
+                "partitioned": "false"
+            },
+            "description": "Payment settlement confirmation.",
+            "tags": []
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796719489940,
+        "runId": "pulsar-2026_12_08-08_44_47-jb38re",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-pulsar-shop-pulsar"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:pulsar,shop-pulsar.persistent://billing/payments/settled,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "browsePaths",
+    "aspect": {
+        "json": {
+            "paths": [
+                "/prod/pulsar/shop-pulsar/billing/payments/settled"
+            ]
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796719489941,
+        "runId": "pulsar-2026_12_08-08_44_47-jb38re",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-pulsar-shop-pulsar"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:pulsar,shop-pulsar.persistent://billing/payments/settled,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "dataPlatformInstance",
+    "aspect": {
+        "json": {
+            "platform": "urn:li:dataPlatform:pulsar",
+            "instance": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:pulsar,shop-pulsar)"
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796719489941,
+        "runId": "pulsar-2026_12_08-08_44_47-jb38re",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-pulsar-shop-pulsar"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:pulsar,shop-pulsar.persistent://billing/payments/settled,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "subTypes",
+    "aspect": {
+        "json": {
+            "typeNames": [
+                "Topic"
+            ]
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796719489941,
+        "runId": "pulsar-2026_12_08-08_44_47-jb38re",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-pulsar-shop-pulsar"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:pulsar,shop-pulsar.persistent://billing/payments/settled,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "browsePathsV2",
+    "aspect": {
+        "json": {
+            "path": [
+                {
+                    "id": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:pulsar,shop-pulsar)",
+                    "urn": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:pulsar,shop-pulsar)"
+                },
+                {
+                    "id": "shop-pulsar"
+                },
+                {
+                    "id": "billing"
+                },
+                {
+                    "id": "payments"
+                },
+                {
+                    "id": "settled"
+                }
+            ]
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796719489941,
+        "runId": "pulsar-2026_12_08-08_44_47-jb38re",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-pulsar-shop-pulsar"
+    }
+}
+]

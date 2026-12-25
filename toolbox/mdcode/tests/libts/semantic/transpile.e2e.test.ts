@@ -36,7 +36,7 @@ const GOLDEN =
 // run a vendor text, which the transpile pass makes stale,
 // as `kcmd import --transpile` writes the BigQuery SQL the graph reads.
 async function render(): Promise<string> {
-  const text = fs.readFileSync(path.join(FIXTURES, FIXTURE), 'utf8');
+  const text = fs.readFileSync(path.join(FIXTURES, 'ossie03', FIXTURE), 'utf8');
   const {models, warnings: loadWarnings} = loadModels(text);
   const {model, warnings: transpileWarnings} = await transpileModel(models[0]);
   const {ddl, warnings: genWarnings} = generatePropertyGraph(

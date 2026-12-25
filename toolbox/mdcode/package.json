@@ -1,6 +1,6 @@
 {
   "name": "@google-cloud/kcmd",
-  "version": "0.2.5",
+  "version": "0.2.6",
   "description": "Google Knowledge Catalog Metadata as Code Library, CLI and MCP Server",
   "repository": {
     "type": "git",
@@ -28,12 +28,12 @@
   },
   "scripts": {
     "build:libts": "node -e \"require('fs').rmSync('build/ts/kcmd',{recursive:true,force:true})\" && npx tsc -p src/libts/tsconfig.json",
-    "build:cli": "node -e \"const cp=require('child_process');let sha='';try{sha=cp.execSync('git rev-parse --short HEAD',{stdio:['ignore','pipe','ignore']}).toString().trim()}catch{}cp.execFileSync('npx',['bun','build','--target=node','--format=cjs','--packages=external','--define','__KCMD_ENABLE_SEMANTIC__=false','--define','__KCMD_COMMIT__='+JSON.stringify(sha),'--banner=#!/usr/bin/env node','--outfile','build/ts/kcmd/cli.js','src/tool/main.ts'],{stdio:'inherit'});require('fs').chmodSync('build/ts/kcmd/cli.js',0o755)\"",
-    "build:tool": "node -e \"const cp=require('child_process');let sha='';try{sha=cp.execSync('git rev-parse --short HEAD',{stdio:['ignore','pipe','ignore']}).toString().trim()}catch{}cp.execFileSync('npx',['bun','build','--compile','--define','__KCMD_COMMIT__='+JSON.stringify(sha),'--outfile','dist/kcmd','src/tool/main.ts'],{stdio:'inherit'})\"",
+    "build:cli": "node -e \"const cp=require('child_process');const pkg=require('./package.json');let sha='';try{sha=cp.execSync('git rev-parse --short HEAD',{stdio:['ignore','pipe','ignore']}).toString().trim()}catch{}cp.execFileSync('npx',['bun','build','--target=node','--format=cjs','--packages=external','--define','__KCMD_ENABLE_SEMANTIC__=false','--define','__KCMD_VERSION__='+JSON.stringify(pkg.version),'--define','__KCMD_COMMIT__='+JSON.stringify(sha),'--banner=#!/usr/bin/env node','--outfile','build/ts/kcmd/cli.js','src/tool/main.ts'],{stdio:'inherit'});require('fs').chmodSync('build/ts/kcmd/cli.js',0o755)\"",
+    "build:tool": "node -e \"const cp=require('child_process');const pkg=require('./package.json');let sha='';try{sha=cp.execSync('git rev-parse --short HEAD',{stdio:['ignore','pipe','ignore']}).toString().trim()}catch{}cp.execFileSync('npx',['bun','build','--compile','--define','__KCMD_VERSION__='+JSON.stringify(pkg.version),'--define','__KCMD_COMMIT__='+JSON.stringify(sha),'--outfile','dist/kcmd','src/tool/main.ts'],{stdio:'inherit'})\"",
     "build": "npm run build:libts && npm run build:cli && npm run build:tool",
     "pack:semantic": "node scripts/pack-semantic.mjs",
     "compile": "npx tsc --noEmit",
-    "test:libts": "npx bun test ./tests/libts/scenarios.ts && npx bun test ./tests/libts/layouts/ ./tests/libts/okf/ ./tests/libts/sources/",
+    "test:libts": "npx bun test ./tests/libts/scenarios.ts && npx bun test ./tests/libts/layouts/ ./tests/libts/okf/ ./tests/libts/sources/ ./tests/libts/context_set.test.ts",
     "test:semantic": "npx bun test ./tests/libts/semantic/",
     "test:semantic-pkg": "npx bun test ./tests/tool/semantic_package_e2e.ts",
     "test:tool": "npx bun test ./tests/tool/",

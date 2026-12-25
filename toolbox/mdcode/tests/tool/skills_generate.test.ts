@@ -17,7 +17,7 @@ import * as path from 'node:path';
 import {AlloyDbClient} from '../../src/libts/gcp/alloydb';
 import {ApiContext} from '../../src/libts/gcp/context';
 import {loadSemanticModels} from '../../src/libts/semantic/loader';
-import {applyProfileFile} from '../../src/libts/semantic/resolve_profiles';
+import {applyProfileFile, loadProfileFile, validateProfileCompleteness} from '../../src/libts/semantic/resolve_profiles';
 import {readableEntities} from '../../src/libts/semantic/runtime/agent_tools';
 import {dialectFor} from '../../src/libts/semantic/runtime/dialect';
 import {createSemanticRuntimes} from '../../src/libts/semantic/runtime/runtime';
@@ -31,31 +31,30 @@ const CTX = new ApiContext('test-project', 'us', 'test-token');
 const SPANNER = 'spanner.googleapis.com/projects/acme-ops/instances/prod';
 
 function modelText(name: string, action: string): string {
-  return `version: "0.2.0.dev0/google"
-semantic_model:
-  - name: ${name}
-    description: Orders and what they are made of.
-    deployments:
-      - name: prod
-        target: ${SPANNER}/databases/commerce/graphs/commerce
-    entities:
-      - name: Order
-        source: ${SPANNER}/databases/commerce/tables/Orders
-        primary_key: [key]
-        fields:
-          - { name: key, expression: OrderId }
-          - { name: total, expression: Total }
-    actions:
-      - name: ${action}
-        description: Does a thing to an order.
-        executor:
-          sql:
-            statements:
-              - UPDATE Orders SET Total = 0 WHERE OrderId = @order
-        parameters:
-          - {name: order, type: Order}
-        affects:
-          - {concept: Order, operation: modify}
+  return `version: "0.3.0.dev0/google"
+name: ${name}
+description: Orders and what they are made of.
+deployments:
+  - name: prod
+    target: ${SPANNER}/databases/commerce/graphs/commerce
+entities:
+  - name: Order
+    source: ${SPANNER}/databases/commerce/tables/Orders
+    primary_key: [key]
+    fields:
+      - { name: key, expression: { nonportable_dialects: [{ dialect: ANSI_SQL, expression: OrderId }] } }
+      - { name: total, expression: { nonportable_dialects: [{ dialect: ANSI_SQL, expression: Total }] } }
+actions:
+  - name: ${action}
+    description: Does a thing to an order.
+    executor:
+      sql:
+        statements:
+          - UPDATE Orders SET Total = 0 WHERE OrderId = @order
+    parameters:
+      - {name: order, type: Order}
+    affects:
+      - {concept: Order, operation: modify}
 `;
 }
 
@@ -92,7 +91,6 @@ afterEach(() => {
   mock.restore();
 });
 
-
 describe('kcmd skills-generate: what lands on disk', () => {
   test('the directory is named for the skill, not for the caller', async () => {
     writeModel('commerce.yaml', modelText('commerce', 'IssueCredit'));
@@ -121,7 +119,6 @@ describe('kcmd skills-generate: what lands on disk', () => {
   });
 });
 
-
 describe('kcmd skills-generate: a broken profile file', () => {
   test('is reported as an error, not thrown', async () => {
     writeModel('commerce.yaml', modelText('commerce', 'IssueCredit'));
@@ -130,7 +127,6 @@ describe('kcmd skills-generate: a broken profile file', () => {
     expect(logs.join('\n')).toContain('commerce.profile.prod.yaml');
   });
 });
-
 
 describe('kcmd skills-generate: a profile file', () => {
   // A profile file names no deployment target, so the skill says there is no
@@ -141,7 +137,7 @@ describe('kcmd skills-generate: a profile file', () => {
     writeModel(
         'commerce.yaml',
         modelText('commerce', 'IssueCredit')
-            .replace(/        executor:\n(.*\n){3}/, ''));
+            .replace(/    executor:\n(.*\n){3}/, ''));
     writeModel('commerce.profile.prod.yaml', `name: prod
 entities:
   - name: Order
@@ -162,7 +158,6 @@ actions:
         'target');
   });
 });
-
 
 describe('kcmd skills-generate: --force replaces rather than layers', () => {
   test('a page for an action the model dropped is removed', async () => {
@@ -198,7 +193,6 @@ describe('kcmd skills-generate: --force replaces rather than layers', () => {
   });
 });
 
-
 describe('kcmd skills-generate: two models, one name', () => {
   test('a collision is refused rather than silently resolved', async () => {
     // A skill name is a lossy form of a model name. Writing both would leave
@@ -215,7 +209,6 @@ describe('kcmd skills-generate: two models, one name', () => {
     expect(fs.existsSync(path.join('skills', 'sales-orders'))).toBe(false);
   });
 });
-
 
 // The runtime's store is the one the deployments for the selected profile
 // name: those that name it in `profile`, or that name none for `default`.
@@ -234,16 +227,15 @@ describe('createSemanticRuntimes: the store a profile uses', () => {
   });
 
   function logical(deployments: string, source: string): string {
-    return `version: "0.2.0.dev0/google"
-semantic_model:
-  - name: commerce
-    deployments:
-${deployments}    entities:
-      - name: Order
-        source: ${source}
-        primary_key: [key]
-        fields:
-          - { name: key, expression: OrderId }
+    return `version: "0.3.0.dev0/google"
+name: commerce
+deployments:
+${deployments}entities:
+  - name: Order
+    source: ${source}
+    primary_key: [key]
+    fields:
+      - { name: key, expression: { nonportable_dialects: [{ dialect: ANSI_SQL, expression: OrderId }] } }
 `;
   }
 
@@ -259,12 +251,12 @@ ${deployments}    entities:
     writeModel(
         'commerce.yaml',
         logical(
-            `      - name: bq_prod\n` +
-                `        target: ${BQ}/propertyGraphs/commerce\n` +
-                `        profile: analytical\n` +
-                `      - name: spanner_prod\n` +
-                `        target: ${SPANNER_DB}/graphs/commerce\n` +
-                `        profile: operational\n`,
+            `  - name: bq_prod\n` +
+                `    target: ${BQ}/propertyGraphs/commerce\n` +
+                `    profile: analytical\n` +
+                `  - name: spanner_prod\n` +
+                `    target: ${SPANNER_DB}/graphs/commerce\n` +
+                `    profile: operational\n`,
             `${SPANNER_DB}/tables/Orders`));
     writeModel(
         'commerce.profile.analytical.yaml',
@@ -292,8 +284,8 @@ ${deployments}    entities:
     writeModel(
         'commerce.yaml',
         logical(
-            `      - name: prod\n` +
-                `        target: ${SPANNER_DB}/graphs/commerce\n`,
+            `  - name: prod\n` +
+                `    target: ${SPANNER_DB}/graphs/commerce\n`,
             `${SPANNER_DB}/tables/Orders`));
     const runtime = await runtimeFor();
     expect(runtime.store && storeLine(runtime.store))
@@ -304,10 +296,10 @@ ${deployments}    entities:
     writeModel(
         'commerce.yaml',
         logical(
-            `      - name: bq_prod\n` +
-                `        target: ${BQ}/propertyGraphs/commerce\n` +
-                `      - name: spanner_prod\n` +
-                `        target: ${SPANNER_DB}/graphs/commerce\n`,
+            `  - name: bq_prod\n` +
+                `    target: ${BQ}/propertyGraphs/commerce\n` +
+                `  - name: spanner_prod\n` +
+                `    target: ${SPANNER_DB}/graphs/commerce\n`,
             `${SPANNER_DB}/tables/Orders`));
     const runtime = await runtimeFor();
     expect(runtime.store && storeLine(runtime.store))
@@ -318,10 +310,10 @@ ${deployments}    entities:
     writeModel(
         'commerce.yaml',
         logical(
-            `      - name: spanner_a\n` +
-                `        target: ${SPANNER_DB}/graphs/commerce\n` +
-                `      - name: alloy_b\n` +
-                `        target: ${CLUSTER}/databases/commerce\n`,
+            `  - name: spanner_a\n` +
+                `    target: ${SPANNER_DB}/graphs/commerce\n` +
+                `  - name: alloy_b\n` +
+                `    target: ${CLUSTER}/databases/commerce\n`,
             `${SPANNER_DB}/tables/Orders`));
     const runtime = await runtimeFor();
     expect(runtime.store).toBeUndefined();
@@ -346,8 +338,8 @@ ${deployments}    entities:
     writeModel(
         'commerce.yaml',
         logical(
-            `      - name: alloy_prod\n` +
-                `        target: ${CLUSTER}/databases/commerce\n`,
+            `  - name: alloy_prod\n` +
+                `    target: ${CLUSTER}/databases/commerce\n`,
             `${CLUSTER}/databases/commerce/schemas/public/tables/orders`));
     const runtime = await runtimeFor();
     expect(runtime.store && storeLine(runtime.store))
@@ -361,8 +353,8 @@ ${deployments}    entities:
     writeModel(
         'commerce.yaml',
         logical(
-            `      - name: alloy_prod\n` +
-                `        target: ${CLUSTER}/databases/commerce\n`,
+            `  - name: alloy_prod\n` +
+                `    target: ${CLUSTER}/databases/commerce\n`,
             `${CLUSTER}/databases/commerce/schemas/public/tables/orders`));
     const runtime = await runtimeFor();
     expect(runtime.store).toBeUndefined();
@@ -418,10 +410,10 @@ ${deployments}    entities:
                'commerce.yaml',
                modelText('commerce', 'IssueCredit')
                    .replace(
-                       `        target: ${spannerGraph}\n`,
-                       `        target: ${spannerGraph}\n` +
-                           `      - name: second\n` +
-                           `        target: ${second}\n`));
+                       `    target: ${spannerGraph}\n`,
+                       `    target: ${spannerGraph}\n` +
+                           `  - name: second\n` +
+                           `    target: ${second}\n`));
            expect(await skillsGenerate({out: 'skills'})).toBe(1);
            expect(logs.join('\n')).toContain(error);
            expect(fs.existsSync(path.join('skills', 'commerce'))).toBe(false);
@@ -429,24 +421,23 @@ ${deployments}    entities:
        });
 
   // A vanilla model lists its deployments in a GOOGLE block. Push rejects a
-  // target in no accepted form and a block that is not JSON, so no skill is
-  // written that says the model has no store.
-  test('skills-generate fails when a GOOGLE block lists a target in no accepted form or is not JSON',
+  // target in no accepted form and a block whose data is not a mapping, so no
+  // skill is written that says the model has no store.
+  test('skills-generate fails when a GOOGLE block lists a target in no accepted form or has non-mapping data',
        async () => {
          const typo = `${SPANNER}/database/commerce/graphs/commerce`;
-         const vanilla = (data: string) => `version: "0.2.0.dev0"
-semantic_model:
-  - name: commerce
-    custom_extensions:
-      - vendor_name: GOOGLE
-        data: '${data}'
-    datasets:
-      - name: Order
-        source: ${SPANNER_DB}/tables/Orders
-        primary_key: [key]
-        fields:
-          - name: key
-            expression: {dialects: [{dialect: ANSI_SQL, expression: OrderId}]}
+         const vanilla = (data: string) => `version: "0.3.0.dev0"
+name: commerce
+nonportable_extensions:
+  - vendor_name: GOOGLE
+    data: ${data}
+datasets:
+  - name: Order
+    source: ${SPANNER_DB}/tables/Orders
+    primary_key: [key]
+    fields:
+      - name: key
+        expression: {nonportable_dialects: [{dialect: ANSI_SQL, expression: OrderId}]}
 `;
          const listed = (uris: string[]) => JSON.stringify(
              {deployments: uris.map((target, i) => ({name: `d${i + 1}`, target}))});
@@ -460,13 +451,12 @@ semantic_model:
                   notAccepted('d2'),
                 ],
                 [
-                  '{not-json',
+                  "'not-an-object'",
                   `Error: Model document '${
                       path.join('catalog', 'EntryGroups', 'commerce_eg',
                                 'commerce.yaml')}': Semantic model load ` +
-                      "error: model 'commerce': the " +
-                      "'data' of a GOOGLE custom_extensions block must be a " +
-                      'JSON object.',
+                      "error: model 'commerce': 'data' of entry 1 of " +
+                      "'nonportable_extensions' is 'not-an-object'; it takes a mapping",
                 ],
               ]) {
            logs = [];
@@ -481,12 +471,12 @@ semantic_model:
   test('gives push\'s error for the tables outside the database the deployment targets', async () => {
     writeModel('orders.yaml', modelText('commerce', 'IssueCredit')
         .replace('databases/commerce/tables/Orders', 'databases/other/tables/Orders')
-        .replace('    actions:', `      - name: Customer
-        source: ${SPANNER}/databases/other/tables/Customers
-        primary_key: [key]
-        fields:
-          - { name: key, expression: CustomerId }
-    actions:`));
+        .replace('actions:', `  - name: Customer
+    source: ${SPANNER}/databases/other/tables/Customers
+    primary_key: [key]
+    fields:
+      - { name: key, expression: { nonportable_dialects: [{ dialect: ANSI_SQL, expression: CustomerId }] } }
+actions:`));
     expect(await skillsGenerate({out: 'skills'})).toBe(1);
     expect(logs.filter(l => l.startsWith('Error:'))).toEqual([
       "Error: [orders] deployment 'prod' targets Spanner database " +
@@ -501,12 +491,12 @@ semantic_model:
   // the profile does not bind.
   test('names the model file\'s table for an entity the profile leaves out', async () => {
     writeModel('commerce.yaml', modelText('commerce', 'IssueCredit')
-        .replace(/        executor:\n(.*\n){3}/, '')
+        .replace(/    executor:\n(.*\n){3}/, '')
         .replace(
-            `      - name: prod\n        target: ${SPANNER}/databases/commerce/` +
+            `  - name: prod\n    target: ${SPANNER}/databases/commerce/` +
                 'graphs/commerce',
-            `      - name: ops\n        target: ${SPANNER}/databases/other/` +
-                'graphs/commerce\n        profile: ops'));
+            `  - name: ops\n    target: ${SPANNER}/databases/other/` +
+                'graphs/commerce\n    profile: ops'));
     writeModel('commerce.profile.ops.yaml', 'name: ops\nentities: []\n');
     expect(await skillsGenerate({out: 'skills', profile: 'ops'})).toBe(1);
     expect(logs.filter(l => l.startsWith('Error:'))).toEqual([
@@ -544,10 +534,10 @@ semantic_model:
          writeModel(
              'commerce.yaml',
              modelText('commerce', 'IssueCredit')
-                 .replace(/        executor:\n(.*\n){3}/, '')
+                 .replace(/    executor:\n(.*\n){3}/, '')
                  .replace(
-                     '      - name: prod\n',
-                     '      - name: prod\n        profile: prod\n'));
+                     '  - name: prod\n',
+                     '  - name: prod\n    profile: prod\n'));
          writeModel('commerce.profile.prod.yaml', `name: prod
 entities:
   - name: Order
@@ -565,7 +555,6 @@ actions:
          expect(skill).toContain('- Store: `acme-ops/prod/commerce`');
        });
 });
-
 
 describe('createSemanticRuntimes: a column binding is read in the store\'s SQL', () => {
   const CLUSTER =
@@ -590,23 +579,22 @@ describe('createSemanticRuntimes: a column binding is read in the store\'s SQL',
   // A supertype, and a subtype that inherits its field `flags`.
   function hierarchy(target: string, table: (name: string) => string,
                      flags: string): string {
-    return `version: "0.2.0.dev0/google"
-semantic_model:
-  - name: commerce
-    deployments:
-      - name: prod
-        target: ${target}
-    entities:
-      - name: person
-        source: ${table('person')}
-        primary_key: [id]
-        fields:
-          - { name: id, expression: id }
-          - { name: flags, expression: ${JSON.stringify(flags)} }
-      - name: customer
-        extends: [person]
-        source: ${table('customer')}
-        primary_key: [id]
+    return `version: "0.3.0.dev0/google"
+name: commerce
+deployments:
+  - name: prod
+    target: ${target}
+entities:
+  - name: person
+    source: ${table('person')}
+    primary_key: [id]
+    fields:
+      - { name: id, expression: { nonportable_dialects: [{ dialect: ANSI_SQL, expression: id }] } }
+      - { name: flags, expression: { nonportable_dialects: [{ dialect: ANSI_SQL, expression: ${JSON.stringify(flags)} }] } }
+  - name: customer
+    extends: [person]
+    source: ${table('customer')}
+    primary_key: [id]
 `;
   }
 
@@ -639,8 +627,8 @@ semantic_model:
         `${CLUSTER}/databases/commerce`,
         name => `${CLUSTER}/databases/commerce/schemas/public/tables/${name}`,
         'flags').replace(
-        '          - { name: flags, expression: "flags" }\n',
-        `          - name: amount\n            expression:\n              dialects: ${amount}\n`);
+        '      - { name: flags, expression: { nonportable_dialects: [{ dialect: ANSI_SQL, expression: "flags" }] } }\n',
+        `      - name: amount\n        expression:\n          nonportable_dialects: ${amount}\n`);
     writeModel('commerce.yaml', model(
         '[{dialect: BIGQUERY, expression: "amount_usd -- in dollars"}, ' +
         '{dialect: ALLOYDB, expression: amount_cents}]'));
@@ -708,6 +696,9 @@ describe('demo/semantic-model/skill/', () => {
           const profileText = fs.readFileSync(
               path.join(entryGroupDir, `commerce.profile.${profileName}.yaml`),
               'utf8');
+          const profileSpec = loadProfileFile(profileText, profileName);
+          expect(validateProfileCompleteness(baseModel, profileSpec))
+              .toEqual([]);
           const applied = applyProfileFile(baseModel, profileText, profileName);
           expect('error' in applied).toBe(false);
           if ('error' in applied) return;
@@ -739,4 +730,120 @@ describe('demo/semantic-model/skill/', () => {
         expect(logs.join('\n'))
             .toContain('my-project/my-instance/semantic_skill_demo');
       });
+});
+
+describe('entities_exclude in createSemanticRuntimes and skills-generate', () => {
+  const BQ = (t: string) => `bigquery.googleapis.com/projects/acme-analytics/datasets/sales/tables/${t}`;
+  const THIRD_PARTY = 'projects/p/locations/us/entryGroups/ext/entries/sf_fulfillments';
+
+  test('omits excluded leaves, third-party sources, excluded metrics, and label-only ancestors while keeping inherited fields', async () => {
+      writeModel('commerce.yaml', `version: "0.3.0.dev0/google"
+name: commerce
+description: Orders and VIP accounts.
+deployments:
+  - name: ops
+    target: ${SPANNER}/databases/commerce/graphs/commerce
+    profile: ops
+entities:
+  - name: Account
+    source: ${BQ('accounts')}
+    primary_key: [account_id]
+    fields:
+      - {name: account_id, expression: {nonportable_dialects: [{dialect: ANSI_SQL, expression: account_id}]}}
+      - {name: display_name, expression: {nonportable_dialects: [{dialect: ANSI_SQL, expression: display_name}]}}
+      - {name: tier, expression: {nonportable_dialects: [{dialect: ANSI_SQL, expression: Tier}]}}
+  - name: VipAccount
+    extends: [Account]
+    source: ${BQ('vip_accounts')}
+    primary_key: [account_id]
+    fields:
+      - {name: account_id, expression: {nonportable_dialects: [{dialect: ANSI_SQL, expression: account_id}]}}
+      - {name: display_name, expression: {nonportable_dialects: [{dialect: ANSI_SQL, expression: display_name}]}}
+      - {name: concierge, expression: {nonportable_dialects: [{dialect: ANSI_SQL, expression: concierge}]}}
+  - name: fulfillments
+    source: ${THIRD_PARTY}
+    primary_key: [fulfillment_id]
+    fields:
+      - {name: fulfillment_id, expression: {nonportable_dialects: [{dialect: ANSI_SQL, expression: fulfillment_id}]}}
+      - {name: cost, expression: {nonportable_dialects: [{dialect: ANSI_SQL, expression: cost}]}}
+    metrics:
+      - {name: total_cost, expression: {nonportable_dialects: [{dialect: BIGQUERY, expression: "SUM(cost)"}]}}
+relationships:
+  - {name: vip_fulfillments, from: fulfillments, to: VipAccount, from_columns: [fulfillment_id], to_columns: [account_id]}
+  - {name: vip_self, from: VipAccount, to: VipAccount, from_columns: [account_id], to_columns: [account_id]}
+metrics:
+  - {name: combined_cost, expression: {nonportable_dialects: [{dialect: BIGQUERY, expression: "SUM(fulfillments.cost)"}]}}
+  - {name: vip_count, entity: VipAccount, expression: {nonportable_dialects: [{dialect: BIGQUERY, expression: "COUNT(VipAccount.account_id)"}]}}
+actions:
+  - name: update_concierge
+    description: Updates a VIP account concierge.
+    parameters:
+      - {name: account_id, type: STRING}
+      - {name: concierge, type: STRING}
+`);
+      writeModel('commerce.profile.ops.yaml', `name: ops
+entities:
+  - name: VipAccount
+    source: ${SPANNER}/databases/commerce/tables/VipAccounts
+    fields:
+      - {name: account_id, expression: {nonportable_dialects: [{dialect: ANSI_SQL, expression: AccountId}]}}
+      - {name: display_name, expression: {nonportable_dialects: [{dialect: ANSI_SQL, expression: DisplayName}]}}
+      - {name: concierge, expression: {nonportable_dialects: [{dialect: ANSI_SQL, expression: Concierge}]}}
+entities_exclude: [Account, fulfillments]
+actions:
+  - name: update_concierge
+    executor:
+      sql:
+        statements:
+          - UPDATE VipAccounts SET Concierge = @concierge WHERE AccountId = @account_id
+`);
+
+      const runtimes = await createSemanticRuntimes({path: dir, profile: 'ops', ctx: CTX});
+      if ('error' in runtimes) throw new Error(runtimes.error);
+      expect(runtimes).toHaveLength(1);
+      const rt = runtimes[0];
+      expect(rt.storeError).toBeUndefined();
+      expect(rt.model.entities.map(e => e.name)).toEqual(['VipAccount']);
+      expect(rt.model.entities[0].fields.map(f => f.name))
+          .toEqual(['account_id', 'display_name', 'concierge', 'tier']);
+      // Inherited field 'tier' was not rebound in ops, so Account's BigQuery
+      // physical binding does not leak onto VipAccount.
+      const inheritedTier = rt.model.entities[0].fields.find(f => f.name === 'tier')!;
+      expect(inheritedTier.expression).toBeUndefined();
+      expect(inheritedTier.dialects).toBeUndefined();
+      expect(inheritedTier.sql).toBeUndefined();
+      expect(rt.model.relationships.map(r => r.name)).toEqual(['vip_self']);
+      expect(rt.model.metrics.map(m => m.name)).toEqual(['vip_count']);
+      expect(rt.model.excludedEntities).toBeUndefined();
+      expect(rt.model.nonLeafEntities).toBeUndefined();
+
+      const outDir = path.join(dir, 'skills-out');
+      expect(await skillsGenerate({profile: 'ops', out: outDir})).toBe(0);
+      const skillMd = fs.readFileSync(path.join(outDir, 'commerce', 'SKILL.md'), 'utf8');
+      expect(skillMd).toContain('VipAccount -> table VipAccounts');
+      expect(skillMd).toContain('VipAccount.display_name');
+      expect(skillMd).not.toContain('VipAccount.tier');
+      expect(skillMd).toContain('VipAccount.concierge');
+      expect(skillMd).not.toContain('\nAccount -> table');
+      expect(skillMd).not.toContain('fulfillments');
+
+      // Negative control: a non-excluded third-party entity is still refused.
+      writeModel('commerce.profile.ops.yaml', `name: ops
+entities:
+  - name: VipAccount
+    source: ${SPANNER}/databases/commerce/tables/VipAccounts
+    fields:
+      - {name: account_id, expression: {nonportable_dialects: [{dialect: ANSI_SQL, expression: AccountId}]}}
+      - {name: display_name, expression: {nonportable_dialects: [{dialect: ANSI_SQL, expression: DisplayName}]}}
+      - {name: concierge, expression: {nonportable_dialects: [{dialect: ANSI_SQL, expression: Concierge}]}}
+  - name: fulfillments
+    source: ${THIRD_PARTY}
+    fields:
+      - {name: fulfillment_id, expression: {nonportable_dialects: [{dialect: ANSI_SQL, expression: fulfillment_id}]}}
+      - {name: cost, expression: {nonportable_dialects: [{dialect: ANSI_SQL, expression: cost}]}}
+entities_exclude: [Account]
+`);
+      expect(await createSemanticRuntimes({path: dir, profile: 'ops', ctx: CTX}))
+          .toEqual({error: expect.stringContaining("binds entity 'fulfillments' to third-party table")});
+    });
 });

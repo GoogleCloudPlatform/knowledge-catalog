@@ -17,6 +17,10 @@
 // in its length, apart from the parentheses of POSITION. The parser can read
 // those again for each IN that stands in them outside other parentheses and
 // CASE.
+//
+// Regular identifiers accept Unicode letters, combining marks, and decimal
+// digits (OssieExpression.g4:253), and a syntax error shows each displayed
+// code point as shownPoint writes it.
 
 /** Where a part of a text is written, in code units, end exclusive. */
 export interface OssieSpan {
@@ -197,11 +201,13 @@ export interface OssieComment extends OssieSpan {
  * Where a text stops reading as an expression: the offset in code units, and
  * a message with the line and column from 1, what the grammar expects there
  * and what the text holds there, as `line 1, column 5: expected ')', found
- * the end of the text`.
+ * the end of the text`. `deep` is set when the text nests deeper than the
+ * parser reads (see MAX_DEPTH).
  */
 export interface OssieSyntaxError {
   readonly offset: number;
   readonly message: string;
+  readonly deep?: true;
 }
 
 /**
@@ -247,10 +253,24 @@ const AN_EXPRESSION = 'an expression';
 const A_NAME = 'a name';
 const THE_END = 'the end of the text';
 
+// `text` with ASCII letters in upper case. Keywords match ASCII letters only
+// (SQL:2003 5.2 SR 33), so non-ASCII letters such as U+017F or U+0131 never
+// turn a regular identifier into a keyword.
+function upperAscii(text: string): string {
+  return text.replace(/[a-z]/g, c => c.toUpperCase());
+}
+
+// Ossie 0.3.0 regular identifier (OssieExpression.g4:253): a Unicode letter or
+// `_`, followed by Unicode letters, combining marks, decimal digits, `_`, or
+// `$`. Sticky + Unicode handles astral code points cleanly.
+const OSSIE_03_IDENTIFIER = /[\p{L}_][\p{L}\p{Mn}\p{Mc}\p{Nd}_$]*/yu;
+
 /**
  * The tokens of `text`, an OSSIE_SQL_2026 text, without its spaces, and its
  * comments, each in text order, or where a character starts no token. A block
- * comment with no end is a `/` and a `*`, as the grammar reads it.
+ * comment with no end is a `/` and a `*`, as the grammar reads it. Regular
+ * identifiers follow the Unicode grammar rule and the error for a character
+ * where no token starts shows it as shownPoint writes it.
  */
 export function tokenizeOssie(text: string):
     {tokens: OssieToken[]; comments: OssieComment[]}|{error: OssieSyntaxError} {
@@ -320,36 +340,40 @@ export function tokenizeOssie(text: string):
       }
       push('number', i, end);
       i = end;
-    } else if (regularNameEnd(text, i) > i) {
-      const end = regularNameEnd(text, i);
-      const upper = text.slice(i, end).toUpperCase();
-      if (KEYWORDS.has(upper)) push('keyword', i, end, upper);
-      else push('name', i, end);
-      i = end;
-    } else if (TWO_CHARACTER_SYMBOLS.has(text.slice(i, i + 2))) {
-      const symbol = text.slice(i, i + 2);
-      push('symbol', i, i + 2, symbol === '!=' ? '<>' : symbol);
-      i += 2;
-    } else if (SYMBOLS.has(c)) {
-      push('symbol', i, i + 1);
-      i++;
     } else {
-      return {error: syntaxError(text, i, 'a token', `'${c}'`)};
+      const end = regularNameEnd(text, i);
+      if (end > i) {
+        const upper = upperAscii(text.slice(i, end));
+        if (KEYWORDS.has(upper)) push('keyword', i, end, upper);
+        else push('name', i, end);
+        i = end;
+      } else if (TWO_CHARACTER_SYMBOLS.has(text.slice(i, i + 2))) {
+        const symbol = text.slice(i, i + 2);
+        push('symbol', i, i + 2, symbol === '!=' ? '<>' : symbol);
+        i += 2;
+      } else if (SYMBOLS.has(c)) {
+        push('symbol', i, i + 1);
+        i++;
+      } else {
+        // The message shows the whole code point at `i`, so an emoji prints as
+        // itself (see shownPoint).
+        const shown = shownPoint(String.fromCodePoint(text.codePointAt(i)!));
+        return {error: syntaxError(text, i, 'a token', `'${shown}'`)};
+      }
     }
   }
   return {tokens, comments};
 }
 
 /**
- * The end of the regular identifier, [A-Za-z_][A-Za-z0-9_$]*, that starts at
- * offset `start` of `text`, or `start` when none starts there. Ossie reads
- * such a name without quotes, in any letter case.
+ * The end of the regular identifier that starts at offset `start` of `text`,
+ * or `start` when none starts there. Matches
+ * `[\p{L}_][\p{L}\p{Mn}\p{Mc}\p{Nd}_$]*` (OssieExpression.g4:253).
  */
 function regularNameEnd(text: string, start: number): number {
-  if (!/[A-Za-z_]/.test(text[start] ?? '')) return start;
-  let end = start + 1;
-  while (/[A-Za-z0-9_$]/.test(text[end] ?? '')) end++;
-  return end;
+  OSSIE_03_IDENTIFIER.lastIndex = start;
+  const match = OSSIE_03_IDENTIFIER.exec(text);
+  return match ? start + match[0].length : start;
 }
 
 /** Token `t`, a name, a quoted name or a keyword, as a name a text writes. */
@@ -372,15 +396,17 @@ const PARSES = new Map<string, {tree: OssieNode}|{error: OssieSyntaxError}>();
 /**
  * The tree of `text`, an OSSIE_SQL_2026 text, when the grammar reads all of
  * it as one expression, or else where it stops and what it expects there. A
- * text that holds no token is no expression.
+ * text that holds no token is no expression. Formats each displayed code point
+ * of an unexpected token with shownPoint.
  */
 export function parseOssie(text: string):
     {tree: OssieNode}|{error: OssieSyntaxError} {
   const cached = PARSES.get(text);
   if (cached) return cached;
   const tokens = tokenizeOssie(text);
-  const parsed = 'error' in tokens ? tokens :
-                                     new OssieParser(text, tokens.tokens).parse();
+  const parsed = 'error' in tokens ?
+      tokens :
+      new OssieParser(text, tokens.tokens).parse();
   if (PARSES.size >= MAX_CACHED_PARSES) PARSES.clear();
   PARSES.set(text, parsed);
   return parsed;
@@ -413,7 +439,7 @@ const DATE_PART_CALLS: ReadonlyMap<string, number> = new Map([
  */
 export function ossieDatePart(node: OssieNode): OssieNode|undefined {
   if (node.kind !== 'functionCall' || node.name.quoted || node.distinct ||
-      DATE_PART_CALLS.get(node.name.name.toUpperCase()) !== node.args.length) {
+      DATE_PART_CALLS.get(upperAscii(node.name.name)) !== node.args.length) {
     return undefined;
   }
   const [part] = node.args;
@@ -427,7 +453,7 @@ export function ossieDatePart(node: OssieNode): OssieNode|undefined {
  * The values of the window `over`, in the order the text writes them: each
  * expression of PARTITION BY and ORDER BY, and each offset of its frame.
  */
-function ossieWindowValues(over: OssieWindow|undefined): OssieNode[] {
+export function ossieWindowValues(over: OssieWindow|undefined): OssieNode[] {
   if (!over) return [];
   const bounds = [over.frame?.from, over.frame?.to].flatMap(
       b => b?.kind === 'offset' ? [b.expr] : []);
@@ -534,6 +560,23 @@ function alternatives(items: readonly string[]): string {
   return `${items.slice(0, -1).join(', ')} or ${items[items.length - 1]}`;
 }
 
+// `point`, any code point a syntax error displays (where no token starts, or
+// inside an unexpected token), shown as itself or by its code point. It writes
+// `<U+200B>` when a code point prints as nothing, looks like a space, breaks
+// the line, or joins the quote before it. That covers control, format,
+// surrogate, private-use, and unassigned characters, other default ignorable
+// code points such as variation selectors, separators other than the ASCII
+// space (kept readable inside quoted tokens), such as U+00A0, U+2028, or
+// U+3000, and combining marks.
+function shownPoint(point: string): string {
+  if (point === ' ' ||
+      !/^[\p{C}\p{Default_Ignorable_Code_Point}\p{Z}\p{M}]$/u.test(point)) {
+    return point;
+  }
+  const hex = point.codePointAt(0)!.toString(16).toUpperCase();
+  return `<U+${hex.padStart(4, '0')}>`;
+}
+
 // The error for a text that stops reading at `offset`, where the grammar
 // expects `expected` and the text holds `found`.
 function syntaxError(
@@ -552,7 +595,10 @@ function syntaxError(
 // The error for a text whose tree nests more than MAX_DEPTH levels deep, at
 // `offset`, where it gets that deep.
 function deepError(text: string, offset: number): OssieSyntaxError {
-  return syntaxError(text, offset, `at most ${MAX_DEPTH} levels of nesting`, 'a deeper expression');
+  return {
+    ...syntaxError(text, offset, `at most ${MAX_DEPTH} levels of nesting`, 'a deeper expression'),
+    deep: true,
+  };
 }
 
 // Thrown where the reading stops. The parser has recorded why.
@@ -607,9 +653,15 @@ class OssieParser {
       if (isStackOverflow(e)) return {error: deepError(this.text, this.peek()?.start ?? this.text.length)};
       if (!(e instanceof Stop)) throw e;
       const t = this.tokens[this.furthest];
-      const found = !t ? THE_END :
-          t.written.length > 40 ? `'${t.written.slice(0, 37)}...'` :
-                                  `'${t.written}'`;
+      let found: string;
+      if (!t) {
+        found = THE_END;
+      } else {
+        const pts = [...t.written];
+        const shown =
+            (pts.length > 40 ? pts.slice(0, 37) : pts).map(shownPoint).join('');
+        found = pts.length > 40 ? `'${shown}...'` : `'${shown}'`;
+      }
       return {
         error: syntaxError(
             this.text, t?.start ?? this.text.length,

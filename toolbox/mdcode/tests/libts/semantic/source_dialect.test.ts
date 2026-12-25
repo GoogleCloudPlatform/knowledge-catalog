@@ -9,7 +9,7 @@ import {ApiResult} from '../../../src/libts/gcp/api';
 import {CatalogClient} from '../../../src/libts/gcp/dataplex';
 import {EntryLookup} from '../../../src/libts/semantic/catalog_entry';
 import {dialectErrors, sourceDialects, sourcesToLookUp} from '../../../src/libts/semantic/source_dialect';
-import {entryDenied} from '../gcp/location_responses';
+import {DATAPLEX_OFF, entryDenied} from '../gcp/location_responses';
 
 const INSTANCE = 'cloudsql.googleapis.com/projects/acme/locations/us-central1/instances';
 const MYSQL = `${INSTANCE}/shop/databases/sales/tables/orders`;
@@ -23,9 +23,7 @@ const THIRD_PARTY_FILE = `source: ${THIRD_PARTY}`;
 // What Dataplex says when its API is off in the project the call is billed
 // to. disabled() gives a 403 with that message, or with `message`. Dataplex's
 // generic denial, which every other entry gives, is not quoted.
-const DISABLED = 'Cloud Dataplex API has not been used in project 123 before or it is ' +
-    'disabled. Enable it by visiting https://console.developers.google.com/apis/api/' +
-    'dataplex.googleapis.com/overview?project=123 then retry.';
+const DISABLED = DATAPLEX_OFF.message;
 const disabled = (message = DISABLED) => ({status: 403, message});
 
 // A catalog that answers from `answers`, keyed by entry name, and records each
@@ -454,26 +452,30 @@ describe('sourceDialects of a third-party table', () => {
 });
 
 describe('sourcesToLookUp', () => {
-  test('collects Cloud SQL resource names, and Spanner tables and third-party entry names written as a source, from YAML values, GOOGLE-block JSON and profile files, not from comments', () => {
-    const model = `version: "0.2.0.dev0/google"
-semantic_model:
-  - name: shop
-    # source: ${INSTANCE}/commented/databases/x/tables/y
-    entities:
-      - name: orders
-        source: ${MYSQL}
-      - name: items
-        source: bigquery.googleapis.com/projects/p/datasets/d/tables/items
-      - name: lines
-        source: ${SPANNER}/db/tables/lines
+  test('collects Cloud SQL resource names, and Spanner tables and third-party entry names written as a source, from YAML values, GOOGLE object and JSON blocks and profile files, not from comments', () => {
+    const model = `version: "0.3.0.dev0/google"
+name: shop
+# source: ${INSTANCE}/commented/databases/x/tables/y
+entities:
+  - name: orders
+    source: ${MYSQL}
+  - name: items
+    source: bigquery.googleapis.com/projects/p/datasets/d/tables/items
+  - name: lines
+    source: ${SPANNER}/db/tables/lines
 `;
-    const vanilla = `version: "0.2.0.dev0"
-semantic_model:
-  - name: shop
-    custom_extensions:
-      - vendor_name: GOOGLE
-        data: '${JSON.stringify({profiles: [{name: 'ms', entities: [
-          {name: 'orders', source: SQLSERVER}, {name: 'lines', source: THIRD_PARTY}]}]})}'
+    const vanilla = `version: "0.3.0.dev0"
+name: shop
+nonportable_extensions:
+  - vendor_name: GOOGLE
+    data:
+      profiles:
+        - name: ms
+          entities:
+            - name: orders
+              source: ${SQLSERVER}
+            - name: lines
+              source: ${THIRD_PARTY}
 `;
     const profile = `name: pg
 entities:
@@ -487,11 +489,12 @@ entities:
     // A file whose only source is a BigQuery table collects nothing from an
     // entry name under another key, as a `source` in a description's JSON, or
     // as a `source` inside ai_context, an action parameter's default or another
-    // vendor's block.
+    // vendor's block (object or JSON-encoded).
     expect(sourcesToLookUp([`source: bigquery.googleapis.com/projects/p/datasets/d/tables/t\n` +
         `description: '{"source": "${THIRD_PARTY}"}'\nsynonyms: ["${THIRD_PARTY}"]\n` +
         `ai_context: {custom: {lineage: [{source: ${THIRD_PARTY}}]}}\n` +
         `actions: [{name: a, parameters: [{name: p, default: {source: ${THIRD_PARTY}}}]}]\n` +
+        `nonportable_extensions: [{vendor_name: ACME, data: {source: ${THIRD_PARTY}}}]\n` +
         `custom_extensions: [{vendor_name: ACME, data: '{"source": "${THIRD_PARTY}"}'}]\n`]))
         .toEqual([]);
     // A file that does not parse collects nothing, even a name it holds.

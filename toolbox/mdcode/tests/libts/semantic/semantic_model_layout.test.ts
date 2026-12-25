@@ -8,7 +8,7 @@ import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
 
-import {filesAfter, formatOverviewSidecar, parseOverviewSidecar, SemanticModelLayout} from '../../../src/libts/layouts/semantic-model';
+import {filesAfter, formatOverviewSidecar, LayoutFiles, legacyProfileDirsIn, orphanProfilePathsIn, parseOverviewSidecar, SemanticModelLayout} from '../../../src/libts/layouts/semantic-model';
 
 let root: string;
 let catalogPath: string;
@@ -27,7 +27,6 @@ async function layout(entryGroup?: string): Promise<SemanticModelLayout> {
   await l.init();
   return l;
 }
-
 
 // Writes `file` into entry group `eg` under the test catalog.
 function writeToGroup(file: string, text: string): void {
@@ -100,7 +99,6 @@ describe('SemanticModelLayout write path', () => {
   });
 });
 
-
 describe('SemanticModelLayout profile discovery', () => {
   function writeModel(eg: string, name: string, text: string): void {
     const dir = path.join(catalogPath, 'EntryGroups', eg);
@@ -128,9 +126,8 @@ describe('SemanticModelLayout profile discovery', () => {
   });
 });
 
-
 describe('SemanticModelLayout sibling profile files', () => {
-  const GOOGLE = 'version: 0.2.0.dev0/google\n';
+  const GOOGLE = 'version: 0.3.0.dev0/google\n';
   function groupDir(): string {
     const dir = path.join(catalogPath, 'EntryGroups', 'eg');
     fs.mkdirSync(dir, {recursive: true});
@@ -236,11 +233,13 @@ describe('SemanticModelLayout sibling profile files', () => {
     expect(() => l.profileDocuments('retail')).toThrow(/reserved/);
   });
 
+  // A vanilla model keeps its profiles in its GOOGLE blocks.
   test('a sibling profile beside a vanilla model is an error', async () => {
-    write('retail.yaml', 'version: 0.2.0.dev0\n');
+    write('retail.yaml', 'version: 0.3.0.dev0\n');
     write('retail.profile.prod.yaml', 'name: prod\n');
     const l = await layout('eg');
-    expect(() => l.profileDocuments('retail')).toThrow(/Google-flavor only/);
+    expect(() => l.profileDocuments('retail'))
+        .toThrow(/which is a 0.3.0.dev0 document; sibling profile files are Google-flavor only/);
   });
 
   // The load reports a version it refuses, so the layout reads the file.
@@ -262,7 +261,7 @@ describe('SemanticModelLayout sibling profile files', () => {
   // stale one is found whatever the model file now holds.
   test('localProfileFiles lists sibling and legacy files with no flavor check',
        async () => {
-         write('retail.yaml', 'version: 0.2.0.dev0\n');
+         write('retail.yaml', 'version: 0.3.0.dev0\n');
          write('retail.profile.prod.yaml', 'name: prod\n');
          write('retail.profile.1bad.yaml', 'name: 1bad\n');
          fs.mkdirSync(path.join(groupDir(), 'retail.profiles'));
@@ -335,10 +334,9 @@ describe('SemanticModelLayout sibling profile files', () => {
   });
 });
 
-
 describe('SemanticModelLayout profile file rules', () => {
   const MODEL = (name: string) =>
-      `version: 0.2.0.dev0/google\nsemantic_model:\n  - name: ${name}\n`;
+      `version: 0.3.0.dev0/google\nname: ${name}\n`;
 
   test('a <model>.profile.yaml with no profile name is an error', async () => {
     writeToGroup('retail.yaml', MODEL('retail'));
@@ -373,17 +371,17 @@ describe('SemanticModelLayout profile file rules', () => {
   // reports the error.
   test('the model name is not checked in a model file that is not valid YAML', async () => {
     writeToGroup('retail.profile.prod.yaml', 'name: prod\n');
-    for (const model of ['  - name: retail\n    name: sales\n',
-                         '  - name: "retail\n    description: x\n']) {
-      writeToGroup('retail.yaml', `version: 0.2.0.dev0/google\nsemantic_model:\n${model}`);
+    for (const model of ['name: retail\nname: sales\n',
+                         'name: "retail\ndescription: x\n']) {
+      writeToGroup('retail.yaml', `version: 0.3.0.dev0/google\n${model}`);
       expect((await layout('eg')).profileDocuments('retail').map(d => d.name))
           .toEqual(['prod']);
     }
     // The version is still read past a key set twice.
-    writeToGroup('retail.yaml', 'version: 0.2.0.dev0\nsemantic_model:\n  - name: retail\n    name: sales\n');
+    writeToGroup('retail.yaml', 'version: 0.3.0.dev0\nname: retail\nname: sales\n');
     const l = await layout('eg');
     expect(() => l.profileDocuments('retail'))
-        .toThrow("sits beside 'retail.yaml', which is a 0.2.0.dev0 document");
+        .toThrow("sits beside 'retail.yaml', which is a 0.3.0.dev0 document");
   });
 
   // The layout reads the version as the lookup of block profiles reads it. A
@@ -392,33 +390,33 @@ describe('SemanticModelLayout profile file rules', () => {
   // set once is read past more aliases than a load expands.
   test('the version of a model file that is not valid YAML is read as the block profile lookup reads it', async () => {
     writeToGroup('retail.profile.prod.yaml', 'name: prod\n');
-    const rest = 'semantic_model:\n  - name: retail\n';
+    const rest = 'name: retail\ndatasets:\n  - name: orders\n';
     for (const text of [
-      'version: 0.2.0.dev0/google\nversion: 0.2.0.dev0\n' + rest,
-      'version: 0.2.0.dev0\n  bad: 1\n' + rest,
+      'version: 0.3.0.dev0/google\nversion: 0.3.0.dev0\n' + rest,
+      'version: 0.3.0.dev0\n  bad: 1\n' + rest,
       // A later version hidden by a bad indent.
-      'meta:\nversion: 0.2.0.dev0\n' + rest + '   version: 0.2.0.dev0/google\n',
+      'meta:\nversion: 0.3.0.dev0\n' + rest + '   version: 0.3.0.dev0/google\n',
       // A version split on its line, and a first version taken into a quote
       // left open ahead of it.
-      '{version: "0.2.0.dev0", /google, label: "\nsemantic_model: [{name: retail}]}\n',
-      'label: "\n  version: \'0.2.0.dev0/google\'\n  note: "\nversion: "0.2.0.dev0"\nx: "\n' + rest,
+      '{version: "0.3.0.dev0", /google, label: "\nname: retail}\n',
+      'label: "\n  version: \'0.3.0.dev0/google\'\n  note: "\nversion: "0.3.0.dev0"\nx: "\n' + rest,
       // A quote closed too early on the version, with the rest of the version
       // on a line after it, after a `#` with no space before it, or after a
       // lone carriage return.
-      'version: "0.2.0.dev0"\n  /google"\n' + rest,
-      'version: "0.2.0.dev0"\n\n/google"\n' + rest,
-      'version: "0.2.0.dev0"#/google"\n' + rest,
-      'version: "0.2.0.dev0"\r/google"\n' + rest,
+      'version: "0.3.0.dev0"\n  /google"\n' + rest,
+      'version: "0.3.0.dev0"\n\n/google"\n' + rest,
+      'version: "0.3.0.dev0"#/google"\n' + rest,
+      'version: "0.3.0.dev0"\r/google"\n' + rest,
     ]) {
       writeToGroup('retail.yaml', text);
       expect((await layout('eg')).profileDocuments('retail').map(d => d.name))
           .toEqual(['prod']);
     }
     writeToGroup('retail.yaml',
-                 `version: 0.2.0.dev0\nx: &a 1\nys:\n${'  - *a\n'.repeat(101)}${rest}`);
+                 `version: 0.3.0.dev0\nx: &a 1\nys:\n${'  - *a\n'.repeat(101)}${rest}`);
     const l = await layout('eg');
     expect(() => l.profileDocuments('retail'))
-        .toThrow("sits beside 'retail.yaml', which is a 0.2.0.dev0 document");
+        .toThrow("sits beside 'retail.yaml', which is a 0.3.0.dev0 document");
   });
 
   test('profileDocument reads one profile by name, under the same rules', async () => {
@@ -433,11 +431,10 @@ describe('SemanticModelLayout profile file rules', () => {
   });
 });
 
-
 describe('SemanticModelLayout profile names and orphans', () => {
 
   test('a profile file whose name has a dot is not a model and is an error', async () => {
-    writeToGroup('retail.yaml', 'version: 0.2.0.dev0/google\n');
+    writeToGroup('retail.yaml', 'version: 0.3.0.dev0/google\n');
     writeToGroup('retail.profile.prod.v2.yaml', 'name: prod\n');
     const l = await layout('eg');
     expect(l.modelDocuments().map(d => d.name)).toEqual(['retail']);
@@ -446,18 +443,53 @@ describe('SemanticModelLayout profile names and orphans', () => {
   });
 
   test('a nameless profile file with no model is an orphan', async () => {
-    writeToGroup('retail.yaml', 'version: 0.2.0.dev0/google\n');
+    writeToGroup('retail.yaml', 'version: 0.3.0.dev0/google\n');
     writeToGroup('sales.profile.yaml', 'name: prod\n');
     writeToGroup('sales.profile.prod.yaml', 'name: prod\n');
     const l = await layout('eg');
     expect(l.orphanProfilePaths().map(p => path.basename(p)))
         .toEqual(['sales.profile.prod.yaml', 'sales.profile.yaml']);
   });
+
+  test('orphanProfilePathsIn flags profiles beside directories or sidecar YAML files', () => {
+    const dir = path.join(root, 'models');
+    fs.mkdirSync(path.join(dir, 'commerce.yaml'), {recursive: true});
+    fs.writeFileSync(path.join(dir, 'commerce.profile.prod.yaml'), 'name: prod\n');
+    fs.writeFileSync(path.join(dir, 'sales.aspects.yaml'), 'aspects: {}\n');
+    fs.writeFileSync(path.join(dir, 'sales.aspects.profile.prod.yaml'), 'name: prod\n');
+    expect(orphanProfilePathsIn(dir)).toEqual([
+      path.join(dir, 'commerce.profile.prod.yaml'),
+      path.join(dir, 'sales.aspects.profile.prod.yaml'),
+    ]);
+  });
+
+  test('orphanProfilePathsIn catches case-mismatched profiles on case-insensitive filesystems', () => {
+    const dir = '/models';
+    const entries = ['commerce.yaml', 'Commerce.profile.prod.yaml'];
+    const lower = new Set(entries.map(e => path.join(dir, e).toLowerCase()));
+    const caseInsensitive: LayoutFiles = {
+      exists: p => p === dir || lower.has(p.toLowerCase()),
+      list: () => entries,
+      stat: () => ({isFile: () => true, isDirectory: () => false}),
+      read: () => Buffer.from(''),
+      glob: () => [],
+    };
+    expect(orphanProfilePathsIn(dir, caseInsensitive))
+        .toEqual([path.join(dir, 'Commerce.profile.prod.yaml')]);
+  });
+
+  test('legacyProfileDirsIn ignores hidden dot-prefixed .profiles directories', () => {
+    const dir = path.join(root, 'models');
+    fs.mkdirSync(path.join(dir, '.profiles'), {recursive: true});
+    fs.mkdirSync(path.join(dir, '.hidden.profiles'), {recursive: true});
+    fs.writeFileSync(path.join(dir, '.profiles', 'default.yaml'), 'name: prod\n');
+    fs.writeFileSync(path.join(dir, '.hidden.profiles', 'prod.yaml'), 'name: prod\n');
+    expect(legacyProfileDirsIn(dir)).toEqual([]);
+  });
 });
 
-
 describe('SemanticModelLayout profile name rules', () => {
-  const MODEL = 'version: 0.2.0.dev0/google\n';
+  const MODEL = 'version: 0.3.0.dev0/google\n';
 
   test('two profile files whose names differ only in case are an error', async () => {
     writeToGroup('retail.yaml', MODEL);
@@ -505,7 +537,6 @@ describe('SemanticModelLayout profile name rules', () => {
             "'retail.yaml'; change it to 'prod'.");
   });
 });
-
 
 describe('SemanticModelLayout overview sidecars', () => {
   test('parseOverviewSidecar reads the frontmatter and trimmed body, and ' +
@@ -570,22 +601,22 @@ describe('SemanticModelLayout overview sidecars', () => {
          }
        });
 
-  test('overviewSidecarPaths finds the sidecars of model, entity, metric ' +
-           'and relationship entries, by entry id',
+  test('overviewSidecarPaths finds the sidecars of model, entity, metric, ' +
+           'entity-scoped metric and relationship entries, by entry id',
        async () => {
          const dir = path.join(catalogPath, 'EntryGroups', 'eg');
          for (const id of ['retail', 'retail/metrics/m',
                            'retail/relationships/r', 'retail/entities/x',
-                           'other']) {
+                           'retail/entities/x/metrics/rev', 'other']) {
            writeToGroup(`${id}.overview.md`, 'X.\n');
          }
          const l = await layout('eg');
-         expect(l.overviewSidecarPaths())
-             .toEqual(['other', 'retail', 'retail/entities/x',
-                       'retail/metrics/m', 'retail/relationships/r']
-                          .map(entryId => ({
-                                 entryId,
-                                 path: path.join(dir, `${entryId}.overview.md`),
-                               })));
+         const expected = (ids: string[]) => ids.map(
+             entryId => ({entryId, path: path.join(dir, `${entryId}.overview.md`)}));
+         expect(l.overviewSidecarPaths()).toEqual(expected([
+           'other', 'retail', 'retail/entities/x',
+           'retail/entities/x/metrics/rev', 'retail/metrics/m',
+           'retail/relationships/r',
+         ]));
        });
 });

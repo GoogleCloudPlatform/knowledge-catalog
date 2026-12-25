@@ -32,10 +32,15 @@ afterAll(() => {
 });
 
 function run(...args: string[]): {code: number; out: string} {
+  return runWithEnv({}, ...args);
+}
+
+function runWithEnv(
+    extraEnv: Record<string, string>, ...args: string[]): {code: number; out: string} {
   const p = Bun.spawnSync({
     cmd: ['bun', MAIN, ...args],
     cwd,
-    env: {...process.env, CLOUDSDK_CONFIG: cwd},
+    env: {...process.env, CLOUDSDK_CONFIG: cwd, ...extraEnv},
     stdout: 'pipe',
     stderr: 'pipe',
   });
@@ -143,6 +148,14 @@ describe('kcmd: --help and --version', () => {
     expect(code).toBe(0);
     expect(out).not.toContain('Unknown command');
   });
+
+  test('`--transpile` help text on push and import mentions Spanner GoogleSQL', () => {
+    for (const verb of ['push', 'import']) {
+      const {code, out} = run(verb, '--help');
+      expect(code).toBe(0);
+      expect(out).toContain('Spanner GoogleSQL');
+    }
+  });
 });
 
 describe('kcmd import', () => {
@@ -160,7 +173,7 @@ describe('kcmd import', () => {
 
   test('exits 0 when the command succeeds', () => {
     const fixture = path.join(
-        process.cwd(), 'tests', 'libts', 'semantic', 'fixtures',
+        process.cwd(), 'tests', 'libts', 'semantic', 'fixtures', 'ossie03',
         'measure_lowering.yaml');
     const {code, out} =
         run('import', fixture, '--flavor', 'ossie', '--out', 'out.yaml');

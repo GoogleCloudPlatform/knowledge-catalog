@@ -188,6 +188,26 @@ function parseTarget(uri: string): ParsedDeploymentTarget|undefined {
   return undefined;
 }
 
+/** Whether `engine` deploys a property graph (BigQuery or Spanner). */
+export function isGraphEngine(
+    engine: string|undefined): engine is 'bigquery'|'spanner' {
+  return engine === 'bigquery' || engine === 'spanner';
+}
+
+/**
+ * Profile names deployed to a BigQuery or Spanner property graph, parsing each
+ * target independently so a malformed sibling neither hides nor mimics a graph.
+ */
+export function graphDeploymentProfiles(
+    deployments?: ReadonlyArray<{target?: string; engine?: string; profile?: string}>): Set<string> {
+  const out = new Set<string>();
+  for (const d of deployments ?? []) {
+    const engine = d.engine ?? (d.target !== undefined ? parseTarget(d.target)?.engine : undefined);
+    if (isGraphEngine(engine)) out.add(d.profile ?? DEFAULT_PROFILE);
+  }
+  return out;
+}
+
 /**
  * The resource a deployment target names: two targets with the same key name
  * one resource. Spanner and BigQuery read a graph name without regard to case,
@@ -491,9 +511,9 @@ export function tablesOutsideTarget(
       model, database, profile ? profileSources(profile) : modelSource);
   if (!entities.length) return [];
   // A vanilla model calls an entity a dataset.
-  const one = entityWord(model.version);
+  const one = entityWord(model);
   const many = entities.length > 1;
-  const kind = many ? entitiesWord(model.version) : one;
+  const kind = many ? entitiesWord(model) : one;
   const each = `${many ? 'each' : 'the'} ${one}`;
   const these = `${many ? 'these' : 'this'} ${kind} to ${inside[many ? 1 : 0]}`;
   const fits = named ? [] : profiles.filter(p => {

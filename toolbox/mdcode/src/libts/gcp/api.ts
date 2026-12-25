@@ -112,7 +112,7 @@ export class ApiClient {
     return this._context;
   }
 
-  // Only reads retry: a write that 5xxs may still have landed on the server.
+  // Reads and idempotent deletes retry transient errors; POST/PATCH do not.
   async _get<T>(resourceName: string,
                  queryParams?: Record<string, any>,
                  options?: RequestOptions): Promise<ApiResult<T>> {
@@ -136,9 +136,11 @@ export class ApiClient {
   }
 
   async _delete<T>(resourceName: string,
-                   queryParams?: Record<string, any>): Promise<ApiResult<T>> {
+                   queryParams?: Record<string, any>,
+                   options?: RequestOptions): Promise<ApiResult<T>> {
     const url = `${this._endpoint}/${this._pathPrefix}/${resourceName}`;
-    return this._requestRetry('DELETE', url, queryParams);
+    return this._requestRetry('DELETE', url, queryParams, undefined,
+                              options?.retry !== false);
   }
 
   private async _requestRetry<T>(method: string,
@@ -197,10 +199,15 @@ export class ApiClient {
   }
 
   private async _requestCore(url: string, options: any): Promise<Response> {
-    const headers = {
-      ...options.headers,
+    const callerHeaders: Record<string, string> = options.headers ?? {};
+    const hasUserAgent = Object.keys(callerHeaders).some(
+      (k) => k.toLowerCase() === 'user-agent',
+    );
+    const headers: Record<string, string> = {
+      ...(hasUserAgent ? {} : { 'User-Agent': this._context.userAgent }),
+      ...callerHeaders,
       'Authorization': `Bearer ${this._context.token}`,
-      'Content-Type': 'application/json'
+      'Content-Type': 'application/json',
     };
 
     return fetch(url, {

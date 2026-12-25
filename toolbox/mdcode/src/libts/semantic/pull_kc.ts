@@ -35,6 +35,12 @@ export interface KcPullOptions {
   entryGroup: string;
 }
 
+// What a pull reads: the reader's result, and the listing of the model's
+// entries it hydrated, whose update times the workspace sync state records.
+export interface KcPullResult extends ReadResult {
+  listed?: Entry[];
+}
+
 // Reads the semantic model back from a Knowledge Catalog entry group. Emits no
 // console output; soft warnings (from the reader) are returned for the caller
 // to print. Hard failures -- more than one model in the group, a fetch error
@@ -42,7 +48,7 @@ export interface KcPullOptions {
 // the pull aborts rather than write a partial model. A model entry that holds
 // a version this kcmd does not support throws too.
 export async function pullKnowledgeCatalog(
-    cat: CatalogClient, opts: KcPullOptions): Promise<ReadResult> {
+    cat: CatalogClient, opts: KcPullOptions): Promise<KcPullResult> {
   await loadSqlEngine();
   const destination = `${opts.project}.${opts.location}.${opts.entryGroup}`;
 
@@ -116,7 +122,11 @@ export async function pullKnowledgeCatalog(
   for (const m of read.firstGeneration ?? []) {
     warnings.push(firstGenerationWarning(opts, m));
   }
-  return {...read, warnings: [...new Set(warnings)]};
+  return {
+    ...read,
+    warnings: [...new Set(warnings)],
+    listed: targets.map(t => t.entry),
+  };
 }
 
 // The error for a model whose last push stopped partway, for `reason`.

@@ -1,0 +1,87 @@
+# Copyright 2026 Google LLC
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+# Recipe template for the Knowledge Catalog connector, source: MongoDB.
+#
+# A recipe tells the extractor how to reach MongoDB and what to extract. Copy
+# this file, adjust the values marked CHANGE, and pass the copy to the
+# connector with --recipe.
+#
+# The connection string comes from the environment variable MONGO_URI, for
+# example mongodb://USER:PASSWORD@HOST:27017/?tls=true&authSource=admin (or
+# mongodb+srv://USER:PASSWORD@HOST/?authSource=admin, which enables TLS by
+# default; omit tls=true only for local testing). Never write the connection
+# string or a password into this file. If MONGO_URI is not set, the run stops
+# before it connects.
+#
+# This file names no sink and has no transformers block. The connector sets
+# where the extractor writes, and refuses a recipe that has either.
+
+source:
+  type: mongodb
+  config:
+    connect_uri: "${MONGO_URI}"
+
+    # ---- Identity in Knowledge Catalog --------------------------------------
+    # CHANGE. Required. Names the MongoDB deployment. It is part of every
+    # entry ID (instance/shop-prod/...), so choose it once and keep it. It
+    # must match ^[a-z0-9][a-z0-9_-]{0,62}$ and is never the host name.
+    platform_instance: shop-prod
+    # Part of the extractor's identifiers during the extraction only. Nothing
+    # of it is recorded in Knowledge Catalog.
+    env: PROD
+    # The connector accepts only `mongodb`.
+    platform: mongodb
+    # What you declare the deployment to be: SELF_HOSTED, ATLAS or
+    # AWS_DOCUMENTDB. Nobody verifies it; it is recorded as
+    # declared_hosting_environment.
+    hostingEnvironment: SELF_HOSTED
+
+    # ---- Sampling ------------------------------------------------------------
+    # The extractor reads documents to find the fields of a collection.
+    enableSchemaInference: true
+    # Documents read per collection. Recorded as schema_sampling_size.
+    schemaSamplingSize: 1000
+    # Random documents ($sample). For a view, MongoDB runs the whole pipeline
+    # of the view.
+    useRandomSampling: true
+    # Beyond this many fields, the extractor keeps the most frequent ones and
+    # warns "Too many schema fields", which the connector accepts as normal.
+    maxSchemaSize: 300
+    options:
+      # Makes UUIDs arrive as `uuid` and not as `binary`.
+      uuidRepresentation: standard
+
+    # ---- What to extract -----------------------------------------------------
+    database_pattern:
+      allow:
+        # CHANGE. The databases to extract, as regular expressions.
+        - "^shop$"
+      # The extractor always skips admin, config and local.
+      deny: []
+    collection_pattern:
+      # For example ["^shop\\.expensive_view$"]. CAUTION: the import deletes
+      # the entry of a collection that was imported before and is filtered
+      # out now.
+      deny: []
+    # system.* collections are not extracted.
+    excludeSystemCollections: true
+
+    stateful_ingestion:
+      # Must stay false. There is no server that keeps such a state; the
+      # import job handles deletions.
+      enabled: false
+
+# CHANGE (optional). A label in the extractor's output only.
+pipeline_name: kc-mongodb-shop-prod

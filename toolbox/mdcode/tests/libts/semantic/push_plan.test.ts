@@ -13,6 +13,7 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 
 import {ApiContext} from '../../../src/libts/gcp/context';
+import {CatalogClient} from '../../../src/libts/gcp/dataplex';
 import * as bqDeploy from '../../../src/libts/semantic/deploy_bigquery';
 import * as kcDeploy from '../../../src/libts/semantic/deploy_knowledge_catalog';
 import {modelsFromCatalogResources} from '../../../src/libts/semantic/kc_converter';
@@ -60,23 +61,22 @@ describe('push, profiles and pull', () => {
     const logSpy = spyOn(console, 'log').mockImplementation(() => {});
     const bqSpy = spyOn(bqDeploy, 'deployBigQuery');
     const kcSpy = spyOn(kcDeploy, 'deployKnowledgeCatalog');
-    const model = (name: string, target: string) => `version: "0.2.0.dev0/google"
-semantic_model:
-  - name: ${name}
-    ${target}
-    datasets:
-      - name: orders
-        source: bigquery.googleapis.com/projects/p/datasets/d/tables/orders
-        primary_key: [id]
-        fields:
-          - { name: id, expression: id }
+    const model = (name: string, target: string) => `version: "0.3.0.dev0/google"
+name: ${name}
+${target}
+entities:
+  - name: orders
+    source: bigquery.googleapis.com/projects/p/datasets/d/tables/orders
+    primary_key: [id]
+    fields:
+      - { name: id, expression: { nonportable_dialects: [{ dialect: ANSI_SQL, expression: id }] } }
 `;
     const graph = 'bigquery.googleapis.com/projects/p/datasets/d/propertyGraphs/g';
     fs.writeFileSync(
         path.join(eg, 'a.yaml'), model('a', `deployment_target: ${graph}`));
     fs.writeFileSync(
         path.join(eg, 'b.yaml'),
-        model('b', `deployments:\n      - { name: prod, target: "${graph}2" }`));
+        model('b', `deployments:\n  - { name: prod, target: "${graph}2" }`));
     // `kcmd profiles` loads a model file only when it has a profile.
     fs.writeFileSync(
         path.join(eg, 'a.profile.x.yaml'),
@@ -116,32 +116,30 @@ semantic_model:
     const bqSpy = spyOn(bqDeploy, 'deployBigQuery');
     const kcSpy = spyOn(kcDeploy, 'deployKnowledgeCatalog');
 
-    fs.writeFileSync(path.join(eg, '01_valid.yaml'), `version: "0.2.0.dev0/google"
-semantic_model:
-  - name: first_model
-    deployments:
-      - name: prod
-        target: bigquery.googleapis.com/projects/p/datasets/d/propertyGraphs/g1
-    datasets:
-      - name: orders
-        source: bigquery.googleapis.com/projects/p/datasets/d/tables/orders
-        primary_key: [id]
-        fields:
-          - { name: id, expression: id }
+    fs.writeFileSync(path.join(eg, '01_valid.yaml'), `version: "0.3.0.dev0/google"
+name: first_model
+deployments:
+  - name: prod
+    target: bigquery.googleapis.com/projects/p/datasets/d/propertyGraphs/g1
+entities:
+  - name: orders
+    source: bigquery.googleapis.com/projects/p/datasets/d/tables/orders
+    primary_key: [id]
+    fields:
+      - { name: id, expression: { nonportable_dialects: [{ dialect: ANSI_SQL, expression: id }] } }
 `);
-    fs.writeFileSync(path.join(eg, '02_invalid.yaml'), `version: "0.2.0.dev0/google"
-semantic_model:
-  - name: second_model
-    deployments:
-      - name: staging
-        target: bigquery.googleapis.com/projects/p/datasets/d/propertyGraphs/g2
-        profile: spanner_binding
-    datasets:
-      - name: items
-        source: bigquery.googleapis.com/projects/p/datasets/d/tables/items
-        primary_key: [id]
-        fields:
-          - { name: id, expression: id }
+    fs.writeFileSync(path.join(eg, '02_invalid.yaml'), `version: "0.3.0.dev0/google"
+name: second_model
+deployments:
+  - name: staging
+    target: bigquery.googleapis.com/projects/p/datasets/d/propertyGraphs/g2
+    profile: spanner_binding
+entities:
+  - name: items
+    source: bigquery.googleapis.com/projects/p/datasets/d/tables/items
+    primary_key: [id]
+    fields:
+      - { name: id, expression: { nonportable_dialects: [{ dialect: ANSI_SQL, expression: id }] } }
 `);
 
     const code = await push({});
@@ -165,25 +163,28 @@ semantic_model:
 
     // Primary model pushed and pulled through the CLI: a BigQuery entity and
     // two deployments in [Spanner, BigQuery] order.
-    const salesYaml = `version: "0.2.0.dev0/google"
-semantic_model:
-  - name: sales
-    deployments:
-      - name: sp_prod
-        target: ${spGraph}
-      - name: bq_prod
-        target: ${bqGraph}
-    datasets:
-      - name: bq_uri
-        source: bigquery.googleapis.com/projects/p/datasets/d/tables/items
-        primary_key: [id]
-        fields: [{ name: id, expression: id }]
+    const salesYaml = `version: "0.3.0.dev0/google"
+name: sales
+deployments:
+  - name: sp_prod
+    target: ${spGraph}
+  - name: bq_prod
+    target: ${bqGraph}
+entities:
+  - name: bq_uri
+    source: bigquery.googleapis.com/projects/p/datasets/d/tables/items
+    primary_key: [id]
+    fields: [{ name: id, expression: { nonportable_dialects: [{ dialect: ANSI_SQL, expression: id }] } }]
 `;
     const {models: [sales]} = loadModels(salesYaml);
     const {entries} = generateCatalogResources(sales, KC_OPTS);
     const pulled = modelsFromCatalogResources(entries);
 
     spyOn(pullKc, 'pullKnowledgeCatalog').mockResolvedValue(pulled);
+    // Pull also reads the entry group for the context set's display name and
+    // description; this one sets neither.
+    spyOn(CatalogClient.prototype, 'getEntryGroup').mockResolvedValue(
+        {status: 200, result: {name: 'sales_eg'}});
 
     const code = await pull();
     expect(code).toBe(0);
@@ -250,14 +251,13 @@ semantic_model:
     ];
 
     for (const sys of otherSystems) {
-      const sysYaml = `version: "0.2.0.dev0/google"
-semantic_model:
-  - name: ${sys.name}
-${sys.target ? `    deployments:\n      - name: prod\n        target: ${sys.target}\n` : ''}    datasets:
-      - name: tbl
-        source: ${sys.source}
-        primary_key: [id]
-        fields: [{ name: id, expression: id }]
+      const sysYaml = `version: "0.3.0.dev0/google"
+name: ${sys.name}
+${sys.target ? `deployments:\n  - name: prod\n    target: ${sys.target}\n` : ''}entities:
+  - name: tbl
+    source: ${sys.source}
+    primary_key: [id]
+    fields: [{ name: id, expression: { nonportable_dialects: [{ dialect: ANSI_SQL, expression: id }] } }]
 `;
       const [authoredSys] = loadModels(sysYaml).models;
       const {entries} = generateCatalogResources(authoredSys, KC_OPTS);
@@ -272,5 +272,4 @@ ${sys.target ? `    deployments:\n      - name: prod\n        target: ${sys.targ
     }
   });
 });
-
 

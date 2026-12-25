@@ -19,35 +19,41 @@ name: spanner
 entities:
   - name: Customer
     source: spanner.googleapis.com/projects/my-project/instances/my-instance/databases/semantic_skill_demo/tables/Customer
-    primary_key: [customer_id]
     fields:
-      - {name: customerId, expression: customer_id}
-      - {name: name, expression: name}
-      - {name: email, expression: email}
+      - name: customerId
+        expression: {nonportable_dialects: [{dialect: SPANNER, expression: customer_id}]}
+      - name: name
+        expression: {nonportable_dialects: [{dialect: SPANNER, expression: name}]}
+      - name: email
+        expression: {nonportable_dialects: [{dialect: SPANNER, expression: email}]}
 
   - name: Order
     source: spanner.googleapis.com/projects/my-project/instances/my-instance/databases/semantic_skill_demo/tables/Orders
-    primary_key: [order_id]
     fields:
-      - {name: orderId, expression: order_id}
-      - {name: customerId, expression: customer_id}
-      - {name: placedOn, expression: placed_on}
-      - {name: total, expression: total}
-      - {name: status, expression: status}
+      - name: orderId
+        expression: {nonportable_dialects: [{dialect: SPANNER, expression: order_id}]}
+      - name: customerId
+        expression: {nonportable_dialects: [{dialect: SPANNER, expression: customer_id}]}
+      - name: placedOn
+        expression: {nonportable_dialects: [{dialect: SPANNER, expression: placed_on}]}
+      - name: total
+        expression: {nonportable_dialects: [{dialect: SPANNER, expression: total}]}
+      - name: status
+        expression: {nonportable_dialects: [{dialect: SPANNER, expression: status}]}
 
   - name: LineItem
     source: spanner.googleapis.com/projects/my-project/instances/my-instance/databases/semantic_skill_demo/tables/LineItem
-    primary_key: [line_item_id]
     fields:
-      - {name: lineItemId, expression: line_item_id}
-      - {name: orderId, expression: order_id}
-      - {name: type, expression: type}
-      - {name: amount, expression: amount}
-      - {name: memo, expression: memo}
-
-relationships:
-  - {name: PlacedBy, from_columns: [customer_id], to_columns: [customer_id]}
-  - {name: BelongsTo, from_columns: [order_id], to_columns: [order_id]}
+      - name: lineItemId
+        expression: {nonportable_dialects: [{dialect: SPANNER, expression: line_item_id}]}
+      - name: orderId
+        expression: {nonportable_dialects: [{dialect: SPANNER, expression: order_id}]}
+      - name: type
+        expression: {nonportable_dialects: [{dialect: SPANNER, expression: type}]}
+      - name: amount
+        expression: {nonportable_dialects: [{dialect: SPANNER, expression: amount}]}
+      - name: memo
+        expression: {nonportable_dialects: [{dialect: SPANNER, expression: memo}]}
 
 actions:
   - name: IssueCredit

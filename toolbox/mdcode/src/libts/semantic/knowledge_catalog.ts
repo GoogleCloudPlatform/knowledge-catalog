@@ -11,10 +11,10 @@
 // The `semantic-model`, `semantic-entity`, `semantic-metric` and
 // `semantic-relationship` entry and aspect types, the `semantic-link` entry
 // link and aspect types, and the other types this emitter references (the
-// `schema`, `guidelines`, `semantic-extensions`, `overview` and
-// `sql-expressions` aspect types and the `reference` entry link type) are
-// built-in system types under `dataplex-types/global`. This emitter references
-// them; it never provisions them.
+// `schema`, `guidelines`, `semantic-extensions`, `semantic-extended-metadata`,
+// `overview` and `sql-expressions` aspect types and the `reference` entry link
+// type) are built-in system types under `dataplex-types/global`. This emitter
+// references them; it never provisions them.
 //
 // An action (a write operation the model defines) and a constraint (an
 // invariant the model states) are published the same way: one entry each,
@@ -29,30 +29,34 @@
 // and sql-expressions. An entity entry has sql-expressions too when one of its
 // fields has an expression. Model, entity, metric and relationship entries
 // also carry guidelines, semantic-extensions and overview when the object has
-// content for them. A field has no entry, so its guidelines,
-// semantic-extensions and overview go on its entity's entry at the field's
-// path. `guidelines` holds the object's instructions and, in `data`, its
-// custom `ai_context` members.
+// content for them. In 0.3.0 with KCMD_OSSIE_0_3_KC_METADATA on, a metric also
+// carries semantic-extended-metadata when it has display_name or
+// extended_metadata, and a field carries semantic-extended-metadata at its path
+// on the entity entry. A field has no entry, so its guidelines,
+// semantic-extensions, and overview also go on its entity's entry at the
+// field's path. `guidelines` holds the object's instructions and, in `data`,
+// its custom `ai_context` members.
 //
 // Each relationship is an entry, `<model>/relationships/<name>`, that carries
 // semantic-relationship. A `semantic-link` entry link joins each ordered pair
-// of related entities and lists their relationships in declaration order. A
-// `reference` link runs from each relationship entry to each of its two
-// entities, and from each entity entry to the entry of each parent it extends.
-// A many-to-many (association) relationship is not published yet: the emitter
-// warns and skips it, and the edge still lives in the BigQuery property graph
-// (see graph_ddl.ts).
+// of distinct related entities and lists their relationships in declaration
+// order. A `reference` link runs from each relationship entry to each of its
+// two entities (one link for a self-relationship), and from each entity entry
+// to the entry of each parent it extends. A many-to-many (association)
+// relationship is not published yet: the emitter warns and skips it, and the
+// edge still lives in the BigQuery property graph (see graph_ddl.ts).
 
 import type {Aspect, Entry, EntryLink} from '../gcp/dataplex';
 import type {OverviewSidecar} from '../layouts/semantic-model';
 
-import {AiContext, CustomExtension, DataType, DeploymentSpec, Entity, Field, Metric, ProfileSpec, Relationship, SemanticModel} from './ir';
+import {AiContext, CustomExtension, DataType, DeploymentSpec, Entity, Field, FieldExtendedMetadata, kcMetadataEnabled, Metric, MetricExtendedMetadata, ProfileSpec, Relationship, RelationshipCardinality, SemanticModel} from './ir';
 import {actionEntries} from './kc_actions';
 import {constraintEntries} from './kc_constraints';
 import {Namer, ownedEntryIdPrefixes, semanticLinkId} from './kc_ids';
-import {writtenVersion} from './loader';
+import {entityWord, SemanticModelError, writtenVersion} from './loader';
 import {nonEmpty} from './osi_converter';
-import {DEFAULT_PROFILE, inheritedNamesOf, statesKey} from './resolve_profiles';
+import {declaredFieldNames, EntityFieldNames} from './resolve_inheritance';
+import {DEFAULT_PROFILE, statesKey} from './resolve_profiles';
 
 export interface KcGenerateOptions {
   project: string;     // project the entries are created in (destination)
@@ -94,6 +98,13 @@ export interface KcResources {
  */
 export function generateCatalogResources(
     model: SemanticModel, opts: KcGenerateOptions): KcResources {
+  for (const p of namedProfiles(model)) {
+    if (p.entitiesExclude?.length) {
+      throw new SemanticModelError(
+          `profile '${p.name}': 'entities_exclude' is not yet supported for ` +
+          `Knowledge Catalog push`);
+    }
+  }
   const warnings: string[] = [];
   const entities = model.entities ?? [];
   const metrics = model.metrics ?? [];
@@ -113,9 +124,11 @@ export function generateCatalogResources(
   // skip a collision.
   const seen = new Set<string>();
 
-  // The model entry is the anchor and the parent of every entity/metric entry,
-  // so it is created first: it is entries[0] and the publisher writes in array
-  // order. Reserve its id up front so nothing else can claim it.
+  // The model entry is the anchor and the parent of every entity, model-level
+  // metric, and relationship entry (entity-scoped metrics are parented to
+  // their entity entry), so it is created first: it is entries[0] and the
+  // publisher writes in array order. Reserve its id up front so nothing else
+  // can claim it.
   const modelId = names.modelId(model);
   const modelEntryName = names.entry(modelId);
   claim(seen, modelId, `model '${model.name}'`, warnings);
@@ -130,20 +143,25 @@ export function generateCatalogResources(
     }),
   }];
 
+  const word = entityWord(model);
+  const fieldNames = declaredFieldNames(model);
   // Maps an entity's model name to its published entry name, so a relationship
-  // can resolve its endpoints to the entries the link references. Only entities
-  // actually emitted (not skipped for a duplicate id) are recorded.
+  // or entity-scoped metric can resolve its entity to the published entry.
+  // Only entities actually emitted (not skipped for a duplicate id) are
+  // recorded.
   const entityEntryName = new Map<string, string>();
+  const emittedEntities: Entity[] = [];
   for (const entity of entities) {
     const entityId = names.entityId(model, entity);
-    if (!claim(seen, entityId, `entity '${entity.name}'`, warnings))
+    if (!claim(seen, entityId, `${word} '${entity.name}'`, warnings))
       continue;
     entityEntryName.set(entity.name, names.entry(entityId));
-    if (lacksKeys(model, entity)) {
+    emittedEntities.push(entity);
+    if (lacksKeys(entity)) {
       warnings.push(
-          `entity '${entity.name}': no keys declared in the source model; ` +
-          `declare primary_key or unique_keys in the model file or in a ` +
-          `profile to record a key in Knowledge Catalog`);
+          `${word} '${entity.name}': no keys declared in the source model; ` +
+          `declare primary_key or unique_keys in the model file to record a ` +
+          `key in Knowledge Catalog`);
     }
     entries.push({
       name: names.entry(entityId),
@@ -152,8 +170,26 @@ export function generateCatalogResources(
       entrySource: source(entity.name, entity.description),
       // semantic-entity and schema are required. The file header lists the
       // optional aspects.
-      aspects: aspectMap(names, entityAspects(model, entity)),
+      aspects: aspectMap(names, entityAspects(model, entity, fieldNames)),
     });
+  }
+
+  for (const entity of emittedEntities) {
+    const parentEntry = entityEntryName.get(entity.name)!;
+    for (const metric of entity.metrics ?? []) {
+      const metricId = names.metricId(model, metric, entity);
+      if (!claim(seen, metricId, `metric '${entity.name}.${metric.name}'`,
+                 warnings)) {
+        continue;
+      }
+      entries.push({
+        name: names.entry(metricId),
+        entryType: names.typeName('entry', 'semantic-metric'),
+        parentEntry,
+        entrySource: source(metric.name, metric.description),
+        aspects: aspectMap(names, metricAspects(model, metric, entity.name)),
+      });
+    }
   }
 
   for (const metric of metrics) {
@@ -228,9 +264,10 @@ const ASSOCIATION_REASON =
     `Knowledge Catalog yet; the edge lives in the BigQuery property graph.`;
 
 // The relationship entries and their links: an entry per relationship except
-// an association, a semantic-link per ordered entity pair listing its
-// relationships in order, and a reference link from each relationship entry to
-// each of its two entities.
+// an association, a semantic-link per ordered pair of distinct entities
+// listing its relationships in order, and a reference link from each
+// relationship entry to each of its endpoints (one link for a
+// self-relationship).
 function relationshipResources(
     names: Namer, model: SemanticModel, modelEntryName: string,
     entityEntryName: ReadonlyMap<string, string>,
@@ -260,12 +297,15 @@ function relationshipResources(
     });
     const from = rel.source.entity;
     const to = rel.destination.entity;
-    for (const [end, entity] of [['source', from], ['target', to]]) {
+    const ends: Array<[string, string]> =
+        from === to ? [['source', from]] : [['source', from], ['target', to]];
+    for (const [end, entity] of ends) {
       references.push(directedLink(
           names, 'reference',
           semanticLinkId('relationship', model.name, rel.name, end),
           names.entry(id), entityEntryName.get(entity)!));
     }
+    if (from === to) continue;
     const linkId = semanticLinkId('link', model.name, from, to);
     const pair = pairs.get(linkId) ?? {from, to, relationships: []};
     pair.relationships.push(rel.name);
@@ -304,6 +344,12 @@ function directedLink(
   };
 }
 
+const CARDINALITY_TO_KC: Record<RelationshipCardinality, string> = {
+  ManyToOne: 'MANY_TO_ONE',
+  OneToMany: 'ONE_TO_MANY',
+  OneToOne: 'ONE_TO_ONE',
+};
+
 // The semantic-relationship aspect, with join columns as written.
 function relationshipAspectData(
     model: SemanticModel, rel: Relationship): Record<string, any> {
@@ -323,6 +369,9 @@ function relationshipAspectData(
     target: endpoint(rel.destination),
     profiles: nonEmpty(profiles),
     synonyms: nonEmpty(rel.aiContext?.synonyms),
+    cardinality: kcMetadataEnabled() && rel.cardinality ?
+        CARDINALITY_TO_KC[rel.cardinality] :
+        undefined,
   });
 }
 
@@ -343,10 +392,14 @@ function unstorableMemberWarnings(model: SemanticModel): string[] {
     }
   };
   check(`model '${model.name}'`, model.aiContext);
+  const word = entityWord(model);
   for (const entity of model.entities ?? []) {
-    check(`entity '${entity.name}'`, entity.aiContext);
+    check(`${word} '${entity.name}'`, entity.aiContext);
     for (const field of entity.fields ?? []) {
       check(`field '${entity.name}.${field.name}'`, field.aiContext);
+    }
+    for (const metric of entity.metrics ?? []) {
+      check(`metric '${entity.name}.${metric.name}'`, metric.aiContext);
     }
   }
   for (const metric of model.metrics ?? []) {
@@ -356,6 +409,59 @@ function unstorableMemberWarnings(model: SemanticModel): string[] {
     check(`relationship '${rel.name}'`, rel.aiContext);
   }
   return warnings;
+}
+
+/**
+ * Returns an error naming every 0.3.0 construct in `model` that Knowledge
+ * Catalog cannot store while metadata storage (`kcMetadataEnabled()`) is off,
+ * or undefined when it is on or the model uses none.
+ */
+export function unstorable03Error(model: SemanticModel): string|undefined {
+  if (kcMetadataEnabled()) {
+    return undefined;
+  }
+  const items: string[] = [];
+  for (const rel of model.relationships ?? []) {
+    if (rel.cardinality === undefined) continue;
+    if (rel.cardinality === 'OneToMany') {
+      items.push(
+          `relationship '${rel.name}' declares 'cardinality: OneToMany' ` +
+          `(write it from '${rel.destination.entity}' to '${
+              rel.source.entity}' with no 'cardinality', swapping ` +
+          `from_columns and to_columns wherever they are bound)`);
+    } else {
+      items.push(
+          `relationship '${rel.name}' declares 'cardinality: ${
+              rel.cardinality}' (remove 'cardinality')`);
+    }
+  }
+  const checkMeta = (
+      label: string,
+      obj: {displayName?: string; extendedMetadata?: unknown}) => {
+    const keys = [
+      ...(obj.displayName !== undefined ? [`'display_name'`] : []),
+      ...(obj.extendedMetadata !== undefined ? [`'extended_metadata'`] : []),
+    ];
+    if (!keys.length) return;
+    items.push(
+        `${label} sets ${keys.join(' and ')} ` +
+        `(remove ${keys.length > 1 ? 'them' : 'it'})`);
+  };
+  for (const entity of model.entities ?? []) {
+    for (const field of entity.fields ?? []) {
+      checkMeta(`field '${entity.name}.${field.name}'`, field);
+    }
+    for (const metric of entity.metrics ?? []) {
+      checkMeta(`metric '${entity.name}.${metric.name}'`, metric);
+    }
+  }
+  for (const metric of model.metrics ?? []) {
+    checkMeta(`metric '${metric.name}'`, metric);
+  }
+  return items.length ?
+      `Knowledge Catalog cannot store these parts of model '${
+          model.name}' yet; change them to push: ${items.join('; ')}.` :
+      undefined;
 }
 
 // Names the first number in `value` that JSON cannot hold as the document
@@ -374,19 +480,17 @@ function unstorableValue(value: unknown): string|undefined {
 }
 
 // The fields `entity` declares, leaving out each line that only rebinds a
-// field it inherits.
-function declaredFields(model: SemanticModel, entity: Entity): Field[] {
-  const inherited = inheritedNamesOf(model, entity.name);
+// field it inherits. `fieldNames` holds each entity's field names.
+function declaredFields(
+    entity: Entity,
+    fieldNames: ReadonlyMap<string, EntityFieldNames>): Field[] {
+  const inherited = fieldNames.get(entity.name)!.inherited;
   return entity.fields.filter(f => !inherited.has(f.name));
 }
 
-// True when `entity` is concrete and states no primary key and no unique key,
-// in its own bindings or in any named profile.
-function lacksKeys(model: SemanticModel, entity: Entity): boolean {
-  const bindings = namedProfiles(model).flatMap(
-      p => p.entities.filter(b => b.name === entity.name));
-  return !entity.abstract && !statesKey(entity.keys, entity.uniqueKeys) &&
-      !bindings.some(b => statesKey(b.primaryKey, b.uniqueKeys));
+// True when `entity` is concrete and states no primary key and no unique key.
+function lacksKeys(entity: Entity): boolean {
+  return !entity.abstract && !statesKey(entity.keys, entity.uniqueKeys);
 }
 
 
@@ -405,7 +509,8 @@ function objectAspects(
   const examples = object.aiContext?.examples ?? [];
   return compact({
     [`guidelines${at}`]: guidelinesAspectData(object.aiContext),
-    [`semantic-extensions${at}`]: extensionsAspectData(object.customExtensions),
+    [`semantic-extensions${at}`]:
+        extensionsAspectData(object.customExtensions),
     [`overview${at}`]: examples.length ?
         {examples: examples.map(content => ({content}))} :
         undefined,
@@ -426,11 +531,53 @@ function guidelinesAspectData(ai: AiContext|undefined): Record<string, any>|
 }
 
 // semantic-extensions: every extension block from a vendor other than GOOGLE,
-// as written and in order. Undefined when there is none.
-function extensionsAspectData(extensions: CustomExtension[]|undefined):
-    Record<string, any>|undefined {
-  const blocks = (extensions ?? []).filter(x => x.vendorName !== 'GOOGLE');
+// one record per block, in order. Undefined when there is none. Each block's
+// data mapping is written as JSON.stringify text: keys that look like array
+// indexes come first, then the remaining keys in mapping order (see ir.ts).
+// Pull reads it back (see storedBlocks).
+function extensionsAspectData(
+    extensions: CustomExtension[]|undefined): Record<string, any>|undefined {
+  const blocks = (extensions ?? [])
+                     .filter(x => x.vendorName !== 'GOOGLE')
+                     .map(x => ({...x, data: JSON.stringify(x.data)}));
   return blocks.length ? {customExtensions: blocks} : undefined;
+}
+
+// The semantic-extended-metadata aspect of a field or metric: displayName and
+// extendedMetadata (with its file keys in name order). Undefined when metadata
+// storage (`kcMetadataEnabled()`) is off or neither value is present.
+function extendedMetadataAspectData(object: {
+  displayName?: string;
+  extendedMetadata?: FieldExtendedMetadata|MetricExtendedMetadata;
+}): Record<string, any>|undefined {
+  if (!kcMetadataEnabled()) {
+    return undefined;
+  }
+  const displayName = object.displayName || undefined;
+  const raw = object.extendedMetadata;
+  const entries: Array<[string, unknown]> = [];
+  if (raw) {
+    if ('defaultAggregation' in raw && raw.defaultAggregation !== undefined) {
+      entries.push(['default_aggregation', raw.defaultAggregation]);
+    }
+    if ('defaultTimeGranularity' in raw &&
+        raw.defaultTimeGranularity !== undefined) {
+      entries.push(['default_time_granularity', raw.defaultTimeGranularity]);
+    }
+    if ('desiredDirection' in raw && raw.desiredDirection !== undefined) {
+      entries.push(['desired_direction', raw.desiredDirection]);
+    }
+    if (raw.groupLabels !== undefined) {
+      entries.push(['group_labels', [...raw.groupLabels]]);
+    }
+    if (raw.hidden !== undefined) {
+      entries.push(['hidden', raw.hidden]);
+    }
+  }
+  const extendedMetadata =
+      entries.length ? Object.fromEntries(entries) : undefined;
+  if (!displayName && !extendedMetadata) return undefined;
+  return compact({displayName, extendedMetadata});
 }
 
 // The semantic-model aspect.
@@ -450,16 +597,23 @@ function modelAspectData(model: SemanticModel): Record<string, any> {
 }
 
 // The aspects of an entity entry. Its schema lists the fields it declares, each
-// with its own aspects at its path.
+// with its own aspects at its path. `fieldNames` holds each entity's field
+// names.
 function entityAspects(
-    model: SemanticModel, entity: Entity): Record<string, Record<string, any>> {
-  const fields = declaredFields(model, entity);
+    model: SemanticModel, entity: Entity,
+    fieldNames: ReadonlyMap<string, EntityFieldNames>):
+    Record<string, Record<string, any>> {
+  const fields = declaredFields(entity, fieldNames);
   return compact({
     'semantic-entity': entityAspectData(model, entity),
     'schema': schemaAspectData(fields),
     ...objectAspects(entity),
     ...Object.assign(
-        {}, ...fields.map(f => objectAspects(f, `@Schema.${f.name}`))),
+        {}, ...fields.map(f => compact({
+              ...objectAspects(f, `@Schema.${f.name}`),
+              [`semantic-extended-metadata@Schema.${f.name}`]:
+                  extendedMetadataAspectData(f),
+            }))),
     'sql-expressions': fieldExpressionsData(model, entity),
   });
 }
@@ -532,7 +686,7 @@ function keysData(
 function fieldExpressionsData(
     model: SemanticModel, entity: Entity): Record<string, any>|undefined {
   const records =
-      (fields: ReadonlyArray<Pick<Field, 'name'|'dialects'|'stringForm'>>,
+      (fields: ReadonlyArray<Pick<Field, 'name'|'sql'|'dialects'>>,
        qualifier?: string) =>
           fields.flatMap(
               f => expressionRecords(f).map(
@@ -547,28 +701,33 @@ function fieldExpressionsData(
   return fieldExpressions.length ? {fieldExpressions} : undefined;
 }
 
-// The aspects of a metric entry.
+// The aspects of a metric entry. When `ownerName` is given, the metric is
+// entity-scoped on that entity.
 function metricAspects(
-    model: SemanticModel, metric: Metric): Record<string, any> {
+    model: SemanticModel, metric: Metric,
+    ownerName?: string): Record<string, any> {
   const expressions = expressionRecords(metric);
   return compact({
-    'semantic-metric': metricAspectData(model, metric),
+    'semantic-metric': metricAspectData(model, metric, ownerName),
     ...objectAspects(metric),
+    'semantic-extended-metadata': extendedMetadataAspectData(metric),
     'sql-expressions': expressions.length ? {expressions} : undefined,
   });
 }
 
-// The semantic-metric aspect. `entity` is the metric's entity, declared or
-// derived.
+// The semantic-metric aspect. `entity` is `ownerName` for an entity-scoped
+// metric, or the model metric's declared or derived entity.
 function metricAspectData(
-    model: SemanticModel, metric: Metric): Record<string, any> {
+    model: SemanticModel, metric: Metric,
+    ownerName?: string): Record<string, any> {
   const type = metric.type ?? 'Opaque';
+  const excludeName = ownerName ? `${ownerName}.${metric.name}` : metric.name;
   const excludedIn = namedProfiles(model)
                          .filter(p => p.metricsExclude === '*' ||
-                                     p.metricsExclude?.includes(metric.name))
+                                     p.metricsExclude?.includes(excludeName))
                          .map(p => p.name);
   return compact({
-    entity: metric.entity,
+    entity: ownerName ?? metric.entity,
     dataType: type,
     metadataType: columnMetadataType(type),
     synonyms: nonEmpty(metric.aiContext?.synonyms),
@@ -576,13 +735,16 @@ function metricAspectData(
   });
 }
 
-// The records of one expression, in the order written. A plain string gives
-// one record with no `dialect`, so a pull can tell it from a dialect list.
-function expressionRecords({dialects = [], stringForm}: Pick<
-    Field, 'dialects'|'stringForm'>): Array<{dialect?: string; sql: string}> {
-  return stringForm ?
-      [{sql: dialects[0].expression}] :
-      dialects.map(d => ({dialect: d.dialect, sql: d.expression}));
+// The records of one expression, in the order written. Portable `sql` is
+// written first with no `dialect`, followed by each `nonportable_dialects`
+// entry.
+function expressionRecords(
+    {sql, dialects = []}: Pick<Field, 'sql'|'dialects'>):
+    Array<{dialect?: string; sql: string}> {
+  return [
+    ...(sql !== undefined ? [{sql}] : []),
+    ...dialects.map(d => ({dialect: d.dialect, sql: d.expression})),
+  ];
 }
 
 // The model's named profiles, in declaration order. The default profile has no

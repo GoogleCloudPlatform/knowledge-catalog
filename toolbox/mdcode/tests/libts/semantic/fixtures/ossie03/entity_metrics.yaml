@@ -1,0 +1,35 @@
+# 0.3.0 entity-scoped metrics BigQuery measure fixture (b/591942009 section 6).
+# amount_per_order uses the expanded aggregate in sql until AGG(E.m) lands.
+version: "0.3.0.dev0/google"
+name: sales
+deployments:
+  - name: bq
+    target: bigquery.googleapis.com/projects/acme/datasets/sales/propertyGraphs/sales
+entities:
+  - name: orders
+    source: bigquery.googleapis.com/projects/acme/datasets/sales/tables/orders
+    primary_key: [id]
+    fields:
+      - name: id
+        expression:
+          sql: order_id
+          nonportable_dialects: [{dialect: ANSI_SQL, expression: order_id}]
+      - name: amount
+        expression:
+          sql: amount_usd
+          nonportable_dialects: [{dialect: ANSI_SQL, expression: amount_usd}]
+    metrics:
+      - name: total_amount
+        expression:
+          sql: SUM(amount)
+          nonportable_dialects: [{dialect: ANSI_SQL, expression: SUM(amount)}]
+      - name: total_gross
+        expression:
+          sql: SUM(source.gross)
+          nonportable_dialects: [{dialect: ANSI_SQL, expression: SUM(gross)}]
+metrics:
+  - name: amount_per_order
+    expression:
+      sql: (SUM(orders.amount)) / COUNT(orders.id)
+      nonportable_dialects:
+        - {dialect: ANSI_SQL, expression: (SUM(orders.amount)) / COUNT(orders.id)}

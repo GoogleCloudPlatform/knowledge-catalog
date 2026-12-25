@@ -1,0 +1,33 @@
+# Test fixture -- Apache Ossie 0.3.0 Google flavor (0.3.0.dev0/google).
+#
+# A minimal, loader-valid model that declares a Spanner Graph deployment target
+# (`spanner.googleapis.com/.../graphs/...`). The target resolves to the graph
+# `sales_graph` in database `commerce` of instance `prod` in project `demo`.
+# The Spanner generator drops the metric because Spanner Graph has no MEASURE.
+
+version: "0.3.0.dev0/google"
+name: sales
+deployments:
+  - name: default
+    target: spanner.googleapis.com/projects/demo/instances/prod/databases/commerce/graphs/sales_graph
+entities:
+  - name: orders
+    source: spanner.googleapis.com/projects/demo/instances/prod/databases/commerce/tables/Orders
+    primary_key: [o_orderkey]
+    fields:
+      - name: o_orderkey
+        expression:
+          nonportable_dialects:
+            - dialect: ANSI_SQL
+              expression: o_orderkey
+      - name: o_totalprice
+        expression:
+          nonportable_dialects:
+            - dialect: ANSI_SQL
+              expression: o_totalprice
+metrics:
+  - name: total_revenue
+    expression:
+      nonportable_dialects:
+        - dialect: ANSI_SQL
+          expression: SUM(orders.o_totalprice)

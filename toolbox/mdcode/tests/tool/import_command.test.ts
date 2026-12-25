@@ -20,23 +20,35 @@ import {ImportCommandOptions, importModel} from '../../src/tool/commands';
 
 const PREFIX = 'bigquery.googleapis.com/projects/acme/datasets/sales';
 // A vanilla model the engine imports as it is.
-const MODEL = `version: "0.2.0.dev0"
+const MODEL = `version: "0.3.0.dev0"
+name: retail
+datasets:
+  - name: orders
+    source: SOURCE
+    primary_key: [order_id]
+    fields:
+      - name: order_id
+        expression:
+          nonportable_dialects: [{dialect: BIGQUERY, expression: order_id}]
+`;
+const model = (source = `${PREFIX}/tables/orders`) =>
+    MODEL.replace('SOURCE', source);
+// The default model as a Google-flavor file.
+const google = model().replace('version: "0.3.0.dev0"', 'version: "0.3.0.dev0/google"')
+                   .replace('datasets:\n', 'entities:\n');
+// Wrapped 0.2.0.dev0 Google-flavor fixture for version-refusal tests.
+const GOOGLE_02 = `version: "0.2.0.dev0/google"
 semantic_model:
   - name: retail
-    datasets:
+    entities:
       - name: orders
-        source: SOURCE
+        source: ${PREFIX}/tables/orders
         primary_key: [order_id]
         fields:
           - name: order_id
             expression:
               dialects: [{dialect: BIGQUERY, expression: order_id}]
 `;
-const model = (source = `${PREFIX}/tables/orders`) =>
-    MODEL.replace('SOURCE', source);
-// The default model as a Google-flavor file.
-const google = model().replace('version: "0.2.0.dev0"', 'version: "0.2.0.dev0/google"')
-                   .replace('    datasets:\n', '    entities:\n');
 
 let dir = '';
 let cwd = '';
@@ -183,33 +195,39 @@ describe('kcmd import', () => {
   // that reads the file it writes. The command takes --input first-party when
   // that file has a GOOGLE block, here for the relationship's description.
   // Following it adds the BigQuery text of 'orders.order_id'.
-  const DESCRIBED = `      - name: customers\n        source: ${PREFIX}/tables/customers\n` +
-      '        primary_key: [id]\n        fields:\n          - name: id\n' +
-      '            expression: {dialects: [{dialect: BIGQUERY, expression: id}]}\n' +
-      '    relationships:\n      - {name: oc, from: orders, to: customers, ' +
+  const DESCRIBED = `  - name: customers\n    source: ${PREFIX}/tables/customers\n` +
+      '    primary_key: [id]\n    fields:\n      - name: id\n' +
+      '        expression: {nonportable_dialects: [{dialect: BIGQUERY, expression: id}]}\n' +
+      'relationships:\n  - {name: oc, from: orders, to: customers, ' +
       'from_columns: [order_id], to_columns: [id], description: d}\n';
   // [label, the input, --out, text after the field 'orders.order_id', --input]
   test.each([
     ['in place in the workspace', path.join(GROUP, 'retail.yaml'), undefined, DESCRIBED, 'first-party'],
     ['over the file --out names', 'retail.yaml', 'retail.yaml', DESCRIBED, 'first-party'],
-    // A first-party import of this file stops at the field the translator
-    // refuses. The metric draws the hint from the load too.
+    // A first-party import of this file stops on metric 'bad' (orders.missing).
+    // Metric 'n' draws the hint from the load too.
     ['in place, writing no GOOGLE block,', path.join(GROUP, 'retail.yaml'), undefined,
-     '          - name: custom_val\n            expression: {dialects: [{dialect: SNOWFLAKE, ' +
-         "expression: 'MY_CUSTOM_SNOWFLAKE_UDF(order_id)'}]}\n    metrics:\n" +
-         "      - {name: n, expression: {dialects: [{dialect: SNOWFLAKE, expression: 'COUNT(orders.order_id)'}]}}\n",
+     'metrics:\n' +
+         "  - {name: n, expression: {nonportable_dialects: [{dialect: SNOWFLAKE, expression: 'COUNT(orders.order_id)'}]}}\n" +
+         "  - {name: bad, expression: {nonportable_dialects: [{dialect: BIGQUERY, expression: 'COUNT(orders.missing)'}]}}\n",
      undefined],
   ])('a third-party import %s hints at a command that reads the written file', async (_, input, out, rest, mode) => {
     workspace();
     write(input, model().replace('dialect: BIGQUERY', 'dialect: SNOWFLAKE') + rest);
     expect(await importModel(input, {flavor: 'ossie', out})).toBe(0);
-    // The load warns about each text import can translate, and every warning
-    // that names a command names the same one as push's check.
+    // In 0.3.0, validateInlineDialects reports the field (and drops the load's
+    // duplicate warning via filterReportedInlineNoTextWarnings), while metrics
+    // draw their warning from the load. Every warning that names a command
+    // names the same one as push's check.
     const hint = (firstParty: unknown) => `add one with 'kcmd import <file>${
         firstParty ? ' --input first-party' : ''} --flavor ossie --transpile'`;
-    const translated = ["field 'orders.order_id'", ...rest.includes('metrics:') ? ["metric 'n'"] : []];
-    for (const name of translated) {
-      expect(warnings).toContain(`Warning: ${name}: no 'BIGQUERY' or 'ANSI_SQL' dialect, so a ` +
+    expect(warnings).toContain(
+        "Warning: field 'orders.order_id' in model 'retail' (retail) has no expression for " +
+        "BIGQUERY or ANSI_SQL, and the model file binds dataset 'orders' to a BIGQUERY source; " +
+        `give it one, or ${hint(mode)}.`);
+    expect(warnings.join('\n')).not.toContain("field 'orders.order_id': no 'BIGQUERY'");
+    if (rest.includes('metrics:')) {
+      expect(warnings).toContain("Warning: metric 'n': no 'BIGQUERY' or 'ANSI_SQL' dialect, so a " +
           `BIGQUERY table cannot run its 'SNOWFLAKE' expression; give it one, or ${hint(mode)}`);
     }
     for (const w of warnings.filter(w => w.includes('kcmd import'))) expect(w).toContain(hint(mode));
@@ -218,27 +236,29 @@ describe('kcmd import', () => {
     expect(await importModel(input, {flavor: 'ossie', input: mode, transpile: true, out}))
         .toBe(0);
     expect(errors).toEqual([]);
-    for (const name of translated) expect(warnings.join('\n')).not.toContain(`${name}: no 'BIGQUERY'`);
+    expect(warnings.join('\n')).not.toContain("metric 'n': no 'BIGQUERY'");
     expect(warnings.join('\n')).not.toContain("field 'orders.order_id' in model");
   });
 
   // The command a third-party import names for the file it writes over its
-  // input stops on a field import cannot translate, so the advice names that
-  // field's error.
+  // input stops on a metric referencing a missing field, so the advice names
+  // that error.
   test('a third-party import over its input names the error of the command it suggests', async () => {
     workspace();
     const input = path.join(GROUP, 'retail.yaml');
     write(input, model().replace('dialect: BIGQUERY', 'dialect: SNOWFLAKE') +
-        '          - name: custom_val\n            expression: {dialects: [{dialect: SNOWFLAKE, ' +
-        "expression: 'MY_CUSTOM_SNOWFLAKE_UDF(order_id)'}]}\n" + DESCRIBED);
-    const error = "field 'orders.custom_val' in model 'retail' (retail) has no expression for " +
-        "BIGQUERY or ANSI_SQL, and the model file binds entity 'orders' to a BIGQUERY source; " +
-        'give it one';
+        DESCRIBED +
+        'metrics:\n  - name: bad\n    expression: {nonportable_dialects: [{dialect: BIGQUERY, ' +
+        "expression: 'COUNT(orders.missing)'}]}\n");
+    const error = "metric 'bad' in model 'retail' (retail): expression references " +
+        "'orders.missing', but dataset 'orders' has no field 'missing'; metric expressions " +
+        'must reference declared fields, not physical columns';
     expect(await importModel(input, {flavor: 'ossie'})).toBe(0);
-    expect(warnings).toContain("Warning: field 'orders.order_id': no 'BIGQUERY' or 'ANSI_SQL' " +
-        "dialect, so a BIGQUERY table cannot run its 'SNOWFLAKE' expression; give it one, or add " +
-        "one with 'kcmd import <file> --input first-party --flavor ossie --transpile' after " +
-        `fixing this: ${error}`);
+    expect(warnings).toContain(
+        "Warning: field 'orders.order_id' in model 'retail' (retail) has no expression for " +
+        "BIGQUERY or ANSI_SQL, and the model file binds dataset 'orders' to a BIGQUERY source; " +
+        "give it one, or add one with 'kcmd import <file> --input first-party --flavor ossie " +
+        `--transpile' after fixing this: ${error}.`);
     expect(await importModel(input, {flavor: 'ossie', input: 'first-party', transpile: true}))
         .toBe(1);
     expect(errors).toEqual([`Error: ${error}.`]);
@@ -251,8 +271,8 @@ describe('kcmd import', () => {
     spyOn(CatalogClient.prototype, 'lookupEntry').mockResolvedValue({status: 200, result: {}} as any);
     const entry = 'projects/acme/locations/us/entryGroups/sf/entries/items';
     write('raw.yaml', model().replace('dialect: BIGQUERY', 'dialect: SNOWFLAKE') +
-        `      - name: items\n        source: ${entry}\n        primary_key: [id]\n` +
-        '        fields:\n          - {name: id, expression: id}\n' + DESCRIBED);
+        `  - name: items\n    source: ${entry}\n    primary_key: [id]\n` +
+        '    fields:\n      - {name: id, expression: {nonportable_dialects: [{dialect: ANSI_SQL, expression: id}]}}\n' + DESCRIBED);
     const says = (file: string) => `[${file}] source '${entry}': kcmd cannot tell the table's SQL dialect`;
     expect(await importModel('raw.yaml', {flavor: 'ossie', out: 'raw.yaml'})).toBe(0);
     expect(warnings).toContainEqual(expect.stringMatching(/^Warning: \[retail\] source /));
@@ -261,36 +281,6 @@ describe('kcmd import', () => {
     expect(await importModel('raw.yaml', {flavor: 'ossie', input: 'first-party', transpile: true}))
         .toBe(1);
     expect(errors).toEqual([expect.stringContaining(`Error: ${says('raw')}`)]);
-  });
-
-  // A profile that passes its checks prints its load warnings, which name the
-  // same command as the model file's.
-  test('a third-party import of a Google model and its profile file names one command', async () => {
-    write('in/retail.yaml', model().replace('"0.2.0.dev0"', '"0.2.0.dev0/google"')
-        .replace('datasets:', 'entities:') +
-        "          - name: flag\n            expression: {dialects: [{dialect: SNOWFLAKE, expression: 'IFF(TRUE, 1, 0)'}]}\n");
-    write('in/retail.profile.prod.yaml',
-          `name: prod\nentities:\n  - name: orders\n    source: ${PREFIX}/tables/orders_prod\n` +
-          '    primary_key: [order_id]\n    fields:\n      - name: order_id\n' +
-          '        expression: {dialects: [{dialect: BIGQUERY, expression: order_id}]}\n');
-    expect(await importModel('in/retail.yaml', {flavor: 'google', out: 'out'})).toBe(0);
-    expect(warnings).toContainEqual(
-        expect.stringContaining("add one with 'kcmd import <file> --flavor google --transpile'"));
-    expect(warnings.join('\n')).not.toContain('--input first-party');
-  });
-
-  // Whether an import writes over its input reads the workspace's layout. A
-  // knowledge base scope has none, and resolving it would call a service, so
-  // the import gives its own error.
-  test('a third-party import in a knowledge base workspace gives its error', async () => {
-    write('catalog.yaml', 'scope: kb.test-project.us.sales\n');
-    write('retail.yaml', model().replace('"0.2.0.dev0"', '"0.2.0.dev0/google"')
-        .replace('datasets:', 'entities:').replace('dialect: BIGQUERY', 'dialect: SNOWFLAKE') +
-        '    deployments:\n      - {name: qa, target: nonsense}\n');
-    expect(await importModel('retail.yaml', {flavor: 'google'})).toBe(1);
-    expect(errors).toEqual([expect.stringContaining(
-        "Error: Model 'retail': deployment 'qa' targets 'nonsense', which is not a BigQuery " +
-        'graph, a Spanner graph or an AlloyDB database.')]);
   });
 
   // A catalog.yaml that breaks one of the manifest's rules gets that rule's
@@ -351,10 +341,12 @@ describe('kcmd import', () => {
   // there too.
   test('a first-party file\'s bare source is completed from --source-prefix, with a warning', async () => {
     const vanilla = model('orders') +
-        "    custom_extensions:\n      - vendor_name: GOOGLE\n" +
-        `        data: '{"profiles": [{"name": "prod", "entities": [{"name": "orders", "source": "${
-            PREFIX}/tables/orders_prod", "primary_key": ["order_id"], "fields": ` +
-        `[{"name": "order_id", "expression": "order_id"}]}]}]}'\n`;
+        'nonportable_extensions:\n  - vendor_name: GOOGLE\n' +
+        '    data:\n      profiles:\n        - name: prod\n          entities:\n' +
+        `            - name: orders\n              source: ${PREFIX}/tables/orders_prod\n` +
+        '              primary_key: [order_id]\n              fields:\n' +
+        '                - name: order_id\n                  expression: ' +
+        '{nonportable_dialects: [{dialect: ANSI_SQL, expression: order_id}]}\n';
     write('retail.yaml', vanilla);
     expect(await importModel('retail.yaml', {
       flavor: 'ossie', input: 'first-party', sourcePrefix: PREFIX, out: 'out',
@@ -415,7 +407,7 @@ describe('kcmd import', () => {
         `# The prod tables.\nname: prod\nentities:\n  - name: orders\n` +
         `    source: ${PREFIX}/tables/orders_prod     # the prod copy\n` +
         '    fields:\n      - name: order_id\n        expression:\n' +
-        '          dialects: [{dialect: SNOWFLAKE, expression: "NVL(order_id, 0)"}]\n' +
+        '          nonportable_dialects: [{dialect: SNOWFLAKE, expression: "NVL(order_id, 0)"}]\n' +
         '    primary_key: [order_id]     # same key\n';
     // PROFILE translated by --transpile, written as the model file is: the
     // flow list gains the entry, and the rest of the file stays as written.
@@ -424,19 +416,19 @@ describe('kcmd import', () => {
         '"NVL(order_id, 0)"}, {dialect: BIGQUERY, expression: "COALESCE(order_id, 0)"}]');
     // Writes the model and its profile file as `<stem>.yaml` and
     // `<stem>.profile.prod.yaml`.
-    const setUp = (stem = 'retail') => {
+    const setUp = (stem = 'retail', modelText = google, profileText = PROFILE) => {
       workspace();
-      write(path.join(GROUP, `${stem}.yaml`), google);
-      write(path.join(GROUP, `${stem}.profile.prod.yaml`), PROFILE);
+      write(path.join(GROUP, `${stem}.yaml`), modelText);
+      write(path.join(GROUP, `${stem}.profile.prod.yaml`), profileText);
     };
 
     // Push's text about the profile file `file` beside the vanilla model file `modelFile`.
     const besideVanilla = (file: string, modelFile: string) =>
-        `Profile file '${file}' sits beside '${modelFile}', which is a 0.2.0.dev0 document; ` +
-        'sibling profile files are Google-flavor only, and a 0.2.0.dev0 model keeps its ' +
+        `Profile file '${file}' sits beside '${modelFile}', which is a 0.3.0.dev0 document; ` +
+        'sibling profile files are Google-flavor only, and a 0.3.0.dev0 model keeps its ' +
         'profiles in its GOOGLE block.';
     // [label, the model file, --flavor, the error, the profile file if not
-    // PROFILE]. With --transpile, PROFILE has the BigQuery SQL push requires.
+    // PROFILE]. With --transpile, PROFILE gains BigQuery SQL.
     for (const [label, text, flavor, error, profile = PROFILE] of [
       ['a Google model converted to vanilla', google, 'ossie',
        `the import does not write ${PROFILE_FILE}, which would stay beside the model`],
@@ -499,7 +491,7 @@ describe('kcmd import', () => {
         workspace();
         write(path.join(GROUP, left), PROFILE);
         write('in/sales.yaml', google);
-        expect(await importModel('in/sales.yaml', {flavor: 'google'})).toBe(1);
+        expect(await importModel('in/sales.yaml', {flavor: 'google', input: 'first-party'})).toBe(1);
         expect(errors).toEqual([
           `Error: the import does not write ${path.join(GROUP, left)}, which would stay beside ` +
           'the model; pass --out <path> to write elsewhere, or first remove any the model no ' +
@@ -518,21 +510,18 @@ describe('kcmd import', () => {
       expect(fs.readFileSync(path.join(dir, PROFILE_FILE), 'utf8')).toBe(TRANSLATED);
     });
 
-    // Under the model's name, which the input file's name need not be. A
-    // third-party import warns that PROFILE lacks BigQuery SQL.
     test('imported as Google flavor from another folder brings its profile file', async () => {
       workspace();
-      write('in/sales.yaml', google);
-      write('in/sales.profile.prod.yaml', PROFILE);
-      expect(await importModel('in/sales.yaml', {flavor: 'google'})).toBe(0);
+      write('in/retail.yaml', google);
+      write('in/retail.profile.prod.yaml', PROFILE);
+      expect(await importModel('in/retail.yaml', {flavor: 'google', input: 'first-party'})).toBe(0);
       expect(errors).toEqual([]);
       expect(filesIn(GROUP)).toEqual(['retail.profile.prod.yaml', 'retail.yaml']);
       expect(fs.readFileSync(path.join(dir, PROFILE_FILE), 'utf8')).toBe(PROFILE);
     });
 
     // Push refuses a profile file whose name has a dot or is empty. Import
-    // gives push's text: an error naming the input under --input first-party,
-    // and a warning naming the file it writes otherwise.
+    // gives push's text under --input first-party.
     // [the profile file of model `m`, push's text about it]
     const MISNAMED: Array<[(m: string) => string, (m: string) => string]> = [
       [m => `${m}.profile.prod.v2.yaml`,
@@ -553,43 +542,290 @@ describe('kcmd import', () => {
           expect(filesIn('out')).toEqual([]);
         });
       }
+    }
 
-      test(`${file('sales')} is written with push's warning in third-party mode`, async () => {
-        write('in/sales.yaml', google);
-        write(`in/${file('sales')}`, PROFILE);
-        expect(await importModel('in/sales.yaml', {flavor: 'google', out: 'out'})).toBe(0);
-        expect(warnings).toEqual([`Warning: ${error('retail')}`]);
-        expect(filesIn('out')).toEqual([file('retail'), 'retail.yaml']);
+    // Only a third-party vanilla input with a stray sibling profile reaches
+    // commands.ts:3648 (third-party mode refuses 0.3.0/google and first-party
+    // mode refuses mismatched sibling profiles).
+    test('under another name in the entry group is refused, saying to move its profile files too', async () => {
+      setUp('shop', model(), PROFILE);
+      expect(await importModel(IN_GROUP, {flavor: 'google'})).toBe(1);
+      expect(warnings).toContain(
+          `Warning: ${besideVanilla('shop.profile.prod.yaml', 'shop.yaml')}`);
+      expect(errors).toEqual([expect.stringContaining(
+          'Move the input and its profile files out of the entry group')]);
+    });
+  });
+
+  describe('first-party profile layout rules', () => {
+    const MODEL_02 = GOOGLE_02.replace('name: retail', 'name: commerce');
+    const MODEL_03 =
+        'version: "0.3.0.dev0/google"\nname: commerce\nentities:\n  - name: orders\n' +
+        `    source: ${PREFIX}/tables/orders\n    primary_key: [order_id]\n` +
+        '    fields:\n      - name: order_id\n' +
+        '        expression: {nonportable_dialects: [{dialect: BIGQUERY, expression: order_id}]}\n';
+    const PROFILE_03 =
+        `name: prod\nentities:\n  - name: orders\n` +
+        `    source: ${PREFIX}/tables/orders_prod\n    primary_key: [order_id]\n` +
+        '    fields:\n      - name: order_id\n' +
+        '        expression: {nonportable_dialects: [{dialect: BIGQUERY, expression: order_id}]}\n';
+
+    test('refuses orphan profile named after model when model filename differs', async () => {
+      write('in/shop.yaml', MODEL_03);
+      write('in/commerce.profile.prod.yaml', PROFILE_03);
+      expect(await importModel(
+                 'in/shop.yaml',
+                 {flavor: 'google', input: 'first-party', out: 'out'}))
+          .toBe(1);
+      expect(errors).toEqual([
+        "Error: Profile file 'commerce.profile.prod.yaml' has no 'commerce.yaml' beside it.",
+      ]);
+      expect(filesIn('out')).toEqual([]);
+    });
+
+    for (const flavor of ['google', 'ossie'] as const) {
+      test(`refuses profile named after model file whose name differs from model name (${flavor})`, async () => {
+        write('in/shop.yaml', MODEL_03);
+        write('in/shop.profile.prod.yaml', PROFILE_03);
+        expect(await importModel(
+                   'in/shop.yaml',
+                   {flavor, input: 'first-party', out: 'out'}))
+            .toBe(1);
+        expect(errors).toEqual([
+          "Error: Profile file 'shop.profile.prod.yaml' is named after 'shop.yaml', " +
+          "which declares model 'commerce'; a profile file is named after its model, " +
+          "so name the model file and its profile files after 'commerce'.",
+        ]);
+        expect(filesIn('out')).toEqual([]);
       });
     }
 
-    test('imported as Google flavor to --out with --transpile brings its profile files translated', async () => {
-      write('in/retail.yaml', google);
-      write('in/retail.profile.prod.yaml', PROFILE);
-      // Written as they are, with warnings: dev gains no entry, and qa does not
-      // load.
-      write('in/retail.profile.dev.yaml', 'name:  dev\nentities:\n  - name: orders\n');
-      write('in/retail.profile.qa.yaml', 'name: staging\n');
-      expect(await importModel('in/retail.yaml', {
-        flavor: 'google', transpile: true, out: 'out',
-      })).toBe(0);
-      expect(filesIn('out')).toEqual([
-        'retail.profile.dev.yaml', 'retail.profile.prod.yaml', 'retail.profile.qa.yaml',
-        'retail.yaml',
-      ]);
-      expect(fs.readFileSync(path.join(dir, 'out', 'retail.profile.prod.yaml'), 'utf8'))
-          .toBe(TRANSLATED);
-      expect(['dev', 'qa'].map(
-                 p => fs.readFileSync(path.join(dir, 'out', `retail.profile.${p}.yaml`), 'utf8')))
-          .toEqual(['name:  dev\nentities:\n  - name: orders\n', 'name: staging\n']);
+    test('keeps profile when model file and profile file match model name', async () => {
+      write('in/commerce.yaml', MODEL_03);
+      write('in/commerce.profile.prod.yaml', PROFILE_03);
+      expect(await importModel(
+                 'in/commerce.yaml',
+                 {flavor: 'google', input: 'first-party', out: 'out'}))
+          .toBe(0);
+      expect(errors).toEqual([]);
+      expect(filesIn('out')).toEqual(['commerce.profile.prod.yaml', 'commerce.yaml']);
+      expect(fs.readFileSync(path.join(dir, 'out', 'commerce.profile.prod.yaml'), 'utf8'))
+          .toBe(PROFILE_03);
     });
 
-    test('under another name in the entry group is refused, saying to move its profile files too', async () => {
-      setUp('shop');
-      expect(await importModel(IN_GROUP, {flavor: 'ossie', input: 'first-party', transpile: true}))
+    for (const [extra, expected] of [
+      ['comerce.profile.prod.yaml',
+       "Error: Profile file 'comerce.profile.prod.yaml' has no 'comerce.yaml' beside it."],
+      ['commerce.profile.yaml',
+       "Error: Profile file 'commerce.profile.yaml' has no 'commerce.yaml' beside it."],
+      ['commerce.profiles/prod.yaml',
+       "Error: Legacy profile directory 'commerce.profiles/' is no longer supported; " +
+       "rename profile files to 'commerce.profile.<name>.yaml' beside 'commerce.yaml'."],
+    ]) {
+      test(`refuses ${extra} in the input directory`, async () => {
+        write('in/shop.yaml', MODEL_03);
+        write(`in/${extra}`, PROFILE_03);
+        expect(await importModel(
+                   'in/shop.yaml',
+                   {flavor: 'google', input: 'first-party', out: 'out'}))
+            .toBe(1);
+        expect(errors).toEqual([expected]);
+        expect(filesIn('out')).toEqual([]);
+      });
+    }
+
+    test('reports both legacy profile dirs and orphan profiles together in one run', async () => {
+      write('in/shop.yaml', MODEL_03);
+      write('in/shop.profile.prod.yaml', PROFILE_03);
+      write('in/commerce.profiles/prod.yaml', PROFILE_03);
+      write('in/comerce.profile.prod.yaml', PROFILE_03);
+      expect(await importModel(
+                 'in/shop.yaml',
+                 {flavor: 'google', input: 'first-party', out: 'out'}))
           .toBe(1);
-      expect(errors).toEqual([expect.stringContaining(
-          'Move the input and its profile files out of the entry group')]);
+      expect(errors).toEqual([
+        "Error: Legacy profile directory 'commerce.profiles/' is no longer supported; " +
+        "rename profile files to 'commerce.profile.<name>.yaml' beside 'commerce.yaml'.",
+        "Error: Profile file 'comerce.profile.prod.yaml' has no 'comerce.yaml' beside it.",
+      ]);
+      expect(filesIn('out')).toEqual([]);
+    });
+
+    test('ignores hidden dot-prefixed .profiles directories in the input directory', async () => {
+      write('in/commerce.yaml', MODEL_03);
+      write('in/commerce.profile.prod.yaml', PROFILE_03);
+      write('in/.profiles/default.yaml', PROFILE_03);
+      expect(await importModel(
+                 'in/commerce.yaml',
+                 {flavor: 'google', input: 'first-party', out: 'out'}))
+          .toBe(0);
+      expect(errors).toEqual([]);
+      expect(filesIn('out')).toEqual(['commerce.profile.prod.yaml', 'commerce.yaml']);
+    });
+
+    test('allows another valid model with its own profile in the same directory', async () => {
+      write('in/commerce.yaml', MODEL_03);
+      write('in/commerce.profile.prod.yaml', PROFILE_03);
+      write('in/other.yaml', google.replace('name: retail', 'name: other'));
+      write('in/other.profile.dev.yaml', PROFILE_03.replace('name: prod', 'name: dev'));
+      expect(await importModel(
+                 'in/commerce.yaml',
+                 {flavor: 'google', input: 'first-party', out: 'out'}))
+          .toBe(0);
+      expect(errors).toEqual([]);
+      expect(filesIn('out')).toEqual(['commerce.profile.prod.yaml', 'commerce.yaml']);
+    });
+
+    test('accepts .yml and .json model files beside their matching profile files', async () => {
+      write('in/commerce.yml', MODEL_03);
+      write('in/commerce.profile.prod.yaml', PROFILE_03);
+      write('in/other.yml', google.replace('name: retail', 'name: other'));
+      write('in/other.profile.dev.yaml', PROFILE_03.replace('name: prod', 'name: dev'));
+      write('in/extra.json', JSON.stringify({
+        version: '0.3.0.dev0/google',
+        name: 'extra',
+        entities: [{
+          name: 'orders',
+          source: `${PREFIX}/tables/orders`,
+          primary_key: ['order_id'],
+          fields: [{name: 'order_id', expression: {nonportable_dialects: [{dialect: 'BIGQUERY', expression: 'order_id'}]}}],
+        }],
+      }));
+      write('in/extra.profile.qa.yaml', PROFILE_03.replace('name: prod', 'name: qa'));
+      expect(await importModel(
+                 'in/commerce.yml',
+                 {flavor: 'google', input: 'first-party', out: 'out'}))
+          .toBe(0);
+      expect(errors).toEqual([]);
+      expect(filesIn('out')).toEqual(['commerce.profile.prod.yaml', 'commerce.yaml']);
+
+      expect(await importModel(
+                 'in/extra.json',
+                 {flavor: 'google', input: 'first-party', out: 'out-json'}))
+          .toBe(0);
+      expect(errors).toEqual([]);
+      expect(filesIn('out-json')).toEqual(['extra.profile.qa.yaml', 'extra.yaml']);
+    });
+
+    test('does not let sidecar .yml/.json files or a .yml directory exempt orphan profiles', async () => {
+      write('in/commerce.yaml', MODEL_03);
+      write('in/sales.aspects.yml', 'aspects: {}\n');
+      write('in/sales.aspects.profile.prod.yaml', PROFILE_03);
+      write('in/other.overview.json', '{}');
+      write('in/other.overview.profile.dev.yaml', PROFILE_03.replace('name: prod', 'name: dev'));
+      fs.mkdirSync(path.join(dir, 'in', 'ghost.yml'), {recursive: true});
+      write('in/ghost.profile.qa.yaml', PROFILE_03.replace('name: prod', 'name: qa'));
+      expect(await importModel(
+                 'in/commerce.yaml',
+                 {flavor: 'google', input: 'first-party', out: 'out'}))
+          .toBe(1);
+      expect(errors).toEqual([
+        "Error: Profile file 'ghost.profile.qa.yaml' has no 'ghost.yaml' beside it.",
+        "Error: Profile file 'other.overview.profile.dev.yaml' has no 'other.overview.yaml' beside it.",
+        "Error: Profile file 'sales.aspects.profile.prod.yaml' has no 'sales.aspects.yaml' beside it.",
+      ]);
+      expect(filesIn('out')).toEqual([]);
+    });
+
+    for (const flavor of ['google', 'ossie'] as const) {
+      test(`reports later-sorting invalid profile filename before earlier broken YAML (${flavor})`, async () => {
+        write('in/commerce.yaml', MODEL_03);
+        write('in/commerce.profile.alpha.yaml', 'name: [broken\n');
+        write('in/commerce.profile.z$bad.yaml', PROFILE_03.replace('name: prod', 'name: z$bad'));
+        expect(await importModel(
+                   'in/commerce.yaml',
+                   {flavor, input: 'first-party', out: 'out'}))
+            .toBe(1);
+        expect(errors).toEqual([
+          "Error: Profile file 'commerce.profile.z$bad.yaml' has profile name 'z$bad'; a profile name " +
+          'is a letter followed by letters, digits, underscores and hyphens.',
+        ]);
+        expect(filesIn('out')).toEqual([]);
+      });
+    }
+
+    test('reports invalid profile filename before model-file name mismatch', async () => {
+      write('in/shop.yaml', MODEL_03);
+      write('in/shop.profile.prod.yaml', PROFILE_03);
+      write('in/shop.profile.z$bad.yaml', PROFILE_03.replace('name: prod', 'name: z$bad'));
+      expect(await importModel(
+                 'in/shop.yaml',
+                 {flavor: 'google', input: 'first-party', out: 'out'}))
+          .toBe(1);
+      expect(errors).toEqual([
+        "Error: Profile file 'shop.profile.z$bad.yaml' has profile name 'z$bad'; a profile name " +
+        'is a letter followed by letters, digits, underscores and hyphens.',
+      ]);
+      expect(filesIn('out')).toEqual([]);
+    });
+
+    for (const flavor of ['google', 'ossie'] as const) {
+      test(`reports an invalid model name without recommending it as a filename (${flavor})`, async () => {
+        write('in/shop.yaml', MODEL_03.replace('name: commerce', "name: 'Sales Orders'"));
+        write('in/shop.profile.prod.yaml', 'name: [broken\n');
+        expect(await importModel(
+                   'in/shop.yaml',
+                   {flavor, input: 'first-party', out: 'out'}))
+            .toBe(1);
+        expect(errors).toEqual([expect.stringContaining(
+            "Model name 'Sales Orders' is not valid")]);
+        expect(filesIn('out')).toEqual([]);
+      });
+    }
+
+    for (const [label, badYaml, expected] of [
+      ['invalid YAML', 'version: "0.3.0.dev0/google"\nname: "commerce\n',
+       'could not parse input'],
+      ['unsupported version', MODEL_03.replace('0.3.0.dev0/google', '0.4.0'),
+       "version '0.4.0' is not supported"],
+      ['0.2.0/google version', MODEL_02,
+       "version '0.2.0.dev0/google' is not supported"],
+      ['0.2.0 vanilla version',
+       MODEL_02.replace('0.2.0.dev0/google', '0.2.0.dev0').replace('entities:', 'datasets:'),
+       "version '0.2.0.dev0' is not supported"],
+      ['invalid entity name', MODEL_03.replace('name: orders', 'name: 2024_orders'),
+       "Entity name '2024_orders' is not valid"],
+      ['model load error', MODEL_03.replace('name: commerce\n', 'name: commerce\nbogus: 1\n'),
+       "unknown key 'bogus'"],
+    ]) {
+      for (const flavor of ['google', 'ossie'] as const) {
+        test(`reports ${label} before model-file name mismatch (${flavor})`, async () => {
+          write('in/shop.yaml', badYaml);
+          write('in/shop.profile.prod.yaml', PROFILE_03);
+          expect(await importModel(
+                     'in/shop.yaml',
+                     {flavor, input: 'first-party', out: 'out'}))
+              .toBe(1);
+          expect(errors).toEqual([expect.stringContaining(expected)]);
+          expect(filesIn('out')).toEqual([]);
+        });
+      }
+    }
+
+    for (const [label, model02, version] of [
+      ['0.2.0/google', MODEL_02, '0.2.0.dev0/google'],
+      ['0.2.0 vanilla',
+       MODEL_02.replace('0.2.0.dev0/google', '0.2.0.dev0').replace('entities:', 'datasets:'),
+       '0.2.0.dev0'],
+    ]) {
+      for (const flavor of ['google', 'ossie'] as const) {
+        test(`refuses wrapped ${label} in third-party mode (${flavor})`, async () => {
+          write('in/commerce.yaml', model02);
+          expect(await importModel('in/commerce.yaml', {flavor, out: 'out'})).toBe(1);
+          expect(errors).toEqual([expect.stringContaining(
+              `unknown version '${version}'; expected '0.3.0.dev0' or '0.3.0.dev0/google'.`)]);
+          expect(filesIn('out')).toEqual([]);
+        });
+      }
+    }
+
+    test('does not affect third-party import of a vanilla file beside an orphan profile', async () => {
+      write('in/shop.yaml', model());
+      write('in/retail.profile.prod.yaml', PROFILE_03);
+      expect(await importModel('in/shop.yaml', {flavor: 'ossie', out: 'out'})).toBe(0);
+      expect(errors).toEqual([]);
+      expect(warnings).toEqual([]);
+      expect(filesIn('out')).toEqual(['retail.yaml']);
     });
   });
 
@@ -666,12 +902,12 @@ describe('kcmd import', () => {
     // Push stops at the first refusal, before it checks the deployment's
     // target or the second statement's parameter.
     write('retail.yaml',
-          google.replace('  - name: retail\n',
-                         '  - name: retail\n    deployments: [{name: bad, target: not-a-target}]\n') +
-          '    actions:\n      - name: purge\n        parameters: [{name: k, type: Integer}]\n' +
-          '        executor:\n          sql:\n            statements:\n' +
-          "              - UPDATE orders SET doc = doc #- '{draft}' WHERE order_id = @k\n" +
-          '              - DELETE FROM orders WHERE order_id = @missing\n');
+          google.replace('name: retail\n',
+                         'name: retail\ndeployments: [{name: bad, target: not-a-target}]\n') +
+          'actions:\n  - name: purge\n    parameters: [{name: k, type: Integer}]\n' +
+          '    executor:\n      sql:\n        statements:\n' +
+          "          - UPDATE orders SET doc = doc #- '{draft}' WHERE order_id = @k\n" +
+          '          - DELETE FROM orders WHERE order_id = @missing\n');
     expect(await importModel('retail.yaml', {flavor: 'google', input: 'first-party', out: 'out'}))
         .toBe(1);
     expect(errors).toEqual([expect.stringContaining(
@@ -681,8 +917,11 @@ describe('kcmd import', () => {
   });
 
   test('a strict import says why it left a field untranslated, beside the error about it', async () => {
-    write('retail.yaml', model().replace('dialect: BIGQUERY, expression: order_id',
-                                         'dialect: SNOWFLAKE, expression: "GREATEST(a, b)"'));
+    write('retail.yaml',
+          google.replace('name: retail\n',
+                         `name: retail\ndeployments: [{name: g, target: ${PREFIX}/propertyGraphs/g}]\n`)
+              .replace('dialect: BIGQUERY, expression: order_id',
+                       'dialect: SNOWFLAKE, expression: "GREATEST(a, b)"'));
     expect(await importModel('retail.yaml', {
       flavor: 'google', input: 'first-party', transpile: true, out: 'out',
     })).toBe(1);

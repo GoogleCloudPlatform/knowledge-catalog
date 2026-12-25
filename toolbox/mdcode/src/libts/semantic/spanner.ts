@@ -9,7 +9,7 @@
 //
 
 import {spannerTable} from './binding';
-import {generateGraphDdl, GenerateResult, GraphEngine, PlacedMetrics} from './graph_ddl';
+import {generateGraphDdl, GenerateResult, GraphEngine, MetricPlacementInput, PlacedMetrics} from './graph_ddl';
 import {expressionForDialect, Field, Metric, SemanticModel} from './ir';
 import {sqlWithoutComments} from './sql_expr_utils';
 import {quoteIdentifier} from './sql_identifiers';
@@ -43,7 +43,8 @@ function spannerEngine(opts: GenerateOptions): GraphEngine {
     name: 'Spanner',
     table: spannerTable,
     graphName: model => quoteIdentifier(opts.graphName ?? model.name),
-    placeMetrics: (metrics, _input, warnings) => skipMetrics(metrics, warnings),
+    placeMetrics: (metrics, input, warnings) =>
+        skipMetrics(metrics, input, warnings),
     elementOptions: () => undefined,
     fieldOptions: () => undefined,
     dialect: 'SPANNER',
@@ -53,11 +54,17 @@ function spannerEngine(opts: GenerateOptions): GraphEngine {
 
 // Warns that each metric is dropped, since Spanner Graph has no MEASURE.
 function skipMetrics(
-    metrics: Metric[], warnings: string[]): Map<string, PlacedMetrics> {
+    metrics: Metric[], input: MetricPlacementInput,
+    warnings: string[]): Map<string, PlacedMetrics> {
+  for (const {metric, owner} of input.entityMetrics ?? []) {
+    warnings.push(
+        `metric '${owner.name}.${metric.name}' is not emitted: Spanner Graph ` +
+        `has no MEASURE, so metrics have no home in it`);
+  }
   for (const metric of metrics) {
     warnings.push(
         `metric '${metric.name}' is not emitted: Spanner Graph has no ` +
-        `MEASURE, so model-level metrics have no home in it`);
+        `MEASURE, so metrics have no home in it`);
   }
   return new Map();
 }
@@ -65,7 +72,7 @@ function skipMetrics(
 // The field's SPANNER text, else its ANSI_SQL text, read as Spanner SQL with
 // its comments removed. A line comment left in would swallow the ` AS <name>`
 // and comma the DDL writes after the expression.
-function fieldExpression(f: Field): string|undefined {
+export function fieldExpression(f: Field): string|undefined {
   const text = expressionForDialect(f, 'SPANNER');
   return text === undefined ? undefined :
                               sqlWithoutComments(text, 'SPANNER');

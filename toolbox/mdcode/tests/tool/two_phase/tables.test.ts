@@ -7,7 +7,7 @@ import {expect} from 'bun:test';
 
 import {PushOptions} from '../../../src/tool/commands';
 
-import {ALLOYDB, boundAt, bqTable, Case, CUSTOMER, err, has, pushed, REAL, Scope, scenarios, Services, SPANNER, SPANNER_CUSTOMER, spannerGraph} from './harness';
+import {ALLOYDB, ansi, boundAt, bqTable, Case, CUSTOMER, err, has, pushed, REAL, Scope, scenarios, Services, SPANNER, SPANNER_CUSTOMER, spannerGraph} from './harness';
 
 const OTHER_ALLOYDB = 'alloydb.googleapis.com/projects/test-project/' +
     'locations/us-central1/clusters/c/databases/other/schemas/public/tables/' +
@@ -19,7 +19,7 @@ const UNSELECTED = "[commerce] deployment 'sp' targets Spanner database " +
 
 const ORDERS = {
   name: 'Orders', source: bqTable('orders'), primary_key: ['id'],
-  fields: [{name: 'id', expression: 'o_id'}],
+  fields: [{name: 'id', expression: ansi('o_id')}],
 };
 // A profile that binds Customer and Orders to their tables in `database`.
 const both = (database: string) => ({entities: {
@@ -164,11 +164,11 @@ scenarios('each deployment\'s tables are in the database it deploys to', [
     services: TWO_LOCATIONS,
     code: 1,
     errors: [err(
-        "[commerce] deployment 'g' targets a BigQuery graph in dataset " +
-        "'test-project.d', which is in location 'us-central1', but entity " +
-        "'Customer' reads table 'test-project.eu.customer', which is in " +
-        "location 'europe-west1'. A property graph can use only tables in " +
-        "its dataset's location.")],
+        "[commerce] deployment 'g' targets a BigQuery graph in BigQuery " +
+        "dataset 'test-project.d', which is in location 'us-central1', but " +
+        "entity 'Customer' reads table 'test-project.eu.customer', which is " +
+        "in location 'europe-west1'. A property graph can use only tables " +
+        "in its BigQuery dataset's location.")],
     nothingWritten: true,
     check: r => expect(r.fake.query.mock.calls.map(c => c[2] ?? null))
                     .toEqual(['us-central1', null]),

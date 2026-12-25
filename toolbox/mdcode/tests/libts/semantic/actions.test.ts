@@ -66,24 +66,27 @@ function yamlFenceFromActionsDoc(heading: string): string {
 // `actions` is a native extension key, so the document declares the extended
 // profile (see the version gating in loader.ts).
 function withActions(actions: any[], over: any = {}) {
-  return fromDocument(
-      {
-        version: '0.2.0.dev0/google',
-        semantic_model: [{
-          name: 'm',
-          datasets: [{
-            name: 'customer',
-            source: 'bigquery.googleapis.com/projects/p/datasets/d/tables/c',
-            primary_key: ['id'],
-            fields: [
-              {name: 'id', datatype: 'Integer', description: 'The account number.'},
-              {name: 'email', datatype: 'String'},
-            ],
-          }],
-          actions,
-          ...over,
-        }],
-      });
+  return fromDocument({
+    version: '0.3.0.dev0/google',
+    name: 'm',
+    entities: [{
+      name: 'customer',
+      source: 'bigquery.googleapis.com/projects/p/datasets/d/tables/c',
+      primary_key: ['id'],
+      fields: [
+        {
+          name: 'id',
+          datatype: 'Integer',
+          description: 'The account number.',
+          expression:
+              {nonportable_dialects: [{dialect: 'ANSI_SQL', expression: 'id'}]},
+        },
+        {name: 'email', datatype: 'String'},
+      ],
+    }],
+    actions,
+    ...over,
+  });
 }
 
 const MCP = {
@@ -92,7 +95,6 @@ const MCP = {
     tool: 'place_order'
   },
 };
-
 
 describe('loader parses actions', () => {
   test('reads name, description, executor, and typed parameters', () => {
@@ -161,38 +163,38 @@ describe('loader parses actions', () => {
   test(
       'a label and an ai_context are inherited or overridden the same way',
       () => {
-        const {models} = fromDocument(
-            {
-              version: '0.2.0.dev0/google',
-              semantic_model: [{
-                name: 'm',
-                datasets: [{
-                  name: 'customer',
-                  source: 'bigquery.googleapis.com/projects/p/datasets/d/tables/c',
-                  primary_key: ['id'],
-                  fields: [{
-                    name: 'id',
-                    datatype: 'Integer',
-                    label: 'Account number',
-                    ai_context: {synonyms: ['acct']},
-                  }],
-                }],
-                actions: [{
-                  name: 'A',
-                  parameters: [
-                    {name: 'a', concept: 'customer', field: 'id'},
-                    {
-                      name: 'b',
-                      concept: 'customer',
-                      field: 'id',
-                      label: 'Destination account',
-                      ai_context: {synonyms: ['payee']},
-                      description: 'Where it lands.',
-                    },
-                  ],
-                }],
-              }],
-            });
+        const {models} = fromDocument({
+          version: '0.3.0.dev0/google',
+          name: 'm',
+          entities: [{
+            name: 'customer',
+            source: 'bigquery.googleapis.com/projects/p/datasets/d/tables/c',
+            primary_key: ['id'],
+            fields: [{
+              name: 'id',
+              datatype: 'Integer',
+              label: 'Account number',
+              ai_context: {synonyms: ['acct']},
+              expression: {
+                nonportable_dialects: [{dialect: 'ANSI_SQL', expression: 'id'}],
+              },
+            }],
+          }],
+          actions: [{
+            name: 'A',
+            parameters: [
+              {name: 'a', concept: 'customer', field: 'id'},
+              {
+                name: 'b',
+                concept: 'customer',
+                field: 'id',
+                label: 'Destination account',
+                ai_context: {synonyms: ['payee']},
+                description: 'Where it lands.',
+              },
+            ],
+          }],
+        });
         const [a, b] = models[0].actions![0].parameters;
         expect(a.label).toBe('Account number');
         expect(a.aiContext).toEqual({synonyms: ['acct']});
@@ -330,26 +332,28 @@ describe('loader parses actions', () => {
     // Deliberate: a parameter needs the logical definition, which an unbound
     // field has in full, so a logical-only model's actions are as usable as a
     // bound one's.
-    const {models, warnings} = fromDocument(
-        {
-          version: '0.2.0.dev0/google',
-          semantic_model: [{
-            name: 'm',
-            datasets: [{
-              name: 'customer',
-              source: 'bigquery.googleapis.com/projects/p/datasets/d/tables/c',
-              primary_key: ['id'],
-              fields: [
-                {name: 'id', datatype: 'Integer', expression: 'id'},
-                {name: 'notes', datatype: 'String', description: 'Free text.'},
-              ],
-            }],
-            actions: [{
-              name: 'A',
-              parameters: [{concept: 'customer', field: 'notes'}],
-            }],
-          }],
-        });
+    const {models, warnings} = fromDocument({
+      version: '0.3.0.dev0/google',
+      name: 'm',
+      entities: [{
+        name: 'customer',
+        source: 'bigquery.googleapis.com/projects/p/datasets/d/tables/c',
+        primary_key: ['id'],
+        fields: [
+          {
+            name: 'id',
+            datatype: 'Integer',
+            expression:
+                {nonportable_dialects: [{dialect: 'ANSI_SQL', expression: 'id'}]},
+          },
+          {name: 'notes', datatype: 'String', description: 'Free text.'},
+        ],
+      }],
+      actions: [{
+        name: 'A',
+        parameters: [{concept: 'customer', field: 'notes'}],
+      }],
+    });
     expect(models[0].actions![0].parameters[0]).toEqual({
       name: 'notes',
       type: 'String',
@@ -362,15 +366,20 @@ describe('loader parses actions', () => {
   });
 
   test('a model without actions leaves model.actions unset', () => {
-    const {models} = fromDocument(
-        {
-          version: '0.2.0.dev0/google',
-          semantic_model: [{
-            name: 'm',
-            datasets:
-                [{name: 'c', source: 'bigquery.googleapis.com/projects/p/datasets/d/tables/c', primary_key: ['id'], fields: []}]
-          }],
-        });
+    const {models} = fromDocument({
+      version: '0.3.0.dev0/google',
+      name: 'm',
+      entities: [{
+        name: 'c',
+        source: 'bigquery.googleapis.com/projects/p/datasets/d/tables/c',
+        primary_key: ['id'],
+        fields: [{
+          name: 'id',
+          expression:
+              {nonportable_dialects: [{dialect: 'ANSI_SQL', expression: 'id'}]},
+        }],
+      }],
+    });
     expect(models[0].actions).toBeUndefined();
   });
 
@@ -500,19 +509,24 @@ describe('loader parses actions', () => {
   });
 });
 
-
 describe('validatePushRequirements gates actions', () => {
   const target =
       'bigquery.googleapis.com/projects/p/datasets/d/propertyGraphs/g';
 
   function loaded(actions: any[]): LoadedModel {
     const model: SemanticModel = {
+      version: '0.3.0.dev0/google',
       name: 'm',
       entities: [{
         name: 'customer',
         dataSource: 'p.d.c',
         keys: ['id'],
-        fields: [{name: 'id', type: 'Integer'}],
+        fields: [{
+          name: 'id',
+          type: 'Integer',
+          expression: 'id',
+          dialects: [{dialect: 'ANSI_SQL', expression: 'id'}],
+        }],
       }],
       relationships: [],
       metrics: [],
@@ -765,23 +779,29 @@ describe('validatePushRequirements gates actions', () => {
        () => {
          const pgSource =
              'alloydb.googleapis.com/projects/p/locations/us-central1/clusters/c/databases/d/schemas/public/tables/orders';
-         const pgModel = (statement: string) => ({
+         const pgModel = (statement: string): LoadedModel => ({
            document: 'doc',
            model: {
+             version: '0.3.0.dev0/google',
              name: 'm',
              entities: [{
                name: 'orders',
                authoredSource: pgSource,
                dataSource: pgSource,
                keys: ['id'],
-               fields: [{name: 'id', type: 'Integer' as const}],
+               fields: [{
+                 name: 'id',
+                 type: 'Integer',
+                 expression: 'id',
+                 dialects: [{dialect: 'ANSI_SQL', expression: 'id'}],
+               }],
              }],
              relationships: [],
              metrics: [],
              actions: [{
                name: 'A',
-               executor: {kind: 'sql' as const, sql: {statements: [statement]}},
-               parameters: [{name: 'id', type: 'Integer' as const}],
+               executor: {kind: 'sql', sql: {statements: [statement]}},
+               parameters: [{name: 'id', type: 'Integer'}],
              }],
            },
          });
@@ -801,6 +821,7 @@ describe('validatePushRequirements gates actions', () => {
          expect(validatePushRequirements([{
            document: 'doc',
            model: {
+             version: '0.3.0.dev0/google',
              name: 'm',
              entities: [{
                name: 'customer',
@@ -869,9 +890,8 @@ describe('validatePushRequirements gates actions', () => {
   });
 });
 
-
 describe('Knowledge Catalog publish/pull round trip', () => {
-  const model = loadFixtureModel('actions_place_order.yaml');
+  const model = loadFixtureModel('ossie03/actions_place_order.yaml');
   const ACTION_ENTRY_TYPE = '/entryTypes/semantic-action';
 
   test('each action is published as its own semantic-action entry', () => {
@@ -907,7 +927,11 @@ describe('Knowledge Catalog publish/pull round trip', () => {
         field: 'c_custkey',
         description: 'The customer\'s account number.',
       },
-      {name: 'quantity', type: 'Integer'},
+      {
+        name: 'quantity',
+        type: 'Integer',
+        description: 'Number of units to order.',
+      },
     ]);
     expect(data.instructions)
         .toBe('Resolve the buyer to a customer before calling.');
@@ -965,7 +989,11 @@ describe('Knowledge Catalog publish/pull round trip', () => {
         field: 'c_custkey',
         description: 'The customer\'s account number.',
       },
-      {name: 'quantity', type: 'Integer'},
+      {
+        name: 'quantity',
+        type: 'Integer',
+        description: 'Number of units to order.',
+      },
     ]);
 
     const {models, warnings} = modelsFromCatalogResources(entries);
@@ -1018,13 +1046,12 @@ describe('Knowledge Catalog publish/pull round trip', () => {
   });
 });
 
-
 // The round trip above covers one MCP action in detail. These cover the shapes
 // that differ: the other two executor kinds, an action with no parameters, and
 // an action with neither a description nor instructions -- the cases where the
 // aspect either takes a different branch or omits fields.
 describe('Knowledge Catalog round trip across executor kinds', () => {
-  const model = loadFixtureModel('actions_executors.yaml');
+  const model = loadFixtureModel('ossie03/actions_executors.yaml');
   const ACTION_ENTRY_TYPE = '/entryTypes/semantic-action';
 
   function actionEntriesOf(m: SemanticModel) {
@@ -1148,40 +1175,37 @@ describe('Knowledge Catalog round trip across executor kinds', () => {
   });
 });
 
-
 describe('an action parameter projected from an abstract entity', () => {
   test(
       'publishes with no warning, since the entity has an entry',
       () => {
-        const {models} = fromDocument(
+        const {models} = fromDocument({
+          version: '0.3.0.dev0/google',
+          name: 'm',
+          entities: [
             {
-              version: '0.2.0.dev0/google',
-              semantic_model: [{
-                name: 'm',
-                entities: [
-                  {
-                    name: 'party',
-                    abstract: true,
-                    fields: [{name: 'partyId', datatype: 'String'}],
-                  },
-                  {
-                    name: 'customer',
-                    source: 'bigquery.googleapis.com/projects/p/datasets/d/tables/c',
-                    primary_key: ['id'],
-                    fields: [{
-                      name: 'id',
-                      expression:
-                          {dialects: [{dialect: 'ANSI_SQL', expression: 'id'}]}
-                    }],
-                  },
-                ],
-                actions: [{
-                  name: 'Notify',
-                  executor: MCP,
-                  parameters: [{name: 'who', concept: 'party', field: 'partyId'}],
-                }],
+              name: 'party',
+              abstract: true,
+              fields: [{name: 'partyId', datatype: 'String'}],
+            },
+            {
+              name: 'customer',
+              source: 'bigquery.googleapis.com/projects/p/datasets/d/tables/c',
+              primary_key: ['id'],
+              fields: [{
+                name: 'id',
+                expression: {
+                  nonportable_dialects: [{dialect: 'ANSI_SQL', expression: 'id'}],
+                },
               }],
-            });
+            },
+          ],
+          actions: [{
+            name: 'Notify',
+            executor: MCP,
+            parameters: [{name: 'who', concept: 'party', field: 'partyId'}],
+          }],
+        });
         // Resolved against the ontology, which includes abstract entities.
         expect(models[0].actions![0].parameters[0].type).toBe('String');
 
@@ -1190,7 +1214,6 @@ describe('an action parameter projected from an abstract entity', () => {
             .toEqual([]);
       });
 });
-
 
 describe('parameter description, required, and default', () => {
   test(
@@ -1417,7 +1440,6 @@ describe('parameter description, required, and default', () => {
   });
 });
 
-
 describe('a published statement and a run read the verb the same way', () => {
   // Valid DML statements can begin with leading whitespace, comments, or CTEs,
   // or use dialect-specific upsert forms (`INSERT OR UPDATE`). `kcmd push`
@@ -1430,12 +1452,18 @@ describe('a published statement and a run read the verb the same way', () => {
     return {
       document: 'doc',
       model: {
+        version: '0.3.0.dev0/google',
         name: 'm',
         entities: [{
           name: 'customer',
           dataSource: 'p.d.c',
           keys: ['id'],
-          fields: [{name: 'id', type: 'Integer'}],
+          fields: [{
+            name: 'id',
+            type: 'Integer',
+            expression: 'id',
+            dialects: [{dialect: 'ANSI_SQL', expression: 'id'}],
+          }],
         }],
         relationships: [],
         metrics: [],
@@ -1445,7 +1473,7 @@ describe('a published statement and a run read the verb the same way', () => {
           parameters: [],
         }],
         deployments: [{name: 'default', target}],
-      } as SemanticModel,
+      },
     };
   }
 
@@ -1501,7 +1529,6 @@ describe('a published statement and a run read the verb the same way', () => {
   });
 });
 
-
 describe('a lone projection is not blamed for a duplication', () => {
   const target =
       'bigquery.googleapis.com/projects/p/datasets/d/propertyGraphs/g';
@@ -1516,12 +1543,18 @@ describe('a lone projection is not blamed for a duplication', () => {
         const errs = validatePushRequirements([{
           document: 'doc',
           model: {
+            version: '0.3.0.dev0/google',
             name: 'm',
             entities: [{
               name: 'Account',
               dataSource: 'p.d.a',
               keys: ['accountId'],
-              fields: [{name: 'accountId', type: 'Integer'}],
+              fields: [{
+                name: 'accountId',
+                type: 'Integer',
+                expression: 'accountId',
+                dialects: [{dialect: 'ANSI_SQL', expression: 'accountId'}],
+              }],
             }],
             relationships: [],
             metrics: [],
@@ -1535,7 +1568,7 @@ describe('a lone projection is not blamed for a duplication', () => {
               ],
             }],
             deployments: [{name: 'default', target}],
-          } as SemanticModel,
+          },
         }]);
         expect(errs.length).toBe(1);
         expect(errs[0]).toContain('multiple parameters of type \'Integer\'');
@@ -1548,12 +1581,18 @@ describe('a lone projection is not blamed for a duplication', () => {
     const errs = validatePushRequirements([{
       document: 'doc',
       model: {
+        version: '0.3.0.dev0/google',
         name: 'm',
         entities: [{
           name: 'Account',
           dataSource: 'p.d.a',
           keys: ['accountId'],
-          fields: [{name: 'accountId', type: 'Integer'}],
+          fields: [{
+            name: 'accountId',
+            type: 'Integer',
+            expression: 'accountId',
+            dialects: [{dialect: 'ANSI_SQL', expression: 'accountId'}],
+          }],
         }],
         relationships: [],
         metrics: [],
@@ -1568,14 +1607,13 @@ describe('a lone projection is not blamed for a duplication', () => {
           ],
         }],
         deployments: [{name: 'default', target}],
-      } as SemanticModel,
+      },
     }]);
     expect(errs.length).toBe(1);
     expect(errs[0]).toContain(
         'multiple parameters projected from \'Account.accountId\'');
   });
 });
-
 
 describe('docs/semantic-model/actions.md', () => {
   test('Section 1 of docs/semantic-model/actions.md loads, validates, and publishes', () => {
@@ -1621,6 +1659,7 @@ describe('docs/semantic-model/actions.md', () => {
     const applied = applyProfileFile(model, operationalYaml, 'operational');
     expect('error' in applied).toBe(false);
     if ('error' in applied) return;
+    expect(applied.warnings).toEqual([]);
     expect(applied.model.actions![0].executor).toEqual({
       kind: 'sql',
       sql: {
@@ -1631,6 +1670,9 @@ describe('docs/semantic-model/actions.md', () => {
         ],
       },
     });
+    // `validateProfileCompleteness` is intentionally omitted because the
+    // `## Carrying the write as DML` excerpt elides remaining entities and
+    // fields (`# ...`).
     expect(validatePushRequirements([
       {document: 'payments.yaml', model: applied.model},
     ])).toEqual([]);

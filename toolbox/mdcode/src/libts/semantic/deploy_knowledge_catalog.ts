@@ -31,9 +31,10 @@
 //     concurrently, and finally dependent child entries (`semantic-metric` and
 //     `semantic-explore`).
 //   * Relationships are published as entry links after that model's entries
-//     exist: a `semantic-link` per ordered pair of related entities, a
-//     `reference` link from each relationship entry to each of its entities,
-//     and one from each entity to each parent it extends. A re-push first
+//     exist: a `semantic-link` per ordered pair of distinct related entities,
+//     a `reference` link from each relationship entry to each of its endpoints
+//     (a 0.3.0 self-relationship gets one `reference` link and no
+//     `semantic-link`), and one from each entity to each parent it extends. A re-push first
 //     deletes any orphaned links (no longer emitted, such as the `schema-join`
 //     links an older kcmd wrote) and stale links (whose endpoint references
 //     changed), then creates new or recreated links. A link the lookup found
@@ -69,13 +70,13 @@ import * as crm from '../gcp/crm';
 import {_typeRefToName, Aspect, CatalogClient, Entry, EntryLink} from '../gcp/dataplex';
 import type {OverviewSidecar} from '../layouts/semantic-model';
 
-import {modelNameOf, unsupportedSpecVersion, unsupportedVersionMessage} from './kc_converter';
+import {modelNameOf, needsStoredCardinalityCheck, unsupportedSpecVersion, unsupportedStoredCardinalityError, unsupportedVersionMessage} from './kc_converter';
 import {collectCustomTypes, customTypeHome, PUSH_FINISHED, PUSH_STATE_LABEL, PUSH_WRITING} from './kc_custom_types';
 import {anchorId, collectEntityNames, collectOwnedEntries, entryAspectKeys, entryId, entryTypeId, isAnchorEntry, isDependentEntry, isEntryOwner, isLinkOwner, isModelLink, KcAnchor, linkId, linkTypeId, sameLinkReferences,} from './kc_entries';
 import {entryIdOf} from './kc_ids';
 import {mapConcurrent, READ_CONCURRENCY, readEveryAspect, semanticAspectTypes} from './kc_read';
 import * as kcEmit from './knowledge_catalog';
-import {LoadedModel, plural} from './loader';
+import {isOlderStoredVersion, LoadedModel, plural} from './loader';
 
 export interface KcDeployOptions {
   // Project that owns the destination entry group. Flag overrides are applied
@@ -107,12 +108,12 @@ export interface KcDeployOptions {
   // a removed or renamed model's entries and links. Without it, an unrecognized
   // model in the group is a hard error rather than a silent orphan.
   forceRemove?: boolean;
-  // How many times push tries entries.create and the entry listing while
-  // they fail with an error whose text says "may not exist" or that an entry
-  // group is not found (see `isPropagationError`). Overridable so tests
-  // exercise the retry without burning wall-clock. Default PROPAGATION_TRIES.
+  // How many times push retries propagation errors (`isPropagationError`) and
+  // polls `listEntryGroup` while waiting for Dataplex's async child cascade
+  // (clamped to >= 1). Overridable so tests skip wall-clock waits.
   propagationTries?: number;
-  // Delay between those retries, in ms. Default PROPAGATION_RETRY_MS.
+  // Fixed delay between retries/polls, in ms (disables cascade exponential
+  // backoff when set).
   propagationRetryMs?: number;
 }
 
@@ -190,6 +191,7 @@ function noCounts(): Counts {
 export interface EmittedModel {
   model: string;
   resources: kcEmit.KcResources;
+  unstorableError?: string;
 }
 
 /**
@@ -256,14 +258,16 @@ async function withPropagationRetry<T>(
  *      finds no such group. Otherwise it lists the group's entries.
  *   4. Reads the model entry the listing holds, as storedVersionError does,
  *      and fails when the read fails or the entry holds a specVersion this
- *      kcmd does not support.
+ *      kcmd does not support. When KCMD_OSSIE_0_3_KC_METADATA is off and the
+ *      stored model is 0.3.0, reads every listed relationship entry owned by
+ *      the model and fails if any read fails or holds recognized cardinality.
  *   5. Fails if an unrecognized model's anchor entry is present without
  *      `--force-remove`.
  *   6. Verifies that every custom entry type and aspect type required by the
  *      model exists in the target project.
  *   7. Returns the emitted resources, entry-group listing, warnings, and plan
  *      as `prepared` for `applyKnowledgeCatalog`.
- * Step 2 also checks every aspect's size.
+ * Step 2 also checks for unstorable 0.3.0 constructs and every aspect's size.
  */
 export async function preflightKnowledgeCatalog(
     models: LoadedModel[], ctx: context.ApiContext, opts: KcDeployOptions):
@@ -340,7 +344,7 @@ export async function applyKnowledgeCatalog(
   if (foreign.length) {
     // A thrown error is reported like a failed delete.
     const removed =
-        await removeForeignModels(cat, opts, foreign)
+        await removeForeignModels(cat, opts, foreign, isScopeProject)
             .catch((err: any) => ({
                      deleted: 0,
                      unlinked: 0,
@@ -357,7 +361,7 @@ export async function applyKnowledgeCatalog(
   // leave out what the step that threw had already written.
   const written =
       await writeEmittedModels(
-          cat, opts, emitted, writePlans, counts)
+          cat, opts, emitted, writePlans, counts, isScopeProject)
           .catch((err: any): WriteModelsOutcome =>
                      ({error: thrownMessage(err)}));
   if (written.error) return result(false, written.error);
@@ -400,14 +404,16 @@ export async function deployEmittedModels(
  * Runs read-only preflight checks on already-emitted models.
  *
  * The method performs the following checks:
- *   1. Validates locally that `emitted` contains a single model and that
- *      every aspect size is within its limit. Builds the plan that lists the
- *      model's entries and links.
+ *   1. Validates locally that `emitted` contains a single model, has no
+ *      unstorable 0.3.0 constructs, and keeps every aspect size within its
+ *      limit. Builds the plan that lists the model's entries and links.
  *   2. Reads the destination entry group, and stops when the read throws or
  *      finds no such group. Otherwise it lists the group's entries.
  *   3. Reads the model entry the listing holds, as storedVersionError does,
  *      and fails when the read fails or the entry holds a specVersion this
- *      kcmd does not support.
+ *      kcmd does not support. When KCMD_OSSIE_0_3_KC_METADATA is off and the
+ *      stored model is 0.3.0, checks every owned listed relationship entry
+ *      for stored cardinality.
  *   4. Validates that the listing contains no foreign models unless
  *      `--force-remove` is set. When it refuses them, it reads each foreign
  *      model entry to name a version this kcmd does not support.
@@ -456,12 +462,19 @@ async function preflightEmittedModels(
   if (listing.error) return {result: result(false, listing.error)};
   const existing = listing.entries;
 
-  // 3. Check the version of the model entry the listing holds.
+  // 3. Check the version of the model entry the listing holds, and check
+  //    stored 0.3.0 relationships for unsupported cardinality before any
+  //    dry-run plan or catalog write.
   const listedModel = listedModelEntry(model.resources, existing);
   if (listedModel) {
-    const error = await storedVersionError(
+    const stored = await storedVersionError(
         cat, opts, model.resources.entries[0], listedModel);
-    if (error) return {result: result(false, error)};
+    if (stored.error) return {result: result(false, stored.error)};
+    if (stored.anchor) {
+      const cardinalityError = await storedCardinalityError(
+          cat, opts, model.resources, existing, stored.anchor);
+      if (cardinalityError) return {result: result(false, cardinalityError)};
+    }
   }
 
   // 4. Refuse foreign models unless `--force-remove` is set.
@@ -586,11 +599,17 @@ async function validateEntryGroup(
       covered.push(foreignAnchorIds[i]);
       return;
     }
+    const remove =
+        'losing that model is acceptable, re-run with --force-remove to ' +
+        'delete it.';
+    // Upgrading kcmd does not make a model an older kcmd wrote readable.
     unsupported.push(
         `Model '${foreignAnchorIds[i]}' is stored in version '${version}', ` +
-        `which this kcmd does not support. Upgrade kcmd to a version that ` +
-        `supports it, or, if losing that model is acceptable, re-run with ` +
-        `--force-remove to delete it.`);
+        `which this kcmd does not support. ${
+            isOlderStoredVersion(version) ?
+                `If ${remove}` :
+                `Upgrade kcmd to a version that supports it, or, if ${
+                    remove}`}`);
   });
   const advice = !unsupported.length ?
       ['Re-run with --force-remove to delete them.'] :
@@ -610,19 +629,24 @@ export const MAX_ASPECT_DATA_BYTES = 120 * 1024;
 const MAX_SCHEMA_ASPECT_DATA_BYTES = 2 * 1024 * 1024;
 
 /**
- * The emitter's warnings for `models`, and the first aspect too large to
- * store, which is why push's catalog leg cannot write them. Calls no service.
+ * The emitter's warnings for `models`, and the first 0.3.0 construct or
+ * oversized aspect that push's catalog leg cannot store. Calls no service.
  */
 export function checkCatalogAspects(
     models: LoadedModel[],
     opts: KcDeployOptions): {error?: string; warnings: string[]} {
   const emit = emitModels(models, opts);
-  const error = emit.emitted.map(emittedAspectsError).find(e => e);
+  const error =
+      emit.emitted.map(m => m.unstorableError).find(Boolean) ??
+      emit.emitted.map(emittedAspectsError).find(Boolean);
   return {error, warnings: emit.warnings};
 }
 
 // Why push cannot write what `model` emits, or undefined when it can.
+// While KCMD_OSSIE_0_3_KC_METADATA is off, unstorable 0.3.0 constructs are
+// checked before aspect sizes.
 function emittedAspectsError(model: EmittedModel): string|undefined {
+  if (model.unstorableError) return model.unstorableError;
   for (const entry of model.resources.entries) {
     const error = aspectDataError(entry.aspects, `entry '${entryId(entry)}'`);
     if (error) return error;
@@ -743,7 +767,12 @@ function emitModels(models: LoadedModel[], opts: KcDeployOptions):
       overviews: opts.overviews,
     });
     for (const w of resources.warnings) warnings.push(`[${model.name}] ${w}`);
-    emitted.push({model: model.name, resources});
+    const unstorableError = kcEmit.unstorable03Error(model);
+    emitted.push({
+      model: model.name,
+      resources,
+      ...(unstorableError ? {unstorableError} : {}),
+    });
   }
   return {emitted, warnings};
 }
@@ -1119,7 +1148,7 @@ async function readModelEntry(
 /**
  * Reads the model entry the catalog holds, and returns the error that stops
  * the push when the read fails or the entry holds a specVersion this kcmd
- * does not support. Returns undefined otherwise.
+ * does not support. Otherwise returns the stored model anchor.
  *
  * `emitted` is the model entry push writes, and the read uses its name.
  * `stored` is the catalog's entry at that name, as the listing gives it. When
@@ -1128,17 +1157,57 @@ async function readModelEntry(
  */
 async function storedVersionError(
     cat: CatalogClient, opts: KcDeployOptions, emitted: Entry,
-    stored: Entry): Promise<string|undefined> {
+    stored: Entry): Promise<{anchor?: Entry; error?: string}> {
   const model = modelNameOf(emitted);
   const type = isAnchorEntry(stored) ? stored.entryType : emitted.entryType;
   const read = await readModelEntry(cat, opts, emitted, type);
   if (typeof read === 'string' || !isOkStatus(read) || !read.result) {
-    return `push could not read the stored model entry of '${
-               model}' in entry group '${opts.entryGroup}', so it cannot ` +
-        `check the model's version and wrote nothing for it: ${
-               typeof read === 'string' ? read : errText(read)}`;
+    return {
+      error: `push could not read the stored model entry of '${
+                 model}' in entry group '${opts.entryGroup}', so it cannot ` +
+          `check the model's version and wrote nothing for it: ${
+                 typeof read === 'string' ? read : errText(read)}`,
+    };
   }
-  return unsupportedVersionMessage('push', model, opts.entryGroup, read.result);
+  const error =
+      unsupportedVersionMessage('push', model, opts.entryGroup, read.result);
+  return error ? {error} : {anchor: read.result};
+}
+
+/**
+ * Checks every listed `semantic-relationship` entry owned by `resources` when
+ * pushing over a stored 0.3.0 model with `KCMD_OSSIE_0_3_KC_METADATA` off.
+ * Fails closed when any read fails or holds a recognized `cardinality`.
+ */
+async function storedCardinalityError(
+    cat: CatalogClient, opts: KcDeployOptions, resources: kcEmit.KcResources,
+    existing: readonly Entry[], storedAnchor: Entry): Promise<string|undefined> {
+  if (!needsStoredCardinalityCheck(storedAnchor)) return undefined;
+  const relationships = collectOwnedEntries(resources, existing)
+      .filter(e => entryTypeId(e) === 'semantic-relationship')
+      .sort((a, b) => entryId(a) < entryId(b) ? -1 : entryId(a) > entryId(b) ? 1 : 0);
+  if (!relationships.length) return undefined;
+  const model = modelNameOf(resources.entries[0]);
+  const reads = await mapConcurrent(relationships, READ_CONCURRENCY, rel =>
+      readEveryAspect(
+          cat, opts, rel,
+          semanticAspectTypes(rel.entryType)?.filter(
+              t => t.endsWith('/aspectTypes/semantic-relationship')) ?? [],
+          {keepSourceResource: true})
+          .catch((err: any) => thrownMessage(err)));
+  for (let i = 0; i < relationships.length; i++) {
+    const read = reads[i];
+    if (typeof read === 'string' || !isOkStatus(read) || !read.result) {
+      return `push could not read the stored relationship entry '${
+                 entryId(relationships[i])}' of '${model}' in entry group '${
+                 opts.entryGroup}', so it cannot check stored cardinality ` +
+          `and wrote nothing for it: ${
+                 typeof read === 'string' ? read : errText(read)}`;
+    }
+    const error = unsupportedStoredCardinalityError(storedAnchor, read.result);
+    if (error) return error;
+  }
+  return undefined;
 }
 
 /**
@@ -1162,7 +1231,8 @@ async function storedVersionError(
  */
 async function writeEmittedModels(
     cat: CatalogClient, opts: KcDeployOptions, emitted: EmittedModel[],
-    writePlans: WritePlan[], counts: Counts): Promise<WriteModelsOutcome> {
+    writePlans: WritePlan[], counts: Counts,
+    isScopeProject: ProjectMatcher): Promise<WriteModelsOutcome> {
   for (const [i, {model, resources}] of emitted.entries()) {
     const plan = writePlans[i];
     counts.unchangedEntries += plan.unchanged;
@@ -1226,7 +1296,8 @@ async function writeEmittedModels(
     }
 
     // Finally, delete any entry this model owns but no longer emits.
-    const deleted = await deleteEntries(cat, opts, plan.orphanedEntries);
+    const deleted = await deleteOrphanedEntries(
+        cat, opts, plan.orphanedEntries, isScopeProject);
     counts.deleted += deleted.deleted;
     if (deleted.error) {
       const {entryId, message} = deleted.error;
@@ -1620,37 +1691,204 @@ function entriesOfModel(anchor: string, existing: readonly Entry[]): Entry[] {
   return collectOwnedEntries(owner, existing);
 }
 
+// Polling budget for Dataplex's async child cascade (overridable in tests via
+// `propagationTries` / `propagationRetryMs`).
+const CASCADE_WAIT_TRIES = 4;
+const CASCADE_WAIT_INITIAL_MS = 500;
+const CASCADE_WAIT_CAP_MS = 2000;
+
+// Extracts `{project, id}` from a `parentEntry` in `opts`'s location and group.
+function parentInGroup(
+    parentEntry: string|undefined,
+    opts: Pick<KcDeployOptions, 'location'|'entryGroup'>):
+    {project: string; id: string}|undefined {
+  if (!parentEntry || !parentEntry.startsWith('projects/')) return undefined;
+  const slash = parentEntry.indexOf('/', 'projects/'.length);
+  if (slash <= 'projects/'.length) return undefined;
+  const groupPrefix =
+      `/locations/${opts.location}/entryGroups/${opts.entryGroup}/entries/`;
+  if (!parentEntry.startsWith(groupPrefix, slash)) return undefined;
+  const id = parentEntry.slice(slash + groupPrefix.length);
+  return id ? {project: parentEntry.slice('projects/'.length, slash), id} :
+              undefined;
+}
+
+function entryProject(name: string): string|undefined {
+  if (!name.startsWith('projects/')) return undefined;
+  const slash = name.indexOf('/', 'projects/'.length);
+  return slash > 'projects/'.length ? name.slice('projects/'.length, slash) :
+                                      undefined;
+}
+
+async function isSameScopeProject(
+    project: string, referenceProject: string|undefined,
+    opts: Pick<KcDeployOptions, 'project'>,
+    isScopeProject: ProjectMatcher): Promise<boolean> {
+  return project === referenceProject || project === opts.project ||
+      (await isScopeProject(project)) === true;
+}
+
+// Transitively partitions `entries` into those cascaded under `deletedById`
+// (which are added to `deletedById`) and remaining leftovers.
+async function partitionCascadedEntries(
+    entries: readonly Entry[], deletedById: Map<string, string|undefined>,
+    opts: KcDeployOptions, isScopeProject: ProjectMatcher):
+    Promise<{cascaded: Entry[]; leftovers: Entry[]}> {
+  const cascaded: Entry[] = [];
+  let remaining = [...entries];
+  let progress = true;
+  while (progress && remaining.length) {
+    progress = false;
+    const next: Entry[] = [];
+    for (const entry of remaining) {
+      const parent = parentInGroup(entry.parentEntry, opts);
+      if (parent && deletedById.has(parent.id) &&
+          await isSameScopeProject(
+              parent.project, deletedById.get(parent.id), opts,
+              isScopeProject)) {
+        cascaded.push(entry);
+        deletedById.set(entryId(entry), entryProject(entry.name));
+        progress = true;
+        continue;
+      }
+      next.push(entry);
+    }
+    remaining = next;
+  }
+  return {cascaded, leftovers: remaining};
+}
+
+// First entry in `remaining` without a parent also in `remaining` (0 on cycle).
+async function pickRootIndex(
+    remaining: readonly Entry[], opts: KcDeployOptions,
+    isScopeProject: ProjectMatcher): Promise<number> {
+  const byId = new Map(remaining.map(e => [entryId(e), entryProject(e.name)]));
+  for (let i = 0; i < remaining.length; i++) {
+    const entry = remaining[i];
+    const parent = parentInGroup(entry.parentEntry, opts);
+    if (!parent || !byId.has(parent.id) || parent.id === entryId(entry)) {
+      return i;
+    }
+    if (!(await isSameScopeProject(
+            parent.project, byId.get(parent.id), opts, isScopeProject))) {
+      return i;
+    }
+  }
+  return 0;
+}
+
+interface CascadeDeleteOutcome extends ReconcileOutcome {
+  cascaded: Entry[];
+}
+
+// Deletes `entries` root-first, deferring entries covered by cascade under
+// `deletedById` and recording every deleted/cascaded entry in `deletedById`.
+async function deleteCascadeAware(
+    cat: CatalogClient, opts: KcDeployOptions, entries: readonly Entry[],
+    deletedById: Map<string, string|undefined>,
+    isScopeProject: ProjectMatcher): Promise<CascadeDeleteOutcome> {
+  const {cascaded, leftovers} = await partitionCascadedEntries(
+      entries, deletedById, opts, isScopeProject);
+  let remaining = leftovers;
+  let deleted = 0;
+  while (remaining.length) {
+    const idx = await pickRootIndex(remaining, opts, isScopeProject);
+    const [entry] = remaining.splice(idx, 1);
+    const id = entryId(entry);
+    const res =
+        await cat.deleteEntry(opts.project, opts.location, opts.entryGroup, id);
+    if (!isOkStatus(res) && !isNotFoundStatus(res)) {
+      return {deleted, cascaded, error: {entryId: id, message: errText(res)}};
+    }
+    deleted++;
+    deletedById.set(id, entryProject(entry.name));
+    const split = await partitionCascadedEntries(
+        remaining, deletedById, opts, isScopeProject);
+    cascaded.push(...split.cascaded);
+    remaining = split.leftovers;
+  }
+  return {deleted, cascaded};
+}
+
+// Polls `listEntryGroup` until cascaded entries disappear and explicitly
+// deletes any survivors (or all pending entries if listing fails).
+async function settleCascadedEntries(
+    cat: CatalogClient, opts: KcDeployOptions,
+    cascaded: readonly Entry[]): Promise<ReconcileOutcome> {
+  if (!cascaded.length) return {deleted: 0};
+  const pending = new Map(cascaded.map(e => [entryId(e), e]));
+  const tries = Math.max(1, opts.propagationTries ?? CASCADE_WAIT_TRIES);
+  let delayMs = opts.propagationRetryMs ?? CASCADE_WAIT_INITIAL_MS;
+  for (let n = 0; n < tries && pending.size; n++) {
+    if (n > 0) {
+      await sleep(delayMs);
+      if (opts.propagationRetryMs === undefined) {
+        delayMs = Math.min(delayMs * 2, CASCADE_WAIT_CAP_MS);
+      }
+    }
+    const listed = await listEntryGroup(cat, opts);
+    if (listed.error) break;
+    const activeIds = new Set(listed.entries.map(entryId));
+    for (const id of [...pending.keys()]) {
+      if (!activeIds.has(id)) pending.delete(id);
+    }
+  }
+  const vanished = cascaded.length - pending.size;
+  if (!pending.size) return {deleted: vanished};
+  const cleanup = await deleteEntries(cat, opts, pending.values());
+  const deleted = vanished + cleanup.deleted;
+  return cleanup.error ? {deleted, error: cleanup.error} : {deleted};
+}
+
+// Deletes orphaned entries root-first, waiting for Dataplex to cascade any
+// descendants (such as 0.3.0 entity-scoped metrics under a dropped entity) and
+// explicitly deleting survivors.
+async function deleteOrphanedEntries(
+    cat: CatalogClient, opts: KcDeployOptions, entries: readonly Entry[],
+    isScopeProject: ProjectMatcher): Promise<ReconcileOutcome> {
+  const deletedById = new Map<string, string|undefined>();
+  const primary = await deleteCascadeAware(
+      cat, opts, entries, deletedById, isScopeProject);
+  if (primary.error) return {deleted: primary.deleted, error: primary.error};
+  const settled = await settleCascadedEntries(cat, opts, primary.cascaded);
+  const deleted = primary.deleted + settled.deleted;
+  return settled.error ? {deleted, error: settled.error} : {deleted};
+}
+
 /**
  * Deletes the other models in `foreign` (`--force-remove`), each with the
  * entries and links planning found for it.
  *
- * Deletes each model's anchor before anything else. Dataplex deletes an
- * entry's child entries with it, and a link with an entry it references, so a
- * push that stops here leaves the whole foreign model or none of it. Pull then
- * returns the whole model or finds none. The links and the children are
- * deleted after the anchor, and a 404 for one already gone counts as success.
+ * Deletes each model's anchor before anything else. Dataplex asynchronously
+ * cascade-deletes entries whose `parentEntry` points to a deleted parent, so
+ * push skips explicit `deleteEntry` calls on cascaded children, confirms they
+ * disappear via bounded polling, and explicitly deletes only unparented
+ * leftovers or entries that survive polling. Entry links are deleted after the
+ * anchor, and a 404 for one already gone counts as success.
  */
 async function removeForeignModels(
     cat: CatalogClient, opts: KcDeployOptions,
-    foreign: readonly ForeignModel[]):
+    foreign: readonly ForeignModel[], isScopeProject: ProjectMatcher):
     Promise<{deleted: number; unlinked: number; error?: string}> {
   let deleted = 0;
   let unlinked = 0;
+  const deletedById = new Map<string, string|undefined>();
+  const allCascaded: Entry[] = [];
+  const anchorByEntryId = new Map<string, string>();
+  const entryFailure = (
+      e: NonNullable<ReconcileOutcome['error']>, anchor: string) => ({
+    deleted,
+    unlinked,
+    error: `Deleting entry '${e.entryId}' from removed model '${
+        anchor}' failed: ${e.message}`,
+  });
   for (const model of foreign) {
     const foreignAnchorId = model.anchorId;
-    // The anchor goes first and takes its children and their links with it.
-    // A failure before it leaves the foreign model whole. The deletes after it
-    // remove anything Dataplex left and normally get 404.
-    const entryFailure = (e: NonNullable<ReconcileOutcome['error']>) => ({
-      deleted,
-      unlinked,
-      error: `Deleting entry '${e.entryId}' from removed model '${
-          foreignAnchorId}' failed: ${e.message}`,
-    });
-    const anchors =
-        await deleteEntries(cat, opts, model.entries.filter(isAnchorEntry));
+    const anchorEntries = model.entries.filter(isAnchorEntry);
+    const anchors = await deleteCascadeAware(
+        cat, opts, anchorEntries, deletedById, isScopeProject);
     deleted += anchors.deleted;
-    if (anchors.error) return entryFailure(anchors.error);
+    if (anchors.error) return entryFailure(anchors.error, foreignAnchorId);
 
     const links = await deleteEntryLinks(cat, opts, model.links);
     unlinked += links.deleted.length;
@@ -1664,10 +1902,23 @@ async function removeForeignModels(
       };
     }
 
-    const children = await deleteEntries(
-        cat, opts, model.entries.filter(e => !isAnchorEntry(e)));
+    const childEntries = model.entries.filter(e => !isAnchorEntry(e));
+    const children = await deleteCascadeAware(
+        cat, opts, childEntries, deletedById, isScopeProject);
     deleted += children.deleted;
-    if (children.error) return entryFailure(children.error);
+    if (children.error) return entryFailure(children.error, foreignAnchorId);
+
+    for (const entry of [...anchors.cascaded, ...children.cascaded]) {
+      allCascaded.push(entry);
+      anchorByEntryId.set(entryId(entry), foreignAnchorId);
+    }
+  }
+  const settled = await settleCascadedEntries(cat, opts, allCascaded);
+  deleted += settled.deleted;
+  if (settled.error) {
+    const ownerAnchor =
+        anchorByEntryId.get(settled.error.entryId) ?? foreign[0].anchorId;
+    return entryFailure(settled.error, ownerAnchor);
   }
   return {deleted, unlinked};
 }
@@ -1997,7 +2248,9 @@ async function blockedOutcome(
   const id = linkId(link);
   // Dataplex spells a looked-up link's references with the project number.
   const ends = (l: EntryLink) =>
-      l.entryReferences.map(r => r.name.replace(/^projects\/[^/]+\//, ''))
+      l.entryReferences
+          .map(r => `${r.type ?? 'UNSPECIFIED'}:${
+              r.name.replace(/^projects\/[^/]+\//, '')}`)
           .sort()
           .join('|');
   const found = await cat

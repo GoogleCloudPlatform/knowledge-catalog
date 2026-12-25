@@ -14,19 +14,18 @@ import {loadSemanticModels} from '../../../src/libts/semantic/loader';
 // A minimal loader-valid document: one model, one dataset (with a primary key
 // so it does not warn), no metrics.
 function doc(modelName: string, source = 'bigquery.googleapis.com/projects/proj/datasets/ds/tables/tbl'): string {
-  return `version: 0.2.0.dev0
-semantic_model:
-  - name: ${modelName}
-    datasets:
-      - name: orders
-        source: ${source}
-        primary_key: [id]
-        fields:
-          - name: id
-            expression:
-              dialects:
-                - dialect: BIGQUERY
-                  expression: id
+  return `version: 0.3.0.dev0
+name: ${modelName}
+datasets:
+  - name: orders
+    source: ${source}
+    primary_key: [id]
+    fields:
+      - name: id
+        expression:
+          nonportable_dialects:
+            - dialect: BIGQUERY
+              expression: id
 `;
 }
 
@@ -47,16 +46,15 @@ describe('loadSemanticModels', () => {
   test('prefixes loader warnings with the originating document name', () => {
     // A metric that names no entity makes the loader warn; the warning must
     // carry the document name so a multi-document push stays diagnosable.
-    const unanchored = `version: 0.2.0.dev0
-semantic_model:
-  - name: sales
-    datasets:
-      - name: orders
-        source: bigquery.googleapis.com/projects/proj/datasets/ds/tables/tbl
-    metrics:
-      - name: n
-        expression:
-          dialects: [{dialect: BIGQUERY, expression: COUNT(*)}]
+    const unanchored = `version: 0.3.0.dev0
+name: sales
+datasets:
+  - name: orders
+    source: bigquery.googleapis.com/projects/proj/datasets/ds/tables/tbl
+metrics:
+  - name: n
+    expression:
+      nonportable_dialects: [{dialect: BIGQUERY, expression: COUNT(*)}]
 `;
     const res = loadSemanticModels([{name: 'sales.yaml', text: unanchored}]);
     expect(res.error).toBeUndefined();
@@ -69,7 +67,7 @@ semantic_model:
     const res = loadSemanticModels(
         [
           {name: 'good.yaml', text: doc('sales')},
-          {name: 'broken.yaml', text: 'semantic_model: [ this is: not valid'},
+          {name: 'broken.yaml', text: 'datasets: [ this is: not valid'},
         ]);
     expect(res.error).toBeDefined();
     expect(res.error).toContain('broken.yaml');

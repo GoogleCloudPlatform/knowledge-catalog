@@ -275,8 +275,9 @@ export function resolveStore(
   }
   if (!declared) {
     const declare = vanilla ?
-        ` In a GOOGLE custom_extensions block on the model, declare a ` +
-            `deployment in 'deployments' whose target names a database.` :
+        ` In a GOOGLE nonportable_extensions block on the model, ` +
+            `declare a deployment in 'deployments' whose target names a ` +
+            `database.` :
         ` Declare a deployment in 'deployments' whose target names a ` +
             `database.`;
     return {

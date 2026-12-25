@@ -1,0 +1,114 @@
+# Copyright 2026 Google LLC
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+# Recipe template for the Knowledge Catalog connector, source: IBM Db2.
+#
+# A recipe tells the extractor how to reach IBM Db2 and what to extract. Copy
+# this file, adjust the values marked CHANGE, and pass the copy to the
+# connector with --recipe.
+#
+# The host and credentials come from environment variables: DB2_HOST (in
+# host:port form, default TLS port 50001), DB2_USER, and DB2_PASSWORD. Never
+# write a password into this file. If an environment variable named here is not
+# set, the run stops before it connects.
+#
+# This file names no sink and has no transformers block. The connector sets
+# where the extractor writes, and refuses a recipe that has either.
+
+source:
+  type: db2
+  config:
+    # Host and port of the Db2 server, for example db2.example.com:50001.
+    host_port: "${DB2_HOST}"
+    # SQLAlchemy dialect scheme: db2 (ibm_db_sa), db2+pyodbc, or db2+pyodbc400.
+    scheme: db2
+    # CHANGE. Required. Single database to extract (upper-cased by extractor).
+    database: SALES
+    # Read-only user with CONNECT and SELECT on catalog tables (SYSCAT.*).
+    username: "${DB2_USER}"
+    password: "${DB2_PASSWORD}"
+    # CHANGE. TLS is enabled by default. Point SSLServerCertificate to an
+    # absolute path for your Db2 server CA certificate (.arm or .pem), or omit
+    # SSLServerCertificate while keeping Security: SSL when using a CA trusted
+    # by the system store. To disable TLS for local testing only, remove the
+    # uri_args block and set DB2_HOST to HOST:50000.
+    uri_args:
+      Security: SSL
+      SSLServerCertificate: /path/to/db2-ca.arm
+
+    # ---- Identity in Knowledge Catalog --------------------------------------
+    # CHANGE. Required. Logical name for this database deployment (use one
+    # platform_instance and entry group per database on the same server). It is
+    # part of every entry ID (instance/sales-prod/...), so choose it once and
+    # keep it. It must match ^[a-z0-9][a-z0-9_-]{0,62}$ and is never a host name.
+    platform_instance: sales-prod
+    # Part of the extractor's identifiers during the extraction only. Nothing
+    # of it is recorded in Knowledge Catalog.
+    env: PROD
+
+    # ---- What to extract -----------------------------------------------------
+    include_tables: true
+    include_views: true
+
+    schema_pattern:
+      # CHANGE (optional). Bare schema names to extract (prefix regex,
+      # exact case), for example ["^APP$"].
+      allow:
+        - ".*"
+      # Skip Db2 built-in schemas so catalog tables are not reflected.
+      # Match exact case so delimited lowercase user schemas stay allowed.
+      deny:
+        - "^NULLID$"
+        - "^SQLJ$"
+        - "^SYS.*$"
+        - "^QSYS2$"
+      ignoreCase: false
+    table_pattern:
+      # Matched against DATABASE.SCHEMA.TABLE, for example ["^SALES\\.APP\\."].
+      allow:
+        - ".*"
+      # CAUTION: the import deletes the entry of a table that was imported
+      # before and is filtered out now.
+      deny: []
+    view_pattern:
+      # Matched against DATABASE.SCHEMA.VIEW, for example ["^SALES\\.APP\\."].
+      allow:
+        - ".*"
+      # CAUTION: the import deletes the entry of a view that was imported
+      # before and is filtered out now.
+      deny: []
+
+    # ---- Settings required by the connector ----------------------------------
+    # Must stay false. The connector imports no lineage or view SQL queries.
+    include_view_lineage: false
+    # Must stay false. The connector imports no stored procedures.
+    include_stored_procedures: false
+    # Must stay false. Two objects differing only in case would collide.
+    convert_urns_to_lowercase: false
+
+    profiling:
+      # Must stay false. Profiling scans table rows and reads data values.
+      enabled: false
+
+    classification:
+      # Must stay false. Classification reads sample column values.
+      enabled: false
+
+    stateful_ingestion:
+      # Must stay false. There is no server that keeps such a state; the
+      # import job handles deletions.
+      enabled: false
+
+# CHANGE (optional). A label in the extractor's output only.
+pipeline_name: kc-db2-sales-prod

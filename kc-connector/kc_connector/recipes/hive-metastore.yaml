@@ -1,0 +1,121 @@
+# Copyright 2026 Google LLC
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+# Recipe template for the Knowledge Catalog connector, source: Hive Metastore.
+#
+# A recipe tells the extractor how to reach Hive Metastore to read its
+# databases, tables, views, and materialized views. Copy this file, adjust the
+# values marked CHANGE, and pass the copy to the connector with --recipe.
+#
+# Thrift mode (connection_type: thrift) is recommended: it extracts materialized
+# views, supports Kerberos authentication, and supplies the metastore address
+# for Knowledge Catalog fully qualified names automatically. For direct SQL
+# backend mode (connection_type: sql), set credentials through environment
+# variables (${HMS_DB_USER}, ${HMS_DB_PASSWORD}) and never write passwords into
+# this file.
+#
+# This file names no sink and has no transformers block. The connector sets
+# where the extractor writes, and refuses a recipe that has either.
+
+source:
+  type: hive-metastore
+  config:
+    # ---- Connection ---------------------------------------------------------
+    # Recommended: thrift. Alternative: sql (direct MySQL/PostgreSQL backing DB).
+    connection_type: thrift
+    # CHANGE. Host and port of the Hive Metastore Thrift server (default port
+    # 9083). Used for Knowledge Catalog fully qualified names in thrift mode;
+    # loopback addresses (localhost, 127.0.0.1) omit fully qualified names.
+    host_port: "hms.example.com:9083"
+    # Authenticated + encrypted Thrift mode is enabled by default. Obtain a
+    # Kerberos ticket (`kinit`) and install `kerberos` before running (see
+    # docs/hive-metastore.md). For local development only, set
+    # `use_kerberos: false` (or `kerberos_qop: auth-int` / `auth`).
+    use_kerberos: true
+    kerberos_service_name: hive
+    kerberos_qop: auth-conf
+    #
+    # For direct SQL backend mode (connection_type: sql), uncomment and set
+    # (include TLS `connect_args` such as `sslmode: require` for PostgreSQL or
+    # `ssl: {}` for PyMySQL):
+    # scheme: postgresql+psycopg2  # or mysql+pymysql
+    # username: "${HMS_DB_USER}"
+    # password: "${HMS_DB_PASSWORD}"
+    # database: metastore
+    # options:
+    #   connect_args:
+    #     sslmode: require  # or `ssl: {}` for PyMySQL
+    # Optional connector-only setting for SQL mode so entries carry
+    # hive_metastore: FQNs instead of custom:hive: FQNs:
+    # metastore_host_port: "hms.example.com:9083"
+
+    # ---- Identity in Knowledge Catalog --------------------------------------
+    # CHANGE. Required. Names this Hive Metastore in Knowledge Catalog. It is
+    # part of every entry ID (instance/hms-prod/...), so choose it once and
+    # keep it. It must match ^[a-z0-9][a-z0-9_-]{0,62}$.
+    platform_instance: hms-prod
+    # Part of the extractor's identifiers during the extraction only. Nothing
+    # of it is recorded in Knowledge Catalog.
+    env: PROD
+
+    # ---- What to extract ----------------------------------------------------
+    # Must stay hive. Other modes change the platform and drop plain Hive views.
+    mode: hive
+    database_pattern:
+      allow:
+        # CHANGE. Hive databases to extract, as regular expressions.
+        - "^sales$"
+      deny: []
+    table_pattern:
+      # Regular expressions on DATABASE.TABLE. CAUTION: the import deletes the
+      # entry of a table that was imported before and is filtered out now.
+      allow:
+        - ".*"
+      deny: []
+    view_pattern:
+      # Regular expressions on DATABASE.VIEW.
+      allow:
+        - ".*"
+      deny: []
+    include_tables: true
+    include_views: true
+
+    # ---- Required extractor settings ----------------------------------------
+    # Must stay false. The backing catalog name is not part of the Hive
+    # hierarchy.
+    include_catalog_name_in_ids: false
+    # Must stay false. With the default, table properties arrive as JSON Patch
+    # records instead of a full aspect.
+    enable_properties_merge: false
+    # Must stay false. Keeps one consistent v2 field path format for nested
+    # columns.
+    simplify_nested_field_paths: false
+    # Must stay false. Lowercasing alters case-sensitive identifiers.
+    convert_urns_to_lowercase: false
+
+    # ---- What the connector does not import ---------------------------------
+    # Must stay false. The connector imports no lineage and no view SQL.
+    include_view_lineage: false
+    emit_storage_lineage: false
+    profiling:
+      # Must stay false. Profiling is not imported.
+      enabled: false
+
+    stateful_ingestion:
+      # Must stay false. There is no server that keeps such a state; the
+      # import job handles deletions.
+      enabled: false
+
+# CHANGE (optional). A label in the extractor's output only.
+pipeline_name: kc-hive-metastore-hms-prod

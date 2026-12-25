@@ -1,10 +1,13 @@
 // Implements catalog sync logic for pull and push operations
 //
 
+import * as path from 'node:path';
+
 import * as gcp from './gcp';
 import { CatalogLayout } from './layout';
 import { BUNDLE_DIR, OkfLayout } from './layouts/okf';
 import { SplitLayout } from './layouts/split';
+import { conceptToFileContent } from './okf/concept';
 import {
   entryLinkId,
   isStaleEntryLink,
@@ -12,6 +15,32 @@ import {
   LINKS_FILE,
   shortenLinkType,
 } from './okf/links';
+import {
+  canonicalJson,
+  classifyPullEntry,
+  classifyPushConflicts,
+  EntryBaseState,
+  entryContentDigest,
+  fileDigest,
+  formatPullConflicts,
+  formatPushConflicts,
+  mergedPostPushEntry,
+  needsPullSemanticMatch,
+  OKF_SOURCE_FIELDS,
+  okfManagedAspectKeys,
+  PullAction,
+  PullConflict,
+  PullConflictKind,
+  readSyncState,
+  remoteUpdateTimeOf,
+  removeConflictRemoteCopy,
+  SERVER_SOURCE_FIELDS,
+  sha256Text,
+  SYNC_STATE_VERSION,
+  writeConflictRemoteCopy,
+  writeSyncState,
+} from './okf/sync_state';
+import { isSemanticEntryType } from './semantic/entry_types';
 import { CatalogSnapshot, toLocalEntry } from './snapshot';
 import { entryGroupCoordinates } from './source';
 
@@ -30,6 +59,18 @@ export interface PullSyncOptions {
   dryRun?: boolean;
   forceRemove?: boolean;
 }
+
+// Whether `err` says the entry group does not exist: the source's lookup
+// ("Failed to locate EntryGroup") or Dataplex's listing error ("Entry Group
+// ... does not exist").
+function isMissingEntryGroupError(err: unknown): boolean {
+  const msg = String((err as any)?.message ?? err);
+  return msg.includes('Failed to locate EntryGroup') ||
+    /Entry ?Group\b.*\b(does not exist|not found)/i.test(msg);
+}
+
+// How far an OKF push goes (see `CatalogSync._pushOkf`).
+type OkfPushMode = 'check' | 'dry-run' | 'apply';
 
 export interface PushSyncOptions {
   force?: boolean;
@@ -219,27 +260,6 @@ function toChange(
   };
 }
 
-function canonicalJson(value: unknown): string {
-  const sort = (v: unknown): unknown => {
-    if (Array.isArray(v)) return v.map(sort);
-    if (v && typeof v === 'object') {
-      const out: Record<string, unknown> = {};
-      for (const key of Object.keys(v as object).sort()) {
-        const inner = (v as Record<string, unknown>)[key];
-        if (inner !== undefined) out[key] = sort(inner);
-      }
-      return out;
-    }
-    return v;
-  };
-  return JSON.stringify(sort(value ?? null));
-}
-
-// entrySource fields an OKF concept owns; a remote value with no local
-// counterpart still differs, since the update rewrites `entry_source` whole.
-const OKF_SOURCE_FIELDS = ['displayName', 'description', 'resource'];
-const SERVER_SOURCE_FIELDS = new Set(['createTime', 'updateTime']);
-
 /**
  * True when an OKF update of `local` over `remote` would change nothing the
  * update writes: the concept's entrySource fields and the data of each aspect
@@ -302,11 +322,36 @@ function changeLabel(change: gcp.MetadataChange | undefined): string {
   return '<unknown>';
 }
 
+interface ApplyChunkResult {
+  failed: number;
+  failedNames: Set<string>;
+  writtenEntries: Map<string, gcp.Entry>;
+}
+
+function changeEntryName(
+  change: gcp.MetadataChange | undefined,
+): string | undefined {
+  if (!change) return undefined;
+  if (change.createEntryRequest) return change.createEntryRequest.entry.name;
+  if (change.updateEntryRequest) return change.updateEntryRequest.entry.name;
+  if (change.deleteEntryRequest) return change.deleteEntryRequest.name;
+  return undefined;
+}
+
+function allChangeEntryNames(changes: readonly gcp.MetadataChange[]): Set<string> {
+  const names = new Set<string>();
+  for (const change of changes) {
+    const name = changeEntryName(change);
+    if (name) names.add(name);
+  }
+  return names;
+}
+
 async function applyChunk(
   catalog: gcp.CatalogClient,
   target: BatchTarget,
   changes: gcp.MetadataChange[],
-): Promise<number> {
+): Promise<ApplyChunkResult> {
   const res = await catalog.batchChangeMetadata(
     target.project,
     target.location,
@@ -324,21 +369,37 @@ async function applyChunk(
     console.error(
       `batchChangeMetadata failed (${res.status}): ${res.message ?? ''}`,
     );
-    return changes.length;
+    return {
+      failed: changes.length,
+      failedNames: allChangeEntryNames(changes),
+      writtenEntries: new Map(),
+    };
   }
 
   const polled = await catalog.pollOperation(res.result, 'push');
   if (polled.error) {
     console.error(polled.error);
-    return changes.length;
+    return {
+      failed: changes.length,
+      failedNames: allChangeEntryNames(changes),
+      writtenEntries: new Map(),
+    };
   }
 
   const failures = polled.operation?.metadata?.failedRequests ?? {};
+  const failedNames = new Set<string>();
   for (const [index, status] of Object.entries(failures)) {
-    const id = changeLabel(changes[Number(index)]);
+    const change = changes[Number(index)];
+    const id = changeLabel(change);
+    const name = changeEntryName(change);
+    if (name) failedNames.add(name);
     console.error(`  ${id}: ${status.message ?? status.code}`);
   }
-  return Object.keys(failures).length;
+  return {
+    failed: Object.keys(failures).length,
+    failedNames,
+    writtenEntries: new Map(),
+  };
 }
 
 /** Per-entry fallback for universes where BatchChangeMetadata is unimplemented. */
@@ -346,8 +407,10 @@ async function applyViaEntries(
   catalog: gcp.CatalogClient,
   target: BatchTarget,
   changes: gcp.MetadataChange[],
-): Promise<number> {
+): Promise<ApplyChunkResult> {
   let failed = 0;
+  const failedNames = new Set<string>();
+  const writtenEntries = new Map<string, gcp.Entry>();
   for (const change of changes) {
     const create = change.createEntryRequest;
     const update = change.updateEntryRequest;
@@ -355,7 +418,7 @@ async function applyViaEntries(
     const createLink = change.createEntryLinkRequest;
     const updateLink = change.updateEntryLinkRequest;
     const deleteLink = change.deleteEntryLinkRequest;
-    let res: { status: number; message?: string };
+    let res: { status: number; message?: string; result?: any };
     if (create) {
       // Unlike the batch, entries.create rejects a body carrying `name`.
       const { name, ...body } = create.entry;
@@ -366,6 +429,9 @@ async function applyViaEntries(
         create.entryId,
         body as gcp.Entry,
       );
+      if (res.status === 200 && res.result) {
+        writtenEntries.set(create.entry.name, res.result as gcp.Entry);
+      }
     } else if (update) {
       res = await catalog.modifyEntry(
         target.project,
@@ -374,6 +440,9 @@ async function applyViaEntries(
         update.updateMask.split(',').filter(Boolean),
         update.aspectKeys,
       );
+      if (res.status === 200 && res.result) {
+        writtenEntries.set(update.entry.name, res.result as gcp.Entry);
+      }
     } else if (del) {
       res = await catalog.deleteEntry(
         target.project,
@@ -405,12 +474,15 @@ async function applyViaEntries(
     } else {
       continue;
     }
-    if (res.status !== 200) {
+    const isDelete = Boolean(del || deleteLink);
+    if (res.status !== 200 && !(isDelete && res.status === 404)) {
       console.error(`  ${changeLabel(change)}: HTTP ${res.status} ${res.message ?? ''}`);
       failed++;
+      const name = changeEntryName(change);
+      if (name) failedNames.add(name);
     }
   }
-  return failed;
+  return { failed, failedNames, writtenEntries };
 }
 
 async function fetchEntryLinks(
@@ -812,6 +884,7 @@ async function reconcileLinks(
           target.location,
           target.groupId,
           id,
+          { retry: false },
         ),
       );
       if (del.timedOut) {
@@ -859,6 +932,7 @@ async function reconcileLinks(
               target.location,
               target.groupId,
               id,
+              { retry: false },
             ),
           baseDelayMs,
         );
@@ -1019,6 +1093,29 @@ export class CatalogSync {
     }
   }
 
+  // Runs every check an OKF push runs before its first write -- the local
+  // refusals and, when the workspace has synced before, the conflict check
+  // against the base sync state -- and writes and prints nothing. A
+  // context-set push runs it before the semantic-model half writes, so a
+  // bundle conflict stops the push before either half changes the catalog.
+  // Layouts other than OKF have no such checks and pass. `validateOnly` words
+  // a refusal as a dry run's.
+  async checkPush(
+    options: Pick<PushSyncOptions, 'validateOnly'> = {},
+  ): Promise<SyncResult> {
+    const okfLayout = okfLayoutOf(this._snapshot.layout);
+    if (!okfLayout) return { success: true };
+    try {
+      return await this._pushOkf(okfLayout, options, 'check');
+    } catch (e: any) {
+      // An entry group that does not exist yet holds nothing to conflict
+      // with. The push goes on, and the step that needs the group reports it
+      // with its own advice (b/588413634).
+      if (isMissingEntryGroupError(e)) return { success: true };
+      return { success: false, details: e.message };
+    }
+  }
+
   // Pushes local metadata to the Catalog service to publish/deploy it. Under
   // `validateOnly` the entries are still walked and the pre-flight lookups run,
   // but no create or update is issued -- mirroring the dry-run contract the
@@ -1027,7 +1124,11 @@ export class CatalogSync {
     const okfLayout = okfLayoutOf(this._snapshot.layout);
     if (okfLayout) {
       try {
-        return await this._pushOkf(okfLayout, options ?? {});
+        return await this._pushOkf(
+          okfLayout,
+          options ?? {},
+          options?.validateOnly ? 'dry-run' : 'apply',
+        );
       } catch (e: any) {
         return { success: false, details: e.message };
       }
@@ -1107,11 +1208,16 @@ export class CatalogSync {
       project,
       location,
       entryGroup: groupId,
+      container: entryGroup,
     } = entryGroupCoordinates(this._snapshot.manifest.source);
+    const workspaceRoot =
+      this._snapshot.basePath || path.dirname(layout.bundlePath);
+    const baseState = readSyncState(workspaceRoot, entryGroup);
 
     const stubs: gcp.Entry[] = [];
     for await (const stub of this._snapshot.manifest.source.entries(this._catalog.context)) {
       if (stub.entryType?.endsWith('/entrygroup')) continue;
+      if (entryId(stub) === `${groupId}_entry`) continue;
       stubs.push(stub);
     }
 
@@ -1131,10 +1237,43 @@ export class CatalogSync {
       return res.result;
     });
 
-    const planned: Array<{ entry: gcp.Entry; localName: string }> = [];
+    const localMatchesRemote = async (
+      localName: string,
+      remoteEntry: gcp.Entry,
+    ): Promise<boolean> => {
+      try {
+        const localGcp = await this._snapshot._fetchEntry(localName);
+        if (!localGcp) return false;
+        const overviewKey = 'dataplex-types.global.overview';
+        const localOverview =
+          localGcp.aspects?.[overviewKey]?.data?.['content'] ?? '';
+        const remoteOverview =
+          remoteEntry.aspects?.[overviewKey]?.data?.['content'] ?? '';
+        if (localOverview !== remoteOverview) return false;
+        return okfEntryUnchanged(localGcp, remoteEntry);
+      } catch {
+        return false;
+      }
+    };
+
+    interface PullCandidate {
+      entry: gcp.Entry;
+      localName: string;
+      bundlePath: string;
+      renderedContent: string;
+      renderedDigest: string;
+      aspectKeys: string[];
+      remoteDigest: string;
+      remoteUpdateTime?: string;
+      currentLocalDigest?: string;
+      base?: EntryBaseState;
+    }
+
+    const candidates: PullCandidate[] = [];
     const pulledNames = new Set<string>();
     for (const entry of fetched) {
       if (entry.entryType?.endsWith('/entrygroup')) continue;
+      if (entryId(entry) === `${groupId}_entry`) continue;
       const localName = this._snapshot.manifest.source.localName(entry);
       const local = toLocalEntry(entry, localName);
       if (entry.parentEntry) {
@@ -1142,10 +1281,63 @@ export class CatalogSync {
           this._snapshot.manifest.source.localName({ ...entry, name: entry.parentEntry });
       }
       // Pre-validate path containment and residue before writing or deleting files.
-      layout.previewConcept(localName, local);
-      planned.push({ entry, localName });
+      const concept = layout.previewConcept(localName, local);
+      const renderedContent = conceptToFileContent(concept);
+      const renderedDigest = sha256Text(renderedContent);
+      const aspectKeys = okfManagedAspectKeys(entry);
+      const remoteDigest = entryContentDigest(entry, aspectKeys);
+      const remoteUpdateTime = remoteUpdateTimeOf(entry);
+      const bundlePath = layout.relativeBundlePath(localName);
+      const currentLocalDigest = fileDigest(layout.entryFilePath(localName));
+      const base = baseState?.entries[localName];
+
+      candidates.push({
+        entry,
+        localName,
+        bundlePath,
+        renderedContent,
+        renderedDigest,
+        aspectKeys,
+        remoteDigest,
+        remoteUpdateTime,
+        currentLocalDigest,
+        base,
+      });
       pulledNames.add(localName);
     }
+
+    // Check semantic equivalence concurrently for any locally present files
+    // whose bytes differ from the rendered remote output and need 3-way check.
+    const semanticChecks = candidates.filter((c) =>
+      needsPullSemanticMatch({
+        currentLocalDigest: c.currentLocalDigest,
+        renderedDigest: c.renderedDigest,
+        base: c.base,
+        remoteEntry: c.entry,
+      }),
+    );
+    const matchedLocally = new Set<string>();
+    await mapConcurrent(semanticChecks, READ_CONCURRENCY, async (c) => {
+      if (await localMatchesRemote(c.localName, c.entry)) {
+        matchedLocally.add(c.localName);
+      }
+    });
+
+    interface PlannedPullItem extends PullCandidate {
+      action: PullAction;
+      conflictKind?: PullConflictKind;
+    }
+
+    const planned: PlannedPullItem[] = candidates.map((c) => {
+      const { action, conflictKind } = classifyPullEntry({
+        currentLocalDigest: c.currentLocalDigest,
+        renderedDigest: c.renderedDigest,
+        base: c.base,
+        remoteEntry: c.entry,
+        localMatchesRemote: matchedLocally.has(c.localName),
+      });
+      return { ...c, action, conflictKind };
+    });
 
     const links = await fetchEntryLinks(
       this._catalog,
@@ -1154,9 +1346,50 @@ export class CatalogSync {
     );
     const stale = layout.listEntries().filter(name => !pulledNames.has(name));
 
+    const warnStale = (name: string) => {
+      const base = baseState?.entries[name];
+      const curDigest = fileDigest(layout.entryFilePath(name));
+      if (base && curDigest && curDigest !== base.localFileDigest) {
+        console.warn(
+          `Warning: local file '${layout.relativeBundlePath(name)}' has unpushed local edits ` +
+            `and is not in Knowledge Catalog; keep it or re-run with --force-remove to delete it.`,
+        );
+      } else {
+        console.warn(
+          `Warning: local file '${layout.relativeBundlePath(name)}' is not in ` +
+            `Knowledge Catalog; re-run with --force-remove to delete it.`,
+        );
+      }
+    };
+
     if (options.dryRun) {
-      for (const { localName } of planned) {
-        console.log(`would write ${layout.relativeBundlePath(localName)}`);
+      const conflicts: PullConflict[] = [];
+      let wouldWrite = 0;
+      let preserved = 0;
+      let unchangedCount = 0;
+      for (const item of planned) {
+        if (item.action === 'write') {
+          console.log(`would write ${item.bundlePath}`);
+          wouldWrite++;
+        } else if (item.action === 'preserve-local') {
+          console.log(
+            `would keep local edits in ${item.bundlePath} (unchanged remotely)`,
+          );
+          preserved++;
+        } else if (item.action === 'conflict') {
+          console.log(
+            `conflict in ${item.bundlePath} (local file differs from remote)`,
+          );
+          conflicts.push({
+            localName: item.localName,
+            bundlePath: item.bundlePath,
+            entryName: item.entry.name,
+            kind: item.conflictKind!,
+            remoteUpdateTime: item.remoteUpdateTime,
+          });
+        } else {
+          unchangedCount++;
+        }
       }
       if (links.length > 0) {
         console.log(`would write ${BUNDLE_DIR}/${LINKS_FILE}`);
@@ -1165,38 +1398,123 @@ export class CatalogSync {
         if (options.forceRemove) {
           console.log(`would remove ${layout.relativeBundlePath(name)}`);
         } else {
-          console.warn(
-            `Warning: local file '${layout.relativeBundlePath(name)}' is not in ` +
-              `Knowledge Catalog; re-run with --force-remove to delete it.`,
-          );
+          warnStale(name);
         }
       }
-      console.log(`${planned.length} concept(s); no files written (--dry-run).`);
+      const notes: string[] = [];
+      if (wouldWrite !== planned.length) notes.push(`${wouldWrite} to write`);
+      if (unchangedCount) notes.push(`${unchangedCount} unchanged`);
+      if (preserved) notes.push(`${preserved} local edit(s) preserved`);
+      if (conflicts.length) notes.push(`${conflicts.length} conflict(s)`);
+      const detail = notes.length ? ` (${notes.join(', ')})` : '';
+      console.log(
+        `${planned.length} concept(s)${detail}; no files written (--dry-run).`,
+      );
+      if (conflicts.length) {
+        return { success: false, details: formatPullConflicts(conflicts, true) };
+      }
       return { success: true };
     }
 
-    for (const { entry } of planned) {
-      await this._snapshot._storeEntry(entry);
+    const nextEntries: Record<string, EntryBaseState> = {};
+    const conflicts: PullConflict[] = [];
+    let written = 0;
+    let preserved = 0;
+    let unchangedCount = 0;
+
+    for (const item of planned) {
+      if (item.action === 'write') {
+        await this._snapshot._storeEntry(item.entry);
+        removeConflictRemoteCopy(workspaceRoot, item.localName);
+        const diskDigest =
+          fileDigest(layout.entryFilePath(item.localName)) ?? item.renderedDigest;
+        nextEntries[item.localName] = {
+          entryName: item.entry.name,
+          ...(item.remoteUpdateTime
+            ? { remoteUpdateTime: item.remoteUpdateTime }
+            : {}),
+          aspectKeys: item.aspectKeys,
+          remoteDigest: item.remoteDigest,
+          localFileDigest: diskDigest,
+        };
+        written++;
+      } else if (item.action === 'unchanged') {
+        removeConflictRemoteCopy(workspaceRoot, item.localName);
+        nextEntries[item.localName] = {
+          entryName: item.entry.name,
+          ...(item.remoteUpdateTime
+            ? { remoteUpdateTime: item.remoteUpdateTime }
+            : {}),
+          aspectKeys: item.aspectKeys,
+          remoteDigest: item.remoteDigest,
+          localFileDigest: item.currentLocalDigest!,
+        };
+        unchangedCount++;
+      } else if (item.action === 'preserve-local') {
+        console.log(
+          `Kept local edits in ${item.bundlePath} (unchanged remotely).`,
+        );
+        if (item.base) nextEntries[item.localName] = item.base;
+        preserved++;
+      } else {
+        const sidecarPath = writeConflictRemoteCopy(
+          workspaceRoot,
+          item.localName,
+          item.renderedContent,
+        );
+        if (item.base) nextEntries[item.localName] = item.base;
+        conflicts.push({
+          localName: item.localName,
+          bundlePath: item.bundlePath,
+          entryName: item.entry.name,
+          kind: item.conflictKind!,
+          remoteUpdateTime: item.remoteUpdateTime,
+          sidecarPath,
+        });
+      }
     }
+
     for (const name of stale) {
       if (options.forceRemove) {
         await layout.deleteEntry(name);
+        removeConflictRemoteCopy(workspaceRoot, name);
         console.log(`Removed stale concept ${layout.relativeBundlePath(name)}.`);
       } else {
-        console.warn(
-          `Warning: local file '${layout.relativeBundlePath(name)}' is not in ` +
-            `Knowledge Catalog; re-run with --force-remove to delete it.`,
-        );
+        warnStale(name);
+        if (baseState?.entries[name]) {
+          nextEntries[name] = baseState.entries[name];
+        }
       }
     }
     await layout.writeLinks(links);
-    console.log(`Wrote ${planned.length} concept(s) to ${BUNDLE_DIR}/.`);
+    writeSyncState(workspaceRoot, {
+      version: SYNC_STATE_VERSION,
+      entryGroup,
+      updatedAt: new Date().toISOString(),
+      entries: nextEntries,
+    });
+
+    const summaryParts: string[] = [];
+    if (unchangedCount) summaryParts.push(`${unchangedCount} unchanged`);
+    if (preserved) summaryParts.push(`${preserved} local edit(s) preserved`);
+    if (conflicts.length) summaryParts.push(`${conflicts.length} conflict(s)`);
+    const summaryDetail = summaryParts.length
+      ? ` (${summaryParts.join(', ')})`
+      : '';
+    console.log(`Wrote ${written} concept(s) to ${BUNDLE_DIR}/${summaryDetail}.`);
+    if (conflicts.length) {
+      return { success: false, details: formatPullConflicts(conflicts, false) };
+    }
     return { success: true };
   }
 
+  // `mode` says how far the push goes: 'check' stops after the checks that
+  // precede the first write, 'dry-run' also prints what it would send, and
+  // 'apply' sends it.
   private async _pushOkf(
     layout: OkfLayout,
     options: PushSyncOptions,
+    mode: OkfPushMode,
   ): Promise<SyncResult> {
     const {
       project,
@@ -1209,13 +1527,22 @@ export class CatalogSync {
       return { success: false, details: `no ${BUNDLE_DIR}/ directory to push` };
     }
 
+    const workspaceRoot =
+      this._snapshot.basePath || path.dirname(layout.bundlePath);
+    const baseState = readSyncState(workspaceRoot, entryGroup);
+
     const names = await this._snapshot.listEntries();
     const entries: gcp.Entry[] = [];
+    const localNameByEntryName = new Map<string, string>();
+    const localDigestByEntryName = new Map<string, string>();
     for (const name of names) {
       const entry = await this._snapshot._fetchEntry(name);
       if (!entry) continue;
       if (entry.entryType.endsWith('/entrygroup')) continue;
       entries.push(entry);
+      localNameByEntryName.set(entry.name, name);
+      const digest = fileDigest(layout.entryFilePath(name));
+      if (digest) localDigestByEntryName.set(entry.name, digest);
     }
     const { hasLinksConfig, links: declaredLinks } = layout.readLinks();
 
@@ -1245,6 +1572,58 @@ export class CatalogSync {
           entryId(b).split('/').length - entryId(a).split('/').length;
         return slashDiff !== 0 ? slashDiff : entryId(a).localeCompare(entryId(b));
       });
+
+    // Only a context-set workspace authors a semantic model beside a bundle
+    // (its source leaves the model's entries out). An OKF workspace on an
+    // entry group that also holds a model would delete the model's entries as
+    // concepts missing locally, so it refuses instead.
+    const semanticToDelete = this._snapshot.layout instanceof SplitLayout
+      ? []
+      : toDelete.filter(e => e.entryType && isSemanticEntryType(e.entryType));
+    if (semanticToDelete.length) {
+      const ids = semanticToDelete.map(e => `  - ${entryId(e)}`).sort();
+      return {
+        success: false,
+        details:
+          `Refusing to push: entry group '${groupId}' holds a semantic model, whose ` +
+          `${semanticToDelete.length} entr${semanticToDelete.length === 1 ? 'y' : 'ies'} ` +
+          `this OKF workspace does not manage and would delete:\n${ids.join('\n')}\n` +
+          `Use a context-set workspace (\`kcmd init --context-set <project>.<location>.<group>\`) ` +
+          `to author the model and the bundle together.`,
+      };
+    }
+
+    // Guard against accidentally deleting a remote entry when an author drops
+    // or misspells `type:` on an already-pushed concept file.
+    const skippedUntyped = layout.skippedUntypedFiles();
+    const untypedMatchingRemote = toDelete
+      .map((e) => {
+        const id = entryId(e);
+        const bundlePath = skippedUntyped.get(id);
+        return bundlePath ? { id, bundlePath } : undefined;
+      })
+      .filter((x): x is { id: string; bundlePath: string } => x !== undefined);
+    if (untypedMatchingRemote.length) {
+      const list = untypedMatchingRemote
+        .map(
+          (u) =>
+            `  - ${u.bundlePath} (matches remote entry '${u.id}')`,
+        )
+        .join('\n');
+      return {
+        success: false,
+        details:
+          `Refusing to push: ${untypedMatchingRemote.length} local file(s) missing a frontmatter \`type\` ` +
+          `match existing Knowledge Catalog entries that would be deleted:\n${list}\n` +
+          `Restore a non-empty \`type\` in frontmatter to keep the entry, or delete the file to remove it from Knowledge Catalog.`,
+      };
+    }
+    if (skippedUntyped.size > 0 && mode !== 'check') {
+      const paths = [...skippedUntyped.values()].sort();
+      console.log(
+        `Skipped ${paths.length} untyped file${paths.length === 1 ? '' : 's'}: ${paths.join(', ')}`,
+      );
+    }
 
     if (
       !(this._snapshot.layout instanceof SplitLayout) &&
@@ -1281,6 +1660,81 @@ export class CatalogSync {
           crossRegion.join('\n  '),
       };
     }
+
+    const localKey = (entry: gcp.Entry): string =>
+      localNameByEntryName.get(entry.name) ??
+      this._snapshot.manifest.source.localName(entry);
+
+    // Fetch live remote entries (`view: 'ALL'`) both to skip unchanged updates
+    // and, when a base sync snapshot exists, to detect concurrent remote edits
+    // before mutating or deleting anything.
+    const toUpdate = entries.filter(entry => existing.has(entry.name));
+    const toDeleteWithBase = baseState
+      ? toDelete.filter(e => baseState.entries[localKey(e)] !== undefined)
+      : [];
+    // A check with no base state only needs the local refusals above, so it
+    // reads no entry.
+    const lookupTargets =
+      mode === 'check' && !baseState ? [] : [...toUpdate, ...toDeleteWithBase];
+    const lookedUpRemote = new Map<string, gcp.Entry>();
+    await mapConcurrent(lookupTargets, READ_CONCURRENCY, async (entry) => {
+      try {
+        const res = await this._catalog.lookupEntry(project, location, entry.name, {
+          view: 'ALL',
+        });
+        if (res.status === 200 && res.result) {
+          lookedUpRemote.set(entry.name, res.result);
+          return;
+        }
+        if (baseState) {
+          if (res.status === 404) {
+            throw new Error(
+              `remote entry '${localKey(entry)}' was deleted during pre-push verification; ` +
+                `run 'kcmd pull' and try again`,
+            );
+          }
+          throw new Error(
+            `failed to verify remote state for '${entry.name}' (status ${res.status}); ` +
+              `aborting push to avoid overwriting unverified remote changes`,
+          );
+        }
+      } catch (err: any) {
+        if (!baseState) {
+          // Fresh workspace without base state: preserve best-effort update behavior.
+          return;
+        }
+        throw err;
+      }
+    });
+
+    const unchanged = new Set<string>();
+    for (const entry of toUpdate) {
+      const liveRemote = lookedUpRemote.get(entry.name);
+      if (liveRemote && okfEntryUnchanged(entry, liveRemote)) {
+        unchanged.add(entry.name);
+      }
+    }
+
+    if (baseState) {
+      const conflicts = classifyPushConflicts({
+        baseState,
+        localEntries: entries,
+        existing,
+        lookedUpRemote,
+        unchanged,
+        toDelete,
+        localKeyOf: localKey,
+        bundlePathOf: (name) => layout.relativeBundlePath(name),
+        localDigestOf: (name) => localDigestByEntryName.get(name),
+      });
+      if (conflicts.length) {
+        return {
+          success: false,
+          details: formatPushConflicts(conflicts, !!options.validateOnly),
+        };
+      }
+    }
+    if (mode === 'check') return { success: true };
 
     // A link to an in-group entry that is neither a local concept nor a
     // surviving remote entry (e.g. its concept file was just deleted) cannot be
@@ -1327,23 +1781,6 @@ export class CatalogSync {
       return false;
     });
 
-    // Skip updates that would rewrite an entry with what it already holds, so
-    // the plan reports only real changes and unchanged entries keep their
-    // updateTime. A remote read that fails falls back to updating.
-    const toUpdate = entries.filter(entry => existing.has(entry.name));
-    const unchanged = new Set<string>();
-    await mapConcurrent(toUpdate, READ_CONCURRENCY, async (entry) => {
-      try {
-        const res = await this._catalog.lookupEntry(project, location, entry.name, {
-          view: 'ALL',
-        });
-        if (res.status === 200 && res.result && okfEntryUnchanged(entry, res.result)) {
-          unchanged.add(entry.name);
-        }
-      } catch {
-        // Treat as changed.
-      }
-    });
     const toWrite = entries.filter(entry => !unchanged.has(entry.name));
 
     const upsertChanges = toWrite.map(entry => toChange(entry, entryGroup, existing));
@@ -1356,7 +1793,7 @@ export class CatalogSync {
     const deletes = deleteChanges.length;
     const unchangedNote = unchanged.size ? `, ${unchanged.size} unchanged` : '';
 
-    if (options.validateOnly) {
+    if (mode === 'dry-run') {
       for (const entry of toWrite) console.log(`would write ${entry.name}`);
       for (const entry of toDelete) console.log(`would delete ${entry.name}`);
       for (const link of links) console.log(`would link ${link.name}`);
@@ -1368,12 +1805,106 @@ export class CatalogSync {
     }
 
     let failed = 0;
+    const failedNames = new Set<string>();
+    const writtenEntries = new Map<string, gcp.Entry>();
     for (let i = 0; i < changes.length; i += BATCH_MAX_CHANGES) {
-      failed += await applyChunk(
+      const chunkRes = await applyChunk(
         this._catalog,
         { project, location, groupId },
         changes.slice(i, i + BATCH_MAX_CHANGES),
       );
+      failed += chunkRes.failed;
+      for (const name of chunkRes.failedNames) failedNames.add(name);
+      for (const [name, written] of chunkRes.writtenEntries) {
+        writtenEntries.set(name, written);
+      }
+    }
+
+    if (changes.length === 0 || failed < changes.length) {
+      const postPushStubs = new Map<string, gcp.Entry>();
+      const needsPostList = toWrite.some(
+        (e) =>
+          !failedNames.has(e.name) && !remoteUpdateTimeOf(writtenEntries.get(e.name)),
+      );
+      if (needsPostList) {
+        try {
+          for await (const stub of this._snapshot.manifest.source.entries(
+            this._catalog.context,
+          )) {
+            postPushStubs.set(stub.name, stub);
+          }
+        } catch {
+          // Best-effort refresh: remoteDigest still protects subsequent pushes.
+        }
+      }
+
+      const nextEntries: Record<string, EntryBaseState> = {
+        ...(baseState?.entries ?? {}),
+      };
+      for (const entry of entries) {
+        const localName = localKey(entry);
+        const localFileDigest = localDigestByEntryName.get(entry.name);
+        if (!localFileDigest) continue;
+        if (failedNames.has(entry.name)) continue;
+
+        const aspectKeys = okfManagedAspectKeys(entry);
+        if (unchanged.has(entry.name)) {
+          const liveRemote =
+            lookedUpRemote.get(entry.name) ?? existing.get(entry.name);
+          if (liveRemote) {
+            const remoteUpdateTime =
+              remoteUpdateTimeOf(liveRemote) ??
+              baseState?.entries[localName]?.remoteUpdateTime;
+            const remoteDigest = lookedUpRemote.has(entry.name)
+              ? entryContentDigest(liveRemote, aspectKeys)
+              : (baseState?.entries[localName]?.remoteDigest ??
+                entryContentDigest(entry, aspectKeys));
+            nextEntries[localName] = {
+              entryName: entry.name,
+              ...(remoteUpdateTime ? { remoteUpdateTime } : {}),
+              aspectKeys,
+              remoteDigest,
+              localFileDigest,
+            };
+          }
+        } else {
+          const remoteBefore =
+            lookedUpRemote.get(entry.name) ?? existing.get(entry.name);
+          const effectiveRemote = mergedPostPushEntry(remoteBefore, entry);
+          const postUpdateTime =
+            remoteUpdateTimeOf(writtenEntries.get(entry.name)) ??
+            remoteUpdateTimeOf(postPushStubs.get(entry.name));
+          nextEntries[localName] = {
+            entryName: entry.name,
+            ...(postUpdateTime ? { remoteUpdateTime: postUpdateTime } : {}),
+            aspectKeys,
+            remoteDigest: entryContentDigest(effectiveRemote, aspectKeys),
+            localFileDigest,
+          };
+        }
+        removeConflictRemoteCopy(workspaceRoot, localName);
+      }
+      for (const deleted of toDelete) {
+        if (!failedNames.has(deleted.name)) {
+          const localName = localKey(deleted);
+          delete nextEntries[localName];
+          removeConflictRemoteCopy(workspaceRoot, localName);
+        }
+      }
+      const knownLocalIds = new Set(entries.map((e) => localKey(e)));
+      const knownRemoteIds = new Set(remoteEntries.map((e) => localKey(e)));
+      for (const key of Object.keys(nextEntries)) {
+        if (!knownLocalIds.has(key) && !knownRemoteIds.has(key)) {
+          delete nextEntries[key];
+          removeConflictRemoteCopy(workspaceRoot, key);
+        }
+      }
+      writeSyncState(workspaceRoot, {
+        version: SYNC_STATE_VERSION,
+        entryGroup,
+        updatedAt: new Date().toISOString(),
+        entries: nextEntries,
+      });
     }
 
     let linkFailed = 0;
