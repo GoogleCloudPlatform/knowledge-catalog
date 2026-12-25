@@ -62,9 +62,10 @@ from them. So:
 - A coding agent that reads Agent Skills. The transcripts below are Claude Code
   and Gemini CLI, both headless; the install table covers the others.
 
-Commands below use `my-project` and `my-instance`. Substitute your own, in these
-commands, in `catalog/EntryGroups/commerce_demo/commerce.profile.spanner.yaml`,
-and in the `spanner` deployment in `commerce.yaml`.
+Commands below use `my-project` and `my-instance`. Substitute your own in these
+commands, in `catalog.yaml` where `scope` uses `my-project`, in
+`catalog/EntryGroups/commerce_demo/commerce.profile.spanner.yaml`, and in the
+`spanner` deployment in `commerce.yaml`.
 
 ```bash
 export PROJECT=my-project
@@ -306,6 +307,15 @@ Model 'commerce' (commerce_demo):
       LineItem -> spanner.googleapis.com/projects/my-project/instances/my-instance/databases/semantic_skill_demo/tables/LineItem
     cannot answer: nothing withheld.
 ```
+
+`kcmd profiles` also prints action and constraint warnings above
+`Model 'commerce'`. This transcript omits those warning lines.
+
+To publish the model to Knowledge Catalog and deploy the Spanner graph, run
+`kcmd init --semantic-model "$PROJECT.us-central1.commerce_demo"` to create the
+entry group and custom types. Then push the Spanner deployment with
+`kcmd push --deployment spanner --skip-source-check`, or run `kcmd push` once
+every profile's tables exist in Knowledge Catalog.
 
 ### What the rules caught, when something was settling them
 
@@ -830,7 +840,14 @@ carried at the time put them to a judge; see the note in
 database by cluster, so `kcmd skills-generate --profile alloydb` looks up the
 cluster's primary instance through the AlloyDB API. Point the profile file and
 the `alloydb` deployment in `commerce.yaml` at a cluster you can read before
-you run it. The output below shows the placeholder
+you run it. To create the AlloyDB tables first, apply `schema.alloydb.sql` over
+your AlloyDB network path:
+
+```bash
+psql -h <host> -U <user> -d "$DATABASE" -f schema.alloydb.sql
+```
+
+The output below shows the placeholder
 names, with `my-instance` as the primary instance. Generate under it:
 
 ```bash

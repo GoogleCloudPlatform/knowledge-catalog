@@ -6,9 +6,9 @@
 # commerce.yaml tell you the whole of what is deployment-specific about the
 # demo, and nothing about the business.
 #
-# If you are running against a different project, instance or database, the
+# If you are running against a different project, instance, or database, those
 # names appear in each `source` below and in the `spanner` deployment's
-# `target` in commerce.yaml, and nowhere else.
+# `target` in commerce.yaml. The project name also appears in `catalog.yaml`.
 #
 # The executor is here rather than in the model for the same reason the table
 # names are: the same IssueCredit could be performed by an MCP tool against a

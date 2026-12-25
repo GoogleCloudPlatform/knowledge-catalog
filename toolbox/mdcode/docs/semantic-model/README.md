@@ -290,9 +290,11 @@ survives the trip (and what doesn't) is in
 ## Updating and removing models
 
 Your model document is the source of truth. To change what is deployed, edit
-the document and run `kcmd push` again; you never edit the catalog or the
-deployed store by hand. Re-running is safe: each push makes the destinations
-match the document as it stands now. When the catalog's model changed since
+the document and run `kcmd push` again. Each push updates Knowledge Catalog and
+replaces every BigQuery or Spanner graph that the model targets. A graph the
+model no longer targets stays deployed until you drop it yourself. That happens
+when you rename a deployment target, remove a deployment, or remove or rename a
+model with `--force-remove`. When the catalog's model changed since
 this workspace last pulled or pushed, push refuses rather than overwrite that
 change; pull first (see [Local edits, catalog changes and
 conflicts](#local-edits-catalog-changes-and-conflicts)).
@@ -328,7 +330,8 @@ whole old model or none of it. When the old model is stored in a version this
 Deleting *every* document is the exception: with no models left to push, the run
 reports `No semantic model documents found; nothing to deploy` and touches
 nothing. Remove a model while other models in its group remain, or delete
-its catalog entries directly.
+its catalog entries directly. Any BigQuery or Spanner graph the removed model
+deployed stays in place until you drop it yourself.
 
 Every push prints one line per destination summarizing what it did. For a push
 that deploys to both the store and Knowledge Catalog:

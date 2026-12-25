@@ -17,7 +17,10 @@ import pkg from '../../package.json';
 const ROOT = path.resolve(__dirname, '..', '..');
 const CLI_JS = path.join(ROOT, 'build', 'ts', 'kcmd', 'cli.js');
 const UNSUPPORTED_SEMANTIC_SCOPE_ERROR =
-    'Error: catalog.yaml names a semantic-model scope, which this version of kcmd does not support.';
+    'Error: catalog.yaml names a semantic-model scope, which this version of ' +
+    'kcmd does not support. Build `dist/kcmd` from source with ' +
+    '`npm run build`, or install the semantic package built by ' +
+    '`npm run pack:semantic`.';
 
 let tmpDir: string;
 let fakeBinDir: string;

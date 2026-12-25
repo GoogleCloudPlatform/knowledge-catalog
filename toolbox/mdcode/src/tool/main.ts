@@ -25,7 +25,9 @@ const ENABLE_SEMANTIC =
     __KCMD_ENABLE_SEMANTIC__ :
     true;
 const UNSUPPORTED_SEMANTIC_SCOPE_MESSAGE =
-    'catalog.yaml names a semantic-model scope, which this version of kcmd does not support.';
+    'catalog.yaml names a semantic-model scope, which this version of kcmd ' +
+    'does not support. Build `dist/kcmd` from source with `npm run build`, ' +
+    'or install the semantic package built by `npm run pack:semantic`.';
 
 function assertScopeSupported(basePath = '.'): void {
   if (ENABLE_SEMANTIC) return;

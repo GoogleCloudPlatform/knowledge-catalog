@@ -657,8 +657,10 @@ returns the correct one. `revenue` is now an enforced, queryable concept. The
 join and the formula come from the model rather than from whoever writes the
 query, so the correct answer is the default one.
 
-`GRAPH_EXPAND` reads the graph from one root table, an entity that no
-relationship names as its `to`. Here the root is `lineitem`. The function joins
+`GRAPH_EXPAND` reads the graph from one root table, the node table of an entity
+that is no relationship's referenced side. No `ManyToOne` or `OneToOne`
+relationship names it as `to`, and no `OneToMany` relationship names it as
+`from`. Here the root is `lineitem`. The function joins
 every other table to the root with LEFT JOINs, so it reads only the rows that
 some root row reaches. An order with no line items would be left out of
 `revenue`. A customer with no orders would not appear, and a metric that counts

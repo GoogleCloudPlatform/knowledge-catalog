@@ -17,7 +17,8 @@
 -- Spanner side: an order's total is an exact sum of exact amounts, and binary
 -- floating point does not keep that promise.
 --
--- Applied with `psql -f`; see the README for the command. As on the Spanner
+-- Applied with `psql -h <host> -U <user> -d semantic_skill_demo -f schema.alloydb.sql`
+-- (see section 9 of the README). As on the Spanner
 -- side, the tables exist before the model is pushed -- though on AlloyDB there
 -- is no graph to push, which is why the `alloydb` deployment in commerce.yaml
 -- targets a database and stops there.

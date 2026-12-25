@@ -892,6 +892,8 @@ not prune the model to a deployment's profile first.
   end, since push stores it trimmed. A `description: |` block of more than one
   line comes back as `|-`, and a one-line block as a plain string. An action
   parameter's own description is stored as written and comes back unchanged.
+- An action parameter written in shorthand as `field: <entity>.<field>` comes
+  back with separate `concept: <entity>` and `field: <field>` keys.
 - `ai_context` comes back in the object form, and its custom members come
   back sorted by name. A number in a custom member comes back in its JSON form,
   since that is how the catalog stores it. `1.0` comes back as `1`, and `2.50`

@@ -263,8 +263,12 @@ changes. In the usual layouts, every other line of the file stays as written,
 with its comments, blank lines, quoting and line endings. The `data` mapping of a `GOOGLE` `nonportable_extensions` block keeps its
 layout too, and a translation that `--transpile` adds to a profile there is
 written like the entry beside it. Comments on a key that goes into or out of a
-`GOOGLE` block are dropped. A flow collection over several lines that
-import changes is written again in block style, without the comments inside it.
+`GOOGLE` block are dropped. A one-line flow list moved into or out of a `GOOGLE`
+block or a profile file, such as `primary_key`, `unique_keys`, `from_columns`,
+or `to_columns`, can return in block style. A key moved out of a `GOOGLE` block,
+such as `extends`, can change position in its mapping. A flow collection over
+several lines that import changes is written again in block style, without the
+comments inside it.
 A value that import would write as a `|+` block scalar is double-quoted
 instead, and a `|+` block scalar that it moves is written again. A profile file
 written beside the model is rewritten the same way. A profile file's comments
@@ -443,7 +447,8 @@ skill name are refused rather than one overwriting the other. See
 ## What gets created in BigQuery
 
 `push` executes a single `CREATE OR REPLACE PROPERTY GRAPH` per deployment
-target, in the project and dataset the target names. Each part of your model
+target, in the project and dataset the target names. A graph the model no longer
+targets stays in BigQuery until you drop it yourself. Each part of your model
 becomes one part of that graph:
 
 | Model element | BigQuery construct | Notes |
@@ -469,6 +474,11 @@ BigQuery's own location inference and warns. Under `--validate-only` no graph
 DDL is executed and nothing is written (the live source-table checks still run;
 see [Validation](#validation)); add `--print` to see the generated DDL.
 
+When a GQL query reads no non-key property of a referenced node (such as
+`COUNT(*)` or only the node's key), BigQuery skips joining that node table. An
+edge pointing to a missing referenced row therefore still appears unless the
+query reads a non-key property of that node.
+
 For which of your descriptive metadata (`description`, `ai_context`, field
 labels, …) lands in the graph and which is dropped, see
 [What push and pull preserve](fidelity.md#to-bigquery).
@@ -478,9 +488,11 @@ labels, …) lands in the graph and which is dropped, see
 A query reads a metric by flattening the graph with `GRAPH_EXPAND` and wrapping
 the measure in `AGG()`, as the
 [codelab](codelab.md#query-semantic-model-metrics) shows. `GRAPH_EXPAND` reads
-the graph from one root table, the node table of an entity that no relationship
-names as its `to`. It joins every other table to the root with LEFT JOINs, so it
-reads only the rows that some root row reaches. A metric on another entity
+the graph from one root table, the node table of an entity that is no
+relationship's referenced side. No `ManyToOne` or `OneToOne` relationship names
+it as `to`, and no `OneToMany` relationship names it as `from`. It joins every
+other table to the root with LEFT JOINs, so it reads only the rows that some
+root row reaches. A metric on another entity
 counts only the rows of that entity the root reaches. A graph with more than one
 root needs a `start_node`.
 
@@ -488,9 +500,9 @@ When the graph reaches one table by two paths, a query that names a column of
 that table as `<entity>_<field>`, measures included, fails with "Unrecognized
 name". The column still appears in the output of `BQ.SHOW_GRAPH_EXPAND_SCHEMA`.
 Instead, name the column as `<relationship>_<entity>_<field>`, where
-`<relationship>` is one of the relationships whose `to` is the table. BigQuery's
-error suggests that name. That name reads the table along the path through that
-relationship. Or pass `start_node => '<entity>'` to read the graph from another
+`<relationship>` is one of the relationships whose referenced side is the table.
+BigQuery's error suggests that name. That name reads the table along the path
+through that relationship. Or pass `start_node => '<entity>'` to read the graph from another
 table, such as one that reaches the table by one path. The function then reads
 only the rows that table reaches, which changes what each metric counts. BigQuery's
 [graph measures](https://docs.cloud.google.com/bigquery/docs/graph-measures)
@@ -592,7 +604,7 @@ under that label.
 ```
 
 ```
-GRAPH proj.ds.parties
+GRAPH `proj.ds.parties`
 MATCH (p:Party) RETURN p.name   -- resolves on Customer and Supplier alike
 ```
 
@@ -672,8 +684,9 @@ concrete leaves).
 ## What gets created in Spanner
 
 When the deployment target is a Spanner graph, `push` executes the same
-`CREATE OR REPLACE PROPERTY GRAPH`, generated for Spanner Graph, which
-differs from BigQuery Graph in five ways:
+`CREATE OR REPLACE PROPERTY GRAPH`, generated for Spanner Graph. A graph the
+model no longer targets stays in Spanner until you drop it yourself. Spanner
+Graph differs from BigQuery Graph in five ways:
 
 | Model element | Spanner construct | Notes |
 |---|---|---|
@@ -737,10 +750,10 @@ creates them in your own project at `global`; push still writes only entries.
 
 | Model element | Catalog resource | Kind | Id |
 |---|---|---|---|
-| Model | `semantic-model` | entry (anchor and parent of the rest) | `<model>` |
+| Model | `semantic-model` | entry (anchor and parent of entities, model-level metrics, relationships, actions, and constraints) | `<model>` |
 | Entity | `semantic-entity` (+ built-in `schema` aspect) | entry | `<model>/entities/<entity>` |
 | Model-level metric | `semantic-metric` | entry | `<model>/metrics/<metric>` |
-| Entity-scoped metric | `semantic-metric` | entry | `<model>/entities/<entity>/metrics/<metric>` |
+| Entity-scoped metric | `semantic-metric` | entry (parented to its entity entry) | `<model>/entities/<entity>/metrics/<metric>` |
 | Relationship | `semantic-relationship` | entry | `<model>/relationships/<relationship>` |
 | Each ordered pair of distinct related entities (including opposite-direction, excluding self) | `semantic-link` | entry link between the two entity entries | `semantic-link-` and a hash |
 | Each relationship's endpoints (one for a self-relationship), and each parent in `extends` | built-in `reference` | entry link | `semantic-relationship-` or `semantic-extends-` and a hash |
